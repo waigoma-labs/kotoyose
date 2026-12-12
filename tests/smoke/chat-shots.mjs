@@ -1,4 +1,4 @@
-// node tests/smoke/chat-shots.mjs <label> [--focus] [--out <dir>]
+// node tests/smoke/chat-shots.mjs <label> [--focus] [--rules <json>] [--kind mine|auto|all] [--out <dir>]
 import { execFileSync } from "node:child_process";
 import { mkdir, readFile, stat } from "node:fs/promises";
 import { createRequire } from "node:module";
@@ -9,7 +9,7 @@ import { FIXTURE_OWNERS, mixedSessions, pageOf } from "../support/chat-sessions-
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const { positionals, values } = parseArgs({
-  allowPositionals: true, options: { focus: { type: "boolean" }, out: { type: "string" } },
+  allowPositionals: true, options: { focus: { type: "boolean" }, out: { type: "string" }, rules: { type: "string" }, kind: { type: "string" } },
 });
 const [label] = positionals;
 if (positionals.length !== 1 || !label || label.includes("/") || [".", ".."].includes(label)) {
@@ -146,6 +146,8 @@ try {
         const page = await browser.newPage({ viewport: { width, height } });
         try {
           await page.route("**/*", intercept);
+          if (values.rules) await page.addInitScript((rules) => localStorage.setItem("kotoyose.chat.historyRules", rules), values.rules);
+          if (values.kind) await page.addInitScript((kind) => localStorage.setItem("kotoyose.chat.historyKind", kind), values.kind);
           if (values.focus) await page.addInitScript(() => localStorage.setItem("kotoyose.chat.focus", "1"));
           await page.goto(origin + "/admin/ui" + hash, { waitUntil: "networkidle" });
           const send = page.locator(SEND_BUTTON).first();

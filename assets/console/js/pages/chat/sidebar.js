@@ -5,6 +5,11 @@ import { emptyState, errorLine } from "../../components/states.js";
 import { count, timeLabel } from "../../core/format.js";
 import { chatHash, enc, replaceChatHash } from "./helpers.js";
 import { mergeProvisionalSessions, sidebarLiveStatuses } from "./session-events.js";
+import { displayTitle, filterSessions, historyRangeText, HISTORY_KIND } from "./history-model.js";
+import {
+  loadHistoryKind, loadHistoryRules, saveHistoryKind, saveHistoryRules,
+} from "./chat-preferences.js";
+import { openChatPreferencesDialog } from "./chat-preferences-dialog.js";
 import { panelBadge } from "./agents-model.js";
 import { turnStore, TURN_STATUS_META } from "./turn-store.js";
 
@@ -15,6 +20,9 @@ import { createSidebarDrawer } from "./sidebar-drawer.js";
 
 const SESSION_LIMIT = 50;
 const SEARCH_DEBOUNCE_MS = 200;
+const KIND_LABELS = [
+  [HISTORY_KIND.MINE, "Mine"], [HISTORY_KIND.AUTO, "Automated"], [HISTORY_KIND.ALL, "All"],
+];
 let sidebarQuery = "";
 let cachedSessions = [];
 let cachedSessionsTotal = 0;
@@ -135,6 +143,8 @@ export function mountSidebar(chat) {
   let sessions = [];
   let agentSummaries = {};
   let sidebarFetchSeq = 0;
+  let historyKind = loadHistoryKind();
+  let historyRules = loadHistoryRules();
   let searchTimer = null;
 
   function agentBadgesEqual(a, b) {
@@ -164,6 +174,23 @@ export function mountSidebar(chat) {
     placeholder: "Search chats…",
     "aria-label": "Search chats",
   });
+  const kindButtons = KIND_LABELS.map(([kind, label]) => el("button", {
+    type: "button", class: "chat-history-kind", "data-kind": kind,
+    "aria-pressed": String(kind === historyKind),
+    onclick: () => {
+      if (kind === historyKind) return;
+      historyKind = kind;
+      saveHistoryKind(kind);
+      for (const button of kindButtons) {
+        button.setAttribute("aria-pressed", String(button.getAttribute("data-kind") === kind));
+      }
+      // Filtering is local: the loaded pages stay as they are and nothing is refetched.
+      chat.renderSessionList();
+    },
+  }, label));
+  const kindSwitch = el("div", { class: "chat-history-kinds", role: "group", "aria-label": "Kind of conversations" },
+    kindButtons);
+  const rangeLine = el("p", { class: "chat-history-range", role: "status", hidden: true });
   const listWrap = el("div", { class: "chat-sidebar-list" });
   const listFooter = el("div", { class: "chat-sidebar-foot", hidden: true });
 
@@ -173,10 +200,21 @@ export function mountSidebar(chat) {
     const scrollTop = listWrap.scrollTop;
     listFooter.replaceChildren();
     listFooter.hidden = true;
-    const displaySessions = mergeProvisionalSessions(sessions, turnStore.provisionalSessions(), sidebarQuery);
+    const displaySessions = filterSessions(
+      mergeProvisionalSessions(sessions, turnStore.provisionalSessions(), sidebarQuery), historyKind, historyRules);
+    const emptyText = !displaySessions.length && sessions.length
+      ? `No conversations of this kind in the ${sessions.length} loaded.`
+      : sidebarQuery.trim() ? `No matches for "${sidebarQuery.trim()}".` : "No conversations yet.";
+    const showRange = historyKind !== HISTORY_KIND.ALL || sessions.length < sessionsTotal;
+    rangeLine.hidden = !showRange;
+    rangeLine.textContent = showRange ? historyRangeText({
+      kind: historyKind, shown: displaySessions.length, loaded: sessions.length, total: sessionsTotal,
+    }) : "";
     if (!displaySessions.length && !projects.length) {
-      listWrap.replaceChildren(emptyState(
-        sidebarQuery.trim() ? `No matches for "${sidebarQuery.trim()}".` : "No conversations yet."));
+      listWrap.replaceChildren(emptyState(emptyText));
+      appendLoadMore();
+      listWrap.scrollTop = scrollTop;
+      chat.onSessionsRendered?.();
       return;
     }
     const liveStatuses = sidebarLiveStatuses(displaySessions, turnStore.statuses(), (key) => turnStore.get(key));
@@ -215,7 +253,7 @@ export function mountSidebar(chat) {
         el("div", { class: "chat-session-head" },
           statusDot,
           el("span", { class: item.title ? "chat-session-title" : "chat-session-title mono" },
-            item.title || item.conversation_key || "—"),
+            displayTitle(item, historyRules)),
           agentCue,
           statusCue,
           srStatus),
@@ -241,15 +279,25 @@ export function mountSidebar(chat) {
       Array.from(listWrap.querySelectorAll("summary"))
         .find((node) => node.getAttribute("data-project") === focusedProject)?.focus();
     }
-    if (sessions.length < sessionsTotal) {
-      const btn = el("button", { type: "button", class: "btn btn-sm", disabled: loadingMore },
-        loadingMore ? "Loading…" : `Load more (${count(sessionsTotal - sessions.length)})`);
-      btn.addEventListener("click", () => chat.loadSessions({ append: true }));
-      listFooter.append(btn);
-      listFooter.hidden = false;
-    }
+    if (!displaySessions.length) listWrap.append(emptyState(emptyText));
+    appendLoadMore();
     listWrap.scrollTop = scrollTop;
+    chat.onSessionsRendered?.();
   };
+
+  // Paging follows the unfiltered pages, so an all-automated first page can still be paged past.
+  function appendLoadMore() {
+    if (sessions.length >= sessionsTotal) return;
+    const btn = el("button", { type: "button", class: "btn btn-sm", disabled: loadingMore },
+      loadingMore ? "Loading…" : `Load more (${count(sessionsTotal - sessions.length)})`);
+    btn.addEventListener("click", () => chat.loadSessions({ append: true }));
+    listFooter.append(btn);
+    listFooter.hidden = false;
+  }
+
+  chat.recentSessions = (n) => filterSessions(
+    mergeProvisionalSessions(sessions, turnStore.provisionalSessions(), ""), HISTORY_KIND.MINE, historyRules,
+  ).slice(0, n);
 
   chat.loadSessions = async function({ append = false } = {}) {
     const seq = ++sidebarFetchSeq;
@@ -307,15 +355,29 @@ export function mountSidebar(chat) {
     if (chat.isAlive()) chat.renderSessionList();
   });
 
+  const preferences = el("button", {
+    class: "btn btn-sm btn-ghost chat-preferences-open", type: "button",
+    onclick: () => {
+      closeDialog?.();
+      closeDialog = openChatPreferencesDialog(chat.main, {
+        sessions, catalog: chat.catalog, rules: historyRules, defaultAlias: null, trigger: preferences,
+        onSave: ({ rules }) => {
+          historyRules = rules;
+          saveHistoryRules(rules);
+          if (chat.isAlive()) chat.renderSessionList();
+        },
+      });
+    },
+  }, "Preferences…");
   const newProject = el("button", {
     class: "btn btn-sm", type: "button", disabled: true, onclick: () => editProject(null, newProject),
   }, "New project");
   const sidebar = el("aside", { id: "chat-sidebar", class: "card chat-sidebar", "aria-label": "Conversations" },
     el("div", { class: "card-head chat-sidebar-head" },
-      el("h2", { class: "card-title" }, "Chats"),
+      el("div", { class: "chat-sidebar-title" }, el("h2", { class: "card-title" }, "Chats"), preferences),
       el("div", { class: "inline-form" }, newProject, newChatBtn), drawer.closeButton),
-    el("div", { class: "chat-sidebar-search" }, searchInput),
-    projectStatus, listWrap, listFooter);
+    el("div", { class: "chat-sidebar-search" }, searchInput, kindSwitch),
+    projectStatus, listWrap, rangeLine, listFooter);
   drawer.bind(sidebar, searchInput);
 
   function restore() {

@@ -1,0 +1,128 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { installFakeDom, flush } from "./support/fake-dom.mjs";
+import { api } from "../assets/console/js/core/api.js";
+import { mixedSessions, pageOf } from "./support/chat-sessions-fixture.mjs";
+import { mountSidebar } from "../assets/console/js/pages/chat/sidebar.js";
+import {
+  HISTORY_KIND_KEY, HISTORY_RULES_KEY, loadHistoryRules,
+} from "../assets/console/js/pages/chat/chat-preferences.js";
+
+installFakeDom();
+globalThis.location = { hash: "#/chat" };
+globalThis.history = { replaceState() {} };
+const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const withBot = { autoOwners: ["briefing-bot"] };
+
+function memoryStorage(seed = {}) {
+  const map = new Map(Object.entries(seed));
+  return {
+    getItem: (key) => (map.has(key) ? map.get(key) : null),
+    setItem: (key, value) => { map.set(key, String(value)); },
+  };
+}
+
+async function setup(t, { rules = withBot, kind, sessions = mixedSessions() } = {}) {
+  globalThis.localStorage = memoryStorage({
+    ...(rules && { [HISTORY_RULES_KEY]: JSON.stringify(rules) }),
+    ...(kind && { [HISTORY_KIND_KEY]: kind }),
+  });
+  const calls = [];
+  api.projects = async () => ({ projects: [] });
+  api.sessions = async (limit, offset, { q } = {}) => {
+    calls.push({ limit, offset, q });
+    return pageOf(sessions, { limit, offset, q });
+  };
+  const chat = { isAlive: () => true, main: document.body, catalog: { aliases: [] }, resetToNewChat() {} };
+  const sidebar = mountSidebar(chat);
+  document.body.append(sidebar.node);
+  t.after(() => { sidebar.cleanup(); sidebar.node.remove(); });
+  await chat.loadSessions();
+  return { chat, sidebar, calls, node: sidebar.node };
+}
+
+const rows = (node) => node.all("a").filter((a) => a.className.includes("chat-session-item"));
+const named = (node, tag, text) => node.all(tag).find((n) => n.textContent === text);
+const kindButton = (node, label) => named(node, "button", label);
+
+test("mine view keeps paging when the first page is all automated", async (t) => {
+  const { node, calls } = await setup(t);
+  assert.equal(rows(node).length, 0);
+  assert.match(node.textContent, /No conversations of this kind in the 50 loaded\./);
+  const more = node.all("button").find((b) => b.textContent.startsWith("Load more"));
+  assert.ok(more);
+  await more.click();
+  await flush();
+  assert.equal(calls.at(-1).offset, 50);
+});
+
+test("kind switch does not refetch", async (t) => {
+  const { node, calls } = await setup(t);
+  const before = calls.length;
+  for (const label of ["Automated", "All", "Mine"]) {
+    await kindButton(node, label).click();
+    assert.equal(kindButton(node, label).getAttribute("aria-pressed"), "true");
+  }
+  await kindButton(node, "Automated").click();
+  assert.equal(calls.length, before);
+  assert.equal(globalThis.localStorage.getItem(HISTORY_KIND_KEY), "auto");
+  assert.ok(rows(node).length > 0);
+  assert.equal(kindButton(node, "Mine").getAttribute("aria-pressed"), "false");
+});
+
+test("range line is shown for a filtered kind and hidden for All once everything is loaded", async (t) => {
+  const small = mixedSessions().slice(0, 3);
+  const { node } = await setup(t, { sessions: small, kind: "all" });
+  const range = node.all("p").find((p) => p.className.includes("chat-history-range"));
+  assert.equal(range.getAttribute("role"), "status");
+  assert.equal(range.hidden, true);
+  await kindButton(node, "Automated").click();
+  assert.equal(range.hidden, false);
+  assert.equal(range.textContent, "3 shown · 3 of 3 loaded");
+});
+
+test("stale search response is ignored", async (t) => {
+  const { node } = await setup(t, { rules: null });
+  const pending = new Map();
+  api.sessions = (limit, offset, { q }) => new Promise((resolve) => pending.set(q, () => resolve(
+    { items: [{ conversation_key: `chat:${q}`, title: `result ${q}`, owners: ["admin"] }], total: 1 })));
+  const input = node.all("input").find((i) => i.getAttribute("aria-label") === "Search chats");
+  input.value = "a";
+  await input.fire("input");
+  await wait(250);
+  input.value = "b";
+  await input.fire("input");
+  await wait(250);
+  pending.get("b")();
+  await flush();
+  pending.get("a")();
+  await flush();
+  assert.deepEqual(rows(node).map((row) => row.all("span")[0].textContent), ["result b"]);
+});
+
+test("automated rows show the registered label", async (t) => {
+  const { node } = await setup(t, { kind: "auto" });
+  assert.match(rows(node)[0].textContent, /^夕刊 · \d\d\/\d\d \d\d:\d\d/);
+});
+
+test("preferences dialog saves rules", async (t) => {
+  const { node, calls } = await setup(t, { rules: null });
+  assert.equal(rows(node).length, calls[0].limit);
+  await named(node, "button", "Preferences…").click();
+  const dialog = document.body.all("dialog")[0];
+  assert.ok(dialog);
+  const choice = dialog.all("label").find((l) => l.textContent.startsWith("briefing-bot ("));
+  assert.ok(choice, "briefing-bot is offered");
+  assert.ok(!dialog.all("label").some((l) => l.textContent.startsWith("admin (")));
+  choice.all("input")[0].checked = true;
+  await dialog.all("form")[0].fire("submit", { preventDefault() {} });
+  assert.deepEqual(loadHistoryRules().autoOwners, ["briefing-bot"]);
+  assert.equal(document.body.all("dialog").length, 0);
+  assert.match(node.textContent, /No conversations of this kind in the \d+ loaded\./);
+});
+
+test("recentSessions returns the first own conversations", async (t) => {
+  const { chat } = await setup(t, { rules: null });
+  assert.equal(chat.recentSessions(3).length, 3);
+  assert.ok(chat.recentSessions(3).every((item) => item.owners.includes("briefing-bot")));
+});
