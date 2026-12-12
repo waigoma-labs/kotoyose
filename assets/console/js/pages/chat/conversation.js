@@ -29,7 +29,7 @@ export function mountConversation(chat) {
   // Shown by chat-focus.css only on a narrow focus view, where the header names the model instead of the chips.
   chat.headerModel = el("span", { class: "chat-header-model" });
   chat.syncHeaderModel = () => {
-    chat.headerModel.textContent = chat.selection ? chipLabels(chat.selection, chat.catalog).model : "";
+    chat.headerModel.textContent = chat.selection?.alias || (chat.selection ? chipLabels(chat.selection, chat.catalog).model : "");
   };
   chat.settingsMeta = el("div", { class: "chips chat-header-settings", hidden: true });
   chat.execLink = el("a", { class: "btn btn-sm chat-exec-link", hidden: true, href: "#/executions" }, "Executions");

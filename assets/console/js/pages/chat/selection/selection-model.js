@@ -1,6 +1,7 @@
 import { groupByTag } from "../../../core/tag-view.js";
 import { effortStepsFor, findModel } from "../../../core/model-catalog.js";
 import { effortLabel, modelLabel } from "../../../components/model-label.js";
+import { folderChipLabel } from "./folder-model.js";
 
 export { effortStepsFor };
 
@@ -245,13 +246,16 @@ export function chipLabels(sel, catalog) {
   const model = findModel(catalog, sel?.model);
   const label = model ? modelLabel(model) : sel?.model ?? "Choose model";
   const approval = sel?.approval ?? catalog?.default_preset;
+  const folderPath = sel?.folder ?? byName(catalog?.places, sel?.place)?.cwd;
   return {
     model: [label, effortLabel(sel?.effort)].filter(Boolean).join(" "),
     // A model run with an API key is billed per token: the chip says so.
     billing: effectiveConnection(sel, catalog)?.auth === "api_key" ? "API" : null,
     toolset: sel?.toolset ?? "No toolset",
     place: sel?.place ?? "Choose place",
-    folder: sel?.folder ?? byName(catalog?.places, sel?.place)?.cwd ?? "No folder",
+    folder: folderPath ?? "No folder",
+    // The folder as the chip and the run summary name it; null when there is none.
+    folderName: folderPath ? folderChipLabel(folderPath) : null,
     approval: APPROVAL_NAMES[approval] ?? approval ?? "Default approval",
   };
 }
