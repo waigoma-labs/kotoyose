@@ -544,6 +544,7 @@ export function mountSelectionRow(chat, onChange, { attach, send, onPopup = () =
     aliasLabel.textContent = alias ? alias + (mode === "compose" ? " (changed)" : "") : "";
     chips.approval.classList.toggle("chat-approval-full", chat.selection.approval === "full");
     const labels = chipLabels(chat.selection, chat.catalog);
+    if (chat.defaultAliasProblem) labels.model = "Choose model";
     chat.syncHeaderModel?.();
     const parts = runSummaryParts(chat.selection, chat.catalog);
     summaryAlias.textContent = parts.alias ? `${parts.alias} · ` : "";

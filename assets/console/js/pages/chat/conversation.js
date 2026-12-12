@@ -34,7 +34,9 @@ export function mountConversation(chat) {
   // Shown by chat-focus.css only on a narrow focus view, where the header names the model instead of the chips.
   chat.headerModel = el("span", { class: "chat-header-model" });
   chat.syncHeaderModel = () => {
-    chat.headerModel.textContent = chat.selection?.alias || (chat.selection ? chipLabels(chat.selection, chat.catalog).model : "");
+    // A gone default alias leaves no model chosen for the owner, whatever the fallback shows underneath.
+    chat.headerModel.textContent = chat.defaultAliasProblem ? "Choose model"
+      : chat.selection?.alias || (chat.selection ? chipLabels(chat.selection, chat.catalog).model : "");
   };
   chat.settingsMeta = el("div", { class: "chips chat-header-settings", hidden: true });
   chat.execLink = el("a", { class: "btn btn-sm chat-exec-link", hidden: true, href: "#/executions" }, "Executions");
@@ -324,6 +326,7 @@ export function mountConversation(chat) {
   // The selection a new chat opens with. A project's own settings win; otherwise the saved default alias. If that
   // alias has gone, nothing is chosen for the owner: no other alias, no Full approval, no leftover folder. Send stays
   // blocked (chat.defaultAliasProblem) until a picker or Preferences changes the selection.
+  const missingAliasMessage = (name) => `Default alias "${name}" is not available. Choose a model or update Preferences.`;
   chat.newChatSelection = function(settings) {
     chat.defaultAliasProblem = null;
     chat.newChatBaseline = null;
@@ -332,7 +335,7 @@ export function mountConversation(chat) {
     if (!name) selection = chat.initialSelection(settings);
     else if (chat.catalog.aliases?.some((alias) => alias.name === name)) selection = chat.initialSelection({ alias: name });
     else {
-      chat.defaultAliasProblem = `Default alias "${name}" is not available. Choose a model or update Preferences.`;
+      chat.defaultAliasProblem = missingAliasMessage(name);
       selection = unavailableDefaultSelection(chat.initialSelection(), chat.catalog);
     }
     if (!settings) chat.newChatBaseline = selection;
@@ -340,12 +343,21 @@ export function mountConversation(chat) {
   };
 
   // Preferences saved: the problem is the owner's to have resolved. An untouched new chat picks up the new default.
+  chat.refreshWelcome = () => {
+    if (!chat.conversationKey && !chat.rewindDraft && !chat.turns.length) chat.renderWelcome();
+  };
   chat.refreshNewChatSelection = function() {
-    chat.defaultAliasProblem = null;
+    // The block ends only when the saved default is now None or a usable alias; a name that is still missing keeps it.
+    const name = loadDefaultAlias();
+    const stillMissing = Boolean(name) && !chat.catalog.aliases?.some((alias) => alias.name === name);
+    chat.defaultAliasProblem = chat.defaultAliasProblem && stillMissing ? missingAliasMessage(name) : null;
     const untouched = !chat.conversationKey && !chat.rewindDraft && chat.newChatBaseline
       && chat.selection === chat.newChatBaseline && !chat.textarea.value && !chat.attachments.length
       && !chat.isStreaming?.();
     if (!untouched) {
+      chat.syncSelectionRow();
+      chat.updateHeader();
+      chat.refreshWelcome();
       chat.syncSendButton();
       return;
     }
@@ -381,12 +393,14 @@ export function mountConversation(chat) {
   chat.onSessionsRendered = () => chat.renderRecents();
 
   chat.renderWelcome = function() {
-    const chooseDefault = !loadDefaultAlias() && chat.catalog.aliases?.length && chat.openPreferences;
+    // A gone default is fixed in Preferences; with no default saved, the same dialog offers one.
+    const prefsLabel = !chat.openPreferences ? null : chat.defaultAliasProblem ? "Update Preferences"
+      : !loadDefaultAlias() && chat.catalog.aliases?.length ? "Choose a default alias" : null;
     chat.messagesEl.replaceChildren(el("div", { class: "chat-empty" },
       el("h2", { class: "chat-empty-title" }, "Start a conversation"),
-      chooseDefault && el("button", {
+      prefsLabel && el("button", {
         type: "button", class: "chat-empty-link", onclick: () => chat.openPreferences(),
-      }, "Choose a default alias")));
+      }, prefsLabel)));
     chat.renderRecents();
     chat.refreshInsights?.();
   };

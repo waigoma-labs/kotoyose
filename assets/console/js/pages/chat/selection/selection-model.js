@@ -284,8 +284,11 @@ export function unavailableDefaultSelection(base, catalog) {
   const presetIds = (catalog?.presets ?? []).map((preset) => preset.id ?? preset);
   const narrowest = presetIds.includes("read-only") ? "read-only" : "ask-all";
   const approval = base.approval && base.approval !== "full" ? base.approval : narrowest;
+  // Another alias's toolset, effort and connection are not the model's own defaults: they go with it.
+  const fromAlias = base.mode === SELECTION_MODE.ALIAS;
   return {
-    ...base, alias: null, mode: SELECTION_MODE.COMPOSE, approval, project: null,
+    ...base, alias: null, mode: SELECTION_MODE.COMPOSE, approval, project: null, toolset: null,
+    ...(fromAlias && { effort: null, connection: null }),
     folder: byName(catalog?.places, base.place)?.cwd ?? null,
   };
 }

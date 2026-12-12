@@ -211,6 +211,13 @@ test("an unavailable default alias leaves no alias, no Full approval and no fore
   assert.equal(safe.approval, "read-only");
   assert.equal(safe.folder, "/work");
   assert.equal(safe.project, null);
+  assert.equal(safe.toolset, null, "a toolset from the leftover alias does not carry over");
+  assert.equal(safe.effort, null);
+  assert.equal(safe.connection, null);
+  const ownModel = unavailableDefaultSelection({ ...initial(), effort: "high", connection: "local", toolset: "coding" }, catalog);
+  assert.equal(ownModel.effort, "high", "a plain model keeps its own effort and connection");
+  assert.equal(ownModel.connection, "local");
+  assert.equal(ownModel.toolset, null);
   const noReadOnly = { ...catalog, presets: [{ id: "ask-all" }, { id: "full" }] };
   assert.equal(unavailableDefaultSelection({ ...leftover, approval: null }, noReadOnly).approval, "ask-all");
   assert.equal(unavailableDefaultSelection({ ...leftover, approval: "edit-auto" }, catalog).approval, "edit-auto");

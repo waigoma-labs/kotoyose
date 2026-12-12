@@ -434,3 +434,60 @@ richTest("new → conversation keeps the textarea", async () => {
   stream.close();
   cleanup();
 });
+
+const headerModel = () => main.all("span").find((s) => s.className.includes("chat-header-model")).textContent;
+const prefsSave = async (value) => {
+  const dialog = await openPreferences();
+  dialog.all("select").find((node) => node.getAttribute("aria-label") === "Default alias").value = value;
+  await dialog.all("form")[0].fire("submit", { preventDefault() {} });
+  await flush();
+};
+
+richTest("saving Preferences with the alias still missing keeps Send blocked", async () => {
+  saveDefaultAlias("gone");
+  const cleanup = await startNewFromEarlier();
+  const textarea = main.all("textarea")[0];
+  textarea.value = "typed";
+  await textarea.fire("input");
+  await prefsSave("gone");
+  assert.equal(loadDefaultAlias(), "gone");
+  assert.ok(reasonText().startsWith('Default alias "gone"'));
+  assert.equal(sendButton().disabled, true);
+  assert.equal(textarea.value, "typed");
+  await prefsSave("");
+  assert.equal(reasonText(), "", "None ends the block");
+  assert.equal(sendButton().disabled, false);
+  cleanup();
+});
+
+richTest("the missing state names no model until the owner picks one", async () => {
+  saveDefaultAlias("gone");
+  const cleanup = await startNewFromEarlier();
+  assert.equal(chip("model").getAttribute("aria-label"), "Model: Choose model");
+  assert.equal(headerModel(), "Choose model");
+  assert.ok(main.all("button").some((b) => b.textContent === "Update Preferences"));
+  await chip("model").fire("click");
+  await main.all("button").find((b) => b.getAttribute("data-menu-item") != null && b.textContent.includes("Sonnet")).fire("click");
+  assert.equal(chip("model").getAttribute("aria-label"), "Model: Sonnet");
+  assert.equal(headerModel(), "Sonnet");
+  assert.equal(main.all("button").some((b) => b.textContent === "Update Preferences"), false);
+  cleanup();
+});
+
+richTest("Update Preferences opens the dialog in the missing state", async () => {
+  saveDefaultAlias("gone");
+  const cleanup = await startNewFromEarlier();
+  await main.all("button").find((b) => b.textContent === "Update Preferences").fire("click");
+  assert.ok(main.all("select").some((node) => node.getAttribute("aria-label") === "Default alias"));
+  cleanup();
+});
+
+richTest("a default alias whose own preset is Full opens with that preset and its folder", async () => {
+  saveDefaultAlias("wild");
+  const cleanup = await renderChat(main, { config, rest: [] });
+  await flush();
+  assert.equal(chip("approval").getAttribute("aria-label"), "Approval: Full");
+  assert.equal(chip("folder").getAttribute("aria-label"), "Folder: /work/wild · other");
+  assert.equal(reasonText(), "");
+  cleanup();
+});
