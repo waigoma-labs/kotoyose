@@ -21,6 +21,20 @@ test("mod-enter: only Ctrl+Enter or Cmd+Enter sends", () => {
   assert.equal(submits(enter({ metaKey: true }), SEND_KEY.MOD_ENTER), true);
 });
 
+test("Ctrl+Enter and Cmd+Enter also send under enter and auto (as before), unless the soft keyboard is open on auto", () => {
+  assert.equal(submits(enter({ ctrlKey: true }), SEND_KEY.ENTER, true), true);
+  assert.equal(submits(enter({ metaKey: true }), SEND_KEY.ENTER), true);
+  assert.equal(submits(enter({ ctrlKey: true }), SEND_KEY.AUTO, false), true);
+  assert.equal(submits(enter({ ctrlKey: true }), SEND_KEY.AUTO, true), false);
+});
+
+test("Alt+Enter never sends, for every setting", () => {
+  for (const sendKey of Object.values(SEND_KEY)) {
+    assert.equal(submits(enter({ altKey: true }), sendKey), false, sendKey);
+    assert.equal(submits(enter({ altKey: true, ctrlKey: true }), sendKey), false, sendKey);
+  }
+});
+
 test("Shift+Enter, composition, keyCode 229 and other keys never send, for every setting", () => {
   for (const sendKey of Object.values(SEND_KEY)) {
     assert.equal(submits(enter({ shiftKey: true, ctrlKey: true }), sendKey), false, sendKey);
@@ -36,6 +50,8 @@ test("softKeyboardVisible needs a coarse pointer and a shrunk visual viewport", 
   assert.equal(softKeyboardVisible(env(true, 800)), false, "coarse alone is a touch device with a keyboard attached");
   assert.equal(softKeyboardVisible(env(true, 500)), true);
   assert.equal(softKeyboardVisible(env(false, 500)), false);
+  assert.equal(softKeyboardVisible({ ...env(true, 300), visualViewport: { height: 300, scale: 3 } }), false, "pinch zoom is not the keyboard");
+  assert.equal(softKeyboardVisible({ ...env(true, 300), visualViewport: { height: 300, scale: 1 } }), true);
   assert.equal(softKeyboardVisible({ matchMedia: media(true), innerHeight: 800 }), false, "no visualViewport");
   assert.equal(softKeyboardVisible({}), false);
 });

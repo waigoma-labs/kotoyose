@@ -1,12 +1,11 @@
 // 入力欄の選択チップとポップオーバー。
-import { folderChipLabel } from "./selection/folder-model.js";
 import { folderPicker } from "./folder-picker.js";
 import { modelConnectionMemory, modelEffortMemory } from "./selection/model-efforts.js";
 import { emptyLine, menuGroup, menuRow, searchField } from "./selection-menu.js";
 import { api } from "../../core/api.js";
 import { el } from "../../core/dom.js";
 import { effortLabel } from "../../components/model-label.js";
-import { runSummary } from "./focus-summary.js";
+import { runSummaryParts } from "./focus-summary.js";
 import {
   clearAlias, allowedPresets, chipLabels, chooseAlias, chooseApproval, chooseModel, chooseModelConnection, chooseModelEffort,
   chooseToolset, connectionsAt, effectiveConnection, effortStepsFor, modelGroups, providerLabel, savedGroups,
@@ -176,7 +175,10 @@ export function mountSelectionRow(chat, onChange, { attach, send, onPopup = () =
   const left = el("div", { class: "chat-selection-left" }, attach, aliasTag);
   const right = el("div", { class: "chat-selection-right" });
   // Focus view folds the folder, toolset and approval chips behind Options; chat-focus.css shows these two there only.
-  const summary = el("span", { class: "chat-run-summary" });
+  // The alias part shows only where the alias chip itself is folded away (narrow screens).
+  const summaryAlias = el("span", { class: "chat-run-alias" });
+  const summaryRest = el("span", {});
+  const summary = el("span", { class: "chat-run-summary" }, summaryAlias, summaryRest);
   const optionsToggle = el("button", {
     type: "button", class: "chat-options-toggle", "aria-expanded": "false", title: "Folder, toolset and approval",
   }, "Options");
@@ -543,11 +545,12 @@ export function mountSelectionRow(chat, onChange, { attach, send, onPopup = () =
     chips.approval.classList.toggle("chat-approval-full", chat.selection.approval === "full");
     const labels = chipLabels(chat.selection, chat.catalog);
     chat.syncHeaderModel?.();
-    summary.textContent = runSummary(chat.selection, chat.catalog);
-    summary.setAttribute("title", summary.textContent);
+    const parts = runSummaryParts(chat.selection, chat.catalog);
+    summaryAlias.textContent = parts.alias ? `${parts.alias} · ` : "";
+    summaryRest.textContent = parts.rest;
+    summary.setAttribute("title", summaryAlias.textContent + parts.rest);
     const noPlace = !chat.selection.place;
-    const folderText = noPlace ? "Choose folder"
-      : labels.folder === "No folder" ? labels.place : `${folderChipLabel(labels.folder)} · ${labels.place}`;
+    const folderText = noPlace ? "Choose folder" : [labels.folderName, labels.place].filter(Boolean).join(" · ");
     for (const [key, chip] of Object.entries(chips)) {
       chip.disabled = Boolean(chat.loadingSelection || !PICKERS[key]);
       const label = key === "folder" ? folderText : labels[key];

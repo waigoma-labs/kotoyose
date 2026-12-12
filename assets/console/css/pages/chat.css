@@ -1540,7 +1540,7 @@ details.chat-tool-row > .chat-tool-summary:hover {
 .chat-preferences-group legend { padding: 0; margin-bottom: 4px; font-size: 13px; color: var(--text-2); }
 .chat-project-dialog .chat-preferences-choice { display: flex; align-items: center; gap: 8px; min-height: 32px; }
 .chat-preferences-choice input { width: 16px; height: 16px; flex: none; }
-.chat-send-key-choice { align-items: flex-start !important; }
+.chat-project-dialog .chat-send-key-choice { align-items: flex-start; }
 .chat-send-key-choice .hint { display: block; margin: 0; font-size: 12px; }
 .chat-sidebar-title { display: flex; flex: 1 1 100%; align-items: center; gap: 8px; min-width: 0; }
 .chat-sidebar-title .chat-drawer-toggle { margin-left: auto; }

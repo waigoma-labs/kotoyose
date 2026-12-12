@@ -1724,3 +1724,17 @@ composerTest("Options toggles data-options on the composer form with aria-expand
   assert.equal(toggle.getAttribute("aria-expanded"), "false");
   assert.equal(form.getAttribute("data-options"), null);
 });
+
+composerTest("with an alias selected and Options folded, its name stays visible (chip, summary and header line)", async () => {
+  await chip("model").fire("click");
+  await row("local-claude").fire("click");
+  await flush();
+  const form = main.all("form").at(-1);
+  assert.equal(form.getAttribute("data-options"), null, "Options is folded");
+  const summary = main.all("span").find((node) => node.className === "chat-run-summary");
+  assert.match(summary.textContent, /^local-claude · /);
+  const tag = main.all("span").find((node) => node.className === "chip chat-alias-tag");
+  assert.equal(tag.hidden, false, "the alias chip is not hidden by script; CSS keeps it on the bottom row");
+  const headerLine = main.all("span").find((node) => node.className === "chat-header-model");
+  assert.equal(headerLine.textContent, "local-claude");
+});

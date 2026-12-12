@@ -1,9 +1,12 @@
-import { folderChipLabel } from "./selection/folder-model.js";
 import { chipLabels } from "./selection/selection-model.js";
 
-/** The run summary shown while the other chips are folded: the folder as its chip names it, then the approval. */
+/** The run summary's parts: the alias in use (if any), then the folder as its chip names it and the approval. */
+export function runSummaryParts(sel, catalog) {
+  const { folderName, place, approval } = chipLabels(sel, catalog);
+  return { alias: sel?.alias ?? null, rest: [folderName ?? place, approval].join(" · ") };
+}
+
 export function runSummary(sel, catalog) {
-  const { folder, place, approval } = chipLabels(sel, catalog);
-  const where = folder === "No folder" ? place : folderChipLabel(folder);
-  return [where, approval].join(" · ");
+  const { alias, rest } = runSummaryParts(sel, catalog);
+  return alias ? `${alias} · ${rest}` : rest;
 }
