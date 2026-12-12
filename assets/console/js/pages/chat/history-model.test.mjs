@@ -8,6 +8,7 @@ import {
   displayTitle,
   filterSessions,
   historyRangeText,
+  labelTitle,
 } from "./history-model.js";
 import {
   HISTORY_KIND_KEY,
@@ -157,4 +158,12 @@ test("history_kind_defaults_to_mine_and_round_trips", () => {
   assert.ok(values.has(HISTORY_KIND_KEY));
   assert.equal(loadHistoryKind(storage), HISTORY_KIND.ALL);
   assert.equal(saveHistoryKind(HISTORY_KIND.AUTO, throwingStorage()), false);
+});
+
+test("labelTitle returns the registered label only for automated runs", () => {
+  const bot = item({ owners: ["briefing-bot"], title: '{"edition_label":"夕刊","x":1}' });
+  assert.equal(labelTitle(bot, RULES), "夕刊");
+  assert.equal(labelTitle(bot, EMPTY), null);
+  assert.equal(labelTitle(item({ owners: ["admin"], title: '{"edition_label":"夕刊"}' }), RULES), null);
+  assert.equal(labelTitle(item({ owners: ["briefing-bot"], title: "plain" }), RULES), null);
 });

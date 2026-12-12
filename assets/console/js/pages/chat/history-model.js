@@ -51,15 +51,19 @@ function defaultFormatTime(iso) {
   return `${pad(date.getMonth() + 1)}/${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }
 
+// The registered label of an automated run, or null when the title has none (custom titles win elsewhere).
+export function labelTitle(item, rules) {
+  if (classifySession(item, rules) !== "auto") return null;
+  return labelFrom(item.title, normalizeRules(rules).labelFields);
+}
+
 // Automated runs carry a short label inside the (truncated) JSON title; show it with the time.
 export function displayTitle(item, rules, { formatTime = defaultFormatTime } = {}) {
   if (item.custom_title) return item.custom_title;
-  const { labelFields } = normalizeRules(rules);
-  if (classifySession(item, rules) === "auto") {
-    const label = labelFrom(item.title, labelFields);
-    const time = label ? formatTime(item.last_seen_at) : "";
-    if (label && time) return `${label} · ${time}`;
-    if (label) return label;
+  const label = labelTitle(item, rules);
+  if (label) {
+    const time = formatTime(item.last_seen_at);
+    return time ? `${label} · ${time}` : label;
   }
   return item.title || item.conversation_key || "—";
 }
