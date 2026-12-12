@@ -13,7 +13,7 @@ import { TURN_EVENTS_STATE } from "./session-events.js";
 import { buildWakeStatusDivider, renderHistoricalTurn } from "./timeline.js";
 import { isCancelledTurn, partitionHistoryTurns } from "./turn-status.js";
 import { turnStore } from "./turn-store.js";
-import { displayTitle } from "./history-model.js";
+import { displayTitle, shortAge } from "./history-model.js";
 import { loadDefaultAlias, loadHistoryRules } from "./chat-preferences.js";
 import { timeLabel } from "../../core/format.js";
 
@@ -385,15 +385,16 @@ export function mountConversation(chat) {
     const rules = loadHistoryRules();
     const items = chat.conversationKey || chat.rewindDraft ? [] : chat.recentSessions?.(3) ?? [];
     const links = items.map((item) => ({
-      title: displayTitle(item, rules), time: item.last_seen_at ? timeLabel(item.last_seen_at) : "",
+      title: displayTitle(item, rules), time: shortAge(item.last_seen_at),
+      full: item.last_seen_at ? timeLabel(item.last_seen_at) : "",
       href: chatHref(item.conversation_key, { provider: item.provider, runtimeSessionId: item.runtime_session_id }),
     }));
-    const signature = JSON.stringify(links.map(({ href, title, time }) => [href, title, time]));
+    const signature = JSON.stringify(links.map(({ href, title, time, full }) => [href, title, time, full]));
     chat.recentsEl.hidden = !links.length;
     // Rebuilding identical links would drop a focused one.
     if (signature === recentsSignature) return;
     recentsSignature = signature;
-    chat.recentsEl.replaceChildren(...links.map(({ href, title, time }) => el("a", { class: "chat-recent", href },
+    chat.recentsEl.replaceChildren(...links.map(({ href, title, time, full }) => el("a", { class: "chat-recent", href, title: full ? `${title} · ${full}` : title },
       el("span", { class: "chat-recent-title" }, title),
       time && el("span", { class: "chat-recent-time" }, time))));
   };

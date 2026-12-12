@@ -1,4 +1,5 @@
 import { api } from "../../core/api.js";
+import { icon } from "../../components/icons.js";
 import { el, svgEl } from "../../core/dom.js";
 import { errorLine } from "../../components/states.js";
 import { mountSelectionRow } from "./composer-row.js";
@@ -28,7 +29,7 @@ function attachmentChip(chat, item, idx) {
 function buildAttachments(chat) {
   const list = el("div", { class: "chat-attachments", hidden: true });
   const fileInput = el("input", { type: "file", multiple: true, hidden: true, "aria-label": "Attach files" });
-  const button = el("button", { type: "button", class: "btn btn-sm chat-attach-btn", "aria-label": "Attach files", title: "Attach files" },
+  const button = el("button", { type: "button", class: "btn btn-sm chat-attach-btn", "aria-label": "Attach or add", title: "Attach or add" },
     svgEl("svg", { width: 14, height: 14, viewBox: "0 0 16 16", "aria-hidden": "true", stroke: "currentColor", "stroke-width": 1.8, "stroke-linecap": "round", fill: "none" },
       svgEl("path", { d: "M8 3V13" }),
       svgEl("path", { d: "M3 8H13" })));
@@ -84,7 +85,19 @@ function buildMessageInput(chat, addFiles) {
     const limit = Math.round((globalThis.innerHeight || 800) * 0.4);
     if (chat.textarea.scrollHeight) style.height = `${Math.min(chat.textarea.scrollHeight, limit)}px`;
   };
-  const sendBtn = el("button", { type: "submit", class: "btn btn-primary chat-send-btn" }, "↑");
+  const sendBtn = el("button", { type: "submit", class: "btn btn-primary chat-send-btn" });
+  // Console view shows the glyph; the focus view swaps it for the arrow icon (Stop keeps its square).
+  const arrow = icon("arrow-up");
+  let face = null;
+  const setFace = (glyph, className, disabled) => {
+    if (face !== glyph) {
+      face = glyph;
+      sendBtn.replaceChildren(el("span", { class: "chat-send-icon fx-icon" }, arrow), el("span", { class: "chat-send-glyph" }, glyph));
+    }
+    sendBtn.className = className;
+    sendBtn.disabled = disabled;
+  };
+  setFace("↑", "btn btn-primary chat-send-btn", false);
 
   // Why Send is blocked: a small tab on the box's top edge, so the box keeps its height.
   const reasonLine = el("p", { class: "chat-composer-tab", role: "status", hidden: true });
@@ -103,24 +116,18 @@ function buildMessageInput(chat, addFiles) {
     sendBtn.setAttribute("aria-label", action);
     sendBtn.setAttribute("title", action);
     if (chat.forking) {
-      sendBtn.textContent = "↑";
-      sendBtn.className = "btn btn-primary chat-send-btn";
-      sendBtn.disabled = true;
+      setFace("↑", "btn btn-primary chat-send-btn", true);
       return;
     }
     if (chat.isStreaming?.()) {
       const stopping = Boolean(chat.isStopping?.());
-      sendBtn.textContent = "■";
-      sendBtn.className = "btn btn-danger chat-send-btn";
-      sendBtn.disabled = stopping;
+      setFace("■", "btn btn-danger chat-send-btn", stopping);
       return;
     }
     const info = selectionInfo(chat);
     const blockedByImage = !info.supportsImages && chat.attachments.some((item) => item.kind === "image");
     const hasContent = Boolean(chat.textarea.value.trim() || chat.attachments.length);
-    sendBtn.textContent = "↑";
-    sendBtn.className = "btn btn-primary chat-send-btn";
-    sendBtn.disabled = Boolean(chat.deleting || chat.loadingSelection) || !chat.requestModel() || Boolean(reason) || !hasContent || blockedByImage || chat.forkBlockedReason != null;
+    setFace("↑", "btn btn-primary chat-send-btn", Boolean(chat.deleting || chat.loadingSelection) || !chat.requestModel() || Boolean(reason) || !hasContent || blockedByImage || chat.forkBlockedReason != null);
   };
 
   chat.textarea.addEventListener("input", () => {
@@ -232,7 +239,7 @@ export function mountComposer(chat) {
     }
     return saved;
   };
-  const { top, row } = mountSelectionRow(chat, choose, {
+  const { top, row, optionsToggle } = mountSelectionRow(chat, choose, {
     attach: attachments.button, send: sendBtn,
     onPopup: (open) => {
       chat.selectionPopupOpen = open;
@@ -247,6 +254,7 @@ export function mountComposer(chat) {
       attachments.fileInput,
       top,
       chat.textarea,
-      row));
+      row),
+    optionsToggle);
   wireComposerForm(chat, attachments.addFiles, sendBtn);
 }

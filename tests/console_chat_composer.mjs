@@ -1705,7 +1705,7 @@ composerTest("composition and keyCode 229 never send, whatever the setting", asy
 });
 
 composerTest("the run summary chip names the folder and approval and follows the selection", async () => {
-  const summary = () => main.all("span").find((node) => node.className === "chat-run-summary");
+  const summary = () => main.all("button").find((node) => node.className === "chat-options-toggle");
   assert.equal(summary().textContent, "custom · Ask all");
   await chip("approval").fire("click");
   await button("Read only").fire("click");
@@ -1732,10 +1732,10 @@ composerTest("with an alias selected and Options folded, its name stays visible 
   await flush();
   const form = main.all("form").at(-1);
   assert.equal(form.getAttribute("data-options"), null, "Options is folded");
-  const summary = main.all("span").find((node) => node.className === "chat-run-summary");
+  const summary = main.all("button").find((node) => node.className === "chat-options-toggle");
   assert.match(summary.textContent, /^local-claude · /);
   const tag = main.all("span").find((node) => node.className === "chip chat-alias-tag");
-  assert.equal(tag.hidden, false, "the alias chip is not hidden by script; CSS keeps it on the bottom row");
+  assert.equal(tag.hidden, false, "the alias chip is not hidden by script; CSS folds it away until Options opens");
   const headerLine = main.all("span").find((node) => node.className === "chat-header-model");
   assert.equal(headerLine.textContent, "local-claude");
 });

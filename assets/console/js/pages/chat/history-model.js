@@ -72,3 +72,20 @@ export function historyRangeText({ kind, shown, loaded, total }) {
   if (kind === HISTORY_KIND.ALL) return `${loaded} of ${total}`;
   return `${shown} shown · ${loaded} of ${total} loaded`;
 }
+
+const MINUTE = 60_000;
+const HOUR = 60 * MINUTE;
+const DAY = 24 * HOUR;
+
+// Compact age for list rows: "now", "5m", "23h", "1d", "5mo", "2y". Empty when the time is unreadable.
+export function shortAge(iso, now = Date.now()) {
+  const then = new Date(iso).getTime();
+  if (!iso || Number.isNaN(then)) return "";
+  const age = Math.max(0, now - then);
+  if (age < MINUTE) return "now";
+  if (age < HOUR) return `${Math.floor(age / MINUTE)}m`;
+  if (age < DAY) return `${Math.floor(age / HOUR)}h`;
+  if (age < 30 * DAY) return `${Math.floor(age / DAY)}d`;
+  if (age < 365 * DAY) return `${Math.min(11, Math.floor(age / (30 * DAY)))}mo`;
+  return `${Math.floor(age / (365 * DAY))}y`;
+}

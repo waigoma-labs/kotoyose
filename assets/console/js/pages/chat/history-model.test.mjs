@@ -9,6 +9,7 @@ import {
   filterSessions,
   historyRangeText,
   labelTitle,
+  shortAge,
 } from "./history-model.js";
 import {
   HISTORY_KIND_KEY,
@@ -166,4 +167,31 @@ test("labelTitle returns the registered label only for automated runs", () => {
   assert.equal(labelTitle(bot, EMPTY), null);
   assert.equal(labelTitle(item({ owners: ["admin"], title: '{"edition_label":"夕刊"}' }), RULES), null);
   assert.equal(labelTitle(item({ owners: ["briefing-bot"], title: "plain" }), RULES), null);
+});
+
+test("shortAge picks the largest unit at each boundary", () => {
+  const now = Date.UTC(2026, 11, 13, 12, 0, 0);
+  const ago = (ms) => new Date(now - ms).toISOString();
+  const MIN = 60_000, HOUR = 60 * MIN, DAY = 24 * HOUR;
+  assert.equal(shortAge(ago(0), now), "now");
+  assert.equal(shortAge(ago(59_999), now), "now");
+  assert.equal(shortAge(ago(MIN), now), "1m");
+  assert.equal(shortAge(ago(HOUR - 1), now), "59m");
+  assert.equal(shortAge(ago(HOUR), now), "1h");
+  assert.equal(shortAge(ago(23 * HOUR), now), "23h");
+  assert.equal(shortAge(ago(DAY - 1), now), "23h");
+  assert.equal(shortAge(ago(DAY), now), "1d");
+  assert.equal(shortAge(ago(29 * DAY), now), "29d");
+  assert.equal(shortAge(ago(30 * DAY), now), "1mo");
+  assert.equal(shortAge(ago(150 * DAY), now), "5mo");
+  assert.equal(shortAge(ago(359 * DAY), now), "11mo");
+  assert.equal(shortAge(ago(365 * DAY), now), "1y");
+  assert.equal(shortAge(ago(800 * DAY), now), "2y");
+});
+
+test("shortAge is empty for unreadable input and treats a future time as now", () => {
+  assert.equal(shortAge("not a date"), "");
+  assert.equal(shortAge(null), "");
+  assert.equal(shortAge(undefined), "");
+  assert.equal(shortAge(new Date(Date.now() + 5000).toISOString()), "now");
 });

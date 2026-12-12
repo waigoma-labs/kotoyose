@@ -1,12 +1,13 @@
 import { api } from "../../core/api.js";
 import { dot } from "../../components/badge.js";
+import { icon } from "../../components/icons.js";
 import { el, preservingFocus } from "../../core/dom.js";
 import { emptyState, errorLine } from "../../components/states.js";
 import { count, timeLabel } from "../../core/format.js";
 import { chatHash, enc, replaceChatHash } from "./helpers.js";
 import { mergeProvisionalSessions, sidebarLiveStatuses } from "./session-events.js";
 import {
-  CONSOLE_OWNER, displayTitle, filterSessions, historyRangeText, HISTORY_KIND, labelTitle,
+  CONSOLE_OWNER, displayTitle, filterSessions, historyRangeText, HISTORY_KIND, labelTitle, shortAge,
 } from "./history-model.js";
 import {
   loadDefaultAlias, loadHistoryKind, loadHistoryRules, loadSendKey, saveDefaultAlias, saveHistoryKind,
@@ -186,6 +187,7 @@ export function mountSidebar(chat) {
     if (chat.isAlive()) chat.renderSessionList();
   }
   // ── Left sidebar: sessions list ───────────────────────────────────────
+  const focusOn = () => Boolean(chat.isFocus?.());
   const newChatBtn = el("button", { type: "button", class: "btn btn-sm btn-primary" }, "+ New chat");
   const searchInput = el("input", {
     class: "input",
@@ -194,6 +196,8 @@ export function mountSidebar(chat) {
     placeholder: "Search chats…",
     "aria-label": "Search chats",
   });
+  const searchField = el("div", { class: "chat-search-field" },
+    el("span", { class: "fx-icon chat-search-icon" }, icon("search")), searchInput);
   const kindButtons = KIND_LABELS.map(([kind, label]) => el("button", {
     type: "button", class: "chat-history-kind", "data-kind": kind,
     "aria-pressed": String(kind === historyKind),
@@ -216,6 +220,10 @@ export function mountSidebar(chat) {
   }, label));
   const kindSwitch = el("div", { class: "chat-history-kinds", role: "group", "aria-label": "Kind of conversations" },
     kindButtons);
+  // The focus view swaps the wordy hint for one dim link row with the same show/hide condition.
+  const rulesRow = el("button", {
+    type: "button", class: "chat-rules-row", hidden: true, onclick: () => openPreferences(),
+  }, "Hide automated runs");
   const rulesHint = el("p", { class: "chat-history-hint", hidden: true },
     "Automated runs in this list? Choose them in ",
     el("button", { type: "button", class: "chat-history-hint-link", onclick: () => openPreferences() }, "Preferences"),
@@ -243,6 +251,7 @@ export function mountSidebar(chat) {
     });
     if (rangeLine.textContent !== rangeText) rangeLine.textContent = rangeText;
     rulesHint.hidden = !needsRulesHint();
+    rulesRow.hidden = rulesHint.hidden;
     if (!displaySessions.length && !projects.length) {
       listWrap.replaceChildren(emptyState(emptyText));
       appendLoadMore();
@@ -278,18 +287,22 @@ export function mountSidebar(chat) {
                 : `${agentBadge.count} background ${agentBadge.count === 1 ? "agent" : "agents"} running`,
             }, dot(agentBadge.tone === "attention" ? "warning" : "ring-positive"), String(agentBadge.count))
           : null;
+        const title = displayTitle(item, historyRules);
+        const age = shortAge(item.last_seen_at);
         const link = el("a", {
           class: "chat-session-item",
           href: chatHref(item),
           "aria-current": selected ? "true" : null,
+          // The focus view drops the meta line; the model and the full time stay one hover away.
+          title: [title, item.model, item.last_seen_at && timeLabel(item.last_seen_at)].filter(Boolean).join(" · "),
         },
         el("div", { class: "chat-session-head" },
           statusDot,
-          el("span", { class: item.title ? "chat-session-title" : "chat-session-title mono" },
-            displayTitle(item, historyRules)),
+          el("span", { class: item.title ? "chat-session-title" : "chat-session-title mono" }, title),
           agentCue,
           statusCue,
-          srStatus),
+          srStatus,
+          age && el("span", { class: "chat-session-age" }, age)),
         el("div", { class: "chat-session-meta small muted" },
           item.model || "—",
           // The registered label already carries the time.
@@ -329,9 +342,17 @@ export function mountSidebar(chat) {
   // Paging follows the unfiltered pages, so an all-automated first page can still be paged past.
   function appendLoadMore() {
     if (sessions.length >= sessionsTotal) return;
-    const btn = el("button", { type: "button", class: "btn btn-sm", disabled: loadingMore },
-      loadingMore ? "Loading…" : `Load more (${count(sessionsTotal - sessions.length)})`);
+    const remaining = count(sessionsTotal - sessions.length);
+    const btn = el("button", { type: "button", class: "btn btn-sm chat-sidebar-more", disabled: loadingMore },
+      loadingMore ? "Loading…" : focusOn() ? "Show more" : `Load more (${remaining})`);
+    // The range line is hidden in the focus view; its text rides on the button.
+    if (rangeLine.textContent) btn.setAttribute("title", `${rangeLine.textContent} · ${remaining} more`);
     btn.addEventListener("click", () => chat.loadSessions({ append: true }));
+    if (focusOn()) {
+      // The focus view puts it right after the last row, so it scrolls with the list.
+      listWrap.append(el("div", { class: "chat-sidebar-more-row" }, btn));
+      return;
+    }
     listFooter.append(btn);
     listFooter.hidden = false;
   }
@@ -449,7 +470,7 @@ export function mountSidebar(chat) {
     closeDialog?.();
     closeDialog = openChatPreferencesDialog(chat.main, {
       sessions, catalog: chat.catalog, rules: historyRules, sendKey: loadSendKey(),
-      defaultAlias: loadDefaultAlias(), trigger: preferences,
+      defaultAlias: loadDefaultAlias(), trigger: focusOn() ? gear : preferences,
       onSave: ({ rules, sendKey, defaultAlias }) => {
         if (defaultAlias !== undefined) saveDefaultAlias(defaultAlias);
         if (sendKey) {
@@ -470,14 +491,33 @@ export function mountSidebar(chat) {
   const preferences = el("button", {
     class: "btn btn-sm btn-ghost chat-preferences-open", type: "button", onclick: openPreferences,
   }, "Preferences…");
+  // The focus view's gear; "Preferences…" above is the console's.
+  const gear = el("button", {
+    type: "button", class: "chat-icon-btn chat-sidebar-gear", "aria-label": "Preferences", title: "Preferences",
+    onclick: () => {
+      drawer.close();
+      openPreferences();
+    },
+  }, icon("gear"));
+  // The focus view's Console and Details buttons are added here by the page.
+  const topControls = el("div", { class: "chat-sidebar-controls" });
+  const topRow = el("div", { class: "chat-sidebar-top" }, topControls, gear);
   const newProject = el("button", {
     class: "btn btn-sm", type: "button", disabled: true, onclick: () => editProject(null, newProject),
   }, "New project");
+  // Focus-only action rows: separate buttons, so the tab order follows the visual order. The console's stay as they were.
+  const focusNewChat = el("button", { type: "button", class: "chat-focus-action", onclick: () => startNewChat() },
+    icon("compose"), "New chat");
+  const focusNewProject = el("button", {
+    type: "button", class: "chat-focus-action", disabled: true, onclick: () => editProject(null, focusNewProject),
+  }, icon("folder-plus"), "New project");
   const sidebar = el("aside", { id: "chat-sidebar", class: "card chat-sidebar", "aria-label": "Conversations" },
     el("div", { class: "card-head chat-sidebar-head" },
+      topRow,
       el("div", { class: "chat-sidebar-title" }, el("h2", { class: "card-title" }, "Chats"), preferences, drawer.closeButton),
-      el("div", { class: "inline-form" }, newProject, newChatBtn)),
-    el("div", { class: "chat-sidebar-search" }, searchInput, kindSwitch, rulesHint),
+      el("div", { class: "inline-form" }, newProject, newChatBtn),
+      el("div", { class: "chat-focus-actions" }, focusNewChat, focusNewProject)),
+    el("div", { class: "chat-sidebar-search" }, searchField, kindSwitch, rulesHint, rulesRow),
     projectStatus, listWrap, rangeLine, listFooter);
   drawer.bind(sidebar, searchInput);
 
@@ -507,6 +547,7 @@ export function mountSidebar(chat) {
   async function loadProjects() {
     if (!chat.isAlive()) return;
     newProject.disabled = false;
+    focusNewProject.disabled = false;
     try {
       const result = await api.projects();
       if (!chat.isAlive()) return;
@@ -540,5 +581,12 @@ export function mountSidebar(chat) {
     });
   }
 
-  return { node: sidebar, startNewChat, drawerToggle: drawer.toggle, backdrop: drawer.backdrop, loadProjects, moveSession, setAgentSummaries, restore, cleanup };
+  // Wording that differs between the views (placeholder, footer button) follows the focus switch.
+  function syncFocus() {
+    searchInput.setAttribute("placeholder", focusOn() ? "Search" : "Search chats…");
+    if (chat.isAlive()) chat.renderSessionList();
+  }
+  searchInput.setAttribute("placeholder", "Search chats…");
+
+  return { node: sidebar, startNewChat, syncFocus, topControls, closeDrawer: drawer.close, drawerToggle: drawer.toggle, backdrop: drawer.backdrop, loadProjects, moveSession, setAgentSummaries, restore, cleanup };
 }

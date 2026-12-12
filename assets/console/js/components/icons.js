@@ -1,0 +1,33 @@
+// Small line icons for the focus view. Drawn here (24x24, stroke only) so no icon library is needed.
+import { svgEl } from "../core/dom.js";
+
+const SHAPES = {
+  compose: [["path", { d: "M12 4H6.5A2.5 2.5 0 0 0 4 6.5v11A2.5 2.5 0 0 0 6.5 20h11a2.5 2.5 0 0 0 2.5-2.5V12" }],
+    ["path", { d: "M17.5 3.5l3 3L12 15l-3.5.5L9 12z" }]],
+  "folder-plus": [["path", { d: "M3 7a2 2 0 0 1 2-2h4l2 2.5h8a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" }],
+    ["path", { d: "M12 10.5v5M9.5 13h5" }]],
+  search: [["circle", { cx: 11, cy: 11, r: 6.5 }], ["path", { d: "M16 16l4.5 4.5" }]],
+  gear: [["path", { d: "M19.03 10.46 L21.35 10.33 L21.35 13.67 L19.03 13.54 L18.06 15.88 L19.79 17.43 L17.43 19.79 L15.88 18.06 L13.54 19.03 L13.67 21.35 L10.33 21.35 L10.46 19.03 L8.12 18.06 L6.57 19.79 L4.21 17.43 L5.94 15.88 L4.97 13.54 L2.65 13.67 L2.65 10.33 L4.97 10.46 L5.94 8.12 L4.21 6.57 L6.57 4.21 L8.12 5.94 L10.46 4.97 L10.33 2.65 L13.67 2.65 L13.54 4.97 L15.88 5.94 L17.43 4.21 L19.79 6.57 L18.06 8.12Z" }], ["circle", { cx: 12, cy: 12, r: 3 }]],
+  "panel-right": [["rect", { x: 3.5, y: 4.5, width: 17, height: 15, rx: 2.5 }], ["path", { d: "M14.5 4.5v15" }]],
+  "panel-left": [["rect", { x: 3.5, y: 4.5, width: 17, height: 15, rx: 2.5 }], ["path", { d: "M9.5 4.5v15" }]],
+  console: [["rect", { x: 4, y: 4, width: 6.5, height: 6.5, rx: 1.5 }], ["rect", { x: 13.5, y: 4, width: 6.5, height: 6.5, rx: 1.5 }],
+    ["rect", { x: 4, y: 13.5, width: 6.5, height: 6.5, rx: 1.5 }], ["rect", { x: 13.5, y: 13.5, width: 6.5, height: 6.5, rx: 1.5 }]],
+  more: [["path", { d: "M5.5 12h.01M12 12h.01M18.5 12h.01" }]],
+  plus: [["path", { d: "M12 5v14M5 12h14" }]],
+  "chevron-down": [["path", { d: "M6 9.5l6 6 6-6" }]],
+  "arrow-up": [["path", { d: "M12 19V5M6 11l6-6 6 6" }]],
+  close: [["path", { d: "M6 6l12 12M18 6L6 18" }]],
+};
+
+export const ICON_NAMES = Object.freeze(Object.keys(SHAPES));
+
+/** An inline <svg> for `name`; it takes the surrounding text colour and is hidden from assistive tech. */
+export function icon(name, { size = 18 } = {}) {
+  const shapes = SHAPES[name];
+  if (!shapes) throw new Error(`Unknown icon: ${name}`);
+  return svgEl("svg", {
+    width: size, height: size, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor",
+    "stroke-width": 1.75, "stroke-linecap": "round", "stroke-linejoin": "round",
+    "aria-hidden": "true", focusable: "false", class: "icon",
+  }, shapes.map(([tag, props]) => svgEl(tag, props)));
+}

@@ -4,6 +4,7 @@
 import { stripNotices } from "./agent-notice.js";
 import { legacyHandoff } from "./handoff-divider-model.js";
 import { api } from "../../core/api.js";
+import { icon } from "../../components/icons.js";
 import { el } from "../../core/dom.js";
 import { errorLine, loadingState } from "../../components/states.js";
 import { mountAgentsPanel } from "./agents-panel.js";
@@ -134,16 +135,23 @@ export async function renderChat(main, { config, rest }) {
 
   // Focus view: only an attribute on <html> changes, so the composer and the running stream stay mounted.
   let focusOn = applyStoredFocusMode();
-  const focusToggle = el("button", {
-    type: "button", class: "btn btn-sm chat-focus-toggle",
+  function toggleFocus() {
+    focusOn = !focusOn;
+    setFocusMode(focusOn);
+    syncFocusToggle();
+    sidebar.syncFocus();
+    syncTabLock();
+    chat.syncTitle();
+  }
+  // The header button is the console's; the focus view has the icon in the sidebar's top row instead.
+  const focusToggle = el("button", { type: "button", class: "btn btn-sm chat-focus-toggle", onclick: toggleFocus });
+  const consoleButton = el("button", {
+    type: "button", class: "chat-icon-btn chat-console-button", "aria-label": "Console view", title: "Console view",
     onclick: () => {
-      focusOn = !focusOn;
-      setFocusMode(focusOn);
-      syncFocusToggle();
-      syncTabLock();
-      chat.syncTitle();
+      sidebar.closeDrawer();
+      toggleFocus();
     },
-  });
+  }, icon("console"));
   chat.isFocus = () => focusOn;
   function syncFocusToggle() {
     focusToggle.setAttribute("title", focusOn ? "Back to the full console" : "Show only the conversation");
@@ -153,24 +161,33 @@ export async function renderChat(main, { config, rest }) {
 
   // Narrow focus view only (chat-focus.css): the sidebar's "+ New chat" is behind the drawer there.
   const newChatButton = el("button", {
-    type: "button", class: "btn btn-sm chat-focus-new", onclick: () => sidebar.startNewChat(),
-  }, "New");
+    type: "button", class: "chat-icon-btn chat-focus-new", "aria-label": "New chat", title: "New chat",
+    onclick: () => sidebar.startNewChat(),
+  }, icon("compose"));
 
   const detailsToggle = el("button", {
-    type: "button", class: "btn btn-sm chat-details-toggle", "aria-expanded": "false", "aria-controls": TABLIST_ID,
-    onclick: () => setDetails(stage.getAttribute("data-details") === null),
-  }, "Details");
+    type: "button", class: "chat-icon-btn chat-details-toggle", "aria-expanded": "false", "aria-controls": TABLIST_ID,
+    "aria-label": "Details", title: "Details", hidden: true,
+    onclick: () => {
+      sidebar.closeDrawer();
+      setDetails(stage.getAttribute("data-details") === null);
+    },
+  }, icon("panel-right"));
+  sidebar.topControls.append(consoleButton, detailsToggle);
   // With focus on and Details closed the tab list is hidden, so the Chat panel must be the visible one.
   // The saved per-conversation tab is not touched; it comes back when Details opens or focus ends.
   function syncTabLock() {
     tabs.setLockedToChat(focusOn && stage.getAttribute("data-details") === null);
     scrollbar.measure(); // the gutter is measured while the Chat panel is visible
   }
-  // On a narrow focus view the header has no room for Details, so the ... menu offers it.
+  // On a narrow focus view the header has no room for these, so the ... menu offers them.
   chat.menuExtras = () => {
     if (!focusOn || !globalThis.matchMedia?.("(max-width: 640px)")?.matches) return [];
     const open = stage.getAttribute("data-details") !== null;
-    return [{ label: open ? "Hide details" : "Show details", action: () => setDetails(!open) }];
+    return [
+      ...(chat.conversationKey ? [{ label: "Details", action: () => setDetails(!open) }] : []),
+      { label: "Console view", action: toggleFocus },
+    ];
   };
   function setDetails(open) {
     if (open) stage.setAttribute("data-details", "");
@@ -185,7 +202,7 @@ export async function renderChat(main, { config, rest }) {
       el("div", { class: "chat-header-left" }, sidebar.drawerToggle,
         el("div", { class: "chat-header-main" }, chat.titleWrap, chat.headerModel), newChatButton, chat.settingsMeta),
       el("div", { class: "chat-header-right" },
-        chat.execLink, agentsPanel.toggle, chat.headerMenu, detailsToggle, focusToggle)),
+        chat.execLink, agentsPanel.toggle, chat.headerMenu, focusToggle)),
     tabs.tablist,
     chat.handoffBanner,
     chat.errorArea,
@@ -198,6 +215,7 @@ export async function renderChat(main, { config, rest }) {
   chat.syncStageMode = () => {
     if (!chat.conversationKey && !chat.rewindDraft) stage.setAttribute("data-new", "");
     else stage.removeAttribute("data-new");
+    detailsToggle.hidden = !chat.conversationKey;
     chat.renderRecents();
   };
 
@@ -219,6 +237,7 @@ export async function renderChat(main, { config, rest }) {
   chat.syncSendButton();
   chat.refreshInsights();
 
+  sidebar.syncFocus();
   sidebar.restore();
   const sessionsPromise = chat.loadSessions();
   const activeTurnsPromise = turnStore.syncActiveTurns();

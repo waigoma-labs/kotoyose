@@ -3,6 +3,7 @@ import { folderPicker } from "./folder-picker.js";
 import { modelConnectionMemory, modelEffortMemory } from "./selection/model-efforts.js";
 import { emptyLine, menuGroup, menuRow, searchField } from "./selection-menu.js";
 import { api } from "../../core/api.js";
+import { icon } from "../../components/icons.js";
 import { el } from "../../core/dom.js";
 import { effortLabel } from "../../components/model-label.js";
 import { runSummaryParts } from "./focus-summary.js";
@@ -174,14 +175,13 @@ export function mountSelectionRow(chat, onChange, { attach, send, onPopup = () =
   }, "×"));
   const left = el("div", { class: "chat-selection-left" }, attach, aliasTag);
   const right = el("div", { class: "chat-selection-right" });
-  // Focus view folds the folder, toolset and approval chips behind Options; chat-focus.css shows these two there only.
-  // The alias part shows only where the alias chip itself is folded away (narrow screens).
+  // Focus view folds the alias, folder, toolset and approval chips behind this button, which sits under the box and
+  // says what a message would run with (chat-focus.css shows it there only).
   const summaryAlias = el("span", { class: "chat-run-alias" });
   const summaryRest = el("span", {});
-  const summary = el("span", { class: "chat-run-summary" }, summaryAlias, summaryRest);
   const optionsToggle = el("button", {
     type: "button", class: "chat-options-toggle", "aria-expanded": "false", title: "Folder, toolset and approval",
-  }, "Options");
+  }, summaryAlias, summaryRest, el("span", { class: "chat-options-chevron" }, icon("chevron-down", { size: 14 })));
   optionsToggle.addEventListener("click", () => {
     const open = optionsToggle.getAttribute("aria-expanded") !== "true";
     close();
@@ -190,7 +190,7 @@ export function mountSelectionRow(chat, onChange, { attach, send, onPopup = () =
     if (open) form?.setAttribute("data-options", "");
     else form?.removeAttribute("data-options");
   });
-  row.append(left, right, summary, optionsToggle);
+  row.append(left, right);
   chat.modelEfforts = modelEffortMemory();
   chat.modelConnections = modelConnectionMemory();
   // Each place's recent folders are kept between openings of the folder popup; the Children are asked again on
@@ -547,17 +547,19 @@ export function mountSelectionRow(chat, onChange, { attach, send, onPopup = () =
     if (chat.defaultAliasProblem) labels.model = "Choose model";
     chat.syncHeaderModel?.();
     const parts = runSummaryParts(chat.selection, chat.catalog);
-    summaryAlias.textContent = parts.alias ? `${parts.alias} · ` : "";
+    summaryAlias.textContent = parts.alias && parts.rest ? `${parts.alias} · ` : parts.alias ?? "";
     // The approval part carries the chip's warning look when it is Full; the text still says so.
     const approvalTail = ` · ${labels.approval}`;
+    const approval = el("span", { class: "chat-run-approval" + (chat.selection.approval === "full" ? " chat-approval-full" : "") },
+      labels.approval);
     if (parts.rest.endsWith(approvalTail)) {
-      summaryRest.replaceChildren(parts.rest.slice(0, -labels.approval.length),
-        el("span", { class: "chat-run-approval" + (chat.selection.approval === "full" ? " chat-approval-full" : "") },
-          labels.approval));
+      summaryRest.replaceChildren(parts.rest.slice(0, -labels.approval.length), approval);
+    } else if (parts.rest === labels.approval) {
+      summaryRest.replaceChildren(approval);
     } else {
       summaryRest.textContent = parts.rest;
     }
-    summary.setAttribute("title", summaryAlias.textContent + parts.rest);
+    optionsToggle.setAttribute("title", `Folder, toolset and approval: ${summaryAlias.textContent}${parts.rest}`);
     const noPlace = !chat.selection.place;
     const folderText = noPlace ? "Choose folder" : [labels.folderName, labels.place].filter(Boolean).join(" · ");
     for (const [key, chip] of Object.entries(chips)) {
@@ -572,5 +574,5 @@ export function mountSelectionRow(chat, onChange, { attach, send, onPopup = () =
       chip.classList.toggle("is-from-alias", mode === "alias" && key !== "folder");
     }
   };
-  return { top, row };
+  return { top, row, optionsToggle };
 }
