@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { installFakeDom, flush } from "./support/fake-dom.mjs";
 import { api } from "../assets/console/js/core/api.js";
 import { mixedSessions, pageOf } from "./support/chat-sessions-fixture.mjs";
-import { mountSidebar } from "../assets/console/js/pages/chat/sidebar.js";
+import { mountSidebar, resetSidebarStateForTest } from "../assets/console/js/pages/chat/sidebar.js";
 import {
   HISTORY_KIND_KEY, HISTORY_RULES_KEY, loadHistoryRules,
 } from "../assets/console/js/pages/chat/chat-preferences.js";
@@ -23,6 +23,7 @@ function memoryStorage(seed = {}) {
 }
 
 async function setup(t, { rules = withBot, kind, sessions = mixedSessions() } = {}) {
+  resetSidebarStateForTest();
   globalThis.localStorage = memoryStorage({
     ...(rules && { [HISTORY_RULES_KEY]: JSON.stringify(rules) }),
     ...(kind && { [HISTORY_KIND_KEY]: kind }),
@@ -68,6 +69,25 @@ test("kind switch does not refetch", async (t) => {
   assert.equal(globalThis.localStorage.getItem(HISTORY_KIND_KEY), "auto");
   assert.ok(rows(node).length > 0);
   assert.equal(kindButton(node, "Mine").getAttribute("aria-pressed"), "false");
+});
+
+test("stale search response is ignored", async (t) => {
+  const { node } = await setup(t, { rules: null });
+  const pending = new Map();
+  api.sessions = (limit, offset, { q }) => new Promise((resolve) => pending.set(q, () => resolve(
+    { items: [{ conversation_key: `chat:${q}`, title: `result ${q}`, owners: ["admin"] }], total: 1 })));
+  const input = node.all("input").find((i) => i.getAttribute("aria-label") === "Search chats");
+  input.value = "a";
+  await input.fire("input");
+  await wait(250);
+  input.value = "b";
+  await input.fire("input");
+  await wait(250);
+  pending.get("b")();
+  await flush();
+  pending.get("a")();
+  await flush();
+  assert.deepEqual(rows(node).map((row) => row.all("span")[0].textContent), ["result b"]);
 });
 
 test("range line is shown for a filtered kind and hidden for All once everything is loaded", async (t) => {
@@ -148,24 +168,4 @@ test("range line text is not rewritten when unchanged", async (t) => {
   });
   chat.renderSessionList();
   assert.equal(writes, 0);
-});
-
-// Keep last: the search query is module state in sidebar.js and would filter later tests.
-test("stale search response is ignored", async (t) => {
-  const { node } = await setup(t, { rules: null });
-  const pending = new Map();
-  api.sessions = (limit, offset, { q }) => new Promise((resolve) => pending.set(q, () => resolve(
-    { items: [{ conversation_key: `chat:${q}`, title: `result ${q}`, owners: ["admin"] }], total: 1 })));
-  const input = node.all("input").find((i) => i.getAttribute("aria-label") === "Search chats");
-  input.value = "a";
-  await input.fire("input");
-  await wait(250);
-  input.value = "b";
-  await input.fire("input");
-  await wait(250);
-  pending.get("b")();
-  await flush();
-  pending.get("a")();
-  await flush();
-  assert.deepEqual(rows(node).map((row) => row.all("span")[0].textContent), ["result b"]);
 });

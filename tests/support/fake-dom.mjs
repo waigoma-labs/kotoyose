@@ -230,8 +230,10 @@ export class FakeElement {
 export function installFakeDom({ window = {} } = {}) {
   const listeners = {};
   const body = new FakeElement("body");
+  const documentElement = new FakeElement("html");
   const document = {
     body,
+    documentElement,
     activeElement: null,
     createElement: (tag) => new FakeElement(tag),
     createElementNS: (_ns, tag) => new FakeElement(tag),

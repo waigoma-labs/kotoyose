@@ -27,7 +27,7 @@ export function mountConversation(chat) {
     else parentLink.removeAttribute("href");
   };
   chat.settingsMeta = el("div", { class: "chips chat-header-settings", hidden: true });
-  chat.execLink = el("a", { class: "btn btn-sm", hidden: true, href: "#/executions" }, "Executions");
+  chat.execLink = el("a", { class: "btn btn-sm chat-exec-link", hidden: true, href: "#/executions" }, "Executions");
   chat.deleting = false;
 
   // Fork / Handoff banner

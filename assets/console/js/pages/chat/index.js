@@ -9,6 +9,7 @@ import { errorLine, loadingState } from "../../components/states.js";
 import { mountAgentsPanel } from "./agents-panel.js";
 import { createAgentsSync } from "./agents-sync.js";
 import { mountContextPanel } from "./context-panel.js";
+import { applyStoredFocusMode, clearFocusAttribute, setFocusMode, trackScrollbarWidth } from "./focus-mode.js";
 import { parseRoute, preferredModel } from "./helpers.js";
 import { mountSidebar } from "./sidebar.js";
 import { mountComposer } from "./composer.js";
@@ -129,10 +130,41 @@ export async function renderChat(main, { config, rest }) {
     chat.refreshInsights();
   };
 
+  // Focus view: only an attribute on <html> changes, so the composer and the running stream stay mounted.
+  let focusOn = applyStoredFocusMode();
+  const focusToggle = el("button", {
+    type: "button", class: "btn btn-sm chat-focus-toggle", "aria-pressed": "false",
+    onclick: () => {
+      focusOn = !focusOn;
+      setFocusMode(focusOn);
+      syncFocusToggle();
+      scrollbar.measure(); // the gutter is reserved only in focus
+    },
+  });
+  function syncFocusToggle() {
+    focusToggle.setAttribute("aria-pressed", String(focusOn));
+    focusToggle.setAttribute("title", focusOn ? "Back to the full console" : "Hide the console navigation");
+    focusToggle.textContent = focusOn ? "Console" : "Focus";
+  }
+  syncFocusToggle();
+
+  const detailsToggle = el("button", {
+    type: "button", class: "btn btn-sm chat-details-toggle", "aria-expanded": "false",
+    onclick: () => setDetails(stage.getAttribute("data-details") === null),
+  }, "Details");
+  // Closing the details hides the Trajectory and Context tabs, so leave them for the conversation.
+  function setDetails(open) {
+    if (open) stage.setAttribute("data-details", "");
+    else stage.removeAttribute("data-details");
+    detailsToggle.setAttribute("aria-expanded", String(open));
+    if (!open && tabs.activeTab() !== "chat") tabs.select("chat");
+  }
+
   const stage = el("section", { class: "card chat-stage", "aria-label": "Active conversation" },
     el("header", { class: "card-head chat-header" },
       el("div", { class: "chat-header-left" }, sidebar.drawerToggle, chat.titleWrap, chat.settingsMeta),
-      el("div", { class: "chat-header-right" }, chat.execLink, agentsPanel.toggle, chat.headerMenu)),
+      el("div", { class: "chat-header-right" },
+        chat.execLink, agentsPanel.toggle, chat.headerMenu, detailsToggle, focusToggle)),
     tabs.tablist,
     chat.handoffBanner,
     chat.errorArea,
@@ -147,7 +179,9 @@ export async function renderChat(main, { config, rest }) {
     agentsPanel.backdrop,
     agentsPanel.node);
   agentsPanel.bindLayout(layout);
+  const scrollbar = trackScrollbarWidth(chat.messagesEl, stage);
   main.replaceChildren(layout);
+  scrollbar.measure();
   turnStore.setOpenConversation(chat.conversationKey);
   tabs.restore(chat.conversationKey);
   chat.syncSelectionRow();
@@ -335,6 +369,8 @@ export async function renderChat(main, { config, rest }) {
     chat.conversationCleanup?.();
     chat.closeSelectionPopup?.();
     chat.streamCleanup?.();
+    clearFocusAttribute();
+    scrollbar.stop();
     turnStore.setOpenConversation(null);
   };
 }
