@@ -5,9 +5,11 @@ import { emptyState, errorLine } from "../../components/states.js";
 import { count, timeLabel } from "../../core/format.js";
 import { chatHash, enc, replaceChatHash } from "./helpers.js";
 import { mergeProvisionalSessions, sidebarLiveStatuses } from "./session-events.js";
-import { displayTitle, filterSessions, historyRangeText, HISTORY_KIND } from "./history-model.js";
 import {
-  loadHistoryKind, loadHistoryRules, saveHistoryKind, saveHistoryRules,
+  CONSOLE_OWNER, displayTitle, filterSessions, historyRangeText, HISTORY_KIND, labelTitle,
+} from "./history-model.js";
+import {
+  hasStoredHistoryRules, loadHistoryKind, loadHistoryRules, saveHistoryKind, saveHistoryRules,
 } from "./chat-preferences.js";
 import { openChatPreferencesDialog } from "./chat-preferences-dialog.js";
 import { panelBadge } from "./agents-model.js";
@@ -145,6 +147,7 @@ export function mountSidebar(chat) {
   let sidebarFetchSeq = 0;
   let historyKind = loadHistoryKind();
   let historyRules = loadHistoryRules();
+  let hasSavedRules = hasStoredHistoryRules();
   let searchTimer = null;
 
   function agentBadgesEqual(a, b) {
@@ -190,6 +193,10 @@ export function mountSidebar(chat) {
   }, label));
   const kindSwitch = el("div", { class: "chat-history-kinds", role: "group", "aria-label": "Kind of conversations" },
     kindButtons);
+  const rulesHint = el("p", { class: "chat-history-hint", hidden: true },
+    "Automated runs in this list? Choose them in ",
+    el("button", { type: "button", class: "chat-history-hint-link", onclick: () => openPreferences() }, "Preferences"),
+    ".");
   const rangeLine = el("p", { class: "chat-history-range", role: "status", hidden: true });
   const listWrap = el("div", { class: "chat-sidebar-list" });
   const listFooter = el("div", { class: "chat-sidebar-foot", hidden: true });
@@ -207,9 +214,12 @@ export function mountSidebar(chat) {
       : sidebarQuery.trim() ? `No matches for "${sidebarQuery.trim()}".` : "No conversations yet.";
     const showRange = historyKind !== HISTORY_KIND.ALL || sessions.length < sessionsTotal;
     rangeLine.hidden = !showRange;
-    rangeLine.textContent = showRange ? historyRangeText({
+    // Rewriting identical text would make the status region announce it again.
+    const rangeText = showRange ? historyRangeText({
       kind: historyKind, shown: displaySessions.length, loaded: sessions.length, total: sessionsTotal,
     }) : "";
+    if (rangeLine.textContent !== rangeText) rangeLine.textContent = rangeText;
+    rulesHint.hidden = !needsRulesHint();
     if (!displaySessions.length && !projects.length) {
       listWrap.replaceChildren(emptyState(emptyText));
       appendLoadMore();
@@ -259,7 +269,9 @@ export function mountSidebar(chat) {
           srStatus),
         el("div", { class: "chat-session-meta small muted" },
           item.model || "—",
-          item.last_seen_at ? ` · ${timeLabel(item.last_seen_at)}` : ""));
+          // The registered label already carries the time.
+          item.last_seen_at && !(!item.custom_title && labelTitle(item, historyRules))
+            ? ` · ${timeLabel(item.last_seen_at)}` : ""));
         link.addEventListener("click", () => {
           cachedSidebarScrollTop = listWrap.scrollTop;
           drawer.close();
@@ -284,6 +296,12 @@ export function mountSidebar(chat) {
     listWrap.scrollTop = scrollTop;
     chat.onSessionsRendered?.();
   };
+
+  // Without saved rules every automated run lands in Mine, so point at Preferences once owners show up.
+  function needsRulesHint() {
+    if (hasSavedRules) return false;
+    return sessions.some((item) => Array.isArray(item.owners) && item.owners.some((owner) => owner !== CONSOLE_OWNER));
+  }
 
   // Paging follows the unfiltered pages, so an all-automated first page can still be paged past.
   function appendLoadMore() {
@@ -355,28 +373,28 @@ export function mountSidebar(chat) {
     if (chat.isAlive()) chat.renderSessionList();
   });
 
+  function openPreferences() {
+    closeDialog?.();
+    closeDialog = openChatPreferencesDialog(chat.main, {
+      sessions, catalog: chat.catalog, rules: historyRules, defaultAlias: null, trigger: preferences,
+      onSave: ({ rules }) => {
+        historyRules = rules;
+        hasSavedRules = saveHistoryRules(rules) || hasSavedRules;
+        if (chat.isAlive()) chat.renderSessionList();
+      },
+    });
+  }
   const preferences = el("button", {
-    class: "btn btn-sm btn-ghost chat-preferences-open", type: "button",
-    onclick: () => {
-      closeDialog?.();
-      closeDialog = openChatPreferencesDialog(chat.main, {
-        sessions, catalog: chat.catalog, rules: historyRules, defaultAlias: null, trigger: preferences,
-        onSave: ({ rules }) => {
-          historyRules = rules;
-          saveHistoryRules(rules);
-          if (chat.isAlive()) chat.renderSessionList();
-        },
-      });
-    },
+    class: "btn btn-sm btn-ghost chat-preferences-open", type: "button", onclick: openPreferences,
   }, "Preferences…");
   const newProject = el("button", {
     class: "btn btn-sm", type: "button", disabled: true, onclick: () => editProject(null, newProject),
   }, "New project");
   const sidebar = el("aside", { id: "chat-sidebar", class: "card chat-sidebar", "aria-label": "Conversations" },
     el("div", { class: "card-head chat-sidebar-head" },
-      el("div", { class: "chat-sidebar-title" }, el("h2", { class: "card-title" }, "Chats"), preferences),
-      el("div", { class: "inline-form" }, newProject, newChatBtn), drawer.closeButton),
-    el("div", { class: "chat-sidebar-search" }, searchInput, kindSwitch),
+      el("div", { class: "chat-sidebar-title" }, el("h2", { class: "card-title" }, "Chats"), preferences, drawer.closeButton),
+      el("div", { class: "inline-form" }, newProject, newChatBtn)),
+    el("div", { class: "chat-sidebar-search" }, searchInput, kindSwitch, rulesHint),
     projectStatus, listWrap, rangeLine, listFooter);
   drawer.bind(sidebar, searchInput);
 

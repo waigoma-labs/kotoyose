@@ -81,25 +81,6 @@ test("range line is shown for a filtered kind and hidden for All once everything
   assert.equal(range.textContent, "3 shown · 3 of 3 loaded");
 });
 
-test("stale search response is ignored", async (t) => {
-  const { node } = await setup(t, { rules: null });
-  const pending = new Map();
-  api.sessions = (limit, offset, { q }) => new Promise((resolve) => pending.set(q, () => resolve(
-    { items: [{ conversation_key: `chat:${q}`, title: `result ${q}`, owners: ["admin"] }], total: 1 })));
-  const input = node.all("input").find((i) => i.getAttribute("aria-label") === "Search chats");
-  input.value = "a";
-  await input.fire("input");
-  await wait(250);
-  input.value = "b";
-  await input.fire("input");
-  await wait(250);
-  pending.get("b")();
-  await flush();
-  pending.get("a")();
-  await flush();
-  assert.deepEqual(rows(node).map((row) => row.all("span")[0].textContent), ["result b"]);
-});
-
 test("automated rows show the registered label", async (t) => {
   const { node } = await setup(t, { kind: "auto" });
   assert.match(rows(node)[0].textContent, /^夕刊 · \d\d\/\d\d \d\d:\d\d/);
@@ -125,4 +106,66 @@ test("recentSessions returns the first own conversations", async (t) => {
   const { chat } = await setup(t, { rules: null });
   assert.equal(chat.recentSessions(3).length, 3);
   assert.ok(chat.recentSessions(3).every((item) => item.owners.includes("briefing-bot")));
+});
+
+test("recentSessions drops automated-only sessions and keeps mixed ones", async (t) => {
+  const all = mixedSessions();
+  const { chat } = await setup(t, { sessions: [...all.slice(0, 3), all.find((i) => i.conversation_key === "chat:mixed")] });
+  const recent = chat.recentSessions(10);
+  assert.ok(recent.length > 0);
+  assert.ok(!recent.some((item) => item.owners.length === 1 && item.owners[0] === "briefing-bot"));
+  assert.ok(recent.some((item) => item.conversation_key === "chat:mixed"));
+});
+
+test("rules hint shows only without saved rules and when other owners are loaded", async (t) => {
+  const hint = (node) => node.all("p").find((p) => p.className.includes("chat-history-hint"));
+  const open = await setup(t, { rules: null });
+  assert.equal(hint(open.node).hidden, false);
+  assert.match(hint(open.node).textContent, /^Automated runs in this list\? Choose them in Preferences\.$/);
+  await named(hint(open.node), "button", "Preferences").click();
+  assert.equal(document.body.all("dialog").length, 1);
+  document.body.all("dialog")[0].remove();
+  const saved = await setup(t);
+  assert.equal(hint(saved.node).hidden, true);
+  const mine = mixedSessions().filter((item) => item.owners.every((o) => o === "admin"));
+  const own = await setup(t, { rules: null, sessions: mine });
+  assert.equal(hint(own.node).hidden, true);
+});
+
+test("registered label rows drop the time from the meta line", async (t) => {
+  const { node } = await setup(t, { kind: "auto" });
+  const meta = rows(node)[0].all("div").find((d) => d.className.includes("chat-session-meta"));
+  assert.equal(meta.textContent, "secretary-briefing");
+});
+
+test("range line text is not rewritten when unchanged", async (t) => {
+  const { chat, node } = await setup(t, { kind: "auto" });
+  const range = node.all("p").find((p) => p.className.includes("chat-history-range"));
+  let writes = 0;
+  let text = range.textContent;
+  Object.defineProperty(range, "textContent", {
+    get: () => text, set: (value) => { writes += 1; text = value; },
+  });
+  chat.renderSessionList();
+  assert.equal(writes, 0);
+});
+
+// Keep last: the search query is module state in sidebar.js and would filter later tests.
+test("stale search response is ignored", async (t) => {
+  const { node } = await setup(t, { rules: null });
+  const pending = new Map();
+  api.sessions = (limit, offset, { q }) => new Promise((resolve) => pending.set(q, () => resolve(
+    { items: [{ conversation_key: `chat:${q}`, title: `result ${q}`, owners: ["admin"] }], total: 1 })));
+  const input = node.all("input").find((i) => i.getAttribute("aria-label") === "Search chats");
+  input.value = "a";
+  await input.fire("input");
+  await wait(250);
+  input.value = "b";
+  await input.fire("input");
+  await wait(250);
+  pending.get("b")();
+  await flush();
+  pending.get("a")();
+  await flush();
+  assert.deepEqual(rows(node).map((row) => row.all("span")[0].textContent), ["result b"]);
 });

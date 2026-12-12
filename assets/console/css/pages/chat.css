@@ -1510,7 +1510,7 @@ details.chat-tool-row > .chat-tool-summary:hover {
 }
 .chat-history-kind {
   flex: 1;
-  min-height: 32px;
+  min-height: 36px;
   padding: 0 8px;
   font: inherit;
   font-size: 13px;
@@ -1523,7 +1523,7 @@ details.chat-tool-row > .chat-tool-summary:hover {
 .chat-history-kind:hover { color: var(--text); }
 .chat-history-kind[aria-pressed="true"] { color: var(--text); background: var(--raised); font-weight: 600; }
 .chat-history-kind:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
-@media (pointer: coarse) { .chat-history-kind { min-height: 40px; } }
+@media (pointer: coarse) { .chat-history-kind { min-height: 44px; } }
 .chat-history-range {
   flex: none;
   margin: 0;
@@ -1533,11 +1533,21 @@ details.chat-tool-row > .chat-tool-summary:hover {
   border-top: 1px solid var(--hairline-soft);
 }
 .chat-history-range[hidden] { display: none; }
-.chat-preferences-section h3 { font-size: 14px; }
+.chat-preferences-section h3 { margin: 0; font-size: 14px; }
+.chat-preferences-form .btn { min-width: 88px; text-align: center; justify-content: center; }
+@media (pointer: coarse) { .chat-project-dialog .chat-preferences-choice { min-height: 44px; } }
 .chat-preferences-group { display: grid; gap: 4px; margin: 0; padding: 0; border: 0; }
 .chat-preferences-group legend { padding: 0; margin-bottom: 4px; font-size: 13px; color: var(--text-2); }
 .chat-project-dialog .chat-preferences-choice { display: flex; align-items: center; gap: 8px; min-height: 32px; }
 .chat-preferences-choice input { width: 16px; height: 16px; }
-.chat-sidebar-title { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.chat-sidebar-title { display: flex; flex: 1 1 100%; align-items: center; gap: 8px; min-width: 0; }
+.chat-sidebar-title .chat-drawer-toggle { margin-left: auto; }
 .chat-preferences-open { color: var(--text-2); border-color: transparent; background: transparent; }
 .chat-preferences-open:hover { color: var(--text); }
+.chat-history-hint { margin: 8px 0 0; font-size: 12px; color: var(--text-3); }
+.chat-history-hint[hidden] { display: none; }
+.chat-history-hint-link {
+  padding: 0; font: inherit; color: var(--accent); background: none; border: 0;
+  text-decoration: underline; cursor: pointer;
+}
+@media (pointer: coarse) { .chat-history-hint-link { min-height: 44px; padding-inline: 4px; } }

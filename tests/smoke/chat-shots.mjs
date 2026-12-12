@@ -1,4 +1,4 @@
-// node tests/smoke/chat-shots.mjs <label> [--focus] [--rules <json>] [--kind mine|auto|all] [--out <dir>]
+// node tests/smoke/chat-shots.mjs <label> [--focus] [--rules <json>] [--kind mine|auto|all] [--extras] [--out <dir>]
 import { execFileSync } from "node:child_process";
 import { mkdir, readFile, stat } from "node:fs/promises";
 import { createRequire } from "node:module";
@@ -9,11 +9,11 @@ import { FIXTURE_OWNERS, mixedSessions, pageOf } from "../support/chat-sessions-
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const { positionals, values } = parseArgs({
-  allowPositionals: true, options: { focus: { type: "boolean" }, out: { type: "string" }, rules: { type: "string" }, kind: { type: "string" } },
+  allowPositionals: true, options: { focus: { type: "boolean" }, out: { type: "string" }, rules: { type: "string" }, kind: { type: "string" }, extras: { type: "boolean" } },
 });
 const [label] = positionals;
 if (positionals.length !== 1 || !label || label.includes("/") || [".", ".."].includes(label)) {
-  throw new Error("Usage: node tests/smoke/chat-shots.mjs <label> [--focus] [--out <dir>]");
+  throw new Error("Usage: node tests/smoke/chat-shots.mjs <label> [--focus] [--rules <json>] [--kind mine|auto|all] [--extras] [--out <dir>]");
 }
 const out = values.out ? resolve(values.out) : join(repo, "target/chat-shots", label);
 await mkdir(out, { recursive: true });
@@ -173,6 +173,31 @@ try {
         throw new Error(`failed while producing ${file}: ${error.message}`, { cause: error });
       }
     }
+  }
+  if (values.extras) {
+    const shoot = async (file, viewport, hash, act) => {
+      const page = await browser.newPage({ viewport });
+      try {
+        await page.route("**/*", intercept);
+        if (values.rules) await page.addInitScript((rules) => localStorage.setItem("kotoyose.chat.historyRules", rules), values.rules);
+        if (values.kind) await page.addInitScript((kind) => localStorage.setItem("kotoyose.chat.historyKind", kind), values.kind);
+        if (values.focus) await page.addInitScript(() => localStorage.setItem("kotoyose.chat.focus", "1"));
+        await page.goto(origin + "/admin/ui" + hash, { waitUntil: "networkidle" });
+        await page.locator(SEND_BUTTON).first().waitFor();
+        await act(page);
+        await page.screenshot({ path: join(out, file) });
+      } finally {
+        await page.close();
+      }
+    };
+    await shoot("360-drawer.png", { width: 360, height: 780 }, "#/chat", async (page) => {
+      await page.getByRole("button", { name: "Toggle chats" }).click();
+      await page.locator(".chat-history-kinds").waitFor();
+    });
+    await shoot("1280-preferences.png", { width: 1280, height: 860 }, "#/chat", async (page) => {
+      await page.getByRole("button", { name: "Preferences…" }).click();
+      await page.locator("dialog").waitFor();
+    });
   }
 } finally {
   await browser.close();
