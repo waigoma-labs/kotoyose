@@ -189,7 +189,7 @@ await flush();
 assert.match(divider().textContent, /Claude → Codex · 1 turn carried/);
 assert.equal(tailLoads, 1);
 assert.ok(!divider().textContent.includes("Old context"));
-const newChat = main.all("button").find((button) => button.textContent === "+ New chat");
+const newChat = main.all("button").find((button) => button.getAttribute("aria-label") === "New chat");
 await newChat.fire("click");
 const resetPrompt = main.all("textarea")[0];
 resetPrompt.value = "A new chat after the fork";
@@ -225,7 +225,7 @@ api.sessions = async (limit, offset) => {
 api.sessionDetail = async () => ({ title: "Scroll chat", turns: [] });
 const sidebarList = () => main.all("div").find((n) => n.className === "chat-sidebar-list");
 const cleanup3 = await renderChat(main, { config, rest: ["chat:scroll-0"] });
-const loadMore = main.all("button").find((n) => n.textContent.startsWith("Load more"));
+const loadMore = main.all("button").find((n) => n.textContent === "Show more");
 await loadMore.fire("click");
 assert.equal(sidebarList().all("a").length, 75);
 sidebarList().scrollTop = 640;

@@ -6,9 +6,8 @@ import { api } from "../../core/api.js";
 import { icon } from "../../components/icons.js";
 import { el } from "../../core/dom.js";
 import { effortLabel } from "../../components/model-label.js";
-import { runSummaryParts } from "./focus-summary.js";
 import {
-  clearAlias, allowedPresets, chipLabels, chooseAlias, chooseApproval, chooseModel, chooseModelConnection, chooseModelEffort,
+  clearAlias, allowedPresets, approvalShortLabel, chipLabels, chooseAlias, chooseApproval, chooseModel, chooseModelConnection, chooseModelEffort,
   chooseToolset, connectionsAt, effectiveConnection, effortStepsFor, modelGroups, providerLabel, savedGroups,
 } from "./selection/selection-model.js";
 
@@ -157,40 +156,26 @@ function hiddenIn(node, pane) {
 const menuItems = (pane) => [...pane.querySelectorAll("button"), ...pane.querySelectorAll("a")]
   .filter((node) => node.getAttribute("data-menu-item") != null && !node.disabled && !hiddenIn(node, pane));
 
+/** Leading icon of each chip; the model chip has none. */
+const CHIP_ICONS = { folder: "folder", toolset: "wrench", approval: "shield" };
+
 /**
- * The selection chips under the message box and their popups.
+ * The composer's selection controls. `top` (folder, alias, toolset) sits above the text and `row` (+, model, approval,
+ * context ring, Send) below it; both views share this layout and only spacing differs (chat.css).
  * @param {object} chat the chat page state
  * @param {(selection: object) => unknown} onChange applies a new selection
- * @param {{ attach: Node, send: Node, onPopup?: (open: boolean) => void }} parts the + and Send buttons; `onPopup`
- *   hears when a popup opens and closes
+ * @param {{ attach: Node, send: Node, meter: Node, onPopup?: (open: boolean) => void }} parts the + button, the Send
+ *   button and the context ring; `onPopup` hears when a popup opens and closes
  */
-export function mountSelectionRow(chat, onChange, { attach, send, onPopup = () => {} }) {
+export function mountSelectionRow(chat, onChange, { attach, send, meter, onPopup = () => {} }) {
   const row = el("div", { class: "chat-selection-row" });
   const top = el("div", { class: "chat-selection-top" });
   const aliasTag = el("span", { class: "chip chat-alias-tag", hidden: true });
   const aliasLabel = el("span", { class: "chat-alias-name" });
-  aliasTag.append(aliasLabel, el("button", {
+  aliasTag.append(icon("person", { size: 14 }), aliasLabel, el("button", {
     type: "button", class: "chat-attach-remove", "aria-label": "Remove alias", title: "Remove alias",
     onclick: () => onChange(clearAlias(chat.selection)),
   }, "×"));
-  const left = el("div", { class: "chat-selection-left" }, attach, aliasTag);
-  const right = el("div", { class: "chat-selection-right" });
-  // Focus view folds the alias, folder, toolset and approval chips behind this button, which sits under the box and
-  // says what a message would run with (chat-focus.css shows it there only).
-  const summaryAlias = el("span", { class: "chat-run-alias" });
-  const summaryRest = el("span", {});
-  const optionsToggle = el("button", {
-    type: "button", class: "chat-options-toggle", "aria-expanded": "false", title: "Folder, toolset and approval",
-  }, summaryAlias, summaryRest, el("span", { class: "chat-options-chevron" }, icon("chevron-down", { size: 14 })));
-  optionsToggle.addEventListener("click", () => {
-    const open = optionsToggle.getAttribute("aria-expanded") !== "true";
-    close();
-    optionsToggle.setAttribute("aria-expanded", String(open));
-    const form = row.closest("form");
-    if (open) form?.setAttribute("data-options", "");
-    else form?.removeAttribute("data-options");
-  });
-  row.append(left, right);
   chat.modelEfforts = modelEffortMemory();
   chat.modelConnections = modelConnectionMemory();
   // Each place's recent folders are kept between openings of the folder popup; the Children are asked again on
@@ -200,6 +185,7 @@ export function mountSelectionRow(chat, onChange, { attach, send, onPopup = () =
     children: () => api.children().then(({ children } = {}) => children ?? [], () => []),
   };
   const chips = {};
+  const slots = {};
   let active = null;
   let sideIds = 0;
   let pruned = false;
@@ -504,30 +490,11 @@ export function mountSelectionRow(chat, onChange, { attach, send, onPopup = () =
       });
     }
     chips[key] = chip;
-    (key === "folder" ? top : key === "toolset" ? left : right).append(slot);
+    slots[key] = slot;
   }
-  right.append(send);
-  // A phone has no room for the alias and four chips beside + and Send: one of them joins the folder on the top
-  // row there — the alias while one holds, else the toolset.
-  const narrow = globalThis.matchMedia?.("(max-width: 480px)");
-  // Nodes move only when their place changes: moving a focused chip would drop its focus.
-  const putLast = (parent, ...nodes) => {
-    const tail = [...parent.children].slice(-nodes.length);
-    if (nodes.some((node, i) => tail[i] !== node)) parent.append(...nodes);
-  };
-  const arrange = () => {
-    const toolset = chips.toolset.parentElement;
-    if (!narrow?.matches) putLast(left, aliasTag, toolset);
-    else if (chat.selection?.alias) {
-      putLast(top, aliasTag);
-      putLast(left, toolset);
-    } else putLast(top, toolset, aliasTag);
-  };
-  narrow?.addEventListener?.("change", () => {
-    close();
-    arrange();
-  });
-  arrange();
+  // The strip above the text never wraps (it scrolls sideways when full); Send closes the row below it.
+  top.append(slots.folder, aliasTag, slots.toolset);
+  row.append(attach, slots.model, slots.approval, meter, send);
   chat.closeSelectionPopup = close;
   chat.syncSelectionRow = () => {
     close();
@@ -540,33 +507,24 @@ export function mountSelectionRow(chat, onChange, { attach, send, onPopup = () =
     }
     const { alias, mode } = chat.selection;
     aliasTag.hidden = !alias;
-    arrange();
     aliasLabel.textContent = alias ? alias + (mode === "compose" ? " (changed)" : "") : "";
     chips.approval.classList.toggle("chat-approval-full", chat.selection.approval === "full");
     const labels = chipLabels(chat.selection, chat.catalog);
     if (chat.defaultAliasProblem) labels.model = "Choose model";
     chat.syncHeaderModel?.();
-    const parts = runSummaryParts(chat.selection, chat.catalog);
-    summaryAlias.textContent = parts.alias && parts.rest ? `${parts.alias} · ` : parts.alias ?? "";
-    // The approval part carries the chip's warning look when it is Full; the text still says so.
-    const approvalTail = ` · ${labels.approval}`;
-    const approval = el("span", { class: "chat-run-approval" + (chat.selection.approval === "full" ? " chat-approval-full" : "") },
-      labels.approval);
-    if (parts.rest.endsWith(approvalTail)) {
-      summaryRest.replaceChildren(parts.rest.slice(0, -labels.approval.length), approval);
-    } else if (parts.rest === labels.approval) {
-      summaryRest.replaceChildren(approval);
-    } else {
-      summaryRest.textContent = parts.rest;
-    }
-    optionsToggle.setAttribute("title", `Folder, toolset and approval: ${summaryAlias.textContent}${parts.rest}`);
     const noPlace = !chat.selection.place;
     const folderText = noPlace ? "Choose folder" : [labels.folderName, labels.place].filter(Boolean).join(" · ");
     for (const [key, chip] of Object.entries(chips)) {
       chip.disabled = Boolean(chat.loadingSelection || !PICKERS[key]);
       const label = key === "folder" ? folderText : labels[key];
       const billing = key === "model" ? labels.billing : null;
-      chip.replaceChildren(...[el("span", { class: "chat-chip-label" }, label), billing && el("span", { class: "chat-chip-note" }, `· ${billing}`)].filter(Boolean));
+      const short = key === "approval" ? approvalShortLabel(chat.selection.approval ?? chat.catalog?.default_preset, label) : null;
+      chip.replaceChildren(...[
+        CHIP_ICONS[key] && icon(CHIP_ICONS[key], { size: 14 }),
+        el("span", { class: "chat-chip-label", "data-short": short }, label),
+        billing && el("span", { class: "chat-chip-note" }, `· ${billing}`),
+        icon("chevron-down", { size: 14 }),
+      ].filter(Boolean));
       const full = billing ? `${labels[key]} · ${billing}` : labels[key];
       chip.setAttribute("aria-label", `${TITLES[key]}: ${key === "folder" ? (noPlace ? "none" : `${labels.folder} · ${labels.place}`) : full}`);
       chip.setAttribute("title", key === "folder" && noPlace ? "Choose a folder to work in" : full);
@@ -574,5 +532,5 @@ export function mountSelectionRow(chat, onChange, { attach, send, onPopup = () =
       chip.classList.toggle("is-from-alias", mode === "alias" && key !== "folder");
     }
   };
-  return { top, row, optionsToggle };
+  return { top, row };
 }

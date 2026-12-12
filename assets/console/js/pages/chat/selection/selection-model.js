@@ -242,6 +242,14 @@ export const APPROVAL_NAMES = {
   "edit-auto-ask": "Auto edit, ask", full: "Full",
 };
 
+// Short chip labels for narrow screens, chosen by the approval value, not by the width.
+const APPROVAL_SHORT = { "read-only": "Read", "edit-auto-ask": "Auto", "edit-auto": "Auto", "ask-all": "Ask", ask: "Ask", full: "Full" };
+
+/** The one-word approval label: the mapped short name, else the label's first word. */
+export function approvalShortLabel(approval, label) {
+  return APPROVAL_SHORT[approval] ?? String(label ?? "").split(" ")[0];
+}
+
 export function chipLabels(sel, catalog) {
   const model = findModel(catalog, sel?.model);
   const label = model ? modelLabel(model) : sel?.model ?? "Choose model";

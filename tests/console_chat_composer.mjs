@@ -658,7 +658,8 @@ composerTest("next_settings_patch_includes_changes_from_failed_save", async () =
 composerTest("popup_flips_and_clamps_to_stage_bounds", async () => {
   const trigger = chip("toolset");
   const slot = trigger.parentElement;
-  const row = slot.parentElement.parentElement;
+  // The popup is placed against the controls row below the text, whichever chip opens it.
+  const row = chip("model").parentElement.parentElement;
   const originalCreate = document.createElement;
   const originalViewport = document.documentElement;
   let anchor = { left: 535, right: 605, top: 150, bottom: 170 };
@@ -1586,22 +1587,35 @@ test("the status bar marks only estimated generation rates as estimated", async 
   assert.equal(measured.all("span").find((n) => n.className === "chat-status-estimated"), undefined);
 });
 
-test("on a phone the toolset (or, while one holds, the alias) moves up beside the folder", async () => {
+test("both views share one layout: folder, alias and toolset above the text; + model approval ring Send below", async () => {
   resetChatMocks();
   api.componentsCatalog = async () => catalog;
   api.sessionDetail = async () => ({ turns: [], settings: { model: "codex/sol", place: "host" } });
   const previous = globalThis.matchMedia;
+  // Whatever the window size says, the order is the same.
   globalThis.matchMedia = () => ({ matches: true, addEventListener() {} });
   const cleanup = await renderChat(main, { config, rest: ["chat:selection"] });
   try {
-    const top = chip("folder").parentElement.parentElement;
-    assert.equal(chip("toolset").parentElement.parentElement, top, "four chips do not fit beside + and Send");
+    const box = composerBox();
+    const strip = box.children.find((node) => node.className === "chat-selection-top");
+    const controls = box.children.find((node) => node.className === "chat-selection-row");
+    const textarea = box.children.find((node) => node.tagName === "TEXTAREA");
+    assert.ok(box.children.indexOf(strip) < box.children.indexOf(textarea), "the strip is above the text");
+    assert.ok(box.children.indexOf(textarea) < box.children.indexOf(controls), "the controls row is below it");
+    assert.equal(chip("folder").parentElement.parentElement, strip);
+    assert.equal(chip("toolset").parentElement.parentElement, strip);
+    assert.equal(chip("model").parentElement.parentElement, controls);
+    assert.equal(chip("approval").parentElement.parentElement, controls);
+    assert.equal(controls.children.at(-1).className.split(" ")[0], "btn", "Send closes the row");
+    assert.equal(controls.children.at(-2).className.split(" ")[0], "chat-context-meter");
     await chip("model").fire("click");
     await row("local-claude").fire("click");
     await flush();
     const tag = main.all("span").find((node) => node.className === "chip chat-alias-tag");
-    assert.equal(tag.parentElement, top, "the alias takes the toolset's place up top");
-    assert.notEqual(chip("toolset").parentElement.parentElement, top);
+    assert.equal(tag.parentElement, strip, "the alias sits in the strip between the folder and the toolset");
+    assert.equal(strip.children[1], tag);
+    assert.equal(main.all("button").some((node) => node.className === "chat-options-toggle"), false, "no Options toggle");
+    assert.equal(main.all("form").at(-1).getAttribute("data-options"), null);
   } finally {
     globalThis.matchMedia = previous;
     cleanup();
@@ -1704,38 +1718,31 @@ composerTest("composition and keyCode 229 never send, whatever the setting", asy
   });
 });
 
-composerTest("the run summary chip names the folder and approval and follows the selection", async () => {
-  const summary = () => main.all("button").find((node) => node.className === "chat-options-toggle");
-  assert.equal(summary().textContent, "custom · Ask all");
+composerTest("the approval chip names the approval and follows the selection", async () => {
+  assert.equal(chip("approval").textContent, "Ask all");
   await chip("approval").fire("click");
   await button("Read only").fire("click");
   await flush();
-  assert.equal(summary().textContent, "custom · Read only");
+  assert.equal(chip("approval").textContent, "Read only");
 });
 
-composerTest("Options toggles data-options on the composer form with aria-expanded", async () => {
-  const toggle = main.all("button").find((node) => node.className === "chat-options-toggle");
-  const form = main.all("form").at(-1);
-  assert.equal(toggle.getAttribute("aria-expanded"), "false");
-  assert.equal(form.getAttribute("data-options"), null);
-  await toggle.fire("click");
-  assert.equal(toggle.getAttribute("aria-expanded"), "true");
-  assert.equal(form.getAttribute("data-options"), "");
-  await toggle.fire("click");
-  assert.equal(toggle.getAttribute("aria-expanded"), "false");
-  assert.equal(form.getAttribute("data-options"), null);
-});
-
-composerTest("with an alias selected and Options folded, its name stays visible (chip, summary and header line)", async () => {
+composerTest("with an alias selected, its name shows in the strip and the header line", async () => {
   await chip("model").fire("click");
   await row("local-claude").fire("click");
   await flush();
-  const form = main.all("form").at(-1);
-  assert.equal(form.getAttribute("data-options"), null, "Options is folded");
-  const summary = main.all("button").find((node) => node.className === "chat-options-toggle");
-  assert.match(summary.textContent, /^local-claude · /);
   const tag = main.all("span").find((node) => node.className === "chip chat-alias-tag");
-  assert.equal(tag.hidden, false, "the alias chip is not hidden by script; CSS folds it away until Options opens");
+  assert.equal(tag.hidden, false);
+  assert.match(tag.textContent, /local-claude/);
   const headerLine = main.all("span").find((node) => node.className === "chat-header-model");
   assert.equal(headerLine.textContent, "local-claude");
+});
+
+test("approval short labels follow the value, not the width", async () => {
+  const { approvalShortLabel } = await import("../assets/console/js/pages/chat/selection/selection-model.js");
+  assert.equal(approvalShortLabel("read-only", "Read only"), "Read");
+  assert.equal(approvalShortLabel("edit-auto-ask", "Auto edit, ask"), "Auto");
+  assert.equal(approvalShortLabel("ask-all", "Ask all"), "Ask");
+  assert.equal(approvalShortLabel("ask", "Ask"), "Ask");
+  assert.equal(approvalShortLabel("full", "Full"), "Full");
+  assert.equal(approvalShortLabel("custom", "Custom mode"), "Custom");
 });

@@ -4,7 +4,7 @@ import { installFakeDom } from "../../../../tests/support/fake-dom.mjs";
 import { ICON_NAMES, icon } from "./icons.js";
 
 const REQUIRED = ["compose", "folder-plus", "search", "gear", "panel-right", "panel-left", "console", "more", "plus",
-  "chevron-down", "arrow-up"];
+  "chevron-down", "arrow-up", "folder", "person", "wrench", "shield", "filter", "chat", "monitor"];
 
 test("every icon is an aria-hidden svg drawn with the shared stroke style", () => {
   installFakeDom();

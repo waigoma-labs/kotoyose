@@ -17,6 +17,13 @@ const SHAPES = {
   "chevron-down": [["path", { d: "M6 9.5l6 6 6-6" }]],
   "arrow-up": [["path", { d: "M12 19V5M6 11l6-6 6 6" }]],
   close: [["path", { d: "M6 6l12 12M18 6L6 18" }]],
+  folder: [["path", { d: "M3 7a2 2 0 0 1 2-2h4l2 2.5h8a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" }]],
+  person: [["circle", { cx: 12, cy: 8.5, r: 3.5 }], ["path", { d: "M5 19.5c.8-3.6 3.5-5.5 7-5.5s6.2 1.9 7 5.5" }]],
+  wrench: [["path", { d: "M14.8 5.2a4 4 0 0 0-4.6 5.1L4.9 15.6a1.9 1.9 0 0 0 2.7 2.7l5.3-5.3a4 4 0 0 0 5.1-4.6l-2.4 2.4-2.1-.5-.5-2.1z" }]],
+  shield: [["path", { d: "M12 3.5l7 2.8v5.4c0 4.3-2.9 7.4-7 8.8-4.1-1.4-7-4.5-7-8.8V6.3z" }]],
+  filter: [["path", { d: "M4 7h9M17 7h3M4 17h3M11 17h9" }], ["circle", { cx: 15, cy: 7, r: 2 }], ["circle", { cx: 9, cy: 17, r: 2 }]],
+  chat: [["path", { d: "M5.5 5h13A2.5 2.5 0 0 1 21 7.5v7a2.5 2.5 0 0 1-2.5 2.5H11l-4.5 3.5V17h-1A2.5 2.5 0 0 1 3 14.5v-7A2.5 2.5 0 0 1 5.5 5z" }]],
+  monitor: [["rect", { x: 3, y: 4.5, width: 18, height: 12, rx: 2 }], ["path", { d: "M8.5 20h7M12 16.5V20" }]],
 };
 
 export const ICON_NAMES = Object.freeze(Object.keys(SHAPES));

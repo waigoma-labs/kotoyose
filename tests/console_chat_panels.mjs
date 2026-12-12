@@ -55,6 +55,10 @@ function findTabs(root) {
   return root.all("button").filter((b) => b.getAttribute("role") === "tab");
 }
 
+function findMeter(root) {
+  return root.all("button").find((b) => b.className.split(" ").includes("chat-context-meter"));
+}
+
 function findPanels(root) {
   return root.all("div").filter((d) => d.getAttribute("role") === "tabpanel");
 }
@@ -187,6 +191,16 @@ test("status_bar_metrics_from_turns", async () => {
   assert.ok(text.includes("cache 49%"), `Expected 'cache 49%' in '${text}'`);
   assert.ok(text.includes("◔ 45%"), `Expected '◔ 45%' in '${text}'`);
 
+  // The composer's ring follows the latest turn and opens the Context tab.
+  const ring = findMeter(main);
+  assert.equal(ring.hidden, false);
+  assert.equal(ring.getAttribute("aria-label"), "Context 45% · 450 of 1k tokens");
+  await findTabs(main)[0].fire("click");
+  assert.equal(findPanels(main)[2].hidden, true);
+  await ring.fire("click");
+  await flush();
+  assert.equal(findPanels(main)[2].hidden, false, "the ring switches to the Context tab");
+
   // Context tab shows ring, 450 / 1,000, breakdown rows, MCP servers, and remainder 290
   const contextTab = findTabs(main)[2];
   await contextTab.fire("click");
@@ -224,6 +238,7 @@ test("context_unknown_shows_dash", async () => {
 
   const bar = findStatusBar(main);
   assert.ok(bar.textContent.includes("◔ —"), `Expected '◔ —' in '${bar.textContent}'`);
+  assert.equal(findMeter(main).hidden, true, "no ring while the window is unknown");
   assert.ok(!bar.textContent.includes("tok/s"), "tok/s must be hidden when elapsed/timestamps unknown");
   assert.ok(!bar.textContent.includes("cache"), "cache % must be hidden when cache fields unknown");
 

@@ -156,7 +156,7 @@ test("two_conversations_stream_in_parallel", async () => {
   assert.ok(main.textContent.includes("Alpha-1"));
 
   // Click "+ New chat" without aborting stream A, then start stream B
-  const newChatBtn = main.all("button").find((b) => b.textContent === "+ New chat");
+  const newChatBtn = main.all("button").find((b) => b.getAttribute("aria-label") === "New chat");
   assert.ok(newChatBtn, "Missing + New chat button");
   globalThis.location.hash = "#/chat";
   await newChatBtn.fire("click");

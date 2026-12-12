@@ -3,6 +3,7 @@ import { icon } from "../../components/icons.js";
 import { el, svgEl } from "../../core/dom.js";
 import { errorLine } from "../../components/states.js";
 import { mountSelectionRow } from "./composer-row.js";
+import { mountContextMeter } from "./context-meter.js";
 import { sendKeyHint, shouldSubmitOnEnter, softKeyboardVisible } from "./enter-policy.js";
 import { loadSendKey } from "./chat-preferences.js";
 import { selectionInfo, savePreferredModel } from "./helpers.js";
@@ -239,8 +240,11 @@ export function mountComposer(chat) {
     }
     return saved;
   };
-  const { top, row, optionsToggle } = mountSelectionRow(chat, choose, {
-    attach: attachments.button, send: sendBtn,
+  // The ring opens the Context tab; the page root wires `chat.openContext` (Details in focus, the tab in the console).
+  const meter = mountContextMeter(() => chat.openContext?.());
+  chat.updateContextMeter = (context) => meter.update(context, { show: Boolean(chat.conversationKey) });
+  const { top, row } = mountSelectionRow(chat, choose, {
+    attach: attachments.button, send: sendBtn, meter: meter.node,
     onPopup: (open) => {
       chat.selectionPopupOpen = open;
       chat.syncSendButton();
@@ -254,7 +258,6 @@ export function mountComposer(chat) {
       attachments.fileInput,
       top,
       chat.textarea,
-      row),
-    optionsToggle);
+      row));
   wireComposerForm(chat, attachments.addFiles, sendBtn);
 }

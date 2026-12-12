@@ -91,7 +91,7 @@ test("load more requests the next offset from the raw session count", async (t) 
     assert.equal(item.origin_owner, "briefing-bot");
     assert.deepEqual(item.owners, ["briefing-bot"]);
   }
-  await main.all("button").find((b) => b.textContent.startsWith("Load more")).click();
+  await main.all("button").find((b) => b.textContent === "Show more").click();
   await flush();
   assert.deepEqual(calls, [[50, 0], [50, 50]]);
 });

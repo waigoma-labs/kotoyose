@@ -13,15 +13,7 @@
   background: var(--page);
 }
 
-/* Three text levels (primary, list items, meta) and two background steps. Nothing dimmer than --fx-3. */
-[data-chat-focus] {
-  --fx-1: var(--text);
-  --fx-2: rgba(238, 240, 245, .80);
-  --fx-3: rgba(238, 240, 245, .55);
-  --fx-hover: rgba(238, 240, 245, .06);
-  --fx-active: rgba(238, 240, 245, .09);
-  --fx-ring: rgba(63, 185, 166, .6);
-}
+/* The --fx-* text levels now live in chat.css on .main--chat, so the console view shares them. */
 
 /* Markup for the focus view only: icons, the age, the sidebar's top row. The console never shows them. */
 .fx-icon, .chat-sidebar-top, .chat-session-age { display: none; }
@@ -92,14 +84,14 @@
 [data-chat-focus] .chat-sidebar-head { padding: 0 8px 4px; border-bottom: 0; gap: 0; align-items: center; }
 [data-chat-focus] .chat-sidebar-top { flex: 1 0 100%; min-width: 0; height: 52px; align-items: center; justify-content: space-between; }
 [data-chat-focus] .chat-sidebar-controls { display: flex; align-items: center; gap: 2px; }
+[data-chat-focus] .chat-quiet-icon { width: 32px; height: 32px; }
+[data-chat-focus] .chat-search-line { gap: 0; }
 [data-chat-focus] .chat-sidebar-title { display: contents; }
 [data-chat-focus] .chat-sidebar-title .card-title {
   position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0;
 }
-[data-chat-focus] .chat-preferences-open { display: none; }
 /* Primary actions are full-width rows: icon and a short word, no border, no fill. */
-[data-chat-focus] .chat-sidebar-head .inline-form { display: none; }
-.chat-focus-actions, .chat-rules-row { display: none; }
+.chat-focus-actions { display: none; }
 [data-chat-focus] .chat-focus-actions { flex: 1 0 100%; display: flex; flex-direction: column; }
 [data-chat-focus] .chat-focus-action {
   display: flex;
@@ -143,43 +135,6 @@
 [data-chat-focus] .chat-sidebar .input:hover,
 [data-chat-focus] .chat-sidebar .input:focus { background: var(--fx-hover); }
 [data-chat-focus] .chat-sidebar .input:focus-visible { outline: 1px solid var(--fx-ring); outline-offset: 0; }
-
-/* Kind switch: three small text tabs, no box around them. */
-[data-chat-focus] .chat-history-kinds { border: 0; background: none; padding: 0 2px; margin-top: 4px; gap: 2px; }
-[data-chat-focus] .chat-history-kind {
-  flex: none;
-  min-height: 28px;
-  height: 28px;
-  padding: 0 10px;
-  border-radius: 6px;
-  color: var(--fx-3);
-  font-size: 13px;
-  font-weight: 400;
-}
-[data-chat-focus] .chat-history-kind:hover { color: var(--fx-2); }
-[data-chat-focus] .chat-history-kind[aria-pressed="true"] { background: var(--fx-active); box-shadow: none; color: var(--fx-1); font-weight: 400; }
-/* The wordy hint becomes one dim link row. */
-[data-chat-focus] .chat-history-hint { display: none; }
-[data-chat-focus] .chat-rules-row {
-  display: block;
-  box-sizing: border-box;
-  width: 100%;
-  height: 32px;
-  margin-top: 2px;
-  padding: 0 10px;
-  border: 0;
-  border-radius: 8px;
-  background: transparent;
-  color: var(--fx-3);
-  font: inherit;
-  font-size: 13px;
-  text-align: left;
-  cursor: pointer;
-}
-[data-chat-focus] .chat-rules-row[hidden] { display: none; }
-[data-chat-focus] .chat-rules-row:hover { background: var(--fx-hover); color: var(--fx-2); }
-[data-chat-focus] .chat-rules-row:focus-visible { outline: 1px solid var(--fx-ring); outline-offset: 0; }
-@media (pointer: coarse) { [data-chat-focus] .chat-history-kind { min-height: 44px; height: 44px; } }
 
 /* Section headings are small and dim. */
 [data-chat-focus] .chat-project-group + .chat-project-group { margin-top: 0; }
@@ -244,26 +199,6 @@
 }
 [data-chat-focus] .chat-session-meta { display: none; }
 
-/* Footer: the range line is gone (its words ride on the button's tooltip); the button is a dim text row. */
-[data-chat-focus] .chat-history-range { display: none; }
-[data-chat-focus] .chat-sidebar-foot { border-top: 0; padding: 0 8px 8px; }
-[data-chat-focus] .chat-sidebar-more-row { padding: 0 8px; }
-[data-chat-focus] .chat-sidebar-more {
-  width: 100%;
-  min-height: 36px;
-  height: 36px;
-  justify-content: flex-start;
-  padding: 0 10px;
-  border: 0;
-  border-radius: 8px;
-  background: transparent;
-  color: var(--fx-3);
-  font-size: 14px;
-  font-weight: 400;
-}
-[data-chat-focus] .chat-sidebar-more:hover:not(:disabled) { background: var(--fx-hover); color: var(--fx-2); border: 0; }
-[data-chat-focus] .chat-sidebar-more:disabled { opacity: 1; color: var(--fx-3); }
-
 /* ── header ─────────────────────────────────────── */
 /* Almost empty: the title with its menu right after it. Window controls live in the sidebar's top row. */
 [data-chat-focus] .chat-header {
@@ -272,7 +207,8 @@
   box-sizing: border-box;
   height: 52px;
   min-height: 52px;
-  padding: 0 var(--focus-gutter);
+  /* The title starts at the stage's own padding, not at the reading column's gutter. */
+  padding: 0 16px;
   gap: 2px;
   border-bottom: 0;
   align-items: center;
@@ -301,7 +237,7 @@
 [data-chat-focus] .chat-header-menu-items[data-align="end"] { left: auto; right: 0; }
 
 /* Controls that only the focus view uses. */
-.chat-focus-new, .chat-header-model, .chat-options-toggle, .chat-recents, .chat-empty-link { display: none; }
+.chat-focus-new, .chat-header-model, .chat-recents, .chat-empty-link { display: none; }
 .chat-header-main { display: contents; }
 
 /* Details: the technical views are hidden until asked for. */
@@ -385,86 +321,16 @@
 }
 [data-chat-focus] .chat-attach-btn:hover { background: var(--fx-hover); color: var(--fx-2); }
 [data-chat-focus] .chat-attach-btn svg { width: 18px; height: 18px; }
-/* Chips on the desk's lower edge are quiet text: no border, no pill. */
+/* The desk's controls use the shared quiet look from chat.css; the focus view only changes spacing. */
+[data-chat-focus] .chat-composer-box { gap: 6px; }
+[data-chat-focus] .chat-selection-top { margin-bottom: 2px; }
 [data-chat-focus] .chat-selection-chip,
-[data-chat-focus] .chat-alias-tag {
-  height: 32px;
-  border-color: transparent;
-  background: transparent;
-  color: var(--fx-3);
-  font-size: 14px;
-  line-height: 30px;
-}
-[data-chat-focus] .chat-selection-chip:hover:not(:disabled) { color: var(--fx-2); background: var(--fx-hover); border-color: transparent; }
-[data-chat-focus] .chat-selection-chip[aria-expanded="true"] { color: var(--fx-1); background: var(--fx-active); border-color: transparent; }
-[data-chat-focus] .chat-selection-chip.is-from-alias:not([aria-expanded="true"]) { color: var(--fx-3); }
-[data-chat-focus] .chat-selection-chip:focus-visible { outline: 1px solid var(--fx-ring); outline-offset: 0; }
-
-/* Options: the alias, folder, toolset and approval chips stay folded until the summary under the box is pressed. */
-[data-chat-focus] .chat-selection-row { flex-wrap: wrap; row-gap: 0; align-items: center; align-content: flex-start; padding: 0; flex: none; }
-[data-chat-focus] .chat-selection-left,
-[data-chat-focus] .chat-selection-right { display: contents; }
-[data-chat-focus] .chat-composer:not([data-options]) :is(
-  .chat-selection-top,
-  .chat-alias-tag,
-  .chat-selection-slot:has(> :is([data-selection="folder"], [data-selection="toolset"], [data-selection="approval"]))
-) { display: none; }
-.chat-run-approval.chat-approval-full { color: var(--warning, #d29922); }
-/* The summary under the box: "<alias> · <folder> · <approval>" and a chevron. Pressing it opens the chips above. */
-[data-chat-focus] .chat-options-toggle {
-  display: block;
-  align-self: flex-start;
-  box-sizing: border-box;
-  max-width: 100%;
-  min-height: 28px;
-  margin-inline-start: 6px;
-  padding: 0 8px;
-  overflow: hidden;
-  border: 0;
-  border-radius: 8px;
-  background: transparent;
-  color: var(--fx-3);
-  font: inherit;
-  font-size: 12px;
-  line-height: 28px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  cursor: pointer;
-}
-[data-chat-focus] .chat-options-chevron { display: inline-block; margin-left: 2px; vertical-align: -3px; transition: transform 0.15s; }
-[data-chat-focus] .chat-options-toggle:hover { color: var(--fx-2); }
-[data-chat-focus] .chat-options-toggle[aria-expanded="true"] { color: var(--fx-2); }
-[data-chat-focus] .chat-options-toggle[aria-expanded="true"] .chat-options-chevron { transform: rotate(180deg); }
-[data-chat-focus] .chat-options-toggle:focus-visible { outline: 1px solid var(--fx-ring); outline-offset: 0; }
-
-/* Opened options are tighter than the bottom row: 28px rows with 4px between them. */
-@media (min-width: 641px) {
-  [data-chat-focus] .chat-composer[data-options] .chat-composer-box { gap: 4px; }
-  [data-chat-focus] .chat-composer[data-options] :is(.chat-selection-top, .chat-selection-row) :is(.chat-selection-chip:not([data-selection="model"]), .chat-alias-tag) {
-    height: 28px;
-    line-height: 26px;
-  }
-}
-
-/* The desk's bottom row is always: + , model, spacer, Send. Opened chips wrap in a row above it. */
-[data-chat-focus] .chat-composer-box > .chat-input { order: 1; }
-[data-chat-focus] .chat-composer-box > .chat-selection-top { order: 2; }
-[data-chat-focus] .chat-composer-box > .chat-selection-row { order: 3; }
-[data-chat-focus] .chat-selection-slot { order: 1; }
-[data-chat-focus] .chat-alias-tag { order: 1; }
-[data-chat-focus] .chat-selection-row::before { content: ""; order: 2; flex: 1 0 100%; height: 0; }
-[data-chat-focus] .chat-attach-btn { order: 4; }
-[data-chat-focus] .chat-selection-slot:has(> [data-selection="model"]) { order: 5; }
-[data-chat-focus] .chat-selection-right .chat-send-btn { order: 9; margin-inline-start: auto; }
-[data-chat-focus] .chat-composer[data-options] .chat-selection-top,
-[data-chat-focus] .chat-composer[data-options] .chat-selection-slot,
-[data-chat-focus] .chat-composer[data-options] .chat-alias-tag { animation: focus-reveal 0.18s ease-out; }
-@keyframes focus-reveal { from { opacity: 0; transform: translateY(4px); } }
+[data-chat-focus] .chat-alias-tag { font-size: 14px; }
+[data-chat-focus] .chat-context-meter { min-width: 32px; height: 32px; }
+[data-chat-focus] .chat-selection-chip { height: 32px; line-height: 28px; }
 
 @media (prefers-reduced-motion: reduce) {
-  [data-chat-focus] .chat-composer-box,
-  [data-chat-focus] .chat-options-chevron { transition: none; }
-  [data-chat-focus] .chat-composer[data-options] :is(.chat-selection-top, .chat-selection-slot, .chat-alias-tag) { animation: none; }
+  [data-chat-focus] .chat-composer-box { transition: none; }
 }
 
 /* ── new chat: the desk sits a little above the middle, recent conversations follow it ─────────────────── */
@@ -534,15 +400,11 @@
 @media (max-width: 640px) {
   /* Every tap target is at least 44px; the visual stays as on a desktop, the extra is padding and transparent area. */
   [data-chat-focus] .chat-drawer-toggle { display: inline-flex; }
-  [data-chat-focus] :is(.chat-icon-btn, .chat-drawer-toggle, .chat-header-menu-trigger) { width: 44px; min-width: 44px; height: 44px; min-height: 44px; }
+  [data-chat-focus] :is(.chat-icon-btn, .chat-drawer-toggle, .chat-header-menu-trigger, .chat-quiet-icon) { width: 44px; min-width: 44px; height: 44px; min-height: 44px; }
   [data-chat-focus] .chat-focus-action,
-  [data-chat-focus] .chat-rules-row,
-  [data-chat-focus] .chat-sidebar-more,
   [data-chat-focus] .chat-sidebar .input,
   [data-chat-focus] .chat-session-item,
   [data-chat-focus] .chat-recent { min-height: 44px; height: 44px; }
-  [data-chat-focus] .chat-history-kind { min-height: 44px; height: 44px; }
-  [data-chat-focus] .chat-history-hint-link { min-height: 44px; }
   [data-chat-focus] .chat-project-head .btn,
   [data-chat-focus] .chat-project-menu summary {
     min-width: 44px; min-height: 44px; margin-block: -12px; display: inline-flex; align-items: center; justify-content: center;
@@ -561,10 +423,9 @@
   [data-chat-focus] .chat-header .btn:not(.chat-header-menu-trigger) { min-height: 44px; }
 
   /* The alias chip has no room here; the summary names it, and its chip opens with the other options. */
-  [data-chat-focus] .chat-selection-chip { min-height: 44px; height: 44px; line-height: 42px; }
-  [data-chat-focus] .chat-selection-chip[data-selection="model"] { max-width: 50vw; }
-  [data-chat-focus] .chat-attach-btn { width: 44px; height: 44px; }
-  [data-chat-focus] .chat-options-toggle { min-height: 44px; line-height: 44px; margin-block: -8px -6px; }
+  [data-chat-focus] .chat-selection-chip { min-height: 44px; height: 44px; line-height: 40px; }
+  [data-chat-focus] .chat-attach-btn,
+  [data-chat-focus] .chat-context-meter { width: 44px; height: 44px; }
   [data-chat-focus] .chat-composer { padding-bottom: max(12px, env(safe-area-inset-bottom)); }
   [data-chat-focus] .chat-messages :is(pre, .md-pre, .md-table-wrap) { max-width: 100%; overflow-x: auto; }
 
