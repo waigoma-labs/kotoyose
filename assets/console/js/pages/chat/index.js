@@ -23,6 +23,8 @@ import { isInProgressInteraction, partitionHistoryTurns } from "./turn-status.js
 import { initialSelection, requestFields, storedConnection } from "./selection/selection-model.js";
 import { turnStore } from "./turn-store.js";
 
+const TABLIST_ID = "chat-details-tabs";
+
 export async function renderChat(main, { config, rest }) {
   const chat = { main, config, rest };
   main.classList.add("main--wide", "main--chat");
@@ -133,33 +135,38 @@ export async function renderChat(main, { config, rest }) {
   // Focus view: only an attribute on <html> changes, so the composer and the running stream stay mounted.
   let focusOn = applyStoredFocusMode();
   const focusToggle = el("button", {
-    type: "button", class: "btn btn-sm chat-focus-toggle", "aria-pressed": "false",
+    type: "button", class: "btn btn-sm chat-focus-toggle",
     onclick: () => {
       focusOn = !focusOn;
       setFocusMode(focusOn);
       syncFocusToggle();
-      scrollbar.measure(); // the gutter is reserved only in focus
+      syncTabLock();
     },
   });
   function syncFocusToggle() {
-    focusToggle.setAttribute("aria-pressed", String(focusOn));
-    focusToggle.setAttribute("title", focusOn ? "Back to the full console" : "Hide the console navigation");
+    focusToggle.setAttribute("title", focusOn ? "Back to the full console" : "Show only the conversation");
     focusToggle.textContent = focusOn ? "Console" : "Focus";
   }
   syncFocusToggle();
 
   const detailsToggle = el("button", {
-    type: "button", class: "btn btn-sm chat-details-toggle", "aria-expanded": "false",
+    type: "button", class: "btn btn-sm chat-details-toggle", "aria-expanded": "false", "aria-controls": TABLIST_ID,
     onclick: () => setDetails(stage.getAttribute("data-details") === null),
   }, "Details");
-  // Closing the details hides the Trajectory and Context tabs, so leave them for the conversation.
+  // With focus on and Details closed the tab list is hidden, so the Chat panel must be the visible one.
+  // The saved per-conversation tab is not touched; it comes back when Details opens or focus ends.
+  function syncTabLock() {
+    tabs.setLockedToChat(focusOn && stage.getAttribute("data-details") === null);
+    scrollbar.measure(); // the gutter is measured while the Chat panel is visible
+  }
   function setDetails(open) {
     if (open) stage.setAttribute("data-details", "");
     else stage.removeAttribute("data-details");
     detailsToggle.setAttribute("aria-expanded", String(open));
-    if (!open && tabs.activeTab() !== "chat") tabs.select("chat");
+    syncTabLock();
   }
 
+  tabs.tablist.setAttribute("id", TABLIST_ID);
   const stage = el("section", { class: "card chat-stage", "aria-label": "Active conversation" },
     el("header", { class: "card-head chat-header" },
       el("div", { class: "chat-header-left" }, sidebar.drawerToggle, chat.titleWrap, chat.settingsMeta),
@@ -184,6 +191,7 @@ export async function renderChat(main, { config, rest }) {
   scrollbar.measure();
   turnStore.setOpenConversation(chat.conversationKey);
   tabs.restore(chat.conversationKey);
+  syncTabLock();
   chat.syncSelectionRow();
   chat.updateHeader();
   chat.syncSendButton();

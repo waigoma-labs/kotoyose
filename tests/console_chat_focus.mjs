@@ -27,7 +27,7 @@ const { api } = await load("core/api.js");
 const { el } = await load("core/dom.js");
 const { renderChat } = await load("pages/chat/index.js");
 const { turnStore } = await load("pages/chat/turn-store.js");
-const { FOCUS_MODE_KEY, readFocusMode } = await load("pages/chat/focus-mode.js");
+const { FOCUS_MODE_KEY, readFocusMode, clearFocusUnlessChat } = await load("pages/chat/focus-mode.js");
 
 const main = el("main");
 document.body.append(main);
@@ -96,12 +96,14 @@ test("focus toggle keeps the textarea and the stream", async () => {
   textarea.value = "変換中の文字";
   textarea.selectionStart = 3;
   const toggle = button(main, "chat-focus-toggle");
-  assert.equal(toggle.getAttribute("aria-pressed"), "false");
+  assert.equal(toggle.getAttribute("aria-pressed"), null, "the label states the action, so no pressed state");
+  assert.equal(toggle.textContent, "Focus");
+  assert.equal(toggle.getAttribute("title"), "Show only the conversation");
   const streamBefore = streamCalls;
   const attachBefore = attachCalls;
   await toggle.fire("click");
   assert.equal(html.getAttribute("data-chat-focus"), "");
-  assert.equal(toggle.getAttribute("aria-pressed"), "true");
+  assert.equal(toggle.getAttribute("aria-pressed"), null);
   assert.equal(toggle.textContent, "Console");
   assert.equal(toggle.getAttribute("title"), "Back to the full console");
   assert.equal(globalThis.localStorage.getItem(FOCUS_MODE_KEY), "1");
@@ -130,7 +132,7 @@ test("focus survives navigation within chat", async () => {
   const cleanup2 = await renderChat(main, { config, rest: [KEY] });
   await flush();
   assert.equal(html.getAttribute("data-chat-focus"), "");
-  assert.equal(button(main, "chat-focus-toggle").getAttribute("aria-pressed"), "true");
+  assert.equal(button(main, "chat-focus-toggle").textContent, "Console");
   cleanup2();
 });
 
@@ -152,6 +154,8 @@ test("details toggle", async () => {
   const stage = main.all("section").find((s) => s.className.includes("chat-stage"));
   const details = button(main, "chat-details-toggle");
   assert.equal(details.getAttribute("aria-expanded"), "false");
+  const controlled = details.getAttribute("aria-controls");
+  assert.ok(controlled && main.all("div").some((d) => d.getAttribute("id") === controlled), "aria-controls points at the tab list");
   assert.equal(stage.getAttribute("data-details"), null);
   await details.fire("click");
   assert.equal(stage.getAttribute("data-details"), "");
@@ -163,4 +167,45 @@ test("details toggle", async () => {
   assert.equal(details.getAttribute("aria-expanded"), "false");
   assert.equal(main.all("button").find((b) => b.getAttribute("role") === "tab" && b.getAttribute("aria-selected") === "true").textContent, "Chat");
   cleanup();
+});
+
+const panel = (id) => main.all("div").find((d) => d.getAttribute("id") === `chat-panel-${id}`);
+const savedTab = (key) => globalThis.sessionStorage.getItem(`kotoyose.chat.tab:${key}`);
+
+test("a saved Trajectory tab does not show while focus hides the tab list", async () => {
+  reset("1");
+  globalThis.sessionStorage.setItem(`kotoyose.chat.tab:${KEY}`, "trajectory");
+  const cleanup = await renderChat(main, { config, rest: [KEY] });
+  await flush();
+  const stage = main.all("section").find((s) => s.className.includes("chat-stage"));
+  assert.equal(stage.getAttribute("data-details"), null);
+  assert.equal(panel("chat").hidden, false);
+  assert.equal(panel("trajectory").hidden, true);
+  assert.equal(savedTab(KEY), "trajectory", "the saved tab is kept");
+  await button(main, "chat-details-toggle").fire("click");
+  assert.equal(panel("trajectory").hidden, false, "Details brings the saved tab back");
+  cleanup();
+});
+
+test("Trajectory selected in the normal view gives way to Chat when Focus turns on", async () => {
+  reset();
+  const cleanup = await renderChat(main, { config, rest: [KEY] });
+  await flush();
+  await main.all("button").find((b) => b.getAttribute("role") === "tab" && b.textContent === "Trajectory").fire("click");
+  assert.equal(panel("trajectory").hidden, false);
+  await button(main, "chat-focus-toggle").fire("click");
+  assert.equal(panel("chat").hidden, false);
+  assert.equal(panel("trajectory").hidden, true);
+  assert.equal(savedTab(KEY), "trajectory");
+  await button(main, "chat-focus-toggle").fire("click");
+  assert.equal(panel("trajectory").hidden, false, "leaving focus restores the tab");
+  cleanup();
+});
+
+test("navigating to another page clears focus at once", () => {
+  html.setAttribute("data-chat-focus", "");
+  clearFocusUnlessChat("chat");
+  assert.equal(html.getAttribute("data-chat-focus"), "");
+  clearFocusUnlessChat("dashboard");
+  assert.equal(html.getAttribute("data-chat-focus"), null);
 });

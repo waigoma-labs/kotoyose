@@ -38,6 +38,11 @@ export function clearFocusAttribute(root = defaultRoot()) {
   root?.removeAttribute(ATTRIBUTE);
 }
 
+/** Router hook: a navigation to any other page ends the view at once, even while Chat is still loading. */
+export function clearFocusUnlessChat(page, root = defaultRoot()) {
+  if (page !== "chat") clearFocusAttribute(root);
+}
+
 export function applyStoredFocusMode(options = {}) {
   const on = readFocusMode(options.storage);
   if (on) (options.root ?? defaultRoot())?.setAttribute(ATTRIBUTE, "");

@@ -89,7 +89,7 @@
 [data-chat-focus] .chat-title-wrap { flex: 1 1 auto; }
 [data-chat-focus] .chat-header .btn { min-height: 44px; background: transparent; border-color: transparent; color: var(--text-2); }
 [data-chat-focus] .chat-header .btn:hover:not(:disabled) { color: var(--text); background: var(--raised); }
-[data-chat-focus] .chat-header .btn[aria-pressed="true"],
+[data-chat-focus] .chat-header .chat-focus-toggle,
 [data-chat-focus] .chat-header .btn[aria-expanded="true"] {
   color: var(--text);
   background: var(--raised);
