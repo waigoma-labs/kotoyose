@@ -347,5 +347,7 @@ export function mountAgentsPanel({ onCancelAgent, onDecideApproval } = {}) {
     reset,
     cleanup,
     isOpen: () => open,
+    toggleOpen: () => setOpen(!open, { persist: true }),
+    badge: () => panelBadge(effectiveSummary()),
   };
 }

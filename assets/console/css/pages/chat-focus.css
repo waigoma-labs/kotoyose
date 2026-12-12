@@ -15,46 +15,10 @@
 
 /* The --fx-* text levels now live in chat.css on .main--chat, so the console view shares them. */
 
-/* Markup for the focus view only: icons, the age, the sidebar's top row. The console never shows them. */
-.fx-icon, .chat-sidebar-top, .chat-session-age { display: none; }
-.chat-search-field { display: contents; }
+/* Markup for the focus view only: the send arrow icon (the console shows its glyph) and the age. */
+.fx-icon, .chat-session-age { display: none; }
 [data-chat-focus] .fx-icon { display: inline-flex; align-items: center; justify-content: center; flex: none; }
-[data-chat-focus] .fx-hide { display: none; }
-[data-chat-focus] .chat-sidebar-top { display: flex; }
 [data-chat-focus] .chat-session-age { display: inline; }
-
-/* Quiet icon buttons: no border, no fill until hovered or pressed. */
-[data-chat-focus] .chat-icon-btn,
-[data-chat-focus] .chat-drawer-toggle,
-[data-chat-focus] .chat-header-menu-trigger {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  box-sizing: border-box;
-  width: 32px;
-  min-width: 32px;
-  height: 32px;
-  min-height: 32px;
-  padding: 0;
-  border: 0;
-  border-radius: 8px;
-  background: transparent;
-  color: var(--fx-2);
-  font: inherit;
-  cursor: pointer;
-}
-[data-chat-focus] .chat-icon-btn[hidden],
-[data-chat-focus] .chat-drawer-toggle,
-[data-chat-focus] .chat-focus-new { display: none; }
-[data-chat-focus] .chat-icon-btn:hover:not(:disabled),
-[data-chat-focus] .chat-drawer-toggle:hover,
-[data-chat-focus] .chat-header-menu-trigger:hover:not(:disabled) { background: var(--fx-hover); color: var(--fx-1); }
-[data-chat-focus] .chat-icon-btn[aria-expanded="true"],
-[data-chat-focus] .chat-header-menu-trigger[aria-expanded="true"] { background: var(--fx-active); color: var(--fx-1); }
-[data-chat-focus] :is(.chat-icon-btn, .chat-drawer-toggle, .chat-header-menu-trigger):focus-visible {
-  outline: 1px solid var(--fx-ring);
-  outline-offset: 0;
-}
 
 [data-chat-focus] .chat-layout {
   grid-template-columns: 272px minmax(0, 1fr);
@@ -80,61 +44,7 @@
 
 
 /* ── history column ─────────────────────────────── */
-/* Top row: window and view controls left, the gear right; the same 52px as the chat header. */
-[data-chat-focus] .chat-sidebar-head { padding: 0 8px 4px; border-bottom: 0; gap: 0; align-items: center; }
-[data-chat-focus] .chat-sidebar-top { flex: 1 0 100%; min-width: 0; height: 52px; align-items: center; justify-content: space-between; }
-[data-chat-focus] .chat-sidebar-controls { display: flex; align-items: center; gap: 2px; }
-[data-chat-focus] .chat-quiet-icon { width: 32px; height: 32px; }
-[data-chat-focus] .chat-search-line { gap: 0; }
-[data-chat-focus] .chat-sidebar-title { display: contents; }
-[data-chat-focus] .chat-sidebar-title .card-title {
-  position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0;
-}
-/* Primary actions are full-width rows: icon and a short word, no border, no fill. */
-.chat-focus-actions { display: none; }
-[data-chat-focus] .chat-focus-actions { flex: 1 0 100%; display: flex; flex-direction: column; }
-[data-chat-focus] .chat-focus-action {
-  display: flex;
-  align-items: center;
-  box-sizing: border-box;
-  width: 100%;
-  height: 36px;
-  gap: 10px;
-  padding: 0 10px;
-  border: 0;
-  border-radius: 8px;
-  background: transparent;
-  color: var(--fx-2);
-  font: inherit;
-  font-size: 14px;
-  text-align: left;
-  cursor: pointer;
-}
-[data-chat-focus] .chat-focus-action:hover:not(:disabled) { background: var(--fx-hover); }
-[data-chat-focus] .chat-focus-action:disabled { opacity: .5; cursor: default; }
-[data-chat-focus] .chat-focus-action:focus-visible { outline: 1px solid var(--fx-ring); outline-offset: 0; }
-
-/* Search reads as a row of its own: icon inside, no border until hovered. */
-[data-chat-focus] .chat-sidebar-search { padding: 0 8px 4px; border-bottom: 0; }
-[data-chat-focus] .chat-search-field { display: block; position: relative; }
-[data-chat-focus] .chat-search-icon { position: absolute; left: 10px; top: 0; bottom: 0; color: var(--fx-3); pointer-events: none; }
-[data-chat-focus] .chat-sidebar .input {
-  box-sizing: border-box;
-  width: 100%;
-  height: 36px;
-  min-height: 36px;
-  padding: 0 10px 0 38px;
-  border: 0;
-  border-radius: 8px;
-  background: transparent;
-  box-shadow: none;
-  color: var(--fx-2);
-  font-size: 14px;
-}
-[data-chat-focus] .chat-sidebar .input::placeholder { color: var(--fx-3); opacity: 1; }
-[data-chat-focus] .chat-sidebar .input:hover,
-[data-chat-focus] .chat-sidebar .input:focus { background: var(--fx-hover); }
-[data-chat-focus] .chat-sidebar .input:focus-visible { outline: 1px solid var(--fx-ring); outline-offset: 0; }
+/* The rows (top row, actions, search) are shared with the console view and live in chat.css. */
 
 /* Section headings are small and dim. */
 [data-chat-focus] .chat-project-group + .chat-project-group { margin-top: 0; }
@@ -221,9 +131,7 @@
 [data-chat-focus] .chat-focus-new { order: 6; }
 [data-chat-focus] .chat-header-settings,
 [data-chat-focus] .chat-exec-link,
-[data-chat-focus] .chat-agents-toggle,
-[data-chat-focus] .chat-focus-toggle { order: 6; }
-[data-chat-focus] .chat-focus-toggle { display: none; }
+[data-chat-focus] .chat-agents-toggle { order: 6; }
 [data-chat-focus] .chat-title { font-size: 14px; font-weight: 500; color: var(--fx-2); max-width: none; line-height: 22px; }
 [data-chat-focus] .chat-title-wrap { flex: 0 1 auto; min-width: 0; }
 [data-chat-focus] .chat-stage[data-new] .chat-header .chat-title-wrap {
@@ -237,7 +145,7 @@
 [data-chat-focus] .chat-header-menu-items[data-align="end"] { left: auto; right: 0; }
 
 /* Controls that only the focus view uses. */
-.chat-focus-new, .chat-header-model, .chat-recents, .chat-empty-link { display: none; }
+.chat-header-model, .chat-recents, .chat-empty-link { display: none; }
 .chat-header-main { display: contents; }
 
 /* Details: the technical views are hidden until asked for. */
@@ -399,10 +307,6 @@
 }
 @media (max-width: 640px) {
   /* Every tap target is at least 44px; the visual stays as on a desktop, the extra is padding and transparent area. */
-  [data-chat-focus] .chat-drawer-toggle { display: inline-flex; }
-  [data-chat-focus] :is(.chat-icon-btn, .chat-drawer-toggle, .chat-header-menu-trigger, .chat-quiet-icon) { width: 44px; min-width: 44px; height: 44px; min-height: 44px; }
-  [data-chat-focus] .chat-focus-action,
-  [data-chat-focus] .chat-sidebar .input,
   [data-chat-focus] .chat-session-item,
   [data-chat-focus] .chat-recent { min-height: 44px; height: 44px; }
   [data-chat-focus] .chat-project-head .btn,
@@ -410,16 +314,10 @@
     min-width: 44px; min-height: 44px; margin-block: -12px; display: inline-flex; align-items: center; justify-content: center;
   }
   [data-chat-focus] .chat-sidebar[data-drawer-open] { background: var(--sidebar); }
-  [data-chat-focus] .chat-sidebar-top { flex: 1 1 calc(100% - 44px); }
   /* The dim activity text keeps a 44px tap area without growing the meta line. */
   [data-chat-focus] .chat-events-toggle { position: relative; }
   [data-chat-focus] .chat-events-toggle::after { content: ""; position: absolute; inset: -14px -8px; }
 
-  /* Header: one row, Chats | title ... | New chat. Details and Console are in the ... menu and the drawer. */
-  [data-chat-focus] .chat-header { padding-block: 0; height: 56px; min-height: 56px; max-height: 56px; padding-inline: 4px 8px; gap: 0; }
-  [data-chat-focus] .chat-header-main { min-width: 0; }
-  [data-chat-focus] .chat-title { padding-inline: 4px; }
-  [data-chat-focus] .chat-focus-new { display: inline-flex; }
   [data-chat-focus] .chat-header .btn:not(.chat-header-menu-trigger) { min-height: 44px; }
   /* Send keeps its 44px box without the desktop -6px pull, so it never overlaps the context meter. */
   [data-chat-focus] .chat-send-btn { margin: 0; }

@@ -69,8 +69,8 @@ function reset(stored) {
   api.handoffPreview = async () => ({ handoff_turns_included: 0, handoff_turns_total: 0, preview_bytes: 0, handoff_truncated: false });
 }
 
-// The header's view switch (the console's); the focus view's twin sits in the sidebar's top row.
-const headerRadio = (view) => main.all("div").find((d) => d.className.split(" ").includes("chat-focus-toggle"))
+// The one view switch, in the chat list pane's top row (both views).
+const headerRadio = (view) => main.all("div").find((d) => d.className.split(" ").includes("chat-view-switch"))
   .all("button").find((b) => b.getAttribute("data-view") === view);
 const viewIs = (view) => headerRadio(view).getAttribute("aria-checked") === "true";
 const button = (root, cls) => root.all("button").find((b) => b.className.split(" ").includes(cls));
@@ -692,7 +692,7 @@ richTest("the empty list text does not show before the first list response", asy
   cleanup();
 });
 
-richTest("the ... menu follows the title in the DOM in focus and returns to the right group outside it", async () => {
+richTest("the ... menu follows the title in the DOM in both views, and the header carries no view switch", async () => {
   const cleanup = await renderChat(main, { config, rest: [KEY] });
   await flush();
   const header = main.all("header").find((h) => h.className.includes("chat-header"));
@@ -700,7 +700,52 @@ richTest("the ... menu follows the title in the DOM in focus and returns to the 
   assert.deepEqual(order(), ["chat-header-main", "chat-header-menu"]);
   const menu = header.all("div").find((d) => d.className === "chat-header-menu");
   assert.ok(menu.parentElement.className.includes("chat-header-left"));
+  assert.equal(header.all("div").some((d) => d.className.includes("chat-view-switch")), false, "the switch lives in the list pane");
   await headerRadio("console").fire("click");
-  assert.ok(menu.parentElement.className.includes("chat-header-right"), "the console keeps it on the right");
+  assert.deepEqual(order(), ["chat-header-main", "chat-header-menu"]);
+  assert.ok(menu.parentElement.className.includes("chat-header-left"), "the console keeps it after the title too");
   cleanup();
+});
+
+richTest("the list pane is one set of rows in both views: sr-only Chats heading, one filter, New chat and New project rows", async () => {
+  const cleanup = await renderChat(main, { config, rest: [KEY] });
+  await flush();
+  const side = main.all("aside").find((a) => a.getAttribute("id") === "chat-sidebar");
+  const shape = () => ({
+    heading: side.all("h2").map((h) => `${h.className}:${h.textContent}`),
+    filters: side.all("button").filter((b) => b.getAttribute("aria-label") === "Filter").length,
+    gears: side.all("button").filter((b) => b.getAttribute("aria-label") === "Preferences").length,
+    rows: side.all("button").filter((b) => b.className.includes("chat-focus-action")).map((b) => b.textContent),
+    top: side.all("div").find((d) => d.className === "chat-sidebar-top").children.map((c) => c.className),
+  });
+  const focusShape = shape();
+  assert.deepEqual(focusShape.heading, ["sr-only:Chats"]);
+  assert.equal(focusShape.filters, 1);
+  assert.equal(focusShape.gears, 1);
+  assert.deepEqual(focusShape.rows, ["New chat", "New project"]);
+  assert.deepEqual(focusShape.top, ["chat-sidebar-controls", "chat-sidebar-end"]);
+  await headerRadio("console").fire("click");
+  assert.deepEqual(shape(), focusShape, "the console card has the same elements in the same order");
+  cleanup();
+});
+
+richTest("on a narrow console view the ... menu lists Executions, Agents and Focus view", async () => {
+  const previous = globalThis.matchMedia;
+  globalThis.matchMedia = (query) => ({ matches: query === "(max-width: 640px)", addEventListener() {} });
+  try {
+    const cleanup = await renderChat(main, { config, rest: [KEY] });
+    await flush();
+    await headerRadio("console").fire("click");
+    await byLabel("Conversation actions").fire("click");
+    const items = () => main.all("button").filter((b) => b.getAttribute("role") === "menuitem");
+    assert.deepEqual(items().map((b) => b.textContent).slice(0, 3), ["Executions", "Agents", "Focus view"]);
+    await items().find((b) => b.textContent === "Agents").fire("click");
+    assert.equal(byLabel("Toggle agents panel").getAttribute("aria-expanded"), "true", "the menu opens the agents drawer");
+    await byLabel("Conversation actions").fire("click");
+    await items().find((b) => b.textContent === "Focus view").fire("click");
+    assert.notEqual(html.getAttribute("data-chat-focus"), null, "one tap to the focus view");
+    cleanup();
+  } finally {
+    globalThis.matchMedia = previous;
+  }
 });

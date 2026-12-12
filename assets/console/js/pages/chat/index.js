@@ -140,70 +140,64 @@ export async function renderChat(main, { config, rest }) {
   function toggleFocus() {
     focusOn = !focusOn;
     setFocusMode(focusOn);
-    syncFocusToggle();
-    chat.placeHeaderMenu();
+    viewSwitch.sync();
     sidebar.syncFocus();
     syncTabLock();
     chat.syncTitle();
   }
   chat.isFocus = () => focusOn;
-  // Two copies of one switch: the focus view's sits in the sidebar's top row, the console's in the header.
-  // CSS shows the one that belongs to the current view; both follow `focusOn`.
-  const viewSwitches = [];
-  function makeViewSwitch(className) {
-    const made = createViewSwitch({
-      className,
-      isFocus: () => focusOn,
-      choose: (focus) => {
-        if (focus === focusOn) return;
-        sidebar.closeDrawer();
-        toggleFocus();
-        // The control that was used is hidden now; hand focus to its twin in the new view.
-        const twin = viewSwitches.find((other) => other !== made);
-        // On a phone the focus view's switch is inside the closed drawer: its toggle takes the focus instead.
-        if (twin.node.offsetParent === null && sidebar.drawerToggle.offsetParent !== null) sidebar.drawerToggle.focus();
-        else twin.focusCurrent();
-      },
-    });
-    viewSwitches.push(made);
-    return made;
-  }
-  const sidebarSwitch = makeViewSwitch();
-  const headerSwitch = makeViewSwitch("chat-focus-toggle");
-  const focusToggle = headerSwitch.node;
-  function syncFocusToggle() {
-    for (const made of viewSwitches) made.sync();
-  }
-  syncFocusToggle();
+  // One switch for both views, at the top left of the chat list pane (the drawer's top row on a phone).
+  const viewSwitch = createViewSwitch({
+    isFocus: () => focusOn,
+    choose: (focus) => {
+      if (focus === focusOn) return;
+      sidebar.closeDrawer();
+      toggleFocus();
+      // On a phone the switch is inside the closed drawer: its toggle takes the focus instead.
+      if (viewSwitch.node.offsetParent === null && sidebar.drawerToggle.offsetParent !== null) sidebar.drawerToggle.focus();
+      else viewSwitch.focusCurrent();
+    },
+  });
 
-  // Narrow focus view only (chat-focus.css): the sidebar's "+ New chat" is behind the drawer there.
+  // Narrow view only (chat.css): the sidebar's "New chat" row is behind the drawer there.
   const newChatButton = el("button", {
     type: "button", class: "chat-icon-btn chat-focus-new", "aria-label": "New chat", title: "New chat",
     onclick: () => sidebar.startNewChat(),
   }, icon("compose"));
 
   const detailsToggle = el("button", {
-    type: "button", class: "chat-icon-btn chat-details-toggle", "aria-expanded": "false", "aria-controls": TABLIST_ID,
+    type: "button", class: "chat-quiet-icon chat-details-toggle", "aria-expanded": "false", "aria-controls": TABLIST_ID,
     "aria-label": "Details", title: "Details", hidden: true,
     onclick: () => {
       sidebar.closeDrawer();
       setDetails(stage.getAttribute("data-details") === null);
     },
   }, icon("panel-right"));
-  sidebar.topControls.append(sidebarSwitch.node, detailsToggle);
+  sidebar.topControls.append(viewSwitch.node, detailsToggle);
   // With focus on and Details closed the tab list is hidden, so the Chat panel must be the visible one.
   // The saved per-conversation tab is not touched; it comes back when Details opens or focus ends.
   function syncTabLock() {
     tabs.setLockedToChat(focusOn && stage.getAttribute("data-details") === null);
     scrollbar.measure(); // the gutter is measured while the Chat panel is visible
   }
-  // On a narrow focus view the header has no room for these, so the ... menu offers them.
+  // On a phone the header has no room for these, so the ... menu offers them (Details and the other view, or
+  // Executions, Agents and the other view).
   chat.menuExtras = () => {
-    if (!focusOn || !globalThis.matchMedia?.("(max-width: 640px)")?.matches) return [];
-    const open = stage.getAttribute("data-details") !== null;
+    if (!globalThis.matchMedia?.("(max-width: 640px)")?.matches) return [];
+    if (focusOn) {
+      const open = stage.getAttribute("data-details") !== null;
+      return [
+        ...(chat.conversationKey ? [{ label: open ? "Hide details" : "Show details", action: () => setDetails(!open) }] : []),
+        { label: "Console view", action: toggleFocus },
+      ];
+    }
+    const agents = agentsPanel.badge();
+    const agentsLabel = agents.count > 0
+      ? `Agents (${agents.count} running${agents.tone === "attention" ? ", needs approval" : ""})` : "Agents";
     return [
-      ...(chat.conversationKey ? [{ label: open ? "Hide details" : "Show details", action: () => setDetails(!open) }] : []),
-      { label: "Console view", action: toggleFocus },
+      ...(chat.conversationKey ? [{ label: "Executions", action: () => { location.hash = chat.execLink.getAttribute("href"); } }] : []),
+      { label: agentsLabel, action: () => agentsPanel.toggleOpen() },
+      { label: "Focus view", action: toggleFocus },
     ];
   };
   // The composer's context ring: Details opens first in the focus view, where the tab list is otherwise hidden.
@@ -220,17 +214,12 @@ export async function renderChat(main, { config, rest }) {
 
   tabs.tablist.setAttribute("id", TABLIST_ID);
   const headerMain = el("div", { class: "chat-header-main" }, chat.titleWrap, chat.headerModel);
-  const headerRight = el("div", { class: "chat-header-right" },
-    chat.execLink, agentsPanel.toggle, chat.headerMenu, focusToggle);
-  // The console keeps the ... menu on the right; the focus view puts it right after the title. Moving the node
-  // (not reordering it with CSS) keeps the tab order the same as the visual order.
-  chat.placeHeaderMenu = () => {
-    (focusOn ? newChatButton : focusToggle).before(chat.headerMenu);
-  };
+  const headerRight = el("div", { class: "chat-header-right" }, chat.execLink, agentsPanel.toggle);
   const stage = el("section", { class: "card chat-stage", "aria-label": "Active conversation" },
     el("header", { class: "card-head chat-header" },
+      // The ... menu follows the title in both views, so the tab order is the visual order.
       el("div", { class: "chat-header-left" }, sidebar.drawerToggle,
-        headerMain, newChatButton, chat.settingsMeta),
+        headerMain, chat.headerMenu, newChatButton, chat.settingsMeta),
       headerRight),
     tabs.tablist,
     chat.handoffBanner,
@@ -257,7 +246,6 @@ export async function renderChat(main, { config, rest }) {
     agentsPanel.backdrop,
     agentsPanel.node);
   agentsPanel.bindLayout(layout);
-  chat.placeHeaderMenu();
   const scrollbar = trackScrollbarWidth(chat.messagesEl, stage);
   main.replaceChildren(layout);
   scrollbar.measure();

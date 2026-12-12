@@ -15,7 +15,7 @@ const project = { name: "work", label: "Work", place: "host", folder: "/work", p
 const third = { ...project, name: "third", label: "Third", position: 2 };
 const other = { ...project, name: "other", label: "Other", position: 1 };
 const byClass = (root, tag, name) => root.all(tag).find((node) => node.className.split(" ").includes(name));
-const button = (root, text) => root.all("button").find((b) => b.textContent === text);
+const button = (root, text) => root.all("button").find((b) => b.textContent === text || b.getAttribute("aria-label") === text);
 async function setup(t, key = null, render = renderChat) {
   const main = el("main");
   document.body.append(main);

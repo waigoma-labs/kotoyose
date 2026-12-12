@@ -202,13 +202,13 @@ try {
   // --measure: bounding boxes of the header and bottom-row controls at 360px; each must be 44px+ and none may intersect.
   if (values.measure) {
     await shoot("360-measure.png", { width: 360, height: 780 }, `#/chat/${key}`, async (page) => {
-      const report = await page.evaluate(() => {
+      // `selectors` maps a group name to the controls to box; each group must be 44px+ and non-overlapping.
+      const measure = (selectors) => page.evaluate((groupsBySelector) => {
         const visible = (node) => { const r = node.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
-        const rowOf = document.querySelector(".chat-send-btn").parentElement;
-        const groups = {
-          header: [...document.querySelectorAll(".chat-header button, .chat-header a")].filter(visible),
-          bottom: [...rowOf.children].filter(visible),
-        };
+        const groups = Object.fromEntries(Object.entries(groupsBySelector).map(([name, selector]) => [
+          name, name === "bottom"
+            ? [...document.querySelector(".chat-send-btn").parentElement.children].filter(visible)
+            : [...document.querySelectorAll(selector)].filter(visible)]));
         return Object.fromEntries(Object.entries(groups).map(([name, nodes]) => {
           const boxes = nodes.map((node) => {
             const r = node.getBoundingClientRect();
@@ -222,7 +222,11 @@ try {
           }
           return [name, { boxes, small, overlaps }];
         }));
-      });
+      }, selectors);
+      const report = await measure({ header: ".chat-header button, .chat-header a", bottom: "" });
+      await page.getByRole("button", { name: "Chats", exact: true }).click();
+      await page.locator(".chat-sidebar[data-drawer-open]").waitFor();
+      Object.assign(report, await measure({ drawer: ".chat-sidebar[data-drawer-open] button" }));
       console.log(JSON.stringify(report));
     });
   }
