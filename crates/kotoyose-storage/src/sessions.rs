@@ -128,6 +128,14 @@ pub struct SessionSummary {
     pub project: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub delegation: Option<SessionDelegation>,
+    /// 管理用一覧だけに出す。会話を始めた 1 件から owner と source を組で取る。
+    #[serde(default, skip_serializing)]
+    pub origin_owner: Option<String>,
+    #[serde(default, skip_serializing)]
+    pub origin_source: Option<String>,
+    /// 会話に関わった api_key_name の重複なし・昇順の一覧。None は含めない。
+    #[serde(default, skip_serializing)]
+    pub owners: Vec<String>,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct SessionDetail {
@@ -537,6 +545,17 @@ impl SessionRepository {
                     parent_turn_id: parent_field("parent_turn_id"),
                 }
             });
+        // 行は received_at・id の昇順で渡るが、先頭は時刻と id で明示的に選ぶ。
+        let origin = rows
+            .iter()
+            .min_by_key(|row| (row.received_at, row.id))
+            .unwrap_or(first);
+        let mut owners: Vec<String> = rows
+            .iter()
+            .filter_map(|row| row.api_key_name.clone())
+            .collect();
+        owners.sort();
+        owners.dedup();
         Ok(SessionSummary {
             conversation_key: key,
             runtime_session_id: first.runtime().map(str::to_owned),
@@ -557,6 +576,9 @@ impl SessionRepository {
                 .sum(),
             project,
             delegation,
+            origin_owner: origin.api_key_name.clone(),
+            origin_source: origin.source.clone(),
+            owners,
         })
     }
     /// キー指定時は集計・検索の両方をそのキーだけに限定する。None は管理用の全件一覧。
