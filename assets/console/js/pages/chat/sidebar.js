@@ -22,6 +22,7 @@ import { openMoveProjectDialog, openProjectDialog } from "./project-dialog.js";
 import { createSidebarDrawer } from "./sidebar-drawer.js";
 
 const SESSION_LIMIT = 50;
+const SESSION_PAGE_MAX = 200;
 const SEARCH_DEBOUNCE_MS = 200;
 // Mine/Automated show a filtered view of the loaded pages; keep paging until it has this many rows.
 const AUTO_FILL_ROWS = 10;
@@ -359,12 +360,29 @@ export function mountSidebar(chat) {
     mergeProvisionalSessions(recentPool, turnStore.provisionalSessions(), ""), HISTORY_KIND.MINE, historyRules,
   ).slice(0, n);
 
+  // The server caps one page at 200, so a reload of the loaded set goes in chunks. Null when superseded.
+  async function fetchLoaded(wanted, query, seq) {
+    const items = [];
+    let total = 0;
+    while (items.length < wanted) {
+      const limit = Math.min(SESSION_PAGE_MAX, wanted - items.length);
+      const res = await api.sessions(limit, items.length, { q: query });
+      if (seq !== sidebarFetchSeq) return null;
+      const page = (res && res.items) || [];
+      items.push(...page);
+      total = typeof res?.total === "number" ? res.total : items.length;
+      if (page.length < limit) break;
+    }
+    return { items, total };
+  }
+
   chat.loadSessions = async function({ append = false, auto = false } = {}) {
     const seq = ++sidebarFetchSeq;
     const query = sidebarQuery;
     if (!append) {
       autoLoading = false;
-      autoBudget = AUTO_FILL_PAGES;
+      // Only a first render or a changed search earns a fresh budget; plain reloads keep what is spent.
+      if (!sessions.length || query !== cachedSidebarQuery) autoBudget = AUTO_FILL_PAGES;
     } else if (!auto) {
       autoLoading = false;
     }
@@ -377,8 +395,10 @@ export function mountSidebar(chat) {
       chat.renderSessionList();
     }
     try {
-      const res = await api.sessions(append ? SESSION_LIMIT : Math.max(SESSION_LIMIT, cachedSessions.length), append ? sessions.length : 0, { q: sidebarQuery });
-      if (!chat.isAlive() || seq !== sidebarFetchSeq) return null;
+      const res = append
+        ? await api.sessions(SESSION_LIMIT, sessions.length, { q: query })
+        : await fetchLoaded(Math.max(SESSION_LIMIT, cachedSessions.length), query, seq);
+      if (!res || !chat.isAlive() || seq !== sidebarFetchSeq) return null;
       const items = (res && res.items) || [];
       sessions = append ? [...sessions, ...items] : items;
       sessionsTotal = typeof res?.total === "number" ? res.total : sessions.length;

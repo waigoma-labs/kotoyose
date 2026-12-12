@@ -269,3 +269,27 @@ test("recents ignore a search typed in the sidebar", async (t) => {
   assert.equal(rows(node).length, 1, "the list is narrowed");
   assert.deepEqual(chat.recentSessions(3).map((item) => item.conversation_key), before);
 });
+
+test("a plain reload after the auto-load cap requests no extra pages and shows no Loading more", async (t) => {
+  const { chat, node, calls } = await setup(t);
+  await flush();
+  assert.equal(calls.length, 6);
+  await chat.loadSessions();
+  await flush();
+  assert.ok(calls.slice(6).every((call) => call.offset < 300), "only the reload itself, no appended pages");
+  const range = node.all("p").find((p) => p.className.includes("chat-history-range"));
+  assert.equal(range.textContent, "4 shown · 300 of 710 loaded");
+});
+
+test("a reload with more than 200 rows loaded asks in chunks of at most 200 and keeps every row", async (t) => {
+  const { chat, node, calls } = await setup(t, { kind: "all" });
+  for (let i = 0; i < 5; i += 1) await chat.loadSessions({ append: true });
+  const before = calls.length;
+  await chat.loadSessions();
+  await flush();
+  const reload = calls.slice(before);
+  assert.ok(reload.length >= 2 && reload.every((call) => call.limit <= 200));
+  assert.deepEqual(reload.map((call) => call.offset), [0, 200]);
+  assert.equal(reload.reduce((sum, call) => sum + call.limit, 0), 300);
+  assert.equal(rows(node).length, 300, "the loaded set did not shrink");
+});
