@@ -917,3 +917,32 @@ async fn postgres_hourly_duration_stats() {
     init_schema(&pool).await.unwrap();
     hourly_stats_count_only_recorded_durations(SessionRepository::new(pool)).await;
 }
+
+#[tokio::test]
+async fn memory_session_origin_comes_from_first_record_and_owners_are_collected() {
+    let repo = SessionRepository::default();
+    let start = Utc::now();
+    // 挿入順と received_at の順を逆にして、先頭の判定が挿入順に依存しないことを見る。
+    for (offset, owner, source) in [
+        (2, Some("admin"), Some("child:win")),
+        (0, Some("briefing-bot"), None),
+    ] {
+        repo.record_received(InteractionRecord {
+            conversation_key: Some("origin".into()),
+            api_key_name: owner.map(str::to_owned),
+            source: source.map(str::to_owned),
+            received_at: start + chrono::Duration::seconds(offset),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    }
+    let summary = repo
+        .list_sessions(10, 0, None, false, None)
+        .await
+        .unwrap()
+        .remove(0);
+    assert_eq!(summary.origin_owner.as_deref(), Some("briefing-bot"));
+    assert_eq!(summary.origin_source, None);
+    assert_eq!(summary.owners, ["admin", "briefing-bot"]);
+}

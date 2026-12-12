@@ -246,6 +246,9 @@ pub async fn list_admin_sessions(
             // 一覧は新しい順なので、会話の最初の行だけに実行状態を付ける。
             let live_status = live.remove(&summary.conversation_key);
             AdminSessionItem {
+                origin_owner: summary.origin_owner.clone(),
+                origin_source: summary.origin_source.clone(),
+                owners: summary.owners.clone(),
                 summary,
                 is_active: live_status.is_some(),
                 live_status,
@@ -257,6 +260,9 @@ pub async fn list_admin_sessions(
 
 #[derive(Serialize)]
 struct AdminSessionItem {
+    origin_owner: Option<String>,
+    origin_source: Option<String>,
+    owners: Vec<String>,
     #[serde(flatten)]
     summary: kotoyose_storage::SessionSummary,
     is_active: bool,

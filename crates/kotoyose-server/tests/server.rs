@@ -964,6 +964,129 @@ async fn session_list_reports_live_status() {
     }
 }
 
+fn session_row<'a>(body: &'a Value, key: &str) -> &'a Value {
+    body["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["conversation_key"] == key)
+        .unwrap()
+}
+
+#[tokio::test]
+async fn admin_session_list_reports_origin_and_owners() {
+    let state = app_state(fixture(), None);
+    for (conversation, owner, source) in [
+        ("owned", Some("admin"), Some("web")),
+        ("bot", Some("briefing-bot"), None),
+        ("anon", None, None),
+    ] {
+        state
+            .sessions
+            .record_received(InteractionRecord {
+                conversation_key: Some(conversation.into()),
+                api_key_name: owner.map(str::to_owned),
+                source: source.map(str::to_owned),
+                model: "fast-model".into(),
+                ..InteractionRecord::default()
+            })
+            .await
+            .unwrap();
+    }
+    let app = router(state);
+    let body = body_json(send(&app, admin("GET", "/admin/sessions", None, false)).await).await;
+    for (key, origin_owner, origin_source, owners) in [
+        ("owned", json!("admin"), json!("web"), json!(["admin"])),
+        (
+            "bot",
+            json!("briefing-bot"),
+            Value::Null,
+            json!(["briefing-bot"]),
+        ),
+        ("anon", Value::Null, Value::Null, json!([])),
+    ] {
+        let row = session_row(&body, key);
+        assert_eq!(row["origin_owner"], origin_owner);
+        assert_eq!(row["origin_source"], origin_source);
+        assert_eq!(row["owners"], owners);
+    }
+}
+
+#[tokio::test]
+async fn origin_fields_come_from_one_record() {
+    let state = app_state(fixture(), None);
+    let start = chrono::Utc::now();
+    // 後から来た行を先に挿入し、会話の最初のレコードを時刻で選ぶことを見る。
+    for (offset, owner, source) in [(1, "admin", Some("child:win")), (0, "briefing-bot", None)] {
+        state
+            .sessions
+            .record_received(InteractionRecord {
+                conversation_key: Some("shared".into()),
+                api_key_name: Some(owner.into()),
+                source: source.map(str::to_owned),
+                model: "fast-model".into(),
+                received_at: start + chrono::Duration::seconds(offset),
+                ..InteractionRecord::default()
+            })
+            .await
+            .unwrap();
+    }
+    let app = router(state);
+    let body = body_json(send(&app, admin("GET", "/admin/sessions", None, false)).await).await;
+    let row = session_row(&body, "shared");
+    assert_eq!(row["origin_owner"], "briefing-bot");
+    assert_eq!(row["origin_source"], Value::Null);
+    assert_eq!(row["owners"], json!(["admin", "briefing-bot"]));
+}
+
+#[tokio::test]
+async fn client_session_list_does_not_expose_owner() {
+    let state = app_state(fixture(), None);
+    let app = router(state.clone());
+    let narrow = send(
+        &app,
+        admin(
+            "PUT",
+            "/admin/clients/narrow",
+            Some(client_body(&["fast"], &["sessions:export"])),
+            true,
+        ),
+    )
+    .await;
+    assert_eq!(narrow.status(), StatusCode::OK);
+    let key = send(
+        &app,
+        admin(
+            "POST",
+            "/admin/api-keys",
+            Some(json!({"name": "narrow-key", "client": "narrow"})),
+            true,
+        ),
+    )
+    .await;
+    let token = body_json(key).await["key"]
+        .as_str()
+        .expect("token")
+        .to_owned();
+    state
+        .sessions
+        .record_received(InteractionRecord {
+            conversation_key: Some("client-chat".into()),
+            api_key_name: Some("narrow-key".into()),
+            source: Some("web".into()),
+            model: "fast-model".into(),
+            ..InteractionRecord::default()
+        })
+        .await
+        .unwrap();
+    let listed = body_json(send(&app, bearer(&token, "/v1/sessions")).await).await;
+    let row = &listed["items"].as_array().unwrap()[0];
+    assert_eq!(row["conversation_key"], "client-chat");
+    for field in ["owner", "source", "origin_owner", "origin_source", "owners"] {
+        assert!(row.get(field).is_none(), "{field} leaked to /v1");
+    }
+}
+
 #[tokio::test]
 async fn session_settings_put_validates_and_delete_clears_settings() {
     let state = app_state(fixture(), None);
