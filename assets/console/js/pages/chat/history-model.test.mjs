@@ -53,6 +53,8 @@ test("fixture_items_land_in_exactly_one_of_mine_or_auto", () => {
   const auto = filterSessions(items, HISTORY_KIND.AUTO, { autoOwners: ["briefing-bot"] });
 
   assert.equal(all.length, items.length);
+  assert.equal(auto.length, 700);
+  assert.equal(mine.length, 10);
   assert.equal(mine.length + auto.length, all.length);
   const autoKeys = new Set(auto.map((s) => s.conversation_key));
   assert.equal(mine.some((s) => autoKeys.has(s.conversation_key)), false);
