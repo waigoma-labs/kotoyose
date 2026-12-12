@@ -4,7 +4,7 @@ import {
   allowedPresets, initialSelection, lastCompletedTurnModel, chooseModel, chooseModelEffort, chooseEffort,
   chooseToolset, choosePlace, chooseFolder, chooseAlias, modelGroups, savedGroups,
   effortStepsFor, validateSelection, requestFields, chipLabels, settingsPatch, runTargetForModel,
-  chooseModelConnection, connectionsAt, effectiveConnection, runTarget, storedConnection,
+  chooseModelConnection, connectionsAt, effectiveConnection, runTarget, storedConnection, unavailableDefaultSelection,
 } from "./selection-model.js";
 
 const opus = "claude/claude-opus-5-5";
@@ -201,4 +201,17 @@ test("a run's alias name may end in the connection it asked for", () => {
     { mode: "compose", name: opus, place: "host", connection: "claude-apikey" });
   assert.deepEqual(runTargetForModel(`adhoc:${opus}/coding/host#claude-apikey`, catalog),
     { mode: "compose", name: opus, place: "host", connection: "claude-apikey" });
+});
+
+test("an unavailable default alias leaves no alias, no Full approval and no foreign folder", () => {
+  const leftover = { ...chooseAlias(initial(), catalog, "lead"), approval: "full", folder: "/elsewhere", project: "web" };
+  const safe = unavailableDefaultSelection(leftover, catalog);
+  assert.equal(safe.alias, null);
+  assert.equal(safe.mode, "compose");
+  assert.equal(safe.approval, "read-only");
+  assert.equal(safe.folder, "/work");
+  assert.equal(safe.project, null);
+  const noReadOnly = { ...catalog, presets: [{ id: "ask-all" }, { id: "full" }] };
+  assert.equal(unavailableDefaultSelection({ ...leftover, approval: null }, noReadOnly).approval, "ask-all");
+  assert.equal(unavailableDefaultSelection({ ...leftover, approval: "edit-auto" }, catalog).approval, "edit-auto");
 });

@@ -189,7 +189,15 @@ export async function renderChat(main, { config, rest }) {
     chat.errorArea,
     tabs.panelsWrap,
     chat.composerForm,
+    chat.recentsEl,
     statusBar.node);
+  // A new chat (no conversation yet) is a different page in the focus view: the desk sits up and recents follow.
+  // Only this attribute changes when the first message goes out, so the textarea is never rebuilt.
+  chat.syncStageMode = () => {
+    if (!chat.conversationKey && !chat.rewindDraft) stage.setAttribute("data-new", "");
+    else stage.removeAttribute("data-new");
+    chat.renderRecents();
+  };
 
   const layout = el("div", { class: "chat-layout" },
     sidebar.backdrop,
@@ -218,10 +226,11 @@ export async function renderChat(main, { config, rest }) {
     else chat.errorArea.append(errorLine(`Could not load selection catalog: ${catalogResult.reason.message}`));
     chat.tags = tagsResult.status === "fulfilled" ? tagsResult.value : null;
     if (initialRoute.conversationKey) return;
-    chat.selection = chat.initialSelection();
+    chat.selection = chat.newChatSelection();
     chat.loadingSelection = false;
     chat.syncSelectionRow();
     chat.renderAttachments();
+    chat.renderWelcome();
     chat.syncSendButton();
   });
 
@@ -290,6 +299,7 @@ export async function renderChat(main, { config, rest }) {
           rawTurns,
         );
         chat.resetSettingsBaseline();
+        chat.defaultAliasProblem = null;
         chat.loadingSelection = false;
         chat.syncSelectionRow();
         chat.renderAttachments();

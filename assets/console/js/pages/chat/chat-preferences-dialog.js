@@ -34,7 +34,9 @@ function checkGroup(legend, entries, hint) {
 }
 
 // One <section> per topic so later settings (send key, default alias) can be appended.
-export function openChatPreferencesDialog(root, { sessions = [], rules, sendKey = SEND_KEY.AUTO, onSave, trigger }) {
+export function openChatPreferencesDialog(root, {
+  sessions = [], catalog, rules, sendKey = SEND_KEY.AUTO, defaultAlias = null, onSave, trigger,
+}) {
   const owners = tally(sessions.flatMap((item) => Array.isArray(item.owners) ? item.owners : [])
     .filter((owner) => owner !== CONSOLE_OWNER));
   const models = tally(sessions.map((item) => item.model));
@@ -54,6 +56,19 @@ export function openChatPreferencesDialog(root, { sessions = [], rules, sendKey 
     autoOwners.node, autoAliases.node,
     el("label", {}, "Label fields (comma separated)", labelFields),
     el("p", { class: "hint" }, "The first field found in a title is shown as its name, for example edition_label."));
+
+  // A saved name the catalog no longer has stays selectable, so saving never drops it without the owner choosing None.
+  const aliasNames = (catalog?.aliases ?? []).map(({ name }) => name);
+  const aliasSelect = el("select", { class: "input", "aria-label": "Default alias" },
+    el("option", { value: "" }, "None"),
+    aliasNames.map((name) => el("option", { value: name }, name)),
+    defaultAlias && !aliasNames.includes(defaultAlias)
+      ? el("option", { value: defaultAlias }, `${defaultAlias} (not available)`) : null);
+  aliasSelect.value = defaultAlias ?? "";
+  const newChats = el("section", { class: "stack chat-preferences-section", "aria-label": "New chats" },
+    el("h3", {}, "New chats"),
+    el("label", {}, "Default alias", aliasSelect),
+    el("p", { class: "hint" }, "New chats start with this alias. With None, they start from your last choice."));
 
   const sendInputs = SEND_KEY_CHOICES.map(([value, label, hint]) => {
     const input = el("input", { type: "radio", name: "chat-send-key", value, checked: value === sendKey });
@@ -78,11 +93,12 @@ export function openChatPreferencesDialog(root, { sessions = [], rules, sendKey 
           autoAliases: autoAliases.values(),
           labelFields: labelFields.value.split(",").map((field) => field.trim()).filter(Boolean),
         },
+        defaultAlias: aliasSelect.value || null,
         sendKey: sendInputs.find(({ input }) => input.checked)?.input.value ?? SEND_KEY.AUTO,
       });
       panel.close();
     },
-  }, history, sending, el("div", { class: "inline-form" }, save, cancel));
+  }, history, newChats, sending, el("div", { class: "inline-form" }, save, cancel));
   const panel = dialog("Preferences", trigger, form);
   panel.open(root);
   return panel.close;

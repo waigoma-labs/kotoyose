@@ -28,6 +28,8 @@ const { el } = await load("core/dom.js");
 const { renderChat } = await load("pages/chat/index.js");
 const { turnStore } = await load("pages/chat/turn-store.js");
 const { FOCUS_MODE_KEY, readFocusMode, clearFocusUnlessChat } = await load("pages/chat/focus-mode.js");
+const { DEFAULT_ALIAS_KEY, HISTORY_RULES_KEY, loadDefaultAlias, saveDefaultAlias } = await load("pages/chat/chat-preferences.js");
+const { _resetForTest: resetSidebar } = await load("pages/chat/sidebar.js");
 
 const main = el("main");
 document.body.append(main);
@@ -208,4 +210,227 @@ test("navigating to another page clears focus at once", () => {
   assert.equal(html.getAttribute("data-chat-focus"), "");
   clearFocusUnlessChat("dashboard");
   assert.equal(html.getAttribute("data-chat-focus"), null);
+});
+
+// ── default alias and recent conversations on the new-chat screen ─────────────
+const sonnet = { model_ref: "claude/sonnet", provider: "Claude", label: "Sonnet", places: { local: { connection: "c" }, other: { connection: "c" } } };
+const aliasCatalog = (extra = {}) => ({
+  aliases: [
+    { name: "calm", compose: { model: "claude/sonnet", place: "local", cwd: "/work/calm" }, approval_preset: "read-only" },
+    { name: "wild", compose: { model: "claude/sonnet", place: "other", cwd: "/work/wild" }, approval_preset: "full" },
+  ],
+  combos: [], toolsets: [], models: [sonnet],
+  places: [{ name: "local", cwd: "/work/local", roots: ["/work"] }, { name: "other", cwd: "/work/other", roots: ["/work"] }],
+  presets: ["read-only", "ask-all", "full"].map((id) => ({ id })), default_preset: "full", allow_full: true,
+  ...extra,
+});
+const chip = (name) => main.all("button").find((b) => b.getAttribute("data-selection") === name);
+const sendButton = () => button(main, "chat-send-btn");
+const reasonText = () => {
+  const tab = main.all("p").find((p) => p.className.includes("chat-composer-tab"));
+  return tab && !tab.hidden ? tab.textContent : "";
+};
+const fullConversation = { title: "Earlier", turns: [], settings: { model: "claude/sonnet", place: "other", cwd: "/elsewhere", approval: "full" } };
+
+function richTest(name, run) {
+  nodeTest(name, async () => {
+    reset("1");
+    resetSidebar();
+    api.componentsCatalog = async () => aliasCatalog();
+    api.tags = async () => ({ tags: {} });
+    api.projects = async () => ({ projects: [] });
+    api.recentFolders = async () => ({ folders: [] });
+    api.putSessionSettings = async () => ({});
+    api.sessionDetail = async () => fullConversation;
+    await run();
+  });
+}
+
+async function startNewFromEarlier({ expectFull = true } = {}) {
+  const cleanup = await renderChat(main, { config, rest: [KEY] });
+  await flush();
+  if (expectFull) assert.match(chip("approval").getAttribute("aria-label"), /Full/, "the earlier conversation runs with Full");
+  await main.all("button").find((b) => b.textContent === "+ New chat").fire("click");
+  await flush();
+  return cleanup;
+}
+
+richTest("new chat starts from the default alias", async () => {
+  saveDefaultAlias("calm");
+  const cleanup = await renderChat(main, { config, rest: [] });
+  await flush();
+  assert.match(main.all("span").find((s) => s.className.includes("chat-alias-name")).textContent, /^calm$/);
+  assert.equal(chip("folder").getAttribute("aria-label"), "Folder: /work/calm · local");
+  assert.equal(chip("approval").getAttribute("aria-label"), "Approval: Read only");
+  assert.equal(reasonText(), "");
+  cleanup();
+});
+
+richTest("a project still wins over the default alias", async () => {
+  saveDefaultAlias("calm");
+  api.projects = async () => ({ projects: [{ name: "work", label: "Work", place: "other", folder: "/work/proj", model: "claude/sonnet", pinned: true, position: 0 }] });
+  const cleanup = await renderChat(main, { config, rest: [] });
+  await flush();
+  await main.all("button").find((b) => b.getAttribute("aria-label") === "New chat in Work").fire("click");
+  await flush();
+  assert.equal(main.all("span").find((s) => s.className.includes("chat-alias-name")).textContent, "");
+  assert.equal(chip("folder").getAttribute("aria-label"), "Folder: /work/proj · other");
+  cleanup();
+});
+
+richTest("full approval is not carried into a new chat with a default alias", async () => {
+  saveDefaultAlias("calm");
+  const cleanup = await startNewFromEarlier();
+  assert.equal(chip("approval").getAttribute("aria-label"), "Approval: Read only");
+  assert.equal(chip("folder").getAttribute("aria-label"), "Folder: /work/calm · local");
+  cleanup();
+});
+
+richTest("missing default alias blocks send without widening permissions", async () => {
+  saveDefaultAlias("gone");
+  const cleanup = await startNewFromEarlier();
+  const message = 'Default alias "gone" is not available. Choose a model or update Preferences.';
+  assert.equal(reasonText(), message);
+  const textarea = main.all("textarea")[0];
+  textarea.value = "hello";
+  await textarea.fire("input");
+  assert.equal(sendButton().disabled, true);
+  assert.equal(reasonText(), message);
+  assert.doesNotMatch(chip("approval").getAttribute("aria-label"), /Full/);
+  assert.doesNotMatch(chip("folder").getAttribute("aria-label"), /elsewhere/);
+  assert.equal(chip("folder").getAttribute("aria-label"), "Folder: /work/local · local");
+  let sent = 0;
+  api.chatStream = async () => { sent += 1; return controlledSse().response; };
+  await textarea.fire("keydown", { key: "Enter", preventDefault() {} });
+  assert.equal(sent, 0, "Enter does not send either");
+  // The owner chooses again: any picker ends the block.
+  await chip("model").fire("click");
+  await main.all("button").find((b) => b.getAttribute("data-menu-item") != null && b.textContent.includes("Sonnet")).fire("click");
+  assert.equal(reasonText(), "");
+  assert.equal(sendButton().disabled, false);
+  assert.doesNotMatch(chip("approval").getAttribute("aria-label"), /Full/);
+  cleanup();
+});
+
+richTest("default alias without a usable approval never falls back to full", async () => {
+  saveDefaultAlias("gone");
+  const cleanup = await startNewFromEarlier();
+  assert.equal(chip("approval").getAttribute("aria-label"), "Approval: Read only", "the default preset is full, the selection is not");
+  cleanup();
+  api.componentsCatalog = async () => aliasCatalog({ presets: ["ask-all", "full"].map((id) => ({ id })) });
+  main.replaceChildren();
+  const second = await startNewFromEarlier();
+  assert.equal(chip("approval").getAttribute("aria-label"), "Approval: Ask all");
+  second();
+});
+
+richTest("a missing default alias does not pick another alias", async () => {
+  saveDefaultAlias("gone");
+  api.componentsCatalog = async () => aliasCatalog({ models: [] });
+  const cleanup = await startNewFromEarlier({ expectFull: false });
+  assert.equal(main.all("span").find((s) => s.className.includes("chat-alias-name")).textContent, "", "no alias is chosen for the owner");
+  assert.notEqual(chip("approval").getAttribute("aria-label"), "Approval: Full");
+  assert.ok(reasonText().startsWith("Default alias"));
+  cleanup();
+});
+
+async function openPreferences() {
+  await main.all("button").find((b) => b.textContent === "Preferences…").fire("click");
+  return main.all("dialog")[0] ?? main.all("div").find((d) => d.getAttribute("role") === "dialog");
+}
+
+richTest("saving Preferences applies the default alias to an untouched new chat", async () => {
+  saveDefaultAlias("gone");
+  const cleanup = await startNewFromEarlier();
+  assert.ok(reasonText());
+  const dialog = await openPreferences();
+  const select = dialog.all("select").find((node) => node.getAttribute("aria-label") === "Default alias");
+  assert.deepEqual(select.all("option").map((option) => option.textContent), ["None", "calm", "wild", "gone (not available)"]);
+  select.value = "calm";
+  await dialog.all("form")[0].fire("submit", { preventDefault() {} });
+  await flush();
+  assert.equal(loadDefaultAlias(), "calm");
+  assert.equal(reasonText(), "");
+  assert.equal(chip("approval").getAttribute("aria-label"), "Approval: Read only");
+  assert.equal(chip("folder").getAttribute("aria-label"), "Folder: /work/calm · local");
+  cleanup();
+});
+
+richTest("saving Preferences keeps a new chat the owner has already changed", async () => {
+  saveDefaultAlias("calm");
+  const cleanup = await renderChat(main, { config, rest: [] });
+  await flush();
+  const textarea = main.all("textarea")[0];
+  textarea.value = "draft";
+  await textarea.fire("input");
+  const dialog = await openPreferences();
+  dialog.all("select").find((node) => node.getAttribute("aria-label") === "Default alias").value = "wild";
+  await dialog.all("form")[0].fire("submit", { preventDefault() {} });
+  await flush();
+  assert.equal(loadDefaultAlias(), "wild");
+  assert.equal(chip("folder").getAttribute("aria-label"), "Folder: /work/calm · local", "the open chat is not rewritten");
+  assert.equal(textarea.value, "draft");
+  cleanup();
+});
+
+richTest("choose a default alias opens Preferences until one is saved", async () => {
+  const cleanup = await renderChat(main, { config, rest: [] });
+  await flush();
+  const link = main.all("button").find((b) => b.textContent === "Choose a default alias");
+  assert.ok(link);
+  await link.fire("click");
+  assert.ok(main.all("select").some((node) => node.getAttribute("aria-label") === "Default alias"));
+  cleanup();
+  main.replaceChildren();
+  saveDefaultAlias("calm");
+  const second = await renderChat(main, { config, rest: [] });
+  await flush();
+  assert.equal(main.all("button").some((b) => b.textContent === "Choose a default alias"), false);
+  second();
+});
+
+const recentItems = [
+  ...["First", "Second", "Third", "Fourth"].map((title, i) => ({
+    conversation_key: `chat:mine-${i}`, title, owners: ["admin"], model: "calm", last_seen_at: `2026-12-1${i}T09:00:00Z`,
+  })),
+  { conversation_key: "chat:bot", title: "Bot run", owners: ["briefing-bot"], model: "calm", last_seen_at: "2026-12-12T09:00:00Z" },
+];
+
+richTest("welcome lists up to three recent conversations", async () => {
+  globalThis.localStorage.setItem(HISTORY_RULES_KEY, JSON.stringify({ autoOwners: ["briefing-bot"] }));
+  api.sessions = async () => ({ items: [recentItems.at(-1), ...recentItems.slice(0, 4)], total: 5 });
+  const cleanup = await renderChat(main, { config, rest: [] });
+  await flush();
+  const links = main.all("a").filter((a) => a.className.split(" ").includes("chat-recent"));
+  assert.deepEqual(links.map((a) => a.querySelector("span").textContent), ["First", "Second", "Third"]);
+  assert.equal(main.all("a").some((a) => a.textContent.includes("Bot run") && a.className.includes("chat-recent")), false);
+  assert.match(links[0].getAttribute("href"), /mine-0/);
+  assert.equal(main.all("nav").find((n) => n.className.includes("chat-recents")).hidden, false);
+  cleanup();
+});
+
+richTest("welcome shows no recents block when there are none", async () => {
+  const cleanup = await renderChat(main, { config, rest: [] });
+  await flush();
+  assert.equal(main.all("nav").find((n) => n.className.includes("chat-recents")).hidden, true);
+  cleanup();
+});
+
+richTest("new → conversation keeps the textarea", async () => {
+  saveDefaultAlias("calm");
+  const stream = controlledSse();
+  api.chatStream = async () => stream.response;
+  const cleanup = await renderChat(main, { config, rest: [] });
+  await flush();
+  const stage = main.all("section").find((s) => s.className.includes("chat-stage"));
+  assert.equal(stage.getAttribute("data-new"), "");
+  const textarea = main.all("textarea")[0];
+  textarea.value = "Start";
+  await textarea.fire("input");
+  await main.all("form").at(-1).fire("submit", { preventDefault() {} });
+  await flush();
+  assert.equal(stage.getAttribute("data-new"), null);
+  assert.equal(main.all("textarea")[0], textarea);
+  stream.close();
+  cleanup();
 });

@@ -93,7 +93,7 @@ function buildMessageInput(chat, addFiles) {
     for (const action of chat.messagesEl?.querySelectorAll(".chat-rewind-action") ?? []) {
       action.hidden = chat.isStreaming();
     }
-    const reason = validateSelection(chat.selection, chat.catalog)[0] ?? "";
+    const reason = chat.defaultAliasProblem || (validateSelection(chat.selection, chat.catalog)[0] ?? "");
     reasonLine.textContent = reason;
     // An open picker is where the reason gets fixed, so the tab steps aside meanwhile.
     reasonLine.hidden = Boolean(chat.loadingSelection || !reason || chat.selectionPopupOpen);
@@ -219,7 +219,15 @@ export function mountComposer(chat) {
   chat.moveToProject = (project) => applySelection({ ...chat.selection, project }, "project");
   const attachments = buildAttachments(chat);
   const { sendBtn, reasonLine } = buildMessageInput(chat, attachments.addFiles);
-  const { top, row } = mountSelectionRow(chat, (selection) => applySelection(selection), {
+  // Any choice in a picker is the owner choosing again, which ends a blocked default alias.
+  const choose = (selection) => {
+    const blocked = Boolean(chat.defaultAliasProblem);
+    chat.defaultAliasProblem = null;
+    const saved = applySelection(selection);
+    if (blocked) chat.syncSendButton();
+    return saved;
+  };
+  const { top, row } = mountSelectionRow(chat, choose, {
     attach: attachments.button, send: sendBtn,
     onPopup: (open) => {
       chat.selectionPopupOpen = open;

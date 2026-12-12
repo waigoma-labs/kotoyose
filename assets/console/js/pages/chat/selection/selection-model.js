@@ -274,3 +274,18 @@ export function allowedPresets(catalog) {
   return (catalog.presets ?? []).filter(({ id, ceiling }) => (id !== "full" && ceiling !== "full") || catalog.allow_full === true)
     .map((preset) => ({ ...preset, label: APPROVAL_NAMES[preset.id] ?? preset.label }));
 }
+
+/**
+ * The selection a new chat opens with when its default alias can no longer be used. Whatever `base` brought
+ * (another alias, a Full approval, a folder) is narrowed to what is safe to show: no alias, an approval that is
+ * never Full, and the place's own folder. The caller blocks Send until the owner picks again.
+ */
+export function unavailableDefaultSelection(base, catalog) {
+  const presetIds = (catalog?.presets ?? []).map((preset) => preset.id ?? preset);
+  const narrowest = presetIds.includes("read-only") ? "read-only" : "ask-all";
+  const approval = base.approval && base.approval !== "full" ? base.approval : narrowest;
+  return {
+    ...base, alias: null, mode: SELECTION_MODE.COMPOSE, approval, project: null,
+    folder: byName(catalog?.places, base.place)?.cwd ?? null,
+  };
+}

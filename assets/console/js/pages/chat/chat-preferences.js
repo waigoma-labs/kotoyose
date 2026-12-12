@@ -103,3 +103,27 @@ export function saveSendKey(value, storage) {
     return false;
   }
 }
+
+export const DEFAULT_ALIAS_KEY = "kotoyose.chat.defaultAlias";
+
+// The alias a new chat starts from, or null. Whether it still exists is the caller's question.
+export function loadDefaultAlias(storage) {
+  const target = storage === undefined ? readGlobalStorage() : storage;
+  try {
+    const raw = target?.getItem(DEFAULT_ALIAS_KEY);
+    return typeof raw === "string" && raw ? raw : null;
+  } catch {
+    return null;
+  }
+}
+
+export function saveDefaultAlias(name, storage) {
+  const target = storage === undefined ? readGlobalStorage() : storage;
+  try {
+    if (name) target.setItem(DEFAULT_ALIAS_KEY, name);
+    else target.removeItem(DEFAULT_ALIAS_KEY);
+    return true;
+  } catch {
+    return false;
+  }
+}
