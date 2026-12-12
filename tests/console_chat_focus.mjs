@@ -634,7 +634,7 @@ richTest("on a narrow focus view the ... menu lists Details and Console view", a
     await flush();
     await main.all("button").find((b) => b.getAttribute("aria-haspopup") === "menu").fire("click");
     const labels = main.all("button").filter((b) => b.getAttribute("role") === "menuitem").map((b) => b.textContent);
-    assert.deepEqual(labels.slice(0, 2), ["Details", "Console view"]);
+    assert.deepEqual(labels.slice(0, 2), ["Show details", "Console view"]);
     await main.all("button").find((b) => b.getAttribute("role") === "menuitem" && b.textContent === "Console view").fire("click");
     assert.equal(html.getAttribute("data-chat-focus"), null);
     cleanup();
@@ -653,5 +653,44 @@ richTest("the summary under the box opens the options with aria-expanded", async
   await summary.fire("click");
   assert.equal(summary.getAttribute("aria-expanded"), "true");
   assert.equal(form.getAttribute("data-options"), "");
+  cleanup();
+});
+
+richTest("starting a new chat closes Details, which has no button without a conversation", async () => {
+  const cleanup = await renderChat(main, { config, rest: [KEY] });
+  await flush();
+  const stage = main.all("section").find((s) => s.className.includes("chat-stage"));
+  await byLabel("Details").fire("click");
+  assert.equal(stage.getAttribute("data-details"), "");
+  await main.all("button").find((b) => b.className.includes("chat-focus-action") && b.textContent === "New chat").fire("click");
+  await flush();
+  assert.equal(stage.getAttribute("data-new"), "");
+  assert.equal(stage.getAttribute("data-details"), null, "Details closed along with its button");
+  cleanup();
+});
+
+richTest("the empty list text does not show before the first list response", async () => {
+  let release;
+  api.sessions = () => new Promise((resolve) => { release = () => resolve({ items: rowSessions, total: 2 }); });
+  const pending = renderChat(main, { config, rest: [KEY] });
+  await flush();
+  assert.equal(main.textContent.includes("No conversations yet."), false);
+  release();
+  const cleanup = await pending;
+  await flush();
+  assert.equal(main.textContent.includes("No conversations yet."), false);
+  cleanup();
+});
+
+richTest("the ... menu follows the title in the DOM in focus and returns to the right group outside it", async () => {
+  const cleanup = await renderChat(main, { config, rest: [KEY] });
+  await flush();
+  const header = main.all("header").find((h) => h.className.includes("chat-header"));
+  const order = () => header.all("div").filter((d) => ["chat-header-main", "chat-header-menu"].includes(d.className)).map((d) => d.className);
+  assert.deepEqual(order(), ["chat-header-main", "chat-header-menu"]);
+  const menu = header.all("div").find((d) => d.className === "chat-header-menu");
+  assert.ok(menu.parentElement.className.includes("chat-header-left"));
+  await button(main, "chat-focus-toggle").fire("click");
+  assert.ok(menu.parentElement.className.includes("chat-header-right"), "the console keeps it on the right");
   cleanup();
 });

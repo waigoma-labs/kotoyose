@@ -204,6 +204,10 @@ try {
       await page.getByRole("button", { name: "Chats", exact: true }).click();
       await page.locator(".chat-history-kinds").waitFor();
     });
+    await shoot("360-menu.png", { width: 360, height: 780 }, `#/chat/${key}`, async (page) => {
+      await page.getByRole("button", { name: "Conversation actions" }).click();
+      await page.locator(".chat-header-menu-items").waitFor();
+    });
     await shoot("1280-preferences.png", { width: 1280, height: 860 }, "#/chat", async (page) => {
       await page.getByRole("button", { name: /^Preferences/ }).first().click();
       await page.locator("dialog").waitFor();

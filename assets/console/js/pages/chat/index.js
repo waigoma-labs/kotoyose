@@ -139,6 +139,7 @@ export async function renderChat(main, { config, rest }) {
     focusOn = !focusOn;
     setFocusMode(focusOn);
     syncFocusToggle();
+    chat.placeHeaderMenu();
     sidebar.syncFocus();
     syncTabLock();
     chat.syncTitle();
@@ -185,7 +186,7 @@ export async function renderChat(main, { config, rest }) {
     if (!focusOn || !globalThis.matchMedia?.("(max-width: 640px)")?.matches) return [];
     const open = stage.getAttribute("data-details") !== null;
     return [
-      ...(chat.conversationKey ? [{ label: "Details", action: () => setDetails(!open) }] : []),
+      ...(chat.conversationKey ? [{ label: open ? "Hide details" : "Show details", action: () => setDetails(!open) }] : []),
       { label: "Console view", action: toggleFocus },
     ];
   };
@@ -197,12 +198,19 @@ export async function renderChat(main, { config, rest }) {
   }
 
   tabs.tablist.setAttribute("id", TABLIST_ID);
+  const headerMain = el("div", { class: "chat-header-main" }, chat.titleWrap, chat.headerModel);
+  const headerRight = el("div", { class: "chat-header-right" },
+    chat.execLink, agentsPanel.toggle, chat.headerMenu, focusToggle);
+  // The console keeps the ... menu on the right; the focus view puts it right after the title. Moving the node
+  // (not reordering it with CSS) keeps the tab order the same as the visual order.
+  chat.placeHeaderMenu = () => {
+    (focusOn ? newChatButton : focusToggle).before(chat.headerMenu);
+  };
   const stage = el("section", { class: "card chat-stage", "aria-label": "Active conversation" },
     el("header", { class: "card-head chat-header" },
       el("div", { class: "chat-header-left" }, sidebar.drawerToggle,
-        el("div", { class: "chat-header-main" }, chat.titleWrap, chat.headerModel), newChatButton, chat.settingsMeta),
-      el("div", { class: "chat-header-right" },
-        chat.execLink, agentsPanel.toggle, chat.headerMenu, focusToggle)),
+        headerMain, newChatButton, chat.settingsMeta),
+      headerRight),
     tabs.tablist,
     chat.handoffBanner,
     chat.errorArea,
@@ -216,6 +224,8 @@ export async function renderChat(main, { config, rest }) {
     if (!chat.conversationKey && !chat.rewindDraft) stage.setAttribute("data-new", "");
     else stage.removeAttribute("data-new");
     detailsToggle.hidden = !chat.conversationKey;
+    // With no conversation the Details button is hidden, so it must not leave the panel stuck open.
+    if (!chat.conversationKey && stage.getAttribute("data-details") !== null) setDetails(false);
     chat.renderRecents();
   };
 
@@ -226,6 +236,7 @@ export async function renderChat(main, { config, rest }) {
     agentsPanel.backdrop,
     agentsPanel.node);
   agentsPanel.bindLayout(layout);
+  chat.placeHeaderMenu();
   const scrollbar = trackScrollbarWidth(chat.messagesEl, stage);
   main.replaceChildren(layout);
   scrollbar.measure();
@@ -237,7 +248,7 @@ export async function renderChat(main, { config, rest }) {
   chat.syncSendButton();
   chat.refreshInsights();
 
-  sidebar.syncFocus();
+  sidebar.syncFocus({ render: false });
   sidebar.restore();
   const sessionsPromise = chat.loadSessions();
   const activeTurnsPromise = turnStore.syncActiveTurns();

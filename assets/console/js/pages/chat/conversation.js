@@ -410,7 +410,7 @@ export function mountConversation(chat) {
     chat.messagesEl.replaceChildren(el("div", { class: "chat-empty" },
       el("h2", { class: "chat-empty-title" }, "Start a conversation"),
       prefsLabel && el("button", {
-        type: "button", class: "chat-empty-link", onclick: () => chat.openPreferences(),
+        type: "button", class: "chat-empty-link", onclick: (event) => chat.openPreferences(event?.currentTarget),
       }, prefsLabel)));
     chat.renderRecents();
     chat.refreshInsights?.();

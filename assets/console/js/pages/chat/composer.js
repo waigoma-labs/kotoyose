@@ -29,7 +29,7 @@ function attachmentChip(chat, item, idx) {
 function buildAttachments(chat) {
   const list = el("div", { class: "chat-attachments", hidden: true });
   const fileInput = el("input", { type: "file", multiple: true, hidden: true, "aria-label": "Attach files" });
-  const button = el("button", { type: "button", class: "btn btn-sm chat-attach-btn", "aria-label": "Attach or add", title: "Attach or add" },
+  const button = el("button", { type: "button", class: "btn btn-sm chat-attach-btn", "aria-label": "Attach files", title: "Attach files" },
     svgEl("svg", { width: 14, height: 14, viewBox: "0 0 16 16", "aria-hidden": "true", stroke: "currentColor", "stroke-width": 1.8, "stroke-linecap": "round", fill: "none" },
       svgEl("path", { d: "M8 3V13" }),
       svgEl("path", { d: "M3 8H13" })));
