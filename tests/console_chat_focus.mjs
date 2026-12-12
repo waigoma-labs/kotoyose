@@ -749,3 +749,56 @@ richTest("on a narrow console view the ... menu lists Executions, Agents and Foc
     globalThis.matchMedia = previous;
   }
 });
+
+const narrow = async (run) => {
+  const previous = globalThis.matchMedia;
+  globalThis.matchMedia = (query) => ({ matches: query === "(max-width: 640px)", addEventListener() {} });
+  try { await run(); } finally { globalThis.matchMedia = previous; }
+};
+const menuItems = () => main.all("button").filter((b) => b.getAttribute("role") === "menuitem");
+
+richTest("a new chat on a narrow console still reaches Executions, Agents and Focus view, without Rename, Move or Delete", () => narrow(async () => {
+  const cleanup = await renderChat(main, { config, rest: [] });
+  await flush();
+  await headerRadio("console").fire("click");
+  const menu = main.all("div").find((d) => d.className === "chat-header-menu");
+  assert.equal(menu.getAttribute("data-bare"), "", "CSS shows it on a phone and hides it on wide screens");
+  await byLabel("Conversation actions").fire("click");
+  assert.deepEqual(menuItems().map((b) => b.textContent), ["Executions", "Agents", "Focus view"]);
+  cleanup();
+}));
+
+richTest("closing the agents drawer opened from the ... menu returns focus to the ... trigger", () => narrow(async () => {
+  const cleanup = await renderChat(main, { config, rest: [KEY] });
+  await flush();
+  await headerRadio("console").fire("click");
+  const trigger = byLabel("Conversation actions");
+  await trigger.fire("click");
+  await menuItems().find((b) => b.textContent === "Agents").fire("click");
+  assert.equal(byLabel("Toggle agents panel").getAttribute("aria-expanded"), "true");
+  await trigger.fire("click");
+  await menuItems().find((b) => b.textContent === "Agents").fire("click");
+  assert.equal(byLabel("Toggle agents panel").getAttribute("aria-expanded"), "false");
+  assert.equal(document.activeElement, trigger, "not the hidden Agents button");
+  cleanup();
+}));
+
+richTest("the header menu rebuilds an open menu and shows a cue on the closed trigger", async () => {
+  const { mountHeaderMenu } = await load("pages/chat/header-menu.js");
+  let label = "Agents";
+  const menu = mountHeaderMenu({ onRename() {}, onDelete() {}, extraItems: () => [{ label, action() {} }] });
+  main.replaceChildren(menu.node);
+  const items = () => menu.node.all("button").filter((b) => b.getAttribute("role") === "menuitem");
+  await menu.trigger.fire("click");
+  assert.equal(items()[0].textContent, "Agents");
+  label = "Agents (1 running, needs approval)";
+  menu.refresh();
+  assert.equal(items()[0].textContent, "Agents (1 running, needs approval)");
+  assert.equal(document.activeElement, items()[0], "the focused position is kept");
+  menu.setCue("agents need approval");
+  assert.equal(menu.trigger.getAttribute("aria-label"), "Conversation actions (agents need approval)");
+  assert.equal(menu.trigger.getAttribute("data-attention"), "");
+  menu.setCue(null);
+  assert.equal(menu.trigger.getAttribute("aria-label"), "Conversation actions");
+  assert.equal(menu.trigger.getAttribute("data-attention"), null);
+});
