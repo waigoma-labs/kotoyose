@@ -542,7 +542,6 @@ export function mountSelectionRow(chat, onChange, { attach, send, meter, onPopup
     else top.removeAttribute("data-overflow");
   }
   top.addEventListener("scroll", syncOverflow);
-  globalThis.addEventListener?.("resize", syncOverflow);
   if (typeof ResizeObserver === "function") new ResizeObserver(syncOverflow).observe(top);
   return { top, row };
 }

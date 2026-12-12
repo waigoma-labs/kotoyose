@@ -9,7 +9,7 @@ import { FIXTURE_OWNERS, mixedSessions, pageOf } from "../support/chat-sessions-
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const { positionals, values } = parseArgs({
-  allowPositionals: true, options: { focus: { type: "boolean" }, out: { type: "string" }, rules: { type: "string" }, kind: { type: "string" }, extras: { type: "boolean" }, blocked: { type: "boolean" }, "mine-first": { type: "boolean" }, "default-alias": { type: "string" }, context: { type: "string" }, "project-dialog": { type: "boolean" }, menu: { type: "string" }, dpr: { type: "string" }, clip: { type: "string" } },
+  allowPositionals: true, options: { focus: { type: "boolean" }, out: { type: "string" }, rules: { type: "string" }, kind: { type: "string" }, extras: { type: "boolean" }, blocked: { type: "boolean" }, "mine-first": { type: "boolean" }, "default-alias": { type: "string" }, context: { type: "string" }, measure: { type: "boolean" }, "project-dialog": { type: "boolean" }, menu: { type: "string" }, dpr: { type: "string" }, clip: { type: "string" } },
 });
 const [label] = positionals;
 if (positionals.length !== 1 || !label || label.includes("/") || [".", ".."].includes(label)) {
@@ -199,6 +199,33 @@ try {
       await page.close();
     }
   };
+  // --measure: bounding boxes of the header and bottom-row controls at 360px; each must be 44px+ and none may intersect.
+  if (values.measure) {
+    await shoot("360-measure.png", { width: 360, height: 780 }, `#/chat/${key}`, async (page) => {
+      const report = await page.evaluate(() => {
+        const visible = (node) => { const r = node.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
+        const rowOf = document.querySelector(".chat-send-btn").parentElement;
+        const groups = {
+          header: [...document.querySelectorAll(".chat-header button, .chat-header a")].filter(visible),
+          bottom: [...rowOf.children].filter(visible),
+        };
+        return Object.fromEntries(Object.entries(groups).map(([name, nodes]) => {
+          const boxes = nodes.map((node) => {
+            const r = node.getBoundingClientRect();
+            return { id: (node.getAttribute("aria-label") || node.textContent || node.className).trim().slice(0, 18), x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.width), h: Math.round(r.height) };
+          });
+          const small = boxes.filter((b) => b.w < 44 || b.h < 44).map((b) => b.id);
+          const overlaps = [];
+          for (let i = 0; i < boxes.length; i++) for (let j = i + 1; j < boxes.length; j++) {
+            const a = boxes[i], b = boxes[j];
+            if (a.x < b.x + b.w - 0.5 && b.x < a.x + a.w - 0.5 && a.y < b.y + b.h - 0.5 && b.y < a.y + a.h - 0.5) overlaps.push(`${a.id} x ${b.id}`);
+          }
+          return [name, { boxes, small, overlaps }];
+        }));
+      });
+      console.log(JSON.stringify(report));
+    });
+  }
   // Opens the sidebar first on a phone, where the history column is a drawer.
   const openSidebar = async (page, width) => {
     if (width <= 640) {
