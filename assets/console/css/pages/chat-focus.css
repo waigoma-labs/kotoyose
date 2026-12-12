@@ -351,7 +351,9 @@
 
   /* New chat here: the desk stays at the bottom and the recents sit just above it. */
   [data-chat-focus] .chat-stage[data-new] .chat-panels { flex: 1 1 0; }
-  [data-chat-focus] .chat-stage[data-new] .chat-recents { order: 1; padding-bottom: 30px; }
+  [data-chat-focus] .chat-stage[data-new] .chat-recents { order: 1; padding-bottom: 4px; }
+  /* The notice tab grows out of the desk's top edge: give it its own room so it never covers the last link. */
+  [data-chat-focus] .chat-stage[data-new] .chat-composer:has(.chat-composer-tab:not([hidden])) { padding-top: 44px; }
   [data-chat-focus] .chat-composer-tab { white-space: normal; overflow-wrap: anywhere; }
   [data-chat-focus] .chat-stage[data-new] .chat-composer { order: 2; }
   [data-chat-focus] .chat-stage[data-new] .chat-status-bar { order: 3; }

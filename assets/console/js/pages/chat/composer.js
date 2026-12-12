@@ -224,7 +224,12 @@ export function mountComposer(chat) {
     const blocked = Boolean(chat.defaultAliasProblem);
     chat.defaultAliasProblem = null;
     const saved = applySelection(selection);
-    if (blocked) chat.syncSendButton();
+    if (blocked) {
+      chat.syncSelectionRow();
+      chat.updateHeader();
+      chat.refreshWelcome?.();
+      chat.syncSendButton();
+    }
     return saved;
   };
   const { top, row } = mountSelectionRow(chat, choose, {
