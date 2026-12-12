@@ -1,4 +1,4 @@
-// node tests/smoke/chat-shots.mjs <label> [--focus] [--rules <json>] [--kind mine|auto|all] [--extras] [--options] [--blocked] [--mine-first] [--default-alias <name>] [--out <dir>]
+// node tests/smoke/chat-shots.mjs <label> [--focus] [--context <tokens>] [--project-dialog] [--menu filter] [--dpr 2] [--clip <selector>] [--rules <json>] [--kind mine|auto|all] [--extras] [--options] [--blocked] [--mine-first] [--default-alias <name>] [--out <dir>]
 import { execFileSync } from "node:child_process";
 import { mkdir, readFile, stat } from "node:fs/promises";
 import { createRequire } from "node:module";
@@ -9,7 +9,7 @@ import { FIXTURE_OWNERS, mixedSessions, pageOf } from "../support/chat-sessions-
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const { positionals, values } = parseArgs({
-  allowPositionals: true, options: { focus: { type: "boolean" }, out: { type: "string" }, rules: { type: "string" }, kind: { type: "string" }, extras: { type: "boolean" }, options: { type: "boolean" }, blocked: { type: "boolean" }, "mine-first": { type: "boolean" }, "default-alias": { type: "string" } },
+  allowPositionals: true, options: { focus: { type: "boolean" }, out: { type: "string" }, rules: { type: "string" }, kind: { type: "string" }, extras: { type: "boolean" }, options: { type: "boolean" }, blocked: { type: "boolean" }, "mine-first": { type: "boolean" }, "default-alias": { type: "string" }, context: { type: "string" }, "project-dialog": { type: "boolean" }, menu: { type: "string" }, dpr: { type: "string" }, clip: { type: "string" } },
 });
 const [label] = positionals;
 if (positionals.length !== 1 || !label || label.includes("/") || [".", ".."].includes(label)) {
@@ -97,7 +97,11 @@ const routes = new Map([
       offset: Number(searchParams.get("offset")), q: searchParams.get("q"),
     }),
   }],
-  ...turns.map(({ id }) => [`GET /admin/interactions/${id}/events`, { reply: { events: [] } }]),
+  // The latest turn's usage drives the composer's context ring.
+  ...turns.map(({ id }) => [`GET /admin/interactions/${id}/events`, {
+    query: ["after_seq"],
+    reply: { events: [{ seq: 1, kind: "usage", payload: { type: "usage", prompt_tokens: 900, completion_tokens: 120, context_tokens: values.context ? Number(values.context) : 21_900 * id, context_window: 400_000 } }] },
+  }]),
 ]);
 
 function ignoredParams(url, allowed) {
@@ -147,7 +151,7 @@ try {
     for (const [state, hash] of [["new", "#/chat"], ["conversation", `#/chat/${key}`]]) {
       const file = `${width}-${state}.png`;
       try {
-        const page = await browser.newPage({ viewport: { width, height } });
+        const page = await browser.newPage({ viewport: { width, height }, deviceScaleFactor: Number(values.dpr ?? 1) });
         try {
           await page.route("**/*", intercept);
           if (values.rules) await page.addInitScript((rules) => localStorage.setItem("kotoyose.chat.historyRules", rules), values.rules);
@@ -174,7 +178,7 @@ try {
           })) {
             console.error("WARN send-offscreen", file);
           }
-          await page.screenshot({ path: join(out, file) });
+          await (values.clip ? page.locator(values.clip).first() : page).screenshot({ path: join(out, file) });
         } finally {
           await page.close();
         }
@@ -183,35 +187,65 @@ try {
       }
     }
   }
+  const shoot = async (file, viewport, hash, act) => {
+    const page = await browser.newPage({ viewport, deviceScaleFactor: Number(values.dpr ?? 1) });
+    try {
+      await page.route("**/*", intercept);
+      if (values.rules) await page.addInitScript((rules) => localStorage.setItem("kotoyose.chat.historyRules", rules), values.rules);
+      if (values.kind) await page.addInitScript((kind) => localStorage.setItem("kotoyose.chat.historyKind", kind), values.kind);
+      if (values.focus) await page.addInitScript(() => localStorage.setItem("kotoyose.chat.focus", "1"));
+      if (values["default-alias"]) await page.addInitScript((name) => localStorage.setItem("kotoyose.chat.defaultAlias", name), values["default-alias"]);
+      await page.goto(origin + "/admin/ui" + hash, { waitUntil: "networkidle" });
+      await page.locator(SEND_BUTTON).first().waitFor();
+      await act(page);
+      await page.screenshot({ path: join(out, file) });
+    } finally {
+      await page.close();
+    }
+  };
+  // Opens the sidebar first on a phone, where the history column is a drawer.
+  const openSidebar = async (page, width) => {
+    if (width <= 640) {
+      await page.getByRole("button", { name: "Chats", exact: true }).click();
+      await page.locator(".chat-sidebar[data-drawer-open]").waitFor();
+    }
+  };
+  if (values.menu === "filter") {
+    for (const width of [1280, 360]) {
+      await shoot(`${width}-filter-menu.png`, { width, height: width > 640 ? 860 : 780 }, "#/chat", async (page) => {
+        await openSidebar(page, width);
+        await page.locator(".chat-filter-trigger:visible").first().click();
+        await page.locator(".chat-filter-menu-items:visible").waitFor();
+      });
+    }
+  }
+  if (values["project-dialog"]) {
+    for (const width of [1280, 360]) {
+      await shoot(`${width}-project-dialog.png`, { width, height: width > 640 ? 860 : 780 }, "#/chat", async (page) => {
+        await openSidebar(page, width);
+        await page.getByRole("button", { name: /^New project/ }).locator("visible=true").first().click();
+        await page.locator("dialog").waitFor();
+        await page.waitForTimeout(200);
+      });
+    }
+  }
   if (values.extras) {
-    const shoot = async (file, viewport, hash, act) => {
-      const page = await browser.newPage({ viewport });
-      try {
-        await page.route("**/*", intercept);
-        if (values.rules) await page.addInitScript((rules) => localStorage.setItem("kotoyose.chat.historyRules", rules), values.rules);
-        if (values.kind) await page.addInitScript((kind) => localStorage.setItem("kotoyose.chat.historyKind", kind), values.kind);
-        if (values.focus) await page.addInitScript(() => localStorage.setItem("kotoyose.chat.focus", "1"));
-        if (values["default-alias"]) await page.addInitScript((name) => localStorage.setItem("kotoyose.chat.defaultAlias", name), values["default-alias"]);
-        await page.goto(origin + "/admin/ui" + hash, { waitUntil: "networkidle" });
-        await page.locator(SEND_BUTTON).first().waitFor();
-        await act(page);
-        await page.screenshot({ path: join(out, file) });
-      } finally {
-        await page.close();
-      }
-    };
     await shoot("360-drawer.png", { width: 360, height: 780 }, "#/chat", async (page) => {
       await page.getByRole("button", { name: "Chats", exact: true }).click();
-      await page.locator(".chat-history-kinds").waitFor();
+      await page.locator(".chat-search-line").waitFor();
     });
     await shoot("360-menu.png", { width: 360, height: 780 }, `#/chat/${key}`, async (page) => {
       await page.getByRole("button", { name: "Conversation actions" }).click();
       await page.locator(".chat-header-menu-items").waitFor();
     });
-    await shoot("1280-preferences.png", { width: 1280, height: 860 }, "#/chat", async (page) => {
-      await page.getByRole("button", { name: /^Preferences/ }).first().click();
-      await page.locator("dialog").waitFor();
-    });
+    for (const width of [1280, 360]) {
+      await shoot(`${width}-preferences.png`, { width, height: width > 640 ? 860 : 780 }, "#/chat", async (page) => {
+        await openSidebar(page, width);
+        await page.getByRole("button", { name: /^Preferences/ }).locator("visible=true").first().click();
+        await page.locator("dialog").waitFor();
+        await page.waitForTimeout(200);
+      });
+    }
   }
 } finally {
   await browser.close();

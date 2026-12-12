@@ -179,7 +179,7 @@ test("Escape in a project dialog keeps the drawer open and new chat focuses the 
   await document.fire("keydown", { target: dialog.querySelector("input"), key: "Escape", preventDefault() {} });
   await dialog.fire("cancel", { preventDefault() {} });
   assert.equal(toggle.getAttribute("aria-expanded"), "true");
-  await button(main, "+ New chat").click();
+  await main.all("button").find((b) => b.getAttribute("aria-label") === "New chat").click();
   assert.equal(toggle.getAttribute("aria-expanded"), "false");
   assert.equal(document.activeElement, main.querySelector("textarea"));
 });

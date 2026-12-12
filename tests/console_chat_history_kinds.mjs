@@ -45,13 +45,22 @@ async function setup(t, { rules = withBot, kind, sessions = mixedSessions(), hol
 
 const rows = (node) => node.all("a").filter((a) => a.className.includes("chat-session-item"));
 const named = (node, tag, text) => node.all(tag).find((n) => n.textContent === text);
-const kindButton = (node, label) => named(node, "button", label);
+const preferencesButton = (node) => node.all("button").find((b) => b.getAttribute("aria-label") === "Preferences");
+const filterTrigger = (node) => node.all("button").find((b) => b.getAttribute("aria-label") === "Filter");
+const filterItems = (node) => filterTrigger(node).parentElement.all("button").filter((b) => b.getAttribute("role")?.startsWith("menuitem"));
+// The filter menu: open it, then pick the radio item with this label.
+async function chooseKind(node, label) {
+  await filterTrigger(node).click();
+  await filterItems(node).find((b) => b.textContent === label).click();
+}
+const rulesRow = (node) => node.all("button").find((b) => b.className.includes("chat-rules-row"));
+const placeholder = (node) => node.all("input").find((i) => i.getAttribute("aria-label") === "Search chats").getAttribute("placeholder");
 
 test("mine view keeps paging when the first page is all automated", async (t) => {
   const { node, calls } = await setup(t);
   await flush();
   assert.equal(rows(node).length, 4, "the console-owned conversations show after the auto-loads");
-  const more = node.all("button").find((b) => b.textContent.startsWith("Load more"));
+  const more = node.all("button").find((b) => b.textContent === "Show more");
   assert.ok(more);
   await more.click();
   await flush();
@@ -87,7 +96,7 @@ test("a kind switch during an auto-load cancels it", async (t) => {
   let release;
   const { node, calls } = await setup(t, { hold: (offset) => (offset === 50 ? new Promise((r) => { release = r; }) : null) });
   assert.deepEqual(calls.map((call) => call.offset), [0, 50]);
-  await kindButton(node, "Automated").click();
+  await chooseKind(node, "Automated");
   release();
   await flush();
   assert.deepEqual(calls.map((call) => call.offset), [0, 50], "no further page is requested");
@@ -134,7 +143,7 @@ test("range line is shown for a filtered kind and hidden for All once everything
   const range = node.all("p").find((p) => p.className.includes("chat-history-range"));
   assert.equal(range.getAttribute("role"), "status");
   assert.equal(range.hidden, true);
-  await kindButton(node, "Automated").click();
+  await chooseKind(node, "Automated");
   assert.equal(range.hidden, false);
   assert.equal(range.textContent, "3 shown · 3 of 3 loaded");
 });
@@ -147,7 +156,7 @@ test("automated rows show the registered label", async (t) => {
 test("preferences dialog saves rules", async (t) => {
   const { node, calls } = await setup(t, { rules: null });
   assert.equal(rows(node).length, calls[0].limit);
-  await named(node, "button", "Preferences…").click();
+  await preferencesButton(node).click();
   const dialog = document.body.all("dialog")[0];
   assert.ok(dialog);
   const choice = dialog.all("label").find((l) => l.textContent.startsWith("briefing-bot ("));
@@ -166,17 +175,36 @@ test("preferences dialog offers Send with (Auto by default) and saves the choice
   const { node, chat } = await setup(t, { rules: null });
   chat.syncSendKeyHint = () => { hinted += 1; };
   assert.equal(loadSendKey(), "auto");
-  await named(node, "button", "Preferences…").click();
+  await preferencesButton(node).click();
   const dialog = document.body.all("dialog")[0];
-  const radios = dialog.all("input").filter((input) => input.getAttribute("type") === "radio");
-  assert.deepEqual(radios.map((input) => input.value), ["auto", "enter", "mod-enter"]);
-  assert.equal(radios[0].checked, true);
-  assert.match(dialog.textContent, /Enter sends unless the on-screen keyboard is open/);
-  radios[0].checked = false;
-  radios[2].checked = true;
+  const select = dialog.all("select").find((node) => node.getAttribute("aria-label") === "Send message with");
+  assert.deepEqual(select.all("option").map((option) => option.value), ["enter", "mod-enter", "auto"]);
+  assert.deepEqual(select.all("option").map((option) => option.textContent), [
+    "Enter (Shift+Enter for a new line)", "Ctrl+Enter (Enter for a new line)", "Enter, except on phones (Auto)"]);
+  assert.equal(select.value, "auto");
+  select.value = "mod-enter";
   await dialog.all("form")[0].fire("submit", { preventDefault() {} });
   assert.equal(loadSendKey(), "mod-enter");
   assert.equal(hinted, 1, "the composer is told so its hint updates without a reload");
+});
+
+test("the dialog is titled Chat settings, with New chats, Typing and History sections", async (t) => {
+  const { node } = await setup(t, { rules: null });
+  await preferencesButton(node).click();
+  const dialog = document.body.all("dialog")[0];
+  assert.equal(dialog.getAttribute("aria-label"), "Chat settings");
+  assert.deepEqual(dialog.all("section").map((section) => section.getAttribute("aria-label")), ["New chats", "Typing", "History"]);
+  assert.match(dialog.textContent, /Name automated chats by/);
+  assert.match(dialog.textContent, /For JSON titles, show this field instead, e\.g\. edition_label\./);
+  dialog.remove();
+});
+
+test("Hide automated runs opens the sheet with a History section", async (t) => {
+  const { node } = await setup(t, { rules: null });
+  await rulesRow(node).click();
+  const dialog = document.body.all("dialog")[0];
+  assert.ok(dialog.all("section").some((section) => section.getAttribute("data-section") === "history"));
+  dialog.remove();
 });
 
 test("an unreadable or unknown stored send key falls back to Auto", () => {
@@ -199,19 +227,49 @@ test("recentSessions drops automated-only sessions and keeps mixed ones", async 
   assert.ok(recent.some((item) => item.conversation_key === "chat:mixed"));
 });
 
-test("rules hint shows only without saved rules and when other owners are loaded", async (t) => {
-  const hint = (node) => node.all("p").find((p) => p.className.includes("chat-history-hint"));
+test("the Hide automated runs row shows only without saved rules and when other owners are loaded", async (t) => {
   const open = await setup(t, { rules: null });
-  assert.equal(hint(open.node).hidden, false);
-  assert.match(hint(open.node).textContent, /^Automated runs in this list\? Choose them in Preferences\.$/);
-  await named(hint(open.node), "button", "Preferences").click();
+  assert.equal(rulesRow(open.node).hidden, false);
+  await rulesRow(open.node).click();
   assert.equal(document.body.all("dialog").length, 1);
   document.body.all("dialog")[0].remove();
   const saved = await setup(t);
-  assert.equal(hint(saved.node).hidden, true);
+  assert.equal(rulesRow(saved.node).hidden, true);
   const mine = mixedSessions().filter((item) => item.owners.every((o) => o === "admin"));
   const own = await setup(t, { rules: null, sessions: mine });
-  assert.equal(hint(own.node).hidden, true);
+  assert.equal(rulesRow(own.node).hidden, true);
+});
+
+test("the filter is an icon button with a menu of Mine, Automated and All and a link to the rules", async (t) => {
+  const { node } = await setup(t, { kind: "auto" });
+  const trigger = filterTrigger(node);
+  assert.equal(trigger.getAttribute("aria-haspopup"), "menu");
+  assert.equal(trigger.getAttribute("aria-expanded"), "false");
+  assert.equal(trigger.getAttribute("data-filtered"), "", "the dot shows while the kind is not Mine");
+  await trigger.click();
+  assert.equal(trigger.getAttribute("aria-expanded"), "true");
+  const items = filterItems(node);
+  assert.deepEqual(items.map((b) => b.textContent), ["Mine", "Automated", "All", "Choose automated runs…"]);
+  assert.deepEqual(items.map((b) => b.getAttribute("role")), ["menuitemradio", "menuitemradio", "menuitemradio", "menuitem"]);
+  assert.deepEqual(items.map((b) => b.getAttribute("aria-checked")), ["false", "true", "false", null]);
+  await items[0].click();
+  assert.equal(trigger.getAttribute("aria-expanded"), "false", "picking closes the menu");
+  assert.equal(globalThis.localStorage.getItem(HISTORY_KIND_KEY), "mine");
+  assert.equal(trigger.getAttribute("data-filtered"), null, "no dot for Mine");
+  assert.equal(placeholder(node), "Search chats…");
+  await chooseKind(node, "All");
+  assert.equal(globalThis.localStorage.getItem(HISTORY_KIND_KEY), "all");
+  assert.equal(placeholder(node), "Search all");
+  await chooseKind(node, "Automated");
+  assert.equal(placeholder(node), "Search automated");
+});
+
+test("Choose automated runs opens Preferences", async (t) => {
+  const { node } = await setup(t, { rules: null });
+  await filterTrigger(node).click();
+  await filterItems(node).find((b) => b.textContent === "Choose automated runs…").click();
+  assert.equal(document.body.all("dialog").length, 1);
+  document.body.all("dialog")[0].remove();
 });
 
 test("registered label rows drop the time from the meta line", async (t) => {
@@ -232,14 +290,13 @@ test("range line text is not rewritten when unchanged", async (t) => {
   assert.equal(writes, 0);
 });
 
-test("the rules hint treats empty saved rules as no rules", async (t) => {
-  const hint = (node) => node.all("p").find((p) => p.className.includes("chat-history-hint"));
+test("the rules row treats empty saved rules as no rules", async (t) => {
   const empty = await setup(t, { rules: { autoOwners: [], autoAliases: [], labelFields: ["edition_label"] } });
-  assert.equal(hint(empty.node).hidden, false, "saving only the send key stores empty rules and keeps the hint");
+  assert.equal(rulesRow(empty.node).hidden, false, "saving only the send key stores empty rules and keeps the row");
   const onlyAliases = await setup(t, { rules: { autoOwners: [], autoAliases: ["secretary-briefing"] } });
-  assert.equal(hint(onlyAliases.node).hidden, true);
+  assert.equal(rulesRow(onlyAliases.node).hidden, true);
   const onlyOwners = await setup(t, { rules: withBot });
-  assert.equal(hint(onlyOwners.node).hidden, true);
+  assert.equal(rulesRow(onlyOwners.node).hidden, true);
 });
 
 test("Automated models counts only conversations with no owner and says so", async (t) => {
@@ -247,13 +304,14 @@ test("Automated models counts only conversations with no owner and says so", asy
   const sessions = [...all.filter((item) => item.owners.includes("briefing-bot")).slice(0, 3),
     ...all.filter((item) => item.owners.length === 0)];
   const { node } = await setup(t, { rules: { autoAliases: ["ghost-model"] }, kind: "all", sessions });
-  await named(node, "button", "Preferences…").click();
+  await preferencesButton(node).click();
   const dialog = document.body.all("dialog")[0];
   const labels = dialog.all("label").map((l) => l.textContent);
   assert.ok(!labels.some((text) => text.startsWith("secretary-briefing")), "owned (bot) conversations are not counted");
   assert.ok(labels.includes("local-claude (3)"), "only the three ownerless conversations are counted");
   assert.ok(labels.includes("ghost-model (0)"), "a saved rule that is not seen stays listed");
-  assert.match(dialog.textContent, /Applies to conversations with no owner\./);
+  assert.match(dialog.textContent, /Models without a source/);
+  assert.match(dialog.textContent, /Chats started by the sources you check go to Automated, so Mine shows only yours\./);
   dialog.remove();
 });
 

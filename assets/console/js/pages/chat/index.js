@@ -20,6 +20,7 @@ import { mountStatusBar } from "./status-bar.js";
 import { mountStream } from "./stream.js";
 import { mountTabs } from "./tabs.js";
 import { mountTrajectory } from "./trajectory.js";
+import { createViewSwitch } from "./view-switch.js";
 import { isInProgressInteraction, partitionHistoryTurns } from "./turn-status.js";
 import { initialSelection, requestFields, storedConnection } from "./selection/selection-model.js";
 import { turnStore } from "./turn-store.js";
@@ -87,6 +88,7 @@ export async function renderChat(main, { config, rest }) {
     if (!chat.isAlive() && main.children.length === 0) return;
     const metrics = chat.sessionEvents.getMetrics(chat.conversationKey);
     statusBar.update(metrics);
+    chat.updateContextMeter?.(metrics.context);
     if (tabs?.activeTab() === "trajectory") trajectory.update(metrics.turnSummaries);
     if (tabs?.activeTab() === "context") contextPanel.update(metrics);
     if (metrics.eventsError !== lastEventsError) {
@@ -144,19 +146,30 @@ export async function renderChat(main, { config, rest }) {
     syncTabLock();
     chat.syncTitle();
   }
-  // The header button is the console's; the focus view has the icon in the sidebar's top row instead.
-  const focusToggle = el("button", { type: "button", class: "btn btn-sm chat-focus-toggle", onclick: toggleFocus });
-  const consoleButton = el("button", {
-    type: "button", class: "chat-icon-btn chat-console-button", "aria-label": "Console view", title: "Console view",
-    onclick: () => {
-      sidebar.closeDrawer();
-      toggleFocus();
-    },
-  }, icon("console"));
   chat.isFocus = () => focusOn;
+  // Two copies of one switch: the focus view's sits in the sidebar's top row, the console's in the header.
+  // CSS shows the one that belongs to the current view; both follow `focusOn`.
+  const viewSwitches = [];
+  function makeViewSwitch(className) {
+    const made = createViewSwitch({
+      className,
+      isFocus: () => focusOn,
+      choose: (focus) => {
+        if (focus === focusOn) return;
+        sidebar.closeDrawer();
+        toggleFocus();
+        // The control that was used is hidden now; hand focus to its twin in the new view.
+        viewSwitches.find((other) => other !== made)?.focusCurrent();
+      },
+    });
+    viewSwitches.push(made);
+    return made;
+  }
+  const sidebarSwitch = makeViewSwitch();
+  const headerSwitch = makeViewSwitch("chat-focus-toggle");
+  const focusToggle = headerSwitch.node;
   function syncFocusToggle() {
-    focusToggle.setAttribute("title", focusOn ? "Back to the full console" : "Show only the conversation");
-    focusToggle.textContent = focusOn ? "Console" : "Focus";
+    for (const made of viewSwitches) made.sync();
   }
   syncFocusToggle();
 
@@ -174,7 +187,7 @@ export async function renderChat(main, { config, rest }) {
       setDetails(stage.getAttribute("data-details") === null);
     },
   }, icon("panel-right"));
-  sidebar.topControls.append(consoleButton, detailsToggle);
+  sidebar.topControls.append(sidebarSwitch.node, detailsToggle);
   // With focus on and Details closed the tab list is hidden, so the Chat panel must be the visible one.
   // The saved per-conversation tab is not touched; it comes back when Details opens or focus ends.
   function syncTabLock() {
@@ -189,6 +202,11 @@ export async function renderChat(main, { config, rest }) {
       ...(chat.conversationKey ? [{ label: open ? "Hide details" : "Show details", action: () => setDetails(!open) }] : []),
       { label: "Console view", action: toggleFocus },
     ];
+  };
+  // The composer's context ring: Details opens first in the focus view, where the tab list is otherwise hidden.
+  chat.openContext = () => {
+    if (focusOn) setDetails(true);
+    tabs.select("context");
   };
   function setDetails(open) {
     if (open) stage.setAttribute("data-details", "");

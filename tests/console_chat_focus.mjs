@@ -69,6 +69,10 @@ function reset(stored) {
   api.handoffPreview = async () => ({ handoff_turns_included: 0, handoff_turns_total: 0, preview_bytes: 0, handoff_truncated: false });
 }
 
+// The header's view switch (the console's); the focus view's twin sits in the sidebar's top row.
+const headerRadio = (view) => main.all("div").find((d) => d.className.split(" ").includes("chat-focus-toggle"))
+  .all("button").find((b) => b.getAttribute("data-view") === view);
+const viewIs = (view) => headerRadio(view).getAttribute("aria-checked") === "true";
 const button = (root, cls) => root.all("button").find((b) => b.className.split(" ").includes(cls));
 const assistantTexts = (root) => root.all("article").filter((a) => a.className.includes("chat-msg--assistant"))
   .map((a) => a.textContent);
@@ -97,22 +101,24 @@ test("focus toggle keeps the textarea and the stream", async () => {
   const textarea = main.all("textarea")[0];
   textarea.value = "変換中の文字";
   textarea.selectionStart = 3;
-  const toggle = button(main, "chat-focus-toggle");
-  assert.equal(toggle.getAttribute("aria-pressed"), null, "the label states the action, so no pressed state");
-  assert.equal(toggle.textContent, "Focus");
-  assert.equal(toggle.getAttribute("title"), "Show only the conversation");
+  const toggle = headerRadio("focus");
+  const switchNode = toggle.parentElement;
+  assert.equal(switchNode.getAttribute("role"), "radiogroup");
+  assert.deepEqual(switchNode.children.map((b) => [b.getAttribute("role"), b.getAttribute("aria-label")]),
+    [["radio", "Console view"], ["radio", "Focus view"]]);
+  assert.equal(viewIs("console"), true);
+  assert.equal(viewIs("focus"), false);
   const streamBefore = streamCalls;
   const attachBefore = attachCalls;
   await toggle.fire("click");
   assert.equal(html.getAttribute("data-chat-focus"), "");
-  assert.equal(toggle.getAttribute("aria-pressed"), null);
-  assert.equal(toggle.textContent, "Console");
-  assert.equal(toggle.getAttribute("title"), "Back to the full console");
+  assert.equal(viewIs("focus"), true);
+  assert.equal(viewIs("console"), false);
   assert.equal(globalThis.localStorage.getItem(FOCUS_MODE_KEY), "1");
   assert.equal(main.all("textarea")[0], textarea);
   assert.equal(textarea.value, "変換中の文字");
   assert.equal(textarea.selectionStart, 3);
-  await toggle.fire("click");
+  await headerRadio("console").fire("click");
   assert.equal(html.getAttribute("data-chat-focus"), null);
   assert.equal(main.all("textarea")[0], textarea);
   assert.equal(streamCalls, streamBefore);
@@ -136,7 +142,7 @@ test("focus survives navigation within chat", async () => {
   const cleanup2 = await renderChat(main, { config, rest: [KEY] });
   await flush();
   assert.equal(html.getAttribute("data-chat-focus"), "");
-  assert.equal(button(main, "chat-focus-toggle").textContent, "Console");
+  assert.equal(viewIs("focus"), true);
   cleanup2();
 });
 
@@ -161,7 +167,7 @@ test("chat to chat keeps focus on while the next conversation is still loading",
   const cleanupB = await loadB;
   await flush();
   assert.equal(html.getAttribute("data-chat-focus"), "");
-  assert.equal(button(main, "chat-focus-toggle").textContent, "Console");
+  assert.equal(viewIs("focus"), true);
   cleanupB();
 });
 
@@ -171,7 +177,7 @@ test("focus defaults to off when storage throws", async () => {
   const cleanup = await renderChat(main, { config, rest: [] });
   await flush();
   assert.equal(html.getAttribute("data-chat-focus"), null);
-  await button(main, "chat-focus-toggle").fire("click");
+  await headerRadio("focus").fire("click");
   assert.equal(html.getAttribute("data-chat-focus"), "", "switches for this page even if saving fails");
   cleanup();
 });
@@ -222,11 +228,11 @@ test("Trajectory selected in the normal view gives way to Chat when Focus turns 
   await flush();
   await main.all("button").find((b) => b.getAttribute("role") === "tab" && b.textContent === "Trajectory").fire("click");
   assert.equal(panel("trajectory").hidden, false);
-  await button(main, "chat-focus-toggle").fire("click");
+  await headerRadio("focus").fire("click");
   assert.equal(panel("chat").hidden, false);
   assert.equal(panel("trajectory").hidden, true);
   assert.equal(savedTab(KEY), "trajectory");
-  await button(main, "chat-focus-toggle").fire("click");
+  await headerRadio("console").fire("click");
   assert.equal(panel("trajectory").hidden, false, "leaving focus restores the tab");
   cleanup();
 });
@@ -277,7 +283,7 @@ async function startNewFromEarlier({ expectFull = true } = {}) {
   const cleanup = await renderChat(main, { config, rest: [KEY] });
   await flush();
   if (expectFull) assert.match(chip("approval").getAttribute("aria-label"), /Full/, "the earlier conversation runs with Full");
-  await main.all("button").find((b) => b.textContent === "+ New chat").fire("click");
+  await main.all("button").find((b) => b.getAttribute("aria-label") === "New chat").fire("click");
   await flush();
   return cleanup;
 }
@@ -362,7 +368,7 @@ richTest("a missing default alias does not pick another alias", async () => {
 });
 
 async function openPreferences() {
-  await main.all("button").find((b) => b.textContent === "Preferences…").fire("click");
+  await main.all("button").find((b) => b.getAttribute("aria-label") === "Preferences").fire("click");
   return main.all("dialog")[0] ?? main.all("div").find((d) => d.getAttribute("role") === "dialog");
 }
 
@@ -371,8 +377,8 @@ richTest("saving Preferences applies the default alias to an untouched new chat"
   const cleanup = await startNewFromEarlier();
   assert.ok(reasonText());
   const dialog = await openPreferences();
-  const select = dialog.all("select").find((node) => node.getAttribute("aria-label") === "Default alias");
-  assert.deepEqual(select.all("option").map((option) => option.textContent), ["None", "calm", "wild", "gone (not available)"]);
+  const select = dialog.all("select").find((node) => node.getAttribute("aria-label") === "Start new chats with");
+  assert.deepEqual(select.all("option").map((option) => option.textContent), ["Last used model", "calm", "wild", "gone (not available)"]);
   select.value = "calm";
   await dialog.all("form")[0].fire("submit", { preventDefault() {} });
   await flush();
@@ -391,7 +397,7 @@ richTest("saving Preferences keeps a new chat the owner has already changed", as
   textarea.value = "draft";
   await textarea.fire("input");
   const dialog = await openPreferences();
-  dialog.all("select").find((node) => node.getAttribute("aria-label") === "Default alias").value = "wild";
+  dialog.all("select").find((node) => node.getAttribute("aria-label") === "Start new chats with").value = "wild";
   await dialog.all("form")[0].fire("submit", { preventDefault() {} });
   await flush();
   assert.equal(loadDefaultAlias(), "wild");
@@ -406,7 +412,7 @@ richTest("choose a default alias opens Preferences until one is saved", async ()
   const link = main.all("button").find((b) => b.textContent === "Choose a default alias");
   assert.ok(link);
   await link.fire("click");
-  assert.ok(main.all("select").some((node) => node.getAttribute("aria-label") === "Default alias"));
+  assert.ok(main.all("select").some((node) => node.getAttribute("aria-label") === "Start new chats with"));
   cleanup();
   main.replaceChildren();
   saveDefaultAlias("calm");
@@ -465,7 +471,7 @@ richTest("new → conversation keeps the textarea", async () => {
 const headerModel = () => main.all("span").find((s) => s.className.includes("chat-header-model")).textContent;
 const prefsSave = async (value) => {
   const dialog = await openPreferences();
-  dialog.all("select").find((node) => node.getAttribute("aria-label") === "Default alias").value = value;
+  dialog.all("select").find((node) => node.getAttribute("aria-label") === "Start new chats with").value = value;
   await dialog.all("form")[0].fire("submit", { preventDefault() {} });
   await flush();
 };
@@ -505,7 +511,7 @@ richTest("Update Preferences opens the dialog in the missing state", async () =>
   saveDefaultAlias("gone");
   const cleanup = await startNewFromEarlier();
   await main.all("button").find((b) => b.textContent === "Update Preferences").fire("click");
-  assert.ok(main.all("select").some((node) => node.getAttribute("aria-label") === "Default alias"));
+  assert.ok(main.all("select").some((node) => node.getAttribute("aria-label") === "Start new chats with"));
   cleanup();
 });
 
@@ -519,25 +525,22 @@ richTest("a default alias whose own preset is Full opens with that preset and it
   cleanup();
 });
 
-richTest("the run summary marks Full approval with the chip's warning class and still reads as text", async () => {
+richTest("the approval chip carries the warning class when it is Full, and still reads as text", async () => {
   const cleanup = await renderChat(main, { config, rest: [KEY] });
   await flush();
-  const summary = main.all("button").find((b) => b.className.split(" ").includes("chat-options-toggle"));
-  const approval = summary.all("span").find((s) => s.className.includes("chat-run-approval"));
-  assert.ok(approval.className.split(" ").includes("chat-approval-full"));
+  const approval = main.all("button").find((b) => b.getAttribute("data-selection") === "approval");
+  assert.equal(approval.classList.contains("chat-approval-full"), true);
   assert.equal(approval.textContent, "Full");
-  assert.match(summary.textContent, /elsewhere · Full$/);
   cleanup();
 });
 
-richTest("the run summary has no warning class for a lighter approval", async () => {
+richTest("the approval chip has no warning class for a lighter approval", async () => {
   api.sessionDetail = async () => ({ ...fullConversation, settings: { ...fullConversation.settings, approval: "read-only" } });
   const cleanup = await renderChat(main, { config, rest: [KEY] });
   await flush();
-  const summary = main.all("button").find((b) => b.className.split(" ").includes("chat-options-toggle"));
-  const approval = summary.all("span").find((s) => s.className.includes("chat-run-approval"));
-  assert.equal(approval.className.split(" ").includes("chat-approval-full"), false);
-  assert.match(summary.textContent, /Read only$/);
+  const approval = main.all("button").find((b) => b.getAttribute("data-selection") === "approval");
+  assert.equal(approval.classList.contains("chat-approval-full"), false);
+  assert.equal(approval.textContent, "Read only");
   cleanup();
 });
 
@@ -553,9 +556,9 @@ richTest("the focus header names an automated conversation by its label", async 
   await flush();
   const title = () => main.all("h1").find((h) => h.className.includes("chat-title")).textContent;
   assert.match(title(), /^夕刊 · \d\d\/\d\d \d\d:\d\d$/);
-  await button(main, "chat-focus-toggle").fire("click");
+  await headerRadio("console").fire("click");
   assert.equal(title(), raw, "outside the focus view the header is as before");
-  await button(main, "chat-focus-toggle").fire("click");
+  await headerRadio("focus").fire("click");
   assert.match(title(), /^夕刊 · /);
   cleanup();
 });
@@ -571,8 +574,12 @@ richTest("the sidebar top row: Console leaves focus, the gear opens Preferences"
   api.sessions = async () => ({ items: rowSessions, total: 2 });
   const cleanup = await renderChat(main, { config, rest: [KEY] });
   await flush();
-  const consoleButton = byLabel("Console view");
+  const sidebarSwitch = main.all("div").find((d) => d.className === "chat-view-switch");
+  assert.equal(sidebarSwitch.parentElement.className, "chat-sidebar-controls", "the switch leads the sidebar's top row");
+  const consoleButton = sidebarSwitch.all("button").find((b) => b.getAttribute("aria-label") === "Console view");
   assert.equal(consoleButton.getAttribute("title"), "Console view");
+  assert.equal(consoleButton.getAttribute("aria-checked"), "false");
+  assert.equal(sidebarSwitch.all("button").find((b) => b.getAttribute("aria-label") === "Focus view").getAttribute("aria-checked"), "true");
   assert.equal(consoleButton.all("svg")[0].getAttribute("aria-hidden"), "true");
   const gear = byLabel("Preferences");
   assert.equal(gear.getAttribute("title"), "Preferences");
@@ -581,7 +588,7 @@ richTest("the sidebar top row: Console leaves focus, the gear opens Preferences"
   assert.equal(main.all("dialog").length, 1, "the gear opens the Preferences dialog");
   await consoleButton.fire("click");
   assert.equal(html.getAttribute("data-chat-focus"), null, "Console view leaves the focus view");
-  assert.equal(button(main, "chat-focus-toggle").textContent, "Focus");
+  assert.equal(viewIs("console"), true);
   cleanup();
 });
 
@@ -614,15 +621,16 @@ richTest("a session row is one line: title and short age, with the model and ful
   cleanup();
 });
 
-richTest("the footer says Show more in focus, with the range in its tooltip, and Load more outside", async () => {
+richTest("the footer says Show more in both views, with the range in its tooltip", async () => {
   api.sessions = async (limit, offset) => ({ items: rowSessions.slice(offset, offset + limit), total: 90 });
   const cleanup = await renderChat(main, { config, rest: [KEY] });
   await flush();
   const more = () => button(main, "chat-sidebar-more");
   assert.equal(more().textContent, "Show more");
   assert.match(more().getAttribute("title"), /loaded/);
-  await button(main, "chat-focus-toggle").fire("click");
-  assert.match(more().textContent, /^Load more \(\d+\)$/);
+  await headerRadio("console").fire("click");
+  assert.equal(more().textContent, "Show more", "the console row is the same");
+  assert.match(more().getAttribute("title"), /loaded/);
   cleanup();
 });
 
@@ -632,7 +640,7 @@ richTest("on a narrow focus view the ... menu lists Details and Console view", a
   try {
     const cleanup = await renderChat(main, { config, rest: [KEY] });
     await flush();
-    await main.all("button").find((b) => b.getAttribute("aria-haspopup") === "menu").fire("click");
+    await byLabel("Conversation actions").fire("click");
     const labels = main.all("button").filter((b) => b.getAttribute("role") === "menuitem").map((b) => b.textContent);
     assert.deepEqual(labels.slice(0, 2), ["Show details", "Console view"]);
     await main.all("button").find((b) => b.getAttribute("role") === "menuitem" && b.textContent === "Console view").fire("click");
@@ -641,19 +649,6 @@ richTest("on a narrow focus view the ... menu lists Details and Console view", a
   } finally {
     globalThis.matchMedia = previous;
   }
-});
-
-richTest("the summary under the box opens the options with aria-expanded", async () => {
-  const cleanup = await renderChat(main, { config, rest: [KEY] });
-  await flush();
-  const summary = button(main, "chat-options-toggle");
-  const form = main.all("form").at(-1);
-  assert.equal(summary.getAttribute("aria-expanded"), "false");
-  assert.equal(summary.parentElement, form, "the summary sits under the box, not inside it");
-  await summary.fire("click");
-  assert.equal(summary.getAttribute("aria-expanded"), "true");
-  assert.equal(form.getAttribute("data-options"), "");
-  cleanup();
 });
 
 richTest("starting a new chat closes Details, which has no button without a conversation", async () => {
@@ -690,7 +685,7 @@ richTest("the ... menu follows the title in the DOM in focus and returns to the 
   assert.deepEqual(order(), ["chat-header-main", "chat-header-menu"]);
   const menu = header.all("div").find((d) => d.className === "chat-header-menu");
   assert.ok(menu.parentElement.className.includes("chat-header-left"));
-  await button(main, "chat-focus-toggle").fire("click");
+  await headerRadio("console").fire("click");
   assert.ok(menu.parentElement.className.includes("chat-header-right"), "the console keeps it on the right");
   cleanup();
 });

@@ -3,10 +3,12 @@ import { modelChoices, modelEffortInput } from "../../components/model-label.js"
 import { allowedPresets } from "./selection/selection-model.js";
 import { api } from "../../core/api.js";
 import { el } from "../../core/dom.js";
-import { folderPicker } from "./folder-picker.js";
+import { pathPicker } from "../../components/path-picker.js";
+import { placeFolderLoader } from "../../components/place-folder-loader.js";
+import { dialogActions, settingRow } from "./settings-form.js";
 
-export function dialog(title, trigger, content) {
-  const node = el("dialog", { class: "chat-project-dialog", "aria-label": title },
+export function dialog(title, trigger, content, { className = "" } = {}) {
+  const node = el("dialog", { class: `chat-project-dialog ${className}`.trim(), "aria-label": title },
     el("h2", { class: "card-title" }, title), content);
   function close() {
     node.remove();
@@ -44,10 +46,12 @@ export function openProjectDialog(root, { catalog, project, trigger, onSave }) {
   const approval = projectSelect("Default approval", allowedPresets(catalog)
     .map(({ id, label }) => ({ name: id, label })), project?.approval);
   const status = el("p", { class: "hint", role: "status" });
-  const picker = el("div", { class: "stack", hidden: true });
-  const browse = el("button", { class: "btn btn-sm", type: "button", "aria-expanded": "false" }, "Choose folder…");
+  // The shared folder dialog browses whichever Place is chosen now, so the loader looks it up on every call.
+  const browse = pathPicker(folder, {
+    directories: true, loader: (path) => placeFolderLoader(place.value)(path), recover: null, title: "Choose a folder",
+  });
   const save = el("button", { class: "btn btn-primary", type: "submit" }, "Save project");
-  const cancel = el("button", { class: "btn", type: "button", onclick: () => panel.close() }, "Close");
+  const cancel = el("button", { class: "btn btn-ghost", type: "button", onclick: () => panel.close() }, "Close");
 
   let revision = 0;
   async function checkFolder() {
@@ -63,27 +67,8 @@ export function openProjectDialog(root, { catalog, project, trigger, onSave }) {
     }
   }
 
-  function closePicker() {
-    picker.hidden = true;
-    picker.replaceChildren();
-    browse.setAttribute("aria-expanded", "false");
-  }
-  browse.addEventListener("click", () => {
-    if (!picker.hidden) return closePicker();
-    const result = folderPicker({ selection: { place: place.value, folder: folder.value }, catalog }, (_, path) => {
-      folder.value = path ?? "";
-      closePicker();
-      browse.focus();
-      void checkFolder();
-    });
-    picker.replaceChildren(...result.content.filter(Boolean));
-    picker.hidden = false;
-    browse.setAttribute("aria-expanded", "true");
-    result.initialFocus.focus();
-  });
   place.addEventListener("change", () => {
     folder.value = "";
-    closePicker();
     void checkFolder();
   });
   folder.addEventListener("change", checkFolder);
@@ -102,8 +87,7 @@ export function openProjectDialog(root, { catalog, project, trigger, onSave }) {
       });
       onSave(result.project);
       status.textContent = result.created ? `Folder created: ${result.project.folder}` : "Project saved";
-      for (const field of [name, label, place, folder, model, effort, toolset, approval, browse]) field.disabled = true;
-      closePicker();
+      for (const field of [name, label, place, folder, model, effort, toolset, approval, ...browse.querySelectorAll("button")]) field.disabled = true;
       cancel.focus();
     } catch (err) {
       status.textContent = err.message;
@@ -111,13 +95,15 @@ export function openProjectDialog(root, { catalog, project, trigger, onSave }) {
     }
   }
 
-  const field = (title, control) => el("label", {}, title, control);
-  const form = el("form", { class: "stack chat-project-form", onsubmit: submit },
-    field("Name", name), field("Label", label), field("Place", place),
-    field("Folder", folder), browse, picker,
-    field("Default model", model), field("Effort", effort), field("Default toolset", toolset), field("Default approval", approval),
-    status, el("div", { class: "inline-form" }, save, cancel));
-  const panel = dialog(project ? "Edit project" : "New project", trigger, form);
+  // Stacked labels over full-width controls: the project form is mostly paths and names.
+  const row = (title, control, field = control) => settingRow({ label: title, control, field });
+  const names = el("div", { class: "chat-setting-grid" }, row("Name", name), row("Label", label));
+  const defaults = el("div", { class: "chat-setting-grid" },
+    row("Default model", model), row("Effort", effort), row("Default toolset", toolset), row("Default approval", approval));
+  const form = el("form", { class: "chat-settings-form chat-project-form chat-settings-stacked", onsubmit: submit },
+    names, row("Place", place), row("Folder", browse, folder), defaults,
+    status, dialogActions({ save, cancel }));
+  const panel = dialog(project ? "Edit project" : "New project", trigger, form, { className: "chat-settings-dialog" });
   panel.open(root);
   return panel.close;
 }

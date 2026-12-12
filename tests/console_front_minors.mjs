@@ -90,7 +90,6 @@ test("alias chip and combo separators have styles outside viewport-specific rule
   const chatCss = await readFile(new URL("../assets/console/css/pages/chat.css", import.meta.url), "utf8");
   const componentsCss = await readFile(new URL("../assets/console/css/components.css", import.meta.url), "utf8");
   const aliasRule = chatCss.match(/^\.chat-alias-tag\s*\{[^}]+}/m)?.[0] ?? "";
-  assert.match(aliasRule, /border: 1px solid/);
   assert.match(aliasRule, /border-radius:/);
   assert.match(aliasRule, /font-family: var\(--font-ui\)/);
   assert.match(componentsCss, /^\.combo-candidate \+ \.combo-candidate\s*\{\s*border-top: 1px solid/m);
