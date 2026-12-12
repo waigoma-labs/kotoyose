@@ -30,6 +30,15 @@ let cachedSessions = [];
 let cachedSessionsTotal = 0;
 let cachedSidebarQuery = "";
 let cachedSidebarScrollTop = 0;
+// Test-only: the query and list cache survive remounts on purpose, so tests drop them between cases.
+export function resetSidebarStateForTest() {
+  sidebarQuery = "";
+  cachedSessions = [];
+  cachedSessionsTotal = 0;
+  cachedSidebarQuery = "";
+  cachedSidebarScrollTop = 0;
+}
+
 function chatHref(session) {
   const key = session.conversation_key || "";
   if (!session.provider && !session.runtime_session_id) return chatHash(key);
