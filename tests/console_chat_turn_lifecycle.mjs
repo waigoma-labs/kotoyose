@@ -349,7 +349,7 @@ test("delete_session_confirms_and_calls_api", async () => {
   await flush();
 
   const header = main.all("header")[0];
-  await header.all("button").find((b) => b.textContent === "⋯").fire("click");
+  await header.all("button").find((b) => b.getAttribute("aria-label") === "Conversation actions").fire("click");
   const delBtn = header.all("button").find((b) => b.textContent === "Delete");
   assert.ok(delBtn, "Missing Delete item in conversation menu");
   const pending = delBtn.fire("click");

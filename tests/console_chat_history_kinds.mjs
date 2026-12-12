@@ -257,7 +257,7 @@ test("the filter is an icon button with a menu of Mine, Automated and All and a 
   assert.equal(trigger.getAttribute("aria-expanded"), "false", "picking closes the menu");
   assert.equal(globalThis.localStorage.getItem(HISTORY_KIND_KEY), "mine");
   assert.equal(trigger.getAttribute("data-filtered"), null, "no dot for Mine");
-  assert.equal(placeholder(node), "Search chats…");
+  assert.equal(placeholder(node), "Search");
   await chooseKind(node, "All");
   assert.equal(globalThis.localStorage.getItem(HISTORY_KIND_KEY), "all");
   assert.equal(placeholder(node), "Search all");

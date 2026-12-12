@@ -786,7 +786,7 @@ test("approval_card_allow_for_session", async () => {
 });
 
 composerTest("header_menu_has_rename_move_delete", async () => {
-  const trigger = button("⋯");
+  const trigger = main.all("button").find((b) => b.getAttribute("aria-label") === "Conversation actions");
   assert.ok(trigger);
   await trigger.fire("click");
   const items = main.all("button").filter((b) => b.getAttribute("role") === "menuitem");
@@ -797,7 +797,7 @@ composerTest("header_menu_has_rename_move_delete", async () => {
 });
 
 composerTest("header_menu_keyboard_navigation_and_escape", async () => {
-  const trigger = button("⋯");
+  const trigger = main.all("button").find((b) => b.getAttribute("aria-label") === "Conversation actions");
   assert.ok(trigger);
   assert.equal(trigger.getAttribute("aria-haspopup"), "menu");
   const key = (node, key) => node.fire("keydown", { key, preventDefault() {}, stopPropagation() {} });

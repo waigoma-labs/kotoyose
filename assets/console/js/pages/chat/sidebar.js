@@ -190,10 +190,6 @@ export function mountSidebar(chat) {
     if (chat.isAlive()) chat.renderSessionList();
   }
   // ── Left sidebar: sessions list ───────────────────────────────────────
-  const focusOn = () => Boolean(chat.isFocus?.());
-  const newChatBtn = el("button", {
-    type: "button", class: "chat-quiet-icon", "aria-label": "New chat", title: "New chat",
-  }, icon("compose"));
   const searchInput = el("input", {
     class: "input",
     type: "search",
@@ -202,18 +198,18 @@ export function mountSidebar(chat) {
     "aria-label": "Search chats",
   });
   const searchField = el("div", { class: "chat-search-field" },
-    el("span", { class: "fx-icon chat-search-icon" }, icon("search")), searchInput);
+    el("span", { class: "chat-search-icon" }, icon("search")), searchInput);
   // The kind in view stays visible in the placeholder, since the filter itself is behind an icon.
   function syncPlaceholder() {
     searchInput.setAttribute("placeholder", historyKind === HISTORY_KIND.AUTO ? "Search automated"
-      : historyKind === HISTORY_KIND.ALL ? "Search all" : focusOn() ? "Search" : "Search chats…");
+      : historyKind === HISTORY_KIND.ALL ? "Search all" : "Search");
   }
   syncPlaceholder();
   function setKind(kind) {
     if (kind === historyKind) return;
     historyKind = kind;
     saveHistoryKind(kind);
-    for (const menu of filterMenus) menu.sync();
+    filterMenu.sync();
     syncPlaceholder();
     // Filtering is local, so the loaded pages stay. A pending auto-load for the old kind is dropped.
     if (autoLoading) {
@@ -224,11 +220,10 @@ export function mountSidebar(chat) {
     autoBudget = AUTO_FILL_PAGES;
     if (!continueAutoFill()) chat.renderSessionList();
   }
-  // One filter per view (title row in the console, search row in the focus view); CSS shows the one in use.
-  const filterMenus = ["chat-console-only", "chat-focus-only"].map((className) => createFilterMenu({
-    kinds: KIND_LABELS, getKind: () => historyKind, setKind, className,
+  const filterMenu = createFilterMenu({
+    kinds: KIND_LABELS, getKind: () => historyKind, setKind,
     chooseRules: (opener) => openPreferences(opener, { section: "history" }),
-  }));
+  });
   // Under the search while no rules are saved: one dim link row that opens the rules.
   const rulesRow = el("button", {
     type: "button", class: "chat-rules-row", hidden: true,
@@ -457,7 +452,6 @@ export function mountSidebar(chat) {
       location.hash = baseHash;
     }
   }
-  newChatBtn.addEventListener("click", startNewChat);
 
   const unsubscribeStatuses = turnStore.onStatusChange(() => {
     if (chat.isAlive()) chat.renderSessionList();
@@ -472,7 +466,7 @@ export function mountSidebar(chat) {
     closeDialog?.();
     closeDialog = openChatPreferencesDialog(chat.main, {
       sessions, catalog: chat.catalog, rules: historyRules, sendKey: loadSendKey(),
-      defaultAlias: loadDefaultAlias(), trigger: trigger ?? (focusOn() ? gear : preferences), section,
+      defaultAlias: loadDefaultAlias(), trigger: trigger ?? gear, section,
       onSave: ({ rules, sendKey, defaultAlias }) => {
         if (defaultAlias !== undefined) saveDefaultAlias(defaultAlias);
         if (sendKey) {
@@ -490,41 +484,31 @@ export function mountSidebar(chat) {
     });
   }
   chat.openPreferences = openPreferences;
-  const preferences = el("button", {
-    class: "chat-quiet-icon chat-preferences-open", type: "button", "aria-label": "Preferences", title: "Preferences",
-    onclick: (event) => openPreferences(event?.currentTarget),
-  }, icon("gear"));
-  // The focus view's gear; "Preferences…" above is the console's.
+  // Top row, the same in both views: the view switch (and Details in the focus view) on the left, then the gear
+  // and, in the narrow drawer, the close button. The page appends its controls to `topControls`.
   const gear = el("button", {
-    type: "button", class: "chat-icon-btn chat-sidebar-gear", "aria-label": "Preferences", title: "Preferences",
+    type: "button", class: "chat-quiet-icon chat-sidebar-gear", "aria-label": "Preferences", title: "Preferences",
     onclick: () => {
       const opener = gear;
       drawer.close();
       openPreferences(opener);
     },
   }, icon("gear"));
-  // The focus view's Console and Details buttons are added here by the page.
   const topControls = el("div", { class: "chat-sidebar-controls" });
-  const topRow = el("div", { class: "chat-sidebar-top" }, topControls, gear);
-  const newProject = el("button", {
-    class: "chat-quiet-icon", type: "button", disabled: true, "aria-label": "New project", title: "New project",
-    onclick: () => editProject(null, newProject),
-  }, icon("folder-plus"));
-  // Focus-only action rows: separate buttons, so the tab order follows the visual order.
-  const focusNewChat = el("button", { type: "button", class: "chat-focus-action", onclick: () => startNewChat() },
+  const topRow = el("div", { class: "chat-sidebar-top" }, topControls, el("div", { class: "chat-sidebar-end" }, gear, drawer.closeButton));
+  // Separate action rows (not one split control), so the tab order follows the visual order.
+  const newChatRow = el("button", { type: "button", class: "chat-focus-action", onclick: () => startNewChat() },
     icon("compose"), "New chat");
-  const focusNewProject = el("button", {
-    type: "button", class: "chat-focus-action", disabled: true, onclick: () => editProject(null, focusNewProject),
+  const newProjectRow = el("button", {
+    type: "button", class: "chat-focus-action", disabled: true, onclick: () => editProject(null, newProjectRow),
   }, icon("folder-plus"), "New project");
   const sidebar = el("aside", { id: "chat-sidebar", class: "card chat-sidebar", "aria-label": "Conversations" },
     el("div", { class: "card-head chat-sidebar-head" },
+      el("h2", { class: "sr-only" }, "Chats"),
       topRow,
-      el("div", { class: "chat-sidebar-title" }, el("h2", { class: "card-title" }, "Chats"),
-        el("div", { class: "chat-title-actions chat-console-only" }, newProject, newChatBtn, filterMenus[0].node, preferences),
-        drawer.closeButton),
-      el("div", { class: "chat-focus-actions" }, focusNewChat, focusNewProject)),
+      el("div", { class: "chat-focus-actions" }, newChatRow, newProjectRow)),
     el("div", { class: "chat-sidebar-search" },
-      el("div", { class: "chat-search-line" }, searchField, filterMenus[1].node), rulesRow),
+      el("div", { class: "chat-search-line" }, searchField, filterMenu.node), rulesRow),
     projectStatus, listWrap, rangeLine);
   drawer.bind(sidebar, searchInput);
 
@@ -549,14 +533,13 @@ export function mountSidebar(chat) {
     cachedSidebarScrollTop = listWrap.scrollTop;
     if (searchTimer) clearTimeout(searchTimer);
     unsubscribeStatuses();
-    for (const menu of filterMenus) menu.close();
+    filterMenu.close();
     drawer.cleanup();
     closeDialog?.();
   }
   async function loadProjects() {
     if (!chat.isAlive()) return;
-    newProject.disabled = false;
-    focusNewProject.disabled = false;
+    newProjectRow.disabled = false;
     try {
       const result = await api.projects();
       if (!chat.isAlive()) return;
@@ -590,11 +573,10 @@ export function mountSidebar(chat) {
     });
   }
 
-  // Wording that differs between the views (placeholder, footer button) follows the focus switch.
-  // At mount only the placeholder follows; the list is rendered when its first response arrives, not before.
+  // A view switch closes an open filter menu and redraws the list. At mount the list is rendered when its first
+  // response arrives, not before.
   function syncFocus({ render = true } = {}) {
-    // The other view's copy of the menu is hidden now: it must not stay open.
-    for (const menu of filterMenus) menu.close();
+    filterMenu.close();
     syncPlaceholder();
     if (render && chat.isAlive()) chat.renderSessionList();
   }

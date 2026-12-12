@@ -27,12 +27,12 @@ export function createSidebarDrawer() {
   }
 
   const toggle = el("button", {
-    class: "btn btn-sm chat-drawer-toggle", type: "button", title: "Chats",
+    class: "chat-drawer-toggle", type: "button", title: "Chats",
     "aria-controls": "chat-sidebar", "aria-expanded": "false", "aria-label": "Chats",
     onclick: () => open ? close() : setOpen(true),
-  }, el("span", { class: "fx-icon" }, icon("panel-left")), el("span", { class: "fx-hide" }, "Chats"));
+  }, icon("panel-left"));
   const closeButton = el("button", {
-    class: "btn btn-sm chat-drawer-toggle chat-drawer-close", type: "button", title: "Close chats",
+    class: "chat-drawer-toggle chat-drawer-close", type: "button", title: "Close chats",
     "aria-label": "Close chats", onclick: close,
   }, icon("close"));
   const backdrop = el("div", {
