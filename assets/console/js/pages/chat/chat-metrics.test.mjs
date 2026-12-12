@@ -211,13 +211,13 @@ test("computeContextBreakdown returns null remainder when breakdown is absent ev
   assert.equal(absent.remainder, null, "Must not claim all context_tokens as Conversation when breakdown is absent");
 });
 
-test("contextOccupancyTone uses shared 75/90 threshold table and formatCompactTokens formats readable counts", () => {
+test("contextOccupancyTone uses the shared 80/95 threshold table and formatCompactTokens formats readable counts", () => {
   assert.ok(Array.isArray(CONTEXT_TONE_THRESHOLDS));
   assert.equal(contextOccupancyTone(null), "");
-  assert.equal(contextOccupancyTone(74), "");
-  assert.equal(contextOccupancyTone(75), "is-warning");
-  assert.equal(contextOccupancyTone(89), "is-warning");
-  assert.equal(contextOccupancyTone(90), "is-critical");
+  assert.equal(contextOccupancyTone(79), "");
+  assert.equal(contextOccupancyTone(80), "is-warning");
+  assert.equal(contextOccupancyTone(94), "is-warning");
+  assert.equal(contextOccupancyTone(95), "is-critical");
   assert.equal(formatCompactTokens(500), "500");
   assert.equal(formatCompactTokens(1500), "1.5k");
   assert.equal(formatCompactTokens(511644), "512k");

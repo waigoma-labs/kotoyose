@@ -122,7 +122,7 @@ test("drawer closes with Escape, close control and backdrop and returns focus", 
   t.after(() => { header.remove(); alreadyInert.remove(); });
   for (const dismiss of [
     () => document.fire("keydown", { key: "Escape", preventDefault() {} }),
-    () => button(main, "Close chats")?.click(),
+    () => main.all("button").find((b) => b.getAttribute("aria-label") === "Close chats")?.click(),
     () => byClass(main, "div", "chat-drawer-backdrop")?.click(),
   ]) {
     await toggle.click();
@@ -248,4 +248,20 @@ test("Back restores the shell with a drawer detail still open", async (t) => {
   await router.onHashChange();
   assert.equal(header.inert, false);
   assert.equal(byClass(main, "section", "chat-stage").inert, false);
+});
+
+test("project_dialog_browse_needs_a_place_and_names_it", async (t) => {
+  const { openProjectDialog } = await import("../assets/console/js/pages/chat/project-dialog.js");
+  const root = el("main");
+  document.body.append(root);
+  const close = openProjectDialog(root, { catalog: { places: [] }, trigger: null, onSave() {} });
+  t.after(() => { close(); root.remove(); });
+  const browse = () => root.all("button").find((b) => (b.getAttribute("aria-label") ?? "").startsWith("Browse folders") || (b.getAttribute("aria-label") ?? "").includes("browse its folders"));
+  assert.equal(browse().disabled, true, "no Place, nothing to browse");
+  assert.equal(browse().getAttribute("aria-label"), "Choose a place to browse its folders");
+  close();
+  const second = openProjectDialog(root, { catalog: { places: [{ name: "host", roots: ["/"] }] }, trigger: null, onSave() {} });
+  t.after(second);
+  assert.equal(browse().disabled, false);
+  assert.equal(browse().getAttribute("aria-label"), "Browse folders in host");
 });

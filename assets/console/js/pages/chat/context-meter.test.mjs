@@ -57,3 +57,12 @@ test("the pie sector grows with the fraction and shows the percentage text", asy
   assert.equal(meter.node.all("span")[0].textContent, "16%");
   assert.ok(meter.node.all("path")[0].getAttribute("d").startsWith("M9 9"));
 });
+
+test("the pie turns warm and critical at the status bar's own thresholds", async () => {
+  const { CONTEXT_TONE_THRESHOLDS } = await import("./chat-metrics.js");
+  assert.deepEqual(CONTEXT_TONE_THRESHOLDS.map((entry) => entry.minPercent), [95, 80]);
+  assert.equal(contextMeterModel({ tokens: 79, window: 100 }).tone, "");
+  assert.equal(contextMeterModel({ tokens: 80, window: 100 }).tone, "is-warning");
+  assert.equal(contextMeterModel({ tokens: 94, window: 100 }).tone, "is-warning");
+  assert.equal(contextMeterModel({ tokens: 95, window: 100 }).tone, "is-critical");
+});

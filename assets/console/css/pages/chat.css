@@ -51,12 +51,6 @@
   flex-direction: column;
 }
 
-.chat-sidebar-foot {
-  padding: 10px 12px;
-  border-top: 1px solid var(--hairline-soft);
-  flex-shrink: 0;
-}
-
 .chat-session-item {
   display: flex;
   flex-direction: column;
@@ -828,6 +822,8 @@ details.chat-tool-row > .chat-tool-summary:hover {
   padding: 2px 4px;
 }
 .chat-selection-top::-webkit-scrollbar { display: none; }
+/* The right edge fades only while more chips wait off screen (composer-row.js sets data-overflow). */
+.chat-selection-top[data-overflow] { mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent); }
 .chat-selection-row {
   display: flex;
   align-items: center;
@@ -1391,13 +1387,13 @@ details.chat-tool-row > .chat-tool-summary:hover {
   .chat-selection-option,
   .chat-selection-back > button,
   .chat-folder-back,
-  .chat-selection-side .folder-row { min-height: 40px; }
+  .chat-selection-side .folder-row { min-height: 44px; }
   .chat-selection-side .path-entry.path-nav,
-  .chat-selection-side .path-entry.path-choose { min-height: 32px; }
+  .chat-selection-side .path-entry.path-choose { min-height: 44px; }
   .chat-selection-option { align-items: center; }
   .chat-selection-popup--model,
   .chat-selection-popup--folder { width: 100%; }
-  .chat-menu-more { width: 40px; }
+  .chat-menu-more { width: 44px; }
   /* The side panel drills in: it takes the sheet's place, with a Back button. */
   .chat-selection-side,
   .chat-selection-popup--model .chat-selection-side,
@@ -1523,20 +1519,14 @@ details.chat-tool-row > .chat-tool-summary:hover {
 .chat-menu-divider::after { content: ""; flex: 1; border-top: 1px solid var(--hairline-soft); }
 .chat-chip-note { flex: none; color: var(--text-3); }
 
-/* History range line (its text rides on the Show more row), filter and preferences dialog */
-.chat-history-range {
-  flex: none;
-  margin: 0;
-  padding: 6px 12px;
-  font-size: 12px;
-  color: var(--text-3);
-  border-top: 1px solid var(--hairline-soft);
-}
-.chat-history-range[hidden],
+/* The range text rides on the Show more row's title; the status element stays in the DOM but is never shown. */
 .chat-history-range { display: none; }
 /* Chat settings and New project: label + help on the left, the control on the right */
 .chat-project-dialog.chat-settings-dialog { width: min(560px, calc(100% - 24px)); padding: 20px; }
-.chat-settings-form { display: flex; flex-direction: column; gap: 20px; }
+/* A fixed title, a scrolling body and an action bar that stays at the bottom, so Save is always in view. */
+.chat-project-dialog.chat-settings-dialog[open] { display: flex; flex-direction: column; max-height: 85dvh; overflow: hidden; }
+.chat-settings-form { display: flex; flex: 1; flex-direction: column; gap: 12px; min-height: 0; }
+.chat-dialog-body { display: flex; flex: 1; flex-direction: column; gap: 20px; min-height: 0; overflow-y: auto; padding: 2px 4px 2px 2px; }
 .chat-setting-section { display: flex; flex-direction: column; gap: 12px; margin: 0; padding: 0; border: 0; min-width: 0; }
 .chat-setting-section h3 { margin: 0; font-size: 13px; font-weight: 600; color: var(--text-2); }
 .chat-setting-section-help { margin: 0; font-size: 12px; }
@@ -1553,10 +1543,10 @@ details.chat-tool-row > .chat-tool-summary:hover {
 /* The four project defaults share two columns; each row stacks its label over its control. */
 .chat-setting-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px 16px; }
 .chat-setting-grid .chat-setting-row { grid-template-columns: minmax(0, 1fr); }
-.chat-settings-stacked { gap: 16px; }
+.chat-settings-stacked .chat-dialog-body { gap: 16px; }
 .chat-settings-stacked .chat-setting-row { grid-template-columns: minmax(0, 1fr); }
 .chat-settings-stacked .chat-setting-grid { gap: 16px; }
-.chat-dialog-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; }
+.chat-dialog-actions { display: flex; flex: none; justify-content: flex-end; gap: 8px; padding-top: 12px; border-top: 1px solid var(--hairline-soft); }
 .chat-dialog-actions .btn { min-width: 88px; text-align: center; justify-content: center; }
 .chat-dialog-actions .btn-ghost { background: transparent; border-color: transparent; color: var(--text-2); }
 .chat-dialog-actions .btn-ghost:hover:not(:disabled) { color: var(--text); background: var(--raised); }
@@ -1567,27 +1557,42 @@ details.chat-tool-row > .chat-tool-summary:hover {
 @media (max-width: 640px) {
   .chat-project-dialog.chat-settings-dialog { width: calc(100% - 16px); padding: 16px; }
   .chat-setting-row, .chat-setting-grid { grid-template-columns: minmax(0, 1fr); }
-  .chat-setting-control .input, .chat-dialog-actions .btn { min-height: 44px; }
+  .chat-setting-control .input, .chat-dialog-actions .btn, .chat-setting-control .path-picker .btn { min-height: 44px; }
+  .chat-project-dialog .chat-preferences-choice { min-height: 44px; }
 }
 .chat-sidebar-title { display: flex; flex: 1 1 100%; align-items: center; gap: 8px; min-width: 0; }
-.chat-sidebar-title .chat-drawer-toggle { margin-left: auto; }
-/* Phones: every control is a 44px target. The ring keeps its look and takes its extra size from negative margins; the
-   approval label shrinks to its first word so + model approval ring Send fit one row at 360px. */
+/* Phones: every control has a 44px hit area and no two hit areas overlap. A 32px visual with a transparent border keeps
+   the look light (send, the view switch); the approval label shows its one-word form so one row fits at 360px. */
 @media (max-width: 640px) {
   .chat-selection-chip,
   .chat-alias-tag { height: 44px; line-height: 40px; }
+  .chat-alias-tag .chat-attach-remove { min-width: 44px; height: 44px; padding: 0; }
   .chat-attach-btn,
-  .chat-context-meter { width: 44px; height: 44px; }
-  .chat-context-meter { margin-inline: -8px; padding: 0; justify-content: center; }
+  .chat-context-meter { min-width: 44px; width: 44px; height: 44px; margin: 0; padding: 0; justify-content: center; }
   .chat-context-pct { display: none; }
-  .chat-send-btn { width: 44px; min-width: 44px; height: 44px; border-radius: 22px; }
-  .chat-selection-chip[data-selection="approval"] .chat-chip-label[data-short] { font-size: 0; }
-  .chat-selection-chip[data-selection="approval"] .chat-chip-label[data-short]::before {
-    content: attr(data-short);
-    font-size: 13px;
+  .chat-send-btn,
+  .chat-send-btn:disabled,
+  .chat-send-btn.btn-danger {
+    box-sizing: border-box; width: 44px; min-width: 44px; height: 44px; margin: 0;
+    border: 6px solid transparent; border-radius: 22px; background-clip: padding-box;
   }
+  .chat-send-btn:disabled:not(.btn-danger) { background-color: var(--fx-hover); color: var(--fx-3); }
+  .chat-selection-chip[data-selection="approval"] .chat-chip-full { display: none; }
+  .chat-selection-chip[data-selection="approval"] .chat-chip-short { display: inline; }
   .chat-selection-chip[data-selection="model"] { max-width: 42vw; }
+  .chat-header .btn,
+  .chat-header .chat-header-menu-trigger { min-height: 44px; }
+  .chat-header .chat-header-menu-trigger { min-width: 44px; }
+  .chat-quiet-icon,
+  .chat-drawer-close { width: 44px; min-width: 44px; height: 44px; }
+  .chat-selection-option,
+  .chat-selection-back > button,
+  .chat-folder-back,
+  .chat-selection-side .folder-row { min-height: 44px; }
+  .chat-title-actions { gap: 0; }
+  .chat-sidebar-title { gap: 4px; }
 }
+.chat-chip-short { display: none; }
 
 /* The view switch: two icon radios in one quiet capsule, the current one lit. */
 .chat-view-switch {
@@ -1618,7 +1623,9 @@ details.chat-tool-row > .chat-tool-summary:hover {
 .chat-view-radio[aria-checked="true"] { background: var(--fx-active); color: var(--fx-1); }
 .chat-view-radio:focus-visible { outline: 1px solid var(--fx-ring); outline-offset: 0; }
 @media (max-width: 640px) {
-  .chat-view-radio { width: 44px; height: 44px; }
+  /* 32px lit square inside a 44px hit area; the capsule is dropped so two radios do not look like a slab. */
+  .chat-view-switch { gap: 0; padding: 0; background: transparent; }
+  .chat-view-radio { width: 44px; height: 44px; border: 6px solid transparent; background-clip: padding-box; }
 }
 
 /* Console view header: quiet text buttons, no border until hovered. */

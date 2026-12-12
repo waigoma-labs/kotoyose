@@ -1,4 +1,4 @@
-// node tests/smoke/chat-shots.mjs <label> [--focus] [--context <tokens>] [--project-dialog] [--menu filter] [--dpr 2] [--clip <selector>] [--rules <json>] [--kind mine|auto|all] [--extras] [--options] [--blocked] [--mine-first] [--default-alias <name>] [--out <dir>]
+// node tests/smoke/chat-shots.mjs <label> [--focus] [--context <tokens>] [--project-dialog] [--menu filter] [--dpr 2] [--clip <selector>] [--rules <json>] [--kind mine|auto|all] [--extras] [--blocked] [--mine-first] [--default-alias <name>] [--out <dir>]
 import { execFileSync } from "node:child_process";
 import { mkdir, readFile, stat } from "node:fs/promises";
 import { createRequire } from "node:module";
@@ -9,11 +9,11 @@ import { FIXTURE_OWNERS, mixedSessions, pageOf } from "../support/chat-sessions-
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const { positionals, values } = parseArgs({
-  allowPositionals: true, options: { focus: { type: "boolean" }, out: { type: "string" }, rules: { type: "string" }, kind: { type: "string" }, extras: { type: "boolean" }, options: { type: "boolean" }, blocked: { type: "boolean" }, "mine-first": { type: "boolean" }, "default-alias": { type: "string" }, context: { type: "string" }, "project-dialog": { type: "boolean" }, menu: { type: "string" }, dpr: { type: "string" }, clip: { type: "string" } },
+  allowPositionals: true, options: { focus: { type: "boolean" }, out: { type: "string" }, rules: { type: "string" }, kind: { type: "string" }, extras: { type: "boolean" }, blocked: { type: "boolean" }, "mine-first": { type: "boolean" }, "default-alias": { type: "string" }, context: { type: "string" }, "project-dialog": { type: "boolean" }, menu: { type: "string" }, dpr: { type: "string" }, clip: { type: "string" } },
 });
 const [label] = positionals;
 if (positionals.length !== 1 || !label || label.includes("/") || [".", ".."].includes(label)) {
-  throw new Error("Usage: node tests/smoke/chat-shots.mjs <label> [--focus] [--rules <json>] [--kind mine|auto|all] [--extras] [--options] [--blocked] [--mine-first] [--default-alias <name>] [--out <dir>]");
+  throw new Error("Usage: node tests/smoke/chat-shots.mjs <label> [--focus] [--rules <json>] [--kind mine|auto|all] [--extras] [--blocked] [--mine-first] [--default-alias <name>] [--out <dir>]");
 }
 const out = values.out ? resolve(values.out) : join(repo, "target/chat-shots", label);
 await mkdir(out, { recursive: true });
@@ -161,10 +161,6 @@ try {
           await page.goto(origin + "/admin/ui" + hash, { waitUntil: "networkidle" });
           const send = page.locator(SEND_BUTTON).first();
           await send.waitFor();
-          if (values.options) {
-            await page.locator(".chat-options-toggle").click();
-            await page.waitForTimeout(400); // let the reveal animation finish
-          }
           if (state === "conversation") {
             await page.locator("pre").first().waitFor();
             await page.locator("table").first().waitFor();

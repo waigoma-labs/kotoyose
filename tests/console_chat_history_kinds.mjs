@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { installFakeDom, flush } from "./support/fake-dom.mjs";
 import { api } from "../assets/console/js/core/api.js";
+import { el } from "../assets/console/js/core/dom.js";
 import { mixedSessions, pageOf } from "./support/chat-sessions-fixture.mjs";
 import { mountSidebar, _resetForTest } from "../assets/console/js/pages/chat/sidebar.js";
 import {
@@ -350,4 +351,36 @@ test("a reload with more than 200 rows loaded asks in chunks of at most 200 and 
   assert.deepEqual(reload.map((call) => call.offset), [0, 200]);
   assert.equal(reload.reduce((sum, call) => sum + call.limit, 0), 300);
   assert.equal(rows(node).length, 300, "the loaded set did not shrink");
+});
+
+test("the filter menu closes on a view switch and on cleanup, and drops its outside-click listener", async (t) => {
+  const { node, sidebar } = await setup(t, { rules: null });
+  const trigger = filterTrigger(node);
+  const active = new Set();
+  const { addEventListener, removeEventListener } = document;
+  document.addEventListener = (name, ...rest) => { if (name === "pointerdown") active.add(rest[0]); addEventListener(name, ...rest); };
+  document.removeEventListener = (name, ...rest) => { if (name === "pointerdown") active.delete(rest[0]); removeEventListener(name, ...rest); };
+  t.after(() => { document.addEventListener = addEventListener; document.removeEventListener = removeEventListener; });
+  const outside = () => active.size;
+  const before = outside();
+  await trigger.click();
+  assert.equal(trigger.getAttribute("aria-expanded"), "true");
+  assert.equal(outside(), before + 1);
+  sidebar.syncFocus({ render: false });
+  assert.equal(trigger.getAttribute("aria-expanded"), "false", "a view switch closes it");
+  assert.equal(outside(), before, "and removes the listener");
+  await trigger.click();
+  sidebar.cleanup();
+  assert.equal(trigger.getAttribute("aria-expanded"), "false", "cleanup closes it too");
+  assert.equal(outside(), before);
+});
+
+test("Chat settings opened at History puts the focus in History, not on the first field", async (t) => {
+  const { openChatPreferencesDialog } = await import("../assets/console/js/pages/chat/chat-preferences-dialog.js");
+  const root = el("main");
+  document.body.append(root);
+  const close = openChatPreferencesDialog(root, { sessions: mixedSessions(), catalog: { aliases: [] }, rules: null, onSave() {}, section: "history" });
+  t.after(() => { close(); root.remove(); });
+  const history = root.all("section").find((section) => section.getAttribute("data-section") === "history");
+  assert.ok(history.all("input").includes(document.activeElement), "the focus is inside History");
 });

@@ -1,5 +1,5 @@
 // Shared layout of the chat dialogs (Chat settings, New project): a setting is a row with its label and help on the
-// left and its control on the right; sections group rows under a small heading. chat-panels.css owns the look.
+// left and its control on the right; sections group rows under a small heading. chat.css owns the look.
 import { el } from "../../core/dom.js";
 
 let rowIds = 0;
@@ -24,6 +24,11 @@ export function settingSection(name, rows, { help = null } = {}) {
     el("h3", {}, name),
     help ? el("p", { class: "hint chat-setting-section-help" }, help) : null,
     rows);
+}
+
+/** The scrolling middle of a dialog: the title above it and the action bar below it stay in view. */
+export function dialogBody(...children) {
+  return el("div", { class: "chat-dialog-body" }, children);
 }
 
 /** Save (the dialog's mint primary) and a quiet Cancel, bottom right. */

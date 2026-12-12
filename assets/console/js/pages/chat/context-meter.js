@@ -1,12 +1,9 @@
 // The composer's context pie: how full the model's context window is after the latest turn.
 import { svgEl, el } from "../../core/dom.js";
-import { computeContextOccupancy } from "./chat-metrics.js";
+import { computeContextOccupancy, contextOccupancyTone } from "./chat-metrics.js";
 
 const RADIUS = 8;
 const CENTER = 9;
-// Same steps the status bar uses for its tone (chat-metrics.js CONTEXT_TONE_THRESHOLDS), as colour names here.
-const WARN_AT = 80;
-const CRITICAL_AT = 95;
 
 /** 21.9k / 400k / 1.2M: one decimal below 100k so a small window still reads precisely. */
 export function compactTokens(value) {
@@ -20,7 +17,8 @@ export function compactTokens(value) {
 export function contextMeterModel(context) {
   const { tokens, window, ratio, percent } = computeContextOccupancy(context?.tokens, context?.window);
   if (percent === null || ratio === null) return null;
-  const tone = percent >= CRITICAL_AT ? "is-critical" : percent >= WARN_AT ? "is-warning" : "";
+  // The same table as the status bar (chat-metrics.js CONTEXT_TONE_THRESHOLDS).
+  const tone = contextOccupancyTone(percent);
   return {
     percent,
     fraction: Math.max(0, Math.min(1, ratio)),

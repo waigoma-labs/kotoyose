@@ -7,10 +7,10 @@ import { isLiveTurnStatus, resolveHistoricalTurnStatus } from "./turn-status.js"
 /** Provisional rate floor in milliseconds. Keep in sync with Rust turn_metrics::MIN_GENERATION_MS. */
 export const MIN_TOK_PER_SEC_ELAPSED_MS = 500;
 
-/** Shared context occupancy tone thresholds (ordered highest-first, policy as data). */
+/** The one source of the context tone steps (highest first): the status bar and the composer pie both read it. */
 export const CONTEXT_TONE_THRESHOLDS = Object.freeze([
-  Object.freeze({ minPercent: 90, tone: "is-critical" }),
-  Object.freeze({ minPercent: 75, tone: "is-warning" }),
+  Object.freeze({ minPercent: 95, tone: "is-critical" }),
+  Object.freeze({ minPercent: 80, tone: "is-warning" }),
 ]);
 
 const USAGE_NUMERIC_FIELDS = Object.freeze([

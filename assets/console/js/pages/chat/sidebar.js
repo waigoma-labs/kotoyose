@@ -549,6 +549,7 @@ export function mountSidebar(chat) {
     cachedSidebarScrollTop = listWrap.scrollTop;
     if (searchTimer) clearTimeout(searchTimer);
     unsubscribeStatuses();
+    for (const menu of filterMenus) menu.close();
     drawer.cleanup();
     closeDialog?.();
   }
@@ -592,6 +593,8 @@ export function mountSidebar(chat) {
   // Wording that differs between the views (placeholder, footer button) follows the focus switch.
   // At mount only the placeholder follows; the list is rendered when its first response arrives, not before.
   function syncFocus({ render = true } = {}) {
+    // The other view's copy of the menu is hidden now: it must not stay open.
+    for (const menu of filterMenus) menu.close();
     syncPlaceholder();
     if (render && chat.isAlive()) chat.renderSessionList();
   }

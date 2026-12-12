@@ -203,7 +203,7 @@ test("Chat keeps compact folder rows, inset glyphs and a larger mobile touch tar
   const icon = rule(chat, ".chat-selection-side .folder-row-icon");
   assert.match(icon, /left: 9px;/);
   assert.match(icon, /mask: var\(--chat-folder-icon\)/);
-  assert.match(chat, /\.chat-selection-side \.folder-row \{ min-height: 40px; \}/);
+  assert.match(chat, /\.chat-selection-side \.folder-row \{ min-height: 44px; \}/);
   assert.doesNotMatch(chat, /\.path-entry(?:\.path-dir| \.place-tag)/);
 });
 

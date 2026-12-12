@@ -1719,11 +1719,11 @@ composerTest("composition and keyCode 229 never send, whatever the setting", asy
 });
 
 composerTest("the approval chip names the approval and follows the selection", async () => {
-  assert.equal(chip("approval").textContent, "Ask all");
+  assert.equal(chip("approval").all("span")[0].textContent, "Ask all");
   await chip("approval").fire("click");
   await button("Read only").fire("click");
   await flush();
-  assert.equal(chip("approval").textContent, "Read only");
+  assert.equal(chip("approval").all("span")[0].textContent, "Read only");
 });
 
 composerTest("with an alias selected, its name shows in the strip and the header line", async () => {
@@ -1745,4 +1745,12 @@ test("approval short labels follow the value, not the width", async () => {
   assert.equal(approvalShortLabel("ask", "Ask"), "Ask");
   assert.equal(approvalShortLabel("full", "Full"), "Full");
   assert.equal(approvalShortLabel("custom", "Custom mode"), "Custom");
+});
+
+test("every approval value has its own short label of at most five characters", async () => {
+  const { APPROVAL_SHORT, APPROVAL_NAMES } = await import("../assets/console/js/pages/chat/selection/selection-model.js");
+  const shorts = Object.keys(APPROVAL_NAMES).map((id) => APPROVAL_SHORT[id]);
+  assert.equal(new Set(shorts).size, shorts.length, "no two canonical values share a label");
+  assert.ok(shorts.every((label) => label && label.length <= 5));
+  assert.deepEqual(shorts, ["Read", "Ask", "Edit", "Auto", "Full"]);
 });

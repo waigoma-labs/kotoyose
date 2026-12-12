@@ -530,7 +530,7 @@ richTest("the approval chip carries the warning class when it is Full, and still
   await flush();
   const approval = main.all("button").find((b) => b.getAttribute("data-selection") === "approval");
   assert.equal(approval.classList.contains("chat-approval-full"), true);
-  assert.equal(approval.textContent, "Full");
+  assert.equal(approval.all("span")[0].textContent, "Full");
   cleanup();
 });
 
@@ -540,7 +540,7 @@ richTest("the approval chip has no warning class for a lighter approval", async 
   await flush();
   const approval = main.all("button").find((b) => b.getAttribute("data-selection") === "approval");
   assert.equal(approval.classList.contains("chat-approval-full"), false);
-  assert.equal(approval.textContent, "Read only");
+  assert.equal(approval.all("span")[0].textContent, "Read only");
   cleanup();
 });
 
@@ -589,6 +589,21 @@ richTest("the sidebar top row: Console leaves focus, the gear opens Preferences"
   await consoleButton.fire("click");
   assert.equal(html.getAttribute("data-chat-focus"), null, "Console view leaves the focus view");
   assert.equal(viewIs("console"), true);
+  cleanup();
+});
+
+richTest("switching to Focus on a phone hands the focus to the drawer toggle when the sidebar's switch is hidden", async () => {
+  const cleanup = await renderChat(main, { config, rest: [] });
+  await flush();
+  const sidebarSwitch = main.all("div").find((d) => d.className === "chat-view-switch");
+  await headerRadio("console").fire("click");
+  assert.equal(html.getAttribute("data-chat-focus"), null);
+  const toggle = byLabel("Chats");
+  toggle.offsetParent = {};
+  sidebarSwitch.offsetParent = null;
+  await headerRadio("focus").fire("click");
+  assert.equal(html.getAttribute("data-chat-focus") !== null, true);
+  assert.equal(document.activeElement, toggle, "not the hidden radio inside the closed drawer");
   cleanup();
 });
 
