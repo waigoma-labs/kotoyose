@@ -1,3 +1,4 @@
+import { icon } from "../../components/icons.js";
 import { el } from "../../core/dom.js";
 
 export function createSidebarDrawer() {
@@ -26,13 +27,14 @@ export function createSidebarDrawer() {
   }
 
   const toggle = el("button", {
-    class: "btn btn-sm chat-drawer-toggle", type: "button",
-    "aria-controls": "chat-sidebar", "aria-expanded": "false", "aria-label": "Toggle chats",
+    class: "btn btn-sm chat-drawer-toggle", type: "button", title: "Chats",
+    "aria-controls": "chat-sidebar", "aria-expanded": "false", "aria-label": "Chats",
     onclick: () => open ? close() : setOpen(true),
-  }, "Chats");
+  }, el("span", { class: "fx-icon" }, icon("panel-left")), el("span", { class: "fx-hide" }, "Chats"));
   const closeButton = el("button", {
-    class: "btn btn-sm chat-drawer-toggle", type: "button", onclick: close,
-  }, "Close chats");
+    class: "btn btn-sm chat-drawer-toggle chat-drawer-close", type: "button", title: "Close chats",
+    "aria-label": "Close chats", onclick: close,
+  }, el("span", { class: "fx-icon" }, icon("close")), el("span", { class: "fx-hide" }, "Close chats"));
   const backdrop = el("div", {
     class: "chat-drawer-backdrop", hidden: true, "aria-hidden": "true", onclick: close,
   });

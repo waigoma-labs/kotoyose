@@ -522,7 +522,7 @@ richTest("a default alias whose own preset is Full opens with that preset and it
 richTest("the run summary marks Full approval with the chip's warning class and still reads as text", async () => {
   const cleanup = await renderChat(main, { config, rest: [KEY] });
   await flush();
-  const summary = main.all("span").find((s) => s.className.split(" ").includes("chat-run-summary"));
+  const summary = main.all("button").find((b) => b.className.split(" ").includes("chat-options-toggle"));
   const approval = summary.all("span").find((s) => s.className.includes("chat-run-approval"));
   assert.ok(approval.className.split(" ").includes("chat-approval-full"));
   assert.equal(approval.textContent, "Full");
@@ -534,7 +534,7 @@ richTest("the run summary has no warning class for a lighter approval", async ()
   api.sessionDetail = async () => ({ ...fullConversation, settings: { ...fullConversation.settings, approval: "read-only" } });
   const cleanup = await renderChat(main, { config, rest: [KEY] });
   await flush();
-  const summary = main.all("span").find((s) => s.className.split(" ").includes("chat-run-summary"));
+  const summary = main.all("button").find((b) => b.className.split(" ").includes("chat-options-toggle"));
   const approval = summary.all("span").find((s) => s.className.includes("chat-run-approval"));
   assert.equal(approval.className.split(" ").includes("chat-approval-full"), false);
   assert.match(summary.textContent, /Read only$/);
@@ -557,5 +557,101 @@ richTest("the focus header names an automated conversation by its label", async 
   assert.equal(title(), raw, "outside the focus view the header is as before");
   await button(main, "chat-focus-toggle").fire("click");
   assert.match(title(), /^夕刊 · /);
+  cleanup();
+});
+
+// ── polish: the sidebar's top row, one-line rows, the footer and the narrow menu ──────────────────────────
+const byLabel = (label) => main.all("button").find((b) => b.getAttribute("aria-label") === label);
+const rowSessions = [
+  { conversation_key: KEY, title: "Reading notes", custom_title: null, owners: ["admin"], model: "daily-chat", last_seen_at: new Date(Date.now() - 3 * 3_600_000).toISOString() },
+  { conversation_key: "chat:other", title: "Trip", custom_title: null, owners: ["admin"], model: "local-claude", last_seen_at: new Date(Date.now() - 2 * 86_400_000).toISOString() },
+];
+
+richTest("the sidebar top row: Console leaves focus, the gear opens Preferences", async () => {
+  api.sessions = async () => ({ items: rowSessions, total: 2 });
+  const cleanup = await renderChat(main, { config, rest: [KEY] });
+  await flush();
+  const consoleButton = byLabel("Console view");
+  assert.equal(consoleButton.getAttribute("title"), "Console view");
+  assert.equal(consoleButton.all("svg")[0].getAttribute("aria-hidden"), "true");
+  const gear = byLabel("Preferences");
+  assert.equal(gear.getAttribute("title"), "Preferences");
+  assert.equal(main.all("dialog").length, 0);
+  await gear.fire("click");
+  assert.equal(main.all("dialog").length, 1, "the gear opens the Preferences dialog");
+  await consoleButton.fire("click");
+  assert.equal(html.getAttribute("data-chat-focus"), null, "Console view leaves the focus view");
+  assert.equal(button(main, "chat-focus-toggle").textContent, "Focus");
+  cleanup();
+});
+
+richTest("Details sits in the sidebar top row and is hidden until a conversation is open", async () => {
+  const cleanup = await renderChat(main, { config, rest: [] });
+  await flush();
+  const details = byLabel("Details");
+  assert.equal(details.hidden, true, "no conversation, no Details");
+  cleanup();
+  main.replaceChildren();
+  const cleanupOpen = await renderChat(main, { config, rest: [KEY] });
+  await flush();
+  const open = byLabel("Details");
+  assert.equal(open.hidden, false);
+  assert.equal(open.getAttribute("title"), "Details");
+  assert.equal(open.getAttribute("aria-expanded"), "false");
+  assert.ok(open.getAttribute("aria-controls"));
+  cleanupOpen();
+});
+
+richTest("a session row is one line: title and short age, with the model and full time in its tooltip", async () => {
+  api.sessions = async () => ({ items: rowSessions, total: 2 });
+  const cleanup = await renderChat(main, { config, rest: [KEY] });
+  await flush();
+  const row = main.all("a").find((a) => a.className.includes("chat-session-item") && a.textContent.includes("Reading notes"));
+  assert.equal(row.getAttribute("aria-current"), "true");
+  assert.equal(row.all("span").find((s) => s.className === "chat-session-age").textContent, "3h");
+  assert.match(row.getAttribute("title"), /^Reading notes · daily-chat · /);
+  assert.equal(row.children.length, 2, "head line plus the meta line that the focus CSS hides");
+  cleanup();
+});
+
+richTest("the footer says Show more in focus, with the range in its tooltip, and Load more outside", async () => {
+  api.sessions = async (limit, offset) => ({ items: rowSessions.slice(offset, offset + limit), total: 90 });
+  const cleanup = await renderChat(main, { config, rest: [KEY] });
+  await flush();
+  const more = () => button(main, "chat-sidebar-more");
+  assert.equal(more().textContent, "Show more");
+  assert.match(more().getAttribute("title"), /loaded/);
+  await button(main, "chat-focus-toggle").fire("click");
+  assert.match(more().textContent, /^Load more \(\d+\)$/);
+  cleanup();
+});
+
+richTest("on a narrow focus view the ... menu lists Details and Console view", async () => {
+  const previous = globalThis.matchMedia;
+  globalThis.matchMedia = (query) => ({ matches: query === "(max-width: 640px)", addEventListener() {} });
+  try {
+    const cleanup = await renderChat(main, { config, rest: [KEY] });
+    await flush();
+    await main.all("button").find((b) => b.getAttribute("aria-haspopup") === "menu").fire("click");
+    const labels = main.all("button").filter((b) => b.getAttribute("role") === "menuitem").map((b) => b.textContent);
+    assert.deepEqual(labels.slice(0, 2), ["Details", "Console view"]);
+    await main.all("button").find((b) => b.getAttribute("role") === "menuitem" && b.textContent === "Console view").fire("click");
+    assert.equal(html.getAttribute("data-chat-focus"), null);
+    cleanup();
+  } finally {
+    globalThis.matchMedia = previous;
+  }
+});
+
+richTest("the summary under the box opens the options with aria-expanded", async () => {
+  const cleanup = await renderChat(main, { config, rest: [KEY] });
+  await flush();
+  const summary = button(main, "chat-options-toggle");
+  const form = main.all("form").at(-1);
+  assert.equal(summary.getAttribute("aria-expanded"), "false");
+  assert.equal(summary.parentElement, form, "the summary sits under the box, not inside it");
+  await summary.fire("click");
+  assert.equal(summary.getAttribute("aria-expanded"), "true");
+  assert.equal(form.getAttribute("data-options"), "");
   cleanup();
 });

@@ -1,10 +1,11 @@
+import { icon } from "../../components/icons.js";
 import { el } from "../../core/dom.js";
 
 export function mountHeaderMenu({ onRename, onDelete, extraItems = () => [] }) {
   const trigger = el("button", {
-    class: "btn btn-sm", type: "button", "aria-label": "Conversation actions",
+    class: "btn btn-sm chat-header-menu-trigger", type: "button", "aria-label": "Conversation actions", title: "Conversation actions",
     "aria-haspopup": "menu", "aria-expanded": "false",
-  }, "⋯");
+  }, el("span", { class: "fx-icon" }, icon("more")), el("span", { class: "fx-hide" }, "⋯"));
   const menu = el("div", { class: "chat-header-menu-items", role: "menu", "aria-label": "Conversation actions", hidden: true });
   const node = el("div", { class: "chat-header-menu", hidden: true }, trigger, menu);
   let moveHandler = null;

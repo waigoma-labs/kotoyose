@@ -201,11 +201,11 @@ try {
       }
     };
     await shoot("360-drawer.png", { width: 360, height: 780 }, "#/chat", async (page) => {
-      await page.getByRole("button", { name: "Toggle chats" }).click();
+      await page.getByRole("button", { name: "Chats", exact: true }).click();
       await page.locator(".chat-history-kinds").waitFor();
     });
     await shoot("1280-preferences.png", { width: 1280, height: 860 }, "#/chat", async (page) => {
-      await page.getByRole("button", { name: "Preferences…" }).click();
+      await page.getByRole("button", { name: /^Preferences/ }).first().click();
       await page.locator("dialog").waitFor();
     });
   }
