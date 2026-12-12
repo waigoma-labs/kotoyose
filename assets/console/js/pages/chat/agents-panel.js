@@ -56,6 +56,7 @@ export function mountAgentsPanel({ onCancelAgent, onDecideApproval } = {}) {
   let lastRenderSignature = null;
   const background = [];
   const approvalCards = new Map();
+  let returnFocusTo = null;
   const stoppingIds = new Set();
   const cancelErrors = new Map();
 
@@ -146,7 +147,12 @@ export function mountAgentsPanel({ onCancelAgent, onDecideApproval } = {}) {
     }
     toggle.setAttribute("aria-expanded", String(open));
     syncViewportState({ focusDrawer: open && !autoOpened });
-    if (!open && restoreFocus) toggle.focus();
+    if (!open && restoreFocus) {
+      // The toggle can be hidden (phone console); then focus goes back to whatever opened the drawer.
+      const target = returnFocusTo?.isConnected ? returnFocusTo : toggle;
+      returnFocusTo = null;
+      target.focus();
+    }
   }
 
   // The resize listener lives for the whole mount so a desktop-to-narrow change while open still shows the drawer.
@@ -347,7 +353,11 @@ export function mountAgentsPanel({ onCancelAgent, onDecideApproval } = {}) {
     reset,
     cleanup,
     isOpen: () => open,
-    toggleOpen: () => setOpen(!open, { persist: true }),
+    // `focusTarget` takes the focus when the drawer closes again (the opener, if it is not the hidden toggle).
+    toggleOpen: (focusTarget = null) => {
+      if (!open) returnFocusTo = focusTarget;
+      setOpen(!open, { persist: true, restoreFocus: open });
+    },
     badge: () => panelBadge(effectiveSummary()),
   };
 }

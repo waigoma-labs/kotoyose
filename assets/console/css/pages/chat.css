@@ -1739,7 +1739,7 @@ details.chat-tool-row > .chat-tool-summary:hover {
   cursor: pointer;
 }
 .chat-icon-btn,
-.chat-header-menu-trigger { display: inline-flex; }
+.chat-header-menu-trigger { display: inline-flex; position: relative; }
 .chat-icon-btn[hidden] { display: none; }
 .chat-icon-btn:hover:not(:disabled),
 .chat-drawer-toggle:hover,
@@ -1748,10 +1748,11 @@ details.chat-tool-row > .chat-tool-summary:hover {
 .chat-header-menu-trigger[aria-expanded="true"] { background: var(--fx-active); color: var(--fx-1); }
 :is(.chat-icon-btn, .chat-drawer-toggle, .chat-header-menu-trigger):focus-visible { outline: 1px solid var(--fx-ring); outline-offset: 0; }
 .chat-focus-new { display: none; }
+.chat-header-menu[data-bare] { display: none; }
 
 /* List pane top: the view switch (and Details in the focus view) on the left, the gear and the drawer's close on the right. */
 .chat-sidebar .chat-sidebar-head { gap: 0; padding: 0 8px 4px; border-bottom: 0; align-items: center; }
-.chat-sidebar-top { flex: 1 0 100%; display: flex; min-width: 0; height: 48px; align-items: center; justify-content: space-between; }
+.chat-sidebar-top { flex: 1 0 100%; display: flex; min-width: 0; height: 52px; align-items: center; justify-content: space-between; }
 .chat-sidebar-controls, .chat-sidebar-end { display: flex; align-items: center; gap: 2px; }
 .chat-details-toggle { display: none; }
 [data-chat-focus] .chat-details-toggle:not([hidden]) { display: inline-flex; }
@@ -1819,5 +1820,10 @@ details.chat-tool-row > .chat-tool-summary:hover {
   .chat-title { padding-inline: 4px; }
   .chat-header .chat-focus-new { display: inline-flex; order: 6; }
   .chat-header-settings, .chat-exec-link, .chat-agents-toggle { order: 6; }
+  /* No conversation yet: the menu still carries the phone's extras (Executions, Agents, the other view). */
+  .chat-header-menu[data-bare] { display: block; }
+  :root:not([data-chat-focus]) .chat-header-menu-trigger[data-attention]::after {
+    content: ""; position: absolute; top: 8px; right: 8px; width: 8px; height: 8px; border-radius: 4px; background: var(--warning);
+  }
   :root:not([data-chat-focus]) .chat-header :is(.chat-header-settings, .chat-exec-link, .chat-agents-toggle) { display: none; }
 }

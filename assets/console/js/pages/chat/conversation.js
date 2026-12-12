@@ -157,8 +157,10 @@ export function mountConversation(chat) {
 
   const headerMenu = mountHeaderMenu({
     onRename: renameConversation, onDelete: deleteConversation, extraItems: () => chat.menuExtras?.() ?? [],
+    hasConversation: () => Boolean(chat.conversationKey),
   });
   chat.headerMenu = headerMenu.node;
+  chat.headerMenuControl = headerMenu;
   chat.registerMoveToProject = (handler) => headerMenu.registerMoveHandler(
     handler && (() => handler(chat.conversationKey)),
   );
@@ -173,8 +175,10 @@ export function mountConversation(chat) {
 
   chat.updateHeader = function() {
     chat.syncTitle();
-    chat.headerMenu.hidden = !chat.conversationKey;
-    if (chat.headerMenu.hidden) headerMenu.close();
+    // Without a conversation the menu is only for the phone's extra items; chat.css hides it on wide screens.
+    if (chat.conversationKey) chat.headerMenu.removeAttribute("data-bare");
+    else chat.headerMenu.setAttribute("data-bare", "");
+    headerMenu.close();
     chat.execLink.hidden = !chat.conversationKey;
     if (chat.conversationKey) {
       chat.execLink.setAttribute("href", executionsHref(chat.conversationKey, chat.sourceProvider, chat.sourceRuntimeSessionId));

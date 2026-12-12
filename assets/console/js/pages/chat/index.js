@@ -195,8 +195,8 @@ export async function renderChat(main, { config, rest }) {
     const agentsLabel = agents.count > 0
       ? `Agents (${agents.count} running${agents.tone === "attention" ? ", needs approval" : ""})` : "Agents";
     return [
-      ...(chat.conversationKey ? [{ label: "Executions", action: () => { location.hash = chat.execLink.getAttribute("href"); } }] : []),
-      { label: agentsLabel, action: () => agentsPanel.toggleOpen() },
+      { label: "Executions", action: () => { location.hash = chat.execLink.getAttribute("href"); } },
+      { label: agentsLabel, action: () => agentsPanel.toggleOpen(chat.headerMenuControl.trigger) },
       { label: "Focus view", action: toggleFocus },
     ];
   };
@@ -384,6 +384,13 @@ export async function renderChat(main, { config, rest }) {
     });
   });
 
+  // The phone console hides the Agents button: its attention state shows as a dot on the ... trigger, and an open
+  // menu shows the current count.
+  function syncAgentsCue() {
+    chat.headerMenuControl.setCue(agentsPanel.badge().tone === "attention" ? "agents need approval" : null);
+    chat.headerMenuControl.refresh();
+  }
+
   agentsSync = createAgentsSync({
     getConversationKey: () => chat.conversationKey,
     getKnownTurnIds: () => knownTurnIds,
@@ -392,11 +399,13 @@ export async function renderChat(main, { config, rest }) {
       sidebar.setAgentSummaries(conversations);
       const current = chat.conversationKey ? conversations[chat.conversationKey] : null;
       agentsPanel.updateSummary(current);
+      syncAgentsCue();
     },
     onConversationAgents: (key, detail) => {
       if (chat.conversationKey === key) {
         agentsPanel.updateConversation(key, detail);
         chat.updateConversationAgents?.(detail);
+        syncAgentsCue();
       }
     },
     onReloadConversation: async (key) => {
