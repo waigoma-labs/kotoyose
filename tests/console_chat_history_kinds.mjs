@@ -5,7 +5,7 @@ import { api } from "../assets/console/js/core/api.js";
 import { mixedSessions, pageOf } from "./support/chat-sessions-fixture.mjs";
 import { mountSidebar, _resetForTest } from "../assets/console/js/pages/chat/sidebar.js";
 import {
-  HISTORY_KIND_KEY, HISTORY_RULES_KEY, loadHistoryRules,
+  HISTORY_KIND_KEY, HISTORY_RULES_KEY, loadHistoryRules, loadSendKey,
 } from "../assets/console/js/pages/chat/chat-preferences.js";
 
 installFakeDom();
@@ -120,6 +120,29 @@ test("preferences dialog saves rules", async (t) => {
   assert.deepEqual(loadHistoryRules().autoOwners, ["briefing-bot"]);
   assert.equal(document.body.all("dialog").length, 0);
   assert.match(node.textContent, /No conversations of this kind in the \d+ loaded\./);
+});
+
+test("preferences dialog offers Send with (Auto by default) and saves the choice for the composer", async (t) => {
+  let hinted = 0;
+  const { node, chat } = await setup(t, { rules: null });
+  chat.syncSendKeyHint = () => { hinted += 1; };
+  assert.equal(loadSendKey(), "auto");
+  await named(node, "button", "Preferences…").click();
+  const dialog = document.body.all("dialog")[0];
+  const radios = dialog.all("input").filter((input) => input.getAttribute("type") === "radio");
+  assert.deepEqual(radios.map((input) => input.value), ["auto", "enter", "mod-enter"]);
+  assert.equal(radios[0].checked, true);
+  assert.match(dialog.textContent, /Enter sends unless the on-screen keyboard is open/);
+  radios[0].checked = false;
+  radios[2].checked = true;
+  await dialog.all("form")[0].fire("submit", { preventDefault() {} });
+  assert.equal(loadSendKey(), "mod-enter");
+  assert.equal(hinted, 1, "the composer is told so its hint updates without a reload");
+});
+
+test("an unreadable or unknown stored send key falls back to Auto", () => {
+  assert.equal(loadSendKey({ getItem: () => "weird" }), "auto");
+  assert.equal(loadSendKey({ getItem: () => { throw new Error("denied"); } }), "auto");
 });
 
 test("recentSessions returns the first own conversations", async (t) => {

@@ -6,6 +6,7 @@ import { emptyLine, menuGroup, menuRow, searchField } from "./selection-menu.js"
 import { api } from "../../core/api.js";
 import { el } from "../../core/dom.js";
 import { effortLabel } from "../../components/model-label.js";
+import { runSummary } from "./focus-summary.js";
 import {
   clearAlias, allowedPresets, chipLabels, chooseAlias, chooseApproval, chooseModel, chooseModelConnection, chooseModelEffort,
   chooseToolset, connectionsAt, effectiveConnection, effortStepsFor, modelGroups, providerLabel, savedGroups,
@@ -174,7 +175,20 @@ export function mountSelectionRow(chat, onChange, { attach, send, onPopup = () =
   }, "×"));
   const left = el("div", { class: "chat-selection-left" }, attach, aliasTag);
   const right = el("div", { class: "chat-selection-right" });
-  row.append(left, right);
+  // Focus view folds the folder, toolset and approval chips behind Options; chat-focus.css shows these two there only.
+  const summary = el("span", { class: "chat-run-summary" });
+  const optionsToggle = el("button", {
+    type: "button", class: "chat-options-toggle", "aria-expanded": "false", title: "Folder, toolset and approval",
+  }, "Options");
+  optionsToggle.addEventListener("click", () => {
+    const open = optionsToggle.getAttribute("aria-expanded") !== "true";
+    close();
+    optionsToggle.setAttribute("aria-expanded", String(open));
+    const form = row.closest("form");
+    if (open) form?.setAttribute("data-options", "");
+    else form?.removeAttribute("data-options");
+  });
+  row.append(left, right, summary, optionsToggle);
   chat.modelEfforts = modelEffortMemory();
   chat.modelConnections = modelConnectionMemory();
   // Each place's recent folders are kept between openings of the folder popup; the Children are asked again on
@@ -528,6 +542,9 @@ export function mountSelectionRow(chat, onChange, { attach, send, onPopup = () =
     aliasLabel.textContent = alias ? alias + (mode === "compose" ? " (changed)" : "") : "";
     chips.approval.classList.toggle("chat-approval-full", chat.selection.approval === "full");
     const labels = chipLabels(chat.selection, chat.catalog);
+    chat.syncHeaderModel?.();
+    summary.textContent = runSummary(chat.selection, chat.catalog);
+    summary.setAttribute("title", summary.textContent);
     const noPlace = !chat.selection.place;
     const folderText = noPlace ? "Choose folder"
       : labels.folder === "No folder" ? labels.place : `${folderChipLabel(labels.folder)} · ${labels.place}`;

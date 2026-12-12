@@ -149,6 +149,11 @@ export async function renderChat(main, { config, rest }) {
   }
   syncFocusToggle();
 
+  // Narrow focus view only (chat-focus.css): the sidebar's "+ New chat" is behind the drawer there.
+  const newChatButton = el("button", {
+    type: "button", class: "btn btn-sm chat-focus-new", onclick: () => sidebar.startNewChat(),
+  }, "New");
+
   const detailsToggle = el("button", {
     type: "button", class: "btn btn-sm chat-details-toggle", "aria-expanded": "false", "aria-controls": TABLIST_ID,
     onclick: () => setDetails(stage.getAttribute("data-details") === null),
@@ -159,6 +164,12 @@ export async function renderChat(main, { config, rest }) {
     tabs.setLockedToChat(focusOn && stage.getAttribute("data-details") === null);
     scrollbar.measure(); // the gutter is measured while the Chat panel is visible
   }
+  // On a narrow focus view the header has no room for Details, so the ... menu offers it.
+  chat.menuExtras = () => {
+    if (!focusOn || !globalThis.matchMedia?.("(max-width: 640px)")?.matches) return [];
+    const open = stage.getAttribute("data-details") !== null;
+    return [{ label: open ? "Hide details" : "Show details", action: () => setDetails(!open) }];
+  };
   function setDetails(open) {
     if (open) stage.setAttribute("data-details", "");
     else stage.removeAttribute("data-details");
@@ -169,7 +180,8 @@ export async function renderChat(main, { config, rest }) {
   tabs.tablist.setAttribute("id", TABLIST_ID);
   const stage = el("section", { class: "card chat-stage", "aria-label": "Active conversation" },
     el("header", { class: "card-head chat-header" },
-      el("div", { class: "chat-header-left" }, sidebar.drawerToggle, chat.titleWrap, chat.settingsMeta),
+      el("div", { class: "chat-header-left" }, sidebar.drawerToggle,
+        el("div", { class: "chat-header-main" }, chat.titleWrap, chat.headerModel), newChatButton, chat.settingsMeta),
       el("div", { class: "chat-header-right" },
         chat.execLink, agentsPanel.toggle, chat.headerMenu, detailsToggle, focusToggle)),
     tabs.tablist,

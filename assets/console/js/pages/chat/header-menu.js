@@ -1,6 +1,6 @@
 import { el } from "../../core/dom.js";
 
-export function mountHeaderMenu({ onRename, onDelete }) {
+export function mountHeaderMenu({ onRename, onDelete, extraItems = () => [] }) {
   const trigger = el("button", {
     class: "btn btn-sm", type: "button", "aria-label": "Conversation actions",
     "aria-haspopup": "menu", "aria-expanded": "false",
@@ -37,7 +37,8 @@ export function mountHeaderMenu({ onRename, onDelete }) {
       move.setAttribute("aria-disabled", "true");
       move.setAttribute("title", "Project moves are unavailable");
     }
-    menu.replaceChildren(item("Rename", onRename), move, item("Delete", onDelete));
+    menu.replaceChildren(...extraItems().map(({ label, action }) => item(label, action)),
+      item("Rename", onRename), move, item("Delete", onDelete));
     menu.hidden = false;
     trigger.setAttribute("aria-expanded", "true");
     document.addEventListener("pointerdown", outside, true);

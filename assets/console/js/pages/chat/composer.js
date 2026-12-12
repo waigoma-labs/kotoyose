@@ -2,6 +2,8 @@ import { api } from "../../core/api.js";
 import { el, svgEl } from "../../core/dom.js";
 import { errorLine } from "../../components/states.js";
 import { mountSelectionRow } from "./composer-row.js";
+import { sendKeyHint, shouldSubmitOnEnter, softKeyboardVisible } from "./enter-policy.js";
+import { loadSendKey } from "./chat-preferences.js";
 import { selectionInfo, savePreferredModel } from "./helpers.js";
 import { formatBytes, readAttachments } from "./attachments.js";
 import { settingsPatch, validateSelection } from "./selection/selection-model.js";
@@ -67,9 +69,11 @@ function buildMessageInput(chat, addFiles) {
     class: "input chat-input",
     rows: 2,
     placeholder: "Message…",
-    title: "Enter to send, Shift+Enter for a new line",
+    title: sendKeyHint(loadSendKey()),
     "aria-label": "Message",
   });
+  // Called after the Preferences dialog saves a new send key, so the tooltip matches without a reload.
+  chat.syncSendKeyHint = () => chat.textarea.setAttribute("title", sendKeyHint(loadSendKey()));
   // The box grows with its text up to 40% of the window, then scrolls; an empty box returns to its CSS height.
   chat.fitTextarea = () => {
     const { style } = chat.textarea;
@@ -133,7 +137,8 @@ function buildMessageInput(chat, addFiles) {
   });
 
   chat.textarea.addEventListener("keydown", (event) => {
-    if (event.key === "Enter" && !event.shiftKey && !event.isComposing && event.keyCode !== 229) {
+    // Judged on every key press: the on-screen keyboard can open and close at any time.
+    if (shouldSubmitOnEnter(event, { sendKey: loadSendKey(), softKeyboard: softKeyboardVisible(globalThis) })) {
       event.preventDefault();
       if (!chat.isStreaming?.() && !sendBtn.disabled) void chat.submitMessage();
     }
