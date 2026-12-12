@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { installFakeDom, flush } from "./support/fake-dom.mjs";
 import { api } from "../assets/console/js/core/api.js";
 import { mixedSessions, pageOf } from "./support/chat-sessions-fixture.mjs";
-import { mountSidebar, resetSidebarStateForTest } from "../assets/console/js/pages/chat/sidebar.js";
+import { mountSidebar, _resetForTest } from "../assets/console/js/pages/chat/sidebar.js";
 import {
   HISTORY_KIND_KEY, HISTORY_RULES_KEY, loadHistoryRules,
 } from "../assets/console/js/pages/chat/chat-preferences.js";
@@ -23,7 +23,7 @@ function memoryStorage(seed = {}) {
 }
 
 async function setup(t, { rules = withBot, kind, sessions = mixedSessions() } = {}) {
-  resetSidebarStateForTest();
+  _resetForTest();
   globalThis.localStorage = memoryStorage({
     ...(rules && { [HISTORY_RULES_KEY]: JSON.stringify(rules) }),
     ...(kind && { [HISTORY_KIND_KEY]: kind }),

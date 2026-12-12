@@ -19,6 +19,7 @@ import {
 } from "./components/peek.js";
 import { renderAliases } from "./pages/aliases/index.js";
 import { renderChat } from "./pages/chat/index.js";
+import { clearFocusUnlessChat } from "./pages/chat/focus-mode.js";
 import { renderChildren } from "./pages/children/index.js";
 import { renderCombos } from "./pages/combos/index.js";
 import { renderDashboard } from "./pages/dashboard/index.js";
@@ -143,6 +144,7 @@ const router = createRouter({
     navigate({ page, rest }) {
       const pageKey = page === "settings" ? `settings/${settingsSection(rest[0]).key}` : page;
       captureTriggerFocus();
+      clearFocusUnlessChat(page);
       if (currentPageKey && currentPageKey !== pageKey) destroyPeek();
       currentPageKey = pageKey;
     },

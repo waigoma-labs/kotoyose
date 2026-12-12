@@ -31,7 +31,7 @@ let cachedSessionsTotal = 0;
 let cachedSidebarQuery = "";
 let cachedSidebarScrollTop = 0;
 // Test-only: the query and list cache survive remounts on purpose, so tests drop them between cases.
-export function resetSidebarStateForTest() {
+export function _resetForTest() {
   sidebarQuery = "";
   cachedSessions = [];
   cachedSessionsTotal = 0;
