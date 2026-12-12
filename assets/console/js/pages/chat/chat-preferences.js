@@ -1,0 +1,74 @@
+// localStorage reads and writes for chat history preferences. Never throws.
+import { HISTORY_KIND } from "./history-model.js";
+
+export const HISTORY_RULES_KEY = "kotoyose.chat.historyRules";
+export const HISTORY_KIND_KEY = "kotoyose.chat.historyKind";
+
+const DEFAULT_LABEL_FIELDS = ["edition_label"];
+
+function defaultRules() {
+  return { autoOwners: [], autoAliases: [], labelFields: [...DEFAULT_LABEL_FIELDS] };
+}
+
+function readGlobalStorage() {
+  try {
+    return globalThis.localStorage;
+  } catch {
+    return null;
+  }
+}
+
+function stringList(value, fallback) {
+  if (!Array.isArray(value)) return fallback;
+  return value.filter((entry) => typeof entry === "string");
+}
+
+export function loadHistoryRules(storage) {
+  const target = storage === undefined ? readGlobalStorage() : storage;
+  try {
+    const raw = target?.getItem(HISTORY_RULES_KEY);
+    if (!raw) return defaultRules();
+    const parsed = JSON.parse(raw);
+    return {
+      autoOwners: stringList(parsed?.autoOwners, []),
+      autoAliases: stringList(parsed?.autoAliases, []),
+      labelFields: stringList(parsed?.labelFields, [...DEFAULT_LABEL_FIELDS]),
+    };
+  } catch {
+    return defaultRules();
+  }
+}
+
+export function saveHistoryRules(rules, storage) {
+  const target = storage === undefined ? readGlobalStorage() : storage;
+  try {
+    target.setItem(HISTORY_RULES_KEY, JSON.stringify({
+      autoOwners: stringList(rules?.autoOwners, []),
+      autoAliases: stringList(rules?.autoAliases, []),
+      labelFields: stringList(rules?.labelFields, [...DEFAULT_LABEL_FIELDS]),
+    }));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function loadHistoryKind(storage) {
+  const target = storage === undefined ? readGlobalStorage() : storage;
+  try {
+    const raw = target?.getItem(HISTORY_KIND_KEY);
+    return Object.values(HISTORY_KIND).includes(raw) ? raw : HISTORY_KIND.MINE;
+  } catch {
+    return HISTORY_KIND.MINE;
+  }
+}
+
+export function saveHistoryKind(kind, storage) {
+  const target = storage === undefined ? readGlobalStorage() : storage;
+  try {
+    target.setItem(HISTORY_KIND_KEY, kind);
+    return true;
+  } catch {
+    return false;
+  }
+}

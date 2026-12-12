@@ -1,0 +1,158 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { mixedSessions } from "../../../../../tests/support/chat-sessions-fixture.mjs";
+import {
+  CONSOLE_OWNER,
+  HISTORY_KIND,
+  classifySession,
+  displayTitle,
+  filterSessions,
+  historyRangeText,
+} from "./history-model.js";
+import {
+  HISTORY_KIND_KEY,
+  HISTORY_RULES_KEY,
+  loadHistoryKind,
+  loadHistoryRules,
+  saveHistoryKind,
+  saveHistoryRules,
+} from "./chat-preferences.js";
+
+const RULES = { autoOwners: ["briefing-bot"], autoAliases: ["secretary-briefing"], labelFields: ["edition_label"] };
+const EMPTY = { autoOwners: [], autoAliases: [], labelFields: ["edition_label"] };
+const fixedTime = () => "12/12 21:00";
+
+function item(overrides = {}) {
+  return {
+    conversation_key: "chat:x", title: "x", custom_title: null, model: "local-claude",
+    origin_owner: null, origin_source: null, owners: [], last_seen_at: "2026-12-12T12:00:00.000Z",
+    ...overrides,
+  };
+}
+
+test("classify_table_follows_owner_then_alias_rules", () => {
+  const cases = [
+    ["manual json owned by admin", item({ owners: [CONSOLE_OWNER], model: "secretary-briefing" }), RULES, "mine"],
+    ["automated run owned only by bot", item({ owners: ["briefing-bot"] }), RULES, "auto"],
+    ["admin and bot mixed", item({ owners: [CONSOLE_OWNER, "briefing-bot"] }), RULES, "mine"],
+    ["bot and phone-app mixed", item({ owners: ["briefing-bot", "phone-app"] }), RULES, "unclassified"],
+    ["no owners and alias model", item({ owners: [], model: "secretary-briefing" }), RULES, "auto"],
+    ["phone-app owner and alias model", item({ owners: ["phone-app"], model: "secretary-briefing" }), RULES, "unclassified"],
+    ["no owners and no rules", item({ owners: [] }), EMPTY, "unclassified"],
+    ["provisional without owners field", item({ owners: undefined }), RULES, "mine"],
+  ];
+  for (const [name, session, rules, expected] of cases) {
+    assert.equal(classifySession(session, rules), expected, name);
+  }
+});
+
+test("fixture_items_land_in_exactly_one_of_mine_or_auto", () => {
+  const items = mixedSessions();
+  const all = filterSessions(items, HISTORY_KIND.ALL, { autoOwners: ["briefing-bot"] });
+  const mine = filterSessions(items, HISTORY_KIND.MINE, { autoOwners: ["briefing-bot"] });
+  const auto = filterSessions(items, HISTORY_KIND.AUTO, { autoOwners: ["briefing-bot"] });
+
+  assert.equal(all.length, items.length);
+  assert.equal(mine.length + auto.length, all.length);
+  const autoKeys = new Set(auto.map((s) => s.conversation_key));
+  assert.equal(mine.some((s) => autoKeys.has(s.conversation_key)), false);
+});
+
+test("owner_null_sessions_stay_in_mine", () => {
+  const session = item({ origin_owner: null, owners: [], title: "旅行の計画" });
+  assert.equal(classifySession(session, RULES), "unclassified");
+  assert.deepEqual(filterSessions([session], HISTORY_KIND.MINE, RULES), [session]);
+});
+
+test("empty_rules_show_every_session_in_mine", () => {
+  const items = mixedSessions();
+  assert.deepEqual(filterSessions(items, HISTORY_KIND.MINE, EMPTY), filterSessions(items, HISTORY_KIND.ALL, EMPTY));
+});
+
+test("sessions_with_the_same_title_are_both_kept", () => {
+  const a = item({ conversation_key: "chat:a", title: "同じ名前の相談", owners: [CONSOLE_OWNER] });
+  const b = item({ conversation_key: "chat:b", title: "同じ名前の相談", owners: [CONSOLE_OWNER] });
+  assert.deepEqual(filterSessions([a, b], HISTORY_KIND.MINE, RULES), [a, b]);
+});
+
+test("automated_run_title_uses_label_and_time_from_truncated_json", () => {
+  const session = mixedSessions().find((s) => s.conversation_key === "chat:briefing-0");
+  assert.equal(session.title.length, 120);
+  assert.equal(displayTitle(session, RULES, { formatTime: fixedTime }), "夕刊 · 12/12 21:00");
+});
+
+test("default_format_time_is_local_mm_dd_hh_mm", () => {
+  const session = item({
+    owners: ["briefing-bot"], title: '{"edition_label":"夕刊"}',
+    last_seen_at: new Date(2026, 11, 12, 21, 0).toISOString(),
+  });
+  assert.equal(displayTitle(session, RULES), "夕刊 · 12/12 21:00");
+});
+
+test("label_of_25_chars_or_missing_label_falls_back_to_title", () => {
+  const longLabel = "あ".repeat(25);
+  const long = item({ owners: ["briefing-bot"], title: `{"edition_label":"${longLabel}"}` });
+  const none = item({ owners: ["briefing-bot"], title: "週末の記録" });
+  assert.equal(displayTitle(long, RULES, { formatTime: fixedTime }), long.title);
+  assert.equal(displayTitle(none, RULES, { formatTime: fixedTime }), "週末の記録");
+});
+
+test("label_is_not_used_for_sessions_that_are_not_automated", () => {
+  const session = item({ owners: [CONSOLE_OWNER], title: '{"edition_label":"夕刊"}' });
+  assert.equal(displayTitle(session, RULES, { formatTime: fixedTime }), '{"edition_label":"夕刊"}');
+});
+
+test("custom_title_wins_over_everything", () => {
+  const session = item({ owners: ["briefing-bot"], custom_title: "手動の名前", title: '{"edition_label":"夕刊"}' });
+  assert.equal(displayTitle(session, RULES, { formatTime: fixedTime }), "手動の名前");
+});
+
+test("display_title_falls_back_to_conversation_key_then_dash", () => {
+  assert.equal(displayTitle(item({ title: "", conversation_key: "chat:k" }), EMPTY), "chat:k");
+  assert.equal(displayTitle(item({ title: "", conversation_key: "" }), EMPTY), "—");
+});
+
+test("history_range_text_reports_shown_count_except_for_all", () => {
+  assert.equal(historyRangeText({ kind: HISTORY_KIND.ALL, shown: 50, loaded: 50, total: 710 }), "50 of 710");
+  assert.equal(
+    historyRangeText({ kind: HISTORY_KIND.MINE, shown: 10, loaded: 50, total: 710 }),
+    "10 shown · 50 of 710 loaded",
+  );
+});
+
+function throwingStorage() {
+  return {
+    getItem() { throw new Error("denied"); },
+    setItem() { throw new Error("quota"); },
+  };
+}
+
+test("load_history_rules_returns_defaults_when_storage_fails_or_json_is_broken", () => {
+  const defaults = { autoOwners: [], autoAliases: [], labelFields: ["edition_label"] };
+  assert.deepEqual(loadHistoryRules(throwingStorage()), defaults);
+  assert.deepEqual(loadHistoryRules({ getItem: () => "{broken" }), defaults);
+  assert.deepEqual(loadHistoryRules(null), defaults);
+});
+
+test("history_rules_round_trip_through_storage", () => {
+  const values = new Map();
+  const storage = { getItem: (k) => values.get(k) ?? null, setItem: (k, v) => values.set(k, v) };
+  assert.equal(saveHistoryRules(RULES, storage), true);
+  assert.ok(values.has(HISTORY_RULES_KEY));
+  assert.deepEqual(loadHistoryRules(storage), RULES);
+});
+
+test("save_history_rules_returns_false_when_storage_throws", () => {
+  assert.equal(saveHistoryRules(RULES, throwingStorage()), false);
+});
+
+test("history_kind_defaults_to_mine_and_round_trips", () => {
+  const values = new Map();
+  const storage = { getItem: (k) => values.get(k) ?? null, setItem: (k, v) => values.set(k, v) };
+  assert.equal(loadHistoryKind(throwingStorage()), HISTORY_KIND.MINE);
+  assert.equal(loadHistoryKind(storage), HISTORY_KIND.MINE);
+  assert.equal(saveHistoryKind(HISTORY_KIND.ALL, storage), true);
+  assert.ok(values.has(HISTORY_KIND_KEY));
+  assert.equal(loadHistoryKind(storage), HISTORY_KIND.ALL);
+  assert.equal(saveHistoryKind(HISTORY_KIND.AUTO, throwingStorage()), false);
+});
