@@ -5,7 +5,7 @@ import { api } from "../../core/api.js";
 import { el } from "../../core/dom.js";
 import { folderPicker } from "./folder-picker.js";
 
-function dialog(title, trigger, content) {
+export function dialog(title, trigger, content) {
   const node = el("dialog", { class: "chat-project-dialog", "aria-label": title },
     el("h2", { class: "card-title" }, title), content);
   function close() {
