@@ -521,7 +521,9 @@ export function mountSelectionRow(chat, onChange, { attach, send, meter, onPopup
       const short = key === "approval" ? approvalShortLabel(chat.selection.approval ?? chat.catalog?.default_preset, label) : null;
       chip.replaceChildren(...[
         CHIP_ICONS[key] && icon(CHIP_ICONS[key], { size: 14 }),
-        el("span", { class: "chat-chip-label", "data-short": short }, label),
+        el("span", { class: `chat-chip-label${short ? " chat-chip-full" : ""}` }, label),
+        // A phone shows this one-word form instead (chat.css); it inherits the chip's font size.
+        short && el("span", { class: "chat-chip-label chat-chip-short", "aria-hidden": "true" }, short),
         billing && el("span", { class: "chat-chip-note" }, `· ${billing}`),
         icon("chevron-down", { size: 14 }),
       ].filter(Boolean));
@@ -531,6 +533,16 @@ export function mountSelectionRow(chat, onChange, { attach, send, meter, onPopup
       // An alias fixes the model, toolset and approval: those chips step back while it holds.
       chip.classList.toggle("is-from-alias", mode === "alias" && key !== "folder");
     }
+    syncOverflow();
   };
+  // The strip fades at its right edge only while chips wait off screen.
+  function syncOverflow() {
+    const more = top.scrollWidth > top.clientWidth + 1 && top.scrollLeft + top.clientWidth < top.scrollWidth - 1;
+    if (more) top.setAttribute("data-overflow", "");
+    else top.removeAttribute("data-overflow");
+  }
+  top.addEventListener("scroll", syncOverflow);
+  globalThis.addEventListener?.("resize", syncOverflow);
+  if (typeof ResizeObserver === "function") new ResizeObserver(syncOverflow).observe(top);
   return { top, row };
 }

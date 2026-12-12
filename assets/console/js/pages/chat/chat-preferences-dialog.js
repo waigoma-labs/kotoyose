@@ -1,6 +1,6 @@
 import { el } from "../../core/dom.js";
 import { dialog } from "./project-dialog.js";
-import { dialogActions, settingRow, settingSection } from "./settings-form.js";
+import { dialogActions, dialogBody, settingRow, settingSection } from "./settings-form.js";
 import { CONSOLE_OWNER } from "./history-model.js";
 import { SEND_KEY } from "./enter-policy.js";
 
@@ -98,9 +98,13 @@ export function openChatPreferencesDialog(root, {
       });
       panel.close();
     },
-  }, newChats, typing, history, dialogActions({ save, cancel }));
+  }, dialogBody(newChats, typing, history), dialogActions({ save, cancel }));
   const panel = dialog("Chat settings", trigger, form, { className: "chat-settings-dialog" });
   panel.open(root);
-  if (section === "history") history.scrollIntoView?.({ block: "start" });
+  if (section === "history") {
+    // showModal focused the first field; move to History's own so Tab continues from there.
+    history.scrollIntoView?.({ block: "start" });
+    history.querySelector("input")?.focus();
+  }
   return panel.close;
 }

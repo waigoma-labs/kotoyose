@@ -159,7 +159,10 @@ export async function renderChat(main, { config, rest }) {
         sidebar.closeDrawer();
         toggleFocus();
         // The control that was used is hidden now; hand focus to its twin in the new view.
-        viewSwitches.find((other) => other !== made)?.focusCurrent();
+        const twin = viewSwitches.find((other) => other !== made);
+        // On a phone the focus view's switch is inside the closed drawer: its toggle takes the focus instead.
+        if (twin.node.offsetParent === null && sidebar.drawerToggle.offsetParent !== null) sidebar.drawerToggle.focus();
+        else twin.focusCurrent();
       },
     });
     viewSwitches.push(made);

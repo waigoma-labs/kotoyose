@@ -34,7 +34,7 @@ export function createSidebarDrawer() {
   const closeButton = el("button", {
     class: "btn btn-sm chat-drawer-toggle chat-drawer-close", type: "button", title: "Close chats",
     "aria-label": "Close chats", onclick: close,
-  }, el("span", { class: "fx-icon" }, icon("close")), el("span", { class: "fx-hide" }, "Close chats"));
+  }, icon("close"));
   const backdrop = el("div", {
     class: "chat-drawer-backdrop", hidden: true, "aria-hidden": "true", onclick: close,
   });

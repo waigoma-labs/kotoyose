@@ -422,7 +422,7 @@
   [data-chat-focus] .chat-focus-new { display: inline-flex; }
   [data-chat-focus] .chat-header .btn:not(.chat-header-menu-trigger) { min-height: 44px; }
 
-  /* The alias chip has no room here; the summary names it, and its chip opens with the other options. */
+  /* Chips keep a 44px tap area; the strip above the box scrolls sideways when they do not fit. */
   [data-chat-focus] .chat-selection-chip { min-height: 44px; height: 44px; line-height: 40px; }
   [data-chat-focus] .chat-attach-btn,
   [data-chat-focus] .chat-context-meter { width: 44px; height: 44px; }

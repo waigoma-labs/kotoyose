@@ -243,9 +243,12 @@ export const APPROVAL_NAMES = {
 };
 
 // Short chip labels for narrow screens, chosen by the approval value, not by the width.
-const APPROVAL_SHORT = { "read-only": "Read", "edit-auto-ask": "Auto", "edit-auto": "Auto", "ask-all": "Ask", ask: "Ask", full: "Full" };
+// Each value gets its own label (5 characters at most), taken from the words of its full label.
+export const APPROVAL_SHORT = Object.freeze({
+  "read-only": "Read", "ask-all": "Ask", ask: "Ask", "edit-auto": "Edit", "edit-auto-ask": "Auto", full: "Full",
+});
 
-/** The one-word approval label: the mapped short name, else the label's first word. */
+/** The short approval label: the mapped name, else the first word of the label. */
 export function approvalShortLabel(approval, label) {
   return APPROVAL_SHORT[approval] ?? String(label ?? "").split(" ")[0];
 }
@@ -262,7 +265,7 @@ export function chipLabels(sel, catalog) {
     toolset: sel?.toolset ?? "No toolset",
     place: sel?.place ?? "Choose place",
     folder: folderPath ?? "No folder",
-    // The folder as the chip and the run summary name it; null when there is none.
+    // The folder as the chip names it; null when there is none.
     folderName: folderPath ? folderChipLabel(folderPath) : null,
     approval: APPROVAL_NAMES[approval] ?? approval ?? "Default approval",
   };

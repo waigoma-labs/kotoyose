@@ -5,7 +5,7 @@ import { api } from "../../core/api.js";
 import { el } from "../../core/dom.js";
 import { pathPicker } from "../../components/path-picker.js";
 import { placeFolderLoader } from "../../components/place-folder-loader.js";
-import { dialogActions, settingRow } from "./settings-form.js";
+import { dialogActions, dialogBody, settingRow } from "./settings-form.js";
 
 export function dialog(title, trigger, content, { className = "" } = {}) {
   const node = el("dialog", { class: `chat-project-dialog ${className}`.trim(), "aria-label": title },
@@ -67,8 +67,16 @@ export function openProjectDialog(root, { catalog, project, trigger, onSave }) {
     }
   }
 
+  // Browse needs a Place to list; its label names the chosen one.
+  const browseButton = browse.querySelector("button");
+  function syncBrowse() {
+    browseButton.disabled = !place.value;
+    browseButton.setAttribute("aria-label", place.value ? `Browse folders in ${place.value}` : "Choose a place to browse its folders");
+  }
+  syncBrowse();
   place.addEventListener("change", () => {
     folder.value = "";
+    syncBrowse();
     void checkFolder();
   });
   folder.addEventListener("change", checkFolder);
@@ -101,8 +109,7 @@ export function openProjectDialog(root, { catalog, project, trigger, onSave }) {
   const defaults = el("div", { class: "chat-setting-grid" },
     row("Default model", model), row("Effort", effort), row("Default toolset", toolset), row("Default approval", approval));
   const form = el("form", { class: "chat-settings-form chat-project-form chat-settings-stacked", onsubmit: submit },
-    names, row("Place", place), row("Folder", browse, folder), defaults,
-    status, dialogActions({ save, cancel }));
+    dialogBody(names, row("Place", place), row("Folder", browse, folder), defaults, status), dialogActions({ save, cancel }));
   const panel = dialog(project ? "Edit project" : "New project", trigger, form, { className: "chat-settings-dialog" });
   panel.open(root);
   return panel.close;
