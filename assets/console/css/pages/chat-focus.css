@@ -421,6 +421,8 @@
   [data-chat-focus] .chat-title { padding-inline: 4px; }
   [data-chat-focus] .chat-focus-new { display: inline-flex; }
   [data-chat-focus] .chat-header .btn:not(.chat-header-menu-trigger) { min-height: 44px; }
+  /* Send keeps its 44px box without the desktop -6px pull, so it never overlaps the context meter. */
+  [data-chat-focus] .chat-send-btn { margin: 0; }
 
   /* Chips keep a 44px tap area; the strip above the box scrolls sideways when they do not fit. */
   [data-chat-focus] .chat-selection-chip { min-height: 44px; height: 44px; line-height: 40px; }

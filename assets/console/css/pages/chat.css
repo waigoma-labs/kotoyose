@@ -1642,6 +1642,10 @@ details.chat-tool-row > .chat-tool-summary:hover {
 .chat-header .chat-header-menu-trigger:hover:not(:disabled) { color: var(--fx-1); background: var(--fx-hover); border-color: transparent; }
 .chat-header .chat-header-menu-trigger[aria-expanded="true"] { color: var(--fx-1); background: var(--fx-active); border-color: transparent; }
 .chat-header .btn.is-attention { color: var(--warning); }
+@media (max-width: 640px) {
+  /* After the quiet rule above (same specificity), so the phone size wins. */
+  .chat-header .btn:not(.chat-header-menu-trigger) { min-height: 44px; }
+}
 
 /* Sidebar actions: quiet icon buttons. In the console they sit on the "Chats" title row; the focus view has its own rows. */
 .chat-quiet-icon {
