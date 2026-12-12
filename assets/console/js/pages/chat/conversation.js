@@ -163,9 +163,16 @@ export function mountConversation(chat) {
     handler && (() => handler(chat.conversationKey)),
   );
 
+  // The focus view names a conversation the way the history list does (an automated run shows its label, not raw JSON).
+  chat.syncTitle = function() {
+    const named = chat.conversationKey && chat.isFocus?.() ? chat.focusTitle?.() : null;
+    const title = named || chat.sessionTitle;
+    titleNode.textContent = title || (chat.conversationKey ? chat.conversationKey : "New chat");
+    titleNode.className = title || !chat.conversationKey ? "chat-title" : "chat-title mono";
+  };
+
   chat.updateHeader = function() {
-    titleNode.textContent = chat.sessionTitle || (chat.conversationKey ? chat.conversationKey : "New chat");
-    titleNode.className = chat.sessionTitle || !chat.conversationKey ? "chat-title" : "chat-title mono";
+    chat.syncTitle();
     chat.headerMenu.hidden = !chat.conversationKey;
     if (chat.headerMenu.hidden) headerMenu.close();
     chat.execLink.hidden = !chat.conversationKey;
@@ -390,7 +397,10 @@ export function mountConversation(chat) {
       el("span", { class: "chat-recent-title" }, title),
       time && el("span", { class: "chat-recent-time" }, time))));
   };
-  chat.onSessionsRendered = () => chat.renderRecents();
+  chat.onSessionsRendered = () => {
+    chat.renderRecents();
+    chat.syncTitle();
+  };
 
   chat.renderWelcome = function() {
     // A gone default is fixed in Preferences; with no default saved, the same dialog offers one.

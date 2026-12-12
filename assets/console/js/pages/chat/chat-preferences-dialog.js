@@ -21,7 +21,7 @@ function choices(counts, saved) {
   return names.map((name) => ({ name, count: counts.get(name) ?? 0, checked: saved.includes(name) }));
 }
 
-function checkGroup(legend, entries, hint) {
+function checkGroup(legend, entries, hint, note = null) {
   const boxes = entries.map(({ name, count, checked }) => {
     const input = el("input", { type: "checkbox", value: name, checked });
     input.checked = checked;
@@ -29,6 +29,7 @@ function checkGroup(legend, entries, hint) {
   });
   const node = el("fieldset", { class: "chat-preferences-group" },
     el("legend", {}, legend),
+    note && el("p", { class: "hint" }, note),
     boxes.length ? boxes.map(({ row }) => row) : el("p", { class: "hint" }, hint));
   return { node, values: () => boxes.filter(({ input }) => input.checked).map(({ input }) => input.value) };
 }
@@ -39,11 +40,13 @@ export function openChatPreferencesDialog(root, {
 }) {
   const owners = tally(sessions.flatMap((item) => Array.isArray(item.owners) ? item.owners : [])
     .filter((owner) => owner !== CONSOLE_OWNER));
-  const models = tally(sessions.map((item) => item.model));
+  // The model rule only applies to conversations with no owner, so only those are counted.
+  const models = tally(sessions.filter((item) => Array.isArray(item.owners) && item.owners.length === 0)
+    .map((item) => item.model));
   const autoOwners = checkGroup("Automated owners", choices(owners, rules?.autoOwners ?? []),
     "No other owners in the loaded conversations.");
   const autoAliases = checkGroup("Automated models", choices(models, rules?.autoAliases ?? []),
-    "No models in the loaded conversations.");
+    "No models in the loaded conversations.", "Applies to conversations with no owner.");
   const labelFields = el("input", {
     class: "input", "aria-label": "Label fields", value: (rules?.labelFields ?? []).join(", "),
   });
