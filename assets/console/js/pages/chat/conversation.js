@@ -14,7 +14,7 @@ import { buildWakeStatusDivider, renderHistoricalTurn } from "./timeline.js";
 import { isCancelledTurn, partitionHistoryTurns } from "./turn-status.js";
 import { turnStore } from "./turn-store.js";
 
-import { chooseAlias, requestFields, runTarget, runTargetForModel, SELECTION_MODE } from "./selection/selection-model.js";
+import { chipLabels, chooseAlias, requestFields, runTarget, runTargetForModel, SELECTION_MODE } from "./selection/selection-model.js";
 
 export function mountConversation(chat) {
   const titleNode = el("h1", { class: "chat-title" }, "New chat");
@@ -25,6 +25,11 @@ export function mountConversation(chat) {
     parentLink.textContent = parent ? `Delegated from ${parent}` : "";
     if (parent) parentLink.setAttribute("href", chatHref(parent));
     else parentLink.removeAttribute("href");
+  };
+  // Shown by chat-focus.css only on a narrow focus view, where the header names the model instead of the chips.
+  chat.headerModel = el("span", { class: "chat-header-model" });
+  chat.syncHeaderModel = () => {
+    chat.headerModel.textContent = chat.selection ? chipLabels(chat.selection, chat.catalog).model : "";
   };
   chat.settingsMeta = el("div", { class: "chips chat-header-settings", hidden: true });
   chat.execLink = el("a", { class: "btn btn-sm chat-exec-link", hidden: true, href: "#/executions" }, "Executions");
@@ -143,7 +148,9 @@ export function mountConversation(chat) {
     }
   }
 
-  const headerMenu = mountHeaderMenu({ onRename: renameConversation, onDelete: deleteConversation });
+  const headerMenu = mountHeaderMenu({
+    onRename: renameConversation, onDelete: deleteConversation, extraItems: () => chat.menuExtras?.() ?? [],
+  });
   chat.headerMenu = headerMenu.node;
   chat.registerMoveToProject = (handler) => headerMenu.registerMoveHandler(
     handler && (() => handler(chat.conversationKey)),
@@ -158,6 +165,7 @@ export function mountConversation(chat) {
     if (chat.conversationKey) {
       chat.execLink.setAttribute("href", executionsHref(chat.conversationKey, chat.sourceProvider, chat.sourceRuntimeSessionId));
     }
+    chat.syncHeaderModel();
     const settingChips = [];
     const cwd = chat.selection.folder;
     if (chat.conversationKey && cwd) {

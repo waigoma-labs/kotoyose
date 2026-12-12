@@ -9,7 +9,7 @@ import {
   CONSOLE_OWNER, displayTitle, filterSessions, historyRangeText, HISTORY_KIND, labelTitle,
 } from "./history-model.js";
 import {
-  hasStoredHistoryRules, loadHistoryKind, loadHistoryRules, saveHistoryKind, saveHistoryRules,
+  hasStoredHistoryRules, loadHistoryKind, loadHistoryRules, loadSendKey, saveHistoryKind, saveHistoryRules, saveSendKey,
 } from "./chat-preferences.js";
 import { openChatPreferencesDialog } from "./chat-preferences-dialog.js";
 import { panelBadge } from "./agents-model.js";
@@ -368,7 +368,7 @@ export function mountSidebar(chat) {
     searchTimer = setTimeout(() => chat.loadSessions({ append: false }), SEARCH_DEBOUNCE_MS);
   });
 
-  newChatBtn.addEventListener("click", () => {
+  function startNewChat() {
     drawer.close();
     const baseHash = chatHash();
     if (location.hash === baseHash) {
@@ -376,7 +376,8 @@ export function mountSidebar(chat) {
     } else {
       location.hash = baseHash;
     }
-  });
+  }
+  newChatBtn.addEventListener("click", startNewChat);
 
   const unsubscribeStatuses = turnStore.onStatusChange(() => {
     if (chat.isAlive()) chat.renderSessionList();
@@ -385,8 +386,12 @@ export function mountSidebar(chat) {
   function openPreferences() {
     closeDialog?.();
     closeDialog = openChatPreferencesDialog(chat.main, {
-      sessions, catalog: chat.catalog, rules: historyRules, defaultAlias: null, trigger: preferences,
-      onSave: ({ rules }) => {
+      sessions, catalog: chat.catalog, rules: historyRules, sendKey: loadSendKey(), defaultAlias: null, trigger: preferences,
+      onSave: ({ rules, sendKey }) => {
+        if (sendKey) {
+          saveSendKey(sendKey);
+          chat.syncSendKeyHint?.();
+        }
         historyRules = rules;
         hasSavedRules = saveHistoryRules(rules) || hasSavedRules;
         if (chat.isAlive()) chat.renderSessionList();
@@ -464,5 +469,5 @@ export function mountSidebar(chat) {
     });
   }
 
-  return { node: sidebar, drawerToggle: drawer.toggle, backdrop: drawer.backdrop, loadProjects, moveSession, setAgentSummaries, restore, cleanup };
+  return { node: sidebar, startNewChat, drawerToggle: drawer.toggle, backdrop: drawer.backdrop, loadProjects, moveSession, setAgentSummaries, restore, cleanup };
 }

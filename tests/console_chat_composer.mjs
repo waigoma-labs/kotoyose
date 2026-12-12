@@ -865,6 +865,23 @@ test("header_menu_registered_move_and_outside_pointer", async () => {
   assert.equal(trigger.getAttribute("aria-expanded"), "false");
 });
 
+test("the header menu offers Show/Hide details only when the host supplies it", async () => {
+  const { mountConversation } = await load("pages/chat/conversation.js");
+  const chat = { conversationKey: "chat:selection" };
+  mountConversation(chat);
+  const trigger = chat.headerMenu.querySelector("button");
+  const labels = () => chat.headerMenu.all("button").map((b) => b.textContent);
+  await trigger.fire("click");
+  assert.deepEqual(labels().filter((text) => /details/i.test(text)), [], "no extra item by default");
+  await trigger.fire("click");
+  let shown = false;
+  chat.menuExtras = () => [{ label: shown ? "Hide details" : "Show details", action: () => { shown = !shown; } }];
+  await trigger.fire("click");
+  assert.equal(labels()[1], "Show details");
+  await chat.headerMenu.all("button").find((b) => b.textContent === "Show details").fire("click");
+  assert.equal(shown, true);
+});
+
 for (const denial of [
   { policy_blocked_reason: "Destination denied" },
   { allowed: false, detail: "Destination disabled" },
@@ -1588,4 +1605,122 @@ test("on a phone the toolset (or, while one holds, the alias) moves up beside th
     globalThis.matchMedia = previous;
     cleanup();
   }
+});
+
+// ── send key (Task 7) ────────────────────────────────────────────────
+async function withSendEnv({ coarse = false, viewportHeight = null, stored = {} }, run) {
+  const saved = ["matchMedia", "visualViewport", "innerHeight", "localStorage"].map((name) => [name, globalThis[name]]);
+  globalThis.matchMedia = (query) => ({ matches: coarse && query === "(pointer: coarse)", addEventListener() {} });
+  globalThis.innerHeight = 800;
+  if (viewportHeight != null) globalThis.visualViewport = { height: viewportHeight };
+  else delete globalThis.visualViewport;
+  const values = new Map(Object.entries(stored));
+  globalThis.localStorage = { getItem: (name) => values.get(name) ?? null, setItem: (name, value) => values.set(name, value) };
+  try {
+    await run();
+  } finally {
+    for (const [name, value] of saved) {
+      if (value === undefined) delete globalThis[name];
+      else globalThis[name] = value;
+    }
+  }
+}
+
+/** Types a message, presses a key in the box and returns how many turns were started. */
+async function pressInBox(init) {
+  const streams = [];
+  api.chatStream = async (body) => {
+    streams.push(body);
+    const sse = createControlledSse(new Map([["x-kotoyose-turn-id", "t-key"]]));
+    sse.push("id: 0\ndata: [DONE]\n\n");
+    sse.close();
+    return sse.response;
+  };
+  const ta = main.all("textarea")[0];
+  ta.value = "Hello";
+  await ta.fire("input");
+  await ta.fire("keydown", { preventDefault() {}, ...init });
+  await flush();
+  return streams.length;
+}
+
+composerTest("a touch device with a physical keyboard still sends on Enter", async () => {
+  await withSendEnv({ coarse: true }, async () => {
+    assert.equal(await pressInBox({ key: "Enter" }), 1, "pointer: coarse alone must not turn Enter-to-send off");
+  });
+});
+
+composerTest("Enter adds a line while the on-screen keyboard has shrunk the viewport", async () => {
+  await withSendEnv({ coarse: true, viewportHeight: 400 }, async () => {
+    assert.equal(await pressInBox({ key: "Enter" }), 0);
+  });
+});
+
+composerTest("a shrunk viewport on a mouse device (a resized window) does not stop Enter", async () => {
+  await withSendEnv({ coarse: false, viewportHeight: 400 }, async () => {
+    assert.equal(await pressInBox({ key: "Enter" }), 1);
+  });
+});
+
+composerTest("the Enter setting sends even with the on-screen keyboard open", async () => {
+  await withSendEnv({ coarse: true, viewportHeight: 400, stored: { "kotoyose.chat.sendKey": "enter" } }, async () => {
+    assert.equal(await pressInBox({ key: "Enter" }), 1);
+  });
+});
+
+composerTest("Ctrl+Enter setting: Enter does not send, Ctrl+Enter does", async () => {
+  await withSendEnv({ stored: { "kotoyose.chat.sendKey": "mod-enter" } }, async () => {
+    assert.equal(await pressInBox({ key: "Enter" }), 0);
+    assert.equal(await pressInBox({ key: "Enter", ctrlKey: true }), 1);
+  });
+});
+
+test("the box's hint follows the saved send key", async () => {
+  resetChatMocks();
+  for (const [stored, hint] of [[{}, "Enter to send, Shift+Enter for a new line"], [{ "kotoyose.chat.sendKey": "mod-enter" }, "Ctrl+Enter to send"]]) {
+    await withSendEnv({ stored }, async () => {
+      const cleanup = await renderChat(main, { config, rest: [] });
+      try {
+        assert.equal(main.all("textarea")[0].getAttribute("title"), hint);
+      } finally {
+        cleanup();
+      }
+    });
+  }
+});
+
+composerTest("a send key saved after the box was built applies to the next key press", async () => {
+  await withSendEnv({}, async () => {
+    globalThis.localStorage.setItem("kotoyose.chat.sendKey", "mod-enter");
+    assert.equal(await pressInBox({ key: "Enter" }), 0);
+  });
+});
+
+composerTest("composition and keyCode 229 never send, whatever the setting", async () => {
+  await withSendEnv({ stored: { "kotoyose.chat.sendKey": "enter" } }, async () => {
+    assert.equal(await pressInBox({ key: "Enter", isComposing: true }), 0);
+    assert.equal(await pressInBox({ key: "Enter", keyCode: 229 }), 0);
+  });
+});
+
+composerTest("the run summary chip names the folder and approval and follows the selection", async () => {
+  const summary = () => main.all("span").find((node) => node.className === "chat-run-summary");
+  assert.equal(summary().textContent, "custom · Ask all");
+  await chip("approval").fire("click");
+  await button("Read only").fire("click");
+  await flush();
+  assert.equal(summary().textContent, "custom · Read only");
+});
+
+composerTest("Options toggles data-options on the composer form with aria-expanded", async () => {
+  const toggle = main.all("button").find((node) => node.className === "chat-options-toggle");
+  const form = main.all("form").at(-1);
+  assert.equal(toggle.getAttribute("aria-expanded"), "false");
+  assert.equal(form.getAttribute("data-options"), null);
+  await toggle.fire("click");
+  assert.equal(toggle.getAttribute("aria-expanded"), "true");
+  assert.equal(form.getAttribute("data-options"), "");
+  await toggle.fire("click");
+  assert.equal(toggle.getAttribute("aria-expanded"), "false");
+  assert.equal(form.getAttribute("data-options"), null);
 });

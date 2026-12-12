@@ -1,6 +1,13 @@
 import { el } from "../../core/dom.js";
 import { dialog } from "./project-dialog.js";
 import { CONSOLE_OWNER } from "./history-model.js";
+import { SEND_KEY } from "./enter-policy.js";
+
+const SEND_KEY_CHOICES = [
+  [SEND_KEY.AUTO, "Auto", "Enter sends unless the on-screen keyboard is open"],
+  [SEND_KEY.ENTER, "Enter", "Enter sends, Shift+Enter adds a line"],
+  [SEND_KEY.MOD_ENTER, "Ctrl+Enter", "Enter adds a line, Ctrl+Enter (Cmd+Enter) sends"],
+];
 
 function tally(values) {
   const counts = new Map();
@@ -27,7 +34,7 @@ function checkGroup(legend, entries, hint) {
 }
 
 // One <section> per topic so later settings (send key, default alias) can be appended.
-export function openChatPreferencesDialog(root, { sessions = [], rules, onSave, trigger }) {
+export function openChatPreferencesDialog(root, { sessions = [], rules, sendKey = SEND_KEY.AUTO, onSave, trigger }) {
   const owners = tally(sessions.flatMap((item) => Array.isArray(item.owners) ? item.owners : [])
     .filter((owner) => owner !== CONSOLE_OWNER));
   const models = tally(sessions.map((item) => item.model));
@@ -48,6 +55,17 @@ export function openChatPreferencesDialog(root, { sessions = [], rules, onSave, 
     el("label", {}, "Label fields (comma separated)", labelFields),
     el("p", { class: "hint" }, "The first field found in a title is shown as its name, for example edition_label."));
 
+  const sendInputs = SEND_KEY_CHOICES.map(([value, label, hint]) => {
+    const input = el("input", { type: "radio", name: "chat-send-key", value, checked: value === sendKey });
+    input.checked = value === sendKey;
+    return { input, row: el("label", { class: "chat-preferences-choice chat-send-key-choice" },
+      input, el("span", {}, el("span", {}, label), el("span", { class: "hint" }, hint))) };
+  });
+  const sending = el("section", { class: "stack chat-preferences-section", "aria-label": "Send with" },
+    el("h3", {}, "Send with"),
+    el("div", { class: "chat-preferences-group", role: "radiogroup", "aria-label": "Send with" },
+      sendInputs.map(({ row }) => row)));
+
   const save = el("button", { class: "btn btn-primary", type: "submit" }, "Save");
   const cancel = el("button", { class: "btn", type: "button", onclick: () => panel.close() }, "Cancel");
   const form = el("form", {
@@ -60,10 +78,11 @@ export function openChatPreferencesDialog(root, { sessions = [], rules, onSave, 
           autoAliases: autoAliases.values(),
           labelFields: labelFields.value.split(",").map((field) => field.trim()).filter(Boolean),
         },
+        sendKey: sendInputs.find(({ input }) => input.checked)?.input.value ?? SEND_KEY.AUTO,
       });
       panel.close();
     },
-  }, history, el("div", { class: "inline-form" }, save, cancel));
+  }, history, sending, el("div", { class: "inline-form" }, save, cancel));
   const panel = dialog("Preferences", trigger, form);
   panel.open(root);
   return panel.close;

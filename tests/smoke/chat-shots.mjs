@@ -1,4 +1,4 @@
-// node tests/smoke/chat-shots.mjs <label> [--focus] [--rules <json>] [--kind mine|auto|all] [--extras] [--out <dir>]
+// node tests/smoke/chat-shots.mjs <label> [--focus] [--rules <json>] [--kind mine|auto|all] [--extras] [--options] [--blocked] [--out <dir>]
 import { execFileSync } from "node:child_process";
 import { mkdir, readFile, stat } from "node:fs/promises";
 import { createRequire } from "node:module";
@@ -9,11 +9,11 @@ import { FIXTURE_OWNERS, mixedSessions, pageOf } from "../support/chat-sessions-
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const { positionals, values } = parseArgs({
-  allowPositionals: true, options: { focus: { type: "boolean" }, out: { type: "string" }, rules: { type: "string" }, kind: { type: "string" }, extras: { type: "boolean" } },
+  allowPositionals: true, options: { focus: { type: "boolean" }, out: { type: "string" }, rules: { type: "string" }, kind: { type: "string" }, extras: { type: "boolean" }, options: { type: "boolean" }, blocked: { type: "boolean" } },
 });
 const [label] = positionals;
 if (positionals.length !== 1 || !label || label.includes("/") || [".", ".."].includes(label)) {
-  throw new Error("Usage: node tests/smoke/chat-shots.mjs <label> [--focus] [--rules <json>] [--kind mine|auto|all] [--extras] [--out <dir>]");
+  throw new Error("Usage: node tests/smoke/chat-shots.mjs <label> [--focus] [--rules <json>] [--kind mine|auto|all] [--extras] [--options] [--blocked] [--out <dir>]");
 }
 const out = values.out ? resolve(values.out) : join(repo, "target/chat-shots", label);
 await mkdir(out, { recursive: true });
@@ -77,7 +77,7 @@ Object.assign(manual, { title: "読書メモを JSON で管理する", model: "d
 const routes = new Map([
   ["GET /admin/session", { reply: { user: FIXTURE_OWNERS.console } }],
   ["GET /admin/config", { reply: config }],
-  ["GET /admin/components/catalog", { reply: catalog }],
+  ["GET /admin/components/catalog", { reply: () => values.blocked ? { ...catalog, aliases: [], models: [] } : catalog }],
   ["GET /admin/tags", { reply: { tags: {} } }],
   ["GET /admin/host-update", { reply: {} }],
   ["GET /admin/projects", { reply: { projects: [] } }],
@@ -152,6 +152,10 @@ try {
           await page.goto(origin + "/admin/ui" + hash, { waitUntil: "networkidle" });
           const send = page.locator(SEND_BUTTON).first();
           await send.waitFor();
+          if (values.options) {
+            await page.locator(".chat-options-toggle").click();
+            await page.waitForTimeout(400); // let the reveal animation finish
+          }
           if (state === "conversation") {
             await page.locator("pre").first().waitFor();
             await page.locator("table").first().waitFor();
