@@ -2,10 +2,12 @@
 import { execFileSync } from "node:child_process";
 import { mkdir, readFile, stat } from "node:fs/promises";
 import { createRequire } from "node:module";
-import { join } from "node:path";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { FIXTURE_OWNERS, mixedSessions, pageOf } from "../support/chat-sessions-fixture.mjs";
 
+const repo = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const { positionals, values } = parseArgs({
   allowPositionals: true, options: { focus: { type: "boolean" }, out: { type: "string" } },
 });
@@ -13,12 +15,13 @@ const [label] = positionals;
 if (positionals.length !== 1 || !label || label.includes("/") || [".", ".."].includes(label)) {
   throw new Error("Usage: node tests/smoke/chat-shots.mjs <label> [--focus] [--out <dir>]");
 }
-const out = values.out ?? join("target/chat-shots", label);
+const out = values.out ? resolve(values.out) : join(repo, "target/chat-shots", label);
 await mkdir(out, { recursive: true });
 const origin = "http://console.test";
 const base = "/admin/ui/console/dev";
-const assets = "assets/console";
-const html = (await readFile(join(assets, "index.html"), "utf8")).replaceAll("__ASSET_BASE__", base);
+const assetsDir = join(repo, "assets/console");
+const html = (await readFile(join(assetsDir, "index.html"), "utf8")).replaceAll("__ASSET_BASE__", base);
+const SEND_BUTTON = ".chat-send-btn";
 const model = { connection: "local", place: "local", model_ref: "claude/sonnet" };
 const config = {
   aliases: {
@@ -43,6 +46,10 @@ const catalog = {
 
 const sessions = mixedSessions({ now: Date.now() });
 const manual = sessions.find(item => item.origin_owner === FIXTURE_OWNERS.console);
+if (!manual) {
+  console.error('fixture has no console-owned (origin_owner "admin") session; cannot build the conversation shots');
+  process.exit(1);
+}
 const key = encodeURIComponent(manual.conversation_key);
 const turns = [
   {
@@ -65,43 +72,66 @@ const turns = [
 ].map((turn, i) => ({ ...turn, id: i + 1, status: "completed", model: "daily-chat" }));
 Object.assign(manual, { title: "読書メモを JSON で管理する", model: "daily-chat", turn_count: turns.length });
 
-const responses = new Map([
-  ["/admin/session", { user: FIXTURE_OWNERS.console }],
-  ["/admin/config", config],
-  ["/admin/components/catalog", catalog],
-  ["/admin/tags", { tags: {} }],
-  ["/admin/host-update", {}],
-  ["/admin/projects", { projects: [] }],
-  ["/admin/children", { children: [] }],
-  ["/admin/chat/turns", { turns: [] }],
-  ["/admin/chat/agents", { agents: [] }],
-  [`/admin/chat/conversation-agents/${key}`, { agents: [] }],
-  [`/admin/sessions/${key}`, { ...manual, turns }],
-  ...turns.map(({ id }) => [`/admin/interactions/${id}/events`, { events: [] }]),
+// Keyed by "METHOD /path". `reply` is a JSON value or a function receiving the URL.
+// `query` lists the query parameters the route reads; any other parameter is reported.
+const routes = new Map([
+  ["GET /admin/session", { reply: { user: FIXTURE_OWNERS.console } }],
+  ["GET /admin/config", { reply: config }],
+  ["GET /admin/components/catalog", { reply: catalog }],
+  ["GET /admin/tags", { reply: { tags: {} } }],
+  ["GET /admin/host-update", { reply: {} }],
+  ["GET /admin/projects", { reply: { projects: [] } }],
+  ["GET /admin/children", { reply: { children: [] } }],
+  ["GET /admin/chat/turns", { reply: { turns: [] } }],
+  ["GET /admin/chat/agents", { reply: { agents: [] } }],
+  [`GET /admin/chat/conversation-agents/${key}`, { reply: { agents: [] } }],
+  [`GET /admin/sessions/${key}`, { reply: { ...manual, turns } }],
+  ["GET /admin/sessions", {
+    query: ["limit", "offset", "q"],
+    reply: ({ searchParams }) => pageOf(sessions, {
+      limit: Number(searchParams.get("limit") ?? 100),
+      offset: Number(searchParams.get("offset")), q: searchParams.get("q"),
+    }),
+  }],
+  ...turns.map(({ id }) => [`GET /admin/interactions/${id}/events`, { reply: { events: [] } }]),
 ]);
+
+function ignoredParams(url, allowed) {
+  const extra = [...new Set(url.searchParams.keys())].filter(name => !allowed.includes(name));
+  if (extra.length) {
+    const params = extra.map(name => `${name}=${url.searchParams.get(name)}`).join("&");
+    console.error("ignored-query", url.pathname, params);
+  }
+}
 
 async function intercept(route) {
   const request = route.request();
   const url = new URL(request.url());
-  const { pathname, searchParams } = url;
+  const { pathname } = url;
+  const method = request.method();
   if (url.origin !== origin && (request.resourceType() === "font" || url.hostname.startsWith("fonts."))) {
     return route.abort();
   }
-  if (url.origin === origin && request.method() === "GET") {
-    if (pathname === "/admin/ui") return route.fulfill({ contentType: "text/html", body: html });
+  if (url.origin === origin && method === "GET") {
+    if (pathname === "/admin/ui") {
+      ignoredParams(url, []);
+      return route.fulfill({ contentType: "text/html", body: html });
+    }
     if (pathname.startsWith(base + "/")) {
-      const path = join(assets, pathname.slice(base.length));
-      if ((await stat(path, { throwIfNoEntry: false }))?.isFile()) return route.fulfill({ path });
+      const path = join(assetsDir, pathname.slice(base.length));
+      if ((await stat(path, { throwIfNoEntry: false }))?.isFile()) {
+        ignoredParams(url, []);
+        return route.fulfill({ path });
+      }
     }
-    if (pathname === "/admin/sessions") {
-      return route.fulfill({ json: pageOf(sessions, {
-        limit: Number(searchParams.get("limit") ?? 100),
-        offset: Number(searchParams.get("offset")), q: searchParams.get("q"),
-      }) });
-    }
-    if (responses.has(pathname)) return route.fulfill({ json: responses.get(pathname) });
   }
-  console.error("unknown-path", pathname);
+  const spec = routes.get(`${method} ${pathname}`);
+  if (url.origin === origin && spec) {
+    ignoredParams(url, spec.query ?? []);
+    const body = typeof spec.reply === "function" ? spec.reply(url) : spec.reply;
+    return route.fulfill({ json: body });
+  }
+  console.error("unknown-path", `${method} ${pathname}`);
   return route.fulfill({ json: {} });
 }
 
@@ -112,24 +142,34 @@ try {
   for (const [width, height] of [[360, 780], [412, 915], [1280, 860], [2048, 1036]]) {
     for (const [state, hash] of [["new", "#/chat"], ["conversation", `#/chat/${key}`]]) {
       const file = `${width}-${state}.png`;
-      const page = await browser.newPage({ viewport: { width, height } });
-      await page.route("**/*", intercept);
-      if (values.focus) await page.addInitScript(() => localStorage.setItem("kotoyose.chat.focus", "1"));
-      await page.goto(origin + "/admin/ui" + hash, { waitUntil: "networkidle" });
-      const send = page.locator(".chat-send-btn");
-      await send.waitFor();
-      if (state === "conversation") {
-        await page.locator("pre").first().waitFor();
-        await page.locator("table").first().waitFor();
+      try {
+        const page = await browser.newPage({ viewport: { width, height } });
+        try {
+          await page.route("**/*", intercept);
+          if (values.focus) await page.addInitScript(() => localStorage.setItem("kotoyose.chat.focus", "1"));
+          await page.goto(origin + "/admin/ui" + hash, { waitUntil: "networkidle" });
+          const send = page.locator(SEND_BUTTON).first();
+          await send.waitFor();
+          if (state === "conversation") {
+            await page.locator("pre").first().waitFor();
+            await page.locator("table").first().waitFor();
+          }
+          if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)) {
+            console.error("WARN horizontal-scroll", file);
+          }
+          if (await send.evaluate(button => {
+            const { top, bottom } = button.getBoundingClientRect();
+            return top < 0 || bottom > innerHeight;
+          })) {
+            console.error("WARN send-offscreen", file);
+          }
+          await page.screenshot({ path: join(out, file) });
+        } finally {
+          await page.close();
+        }
+      } catch (error) {
+        throw new Error(`failed while producing ${file}: ${error.message}`, { cause: error });
       }
-      if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)) {
-        console.error("WARN horizontal-scroll", file);
-      }
-      if (await send.evaluate(button => button.getBoundingClientRect().bottom > innerHeight)) {
-        console.error("WARN send-offscreen", file);
-      }
-      await page.screenshot({ path: join(out, file) });
-      await page.close();
     }
   }
 } finally {
