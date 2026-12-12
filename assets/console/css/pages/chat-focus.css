@@ -197,6 +197,8 @@
   line-height: 44px;
   padding-inline: 6px;
 }
+/* Same warning colour as the approval chip. */
+.chat-run-approval.chat-approval-full { color: var(--warning, #d29922); }
 [data-chat-focus] .chat-composer[data-options] .chat-run-summary { display: none; }
 [data-chat-focus] .chat-options-toggle {
   display: inline-flex;

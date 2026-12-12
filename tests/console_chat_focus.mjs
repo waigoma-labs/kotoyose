@@ -128,6 +128,8 @@ test("focus survives navigation within chat", async () => {
   await flush();
   assert.equal(html.getAttribute("data-chat-focus"), "");
   cleanup1();
+  assert.equal(html.getAttribute("data-chat-focus"), "", "the chat page's own teardown leaves the attribute alone");
+  clearFocusUnlessChat("dashboard"); // the router's navigate hook
   assert.equal(html.getAttribute("data-chat-focus"), null, "leaving the chat page drops the attribute");
   assert.equal(readFocusMode(globalThis.localStorage), true, "the saved choice stays");
   main.replaceChildren();
@@ -136,6 +138,31 @@ test("focus survives navigation within chat", async () => {
   assert.equal(html.getAttribute("data-chat-focus"), "");
   assert.equal(button(main, "chat-focus-toggle").textContent, "Console");
   cleanup2();
+});
+
+test("chat to chat keeps focus on while the next conversation is still loading", async () => {
+  reset("1");
+  const gate = () => { let release; const promise = new Promise((resolve) => { release = resolve; }); return { promise, release }; };
+  const pendingA = gate();
+  const pendingB = gate();
+  api.sessionDetail = async (key) => { await (key === "chat:a" ? pendingA : pendingB).promise; return { title: key, turns: [] }; };
+  const loadA = renderChat(main, { config, rest: ["chat:a"] });
+  await flush();
+  assert.equal(html.getAttribute("data-chat-focus"), "");
+  // The router runs A's teardown (if A had mounted) and then loads B; A's late teardown must not clear B's view.
+  const loadB = renderChat(main, { config, rest: ["chat:b"] });
+  await flush();
+  assert.equal(html.getAttribute("data-chat-focus"), "");
+  pendingA.release();
+  const cleanupA = await loadA;
+  cleanupA();
+  assert.equal(html.getAttribute("data-chat-focus"), "", "a late teardown of A does not clear the attribute");
+  pendingB.release();
+  const cleanupB = await loadB;
+  await flush();
+  assert.equal(html.getAttribute("data-chat-focus"), "");
+  assert.equal(button(main, "chat-focus-toggle").textContent, "Console");
+  cleanupB();
 });
 
 test("focus defaults to off when storage throws", async () => {
@@ -489,5 +516,46 @@ richTest("a default alias whose own preset is Full opens with that preset and it
   assert.equal(chip("approval").getAttribute("aria-label"), "Approval: Full");
   assert.equal(chip("folder").getAttribute("aria-label"), "Folder: /work/wild · other");
   assert.equal(reasonText(), "");
+  cleanup();
+});
+
+richTest("the run summary marks Full approval with the chip's warning class and still reads as text", async () => {
+  const cleanup = await renderChat(main, { config, rest: [KEY] });
+  await flush();
+  const summary = main.all("span").find((s) => s.className.split(" ").includes("chat-run-summary"));
+  const approval = summary.all("span").find((s) => s.className.includes("chat-run-approval"));
+  assert.ok(approval.className.split(" ").includes("chat-approval-full"));
+  assert.equal(approval.textContent, "Full");
+  assert.match(summary.textContent, /elsewhere · Full$/);
+  cleanup();
+});
+
+richTest("the run summary has no warning class for a lighter approval", async () => {
+  api.sessionDetail = async () => ({ ...fullConversation, settings: { ...fullConversation.settings, approval: "read-only" } });
+  const cleanup = await renderChat(main, { config, rest: [KEY] });
+  await flush();
+  const summary = main.all("span").find((s) => s.className.split(" ").includes("chat-run-summary"));
+  const approval = summary.all("span").find((s) => s.className.includes("chat-run-approval"));
+  assert.equal(approval.className.split(" ").includes("chat-approval-full"), false);
+  assert.match(summary.textContent, /Read only$/);
+  cleanup();
+});
+
+richTest("the focus header names an automated conversation by its label", async () => {
+  globalThis.localStorage.setItem(HISTORY_RULES_KEY, JSON.stringify({ autoOwners: ["briefing-bot"] }));
+  const raw = '{"edition_label":"夕刊","generated_at":"2026-12-12T12:00:00Z","items":[]}';
+  api.sessions = async () => ({
+    items: [{ conversation_key: KEY, title: raw, custom_title: null, owners: ["briefing-bot"], model: "m", last_seen_at: "2026-12-12T12:00:00Z" }],
+    total: 1,
+  });
+  api.sessionDetail = async () => ({ ...fullConversation, title: raw });
+  const cleanup = await renderChat(main, { config, rest: [KEY] });
+  await flush();
+  const title = () => main.all("h1").find((h) => h.className.includes("chat-title")).textContent;
+  assert.match(title(), /^夕刊 · \d\d\/\d\d \d\d:\d\d$/);
+  await button(main, "chat-focus-toggle").fire("click");
+  assert.equal(title(), raw, "outside the focus view the header is as before");
+  await button(main, "chat-focus-toggle").fire("click");
+  assert.match(title(), /^夕刊 · /);
   cleanup();
 });

@@ -9,7 +9,7 @@ import {
   CONSOLE_OWNER, displayTitle, filterSessions, historyRangeText, HISTORY_KIND, labelTitle,
 } from "./history-model.js";
 import {
-  hasStoredHistoryRules, loadDefaultAlias, loadHistoryKind, loadHistoryRules, loadSendKey, saveDefaultAlias, saveHistoryKind,
+  loadDefaultAlias, loadHistoryKind, loadHistoryRules, loadSendKey, saveDefaultAlias, saveHistoryKind,
   saveHistoryRules, saveSendKey,
 } from "./chat-preferences.js";
 import { openChatPreferencesDialog } from "./chat-preferences-dialog.js";
@@ -23,6 +23,9 @@ import { createSidebarDrawer } from "./sidebar-drawer.js";
 
 const SESSION_LIMIT = 50;
 const SEARCH_DEBOUNCE_MS = 200;
+// Mine/Automated show a filtered view of the loaded pages; keep paging until it has this many rows.
+const AUTO_FILL_ROWS = 10;
+const AUTO_FILL_PAGES = 5;
 const KIND_LABELS = [
   [HISTORY_KIND.MINE, "Mine"], [HISTORY_KIND.AUTO, "Automated"], [HISTORY_KIND.ALL, "All"],
 ];
@@ -157,7 +160,10 @@ export function mountSidebar(chat) {
   let sidebarFetchSeq = 0;
   let historyKind = loadHistoryKind();
   let historyRules = loadHistoryRules();
-  let hasSavedRules = hasStoredHistoryRules();
+  // Rows loaded with no search typed: the new-chat recents come from here, never from a search result.
+  let recentPool = [];
+  let autoBudget = 0;
+  let autoLoading = false;
   let searchTimer = null;
 
   function agentBadgesEqual(a, b) {
@@ -197,8 +203,14 @@ export function mountSidebar(chat) {
       for (const button of kindButtons) {
         button.setAttribute("aria-pressed", String(button.getAttribute("data-kind") === kind));
       }
-      // Filtering is local: the loaded pages stay as they are and nothing is refetched.
-      chat.renderSessionList();
+      // Filtering is local, so the loaded pages stay. A pending auto-load for the old kind is dropped.
+      if (autoLoading) {
+        sidebarFetchSeq += 1;
+        autoLoading = false;
+        loadingMore = false;
+      }
+      autoBudget = AUTO_FILL_PAGES;
+      if (!continueAutoFill()) chat.renderSessionList();
     },
   }, label));
   const kindSwitch = el("div", { class: "chat-history-kinds", role: "group", "aria-label": "Kind of conversations" },
@@ -225,9 +237,9 @@ export function mountSidebar(chat) {
     const showRange = historyKind !== HISTORY_KIND.ALL || sessions.length < sessionsTotal;
     rangeLine.hidden = !showRange;
     // Rewriting identical text would make the status region announce it again.
-    const rangeText = showRange ? historyRangeText({
+    const rangeText = !showRange ? "" : autoLoading ? "Loading more…" : historyRangeText({
       kind: historyKind, shown: displaySessions.length, loaded: sessions.length, total: sessionsTotal,
-    }) : "";
+    });
     if (rangeLine.textContent !== rangeText) rangeLine.textContent = rangeText;
     rulesHint.hidden = !needsRulesHint();
     if (!displaySessions.length && !projects.length) {
@@ -309,7 +321,7 @@ export function mountSidebar(chat) {
 
   // Without saved rules every automated run lands in Mine, so point at Preferences once owners show up.
   function needsRulesHint() {
-    if (hasSavedRules) return false;
+    if (historyRules?.autoOwners?.length || historyRules?.autoAliases?.length) return false;
     return sessions.some((item) => Array.isArray(item.owners) && item.owners.some((owner) => owner !== CONSOLE_OWNER));
   }
 
@@ -323,12 +335,39 @@ export function mountSidebar(chat) {
     listFooter.hidden = false;
   }
 
+  // Header title for the focus view: the same name the list row shows for this conversation.
+  chat.focusTitle = () => {
+    const key = chat.conversationKey;
+    const item = sessions.find((row) => row.conversation_key === key);
+    return displayTitle({
+      ...item, conversation_key: key,
+      title: chat.sessionTitle || item?.title, custom_title: chat.sessionCustomTitle || item?.custom_title,
+    }, historyRules);
+  };
+
+  // Starts the next page while the Mine/Automated view is short of rows. Returns whether a load began.
+  function continueAutoFill() {
+    if (historyKind === HISTORY_KIND.ALL || autoBudget <= 0 || sessions.length >= sessionsTotal) return false;
+    if (filterSessions(sessions, historyKind, historyRules).length >= AUTO_FILL_ROWS) return false;
+    autoBudget -= 1;
+    autoLoading = true;
+    void chat.loadSessions({ append: true, auto: true });
+    return true;
+  }
+
   chat.recentSessions = (n) => filterSessions(
-    mergeProvisionalSessions(sessions, turnStore.provisionalSessions(), ""), HISTORY_KIND.MINE, historyRules,
+    mergeProvisionalSessions(recentPool, turnStore.provisionalSessions(), ""), HISTORY_KIND.MINE, historyRules,
   ).slice(0, n);
 
-  chat.loadSessions = async function({ append = false } = {}) {
+  chat.loadSessions = async function({ append = false, auto = false } = {}) {
     const seq = ++sidebarFetchSeq;
+    const query = sidebarQuery;
+    if (!append) {
+      autoLoading = false;
+      autoBudget = AUTO_FILL_PAGES;
+    } else if (!auto) {
+      autoLoading = false;
+    }
     const isUnfilteredReload = !append && !sidebarQuery.trim();
     const reloadSnapshot = isUnfilteredReload
       ? turnStore.captureReloadSnapshot()
@@ -346,6 +385,7 @@ export function mountSidebar(chat) {
       cachedSessions = sessions;
       cachedSessionsTotal = sessionsTotal;
       cachedSidebarQuery = sidebarQuery;
+      if (!query.trim()) recentPool = sessions;
       if (reloadSnapshot) {
         turnStore.clearCompletedProvisionals(items, reloadSnapshot);
       }
@@ -358,7 +398,8 @@ export function mountSidebar(chat) {
     } finally {
       if (chat.isAlive() && seq === sidebarFetchSeq) {
         loadingMore = false;
-        chat.renderSessionList();
+        autoLoading = false;
+        if (!continueAutoFill()) chat.renderSessionList();
       }
     }
   };
@@ -396,9 +437,10 @@ export function mountSidebar(chat) {
           chat.syncSendKeyHint?.();
         }
         historyRules = rules;
-        hasSavedRules = saveHistoryRules(rules) || hasSavedRules;
+        saveHistoryRules(rules);
         if (chat.isAlive()) {
-          chat.renderSessionList();
+          autoBudget = AUTO_FILL_PAGES;
+          if (!continueAutoFill()) chat.renderSessionList();
           chat.refreshNewChatSelection?.();
         }
       },
@@ -423,6 +465,7 @@ export function mountSidebar(chat) {
     if (cachedSessions.length && cachedSidebarQuery === sidebarQuery) {
       sessions = cachedSessions;
       sessionsTotal = cachedSessionsTotal;
+      if (!sidebarQuery.trim()) recentPool = sessions;
       const scrollTop = cachedSidebarScrollTop;
       chat.renderSessionList();
       listWrap.scrollTop = scrollTop;
@@ -468,6 +511,7 @@ export function mountSidebar(chat) {
         if (chat.isAlive()) {
           sessions = sessions.map((item) => item.conversation_key === key ? { ...item, project } : item);
           cachedSessions = sessions;
+          if (!sidebarQuery.trim()) recentPool = sessions;
           chat.renderSessionList();
           void chat.loadSessions();
         }

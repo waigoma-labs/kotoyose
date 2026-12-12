@@ -548,7 +548,15 @@ export function mountSelectionRow(chat, onChange, { attach, send, onPopup = () =
     chat.syncHeaderModel?.();
     const parts = runSummaryParts(chat.selection, chat.catalog);
     summaryAlias.textContent = parts.alias ? `${parts.alias} · ` : "";
-    summaryRest.textContent = parts.rest;
+    // The approval part carries the chip's warning look when it is Full; the text still says so.
+    const approvalTail = ` · ${labels.approval}`;
+    if (parts.rest.endsWith(approvalTail)) {
+      summaryRest.replaceChildren(parts.rest.slice(0, -labels.approval.length),
+        el("span", { class: "chat-run-approval" + (chat.selection.approval === "full" ? " chat-approval-full" : "") },
+          labels.approval));
+    } else {
+      summaryRest.textContent = parts.rest;
+    }
     summary.setAttribute("title", summaryAlias.textContent + parts.rest);
     const noPlace = !chat.selection.place;
     const folderText = noPlace ? "Choose folder" : [labels.folderName, labels.place].filter(Boolean).join(" · ");

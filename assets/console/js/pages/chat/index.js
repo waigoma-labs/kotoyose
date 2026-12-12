@@ -9,7 +9,7 @@ import { errorLine, loadingState } from "../../components/states.js";
 import { mountAgentsPanel } from "./agents-panel.js";
 import { createAgentsSync } from "./agents-sync.js";
 import { mountContextPanel } from "./context-panel.js";
-import { applyStoredFocusMode, clearFocusAttribute, setFocusMode, trackScrollbarWidth } from "./focus-mode.js";
+import { applyStoredFocusMode, setFocusMode, trackScrollbarWidth } from "./focus-mode.js";
 import { parseRoute, preferredModel } from "./helpers.js";
 import { mountSidebar } from "./sidebar.js";
 import { mountComposer } from "./composer.js";
@@ -141,8 +141,10 @@ export async function renderChat(main, { config, rest }) {
       setFocusMode(focusOn);
       syncFocusToggle();
       syncTabLock();
+      chat.syncTitle();
     },
   });
+  chat.isFocus = () => focusOn;
   function syncFocusToggle() {
     focusToggle.setAttribute("title", focusOn ? "Back to the full console" : "Show only the conversation");
     focusToggle.textContent = focusOn ? "Console" : "Focus";
@@ -399,7 +401,7 @@ export async function renderChat(main, { config, rest }) {
     chat.conversationCleanup?.();
     chat.closeSelectionPopup?.();
     chat.streamCleanup?.();
-    clearFocusAttribute();
+    // Leaving Chat clears the attribute in the router's navigate hook; doing it here would race a newer Chat page.
     scrollbar.stop();
     turnStore.setOpenConversation(null);
   };
