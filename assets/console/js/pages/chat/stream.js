@@ -425,7 +425,7 @@ export function mountStream(chat) {
   };
 
   chat.submitMessage = async function() {
-    if (chat.loadingSelection || chat.isStreaming() || chat.forkBlockedReason != null) return;
+    if (chat.loadingSelection || chat.isStreaming() || chat.forkBlockedReason != null || chat.defaultAliasProblem) return;
     const rawText = chat.textarea.value.trim();
     if (!rawText && !chat.attachments.length) return;
     if (!chat.requestModel() || validateSelection(chat.selection, chat.catalog).length) return;

@@ -105,7 +105,7 @@
 }
 
 /* Controls that only the focus view uses. */
-.chat-focus-new, .chat-header-model, .chat-run-summary, .chat-options-toggle { display: none; }
+.chat-focus-new, .chat-header-model, .chat-run-summary, .chat-options-toggle, .chat-recents, .chat-empty-link { display: none; }
 .chat-header-main { display: contents; }
 
 /* Details: the technical views are hidden until asked for. */
@@ -252,6 +252,61 @@
   [data-chat-focus] .chat-composer[data-options] :is(.chat-selection-top, .chat-selection-slot, .chat-alias-tag) { animation: none; }
 }
 
+/* ── new chat: the desk sits a little above the middle, recent conversations follow it ─────────────────── */
+[data-chat-focus] .chat-stage[data-new] .chat-panels { flex: 0 0 calc(38% - 56px); }
+[data-chat-focus] .chat-stage[data-new] .chat-messages { padding-block: 0 14px; }
+[data-chat-focus] .chat-empty {
+  margin: auto 0 0;
+  max-width: none;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  text-align: left;
+}
+/* The reason Send is blocked (for example a default alias that is gone) is read in full, not cut off. */
+[data-chat-focus] .chat-composer-tab { font-size: 12px; line-height: 17px; }
+/* One quiet line, not a headline. */
+[data-chat-focus] .chat-empty-title { margin: 0; padding-inline: 6px; color: var(--text-2); font-size: 16px; font-weight: 400; line-height: 1.7; }
+[data-chat-focus] .chat-empty-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  margin-top: -6px;
+  padding: 0 6px;
+  border: 0;
+  background: none;
+  color: var(--text-2);
+  font: inherit;
+  font-size: 14px;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+[data-chat-focus] .chat-empty-link:hover { color: var(--text); }
+[data-chat-focus] .chat-empty-link:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; border-radius: 6px; }
+[data-chat-focus] .chat-stage[data-new] .chat-recents:not([hidden]) {
+  display: flex;
+  flex-direction: column;
+  flex: none;
+  padding: 4px var(--focus-gutter) 16px;
+}
+[data-chat-focus] .chat-recent {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  min-height: 44px;
+  padding: 0 6px;
+  border-radius: 10px;
+  color: var(--text);
+  font-size: 15px;
+  text-decoration: none;
+}
+[data-chat-focus] .chat-recent:hover { background: var(--raised); }
+[data-chat-focus] .chat-recent:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+[data-chat-focus] .chat-recent-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+[data-chat-focus] .chat-recent-time { flex: none; color: var(--text-2); font-size: 13px; }
+
 /* ── narrow screens: the history column is the existing drawer ───────── */
 @media (max-width: 900px) {
   [data-chat-focus] .main--chat { height: 100dvh; max-height: 100dvh; }
@@ -293,6 +348,13 @@
   [data-chat-focus] .chat-run-summary { order: 3; flex: 1 0 100%; line-height: 28px; padding-inline: 6px; }
   [data-chat-focus] .chat-composer { padding-bottom: max(12px, env(safe-area-inset-bottom)); }
   [data-chat-focus] .chat-messages :is(pre, .md-pre, .md-table-wrap) { max-width: 100%; overflow-x: auto; }
+
+  /* New chat here: the desk stays at the bottom and the recents sit just above it. */
+  [data-chat-focus] .chat-stage[data-new] .chat-panels { flex: 1 1 0; }
+  [data-chat-focus] .chat-stage[data-new] .chat-recents { order: 1; padding-bottom: 30px; }
+  [data-chat-focus] .chat-composer-tab { white-space: normal; overflow-wrap: anywhere; }
+  [data-chat-focus] .chat-stage[data-new] .chat-composer { order: 2; }
+  [data-chat-focus] .chat-stage[data-new] .chat-status-bar { order: 3; }
 
   [data-chat-focus] .chat-layout,
   [data-chat-focus] .chat-layout[data-agents-open] { grid-template-columns: minmax(0, 1fr); }

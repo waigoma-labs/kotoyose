@@ -9,7 +9,8 @@ import {
   CONSOLE_OWNER, displayTitle, filterSessions, historyRangeText, HISTORY_KIND, labelTitle,
 } from "./history-model.js";
 import {
-  hasStoredHistoryRules, loadHistoryKind, loadHistoryRules, loadSendKey, saveHistoryKind, saveHistoryRules, saveSendKey,
+  hasStoredHistoryRules, loadDefaultAlias, loadHistoryKind, loadHistoryRules, loadSendKey, saveDefaultAlias, saveHistoryKind,
+  saveHistoryRules, saveSendKey,
 } from "./chat-preferences.js";
 import { openChatPreferencesDialog } from "./chat-preferences-dialog.js";
 import { panelBadge } from "./agents-model.js";
@@ -386,18 +387,24 @@ export function mountSidebar(chat) {
   function openPreferences() {
     closeDialog?.();
     closeDialog = openChatPreferencesDialog(chat.main, {
-      sessions, catalog: chat.catalog, rules: historyRules, sendKey: loadSendKey(), defaultAlias: null, trigger: preferences,
-      onSave: ({ rules, sendKey }) => {
+      sessions, catalog: chat.catalog, rules: historyRules, sendKey: loadSendKey(),
+      defaultAlias: loadDefaultAlias(), trigger: preferences,
+      onSave: ({ rules, sendKey, defaultAlias }) => {
+        if (defaultAlias !== undefined) saveDefaultAlias(defaultAlias);
         if (sendKey) {
           saveSendKey(sendKey);
           chat.syncSendKeyHint?.();
         }
         historyRules = rules;
         hasSavedRules = saveHistoryRules(rules) || hasSavedRules;
-        if (chat.isAlive()) chat.renderSessionList();
+        if (chat.isAlive()) {
+          chat.renderSessionList();
+          chat.refreshNewChatSelection?.();
+        }
       },
     });
   }
+  chat.openPreferences = openPreferences;
   const preferences = el("button", {
     class: "btn btn-sm btn-ghost chat-preferences-open", type: "button", onclick: openPreferences,
   }, "Preferences…");

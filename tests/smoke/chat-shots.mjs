@@ -1,4 +1,4 @@
-// node tests/smoke/chat-shots.mjs <label> [--focus] [--rules <json>] [--kind mine|auto|all] [--extras] [--options] [--blocked] [--out <dir>]
+// node tests/smoke/chat-shots.mjs <label> [--focus] [--rules <json>] [--kind mine|auto|all] [--extras] [--options] [--blocked] [--mine-first] [--default-alias <name>] [--out <dir>]
 import { execFileSync } from "node:child_process";
 import { mkdir, readFile, stat } from "node:fs/promises";
 import { createRequire } from "node:module";
@@ -9,11 +9,11 @@ import { FIXTURE_OWNERS, mixedSessions, pageOf } from "../support/chat-sessions-
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const { positionals, values } = parseArgs({
-  allowPositionals: true, options: { focus: { type: "boolean" }, out: { type: "string" }, rules: { type: "string" }, kind: { type: "string" }, extras: { type: "boolean" }, options: { type: "boolean" }, blocked: { type: "boolean" } },
+  allowPositionals: true, options: { focus: { type: "boolean" }, out: { type: "string" }, rules: { type: "string" }, kind: { type: "string" }, extras: { type: "boolean" }, options: { type: "boolean" }, blocked: { type: "boolean" }, "mine-first": { type: "boolean" }, "default-alias": { type: "string" } },
 });
 const [label] = positionals;
 if (positionals.length !== 1 || !label || label.includes("/") || [".", ".."].includes(label)) {
-  throw new Error("Usage: node tests/smoke/chat-shots.mjs <label> [--focus] [--rules <json>] [--kind mine|auto|all] [--extras] [--options] [--blocked] [--out <dir>]");
+  throw new Error("Usage: node tests/smoke/chat-shots.mjs <label> [--focus] [--rules <json>] [--kind mine|auto|all] [--extras] [--options] [--blocked] [--mine-first] [--default-alias <name>] [--out <dir>]");
 }
 const out = values.out ? resolve(values.out) : join(repo, "target/chat-shots", label);
 await mkdir(out, { recursive: true });
@@ -70,6 +70,10 @@ const turns = [
     ].join("\n"),
   },
 ].map((turn, i) => ({ ...turn, id: i + 1, status: "completed", model: "daily-chat" }));
+// The served list can lead with the Console-owned items, so the new-chat screen has recents to show.
+const served = values["mine-first"]
+  ? [...sessions.filter(item => item.owners.includes(FIXTURE_OWNERS.console)), ...sessions.filter(item => !item.owners.includes(FIXTURE_OWNERS.console))]
+  : sessions;
 Object.assign(manual, { title: "読書メモを JSON で管理する", model: "daily-chat", turn_count: turns.length });
 
 // Keyed by "METHOD /path". `reply` is a JSON value or a function receiving the URL.
@@ -88,7 +92,7 @@ const routes = new Map([
   [`GET /admin/sessions/${key}`, { reply: { ...manual, turns } }],
   ["GET /admin/sessions", {
     query: ["limit", "offset", "q"],
-    reply: ({ searchParams }) => pageOf(sessions, {
+    reply: ({ searchParams }) => pageOf(served, {
       limit: Number(searchParams.get("limit") ?? 100),
       offset: Number(searchParams.get("offset")), q: searchParams.get("q"),
     }),
@@ -149,6 +153,8 @@ try {
           if (values.rules) await page.addInitScript((rules) => localStorage.setItem("kotoyose.chat.historyRules", rules), values.rules);
           if (values.kind) await page.addInitScript((kind) => localStorage.setItem("kotoyose.chat.historyKind", kind), values.kind);
           if (values.focus) await page.addInitScript(() => localStorage.setItem("kotoyose.chat.focus", "1"));
+        if (values["default-alias"]) await page.addInitScript((name) => localStorage.setItem("kotoyose.chat.defaultAlias", name), values["default-alias"]);
+          if (values["default-alias"]) await page.addInitScript((name) => localStorage.setItem("kotoyose.chat.defaultAlias", name), values["default-alias"]);
           await page.goto(origin + "/admin/ui" + hash, { waitUntil: "networkidle" });
           const send = page.locator(SEND_BUTTON).first();
           await send.waitFor();
@@ -186,6 +192,7 @@ try {
         if (values.rules) await page.addInitScript((rules) => localStorage.setItem("kotoyose.chat.historyRules", rules), values.rules);
         if (values.kind) await page.addInitScript((kind) => localStorage.setItem("kotoyose.chat.historyKind", kind), values.kind);
         if (values.focus) await page.addInitScript(() => localStorage.setItem("kotoyose.chat.focus", "1"));
+        if (values["default-alias"]) await page.addInitScript((name) => localStorage.setItem("kotoyose.chat.defaultAlias", name), values["default-alias"]);
         await page.goto(origin + "/admin/ui" + hash, { waitUntil: "networkidle" });
         await page.locator(SEND_BUTTON).first().waitFor();
         await act(page);

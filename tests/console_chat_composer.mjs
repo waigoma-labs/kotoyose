@@ -1008,7 +1008,8 @@ test("stale localStorage engine preference quietly falls back to the default mod
   resetChatMocks();
   api.componentsCatalog = async () => catalog;
   const previous = globalThis.localStorage;
-  globalThis.localStorage = { getItem: () => "retired-engine" };
+  // Only the model preference is stale; other saved settings (the default alias) are not.
+  globalThis.localStorage = { getItem: (key) => (key.includes("model") ? "retired-engine" : null) };
   const cleanup = await renderChat(main, { config, rest: [] });
   try {
     assert.equal(chip("model").textContent, "sol");

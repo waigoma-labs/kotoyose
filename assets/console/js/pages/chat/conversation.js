@@ -13,8 +13,13 @@ import { TURN_EVENTS_STATE } from "./session-events.js";
 import { buildWakeStatusDivider, renderHistoricalTurn } from "./timeline.js";
 import { isCancelledTurn, partitionHistoryTurns } from "./turn-status.js";
 import { turnStore } from "./turn-store.js";
+import { displayTitle } from "./history-model.js";
+import { loadDefaultAlias, loadHistoryRules } from "./chat-preferences.js";
+import { timeLabel } from "../../core/format.js";
 
-import { chipLabels, chooseAlias, requestFields, runTarget, runTargetForModel, SELECTION_MODE } from "./selection/selection-model.js";
+import {
+  chipLabels, chooseAlias, requestFields, runTarget, runTargetForModel, SELECTION_MODE, unavailableDefaultSelection,
+} from "./selection/selection-model.js";
 
 export function mountConversation(chat) {
   const titleNode = el("h1", { class: "chat-title" }, "New chat");
@@ -166,6 +171,7 @@ export function mountConversation(chat) {
       chat.execLink.setAttribute("href", executionsHref(chat.conversationKey, chat.sourceProvider, chat.sourceRuntimeSessionId));
     }
     chat.syncHeaderModel();
+    chat.syncStageMode?.();
     const settingChips = [];
     const cwd = chat.selection.folder;
     if (chat.conversationKey && cwd) {
@@ -315,9 +321,73 @@ export function mountConversation(chat) {
     resizeObserver = null;
   };
 
+  // The selection a new chat opens with. A project's own settings win; otherwise the saved default alias. If that
+  // alias has gone, nothing is chosen for the owner: no other alias, no Full approval, no leftover folder. Send stays
+  // blocked (chat.defaultAliasProblem) until a picker or Preferences changes the selection.
+  chat.newChatSelection = function(settings) {
+    chat.defaultAliasProblem = null;
+    chat.newChatBaseline = null;
+    const name = settings ? null : loadDefaultAlias();
+    let selection;
+    if (!name) selection = chat.initialSelection(settings);
+    else if (chat.catalog.aliases?.some((alias) => alias.name === name)) selection = chat.initialSelection({ alias: name });
+    else {
+      chat.defaultAliasProblem = `Default alias "${name}" is not available. Choose a model or update Preferences.`;
+      selection = unavailableDefaultSelection(chat.initialSelection(), chat.catalog);
+    }
+    if (!settings) chat.newChatBaseline = selection;
+    return selection;
+  };
+
+  // Preferences saved: the problem is the owner's to have resolved. An untouched new chat picks up the new default.
+  chat.refreshNewChatSelection = function() {
+    chat.defaultAliasProblem = null;
+    const untouched = !chat.conversationKey && !chat.rewindDraft && chat.newChatBaseline
+      && chat.selection === chat.newChatBaseline && !chat.textarea.value && !chat.attachments.length
+      && !chat.isStreaming?.();
+    if (!untouched) {
+      chat.syncSendButton();
+      return;
+    }
+    chat.selection = chat.newChatSelection();
+    chat.resetSettingsBaseline();
+    chat.syncSelectionRow();
+    chat.updateHeader();
+    chat.renderAttachments();
+    chat.renderWelcome();
+    void chat.syncHandoffBanner();
+    chat.syncSendButton();
+  };
+
+  // Recent conversations of the owner's own, as plain links. Only the focus view shows them (chat-focus.css).
+  chat.recentsEl = el("nav", { class: "chat-recents", "aria-label": "Recent conversations", hidden: true });
+  let recentsSignature = "";
+  chat.renderRecents = function() {
+    const rules = loadHistoryRules();
+    const items = chat.conversationKey || chat.rewindDraft ? [] : chat.recentSessions?.(3) ?? [];
+    const links = items.map((item) => ({
+      title: displayTitle(item, rules), time: item.last_seen_at ? timeLabel(item.last_seen_at) : "",
+      href: chatHref(item.conversation_key, { provider: item.provider, runtimeSessionId: item.runtime_session_id }),
+    }));
+    const signature = JSON.stringify(links.map(({ href, title, time }) => [href, title, time]));
+    chat.recentsEl.hidden = !links.length;
+    // Rebuilding identical links would drop a focused one.
+    if (signature === recentsSignature) return;
+    recentsSignature = signature;
+    chat.recentsEl.replaceChildren(...links.map(({ href, title, time }) => el("a", { class: "chat-recent", href },
+      el("span", { class: "chat-recent-title" }, title),
+      time && el("span", { class: "chat-recent-time" }, time))));
+  };
+  chat.onSessionsRendered = () => chat.renderRecents();
+
   chat.renderWelcome = function() {
+    const chooseDefault = !loadDefaultAlias() && chat.catalog.aliases?.length && chat.openPreferences;
     chat.messagesEl.replaceChildren(el("div", { class: "chat-empty" },
-      el("h2", { class: "chat-empty-title" }, "Start a conversation")));
+      el("h2", { class: "chat-empty-title" }, "Start a conversation"),
+      chooseDefault && el("button", {
+        type: "button", class: "chat-empty-link", onclick: () => chat.openPreferences(),
+      }, "Choose a default alias")));
+    chat.renderRecents();
     chat.refreshInsights?.();
   };
 
@@ -511,7 +581,7 @@ export function mountConversation(chat) {
     chat.setWakeFooter(null);
     chat.turns = [];
     chat.attachments = [];
-    chat.selection = chat.initialSelection(settings);
+    chat.selection = chat.newChatSelection(settings);
     chat.resetSettingsBaseline();
     turnStore.setOpenConversation(null);
     chat.bindLiveTurn?.(null);
