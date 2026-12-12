@@ -1,4 +1,3 @@
-
 import assert from "node:assert/strict";
 import { test as nodeTest } from "node:test";
 import { withChatCatalog } from "./support/chat-catalog.mjs";
@@ -49,16 +48,18 @@ const { initialSelection, requestFields } = await load("pages/chat/selection/sel
 async function render(t, sessions = async () => ({ items: [], total: 0 })) {
   sessionStorage.clear();
   turnStore._resetForTest();
-  api.sessions = sessions;
-  api.projects = async () => ({ items: [] });
-  api.chatTurns = async () => ({ turns: [] });
-  api.interactionEvents = async () => ({ items: [] });
+  t.mock.method(api, "sessions", sessions);
+  t.mock.method(api, "projects", async () => ({ items: [] }));
+  t.mock.method(api, "chatTurns", async () => ({ turns: [] }));
+  t.mock.method(api, "interactionEvents", async () => ({ items: [] }));
   t.after(await renderChat(main, { config, rest: [] }));
   await flush();
 }
 
 async function composer(t, settings) {
   const catalog = await api.componentsCatalog();
+  const alias = catalog.aliases[0];
+  alias.compose = { cwd: config.aliases[alias.name].cwd, approval: "ask-all" };
   const chat = {
     main, config, catalog, turns: [], attachments: [],
     conversationKey: settings ? "chat:existing" : null,
@@ -76,11 +77,20 @@ async function composer(t, settings) {
 test("load more requests the next offset from the raw session count", async (t) => {
   const items = mixedSessions();
   const calls = [];
+  let firstPage;
   await render(t, async (limit, offset, { q }) => {
     calls.push([limit, offset]);
-    return pageOf(items, { limit, offset, q });
+    const page = pageOf(items, { limit, offset, q });
+    firstPage ??= page;
+    return page;
   });
   assert.deepEqual(calls, [[50, 0]]);
+  assert.equal(firstPage.total, 710);
+  assert.equal(firstPage.items.length, 50);
+  for (const item of firstPage.items) {
+    assert.equal(item.origin_owner, "briefing-bot");
+    assert.deepEqual(item.owners, ["briefing-bot"]);
+  }
   await main.all("button").find((b) => b.textContent.startsWith("Load more")).click();
   await flush();
   assert.deepEqual(calls, [[50, 0], [50, 50]]);
@@ -107,20 +117,22 @@ test("new chat does not inherit full approval from the open conversation", async
   chat.resetToNewChat();
   assert.notEqual(chat.selection.approval, "full");
   assert.notEqual(chat.selection.folder, settings.cwd);
+  assert.equal(chat.selection.alias, "local-claude");
+  assert.equal(chat.selection.approval, "ask-all");
+  assert.equal(chat.selection.folder, "/tmp/ws");
 });
 
 test("sending from a new chat keeps the same textarea node", async (t) => {
-  let requests = 0;
-  api.chatStream = async () => {
-    requests++;
-    return new Response("data: [DONE]\n\n");
-  };
+  const stream = t.mock.method(api, "chatStream", async () => new Response("data: [DONE]\n\n"));
   await render(t);
+  const replace = t.mock.method(history, "replaceState");
   const textarea = main.all("textarea")[0];
   textarea.value = "Hello";
   await textarea.fire("input");
   await main.all("form").at(-1).fire("submit", { preventDefault() {} });
   await flush();
-  assert.equal(requests, 1);
+  assert.equal(stream.mock.callCount(), 1);
+  const hash = replace.mock.calls.at(-1)?.arguments[2];
+  assert.match(decodeURIComponent(hash), /^#\/chat\/chat:.+$/);
   assert.equal(main.all("textarea")[0], textarea);
 });
