@@ -281,9 +281,7 @@
 [data-chat-focus] .chat-header-left,
 [data-chat-focus] .chat-header-right { display: contents; }
 [data-chat-focus] .chat-header::after { content: ""; order: 5; flex: 1 1 0; min-width: 0; }
-[data-chat-focus] .chat-header-main { order: 1; }
-[data-chat-focus] .chat-header .chat-drawer-toggle { order: 0; }
-[data-chat-focus] .chat-header-menu { order: 2; flex: none; }
+[data-chat-focus] .chat-header-menu { flex: none; }
 [data-chat-focus] .chat-focus-new { order: 6; }
 [data-chat-focus] .chat-header-settings,
 [data-chat-focus] .chat-exec-link,
@@ -300,6 +298,7 @@
 [data-chat-focus] .chat-header .btn[aria-expanded="true"]:not(.chat-header-menu-trigger) { color: var(--fx-1); background: var(--fx-active); }
 [data-chat-focus] .chat-header .btn.is-attention { color: var(--warning); }
 [data-chat-focus] .chat-header-menu-items { left: 0; right: auto; }
+[data-chat-focus] .chat-header-menu-items[data-align="end"] { left: auto; right: 0; }
 
 /* Controls that only the focus view uses. */
 .chat-focus-new, .chat-header-model, .chat-options-toggle, .chat-recents, .chat-empty-link { display: none; }
@@ -369,9 +368,11 @@
   border-radius: 22px;
   background-clip: padding-box;
 }
-[data-chat-focus] .chat-send-btn:disabled { background-color: var(--fx-hover); border-color: transparent; color: var(--fx-3); }
+[data-chat-focus] .chat-send-btn:disabled:not(.btn-danger) { background-color: var(--fx-hover); border-color: transparent; color: var(--fx-3); }
+/* Stopping keeps the danger look, dimmed, so it never reads as idle. */
+[data-chat-focus] .chat-send-btn.btn-danger:disabled { opacity: .6; }
 [data-chat-focus] .chat-send-btn:not(:disabled):not(.btn-danger) { background-color: var(--accent); color: var(--accent-ink); }
-[data-chat-focus] .chat-send-btn.btn-danger { font-size: 13px; border-color: transparent; }
+[data-chat-focus] .chat-send-btn.btn-danger { font-size: 13px; border-color: transparent; background-color: rgba(229, 72, 77, 0.16); }
 [data-chat-focus] .chat-send-btn:not(.btn-danger) .chat-send-glyph { display: none; }
 [data-chat-focus] .chat-send-btn.btn-danger .chat-send-icon { display: none; }
 [data-chat-focus] .chat-attach-btn {

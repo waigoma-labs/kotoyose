@@ -156,6 +156,8 @@ export function mountSidebar(chat) {
   }
 
   let loadingMore = false;
+  // Until the first list response (or failure) lands, an empty list is "not known yet", not "no conversations".
+  let listKnown = false;
   let sessionsTotal = 0;
   let sessions = [];
   let agentSummaries = {};
@@ -222,11 +224,11 @@ export function mountSidebar(chat) {
     kindButtons);
   // The focus view swaps the wordy hint for one dim link row with the same show/hide condition.
   const rulesRow = el("button", {
-    type: "button", class: "chat-rules-row", hidden: true, onclick: () => openPreferences(),
+    type: "button", class: "chat-rules-row", hidden: true, onclick: (event) => openPreferences(event?.currentTarget),
   }, "Hide automated runs");
   const rulesHint = el("p", { class: "chat-history-hint", hidden: true },
     "Automated runs in this list? Choose them in ",
-    el("button", { type: "button", class: "chat-history-hint-link", onclick: () => openPreferences() }, "Preferences"),
+    el("button", { type: "button", class: "chat-history-hint-link", onclick: (event) => openPreferences(event?.currentTarget) }, "Preferences"),
     ".");
   const rangeLine = el("p", { class: "chat-history-range", role: "status", hidden: true });
   const listWrap = el("div", { class: "chat-sidebar-list" });
@@ -253,7 +255,7 @@ export function mountSidebar(chat) {
     rulesHint.hidden = !needsRulesHint();
     rulesRow.hidden = rulesHint.hidden;
     if (!displaySessions.length && !projects.length) {
-      listWrap.replaceChildren(emptyState(emptyText));
+      listWrap.replaceChildren(...(listKnown ? [emptyState(emptyText)] : []));
       appendLoadMore();
       listWrap.scrollTop = scrollTop;
       chat.onSessionsRendered?.();
@@ -327,7 +329,7 @@ export function mountSidebar(chat) {
       Array.from(listWrap.querySelectorAll("summary"))
         .find((node) => node.getAttribute("data-project") === focusedProject)?.focus();
     }
-    if (!displaySessions.length) listWrap.append(emptyState(emptyText));
+    if (!displaySessions.length && listKnown) listWrap.append(emptyState(emptyText));
     appendLoadMore();
     listWrap.scrollTop = scrollTop;
     chat.onSessionsRendered?.();
@@ -440,6 +442,7 @@ export function mountSidebar(chat) {
       if (chat.isAlive() && seq === sidebarFetchSeq) {
         loadingMore = false;
         autoLoading = false;
+        listKnown = true;
         if (!continueAutoFill()) chat.renderSessionList();
       }
     }
@@ -466,11 +469,16 @@ export function mountSidebar(chat) {
     if (chat.isAlive()) chat.renderSessionList();
   });
 
-  function openPreferences() {
+  // `opener` is the control that was used; focus returns to it. A drawer control that has gone away with the
+  // drawer hands focus to the header's Chats button instead.
+  function openPreferences(opener) {
+    const inClosedDrawer = Boolean(opener && sidebar.contains?.(opener) && sidebar.getAttribute("data-drawer-open") === null
+      && globalThis.matchMedia?.("(max-width: 640px)")?.matches);
+    const trigger = inClosedDrawer ? drawer.toggle : opener?.isConnected === false ? null : opener;
     closeDialog?.();
     closeDialog = openChatPreferencesDialog(chat.main, {
       sessions, catalog: chat.catalog, rules: historyRules, sendKey: loadSendKey(),
-      defaultAlias: loadDefaultAlias(), trigger: focusOn() ? gear : preferences,
+      defaultAlias: loadDefaultAlias(), trigger: trigger ?? (focusOn() ? gear : preferences),
       onSave: ({ rules, sendKey, defaultAlias }) => {
         if (defaultAlias !== undefined) saveDefaultAlias(defaultAlias);
         if (sendKey) {
@@ -489,14 +497,15 @@ export function mountSidebar(chat) {
   }
   chat.openPreferences = openPreferences;
   const preferences = el("button", {
-    class: "btn btn-sm btn-ghost chat-preferences-open", type: "button", onclick: openPreferences,
+    class: "btn btn-sm btn-ghost chat-preferences-open", type: "button", onclick: (event) => openPreferences(event?.currentTarget),
   }, "Preferences…");
   // The focus view's gear; "Preferences…" above is the console's.
   const gear = el("button", {
     type: "button", class: "chat-icon-btn chat-sidebar-gear", "aria-label": "Preferences", title: "Preferences",
     onclick: () => {
+      const opener = gear;
       drawer.close();
-      openPreferences();
+      openPreferences(opener);
     },
   }, icon("gear"));
   // The focus view's Console and Details buttons are added here by the page.
@@ -525,6 +534,7 @@ export function mountSidebar(chat) {
     if (cachedSessions.length && cachedSidebarQuery === sidebarQuery) {
       sessions = cachedSessions;
       sessionsTotal = cachedSessionsTotal;
+      listKnown = true;
       if (!sidebarQuery.trim()) recentPool = sessions;
       const scrollTop = cachedSidebarScrollTop;
       chat.renderSessionList();
@@ -582,11 +592,11 @@ export function mountSidebar(chat) {
   }
 
   // Wording that differs between the views (placeholder, footer button) follows the focus switch.
-  function syncFocus() {
+  // At mount only the placeholder follows; the list is rendered when its first response arrives, not before.
+  function syncFocus({ render = true } = {}) {
     searchInput.setAttribute("placeholder", focusOn() ? "Search" : "Search chats…");
-    if (chat.isAlive()) chat.renderSessionList();
+    if (render && chat.isAlive()) chat.renderSessionList();
   }
-  searchInput.setAttribute("placeholder", "Search chats…");
 
   return { node: sidebar, startNewChat, syncFocus, topControls, closeDrawer: drawer.close, drawerToggle: drawer.toggle, backdrop: drawer.backdrop, loadProjects, moveSession, setAgentSummaries, restore, cleanup };
 }

@@ -41,6 +41,11 @@ export function mountHeaderMenu({ onRename, onDelete, extraItems = () => [] }) {
     menu.replaceChildren(...extraItems().map(({ label, action }) => item(label, action)),
       item("Rename", onRename), move, item("Delete", onDelete));
     menu.hidden = false;
+    // Keep the menu inside the stage: the focus view anchors it at the trigger's left, so flip when it would overflow.
+    menu.removeAttribute("data-align");
+    const stage = node.closest?.(".chat-stage")?.getBoundingClientRect?.();
+    const box = menu.getBoundingClientRect?.();
+    if (stage && box && box.right > stage.right - 8) menu.setAttribute("data-align", "end");
     trigger.setAttribute("aria-expanded", "true");
     document.addEventListener("pointerdown", outside, true);
     Array.from(menu.querySelectorAll("button")).at(index).focus();

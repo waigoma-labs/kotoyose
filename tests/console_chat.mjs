@@ -79,11 +79,11 @@ const cleanup1 = await renderChat(main, { config, rest: [] });
 await flush();
 
 const composer = main.all("form").find((n) => n.className === "chat-composer");
-const attachBtn = composer.all("button").find((n) => n.getAttribute("aria-label") === "Attach or add");
+const attachBtn = composer.all("button").find((n) => n.getAttribute("aria-label") === "Attach files");
 assert.ok(attachBtn, "Missing accessible Attach files button");
-assert.equal(attachBtn.getAttribute("aria-label"), "Attach or add");
+assert.equal(attachBtn.getAttribute("aria-label"), "Attach files");
 assert.equal(attachBtn.all("svg").length, 1);
-assert.equal(attachBtn.getAttribute("title"), "Attach or add");
+assert.equal(attachBtn.getAttribute("title"), "Attach files");
 const textarea = main.all("textarea")[0];
 assert.ok(textarea, "Missing chat textarea");
 textarea.value = "Test prompt";
