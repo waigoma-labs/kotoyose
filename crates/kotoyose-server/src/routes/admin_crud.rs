@@ -358,63 +358,6 @@ pub async fn browse(
         json!({"current":path,"path":path,"parent":parent,"entries":entries,"directories":directories,"files":files}),
     ))
 }
-#[derive(Deserialize)]
-pub struct ImportBody {
-    path: PathBuf,
-    source_kind: String,
-}
-pub async fn imports(
-    _admin: RequireAdmin,
-    State(state): State<Arc<AppState>>,
-    parts: Parts,
-    Json(mut body): Json<ImportBody>,
-) -> Result<Json<Value>, AppError> {
-    require_admin_csrf(&parts)?;
-    let mut roots = environment_roots("KOTOYOSE_IMPORT_ROOTS");
-    if let Some(home) = std::env::var_os("HOME") {
-        let home = PathBuf::from(home);
-        roots.extend([
-            home.join(".claude"),
-            home.join(".codex"),
-            home.join(".local/share/kotoyose"),
-        ]);
-    }
-    body.path = tokio::fs::canonicalize(&body.path)
-        .await
-        .map_err(|_| AppError::new(StatusCode::NOT_FOUND, "import path not found"))?;
-    require_contained(
-        &body.path,
-        &canonical_roots(roots),
-        "import path outside allowed roots",
-    )?;
-    let turns = tokio::task::spawn_blocking(move || match body.source_kind.as_str() {
-        "claude" => kotoyose_storage::importer::parse_claude(&body.path),
-        "codex" => kotoyose_storage::importer::parse_codex(&body.path),
-        _ => Err(kotoyose_storage::StorageError::Invalid(
-            "unsupported source kind",
-        )),
-    })
-    .await
-    .map_err(|_| AppError::new(StatusCode::INTERNAL_SERVER_ERROR, "import task failed"))??;
-    let count = turns.len();
-    for turn in turns {
-        let id=state.sessions.record_received(kotoyose_storage::InteractionRecord {
-            conversation_key:Some(turn.session_id.clone()), runtime_session_id:Some(turn.session_id), provider:Some(turn.source_kind), model:turn.model,
-            source:Some("import".into()), prompt:turn.prompt, received_at:turn.received_at, metadata:json!({"session_title":turn.session_title,"is_subagent":turn.is_subagent}), ..Default::default()
-        }).await?;
-        state
-            .sessions
-            .record_completed(
-                id,
-                &turn.response,
-                turn.tokens_in.and_then(|n| i32::try_from(n).ok()),
-                turn.tokens_out.and_then(|n| i32::try_from(n).ok()),
-            )
-            .await?;
-    }
-    Ok(Json(json!({"status":"ok","imported":count})))
-}
-
 pub async fn delete_connection(
     _admin: RequireAdmin,
     State(state): State<Arc<AppState>>,
@@ -439,19 +382,19 @@ pub async fn delete_connection(
     Ok(Json(json!({"status":"ok"})))
 }
 
-fn environment_roots(name: &str) -> Vec<PathBuf> {
+pub(super) fn environment_roots(name: &str) -> Vec<PathBuf> {
     std::env::var_os(name)
         .map(|v| std::env::split_paths(&v).collect())
         .unwrap_or_default()
 }
-fn canonical_roots(roots: Vec<PathBuf>) -> Vec<PathBuf> {
+pub(super) fn canonical_roots(roots: Vec<PathBuf>) -> Vec<PathBuf> {
     roots
         .into_iter()
         .filter_map(|p| p.canonicalize().ok())
         .filter(|p| p.is_dir())
         .collect()
 }
-fn require_contained(
+pub(super) fn require_contained(
     path: &std::path::Path,
     roots: &[PathBuf],
     message: &str,

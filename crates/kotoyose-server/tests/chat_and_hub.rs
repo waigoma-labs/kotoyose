@@ -896,7 +896,7 @@ async fn crud_prompts_skills_reload_import_and_bump_validation() {
     assert_eq!(json_body(response).await["imported"], 1);
     let detail = state
         .sessions
-        .get_session_detail("imported", None, None, None)
+        .get_session_detail("host:claude:imported", None, None, None)
         .await
         .unwrap()
         .unwrap();

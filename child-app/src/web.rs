@@ -255,6 +255,7 @@ fn router(web: Web) -> Router {
                         include_str!("../../assets/console/css/pages/library.css"),
                         include_str!("../../assets/console/css/pages/sources.css"),
                         include_str!("../../assets/console/css/pages/updates.css"),
+                        include_str!("../../assets/console/css/pages/imports.css"),
                     ),
                 )
             }),

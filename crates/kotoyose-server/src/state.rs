@@ -63,6 +63,10 @@ pub struct AppState {
     pub config: Arc<RwLock<ConfigV2>>,
     pub config_path: Option<PathBuf>,
     pub sessions: Arc<SessionRepository>,
+    /// Host の取り込み状態 (処理済みファイルの記録と同時実行の制御)。
+    pub(crate) host_imports: crate::routes::host_import::HostImports,
+    /// Host 自身のセッションフォルダを探す起点。テストでは一時フォルダへ差し替える。
+    pub import_home: Option<PathBuf>,
     /// プロジェクト項目。セッションと同じ接続先・同じメモリを使い、削除時の紐付け解除を揃える。
     pub projects: Arc<ProjectStore>,
     /// 項目のタグ。項目の削除・改名と同じ接続先を使い、MCP/Prompt/Skill は改名でタグを移す。
@@ -202,6 +206,8 @@ impl AppState {
             turns: Arc::new(crate::turns::TurnRegistry::with_approvals(approvals)),
             delegation: Arc::new(crate::delegation::Delegation::new(sessions.clone())),
             self_url: std::sync::OnceLock::new(),
+            host_imports: Default::default(),
+            import_home: std::env::var_os("HOME").map(PathBuf::from),
             config: Arc::new(RwLock::new(config)),
             config_path,
             projects: Arc::new(ProjectStore::new((*sessions).clone())),

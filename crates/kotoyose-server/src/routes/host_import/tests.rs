@@ -1,0 +1,377 @@
+//! Host の取り込み (`/admin/imports/collect` と `/admin/imports/run`) の振る舞い。
+use crate::{AdminAuthConfig, AppState, build_router};
+use axum::{
+    body::Body,
+    http::{Request, StatusCode},
+};
+use base64::{Engine, engine::general_purpose::STANDARD};
+use http_body_util::BodyExt;
+use serde_json::{Value, json};
+use std::{path::Path, sync::Arc};
+use tower::ServiceExt;
+
+/// 取り込み先の一時ホームを持つ状態とルーター。
+struct Harness {
+    home: tempfile::TempDir,
+    state: Arc<AppState>,
+    app: axum::Router,
+}
+
+fn harness() -> Harness {
+    let home = tempfile::tempdir().unwrap();
+    let mut state = AppState::new(
+        kotoyose_domain::ConfigV2::default(),
+        None,
+        kotoyose_storage::StoragePool::memory(),
+        AdminAuthConfig::new("admin", Some("token".into())),
+        None,
+    );
+    Arc::get_mut(&mut state).unwrap().import_home = Some(home.path().to_owned());
+    let app = build_router(state.clone());
+    Harness { home, state, app }
+}
+
+fn post(path: &str, body: Value) -> Request<Body> {
+    Request::builder()
+        .method("POST")
+        .uri(format!("http://localhost{path}"))
+        .header(
+            "authorization",
+            format!("Basic {}", STANDARD.encode("admin:token")),
+        )
+        .header("origin", "http://localhost")
+        .header("x-kotoyose-admin", "1")
+        .header("content-type", "application/json")
+        .body(Body::from(body.to_string()))
+        .unwrap()
+}
+
+async fn call(app: &axum::Router, path: &str, body: Value) -> (StatusCode, Value) {
+    let response = app.clone().oneshot(post(path, body)).await.unwrap();
+    let status = response.status();
+    let bytes = response.into_body().collect().await.unwrap().to_bytes();
+    (
+        status,
+        serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+    )
+}
+
+/// 更新時刻を固定したセッションファイルを書く。
+fn write_session(path: &Path, session: &str, turns: &[(&str, &str)], seconds: u64) {
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let mut text = String::new();
+    for (prompt, stamp) in turns {
+        text.push_str(&json!({"type":"user","sessionId":session,"timestamp":stamp,"message":{"content":prompt}}).to_string());
+        text.push('\n');
+        text.push_str(&json!({"type":"assistant","timestamp":stamp,"message":{"model":"m","content":[{"type":"text","text":"reply"}]}}).to_string());
+        text.push('\n');
+    }
+    std::fs::write(path, text).unwrap();
+    let file = std::fs::File::options().write(true).open(path).unwrap();
+    file.set_times(
+        std::fs::FileTimes::new()
+            .set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(seconds)),
+    )
+    .unwrap();
+}
+
+fn claude(h: &Harness, name: &str) -> std::path::PathBuf {
+    h.home.path().join(".claude/projects/p").join(name)
+}
+
+const T1: &str = "2026-01-01T00:00:00Z";
+const T2: &str = "2026-03-01T00:00:00Z";
+
+#[tokio::test]
+async fn collecting_twice_imports_once_and_counts_unchanged_files() {
+    let h = harness();
+    write_session(&claude(&h, "a.jsonl"), "sa", &[("hello", T1)], 100);
+    let (status, first) = call(&h.app, "/admin/imports/collect", json!({})).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(first["imported"], 1);
+    assert_eq!(first["files_processed"], 1);
+    assert_eq!(first["files_remaining"], 0);
+    let (_, second) = call(&h.app, "/admin/imports/collect", json!({})).await;
+    assert_eq!(second["imported"], 0);
+    assert_eq!(second["files_processed"], 0);
+    assert_eq!(second["files_unchanged"], 1);
+    let detail = h
+        .state
+        .sessions
+        .get_session_detail("host:claude:sa", None, None, None)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(detail.interactions[0].source.as_deref(), Some("import"));
+    assert_eq!(detail.interactions[0].status, "completed");
+}
+
+#[tokio::test]
+async fn changed_file_is_read_again_and_only_new_turns_are_stored() {
+    let h = harness();
+    let path = claude(&h, "a.jsonl");
+    write_session(&path, "sa", &[("one", T1)], 100);
+    call(&h.app, "/admin/imports/collect", json!({})).await;
+    write_session(&path, "sa", &[("one", T1), ("two", T2)], 200);
+    let (_, again) = call(&h.app, "/admin/imports/collect", json!({})).await;
+    assert_eq!(again["imported"], 1);
+    assert_eq!(again["duplicates"], 1);
+    assert_eq!(again["files_unchanged"], 0);
+}
+
+#[tokio::test]
+async fn paging_reduces_files_remaining_to_zero() {
+    let h = harness();
+    for (index, name) in ["a", "b", "c"].iter().enumerate() {
+        write_session(
+            &claude(&h, &format!("{name}.jsonl")),
+            name,
+            &[(name, T1)],
+            100 + index as u64,
+        );
+    }
+    let mut remaining = Vec::new();
+    let mut imported = 0;
+    loop {
+        let (status, page) = call(&h.app, "/admin/imports/collect", json!({"max_files":1})).await;
+        assert_eq!(status, StatusCode::OK);
+        remaining.push(page["files_remaining"].as_u64().unwrap());
+        imported += page["imported"].as_u64().unwrap();
+        if page["files_remaining"] == 0 {
+            break;
+        }
+    }
+    assert_eq!(remaining, vec![2, 1, 0]);
+    assert_eq!(imported, 3);
+}
+
+#[tokio::test]
+async fn since_limits_turns_and_a_wider_range_later_still_reads_the_file() {
+    let h = harness();
+    write_session(
+        &claude(&h, "a.jsonl"),
+        "sa",
+        &[("old", T1), ("new", T2)],
+        1_790_000_000,
+    );
+    let (_, narrow) = call(
+        &h.app,
+        "/admin/imports/collect",
+        json!({"since":"2026-02-01T00:00:00Z"}),
+    )
+    .await;
+    assert_eq!(narrow["imported"], 1);
+    // 狭い範囲で処理したファイルは、全期間の要求では変更なしとして飛ばさない。
+    let (_, wide) = call(&h.app, "/admin/imports/collect", json!({})).await;
+    assert_eq!(wide["imported"], 1);
+    assert_eq!(wide["duplicates"], 1);
+    assert_eq!(wide["files_unchanged"], 0);
+    let (_, none) = call(
+        &h.app,
+        "/admin/imports/collect",
+        json!({"since":"2999-01-01T00:00:00Z"}),
+    )
+    .await;
+    assert_eq!(none["files_processed"], 0);
+}
+
+#[tokio::test]
+async fn secrets_are_redacted_before_storing() {
+    let h = harness();
+    write_session(
+        &claude(&h, "a.jsonl"),
+        "sa",
+        &[("use sk-secret123 now", T1)],
+        100,
+    );
+    call(&h.app, "/admin/imports/collect", json!({})).await;
+    let detail = h
+        .state
+        .sessions
+        .get_session_detail("host:claude:sa", None, None, None)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(!detail.interactions[0].prompt.contains("sk-secret123"));
+    assert!(detail.interactions[0].prompt.contains("[REDACTED]"));
+}
+
+#[tokio::test]
+async fn turns_stored_by_the_old_run_endpoint_are_duplicates() {
+    let h = harness();
+    write_session(&claude(&h, "a.jsonl"), "legacy", &[("hello", T1)], 100);
+    let id = h
+        .state
+        .sessions
+        .record_received(kotoyose_storage::InteractionRecord {
+            conversation_key: Some("legacy".into()),
+            runtime_session_id: Some("legacy".into()),
+            source: Some("import".into()),
+            prompt: "hello".into(),
+            received_at: T1.parse().unwrap(),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    h.state
+        .sessions
+        .record_completed(id, "reply", None, None)
+        .await
+        .unwrap();
+    let (_, result) = call(&h.app, "/admin/imports/collect", json!({})).await;
+    assert_eq!(result["imported"], 0);
+    assert_eq!(result["duplicates"], 1);
+}
+
+#[tokio::test]
+async fn sessions_kotoyose_ran_itself_are_not_imported_again() {
+    let h = harness();
+    write_session(&claude(&h, "a.jsonl"), "mine", &[("hello", T1)], 100);
+    h.state
+        .sessions
+        .record_received(kotoyose_storage::InteractionRecord {
+            conversation_key: Some("console-chat".into()),
+            runtime_session_id: Some("mine".into()),
+            source: Some("console".into()),
+            prompt: "hello".into(),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    let (_, result) = call(&h.app, "/admin/imports/collect", json!({})).await;
+    assert_eq!(result["imported"], 0);
+    assert_eq!(result["skipped_own"], 1);
+}
+
+#[tokio::test]
+async fn unreadable_file_is_reported_once_and_not_retried() {
+    let h = harness();
+    let bad = claude(&h, "bad.jsonl");
+    std::fs::create_dir_all(bad.parent().unwrap()).unwrap();
+    std::fs::write(&bad, "{not json\n").unwrap();
+    let (_, first) = call(&h.app, "/admin/imports/collect", json!({})).await;
+    assert_eq!(first["errors"].as_array().unwrap().len(), 1);
+    let error = &first["errors"][0];
+    assert_eq!(error["source"], "claude");
+    assert_eq!(error["message"], "could not be read");
+    assert!(
+        error["file"]
+            .as_str()
+            .unwrap()
+            .starts_with("~/.claude/projects/p/")
+    );
+    assert!(
+        !error["file"]
+            .as_str()
+            .unwrap()
+            .contains(h.home.path().to_str().unwrap())
+    );
+    let (_, second) = call(&h.app, "/admin/imports/collect", json!({})).await;
+    assert_eq!(second["errors"].as_array().unwrap().len(), 0);
+    assert_eq!(second["files_unchanged"], 1);
+}
+
+#[tokio::test]
+async fn a_second_collection_while_one_runs_gets_409() {
+    let h = harness();
+    let running = h.state.host_imports.running.try_lock().unwrap();
+    let (status, body) = call(&h.app, "/admin/imports/collect", json!({})).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(body["error"]["code"], "import_in_progress");
+    drop(running);
+    let (status, _) = call(&h.app, "/admin/imports/collect", json!({})).await;
+    assert_eq!(status, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn invalid_requests_are_rejected_and_missing_folders_are_skipped() {
+    let h = harness();
+    let (status, _) = call(
+        &h.app,
+        "/admin/imports/collect",
+        json!({"source_kind":"vim"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    let (status, _) = call(
+        &h.app,
+        "/admin/imports/collect",
+        json!({"since":"yesterday"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    let (status, empty) = call(
+        &h.app,
+        "/admin/imports/collect",
+        json!({"source_kind":"grok"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(empty["files_processed"], 0);
+    assert_eq!(empty["errors"].as_array().unwrap().len(), 0);
+}
+
+#[tokio::test]
+async fn running_the_import_on_a_folder_reads_every_session_and_is_idempotent() {
+    let h = harness();
+    write_session(
+        &claude(&h, "a.jsonl"),
+        "sa",
+        &[("hello sk-secret123", T1)],
+        100,
+    );
+    write_session(&claude(&h, "b.jsonl"), "sb", &[("world", T1)], 101);
+    let folder = h.home.path().join(".claude/projects");
+    let (status, first) = call(
+        &h.app,
+        "/admin/imports/run",
+        json!({"source_kind":"claude","path":folder}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(first["imported"], 2);
+    assert_eq!(first["files_processed"], 2);
+    let detail = h
+        .state
+        .sessions
+        .get_session_detail("host:claude:sa", None, None, None)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(!detail.interactions[0].prompt.contains("sk-secret123"));
+    let (_, again) = call(
+        &h.app,
+        "/admin/imports/run",
+        json!({"source_kind":"claude","path":claude(&h, "a.jsonl")}),
+    )
+    .await;
+    assert_eq!(again["imported"], 0);
+    assert_eq!(again["duplicates"], 1);
+    // 一括収集とも重複しない。
+    let (_, collected) = call(&h.app, "/admin/imports/collect", json!({})).await;
+    assert_eq!(collected["imported"], 0);
+}
+
+#[tokio::test]
+async fn run_accepts_cursor_and_grok_kinds_and_rejects_others() {
+    let h = harness();
+    let folder = h.home.path().join(".claude/projects");
+    std::fs::create_dir_all(&folder).unwrap();
+    for kind in ["cursor", "grok"] {
+        let (status, body) = call(
+            &h.app,
+            "/admin/imports/run",
+            json!({"source_kind":kind,"path":folder}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{kind}");
+        assert_eq!(body["files_processed"], 0);
+    }
+    let (status, _) = call(
+        &h.app,
+        "/admin/imports/run",
+        json!({"source_kind":"vim","path":folder}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+}

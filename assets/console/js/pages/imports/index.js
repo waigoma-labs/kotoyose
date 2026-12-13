@@ -1,61 +1,17 @@
-// Imports: bring past Claude Code / Codex sessions into the session history, from this host or a connected child.
+// Imports: bring past Claude Code / Codex / Cursor / Grok sessions into the session history, from this host or a connected child.
 
 import { api } from "../../core/api.js";
 import { el } from "../../core/dom.js";
 import { card } from "../../components/card.js";
-import { field, selectInput, textInput } from "../../components/form.js";
-import { pathField } from "../../components/path-picker.js";
 import { listRow } from "../../components/list.js";
 import { pageHeader } from "../../components/page.js";
 import { emptyState, errorState, loadingState } from "../../components/states.js";
-
-const SOURCES = { claude: "Claude Code", codex: "Codex" };
-
-function turns(count) {
-  const value = Number(count) || 0;
-  return `${value} ${value === 1 ? "turn" : "turns"}`;
-}
-
-/** A readable line for an import response, with the raw JSON kept one click away. */
-function resultSummary(data, describe) {
-  return el("div", { class: "result-summary", role: "status" },
-    el("p", { class: "success-note" }, describe(data)),
-    el("details", { class: "raw-details" },
-      el("summary", { class: "small muted" }, "Raw response"),
-      el("pre", { class: "raw-json mono small" }, JSON.stringify(data, null, 2))));
-}
-
-function failure(message) {
-  return el("p", { class: "error", role: "alert" }, message);
-}
+import { hostCollectSection } from "./host-collect.js";
+import { hostPathImportSection } from "./host-path-import.js";
+import { failure, resultSummary, turns } from "./result-view.js";
 
 function hostImportCard() {
-  const source = selectInput("claude", Object.entries(SOURCES).map(([value, label]) => ({ value, label })), { "aria-label": "Source" });
-  const path = textInput("", { required: true, "aria-label": "Path", placeholder: "~/.claude/projects/…" });
-  const result = el("div", { class: "result-slot" });
-  const submit = el("button", { class: "btn btn-primary", type: "submit" }, "Run import");
-  const form = el("form", { class: "form", onsubmit: async (event) => {
-    event.preventDefault();
-    if (submit.disabled) return;
-    submit.disabled = true;
-    result.replaceChildren();
-    try {
-      const data = await api.runImport({ path: path.value.trim(), source_kind: source.value });
-      result.replaceChildren(resultSummary(data, (body) => `Imported ${turns(body.imported)} from ${SOURCES[source.value]}.`),
-        el("a", { class: "small", href: "#/executions" }, "Open Executions"));
-    } catch (error) {
-      result.replaceChildren(failure(error.message));
-    } finally {
-      submit.disabled = false;
-    }
-  } },
-  field("Source", source),
-  pathField("Path", path, {
-    hint: el("span", { class: "hint" },
-      "A session file or folder under ~/.claude, ~/.codex, ~/.local/share/kotoyose, or a folder in KOTOYOSE_IMPORT_ROOTS."),
-  }),
-  el("div", { class: "form-actions" }, result, submit));
-  return card({ title: "Import from this host", body: form });
+  return card({ title: "This host", body: el("div", { class: "import-sections" }, hostCollectSection(), hostPathImportSection()) });
 }
 
 /** The child's row and, under it, the result of its last collection. */
@@ -105,7 +61,7 @@ export async function renderImports(main) {
   main.append(
     pageHeader({
       title: "Imports",
-      subtitle: "Bring past Claude Code and Codex sessions into the session history shown in Executions.",
+      subtitle: "Bring past Claude Code, Codex, Cursor and Grok sessions into the session history shown in Executions.",
     }),
     hostImportCard(),
     childrenSlot,

@@ -353,6 +353,27 @@ impl SessionRepository {
                 }))
         }
     }
+    /// この runtime session id が、Kotoyose 自身が実行した会話 (import / child 収集以外) のものか。
+    /// Host の CLI が `~/.codex/sessions` などへ残した記録を、再度取り込まないために使う。
+    pub async fn is_own_runtime_session(&self, session_id: &str) -> Result<bool> {
+        if let Some(pool) = self.pool.postgres() {
+            Ok(sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM kotoyose.interactions WHERE (runtime_session_id=$1 OR claude_session_id=$1) AND source IS DISTINCT FROM 'import' AND COALESCE(source,'') NOT LIKE 'child:%')")
+                .bind(session_id).fetch_one(pool).await?)
+        } else {
+            Ok(self
+                .memory
+                .lock()
+                .map_err(|_| StorageError::Lock)?
+                .interactions
+                .iter()
+                .any(|r| {
+                    (r.runtime_session_id.as_deref() == Some(session_id)
+                        || r.claude_session_id.as_deref() == Some(session_id))
+                        && r.source.as_deref() != Some("import")
+                        && !r.source.as_deref().unwrap_or("").starts_with("child:")
+                }))
+        }
+    }
     /// 新規リクエストを in_progress として記録する。request_id の重複はエラー。
     pub async fn record_received(&self, mut record: InteractionRecord) -> Result<i64> {
         record.status = "in_progress".into();

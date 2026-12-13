@@ -16,6 +16,7 @@ pub(crate) mod admin_sources;
 pub(crate) mod chat;
 pub(crate) mod children;
 pub(crate) mod folders;
+pub(crate) mod host_import;
 pub(crate) mod projects;
 pub(crate) mod sessions_continue;
 pub(crate) mod tags;

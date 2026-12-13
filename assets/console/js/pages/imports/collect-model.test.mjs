@@ -1,0 +1,43 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { addPage, collectBody, emptyTotals, errorLine, progressText, sinceFor, summaryText } from "./collect-model.js";
+
+const now = new Date("2026-12-14T00:00:00.000Z");
+
+test("a range maps to an RFC 3339 since, and All time to none", () => {
+  assert.equal(sinceFor("all", now), null);
+  assert.equal(sinceFor("unknown", now), null);
+  assert.equal(sinceFor("7", now), "2026-12-07T00:00:00.000Z");
+  assert.equal(sinceFor("30", now), "2026-11-14T00:00:00.000Z");
+  assert.equal(sinceFor("90", now), "2026-09-15T00:00:00.000Z");
+  assert.deepEqual(collectBody("all", "all", now), { source_kind: "all" });
+  assert.deepEqual(collectBody("codex", "7", now), { source_kind: "codex", since: "2026-12-07T00:00:00.000Z" });
+});
+
+test("page results add up and keep the latest remaining count", () => {
+  const first = addPage(emptyTotals(), { imported: 5, duplicates: 1, skipped_own: 2, files_processed: 100, files_remaining: 250, errors: [{ file: "~/a", message: "could not be read" }] });
+  const second = addPage(first, { imported: 3, files_processed: 100, files_remaining: 150 });
+  assert.deepEqual(second, { imported: 8, duplicates: 1, skippedOwn: 2, filesProcessed: 200, filesLeft: 150, errors: [{ file: "~/a", message: "could not be read" }] });
+  assert.deepEqual(emptyTotals().errors, [], "the empty totals are not shared");
+  assert.equal(addPage(emptyTotals(), null).imported, 0);
+});
+
+test("the progress line reads like the spec example", () => {
+  const totals = { ...emptyTotals(), imported: 1234, filesProcessed: 300, filesLeft: 2500 };
+  assert.equal(progressText(totals), "Imported 1,234 turns · 300 files done, 2,500 left");
+  assert.equal(progressText({ ...emptyTotals(), imported: 1, filesProcessed: 1, filesLeft: 0 }), "Imported 1 turn · 1 file done, 0 left");
+  assert.equal(progressText(emptyTotals()), "Imported 0 turns · 0 files done");
+});
+
+test("the summary adds the optional sentences only when they apply", () => {
+  assert.equal(summaryText({ ...emptyTotals(), imported: 10, filesProcessed: 4 }), "Imported 10 turns from 4 files.");
+  assert.equal(
+    summaryText({ ...emptyTotals(), imported: 1, filesProcessed: 1, duplicates: 3, skippedOwn: 1, errors: [{}, {}] }),
+    "Imported 1 turn from 1 file. 3 were already imported. 1 belonged to Kotoyose's own runs. 2 files could not be read.",
+  );
+  assert.equal(summaryText({ ...emptyTotals(), errors: [{}] }), "Imported 0 turns from 0 files. 1 file could not be read.");
+});
+
+test("an error line is file — message", () => {
+  assert.equal(errorLine({ file: "~/.codex/x.jsonl", message: "could not be read" }), "~/.codex/x.jsonl — could not be read");
+});

@@ -214,6 +214,7 @@ export const api = {
   deleteChild: (name, { purge = false } = {}) => request("DELETE", `/admin/children/${enc(name)}${purge ? "?purge=1" : ""}`),
   collectChildSessions: (name, body) => request("POST", `/admin/children/${enc(name)}/collect`, body),
   runImport: (body) => request("POST", "/admin/imports/run", body),
+  collectHostSessions: (body) => request("POST", "/admin/imports/collect", body),
   createApiKey: (name, client) => request("POST", "/admin/api-keys", { name, client }),
   deleteApiKey: (name) => request("DELETE", `/admin/api-keys/${enc(name)}`),
   interactions: (limit = 100, { includeSubagents = false } = {}) => {

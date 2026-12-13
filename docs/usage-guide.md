@@ -706,7 +706,16 @@ secret store は `KOTOYOSE_SECRETS_KEY` または `KOTOYOSE_MASTER_KEY_FILE` と
 実際の鍵や接続情報は公開ファイルに保存しません。
 
 Console の Imports から会話を取り込めます。
-`/admin/browse` と `/admin/imports/run` は allowed-roots を強制します。
+`/admin/browse`、`/admin/imports/run`、`/admin/imports/collect` は allowed-roots を強制します。
+`/admin/imports/collect` は引数のパスを受け取らず、この Host のホーム直下にある `~/.claude/projects`・`~/.codex/sessions`・`~/.cursor/chats`・`~/.grok/sessions` だけを読みます。
+
+「This host」の Collect は、これらのフォルダにある新しいターンをまとめて取り込みます。
+元のツールと期間 (All time・直近 7 / 30 / 90 日) を選べ、新しいファイルから 100 件ずつ処理して、残りがなくなるまで自動で続けます。
+途中で Stop を押すと、いまのページが終わった時点で止まります (サーバー側の処理は中断しません)。
+取り込み前に認証情報を伏せ、保存済みのターンと、Kotoyose 自身が実行した会話 (Host の CLI が上記フォルダに残した記録) は飛ばします。
+更新時刻とサイズが変わっていないファイルは、Host を再起動するまで再読込しません。読めなかったファイルは一覧に出し、同じファイルを繰り返し試しません。
+同時に走らせられる取り込みは 1 つで、2 つ目は 409 (`import_in_progress`) になります。
+「Import a file or folder」は、セッションファイル 1 つか、フォルダ内のすべてのセッション (Claude Code・Codex・Cursor・Grok) を取り込み、同じ重複除外と秘匿を行います。
 別モデルへの会話継続でも、元データのデータ利用方針と client scope を確認してください。
 
 ## 実行時の保護

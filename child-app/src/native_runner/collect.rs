@@ -2,10 +2,12 @@ use super::emit;
 use crate::{frame::Frame, runner::Event, state::Policy};
 use anyhow::{Context, Result, ensure};
 use chrono::{DateTime, Utc};
-use kotoyose_storage::importer::{self, ImportedTurn};
+use kotoyose_storage::importer::discover::{
+    CHILD_VISITED_LIMIT, SOURCES, discover, parse, redact_value,
+};
 use serde_json::{Value, json};
 use std::{
-    path::{Path, PathBuf},
+    path::Path,
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -13,12 +15,6 @@ use std::{
 };
 use tokio::sync::mpsc;
 
-const SOURCES: &[(&str, &str)] = &[
-    ("claude", ".claude/projects"),
-    ("codex", ".codex/sessions"),
-    ("cursor", ".cursor/chats"),
-    ("grok", ".grok/sessions"),
-];
 const MAX_BATCH: usize = 256 * 1024;
 
 struct Cancel(Arc<AtomicBool>);
@@ -80,9 +76,10 @@ pub(super) async fn run(
         let root = user_home.join(relative);
         let root_copy = root.clone();
         let stop = cancelled.clone();
-        let paths =
-            tokio::task::spawn_blocking(move || discover(&root_copy, source, &stop, max_files))
-                .await??;
+        let paths = tokio::task::spawn_blocking(move || {
+            discover(&root_copy, source, &stop, max_files, CHILD_VISITED_LIMIT)
+        })
+        .await??;
         for path in paths {
             if files_scanned >= max_files || turns_emitted >= max_turns {
                 break;
@@ -102,7 +99,7 @@ pub(super) async fn run(
             let stop = cancelled.clone();
             let parsed = tokio::task::spawn_blocking(move || {
                 ensure!(!stop.load(Ordering::Relaxed), "collection cancelled");
-                parse(source, &path)
+                Ok(parse(source, &path)?)
             })
             .await?;
             let turns = match parsed {
@@ -169,76 +166,6 @@ fn limit(payload: &Value, name: &str, default: usize, maximum: usize) -> Result<
         .min(maximum as u64) as usize)
 }
 
-fn discover(root: &Path, source: &str, stop: &AtomicBool, max: usize) -> Result<Vec<PathBuf>> {
-    if !root.exists() {
-        return Ok(vec![]);
-    }
-    for ancestor in root.ancestors() {
-        ensure!(
-            !std::fs::symlink_metadata(ancestor)?
-                .file_type()
-                .is_symlink(),
-            "symlinked session root refused"
-        );
-    }
-    let mut stack = vec![root.to_owned()];
-    let mut files = Vec::new();
-    let mut visited = 0;
-    while let Some(directory) = stack.pop() {
-        if stop.load(Ordering::Relaxed) {
-            break;
-        }
-        for entry in std::fs::read_dir(directory)? {
-            visited += 1;
-            ensure!(visited <= 20000, "session directory limit exceeded");
-            let entry = entry?;
-            let kind = entry.file_type()?;
-            if kind.is_dir() {
-                stack.push(entry.path());
-            } else if kind.is_file() {
-                let name = entry.file_name();
-                let name = name.to_string_lossy();
-                let matches = match source {
-                    "cursor" => name == "store.db",
-                    "grok" => name == "chat_history.jsonl",
-                    "codex" => name.ends_with(".jsonl") || name.ends_with(".jsonl.zst"),
-                    _ => name.ends_with(".jsonl"),
-                };
-                if matches {
-                    files.push(entry.path());
-                }
-            }
-        }
-    }
-    files.sort_by_cached_key(|p| {
-        (
-            std::cmp::Reverse(std::fs::metadata(p).and_then(|m| m.modified()).ok()),
-            p.clone(),
-        )
-    });
-    files.truncate(max);
-    Ok(files)
-}
-
-fn parse(source: &str, path: &Path) -> Result<Vec<ImportedTurn>> {
-    Ok(match source {
-        "claude" => importer::parse_claude(path)?,
-        "codex" => importer::parse_codex(path)?,
-        "cursor" => importer::parse_cursor(path)?,
-        "grok" => importer::parse_grok(path)?,
-        _ => unreachable!(),
-    })
-}
-
-fn redact_value(value: &mut Value) {
-    match value {
-        Value::String(text) => *text = importer::redact(text),
-        Value::Array(values) => values.iter_mut().for_each(redact_value),
-        Value::Object(values) => values.values_mut().for_each(redact_value),
-        _ => {}
-    }
-}
-
 #[cfg(test)]
 mod audit_tests {
     use super::*;
@@ -255,7 +182,14 @@ mod audit_tests {
             )
             .unwrap();
         }
-        let selected = discover(root, "claude", &AtomicBool::new(false), 2).unwrap();
+        let selected = discover(
+            root,
+            "claude",
+            &AtomicBool::new(false),
+            2,
+            CHILD_VISITED_LIMIT,
+        )
+        .unwrap();
         assert_eq!(selected, vec![root.join("z.jsonl"), root.join("m.jsonl")]);
     }
 }
