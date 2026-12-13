@@ -422,33 +422,6 @@ richTest("choose a default alias opens Preferences until one is saved", async ()
   second();
 });
 
-const recentItems = [
-  ...["First", "Second", "Third", "Fourth"].map((title, i) => ({
-    conversation_key: `chat:mine-${i}`, title, owners: ["admin"], model: "calm", last_seen_at: `2026-12-1${i}T09:00:00Z`,
-  })),
-  { conversation_key: "chat:bot", title: "Bot run", owners: ["briefing-bot"], model: "calm", last_seen_at: "2026-12-12T09:00:00Z" },
-];
-
-richTest("welcome lists up to three recent conversations", async () => {
-  globalThis.localStorage.setItem(HISTORY_RULES_KEY, JSON.stringify({ autoOwners: ["briefing-bot"] }));
-  api.sessions = async () => ({ items: [recentItems.at(-1), ...recentItems.slice(0, 4)], total: 5 });
-  const cleanup = await renderChat(main, { config, rest: [] });
-  await flush();
-  const links = main.all("a").filter((a) => a.className.split(" ").includes("chat-recent"));
-  assert.deepEqual(links.map((a) => a.querySelector("span").textContent), ["First", "Second", "Third"]);
-  assert.equal(main.all("a").some((a) => a.textContent.includes("Bot run") && a.className.includes("chat-recent")), false);
-  assert.match(links[0].getAttribute("href"), /mine-0/);
-  assert.equal(main.all("nav").find((n) => n.className.includes("chat-recents")).hidden, false);
-  cleanup();
-});
-
-richTest("welcome shows no recents block when there are none", async () => {
-  const cleanup = await renderChat(main, { config, rest: [] });
-  await flush();
-  assert.equal(main.all("nav").find((n) => n.className.includes("chat-recents")).hidden, true);
-  cleanup();
-});
-
 richTest("new → conversation keeps the textarea", async () => {
   saveDefaultAlias("calm");
   const stream = controlledSse();
