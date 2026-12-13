@@ -29,6 +29,8 @@
   min-height: 0;
   overflow: hidden;
 }
+/* The header answers to the chat column's own width (the side pane takes room from it), not to the window's. */
+.chat-stage { container: chatstage / inline-size; }
 
 .chat-sidebar-head { flex: none; flex-wrap: wrap; }
 
@@ -135,17 +137,29 @@
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   flex-shrink: 0;
 }
 
-.chat-header-left,
+/* One row always: the title gives way first (it ends in an ellipsis), the controls keep their size. */
+.chat-header-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1 1 0;
+  min-width: 0;
+  flex-wrap: nowrap;
+}
 .chat-header-right {
   display: flex;
   align-items: center;
   gap: 8px;
-  min-width: 0;
-  flex-wrap: wrap;
+  flex: none;
+  flex-wrap: nowrap;
+}
+/* Too little room for Executions, the cwd chips and Agents: the ... menu offers them (index.js uses the same 560px). */
+@container chatstage (max-width: 559px) {
+  .chat-header :is(.chat-header-settings, .chat-exec-link, .chat-agents-toggle) { display: none; }
 }
 
 .chat-title-wrap {
@@ -1733,7 +1747,7 @@ details.chat-tool-row > .chat-tool-summary:hover {
 .chat-focus-new { display: none; }
 .chat-header-menu[data-bare] { display: none; }
 
-/* List pane top: the view switch (and Details in the focus view) on the left, the gear and the drawer's close on the right. */
+/* List pane top: the view switch on the left, the gear and the drawer's close on the right. */
 .chat-sidebar .chat-sidebar-head { gap: 0; padding: 0 8px 4px; border-bottom: 0; align-items: center; }
 .chat-sidebar-top { flex: 1 0 100%; display: flex; min-width: 0; height: 52px; align-items: center; justify-content: space-between; }
 .chat-sidebar-controls, .chat-sidebar-end { display: flex; align-items: center; gap: 2px; }

@@ -99,6 +99,8 @@ async function runForkTurn(chat, rawText) {
     chat.sessionTitle = title;
     chat.sessionCustomTitle = null;
     chat.turns = [];
+    // The fork is a different conversation: the panels (Changes, Agents, the side pane) start over for it.
+    chat.resetPanels?.();
     chat.sessionEvents?.setTurns(chat.turns);
     chat.messagesEl.replaceChildren();
     replaceChatHash(key);

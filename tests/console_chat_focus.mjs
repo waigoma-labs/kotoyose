@@ -705,7 +705,7 @@ richTest("on a narrow console view the ... menu lists Executions, Agents and Foc
     const items = () => main.all("button").filter((b) => b.getAttribute("role") === "menuitem");
     assert.deepEqual(items().map((b) => b.textContent).slice(0, 3), ["Executions", "Agents", "Focus view"]);
     await items().find((b) => b.textContent === "Agents").fire("click");
-    assert.equal(byLabel("Toggle agents panel").getAttribute("aria-expanded"), "true", "the menu opens the agents drawer");
+    assert.equal(byLabel("Agents").getAttribute("aria-expanded"), "true", "the menu opens the agents drawer");
     await byLabel("Conversation actions").fire("click");
     await items().find((b) => b.textContent === "Focus view").fire("click");
     assert.notEqual(html.getAttribute("data-chat-focus"), null, "one tap to the focus view");
@@ -713,6 +713,23 @@ richTest("on a narrow console view the ... menu lists Executions, Agents and Foc
   } finally {
     globalThis.matchMedia = previous;
   }
+});
+
+richTest("a desktop chat column squeezed under 560px moves Executions and Agents into the ... menu, without the view switch", async () => {
+  const cleanup = await renderChat(main, { config, rest: [KEY] });
+  await flush();
+  await headerRadio("console").fire("click");
+  const stage = main.all("section").find((s) => s.className.includes("chat-stage"));
+  const items = () => main.all("button").filter((b) => b.getAttribute("role") === "menuitem").map((b) => b.textContent);
+  stage.getBoundingClientRect = () => ({ width: 700 });
+  await byLabel("Conversation actions").fire("click");
+  assert.ok(!items().includes("Agents"), "room enough: the buttons stay in the header");
+  await byLabel("Conversation actions").fire("click");
+  stage.getBoundingClientRect = () => ({ width: 520 });
+  await byLabel("Conversation actions").fire("click");
+  assert.deepEqual(items().slice(0, 2), ["Executions", "Agents"]);
+  assert.ok(!items().includes("Focus view"), "the view switch is in the list pane on a desktop");
+  cleanup();
 });
 
 const narrow = async (run) => {
@@ -740,10 +757,10 @@ richTest("closing the agents drawer opened from the ... menu returns focus to th
   const trigger = byLabel("Conversation actions");
   await trigger.fire("click");
   await menuItems().find((b) => b.textContent === "Agents").fire("click");
-  assert.equal(byLabel("Toggle agents panel").getAttribute("aria-expanded"), "true");
+  assert.equal(byLabel("Agents").getAttribute("aria-expanded"), "true");
   await trigger.fire("click");
   await menuItems().find((b) => b.textContent === "Agents").fire("click");
-  assert.equal(byLabel("Toggle agents panel").getAttribute("aria-expanded"), "false");
+  assert.equal(byLabel("Agents").getAttribute("aria-expanded"), "false");
   assert.equal(document.activeElement, trigger, "not the hidden Agents button");
   cleanup();
 }));

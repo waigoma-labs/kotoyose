@@ -1,10 +1,11 @@
 // Agents panel of the side pane: delegated child agents, approvals and stop. Where it shows (and the drawer on a phone)
-// belongs to side-pane.js; this module only draws the list and tells its owner when an approval first appears.
+// belongs to side-pane.js and the header's Agents button to agents-toggle.js; this module only draws the list and tells
+// its owner when an approval first appears.
 
 import { dot, statusChip } from "../../components/badge.js";
 import { el, preservingFocus } from "../../core/dom.js";
 import { chatHref } from "../executions/routes.js";
-import { agentRows, launcherSummary, panelBadge, shouldAutoOpen, wakeNotice } from "./agents-model.js";
+import { agentRows, launcherSummary, panelBadge, shouldAutoOpen, summaryFromPayload, wakeNotice } from "./agents-model.js";
 import { buildApprovalCard } from "./timeline.js";
 
 const STATE_META = Object.freeze({
@@ -15,20 +16,7 @@ const STATE_META = Object.freeze({
   cancelled: Object.freeze({ tone: "", label: "Cancelled" }),
 });
 
-function fallbackSummaryFromPayload(payload) {
-  const agents = Array.isArray(payload?.agents) ? payload.agents : [];
-  let running = 0;
-  let approvals = 0;
-  for (const agent of agents) {
-    if (agent?.status === "running") {
-      running += 1;
-      if (Array.isArray(agent.approvals)) approvals += agent.approvals.length;
-    }
-  }
-  return { running, approvals };
-}
-
-export function mountAgentsPanel({ onCancelAgent, onDecideApproval, onToggle, onApprovalNeeded } = {}) {
+export function mountAgentsPanel({ onCancelAgent, onDecideApproval, onApprovalNeeded } = {}) {
   let currentKey = null;
   let currentPayload = null;
   let currentSummary = null;
@@ -38,35 +26,16 @@ export function mountAgentsPanel({ onCancelAgent, onDecideApproval, onToggle, on
   const stoppingIds = new Set();
   const cancelErrors = new Map();
 
-  const countBadge = el("span", { class: "chat-agents-count mono", hidden: true });
-  const toggle = el("button", {
-    type: "button",
-    class: "btn btn-sm chat-agents-toggle",
-    "aria-controls": "chat-side-pane",
-    "aria-expanded": "false",
-    "aria-label": "Toggle agents panel",
-    onclick: () => onToggle?.(toggle),
-  }, "Agents", countBadge);
-
   const body = el("div", { class: "chat-agents-body" });
   // The summary poll and the conversation poll run in parallel, so the open conversation's
   // approval count is the larger of the two; a stale summary must not hide a new approval.
   function effectiveSummary() {
-    const fallback = fallbackSummaryFromPayload(currentPayload);
+    const fallback = summaryFromPayload(currentPayload);
     const summaryApprovals = Number(currentSummary?.approvals) || 0;
     return {
       running: currentSummary?.running ?? fallback.running,
       approvals: Math.max(summaryApprovals, fallback.approvals),
     };
-  }
-
-  function renderBadge() {
-    const badge = panelBadge(effectiveSummary());
-    countBadge.textContent = badge.count > 0 ? String(badge.count) : "";
-    countBadge.hidden = badge.count <= 0;
-    toggle.className = badge.tone === "attention"
-      ? "btn btn-sm chat-agents-toggle is-attention"
-      : "btn btn-sm chat-agents-toggle";
   }
 
   function buildAgentItem(row) {
@@ -171,7 +140,6 @@ export function mountAgentsPanel({ onCancelAgent, onDecideApproval, onToggle, on
 
   function updateSummary(summaryEntry) {
     currentSummary = summaryEntry || null;
-    renderBadge();
   }
 
   function updateConversation(key, payload) {
@@ -187,7 +155,6 @@ export function mountAgentsPanel({ onCancelAgent, onDecideApproval, onToggle, on
     const nextApprovals = effectiveSummary().approvals;
     if (shouldAutoOpen(prevApprovals, nextApprovals)) onApprovalNeeded?.();
     prevApprovals = nextApprovals;
-    renderBadge();
     renderBody();
   }
 
@@ -200,7 +167,6 @@ export function mountAgentsPanel({ onCancelAgent, onDecideApproval, onToggle, on
     approvalCards.clear();
     stoppingIds.clear();
     cancelErrors.clear();
-    renderBadge();
     renderBody();
   }
 
@@ -208,12 +174,9 @@ export function mountAgentsPanel({ onCancelAgent, onDecideApproval, onToggle, on
 
   return {
     node: body,
-    toggle,
     updateSummary,
     updateConversation,
     reset,
-    /** The header button's aria-expanded: whether the side pane is showing this panel. */
-    setShowing: (showing) => toggle.setAttribute("aria-expanded", String(Boolean(showing))),
     badge: () => panelBadge(effectiveSummary()),
     summary: () => launcherSummary(effectiveSummary()),
   };

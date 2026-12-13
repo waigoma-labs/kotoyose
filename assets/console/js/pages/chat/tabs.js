@@ -50,14 +50,13 @@ const KEY_OFFSET = Object.freeze({
  */
 export function mountTabs(chat, { panels, storage = createTabStorage(), onChange = null }) {
   let currentTab = DEFAULT_CHAT_TAB;
-  const effectiveTab = () => currentTab;
   const tabButtons = new Map();
   const panelNodes = new Map();
 
   function applySelection(tabId) {
     currentTab = isValidTab(tabId) ? tabId : DEFAULT_CHAT_TAB;
     for (const tab of CHAT_TABS) {
-      const selected = tab.id === effectiveTab();
+      const selected = tab.id === currentTab;
       const btn = tabButtons.get(tab.id);
       const panel = panelNodes.get(tab.id);
       if (btn) {
@@ -136,7 +135,7 @@ export function mountTabs(chat, { panels, storage = createTabStorage(), onChange
   return {
     tablist,
     panelsWrap,
-    activeTab: effectiveTab,
+    activeTab: () => currentTab,
     select: selectTab,
     restore(conversationKey) {
       applySelection(storage.load(conversationKey));

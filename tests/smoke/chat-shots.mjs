@@ -243,13 +243,30 @@ try {
         }));
       }, selectors);
       const report = await measure({ header: ".chat-header button, .chat-header a", bottom: "" });
+      // The pane drawer: the launcher, then Agents and Changes (first file open), every button and link in each.
+      await page.waitForTimeout(300);
+      if (await page.locator(".chat-side-pane[data-drawer-open]").count() === 0) {
+        await page.getByRole("button", { name: /^Side panel/ }).click();
+      }
+      await page.locator(".chat-side-pane[data-drawer-open]").waitFor();
+      const inPane = ".chat-side-pane[data-drawer-open] :is(button, a)";
+      const toLauncher = async () => {
+        const back = page.getByRole("button", { name: "All panels" });
+        if (await back.isVisible()) await back.click();
+      };
+      await toLauncher();
+      Object.assign(report, await measure({ paneLauncher: inPane }));
+      await page.locator('.chat-side-row[data-panel="agents"]').click();
+      await page.locator(".chat-agent-row").first().waitFor();
+      Object.assign(report, await measure({ paneAgents: inPane }));
+      await toLauncher();
+      await page.locator('.chat-side-row[data-panel="changes"]').click();
+      await page.locator(".chat-change-row").first().click();
+      Object.assign(report, await measure({ paneChanges: inPane }));
+      await page.keyboard.press("Escape");
       await page.getByRole("button", { name: "Chats", exact: true }).click();
       await page.locator(".chat-sidebar[data-drawer-open]").waitFor();
       Object.assign(report, await measure({ drawer: ".chat-sidebar[data-drawer-open] button" }));
-      await page.keyboard.press("Escape");
-      await page.getByRole("button", { name: /^Side panel/ }).click();
-      await page.locator(".chat-side-pane[data-drawer-open]").waitFor();
-      Object.assign(report, await measure({ pane: ".chat-side-pane[data-drawer-open] button" }));
       console.log(JSON.stringify(report));
     });
   }

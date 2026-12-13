@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   agentRows,
+  agentsButtonLabel,
+  summaryFromPayload,
   panelBadge,
   shouldAutoOpen,
   wakeAction,
@@ -206,4 +208,17 @@ test("launcherSummary names the running count and the approval state, or nothing
   assert.deepEqual(launcherSummary({ running: 2, approvals: 0 }), { parts: [{ text: "2 running", tone: "" }] });
   assert.deepEqual(launcherSummary({ running: 1, approvals: 1 }),
     { parts: [{ text: "1 running", tone: "" }, { text: "needs approval", tone: "warning" }] });
+});
+
+test("summaryFromPayload counts running agents and their approvals, ignoring finished ones", () => {
+  assert.deepEqual(summaryFromPayload({ agents: [
+    { status: "running", approvals: [{}, {}] }, { status: "running" }, { status: "completed", approvals: [{}] },
+  ] }), { running: 2, approvals: 2 });
+  assert.deepEqual(summaryFromPayload(null), { running: 0, approvals: 0 });
+});
+
+test("the Agents button's name carries its count and approval state", () => {
+  assert.equal(agentsButtonLabel({ count: 0, tone: "neutral" }), "Agents");
+  assert.equal(agentsButtonLabel({ count: 2, tone: "neutral" }), "Agents (2 running)");
+  assert.equal(agentsButtonLabel({ count: 1, tone: "attention" }), "Agents (1 running, needs approval)");
 });

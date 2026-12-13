@@ -8,6 +8,9 @@ test("the pane is at least 280px, at most 60% of the room, and the chat keeps 36
   assert.deepEqual(widthBounds(1000), { min: 280, max: 600 });
   assert.deepEqual(widthBounds(800), { min: 280, max: 440 }, "800 - 360 is tighter than 60%");
   assert.deepEqual(widthBounds(600), { min: 280, max: 280 }, "too narrow: the minimum wins, never below it");
+  assert.deepEqual(widthBounds(0), { min: 280, max: Infinity }, "no room known: no upper limit, not a huge number");
+  assert.equal(widthForKey("End", 400, 0), null, "End has no limit to go to while the room is unknown");
+  assert.equal(clampWidth(900, 0), 900, "an unknown room never shrinks the chosen width");
   assert.equal(clampWidth(100, 1000), 280);
   assert.equal(clampWidth(900, 1000), 600);
   assert.equal(clampWidth(412.4, 1000), 412);
@@ -43,6 +46,8 @@ test("width, open state and panel are saved; a panel belongs to its conversation
   assert.equal(saved.loadPanel("chat:one"), "agents");
   assert.equal(saved.loadPanel("chat:two"), null);
   assert.equal(saved.loadPanel(null), null);
+  saved.savePanel("agents", null);
+  assert.equal(saved.loadPanel(null), null, "a new chat has no key, so a panel is never restored for it");
   storage.setItem(SIDE_PANE_KEYS.panel, "not json");
   assert.equal(saved.loadPanel("chat:one"), null);
 });

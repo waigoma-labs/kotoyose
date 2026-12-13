@@ -240,7 +240,7 @@ export function mountComposer(chat) {
     }
     return saved;
   };
-  // The ring opens the Context tab; the page root wires `chat.openContext` (Details in focus, the tab in the console).
+  // The ring opens the Context tab; the page root wires `chat.openContext` (the Context tab, in both views).
   const meter = mountContextMeter(() => chat.openContext?.());
   chat.updateContextMeter = (context) => meter.update(context, { show: Boolean(chat.conversationKey) });
   const { top, row } = mountSelectionRow(chat, choose, {

@@ -100,7 +100,7 @@
 .chat-side-row-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .chat-side-row-count { display: inline-flex; flex: none; gap: 8px; color: var(--fx-3); font-size: 12px; }
 .chat-side-row-count .is-add, .chat-change-stats .is-add { color: var(--positive); }
-.chat-side-row-count .is-remove, .chat-change-stats .is-remove { color: var(--negative); }
+.chat-side-row-count .is-remove, .chat-change-stats .is-remove { color: var(--negative-text); }
 .chat-side-row-count .is-warning { color: var(--warning); }
 
 /* The opener in the header: the shared quiet icon button, with a dot while agents wait for approval. */
@@ -159,6 +159,28 @@
 .chat-change-diffs .diff-view { min-width: 0; margin-bottom: 6px; }
 .chat-change-diffs .diff-head { display: none; }
 
+/* Agents inside the pane: flat rows split by hairlines, and one quiet look for Open and Stop (no cards inside the card). */
+.chat-side-pane .chat-agents-body { padding: 4px 8px 12px; gap: 8px; }
+.chat-side-pane .chat-agents-list { gap: 0; }
+.chat-side-pane .chat-agent-row {
+  padding: 12px 6px;
+  border: 0;
+  border-bottom: 1px solid var(--hairline-soft);
+  border-radius: 0;
+  background: transparent;
+}
+.chat-side-pane .chat-agent-row:last-child { border-bottom: 0; }
+.chat-side-pane :is(.chat-agent-open, .chat-agent-stop) {
+  border-color: transparent;
+  background: transparent;
+  color: var(--fx-2);
+  box-shadow: none;
+}
+.chat-side-pane :is(.chat-agent-open, .chat-agent-stop):hover:not(:disabled) { background: var(--fx-hover); color: var(--fx-1); }
+.chat-side-pane .chat-agent-stop:hover:not(:disabled) { color: var(--negative-text); }
+.chat-side-pane .chat-approval { border: 0; border-radius: 8px; }
+.chat-side-pane .chat-agents-empty { margin: 16px 10px; text-align: left; }
+
 @media (max-width: 900px) {
   .chat-side-pane { max-height: 300px; }
   .chat-side-handle { display: none; }
@@ -178,4 +200,6 @@
   .chat-side-head { height: 56px; }
   .chat-side-row, .chat-change-row { min-height: 44px; height: auto; }
   .chat-side-row { height: 44px; }
+  /* Open, Stop, Allow, Reject: every button in the pane is a full tap target. */
+  .chat-side-pane :is(.btn, a.btn) { min-width: 44px; min-height: 44px; height: auto; display: inline-flex; align-items: center; justify-content: center; }
 }

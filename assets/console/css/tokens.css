@@ -20,6 +20,8 @@
   --positive: #4cc38a;
   --warning: #e5a54b;
   --negative: #e5484d;
+  /* The same red for small text on raised surfaces (row highlights, diff stats): 4.5:1 and up where --negative is 3.8:1. */
+  --negative-text: #f2777b;
   --font-ui: "Noto Sans JP", system-ui, sans-serif;
   --font-mono: "Geist Mono", ui-monospace, monospace;
   --tag-1-bg: rgba(63,185,166,0.16);
