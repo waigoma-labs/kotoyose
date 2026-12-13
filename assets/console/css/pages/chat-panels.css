@@ -128,6 +128,10 @@
   .chat-traj.has-inspector { grid-template-columns: 1fr; }
   .chat-traj-inspector { border-left: 0; border-top: 1px solid var(--hairline-soft); max-height: 50vh; }
 }
+.chat-tabs[hidden] { display: none; }
+@media (max-width: 640px) {
+  .chat-tab { min-height: 44px; }
+}
 @media (max-width: 540px) {
   .chat-tab { padding: 8px 10px; font-size: 12px; }
   .chat-traj-cols { grid-template-columns: 96px minmax(0, 1fr); }
@@ -405,10 +409,6 @@
 .chat-agents-toggle.is-attention .chat-agents-count {
   border-color: color-mix(in srgb, var(--warning) 45%, transparent);
   color: var(--warning);
-}
-.chat-agents-head {
-  flex: none;
-  align-items: center;
 }
 .chat-agents-body {
   flex: 1;

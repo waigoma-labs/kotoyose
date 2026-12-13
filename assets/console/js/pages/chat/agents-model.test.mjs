@@ -198,3 +198,12 @@ test("wakeNotice shows why the conversation was not woken", () => {
   const errorMsg = wakeNotice({ chain: { count: 1, limit: 30, stopped: false }, wake_error: "Alias not found" });
   assert.ok(errorMsg && errorMsg.includes("Alias not found"), errorMsg);
 });
+
+test("launcherSummary names the running count and the approval state, or nothing", async () => {
+  const { launcherSummary } = await import("./agents-model.js");
+  assert.equal(launcherSummary({ running: 0, approvals: 0 }), null);
+  assert.equal(launcherSummary(null), null);
+  assert.deepEqual(launcherSummary({ running: 2, approvals: 0 }), { parts: [{ text: "2 running", tone: "" }] });
+  assert.deepEqual(launcherSummary({ running: 1, approvals: 1 }),
+    { parts: [{ text: "1 running", tone: "" }, { text: "needs approval", tone: "warning" }] });
+});

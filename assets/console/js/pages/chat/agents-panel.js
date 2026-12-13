@@ -1,12 +1,11 @@
-// チャット右パネル (Agents): 委譲中の子エージェント一覧・承認操作・停止操作・開閉状態を管理する。
+// Agents panel of the side pane: delegated child agents, approvals and stop. Where it shows (and the drawer on a phone)
+// belongs to side-pane.js; this module only draws the list and tells its owner when an approval first appears.
 
 import { dot, statusChip } from "../../components/badge.js";
 import { el, preservingFocus } from "../../core/dom.js";
 import { chatHref } from "../executions/routes.js";
-import { agentRows, panelBadge, shouldAutoOpen, wakeNotice } from "./agents-model.js";
+import { agentRows, launcherSummary, panelBadge, shouldAutoOpen, wakeNotice } from "./agents-model.js";
 import { buildApprovalCard } from "./timeline.js";
-
-const STORAGE_KEY = "kotoyose.chat.agentsPanel";
 
 const STATE_META = Object.freeze({
   running: Object.freeze({ tone: "ring-positive", label: "Running" }),
@@ -15,22 +14,6 @@ const STATE_META = Object.freeze({
   failed: Object.freeze({ tone: "negative", label: "Failed" }),
   cancelled: Object.freeze({ tone: "", label: "Cancelled" }),
 });
-
-function readStoredState() {
-  try {
-    return globalThis.localStorage?.getItem(STORAGE_KEY) ?? null;
-  } catch {
-    return null;
-  }
-}
-
-function writeStoredState(open) {
-  try {
-    globalThis.localStorage?.setItem(STORAGE_KEY, open ? "open" : "closed");
-  } catch {
-    // プライベートブラウズ等の保存失敗は無視する。
-  }
-}
 
 function fallbackSummaryFromPayload(payload) {
   const agents = Array.isArray(payload?.agents) ? payload.agents : [];
@@ -45,18 +28,13 @@ function fallbackSummaryFromPayload(payload) {
   return { running, approvals };
 }
 
-export function mountAgentsPanel({ onCancelAgent, onDecideApproval } = {}) {
-  const viewport = globalThis.window;
-  let layoutEl = null;
-  let open = false;
+export function mountAgentsPanel({ onCancelAgent, onDecideApproval, onToggle, onApprovalNeeded } = {}) {
   let currentKey = null;
   let currentPayload = null;
   let currentSummary = null;
   let prevApprovals = 0;
   let lastRenderSignature = null;
-  const background = [];
   const approvalCards = new Map();
-  let returnFocusTo = null;
   const stoppingIds = new Set();
   const cancelErrors = new Map();
 
@@ -64,109 +42,13 @@ export function mountAgentsPanel({ onCancelAgent, onDecideApproval } = {}) {
   const toggle = el("button", {
     type: "button",
     class: "btn btn-sm chat-agents-toggle",
-    "aria-controls": "chat-agents-panel",
+    "aria-controls": "chat-side-pane",
     "aria-expanded": "false",
     "aria-label": "Toggle agents panel",
-    onclick: () => setOpen(!open, { persist: true, restoreFocus: open }),
+    onclick: () => onToggle?.(toggle),
   }, "Agents", countBadge);
 
-  const closeButton = el("button", {
-    type: "button",
-    class: "btn btn-sm chat-drawer-toggle",
-    onclick: () => setOpen(false, { persist: true, restoreFocus: true }),
-  }, "Close");
-
-  const backdrop = el("div", {
-    class: "chat-drawer-backdrop chat-agents-backdrop",
-    hidden: true,
-    "aria-hidden": "true",
-    onclick: () => setOpen(false, { persist: true, restoreFocus: true }),
-  });
-
   const body = el("div", { class: "chat-agents-body" });
-  const panel = el("aside", {
-    id: "chat-agents-panel",
-    class: "card chat-agents-panel",
-    "aria-label": "Agents",
-    hidden: true,
-  },
-    el("div", { class: "card-head chat-agents-head" },
-      el("h2", { class: "card-title" }, "Agents"),
-      closeButton),
-    body);
-
-  function isNarrowViewport() {
-    if (typeof viewport?.matchMedia === "function") {
-      return Boolean(viewport.matchMedia("(max-width: 640px)")?.matches);
-    }
-    if (typeof viewport?.getComputedStyle === "function") {
-      const display = viewport.getComputedStyle(closeButton)?.display;
-      if (display) return display !== "none";
-    }
-    return false;
-  }
-
-  function blockBackground() {
-    for (let node = panel; node && node !== document.body && node.parentElement; node = node.parentElement) {
-      for (const sibling of node.parentElement.children) {
-        if (sibling === node || sibling === backdrop || sibling.inert) continue;
-        sibling.inert = true;
-        background.push(sibling);
-      }
-    }
-  }
-
-  function restoreBackground() {
-    for (const node of background.splice(0)) node.inert = false;
-  }
-
-  function syncViewportState({ focusDrawer = false } = {}) {
-    const narrow = isNarrowViewport();
-    if (open && narrow) {
-      backdrop.hidden = false;
-      blockBackground();
-      if (focusDrawer) closeButton.focus();
-    } else {
-      backdrop.hidden = true;
-      restoreBackground();
-    }
-  }
-
-  function setOpen(next, { persist = false, autoOpened = false, restoreFocus = false } = {}) {
-    open = Boolean(next);
-    if (persist) writeStoredState(open);
-
-    if (open) {
-      layoutEl?.setAttribute("data-agents-open", "");
-      panel.hidden = false;
-      panel.setAttribute("data-drawer-open", "");
-    } else {
-      layoutEl?.removeAttribute("data-agents-open");
-      panel.hidden = true;
-      panel.removeAttribute("data-drawer-open");
-    }
-    toggle.setAttribute("aria-expanded", String(open));
-    syncViewportState({ focusDrawer: open && !autoOpened });
-    if (!open && restoreFocus) {
-      // The toggle can be hidden (phone console); then focus goes back to whatever opened the drawer.
-      const target = returnFocusTo?.isConnected ? returnFocusTo : toggle;
-      returnFocusTo = null;
-      target.focus();
-    }
-  }
-
-  // The resize listener lives for the whole mount so a desktop-to-narrow change while open still shows the drawer.
-  function onViewportChange() {
-    syncViewportState({ focusDrawer: false });
-  }
-
-  function onKeydown(event) {
-    if (event.key !== "Escape" || event.defaultPrevented || !open || !isNarrowViewport()) return;
-    if (event.target?.closest?.("dialog")) return;
-    event.preventDefault();
-    setOpen(false, { persist: true, restoreFocus: true });
-  }
-
   // The summary poll and the conversation poll run in parallel, so the open conversation's
   // approval count is the larger of the two; a stale summary must not hide a new approval.
   function effectiveSummary() {
@@ -303,9 +185,7 @@ export function mountAgentsPanel({ onCancelAgent, onDecideApproval } = {}) {
     }
     currentPayload = payload || null;
     const nextApprovals = effectiveSummary().approvals;
-    if (shouldAutoOpen(prevApprovals, nextApprovals) && !open) {
-      setOpen(true, { persist: false, autoOpened: true });
-    }
+    if (shouldAutoOpen(prevApprovals, nextApprovals)) onApprovalNeeded?.();
     prevApprovals = nextApprovals;
     renderBadge();
     renderBody();
@@ -324,40 +204,17 @@ export function mountAgentsPanel({ onCancelAgent, onDecideApproval } = {}) {
     renderBody();
   }
 
-  function bindLayout(layout) {
-    layoutEl = layout;
-    if (!isNarrowViewport() && readStoredState() === "open") {
-      setOpen(true, { persist: false, autoOpened: true });
-    } else {
-      setOpen(false, { persist: false });
-    }
-    document.addEventListener("keydown", onKeydown);
-    viewport?.addEventListener?.("resize", onViewportChange);
-    renderBadge();
-    renderBody();
-  }
-
-  function cleanup() {
-    restoreBackground();
-    viewport?.removeEventListener?.("resize", onViewportChange);
-    document.removeEventListener("keydown", onKeydown);
-  }
+  renderBody();
 
   return {
-    node: panel,
+    node: body,
     toggle,
-    backdrop,
-    bindLayout,
     updateSummary,
     updateConversation,
     reset,
-    cleanup,
-    isOpen: () => open,
-    // `focusTarget` takes the focus when the drawer closes again (the opener, if it is not the hidden toggle).
-    toggleOpen: (focusTarget = null) => {
-      if (!open) returnFocusTo = focusTarget;
-      setOpen(!open, { persist: true, restoreFocus: open });
-    },
+    /** The header button's aria-expanded: whether the side pane is showing this panel. */
+    setShowing: (showing) => toggle.setAttribute("aria-expanded", String(Boolean(showing))),
     badge: () => panelBadge(effectiveSummary()),
+    summary: () => launcherSummary(effectiveSummary()),
   };
 }

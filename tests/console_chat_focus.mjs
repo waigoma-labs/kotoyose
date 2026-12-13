@@ -182,58 +182,80 @@ test("focus defaults to off when storage throws", async () => {
   cleanup();
 });
 
-test("details toggle", async () => {
+const tabButtons = () => main.all("button").filter((b) => b.getAttribute("role") === "tab");
+const selectedTab = () => tabButtons().find((b) => b.getAttribute("aria-selected") === "true").textContent;
+const tablist = () => main.all("div").find((d) => d.getAttribute("role") === "tablist");
+
+test("the focus view always shows the tabs of a conversation, in the header after the title and the menu", async () => {
   reset("1");
   const cleanup = await renderChat(main, { config, rest: [KEY] });
   await flush();
+  const header = main.all("header").find((h) => h.className.includes("chat-header"));
+  assert.equal(tablist().hidden, false);
+  assert.equal(tablist().parent, header, "the tab list is a child of the header row");
+  const order = header.children.map((child) => child.className.split(" ").find((name) => name.startsWith("chat-header-") || name === "chat-tabs"));
+  assert.deepEqual(order, ["chat-header-left", "chat-tabs", "chat-header-right"], "after the title and the ... menu, before the right controls");
+  assert.deepEqual(tabButtons().map((b) => b.textContent), ["Chat", "Trajectory", "Context"]);
+  assert.equal(main.all("button").some((b) => b.getAttribute("aria-label") === "Details"), false, "there is no Details toggle any more");
+  await tabButtons().find((b) => b.textContent === "Trajectory").fire("click");
+  assert.equal(selectedTab(), "Trajectory");
+  assert.equal(main.all("div").find((d) => d.getAttribute("id") === "chat-panel-trajectory").hidden, false);
+  // The console view puts the same tab list under the header again.
+  await headerRadio("console").fire("click");
   const stage = main.all("section").find((s) => s.className.includes("chat-stage"));
-  const details = button(main, "chat-details-toggle");
-  assert.equal(details.getAttribute("aria-expanded"), "false");
-  const controlled = details.getAttribute("aria-controls");
-  assert.ok(controlled && main.all("div").some((d) => d.getAttribute("id") === controlled), "aria-controls points at the tab list");
-  assert.equal(stage.getAttribute("data-details"), null);
-  await details.fire("click");
-  assert.equal(stage.getAttribute("data-details"), "");
-  assert.equal(details.getAttribute("aria-expanded"), "true");
-  await main.all("button").find((b) => b.getAttribute("role") === "tab" && b.textContent === "Trajectory").fire("click");
-  assert.equal(main.all("button").find((b) => b.getAttribute("role") === "tab" && b.getAttribute("aria-selected") === "true").textContent, "Trajectory");
-  await details.fire("click");
-  assert.equal(stage.getAttribute("data-details"), null);
-  assert.equal(details.getAttribute("aria-expanded"), "false");
-  assert.equal(main.all("button").find((b) => b.getAttribute("role") === "tab" && b.getAttribute("aria-selected") === "true").textContent, "Chat");
+  assert.equal(tablist().parent, stage);
+  assert.equal(stage.children.indexOf(tablist()), stage.children.indexOf(header) + 1);
   cleanup();
+});
+
+test("a new chat has no tabs in the focus view, and they come with the conversation", async () => {
+  reset("1");
+  const cleanup = await renderChat(main, { config, rest: [] });
+  await flush();
+  assert.equal(tablist().hidden, true, "nothing to switch between yet");
+  cleanup();
+  main.replaceChildren();
+  const cleanupOpen = await renderChat(main, { config, rest: [KEY] });
+  await flush();
+  assert.equal(tablist().hidden, false);
+  await tabButtons().find((b) => b.textContent === "Context").fire("click");
+  await main.all("button").find((b) => b.className.includes("chat-focus-action") && b.textContent === "New chat").fire("click");
+  await flush();
+  assert.equal(tablist().hidden, true, "New chat hides them again");
+  assert.equal(selectedTab(), "Chat", "and starts on the Chat tab");
+  cleanupOpen();
+});
+
+test("the context ring selects the Context tab in the focus view and the console view", async () => {
+  for (const stored of ["1", undefined]) {
+    reset(stored);
+    const cleanup = await renderChat(main, { config, rest: [KEY] });
+    await flush();
+    const meter = main.all("button").find((b) => b.className.split(" ").includes("chat-context-meter"));
+    await meter.fire("click");
+    assert.equal(selectedTab(), "Context");
+    assert.equal(main.all("div").find((d) => d.getAttribute("id") === "chat-panel-context").hidden, false);
+    cleanup();
+    main.replaceChildren();
+  }
 });
 
 const panel = (id) => main.all("div").find((d) => d.getAttribute("id") === `chat-panel-${id}`);
 const savedTab = (key) => globalThis.sessionStorage.getItem(`kotoyose.chat.tab:${key}`);
 
-test("a saved Trajectory tab does not show while focus hides the tab list", async () => {
+test("a saved Trajectory tab shows in the focus view, and the tab survives a change of view", async () => {
   reset("1");
   globalThis.sessionStorage.setItem(`kotoyose.chat.tab:${KEY}`, "trajectory");
   const cleanup = await renderChat(main, { config, rest: [KEY] });
   await flush();
-  const stage = main.all("section").find((s) => s.className.includes("chat-stage"));
-  assert.equal(stage.getAttribute("data-details"), null);
-  assert.equal(panel("chat").hidden, false);
-  assert.equal(panel("trajectory").hidden, true);
-  assert.equal(savedTab(KEY), "trajectory", "the saved tab is kept");
-  await button(main, "chat-details-toggle").fire("click");
-  assert.equal(panel("trajectory").hidden, false, "Details brings the saved tab back");
-  cleanup();
-});
-
-test("Trajectory selected in the normal view gives way to Chat when Focus turns on", async () => {
-  reset();
-  const cleanup = await renderChat(main, { config, rest: [KEY] });
-  await flush();
-  await main.all("button").find((b) => b.getAttribute("role") === "tab" && b.textContent === "Trajectory").fire("click");
   assert.equal(panel("trajectory").hidden, false);
-  await headerRadio("focus").fire("click");
-  assert.equal(panel("chat").hidden, false);
-  assert.equal(panel("trajectory").hidden, true);
-  assert.equal(savedTab(KEY), "trajectory");
+  assert.equal(panel("chat").hidden, true);
+  assert.equal(selectedTab(), "Trajectory");
   await headerRadio("console").fire("click");
-  assert.equal(panel("trajectory").hidden, false, "leaving focus restores the tab");
+  assert.equal(panel("trajectory").hidden, false, "the console view keeps it");
+  await headerRadio("focus").fire("click");
+  assert.equal(panel("trajectory").hidden, false);
+  assert.equal(savedTab(KEY), "trajectory");
   cleanup();
 });
 
@@ -580,23 +602,6 @@ richTest("switching to Focus on a phone hands the focus to the drawer toggle whe
   cleanup();
 });
 
-richTest("Details sits in the sidebar top row and is hidden until a conversation is open", async () => {
-  const cleanup = await renderChat(main, { config, rest: [] });
-  await flush();
-  const details = byLabel("Details");
-  assert.equal(details.hidden, true, "no conversation, no Details");
-  cleanup();
-  main.replaceChildren();
-  const cleanupOpen = await renderChat(main, { config, rest: [KEY] });
-  await flush();
-  const open = byLabel("Details");
-  assert.equal(open.hidden, false);
-  assert.equal(open.getAttribute("title"), "Details");
-  assert.equal(open.getAttribute("aria-expanded"), "false");
-  assert.ok(open.getAttribute("aria-controls"));
-  cleanupOpen();
-});
-
 richTest("a session row is one line: title and short age, with the model and full time in its tooltip", async () => {
   api.sessions = async () => ({ items: rowSessions, total: 2 });
   const cleanup = await renderChat(main, { config, rest: [KEY] });
@@ -622,7 +627,7 @@ richTest("the footer says Show more in both views, with the range in its tooltip
   cleanup();
 });
 
-richTest("on a narrow focus view the ... menu lists Details and Console view", async () => {
+richTest("on a narrow focus view the ... menu lists Executions and Console view", async () => {
   const previous = globalThis.matchMedia;
   globalThis.matchMedia = (query) => ({ matches: query === "(max-width: 640px)", addEventListener() {} });
   try {
@@ -630,26 +635,13 @@ richTest("on a narrow focus view the ... menu lists Details and Console view", a
     await flush();
     await byLabel("Conversation actions").fire("click");
     const labels = main.all("button").filter((b) => b.getAttribute("role") === "menuitem").map((b) => b.textContent);
-    assert.deepEqual(labels.slice(0, 2), ["Show details", "Console view"]);
+    assert.deepEqual(labels.slice(0, 2), ["Executions", "Console view"]);
     await main.all("button").find((b) => b.getAttribute("role") === "menuitem" && b.textContent === "Console view").fire("click");
     assert.equal(html.getAttribute("data-chat-focus"), null);
     cleanup();
   } finally {
     globalThis.matchMedia = previous;
   }
-});
-
-richTest("starting a new chat closes Details, which has no button without a conversation", async () => {
-  const cleanup = await renderChat(main, { config, rest: [KEY] });
-  await flush();
-  const stage = main.all("section").find((s) => s.className.includes("chat-stage"));
-  await byLabel("Details").fire("click");
-  assert.equal(stage.getAttribute("data-details"), "");
-  await main.all("button").find((b) => b.className.includes("chat-focus-action") && b.textContent === "New chat").fire("click");
-  await flush();
-  assert.equal(stage.getAttribute("data-new"), "");
-  assert.equal(stage.getAttribute("data-details"), null, "Details closed along with its button");
-  cleanup();
 });
 
 richTest("the empty list text does not show before the first list response", async () => {
