@@ -5,12 +5,27 @@
 .import-section + .import-section { border-top: 1px solid var(--hairline); padding-top: 16px; }
 .import-section-title { margin: 0; font-size: 14px; font-weight: 600; }
 .collect-controls { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-end; }
-.collect-controls .field { flex: 1 1 160px; min-width: 0; }
+.collect-controls .field { flex: 0 1 240px; min-width: 0; }
 .collect-status:empty { display: none; }
 .collect-errors { margin: 6px 0 0; padding-left: 18px; overflow-wrap: anywhere; }
 
 @media (max-width: 640px) {
   .import-section .btn,
-  .import-section .input { min-height: 44px; }
+  .import-section .input,
+  .imports-children .btn { min-height: 44px; }
+  .collect-controls .field { flex: 1 1 100%; }
   .collect-controls .btn { flex: 1 1 100%; justify-content: center; }
+  /* Disclosure summaries and links keep a 44px hit area without looking heavier. */
+  .import-section summary,
+  .imports-children summary {
+    padding-block: 13px;
+    min-height: 44px;
+    box-sizing: border-box;
+  }
+  .import-section a.small,
+  .imports-children a.small {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+  }
 }

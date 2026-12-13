@@ -17,8 +17,7 @@ struct Harness {
     app: axum::Router,
 }
 
-fn harness() -> Harness {
-    let home = tempfile::tempdir().unwrap();
+fn state_with_home(home: &Path) -> (Arc<AppState>, axum::Router) {
     let mut state = AppState::new(
         kotoyose_domain::ConfigV2::default(),
         None,
@@ -26,8 +25,14 @@ fn harness() -> Harness {
         AdminAuthConfig::new("admin", Some("token".into())),
         None,
     );
-    Arc::get_mut(&mut state).unwrap().import_home = Some(home.path().to_owned());
+    Arc::get_mut(&mut state).unwrap().import_home = Some(home.to_owned());
     let app = build_router(state.clone());
+    (state, app)
+}
+
+fn harness() -> Harness {
+    let home = tempfile::tempdir().unwrap();
+    let (state, app) = state_with_home(home.path());
     Harness { home, state, app }
 }
 
@@ -353,11 +358,13 @@ async fn running_the_import_on_a_folder_reads_every_session_and_is_idempotent() 
 }
 
 #[tokio::test]
-async fn run_accepts_cursor_and_grok_kinds_and_rejects_others() {
+async fn run_accepts_cursor_and_grok_session_folders_only() {
     let h = harness();
-    let folder = h.home.path().join(".claude/projects");
-    std::fs::create_dir_all(&folder).unwrap();
-    for kind in ["cursor", "grok"] {
+    let chats = h.home.path().join(".cursor/chats");
+    let sessions = h.home.path().join(".grok/sessions");
+    std::fs::create_dir_all(&chats).unwrap();
+    std::fs::create_dir_all(&sessions).unwrap();
+    for (kind, folder) in [("cursor", &chats), ("grok", &sessions)] {
         let (status, body) = call(
             &h.app,
             "/admin/imports/run",
@@ -367,11 +374,109 @@ async fn run_accepts_cursor_and_grok_kinds_and_rejects_others() {
         assert_eq!(status, StatusCode::OK, "{kind}");
         assert_eq!(body["files_processed"], 0);
     }
+    // 親のフォルダ (設定や認証情報を含む) は許可しない。
+    for parent in [".cursor", ".grok"] {
+        let (status, _) = call(
+            &h.app,
+            "/admin/imports/run",
+            json!({"source_kind":"cursor","path":h.home.path().join(parent)}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{parent}");
+    }
     let (status, _) = call(
         &h.app,
         "/admin/imports/run",
-        json!({"source_kind":"vim","path":folder}),
+        json!({"source_kind":"vim","path":chats}),
     )
     .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_root_that_cannot_be_scanned_is_reported_as_a_folder_not_a_file() {
+    let h = harness();
+    let real = h.home.path().join("elsewhere");
+    std::fs::create_dir_all(&real).unwrap();
+    std::fs::create_dir_all(h.home.path().join(".codex")).unwrap();
+    std::os::unix::fs::symlink(&real, h.home.path().join(".codex/sessions")).unwrap();
+    let (_, page) = call(&h.app, "/admin/imports/collect", json!({})).await;
+    assert_eq!(page["errors"].as_array().unwrap().len(), 0);
+    let scan = page["scan_errors"].as_array().unwrap();
+    assert_eq!(scan.len(), 1);
+    assert_eq!(scan[0]["source"], "codex");
+    assert_eq!(scan[0]["file"], "~/.codex/sessions");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_symlinked_home_still_collects() {
+    let base = tempfile::tempdir().unwrap();
+    let real = base.path().join("real");
+    let link = base.path().join("link");
+    std::os::unix::fs::symlink(&real, &link).unwrap();
+    write_session(
+        &real.join(".claude/projects/p/a.jsonl"),
+        "sa",
+        &[("hello", T1)],
+        100,
+    );
+    let (_, app) = state_with_home(&link);
+    let (_, page) = call(&app, "/admin/imports/collect", json!({})).await;
+    assert_eq!(page["imported"], 1);
+    assert_eq!(page["scan_errors"].as_array().unwrap().len(), 0);
+}
+
+/// リクエストが途中で切れても、取り込みは最後まで走り、in_progress の行を残さない。
+#[tokio::test]
+async fn dropping_the_request_does_not_strand_half_written_turns() {
+    use std::future::Future;
+    let h = harness();
+    for index in 0..30 {
+        write_session(
+            &claude(&h, &format!("{index}.jsonl")),
+            &format!("s{index}"),
+            &[("hello", T1), ("again", T2)],
+            100 + index,
+        );
+    }
+    let mut request = Box::pin(
+        h.app
+            .clone()
+            .oneshot(post("/admin/imports/collect", json!({"max_files":30}))),
+    );
+    // 取り込みが始まった (ロックが取られた) 時点でリクエストを捨てる。
+    for _ in 0..200 {
+        std::future::poll_fn(|cx| {
+            let _ = request.as_mut().poll(cx);
+            std::task::Poll::Ready(())
+        })
+        .await;
+        if h.state.host_imports.running.try_lock().is_err() {
+            break;
+        }
+        tokio::task::yield_now().await;
+    }
+    drop(request);
+    let mut waited = 0;
+    while h.state.host_imports.running.try_lock().is_err() {
+        waited += 1;
+        assert!(waited < 500, "the import never finished");
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    let mut stored = 0;
+    for index in 0..30 {
+        let detail = h
+            .state
+            .sessions
+            .get_session_detail(&format!("host:claude:s{index}"), None, None, None)
+            .await
+            .unwrap();
+        for interaction in detail.iter().flat_map(|d| &d.interactions) {
+            assert_eq!(interaction.status, "completed");
+            stored += 1;
+        }
+    }
+    assert_eq!(stored, 60, "the dropped request still imported everything");
 }

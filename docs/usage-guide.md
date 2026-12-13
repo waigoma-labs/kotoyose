@@ -715,7 +715,10 @@ Console の Imports から会話を取り込めます。
 取り込み前に認証情報を伏せ、保存済みのターンと、Kotoyose 自身が実行した会話 (Host の CLI が上記フォルダに残した記録) は飛ばします。
 更新時刻とサイズが変わっていないファイルは、Host を再起動するまで再読込しません。読めなかったファイルは一覧に出し、同じファイルを繰り返し試しません。
 同時に走らせられる取り込みは 1 つで、2 つ目は 409 (`import_in_progress`) になります。
-「Import a file or folder」は、セッションファイル 1 つか、フォルダ内のすべてのセッション (Claude Code・Codex・Cursor・Grok) を取り込み、同じ重複除外と秘匿を行います。
+「Import a file or folder」は、セッションファイル 1 つか、フォルダ内のすべてのセッション (Claude Code・Codex・Cursor・Grok) を取り込みます。
+受け付けるのは `~/.claude`・`~/.codex`・`~/.cursor/chats`・`~/.grok/sessions`・`~/.local/share/kotoyose` と `KOTOYOSE_IMPORT_ROOTS` の下だけです。
+重複除外と秘匿は Collect と同じです。
+取り込みはリクエストが切れても最後まで続くので、ブラウザーを閉じても書き込み途中のターンは残りません。
 別モデルへの会話継続でも、元データのデータ利用方針と client scope を確認してください。
 
 ## 実行時の保護

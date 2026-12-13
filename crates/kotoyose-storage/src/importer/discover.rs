@@ -19,9 +19,18 @@ pub const CHILD_VISITED_LIMIT: usize = 20_000;
 /// Host は自分のホーム全体を見るので、child より大きい上限を使う。
 pub const HOST_VISITED_LIMIT: usize = 100_000;
 
+/// 探索で見つけたセッションファイル。更新時刻とサイズは探索時に 1 度だけ stat した値。
+#[derive(Clone, Debug)]
+pub struct SessionFile {
+    pub path: PathBuf,
+    pub modified: Option<std::time::SystemTime>,
+    pub size: u64,
+}
+
 /// 新しい順 (更新時刻 → パス) に最大 `max` 件のセッションファイルを返す。
 /// root が無ければ空。root 自身かその祖先が symlink なら拒否し、
 /// 走査したエントリが `visited_limit` を超えたらエラーにする。
+/// ファイルやディレクトリの symlink は辿らない。
 pub fn discover(
     root: &Path,
     source: &str,
@@ -29,6 +38,20 @@ pub fn discover(
     max: usize,
     visited_limit: usize,
 ) -> Result<Vec<PathBuf>> {
+    Ok(discover_files(root, source, stop, max, visited_limit)?
+        .into_iter()
+        .map(|file| file.path)
+        .collect())
+}
+
+/// `discover` と同じ規則で、更新時刻とサイズも一緒に返す。
+pub fn discover_files(
+    root: &Path,
+    source: &str,
+    stop: &AtomicBool,
+    max: usize,
+    visited_limit: usize,
+) -> Result<Vec<SessionFile>> {
     if !root.exists() {
         return Ok(vec![]);
     }
@@ -66,16 +89,18 @@ pub fn discover(
                     _ => name.ends_with(".jsonl"),
                 };
                 if matches {
-                    files.push(entry.path());
+                    let metadata = entry.metadata().ok();
+                    files.push(SessionFile {
+                        path: entry.path(),
+                        modified: metadata.as_ref().and_then(|m| m.modified().ok()),
+                        size: metadata.map_or(0, |m| m.len()),
+                    });
                 }
             }
         }
     }
-    files.sort_by_cached_key(|p| {
-        (
-            std::cmp::Reverse(std::fs::metadata(p).and_then(|m| m.modified()).ok()),
-            p.clone(),
-        )
+    files.sort_by(|a, b| {
+        (std::cmp::Reverse(a.modified), &a.path).cmp(&(std::cmp::Reverse(b.modified), &b.path))
     });
     files.truncate(max);
     Ok(files)
@@ -158,5 +183,24 @@ mod tests {
             std::os::unix::fs::symlink(&real, &link).unwrap();
             assert!(discover(&link, "claude", &stop, 1, 10).is_err());
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn symlinked_files_and_directories_inside_the_root_are_skipped() {
+        let directory = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        touch(&outside.path().join("secret.jsonl"), 1);
+        std::fs::create_dir(outside.path().join("dir")).unwrap();
+        touch(&outside.path().join("dir/inner.jsonl"), 1);
+        let root = directory.path().join("root");
+        std::fs::create_dir(&root).unwrap();
+        touch(&root.join("real.jsonl"), 2);
+        std::os::unix::fs::symlink(outside.path().join("secret.jsonl"), root.join("link.jsonl"))
+            .unwrap();
+        std::os::unix::fs::symlink(outside.path().join("dir"), root.join("linked-dir")).unwrap();
+        let stop = AtomicBool::new(false);
+        let found = discover(&root, "claude", &stop, 10, 100).unwrap();
+        assert_eq!(found, vec![root.join("real.jsonl")]);
     }
 }

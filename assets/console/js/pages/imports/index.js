@@ -57,7 +57,7 @@ async function childrenCard(slot, main) {
 }
 
 export async function renderImports(main) {
-  const childrenSlot = el("div", { class: "page-stack" });
+  const childrenSlot = el("div", { class: "page-stack imports-children" });
   main.append(
     pageHeader({
       title: "Imports",
