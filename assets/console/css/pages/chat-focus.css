@@ -145,29 +145,23 @@
 .chat-header-model, .chat-empty-link { display: none; }
 .chat-header-main { display: contents; }
 
-/* The tabs sit in the header row after the title and the ... menu: quiet text, the current one lit. The status bar, the
-   cwd/effort chips and the Agents button (the side pane lists Agents) stay out of the calm view. */
+/* The status bar, the cwd/effort chips and the Agents button (the side pane lists Agents) stay out of the calm view. */
 [data-chat-focus] :is(.chat-status-bar, .chat-header-settings, .chat-agents-toggle) { display: none; }
 [data-chat-focus] .chat-side-toggle { order: 7; }
-[data-chat-focus] .chat-header .chat-tabs {
-  order: 4; flex: 0 1 auto; gap: 2px; margin-left: 8px; padding: 0; border: 0; background: transparent; overflow: visible;
+/* Chat / Trajectory / Context sit on their own row under the header, starting where the messages start: quiet text, the
+   current one lit and underlined. */
+[data-chat-focus] .chat-tabs {
+  gap: 4px; padding: 0 max(0px, calc(var(--focus-gutter) - 10px)); border-bottom: 0; background: transparent;
+  width: 100%; box-sizing: border-box; max-width: none;
 }
-[data-chat-focus] .chat-header .chat-tab {
-  min-height: 32px; padding: 0 10px; border: 0; border-radius: 8px; color: var(--fx-2); font-size: 13px; font-weight: 400;
+[data-chat-focus] .chat-tab {
+  min-height: 36px; padding: 0 10px; border-radius: 0; color: var(--fx-2); font-size: 13px; font-weight: 400;
 }
-[data-chat-focus] .chat-header .chat-tab:hover { background: var(--fx-hover); color: var(--fx-1); }
-[data-chat-focus] .chat-header .chat-tab[aria-selected="true"] { background: var(--fx-active); color: var(--fx-1); }
-[data-chat-focus] .chat-header .chat-tab:focus-visible { outline: 1px solid var(--fx-ring); outline-offset: 0; }
+[data-chat-focus] .chat-tab:hover { background: transparent; color: var(--fx-1); }
+[data-chat-focus] .chat-tab[aria-selected="true"] { background: transparent; color: var(--fx-1); border-bottom-color: var(--fx-1); }
+[data-chat-focus] .chat-tab:focus-visible { outline: 1px solid var(--fx-ring); outline-offset: -1px; }
 /* Trajectory and Context keep the reading column's width and centre. */
 [data-chat-focus] :is(.chat-traj, .chat-context-panel) { box-sizing: border-box; width: 100%; max-width: 800px; margin-inline: auto; }
-
-/* A narrow chat column (the side pane is open): the tabs take a second row, as on a phone, so the side button never clips. */
-@container chatstage (max-width: 559px) {
-  [data-chat-focus] .chat-header { flex-wrap: wrap; height: auto; min-height: 52px; padding-block: 0; }
-  [data-chat-focus] .chat-title-wrap { max-width: calc(100% - 120px); }
-  [data-chat-focus] .chat-header .chat-tabs { order: 8; flex: 1 0 100%; margin: 0 0 4px; }
-  [data-chat-focus] .chat-header .chat-tab { flex: 1 1 0; justify-content: center; }
-}
 
 /* ── reading column ─────────────────────────────── */
 [data-chat-focus] .chat-messages {
@@ -310,20 +304,12 @@
   [data-chat-focus] .chat-events-toggle::after { content: ""; position: absolute; inset: -14px -8px; }
 
   [data-chat-focus] .chat-header .btn:not(.chat-header-menu-trigger) { min-height: 44px; }
-  /* The tabs take a second header row; each is a 44px tap target and they share the width. */
-  [data-chat-focus] .chat-header {
-    flex-wrap: wrap; height: auto; min-height: 56px; max-height: none; align-content: center; padding: 4px 8px 4px 4px; gap: 0;
-  }
-  /* The title gives way before the controls do (drawer, ..., New chat and Side panel are 4 x 44px), so row one never wraps. */
+  [data-chat-focus] .chat-header { height: auto; min-height: 56px; max-height: none; align-content: center; padding: 4px 8px 4px 4px; gap: 0; }
+  /* The title gives way before the controls do (drawer, ..., New chat and Side panel are 4 x 44px). */
   [data-chat-focus] .chat-title-wrap { max-width: calc(100% - 188px); }
-  [data-chat-focus] .chat-header .chat-tabs { order: 8; flex: 1 0 100%; gap: 0; margin: 0; }
-  /* Quiet text tabs: the current one is lit and has a 2px line under the label, not a filled block. */
-  [data-chat-focus] .chat-header .chat-tab {
-    flex: 1 1 0; justify-content: center; min-height: 44px; border-radius: 0; background: transparent;
-    border-bottom: 2px solid transparent;
-  }
-  [data-chat-focus] .chat-header .chat-tab:hover { background: transparent; }
-  [data-chat-focus] .chat-header .chat-tab[aria-selected="true"] { background: transparent; border-bottom-color: var(--fx-1); }
+  /* The tab row is the same row on a phone; each tab is a 44px tap target. */
+  [data-chat-focus] .chat-tabs { padding: 0 8px; gap: 0; }
+  [data-chat-focus] .chat-tab { flex: 1 1 0; justify-content: center; min-height: 44px; }
   /* Send keeps its 44px box without the desktop -6px pull, so it never overlaps the context meter. */
   [data-chat-focus] .chat-send-btn { margin: 0; }
 

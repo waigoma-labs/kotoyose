@@ -76,7 +76,7 @@ function findAgentsToggle(root) {
 const findSidePane = (root) => root.all("aside").find((a) => a.attributes.id === "chat-side-pane");
 // The Agents panel's own wrapper inside the pane: visible only while the pane is open on Agents.
 const findAgentsPanel = (root) => {
-  const wrapper = findSidePane(root).all("div").find((d) => d.getAttribute("data-panel") === "agents");
+  const wrapper = findSidePane(root).all("div").find((d) => d.className === "chat-side-panel" && d.getAttribute("data-panel") === "agents");
   return { get hidden() { return findSidePane(root).hidden || wrapper.hidden; }, wrapper, get textContent() { return wrapper.textContent; },
     all: (tag) => wrapper.all(tag) };
 };

@@ -565,7 +565,7 @@ test("a fork starts the side pane over: the old conversation's agents and cue ar
   await flush();
   assert.equal(paneNode.hidden, false, "the owner's pane stays open");
   assert.ok(!paneNode.textContent.includes("old-reviewer"), "but nothing of the old conversation is in it");
-  assert.equal(paneNode.all("h2")[0].textContent, "Panels");
+  assert.deepEqual(paneNode.all("button").filter((b) => b.getAttribute("role") === "tab").map((b) => b.getAttribute("data-panel")), ["agents"], "its tab stays, emptied");
   cleanup();
 });
 
