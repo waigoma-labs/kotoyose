@@ -23,6 +23,10 @@ const SHAPES = {
   shield: [["path", { d: "M12 3.5l7 2.8v5.4c0 4.3-2.9 7.4-7 8.8-4.1-1.4-7-4.5-7-8.8V6.3z" }]],
   filter: [["path", { d: "M4 7h9M17 7h3M4 17h3M11 17h9" }], ["circle", { cx: 15, cy: 7, r: 2 }], ["circle", { cx: 9, cy: 17, r: 2 }]],
   chat: [["path", { d: "M5.5 5h13A2.5 2.5 0 0 1 21 7.5v7a2.5 2.5 0 0 1-2.5 2.5H11l-4.5 3.5V17h-1A2.5 2.5 0 0 1 3 14.5v-7A2.5 2.5 0 0 1 5.5 5z" }]],
+  list: [["path", { d: "M8.5 7h11M8.5 12h11M8.5 17h11M4.5 7h.01M4.5 12h.01M4.5 17h.01" }]],
+  diff: [["rect", { x: 3.5, y: 3.5, width: 17, height: 17, rx: 3 }], ["path", { d: "M12 7.5v6M9 10.5h6M9 16h6" }]],
+  agents: [["circle", { cx: 12, cy: 6.5, r: 2.5 }], ["circle", { cx: 6, cy: 17.5, r: 2.5 }], ["circle", { cx: 18, cy: 17.5, r: 2.5 }],
+    ["path", { d: "M12 9v3M12 12H6.5a.5.5 0 0 0-.5.5V15M12 12h5.5a.5.5 0 0 1 .5.5V15" }]],
   monitor: [["rect", { x: 3, y: 4.5, width: 18, height: 12, rx: 2 }], ["path", { d: "M8.5 20h7M12 16.5V20" }]],
 };
 

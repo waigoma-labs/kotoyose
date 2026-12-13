@@ -73,38 +73,41 @@ function findAgentsToggle(root) {
   return root.all("button").find((b) => b.className.includes("chat-agents-toggle"));
 }
 
-function findAgentsPanel(root) {
-  return root.all("aside").find((a) => a.attributes.id === "chat-agents-panel");
-}
+const findSidePane = (root) => root.all("aside").find((a) => a.attributes.id === "chat-side-pane");
+// The Agents panel's own wrapper inside the pane: visible only while the pane is open on Agents.
+const findAgentsPanel = (root) => {
+  const wrapper = findSidePane(root).all("div").find((d) => d.getAttribute("data-panel") === "agents");
+  return { get hidden() { return findSidePane(root).hidden || wrapper.hidden; }, wrapper, get textContent() { return wrapper.textContent; },
+    all: (tag) => wrapper.all(tag) };
+};
 
-test("agents panel toggles, persists in localStorage, and shows empty state", async () => {
+test("the Agents button opens the pane on Agents, closes it again, and the state is remembered", async () => {
   resetMocks();
   const cleanup1 = await renderChat(main, { config, rest: ["chat:agents-1"] });
   await flush();
 
   const toggle1 = findAgentsToggle(main);
-  const panel1 = findAgentsPanel(main);
   assert.ok(toggle1, "Header must contain Agents toggle button");
-  assert.ok(panel1, "Layout must contain right-hand Agents panel");
   assert.equal(toggle1.getAttribute("aria-expanded"), "false");
-  assert.equal(panel1.hidden, true);
+  assert.equal(findSidePane(main).hidden, true);
 
   await toggle1.fire("click");
   assert.equal(toggle1.getAttribute("aria-expanded"), "true");
-  assert.equal(panel1.hidden, false);
-  assert.equal(globalThis.localStorage.getItem("kotoyose.chat.agentsPanel"), "open");
-  assert.ok(panel1.textContent.includes("No background agents"));
+  assert.equal(findAgentsPanel(main).hidden, false);
+  assert.equal(globalThis.localStorage.getItem("kotoyose.chat.sidePane.open"), "1");
+  assert.ok(findAgentsPanel(main).textContent.includes("No background agents"));
   cleanup1();
 
-  // Re-mounting restores open state from localStorage
+  // Re-mounting the same conversation restores the pane and its panel
   const cleanup2 = await renderChat(main, { config, rest: ["chat:agents-1"] });
   await flush();
   assert.equal(findAgentsToggle(main).getAttribute("aria-expanded"), "true");
   assert.equal(findAgentsPanel(main).hidden, false);
 
   await findAgentsToggle(main).fire("click");
-  assert.equal(globalThis.localStorage.getItem("kotoyose.chat.agentsPanel"), "closed");
-  assert.equal(findAgentsPanel(main).hidden, true);
+  assert.equal(globalThis.localStorage.getItem("kotoyose.chat.sidePane.open"), "0");
+  assert.equal(findSidePane(main).hidden, true);
+  assert.equal(findAgentsToggle(main).getAttribute("aria-expanded"), "false");
   cleanup2();
 });
 
@@ -160,6 +163,7 @@ test("agents panel auto-opens on approval, forwards stop and approval decisions,
   const toggle = findAgentsToggle(main);
   const panel = findAgentsPanel(main);
   assert.equal(panel.hidden, false, "Panel must auto-open when pending approvals appear");
+  assert.equal(globalThis.localStorage.getItem("kotoyose.chat.sidePane.open"), null, "an automatic opening is not saved");
   assert.ok(toggle.className.includes("is-attention"), "Header button must highlight attention");
   assert.ok(toggle.textContent.includes("1"), "Header button must show running count");
   assert.ok(panel.textContent.includes("reviewer"));
@@ -194,42 +198,44 @@ test("agents panel auto-opens on approval, forwards stop and approval decisions,
   cleanup();
 });
 
-test("narrow viewport opens agents panel as a modal drawer and closes on Escape", async () => {
+test("narrow viewport opens the side pane as a modal drawer and closes on Escape", async () => {
   resetMocks();
   const prevMatchMedia = globalThis.window.matchMedia;
   globalThis.window.matchMedia = (q) => ({ matches: q.includes("640px") });
-  globalThis.localStorage.setItem("kotoyose.chat.agentsPanel", "open");
+  globalThis.localStorage.setItem("kotoyose.chat.sidePane.open", "1");
 
   try {
     const cleanup = await renderChat(main, { config, rest: ["chat:drawer-1"] });
     await flush();
 
-    const toggle = findAgentsToggle(main);
-    const panel = findAgentsPanel(main);
+    const pane = findSidePane(main);
     const stage = main.all("section").find((s) => s.className.includes("chat-stage"));
-    const backdrop = main.all("div").find((d) => d.className.includes("chat-agents-backdrop"));
+    const backdrop = main.all("div").find((d) => d.className.includes("chat-side-backdrop"));
+    const opener = main.all("button").find((b) => b.className.includes("chat-side-toggle"));
 
-    // On narrow viewports, drawer stays closed on initial load even if desktop was open
-    assert.equal(panel.hidden, true);
+    // On narrow viewports, the drawer stays closed on initial load even if desktop was open
+    assert.equal(pane.hidden, true);
     assert.equal(backdrop.hidden, true);
 
-    await toggle.fire("click");
-    assert.equal(panel.hidden, false);
-    assert.equal(panel.getAttribute("data-drawer-open"), "");
+    await opener.fire("click");
+    assert.equal(pane.hidden, false);
+    assert.equal(pane.getAttribute("data-drawer-open"), "");
     assert.equal(backdrop.hidden, false);
     assert.equal(stage.inert, true);
+    assert.equal(document.activeElement.getAttribute("aria-label"), "Close side panel", "focus moves into the drawer");
 
     await document.fire("keydown", { key: "Escape", defaultPrevented: false, preventDefault() {} });
-    assert.equal(panel.hidden, true);
+    assert.equal(pane.hidden, true);
     assert.equal(backdrop.hidden, true);
     assert.equal(stage.inert, false);
+    assert.equal(document.activeElement, opener, "focus returns to the opener");
     cleanup();
   } finally {
     globalThis.window.matchMedia = prevMatchMedia;
   }
 });
 
-test("open agents panel on a desktop-to-narrow resize shows the modal backdrop and inerts the background", async () => {
+test("an open side pane on a desktop-to-narrow resize shows the modal backdrop and inerts the background", async () => {
   resetMocks();
   const win = globalThis.window;
   const prevMatchMedia = win.matchMedia;
@@ -241,26 +247,26 @@ test("open agents panel on a desktop-to-narrow resize shows the modal backdrop a
   const fireResize = () => { for (const cb of [...resizeListeners]) cb({}); };
   let narrow = false;
   win.matchMedia = (q) => ({ matches: narrow && q.includes("640px") });
-  globalThis.localStorage.setItem("kotoyose.chat.agentsPanel", "open");
+  globalThis.localStorage.setItem("kotoyose.chat.sidePane.open", "1");
 
   let cleanup = null;
   try {
     cleanup = await renderChat(main, { config, rest: ["chat:resize-1"] });
     await flush();
 
-    const panel = findAgentsPanel(main);
+    const pane = findSidePane(main);
     const stage = main.all("section").find((s) => s.className.includes("chat-stage"));
-    const backdrop = main.all("div").find((d) => d.className.includes("chat-agents-backdrop"));
-    assert.equal(panel.hidden, false, "Desktop open state must be restored");
+    const backdrop = main.all("div").find((d) => d.className.includes("chat-side-backdrop"));
+    assert.equal(pane.hidden, false, "Desktop open state must be restored");
     assert.equal(backdrop.hidden, true);
     assert.ok(!stage.inert);
 
-    // Viewport shrinks to <= 640px while the panel is open; no reopen or toggle happens.
+    // Viewport shrinks to <= 640px while the pane is open; no reopen or toggle happens.
     narrow = true;
     fireResize();
-    assert.equal(panel.hidden, false);
-    assert.equal(backdrop.hidden, false, "Backdrop must appear once the open panel becomes a narrow drawer");
-    assert.equal(stage.inert, true, "Background must be inert once the open panel becomes a narrow drawer");
+    assert.equal(pane.hidden, false);
+    assert.equal(backdrop.hidden, false, "Backdrop must appear once the open pane becomes a narrow drawer");
+    assert.equal(stage.inert, true, "Background must be inert once the open pane becomes a narrow drawer");
 
     // Widening back to desktop releases the backdrop and the inert background.
     narrow = false;

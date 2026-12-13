@@ -9,9 +9,11 @@ import { el } from "../../core/dom.js";
 import { errorLine, loadingState } from "../../components/states.js";
 import { mountAgentsPanel } from "./agents-panel.js";
 import { createAgentsSync } from "./agents-sync.js";
+import { mountChangesPanel } from "./changes-panel.js";
 import { mountContextPanel } from "./context-panel.js";
 import { applyStoredFocusMode, setFocusMode, trackScrollbarWidth } from "./focus-mode.js";
 import { parseRoute, preferredModel } from "./helpers.js";
+import { mountSidePane } from "./side-pane.js";
 import { mountSidebar } from "./sidebar.js";
 import { mountComposer } from "./composer.js";
 import { mountConversation } from "./conversation.js";
@@ -24,8 +26,6 @@ import { createViewSwitch } from "./view-switch.js";
 import { isInProgressInteraction, partitionHistoryTurns } from "./turn-status.js";
 import { initialSelection, requestFields, storedConnection } from "./selection/selection-model.js";
 import { turnStore } from "./turn-store.js";
-
-const TABLIST_ID = "chat-details-tabs";
 
 export async function renderChat(main, { config, rest }) {
   const chat = { main, config, rest };
@@ -71,8 +71,13 @@ export async function renderChat(main, { config, rest }) {
   const trajectory = mountTrajectory();
   const contextPanel = mountContextPanel();
   const statusBar = mountStatusBar();
+  const changesPanel = mountChangesPanel();
+  // The side pane needs the agents panel and is needed by it (its buttons), so refreshInsights reaches it through this.
+  let sidePane = null;
   let agentsSync = null;
   const agentsPanel = mountAgentsPanel({
+    onToggle: (opener) => sidePane.togglePanel("agents", opener),
+    onApprovalNeeded: () => sidePane.autoOpen("agents"),
     onCancelAgent: async (taskId) => {
       await api.cancelAgent(taskId);
       agentsSync?.refreshNow();
@@ -91,6 +96,11 @@ export async function renderChat(main, { config, rest }) {
     chat.updateContextMeter?.(metrics.context);
     if (tabs?.activeTab() === "trajectory") trajectory.update(metrics.turnSummaries);
     if (tabs?.activeTab() === "context") contextPanel.update(metrics);
+    // Changes is worked out only while something shows it (the panel itself or the launcher's counts).
+    if (sidePane && ["changes", null].includes(sidePane.current()) && sidePane.isOpen()) {
+      changesPanel.update(metrics.turnSummaries);
+      sidePane.refresh();
+    }
     if (metrics.eventsError !== lastEventsError) {
       lastEventsError = metrics.eventsError;
       if (lastEventsError) {
@@ -131,6 +141,8 @@ export async function renderChat(main, { config, rest }) {
     trajectory.reset();
     tabs.reset();
     agentsPanel.reset(null);
+    changesPanel.reset();
+    sidePane?.resetForConversation();
     chat.updateConversationAgents?.(null);
     chat.refreshInsights();
   };
@@ -142,7 +154,7 @@ export async function renderChat(main, { config, rest }) {
     setFocusMode(focusOn);
     viewSwitch.sync();
     sidebar.syncFocus();
-    syncTabLock();
+    placeTabs();
     chat.syncTitle();
   }
   chat.isFocus = () => focusOn;
@@ -165,91 +177,81 @@ export async function renderChat(main, { config, rest }) {
     onclick: () => sidebar.startNewChat(),
   }, icon("compose"));
 
-  const detailsToggle = el("button", {
-    type: "button", class: "chat-quiet-icon chat-details-toggle", "aria-expanded": "false", "aria-controls": TABLIST_ID,
-    "aria-label": "Details", title: "Details", hidden: true,
-    onclick: () => {
-      sidebar.closeDrawer();
-      setDetails(stage.getAttribute("data-details") === null);
-    },
-  }, icon("panel-right"));
-  sidebar.topControls.append(viewSwitch.node, detailsToggle);
-  // With focus on and Details closed the tab list is hidden, so the Chat panel must be the visible one.
-  // The saved per-conversation tab is not touched; it comes back when Details opens or focus ends.
-  function syncTabLock() {
-    tabs.setLockedToChat(focusOn && stage.getAttribute("data-details") === null);
-    scrollbar.measure(); // the gutter is measured while the Chat panel is visible
-  }
-  // On a phone the header has no room for these, so the ... menu offers them (Details and the other view, or
-  // Executions, Agents and the other view).
+  sidebar.topControls.append(viewSwitch.node);
+  // On a phone the header has no room for these, so the ... menu offers them (Executions and the other view, plus
+  // Agents in the console, where its button is hidden).
   chat.menuExtras = () => {
     if (!globalThis.matchMedia?.("(max-width: 640px)")?.matches) return [];
+    const executions = { label: "Executions", action: () => { location.hash = chat.execLink.getAttribute("href"); } };
     if (focusOn) {
-      const open = stage.getAttribute("data-details") !== null;
-      return [
-        ...(chat.conversationKey ? [{ label: open ? "Hide details" : "Show details", action: () => setDetails(!open) }] : []),
-        { label: "Console view", action: toggleFocus },
-      ];
+      return [...(chat.conversationKey ? [executions] : []), { label: "Console view", action: toggleFocus }];
     }
     const agents = agentsPanel.badge();
     const agentsLabel = agents.count > 0
       ? `Agents (${agents.count} running${agents.tone === "attention" ? ", needs approval" : ""})` : "Agents";
     return [
-      { label: "Executions", action: () => { location.hash = chat.execLink.getAttribute("href"); } },
-      { label: agentsLabel, action: () => agentsPanel.toggleOpen(chat.headerMenuControl.trigger) },
+      executions,
+      { label: agentsLabel, action: () => sidePane.togglePanel("agents", chat.headerMenuControl.trigger) },
       { label: "Focus view", action: toggleFocus },
     ];
   };
-  // The composer's context ring: Details opens first in the focus view, where the tab list is otherwise hidden.
-  chat.openContext = () => {
-    if (focusOn) setDetails(true);
-    tabs.select("context");
-  };
-  function setDetails(open) {
-    if (open) stage.setAttribute("data-details", "");
-    else stage.removeAttribute("data-details");
-    detailsToggle.setAttribute("aria-expanded", String(open));
-    syncTabLock();
-  }
+  // The composer's context ring opens the Context tab.
+  chat.openContext = () => tabs.select("context");
 
-  tabs.tablist.setAttribute("id", TABLIST_ID);
   const headerMain = el("div", { class: "chat-header-main" }, chat.titleWrap, chat.headerModel);
   const headerRight = el("div", { class: "chat-header-right" }, chat.execLink, agentsPanel.toggle);
+  sidePane = mountSidePane({
+    panels: [
+      { id: "changes", label: "Changes", icon: "diff", node: changesPanel.node, summary: () => changesPanel.summary() },
+      { id: "agents", label: "Agents", icon: "agents", node: agentsPanel.node, summary: () => agentsPanel.summary() },
+    ],
+    getKey: () => chat.conversationKey,
+    onChange: ({ open, panel }) => {
+      agentsPanel.setShowing(open && panel === "agents");
+      chat.refreshInsights?.();
+    },
+  });
+  headerRight.append(sidePane.toggle);
+  const header = el("header", { class: "card-head chat-header" },
+    // The ... menu follows the title in both views, so the tab order is the visual order.
+    el("div", { class: "chat-header-left" }, sidebar.drawerToggle,
+      headerMain, chat.headerMenu, newChatButton, chat.settingsMeta),
+    headerRight);
   const stage = el("section", { class: "card chat-stage", "aria-label": "Active conversation" },
-    el("header", { class: "card-head chat-header" },
-      // The ... menu follows the title in both views, so the tab order is the visual order.
-      el("div", { class: "chat-header-left" }, sidebar.drawerToggle,
-        headerMain, chat.headerMenu, newChatButton, chat.settingsMeta),
-      headerRight),
-    tabs.tablist,
+    header,
     chat.handoffBanner,
     chat.errorArea,
     tabs.panelsWrap,
     chat.composerForm,
     statusBar.node);
+  // The tab list sits in the header row after the title in the focus view, and under the header in the console view.
+  // A new chat has nothing to switch between, so the focus view shows no tabs then.
+  function placeTabs() {
+    if (focusOn) headerRight.before(tabs.tablist);
+    else chat.handoffBanner.before(tabs.tablist);
+    tabs.tablist.hidden = focusOn && !chat.conversationKey;
+    scrollbar.measure();
+  }
   // A new chat (no conversation yet) is a different page in the focus view: the desk sits up.
   // Only this attribute changes when the first message goes out, so the textarea is never rebuilt.
   chat.syncStageMode = () => {
     if (!chat.conversationKey && !chat.rewindDraft) stage.setAttribute("data-new", "");
     else stage.removeAttribute("data-new");
-    detailsToggle.hidden = !chat.conversationKey;
-    // With no conversation the Details button is hidden, so it must not leave the panel stuck open.
-    if (!chat.conversationKey && stage.getAttribute("data-details") !== null) setDetails(false);
+    tabs.tablist.hidden = focusOn && !chat.conversationKey;
   };
 
   const layout = el("div", { class: "chat-layout" },
     sidebar.backdrop,
     sidebar.node,
     stage,
-    agentsPanel.backdrop,
-    agentsPanel.node);
-  agentsPanel.bindLayout(layout);
+    sidePane.backdrop,
+    sidePane.node);
   const scrollbar = trackScrollbarWidth(chat.messagesEl, stage);
   main.replaceChildren(layout);
-  scrollbar.measure();
   turnStore.setOpenConversation(chat.conversationKey);
   tabs.restore(chat.conversationKey);
-  syncTabLock();
+  placeTabs();
+  sidePane.bindLayout(layout, stage);
   chat.syncSelectionRow();
   chat.updateHeader();
   chat.syncSendButton();
@@ -385,8 +387,13 @@ export async function renderChat(main, { config, rest }) {
   // The phone console hides the Agents button: its attention state shows as a dot on the ... trigger, and an open
   // menu shows the current count.
   function syncAgentsCue() {
-    chat.headerMenuControl.setCue(agentsPanel.badge().tone === "attention" ? "agents need approval" : null);
+    const attention = agentsPanel.badge().tone === "attention";
+    chat.headerMenuControl.setCue(attention ? "agents need approval" : null);
     chat.headerMenuControl.refresh();
+    sidePane.setCue(attention ? "agents need approval" : null);
+    // A pane that opened only for an approval closes again once nothing is waiting (see side-pane.js).
+    if (!attention) sidePane.releaseAuto();
+    sidePane.refresh();
   }
 
   agentsSync = createAgentsSync({
@@ -442,7 +449,7 @@ export async function renderChat(main, { config, rest }) {
     unsubscribeSessionEvents();
     unsubscribeCompletedTurns();
     agentsSync.cleanup();
-    agentsPanel.cleanup();
+    sidePane.cleanup();
     sidebar.cleanup();
     chat.conversationCleanup?.();
     chat.closeSelectionPopup?.();

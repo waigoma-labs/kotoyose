@@ -18,21 +18,16 @@
   min-height: 0;
 }
 
-.chat-layout[data-agents-open] {
-  grid-template-columns: 270px minmax(0, 1fr) 310px;
+.chat-layout[data-side-open] {
+  grid-template-columns: 270px minmax(0, 1fr) var(--side-pane-w, 340px);
 }
 
 .chat-sidebar,
-.chat-stage,
-.chat-agents-panel {
+.chat-stage {
   display: flex;
   flex-direction: column;
   min-height: 0;
   overflow: hidden;
-}
-
-.chat-agents-panel[hidden] {
-  display: none;
 }
 
 .chat-sidebar-head { flex: none; flex-wrap: wrap; }
@@ -1343,9 +1338,8 @@ details.chat-tool-row > .chat-tool-summary:hover {
 @media (max-width: 900px) {
   .main--chat { height: auto; max-height: none; }
   .chat-layout,
-  .chat-layout[data-agents-open] { grid-template-columns: 1fr; }
+  .chat-layout[data-side-open] { grid-template-columns: 1fr; }
   .chat-sidebar { max-height: 240px; }
-  .chat-agents-panel { max-height: 300px; }
   .chat-stage { min-height: 68vh; }
 }
 
@@ -1479,17 +1473,6 @@ details.chat-tool-row > .chat-tool-summary:hover {
     display: flex;
     position: fixed;
     inset: 0 auto 0 0;
-    width: min(340px, 86vw);
-    max-height: none;
-    z-index: 50;
-    background: var(--card);
-    box-shadow: 0 8px 32px rgb(0 0 0 / 30%);
-  }
-  .chat-agents-panel { display: none; }
-  .chat-agents-panel[data-drawer-open] {
-    display: flex;
-    position: fixed;
-    inset: 0 0 0 auto;
     width: min(340px, 86vw);
     max-height: none;
     z-index: 50;
@@ -1754,8 +1737,6 @@ details.chat-tool-row > .chat-tool-summary:hover {
 .chat-sidebar .chat-sidebar-head { gap: 0; padding: 0 8px 4px; border-bottom: 0; align-items: center; }
 .chat-sidebar-top { flex: 1 0 100%; display: flex; min-width: 0; height: 52px; align-items: center; justify-content: space-between; }
 .chat-sidebar-controls, .chat-sidebar-end { display: flex; align-items: center; gap: 2px; }
-.chat-details-toggle { display: none; }
-[data-chat-focus] .chat-details-toggle:not([hidden]) { display: inline-flex; }
 .chat-drawer-close { margin-left: 0; }
 /* Primary actions are full-width rows: icon and a short word, no border, no fill. */
 .chat-focus-actions { flex: 1 0 100%; display: flex; flex-direction: column; }
@@ -1820,10 +1801,11 @@ details.chat-tool-row > .chat-tool-summary:hover {
   .chat-title { padding-inline: 4px; }
   .chat-header .chat-focus-new { display: inline-flex; order: 6; }
   .chat-header-settings, .chat-exec-link, .chat-agents-toggle { order: 6; }
+  .chat-side-toggle { order: 7; }
   /* No conversation yet: the menu still carries the phone's extras (Executions, Agents, the other view). */
   .chat-header-menu[data-bare] { display: block; }
   :root:not([data-chat-focus]) .chat-header-menu-trigger[data-attention]::after {
     content: ""; position: absolute; top: 8px; right: 8px; width: 8px; height: 8px; border-radius: 4px; background: var(--warning);
   }
-  :root:not([data-chat-focus]) .chat-header :is(.chat-header-settings, .chat-exec-link, .chat-agents-toggle) { display: none; }
+  .chat-header :is(.chat-header-settings, .chat-exec-link, .chat-agents-toggle) { display: none; }
 }

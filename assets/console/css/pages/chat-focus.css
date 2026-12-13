@@ -24,17 +24,18 @@
   grid-template-columns: 272px minmax(0, 1fr);
   gap: 0;
 }
-[data-chat-focus] .chat-layout[data-agents-open] { grid-template-columns: 272px minmax(0, 1fr) 310px; }
+[data-chat-focus] .chat-layout[data-side-open] { grid-template-columns: 272px minmax(0, 1fr) var(--side-pane-w, 340px); }
 
 /* Cards give way to flat surfaces separated by one hairline. */
 [data-chat-focus] .chat-sidebar,
 [data-chat-focus] .chat-stage,
-[data-chat-focus] .chat-agents-panel {
+[data-chat-focus] .chat-side-pane,
+[data-chat-focus] .chat-side-inner {
   border: 0;
   border-radius: 0;
 }
 [data-chat-focus] .chat-sidebar { background: var(--sidebar); border-right: 1px solid var(--hairline); }
-[data-chat-focus] .chat-agents-panel { background: var(--sidebar); border-left: 1px solid var(--hairline); }
+[data-chat-focus] .chat-side-pane { background: var(--sidebar); border-left: 1px solid var(--hairline); }
 [data-chat-focus] .chat-stage {
   /* One reading column: header, messages and desk share these side gutters. */
   --focus-gutter: max(16px, calc((100% - 800px) / 2));
@@ -130,8 +131,7 @@
 [data-chat-focus] .chat-header-menu { flex: none; }
 [data-chat-focus] .chat-focus-new { order: 6; }
 [data-chat-focus] .chat-header-settings,
-[data-chat-focus] .chat-exec-link,
-[data-chat-focus] .chat-agents-toggle { order: 6; }
+[data-chat-focus] .chat-exec-link { order: 6; }
 [data-chat-focus] .chat-title { font-size: 14px; font-weight: 500; color: var(--fx-2); max-width: none; line-height: 22px; }
 [data-chat-focus] .chat-title-wrap { flex: 0 1 auto; min-width: 0; }
 [data-chat-focus] .chat-stage[data-new] .chat-header .chat-title-wrap {
@@ -148,11 +148,21 @@
 .chat-header-model, .chat-empty-link { display: none; }
 .chat-header-main { display: contents; }
 
-/* Details: the technical views are hidden until asked for. */
-[data-chat-focus] .chat-stage:not([data-details]) :is(.chat-tabs, .chat-status-bar, .chat-header-settings, .chat-exec-link),
-[data-chat-focus] .chat-stage:not([data-details]) .chat-agents-toggle:not(.is-attention) { display: none; }
-[data-chat-focus] .chat-tabs { background: var(--page); padding-inline: var(--focus-gutter); }
-[data-chat-focus] .chat-tab { min-height: 44px; }
+/* The tabs sit in the header row after the title and the ... menu: quiet text, the current one lit. The status bar, the
+   cwd/effort chips and the Agents button (the side pane lists Agents) stay out of the calm view. */
+[data-chat-focus] :is(.chat-status-bar, .chat-header-settings, .chat-agents-toggle) { display: none; }
+[data-chat-focus] .chat-side-toggle { order: 7; }
+[data-chat-focus] .chat-header .chat-tabs {
+  order: 4; flex: 0 1 auto; gap: 2px; margin-left: 8px; padding: 0; border: 0; background: transparent; overflow: visible;
+}
+[data-chat-focus] .chat-header .chat-tab {
+  min-height: 32px; padding: 0 10px; border: 0; border-radius: 8px; color: var(--fx-2); font-size: 13px; font-weight: 400;
+}
+[data-chat-focus] .chat-header .chat-tab:hover { background: var(--fx-hover); color: var(--fx-1); }
+[data-chat-focus] .chat-header .chat-tab[aria-selected="true"] { background: var(--fx-active); color: var(--fx-1); }
+[data-chat-focus] .chat-header .chat-tab:focus-visible { outline: 1px solid var(--fx-ring); outline-offset: 0; }
+/* Trajectory and Context keep the reading column's width and centre. */
+[data-chat-focus] :is(.chat-traj, .chat-context-panel) { box-sizing: border-box; width: 100%; max-width: 800px; margin-inline: auto; }
 [data-chat-focus] .chat-status-bar { background: var(--page); border-top: 0; padding-inline: var(--focus-gutter); }
 
 /* ── reading column ─────────────────────────────── */
@@ -278,10 +288,10 @@
 @media (max-width: 900px) {
   [data-chat-focus] .main--chat { height: 100dvh; max-height: 100dvh; }
   [data-chat-focus] .chat-layout,
-  [data-chat-focus] .chat-layout[data-agents-open] { grid-template-columns: 272px minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto; }
+  [data-chat-focus] .chat-layout[data-side-open] { grid-template-columns: 272px minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto; }
   [data-chat-focus] .chat-sidebar { max-height: none; }
   [data-chat-focus] .chat-stage { min-height: 0; }
-  [data-chat-focus] .chat-agents-panel { grid-column: 1 / -1; max-height: 300px; border-left: 0; border-top: 1px solid var(--hairline); }
+  [data-chat-focus] .chat-side-pane { grid-column: 1 / -1; max-height: 300px; border-left: 0; border-top: 1px solid var(--hairline); }
 }
 @media (max-width: 640px) {
   /* Every tap target is at least 44px; the visual stays as on a desktop, the extra is padding and transparent area. */
@@ -296,6 +306,14 @@
   [data-chat-focus] .chat-events-toggle::after { content: ""; position: absolute; inset: -14px -8px; }
 
   [data-chat-focus] .chat-header .btn:not(.chat-header-menu-trigger) { min-height: 44px; }
+  /* The tabs take a second header row; each is a 44px tap target and they share the width. */
+  [data-chat-focus] .chat-header {
+    flex-wrap: wrap; height: auto; min-height: 56px; max-height: none; align-content: center; padding: 4px 8px 4px 4px; gap: 0;
+  }
+  /* The title gives way before the controls do (drawer, ..., New chat and Side panel are 4 x 44px), so row one never wraps. */
+  [data-chat-focus] .chat-title-wrap { max-width: calc(100% - 188px); }
+  [data-chat-focus] .chat-header .chat-tabs { order: 8; flex: 1 0 100%; gap: 0; margin: 0; }
+  [data-chat-focus] .chat-header .chat-tab { flex: 1 1 0; justify-content: center; min-height: 44px; }
   /* Send keeps its 44px box without the desktop -6px pull, so it never overlaps the context meter. */
   [data-chat-focus] .chat-send-btn { margin: 0; }
 
@@ -315,6 +333,6 @@
   [data-chat-focus] .chat-stage[data-new] .chat-status-bar { order: 3; }
 
   [data-chat-focus] .chat-layout,
-  [data-chat-focus] .chat-layout[data-agents-open] { grid-template-columns: minmax(0, 1fr); }
-  [data-chat-focus] .chat-agents-panel[data-drawer-open] { border-top: 0; }
+  [data-chat-focus] .chat-layout[data-side-open] { grid-template-columns: minmax(0, 1fr); }
+  [data-chat-focus] .chat-side-pane[data-drawer-open] { border: 0; max-height: none; }
 }

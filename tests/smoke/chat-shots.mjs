@@ -1,4 +1,4 @@
-// node tests/smoke/chat-shots.mjs <label> [--focus] [--context <tokens>] [--project-dialog] [--menu filter] [--dpr 2] [--clip <selector>] [--rules <json>] [--kind mine|auto|all] [--extras] [--blocked] [--mine-first] [--default-alias <name>] [--out <dir>]
+// node tests/smoke/chat-shots.mjs <label> [--panes] [--focus] [--context <tokens>] [--project-dialog] [--menu filter] [--dpr 2] [--clip <selector>] [--rules <json>] [--kind mine|auto|all] [--extras] [--blocked] [--mine-first] [--default-alias <name>] [--out <dir>]
 import { execFileSync } from "node:child_process";
 import { mkdir, readFile, stat } from "node:fs/promises";
 import { createRequire } from "node:module";
@@ -9,7 +9,7 @@ import { FIXTURE_OWNERS, mixedSessions, pageOf } from "../support/chat-sessions-
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const { positionals, values } = parseArgs({
-  allowPositionals: true, options: { focus: { type: "boolean" }, out: { type: "string" }, rules: { type: "string" }, kind: { type: "string" }, extras: { type: "boolean" }, blocked: { type: "boolean" }, "mine-first": { type: "boolean" }, "default-alias": { type: "string" }, context: { type: "string" }, measure: { type: "boolean" }, "project-dialog": { type: "boolean" }, menu: { type: "string" }, dpr: { type: "string" }, clip: { type: "string" } },
+  allowPositionals: true, options: { focus: { type: "boolean" }, out: { type: "string" }, rules: { type: "string" }, kind: { type: "string" }, extras: { type: "boolean" }, blocked: { type: "boolean" }, "mine-first": { type: "boolean" }, "default-alias": { type: "string" }, context: { type: "string" }, measure: { type: "boolean" }, panes: { type: "boolean" }, approval: { type: "boolean" }, "project-dialog": { type: "boolean" }, menu: { type: "string" }, dpr: { type: "string" }, clip: { type: "string" } },
 });
 const [label] = positionals;
 if (positionals.length !== 1 || !label || label.includes("/") || [".", ".."].includes(label)) {
@@ -70,6 +70,25 @@ const turns = [
     ].join("\n"),
   },
 ].map((turn, i) => ({ ...turn, id: i + 1, status: "completed", model: "daily-chat" }));
+// Tool calls that changed two files (one twice), so the Changes panel has something to group, and a delegated agent that
+// is still running (with a pending approval under --approval, which opens the side pane by itself).
+const diffEvents = [
+  { seq: 2, kind: "tool_call", payload: { type: "tool_call", id: "edit-1", tool_kind: "edit", title: "Edit" } },
+  { seq: 3, kind: "tool_call_update", payload: { type: "tool_call_update", id: "edit-1", status: "completed", output: { diffs: [{
+    path: "assets/console/js/pages/chat/side-pane.js", old_text: "const width = 340;\nconst open = false;\n", new_text: "const width = loadWidth() ?? 340;\nconst open = loadOpen();\nconst panel = loadPanel();\n" }] } } },
+  { seq: 4, kind: "tool_call", payload: { type: "tool_call", id: "edit-2", tool_kind: "edit", title: "Edit" } },
+  { seq: 5, kind: "tool_call_update", payload: { type: "tool_call_update", id: "edit-2", status: "completed", output: { diffs: [{
+    path: "tests/console_chat_side_pane.mjs", old_text: "", new_text: "test(\"opens\", async () => {\n  assert.ok(true);\n});\n" }] } } },
+  { seq: 6, kind: "tool_call", payload: { type: "tool_call", id: "edit-3", tool_kind: "edit", title: "Edit" } },
+  { seq: 7, kind: "tool_call_update", payload: { type: "tool_call_update", id: "edit-3", status: "completed", output: { diffs: [{
+    path: "assets/console/js/pages/chat/side-pane.js", old_text: "const panel = loadPanel();\n", new_text: "const panel = loadPanel(key);\n" }] } } },
+];
+const approvals = values.approval ? [{ request_id: "req-1", title: "Run cargo test", tool_kind: "execute" }] : [];
+const agent = {
+  task_id: "task-1", conversation_id: "child-1", label: "reviewer · read-only", status: "running",
+  started_at: new Date(Date.now() - 4 * 60_000).toISOString(), ended_at: null,
+  tool: { title: "Bash", status: "in_progress" }, approvals, delivered: false, error: null,
+};
 // "mine-first" serves the Console-owned items first, so the sidebar list leads with them.
 const served = values["mine-first"]
   ? [...sessions.filter(item => item.owners.includes(FIXTURE_OWNERS.console)), ...sessions.filter(item => !item.owners.includes(FIXTURE_OWNERS.console))]
@@ -87,8 +106,8 @@ const routes = new Map([
   ["GET /admin/projects", { reply: { projects: [] } }],
   ["GET /admin/children", { reply: { children: [] } }],
   ["GET /admin/chat/turns", { reply: { turns: [] } }],
-  ["GET /admin/chat/agents", { reply: { agents: [] } }],
-  [`GET /admin/chat/conversation-agents/${key}`, { reply: { agents: [] } }],
+  ["GET /admin/chat/agents", { reply: { conversations: { [manual.conversation_key]: { running: 1, approvals: approvals.length, pending_notices: 0, parent_turn_id: null, last_wake: null } } } }],
+  [`GET /admin/chat/conversation-agents/${key}`, { reply: { agents: [agent], pending_notices: 0, chain: { count: 0, limit: 30, stopped: false }, wake_error: null, parent_turn_id: null } }],
   [`GET /admin/sessions/${key}`, { reply: { ...manual, turns } }],
   ["GET /admin/sessions", {
     query: ["limit", "offset", "q"],
@@ -100,7 +119,7 @@ const routes = new Map([
   // The latest turn's usage drives the composer's context ring.
   ...turns.map(({ id }) => [`GET /admin/interactions/${id}/events`, {
     query: ["after_seq"],
-    reply: { events: [{ seq: 1, kind: "usage", payload: { type: "usage", prompt_tokens: 900, completion_tokens: 120, context_tokens: values.context ? Number(values.context) : 21_900 * id, context_window: 400_000 } }] },
+    reply: { events: [...(id === 3 ? diffEvents : []), { seq: 1, kind: "usage", payload: { type: "usage", prompt_tokens: 900, completion_tokens: 120, context_tokens: values.context ? Number(values.context) : 21_900 * id, context_window: 400_000 } }] },
   }]),
 ]);
 
@@ -227,8 +246,56 @@ try {
       await page.getByRole("button", { name: "Chats", exact: true }).click();
       await page.locator(".chat-sidebar[data-drawer-open]").waitFor();
       Object.assign(report, await measure({ drawer: ".chat-sidebar[data-drawer-open] button" }));
+      await page.keyboard.press("Escape");
+      await page.getByRole("button", { name: /^Side panel/ }).click();
+      await page.locator(".chat-side-pane[data-drawer-open]").waitFor();
+      Object.assign(report, await measure({ pane: ".chat-side-pane[data-drawer-open] button" }));
       console.log(JSON.stringify(report));
     });
+  }
+  // The side pane in both views at 1280 and 360: launcher, Changes (first file open) and Agents; plus the Trajectory tab.
+  if (values.panes) {
+    for (const width of [1280, 360]) {
+      const viewport = { width, height: width > 640 ? 860 : 780 };
+      const openPane = async (page) => {
+        // With --approval the pane has opened by itself.
+        await page.waitForTimeout(300);
+        if (await page.locator(".chat-side-pane:not([hidden])").count() === 0) await page.getByRole("button", { name: /^Side panel/ }).click();
+        await page.locator(".chat-side-pane:not([hidden])").waitFor();
+      };
+      await shoot(`${width}-pane-launcher.png`, viewport, `#/chat/${key}`, async (page) => {
+        await openPane(page);
+        if (values.approval) await page.getByRole("button", { name: "All panels" }).click();
+        await page.locator(".chat-side-row").first().waitFor();
+        await page.waitForTimeout(250);
+      });
+      await shoot(`${width}-pane-changes.png`, viewport, `#/chat/${key}`, async (page) => {
+        await openPane(page);
+        if (values.approval) await page.getByRole("button", { name: "All panels" }).click();
+        await page.locator('.chat-side-row[data-panel="changes"]').click();
+        await page.locator(".chat-change-row").first().waitFor();
+        await page.locator(".chat-change-row").first().click();
+        await page.waitForTimeout(250);
+      });
+      await shoot(`${width}-pane-agents.png`, viewport, `#/chat/${key}`, async (page) => {
+        await openPane(page);
+        if (!values.approval) await page.locator('.chat-side-row[data-panel="agents"]').click();
+        await page.locator(".chat-agent-row").first().waitFor();
+        await page.waitForTimeout(250);
+      });
+      // The tabs are behind the drawer that an approval opens by itself.
+      if (!values.approval) {
+        await shoot(`${width}-top.png`, viewport, `#/chat/${key}`, async (page) => {
+          await page.evaluate(() => scrollTo(0, 0));
+          await page.waitForTimeout(150);
+        });
+        await shoot(`${width}-trajectory.png`, viewport, `#/chat/${key}`, async (page) => {
+          await page.getByRole("tab", { name: "Trajectory" }).click();
+          await page.locator(".chat-traj-row").first().waitFor();
+          await page.waitForTimeout(250);
+        });
+      }
+    }
   }
   // Opens the sidebar first on a phone, where the history column is a drawer.
   const openSidebar = async (page, width) => {

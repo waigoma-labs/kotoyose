@@ -50,9 +50,7 @@ const KEY_OFFSET = Object.freeze({
  */
 export function mountTabs(chat, { panels, storage = createTabStorage(), onChange = null }) {
   let currentTab = DEFAULT_CHAT_TAB;
-  // The focus view hides the tab list; while locked the Chat panel shows and the saved tab is left alone.
-  let lockedToChat = false;
-  const effectiveTab = () => (lockedToChat ? DEFAULT_CHAT_TAB : currentTab);
+  const effectiveTab = () => currentTab;
   const tabButtons = new Map();
   const panelNodes = new Map();
 
@@ -139,13 +137,6 @@ export function mountTabs(chat, { panels, storage = createTabStorage(), onChange
     tablist,
     panelsWrap,
     activeTab: effectiveTab,
-    setLockedToChat(locked) {
-      if (lockedToChat === locked) return;
-      const before = effectiveTab();
-      lockedToChat = locked;
-      applySelection(currentTab);
-      if (effectiveTab() !== before) onChange?.(effectiveTab());
-    },
     select: selectTab,
     restore(conversationKey) {
       applySelection(storage.load(conversationKey));

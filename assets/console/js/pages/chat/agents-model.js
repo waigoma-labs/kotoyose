@@ -116,6 +116,15 @@ export function panelBadge(summaryEntry) {
   };
 }
 
+/** Side pane launcher text for Agents: "N running" and the approval state, or null when there is nothing to say. */
+export function launcherSummary(summaryEntry) {
+  const badge = panelBadge(summaryEntry);
+  const parts = [];
+  if (badge.count > 0) parts.push({ text: `${badge.count} running`, tone: "" });
+  if (badge.tone === "attention") parts.push({ text: "needs approval", tone: "warning" });
+  return parts.length ? { parts } : null;
+}
+
 /** 承認待ちが 0 件から 1 件以上に増えたときだけ自動でパネルを開く。 */
 export function shouldAutoOpen(prev, next) {
   return approvalCount(prev) === 0 && approvalCount(next) > 0;
