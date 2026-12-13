@@ -43,7 +43,8 @@ pub struct HostImports {
     /// 取り込みは同時に 1 本だけ。guard はリクエストが切れても取り込みが終わるまで保持する。
     running: Arc<tokio::sync::Mutex<()>>,
     /// 自分の実行かどうかの結果を、ページをまたいで短時間だけ使い回す。
-    own: Mutex<HashMap<String, (bool, Instant)>>,
+    own: Mutex<HashMap<String, Instant>>,
+    unreadable: Mutex<std::collections::HashSet<(String, PathBuf)>>,
     /// `import_home` を symlink 解決した値 (初回の取り込みで 1 度だけ決める)。
     canonical_home: OnceLock<PathBuf>,
 }
@@ -72,21 +73,30 @@ impl HostImports {
             })
     }
 
-    fn cached_own(&self, session_id: &str) -> Option<bool> {
+    /// 自分の実行と分かった session id か。`false` はページをまたいで覚えない
+    /// (取り込み後に Kotoyose で続きを実行すると、自分の実行に変わるため)。
+    fn known_own(&self, session_id: &str) -> bool {
         let own = self.own.lock().expect("own session cache");
         own.get(session_id)
-            .filter(|(_, at)| at.elapsed() < OWN_CACHE_TTL)
-            .map(|(value, _)| *value)
+            .is_some_and(|at| at.elapsed() < OWN_CACHE_TTL)
     }
 
-    fn cache_own(&self, session_id: &str, value: bool) {
+    fn remember_own(&self, session_id: &str) {
         let mut own = self.own.lock().expect("own session cache");
         if own.len() >= OWN_CACHE_MAX {
-            own.retain(|_, (_, at)| at.elapsed() < OWN_CACHE_TTL);
+            own.retain(|_, at| at.elapsed() < OWN_CACHE_TTL);
         }
         if own.len() < OWN_CACHE_MAX {
-            own.insert(session_id.to_owned(), (value, Instant::now()));
+            own.insert(session_id.to_owned(), Instant::now());
         }
+    }
+
+    /// stat できなかったファイルを初めて見たときだけ true (ページごとの繰り返し報告を避ける)。
+    fn first_unreadable(&self, source: &str, path: &Path) -> bool {
+        self.unreadable
+            .lock()
+            .expect("unreadable files")
+            .insert((source.to_owned(), path.to_owned()))
     }
 
     fn remember(
@@ -126,18 +136,20 @@ struct Candidate {
 }
 
 impl Candidate {
-    /// 探索で得た stat から作る。更新時刻が読めないファイルは対象にしない。
-    fn from(source: &'static str, file: SessionFile) -> Option<Self> {
+    /// 探索で得た stat から作る。更新時刻が読めないファイルは、そのパスを Err で返す。
+    fn from(source: &'static str, file: SessionFile) -> Result<Self, PathBuf> {
         let nanos = file
-            .modified?
-            .duration_since(std::time::UNIX_EPOCH)
-            .ok()?
-            .as_nanos();
-        Some(Self {
-            source,
-            path: file.path,
-            fingerprint: (nanos, file.size),
-        })
+            .modified
+            .and_then(|m| m.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|d| d.as_nanos());
+        match nanos {
+            Some(nanos) => Ok(Self {
+                source,
+                path: file.path,
+                fingerprint: (nanos, file.size),
+            }),
+            None => Err(file.path),
+        }
     }
 }
 
@@ -150,13 +162,23 @@ struct Outcome {
     errors: Vec<Value>,
 }
 
-/// 自分の実行か。結果は短時間ページをまたいで使い回す。
-async fn is_own(state: &AppState, session_id: &str) -> Result<bool, AppError> {
-    if let Some(known) = state.host_imports.cached_own(session_id) {
-        return Ok(known);
+/// 自分の実行か。`true` だけをページをまたいで使い回し、`false` はこのページの間だけ覚える。
+async fn is_own(
+    state: &AppState,
+    page: &mut HashMap<String, bool>,
+    session_id: &str,
+) -> Result<bool, AppError> {
+    if state.host_imports.known_own(session_id) {
+        return Ok(true);
+    }
+    if let Some(known) = page.get(session_id) {
+        return Ok(*known);
     }
     let known = state.sessions.is_own_runtime_session(session_id).await?;
-    state.host_imports.cache_own(session_id, known);
+    if known {
+        state.host_imports.remember_own(session_id);
+    }
+    page.insert(session_id.to_owned(), known);
     Ok(known)
 }
 
@@ -168,6 +190,7 @@ async fn ingest(
     since: Option<DateTime<Utc>>,
 ) -> Result<Outcome, AppError> {
     let mut outcome = Outcome::default();
+    let mut own_page = HashMap::new();
     for file in files {
         let (source, path) = (file.source, file.path.clone());
         let parsed = tokio::task::spawn_blocking(move || parse(source, &path))
@@ -208,7 +231,7 @@ async fn ingest(
                 continue;
             }
             // 索引のある重複確認を先に済ませ、取り込み済みのターンは自分の実行の確認へ進めない。
-            if is_own(state, &turn.session_id).await? {
+            if is_own(state, &mut own_page, &turn.session_id).await? {
                 outcome.skipped_own += 1;
                 continue;
             }
@@ -226,7 +249,8 @@ async fn ingest(
                     ..Default::default()
                 })
                 .await?;
-            state
+            // 完了できなかった行を in_progress のまま残すと、重複確認が取り込み済みとみなしてしまう。
+            if let Err(error) = state
                 .sessions
                 .record_completed(
                     id,
@@ -234,7 +258,11 @@ async fn ingest(
                     turn.tokens_in.and_then(|n| i32::try_from(n).ok()),
                     turn.tokens_out.and_then(|n| i32::try_from(n).ok()),
                 )
-                .await?;
+                .await
+            {
+                let _ = state.sessions.record_failed(id, "import failed").await;
+                return Err(error.into());
+            }
             outcome.imported += 1;
         }
         state
@@ -277,18 +305,17 @@ async fn canonical_home(state: &AppState) -> Option<PathBuf> {
         return Some(known.clone());
     }
     let configured = home.clone();
-    let resolved = tokio::task::spawn_blocking(move || std::fs::canonicalize(&configured))
-        .await
-        .ok()
-        .and_then(|result| result.ok())
-        .unwrap_or(home);
-    Some(
-        state
-            .host_imports
-            .canonical_home
-            .get_or_init(|| resolved)
-            .clone(),
-    )
+    match tokio::task::spawn_blocking(move || std::fs::canonicalize(&configured)).await {
+        Ok(Ok(resolved)) => Some(
+            state
+                .host_imports
+                .canonical_home
+                .get_or_init(|| resolved)
+                .clone(),
+        ),
+        // 一時的な失敗は覚えず、次の取り込みでもう一度解決する。
+        _ => Some(home),
+    }
 }
 
 #[derive(Deserialize)]
@@ -305,11 +332,13 @@ pub struct CollectBody {
 struct Scan {
     candidates: Vec<Candidate>,
     scan_errors: Vec<Value>,
+    unreadable: Vec<(&'static str, PathBuf)>,
 }
 
 fn scan(home: &Path, sources: &[&'static str]) -> Scan {
     let mut candidates = Vec::new();
     let mut scan_errors = Vec::new();
+    let mut unreadable = Vec::new();
     for (source, relative) in SOURCES.iter().filter(|(s, _)| sources.contains(s)) {
         let root = home.join(relative);
         match discover_files(
@@ -319,7 +348,14 @@ fn scan(home: &Path, sources: &[&'static str]) -> Scan {
             usize::MAX,
             HOST_VISITED_LIMIT,
         ) {
-            Ok(files) => candidates.extend(files.into_iter().filter_map(|f| Candidate::from(source, f))),
+            Ok(files) => {
+                for file in files {
+                    match Candidate::from(source, file) {
+                        Ok(candidate) => candidates.push(candidate),
+                        Err(path) => unreadable.push((*source, path)),
+                    }
+                }
+            }
             Err(_) => scan_errors.push(json!({"source":source,"file":display_path(Some(home),&root),"message":"could not be scanned"})),
         }
     }
@@ -328,6 +364,7 @@ fn scan(home: &Path, sources: &[&'static str]) -> Scan {
     Scan {
         candidates,
         scan_errors,
+        unreadable,
     }
 }
 
@@ -377,16 +414,26 @@ async fn collect_page(
     max_files: usize,
 ) -> Result<Value, AppError> {
     let home = canonical_home(state).await;
-    let (candidates, scan_errors) = match home.clone() {
+    let found = match home.clone() {
         Some(home) => {
             let sources = sources.to_vec();
-            let found = tokio::task::spawn_blocking(move || scan(&home, &sources))
+            tokio::task::spawn_blocking(move || scan(&home, &sources))
                 .await
-                .map_err(task_failed)?;
-            (found.candidates, found.scan_errors)
+                .map_err(task_failed)?
         }
-        None => (Vec::new(), Vec::new()),
+        None => Scan {
+            candidates: Vec::new(),
+            scan_errors: Vec::new(),
+            unreadable: Vec::new(),
+        },
     };
+    let (candidates, scan_errors) = (found.candidates, found.scan_errors);
+    let unreadable: Vec<Value> = found
+        .unreadable
+        .into_iter()
+        .filter(|(source, path)| state.host_imports.first_unreadable(source, path))
+        .map(|(source, path)| json!({"source":source,"file":display_path(home.as_deref(),&path),"message":"could not be read"}))
+        .collect();
     let since_ns = since.and_then(|s| s.timestamp_nanos_opt());
     let mut unchanged = 0;
     let mut changed = Vec::new();
@@ -404,7 +451,8 @@ async fn collect_page(
     }
     let remaining = changed.len().saturating_sub(max_files);
     changed.truncate(max_files);
-    let outcome = ingest(state, home.as_deref(), changed, since).await?;
+    let mut outcome = ingest(state, home.as_deref(), changed, since).await?;
+    outcome.errors.extend(unreadable);
     let mut response = outcome_json(&outcome);
     response.insert("scan_errors".into(), json!(scan_errors));
     response.insert("files_unchanged".into(), json!(unchanged));
@@ -465,7 +513,7 @@ async fn run_import(
     path: PathBuf,
     source: &'static str,
 ) -> Result<Outcome, AppError> {
-    let candidates = tokio::task::spawn_blocking(move || -> Result<Vec<Candidate>, AppError> {
+    let (candidates, unreadable) = tokio::task::spawn_blocking(move || -> Result<_, AppError> {
         let files = if path.is_dir() {
             discover_files(
                 &path,
@@ -482,15 +530,23 @@ async fn run_import(
                 path,
             }]
         };
-        Ok(files
-            .into_iter()
-            .filter_map(|f| Candidate::from(source, f))
-            .collect())
+        let (mut candidates, mut unreadable) = (Vec::new(), Vec::new());
+        for file in files {
+            match Candidate::from(source, file) {
+                Ok(candidate) => candidates.push(candidate),
+                Err(path) => unreadable.push(path),
+            }
+        }
+        Ok((candidates, unreadable))
     })
     .await
     .map_err(task_failed)??;
     let home = canonical_home(state).await;
-    ingest(state, home.as_deref(), candidates, None).await
+    let mut outcome = ingest(state, home.as_deref(), candidates, None).await?;
+    for path in unreadable {
+        outcome.errors.push(json!({"source":source,"file":display_path(home.as_deref(),&path),"message":"could not be read"}));
+    }
+    Ok(outcome)
 }
 
 #[cfg(test)]

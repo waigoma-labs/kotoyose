@@ -102,6 +102,23 @@ assert.match(main.textContent, /Stopped after 200 pages\. Run Collect again to c
 assert.match(main.textContent, /1 folder could not be scanned\./);
 assert.match(main.textContent, /Folders that could not be scanned \(1\)/);
 
+// Stop pressed during page 200 reads as a stop, not as the page limit.
+let atLimit = 0;
+let finishPage;
+api.collectHostSessions = () => {
+  atLimit += 1;
+  if (atLimit < 200) return Promise.resolve({ imported: 0, files_processed: 1, files_remaining: 5, errors: [] });
+  return new Promise((resolve) => { finishPage = () => resolve({ imported: 0, files_processed: 1, files_remaining: 5, errors: [] }); });
+};
+const limitRun = button("Collect").fire("click");
+while (!finishPage) await flush();
+await button("Stop").fire("click");
+finishPage();
+await limitRun;
+assert.equal(atLimit, 200);
+assert.match(main.textContent, /Stopped\./);
+assert.doesNotMatch(main.textContent, /Stopped after 200 pages/);
+
 // A 409 shows the busy message; an error mid-loop keeps the totals so far.
 const busy = Object.assign(new Error("ignored"), { status: 409 });
 api.collectHostSessions = async () => { throw busy; };

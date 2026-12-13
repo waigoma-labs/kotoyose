@@ -428,36 +428,26 @@ async fn a_symlinked_home_still_collects() {
     assert_eq!(page["scan_errors"].as_array().unwrap().len(), 0);
 }
 
-/// リクエストが途中で切れても、取り込みは最後まで走り、in_progress の行を残さない。
-#[tokio::test]
-async fn dropping_the_request_does_not_strand_half_written_turns() {
+/// 取り込みが始まった (ロックが取られた) のを見てからリクエストを捨て、取り込みが最後まで走ることを確かめる。
+async fn drop_midway_and_check(h: &Harness, path: &str, body: Value) {
     use std::future::Future;
-    let h = harness();
-    for index in 0..30 {
-        write_session(
-            &claude(&h, &format!("{index}.jsonl")),
-            &format!("s{index}"),
-            &[("hello", T1), ("again", T2)],
-            100 + index,
-        );
-    }
-    let mut request = Box::pin(
-        h.app
-            .clone()
-            .oneshot(post("/admin/imports/collect", json!({"max_files":30}))),
-    );
-    // 取り込みが始まった (ロックが取られた) 時点でリクエストを捨てる。
+    let mut request = Box::pin(h.app.clone().oneshot(post(path, body)));
+    let mut pending_when_dropped = false;
     for _ in 0..200 {
-        std::future::poll_fn(|cx| {
-            let _ = request.as_mut().poll(cx);
-            std::task::Poll::Ready(())
-        })
-        .await;
+        let done =
+            std::future::poll_fn(|cx| std::task::Poll::Ready(request.as_mut().poll(cx).is_ready()))
+                .await;
+        assert!(!done, "the request finished before it could be dropped");
         if h.state.host_imports.running.try_lock().is_err() {
+            pending_when_dropped = true;
             break;
         }
         tokio::task::yield_now().await;
     }
+    assert!(
+        pending_when_dropped,
+        "the import never started while the request was pending"
+    );
     drop(request);
     let mut waited = 0;
     while h.state.host_imports.running.try_lock().is_err() {
@@ -479,4 +469,60 @@ async fn dropping_the_request_does_not_strand_half_written_turns() {
         }
     }
     assert_eq!(stored, 60, "the dropped request still imported everything");
+}
+
+fn many_sessions(h: &Harness) {
+    for index in 0..30 {
+        write_session(
+            &claude(h, &format!("{index}.jsonl")),
+            &format!("s{index}"),
+            &[("hello", T1), ("again", T2)],
+            100 + index,
+        );
+    }
+}
+
+#[tokio::test]
+async fn dropping_a_collect_request_does_not_strand_half_written_turns() {
+    let h = harness();
+    many_sessions(&h);
+    drop_midway_and_check(&h, "/admin/imports/collect", json!({"max_files":30})).await;
+}
+
+#[tokio::test]
+async fn dropping_a_run_request_does_not_strand_half_written_turns() {
+    let h = harness();
+    many_sessions(&h);
+    let folder = h.home.path().join(".claude/projects");
+    drop_midway_and_check(
+        &h,
+        "/admin/imports/run",
+        json!({"source_kind":"claude","path":folder}),
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn a_session_that_becomes_kotoyoses_own_later_is_skipped_on_the_next_collect() {
+    let h = harness();
+    let path = claude(&h, "a.jsonl");
+    write_session(&path, "sx", &[("one", T1)], 100);
+    let (_, first) = call(&h.app, "/admin/imports/collect", json!({})).await;
+    assert_eq!(first["imported"], 1);
+    // その会話を Kotoyose で続けると、同じ session id の新しいターンは自分の実行になる。
+    h.state
+        .sessions
+        .record_received(kotoyose_storage::InteractionRecord {
+            conversation_key: Some("console-chat".into()),
+            runtime_session_id: Some("sx".into()),
+            source: Some("console".into()),
+            prompt: "two".into(),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    write_session(&path, "sx", &[("one", T1), ("two", T2)], 200);
+    let (_, second) = call(&h.app, "/admin/imports/collect", json!({})).await;
+    assert_eq!(second["imported"], 0);
+    assert_eq!(second["skipped_own"], 1);
 }
