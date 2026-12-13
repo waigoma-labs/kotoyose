@@ -2,7 +2,7 @@
 // Read-only; the data is the Trajectory's own events (see changes-model.js).
 
 import { renderDiff } from "../../components/diff-view.js";
-import { el, preservingFocus } from "../../core/dom.js";
+import { el } from "../../core/dom.js";
 import { count } from "../../core/format.js";
 import { changesSignature, collectChanges } from "./changes-model.js";
 import { splitDisplayPath } from "./tool-event.js";
@@ -13,53 +13,88 @@ function statParts({ additions, deletions }) {
   return [{ text: `+${count(additions)}`, tone: "add" }, { text: `−${count(deletions)}`, tone: "remove" }];
 }
 
-function stats(totals) {
-  return el("span", { class: "chat-change-stats mono" },
-    statParts(totals).map((part) => el("span", { class: `is-${part.tone}` }, part.text)));
-}
-
 export function mountChangesPanel() {
   const node = el("div", { class: "chat-changes" });
+  const emptyNote = el("p", { class: "hint chat-changes-empty" }, EMPTY_TEXT);
+  const totalLabel = el("span", { class: "chat-changes-total-label" });
+  const totalStats = el("span", { class: "chat-change-stats mono" });
+  const total = el("div", { class: "chat-changes-total" }, totalLabel, totalStats);
+  const list = el("ul", { class: "chat-changes-list" });
+  // One entry per path, kept across updates: the rows and the diffs drawn under them are reused, so a live turn does not
+  // redraw an open patch or take the focus off the row being read.
+  const items = new Map();
   const expanded = new Set();
   let changes = { files: [], additions: 0, deletions: 0 };
   let signature = null;
 
-  function fileRow(file) {
-    const isOpen = expanded.has(file.path);
+  const setStats = (target, totals) => target.replaceChildren(
+    ...statParts(totals).map((part) => el("span", { class: `is-${part.tone}` }, part.text)));
+
+  // Diffs are built when first shown, so a long conversation does not draw every patch up front.
+  function fillDiffs(item) {
+    if (!expanded.has(item.path) || item.drawn === item.file.diffs.length) return;
+    item.diffs.replaceChildren(...item.file.diffs.map((diff) => renderDiff(diff)));
+    item.drawn = item.file.diffs.length;
+  }
+
+  function buildItem(file) {
     const { dir, name } = splitDisplayPath(file.path);
-    const diffs = el("div", { class: "chat-change-diffs", hidden: !isOpen },
-      isOpen ? file.diffs.map((diff) => renderDiff(diff)) : null);
+    const stat = el("span", { class: "chat-change-stats mono" });
+    const diffs = el("div", { class: "chat-change-diffs", hidden: true });
     const row = el("button", {
-      type: "button", class: "chat-change-row", title: file.path, "aria-expanded": String(isOpen),
+      type: "button", class: "chat-change-row", title: file.path, "data-path": file.path, "aria-expanded": "false",
       onclick: () => {
         const next = !expanded.has(file.path);
         if (next) expanded.add(file.path);
         else expanded.delete(file.path);
         row.setAttribute("aria-expanded", String(next));
         diffs.hidden = !next;
-        // Diffs are built when first shown, so a long conversation does not draw every patch up front.
-        if (next && diffs.children.length === 0) diffs.append(...file.diffs.map((diff) => renderDiff(diff)));
+        fillDiffs(item);
       },
     },
     el("span", { class: "chat-change-path mono" },
       // The directory gives way first (ellipsis at its start) so the file name always stays readable.
       dir ? el("span", { class: "chat-change-dir" }, `${dir}‎`) : null,
       el("span", { class: "chat-change-name" }, name)),
-    stats(file));
-    return el("li", { class: "chat-change-file" }, row, diffs);
+    stat);
+    const item = { path: file.path, file, row, stat, diffs, drawn: 0, signature: null, li: el("li", { class: "chat-change-file" }, row, diffs) };
+    return item;
+  }
+
+  function syncItem(item, file) {
+    item.file = file;
+    const next = `${file.additions}/${file.deletions}`;
+    if (next !== item.signature) {
+      item.signature = next;
+      setStats(item.stat, file);
+    }
+    const isOpen = expanded.has(file.path);
+    item.row.setAttribute("aria-expanded", String(isOpen));
+    item.diffs.hidden = !isOpen;
+    fillDiffs(item);
   }
 
   function render() {
-    if (changes.files.length === 0) {
-      node.replaceChildren(el("p", { class: "hint chat-changes-empty" }, EMPTY_TEXT));
+    const files = changes.files.length;
+    if (files === 0) {
+      items.clear();
+      node.replaceChildren(emptyNote);
       return;
     }
-    const files = changes.files.length;
-    preservingFocus(node, () => node.replaceChildren(
-      el("div", { class: "chat-changes-total" },
-        el("span", { class: "chat-changes-total-label" }, `${count(files)} ${files === 1 ? "file" : "files"} changed`),
-        stats(changes)),
-      el("ul", { class: "chat-changes-list" }, changes.files.map(fileRow))));
+    totalLabel.textContent = `${count(files)} ${files === 1 ? "file" : "files"} changed`;
+    setStats(totalStats, changes);
+    for (const path of items.keys()) if (!changes.files.some((file) => file.path === path)) items.delete(path);
+    const ordered = changes.files.map((file) => {
+      const item = items.get(file.path) ?? buildItem(file);
+      items.set(file.path, item);
+      syncItem(item, file);
+      return item.li;
+    });
+    // Moving a focused node drops its focus, so the row that had it is focused again by its path.
+    const focused = [...items.values()].find((item) => item.row === document.activeElement);
+    list.replaceChildren(...ordered);
+    node.replaceChildren(total, list);
+    focused?.row.focus({ preventScroll: true });
   }
 
   render();
@@ -70,14 +105,15 @@ export function mountChangesPanel() {
     update(turnSummaries) {
       const next = collectChanges(turnSummaries);
       const nextSignature = changesSignature(next);
-      changes = next;
       if (nextSignature === signature) return;
+      changes = next;
       signature = nextSignature;
       for (const path of [...expanded]) if (!next.files.some((file) => file.path === path)) expanded.delete(path);
       render();
     },
     reset() {
       expanded.clear();
+      items.clear();
       changes = { files: [], additions: 0, deletions: 0 };
       signature = null;
       render();
@@ -85,6 +121,5 @@ export function mountChangesPanel() {
     summary() {
       return changes.files.length === 0 ? null : { parts: statParts(changes) };
     },
-    count: () => changes.files.length,
   };
 }

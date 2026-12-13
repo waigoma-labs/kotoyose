@@ -15,12 +15,14 @@ export const SIDE_PANE_LIMITS = Object.freeze({
   fallback: 340,
 });
 
-/** `{ min, max }` pane width for `available` px (the chat column plus the pane). The chat keeps `minChat` px. */
+/**
+ * `{ min, max }` pane width for `available` px (the chat column plus the pane). The chat keeps `minChat` px.
+ * With no usable room (not laid out, or the pane is not beside the chat) there is no upper limit: `max` is Infinity.
+ */
 export function widthBounds(available) {
   const { min, maxFraction, minChat } = SIDE_PANE_LIMITS;
-  const room = Number.isFinite(available) && available > 0 ? available : Infinity;
-  const max = Math.floor(Math.min(room * maxFraction, room - minChat));
-  return { min, max: Number.isFinite(max) ? Math.max(min, max) : Number.MAX_SAFE_INTEGER };
+  if (!Number.isFinite(available) || available <= 0) return { min, max: Infinity };
+  return { min, max: Math.max(min, Math.floor(Math.min(available * maxFraction, available - minChat))) };
 }
 
 export function clampWidth(width, available) {
@@ -37,7 +39,8 @@ export function widthForKey(key, width, available) {
   const { step } = SIDE_PANE_LIMITS;
   const { min, max } = widthBounds(available);
   const next = { ArrowLeft: width + step, ArrowRight: width - step, Home: min, End: max }[key];
-  return next === undefined ? null : clampWidth(next, available);
+  // End has nowhere to go while the room is unknown.
+  return next === undefined || !Number.isFinite(next) ? null : clampWidth(next, available);
 }
 
 function defaultStorage() {
@@ -72,11 +75,12 @@ export function createSidePaneStorage(getStorage = defaultStorage) {
     saveWidth: (width) => write(SIDE_PANE_KEYS.width, String(Math.round(width))),
     loadOpen: () => read(SIDE_PANE_KEYS.open) === "1",
     saveOpen: (open) => write(SIDE_PANE_KEYS.open, open ? "1" : "0"),
-    /** The saved panel id, only when it was chosen in `conversationKey`. */
+    /** The saved panel id, only when it was chosen in this very conversation (never for a null key). */
     loadPanel(conversationKey) {
       try {
         const saved = JSON.parse(read(SIDE_PANE_KEYS.panel) ?? "null");
-        return saved && typeof saved.panel === "string" && (saved.key ?? null) === (conversationKey ?? null) ? saved.panel : null;
+        // A new chat has no key and so nothing to remember: the pane never reopens on a panel for "no conversation".
+        return conversationKey != null && saved && typeof saved.panel === "string" && saved.key === conversationKey ? saved.panel : null;
       } catch {
         return null;
       }

@@ -537,6 +537,38 @@ for (const [key, value, forks] of [
   }, previousCompose, "adhoc:codex/sol/-/host");
 }
 
+test("a fork starts the side pane over: the old conversation's agents and cue are gone", async () => {
+  resetChatMocks();
+  api.children = async () => ({ children: [{ name: "win", status: "online", connected: true }] });
+  api.componentsCatalog = async () => catalog;
+  api.tags = async () => ({ tags: {} });
+  api.sessionDetail = async () => ({ turns: [{ model: "adhoc:codex/sol/-/host", status: "completed", prompt: "Previous" }], settings: previousCompose });
+  const running = { task_id: "t1", conversation_id: "child", label: "old-reviewer", status: "running", started_at: new Date().toISOString(),
+    ended_at: null, tool: null, approvals: [], delivered: false, error: null };
+  api.agentsSummary = async () => ({ conversations: { "chat:selection": { running: 1, approvals: 0, pending_notices: 0 } } });
+  api.conversationAgents = async (key) => ({ agents: key === "chat:selection" ? [running] : [], pending_notices: 0,
+    chain: { count: 0, limit: 30, stopped: false }, wake_error: null, parent_turn_id: null });
+  api.handoffPreview = async () => ({});
+  api.chatStream = async () => { const sse = createControlledSse(); sse.close(); return sse.response; };
+  const cleanup = await renderChat(main, { config, rest: ["chat:selection"] });
+  await flush();
+  const agentsButton = main.all("button").find((b) => b.className.includes("chat-agents-toggle"));
+  await agentsButton.fire("click");
+  const paneNode = main.all("aside").find((a) => a.getAttribute("id") === "chat-side-pane");
+  assert.ok(paneNode.textContent.includes("old-reviewer"));
+  await chip("model").fire("click");
+  await button("fast").fire("click");
+  const ta = main.querySelector("textarea");
+  ta.value = "Fork this";
+  await ta.fire("input");
+  await main.all("form").at(-1).fire("submit", { preventDefault() {} });
+  await flush();
+  assert.equal(paneNode.hidden, false, "the owner's pane stays open");
+  assert.ok(!paneNode.textContent.includes("old-reviewer"), "but nothing of the old conversation is in it");
+  assert.equal(paneNode.all("h2")[0].textContent, "Panels");
+  cleanup();
+});
+
 composerTest("changing_alias_forks", async () => {
   await chip("model").fire("click");
   await button("win-cursor").fire("click");

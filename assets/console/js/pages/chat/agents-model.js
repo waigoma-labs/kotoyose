@@ -116,6 +116,26 @@ export function panelBadge(summaryEntry) {
   };
 }
 
+/** Running and approval counts worked out from a conversation's agents payload, for when the summary poll is stale. */
+export function summaryFromPayload(payload) {
+  const agents = Array.isArray(payload?.agents) ? payload.agents : [];
+  let running = 0;
+  let approvals = 0;
+  for (const agent of agents) {
+    if (agent?.status !== "running") continue;
+    running += 1;
+    if (Array.isArray(agent.approvals)) approvals += agent.approvals.length;
+  }
+  return { running, approvals };
+}
+
+/** The Agents button's accessible name: its count and approval state are part of it, not only a visual badge. */
+export function agentsButtonLabel(badge) {
+  if (badge.count <= 0 && badge.tone !== "attention") return "Agents";
+  const state = [badge.count > 0 ? `${badge.count} running` : null, badge.tone === "attention" ? "needs approval" : null];
+  return `Agents (${state.filter(Boolean).join(", ")})`;
+}
+
 /** Side pane launcher text for Agents: "N running" and the approval state, or null when there is nothing to say. */
 export function launcherSummary(summaryEntry) {
   const badge = panelBadge(summaryEntry);

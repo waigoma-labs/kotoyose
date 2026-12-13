@@ -1,26 +1,13 @@
 import { icon } from "../../components/icons.js";
 import { el } from "../../core/dom.js";
+import { createBackgroundBlocker } from "./background-blocker.js";
 
 export function createSidebarDrawer() {
   let sidebar;
   let search;
   let open = false;
-  const background = [];
+  let blocker = null;
   const viewport = globalThis.window;
-
-  function blockBackground() {
-    for (let node = sidebar; node !== document.body && node.parentElement; node = node.parentElement) {
-      for (const sibling of node.parentElement.children) {
-        if (sibling === node || sibling === backdrop || sibling.inert) continue;
-        sibling.inert = true;
-        background.push(sibling);
-      }
-    }
-  }
-
-  function restoreBackground() {
-    for (const node of background.splice(0)) node.inert = false;
-  }
 
   function onViewportChange() {
     if (open && viewport.getComputedStyle(toggle).display === "none") setOpen(false, false);
@@ -47,9 +34,9 @@ export function createSidebarDrawer() {
     toggle.setAttribute("aria-expanded", String(open));
     if (open) {
       search.focus();
-      blockBackground();
+      blocker.block();
     } else {
-      restoreBackground();
+      blocker.restore();
       if (restoreFocus) toggle.focus();
     }
   }
@@ -67,12 +54,13 @@ export function createSidebarDrawer() {
   function bind(node, input) {
     sidebar = node;
     search = input;
+    blocker = createBackgroundBlocker(node, backdrop);
     document.addEventListener("keydown", escape);
     viewport?.addEventListener?.("resize", onViewportChange);
   }
 
   function cleanup() {
-    restoreBackground();
+    blocker?.restore();
     viewport?.removeEventListener?.("resize", onViewportChange);
     document.removeEventListener("keydown", escape);
   }

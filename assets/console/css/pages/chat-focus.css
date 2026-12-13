@@ -130,7 +130,6 @@
 [data-chat-focus] .chat-header::after { content: ""; order: 5; flex: 1 1 0; min-width: 0; }
 [data-chat-focus] .chat-header-menu { flex: none; }
 [data-chat-focus] .chat-focus-new { order: 6; }
-[data-chat-focus] .chat-header-settings,
 [data-chat-focus] .chat-exec-link { order: 6; }
 [data-chat-focus] .chat-title { font-size: 14px; font-weight: 500; color: var(--fx-2); max-width: none; line-height: 22px; }
 [data-chat-focus] .chat-title-wrap { flex: 0 1 auto; min-width: 0; }
@@ -139,8 +138,6 @@
 }
 [data-chat-focus] .chat-header .btn:not(.chat-header-menu-trigger) { min-height: 32px; background: transparent; border-color: transparent; color: var(--fx-2); font-size: 13px; }
 [data-chat-focus] .chat-header .btn:not(.chat-header-menu-trigger):hover:not(:disabled) { color: var(--fx-1); background: var(--fx-hover); }
-[data-chat-focus] .chat-header .btn[aria-expanded="true"]:not(.chat-header-menu-trigger) { color: var(--fx-1); background: var(--fx-active); }
-[data-chat-focus] .chat-header .btn.is-attention { color: var(--warning); }
 [data-chat-focus] .chat-header-menu-items { left: 0; right: auto; }
 [data-chat-focus] .chat-header-menu-items[data-align="end"] { left: auto; right: 0; }
 
@@ -163,7 +160,14 @@
 [data-chat-focus] .chat-header .chat-tab:focus-visible { outline: 1px solid var(--fx-ring); outline-offset: 0; }
 /* Trajectory and Context keep the reading column's width and centre. */
 [data-chat-focus] :is(.chat-traj, .chat-context-panel) { box-sizing: border-box; width: 100%; max-width: 800px; margin-inline: auto; }
-[data-chat-focus] .chat-status-bar { background: var(--page); border-top: 0; padding-inline: var(--focus-gutter); }
+
+/* A narrow chat column (the side pane is open): the tabs take a second row, as on a phone, so the side button never clips. */
+@container chatstage (max-width: 559px) {
+  [data-chat-focus] .chat-header { flex-wrap: wrap; height: auto; min-height: 52px; padding-block: 0; }
+  [data-chat-focus] .chat-title-wrap { max-width: calc(100% - 120px); }
+  [data-chat-focus] .chat-header .chat-tabs { order: 8; flex: 1 0 100%; margin: 0 0 4px; }
+  [data-chat-focus] .chat-header .chat-tab { flex: 1 1 0; justify-content: center; }
+}
 
 /* ── reading column ─────────────────────────────── */
 [data-chat-focus] .chat-messages {
@@ -313,7 +317,13 @@
   /* The title gives way before the controls do (drawer, ..., New chat and Side panel are 4 x 44px), so row one never wraps. */
   [data-chat-focus] .chat-title-wrap { max-width: calc(100% - 188px); }
   [data-chat-focus] .chat-header .chat-tabs { order: 8; flex: 1 0 100%; gap: 0; margin: 0; }
-  [data-chat-focus] .chat-header .chat-tab { flex: 1 1 0; justify-content: center; min-height: 44px; }
+  /* Quiet text tabs: the current one is lit and has a 2px line under the label, not a filled block. */
+  [data-chat-focus] .chat-header .chat-tab {
+    flex: 1 1 0; justify-content: center; min-height: 44px; border-radius: 0; background: transparent;
+    border-bottom: 2px solid transparent;
+  }
+  [data-chat-focus] .chat-header .chat-tab:hover { background: transparent; }
+  [data-chat-focus] .chat-header .chat-tab[aria-selected="true"] { background: transparent; border-bottom-color: var(--fx-1); }
   /* Send keeps its 44px box without the desktop -6px pull, so it never overlaps the context meter. */
   [data-chat-focus] .chat-send-btn { margin: 0; }
 
@@ -330,7 +340,6 @@
   [data-chat-focus] .chat-stage[data-new] .chat-composer:has(.chat-composer-tab:not([hidden])) { padding-top: 44px; }
   [data-chat-focus] .chat-composer-tab { white-space: normal; overflow-wrap: anywhere; }
   [data-chat-focus] .chat-stage[data-new] .chat-composer { order: 2; }
-  [data-chat-focus] .chat-stage[data-new] .chat-status-bar { order: 3; }
 
   [data-chat-focus] .chat-layout,
   [data-chat-focus] .chat-layout[data-side-open] { grid-template-columns: minmax(0, 1fr); }

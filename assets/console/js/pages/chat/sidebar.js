@@ -477,7 +477,7 @@ export function mountSidebar(chat) {
     });
   }
   chat.openPreferences = openPreferences;
-  // Top row, the same in both views: the view switch (and Details in the focus view) on the left, then the gear
+  // Top row, the same in both views: the view switch on the left, then the gear
   // and, in the narrow drawer, the close button. The page appends its controls to `topControls`.
   const gear = el("button", {
     type: "button", class: "chat-quiet-icon chat-sidebar-gear", "aria-label": "Preferences", title: "Preferences",

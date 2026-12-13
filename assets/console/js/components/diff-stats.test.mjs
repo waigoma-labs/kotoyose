@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { diffStats, sumDiffStats } from "./diff-stats.js";
+import { diffStats } from "./diff-stats.js";
 
 test("old and new text are counted by changed line", () => {
   assert.deepEqual(diffStats({ old_text: "a\nb\nc", new_text: "a\nB\nc\nd" }), { additions: 2, deletions: 1 });
@@ -24,7 +24,10 @@ test("a diff past the line limit counts whole sides", () => {
   assert.deepEqual(diffStats({ old_text: big, new_text: "x" }), { additions: 1, deletions: 2100 });
 });
 
-test("sumDiffStats adds several diffs", () => {
-  assert.deepEqual(sumDiffStats([{ old_text: "a", new_text: "b" }, { old_text: "", new_text: "c\nd" }]),
-    { additions: 3, deletions: 1 });
+test("a diff object is counted once: the same object gives the same answer without another line diff", () => {
+  const diff = { old_text: "a\nb", new_text: "a\nc" };
+  const first = diffStats(diff);
+  assert.equal(diffStats(diff), first);
+  diff.new_text = "changed afterwards";
+  assert.equal(diffStats(diff), first, "diffs are immutable once recorded, so the first count stands");
 });

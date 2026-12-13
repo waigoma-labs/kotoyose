@@ -39,3 +39,13 @@ test("the signature moves when a file changes, not when nothing does", () => {
   const after = changesSignature(collectChanges([{ events: [...events, call("b"), update("b", [diff("f", "b", "c")])] }]));
   assert.notEqual(after, before);
 });
+
+test("a live turn's new summary object reuses the same diff objects, so counts are not recomputed", () => {
+  const events = [
+    { seq: 1, kind: "tool_call", payload: { type: "tool_call", id: "a", tool_kind: "edit", title: "Edit" } },
+    { seq: 2, kind: "tool_call_update", payload: { type: "tool_call_update", id: "a", status: "completed", output: { diffs: [{ path: "x.js", old_text: "1", new_text: "2" }] } } },
+  ];
+  const first = collectChanges([{ events }]);
+  const second = collectChanges([{ events: [...events] }]);
+  assert.equal(second.files[0].diffs[0], first.files[0].diffs[0]);
+});

@@ -55,13 +55,18 @@ const agent = (approvals) => ({
 const approval = { request_id: "req-1", title: "Run cargo test", tool_kind: "execute" };
 let agents = [];
 
-function reset({ events = [], narrow = false } = {}) {
+let resizeHandlers = [];
+
+function reset({ events = [], narrow = false, stacked = false } = {}) {
+  resizeHandlers = [];
+  globalThis.window.addEventListener = (name, callback) => { if (name === "resize") resizeHandlers.push(callback); };
+  globalThis.window.removeEventListener = () => {};
   globalThis.localStorage = memoryStorage();
   globalThis.sessionStorage.clear();
   document.documentElement.removeAttribute("data-chat-focus");
   turnStore._resetForTest();
   agents = [];
-  globalThis.window.matchMedia = (query) => ({ matches: narrow && query.includes("640px") });
+  globalThis.window.matchMedia = (query) => ({ matches: (narrow && query.includes("640px")) || (stacked && query.includes("900px")) });
   api.sessions = async () => ({ items: [], total: 0 });
   api.sessionDetail = async () => ({ title: "Chat", turns: events.length ? [{ id: 5, prompt: "go", response: "done", model: "local-claude", status: "completed" }] : [] });
   api.interactionEvents = async () => ({ items: events });
@@ -85,10 +90,12 @@ const rowText = (id) => launcherRow(id).textContent;
 const title = () => pane().all("h2")[0].textContent;
 const stageOf = () => main.all("section").find((s) => s.className.includes("chat-stage"));
 const layoutOf = () => main.all("div").find((d) => d.className === "chat-layout");
-// The chat column and the pane share 1000px: the stage is what the open pane leaves.
-const shareRoom = () => {
-  stageOf().getBoundingClientRect = () => ({ width: 1000 - (pane().hidden ? 0 : parseInt(layoutOf().style["--side-pane-w"], 10)) });
+// The chat column and the pane share `room` px: the layout's right edge minus the stage's left edge.
+const shareRoom = (room = 1000) => {
+  layoutOf().getBoundingClientRect = () => ({ left: 0, right: room });
+  stageOf().getBoundingClientRect = () => ({ left: 0, width: room - (pane().hidden ? 0 : parseInt(layoutOf().style["--side-pane-w"], 10)) });
 };
+const resizeWindow = async () => { for (const handler of resizeHandlers) await handler({}); };
 const newChat = () => main.all("button").find((b) => b.className.includes("chat-focus-action") && b.textContent === "New chat");
 
 test("the opener is a Side panel button that opens and closes a pane, and names the approval state", async () => {
@@ -272,7 +279,9 @@ test("a pane the owner touched stays open after the approval is gone", async () 
   agents = [agent([approval])];
   const cleanup = await renderChat(main, { config, rest: [KEY] });
   await flush();
-  await pane().fire("pointerdown", {});
+  // Resizing is the owner's own use of the pane.
+  const handle = pane().all("div").find((d) => d.getAttribute("role") === "separator");
+  await handle.fire("keydown", { key: "ArrowLeft", preventDefault() {} });
   agents = [agent([])];
   await wrapper("agents").all("button").find((b) => b.textContent === "Allow once").fire("click");
   await flush();
@@ -360,5 +369,202 @@ test("on a phone the pane is a drawer: the Agents button, the side button and th
   await agentsBtn.fire("click");
   assert.equal(pane().hidden, true, "the Agents button closes the pane that is showing Agents");
   assert.equal(document.activeElement, agentsBtn);
+  cleanup();
+});
+
+test("pressing and releasing the approval buttons does not count as taking the pane over", async () => {
+  reset();
+  agents = [agent([approval])];
+  const cleanup = await renderChat(main, { config, rest: [KEY] });
+  await flush();
+  assert.equal(pane().hidden, false);
+  const allow = wrapper("agents").all("button").find((b) => b.textContent === "Allow once");
+  // A real browser sends pointerdown (and keydown on the keyboard) before the click.
+  await allow.fire("pointerdown", { button: 0 });
+  await allow.fire("keydown", { key: "Enter" });
+  agents = [agent([])];
+  await allow.fire("click");
+  await flush();
+  assert.equal(pane().hidden, true, "approving is not a reason to keep the pane");
+  cleanup();
+});
+
+test("scrolling the Changes list is the owner using the pane, so an auto-opened pane stays", async () => {
+  reset({ events: toolEvents });
+  agents = [agent([approval])];
+  const cleanup = await renderChat(main, { config, rest: [KEY] });
+  await flush();
+  await labelled("All panels").fire("click");
+  await launcherRow("changes").fire("click");
+  await wrapper("changes").fire("scroll", {});
+  agents = [agent([])];
+  await wrapper("agents").all("button").find((b) => b.className.includes("chat-agent-stop"))?.fire("click");
+  await opener().fire("click");
+  assert.equal(pane().hidden, true, "the toggle just closed it; opened and used, it was the owner's");
+  cleanup();
+});
+
+test("the width limit comes from the layout box and never shows an absurd maximum", async () => {
+  reset();
+  const cleanup = await renderChat(main, { config, rest: [KEY] });
+  await flush();
+  shareRoom(1000);
+  await opener().fire("click");
+  const handle = pane().all("div").find((d) => d.getAttribute("role") === "separator");
+  await handle.fire("keydown", { key: "End", preventDefault() {} });
+  assert.equal(handle.getAttribute("aria-valuenow"), "600");
+  // The window shrinks: the drawn width follows the new limit, and the chosen width comes back when it grows again.
+  shareRoom(700);
+  await resizeWindow();
+  assert.equal(handle.getAttribute("aria-valuemax"), "340");
+  assert.equal(handle.getAttribute("aria-valuenow"), "340", "the chat keeps its 360px");
+  assert.equal(layoutOf().style["--side-pane-w"], "340px");
+  shareRoom(1000);
+  await resizeWindow();
+  assert.equal(handle.getAttribute("aria-valuenow"), "600");
+  // A layout with no measurable room (not laid out) has no limit to report.
+  layoutOf().getBoundingClientRect = () => ({ left: 0, right: 0 });
+  await resizeWindow();
+  assert.equal(handle.getAttribute("aria-valuemax"), null);
+  assert.equal(handle.getAttribute("aria-valuenow"), "600");
+  cleanup();
+});
+
+test("where the pane sits under the chat (641-900px) its width is not limited by the chat column", async () => {
+  reset({ stacked: true });
+  const cleanup = await renderChat(main, { config, rest: [KEY] });
+  await flush();
+  shareRoom(800);
+  await opener().fire("click");
+  const handle = pane().all("div").find((d) => d.getAttribute("role") === "separator");
+  assert.equal(handle.getAttribute("aria-valuemax"), null);
+  cleanup();
+});
+
+test("a count that changes is rewritten in place: the launcher row keeps its node and its focus", async () => {
+  reset();
+  agents = [agent([])];
+  const cleanup = await renderChat(main, { config, rest: [KEY] });
+  await flush();
+  await opener().fire("click");
+  const row = launcherRow("agents");
+  row.focus();
+  assert.equal(rowText("agents"), "Agents1 running");
+  agents = [agent([]), { ...agent([]), task_id: "task-2" }];
+  await wrapper("agents").all("button").find((b) => b.className.includes("chat-agent-stop")).fire("click");
+  await flush();
+  assert.equal(rowText("agents"), "Agents2 running");
+  assert.equal(launcherRow("agents"), row, "same node");
+  assert.equal(document.activeElement, row);
+  cleanup();
+});
+
+test("a launcher row reads its counts with separators", async () => {
+  reset();
+  agents = [agent([approval])];
+  const cleanup = await renderChat(main, { config, rest: [KEY] });
+  await flush();
+  await labelled("All panels").fire("click");
+  assert.equal(launcherRow("agents").getAttribute("aria-label"), "Agents: 1 running, needs approval");
+  assert.equal(launcherRow("changes").getAttribute("aria-label"), "Changes");
+  assert.equal(agentsButton().getAttribute("aria-label"), "Agents (1 running, needs approval)");
+  cleanup();
+});
+
+test("the Changes panel keeps the focused file and its open diff when a new change moves it to the top", async () => {
+  const panel = mountChangesPanel();
+  document.body.append(panel.node);
+  const summary = (...entries) => [{ events: entries.flat() }];
+  const first = summary(call("a"), done("a", [{ path: "a.js", old_text: "1", new_text: "2" }]),
+    call("b"), done("b", [{ path: "b.js", old_text: "1", new_text: "2" }]));
+  panel.update(first);
+  const row = (path) => panel.node.all("button").find((b) => b.getAttribute("data-path") === path);
+  await row("a.js").fire("click");
+  const patch = panel.node.all("div").find((d) => d.className === "chat-change-diffs" && !d.hidden);
+  assert.ok(patch.children.length > 0);
+  row("a.js").focus();
+  const rowNode = row("a.js");
+  panel.update(summary(call("a"), done("a", [{ path: "a.js", old_text: "1", new_text: "2" }]),
+    call("b"), done("b", [{ path: "b.js", old_text: "1", new_text: "2" }]),
+    call("c"), done("c", [{ path: "b.js", old_text: "2", new_text: "3" }]),
+    call("d"), done("d", [{ path: "a.js", old_text: "2", new_text: "3" }])));
+  assert.equal(row("a.js"), rowNode, "the row is reused");
+  assert.equal(document.activeElement, rowNode);
+  assert.equal(row("a.js").getAttribute("aria-expanded"), "true", "expanded state is kept per path");
+  assert.equal(panel.node.all("div").filter((d) => d.className === "chat-change-diffs" && !d.hidden)[0].children.length, 2);
+  panel.node.remove?.();
+});
+
+test("New chat clears the approval cue on the opener and the Agents button as well", async () => {
+  reset();
+  agents = [agent([approval])];
+  const cleanup = await renderChat(main, { config, rest: [KEY] });
+  await flush();
+  assert.equal(opener().getAttribute("aria-label"), "Side panel (agents need approval)");
+  await newChat().fire("click");
+  await flush();
+  assert.equal(opener().getAttribute("aria-label"), "Side panel");
+  assert.equal(opener().getAttribute("data-attention"), null);
+  assert.equal(agentsButton().getAttribute("aria-label"), "Agents");
+  cleanup();
+});
+
+test("with no conversation the pane never reopens on a panel remembered for 'no conversation'", async () => {
+  reset();
+  const cleanup = await renderChat(main, { config, rest: [] });
+  await flush();
+  await opener().fire("click");
+  await launcherRow("agents").fire("click");
+  cleanup();
+  main.replaceChildren();
+  const again = await renderChat(main, { config, rest: [] });
+  await flush();
+  assert.equal(title(), "Panels");
+  again();
+});
+
+test("a Console view New chat with Trajectory open does not trap the focus view on a hidden tab", async () => {
+  reset({ events: toolEvents });
+  const cleanup = await renderChat(main, { config, rest: [] });
+  await flush();
+  const tab = (name) => main.all("button").find((b) => b.getAttribute("role") === "tab" && b.textContent === name);
+  await tab("Trajectory").fire("click");
+  assert.equal(tab("Trajectory").getAttribute("aria-selected"), "true");
+  const switchToFocus = main.all("button").find((b) => b.getAttribute("aria-label") === "Focus view");
+  await switchToFocus.fire("click");
+  assert.equal(tab("Chat").getAttribute("aria-selected"), "true", "the hidden tabs are reset to Chat");
+  cleanup();
+});
+
+test("on a phone a pane opening closes the chat list drawer, and the pane is a modal dialog", async () => {
+  reset({ narrow: true });
+  const cleanup = await renderChat(main, { config, rest: [KEY] });
+  await flush();
+  const drawerToggle = main.all("button").find((b) => b.getAttribute("aria-label") === "Chats");
+  await drawerToggle.fire("click");
+  const sidebar = main.all("aside").find((a) => a.getAttribute("id") === "chat-sidebar");
+  assert.equal(sidebar.getAttribute("data-drawer-open"), "");
+  // The drawer's own controls are inert while it is open, so the pane opens by itself (an approval) or through code.
+  agents = [agent([approval])];
+  await wrapper("agents")?.fire("noop");
+  await opener().fire("click");
+  assert.equal(sidebar.getAttribute("data-drawer-open"), null, "one drawer at a time");
+  assert.equal(pane().getAttribute("role"), "dialog");
+  assert.equal(pane().getAttribute("aria-modal"), "true");
+  await labelled("Close side panel").fire("click");
+  assert.equal(pane().getAttribute("role"), null);
+  cleanup();
+});
+
+test("when the opener has left the screen, focus goes back to the side button", async () => {
+  reset({ narrow: true });
+  const cleanup = await renderChat(main, { config, rest: [KEY] });
+  await flush();
+  const agentsBtn = agentsButton();
+  agentsBtn.focus();
+  await agentsBtn.fire("click");
+  agentsBtn.offsetParent = null;
+  await labelled("Close side panel").fire("click");
+  assert.equal(document.activeElement, opener());
   cleanup();
 });
