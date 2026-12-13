@@ -1,0 +1,16 @@
+/* Imports page: the two sections of the "This host" card. */
+
+.import-sections { display: flex; flex-direction: column; gap: 20px; }
+.import-section { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.import-section + .import-section { border-top: 1px solid var(--hairline); padding-top: 16px; }
+.import-section-title { margin: 0; font-size: 14px; font-weight: 600; }
+.collect-controls { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-end; }
+.collect-controls .field { flex: 1 1 160px; min-width: 0; }
+.collect-status:empty { display: none; }
+.collect-errors { margin: 6px 0 0; padding-left: 18px; overflow-wrap: anywhere; }
+
+@media (max-width: 640px) {
+  .import-section .btn,
+  .import-section .input { min-height: 44px; }
+  .collect-controls .btn { flex: 1 1 100%; justify-content: center; }
+}

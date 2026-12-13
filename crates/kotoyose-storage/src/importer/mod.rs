@@ -1,4 +1,5 @@
 mod cursor;
+pub mod discover;
 use crate::error::{Result, StorageError};
 use chrono::{DateTime, Utc};
 pub use cursor::parse_cursor;

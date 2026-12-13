@@ -24,30 +24,97 @@ globalThis.fetch = async (path, init) => {
 };
 await api.runImport({ source_kind: "claude", path: "/local/session.jsonl" });
 await api.collectChildSessions("a/b", {});
+await api.collectHostSessions({ source_kind: "all" });
 assert.deepEqual(calls, [
   ["/admin/imports/run", "POST", { source_kind: "claude", path: "/local/session.jsonl" }],
   ["/admin/children/a%2Fb/collect", "POST", {}],
+  ["/admin/imports/collect", "POST", { source_kind: "all" }],
 ]);
 api.children = async () => ({ children: [{ name: "online", connected: true }, { name: "offline", connected: false }] });
 await renderImports(main);
 assert.doesNotMatch(main.textContent, /offline/);
-const select = main.all("select")[0];
-assert.deepEqual(select.children.map((node) => node.value), ["claude", "codex"]);
+const selects = main.all("select");
+const options = (node) => node.children.map((item) => item.textContent);
+assert.deepEqual(selects[0].children.map((node) => node.value), ["all", "claude", "codex", "cursor", "grok"]);
+assert.deepEqual(options(selects[0]), ["All sources", "Claude Code", "Codex", "Cursor", "Grok"]);
+assert.deepEqual(options(selects[1]), ["All time", "Last 7 days", "Last 30 days", "Last 90 days"]);
+assert.deepEqual(selects[2].children.map((node) => node.value), ["claude", "codex", "cursor", "grok"]);
+assert.match(main.textContent, /~\/\.claude\/projects, ~\/\.codex\/sessions, ~\/\.cursor\/chats and ~\/\.grok\/sessions/);
+assert.match(main.textContent, /A session file, or a folder to import every session in it/);
+
+// Collect: the loop repeats the same body until nothing is left.
+const pages = [
+  { imported: 5, duplicates: 1, skipped_own: 0, files_processed: 100, files_unchanged: 0, files_remaining: 150, errors: [] },
+  { imported: 3, duplicates: 0, skipped_own: 2, files_processed: 100, files_unchanged: 0, files_remaining: 50, errors: [{ source: "codex", file: "~/.codex/sessions/<bad>.jsonl", message: "could not be read" }] },
+  { imported: 1, duplicates: 0, skipped_own: 0, files_processed: 50, files_unchanged: 4, files_remaining: 0, errors: [] },
+];
+const bodies = [];
+api.collectHostSessions = async (body) => {
+  bodies.push(body);
+  return pages[bodies.length - 1];
+};
+selects[0].value = "codex";
+selects[1].value = "7";
+await button("Collect").fire("click");
+assert.equal(bodies.length, 3);
+assert.deepEqual(bodies[0], bodies[2]);
+assert.equal(bodies[0].source_kind, "codex");
+assert.match(bodies[0].since, /^\d{4}-\d{2}-\d{2}T/);
+assert.match(main.textContent, /Imported 9 turns from 250 files\. 1 was already imported\. 2 belonged to Kotoyose's own runs\. 1 file could not be read\./);
+assert.match(main.textContent, /~\/\.codex\/sessions\/<bad>\.jsonl — could not be read/);
+assert.match(main.textContent, /Raw response/);
+assert.match(main.textContent, /Open Executions/);
+assert.equal(button("Collect").disabled, false);
+assert.equal(selects[0].disabled, false);
+assert.equal(main.all("unsafe").length, 0);
+
+// While a run is in progress the button is Stop and the controls are locked; Stop ends the loop after this page.
+let release;
+let stopPages = 0;
+api.collectHostSessions = () => { stopPages += 1; return new Promise((resolve) => { release = () => resolve({ imported: 2, files_processed: 100, files_remaining: 400, errors: [] }); }); };
+const started = button("Collect").fire("click");
+await flush();
+assert.equal(button("Stop").disabled, false);
+assert.equal(selects[0].disabled, true);
+assert.equal(selects[1].disabled, true);
+await button("Stop").fire("click");
+release();
+await started;
+await flush();
+assert.equal(stopPages, 1, "Stop does not start another page");
+assert.match(main.textContent, /Stopped\. Imported 2 turns from 100 files\./);
+assert.equal(button("Collect").disabled, false);
+
+// A 409 shows the busy message; an error mid-loop keeps the totals so far.
+const busy = Object.assign(new Error("ignored"), { status: 409 });
+api.collectHostSessions = async () => { throw busy; };
+await button("Collect").fire("click");
+assert.match(main.textContent, /Another collection is already running\./);
+let page = 0;
+api.collectHostSessions = async () => {
+  page += 1;
+  if (page === 1) return { imported: 4, files_processed: 100, files_remaining: 100, errors: [] };
+  throw new Error("storage error");
+};
+await button("Collect").fire("click");
+assert.match(main.textContent, /Imported 4 turns from 100 files\./);
+assert.match(main.textContent, /storage error/);
+
+// Path import: a folder reports duplicates too.
 const path = main.all("input")[0];
 path.value = "/local/<unsafe>";
 const payloads = [];
-api.runImport = async (body) => { payloads.push(body); return { imported: 7 }; };
+api.runImport = async (body) => { payloads.push(body); return { imported: 7, duplicates: 3, files_processed: 2 }; };
 await main.all("form")[0].fire("submit", { preventDefault() {} });
 assert.deepEqual(payloads, [{ path: "/local/<unsafe>", source_kind: "claude" }]);
-assert.match(main.textContent, /Imported 7 turns from Claude Code\./);
+assert.match(main.textContent, /Imported 7 turns from Claude Code\. 3 already imported\./);
 assert.equal(main.all("unsafe").length, 0);
 api.runImport = async () => { throw new Error("import failed"); };
 await main.all("form")[0].fire("submit", { preventDefault() {} });
 assert.match(main.textContent, /import failed/);
 const collected = [];
 api.collectChildSessions = async (name, body) => { collected.push([name, body]); return { imported: 2 }; };
-await button("Collect").fire("click");
+await button("Collect", main.all("section").find((item) => /Connected children/.test(item.textContent))).fire("click");
 assert.deepEqual(collected, [["online", {}]]);
 assert.match(main.textContent, /Imported 2 turns\./);
-assert.match(main.textContent, /Raw response/);
 console.log("Console v2 import tests passed");

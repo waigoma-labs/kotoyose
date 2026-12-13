@@ -946,3 +946,26 @@ async fn memory_session_origin_comes_from_first_record_and_owners_are_collected(
     assert_eq!(summary.origin_source, None);
     assert_eq!(summary.owners, ["admin", "briefing-bot"]);
 }
+
+#[tokio::test]
+async fn own_runtime_session_ignores_imported_and_child_records() {
+    let repo = kotoyose_storage::SessionRepository::default();
+    for (source, session) in [
+        (Some("console"), "own"),
+        (Some("import"), "imported"),
+        (Some("child:laptop"), "collected"),
+    ] {
+        repo.record_received(kotoyose_storage::InteractionRecord {
+            conversation_key: Some(format!("k-{session}")),
+            runtime_session_id: Some(session.into()),
+            source: source.map(Into::into),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    }
+    assert!(repo.is_own_runtime_session("own").await.unwrap());
+    assert!(!repo.is_own_runtime_session("imported").await.unwrap());
+    assert!(!repo.is_own_runtime_session("collected").await.unwrap());
+    assert!(!repo.is_own_runtime_session("unknown").await.unwrap());
+}

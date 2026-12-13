@@ -1,0 +1,73 @@
+// Collect model: pure helpers for the host collection loop (range -> since, page totals, status and summary text).
+
+export const COLLECT_SOURCES = [
+  { value: "all", label: "All sources" },
+  { value: "claude", label: "Claude Code" },
+  { value: "codex", label: "Codex" },
+  { value: "cursor", label: "Cursor" },
+  { value: "grok", label: "Grok" },
+];
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+export const COLLECT_RANGES = [
+  { value: "all", label: "All time", days: null },
+  { value: "7", label: "Last 7 days", days: 7 },
+  { value: "30", label: "Last 30 days", days: 30 },
+  { value: "90", label: "Last 90 days", days: 90 },
+];
+
+/** The RFC 3339 `since` for a range value, or null for "All time" and anything unknown. */
+export function sinceFor(range, now = new Date()) {
+  const days = COLLECT_RANGES.find((item) => item.value === range)?.days;
+  return days ? new Date(now.getTime() - days * DAY_MS).toISOString() : null;
+}
+
+/** The request body for one page; the same body is sent for every page of a run. */
+export function collectBody(source, range, now = new Date()) {
+  const body = { source_kind: source || "all" };
+  const since = sinceFor(range, now);
+  if (since) body.since = since;
+  return body;
+}
+
+export function emptyTotals() {
+  return { imported: 0, duplicates: 0, skippedOwn: 0, filesProcessed: 0, filesLeft: null, errors: [] };
+}
+
+const count = (value) => Math.max(0, Number(value) || 0);
+
+/** Totals with one more page added. The input is not modified. */
+export function addPage(totals, page) {
+  return {
+    imported: totals.imported + count(page?.imported),
+    duplicates: totals.duplicates + count(page?.duplicates),
+    skippedOwn: totals.skippedOwn + count(page?.skipped_own),
+    filesProcessed: totals.filesProcessed + count(page?.files_processed),
+    filesLeft: count(page?.files_remaining),
+    errors: totals.errors.concat(Array.isArray(page?.errors) ? page.errors : []),
+  };
+}
+
+const plural = (value, one, many) => `${value.toLocaleString("en-US")} ${value === 1 ? one : many}`;
+
+/** The live line while a run is in progress. */
+export function progressText(totals) {
+  const done = `${totals.filesProcessed.toLocaleString("en-US")} ${totals.filesProcessed === 1 ? "file" : "files"} done`;
+  const left = totals.filesLeft === null ? "" : `, ${totals.filesLeft.toLocaleString("en-US")} left`;
+  return `Imported ${plural(totals.imported, "turn", "turns")} · ${done}${left}`;
+}
+
+/** The sentences shown when a run ends (or stops, or fails part-way). */
+export function summaryText(totals) {
+  const parts = [`Imported ${plural(totals.imported, "turn", "turns")} from ${plural(totals.filesProcessed, "file", "files")}.`];
+  if (totals.duplicates > 0) parts.push(`${totals.duplicates.toLocaleString("en-US")} ${totals.duplicates === 1 ? "was" : "were"} already imported.`);
+  if (totals.skippedOwn > 0) parts.push(`${totals.skippedOwn.toLocaleString("en-US")} belonged to Kotoyose's own runs.`);
+  if (totals.errors.length > 0) parts.push(`${plural(totals.errors.length, "file", "files")} could not be read.`);
+  return parts.join(" ");
+}
+
+/** One line of the error list: `file — message`. */
+export function errorLine(error) {
+  return `${error?.file ?? "unknown file"} — ${error?.message ?? "could not be read"}`;
+}
