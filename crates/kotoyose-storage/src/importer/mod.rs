@@ -1,5 +1,6 @@
 mod cursor;
 pub mod discover;
+pub mod launcher;
 use crate::error::{Result, StorageError};
 use chrono::{DateTime, Utc};
 pub use cursor::parse_cursor;
@@ -54,6 +55,9 @@ pub struct ImportedTurn {
     pub tokens_in: Option<i64>,
     pub tokens_out: Option<i64>,
     pub is_subagent: bool,
+    /// セッションを始めたツール (Codex の originator・Claude の entrypoint)。古い出力には無い。
+    #[serde(default)]
+    pub launcher: Option<String>,
 }
 fn text(v: &Value) -> String {
     if let Some(s) = v.as_str() {
@@ -124,6 +128,7 @@ fn new_turn(source: &str, id: &str, prompt: String, stamp: Option<DateTime<Utc>>
         tokens_in: None,
         tokens_out: None,
         is_subagent: false,
+        launcher: None,
     }
 }
 fn append_response(turn: &mut ImportedTurn, response: String, stamp: Option<DateTime<Utc>>) {
@@ -143,6 +148,7 @@ pub fn parse_claude(path: &Path) -> Result<Vec<ImportedTurn>> {
     let mut draft = None;
     let mut title = None;
     let mut priority = 0;
+    let mut launcher: Option<String> = None;
     let fallback = path
         .file_stem()
         .and_then(|s| s.to_str())
@@ -161,6 +167,9 @@ pub fn parse_claude(path: &Path) -> Result<Vec<ImportedTurn>> {
         {
             title = Some(t);
             priority = rank;
+        }
+        if launcher.is_none() {
+            launcher = line["entrypoint"].as_str().map(str::to_owned);
         }
         if line["isMeta"] == true || line["isSidechain"] == true {
             continue;
@@ -195,6 +204,7 @@ pub fn parse_claude(path: &Path) -> Result<Vec<ImportedTurn>> {
     finish(&mut turns, &mut draft);
     for t in &mut turns {
         t.session_title = title.clone();
+        t.launcher = launcher.clone();
     }
     Ok(turns)
 }
@@ -206,6 +216,7 @@ pub fn parse_codex(path: &Path) -> Result<Vec<ImportedTurn>> {
         .unwrap_or("unknown")
         .to_owned();
     let mut subagent = false;
+    let mut launcher: Option<String> = None;
     let mut turns = vec![];
     let mut draft = None;
     let mut model = "unknown".to_owned();
@@ -222,6 +233,7 @@ pub fn parse_codex(path: &Path) -> Result<Vec<ImportedTurn>> {
             subagent = p["source"] == "subagent"
                 || p["source"].get("subagent").is_some()
                 || p["parent_thread_id"].is_string();
+            launcher = p["originator"].as_str().map(str::to_owned);
             continue;
         }
         if kind == "turn_context" {
@@ -298,6 +310,7 @@ pub fn parse_codex(path: &Path) -> Result<Vec<ImportedTurn>> {
     }
     for t in &mut turns {
         t.session_title = title.clone();
+        t.launcher = launcher.clone();
     }
     Ok(turns)
 }

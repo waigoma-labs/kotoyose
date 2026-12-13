@@ -4,6 +4,7 @@ import { api } from "../../core/api.js";
 import { el } from "../../core/dom.js";
 import { field, selectInput, textInput } from "../../components/form.js";
 import { pathField } from "../../components/path-picker.js";
+import { byToolText } from "./collect-model.js";
 import { failure, resultSummary, turns } from "./result-view.js";
 
 const SOURCES = { claude: "Claude Code", codex: "Codex", cursor: "Cursor", grok: "Grok" };
@@ -11,7 +12,8 @@ const SOURCES = { claude: "Claude Code", codex: "Codex", cursor: "Cursor", grok:
 function describe(data, source) {
   const duplicates = Number(data?.duplicates) || 0;
   const skipped = duplicates > 0 ? ` ${duplicates} already imported.` : "";
-  return `Imported ${turns(data?.imported)} from ${SOURCES[source]}.${skipped}`;
+  const tools = byToolText(data?.by_tool);
+  return `Imported ${turns(data?.imported)} from ${SOURCES[source]}.${skipped}${tools ? ` ${tools}` : ""}`;
 }
 
 export function hostPathImportSection() {

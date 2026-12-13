@@ -1003,3 +1003,103 @@ async fn failed_turns_are_not_duplicates_but_completed_ones_are() {
             .unwrap()
     );
 }
+
+#[test]
+fn launcher_is_read_from_codex_session_meta_and_claude_entrypoint() {
+    use kotoyose_storage::importer::{parse_claude, parse_codex};
+    let dir = tempfile::tempdir().unwrap();
+    let codex = dir.path().join("rollout.jsonl");
+    write_lines(
+        &codex,
+        vec![
+            json!({"type":"session_meta","payload":{"id":"cx","originator":"codex_exec"}}),
+            json!({"type":"event_msg","payload":{"type":"user_message","message":"hi"}}),
+            json!({"type":"event_msg","payload":{"type":"agent_message","message":"yo"}}),
+        ],
+    );
+    let turns = parse_codex(&codex).unwrap();
+    assert_eq!(turns[0].launcher.as_deref(), Some("codex_exec"));
+    let claude = dir.path().join("c.jsonl");
+    write_lines(
+        &claude,
+        vec![
+            json!({"type":"user","sessionId":"s","entrypoint":"sdk-cli","message":{"content":"hi"}}),
+            json!({"type":"assistant","entrypoint":"cli","message":{"content":[{"type":"text","text":"yo"}]}}),
+        ],
+    );
+    assert_eq!(
+        parse_claude(&claude).unwrap()[0].launcher.as_deref(),
+        Some("sdk-cli")
+    );
+    let bare = dir.path().join("b.jsonl");
+    write_lines(
+        &bare,
+        vec![json!({"type":"user","sessionId":"s","message":{"content":"hi"}})],
+    );
+    assert_eq!(parse_claude(&bare).unwrap()[0].launcher, None);
+}
+
+#[test]
+fn imported_turn_without_launcher_still_deserializes() {
+    let turn: kotoyose_storage::ImportedTurn = serde_json::from_value(json!({"source_kind":"claude","session_id":"s","turn_index":0,"prompt":"p","response":"r","model":"m","session_title":null,"received_at":"2026-01-01T00:00:00Z","completed_at":"2026-01-01T00:00:01Z","tokens_in":null,"tokens_out":null,"is_subagent":false})).unwrap();
+    assert_eq!(turn.launcher, None);
+}
+
+#[tokio::test]
+async fn backfill_fills_only_import_rows_without_the_fields() {
+    let repo = kotoyose_storage::SessionRepository::default();
+    let mut ids = Vec::new();
+    for (key, source, metadata) in [
+        ("k", "import", json!({"session_title":"t"})),
+        (
+            "k",
+            "import",
+            json!({"import_by_tool": false, "import_launcher": "x"}),
+        ),
+        ("k", "console", json!({})),
+        ("other", "import", json!({})),
+    ] {
+        ids.push(
+            repo.record_received(kotoyose_storage::InteractionRecord {
+                conversation_key: Some(key.into()),
+                source: Some(source.into()),
+                prompt: "p".into(),
+                metadata,
+                ..Default::default()
+            })
+            .await
+            .unwrap(),
+        );
+    }
+    let fields = json!({"import_launcher":"codex_exec","import_by_tool":true});
+    assert_eq!(
+        repo.backfill_import_origin("k", "import", &fields)
+            .await
+            .unwrap(),
+        1
+    );
+    assert_eq!(
+        repo.backfill_import_origin("k", "import", &fields)
+            .await
+            .unwrap(),
+        0
+    );
+    let first = repo.find_by_id(ids[0]).await.unwrap().unwrap();
+    assert_eq!(first.metadata["import_by_tool"], true);
+    assert_eq!(first.metadata["session_title"], "t");
+    assert_eq!(first.prompt, "p");
+    let kept = repo.find_by_id(ids[1]).await.unwrap().unwrap();
+    assert_eq!(kept.metadata["import_by_tool"], false);
+    assert_eq!(kept.metadata["import_launcher"], "x");
+    for id in &ids[2..] {
+        assert!(
+            repo.find_by_id(*id)
+                .await
+                .unwrap()
+                .unwrap()
+                .metadata
+                .get("import_by_tool")
+                .is_none()
+        );
+    }
+}

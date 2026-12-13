@@ -526,3 +526,91 @@ async fn a_session_that_becomes_kotoyoses_own_later_is_skipped_on_the_next_colle
     assert_eq!(second["imported"], 0);
     assert_eq!(second["skipped_own"], 1);
 }
+
+/// Codex のセッションファイル (originator 付き) を書く。
+fn write_codex(h: &Harness, name: &str, session: &str, originator: &str) {
+    let path = h.home.path().join(".codex/sessions").join(name);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let lines = [
+        json!({"type":"session_meta","payload":{"id":session,"originator":originator}}),
+        json!({"type":"event_msg","timestamp":T1,"payload":{"type":"user_message","message":"hi"}}),
+        json!({"type":"event_msg","timestamp":T1,"payload":{"type":"agent_message","message":"yo"}}),
+    ];
+    let text: Vec<String> = lines.iter().map(Value::to_string).collect();
+    std::fs::write(path, text.join("\n") + "\n").unwrap();
+}
+
+async fn metadata_of(h: &Harness, key: &str) -> Value {
+    let detail = h
+        .state
+        .sessions
+        .get_session_detail(key, None, None, None)
+        .await
+        .unwrap()
+        .unwrap();
+    detail.interactions[0].metadata.clone()
+}
+
+#[tokio::test]
+async fn sessions_started_by_tools_are_marked_and_counted() {
+    let h = harness();
+    write_codex(&h, "a.jsonl", "tool", "codex_exec");
+    write_codex(&h, "b.jsonl", "human", "codex-tui");
+    write_codex(&h, "c.jsonl", "mine", "kotoyose");
+    let (_, page) = call(&h.app, "/admin/imports/collect", json!({})).await;
+    assert_eq!(page["imported"], 2);
+    assert_eq!(page["by_tool"], 1);
+    assert_eq!(page["skipped_own"], 1);
+    let tool = metadata_of(&h, "host:codex:tool").await;
+    assert_eq!(tool["import_by_tool"], true);
+    assert_eq!(tool["import_launcher"], "codex_exec");
+    assert_eq!(
+        metadata_of(&h, "host:codex:human").await["import_by_tool"],
+        false
+    );
+    assert!(
+        h.state
+            .sessions
+            .get_session_detail("host:codex:mine", None, None, None)
+            .await
+            .unwrap()
+            .is_none()
+    );
+}
+
+#[tokio::test]
+async fn a_later_collect_files_earlier_imports_that_have_no_classification() {
+    let h = harness();
+    write_codex(&h, "a.jsonl", "old", "codex_python_sdk");
+    // 分類を持たない過去の取り込み行 (本文は同じ)。
+    let id = h
+        .state
+        .sessions
+        .record_received(kotoyose_storage::InteractionRecord {
+            conversation_key: Some("host:codex:old".into()),
+            runtime_session_id: Some("old".into()),
+            provider: Some("codex".into()),
+            source: Some("import".into()),
+            prompt: "hi".into(),
+            received_at: T1.parse().unwrap(),
+            metadata: json!({"session_title":null}),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    h.state
+        .sessions
+        .record_completed(id, "yo", None, None)
+        .await
+        .unwrap();
+    let (_, page) = call(&h.app, "/admin/imports/collect", json!({})).await;
+    assert_eq!(page["imported"], 0);
+    assert_eq!(page["duplicates"], 1);
+    assert_eq!(
+        page["by_tool"], 0,
+        "backfilled rows are not counted as imported"
+    );
+    let metadata = metadata_of(&h, "host:codex:old").await;
+    assert_eq!(metadata["import_by_tool"], true);
+    assert_eq!(metadata["import_launcher"], "codex_python_sdk");
+}

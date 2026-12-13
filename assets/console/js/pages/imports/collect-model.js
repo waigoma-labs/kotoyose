@@ -35,7 +35,7 @@ export function collectBody(source, range, now = new Date()) {
 }
 
 export function emptyTotals() {
-  return { imported: 0, duplicates: 0, skippedOwn: 0, filesProcessed: 0, filesLeft: null, errors: [], scanErrors: [] };
+  return { imported: 0, duplicates: 0, skippedOwn: 0, byTool: 0, filesProcessed: 0, filesLeft: null, errors: [], scanErrors: [] };
 }
 
 const count = (value) => Math.max(0, Number(value) || 0);
@@ -46,6 +46,7 @@ export function addPage(totals, page) {
     imported: totals.imported + count(page?.imported),
     duplicates: totals.duplicates + count(page?.duplicates),
     skippedOwn: totals.skippedOwn + count(page?.skipped_own),
+    byTool: totals.byTool + count(page?.by_tool),
     filesProcessed: totals.filesProcessed + count(page?.files_processed),
     filesLeft: count(page?.files_remaining),
     errors: totals.errors.concat(Array.isArray(page?.errors) ? page.errors : []),
@@ -68,6 +69,7 @@ export function progressText(totals) {
 export function summaryText(totals) {
   const parts = [`Imported ${plural(totals.imported, "turn", "turns")} from ${plural(totals.filesProcessed, "file", "files")}.`];
   if (totals.duplicates > 0) parts.push(`${totals.duplicates.toLocaleString("en-US")} ${totals.duplicates === 1 ? "was" : "were"} already imported.`);
+  if (totals.byTool > 0) parts.push(byToolText(totals.byTool));
   if (totals.skippedOwn > 0) parts.push(`${totals.skippedOwn.toLocaleString("en-US")} belonged to Kotoyose's own runs.`);
   if (totals.errors.length > 0) parts.push(`${plural(totals.errors.length, "file", "files")} could not be read.`);
   if (totals.scanErrors.length > 0) parts.push(`${plural(totals.scanErrors.length, "folder", "folders")} could not be scanned.`);
@@ -77,4 +79,11 @@ export function summaryText(totals) {
 /** One line of the error list: `file — message`. */
 export function errorLine(error) {
   return `${error?.file ?? "unknown file"} — ${error?.message ?? "could not be read"}`;
+}
+
+/** The note for imported turns whose sessions another tool started; Chat files them under Automated. */
+export function byToolText(count) {
+  const value = Math.max(0, Number(count) || 0);
+  if (value === 0) return "";
+  return `${value.toLocaleString("en-US")} ${value === 1 ? "was" : "were"} started by tools and filed under Automated in Chat.`;
 }

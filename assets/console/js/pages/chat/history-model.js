@@ -19,6 +19,8 @@ export function classifySession(item, rules) {
   if (!Array.isArray(item.owners)) return "mine";
   // Once the Console has continued a conversation, it is always the user's own.
   if (item.owners.includes(CONSOLE_OWNER)) return "mine";
+  // An import whose file says another tool started it (codex exec, an SDK, `claude -p`) is automated.
+  if (item.origin_by_tool === true) return "auto";
   if (item.owners.length > 0) {
     return item.owners.every((owner) => autoOwners.includes(owner)) ? "auto" : "unclassified";
   }

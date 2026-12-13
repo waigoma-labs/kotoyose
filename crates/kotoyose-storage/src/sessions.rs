@@ -133,6 +133,9 @@ pub struct SessionSummary {
     pub origin_owner: Option<String>,
     #[serde(default, skip_serializing)]
     pub origin_source: Option<String>,
+    /// 取り込みで、ツールが始めたと分類された会話か。取り込み行以外・分類前は None。
+    #[serde(default, skip_serializing)]
+    pub origin_by_tool: Option<bool>,
     /// 会話に関わった api_key_name の重複なし・昇順の一覧。None は含めない。
     #[serde(default, skip_serializing)]
     pub owners: Vec<String>,
@@ -352,6 +355,40 @@ impl SessionRepository {
                         && r.deleted_at.is_none()
                         && r.status != "failed"
                 }))
+        }
+    }
+    /// 取り込み済みの行のうち、まだ `import_by_tool` を持たないものへ起動元の分類を書き足す。
+    /// 会話キーと source が一致する行だけが対象で、本文は変えない。何度呼んでも同じ結果になる。
+    pub async fn backfill_import_origin(
+        &self,
+        key: &str,
+        source: &str,
+        fields: &Value,
+    ) -> Result<u64> {
+        if let Some(pool) = self.pool.postgres() {
+            Ok(sqlx::query("UPDATE kotoyose.interactions SET metadata=COALESCE(metadata,'{}'::jsonb)||$3::jsonb WHERE conversation_key=$1 AND source=$2 AND api_key_name IS NULL AND deleted_at IS NULL AND NOT (COALESCE(metadata,'{}'::jsonb) ? 'import_by_tool')")
+                .bind(key).bind(source).bind(fields).execute(pool).await?.rows_affected())
+        } else {
+            let mut memory = self.memory.lock().map_err(|_| StorageError::Lock)?;
+            let mut changed = 0;
+            for row in memory.interactions.iter_mut().filter(|r| {
+                r.conversation_key.as_deref() == Some(key)
+                    && r.source.as_deref() == Some(source)
+                    && r.api_key_name.is_none()
+                    && r.deleted_at.is_none()
+                    && r.metadata.get("import_by_tool").is_none()
+            }) {
+                if !row.metadata.is_object() {
+                    row.metadata = json!({});
+                }
+                if let (Some(target), Some(add)) =
+                    (row.metadata.as_object_mut(), fields.as_object())
+                {
+                    target.extend(add.clone());
+                }
+                changed += 1;
+            }
+            Ok(changed)
         }
     }
     /// この runtime session id が、Kotoyose 自身が実行した会話 (import / child 収集以外) のものか。
@@ -600,6 +637,7 @@ impl SessionRepository {
             delegation,
             origin_owner: origin.api_key_name.clone(),
             origin_source: origin.source.clone(),
+            origin_by_tool: origin.metadata["import_by_tool"].as_bool(),
             owners,
         })
     }

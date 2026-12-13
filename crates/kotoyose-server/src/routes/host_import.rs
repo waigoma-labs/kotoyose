@@ -12,6 +12,7 @@ use chrono::{DateTime, Utc};
 use kotoyose_storage::importer::{
     self,
     discover::{HOST_VISITED_LIMIT, SOURCES, SessionFile, discover_files, parse},
+    launcher::{self, Origin},
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -158,6 +159,8 @@ struct Outcome {
     imported: usize,
     duplicates: usize,
     skipped_own: usize,
+    /// 取り込んだターンのうち、ツールが始めたセッションのもの。
+    by_tool: usize,
     files_processed: usize,
     errors: Vec<Value>,
 }
@@ -191,6 +194,7 @@ async fn ingest(
 ) -> Result<Outcome, AppError> {
     let mut outcome = Outcome::default();
     let mut own_page = HashMap::new();
+    let mut backfilled: std::collections::HashSet<(String, String)> = Default::default();
     for file in files {
         let (source, path) = (file.source, file.path.clone());
         let parsed = tokio::task::spawn_blocking(move || parse(source, &path))
@@ -214,26 +218,49 @@ async fn ingest(
             turn.prompt = importer::redact(&turn.prompt);
             turn.response = importer::redact(&turn.response);
             turn.session_title = turn.session_title.as_deref().map(importer::redact);
+            let origin = launcher::classify(source, turn.launcher.as_deref(), turn.is_subagent);
+            // Kotoyose が始めたセッションは、実行した側の会話として既にあるので取り込まない。
+            if origin == Origin::Own {
+                outcome.skipped_own += 1;
+                continue;
+            }
+            let fields = launcher::metadata_fields(turn.launcher.as_deref(), origin);
             let key = format!("host:{source}:{}", turn.session_id);
-            let mut duplicate = state
+            let mut matched = None;
+            if state
                 .sessions
                 .exists_duplicate(&key, turn.received_at, &turn.prompt)
-                .await?;
+                .await?
+            {
+                matched = Some(key.clone());
             // 旧 `/admin/imports/run` は session id そのものを会話キーにしていた。
-            if !duplicate && matches!(source, "claude" | "codex") {
-                duplicate = state
+            } else if matches!(source, "claude" | "codex")
+                && state
                     .sessions
                     .exists_duplicate(&turn.session_id, turn.received_at, &turn.prompt)
-                    .await?;
+                    .await?
+            {
+                matched = Some(turn.session_id.clone());
             }
-            if duplicate {
+            if let Some(existing) = matched {
                 outcome.duplicates += 1;
+                // 分類を持たない過去の取り込み行へ、起動元を書き足す (セッションごとに 1 回)。
+                if backfilled.insert((existing.clone(), "import".into())) {
+                    state
+                        .sessions
+                        .backfill_import_origin(&existing, "import", &fields)
+                        .await?;
+                }
                 continue;
             }
             // 索引のある重複確認を先に済ませ、取り込み済みのターンは自分の実行の確認へ進めない。
             if is_own(state, &mut own_page, &turn.session_id).await? {
                 outcome.skipped_own += 1;
                 continue;
+            }
+            let mut metadata = json!({"session_title":turn.session_title,"is_subagent":turn.is_subagent,"completed_at":turn.completed_at});
+            if let (Some(target), Some(add)) = (metadata.as_object_mut(), fields.as_object()) {
+                target.extend(add.clone());
             }
             let id = state
                 .sessions
@@ -245,7 +272,7 @@ async fn ingest(
                     source: Some("import".into()),
                     prompt: turn.prompt,
                     received_at: turn.received_at,
-                    metadata: json!({"session_title":turn.session_title,"is_subagent":turn.is_subagent,"completed_at":turn.completed_at}),
+                    metadata,
                     ..Default::default()
                 })
                 .await?;
@@ -264,6 +291,7 @@ async fn ingest(
                 return Err(error.into());
             }
             outcome.imported += 1;
+            outcome.by_tool += usize::from(origin == Origin::Tool);
         }
         state
             .host_imports
@@ -278,6 +306,7 @@ fn outcome_json(outcome: &Outcome) -> serde_json::Map<String, Value> {
         "imported": outcome.imported,
         "duplicates": outcome.duplicates,
         "skipped_own": outcome.skipped_own,
+        "by_tool": outcome.by_tool,
         "files_processed": outcome.files_processed,
         "errors": outcome.errors,
     }) else {

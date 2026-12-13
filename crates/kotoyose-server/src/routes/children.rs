@@ -11,6 +11,7 @@ use axum::{
 };
 use futures_util::{SinkExt, StreamExt};
 use kotoyose_protocol::{decode_frame, encode_frame};
+use kotoyose_storage::importer::launcher::{self, Origin};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{sync::Arc, time::Duration};
@@ -247,6 +248,7 @@ async fn ingest_batches(
     response: &Value,
 ) -> Result<usize, AppError> {
     let mut imported = 0;
+    let mut backfilled: std::collections::HashSet<String> = Default::default();
     for batch in response["batches"].as_array().into_iter().flatten() {
         for item in batch
             .get("turns")
@@ -257,6 +259,16 @@ async fn ingest_batches(
         {
             let turn: kotoyose_storage::ImportedTurn = serde_json::from_value(item.clone())
                 .map_err(|_| AppError::new(StatusCode::BAD_GATEWAY, "invalid collected turn"))?;
+            let origin = launcher::classify(
+                &turn.source_kind,
+                turn.launcher.as_deref(),
+                turn.is_subagent,
+            );
+            // 子機の Kotoyose が始めたセッションは、子機側の会話として既にあるので取り込まない。
+            if origin == Origin::Own {
+                continue;
+            }
+            let fields = launcher::metadata_fields(turn.launcher.as_deref(), origin);
             let key = format!("child:{child}:{}:{}", turn.source_kind, turn.session_id);
             let prompt = kotoyose_runtime::redact::redact(&turn.prompt, &[]);
             if state
@@ -264,15 +276,32 @@ async fn ingest_batches(
                 .exists_duplicate(&key, turn.received_at, &prompt)
                 .await?
             {
+                if backfilled.insert(key.clone()) {
+                    state
+                        .sessions
+                        .backfill_import_origin(&key, &format!("child:{child}"), &fields)
+                        .await?;
+                }
                 continue;
             }
-            let id = state.sessions.record_received(kotoyose_storage::InteractionRecord {
-                conversation_key: Some(key), runtime_session_id: Some(turn.session_id),
-                provider: Some(turn.source_kind), model: turn.model, source: Some(format!("child:{child}")),
-                prompt, received_at: turn.received_at,
-                metadata: json!({"session_title":turn.session_title,"is_subagent":turn.is_subagent,"completed_at":turn.completed_at}),
-                ..Default::default()
-            }).await?;
+            let mut metadata = json!({"session_title":turn.session_title,"is_subagent":turn.is_subagent,"completed_at":turn.completed_at});
+            if let (Some(target), Some(add)) = (metadata.as_object_mut(), fields.as_object()) {
+                target.extend(add.clone());
+            }
+            let id = state
+                .sessions
+                .record_received(kotoyose_storage::InteractionRecord {
+                    conversation_key: Some(key),
+                    runtime_session_id: Some(turn.session_id),
+                    provider: Some(turn.source_kind),
+                    model: turn.model,
+                    source: Some(format!("child:{child}")),
+                    prompt,
+                    received_at: turn.received_at,
+                    metadata,
+                    ..Default::default()
+                })
+                .await?;
             state
                 .sessions
                 .record_completed(
@@ -331,5 +360,36 @@ mod tests {
             .unwrap(),
             2
         );
+    }
+
+    #[tokio::test]
+    async fn collected_turns_keep_their_launcher_and_own_runs_are_skipped() {
+        let state = AppState::new(
+            kotoyose_domain::ConfigV2::default(),
+            None,
+            kotoyose_storage::StoragePool::memory(),
+            crate::AdminAuthConfig::new("admin", None),
+            None,
+        );
+        let turn = |session: &str, launcher: Value| json!({"source_kind":"codex","session_id":session,"turn_index":0,"prompt":"hi","response":"yo","model":"m","session_title":null,"received_at":"2026-01-01T00:00:00Z","completed_at":"2026-01-01T00:00:01Z","tokens_in":null,"tokens_out":null,"is_subagent":false,"launcher":launcher});
+        let response = json!({"batches":[{"turns":[turn("tool", json!("codex_exec")), turn("own", json!("kotoyose")), turn("plain", Value::Null)]}]});
+        assert_eq!(ingest_batches(&state, "c", &response).await.unwrap(), 2);
+        let metadata = |key: &'static str| {
+            let state = state.clone();
+            async move {
+                state
+                    .sessions
+                    .get_session_detail(key, None, None, None)
+                    .await
+                    .unwrap()
+            }
+        };
+        let tool = metadata("child:c:codex:tool").await.unwrap();
+        assert_eq!(tool.interactions[0].metadata["import_by_tool"], true);
+        let plain = metadata("child:c:codex:plain").await.unwrap();
+        assert_eq!(plain.interactions[0].metadata["import_by_tool"], false);
+        assert!(metadata("child:c:codex:own").await.is_none());
+        // 2 回目は重複で、分類済みの行は変わらない。
+        assert_eq!(ingest_batches(&state, "c", &response).await.unwrap(), 0);
     }
 }
