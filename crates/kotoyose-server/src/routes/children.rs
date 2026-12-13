@@ -264,38 +264,49 @@ async fn ingest_batches(
                 turn.launcher.as_deref(),
                 turn.is_subagent,
             );
+            let fields =
+                launcher::metadata_fields(turn.launcher.as_deref(), origin, turn.is_subagent);
+            let key = format!("child:{child}:{}:{}", turn.source_kind, turn.session_id);
+            let child_source = format!("child:{child}");
             // 子機の Kotoyose が始めたセッションは、子機側の会話として既にあるので取り込まない。
+            // 過去に取り込んだ写しは Mine から外す。
             if origin == Origin::Own {
+                if let Some(fields) = &fields
+                    && backfilled.insert(key.clone())
+                {
+                    state
+                        .sessions
+                        .backfill_import_origin(&key, &child_source, fields)
+                        .await?;
+                }
                 continue;
             }
-            let fields = launcher::metadata_fields(turn.launcher.as_deref(), origin);
-            let key = format!("child:{child}:{}:{}", turn.source_kind, turn.session_id);
             let prompt = kotoyose_runtime::redact::redact(&turn.prompt, &[]);
             if state
                 .sessions
                 .exists_duplicate(&key, turn.received_at, &prompt)
                 .await?
             {
-                if backfilled.insert(key.clone()) {
+                if let Some(fields) = &fields
+                    && backfilled.insert(key.clone())
+                {
                     state
                         .sessions
-                        .backfill_import_origin(&key, &format!("child:{child}"), &fields)
+                        .backfill_import_origin(&key, &child_source, fields)
                         .await?;
                 }
                 continue;
             }
             let mut metadata = json!({"session_title":turn.session_title,"is_subagent":turn.is_subagent,"completed_at":turn.completed_at});
-            if let (Some(target), Some(add)) = (metadata.as_object_mut(), fields.as_object()) {
-                target.extend(add.clone());
-            }
+            launcher::merge_fields(&mut metadata, fields.as_ref());
             let id = state
                 .sessions
                 .record_received(kotoyose_storage::InteractionRecord {
-                    conversation_key: Some(key),
+                    conversation_key: Some(key.clone()),
                     runtime_session_id: Some(turn.session_id),
                     provider: Some(turn.source_kind),
                     model: turn.model,
-                    source: Some(format!("child:{child}")),
+                    source: Some(child_source.clone()),
                     prompt,
                     received_at: turn.received_at,
                     metadata,
@@ -311,6 +322,14 @@ async fn ingest_batches(
                     turn.tokens_out.and_then(|n| n.try_into().ok()),
                 )
                 .await?;
+            if let Some(fields) = &fields
+                && backfilled.insert(key.clone())
+            {
+                state
+                    .sessions
+                    .backfill_import_origin(&key, &child_source, fields)
+                    .await?;
+            }
             imported += 1;
         }
     }
@@ -387,9 +406,74 @@ mod tests {
         let tool = metadata("child:c:codex:tool").await.unwrap();
         assert_eq!(tool.interactions[0].metadata["import_by_tool"], true);
         let plain = metadata("child:c:codex:plain").await.unwrap();
-        assert_eq!(plain.interactions[0].metadata["import_by_tool"], false);
+        // launcher が不明なら分類しない (Mine のまま、後で分かれば書き足せる)。
+        assert!(
+            plain.interactions[0]
+                .metadata
+                .get("import_by_tool")
+                .is_none()
+        );
         assert!(metadata("child:c:codex:own").await.is_none());
         // 2 回目は重複で、分類済みの行は変わらない。
         assert_eq!(ingest_batches(&state, "c", &response).await.unwrap(), 0);
+    }
+
+    #[tokio::test]
+    async fn earlier_child_rows_are_filed_by_a_later_collect_and_own_copies_leave_mine() {
+        let state = AppState::new(
+            kotoyose_domain::ConfigV2::default(),
+            None,
+            kotoyose_storage::StoragePool::memory(),
+            crate::AdminAuthConfig::new("admin", None),
+            None,
+        );
+        let turn = |session: &str, prompt: &str, launcher: Value| json!({"source_kind":"codex","session_id":session,"turn_index":0,"prompt":prompt,"response":"yo","model":"m","session_title":null,"received_at":"2026-01-01T00:00:00Z","completed_at":"2026-01-01T00:00:01Z","tokens_in":null,"tokens_out":null,"is_subagent":false,"launcher":launcher});
+        // launcher 不明で取り込んだ行 → 後の取り込みで分かれば書き足す。
+        let unknown = json!({"batches":[{"turns":[turn("a", "one", Value::Null), turn("k", "one", Value::Null)]}]});
+        assert_eq!(ingest_batches(&state, "c", &unknown).await.unwrap(), 2);
+        let known = json!({"batches":[{"turns":[turn("a", "one", json!("codex_exec")), turn("k", "one", json!("kotoyose"))]}]});
+        assert_eq!(ingest_batches(&state, "c", &known).await.unwrap(), 0);
+        let row = |key: &'static str| {
+            let state = state.clone();
+            async move {
+                state
+                    .sessions
+                    .get_session_detail(key, None, None, None)
+                    .await
+                    .unwrap()
+                    .unwrap()
+                    .interactions[0]
+                    .metadata
+                    .clone()
+            }
+        };
+        let a = row("child:c:codex:a").await;
+        assert_eq!(
+            (a["import_by_tool"].clone(), a["import_launcher"].clone()),
+            (json!(true), json!("codex_exec"))
+        );
+        let k = row("child:c:codex:k").await;
+        assert_eq!(
+            (k["import_by_tool"].clone(), k["import_launcher"].clone()),
+            (json!(true), json!("kotoyose"))
+        );
+        // 新しい行を足すと、範囲外で重複に当たらなかった過去の行にも書き足す。
+        let older = json!({"batches":[{"turns":[turn("b", "old", Value::Null)]}]});
+        ingest_batches(&state, "c", &older).await.unwrap();
+        let codex_new =
+            json!({"batches":[{"turns":[turn("b", "new", json!("codex_python_sdk"))]}]});
+        assert_eq!(ingest_batches(&state, "c", &codex_new).await.unwrap(), 1);
+        let detail = state
+            .sessions
+            .get_session_detail("child:c:codex:b", None, None, None)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(
+            detail
+                .interactions
+                .iter()
+                .all(|r| r.metadata["import_by_tool"] == true)
+        );
     }
 }

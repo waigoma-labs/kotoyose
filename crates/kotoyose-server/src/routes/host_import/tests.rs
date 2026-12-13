@@ -614,3 +614,100 @@ async fn a_later_collect_files_earlier_imports_that_have_no_classification() {
     assert_eq!(metadata["import_by_tool"], true);
     assert_eq!(metadata["import_launcher"], "codex_python_sdk");
 }
+
+/// 分類を持たない過去の取り込み行を入れる。
+async fn legacy_row(h: &Harness, key: &str, session: &str, prompt: &str) -> i64 {
+    let id = h
+        .state
+        .sessions
+        .record_received(kotoyose_storage::InteractionRecord {
+            conversation_key: Some(key.into()),
+            runtime_session_id: Some(session.into()),
+            provider: Some("codex".into()),
+            source: Some("import".into()),
+            prompt: prompt.into(),
+            received_at: "2025-01-01T00:00:00Z".parse().unwrap(),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    h.state
+        .sessions
+        .record_completed(id, "r", None, None)
+        .await
+        .unwrap();
+    id
+}
+
+async fn row_metadata(h: &Harness, id: i64) -> Value {
+    h.state
+        .sessions
+        .find_by_id(id)
+        .await
+        .unwrap()
+        .unwrap()
+        .metadata
+}
+
+#[tokio::test]
+async fn an_unknown_launcher_is_not_stamped_and_a_later_collect_that_knows_it_files_the_row() {
+    let h = harness();
+    let path = claude(&h, "a.jsonl");
+    write_session(&path, "sa", &[("hello", T1)], 100);
+    call(&h.app, "/admin/imports/collect", json!({})).await;
+    let metadata = metadata_of(&h, "host:claude:sa").await;
+    assert!(metadata.get("import_by_tool").is_none());
+    assert!(metadata.get("import_launcher").is_none());
+    // entrypoint が分かるようになったファイルで再収集する。
+    let text = std::fs::read_to_string(&path).unwrap().replace(
+        "\"type\":\"user\"",
+        "\"entrypoint\":\"sdk-cli\",\"type\":\"user\"",
+    );
+    std::fs::write(&path, text).unwrap();
+    write_touch(&path, 200);
+    let (_, page) = call(&h.app, "/admin/imports/collect", json!({})).await;
+    assert_eq!(page["imported"], 0);
+    assert_eq!(
+        metadata_of(&h, "host:claude:sa").await["import_by_tool"],
+        true
+    );
+}
+
+fn write_touch(path: &Path, seconds: u64) {
+    let file = std::fs::File::options().write(true).open(path).unwrap();
+    file.set_times(
+        std::fs::FileTimes::new()
+            .set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(seconds)),
+    )
+    .unwrap();
+}
+
+#[tokio::test]
+async fn a_fresh_insert_also_files_older_rows_of_the_session_that_no_duplicate_reached() {
+    let h = harness();
+    write_codex(&h, "a.jsonl", "s", "codex_exec");
+    // ファイルには無い古いターン (重複に当たらない) と、旧 run のキーの行。
+    let old = legacy_row(&h, "host:codex:s", "s", "an older prompt").await;
+    let legacy = legacy_row(&h, "s", "s", "another old prompt").await;
+    let (_, page) = call(&h.app, "/admin/imports/collect", json!({})).await;
+    assert_eq!(page["imported"], 1);
+    for id in [old, legacy] {
+        assert_eq!(row_metadata(&h, id).await["import_by_tool"], true);
+    }
+}
+
+#[tokio::test]
+async fn old_copies_of_kotoyoses_own_codex_runs_are_filed_out_of_mine() {
+    let h = harness();
+    write_codex(&h, "c.jsonl", "mine", "kotoyose");
+    let copy = legacy_row(&h, "host:codex:mine", "mine", "hi").await;
+    let legacy = legacy_row(&h, "mine", "mine", "hi").await;
+    let (_, page) = call(&h.app, "/admin/imports/collect", json!({})).await;
+    assert_eq!(page["imported"], 0);
+    assert_eq!(page["skipped_own"], 1);
+    for id in [copy, legacy] {
+        let metadata = row_metadata(&h, id).await;
+        assert_eq!(metadata["import_by_tool"], true);
+        assert_eq!(metadata["import_launcher"], "kotoyose");
+    }
+}

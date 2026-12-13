@@ -39,9 +39,30 @@ pub fn classify(source: &str, launcher: Option<&str>, is_subagent: bool) -> Orig
     }
 }
 
-/// 取り込んだ行のメタデータへ足す項目。
-pub fn metadata_fields(launcher: Option<&str>, origin: Origin) -> Value {
-    json!({"import_launcher": launcher, "import_by_tool": origin == Origin::Tool})
+/// 取り込んだ行のメタデータへ足す項目。launcher が不明で子エージェントでもない場合は None
+/// (項目を付けず、Mine のまま。後で launcher が分かる取り込みが書き足せる)。
+/// ツール起動と Kotoyose 自身の起動は `import_by_tool: true` になる。
+pub fn metadata_fields(launcher: Option<&str>, origin: Origin, is_subagent: bool) -> Option<Value> {
+    if launcher.is_none() && !is_subagent {
+        return None;
+    }
+    let mut fields = serde_json::Map::new();
+    if let Some(name) = launcher {
+        fields.insert("import_launcher".into(), json!(name));
+    }
+    fields.insert(
+        "import_by_tool".into(),
+        json!(origin != Origin::Interactive),
+    );
+    Some(Value::Object(fields))
+}
+
+/// `metadata_fields` の結果を行のメタデータへ足す (None なら何もしない)。
+pub fn merge_fields(metadata: &mut Value, fields: Option<&Value>) {
+    if let (Some(target), Some(add)) = (metadata.as_object_mut(), fields.and_then(Value::as_object))
+    {
+        target.extend(add.clone());
+    }
 }
 
 #[cfg(test)]
@@ -81,5 +102,26 @@ mod tests {
         assert_eq!(classify("codex", Some("codex-tui"), true), Origin::Tool);
         assert_eq!(classify("codex", Some("kotoyose"), true), Origin::Own);
         assert_eq!(classify("claude", None, true), Origin::Interactive);
+    }
+
+    #[test]
+    fn unknown_launchers_are_not_stamped() {
+        assert_eq!(metadata_fields(None, Origin::Interactive, false), None);
+        assert_eq!(
+            metadata_fields(None, Origin::Tool, true),
+            Some(json!({"import_by_tool": true}))
+        );
+        assert_eq!(
+            metadata_fields(Some("codex-tui"), Origin::Interactive, false),
+            Some(json!({"import_launcher":"codex-tui","import_by_tool": false}))
+        );
+        assert_eq!(
+            metadata_fields(Some("kotoyose"), Origin::Own, false),
+            Some(json!({"import_launcher":"kotoyose","import_by_tool": true}))
+        );
+        let mut metadata = json!({"a": 1});
+        merge_fields(&mut metadata, Some(&json!({"b": 2})));
+        merge_fields(&mut metadata, None);
+        assert_eq!(metadata, json!({"a": 1, "b": 2}));
     }
 }

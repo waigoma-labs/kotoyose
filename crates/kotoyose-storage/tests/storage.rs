@@ -1103,3 +1103,20 @@ async fn backfill_fills_only_import_rows_without_the_fields() {
         );
     }
 }
+
+#[test]
+fn the_first_codex_launcher_wins_over_a_later_session_meta() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("rollout.jsonl");
+    write_lines(
+        &path,
+        vec![
+            json!({"type":"session_meta","payload":{"id":"cx","originator":"codex_exec"}}),
+            json!({"type":"event_msg","payload":{"type":"user_message","message":"hi"}}),
+            json!({"type":"session_meta","payload":{"id":"cx"}}),
+            json!({"type":"event_msg","payload":{"type":"agent_message","message":"yo"}}),
+        ],
+    );
+    let turns = kotoyose_storage::importer::parse_codex(&path).unwrap();
+    assert_eq!(turns[0].launcher.as_deref(), Some("codex_exec"));
+}
