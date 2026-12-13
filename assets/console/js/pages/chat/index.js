@@ -226,9 +226,8 @@ export async function renderChat(main, { config, rest }) {
     chat.errorArea,
     tabs.panelsWrap,
     chat.composerForm,
-    chat.recentsEl,
     statusBar.node);
-  // A new chat (no conversation yet) is a different page in the focus view: the desk sits up and recents follow.
+  // A new chat (no conversation yet) is a different page in the focus view: the desk sits up.
   // Only this attribute changes when the first message goes out, so the textarea is never rebuilt.
   chat.syncStageMode = () => {
     if (!chat.conversationKey && !chat.rewindDraft) stage.setAttribute("data-new", "");
@@ -236,7 +235,6 @@ export async function renderChat(main, { config, rest }) {
     detailsToggle.hidden = !chat.conversationKey;
     // With no conversation the Details button is hidden, so it must not leave the panel stuck open.
     if (!chat.conversationKey && stage.getAttribute("data-details") !== null) setDetails(false);
-    chat.renderRecents();
   };
 
   const layout = el("div", { class: "chat-layout" },

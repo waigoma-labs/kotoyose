@@ -213,21 +213,6 @@ test("an unreadable or unknown stored send key falls back to Auto", () => {
   assert.equal(loadSendKey({ getItem: () => { throw new Error("denied"); } }), "auto");
 });
 
-test("recentSessions returns the first own conversations", async (t) => {
-  const { chat } = await setup(t, { rules: null });
-  assert.equal(chat.recentSessions(3).length, 3);
-  assert.ok(chat.recentSessions(3).every((item) => item.owners.includes("briefing-bot")));
-});
-
-test("recentSessions drops automated-only sessions and keeps mixed ones", async (t) => {
-  const all = mixedSessions();
-  const { chat } = await setup(t, { sessions: [...all.slice(0, 3), all.find((i) => i.conversation_key === "chat:mixed")] });
-  const recent = chat.recentSessions(10);
-  assert.ok(recent.length > 0);
-  assert.ok(!recent.some((item) => item.owners.length === 1 && item.owners[0] === "briefing-bot"));
-  assert.ok(recent.some((item) => item.conversation_key === "chat:mixed"));
-});
-
 test("the Hide automated runs row shows only without saved rules and when other owners are loaded", async (t) => {
   const open = await setup(t, { rules: null });
   assert.equal(rulesRow(open.node).hidden, false);
@@ -314,19 +299,6 @@ test("Automated models counts only conversations with no owner and says so", asy
   assert.match(dialog.textContent, /Models without a source/);
   assert.match(dialog.textContent, /Chats started by the sources you check go to Automated, so Mine shows only yours\./);
   dialog.remove();
-});
-
-test("recents ignore a search typed in the sidebar", async (t) => {
-  const { chat, node } = await setup(t, { rules: null });
-  const before = chat.recentSessions(3).map((item) => item.conversation_key);
-  assert.equal(before.length, 3);
-  const input = node.all("input").find((i) => i.getAttribute("aria-label") === "Search chats");
-  input.value = "旅行";
-  await input.fire("input");
-  await wait(250);
-  await flush();
-  assert.equal(rows(node).length, 1, "the list is narrowed");
-  assert.deepEqual(chat.recentSessions(3).map((item) => item.conversation_key), before);
 });
 
 test("a plain reload after the auto-load cap requests no extra pages and shows no Loading more", async (t) => {

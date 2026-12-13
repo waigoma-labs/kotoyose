@@ -13,9 +13,7 @@ import { TURN_EVENTS_STATE } from "./session-events.js";
 import { buildWakeStatusDivider, renderHistoricalTurn } from "./timeline.js";
 import { isCancelledTurn, partitionHistoryTurns } from "./turn-status.js";
 import { turnStore } from "./turn-store.js";
-import { displayTitle, shortAge } from "./history-model.js";
-import { loadDefaultAlias, loadHistoryRules } from "./chat-preferences.js";
-import { timeLabel } from "../../core/format.js";
+import { loadDefaultAlias } from "./chat-preferences.js";
 
 import {
   chipLabels, chooseAlias, requestFields, runTarget, runTargetForModel, SELECTION_MODE, unavailableDefaultSelection,
@@ -382,30 +380,7 @@ export function mountConversation(chat) {
     chat.syncSendButton();
   };
 
-  // Recent conversations of the owner's own, as plain links. Only the focus view shows them (chat-focus.css).
-  chat.recentsEl = el("nav", { class: "chat-recents", "aria-label": "Recent conversations", hidden: true });
-  let recentsSignature = "";
-  chat.renderRecents = function() {
-    const rules = loadHistoryRules();
-    const items = chat.conversationKey || chat.rewindDraft ? [] : chat.recentSessions?.(3) ?? [];
-    const links = items.map((item) => ({
-      title: displayTitle(item, rules), time: shortAge(item.last_seen_at),
-      full: item.last_seen_at ? timeLabel(item.last_seen_at) : "",
-      href: chatHref(item.conversation_key, { provider: item.provider, runtimeSessionId: item.runtime_session_id }),
-    }));
-    const signature = JSON.stringify(links.map(({ href, title, time, full }) => [href, title, time, full]));
-    chat.recentsEl.hidden = !links.length;
-    // Rebuilding identical links would drop a focused one.
-    if (signature === recentsSignature) return;
-    recentsSignature = signature;
-    chat.recentsEl.replaceChildren(...links.map(({ href, title, time, full }) => el("a", { class: "chat-recent", href, title: full ? `${title} · ${full}` : title },
-      el("span", { class: "chat-recent-title" }, title),
-      time && el("span", { class: "chat-recent-time" }, time))));
-  };
-  chat.onSessionsRendered = () => {
-    chat.renderRecents();
-    chat.syncTitle();
-  };
+  chat.onSessionsRendered = () => chat.syncTitle();
 
   chat.renderWelcome = function() {
     // A gone default is fixed in Preferences; with no default saved, the same dialog offers one.
@@ -416,7 +391,6 @@ export function mountConversation(chat) {
       prefsLabel && el("button", {
         type: "button", class: "chat-empty-link", onclick: (event) => chat.openPreferences(event?.currentTarget),
       }, prefsLabel)));
-    chat.renderRecents();
     chat.refreshInsights?.();
   };
 

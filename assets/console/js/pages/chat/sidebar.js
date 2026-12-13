@@ -165,8 +165,6 @@ export function mountSidebar(chat) {
   let sidebarFetchSeq = 0;
   let historyKind = loadHistoryKind();
   let historyRules = loadHistoryRules();
-  // Rows loaded with no search typed: the new-chat recents come from here, never from a search result.
-  let recentPool = [];
   let autoBudget = 0;
   let autoLoading = false;
   let searchTimer = null;
@@ -368,10 +366,6 @@ export function mountSidebar(chat) {
     return true;
   }
 
-  chat.recentSessions = (n) => filterSessions(
-    mergeProvisionalSessions(recentPool, turnStore.provisionalSessions(), ""), HISTORY_KIND.MINE, historyRules,
-  ).slice(0, n);
-
   // The server caps one page at 200, so a reload of the loaded set goes in chunks. Null when superseded.
   async function fetchLoaded(wanted, query, seq) {
     const items = [];
@@ -417,7 +411,6 @@ export function mountSidebar(chat) {
       cachedSessions = sessions;
       cachedSessionsTotal = sessionsTotal;
       cachedSidebarQuery = sidebarQuery;
-      if (!query.trim()) recentPool = sessions;
       if (reloadSnapshot) {
         turnStore.clearCompletedProvisionals(items, reloadSnapshot);
       }
@@ -517,7 +510,6 @@ export function mountSidebar(chat) {
       sessions = cachedSessions;
       sessionsTotal = cachedSessionsTotal;
       listKnown = true;
-      if (!sidebarQuery.trim()) recentPool = sessions;
       const scrollTop = cachedSidebarScrollTop;
       chat.renderSessionList();
       listWrap.scrollTop = scrollTop;
@@ -564,7 +556,6 @@ export function mountSidebar(chat) {
         if (chat.isAlive()) {
           sessions = sessions.map((item) => item.conversation_key === key ? { ...item, project } : item);
           cachedSessions = sessions;
-          if (!sidebarQuery.trim()) recentPool = sessions;
           chat.renderSessionList();
           void chat.loadSessions();
         }

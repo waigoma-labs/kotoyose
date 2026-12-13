@@ -70,7 +70,7 @@ const turns = [
     ].join("\n"),
   },
 ].map((turn, i) => ({ ...turn, id: i + 1, status: "completed", model: "daily-chat" }));
-// The served list can lead with the Console-owned items, so the new-chat screen has recents to show.
+// "mine-first" serves the Console-owned items first, so the sidebar list leads with them.
 const served = values["mine-first"]
   ? [...sessions.filter(item => item.owners.includes(FIXTURE_OWNERS.console)), ...sessions.filter(item => !item.owners.includes(FIXTURE_OWNERS.console))]
   : sessions;
