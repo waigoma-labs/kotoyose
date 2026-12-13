@@ -95,7 +95,8 @@ const selectedTab = () => pane().all("button").find((b) => b.getAttribute("role"
 const plus = () => labelled("Open panel");
 const menuOf = () => pane().all("div").find((d) => d.getAttribute("role") === "menu");
 const menuItem = (id) => byClass("chat-side-menu-item", id);
-const closeTabButton = (id) => labelled(`Close ${id === "agents" ? "Agents" : "Changes"}`);
+// The x is a hidden pointer-only target inside the tab (a button inside a tab would be invalid ARIA).
+const closeTabButton = (id) => pane().all("span").find((n) => n.className.split(" ").includes("chat-side-tab-close") && n.getAttribute("title") === `Close ${id === "agents" ? "Agents" : "Changes"}`);
 // The word the pane is on: the selected tab's id, or "Panels" for the empty pane that lists them.
 const title = () => (selectedTab() === null ? "Panels" : selectedTab() === "agents" ? "Agents" : "Changes");
 const keyOn = (node, key) => node.fire("keydown", { key, bubbles: true, preventDefault() {}, stopPropagation() {} });
@@ -869,4 +870,97 @@ test("an open file redraws its diffs when one is replaced even though their numb
   panel.update([{ events: entry("y", "second-version") }]);
   assert.match(shown(), /second-version/);
   assert.doesNotMatch(shown(), /first-version/);
+});
+
+test("the x of a tab is not an element of the tablist: tabs are the only children, wrappers are presentation, the x is hidden from AT", async () => {
+  reset();
+  const cleanup = await renderChat(main, { config, rest: [KEY] });
+  await flush();
+  await opener().fire("click");
+  await launcherRow("changes").fire("click");
+  const list = pane().all("div").find((d) => d.getAttribute("role") === "tablist");
+  assert.deepEqual(list.children.map((c) => c.getAttribute("role")), ["presentation"]);
+  assert.deepEqual(list.all("button").map((b) => b.getAttribute("role")), ["tab"], "no other button inside the tablist");
+  assert.equal(closeTabButton("changes").getAttribute("aria-hidden"), "true");
+  cleanup();
+});
+
+test("a click outside closes the plus menu; a click inside does not", async () => {
+  reset();
+  const cleanup = await renderChat(main, { config, rest: [KEY] });
+  await flush();
+  await opener().fire("click");
+  await plus().fire("click");
+  assert.equal(menuOf().hidden, false);
+  await document.fire("pointerdown", { target: menuItem("agents") });
+  assert.equal(menuOf().hidden, false, "inside");
+  await document.fire("pointerdown", { target: main });
+  assert.equal(menuOf().hidden, true, "outside");
+  assert.equal(plus().getAttribute("aria-expanded"), "false");
+  cleanup();
+});
+
+test("closing the active tab hands the focus to the neighbour; closing a background tab leaves it where it was", async () => {
+  reset();
+  const cleanup = await renderChat(main, { config, rest: [KEY] });
+  await flush();
+  await opener().fire("click");
+  await launcherRow("changes").fire("click");
+  await plus().fire("click");
+  await menuItem("agents").fire("click");
+  // Agents is active; closing it moves to Changes.
+  await closeTabButton("agents").fire("click");
+  assert.equal(selectedTab(), "changes");
+  assert.equal(document.activeElement, tab("changes"));
+  // A background tab closed from elsewhere: the focus stays on the plus.
+  await plus().fire("click");
+  await menuItem("agents").fire("click");
+  await tab("changes").fire("click");
+  plus().focus();
+  await closeTabButton("agents").fire("click");
+  assert.deepEqual(tabIds(), ["changes"]);
+  assert.equal(document.activeElement, plus(), "the focus was not taken");
+  cleanup();
+});
+
+test("the active tab is scrolled into view after an auto-open, a restore and the Agents button", async () => {
+  reset();
+  const proto = Object.getPrototypeOf(main);
+  const calls = [];
+  proto.scrollIntoView = function scrollIntoView(options) { calls.push({ panel: this.getAttribute("data-panel"), options }); };
+  try {
+    globalThis.localStorage.setItem("kotoyose.chat.sidePane.open", "1");
+    globalThis.localStorage.setItem("kotoyose.chat.sidePane.tabs", JSON.stringify({ tabs: ["changes", "agents"], active: "agents" }));
+    const cleanup = await renderChat(main, { config, rest: [KEY] });
+    await flush();
+    assert.deepEqual(calls.at(-1), { panel: "agents", options: { inline: "nearest", block: "nearest" } }, "a restore");
+    await tab("changes").fire("click");
+    calls.length = 0;
+    await agentsButton().fire("click");
+    assert.equal(calls.at(-1)?.panel, "agents", "the Agents button");
+    cleanup();
+    main.replaceChildren();
+    reset();
+    agents = [agent([approval])];
+    calls.length = 0;
+    const auto = await renderChat(main, { config, rest: [KEY] });
+    await flush();
+    assert.equal(calls.at(-1)?.panel, "agents", "an auto-open");
+    auto();
+  } finally {
+    delete proto.scrollIntoView;
+  }
+});
+
+test("a resize that takes over an auto-opened pane is saved: the pane stays open and its tabs are stored", async () => {
+  reset();
+  agents = [agent([approval])];
+  const cleanup = await renderChat(main, { config, rest: [KEY] });
+  await flush();
+  assert.equal(globalThis.localStorage.getItem("kotoyose.chat.sidePane.tabs"), null, "an automatic showing saves nothing");
+  const handle = pane().all("div").find((d) => d.getAttribute("role") === "separator");
+  await handle.fire("keydown", { key: "ArrowLeft", preventDefault() {} });
+  assert.deepEqual(JSON.parse(globalThis.localStorage.getItem("kotoyose.chat.sidePane.tabs")), { tabs: ["agents"], active: "agents" });
+  assert.equal(globalThis.localStorage.getItem("kotoyose.chat.sidePane.open"), "1");
+  cleanup();
 });

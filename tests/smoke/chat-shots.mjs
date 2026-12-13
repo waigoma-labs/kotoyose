@@ -285,7 +285,7 @@ try {
       };
       const closeAgentsTab = async (page) => {
         // With --approval a desktop pane has opened on Agents by itself; a phone has not.
-        const close = page.getByRole("button", { name: "Close Agents" });
+        const close = page.locator('.chat-side-tab[data-panel="agents"] .chat-side-tab-close');
         if (values.approval && await close.count() > 0) await close.click();
       };
       // Opens a panel as a tab from the empty pane's list or the "+" menu, then shows it.
