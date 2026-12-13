@@ -52,7 +52,7 @@ function resetMocks() {
 }
 
 function findTabs(root) {
-  return root.all("button").filter((b) => b.getAttribute("role") === "tab");
+  return root.all("button").filter((b) => b.getAttribute("role") === "tab" && !b.className.includes("chat-side-tab"));
 }
 
 function findMeter(root) {
@@ -60,7 +60,8 @@ function findMeter(root) {
 }
 
 function findPanels(root) {
-  return root.all("div").filter((d) => d.getAttribute("role") === "tabpanel");
+  // The side pane has tabs of its own; these are the Chat / Trajectory / Context panels.
+  return root.all("div").filter((d) => d.getAttribute("role") === "tabpanel" && !d.className.includes("chat-side-panel"));
 }
 
 function findStatusBar(root) {

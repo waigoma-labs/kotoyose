@@ -1,13 +1,16 @@
-// The Chat side pane: one container on the right of the chat in both views. It lists its panels (Changes, Agents) as a
-// launcher and shows one at a time. On a desktop it is a column with a drag handle; on a phone it is a modal drawer.
-// Panels are plain `{ id, label, icon, node, summary }` objects, so another panel is one more entry, not new pane code.
+// The Chat side pane: one container on the right of the chat in both views. Its panels (Changes, Agents) are tabs in the
+// head, opened from a "+" menu; with no tab open it lists the panels instead. On a desktop it is a column with a drag
+// handle; on a phone it is a modal drawer. Panels are plain `{ id, label, icon, node, summary }` objects, so another
+// panel is one more entry, not new pane code.
 
 import { icon } from "../../components/icons.js";
 import { el } from "../../core/dom.js";
 import { createBackgroundBlocker } from "./background-blocker.js";
 import {
-  SIDE_PANE_LIMITS, clampWidth, createSidePaneStorage, createTemporaryShowing, widthBounds, widthForKey,
+  SIDE_PANE_LIMITS, activateTab, clampWidth, closeTab, createSidePaneStorage, createTemporaryShowing, openTab, releaseAutomatic,
+  summaryLabel, widthBounds, widthForKey,
 } from "./side-pane-model.js";
+import { mountSidePaneTabs, paintParts, tabId, tabpanelId } from "./side-pane-tabs.js";
 
 const PANE_ID = "chat-side-pane";
 const WIDTH_PROPERTY = "--side-pane-w";
@@ -18,7 +21,7 @@ const STACKED_QUERY = "(max-width: 900px)";
 /**
  * `panels`: `[{ id, label, icon, node, summary, touchOnScroll }]`; `summary()` returns `{ parts: [{ text, tone }] }` or null;
  * `touchOnScroll` makes scrolling that panel count as the owner using the pane (a long list being read).
- * `getKey`: the open conversation's key (a chosen panel is remembered per conversation).
+ * `getKey`: the open conversation's key (a new chat has none).
  * `onChange({ open, panel })` runs after every state change; `beforeDrawer()` runs before a phone drawer opens,
  * so the other drawer can make room.
  */
@@ -30,7 +33,8 @@ export function mountSidePane({
   let layoutEl = null;
   let stageEl = null;
   let open = false;
-  let current = null;
+  // The open tabs and the active one are the owner's, kept across conversations and reloads.
+  let tabState = storage.loadTabs(panels.map((panel) => panel.id));
   let opener = null;
   // The width the owner chose; what is drawn is that, held inside the limits of the room there is right now.
   let width = storage.loadWidth() ?? SIDE_PANE_LIMITS.fallback;
@@ -45,21 +49,26 @@ export function mountSidePane({
   const toggle = el("button", {
     type: "button", class: "chat-icon-btn chat-side-toggle", title: "Side panel", "aria-label": "Side panel",
     "aria-expanded": "false", "aria-controls": PANE_ID,
-    onclick: () => (open ? close({ restoreFocus: true }) : show(current, { opener: toggle })),
+    onclick: () => (open ? close({ restoreFocus: true }) : show(null, { opener: toggle })),
   }, icon("panel-right"));
 
-  const allPanels = el("button", {
-    type: "button", class: "chat-quiet-icon chat-side-all", title: "All panels", "aria-label": "All panels", hidden: true,
-    onclick: () => select(null),
-  }, icon("list"));
-  const title = el("h2", { class: "chat-side-title" }, "Panels");
+  const tabsStrip = mountSidePaneTabs({
+    panels,
+    onSelect: (id) => select(id),
+    onClose: (id) => closeOne(id),
+    onOpen: (id) => openPanel(id),
+    onTouch: () => showing.touch(),
+  });
   const closeButton = el("button", {
     type: "button", class: "chat-quiet-icon chat-side-close", title: "Close side panel", "aria-label": "Close side panel",
     onclick: () => close({ restoreFocus: true }),
   }, icon("close"));
-  const launcher = el("ul", { class: "chat-side-launcher" });
+  // With no tab open the body lists the panels, as the "+" menu does.
+  const launcher = el("ul", { class: "chat-side-launcher", "aria-label": "Panels" });
   const wrappers = new Map(panels.map((panel) => [panel.id,
-    el("div", { class: "chat-side-panel", "data-panel": panel.id, hidden: true }, panel.node)]));
+    el("div", {
+      class: "chat-side-panel", role: "tabpanel", id: tabpanelId(panel.id), "aria-labelledby": tabId(panel.id), "data-panel": panel.id, hidden: true,
+    }, panel.node)]));
   for (const panel of panels) {
     if (panel.touchOnScroll) wrappers.get(panel.id).addEventListener("scroll", () => showing.touch(), true);
   }
@@ -71,7 +80,7 @@ export function mountSidePane({
   const node = el("aside", { id: PANE_ID, class: "card chat-side-pane", "aria-label": "Side panel", hidden: true },
     handle,
     el("div", { class: "chat-side-inner" },
-      el("header", { class: "chat-side-head" }, allPanels, title, closeButton),
+      el("header", { class: "chat-side-head" }, tabsStrip.node, closeButton),
       body));
   const backdrop = el("div", {
     class: "chat-drawer-backdrop chat-side-backdrop", hidden: true, "aria-hidden": "true",
@@ -142,7 +151,7 @@ export function mountSidePane({
   const rows = new Map(panels.map((panel) => {
     const count = el("span", { class: "chat-side-row-count mono" });
     const row = el("button", {
-      type: "button", class: "chat-side-row", "data-panel": panel.id, onclick: () => select(panel.id),
+      type: "button", class: "chat-side-row", "data-panel": panel.id, onclick: () => openPanel(panel.id),
     }, el("span", { class: "chat-side-row-icon" }, icon(panel.icon)), el("span", { class: "chat-side-row-name" }, panel.label), count);
     launcher.append(el("li", {}, row));
     return [panel.id, { row, count, signature: null }];
@@ -150,15 +159,20 @@ export function mountSidePane({
 
   function updateLauncher() {
     for (const panel of panels) {
-      const { row, count, signature } = rows.get(panel.id);
+      const entry = rows.get(panel.id);
       const parts = panel.summary?.()?.parts ?? [];
       const next = JSON.stringify(parts);
-      if (next === signature) continue;
-      rows.get(panel.id).signature = next;
-      count.replaceChildren(...parts.map((part) => el("span", { class: part.tone ? `is-${part.tone}` : "" }, part.text)));
+      if (next === entry.signature) continue;
+      entry.signature = next;
+      paintParts(entry.count, parts);
       // Read out with separators: "Agents: 1 running, needs approval", not "1 runningneeds approval".
-      row.setAttribute("aria-label", parts.length ? `${panel.label}: ${parts.map((part) => part.text).join(", ")}` : panel.label);
+      entry.row.setAttribute("aria-label", summaryLabel(panel.label, parts));
     }
+  }
+
+  function updateCounts() {
+    updateLauncher();
+    tabsStrip.updateCounts();
   }
 
   function syncViewport({ focus = false } = {}) {
@@ -180,35 +194,40 @@ export function mountSidePane({
     wasDrawer = drawer;
   }
 
+  const active = () => (tabState.active && byId(tabState.active) ? tabState.active : null);
+
   function render({ focus = false } = {}) {
     node.hidden = !open;
     if (open) layoutEl?.setAttribute("data-side-open", "");
     else layoutEl?.removeAttribute("data-side-open");
     toggle.setAttribute("aria-expanded", String(open));
-    const panel = byId(current);
-    title.textContent = panel ? panel.label : "Panels";
-    allPanels.hidden = !panel;
-    launcher.hidden = Boolean(panel);
+    const current = active();
+    launcher.hidden = tabState.tabs.length > 0;
     for (const [id, wrapper] of wrappers) wrapper.hidden = id !== current;
+    tabsStrip.render(tabState);
     if (open) {
       updateLauncher();
       paintWidth();
     }
     syncViewport({ focus });
+    tabsStrip.syncOverflow();
     onChange({ open, panel: open ? current : null });
   }
 
-  function show(panelId, { opener: from = null, user = true } = {}) {
+  const persist = () => storage.saveTabs(tabState);
+
+  /** Opens the pane. `panelId` adds that tab (once) and makes it active; without it the tabs stay as they were. */
+  function show(panelId = null, { opener: from = null, user = true } = {}) {
     if (user) showing.touch();
     const wasOpen = open;
     if (!wasOpen && isNarrow()) beforeDrawer();
     open = true;
-    current = byId(panelId) ? panelId : null;
+    if (byId(panelId)) tabState = openTab(tabState, panelId);
     if (from) opener = from;
     else if (!wasOpen) opener = null;
     if (user) {
       storage.saveOpen(true);
-      storage.savePanel(current, getKey());
+      persist();
     }
     render({ focus: isNarrow() });
   }
@@ -217,6 +236,7 @@ export function mountSidePane({
     if (!open) return;
     if (user) showing.touch();
     open = false;
+    tabsStrip.closeMenu();
     if (user) storage.saveOpen(false);
     render();
     // The opener may have left the screen (a resize hid it): fall back to the side button.
@@ -226,21 +246,34 @@ export function mountSidePane({
     if (restoreFocus) target.focus();
   }
 
-  // The control that was clicked leaves the screen with the old view, so focus moves to its replacement:
-  // the back button inside a panel, or the row of the panel just left in the launcher.
+  /** A tab chosen (click or arrow keys): it becomes active; focus stays on the tab strip. */
   function select(panelId, { user = true } = {}) {
-    if (!open) return;
+    if (!open || !tabState.tabs.includes(panelId)) return;
     if (user) showing.touch();
-    const left = current;
-    current = byId(panelId) ? panelId : null;
-    if (user) storage.savePanel(current, getKey());
+    tabState = activateTab(tabState, panelId);
+    if (user) persist();
     render();
-    if (!user) return;
-    if (current) allPanels.focus();
-    else {
-      const rows = Array.from(launcher.querySelectorAll("button"));
-      (rows.find((row) => row.getAttribute("data-panel") === left) ?? rows[0])?.focus();
-    }
+  }
+
+  /** A panel chosen in the "+" menu or the empty list: open it as a tab, or focus the one that is open. */
+  function openPanel(panelId) {
+    if (!byId(panelId)) return;
+    showing.touch();
+    tabState = openTab(tabState, panelId);
+    persist();
+    render();
+    tabsStrip.focusTab(panelId);
+  }
+
+  /** One tab closed; the pane stays open (empty it lists the panels). Focus goes to the tab that took over, else the "+". */
+  function closeOne(panelId) {
+    if (!tabState.tabs.includes(panelId)) return;
+    showing.touch();
+    tabState = closeTab(tabState, panelId);
+    persist();
+    render();
+    if (tabState.active) tabsStrip.focusTab(tabState.active);
+    else tabsStrip.focusAdd();
   }
 
   function onKeydown(event) {
@@ -254,12 +287,27 @@ export function mountSidePane({
     // A narrower window pulls the drawn width in; a wider one gives the chosen width back.
     if (open) paintWidth();
     syncViewport();
+    tabsStrip.syncOverflow();
+  }
+
+  /** Undoes what an automatic showing did (see `releaseAutomatic`), unless the owner touched the pane since. */
+  function undoAutomatic() {
+    const info = showing.info();
+    if (!info) return;
+    const release = showing.shouldRelease();
+    showing.end();
+    if (!release) return;
+    const undone = releaseAutomatic(info, tabState);
+    tabState = undone.state;
+    if (undone.closePane) close({ user: false });
+    else if (open) render();
   }
 
   return {
     node, toggle, backdrop,
     isOpen: () => open,
-    current: () => (open ? current : null),
+    current: () => (open ? active() : null),
+    tabs: () => [...tabState.tabs],
     width: () => width,
     /** Binds the pane to its grid and the chat stage (its width limits), and restores a saved open state on a desktop. */
     bindLayout(layout, stage) {
@@ -268,51 +316,40 @@ export function mountSidePane({
       document.addEventListener("keydown", onKeydown);
       viewport?.addEventListener?.("resize", onViewport);
       paintWidth();
-      if (!isNarrow() && storage.loadOpen()) {
-        open = true;
-        current = byId(storage.loadPanel(getKey()))?.id ?? null;
-      }
+      if (!isNarrow() && storage.loadOpen()) open = true;
       render();
     },
     show, close, select,
     /** One panel's own opener (the header's Agents button): open it there, or close the pane if it is showing already. */
     togglePanel(panelId, from = null) {
-      if (open && current === panelId) close({ restoreFocus: true });
+      if (open && active() === panelId) close({ restoreFocus: true });
       else show(panelId, { opener: from });
     },
     /**
-     * Opens on `panelId` because something needs attention. A pane that is already open is left as it is, and on a phone
-     * nothing opens by itself: a full-screen drawer would take the focus from whoever is typing (the cue says it instead).
+     * Opens on `panelId` because something needs attention: the pane opens if it was shut, the tab is added if it was
+     * missing, and it becomes the active one. On a phone nothing opens by itself: a full-screen drawer would take the focus
+     * from whoever is typing (the cue says it instead).
      */
     autoOpen(panelId) {
-      if (open || isNarrow()) return false;
+      if (isNarrow() || !byId(panelId) || (open && active() === panelId)) return false;
+      if (showing.isAutomatic()) return false;
+      showing.begin({ panel: panelId, addedPane: !open, addedTab: !tabState.tabs.includes(panelId), previous: active() });
       show(panelId, { user: false });
-      showing.begin();
       return true;
     },
-    /** Attention is over: a pane that opened by itself and was not touched closes again; one in use stays. */
-    releaseAuto() {
-      if (!showing.isAutomatic()) return;
-      const release = showing.shouldRelease();
-      showing.end();
-      if (release) close({ user: false });
-    },
+    /** Attention is over: what opened by itself and was not touched goes again; anything in use stays. */
+    releaseAuto: undoAutomatic,
     /**
-     * A different conversation (New chat, a fork): nothing of the old one stays on show. A pane that opened by itself
-     * and was left alone closes; any other open pane goes back to the launcher.
+     * A different conversation (New chat, a fork): the tabs stay, but the panels in them were reset by the page, and
+     * anything that showed itself for the old conversation and was left alone goes.
      */
     resetForConversation() {
-      const release = showing.shouldRelease();
-      showing.end();
-      current = null;
-      storage.savePanel(null, getKey());
-      if (!open) return;
-      if (release) close({ user: false });
-      else render();
+      undoAutomatic();
+      if (open) render();
     },
-    /** Redraws the launcher counts; call after any panel's summary may have changed. Nothing is redrawn if none did. */
+    /** Redraws the counts; call after any panel's summary may have changed. Nothing is redrawn if none did. */
     refresh() {
-      if (open && !current) updateLauncher();
+      if (open) updateCounts();
     },
     /** A dim dot on the opener with its meaning in the accessible name; null clears it. */
     setCue(text) {
@@ -324,6 +361,7 @@ export function mountSidePane({
     },
     cleanup() {
       blocker.restore();
+      tabsStrip.closeMenu();
       viewport?.removeEventListener?.("resize", onViewport);
       document.removeEventListener("keydown", onKeydown);
     },

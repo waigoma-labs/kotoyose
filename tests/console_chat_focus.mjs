@@ -186,25 +186,27 @@ const tabButtons = () => main.all("button").filter((b) => b.getAttribute("role")
 const selectedTab = () => tabButtons().find((b) => b.getAttribute("aria-selected") === "true").textContent;
 const tablist = () => main.all("div").find((d) => d.getAttribute("role") === "tablist");
 
-test("the focus view always shows the tabs of a conversation, in the header after the title and the menu", async () => {
+test("the focus view shows the tabs of a conversation on their own row under the header", async () => {
   reset("1");
   const cleanup = await renderChat(main, { config, rest: [KEY] });
   await flush();
   const header = main.all("header").find((h) => h.className.includes("chat-header"));
+  const stage = main.all("section").find((s) => s.className.includes("chat-stage"));
   assert.equal(tablist().hidden, false);
-  assert.equal(tablist().parent, header, "the tab list is a child of the header row");
-  const order = header.children.map((child) => child.className.split(" ").find((name) => name.startsWith("chat-header-") || name === "chat-tabs"));
-  assert.deepEqual(order, ["chat-header-left", "chat-tabs", "chat-header-right"], "after the title and the ... menu, before the right controls");
+  assert.equal(tablist().parent, stage, "the tab list is its own row in the stage, not part of the header");
+  assert.equal(stage.children.indexOf(tablist()), stage.children.indexOf(header) + 1, "directly under the header");
+  const order = header.children.map((child) => child.className.split(" ").find((name) => name.startsWith("chat-header-")));
+  assert.deepEqual(order, ["chat-header-left", "chat-header-right"], "the header keeps the title and its controls");
   assert.deepEqual(tabButtons().map((b) => b.textContent), ["Chat", "Trajectory", "Context"]);
   assert.equal(main.all("button").some((b) => b.getAttribute("aria-label") === "Details"), false, "there is no Details toggle any more");
   await tabButtons().find((b) => b.textContent === "Trajectory").fire("click");
   assert.equal(selectedTab(), "Trajectory");
   assert.equal(main.all("div").find((d) => d.getAttribute("id") === "chat-panel-trajectory").hidden, false);
-  // The console view puts the same tab list under the header again.
+  // The console view keeps the same row.
   await headerRadio("console").fire("click");
-  const stage = main.all("section").find((s) => s.className.includes("chat-stage"));
   assert.equal(tablist().parent, stage);
   assert.equal(stage.children.indexOf(tablist()), stage.children.indexOf(header) + 1);
+  assert.equal(tablist().hidden, false);
   cleanup();
 });
 

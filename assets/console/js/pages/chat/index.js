@@ -97,8 +97,8 @@ export async function renderChat(main, { config, rest }) {
     chat.updateContextMeter?.(metrics.context);
     if (tabs?.activeTab() === "trajectory") trajectory.update(metrics.turnSummaries);
     if (tabs?.activeTab() === "context") contextPanel.update(metrics);
-    // Changes is worked out only while something shows it (the panel itself or the launcher's counts).
-    if (sidePane && ["changes", null].includes(sidePane.current()) && sidePane.isOpen()) {
+    // Changes is worked out only while the pane is open: its tab and the counts of the "+" menu show the result.
+    if (sidePane?.isOpen()) {
       changesPanel.update(metrics.turnSummaries);
       sidePane.refresh();
     }
@@ -234,11 +234,10 @@ export async function renderChat(main, { config, rest }) {
     tabs.panelsWrap,
     chat.composerForm,
     statusBar.node);
-  // The tab list sits in the header row after the title in the focus view, and under the header in the console view.
-  // A new chat has nothing to switch between, so the focus view shows no tabs then.
+  // The tab list sits on its own row under the header in both views. A new chat has nothing to switch between, so the
+  // focus view shows no tabs then.
   function placeTabs() {
-    if (focusOn) headerRight.before(tabs.tablist);
-    else chat.handoffBanner.before(tabs.tablist);
+    chat.handoffBanner.before(tabs.tablist);
     syncTabsVisible();
     scrollbar.measure();
   }

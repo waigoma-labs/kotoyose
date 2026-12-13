@@ -1,4 +1,4 @@
-// The Chat side pane: opener, launcher, panel head, width, drawer, Changes, Agents showing itself, and the New chat reset.
+// The Chat side pane: opener, tab strip, "+" menu, empty pane, width, drawer, Changes, Agents showing itself, and the New chat reset.
 import assert from "node:assert/strict";
 import { test as nodeTest } from "node:test";
 import { join } from "node:path";
@@ -84,10 +84,21 @@ const pane = () => main.all("aside").find((a) => a.getAttribute("id") === "chat-
 const opener = () => main.all("button").find((b) => b.className.split(" ").includes("chat-side-toggle"));
 const agentsButton = () => main.all("button").find((b) => b.className.includes("chat-agents-toggle"));
 const labelled = (label) => main.all("button").find((b) => b.getAttribute("aria-label") === label);
-const wrapper = (id) => pane().all("div").find((d) => d.getAttribute("data-panel") === id);
-const launcherRow = (id) => pane().all("button").find((b) => b.getAttribute("data-panel") === id);
+const wrapper = (id) => pane().all("div").find((d) => d.className === "chat-side-panel" && d.getAttribute("data-panel") === id);
+// The empty pane's rows, the tabs and the "+" menu items all carry data-panel; the class tells them apart.
+const byClass = (name, id) => pane().all("button").find((b) => b.className.split(" ").includes(name) && b.getAttribute("data-panel") === id);
+const launcherRow = (id) => byClass("chat-side-row", id);
 const rowText = (id) => launcherRow(id).textContent;
-const title = () => pane().all("h2")[0].textContent;
+const tab = (id) => byClass("chat-side-tab", id);
+const tabIds = () => pane().all("button").filter((b) => b.className.split(" ").includes("chat-side-tab")).map((b) => b.getAttribute("data-panel"));
+const selectedTab = () => pane().all("button").find((b) => b.getAttribute("role") === "tab" && b.getAttribute("aria-selected") === "true")?.getAttribute("data-panel") ?? null;
+const plus = () => labelled("Open panel");
+const menuOf = () => pane().all("div").find((d) => d.getAttribute("role") === "menu");
+const menuItem = (id) => byClass("chat-side-menu-item", id);
+const closeTabButton = (id) => labelled(`Close ${id === "agents" ? "Agents" : "Changes"}`);
+// The word the pane is on: the selected tab's id, or "Panels" for the empty pane that lists them.
+const title = () => (selectedTab() === null ? "Panels" : selectedTab() === "agents" ? "Agents" : "Changes");
+const keyOn = (node, key) => node.fire("keydown", { key, bubbles: true, preventDefault() {}, stopPropagation() {} });
 const stageOf = () => main.all("section").find((s) => s.className.includes("chat-stage"));
 const layoutOf = () => main.all("div").find((d) => d.className === "chat-layout");
 // The chat column and the pane share `room` px: the layout's right edge minus the stage's left edge.
@@ -96,6 +107,8 @@ const shareRoom = (room = 1000) => {
   stageOf().getBoundingClientRect = () => ({ left: 0, width: room - (pane().hidden ? 0 : parseInt(layoutOf().style["--side-pane-w"], 10)) });
 };
 const resizeWindow = async () => { for (const handler of resizeHandlers) await handler({}); };
+// A Stop on the agent row refreshes the agents at once; it is the only way to make the page poll from here.
+const stopAgent = () => wrapper("agents").all("button").find((b) => b.className.includes("chat-agent-stop")).fire("click");
 const newChat = () => main.all("button").find((b) => b.className.includes("chat-focus-action") && b.textContent === "New chat");
 
 test("the opener is a Side panel button that opens and closes a pane, and names the approval state", async () => {
@@ -118,14 +131,16 @@ test("the opener is a Side panel button that opens and closes a pane, and names 
   cleanup();
 });
 
-test("the launcher shows the changes total and the running agents with the approval state", async () => {
+test("the empty pane lists the panels with the changes total and the running agents with the approval state", async () => {
   reset({ events: toolEvents });
   agents = [agent([approval])];
   const cleanup = await renderChat(main, { config, rest: [KEY] });
   await flush();
-  // The approval opened the pane on Agents by itself; go to the launcher.
-  await labelled("All panels").fire("click");
+  // The approval opened the pane on Agents by itself; close the tabs to reach the list.
+  await closeTabButton("agents").fire("click");
+  assert.deepEqual(tabIds(), []);
   assert.equal(title(), "Panels");
+  assert.equal(pane().all("ul")[0].hidden, false);
   assert.match(rowText("changes"), /\+3/);
   assert.match(rowText("changes"), /−2/);
   assert.equal(rowText("agents"), "Agents1 runningneeds approval");
@@ -134,7 +149,7 @@ test("the launcher shows the changes total and the running agents with the appro
   cleanup();
 });
 
-test("with nothing to report a launcher row has no count", async () => {
+test("with nothing to report a row has no count", async () => {
   reset();
   const cleanup = await renderChat(main, { config, rest: [KEY] });
   await flush();
@@ -144,27 +159,151 @@ test("with nothing to report a launcher row has no count", async () => {
   cleanup();
 });
 
-test("a panel opens from its launcher row, the head offers All panels and a close button", async () => {
+test("a panel opens from the empty pane as a tab; the head has the tab, a plus and a close button", async () => {
   reset();
   const cleanup = await renderChat(main, { config, rest: [KEY] });
   await flush();
   await opener().fire("click");
-  assert.equal(labelled("All panels").hidden, true);
+  assert.deepEqual(tabIds(), [], "no tabs at first: the list of panels is the body");
+  assert.equal(pane().all("ul")[0].hidden, false);
   await launcherRow("changes").fire("click");
-  assert.equal(title(), "Changes");
+  assert.deepEqual(tabIds(), ["changes"]);
+  assert.equal(pane().all("ul")[0].hidden, true, "the list gives way to the panel");
   assert.equal(wrapper("changes").hidden, false);
   assert.equal(wrapper("agents").hidden, true);
-  assert.equal(labelled("All panels").hidden, false);
   assert.ok(wrapper("changes").textContent.includes("No file changes in this chat yet."));
-  assert.equal(document.activeElement, labelled("All panels"), "focus follows the view that replaced the row");
-  await labelled("All panels").fire("click");
-  assert.equal(title(), "Panels");
-  assert.equal(document.activeElement, launcherRow("changes"), "and comes back to the row it left");
-  await launcherRow("agents").fire("click");
+  assert.equal(document.activeElement, tab("changes"), "focus follows to the tab that was made");
+  assert.ok(plus());
   await labelled("Close side panel").fire("click");
   assert.equal(pane().hidden, true);
   assert.equal(globalThis.localStorage.getItem("kotoyose.chat.sidePane.open"), "0");
   cleanup();
+});
+
+test("tab semantics: a tablist of tabs, each with a tabpanel, selected and roving tabindex", async () => {
+  reset();
+  const cleanup = await renderChat(main, { config, rest: [KEY] });
+  await flush();
+  await opener().fire("click");
+  await launcherRow("changes").fire("click");
+  await plus().fire("click");
+  await menuItem("agents").fire("click");
+  assert.deepEqual(tabIds(), ["changes", "agents"]);
+  const list = pane().all("div").find((d) => d.getAttribute("role") === "tablist");
+  assert.ok(list, "a tablist");
+  assert.equal(tab("agents").getAttribute("aria-selected"), "true");
+  assert.equal(tab("changes").getAttribute("aria-selected"), "false");
+  assert.equal(tab("agents").getAttribute("tabindex"), "0");
+  assert.equal(tab("changes").getAttribute("tabindex"), "-1");
+  assert.equal(tab("agents").getAttribute("aria-controls"), wrapper("agents").getAttribute("id"));
+  assert.equal(wrapper("agents").getAttribute("role"), "tabpanel");
+  assert.equal(wrapper("agents").getAttribute("aria-labelledby"), tab("agents").getAttribute("id"));
+  cleanup();
+});
+
+test("arrow keys move between the tabs and Home/End jump; Delete and the x close a tab", async () => {
+  reset();
+  const cleanup = await renderChat(main, { config, rest: [KEY] });
+  await flush();
+  await opener().fire("click");
+  await launcherRow("changes").fire("click");
+  await plus().fire("click");
+  await menuItem("agents").fire("click");
+  await keyOn(tab("agents"), "ArrowRight");
+  assert.equal(selectedTab(), "changes", "wraps round to the first tab");
+  assert.equal(document.activeElement, tab("changes"));
+  await keyOn(tab("changes"), "ArrowLeft");
+  assert.equal(selectedTab(), "agents");
+  await keyOn(tab("agents"), "Home");
+  assert.equal(selectedTab(), "changes");
+  await keyOn(tab("changes"), "End");
+  assert.equal(selectedTab(), "agents");
+  await keyOn(tab("agents"), "Delete");
+  assert.deepEqual(tabIds(), ["changes"]);
+  assert.equal(selectedTab(), "changes", "the neighbour takes over");
+  assert.equal(document.activeElement, tab("changes"));
+  await closeTabButton("changes").fire("click");
+  assert.deepEqual(tabIds(), []);
+  assert.equal(pane().hidden, false, "closing the last tab leaves the pane open");
+  assert.equal(pane().all("ul")[0].hidden, false, "and shows the list of panels");
+  assert.equal(document.activeElement, plus(), "focus goes to the plus when no tab is left");
+  cleanup();
+});
+
+test("the plus menu has menu semantics, shows counts, focuses an open panel instead of duplicating it, and closes on Escape", async () => {
+  reset({ events: toolEvents });
+  agents = [agent([])];
+  const cleanup = await renderChat(main, { config, rest: [KEY] });
+  await flush();
+  await opener().fire("click");
+  assert.equal(plus().getAttribute("aria-haspopup"), "menu");
+  assert.equal(plus().getAttribute("aria-expanded"), "false");
+  assert.equal(menuOf().hidden, true);
+  await plus().fire("click");
+  assert.equal(menuOf().hidden, false);
+  assert.equal(plus().getAttribute("aria-expanded"), "true");
+  assert.equal(menuOf().all("button").length, 2);
+  assert.equal(menuOf().all("button")[0].getAttribute("role"), "menuitem");
+  assert.equal(document.activeElement, menuItem("changes"), "the first item has the focus");
+  assert.match(menuItem("changes").textContent, /\+3/);
+  assert.equal(menuItem("agents").textContent, "Agents1 running");
+  await keyOn(menuItem("changes"), "ArrowDown");
+  assert.equal(document.activeElement, menuItem("agents"));
+  await keyOn(menuItem("agents"), "Escape");
+  assert.equal(menuOf().hidden, true);
+  assert.equal(document.activeElement, plus());
+  await plus().fire("click");
+  await menuItem("changes").fire("click");
+  assert.deepEqual(tabIds(), ["changes"]);
+  assert.equal(menuOf().hidden, true);
+  await plus().fire("click");
+  await menuItem("agents").fire("click");
+  await plus().fire("click");
+  await menuItem("changes").fire("click");
+  assert.deepEqual(tabIds(), ["changes", "agents"], "an open panel is focused, never opened twice");
+  assert.equal(selectedTab(), "changes");
+  assert.equal(document.activeElement, tab("changes"));
+  cleanup();
+});
+
+test("a tab shows only its name (the totals stay in the menu), and Agents shows a dot when an approval waits", async () => {
+  reset({ events: toolEvents });
+  agents = [agent([approval])];
+  const cleanup = await renderChat(main, { config, rest: [KEY] });
+  await flush();
+  await plus().fire("click");
+  await menuItem("changes").fire("click");
+  assert.equal(tab("changes").textContent, "Changes");
+  assert.match(menuItem("changes").textContent, /\+3/);
+  const item = (id) => pane().all("div").find((d) => d.getAttribute("data-panel") === id && d.className.includes("chat-side-tab-item"));
+  assert.equal(item("agents").getAttribute("data-attention"), "");
+  assert.equal(item("changes").getAttribute("data-attention"), null);
+  assert.equal(tab("agents").getAttribute("aria-label"), "Agents: 1 running, needs approval");
+  cleanup();
+});
+
+test("the open tabs and the active one are saved, and the old per-conversation panel key is removed", async () => {
+  reset();
+  globalThis.localStorage.setItem("kotoyose.chat.sidePane.panel", JSON.stringify({ panel: "agents", key: KEY }));
+  const cleanup = await renderChat(main, { config, rest: [KEY] });
+  await flush();
+  assert.equal(globalThis.localStorage.getItem("kotoyose.chat.sidePane.panel"), null, "cleaned up");
+  await opener().fire("click");
+  await launcherRow("changes").fire("click");
+  await plus().fire("click");
+  await menuItem("agents").fire("click");
+  await tab("changes").fire("click");
+  assert.deepEqual(JSON.parse(globalThis.localStorage.getItem("kotoyose.chat.sidePane.tabs")), { tabs: ["changes", "agents"], active: "changes" });
+  await closeTabButton("agents").fire("click");
+  assert.deepEqual(JSON.parse(globalThis.localStorage.getItem("kotoyose.chat.sidePane.tabs")), { tabs: ["changes"], active: "changes" });
+  cleanup();
+  main.replaceChildren();
+  const again = await renderChat(main, { config, rest: [KEY] });
+  await flush();
+  assert.equal(pane().hidden, false, "the pane was open");
+  assert.deepEqual(tabIds(), ["changes"], "and has the same tabs");
+  assert.equal(selectedTab(), "changes");
+  again();
 });
 
 test("Changes lists each file once with its totals, most recent first, and expands to the diffs", async () => {
@@ -290,40 +429,140 @@ test("a pane the owner touched stays open after the approval is gone", async () 
   cleanup();
 });
 
-test("an approval does not take over a pane the owner has open on another panel", async () => {
+test("the Agents button adds the Agents tab to an open pane and activates it; pressed again it closes the pane", async () => {
+  reset();
+  const cleanup = await renderChat(main, { config, rest: [KEY] });
+  await flush();
+  await opener().fire("click");
+  await launcherRow("changes").fire("click");
+  await agentsButton().fire("click");
+  assert.deepEqual(tabIds(), ["changes", "agents"]);
+  assert.equal(selectedTab(), "agents");
+  assert.equal(agentsButton().getAttribute("aria-expanded"), "true");
+  await agentsButton().fire("click");
+  assert.equal(pane().hidden, true);
+  await agentsButton().fire("click");
+  assert.equal(selectedTab(), "agents", "opens on the Agents tab it already has");
+  assert.deepEqual(tabIds(), ["changes", "agents"], "without a second one");
+  cleanup();
+});
+
+test("auto-open on a closed pane: opens on Agents; when nothing waits the pane closes and its tab goes", async () => {
+  reset();
+  agents = [agent([approval])];
+  const cleanup = await renderChat(main, { config, rest: [KEY] });
+  await flush();
+  assert.equal(pane().hidden, false);
+  assert.deepEqual(tabIds(), ["agents"]);
+  assert.equal(selectedTab(), "agents");
+  agents = [agent([])];
+  await wrapper("agents").all("button").find((b) => b.textContent === "Allow once").fire("click");
+  await flush();
+  assert.equal(pane().hidden, true);
+  assert.deepEqual(JSON.parse(globalThis.localStorage.getItem("kotoyose.chat.sidePane.tabs") ?? '{"tabs":[]}').tabs, [], "none of that was saved");
+  await opener().fire("click");
+  assert.deepEqual(tabIds(), [], "the next visit does not find a leftover Agents tab");
+  cleanup();
+});
+
+test("auto-open on an open pane: the Agents tab is added and active; when nothing waits it goes and the previous tab returns", async () => {
   reset();
   agents = [agent([])];
   const cleanup = await renderChat(main, { config, rest: [KEY] });
   await flush();
   await opener().fire("click");
   await launcherRow("changes").fire("click");
+  await plus().fire("click");
+  await menuItem("changes").fire("click");
+  assert.deepEqual(tabIds(), ["changes"]);
+  // An approval arrives while the owner reads Changes.
   agents = [agent([approval])];
-  // Stop on the agent row refreshes the agents at once; it is the only way to poll from here.
-  await wrapper("agents").all("button").find((b) => b.className.includes("chat-agent-stop")).fire("click");
+  await stopAgent();
   await flush();
-  assert.equal(title(), "Changes", "the owner's panel stays");
-  assert.equal(opener().getAttribute("data-attention"), "", "the approval shows as a cue on the opener instead");
+  assert.deepEqual(tabIds(), ["changes", "agents"]);
+  assert.equal(selectedTab(), "agents", "the tab that needs the owner is in front");
+  assert.equal(pane().hidden, false);
+  // The approval is decided: only the added tab closes, and Changes comes back.
+  agents = [agent([])];
+  await wrapper("agents").all("button").find((b) => b.textContent === "Allow once").fire("click");
+  await flush();
+  assert.equal(pane().hidden, false, "the owner's pane stays");
+  assert.deepEqual(tabIds(), ["changes"]);
+  assert.equal(selectedTab(), "changes");
   cleanup();
 });
 
-test("New chat takes the pane off the old conversation's panels: a user-opened pane shows the launcher", async () => {
+test("auto-open with an Agents tab already open but not active: it is shown, then the previous tab comes back and the tab stays", async () => {
+  reset();
+  agents = [agent([])];
+  const cleanup = await renderChat(main, { config, rest: [KEY] });
+  await flush();
+  await opener().fire("click");
+  await plus().fire("click");
+  await menuItem("agents").fire("click");
+  await plus().fire("click");
+  await menuItem("changes").fire("click");
+  assert.equal(selectedTab(), "changes");
+  agents = [agent([approval])];
+  await stopAgent();
+  await flush();
+  assert.equal(selectedTab(), "agents");
+  agents = [agent([])];
+  await wrapper("agents").all("button").find((b) => b.textContent === "Allow once").fire("click");
+  await flush();
+  assert.deepEqual(tabIds(), ["agents", "changes"], "the owner opened that tab, so it stays");
+  assert.equal(selectedTab(), "changes");
+  cleanup();
+});
+
+test("taking over an auto-added tab keeps it: a tab switch, a close, the plus, a resize and the opener each count", async () => {
+  const actions = {
+    "a tab switch": async () => tab("agents").fire("click"),
+    "a tab close": async () => closeTabButton("changes").fire("click"),
+    "the plus": async () => plus().fire("click"),
+    "a resize": async () => pane().all("div").find((d) => d.getAttribute("role") === "separator").fire("keydown", { key: "ArrowLeft", preventDefault() {} }),
+  };
+  for (const [name, act] of Object.entries(actions)) {
+    reset();
+    agents = [agent([])];
+    const cleanup = await renderChat(main, { config, rest: [KEY] });
+    await flush();
+    await opener().fire("click");
+    await launcherRow("changes").fire("click");
+    agents = [agent([approval])];
+    await stopAgent();
+    await flush();
+    assert.equal(selectedTab(), "agents", name);
+    await act();
+    agents = [agent([])];
+    await wrapper("agents").all("button").find((b) => b.textContent === "Allow once").fire("click");
+    await flush();
+    assert.ok(tabIds().includes("agents"), `${name} keeps the tab`);
+    cleanup();
+    main.replaceChildren();
+  }
+});
+
+test("New chat keeps the tabs but empties them: Changes and Agents show nothing of the old conversation", async () => {
   reset({ events: toolEvents });
   agents = [agent([])];
   const cleanup = await renderChat(main, { config, rest: [KEY] });
   await flush();
   await agentsButton().fire("click");
-  assert.equal(title(), "Agents");
+  await plus().fire("click");
+  await menuItem("changes").fire("click");
+  assert.deepEqual(tabIds(), ["agents", "changes"]);
   assert.ok(wrapper("agents").textContent.includes("reviewer"));
+  assert.equal(tab("changes").getAttribute("aria-label"), "Changes: +3, −2", "the totals stay in the accessible name");
   await newChat().fire("click");
   await flush();
   assert.equal(pane().hidden, false, "the owner's pane stays open");
-  assert.equal(title(), "Panels");
-  assert.equal(wrapper("agents").hidden, true);
-  assert.equal(rowText("agents"), "Agents", "no leftover agents");
-  assert.equal(rowText("changes"), "Changes", "no leftover changes");
+  assert.deepEqual(tabIds(), ["agents", "changes"], "and so do its tabs");
+  assert.equal(selectedTab(), "changes");
+  assert.ok(!wrapper("agents").textContent.includes("reviewer"), "no leftover agents");
+  assert.ok(wrapper("changes").textContent.includes("No file changes in this chat yet."), "no leftover changes");
+  assert.equal(tab("changes").textContent, "Changes", "no leftover totals");
   assert.equal(agentsButton().getAttribute("aria-expanded"), "false");
-  await launcherRow("changes").fire("click");
-  assert.ok(wrapper("changes").textContent.includes("No file changes in this chat yet."));
   cleanup();
 });
 
@@ -339,7 +578,7 @@ test("New chat closes a pane that had opened by itself", async () => {
   cleanup();
 });
 
-test("a saved panel does not follow the owner to another conversation", async () => {
+test("switching conversation keeps the open tabs but not their content", async () => {
   reset();
   const cleanup = await renderChat(main, { config, rest: [KEY] });
   await flush();
@@ -349,7 +588,8 @@ test("a saved panel does not follow the owner to another conversation", async ()
   const other = await renderChat(main, { config, rest: ["chat:other"] });
   await flush();
   assert.equal(pane().hidden, false, "still open");
-  assert.equal(title(), "Panels", "but not on the old conversation's Agents");
+  assert.deepEqual(tabIds(), ["agents"], "the same tabs");
+  assert.equal(selectedTab(), "agents");
   other();
 });
 
@@ -513,7 +753,7 @@ test("a launcher row reads its counts with separators", async () => {
   agents = [agent([approval])];
   const cleanup = await renderChat(main, { config, rest: [KEY] });
   await flush();
-  await labelled("All panels").fire("click");
+  await closeTabButton("agents").fire("click");
   assert.equal(launcherRow("agents").getAttribute("aria-label"), "Agents: 1 running, needs approval");
   assert.equal(launcherRow("changes").getAttribute("aria-label"), "Changes");
   assert.equal(agentsButton().getAttribute("aria-label"), "Agents (1 running, needs approval)");
@@ -558,7 +798,7 @@ test("New chat clears the approval cue on the opener and the Agents button as we
   cleanup();
 });
 
-test("with no conversation the pane never reopens on a panel remembered for 'no conversation'", async () => {
+test("a new chat opens with the same tabs as any chat: they belong to the pane, not to a conversation", async () => {
   reset();
   const cleanup = await renderChat(main, { config, rest: [] });
   await flush();
@@ -568,7 +808,7 @@ test("with no conversation the pane never reopens on a panel remembered for 'no 
   main.replaceChildren();
   const again = await renderChat(main, { config, rest: [] });
   await flush();
-  assert.equal(title(), "Panels");
+  assert.deepEqual(tabIds(), ["agents"]);
   again();
 });
 

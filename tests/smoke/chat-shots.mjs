@@ -243,24 +243,27 @@ try {
         }));
       }, selectors);
       const report = await measure({ header: ".chat-header button, .chat-header a", bottom: "" });
-      // The pane drawer: the launcher, then Agents and Changes (first file open), every button and link in each.
+      // The pane drawer: the empty pane, the "+" menu, Agents and Changes (first file open), every button and link in each.
       await page.waitForTimeout(300);
       if (await page.locator(".chat-side-pane[data-drawer-open]").count() === 0) {
         await page.getByRole("button", { name: /^Side panel/ }).click();
       }
       await page.locator(".chat-side-pane[data-drawer-open]").waitFor();
       const inPane = ".chat-side-pane[data-drawer-open] :is(button, a)";
-      const toLauncher = async () => {
-        const back = page.getByRole("button", { name: "All panels" });
-        if (await back.isVisible()) await back.click();
+      const closeAllTabs = async () => {
+        for (let guard = 0; guard < 4 && await page.locator(".chat-side-tab-close:visible").count() > 0; guard++) {
+          await page.locator(".chat-side-tab-close:visible").first().click();
+        }
       };
-      await toLauncher();
-      Object.assign(report, await measure({ paneLauncher: inPane }));
+      await closeAllTabs();
+      Object.assign(report, await measure({ paneEmpty: inPane }));
       await page.locator('.chat-side-row[data-panel="agents"]').click();
       await page.locator(".chat-agent-row").first().waitFor();
       Object.assign(report, await measure({ paneAgents: inPane }));
-      await toLauncher();
-      await page.locator('.chat-side-row[data-panel="changes"]').click();
+      await page.getByRole("button", { name: "Open panel", exact: true }).click();
+      await page.locator(".chat-side-menu:not([hidden])").waitFor();
+      Object.assign(report, await measure({ paneMenu: inPane }));
+      await page.locator('.chat-side-menu-item[data-panel="changes"]').click();
       await page.locator(".chat-change-row").first().click();
       Object.assign(report, await measure({ paneChanges: inPane }));
       await page.keyboard.press("Escape");
@@ -270,7 +273,7 @@ try {
       console.log(JSON.stringify(report));
     });
   }
-  // The side pane in both views at 1280 and 360: launcher, Changes (first file open) and Agents; plus the Trajectory tab.
+  // The side pane in both views at 1280 and 360: empty pane, "+" menu, Changes (first file open) and Agents; plus the Trajectory tab.
   if (values.panes) {
     for (const width of [1280, 360]) {
       const viewport = { width, height: width > 640 ? 860 : 780 };
@@ -280,26 +283,55 @@ try {
         if (await page.locator(".chat-side-pane:not([hidden])").count() === 0) await page.getByRole("button", { name: /^Side panel/ }).click();
         await page.locator(".chat-side-pane:not([hidden])").waitFor();
       };
-      await shoot(`${width}-pane-launcher.png`, viewport, `#/chat/${key}`, async (page) => {
+      const closeAgentsTab = async (page) => {
+        // With --approval a desktop pane has opened on Agents by itself; a phone has not.
+        const close = page.getByRole("button", { name: "Close Agents" });
+        if (values.approval && await close.count() > 0) await close.click();
+      };
+      // Opens a panel as a tab from the empty pane's list or the "+" menu, then shows it.
+      const openAs = async (page, id) => {
+        if (await page.locator(".chat-side-row:visible").count() > 0) await page.locator(`.chat-side-row[data-panel="${id}"]`).click();
+        else {
+          await page.getByRole("button", { name: "Open panel", exact: true }).click();
+          await page.locator(`.chat-side-menu-item[data-panel="${id}"]`).click();
+        }
+      };
+      await shoot(`${width}-pane-empty.png`, viewport, `#/chat/${key}`, async (page) => {
         await openPane(page);
-        if (values.approval) await page.getByRole("button", { name: "All panels" }).click();
+        await closeAgentsTab(page);
         await page.locator(".chat-side-row").first().waitFor();
         await page.waitForTimeout(250);
       });
       await shoot(`${width}-pane-changes.png`, viewport, `#/chat/${key}`, async (page) => {
         await openPane(page);
-        if (values.approval) await page.getByRole("button", { name: "All panels" }).click();
-        await page.locator('.chat-side-row[data-panel="changes"]').click();
+        await openAs(page, "changes");
         await page.locator(".chat-change-row").first().waitFor();
         await page.locator(".chat-change-row").first().click();
         await page.waitForTimeout(250);
       });
+      await shoot(`${width}-pane-menu.png`, viewport, `#/chat/${key}`, async (page) => {
+        await openPane(page);
+        await openAs(page, "changes");
+        await page.getByRole("button", { name: "Open panel", exact: true }).click();
+        await page.locator(".chat-side-menu:not([hidden])").waitFor();
+        await page.waitForTimeout(250);
+      });
       await shoot(`${width}-pane-agents.png`, viewport, `#/chat/${key}`, async (page) => {
         await openPane(page);
-        if (!values.approval) await page.locator('.chat-side-row[data-panel="agents"]').click();
+        if (await page.locator(".chat-side-tab[data-panel=\"agents\"]").count() === 0) await openAs(page, "agents");
         await page.locator(".chat-agent-row").first().waitFor();
         await page.waitForTimeout(250);
       });
+      // Two tabs at once: Changes behind, Agents in front.
+      if (!values.approval) {
+        await shoot(`${width}-pane-two-tabs.png`, viewport, `#/chat/${key}`, async (page) => {
+          await openPane(page);
+          await openAs(page, "changes");
+          await openAs(page, "agents");
+          await page.locator(".chat-agent-row").first().waitFor();
+          await page.waitForTimeout(250);
+        });
+      }
       // The tabs are behind the drawer that an approval opens by itself.
       if (!values.approval) {
         await shoot(`${width}-top.png`, viewport, `#/chat/${key}`, async (page) => {
