@@ -280,9 +280,12 @@ export function mountSidePane({
       if (open && current === panelId) close({ restoreFocus: true });
       else show(panelId, { opener: from });
     },
-    /** Opens on `panelId` because something needs attention. A pane that is already open is left as it is. */
+    /**
+     * Opens on `panelId` because something needs attention. A pane that is already open is left as it is, and on a phone
+     * nothing opens by itself: a full-screen drawer would take the focus from whoever is typing (the cue says it instead).
+     */
     autoOpen(panelId) {
-      if (open) return false;
+      if (open || isNarrow()) return false;
       show(panelId, { user: false });
       showing.begin();
       return true;

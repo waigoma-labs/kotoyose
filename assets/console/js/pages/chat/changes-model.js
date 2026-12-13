@@ -60,7 +60,15 @@ export function collectChanges(turnSummaries) {
   };
 }
 
-/** A stable text for "did the visible changes change?", so the panel redraws only when it has to. */
+// Each diff object gets a number the first time it is seen, so "same diffs" can be told from "same counts".
+const diffIds = new WeakMap();
+let nextDiffId = 1;
+const diffId = (diff) => {
+  if (!diffIds.has(diff)) diffIds.set(diff, nextDiffId++);
+  return diffIds.get(diff);
+};
+
+/** A stable text for "did the visible changes change?" (paths, order, counts and the very diffs), so the panel redraws only then. */
 export function changesSignature(changes) {
-  return JSON.stringify(changes.files.map((file) => [file.path, file.additions, file.deletions, file.diffs.length]));
+  return JSON.stringify(changes.files.map((file) => [file.path, file.additions, file.deletions, file.diffs.map(diffId)]));
 }

@@ -180,12 +180,14 @@ export async function renderChat(main, { config, rest }) {
   }, icon("compose"));
 
   sidebar.topControls.append(viewSwitch.node);
-  // When the header has no room for Executions and Agents (a phone, or a chat column squeezed by the pane: chat.css hides
-  // them below the same width), the ... menu offers them, and on a phone the other view as well.
+  // When the header has no room for Executions and Agents (a phone, or a chat column squeezed by the pane), the ... menu
+  // offers them, and on a phone the other view as well. chat.css hides them under the same width with
+  // `@container chatstage (max-width: 559px)`; a container query measures the content box, which is `clientWidth` here
+  // (the stage has a border but no padding), so both sides cut at the same pixel.
   const COLLAPSE_BELOW_PX = 560;
   chat.menuExtras = () => {
     const phone = Boolean(globalThis.matchMedia?.("(max-width: 640px)")?.matches);
-    const stageWidth = stage.getBoundingClientRect?.().width;
+    const stageWidth = stage.clientWidth;
     if (!phone && !(stageWidth > 0 && stageWidth < COLLAPSE_BELOW_PX)) return [];
     const items = [];
     if (!focusOn || chat.conversationKey) {
