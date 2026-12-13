@@ -32,9 +32,11 @@ export function mountChangesPanel() {
 
   // Diffs are built when first shown, so a long conversation does not draw every patch up front.
   function fillDiffs(item) {
-    if (!expanded.has(item.path) || item.drawn === item.file.diffs.length) return;
-    item.diffs.replaceChildren(...item.file.diffs.map((diff) => renderDiff(diff)));
-    item.drawn = item.file.diffs.length;
+    const { diffs } = item.file;
+    // Redrawn when the very diffs differ (not merely their number): a replaced diff must not stay on screen stale.
+    if (!expanded.has(item.path) || (item.drawn.length === diffs.length && diffs.every((diff, i) => diff === item.drawn[i]))) return;
+    item.diffs.replaceChildren(...diffs.map((diff) => renderDiff(diff)));
+    item.drawn = diffs.slice();
   }
 
   function buildItem(file) {
@@ -57,7 +59,7 @@ export function mountChangesPanel() {
       dir ? el("span", { class: "chat-change-dir" }, `${dir}‎`) : null,
       el("span", { class: "chat-change-name" }, name)),
     stat);
-    const item = { path: file.path, file, row, stat, diffs, drawn: 0, signature: null, li: el("li", { class: "chat-change-file" }, row, diffs) };
+    const item = { path: file.path, file, row, stat, diffs, drawn: [], signature: null, li: el("li", { class: "chat-change-file" }, row, diffs) };
     return item;
   }
 

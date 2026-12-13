@@ -721,11 +721,11 @@ richTest("a desktop chat column squeezed under 560px moves Executions and Agents
   await headerRadio("console").fire("click");
   const stage = main.all("section").find((s) => s.className.includes("chat-stage"));
   const items = () => main.all("button").filter((b) => b.getAttribute("role") === "menuitem").map((b) => b.textContent);
-  stage.getBoundingClientRect = () => ({ width: 700 });
+  stage.clientWidth = 700;
   await byLabel("Conversation actions").fire("click");
   assert.ok(!items().includes("Agents"), "room enough: the buttons stay in the header");
   await byLabel("Conversation actions").fire("click");
-  stage.getBoundingClientRect = () => ({ width: 520 });
+  stage.clientWidth = 520;
   await byLabel("Conversation actions").fire("click");
   assert.deepEqual(items().slice(0, 2), ["Executions", "Agents"]);
   assert.ok(!items().includes("Focus view"), "the view switch is in the list pane on a desktop");

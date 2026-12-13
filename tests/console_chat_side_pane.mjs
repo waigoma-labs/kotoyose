@@ -389,19 +389,68 @@ test("pressing and releasing the approval buttons does not count as taking the p
   cleanup();
 });
 
-test("scrolling the Changes list is the owner using the pane, so an auto-opened pane stays", async () => {
+// The owner has Changes in use only by scrolling it (a hidden wrapper still receives the event in this fake DOM, and
+// switching panels would itself count as a touch). Stop on the agent row refreshes the agents at once.
+async function stopAgentAfterApproval({ scrolled }) {
   reset({ events: toolEvents });
   agents = [agent([approval])];
   const cleanup = await renderChat(main, { config, rest: [KEY] });
   await flush();
-  await labelled("All panels").fire("click");
-  await launcherRow("changes").fire("click");
-  await wrapper("changes").fire("scroll", {});
+  assert.equal(pane().hidden, false, "the approval opened the pane");
+  if (scrolled) await wrapper("changes").fire("scroll", {});
   agents = [agent([])];
-  await wrapper("agents").all("button").find((b) => b.className.includes("chat-agent-stop"))?.fire("click");
-  await opener().fire("click");
-  assert.equal(pane().hidden, true, "the toggle just closed it; opened and used, it was the owner's");
+  await wrapper("agents").all("button").find((b) => b.className.includes("chat-agent-stop")).fire("click");
+  await flush();
+  const state = { closed: pane().hidden, title: title() };
   cleanup();
+  return state;
+}
+
+test("scrolling the Changes list is the owner using the pane, so an auto-opened pane stays after the approval", async () => {
+  const state = await stopAgentAfterApproval({ scrolled: true });
+  assert.equal(state.closed, false);
+  assert.equal(state.title, "Agents", "still where the approval put it, with no click on the opener");
+});
+
+test("control: without any use of the pane, the same approval-gone refresh closes it", async () => {
+  assert.equal((await stopAgentAfterApproval({ scrolled: false })).closed, true);
+});
+
+test("on a phone an approval does not open the drawer; the cues say it instead", async () => {
+  reset({ narrow: true });
+  agents = [agent([approval])];
+  const cleanup = await renderChat(main, { config, rest: [KEY] });
+  await flush();
+  assert.equal(pane().hidden, true, "no drawer over someone who may be typing");
+  assert.equal(opener().getAttribute("data-attention"), "");
+  assert.equal(opener().getAttribute("aria-label"), "Side panel (agents need approval)");
+  assert.equal(agentsButton().getAttribute("aria-label"), "Agents (1 running, needs approval)");
+  cleanup();
+});
+
+test("switching to another conversation shows none of the first one's agents, cue or changes", async () => {
+  reset({ events: toolEvents });
+  agents = [agent([approval])];
+  const first = await renderChat(main, { config, rest: [KEY] });
+  await flush();
+  assert.ok(wrapper("agents").textContent.includes("reviewer"));
+  assert.equal(opener().getAttribute("data-attention"), "");
+  first();
+  main.replaceChildren();
+  const OTHER = "chat:other-2";
+  api.sessionDetail = async () => ({ title: "Other", turns: [] });
+  api.interactionEvents = async () => ({ items: [] });
+  api.agentsSummary = async () => ({ conversations: { [KEY]: { running: 1, approvals: 1 } } });
+  api.conversationAgents = async (key) => ({ agents: key === KEY ? agents : [], pending_notices: 0, chain: { count: 0, limit: 30, stopped: false }, wake_error: null, parent_turn_id: null });
+  const other = await renderChat(main, { config, rest: [OTHER] });
+  await flush();
+  assert.equal(opener().getAttribute("data-attention"), null);
+  assert.equal(opener().getAttribute("aria-label"), "Side panel");
+  assert.ok(!wrapper("agents").textContent.includes("reviewer"));
+  await opener().fire("click");
+  assert.equal(rowText("changes"), "Changes");
+  assert.equal(rowText("agents"), "Agents");
+  other();
 });
 
 test("the width limit comes from the layout box and never shows an absurd maximum", async () => {
@@ -567,4 +616,17 @@ test("when the opener has left the screen, focus goes back to the side button", 
   await labelled("Close side panel").fire("click");
   assert.equal(document.activeElement, opener());
   cleanup();
+});
+
+test("an open file redraws its diffs when one is replaced even though their number is the same", async () => {
+  const panel = mountChangesPanel();
+  document.body.append(panel.node);
+  const entry = (id, text) => [call(id), done(id, [{ path: "r.js", old_text: "a", new_text: text }])].flat();
+  panel.update([{ events: entry("x", "first-version") }]);
+  await panel.node.all("button").find((b) => b.getAttribute("data-path") === "r.js").fire("click");
+  const shown = () => panel.node.all("div").find((d) => d.className === "chat-change-diffs").textContent;
+  assert.match(shown(), /first-version/);
+  panel.update([{ events: entry("y", "second-version") }]);
+  assert.match(shown(), /second-version/);
+  assert.doesNotMatch(shown(), /first-version/);
 });
