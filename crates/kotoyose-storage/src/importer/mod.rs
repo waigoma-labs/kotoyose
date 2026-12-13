@@ -233,7 +233,10 @@ pub fn parse_codex(path: &Path) -> Result<Vec<ImportedTurn>> {
             subagent = p["source"] == "subagent"
                 || p["source"].get("subagent").is_some()
                 || p["parent_thread_id"].is_string();
-            launcher = p["originator"].as_str().map(str::to_owned);
+            // 最初の session_meta を優先する (resume / fork の後続は originator を持たないことがある)。
+            if launcher.is_none() {
+                launcher = p["originator"].as_str().map(str::to_owned);
+            }
             continue;
         }
         if kind == "turn_context" {

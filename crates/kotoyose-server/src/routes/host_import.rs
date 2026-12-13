@@ -185,6 +185,28 @@ async fn is_own(
     Ok(known)
 }
 
+/// 分類を持たない取り込み行へ起動元を書き足す。会話キーと source ごとに 1 回だけ行う。
+async fn backfill(
+    state: &AppState,
+    done: &mut std::collections::HashSet<(String, String)>,
+    keys: &[String],
+    source: &str,
+    fields: Option<&Value>,
+) -> Result<(), AppError> {
+    let Some(fields) = fields else {
+        return Ok(());
+    };
+    for key in keys {
+        if done.insert((key.clone(), source.to_owned())) {
+            state
+                .sessions
+                .backfill_import_origin(key, source, fields)
+                .await?;
+        }
+    }
+    Ok(())
+}
+
 /// 渡されたファイルを順に解析して保存する。ファイルは成否にかかわらず処理済みとして記録する。
 async fn ingest(
     state: &AppState,
@@ -220,12 +242,20 @@ async fn ingest(
             turn.session_title = turn.session_title.as_deref().map(importer::redact);
             let origin = launcher::classify(source, turn.launcher.as_deref(), turn.is_subagent);
             // Kotoyose が始めたセッションは、実行した側の会話として既にあるので取り込まない。
+            let fields =
+                launcher::metadata_fields(turn.launcher.as_deref(), origin, turn.is_subagent);
+            let key = format!("host:{source}:{}", turn.session_id);
+            // この session id の取り込み行の会話キー (旧 run は session id そのものを使っていた)。
+            let mut keys = vec![key.clone()];
+            if matches!(source, "claude" | "codex") {
+                keys.push(turn.session_id.clone());
+            }
             if origin == Origin::Own {
                 outcome.skipped_own += 1;
+                // 過去に取り込んだ自分の実行の写しも Mine から外す。
+                backfill(state, &mut backfilled, &keys, "import", fields.as_ref()).await?;
                 continue;
             }
-            let fields = launcher::metadata_fields(turn.launcher.as_deref(), origin);
-            let key = format!("host:{source}:{}", turn.session_id);
             let mut matched = None;
             if state
                 .sessions
@@ -245,12 +275,14 @@ async fn ingest(
             if let Some(existing) = matched {
                 outcome.duplicates += 1;
                 // 分類を持たない過去の取り込み行へ、起動元を書き足す (セッションごとに 1 回)。
-                if backfilled.insert((existing.clone(), "import".into())) {
-                    state
-                        .sessions
-                        .backfill_import_origin(&existing, "import", &fields)
-                        .await?;
-                }
+                backfill(
+                    state,
+                    &mut backfilled,
+                    &[existing],
+                    "import",
+                    fields.as_ref(),
+                )
+                .await?;
                 continue;
             }
             // 索引のある重複確認を先に済ませ、取り込み済みのターンは自分の実行の確認へ進めない。
@@ -259,13 +291,11 @@ async fn ingest(
                 continue;
             }
             let mut metadata = json!({"session_title":turn.session_title,"is_subagent":turn.is_subagent,"completed_at":turn.completed_at});
-            if let (Some(target), Some(add)) = (metadata.as_object_mut(), fields.as_object()) {
-                target.extend(add.clone());
-            }
+            launcher::merge_fields(&mut metadata, fields.as_ref());
             let id = state
                 .sessions
                 .record_received(kotoyose_storage::InteractionRecord {
-                    conversation_key: Some(key),
+                    conversation_key: Some(key.clone()),
                     runtime_session_id: Some(turn.session_id),
                     provider: Some(turn.source_kind),
                     model: turn.model,
@@ -292,6 +322,8 @@ async fn ingest(
             }
             outcome.imported += 1;
             outcome.by_tool += usize::from(origin == Origin::Tool);
+            // 範囲外などで重複に当たらなかった過去の行にも分類を書き足す。
+            backfill(state, &mut backfilled, &keys, "import", fields.as_ref()).await?;
         }
         state
             .host_imports
