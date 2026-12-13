@@ -969,3 +969,37 @@ async fn own_runtime_session_ignores_imported_and_child_records() {
     assert!(!repo.is_own_runtime_session("collected").await.unwrap());
     assert!(!repo.is_own_runtime_session("unknown").await.unwrap());
 }
+
+#[tokio::test]
+async fn failed_turns_are_not_duplicates_but_completed_ones_are() {
+    let repo = kotoyose_storage::SessionRepository::default();
+    let received_at = chrono::Utc::now();
+    let mut ids = Vec::new();
+    for key in ["done", "broken"] {
+        ids.push(
+            repo.record_received(kotoyose_storage::InteractionRecord {
+                conversation_key: Some(key.into()),
+                received_at,
+                prompt: "p".into(),
+                ..Default::default()
+            })
+            .await
+            .unwrap(),
+        );
+    }
+    repo.record_completed(ids[0], "r", None, None)
+        .await
+        .unwrap();
+    repo.record_failed(ids[1], "import failed").await.unwrap();
+    assert!(
+        repo.exists_duplicate("done", received_at, "p")
+            .await
+            .unwrap()
+    );
+    assert!(
+        !repo
+            .exists_duplicate("broken", received_at, "p")
+            .await
+            .unwrap()
+    );
+}

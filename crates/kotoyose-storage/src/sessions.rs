@@ -327,7 +327,7 @@ impl SessionRepository {
             total,
         ))
     }
-    /// collect の同一会話・時刻・prompt の再送だけを重複と判定する。
+    /// collect の同一会話・時刻・prompt の再送だけを重複と判定する。失敗した行は取り込み済みとみなさない。
     pub async fn exists_duplicate(
         &self,
         key: &str,
@@ -335,7 +335,7 @@ impl SessionRepository {
         prompt: &str,
     ) -> Result<bool> {
         if let Some(pool) = self.pool.postgres() {
-            Ok(sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM kotoyose.interactions WHERE conversation_key=$1 AND received_at=$2 AND prompt=$3 AND api_key_name IS NULL AND deleted_at IS NULL)")
+            Ok(sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM kotoyose.interactions WHERE conversation_key=$1 AND received_at=$2 AND prompt=$3 AND api_key_name IS NULL AND deleted_at IS NULL AND status<>'failed')")
                 .bind(key).bind(received_at).bind(prompt).fetch_one(pool).await?)
         } else {
             Ok(self
@@ -350,6 +350,7 @@ impl SessionRepository {
                         && r.prompt == prompt
                         && r.api_key_name.is_none()
                         && r.deleted_at.is_none()
+                        && r.status != "failed"
                 }))
         }
     }

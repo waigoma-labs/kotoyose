@@ -77,7 +77,7 @@ export function hostCollectSection() {
           break;
         }
       }
-      finish(totals, last, { stopped: stopRequested && totals.filesLeft > 0, limited });
+      finish(totals, last, { stopped: stopRequested && totals.filesLeft > 0, limited: limited && !stopRequested });
     } catch (error) {
       if (gone()) return;
       if (totals.filesProcessed === 0 && totals.imported === 0) {
