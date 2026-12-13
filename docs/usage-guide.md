@@ -1,4 +1,4 @@
-# Kotoyose v2.4.4 利用ガイド
+# Kotoyose v2.5.0 利用ガイド
 
 ## v2.2 の新しい画面と設定の地図
 
@@ -45,11 +45,11 @@ Linux で隔離実行 (`place: isolated`) を使う場合は `bwrap` が必要�
 PostgreSQL は任意です。未設定の場合、Host はインメモリで動作します。
 
 公開リポジトリの GitHub Releases から `kotoyose-<版>-linux-x64.tar.gz` と対応する `.sha256` を同じディレクトリにダウンロードします。
-以下の `2.4.4` は、ダウンロードした版に置き換えてください。
+以下の `2.5.0` は、ダウンロードした版に置き換えてください。
 SHA-256 の照合に成功すると展開に進みます。
 
 ```sh
-version=2.4.4
+version=2.5.0
 archive="kotoyose-${version}-linux-x64.tar.gz"
 sha256sum -c "${archive}.sha256" && tar -xzf "$archive" && cd "kotoyose-${version}"
 ```
@@ -408,13 +408,23 @@ Console の **Chat** (`#/chat`) は、alias や combo を選んで対話・ツ�
 
 ### タブ (`Chat` / `Trajectory` / `Context`)
 
-上部タブで表示を切り替えられます。選択したタブは会話ごとに `sessionStorage` に保存されます。
+上部タブで表示を切り替えられます。選択したタブは会話ごとに `sessionStorage` に保存されます。タブは会話があるときだけ、ヘッダーの下の行に出ます (新しいチャットでは出ません)。`Trajectory` と `Context` は `Chat` と同じ最大幅で表示します。入力欄の右下にあるコンテキストの円 (`16%` など) を押すと `Context` に切り替わります。
 
 | タブ | 内容 |
 | --- | --- |
 | `Chat` | 会話ログ、ツールの引数・出力・ファイル差分 (`Changes`)、思考内容 (`Thinking`)、インライン承認 (`Allow once` / `Reject once`) |
 | `Trajectory` | ターンごとの時系列イベント一覧。行を選ぶとツール入出力・差分・所要時間・usage の詳細を確認可能 |
 | `Context` | コンテキスト占有率 (`context_tokens / context_window`) と内訳 (`System prompt`、`Skills`、`Sandbox note`、`MCP servers`、`Conversation and CLI internals`) |
+
+### 集中表示と右パネル (v2.5)
+
+- **集中表示**: 会話一覧の左上にある 2 つのアイコンで、Console 表示 (管理ナビ付き) と集中表示 (Claude や ChatGPT のデスクトップアプリに近い全画面のチャット) を切り替えます。集中表示を選ばない限り、Console の画面は変わりません。選んだ表示はブラウザごとに保存します。
+- **右パネル**: ヘッダー右端のパネルのアイコンで開け閉めします。開いているパネルはタブで並び、`+` から `Changes` と `Agents` を開きます。タブをすべて閉じると、パネルの一覧が出ます。
+  - `Changes`: この会話でツールが変更したファイルの差分を、ファイルごとにまとめて表示します (`+追加 −削除`)。会話が進むと自動で増えます。
+  - `Agents`: 委譲した子エージェントの一覧・承認・停止です。PC では承認待ちが出ると自動で開き、承認が済むと閉じます (途中でパネルを操作した場合は開いたまま)。スマホ幅では自動で開かず、アイコンと `⋯` の点で知らせます。
+  - PC ではチャットとの境目をドラッグして幅を変えられます (キーボードの ← → でも可)。幅・開いているタブ・開閉の状態はブラウザごとに保存します。スマホ幅では右から全画面で開きます。
+  - New chat や別の会話へ移ると、タブは残したまま中身が新しい会話のものに替わります。
+- **狭い Console 表示**: Console 表示でチャット欄が狭いときは、`Executions` と `Agents` をヘッダーの `⋯` メニューにまとめます。
 
 ### デタッチ実行と Stop の動作
 
@@ -443,15 +453,17 @@ TTFT はターンの受信から最初のテキスト・思考の差分、また
 
 ### 入力欄 (v2.2)
 
-入力欄は、Cursor と同じ配置です。選んだ内容は会話ごとに保存され、開き直しても復元します。
+入力欄は、設定を上下の行に分けて置きます (v2.5)。何を選んでも入力欄の高さは変わりません。選んだ内容は会話ごとに保存され、開き直しても復元します。
 
 | 位置 | 部品 | 選ぶもの |
 | --- | --- | --- |
-| 左上 | `フォルダ · 場所 ▾` のチップ | 作業フォルダと place を 1 つで選びます。検索、最近使った (フォルダ + 場所)、場所 › フォルダの一覧、`フォルダを開く…` (パスの手入力と参照)。狭い画面では横に開かず下に積みます |
-| 左下 | `+`、alias の札、ツールセット | `+` は添付。alias の札は alias を選んだときだけ出ます。ツールセットは `No toolset` か `toolsets` のどれか |
-| 右下 | モデル + effort (例 `Opus 5.5 High ▾`) | 上に `Effort ›`、下に `Model ›`。effort はそのモデルが対応する段と `default` で、選択中が塗られます。effort が既定のときは表示名だけを出します。モデルは provider ごとに並び、最後に `Combos` と、たためる `Saved` (保存した alias。タグごと、タグ無しは `No tag`) が続きます。モデル名の横の薄い文字は、そのモデルで最後に使った effort です |
-| 右下 | 承認 | 短い名前 (Read only / Ask all / Auto edit / Auto edit, ask / Full)。並びは 読むだけ → すべて確認 → 編集まで自動 → 編集は自動・ほかは確認 → 全許可。`Full` のときだけ警告色です |
-| 右下 | 送信 `↑` | 実行中は停止 `■` に替わります (`aria-label` と `title` は Send / Stop)。Enter 送信などの操作は従来どおりです |
+| 上の行 | `フォルダ · 場所 ▾` のチップ | 作業フォルダと place を 1 つで選びます。検索、最近使った (フォルダ + 場所)、場所 › フォルダの一覧、`フォルダを開く…` (パスの手入力と参照)。狭い画面では横に開かず下に積みます |
+| 上の行 | alias の札、ツールセット | alias の札は alias を選んだときだけ出ます (× で外す)。ツールセットは `No toolset` か `toolsets` のどれか。入りきらないときは横にスクロールし、右端が薄くなります |
+| 下の行 | `+` | 添付 |
+| 下の行 | モデル + effort (例 `Opus 5.5 High ▾`) | 上に `Effort ›`、下に `Model ›`。effort はそのモデルが対応する段と `default` で、選択中が塗られます。effort が既定のときは表示名だけを出します。モデルは provider ごとに並び、最後に `Combos` と、たためる `Saved` (保存した alias。タグごと、タグ無しは `No tag`) が続きます。モデル名の横の薄い文字は、そのモデルで最後に使った effort です |
+| 下の行 | 承認 (盾のアイコン) | 短い名前 (Read only / Ask all / Auto edit / Auto edit, ask / Full)。並びは 読むだけ → すべて確認 → 編集まで自動 → 編集は自動・ほかは確認 → 全許可。`Full` のときだけ警告色です。スマホ幅では Read / Ask / Edit / Auto / Full と表示します |
+| 下の行 | コンテキストの円 | 使用率を扇形で示し、PC では `16%` のように数字も出します。80% で黄、95% で赤。押すと `Context` タブを開きます |
+| 下の行 | 送信 `↑` | 実行中は停止 `■` に替わります (`aria-label` と `title` は Send / Stop)。送信キーは Chat settings の `Send message with` で選べます |
 
 - **alias を選んだとき**: チップに alias の中身 (モデル・ツールセット・場所) を出し、左下に alias 名の札が付きます。部品を変えると札は `lead (changed)` になり、その場の組み合わせとして送ります。札の × で alias を外します。
 - **選択できないモデルを消す**: 選んだ place の機械にログインのない provider のモデルは一覧に出さず、`N providers need a login on <machine>` と 1 行だけ表示します。
@@ -498,7 +510,9 @@ Chat の過去のユーザーメッセージで **Rewind** を選ぶと、その
 - プロジェクトは、名前 (英数字と `-` `_` `.`)、ラベル、place、フォルダ、既定のモデル (effort 付き)・toolset・承認を持ちます。プロジェクトを選んだ会話は、これらを初期値として使います。
 - フォルダが存在しなければ、保存時に place の `roots` の内側に作ります。`roots` の外や、`roots` のない place では保存できません。Child の place では、Child が接続中のときだけ保存できます。
 - ヘッダーの `⋯` メニューの `Move to project` で、会話を別のプロジェクトへ移せます。プロジェクトを削除しても会話は消えず、プロジェクトから外れます。
-- 検索欄 (`Search chats…`) で会話を絞り込めます。
+- 検索欄 (`Search`) で会話を絞り込めます。横の絞り込みアイコンで `Mine` (自分で始めた会話)・`Automated` (指定した呼び出し元の会話)・`All` を切り替えます。`Mine` 以外を選んでいる間はアイコンに点が付きます。
+- 一覧の上の段は、左に表示の切り替え (Console 表示 / 集中表示)、右に歯車 (`Chat settings`) です。その下に `New chat`、`New project`、`Search` が並び、Console 表示と集中表示で同じ並びです。続きは一覧の下の `Show more` で読み込みます。
+- `Chat settings` では、新しいチャットの既定 alias (`Start new chats with`)、送信キー (`Send message with`)、Automated に振り分ける呼び出し元と表示名に使う JSON の項目 (`History`) を選びます。これらはブラウザごとに保存します。
 
 プロジェクト、タグ、最近使ったフォルダ、セッションごとの選択は PostgreSQL に保存します (未構成のインメモリでは再起動で消えます)。`models` / `toolsets` / `places` / `pools` は `config.yml` の設定です。
 
@@ -670,7 +684,7 @@ Child の設定画面の Providers から Claude、Codex、Grok、Cursor、Antig
 Windows では Antigravity のログインを疑似コンソール (ConPTY) で実行します。
 画面でログインに失敗した場合や、CLI が画面からのログインに対応しない場合は、端末で実行するコマンドを表示します。
 
-`kotoyose-child-app` v2.4.4 は Pure Rust の子機です。
+`kotoyose-child-app` v2.5.0 は Pure Rust の子機です。
 Windows インストーラーは 14 MB で、Python の同梱はありません。
 Host に `KOTOYOSE_CHILD_PORT=8443` を設定すると、`:8443` の mTLS WebSocket リスナーが有効になります。
 必要に応じて `KOTOYOSE_CHILD_BIND` で bind 先を制限します。
