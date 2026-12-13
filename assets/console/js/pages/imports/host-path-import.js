@@ -37,7 +37,7 @@ export function hostPathImportSection() {
   field("Source", source),
   pathField("Path", path, {
     hint: el("span", { class: "hint" },
-      "A session file, or a folder to import every session in it. Allowed: ~/.claude, ~/.codex, ~/.local/share/kotoyose, and folders in KOTOYOSE_IMPORT_ROOTS."),
+      "A session file, or a folder to import every session in it. Allowed: ~/.claude, ~/.codex, ~/.cursor/chats, ~/.grok/sessions, ~/.local/share/kotoyose, and folders in KOTOYOSE_IMPORT_ROOTS."),
   }),
   el("div", { class: "form-actions" }, result, submit));
   return el("section", { class: "import-section", "aria-label": "Import a file or folder" },

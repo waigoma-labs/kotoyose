@@ -3,10 +3,11 @@
 import { api } from "../../core/api.js";
 import { el } from "../../core/dom.js";
 import { field, selectInput } from "../../components/form.js";
-import { COLLECT_RANGES, COLLECT_SOURCES, addPage, collectBody, emptyTotals, errorLine, progressText, summaryText } from "./collect-model.js";
+import { COLLECT_RANGES, COLLECT_SOURCES, addPage, MAX_PAGES, collectBody, emptyTotals, errorLine, progressText, summaryText } from "./collect-model.js";
 import { failure, rawDetails } from "./result-view.js";
 
 const FOLDERS = "~/.claude/projects, ~/.codex/sessions, ~/.cursor/chats and ~/.grok/sessions";
+const LIMIT_MESSAGE = `Stopped after ${MAX_PAGES} pages. Run Collect again to continue.`;
 const BUSY_MESSAGE = "Another collection is already running.";
 
 export function hostCollectSection() {
@@ -28,7 +29,7 @@ export function hostCollectSection() {
   };
 
   /** Shows the totals, the error list and the last raw page once the loop is over. */
-  const finish = (totals, last, { stopped = false, error = null } = {}) => {
+  const finish = (totals, last, { stopped = false, error = null, limited = false } = {}) => {
     const nodes = [];
     const summary = summaryText(totals);
     status.textContent = stopped ? `Stopped. ${summary}` : summary;
@@ -37,6 +38,12 @@ export function hostCollectSection() {
         el("summary", { class: "small muted" }, `Files that could not be read (${totals.errors.length})`),
         el("ul", { class: "collect-errors mono small" }, totals.errors.map((item) => el("li", {}, errorLine(item))))));
     }
+    if (totals.scanErrors.length > 0) {
+      nodes.push(el("details", { class: "raw-details" },
+        el("summary", { class: "small muted" }, `Folders that could not be scanned (${totals.scanErrors.length})`),
+        el("ul", { class: "collect-errors mono small" }, totals.scanErrors.map((item) => el("li", {}, errorLine(item))))));
+    }
+    if (limited) nodes.push(el("p", { class: "hint" }, LIMIT_MESSAGE));
     if (error) nodes.push(failure(error.status === 409 ? BUSY_MESSAGE : error.message));
     if (last) nodes.push(rawDetails(last));
     if (!error || totals.filesProcessed > 0) nodes.push(el("a", { class: "small", href: "#/executions" }, "Open Executions"));
@@ -51,17 +58,28 @@ export function hostCollectSection() {
     detail.replaceChildren();
     status.textContent = "Collecting…";
     setRunning(true);
+    // The page can be left while a run is in flight; then nothing may be written to the DOM.
+    const gone = () => !root.isConnected;
+    let pages = 0;
+    let limited = false;
     try {
       for (;;) {
         const page = await api.collectHostSessions(body);
+        if (gone()) return;
+        pages += 1;
         last = page;
         totals = addPage(totals, page);
         status.textContent = progressText(totals);
         // No progress on a page means nothing more can be read; stop rather than loop forever.
         if (stopRequested || !(totals.filesLeft > 0) || !(Number(page?.files_processed) > 0)) break;
+        if (pages >= MAX_PAGES) {
+          limited = true;
+          break;
+        }
       }
-      finish(totals, last, { stopped: stopRequested && totals.filesLeft > 0 });
+      finish(totals, last, { stopped: stopRequested && totals.filesLeft > 0, limited });
     } catch (error) {
+      if (gone()) return;
       if (totals.filesProcessed === 0 && totals.imported === 0) {
         status.textContent = "";
         detail.replaceChildren(failure(error.status === 409 ? BUSY_MESSAGE : error.message));
@@ -69,7 +87,7 @@ export function hostCollectSection() {
         finish(totals, last, { error });
       }
     } finally {
-      setRunning(false);
+      if (!gone()) setRunning(false);
     }
   }
 
@@ -83,7 +101,7 @@ export function hostCollectSection() {
     return collect();
   });
 
-  return el("section", { class: "import-section", "aria-label": "Collect sessions" },
+  const root = el("section", { class: "import-section", "aria-label": "Collect sessions" },
     el("h3", { class: "import-section-title" }, "Collect sessions"),
     el("div", { class: "collect-controls" },
       field("Source", source),
@@ -93,4 +111,5 @@ export function hostCollectSection() {
       `Imports every new turn from ${FOLDERS}. Files already collected are skipped until they change.`),
     status,
     detail);
+  return root;
 }

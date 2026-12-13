@@ -8,6 +8,9 @@ export const COLLECT_SOURCES = [
   { value: "grok", label: "Grok" },
 ];
 
+/** A run that needs more pages than this stops and asks the user to run Collect again. */
+export const MAX_PAGES = 200;
+
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 export const COLLECT_RANGES = [
@@ -32,7 +35,7 @@ export function collectBody(source, range, now = new Date()) {
 }
 
 export function emptyTotals() {
-  return { imported: 0, duplicates: 0, skippedOwn: 0, filesProcessed: 0, filesLeft: null, errors: [] };
+  return { imported: 0, duplicates: 0, skippedOwn: 0, filesProcessed: 0, filesLeft: null, errors: [], scanErrors: [] };
 }
 
 const count = (value) => Math.max(0, Number(value) || 0);
@@ -46,6 +49,9 @@ export function addPage(totals, page) {
     filesProcessed: totals.filesProcessed + count(page?.files_processed),
     filesLeft: count(page?.files_remaining),
     errors: totals.errors.concat(Array.isArray(page?.errors) ? page.errors : []),
+    // The same unreadable folder is reported on every page; keep each one once.
+    scanErrors: totals.scanErrors.concat((Array.isArray(page?.scan_errors) ? page.scan_errors : [])
+      .filter((item) => !totals.scanErrors.some((known) => known.source === item.source && known.file === item.file))),
   };
 }
 
@@ -64,6 +70,7 @@ export function summaryText(totals) {
   if (totals.duplicates > 0) parts.push(`${totals.duplicates.toLocaleString("en-US")} ${totals.duplicates === 1 ? "was" : "were"} already imported.`);
   if (totals.skippedOwn > 0) parts.push(`${totals.skippedOwn.toLocaleString("en-US")} belonged to Kotoyose's own runs.`);
   if (totals.errors.length > 0) parts.push(`${plural(totals.errors.length, "file", "files")} could not be read.`);
+  if (totals.scanErrors.length > 0) parts.push(`${plural(totals.scanErrors.length, "folder", "folders")} could not be scanned.`);
   return parts.join(" ");
 }
 

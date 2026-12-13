@@ -357,7 +357,7 @@ impl SessionRepository {
     /// Host の CLI が `~/.codex/sessions` などへ残した記録を、再度取り込まないために使う。
     pub async fn is_own_runtime_session(&self, session_id: &str) -> Result<bool> {
         if let Some(pool) = self.pool.postgres() {
-            Ok(sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM kotoyose.interactions WHERE (runtime_session_id=$1 OR claude_session_id=$1) AND source IS DISTINCT FROM 'import' AND COALESCE(source,'') NOT LIKE 'child:%')")
+            Ok(sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM kotoyose.interactions WHERE runtime_session_id=$1 AND source IS DISTINCT FROM 'import' AND COALESCE(source,'') NOT LIKE 'child:%') OR EXISTS(SELECT 1 FROM kotoyose.interactions WHERE claude_session_id=$1 AND source IS DISTINCT FROM 'import' AND COALESCE(source,'') NOT LIKE 'child:%')")
                 .bind(session_id).fetch_one(pool).await?)
         } else {
             Ok(self

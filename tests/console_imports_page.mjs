@@ -41,6 +41,7 @@ assert.deepEqual(options(selects[1]), ["All time", "Last 7 days", "Last 30 days"
 assert.deepEqual(selects[2].children.map((node) => node.value), ["claude", "codex", "cursor", "grok"]);
 assert.match(main.textContent, /~\/\.claude\/projects, ~\/\.codex\/sessions, ~\/\.cursor\/chats and ~\/\.grok\/sessions/);
 assert.match(main.textContent, /A session file, or a folder to import every session in it/);
+assert.match(main.textContent, /~\/\.cursor\/chats, ~\/\.grok\/sessions/);
 
 // Collect: the loop repeats the same body until nothing is left.
 const pages = [
@@ -85,6 +86,22 @@ assert.equal(stopPages, 1, "Stop does not start another page");
 assert.match(main.textContent, /Stopped\. Imported 2 turns from 100 files\./);
 assert.equal(button("Collect").disabled, false);
 
+// A page with no processed files ends the loop even if the server still reports files left.
+let stuck = 0;
+api.collectHostSessions = async () => { stuck += 1; return { imported: 0, files_processed: 0, files_remaining: 9, errors: [] }; };
+await button("Collect").fire("click");
+assert.equal(stuck, 1);
+assert.equal(button("Collect").disabled, false);
+
+// The loop gives up after the page limit and says so.
+let endless = 0;
+api.collectHostSessions = async () => { endless += 1; return { imported: 0, files_processed: 1, files_remaining: 5, errors: [], scan_errors: [{ source: "codex", file: "~/.codex/sessions", message: "could not be scanned" }] }; };
+await button("Collect").fire("click");
+assert.equal(endless, 200);
+assert.match(main.textContent, /Stopped after 200 pages\. Run Collect again to continue\./);
+assert.match(main.textContent, /1 folder could not be scanned\./);
+assert.match(main.textContent, /Folders that could not be scanned \(1\)/);
+
 // A 409 shows the busy message; an error mid-loop keeps the totals so far.
 const busy = Object.assign(new Error("ignored"), { status: 409 });
 api.collectHostSessions = async () => { throw busy; };
@@ -99,6 +116,23 @@ api.collectHostSessions = async () => {
 await button("Collect").fire("click");
 assert.match(main.textContent, /Imported 4 turns from 100 files\./);
 assert.match(main.textContent, /storage error/);
+
+// Leaving the page stops the loop: nothing is requested or written afterwards.
+const lifecycle = el("main");
+document.body.append(lifecycle);
+await renderImports(lifecycle);
+let rounds = 0;
+let leave;
+api.collectHostSessions = () => { rounds += 1; return new Promise((resolve) => { leave = () => resolve({ imported: 1, files_processed: 1, files_remaining: 5, errors: [] }); }); };
+const running = button("Collect", lifecycle).fire("click");
+await flush();
+const before = lifecycle.textContent;
+lifecycle.remove();
+leave();
+await running;
+await flush();
+assert.equal(rounds, 1, "no further page after the page was left");
+assert.equal(lifecycle.textContent, before, "no DOM writes after the page was left");
 
 // Path import: a folder reports duplicates too.
 const path = main.all("input")[0];

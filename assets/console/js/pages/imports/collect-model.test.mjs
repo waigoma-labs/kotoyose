@@ -17,7 +17,7 @@ test("a range maps to an RFC 3339 since, and All time to none", () => {
 test("page results add up and keep the latest remaining count", () => {
   const first = addPage(emptyTotals(), { imported: 5, duplicates: 1, skipped_own: 2, files_processed: 100, files_remaining: 250, errors: [{ file: "~/a", message: "could not be read" }] });
   const second = addPage(first, { imported: 3, files_processed: 100, files_remaining: 150 });
-  assert.deepEqual(second, { imported: 8, duplicates: 1, skippedOwn: 2, filesProcessed: 200, filesLeft: 150, errors: [{ file: "~/a", message: "could not be read" }] });
+  assert.deepEqual(second, { imported: 8, duplicates: 1, skippedOwn: 2, filesProcessed: 200, filesLeft: 150, errors: [{ file: "~/a", message: "could not be read" }], scanErrors: [] });
   assert.deepEqual(emptyTotals().errors, [], "the empty totals are not shared");
   assert.equal(addPage(emptyTotals(), null).imported, 0);
 });
@@ -40,4 +40,13 @@ test("the summary adds the optional sentences only when they apply", () => {
 
 test("an error line is file — message", () => {
   assert.equal(errorLine({ file: "~/.codex/x.jsonl", message: "could not be read" }), "~/.codex/x.jsonl — could not be read");
+});
+
+test("a folder that cannot be scanned is counted once across pages and apart from files", () => {
+  const scan = { source: "codex", file: "~/.codex/sessions", message: "could not be scanned" };
+  let totals = addPage(emptyTotals(), { files_processed: 1, files_remaining: 1, scan_errors: [scan] });
+  totals = addPage(totals, { files_processed: 1, files_remaining: 0, scan_errors: [scan] });
+  assert.equal(totals.scanErrors.length, 1);
+  assert.equal(totals.errors.length, 0);
+  assert.equal(summaryText(totals), "Imported 0 turns from 2 files. 1 folder could not be scanned.");
 });

@@ -11,14 +11,15 @@ use axum::{
 use chrono::{DateTime, Utc};
 use kotoyose_storage::importer::{
     self,
-    discover::{HOST_VISITED_LIMIT, SOURCES, discover, parse},
+    discover::{HOST_VISITED_LIMIT, SOURCES, SessionFile, discover_files, parse},
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex, atomic::AtomicBool},
+    sync::{Arc, Mutex, OnceLock, atomic::AtomicBool},
+    time::{Duration, Instant},
 };
 
 const DEFAULT_MAX_FILES: usize = 100;
@@ -39,9 +40,16 @@ struct Seen {
 #[derive(Default)]
 pub struct HostImports {
     seen: Mutex<HashMap<(String, PathBuf), Seen>>,
-    /// 取り込みは同時に 1 本だけ。
-    running: tokio::sync::Mutex<()>,
+    /// 取り込みは同時に 1 本だけ。guard はリクエストが切れても取り込みが終わるまで保持する。
+    running: Arc<tokio::sync::Mutex<()>>,
+    /// 自分の実行かどうかの結果を、ページをまたいで短時間だけ使い回す。
+    own: Mutex<HashMap<String, (bool, Instant)>>,
+    /// `import_home` を symlink 解決した値 (初回の取り込みで 1 度だけ決める)。
+    canonical_home: OnceLock<PathBuf>,
 }
+
+const OWN_CACHE_TTL: Duration = Duration::from_secs(120);
+const OWN_CACHE_MAX: usize = 20_000;
 
 impl HostImports {
     /// 同じファイルを、要求以上の範囲で処理済みか。狭い範囲で処理した記録は、広い範囲の要求を満たさない。
@@ -62,6 +70,23 @@ impl HostImports {
                         (Some(done), Some(wanted)) => wanted >= done,
                     }
             })
+    }
+
+    fn cached_own(&self, session_id: &str) -> Option<bool> {
+        let own = self.own.lock().expect("own session cache");
+        own.get(session_id)
+            .filter(|(_, at)| at.elapsed() < OWN_CACHE_TTL)
+            .map(|(value, _)| *value)
+    }
+
+    fn cache_own(&self, session_id: &str, value: bool) {
+        let mut own = self.own.lock().expect("own session cache");
+        if own.len() >= OWN_CACHE_MAX {
+            own.retain(|_, (_, at)| at.elapsed() < OWN_CACHE_TTL);
+        }
+        if own.len() < OWN_CACHE_MAX {
+            own.insert(session_id.to_owned(), (value, Instant::now()));
+        }
     }
 
     fn remember(
@@ -94,21 +119,26 @@ fn display_path(home: Option<&Path>, path: &Path) -> String {
     }
 }
 
-fn fingerprint(path: &Path) -> Option<Fingerprint> {
-    let metadata = std::fs::metadata(path).ok()?;
-    let nanos = metadata
-        .modified()
-        .ok()?
-        .duration_since(std::time::UNIX_EPOCH)
-        .ok()?
-        .as_nanos();
-    Some((nanos, metadata.len()))
-}
-
 struct Candidate {
     source: &'static str,
     path: PathBuf,
     fingerprint: Fingerprint,
+}
+
+impl Candidate {
+    /// 探索で得た stat から作る。更新時刻が読めないファイルは対象にしない。
+    fn from(source: &'static str, file: SessionFile) -> Option<Self> {
+        let nanos = file
+            .modified?
+            .duration_since(std::time::UNIX_EPOCH)
+            .ok()?
+            .as_nanos();
+        Some(Self {
+            source,
+            path: file.path,
+            fingerprint: (nanos, file.size),
+        })
+    }
 }
 
 #[derive(Default)]
@@ -120,6 +150,16 @@ struct Outcome {
     errors: Vec<Value>,
 }
 
+/// 自分の実行か。結果は短時間ページをまたいで使い回す。
+async fn is_own(state: &AppState, session_id: &str) -> Result<bool, AppError> {
+    if let Some(known) = state.host_imports.cached_own(session_id) {
+        return Ok(known);
+    }
+    let known = state.sessions.is_own_runtime_session(session_id).await?;
+    state.host_imports.cache_own(session_id, known);
+    Ok(known)
+}
+
 /// 渡されたファイルを順に解析して保存する。ファイルは成否にかかわらず処理済みとして記録する。
 async fn ingest(
     state: &AppState,
@@ -128,7 +168,6 @@ async fn ingest(
     since: Option<DateTime<Utc>>,
 ) -> Result<Outcome, AppError> {
     let mut outcome = Outcome::default();
-    let mut own: HashMap<String, bool> = HashMap::new();
     for file in files {
         let (source, path) = (file.source, file.path.clone());
         let parsed = tokio::task::spawn_blocking(move || parse(source, &path))
@@ -152,21 +191,6 @@ async fn ingest(
             turn.prompt = importer::redact(&turn.prompt);
             turn.response = importer::redact(&turn.response);
             turn.session_title = turn.session_title.as_deref().map(importer::redact);
-            let is_own = match own.get(&turn.session_id) {
-                Some(known) => *known,
-                None => {
-                    let known = state
-                        .sessions
-                        .is_own_runtime_session(&turn.session_id)
-                        .await?;
-                    own.insert(turn.session_id.clone(), known);
-                    known
-                }
-            };
-            if is_own {
-                outcome.skipped_own += 1;
-                continue;
-            }
             let key = format!("host:{source}:{}", turn.session_id);
             let mut duplicate = state
                 .sessions
@@ -181,6 +205,11 @@ async fn ingest(
             }
             if duplicate {
                 outcome.duplicates += 1;
+                continue;
+            }
+            // 索引のある重複確認を先に済ませ、取り込み済みのターンは自分の実行の確認へ進めない。
+            if is_own(state, &turn.session_id).await? {
+                outcome.skipped_own += 1;
                 continue;
             }
             let id = state
@@ -237,6 +266,31 @@ fn unsupported() -> AppError {
     AppError::new(StatusCode::UNPROCESSABLE_ENTITY, "unsupported source kind")
 }
 
+fn task_failed<E>(_: E) -> AppError {
+    AppError::new(StatusCode::INTERNAL_SERVER_ERROR, "import task failed")
+}
+
+/// symlink を解決したホーム。初回に 1 度だけ求め、失敗したら設定された値をそのまま使う。
+async fn canonical_home(state: &AppState) -> Option<PathBuf> {
+    let home = state.import_home.clone()?;
+    if let Some(known) = state.host_imports.canonical_home.get() {
+        return Some(known.clone());
+    }
+    let configured = home.clone();
+    let resolved = tokio::task::spawn_blocking(move || std::fs::canonicalize(&configured))
+        .await
+        .ok()
+        .and_then(|result| result.ok())
+        .unwrap_or(home);
+    Some(
+        state
+            .host_imports
+            .canonical_home
+            .get_or_init(|| resolved)
+            .clone(),
+    )
+}
+
 #[derive(Deserialize)]
 pub struct CollectBody {
     #[serde(default)]
@@ -245,6 +299,36 @@ pub struct CollectBody {
     since: Option<String>,
     #[serde(default)]
     max_files: Option<usize>,
+}
+
+/// 既定のセッションフォルダの探索結果。走査できなかったフォルダは `scan_errors` に分ける。
+struct Scan {
+    candidates: Vec<Candidate>,
+    scan_errors: Vec<Value>,
+}
+
+fn scan(home: &Path, sources: &[&'static str]) -> Scan {
+    let mut candidates = Vec::new();
+    let mut scan_errors = Vec::new();
+    for (source, relative) in SOURCES.iter().filter(|(s, _)| sources.contains(s)) {
+        let root = home.join(relative);
+        match discover_files(
+            &root,
+            source,
+            &AtomicBool::new(false),
+            usize::MAX,
+            HOST_VISITED_LIMIT,
+        ) {
+            Ok(files) => candidates.extend(files.into_iter().filter_map(|f| Candidate::from(source, f))),
+            Err(_) => scan_errors.push(json!({"source":source,"file":display_path(Some(home),&root),"message":"could not be scanned"})),
+        }
+    }
+    // 全ツールをまたいで新しい順 (同時刻はパス順) に並べる。
+    candidates.sort_by(|a, b| (b.fingerprint.0, &a.path).cmp(&(a.fingerprint.0, &b.path)));
+    Scan {
+        candidates,
+        scan_errors,
+    }
 }
 
 /// 既定のセッションフォルダから、まだ取り込んでいないターンを 1 ページ分取り込む。
@@ -274,42 +358,35 @@ pub async fn collect(
         .max_files
         .unwrap_or(DEFAULT_MAX_FILES)
         .clamp(1, MAX_FILES_CAP);
-    let Ok(_running) = state.host_imports.running.try_lock() else {
+    let Ok(guard) = state.host_imports.running.clone().try_lock_owned() else {
         return Ok(busy());
     };
-    let home = state.import_home.clone();
-    let mut errors = Vec::new();
-    let mut candidates = Vec::new();
-    if let Some(home) = &home {
-        for (source, relative) in SOURCES.iter().filter(|(s, _)| sources.contains(s)) {
-            let root = home.join(relative);
-            let scan = root.clone();
-            let found = tokio::task::spawn_blocking(move || {
-                discover(
-                    &scan,
-                    source,
-                    &AtomicBool::new(false),
-                    usize::MAX,
-                    HOST_VISITED_LIMIT,
-                )
-            })
-            .await
-            .map_err(|_| AppError::new(StatusCode::INTERNAL_SERVER_ERROR, "import task failed"))?;
-            match found {
-                Ok(paths) => candidates.extend(paths.into_iter().filter_map(|path| {
-                    let fingerprint = fingerprint(&path)?;
-                    Some(Candidate {
-                        source,
-                        path,
-                        fingerprint,
-                    })
-                })),
-                Err(_) => errors.push(json!({"source":source,"file":display_path(Some(home),&root),"message":"could not be scanned"})),
-            }
+    // クライアントが切れても、書き込み途中のターンを残さないよう最後まで走らせる。
+    let task = tokio::spawn(async move {
+        let _guard = guard;
+        collect_page(&state, &sources, since, max_files).await
+    });
+    let page = task.await.map_err(task_failed)??;
+    Ok(Json(page).into_response())
+}
+
+async fn collect_page(
+    state: &AppState,
+    sources: &[&'static str],
+    since: Option<DateTime<Utc>>,
+    max_files: usize,
+) -> Result<Value, AppError> {
+    let home = canonical_home(state).await;
+    let (candidates, scan_errors) = match home.clone() {
+        Some(home) => {
+            let sources = sources.to_vec();
+            let found = tokio::task::spawn_blocking(move || scan(&home, &sources))
+                .await
+                .map_err(task_failed)?;
+            (found.candidates, found.scan_errors)
         }
-    }
-    // 全ツールをまたいで新しい順 (同時刻はパス順) に並べ、ページ単位で先頭から取る。
-    candidates.sort_by(|a, b| (b.fingerprint.0, &a.path).cmp(&(a.fingerprint.0, &b.path)));
+        None => (Vec::new(), Vec::new()),
+    };
     let since_ns = since.and_then(|s| s.timestamp_nanos_opt());
     let mut unchanged = 0;
     let mut changed = Vec::new();
@@ -327,13 +404,12 @@ pub async fn collect(
     }
     let remaining = changed.len().saturating_sub(max_files);
     changed.truncate(max_files);
-    let mut outcome = ingest(&state, home.as_deref(), changed, since).await?;
-    errors.append(&mut outcome.errors);
-    outcome.errors = errors;
+    let outcome = ingest(state, home.as_deref(), changed, since).await?;
     let mut response = outcome_json(&outcome);
+    response.insert("scan_errors".into(), json!(scan_errors));
     response.insert("files_unchanged".into(), json!(unchanged));
     response.insert("files_remaining".into(), json!(remaining));
-    Ok(Json(Value::Object(response)).into_response())
+    Ok(Value::Object(response))
 }
 
 #[derive(Deserialize)]
@@ -352,11 +428,17 @@ pub async fn run(
     require_admin_csrf(&parts)?;
     let mut roots = admin_crud::environment_roots("KOTOYOSE_IMPORT_ROOTS");
     if let Some(home) = &state.import_home {
-        roots.extend([
-            home.join(".claude"),
-            home.join(".codex"),
-            home.join(".local/share/kotoyose"),
-        ]);
+        // cursor と grok は、既定のセッションフォルダだけを許可する (設定や認証情報を含む親は許可しない)。
+        roots.extend(
+            [
+                ".claude",
+                ".codex",
+                ".local/share/kotoyose",
+                ".cursor/chats",
+                ".grok/sessions",
+            ]
+            .map(|relative| home.join(relative)),
+        );
     }
     let path = tokio::fs::canonicalize(&body.path)
         .await
@@ -367,37 +449,48 @@ pub async fn run(
         "import path outside allowed roots",
     )?;
     let source = known_source(&body.source_kind).ok_or_else(unsupported)?;
-    let Ok(_running) = state.host_imports.running.try_lock() else {
+    let Ok(guard) = state.host_imports.running.clone().try_lock_owned() else {
         return Ok(busy());
     };
-    let scan = path.clone();
-    let files = tokio::task::spawn_blocking(
-        move || -> Result<Vec<PathBuf>, kotoyose_storage::StorageError> {
-            if scan.is_dir() {
-                discover(
-                    &scan,
-                    source,
-                    &AtomicBool::new(false),
-                    FOLDER_MAX_FILES,
-                    HOST_VISITED_LIMIT,
-                )
-            } else {
-                Ok(vec![scan])
-            }
-        },
-    )
-    .await
-    .map_err(|_| AppError::new(StatusCode::INTERNAL_SERVER_ERROR, "import task failed"))??;
-    let candidates = files
-        .into_iter()
-        .map(|path| Candidate {
-            source,
-            fingerprint: fingerprint(&path).unwrap_or_default(),
-            path,
-        })
-        .collect();
-    let outcome = ingest(&state, state.import_home.as_deref(), candidates, None).await?;
+    let task = tokio::spawn(async move {
+        let _guard = guard;
+        run_import(&state, path, source).await
+    });
+    let outcome = task.await.map_err(task_failed)??;
     Ok(Json(Value::Object(outcome_json(&outcome))).into_response())
+}
+
+async fn run_import(
+    state: &AppState,
+    path: PathBuf,
+    source: &'static str,
+) -> Result<Outcome, AppError> {
+    let candidates = tokio::task::spawn_blocking(move || -> Result<Vec<Candidate>, AppError> {
+        let files = if path.is_dir() {
+            discover_files(
+                &path,
+                source,
+                &AtomicBool::new(false),
+                FOLDER_MAX_FILES,
+                HOST_VISITED_LIMIT,
+            )?
+        } else {
+            let metadata = std::fs::metadata(&path).ok();
+            vec![SessionFile {
+                modified: metadata.as_ref().and_then(|m| m.modified().ok()),
+                size: metadata.map_or(0, |m| m.len()),
+                path,
+            }]
+        };
+        Ok(files
+            .into_iter()
+            .filter_map(|f| Candidate::from(source, f))
+            .collect())
+    })
+    .await
+    .map_err(task_failed)??;
+    let home = canonical_home(state).await;
+    ingest(state, home.as_deref(), candidates, None).await
 }
 
 #[cfg(test)]

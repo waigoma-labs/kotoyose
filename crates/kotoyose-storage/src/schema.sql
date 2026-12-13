@@ -174,6 +174,14 @@ CREATE INDEX IF NOT EXISTS idx_interactions_visible_session
                 ON kotoyose.interactions (conversation_key, claude_session_id, received_at DESC)
                 WHERE deleted_at IS NULL;
 
+-- Host の取り込みが「自分の実行か」を引く索引 (import 行は対象外なので小さく保てる)。
+CREATE INDEX IF NOT EXISTS idx_interactions_runtime_session_own
+    ON kotoyose.interactions (runtime_session_id)
+    WHERE source IS DISTINCT FROM 'import';
+CREATE INDEX IF NOT EXISTS idx_interactions_claude_session_own
+    ON kotoyose.interactions (claude_session_id)
+    WHERE source IS DISTINCT FROM 'import';
+
 CREATE TABLE IF NOT EXISTS kotoyose.api_keys (
     id bigserial PRIMARY KEY,
     name text NOT NULL UNIQUE,
