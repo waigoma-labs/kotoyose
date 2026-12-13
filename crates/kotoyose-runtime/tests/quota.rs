@@ -228,6 +228,45 @@ fn claude_usage_formats_timezones_rollovers_and_fallback() {
 }
 
 #[test]
+fn claude_usage_reads_lines_with_progress_segments() {
+    // 2026-12 時点の CLI は使用率とリセット時刻の間に経過 (3m of 5h など) を挟む。
+    let out = "You are currently using your subscription to power your Claude Code usage\n\n\
+Current session: 1% used · 3m of 5h · resets Dec 31, 8:10pm (Asia/Tokyo)\n\
+Current week (all models): 63% used · day 4 of 7 · resets Jan 03, 3am (Asia/Tokyo)\n\
+Current week (Fable): 2% used · resets Jan 03, 3am (Asia/Tokyo)\n\n\
+Last 24h · 1628 requests · 26 sessions\n  86%  Start fresh when you switch tasks · run /clear\n";
+    let r = parse_claude_usage_output(&json!({"result": out}).to_string(), "", now());
+    assert_eq!(r.auth, "ok");
+    let got: Vec<_> = r
+        .quota
+        .iter()
+        .map(|w| {
+            (
+                w.label.as_deref().unwrap(),
+                w.used_percent,
+                w.resets_text.as_deref().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        got,
+        vec![
+            ("Current session", 1.0, "Dec 31, 8:10pm (Asia/Tokyo)"),
+            (
+                "Current week (all models)",
+                63.0,
+                "Jan 03, 3am (Asia/Tokyo)"
+            ),
+            ("Current week (Fable)", 2.0, "Jan 03, 3am (Asia/Tokyo)"),
+        ]
+    );
+    assert_eq!(
+        r.quota[0].resets_at.as_deref(),
+        Some("2026-12-31T11:10:00+00:00")
+    );
+}
+
+#[test]
 fn claude_usage_errors_and_login_markers_do_not_leak() {
     for marker in [
         "not logged in",

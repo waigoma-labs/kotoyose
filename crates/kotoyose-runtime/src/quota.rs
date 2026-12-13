@@ -336,7 +336,8 @@ fn reset_time(raw: &str, now: DateTime<Utc>) -> Option<String> {
 }
 
 static USAGE_LINE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"^\s*(?P<label>.+?):\s*(?P<percent>\d+(?:\.\d+)?)%\s*used\s*[·•]\s*resets\s+(?P<resets>.+?)\s*$").unwrap()
+    // 使用率とリセット時刻の間に「3m of 5h」「day 4 of 7」などの経過表示が挟まる形式にも対応する。
+    Regex::new(r"^\s*(?P<label>.+?):\s*(?P<percent>\d+(?:\.\d+)?)%\s*used(?:\s*[·•]\s*[^·•]+?)*?\s*[·•]\s*resets\s+(?P<resets>.+?)\s*$").unwrap()
 });
 
 /// Claude /usage の JSON と stderr を解釈する。曖昧なリセット時刻は原文だけを保持する。
