@@ -510,7 +510,7 @@ Chat の過去のユーザーメッセージで **Rewind** を選ぶと、その
 - プロジェクトは、名前 (英数字と `-` `_` `.`)、ラベル、place、フォルダ、既定のモデル (effort 付き)・toolset・承認を持ちます。プロジェクトを選んだ会話は、これらを初期値として使います。
 - フォルダが存在しなければ、保存時に place の `roots` の内側に作ります。`roots` の外や、`roots` のない place では保存できません。Child の place では、Child が接続中のときだけ保存できます。
 - ヘッダーの `⋯` メニューの `Move to project` で、会話を別のプロジェクトへ移せます。プロジェクトを削除しても会話は消えず、プロジェクトから外れます。
-- 検索欄 (`Search`) で会話を絞り込めます。横の絞り込みアイコンで `Mine` (自分で始めた会話)・`Automated` (指定した呼び出し元の会話)・`All` を切り替えます。`Mine` 以外を選んでいる間はアイコンに点が付きます。
+- 検索欄 (`Search`) で会話を絞り込めます。横の絞り込みアイコンで `Mine` (自分で始めた会話)・`Automated` (指定した呼び出し元の会話と、取り込んだ会話のうちツールが始めたもの)・`All` を切り替えます。`Mine` 以外を選んでいる間はアイコンに点が付きます。
 - 一覧の上の段は、左に表示の切り替え (Console 表示 / 集中表示)、右に歯車 (`Chat settings`) です。その下に `New chat`、`New project`、`Search` が並び、Console 表示と集中表示で同じ並びです。続きは一覧の下の `Show more` で読み込みます。
 - `Chat settings` では、新しいチャットの既定 alias (`Start new chats with`)、送信キー (`Send message with`)、Automated に振り分ける呼び出し元と表示名に使う JSON の項目 (`History`) を選びます。これらはブラウザごとに保存します。
 
@@ -714,6 +714,8 @@ Console の Imports から会話を取り込めます。
 途中で Stop を押すと、いまのページが終わった時点で止まります (サーバー側の処理は中断しません)。
 取り込み前に認証情報を伏せ、保存済みのターンと、Kotoyose 自身が実行した会話 (Host の CLI が上記フォルダに残した記録) は飛ばします。
 更新時刻とサイズが変わっていないファイルは、Host を再起動するまで再読込しません。読めなかったファイルは一覧に出し、同じファイルを繰り返し試しません。
+ツールが始めたセッション (codex exec・SDK・Claude Code の Codex プラグイン・`claude -p`) は Chat の Automated に分類し、Kotoyose 自身の codex 実行 (originator が `kotoyose`) は取り込みません。
+再起動後の Collect は、それ以前に取り込んだ行にも同じ分類を書き足します。
 同時に走らせられる取り込みは 1 つで、2 つ目は 409 (`import_in_progress`) になります。
 「Import a file or folder」は、セッションファイル 1 つか、フォルダ内のすべてのセッション (Claude Code・Codex・Cursor・Grok) を取り込みます。
 受け付けるのは `~/.claude`・`~/.codex`・`~/.cursor/chats`・`~/.grok/sessions`・`~/.local/share/kotoyose` と `KOTOYOSE_IMPORT_ROOTS` の下だけです。

@@ -195,3 +195,12 @@ test("shortAge is empty for unreadable input and treats a future time as now", (
   assert.equal(shortAge(undefined), "");
   assert.equal(shortAge(new Date(Date.now() + 5000).toISOString()), "now");
 });
+
+test("an import started by another tool is automated, unless the Console continued it", () => {
+  const rules = {};
+  assert.equal(classifySession({ owners: [], model: "m", origin_by_tool: true }, rules), "auto");
+  assert.equal(classifySession({ owners: [], model: "m", origin_by_tool: false }, rules), "unclassified");
+  assert.equal(classifySession({ owners: [], model: "m", origin_by_tool: null }, rules), "unclassified");
+  assert.equal(classifySession({ owners: [], model: "m" }, rules), "unclassified");
+  assert.equal(classifySession({ owners: ["admin"], model: "m", origin_by_tool: true }, rules), "mine");
+});

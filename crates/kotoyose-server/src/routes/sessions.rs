@@ -248,6 +248,7 @@ pub async fn list_admin_sessions(
             AdminSessionItem {
                 origin_owner: summary.origin_owner.clone(),
                 origin_source: summary.origin_source.clone(),
+                origin_by_tool: summary.origin_by_tool,
                 owners: summary.owners.clone(),
                 summary,
                 is_active: live_status.is_some(),
@@ -262,6 +263,7 @@ pub async fn list_admin_sessions(
 struct AdminSessionItem {
     origin_owner: Option<String>,
     origin_source: Option<String>,
+    origin_by_tool: Option<bool>,
     owners: Vec<String>,
     #[serde(flatten)]
     summary: kotoyose_storage::SessionSummary,

@@ -1013,6 +1013,33 @@ async fn admin_session_list_reports_origin_and_owners() {
 }
 
 #[tokio::test]
+async fn session_list_exposes_whether_a_tool_started_an_import() {
+    let state = app_state(fixture(), None);
+    for (key, metadata) in [
+        ("tool", json!({"import_by_tool": true})),
+        ("human", json!({"import_by_tool": false})),
+        ("plain", json!({})),
+    ] {
+        state
+            .sessions
+            .record_received(InteractionRecord {
+                conversation_key: Some(key.into()),
+                source: Some("import".into()),
+                model: "fast-model".into(),
+                metadata,
+                ..InteractionRecord::default()
+            })
+            .await
+            .unwrap();
+    }
+    let app = router(state);
+    let body = body_json(send(&app, admin("GET", "/admin/sessions", None, false)).await).await;
+    assert_eq!(session_row(&body, "tool")["origin_by_tool"], true);
+    assert_eq!(session_row(&body, "human")["origin_by_tool"], false);
+    assert_eq!(session_row(&body, "plain")["origin_by_tool"], Value::Null);
+}
+
+#[tokio::test]
 async fn origin_fields_come_from_one_record() {
     let state = app_state(fixture(), None);
     let start = chrono::Utc::now();

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { addPage, collectBody, emptyTotals, errorLine, progressText, sinceFor, summaryText } from "./collect-model.js";
+import { addPage, byToolText, collectBody, emptyTotals, errorLine, progressText, sinceFor, summaryText } from "./collect-model.js";
 
 const now = new Date("2026-12-14T00:00:00.000Z");
 
@@ -17,7 +17,7 @@ test("a range maps to an RFC 3339 since, and All time to none", () => {
 test("page results add up and keep the latest remaining count", () => {
   const first = addPage(emptyTotals(), { imported: 5, duplicates: 1, skipped_own: 2, files_processed: 100, files_remaining: 250, errors: [{ file: "~/a", message: "could not be read" }] });
   const second = addPage(first, { imported: 3, files_processed: 100, files_remaining: 150 });
-  assert.deepEqual(second, { imported: 8, duplicates: 1, skippedOwn: 2, filesProcessed: 200, filesLeft: 150, errors: [{ file: "~/a", message: "could not be read" }], scanErrors: [] });
+  assert.deepEqual(second, { imported: 8, duplicates: 1, skippedOwn: 2, byTool: 0, filesProcessed: 200, filesLeft: 150, errors: [{ file: "~/a", message: "could not be read" }], scanErrors: [] });
   assert.deepEqual(emptyTotals().errors, [], "the empty totals are not shared");
   assert.equal(addPage(emptyTotals(), null).imported, 0);
 });
@@ -49,4 +49,13 @@ test("a folder that cannot be scanned is counted once across pages and apart fro
   assert.equal(totals.scanErrors.length, 1);
   assert.equal(totals.errors.length, 0);
   assert.equal(summaryText(totals), "Imported 0 turns from 2 files. 1 folder could not be scanned.");
+});
+
+test("imports started by tools get one short note, in the summary and the path-import line", () => {
+  const totals = addPage(addPage(emptyTotals(), { imported: 3, by_tool: 2, files_processed: 1, files_remaining: 1 }), { imported: 1, by_tool: 1, files_processed: 1, files_remaining: 0 });
+  assert.equal(totals.byTool, 3);
+  assert.match(summaryText(totals), /3 were started by tools and filed under Automated in Chat\./);
+  assert.equal(byToolText(1), "1 was started by tools and filed under Automated in Chat.");
+  assert.equal(byToolText(0), "");
+  assert.doesNotMatch(summaryText(emptyTotals()), /Automated/);
 });

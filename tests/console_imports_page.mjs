@@ -155,10 +155,10 @@ assert.equal(lifecycle.textContent, before, "no DOM writes after the page was le
 const path = main.all("input")[0];
 path.value = "/local/<unsafe>";
 const payloads = [];
-api.runImport = async (body) => { payloads.push(body); return { imported: 7, duplicates: 3, files_processed: 2 }; };
+api.runImport = async (body) => { payloads.push(body); return { imported: 7, duplicates: 3, by_tool: 4, files_processed: 2 }; };
 await main.all("form")[0].fire("submit", { preventDefault() {} });
 assert.deepEqual(payloads, [{ path: "/local/<unsafe>", source_kind: "claude" }]);
-assert.match(main.textContent, /Imported 7 turns from Claude Code\. 3 already imported\./);
+assert.match(main.textContent, /Imported 7 turns from Claude Code\. 3 already imported\. 4 were started by tools and filed under Automated in Chat\./);
 assert.equal(main.all("unsafe").length, 0);
 api.runImport = async () => { throw new Error("import failed"); };
 await main.all("form")[0].fire("submit", { preventDefault() {} });
