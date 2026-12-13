@@ -57,7 +57,7 @@ export function mountSidePane({
     onSelect: (id) => select(id),
     onClose: (id) => closeOne(id),
     onOpen: (id) => openPanel(id),
-    onTouch: () => showing.touch(),
+    onTouch: () => adopt(),
   });
   const closeButton = el("button", {
     type: "button", class: "chat-quiet-icon chat-side-close", title: "Close side panel", "aria-label": "Close side panel",
@@ -70,7 +70,7 @@ export function mountSidePane({
       class: "chat-side-panel", role: "tabpanel", id: tabpanelId(panel.id), "aria-labelledby": tabId(panel.id), "data-panel": panel.id, hidden: true,
     }, panel.node)]));
   for (const panel of panels) {
-    if (panel.touchOnScroll) wrappers.get(panel.id).addEventListener("scroll", () => showing.touch(), true);
+    if (panel.touchOnScroll) wrappers.get(panel.id).addEventListener("scroll", () => adopt(), true);
   }
   const body = el("div", { class: "chat-side-body" }, launcher, ...wrappers.values());
 
@@ -120,7 +120,7 @@ export function mountSidePane({
 
   handle.addEventListener("pointerdown", (event) => {
     if (event.button !== undefined && event.button !== 0) return;
-    showing.touch();
+    adopt();
     resizing = { startX: event.clientX, startWidth: width };
     handle.setPointerCapture?.(event.pointerId);
     layoutEl?.setAttribute("data-side-resizing", "");
@@ -142,7 +142,7 @@ export function mountSidePane({
     const next = widthForKey(event.key, width, available());
     if (next === null) return;
     event.preventDefault?.();
-    showing.touch();
+    adopt();
     setWidth(next, { persist: true });
   });
 
@@ -216,6 +216,18 @@ export function mountSidePane({
 
   const persist = () => storage.saveTabs(tabState);
 
+  /**
+   * The owner used something in the pane that is not a tab action (resize, scrolling Changes, the "+"): it is theirs now,
+   * so what showed itself is saved as it stands (open, tabs), and will not be undone.
+   */
+  function adopt() {
+    const first = showing.shouldRelease();
+    showing.touch();
+    if (!first || !open) return;
+    storage.saveOpen(true);
+    persist();
+  }
+
   /** Opens the pane. `panelId` adds that tab (once) and makes it active; without it the tabs stay as they were. */
   function show(panelId = null, { opener: from = null, user = true } = {}) {
     if (user) showing.touch();
@@ -265,13 +277,19 @@ export function mountSidePane({
     tabsStrip.focusTab(panelId);
   }
 
-  /** One tab closed; the pane stays open (empty it lists the panels). Focus goes to the tab that took over, else the "+". */
+  /**
+   * One tab closed; the pane stays open (empty it lists the panels). Focus moves only when it would be lost: closing the
+   * active tab (or the tab that had the focus) hands it to the tab that took over, else the "+"; closing a background
+   * tab leaves it where it was.
+   */
   function closeOne(panelId) {
     if (!tabState.tabs.includes(panelId)) return;
+    const moveFocus = panelId === tabState.active || tabsStrip.isFocused(panelId);
     showing.touch();
     tabState = closeTab(tabState, panelId);
     persist();
     render();
+    if (!moveFocus) return;
     if (tabState.active) tabsStrip.focusTab(tabState.active);
     else tabsStrip.focusAdd();
   }

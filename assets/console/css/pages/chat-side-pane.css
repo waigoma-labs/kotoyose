@@ -82,9 +82,9 @@
   align-items: center;
   height: 32px;
   gap: 6px;
-  padding: 0 4px 0 10px;
+  padding: 0 0 0 10px;
   border: 0;
-  border-radius: 8px 0 0 8px;
+  border-radius: 8px;
   background: transparent;
   color: inherit;
   font: inherit;
@@ -121,10 +121,9 @@
   opacity: 0.7;
 }
 .chat-side-tab-close svg { width: 12px; height: 12px; }
-.chat-side-tab-item:hover .chat-side-tab-close, .chat-side-tab-item[data-active] .chat-side-tab-close,
-.chat-side-tab-close:focus-visible { opacity: 1; }
+.chat-side-tab-item:hover .chat-side-tab-close, .chat-side-tab-item[data-active] .chat-side-tab-close { opacity: 1; }
 .chat-side-tab-close:hover { color: var(--fx-1); }
-.chat-side-tab:focus-visible, .chat-side-tab-close:focus-visible { outline: 1px solid var(--fx-ring); outline-offset: -1px; }
+.chat-side-tab:focus-visible { outline: 1px solid var(--fx-ring); outline-offset: -1px; }
 
 /* The "+" menu hangs from the head, as wide as the pane allows, so it never leaves the pane whatever the tabs take. */
 .chat-side-add-wrap { display: contents; }

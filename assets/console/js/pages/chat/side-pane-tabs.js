@@ -44,11 +44,18 @@ export function mountSidePaneTabs({ panels, onSelect, onClose, onOpen, onTouch =
       onclick: () => onSelect(panel.id),
       onkeydown: (event) => keyOnTab(event, panel.id),
     }, el("span", { class: "chat-side-tab-icon" }, icon(panel.icon)), el("span", { class: "chat-side-tab-name" }, panel.label));
-    const close = el("button", {
-      type: "button", class: "chat-side-tab-close", tabindex: "-1", title: `Close ${panel.label}`, "aria-label": `Close ${panel.label}`,
-      onclick: () => onClose(panel.id),
+    // The x is part of the tab visually but not an element of its own: a button inside a tab (or in a tablist) is invalid
+    // ARIA, so it is a pointer-only, hidden-from-AT target. The keyboard closes the tab with Delete (see keyOnTab).
+    const close = el("span", {
+      class: "chat-side-tab-close", "aria-hidden": "true", title: `Close ${panel.label}`,
+      onclick: (event) => {
+        event.stopPropagation?.();
+        onClose(panel.id);
+      },
     }, icon("close"));
-    const wrap = el("div", { class: "chat-side-tab-item", "data-panel": panel.id }, tab, close);
+    tab.append(close);
+    // The wrapper only carries the look (hover, active, dot); it is not part of the tab semantics.
+    const wrap = el("div", { class: "chat-side-tab-item", role: "presentation", "data-panel": panel.id }, tab);
     return { wrap, tab, signature: null };
   }
 
@@ -84,6 +91,9 @@ export function mountSidePaneTabs({ panels, onSelect, onClose, onOpen, onTouch =
       if (selected) item.wrap.setAttribute("data-active", "");
       else item.wrap.removeAttribute("data-active");
     }
+    // The active tab must be on screen whatever opened it (auto-open, a restore, the Agents button).
+    items.get(state.active)?.wrap.scrollIntoView?.({ inline: "nearest", block: "nearest" });
+    syncOverflow();
   }
 
   function paintCounts() {
@@ -194,6 +204,8 @@ export function mountSidePaneTabs({ panels, onSelect, onClose, onOpen, onTouch =
     syncOverflow,
     focusTab: (id) => items.get(id)?.tab.focus(),
     focusAdd: () => addButton.focus(),
+    /** Whether the focus is on (or in) the tab of `id`. */
+    isFocused: (id) => items.get(id)?.wrap.contains(document.activeElement) ?? false,
     closeMenu,
     hasFocus: () => node.contains(document.activeElement),
   };
