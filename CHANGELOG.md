@@ -1,5 +1,25 @@
 # Kotoyose の変更履歴
 
+## 2.5.4 (未リリース)
+
+API キーの接続で、無料・互換のエンドポイントを選びやすくし、1 つの接続に複数のキーを持てるようにしました。Sources の GitHub への問い合わせも減らしました。
+
+### 追加
+
+- 接続のプリセットを追加しました。Console の Providers › New connection › Preset で選ぶと、driver、provider、base URL、推奨の Secret 名、Claude Code の環境変数が入ります。OpenAI 互換は OpenRouter、Groq、Gemini、Cerebras、DeepSeek、NVIDIA、さくらの AI Engine、Claude Code の Anthropic 互換は DeepSeek、Z.ai、Kimi、MiniMax、OpenRouter です。一覧は `GET /admin/providers/presets` で取れます。
+- `auth.keys` で、API キーの接続に複数のキーを持てるようにしました。上から順に使い、429 ではそのモデルだけ次のキーへ、402 (残高切れ) ではキー全体を 1 時間 (または `Retry-After` の間) 休ませて次のキーへ移ります。401 / 403 では次へ進まず、そのキーを rejected にします。値のないキーは飛ばします。キーを替えても、会話と再開の鍵、記録のモデル名は変わりません。どのキーで実行したかは記録の `connection_key` に残ります。
+- combo の候補に `connection` と `key` を書けるようにしました。同じモデルを別のキーで並べられます。
+- driver が `claude` の API キーの接続に、Claude Code に渡す環境変数 (`env`、モデル名やタイムアウトなどの許可リストのみ) を書けるようにしました。`base_url` があるときは `ANTHROPIC_API_KEY` を空で渡します。
+- キーごとの残量を記録し、接続の欄に Keys の表 (状態、cooldown、残り、更新時刻) を出すようにしました。Groq 形式の `x-ratelimit-*` ヘッダーと OpenRouter の 429 のヘッダーを読み、OpenRouter は Check now のときに `/api/v1/key` も読みます。残量がわからないときは "not reported" と出ます。
+- エラーの種類 `credits_exhausted` を追加しました (やり直し可能)。
+- Sources 画面で、GitHub の取り込み元の既定のトークン (`settings.sources_github_token`) を選べるようにしました。取り込み元にトークンの指定がないときに使います。`GET` / `PUT /admin/settings/sources-github-token` でも読み書きできます。
+
+### 変更
+
+- Sources の Check all で、同じリポジトリのカタログ・既定ブランチ・先頭のコミットの読み取りを 1 回の実行の中で使い回すようにしました。marketplace の取り込み元が多いときの GitHub への問い合わせが減ります。
+- cooldown の表示 (Dashboard、Combos) に、キーの名前と「All models」(キー全体の休止) を出すようにしました。
+- キーの名前に `#` と `|` を使えないようにしました。
+
 ## 2.5.3 (2026-12-14)
 
 Chat の会話一覧を速くしました。本番規模のデータで、1 ページの表示が約 1.4 秒から約 45 ms、検索が約 1.4 秒から約 170 ms になります。
