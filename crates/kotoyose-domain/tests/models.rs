@@ -880,3 +880,82 @@ fn equal_priced_older_models_read_newest_first_and_dated_ids_get_prices_and_labe
     );
     assert_eq!(haiku.label, "Haiku 4.5");
 }
+
+fn strengths_error(strengths: &str) -> String {
+    let source = format!("{BASE}models:\n  \"claude/x\":\n    strengths:\n{strengths}");
+    ConfigV2::from_yaml_str(&source).unwrap_err().to_string()
+}
+
+#[test]
+fn strengths_round_trip_through_yaml() {
+    let source = "models:\n  claude/x:\n    strengths:\n      scores: {implementation: 5, review: 4, research: 3, ui: 2}\n      measured_at: \"2026-12-14T00:00:00Z\"\n      measured_by: example.invalid\n      samples: 12\n";
+    let first = config(source);
+    let strengths = first.models["claude/x"]
+        .strengths
+        .clone()
+        .expect("strengths");
+    assert_eq!(strengths.scores.len(), 4);
+    assert_eq!(strengths.samples, Some(12));
+    let saved = first.to_yaml_string().unwrap();
+    let second = ConfigV2::from_yaml_str(&saved).unwrap();
+    assert_eq!(second.models["claude/x"].strengths, Some(strengths));
+}
+
+#[test]
+fn a_model_without_strengths_serializes_as_before() {
+    let saved = config("models:\n  claude/x: {context_window: 200000}\n")
+        .to_yaml_string()
+        .unwrap();
+    assert!(!saved.contains("strengths"), "{saved}");
+}
+
+#[test]
+fn scores_outside_one_to_five_are_rejected() {
+    for bad in ["0", "6"] {
+        let error = strengths_error(&format!("      scores: {{review: {bad}}}\n"));
+        assert!(
+            error.contains("models.\"claude/x\": strengths.scores.review must be 1-5"),
+            "{bad}: {error}"
+        );
+    }
+}
+
+#[test]
+fn empty_scores_are_rejected() {
+    let error = strengths_error("      scores: {}\n");
+    assert!(
+        error.contains("models.\"claude/x\": strengths.scores must not be empty"),
+        "{error}"
+    );
+}
+
+#[test]
+fn a_category_must_be_a_slug() {
+    let error = strengths_error("      scores: {\"a b\": 3}\n");
+    assert!(
+        error.contains("models.\"claude/x\": strengths.scores: \"a b\" is not a valid name"),
+        "{error}"
+    );
+}
+
+#[test]
+fn measured_at_must_look_like_a_timestamp() {
+    let error = strengths_error("      scores: {review: 3}\n      measured_at: yesterday\n");
+    assert!(
+        error.contains("models.\"claude/x\": strengths.measured_at must be an RFC 3339 timestamp"),
+        "{error}"
+    );
+    for good in [
+        "2026-12-14T00:00:00Z",
+        "2026-12-14T09:30:00.123+09:00",
+        "2026-12-14t00:00:00-05:30",
+    ] {
+        let source = format!(
+            "models:\n  claude/x:\n    strengths:\n      scores: {{review: 3}}\n      measured_at: \"{good}\"\n"
+        );
+        assert!(
+            ConfigV2::from_yaml_str(&format!("{BASE}{source}")).is_ok(),
+            "{good}"
+        );
+    }
+}
