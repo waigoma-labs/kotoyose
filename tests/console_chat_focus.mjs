@@ -622,10 +622,10 @@ richTest("the footer says Show more in both views, with the range in its tooltip
   await flush();
   const more = () => button(main, "chat-sidebar-more");
   assert.equal(more().textContent, "Show more");
-  assert.match(more().getAttribute("title"), /loaded/);
+  assert.match(more().getAttribute("title"), /of 90 · 88 more/);
   await headerRadio("console").fire("click");
   assert.equal(more().textContent, "Show more", "the console row is the same");
-  assert.match(more().getAttribute("title"), /loaded/);
+  assert.match(more().getAttribute("title"), /of 90 · 88 more/);
   cleanup();
 });
 
