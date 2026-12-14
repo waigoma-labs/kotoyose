@@ -11,6 +11,7 @@ import { openPeek } from "../../components/peek.js";
 import { emptyState, errorState, loadingState } from "../../components/states.js";
 import { childPresenceBadge } from "../../components/provider-badges.js";
 import { childPeekBody, childPlatform, childState, mcpNames } from "./detail.js";
+import { childUpdatesCard } from "./updates.js";
 
 const BACK = "#/children";
 const NAME_PATTERN = "[A-Za-z0-9][A-Za-z0-9_.-]{0,63}";
@@ -85,6 +86,7 @@ export async function renderChildren(main, { refresh = async () => {}, rest = []
     }),
     enrollmentCard(),
     list,
+    childUpdatesCard(),
   );
 
   let children;

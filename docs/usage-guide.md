@@ -728,6 +728,20 @@ Host の alias 設定だけで子機ポリシーは拡張できません。
 自動更新には `app-update/1` を使います。
 会話収集は子機の `session_import_sources` の明示許可が必要で、送信前に secret と思考内容を除去します。Cursor エディタの会話は、`cursor` とは別に `cursor-editor` (または `all`) を許可したときだけ収集します。
 
+### Child の更新を配る
+
+Host は起動後に裏で、自分と同じバージョンの Child パッケージを GitHub Release (既定は `waigoma/kotoyose`) から取り込み、Child へ配る場所 (`KOTOYOSE_CHILD_UPDATES_DIR`、既定は `~/.local/share/kotoyose/child-updates/<platform>/current`) に公開します。手で公開する手順は要りません。
+
+- 取り込むのは Host 自身のバージョンだけです。`.sha256` で検証してから公開し、検証に失敗したものは公開せず、今の公開を変えません。Child はこれまでどおり mTLS の Child 回線だけで受け取り、インターネットへ出る必要はありません。
+- 失敗したときは 1 分、5 分、30 分、以後 1 時間ごとに再試行します。公開済みの版が Host より新しいときは下げません。
+- `Machines › Children` の `Child updates` に、プラットフォームごとの公開バージョン、Host との関係 (`Up to date` / `Behind host` / `Missing` / `Ahead of host`)、最後のエラーが出ます。`Fetch from release` で今すぐ取り込めます。
+- 設定は環境変数です。`KOTOYOSE_CHILD_UPDATES_FETCH=off` で自動の取り込みを止めます (オフラインの Host 向け。ボタンは使えます)。`KOTOYOSE_RELEASE_REPO=<owner>/<name>` で取得元を変えます。
+- オフラインの Host では、`scripts/publish-child-update.sh <dist ディレクトリ>` で手元のビルドを公開できます (従来どおり使えます)。
+- `.sha256` の検証が守るのは完全性 (取得中の破損や取り違え) で、真正性ではありません。GitHub Release 自体が信頼できることを前提にしており、この点は手動スクリプトでも同じです。
+- Release にまだ資産がないプラットフォームは `Not in the release yet.` と表示して飛ばし、1 分、5 分、30 分後に確認し直します。それでも出なければ、Host の再起動か `Fetch from release` まで待ちます。
+- 取り込みはプロキシを使いません。プロキシ越しでしか GitHub に出られない Host では自動の取り込みができないので、`KOTOYOSE_CHILD_UPDATES_FETCH=off` にして手動スクリプトで公開してください。
+- 2.5.1 以前のリリースには `.json` の offer がありません。その場合は Release のタグが指すコミットから `build_id` を作ります。
+
 ## 保存と取り込み
 
 PostgreSQL は `DATABASE_URL` または互換の `POSTGRES_*` 変数で構成します。

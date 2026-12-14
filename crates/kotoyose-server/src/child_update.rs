@@ -12,7 +12,7 @@ use std::{
 };
 use tokio::io::{AsyncReadExt, AsyncSeekExt};
 
-const MAX_SIZE: u64 = 64 * 1024 * 1024;
+pub(crate) const MAX_SIZE: u64 = 64 * 1024 * 1024;
 const CHUNK_SIZE: usize = 64 * 1024;
 pub(crate) type Transfer = Pin<Box<dyn Stream<Item = Result<Frame>> + Send>>;
 
@@ -24,6 +24,17 @@ pub(crate) fn directory() -> PathBuf {
             PathBuf::from(std::env::var_os("HOME").unwrap_or_default())
                 .join(".local/share/kotoyose/child-updates")
         })
+}
+
+pub(crate) const PLATFORMS: [&str; 3] = ["windows-x64", "linux-x64", "linux-arm64"];
+
+/// 公開 snapshot とリリース資産で共通のパッケージ名。
+pub(crate) fn package_name(platform: &str, version: &str) -> String {
+    if platform == "windows-x64" {
+        format!("KotoyoseChild-Setup-{version}.exe")
+    } else {
+        format!("kotoyose-child-{version}-{platform}.tar.gz")
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
@@ -43,7 +54,7 @@ fn lower_hex(value: &str, length: usize) -> bool {
 }
 
 impl Offer {
-    fn validate(&self) -> Result<()> {
+    pub(crate) fn validate(&self) -> Result<()> {
         ensure!(
             self.version.len() <= 48 && semver::Version::parse(&self.version).is_ok(),
             "invalid version"
@@ -86,10 +97,7 @@ async fn regular(path: &Path) -> Result<tokio::fs::File> {
 
 impl Publication {
     async fn load(root: &Path, platform: &str) -> Result<Self> {
-        ensure!(
-            ["windows-x64", "linux-x64", "linux-arm64"].contains(&platform),
-            "unsupported platform"
-        );
+        ensure!(PLATFORMS.contains(&platform), "unsupported platform");
         let mut platform_root = root.join(platform);
         if platform == "windows-x64"
             && tokio::fs::symlink_metadata(platform_root.join("current"))
@@ -116,12 +124,7 @@ impl Publication {
         ensure!(raw.len() <= 1024, "oversized offer");
         let offer: Offer = serde_json::from_slice(&raw)?;
         offer.validate()?;
-        let filename = if platform == "windows-x64" {
-            format!("KotoyoseChild-Setup-{}.exe", offer.version)
-        } else {
-            format!("kotoyose-child-{}-{platform}.tar.gz", offer.version)
-        };
-        let path = snapshot.join(filename);
+        let path = snapshot.join(package_name(platform, &offer.version));
         ensure!(
             regular(&path).await?.metadata().await?.len() == offer.size,
             "package size mismatch"

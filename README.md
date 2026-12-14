@@ -112,6 +112,7 @@ MCP の headers / env には `secret:NAME` で Secrets を参照でき、Console
 Windows インストーラーは 14 MB で、Python の同梱はありません。
 Host に `KOTOYOSE_CHILD_PORT=8443` を設定して mTLS WebSocket を有効にし、Child の登録後、子機側で provider と workspace を許可します。
 `Operation::Turn` / `Status` / `Quota` / `SessionCollect` と、`app-update/1` による自動更新に対応します。
+Host は自分と同じバージョンの Child パッケージを GitHub Release から自動で取り込んで配ります (`KOTOYOSE_CHILD_UPDATES_FETCH=off` で停止。オフライン時は `scripts/publish-child-update.sh` で手動公開)。
 会話収集は子機ポリシーの明示許可が必要で、送信前に機密内容を除去します。
 
 ## 安全性

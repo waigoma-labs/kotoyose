@@ -8,6 +8,8 @@ import { editorHeader, moreMenu, propertyRows } from "../../components/settings-
 import { errorLine } from "../../components/states.js";
 import { CONNECTION_AUTH_LABELS, connectionHash, connectionProviderId } from "../../components/provider-connections.js";
 import { NEW_CONNECTION } from "./helpers.js";
+import { deleteImpact, deleteNote } from "./connection-delete.js";
+import { providerName } from "../../components/provider-names.js";
 
 const CONNECTION_ID_SUFFIX = { subscription: "sub", api_key: "apikey", local_llm: "endpoint" };
 const AUTH_CHOICES = Object.keys(CONNECTION_ID_SUFFIX).map((kind) => ({ value: kind, label: CONNECTION_AUTH_LABELS[kind] }));
@@ -41,7 +43,7 @@ export async function loadMachineChoices(select, loadChildren = () => api.childr
   setSelectChoices(select, [...HOST_MACHINES, ...childChoices], { staleLabel: machineLabel });
 }
 
-export function connectionForm(conn, { secrets, connections, refresh, defaultProvider, backHash, badge }) {
+export function connectionForm(conn, { secrets, connections, refresh, defaultProvider, backHash, badge, config }) {
   const isNew = conn === null;
   const start = conn || {};
   const provider = isNew
@@ -185,6 +187,7 @@ export function connectionForm(conn, { secrets, connections, refresh, defaultPro
   const remove = isNew ? null : moreMenu([{
     label: "Delete",
     danger: true,
+    note: deleteNote(deleteImpact(config, start.id), providerName(connectionProviderId(start, config)).product),
     onSelect: async () => {
       if (busy) throw new Error("A save is in progress.");
       setBusy(true);
