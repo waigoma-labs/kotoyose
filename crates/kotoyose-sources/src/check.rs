@@ -94,7 +94,8 @@ impl CheckMemo {
     }
 }
 
-/// 確認は逐次なので、取得中も鎖を持ち続けて同じ鍵の重複取得を防ぐ。
+/// 取得中も鎖を持ち続けて同じ鍵の重複取得を防ぐ。そのため並行に使うと同じ表の全ての鍵が直列になる。
+/// 逐次の `check_all` 向けで、並列化するなら鍵ごとの待ち合わせに作り替える。
 async fn remember<K, V, F>(map: &Memoized<K, V>, key: K, fetch: F) -> Result<V, SourceError>
 where
     K: Hash + Eq,
@@ -108,4 +109,66 @@ where
     let result = fetch.await;
     map.insert(key, result.clone());
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use super::*;
+
+    async fn catalog_fetches(
+        memo: &CheckMemo,
+        path: Option<&str>,
+        reference: Option<&str>,
+        calls: &AtomicUsize,
+    ) {
+        let _ = memo
+            .catalog("o/r", path, reference, None, async {
+                calls.fetch_add(1, Ordering::SeqCst);
+                Err(SourceError::Mismatch)
+            })
+            .await;
+    }
+
+    #[tokio::test]
+    async fn path_and_reference_make_separate_catalog_entries() {
+        let (memo, calls) = (CheckMemo::new(), AtomicUsize::new(0));
+        for (path, reference) in [
+            (None, None),
+            (Some("a"), None),
+            (Some("b"), None),
+            (None, Some("main")),
+            (None, Some("dev")),
+        ] {
+            catalog_fetches(&memo, path, reference, &calls).await;
+            catalog_fetches(&memo, path, reference, &calls).await;
+        }
+        assert_eq!(calls.load(Ordering::SeqCst), 5);
+    }
+
+    #[tokio::test]
+    async fn a_new_memo_fetches_again() {
+        let calls = AtomicUsize::new(0);
+        for _ in 0..2 {
+            catalog_fetches(&CheckMemo::new(), None, None, &calls).await;
+        }
+        assert_eq!(calls.load(Ordering::SeqCst), 2);
+    }
+
+    #[tokio::test]
+    async fn a_memo_served_error_is_still_redacted_by_the_caller() {
+        let memo = CheckMemo::new();
+        let token = Token::new("super-secret".into());
+        for _ in 0..2 {
+            let error = memo
+                .default_branch("o/r", Some(&token), async {
+                    Err(SourceError::Invalid("bad super-secret".into()))
+                })
+                .await
+                .unwrap_err()
+                .redacted(Some(&token));
+            assert_eq!(error.to_string(), "bad [redacted]");
+        }
+    }
 }
