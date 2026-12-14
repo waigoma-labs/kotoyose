@@ -1,5 +1,12 @@
 {
   "name": "example-bundle",
   "version": "0.0.1",
-  "description": "kotoyose 用 skills 束のテンプレート。複製して使う。"
+  "description": "kotoyose 用 skills 束のテンプレート。複製して使う。",
+  "author": {
+    "name": "waigoma"
+  },
+  "homepage": "https://github.com/waigoma/kotoyose",
+  "repository": "https://github.com/waigoma/kotoyose",
+  "license": "Apache-2.0",
+  "keywords": ["kotoyose", "template"]
 }
