@@ -127,6 +127,9 @@
 .decl-main .state-chip { font-family: var(--font-ui); font-size: 12px; }
 
 /* Keys editor, Claude env editor, preset note, and the Keys table. */
+/* .stack は子を内容幅に縮めるので、行の並びだけは幅いっぱいに伸ばす。 */
+.key-rows { align-self: stretch; }
+.key-rows > .key-row, .key-rows > .env-row { align-self: stretch; }
 .key-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr) auto; gap: 8px; align-items: start; }
 .key-row > .input, .env-row > .input { width: 100%; min-width: 0; box-sizing: border-box; }
 .key-row > .input[hidden] { display: none; }
