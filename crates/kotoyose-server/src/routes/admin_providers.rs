@@ -1,4 +1,4 @@
-use super::admin_provider_auth::{probe_api_key, resolve_secret};
+use super::admin_provider_auth::{probe_api_key, probe_key_list, resolve_secret};
 use super::chat::require_admin_csrf;
 use super::probe_cache::{self, Lookup};
 use crate::{auth::RequireAdmin, error::AppError, state::AppState};
@@ -470,10 +470,21 @@ async fn live_state(state: &AppState, id: &str, conn: &Connection, on: &Placemen
             base_url,
             ..
         } => {
+            // `/models` を持たない相手 (プリセットの `models_endpoint: false`) には、確認の要求を出さない。
+            if base_url
+                .as_deref()
+                .and_then(|url| kotoyose_domain::presets::preset_for(url, conn.driver))
+                .is_some_and(|preset| !preset.models_endpoint)
+            {
+                return json!({"auth":"unknown","cli_version":null,"quota":[]});
+            }
+            if conn.auth.has_key_list() {
+                return probe_key_list(state, id, conn).await;
+            }
             let Some(key) = resolve_secret(state, secret.as_deref(), env.as_deref()).await else {
                 return json!({"auth":"unknown","cli_version":null,"quota":[]});
             };
-            probe_api_key(provider(conn), base_url.as_deref(), &key).await
+            probe_api_key(conn.driver == Driver::Claude, base_url.as_deref(), &key).await
         }
     }
 }

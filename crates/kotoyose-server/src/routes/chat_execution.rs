@@ -3,7 +3,7 @@ use super::{
     chat_context::{ExecutionContext, extract_prompt_text, fallback_conversation},
     chat_guard::guarded_cancellable_stream,
     chat_headers::{Delivery, EventFrames},
-    chat_prepare::{PreparedCandidate, policy_for_place, prepare_candidate},
+    chat_prepare::{CandidateRef, PreparedCandidate, policy_for_place, prepare_candidate},
     chat_selection::Composition,
     chat_start::start_candidate,
     chat_turn::{StartFailure, TurnOrigin},
@@ -28,7 +28,10 @@ use serde_json::json;
 use std::sync::Arc;
 
 struct Candidates {
-    names: std::vec::IntoIter<String>,
+    /// 候補の alias 名と、combo の候補が指定したキー名。
+    names: std::vec::IntoIter<(String, Option<String>)>,
+    /// 直前に選んだ alias の、まだ試していないキー。使い切るか、キー以外の失敗で捨てる。
+    keys: std::collections::VecDeque<Candidate>,
     selection: Selection,
     /// 動かせず、または cooldown で外した候補とその理由。候補が尽きたときの 503 に並べる。
     skipped: Vec<String>,
@@ -42,10 +45,51 @@ struct Candidates {
 
 struct Candidate {
     name: String,
-    /// combo の候補だけが持つ。combo をまたいで cooldown を共有する鍵。
+    /// `keys` を持つ接続のとき、使うキーの名前。1 本の接続は `None` (今までどおり)。
+    key: Option<String>,
+    /// この候補より後に試せるキーが同じ alias に残っているか。
+    more_keys: bool,
+    /// combo の候補と、`keys` を持つ接続が持つ。モデル別の cooldown の鍵。
     cooldown_key: Option<String>,
+    /// 残高切れでキー全体を外す鍵。`cooldown_key` と同じときに持つ。
+    credits_key: Option<String>,
     policy: Option<ClientPolicy>,
 }
+
+/// キーの上限による失敗。次のキーでやり直せる。
+#[derive(Clone, Copy)]
+enum Limit {
+    /// モデル別の上限 (429)。
+    Rate(Option<u64>),
+    /// 残高切れ (402)。キー全体。
+    Credits(Option<u64>),
+}
+
+impl Limit {
+    fn of_error(error: &RuntimeError) -> Option<Self> {
+        match error {
+            RuntimeError::RateLimited {
+                retry_after_secs, ..
+            } => Some(Self::Rate(*retry_after_secs)),
+            RuntimeError::CreditsExhausted { retry_after_secs } => {
+                Some(Self::Credits(*retry_after_secs))
+            }
+            _ => None,
+        }
+    }
+
+    /// 最初のイベントの Error は retry_after を持たない。
+    fn of_code(code: &str) -> Option<Self> {
+        match code {
+            "rate_limited" => Some(Self::Rate(None)),
+            "credits_exhausted" => Some(Self::Credits(None)),
+            _ => None,
+        }
+    }
+}
+
+/// 残高切れのキーを休ませる既定の秒数。
+const DEFAULT_CREDITS_REST_SECONDS: u64 = 3600;
 
 struct CandidateSession {
     conversation: String,
@@ -89,8 +133,18 @@ fn check_effort(execution: &ExecutionContext) -> Result<(), AppError> {
 impl Candidates {
     fn new(execution: &mut ExecutionContext) -> Self {
         let names = std::mem::take(&mut execution.names);
+        // combo の候補は指定されたキーを持つ。alias は 1 件で、キーは接続の `keys` の順に使う。
+        let names: Vec<_> = match &execution.combo {
+            Some(run) => run
+                .members
+                .iter()
+                .map(|entry| (entry.name.clone(), entry.key.clone()))
+                .collect(),
+            None => names.into_iter().map(|name| (name, None)).collect(),
+        };
         Self {
             names: names.into_iter(),
+            keys: Default::default(),
             selection: Selection::for_model(&execution.config, &execution.body.model),
             skipped: execution
                 .combo
@@ -395,7 +449,13 @@ struct Pending {
 
 impl Candidates {
     async fn next(&mut self, execution: &ExecutionContext) -> Result<Option<Candidate>, AppError> {
-        for name in self.names.by_ref() {
+        loop {
+            if let Some(candidate) = self.keys.pop_front() {
+                return Ok(Some(candidate));
+            }
+            let Some((name, pinned)) = self.names.next() else {
+                return Ok(None);
+            };
             let target = execution
                 .combo
                 .as_ref()
@@ -409,33 +469,96 @@ impl Candidates {
                 let authorized = target.map_or(name.as_str(), |_| execution.body.model.as_str());
                 authorize_alias(policy, authorized, &execution.config)?;
             }
-            let cooldown_key = target.map(|target| target.cooldown_key.clone());
-            if let (Selection::Pool, Some(key)) = (self.selection, &cooldown_key)
-                && let Some(until) = execution
-                    .state
-                    .pool_state
-                    .read()
+            let alias = &execution.config.aliases[&name];
+            let connection = &execution.config.connections[&alias.connection];
+            // `keys` を持つ接続は、指定されたキーの 1 本、なければ書かれた順の全部。1 本の接続は `None` の 1 件。
+            let keys: Vec<Option<String>> = if connection.auth.has_key_list() {
+                match pinned {
+                    Some(key) => vec![Some(key)],
+                    None => connection
+                        .auth
+                        .key_entries()
+                        .into_iter()
+                        .map(|entry| Some(entry.name))
+                        .collect(),
+                }
+            } else {
+                vec![None]
+            };
+            let (connection_name, model_ref) = match target {
+                Some(target) => (target.connection.clone(), target.canonical_ref.clone()),
+                None => (
+                    alias.connection.clone(),
+                    super::chat_combo::canonical_ref(
+                        &kotoyose_domain::alias_model_ref(&execution.config, alias)
+                            .unwrap_or_else(|| alias.model.clone()),
+                    ),
+                ),
+            };
+            let mut ready = Vec::new();
+            for key in keys {
+                // combo の候補と複数キーの接続だけが cooldown の鍵を持つ。1 本の alias は今までどおり持たない。
+                let tracked = target.is_some() || key.is_some();
+                let cooldown_key = tracked.then(|| {
+                    kotoyose_domain::resolve::key_cooldown_key(
+                        &model_ref,
+                        &connection_name,
+                        key.as_deref(),
+                    )
+                });
+                let credits_key = tracked.then(|| {
+                    kotoyose_domain::resolve::key_wide_cooldown_key(
+                        &connection_name,
+                        key.as_deref(),
+                    )
+                });
+                if let Some(until) = self
+                    .resting_until(execution, &cooldown_key, &credits_key)
                     .await
-                    .get(key)
-                    .and_then(|state| state.cooldown_until)
-                    .filter(|until| *until > chrono::Utc::now())
-            {
-                let model_ref = target
-                    .map(|target| target.model_ref.as_str())
-                    .unwrap_or_default();
-                self.skipped.push(format!(
-                    "{model_ref}: cooling down until {}",
-                    until.to_rfc3339()
-                ));
-                continue;
+                {
+                    let label = target.map_or(alias.model.as_str(), |t| t.model_ref.as_str());
+                    let key_label = key
+                        .as_deref()
+                        .map(|key| format!(" (key {key})"))
+                        .unwrap_or_default();
+                    self.skipped.push(format!(
+                        "{label}{key_label}: cooling down until {}",
+                        until.to_rfc3339()
+                    ));
+                    continue;
+                }
+                ready.push(Candidate {
+                    name: name.clone(),
+                    key,
+                    more_keys: false,
+                    cooldown_key,
+                    credits_key,
+                    policy: policy.clone(),
+                });
             }
-            return Ok(Some(Candidate {
-                name,
-                cooldown_key,
-                policy,
-            }));
+            let last = ready.len().saturating_sub(1);
+            for (index, candidate) in ready.iter_mut().enumerate() {
+                candidate.more_keys = index < last;
+            }
+            self.keys.extend(ready);
         }
-        Ok(None)
+    }
+
+    /// 候補のモデル別の鍵かキー全体の鍵が cooldown 中なら、その期限を返す。
+    async fn resting_until(
+        &self,
+        execution: &ExecutionContext,
+        cooldown_key: &Option<String>,
+        credits_key: &Option<String>,
+    ) -> Option<chrono::DateTime<chrono::Utc>> {
+        let states = execution.state.pool_state.read().await;
+        let now = chrono::Utc::now();
+        [cooldown_key, credits_key]
+            .into_iter()
+            .flatten()
+            .filter_map(|key| states.get(key).and_then(|state| state.cooldown_until))
+            .filter(|until| *until > now)
+            .max()
     }
 
     async fn select(
@@ -480,6 +603,8 @@ impl Candidates {
                 Err(error)
                     if self.selection == Selection::Pool && error.status.is_server_error() =>
                 {
+                    // 準備の失敗は同じ alias の別のキーでも変わらないので、次の候補へ進む。
+                    self.keys.clear();
                     last_error = Some(error.into());
                     continue;
                 }
@@ -501,7 +626,13 @@ impl Candidates {
             };
             match attempt {
                 Attempt::Carry => unreachable!("rewind retried above"),
-                Attempt::Retry(error) => last_error = Some(error),
+                Attempt::Retry { failure, by_key } => {
+                    // キーの上限以外の失敗は、同じ alias の残りのキーでも変わらない。次の候補へ進む。
+                    if !by_key {
+                        self.keys.clear();
+                    }
+                    last_error = Some(failure);
+                }
                 Attempt::Selected(stream) => {
                     execution.handoff_attempt.commit();
                     let session_event = session.event();
@@ -572,7 +703,11 @@ impl Drop for UnusedGrant {
 
 enum Attempt {
     Carry,
-    Retry(CandidateFailure),
+    /// 次の候補 (または同じ alias の次のキー) でやり直す。`by_key` はキーの上限が理由のとき。
+    Retry {
+        failure: CandidateFailure,
+        by_key: bool,
+    },
     Selected(TurnStream),
 }
 
@@ -585,7 +720,10 @@ impl Candidate {
     ) -> Result<PreparedCandidate, AppError> {
         prepare_candidate(
             execution,
-            &self.name,
+            CandidateRef {
+                name: &self.name,
+                key: self.key.as_deref(),
+            },
             &session.conversation,
             &session.cache_key,
             session.existing.as_ref(),
@@ -625,19 +763,29 @@ impl Candidate {
                 );
                 let state = state.clone();
                 let connection = connection.clone();
+                let key = self.key.clone();
                 Box::pin(stream.then(move |event| {
                     let state = state.clone();
                     let connection = connection.clone();
+                    let key = key.clone();
                     async move {
-                        match &event {
-                            TurnEvent::Error { code, .. } if code == "authentication_failed" => {
-                                state
-                                    .auth_failures
-                                    .write()
-                                    .await
-                                    .insert(connection, std::time::Instant::now());
+                        match (&event, &key) {
+                            (TurnEvent::Error { code, .. }, _)
+                                if code == "authentication_failed" =>
+                            {
+                                record_rejected(&state, &connection, key.as_deref()).await;
                             }
-                            TurnEvent::Done { .. } => {
+                            // 複数キーの接続は、成功したキーの拒否の印だけを消す。接続単位の状態には触れない。
+                            (TurnEvent::Done { .. }, Some(key)) => {
+                                crate::key_usage::set_status(
+                                    &state,
+                                    &connection,
+                                    key,
+                                    crate::key_usage::KeyStatus::Ok,
+                                )
+                                .await;
+                            }
+                            (TurnEvent::Done { .. }, None) => {
                                 let cleared = state
                                     .auth_failures
                                     .write()
@@ -656,11 +804,7 @@ impl Candidate {
             }
             Err(error) => {
                 if matches!(error, RuntimeError::AuthenticationFailed) {
-                    state
-                        .auth_failures
-                        .write()
-                        .await
-                        .insert(connection, std::time::Instant::now());
+                    self.record_rejected(state, &connection).await;
                 }
                 let message = kotoyose_runtime::redact::redact(&error.to_string(), &secrets);
                 if native_rewind && !matches!(error, RuntimeError::Cancelled) {
@@ -675,21 +819,14 @@ impl Candidate {
                     http: AppError::new(status, &message),
                     event: Some(Box::new(error.event_with_message(message.clone()))),
                 };
-                if selection == Selection::Pool && retryable_start_error(&error) {
-                    if let RuntimeError::RateLimited {
-                        retry_after_secs, ..
-                    } = error
-                        && let Some(key) = &self.cooldown_key
-                    {
-                        cooldown(
-                            state,
-                            key,
-                            &message,
-                            retry_after_secs.unwrap_or(cooldown_seconds),
-                        )
-                        .await;
-                    }
-                    return Ok(Attempt::Retry(failure));
+                let limit = Limit::of_error(&error);
+                if let Some(limit) = limit {
+                    self.rest(state, limit, &message, cooldown_seconds).await;
+                }
+                // combo は、やり直せる失敗なら次の候補へ。キーが残っていれば、alias でも上限のときだけ次のキーへ。
+                let by_key = limit.is_some() && self.more_keys;
+                if (selection == Selection::Pool && retryable_start_error(&error)) || by_key {
+                    return Ok(Attempt::Retry { failure, by_key });
                 }
                 return Err(failure);
             }
@@ -718,22 +855,26 @@ impl Candidate {
             retryable: true,
             code,
         }) = &first
-            && selection == Selection::Pool
             && !matches!(
                 code.as_str(),
                 "capacity_exhausted" | "child_unavailable" | "authentication_failed"
             )
         {
-            // 最初のイベントの Error は retry_after を持たないので、combo の cooldown_seconds を使う。
-            if code == "rate_limited"
-                && let Some(key) = &self.cooldown_key
-            {
-                cooldown(state, key, message, cooldown_seconds).await;
+            let limit = Limit::of_code(code);
+            if let Some(limit) = limit {
+                // 最初のイベントの Error は retry_after を持たないので、combo の cooldown_seconds を使う。
+                self.rest(state, limit, message, cooldown_seconds).await;
             }
-            return Ok(Attempt::Retry(CandidateFailure {
-                http: AppError::new(StatusCode::SERVICE_UNAVAILABLE, message),
-                event: first.map(Box::new),
-            }));
+            let by_key = limit.is_some() && self.more_keys;
+            if selection == Selection::Pool || by_key {
+                return Ok(Attempt::Retry {
+                    failure: CandidateFailure {
+                        http: AppError::new(StatusCode::SERVICE_UNAVAILABLE, message),
+                        event: first.map(Box::new),
+                    },
+                    by_key,
+                });
+            }
         }
         if first.is_none() || matches!(&first, Some(TurnEvent::Error { .. })) {
             execution.handoff_attempt.cleanup().await;
@@ -751,6 +892,49 @@ impl Candidate {
         Ok(Attempt::Selected(Box::pin(
             futures_util::stream::iter(buffered.into_iter().chain(first)).chain(stream),
         )))
+    }
+}
+
+impl Candidate {
+    /// 認証の失敗を記録する。`keys` を持つ接続は、そのキーの状態だけを更新する。
+    async fn record_rejected(&self, state: &AppState, connection: &str) {
+        record_rejected(state, connection, self.key.as_deref()).await;
+    }
+
+    /// キーの上限に当たった候補を休ませる。429 はモデル別、402 はキー全体の鍵。
+    async fn rest(&self, state: &AppState, limit: Limit, message: &str, default_seconds: u64) {
+        let (key, seconds) = match limit {
+            Limit::Rate(after) => (&self.cooldown_key, after.unwrap_or(default_seconds)),
+            Limit::Credits(after) => (
+                &self.credits_key,
+                after.unwrap_or(DEFAULT_CREDITS_REST_SECONDS),
+            ),
+        };
+        if let Some(key) = key {
+            cooldown(state, key, message, seconds).await;
+        }
+    }
+}
+
+/// 認証の失敗の記録先。`keys` を持つ接続はキー単位、1 本の接続は接続単位 (`auth_failures`)。
+async fn record_rejected(state: &AppState, connection: &str, key: Option<&str>) {
+    match key {
+        Some(key) => {
+            crate::key_usage::set_status(
+                state,
+                connection,
+                key,
+                crate::key_usage::KeyStatus::Rejected,
+            )
+            .await;
+        }
+        None => {
+            state
+                .auth_failures
+                .write()
+                .await
+                .insert(connection.to_owned(), std::time::Instant::now());
+        }
     }
 }
 
