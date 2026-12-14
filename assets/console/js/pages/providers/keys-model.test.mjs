@@ -54,11 +54,13 @@ test("claude env rows are checked against the allowlist", () => {
 });
 
 test("windows read in human form", () => {
-  assert.equal(windowText({ name: "requests_day", remaining: 812, limit: 1000 }), "requests today 812/1000");
+  assert.equal(windowText({ name: "requests_day", remaining: 812, limit: 1000 }), "requests today 812/1,000");
   assert.equal(windowText({ name: "credits", remaining: 3.2, limit: 5 }), "credits $3.20/$5.00");
   assert.equal(windowText({ name: "free_requests_day", remaining: 41, limit: 50 }), "free requests 41/50");
   assert.equal(windowText({ name: "usage_daily", used: 0.4 }), "used today $0.40");
-  assert.equal(windowText({ name: "tokens_minute", remaining: 4200 }), "tokens / min 4200 left");
+  assert.equal(windowText({ name: "tokens_minute", remaining: 4200 }), "tokens / min 4,200 left");
+  assert.equal(windowText({ name: "tokens", remaining: 5000, limit: 6000 }), "tokens 5,000/6,000");
+  assert.equal(windowText({ name: "mystery_window", remaining: 2, limit: 3 }), "mystery window 2/3");
   assert.equal(windowText({ name: "requests", used: 3, limit: 30 }), "requests 3/30 used");
 });
 

@@ -92,12 +92,13 @@ export function claudeEnvFromRows(rows, allowlist) {
 }
 
 const money = (value) => `$${Number(value).toFixed(2)}`;
-const plain = (value) => (Number.isInteger(value) ? String(value) : String(Number(value.toFixed(2))));
+const plain = (value) => Number(value.toFixed(2)).toLocaleString("en-US");
 
 const WINDOWS = {
   requests_day: { label: "requests today", format: plain },
   tokens_minute: { label: "tokens / min", format: plain },
   requests: { label: "requests", format: plain },
+  tokens: { label: "tokens", format: plain },
   credits: { label: "credits", format: money },
   free_requests_day: { label: "free requests", format: plain },
   usage_daily: { label: "used today", format: money },
