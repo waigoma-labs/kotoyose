@@ -4,20 +4,27 @@ import { mixedSessions } from "../../../../../tests/support/chat-sessions-fixtur
 import {
   CONSOLE_OWNER,
   HISTORY_KIND,
+  HISTORY_SOURCE,
   classifySession,
   displayTitle,
   filterSessions,
   historyRangeText,
   labelTitle,
+  matchesSource,
+  sessionSource,
   shortAge,
+  sourceBadge,
 } from "./history-model.js";
 import {
   HISTORY_KIND_KEY,
   HISTORY_RULES_KEY,
+  HISTORY_SOURCE_KEY,
   loadHistoryKind,
   loadHistoryRules,
+  loadHistorySource,
   saveHistoryKind,
   saveHistoryRules,
+  saveHistorySource,
 } from "./chat-preferences.js";
 
 const RULES = { autoOwners: ["briefing-bot"], autoAliases: ["secretary-briefing"], labelFields: ["edition_label"] };
@@ -203,4 +210,63 @@ test("an import started by another tool is automated, unless the Console continu
   assert.equal(classifySession({ owners: [], model: "m", origin_by_tool: null }, rules), "unclassified");
   assert.equal(classifySession({ owners: [], model: "m" }, rules), "unclassified");
   assert.equal(classifySession({ owners: ["admin"], model: "m", origin_by_tool: true }, rules), "mine");
+});
+
+test("sessionSource tells Kotoyose conversations from imports by tool", () => {
+  assert.equal(sessionSource(item()), "kotoyose");
+  assert.equal(sessionSource(item({ origin_source: "console", provider: "claude" })), "kotoyose");
+  for (const tool of ["claude", "codex", "cursor", "grok"]) {
+    assert.equal(sessionSource(item({ origin_source: "import", provider: tool })), tool);
+    assert.equal(sessionSource(item({ origin_source: "child:laptop", provider: tool })), tool);
+  }
+  // An import of some other tool is not Kotoyose and not one of the four.
+  assert.equal(sessionSource(item({ origin_source: "import", provider: "vim" })), "other");
+  assert.equal(sessionSource(item({ origin_source: "import", provider: null })), "other");
+  // A native conversation keeps its provider (a Claude alias) without being an import.
+  assert.equal(sessionSource(item({ origin_source: null, provider: "claude" })), "kotoyose");
+});
+
+test("filterSessions combines the source with the kind by AND", () => {
+  const rows = [
+    item({ conversation_key: "a", origin_source: "import", provider: "cursor", owners: [] }),
+    item({ conversation_key: "b", origin_source: "import", provider: "cursor", origin_by_tool: true, owners: [] }),
+    item({ conversation_key: "c", origin_source: "child:pc", provider: "codex", owners: [] }),
+    item({ conversation_key: "d", owners: [CONSOLE_OWNER] }),
+  ];
+  const keys = (kind, source) => filterSessions(rows, kind, EMPTY, source).map((r) => r.conversation_key);
+  assert.deepEqual(keys(HISTORY_KIND.ALL, HISTORY_SOURCE.ALL), ["a", "b", "c", "d"]);
+  assert.deepEqual(keys(HISTORY_KIND.ALL), ["a", "b", "c", "d"], "source defaults to All");
+  assert.deepEqual(keys(HISTORY_KIND.ALL, "cursor"), ["a", "b"]);
+  assert.deepEqual(keys(HISTORY_KIND.MINE, "cursor"), ["a"]);
+  assert.deepEqual(keys(HISTORY_KIND.AUTO, "cursor"), ["b"]);
+  assert.deepEqual(keys(HISTORY_KIND.ALL, "codex"), ["c"]);
+  assert.deepEqual(keys(HISTORY_KIND.ALL, "kotoyose"), ["d"]);
+  assert.deepEqual(keys(HISTORY_KIND.ALL, "grok"), []);
+  assert.equal(matchesSource(rows[0], undefined), true);
+});
+
+test("sourceBadge labels imports by tool and names the child in the tooltip", () => {
+  assert.deepEqual(sourceBadge(item({ origin_source: "import", provider: "claude" })), { label: "Claude Code", title: "Claude Code" });
+  assert.deepEqual(sourceBadge(item({ origin_source: "child:laptop", provider: "grok" })), { label: "Grok", title: "Grok · from laptop" });
+  assert.equal(sourceBadge(item()), null);
+  assert.equal(sourceBadge(item({ origin_source: "import", provider: "vim" })), null);
+});
+
+test("historyRangeText says loaded-of-total only when neither the kind nor the source filters", () => {
+  assert.equal(historyRangeText({ kind: "all", source: "all", shown: 3, loaded: 50, total: 90 }), "50 of 90");
+  assert.equal(historyRangeText({ kind: "all", source: "cursor", shown: 3, loaded: 50, total: 90 }), "3 shown · 50 of 90 loaded");
+});
+
+test("the source choice is stored per browser, ignores junk, and survives a broken storage", () => {
+  const store = new Map();
+  const storage = { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, v) };
+  assert.equal(HISTORY_SOURCE_KEY, "kotoyose.chat.historySource");
+  assert.equal(loadHistorySource(storage), "all");
+  assert.equal(saveHistorySource("cursor", storage), true);
+  assert.equal(loadHistorySource(storage), "cursor");
+  store.set(HISTORY_SOURCE_KEY, "vim");
+  assert.equal(loadHistorySource(storage), "all");
+  const broken = { getItem() { throw new Error("denied"); }, setItem() { throw new Error("denied"); } };
+  assert.equal(loadHistorySource(broken), "all");
+  assert.equal(saveHistorySource("grok", broken), false);
 });

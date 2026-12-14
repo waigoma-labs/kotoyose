@@ -91,6 +91,7 @@
 [data-chat-focus] .chat-session-item[aria-current="true"] .chat-session-title { color: var(--fx-1); font-weight: 400; }
 [data-chat-focus] .chat-session-head { gap: 8px; }
 [data-chat-focus] .chat-session-title { order: 1; font-size: 14px; font-weight: 400; color: var(--fx-2); }
+[data-chat-focus] .chat-session-source { order: 2; border: 0; padding: 0; color: var(--fx-3); font-size: 11px; }
 [data-chat-focus] .chat-session-agents { order: 2; border: 0; background: none; padding: 0; color: var(--fx-3); }
 [data-chat-focus] .chat-session-head > .dot { order: 3; width: 6px; height: 6px; border-radius: 3px; border: 0; background: var(--text-3); }
 [data-chat-focus] .chat-session-head > .dot.positive,

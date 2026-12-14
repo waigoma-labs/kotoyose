@@ -1,6 +1,38 @@
 use super::*;
+use chrono::{FixedOffset, NaiveDateTime, TimeZone};
 use rusqlite::{Connection, OpenFlags, OptionalExtension};
 use std::collections::HashSet;
+
+static TIMESTAMP_TAG: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?s)^\s*<timestamp>(.*?)</timestamp>\s*").expect("static regex"));
+static CLOCK: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"([A-Z][a-z]{2}) (\d{1,2}), (\d{4}), (\d{1,2}:\d{2} [AP]M)(?: \(UTC(?:([+-])(\d{1,2})(?::(\d{2}))?)?\))?")
+        .expect("static regex")
+});
+static CONTEXT_BLOCK: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^<[A-Za-z_][\w-]*[\s>]").expect("static regex"));
+
+/// `<timestamp>Monday, Nov 30, 2026, 3:48 PM (UTC+9)</timestamp>` の時刻。解釈できなければ None。
+fn timestamp_tag(raw: &str) -> Option<DateTime<Utc>> {
+    let body = TIMESTAMP_TAG.captures(raw)?.get(1)?.as_str();
+    let c = CLOCK.captures(body)?;
+    let local = NaiveDateTime::parse_from_str(
+        &format!("{} {} {} {}", &c[1], &c[2], &c[3], &c[4]),
+        "%b %d %Y %I:%M %p",
+    )
+    .ok()?;
+    let sign = if c.get(5).is_some_and(|m| m.as_str() == "-") {
+        -1
+    } else {
+        1
+    };
+    let field = |i| c.get(i).and_then(|m| m.as_str().parse::<i32>().ok());
+    let seconds = sign * (field(6).unwrap_or(0) * 3600 + field(7).unwrap_or(0) * 60);
+    FixedOffset::east_opt(seconds)?
+        .from_local_datetime(&local)
+        .single()
+        .map(|t| t.with_timezone(&Utc))
+}
 fn varint(data: &[u8], offset: &mut usize) -> Option<u64> {
     let mut value = 0;
     for shift in (0..64).step_by(7) {
@@ -64,6 +96,12 @@ pub fn parse_cursor(path: &Path) -> Result<Vec<ImportedTurn>> {
         .map(|s| vec![s.to_owned()])
         .unwrap_or_default();
     let root = pending.first().cloned();
+    let created_at = meta["createdAt"]
+        .as_i64()
+        .and_then(DateTime::from_timestamp_millis);
+    let subagent = meta["subagentInfo"].is_object();
+    // 助手メッセージに model は無い。meta か system メッセージの構造化項目だけを使う (本文は読まない)。
+    let mut model_hint = meta["lastUsedModel"].as_str().map(str::to_owned);
     let mut visited = HashSet::new();
     let mut turns = vec![];
     let mut draft = None;
@@ -87,35 +125,60 @@ pub fn parse_cursor(path: &Path) -> Result<Vec<ImportedTurn>> {
         let message: Value = serde_json::from_slice(&data)?;
         let role = message["role"].as_str().unwrap_or("");
         let mut content = text(&message["content"]);
+        if role == "system" && model_hint.is_none() {
+            model_hint = message["providerOptions"]["cursor"]["systemPromptFingerprint"]["model"]
+                .as_str()
+                .map(str::to_owned);
+        }
         if role == "user" {
             if message["providerOptions"]["cursor"]["isSummary"] == true
                 || content.contains("<system_notification>")
             {
                 continue;
             }
-            if let Some((_, rest)) = content.split_once("<user_query>") {
-                content = rest.split("</user_query>").next().unwrap_or("").into();
+            let tagged = timestamp_tag(&content);
+            let body = TIMESTAMP_TAG.replace(&content, "").into_owned();
+            if let Some((_, rest)) = body.split_once("<user_query>") {
+                content = rest
+                    .split("</user_query>")
+                    .next()
+                    .unwrap_or("")
+                    .trim()
+                    .into();
+            } else if CONTEXT_BLOCK.is_match(body.trim_start()) {
+                // <user_info> などの注入コンテキストは、利用者の発話ではない。
+                continue;
+            } else {
+                content = body;
             }
             if content.is_empty() {
                 continue;
             }
             finish(&mut turns, &mut draft);
-            draft = Some(new_turn(
-                "cursor",
-                id,
-                content,
-                timestamp(&message["timestamp"]),
-            ));
+            // 時刻が無いメッセージは createdAt + ターン番号 (秒) で、順序を保ち再取り込みでも同じ値にする。
+            let stamp = timestamp(&message["timestamp"])
+                .or(tagged)
+                .or_else(|| created_at.map(|t| t + chrono::Duration::seconds(turns.len() as i64)));
+            let mut turn = new_turn("cursor", id, content, stamp);
+            turn.is_subagent = subagent;
+            draft = Some(turn);
         } else if role == "assistant"
             && let Some(t) = &mut draft
         {
             append_response(t, content, timestamp(&message["timestamp"]));
-            t.model = message["model"].as_str().unwrap_or("unknown").into();
+            if let Some(model) = message["model"].as_str() {
+                t.model = model.into();
+            }
         }
     }
     finish(&mut turns, &mut draft);
     for t in &mut turns {
         t.session_title = title.clone();
+        if t.model == "unknown"
+            && let Some(model) = &model_hint
+        {
+            t.model = model.clone();
+        }
     }
     Ok(turns)
 }

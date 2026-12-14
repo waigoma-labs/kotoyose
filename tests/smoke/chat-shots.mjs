@@ -1,4 +1,4 @@
-// node tests/smoke/chat-shots.mjs <label> [--panes] [--focus] [--context <tokens>] [--project-dialog] [--menu filter] [--dpr 2] [--clip <selector>] [--rules <json>] [--kind mine|auto|all] [--extras] [--blocked] [--mine-first] [--default-alias <name>] [--out <dir>]
+// node tests/smoke/chat-shots.mjs <label> [--panes] [--focus] [--context <tokens>] [--project-dialog] [--menu filter] [--dpr 2] [--clip <selector>] [--rules <json>] [--kind mine|auto|all] [--source all|kotoyose|claude|codex|cursor|grok] [--extras] [--blocked] [--mine-first] [--default-alias <name>] [--out <dir>]
 import { execFileSync } from "node:child_process";
 import { mkdir, readFile, stat } from "node:fs/promises";
 import { createRequire } from "node:module";
@@ -9,11 +9,11 @@ import { FIXTURE_OWNERS, mixedSessions, pageOf } from "../support/chat-sessions-
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const { positionals, values } = parseArgs({
-  allowPositionals: true, options: { focus: { type: "boolean" }, out: { type: "string" }, rules: { type: "string" }, kind: { type: "string" }, extras: { type: "boolean" }, blocked: { type: "boolean" }, "mine-first": { type: "boolean" }, "default-alias": { type: "string" }, context: { type: "string" }, measure: { type: "boolean" }, panes: { type: "boolean" }, approval: { type: "boolean" }, "project-dialog": { type: "boolean" }, menu: { type: "string" }, dpr: { type: "string" }, clip: { type: "string" } },
+  allowPositionals: true, options: { focus: { type: "boolean" }, out: { type: "string" }, rules: { type: "string" }, kind: { type: "string" }, source: { type: "string" }, extras: { type: "boolean" }, blocked: { type: "boolean" }, "mine-first": { type: "boolean" }, "default-alias": { type: "string" }, context: { type: "string" }, measure: { type: "boolean" }, panes: { type: "boolean" }, approval: { type: "boolean" }, "project-dialog": { type: "boolean" }, menu: { type: "string" }, dpr: { type: "string" }, clip: { type: "string" } },
 });
 const [label] = positionals;
 if (positionals.length !== 1 || !label || label.includes("/") || [".", ".."].includes(label)) {
-  throw new Error("Usage: node tests/smoke/chat-shots.mjs <label> [--focus] [--rules <json>] [--kind mine|auto|all] [--extras] [--blocked] [--mine-first] [--default-alias <name>] [--out <dir>]");
+  throw new Error("Usage: node tests/smoke/chat-shots.mjs <label> [--focus] [--rules <json>] [--kind mine|auto|all] [--source all|kotoyose|claude|codex|cursor|grok] [--extras] [--blocked] [--mine-first] [--default-alias <name>] [--out <dir>]");
 }
 const out = values.out ? resolve(values.out) : join(repo, "target/chat-shots", label);
 await mkdir(out, { recursive: true });
@@ -175,6 +175,8 @@ try {
           await page.route("**/*", intercept);
           if (values.rules) await page.addInitScript((rules) => localStorage.setItem("kotoyose.chat.historyRules", rules), values.rules);
           if (values.kind) await page.addInitScript((kind) => localStorage.setItem("kotoyose.chat.historyKind", kind), values.kind);
+      if (values.source) await page.addInitScript((source) => localStorage.setItem("kotoyose.chat.historySource", source), values.source);
+          if (values.source) await page.addInitScript((source) => localStorage.setItem("kotoyose.chat.historySource", source), values.source);
           if (values.focus) await page.addInitScript(() => localStorage.setItem("kotoyose.chat.focus", "1"));
           if (values["default-alias"]) await page.addInitScript((name) => localStorage.setItem("kotoyose.chat.defaultAlias", name), values["default-alias"]);
           await page.goto(origin + "/admin/ui" + hash, { waitUntil: "networkidle" });

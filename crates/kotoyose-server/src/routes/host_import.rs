@@ -161,6 +161,8 @@ struct Outcome {
     skipped_own: usize,
     /// 取り込んだターンのうち、ツールが始めたセッションのもの。
     by_tool: usize,
+    /// 旧パーサが 1970 年の時刻で作った行のうち、取り込み直すために消した数。
+    replaced: usize,
     files_processed: usize,
     errors: Vec<Value>,
 }
@@ -233,6 +235,12 @@ async fn ingest(
                 continue;
             }
         };
+        // 範囲指定で一部のターンが除かれるときは、消した行を取り込み直せないので掃除しない。
+        let sweep_epoch = source == "cursor"
+            && turns
+                .iter()
+                .all(|t| since.is_none_or(|s| t.completed_at >= s));
+        let mut swept = false;
         for mut turn in turns {
             if since.is_some_and(|s| turn.completed_at < s) {
                 continue;
@@ -255,6 +263,17 @@ async fn ingest(
                 // 過去に取り込んだ自分の実行の写しも Mine から外す。
                 backfill(state, &mut backfilled, &keys, "import", fields.as_ref()).await?;
                 continue;
+            }
+            // 旧 Cursor パーサの 1970 年の行は、新しい時刻で取り込み直すので先に消す。
+            if sweep_epoch && !swept && turn.received_at != DateTime::<Utc>::UNIX_EPOCH {
+                swept = true;
+                outcome.replaced += usize::try_from(
+                    state
+                        .sessions
+                        .delete_epoch_import_rows(&key, "import")
+                        .await?,
+                )
+                .unwrap_or(0);
             }
             let mut matched = None;
             if state
@@ -339,6 +358,7 @@ fn outcome_json(outcome: &Outcome) -> serde_json::Map<String, Value> {
         "duplicates": outcome.duplicates,
         "skipped_own": outcome.skipped_own,
         "by_tool": outcome.by_tool,
+        "replaced": outcome.replaced,
         "files_processed": outcome.files_processed,
         "errors": outcome.errors,
     }) else {

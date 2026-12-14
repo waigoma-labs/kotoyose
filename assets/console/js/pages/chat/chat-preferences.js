@@ -1,9 +1,10 @@
 // localStorage reads and writes for chat history preferences. Never throws.
-import { HISTORY_KIND } from "./history-model.js";
+import { HISTORY_KIND, HISTORY_SOURCE } from "./history-model.js";
 import { SEND_KEY } from "./enter-policy.js";
 
 export const HISTORY_RULES_KEY = "kotoyose.chat.historyRules";
 export const HISTORY_KIND_KEY = "kotoyose.chat.historyKind";
+export const HISTORY_SOURCE_KEY = "kotoyose.chat.historySource";
 export const SEND_KEY_KEY = "kotoyose.chat.sendKey";
 
 const DEFAULT_LABEL_FIELDS = ["edition_label"];
@@ -69,6 +70,26 @@ export function saveHistoryKind(kind, storage) {
   const target = storage === undefined ? readGlobalStorage() : storage;
   try {
     target.setItem(HISTORY_KIND_KEY, kind);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function loadHistorySource(storage) {
+  const target = storage === undefined ? readGlobalStorage() : storage;
+  try {
+    const raw = target?.getItem(HISTORY_SOURCE_KEY);
+    return Object.values(HISTORY_SOURCE).includes(raw) ? raw : HISTORY_SOURCE.ALL;
+  } catch {
+    return HISTORY_SOURCE.ALL;
+  }
+}
+
+export function saveHistorySource(source, storage) {
+  const target = storage === undefined ? readGlobalStorage() : storage;
+  try {
+    target.setItem(HISTORY_SOURCE_KEY, source);
     return true;
   } catch {
     return false;

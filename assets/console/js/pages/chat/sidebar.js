@@ -7,11 +7,12 @@ import { count, timeLabel } from "../../core/format.js";
 import { chatHash, enc, replaceChatHash } from "./helpers.js";
 import { mergeProvisionalSessions, sidebarLiveStatuses } from "./session-events.js";
 import {
-  CONSOLE_OWNER, displayTitle, filterSessions, historyRangeText, HISTORY_KIND, labelTitle, shortAge,
+  CONSOLE_OWNER, displayTitle, filterSessions, historyRangeText, HISTORY_KIND, HISTORY_SOURCE, labelTitle, shortAge,
+  SOURCE_LABELS, sourceBadge,
 } from "./history-model.js";
 import {
-  loadDefaultAlias, loadHistoryKind, loadHistoryRules, loadSendKey, saveDefaultAlias, saveHistoryKind,
-  saveHistoryRules, saveSendKey,
+  loadDefaultAlias, loadHistoryKind, loadHistoryRules, loadHistorySource, loadSendKey, saveDefaultAlias,
+  saveHistoryKind, saveHistoryRules, saveHistorySource, saveSendKey,
 } from "./chat-preferences.js";
 import { openChatPreferencesDialog } from "./chat-preferences-dialog.js";
 import { createFilterMenu } from "./filter-menu.js";
@@ -31,6 +32,11 @@ const AUTO_FILL_ROWS = 10;
 const AUTO_FILL_PAGES = 5;
 const KIND_LABELS = [
   [HISTORY_KIND.MINE, "Mine"], [HISTORY_KIND.AUTO, "Automated"], [HISTORY_KIND.ALL, "All"],
+];
+const SOURCE_CHOICES = [
+  [HISTORY_SOURCE.ALL, "All"],
+  ...[HISTORY_SOURCE.KOTOYOSE, HISTORY_SOURCE.CLAUDE, HISTORY_SOURCE.CODEX, HISTORY_SOURCE.CURSOR, HISTORY_SOURCE.GROK]
+    .map((source) => [source, SOURCE_LABELS[source]]),
 ];
 let sidebarQuery = "";
 let cachedSessions = [];
@@ -164,6 +170,7 @@ export function mountSidebar(chat) {
   let agentSummaries = {};
   let sidebarFetchSeq = 0;
   let historyKind = loadHistoryKind();
+  let historySource = loadHistorySource();
   let historyRules = loadHistoryRules();
   let autoBudget = 0;
   let autoLoading = false;
@@ -207,6 +214,15 @@ export function mountSidebar(chat) {
     if (kind === historyKind) return;
     historyKind = kind;
     saveHistoryKind(kind);
+    applyFilter();
+  }
+  function setSource(source) {
+    if (source === historySource) return;
+    historySource = source;
+    saveHistorySource(source);
+    applyFilter();
+  }
+  function applyFilter() {
     filterMenu.sync();
     syncPlaceholder();
     // Filtering is local, so the loaded pages stay. A pending auto-load for the old kind is dropped.
@@ -220,6 +236,7 @@ export function mountSidebar(chat) {
   }
   const filterMenu = createFilterMenu({
     kinds: KIND_LABELS, getKind: () => historyKind, setKind,
+    sources: SOURCE_CHOICES, getSource: () => historySource, setSource,
     chooseRules: (opener) => openPreferences(opener, { section: "history" }),
   });
   // Under the search while no rules are saved: one dim link row that opens the rules.
@@ -235,15 +252,16 @@ export function mountSidebar(chat) {
   chat.renderSessionList = function() {
     const scrollTop = listWrap.scrollTop;
     const displaySessions = filterSessions(
-      mergeProvisionalSessions(sessions, turnStore.provisionalSessions(), sidebarQuery), historyKind, historyRules);
+      mergeProvisionalSessions(sessions, turnStore.provisionalSessions(), sidebarQuery), historyKind, historyRules, historySource);
     const emptyText = !displaySessions.length && sessions.length
       ? `No conversations of this kind in the ${sessions.length} loaded.`
       : sidebarQuery.trim() ? `No matches for "${sidebarQuery.trim()}".` : "No conversations yet.";
-    const showRange = historyKind !== HISTORY_KIND.ALL || sessions.length < sessionsTotal;
+    const unfiltered = historyKind === HISTORY_KIND.ALL && historySource === HISTORY_SOURCE.ALL;
+    const showRange = !unfiltered || sessions.length < sessionsTotal;
     rangeLine.hidden = !showRange;
     // Rewriting identical text would make the status region announce it again.
     const rangeText = !showRange ? "" : autoLoading ? "Loading more…" : historyRangeText({
-      kind: historyKind, shown: displaySessions.length, loaded: sessions.length, total: sessionsTotal,
+      kind: historyKind, source: historySource, shown: displaySessions.length, loaded: sessions.length, total: sessionsTotal,
     });
     if (rangeLine.textContent !== rangeText) rangeLine.textContent = rangeText;
     rulesRow.hidden = !needsRulesHint();
@@ -284,6 +302,7 @@ export function mountSidebar(chat) {
           : null;
         const title = displayTitle(item, historyRules);
         const age = shortAge(item.last_seen_at);
+        const origin = sourceBadge(item);
         const link = el("a", {
           class: "chat-session-item",
           href: chatHref(item),
@@ -294,6 +313,7 @@ export function mountSidebar(chat) {
         el("div", { class: "chat-session-head" },
           statusDot,
           el("span", { class: item.title ? "chat-session-title" : "chat-session-title mono" }, title),
+          origin && el("span", { class: "chat-session-source", title: origin.title }, origin.label),
           agentCue,
           statusCue,
           srStatus,
@@ -356,10 +376,11 @@ export function mountSidebar(chat) {
     }, historyRules);
   };
 
-  // Starts the next page while the Mine/Automated view is short of rows. Returns whether a load began.
+  // Starts the next page while a filtered (kind or source) view is short of rows. Returns whether a load began.
   function continueAutoFill() {
-    if (historyKind === HISTORY_KIND.ALL || autoBudget <= 0 || sessions.length >= sessionsTotal) return false;
-    if (filterSessions(sessions, historyKind, historyRules).length >= AUTO_FILL_ROWS) return false;
+    if ((historyKind === HISTORY_KIND.ALL && historySource === HISTORY_SOURCE.ALL)
+      || autoBudget <= 0 || sessions.length >= sessionsTotal) return false;
+    if (filterSessions(sessions, historyKind, historyRules, historySource).length >= AUTO_FILL_ROWS) return false;
     autoBudget -= 1;
     autoLoading = true;
     void chat.loadSessions({ append: true, auto: true });
