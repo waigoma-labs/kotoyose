@@ -27,6 +27,27 @@ fn catalog() -> Catalog {
     parse_catalog(&bytes).unwrap()
 }
 
+/// `skills/` の下の `.md` と `.json` (README と各束の本文・定義)。
+fn public_skill_files() -> Vec<PathBuf> {
+    fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                walk(&path, out);
+            } else if matches!(
+                path.extension().and_then(|e| e.to_str()),
+                Some("md" | "json")
+            ) {
+                out.push(path);
+            }
+        }
+    }
+    let mut files = Vec::new();
+    walk(&repo_root().join("skills"), &mut files);
+    files.sort();
+    files
+}
+
 fn relative_path(plugin: &kotoyose_sources::marketplace::CatalogPlugin) -> &str {
     let PluginSource::Relative(path) = &plugin.source else {
         panic!("{} must be a relative source", plugin.name)
@@ -39,7 +60,10 @@ fn marketplace_lists_every_public_bundle_with_matching_versions() {
     let catalog = catalog();
     assert_eq!(catalog.name, "kotoyose");
     let names: Vec<_> = catalog.plugins.iter().map(|p| p.name.as_str()).collect();
-    assert_eq!(names, ["kotoyose-config-bundle"]); // Task 2・5 で増やす
+    assert_eq!(
+        names,
+        ["kotoyose-config-bundle", "kotoyose-delegation-bundle"]
+    );
     for plugin in &catalog.plugins {
         let path = relative_path(plugin);
         let manifest = read_json(&repo_root().join(path).join(".claude-plugin/plugin.json"));
@@ -96,6 +120,24 @@ fn every_listed_bundle_yields_skills_with_name_and_description() {
             "{}: ignored {:?}",
             plugin.name,
             bundle.ignored
+        );
+    }
+}
+
+#[test]
+fn public_skills_carry_no_private_details() {
+    let banned = regex::Regex::new(
+        r"/home/|/Users/|C:\\Users|192\.168\.|\b10\.\d+\.\d+\.\d+|taskhub|secretary",
+    )
+    .unwrap();
+    let files = public_skill_files();
+    assert!(!files.is_empty());
+    for file in files {
+        let text = std::fs::read_to_string(&file).unwrap();
+        assert!(
+            !banned.is_match(&text),
+            "{} holds a private detail",
+            file.display()
         );
     }
 }
