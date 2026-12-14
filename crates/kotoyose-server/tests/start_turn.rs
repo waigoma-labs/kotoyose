@@ -67,6 +67,7 @@ fn state() -> Arc<AppState> {
             provider: None,
             data_policy: DataPolicy::NoTraining,
             show_quota: false,
+            env: Default::default(),
         },
     );
     config.aliases.insert(

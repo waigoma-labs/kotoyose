@@ -20,6 +20,49 @@ fn validate_background(background: &BackgroundSettings) -> Result<(), DomainErro
     Ok(())
 }
 
+/// API キー接続の `keys` と、claude driver 用の追加 `env` を確かめる。エラーに値は含めない。
+fn validate_api_keys(connection: &Connection) -> Result<(), DomainError> {
+    if let AuthConfig::ApiKey {
+        secret, env, keys, ..
+    } = &connection.auth
+        && let Some(keys) = keys
+    {
+        if secret.is_some() || env.is_some() {
+            return Err(invalid(
+                "api_key keys cannot be combined with secret or env",
+            ));
+        }
+        if keys.is_empty() {
+            return Err(invalid("api_key keys cannot be empty"));
+        }
+        let mut seen = BTreeSet::new();
+        for key in keys {
+            if !valid_secret_name(&key.name) {
+                return Err(invalid("api_key key names must be valid secret names"));
+            }
+            if !seen.insert(key.name.as_str()) {
+                return Err(invalid("api_key key names must be unique"));
+            }
+            if key.secret.is_some() == key.env.is_some() {
+                return Err(invalid(
+                    "each api_key key needs exactly one of secret or env",
+                ));
+            }
+        }
+    }
+    if !connection.env.is_empty() {
+        if connection.driver != Driver::Claude
+            || !matches!(connection.auth, AuthConfig::ApiKey { .. })
+        {
+            return Err(invalid(
+                "connection env requires the claude driver with api_key auth",
+            ));
+        }
+        presets::validate_claude_env(&connection.env).map_err(|reason| invalid(&reason))?;
+    }
+    Ok(())
+}
+
 fn invalid(message: &str) -> DomainError {
     DomainError::Validation(message.into())
 }
@@ -77,6 +120,7 @@ pub(crate) fn validate(config: &ConfigV2) -> Result<(), DomainError> {
         {
             return Err(invalid("local_llm requires base_url"));
         }
+        validate_api_keys(connection)?;
     }
     for (name, alias) in &config.aliases {
         if config.pools.contains_key(name) {
@@ -475,6 +519,27 @@ fn validate_combo_candidate(config: &ConfigV2, candidate: &ComboCandidate) -> Re
             .any(|connection| resolve::provider_key(connection) == model.canonical().provider);
     if !known {
         return Err(format!("unknown model {:?}", candidate.model));
+    }
+    match (&candidate.connection, &candidate.key) {
+        (None, Some(_)) => return Err("key requires connection".into()),
+        (Some(name), key) => {
+            let connection = config
+                .connections
+                .get(name)
+                .ok_or_else(|| format!("unknown connection {name:?}"))?;
+            if let Some(key) = key {
+                let AuthConfig::ApiKey {
+                    keys: Some(keys), ..
+                } = &connection.auth
+                else {
+                    return Err(format!("connection {name:?} has no keys"));
+                };
+                if !keys.iter().any(|entry| &entry.name == key) {
+                    return Err(format!("connection {name:?} has no key {key:?}"));
+                }
+            }
+        }
+        (None, None) => {}
     }
     if let Some(effort) = &candidate.effort
         && !resolve::config_offers_effort(config, &candidate.model, effort)

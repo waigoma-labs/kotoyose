@@ -188,6 +188,7 @@ printf '%s' "$CLAUDE_CONFIG_DIR" > "$CLAUDE_CONFIG_DIR/observed"
     };
     let driver = ClaudeDriver {
         binary,
+        env: Default::default(),
         auth: auth.clone(),
     };
     let verify_env = |req, observed: String| {

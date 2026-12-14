@@ -98,6 +98,7 @@ fn config() -> ConfigV2 {
             provider: None,
             data_policy: DataPolicy::NoTraining,
             show_quota: false,
+            env: Default::default(),
         },
     );
     for (name, model) in [
@@ -151,6 +152,8 @@ fn with_combo(config: &mut ConfigV2, name: &str, models: &[&str], cooldown: Opti
                 .map(|model| ComboCandidate {
                     model: format!("openai/{model}"),
                     effort: None,
+                    connection: None,
+                    key: None,
                 })
                 .collect(),
             cooldown_seconds: cooldown,

@@ -34,6 +34,7 @@ async fn detached_child_chat_sends_a_grant_only_to_a_relay_child() {
                 provider: None,
                 data_policy: policy,
                 show_quota: false,
+                env: Default::default(),
             },
         );
         let worker = Alias {

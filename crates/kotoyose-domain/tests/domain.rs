@@ -60,6 +60,7 @@ fn missing_references_and_cycle_detection() {
             candidates: vec![ComboCandidate {
                 model: "absent".into(),
                 effort: None,
+                ..ComboCandidate::default()
             }],
             ..Pool::default()
         },

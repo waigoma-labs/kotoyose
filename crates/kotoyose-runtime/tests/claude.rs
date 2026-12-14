@@ -9,7 +9,7 @@ async fn subscription_and_custom_endpoint_stream_control_and_mcp() {
     for api in [false, true] {
         let dir = tempfile::tempdir().unwrap();
         let checks = if api {
-            "assert os.environ['ANTHROPIC_AUTH_TOKEN']=='resolved-key' and os.environ['ANTHROPIC_BASE_URL']=='https://example.test'\nassert 'ANTHROPIC_API_KEY' not in os.environ"
+            "assert os.environ['ANTHROPIC_AUTH_TOKEN']=='resolved-key' and os.environ['ANTHROPIC_BASE_URL']=='https://example.test'\nassert os.environ.get('ANTHROPIC_API_KEY')==''"
         } else {
             "assert os.environ['CLAUDE_CONFIG_DIR']=='/tmp/test-claude-home'\nassert all(k not in os.environ for k in ['ANTHROPIC_API_KEY','ANTHROPIC_AUTH_TOKEN','ANTHROPIC_BASE_URL','CLAUDE_CODE_OAUTH_TOKEN'])"
         };
@@ -39,6 +39,7 @@ emit({'type':'result','is_error':False,'session_id':'claude-session','usage':{'i
                 secret: None,
                 env: None,
                 base_url: Some("https://example.test".into()),
+                keys: None,
             }
         } else {
             AuthConfig::Subscription {
@@ -60,7 +61,14 @@ emit({'type':'result','is_error':False,'session_id':'claude-session','usage':{'i
         );
         let registry = approvals(&mut req);
         let events = collect(
-            ClaudeDriver { binary, auth }.run_turn(req).await.unwrap(),
+            ClaudeDriver {
+                binary,
+                auth,
+                env: Default::default(),
+            }
+            .run_turn(req)
+            .await
+            .unwrap(),
             Some(&registry),
         )
         .await;
@@ -102,10 +110,53 @@ emit({'type':'result','is_error':False,'session_id':'s'})
     req.resolved_secret = Some("key".into());
     let driver = ClaudeDriver {
         binary,
+        env: Default::default(),
         auth: AuthConfig::ApiKey {
             secret: None,
             env: None,
             base_url: None,
+            keys: None,
+        },
+    };
+    success(
+        &collect(driver.run_turn(req).await.unwrap(), None).await,
+        Some("s"),
+    );
+}
+
+#[tokio::test]
+async fn connection_env_reaches_the_process_and_disallowed_keys_do_not() {
+    let dir = tempfile::tempdir().unwrap();
+    let binary = script(
+        dir.path(),
+        r#"
+assert os.environ['CLAUDE_CODE_SUBAGENT_MODEL']=='kimi-k3[1m]'
+assert os.environ['ANTHROPIC_API_KEY']==''
+assert os.environ['ANTHROPIC_AUTH_TOKEN']=='key'
+assert 'NODE_OPTIONS' not in os.environ
+v=read();emit({'type':'control_response','response':{'subtype':'success','request_id':v['request_id']}})
+read()
+emit({'type':'assistant','message':{'content':[{'type':'text','text':'final'}]}})
+emit({'type':'result','is_error':False,'session_id':'s'})
+"#,
+    );
+    let mut req = request();
+    req.resolved_secret = Some("key".into());
+    let driver = ClaudeDriver {
+        binary,
+        env: [
+            (
+                "CLAUDE_CODE_SUBAGENT_MODEL".to_string(),
+                "kimi-k3[1m]".to_string(),
+            ),
+            ("NODE_OPTIONS".to_string(), "--inspect".to_string()),
+        ]
+        .into(),
+        auth: AuthConfig::ApiKey {
+            secret: None,
+            env: None,
+            base_url: Some("https://api.moonshot.ai/anthropic".into()),
+            keys: None,
         },
     };
     success(
@@ -139,6 +190,7 @@ emit({'type':'result','is_error':False,'session_id':'s'})
     )));
     let driver = ClaudeDriver {
         binary,
+        env: Default::default(),
         auth: AuthConfig::Subscription {
             config_dir: None,
             home: None,
@@ -164,6 +216,7 @@ read();emit({'type':'result','is_error':True,'subtype':'error_rate_limit','error
     );
     let driver = ClaudeDriver {
         binary,
+        env: Default::default(),
         auth: AuthConfig::Subscription {
             config_dir: None,
             home: None,
@@ -193,6 +246,7 @@ emit({'type':'result','is_error':False,'session_id':'s'})
     let events = collect(
         ClaudeDriver {
             binary,
+            env: Default::default(),
             auth: AuthConfig::Subscription {
                 config_dir: None,
                 home: None,
@@ -230,6 +284,7 @@ emit({'type':'assistant','parent_tool_use_id':'agent','message':{'usage':{'input
     let binary = script(dir.path(), &body);
     let driver = ClaudeDriver {
         binary,
+        env: Default::default(),
         auth: AuthConfig::Subscription {
             config_dir: None,
             home: None,
@@ -332,6 +387,7 @@ emit({'type':'result','is_error':False,'session_id':'s'})
     );
     let driver = ClaudeDriver {
         binary,
+        env: Default::default(),
         auth: AuthConfig::Subscription {
             config_dir: None,
             home: None,
@@ -381,6 +437,7 @@ emit({'type':'result','session_id':'s','is_error':False})
     );
     let driver = ClaudeDriver {
         binary,
+        env: Default::default(),
         auth: AuthConfig::Subscription {
             config_dir: None,
             home: None,
@@ -446,6 +503,7 @@ emit({'type':'result','session_id':'forked','is_error':False})
         );
         let driver = ClaudeDriver {
             binary,
+            env: Default::default(),
             auth: AuthConfig::Subscription {
                 home: None,
                 config_dir: None,

@@ -103,6 +103,8 @@ fn combo_candidates(models: &[&str]) -> Vec<ComboCandidate> {
         .map(|model| ComboCandidate {
             model: (*model).into(),
             effort: None,
+            connection: None,
+            key: None,
         })
         .collect()
 }
@@ -132,6 +134,7 @@ fn config() -> ConfigV2 {
             provider: None,
             data_policy: DataPolicy::NoTraining,
             show_quota: false,
+            env: Default::default(),
         },
     );
     for (name, model) in [("fast", "ok"), ("primary", "limited"), ("hang", "hang")] {
@@ -2398,6 +2401,7 @@ async fn offline_child_returns_503_and_preserves_pool_capacity_failover_policy()
                 provider: None,
                 data_policy: DataPolicy::NoTraining,
                 show_quota: false,
+                env: Default::default(),
             },
         );
         config.places.insert(

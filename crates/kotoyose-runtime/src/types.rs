@@ -124,7 +124,9 @@ impl RuntimeDispatcher {
         req.isolated |= connection.on == kotoyose_domain::Placement::Isolated;
         let driver: Box<dyn AgentDriver> = match connection.driver {
             Driver::Openai => Box::new(OpenAiDriver::new(connection.auth.clone())),
-            Driver::Claude => Box::new(ClaudeDriver::new(connection.auth.clone())),
+            Driver::Claude => Box::new(
+                ClaudeDriver::new(connection.auth.clone()).with_env(connection.env.clone()),
+            ),
             Driver::Codex => Box::new(CodexDriver::new(connection.auth.clone())),
             Driver::Acp => {
                 let provider = connection.provider.as_deref().unwrap_or_default();

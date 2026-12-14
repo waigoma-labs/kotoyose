@@ -65,6 +65,7 @@ fn config() -> ConfigV2 {
             provider: None,
             data_policy: DataPolicy::NoTraining,
             show_quota: false,
+            env: Default::default(),
         },
     );
     for model in ["claude/ask-a", "claude/ask-b"] {
@@ -88,6 +89,8 @@ fn config() -> ConfigV2 {
                 .map(|model| ComboCandidate {
                     model: model.into(),
                     effort: None,
+                    connection: None,
+                    key: None,
                 })
                 .into(),
             description: None,

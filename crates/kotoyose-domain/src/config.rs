@@ -90,11 +90,37 @@ pub enum AuthConfig {
         env: Option<String>,
         #[serde(default)]
         base_url: Option<String>,
+        /// 複数キー。並べた順に使う。`secret` / `env` とは同時に書けず、空配列も不可。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        keys: Option<Vec<ApiKeyEntry>>,
     },
     LocalLlm {
         base_url: String,
     },
 }
+
+/// 複数キー接続の 1 本。`secret` (Secret 名) か `env` (環境変数名) のどちらか 1 つを持つ。
+#[derive(Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct ApiKeyEntry {
+    /// 接続の中で一意。combo の候補と画面で参照する。
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub secret: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub env: Option<String>,
+}
+
+impl std::fmt::Debug for ApiKeyEntry {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ApiKeyEntry")
+            .field("name", &self.name)
+            .finish_non_exhaustive()
+    }
+}
+
+/// 1 本だけの接続を、キーの名前に使う既定の名前。
+pub const DEFAULT_KEY_NAME: &str = "default";
 
 /// 接続の認証の種類。モデルの接続選択の表示に使う (秘密は含まない)。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
@@ -112,6 +138,33 @@ impl AuthConfig {
             Self::ApiKey { .. } => AuthKind::ApiKey,
             Self::LocalLlm { .. } => AuthKind::Other,
         }
+    }
+
+    /// API キー接続のキーの列。`keys` があればその順、1 本の接続は名前 `default` の 1 本として返す。
+    /// API キー以外、または `secret` も `env` もない接続は空。
+    pub fn key_entries(&self) -> Vec<ApiKeyEntry> {
+        let Self::ApiKey {
+            secret, env, keys, ..
+        } = self
+        else {
+            return Vec::new();
+        };
+        if let Some(keys) = keys {
+            return keys.clone();
+        }
+        if secret.is_none() && env.is_none() {
+            return Vec::new();
+        }
+        vec![ApiKeyEntry {
+            name: DEFAULT_KEY_NAME.into(),
+            secret: secret.clone(),
+            env: env.clone(),
+        }]
+    }
+
+    /// `keys` で複数キーを宣言した接続か。
+    pub fn has_key_list(&self) -> bool {
+        matches!(self, Self::ApiKey { keys: Some(_), .. })
     }
 }
 
@@ -220,6 +273,9 @@ pub struct Connection {
     pub data_policy: DataPolicy,
     #[serde(default = "yes")]
     pub show_quota: bool,
+    /// claude driver の API キー接続だけが持てる追加の環境変数 (許可リストのキーのみ)。
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub env: BTreeMap<String, String>,
 }
 #[derive(Debug, Default, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(remote = "Self", default, deny_unknown_fields)]
@@ -288,6 +344,12 @@ pub struct ComboCandidate {
     pub model: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub effort: Option<String>,
+    /// 実行する接続。省略時は場所からの自動解決。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub connection: Option<String>,
+    /// 使うキーの名前。`connection` と一緒にだけ書け、その接続の `keys` の名前であること。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key: Option<String>,
 }
 #[derive(Debug, Default, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(default, deny_unknown_fields)]

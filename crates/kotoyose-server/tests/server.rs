@@ -103,6 +103,7 @@ fn fixture() -> ConfigV2 {
             provider: None,
             data_policy: DataPolicy::NoTraining,
             show_quota: true,
+            env: Default::default(),
         },
     );
     config.aliases.insert(
@@ -144,6 +145,8 @@ fn fixture() -> ConfigV2 {
                 .map(|model| kotoyose_domain::ComboCandidate {
                     model: model.into(),
                     effort: None,
+                    connection: None,
+                    key: None,
                 })
                 .into(),
             ..Pool::default()
@@ -1340,6 +1343,7 @@ async fn deleting_a_pinned_connection_unpins_models_in_the_same_write() {
                 provider: None,
                 data_policy: DataPolicy::NoTraining,
                 show_quota: true,
+                env: Default::default(),
             },
         );
     }

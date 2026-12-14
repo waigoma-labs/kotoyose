@@ -59,6 +59,10 @@ pub(crate) fn connection_view(config: &ConfigV2, id: &str, conn: &Connection) ->
     {
         view["secret"] = json!(secret);
     }
+    // auth の `env` (環境変数名) と同名になるので、claude driver の追加 env は別名で出す。
+    if !conn.env.is_empty() {
+        view["claude_env"] = json!(conn.env);
+    }
     view["id"] = json!(id);
     view["provider"] = json!(provider(conn));
     view["profile"] = json!(conn.provider);
@@ -464,6 +468,7 @@ async fn live_state(state: &AppState, id: &str, conn: &Connection, on: &Placemen
             secret,
             env,
             base_url,
+            ..
         } => {
             let Some(key) = resolve_secret(state, secret.as_deref(), env.as_deref()).await else {
                 return json!({"auth":"unknown","cli_version":null,"quota":[]});
@@ -703,6 +708,13 @@ pub async fn connections(
         probed_rows(&state).await
     })
 }
+/// 同梱の API キー接続プリセットと、claude driver の env の許可リストを返す (Admin のみ)。
+pub async fn presets(_admin: RequireAdmin) -> Json<Value> {
+    Json(json!({
+        "presets": kotoyose_domain::api_presets(),
+        "claude_env_allowlist": kotoyose_domain::claude_env_allowlist(),
+    }))
+}
 /// Admin + CSRF でキャッシュを無効化し、秘密値を含まない状態を返す。
 pub async fn probe(
     _admin: RequireAdmin,
@@ -754,7 +766,7 @@ fn parse_connection(mut body: Value) -> Result<Connection, AppError> {
                 json!({"kind":"subscription","config_dir":body["config_dir"],"home":body["home"]})
             }
             Some("api_key") => {
-                json!({"kind":"api_key","secret":body["secret"],"env":body["env"],"base_url":body["base_url"]})
+                json!({"kind":"api_key","secret":body["secret"],"env":body["env"],"base_url":body["base_url"],"keys":body["keys"]})
             }
             Some("endpoint" | "local_llm") => {
                 json!({"kind":"local_llm","base_url":body.get("base_url").or(body.get("endpoint")).cloned().unwrap_or(Value::Null)})
@@ -766,7 +778,7 @@ fn parse_connection(mut body: Value) -> Result<Connection, AppError> {
                 ));
             }
         };
-        body = json!({"driver":driver,"provider":p,"auth":auth,"on":body.get("on").cloned().unwrap_or(json!("local")),"data_policy":body.get("data_policy").cloned().unwrap_or(json!("no_training")),"show_quota":body.get("show_quota").cloned().unwrap_or(json!(true))});
+        body = json!({"driver":driver,"provider":p,"auth":auth,"on":body.get("on").cloned().unwrap_or(json!("local")),"data_policy":body.get("data_policy").cloned().unwrap_or(json!("no_training")),"show_quota":body.get("show_quota").cloned().unwrap_or(json!(true)),"env":body.get("claude_env").filter(|v| v.is_object()).cloned().unwrap_or(json!({}))});
     }
     serde_json::from_value(body)
         .map_err(|_| AppError::new(StatusCode::UNPROCESSABLE_ENTITY, "invalid connection"))
