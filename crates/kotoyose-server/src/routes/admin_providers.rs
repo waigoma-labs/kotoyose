@@ -747,6 +747,15 @@ pub async fn probe(
 }
 
 fn parse_connection(mut body: Value) -> Result<Connection, AppError> {
+    if body
+        .get("claude_env")
+        .is_some_and(|v| !v.is_null() && !v.is_object())
+    {
+        return Err(AppError::new(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "claude_env must be an object",
+        ));
+    }
     if body.get("on").is_some_and(Value::is_null) {
         body.as_object_mut()
             .expect("on requires an object")

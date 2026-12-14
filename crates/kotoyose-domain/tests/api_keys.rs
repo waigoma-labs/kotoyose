@@ -45,6 +45,8 @@ fn invalid_key_lists_fail() {
         "      keys:\n        - {name: a}\n",
         "      keys:\n        - {name: a, secret: x, env: Y}\n",
         "      keys:\n        - {name: a, secret: x, other: 1}\n",
+        "      keys:\n        - {name: a, secret: 'a/b'}\n",
+        "      keys:\n        - {name: a, env: '  '}\n",
     ] {
         assert!(parse(extra).is_err(), "{extra}");
     }

@@ -1321,6 +1321,7 @@ async fn connection_api_accepts_keys_and_env_and_rejects_invalid_with_422() {
     );
     for bad in [
         json!({"driver":"openai","provider":"x","auth":{"kind":"api_key","keys":[]}}),
+        json!({"provider":"openrouter","kind":"api_key","secret":"a","claude_env":"nope"}),
         json!({"driver":"openai","provider":"x","auth":{"kind":"api_key","secret":"a","keys":[{"name":"a","secret":"b"}]}}),
         json!({"driver":"claude","provider":"x","auth":{"kind":"api_key","secret":"a"},"env":{"NODE_OPTIONS":"--x"}}),
         json!({"driver":"openai","provider":"x","auth":{"kind":"api_key","secret":"a"},"env":{"API_TIMEOUT_MS":"1"}}),

@@ -48,6 +48,20 @@ fn validate_api_keys(connection: &Connection) -> Result<(), DomainError> {
                     "each api_key key needs exactly one of secret or env",
                 ));
             }
+            if key
+                .secret
+                .as_deref()
+                .is_some_and(|name| !valid_secret_name(name))
+            {
+                return Err(invalid("api_key key secret must be a valid secret name"));
+            }
+            if key
+                .env
+                .as_deref()
+                .is_some_and(|name| name.trim().is_empty())
+            {
+                return Err(invalid("api_key key env cannot be empty"));
+            }
         }
     }
     if !connection.env.is_empty() {
