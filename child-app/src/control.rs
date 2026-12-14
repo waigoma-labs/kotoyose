@@ -86,6 +86,12 @@ impl Control {
         self.changes.subscribe()
     }
 
+    /// Record the version the host reported; None for hosts that do not send one.
+    pub fn host_version(&self, version: Option<String>) {
+        self.status.lock().expect("desktop status").host_version = version;
+        (self.wake)();
+    }
+
     pub fn connection(&self, home: &Path, connection: Connection, error: Option<String>) {
         let host = matches!(
             connection,
@@ -97,8 +103,9 @@ impl Control {
         if error.is_some() || connection == Connection::Connected {
             status.error = error;
         }
-        status.host_version =
-            (connection == Connection::Connected).then(|| crate::VERSION.to_owned());
+        if connection != Connection::Connected {
+            status.host_version = None;
+        }
         if let Some(host) = host {
             status.host = host;
         }
@@ -167,4 +174,23 @@ pub fn current(changes: &mut Option<watch::Receiver<Changes>>) -> Changes {
         .as_mut()
         .map(|changes| *changes.borrow_and_update())
         .unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn host_version_is_recorded_cleared_and_never_the_childs_own() {
+        let control = Control::new(|| {});
+        let home = std::path::Path::new("/nonexistent-kotoyose-home");
+        control.connection(home, Connection::Connected, None);
+        assert_eq!(control.status().host_version, None);
+        control.host_version(Some("2.5.0".into()));
+        assert_eq!(control.status().host_version.as_deref(), Some("2.5.0"));
+        control.connection(home, Connection::Waiting, None);
+        assert_eq!(control.status().host_version, None);
+        control.connection(home, Connection::Connected, None);
+        assert_eq!(control.status().host_version, None);
+    }
 }

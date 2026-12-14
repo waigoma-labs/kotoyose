@@ -305,7 +305,7 @@ async fn connection(
         name: name.clone(),
         state: state.clone(),
     };
-    send(&mut ws, 0, "hello_ok", &json!({"generation":record["generation"].as_u64().unwrap_or(1),"heartbeat_interval":HEARTBEAT.as_secs(),"protocol_version":PROTOCOL_VERSION,"host_fingerprint":registry.host_fingerprint,"features":[]})).await?;
+    send(&mut ws, 0, "hello_ok", &json!({"generation":record["generation"].as_u64().unwrap_or(1),"heartbeat_interval":HEARTBEAT.as_secs(),"protocol_version":PROTOCOL_VERSION,"host_fingerprint":registry.host_fingerprint,"host_version":env!("CARGO_PKG_VERSION"),"features":[]})).await?;
     if features.iter().any(|f| f == "provider-data/1") {
         let payload = {
             let rows = state.declarations.read().await;

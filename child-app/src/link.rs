@@ -508,7 +508,20 @@ pub(crate) async fn hello_frame(
     Frame::try_new(0, "hello", body)
 }
 
-pub async fn hello(host: &Host, identity: Identity, hello: Frame) -> Result<(Socket, Duration)> {
+/// The version the host reports in hello_ok; absent from older hosts.
+fn host_version(payload: &serde_json::Value) -> Option<String> {
+    payload["host_version"]
+        .as_str()
+        .map(str::trim)
+        .filter(|version| !version.is_empty() && version.len() <= 64)
+        .map(str::to_owned)
+}
+
+pub async fn hello(
+    host: &Host,
+    identity: Identity,
+    hello: Frame,
+) -> Result<(Socket, Duration, Option<String>)> {
     let hint = identity.validity_hint(time::OffsetDateTime::now_utc().unix_timestamp());
     let (mut ws, _) = connect(&host.address, &host.fingerprint, Some(&identity))
         .await
@@ -536,11 +549,23 @@ pub async fn hello(host: &Host, identity: Identity, hello: Frame) -> Result<(Soc
                     .is_some()
         })
         .ok_or_else(|| anyhow!("invalid host heartbeat interval"))?;
-    Ok((ws, interval))
+    Ok((ws, interval, host_version(&payload)))
 }
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn host_version_is_read_from_hello_ok_and_absent_for_old_hosts() {
+        use serde_json::json;
+        assert_eq!(
+            super::host_version(&json!({"host_version":"2.5.0"})).as_deref(),
+            Some("2.5.0")
+        );
+        assert_eq!(super::host_version(&json!({"generation":1})), None);
+        assert_eq!(super::host_version(&json!({"host_version":" "})), None);
+        assert_eq!(super::host_version(&json!({"host_version":7})), None);
+    }
+
     #[test]
     fn native_hello_features_match_platform_and_update_support() {
         for platform in ["linux-x64", "linux-arm64", "windows-x64", "macos-arm64"] {

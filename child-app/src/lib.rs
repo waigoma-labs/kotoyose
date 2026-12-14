@@ -156,16 +156,17 @@ async fn run(
             let hello = link::hello_frame(home, &host.fingerprint, relay.into())
                 .await
                 .map_err(link::invalid_state)?;
-            let (ws, interval) = link::hello(&host, identity, hello).await?;
-            Ok(((ws, host.fingerprint), interval, idle))
+            let (ws, interval, host_version) = link::hello(&host, identity, hello).await?;
+            Ok(((ws, host.fingerprint), interval, idle, host_version))
         };
         let Some(connected) = until_stopped(stopping, registration).await else {
             return Ok(None);
         };
         let failure = match connected {
-            Ok((ws, interval, idle)) => {
+            Ok((ws, interval, idle, host_version)) => {
                 tracing::info!("connected to host");
                 monitor.connection(home, Connection::Connected, None);
+                monitor.host_version(host_version);
                 let ended = session::run(
                     ws,
                     stopping,

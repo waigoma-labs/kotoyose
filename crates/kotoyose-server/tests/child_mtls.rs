@@ -172,6 +172,7 @@ async fn enrolled_child_dispatches_turn_over_mtls_and_preserves_registry() {
     let welcome = hello(&mut ws).await;
     assert_eq!(welcome.kind, "hello_ok");
     assert_eq!(welcome.payload["generation"], 7);
+    assert_eq!(welcome.payload["host_version"], env!("CARGO_PKG_VERSION"));
     assert_eq!(host.state.child_hub.names(), ["win"]);
     let request = serde_json::from_value(json!({"alias":"remote","prompt":"hi"})).unwrap();
     let mut events = host
