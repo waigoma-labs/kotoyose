@@ -10,7 +10,8 @@ use axum::http::{StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
 use chrono::{DateTime, Utc};
 use kotoyose_storage::{
-    HourlyBucket, InteractionRecord, SessionScope, SessionSelection, SessionSubagents,
+    HistoryKind, HistorySource, HourlyBucket, InteractionRecord, SessionListFilter,
+    SessionListQuery as StorageQuery, SessionScope, SessionSelection, SessionSubagents,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -26,6 +27,74 @@ pub(crate) struct SessionListQuery {
     q: Option<String>,
     #[serde(default)]
     include_subagents: bool,
+}
+
+/// 管理用一覧の絞り込み。auto_owners / auto_aliases はカンマ区切り。
+#[derive(Debug, Deserialize)]
+pub(crate) struct AdminSessionListQuery {
+    limit: Option<usize>,
+    offset: Option<usize>,
+    q: Option<String>,
+    #[serde(default)]
+    include_subagents: bool,
+    kind: Option<String>,
+    source: Option<String>,
+    child: Option<String>,
+    auto_owners: Option<String>,
+    auto_aliases: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub(crate) struct FacetQuery {
+    #[serde(default)]
+    include_subagents: bool,
+}
+
+impl AdminSessionListQuery {
+    fn filter(&self) -> Result<SessionListFilter, AppError> {
+        let unknown = |name: &str, value: &str| {
+            AppError::new(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                format!("unknown {name}: {value}"),
+            )
+        };
+        let kind = match self.kind.as_deref().map(str::trim) {
+            None | Some("" | "all") => HistoryKind::All,
+            Some("mine") => HistoryKind::Mine,
+            Some("auto") => HistoryKind::Auto,
+            Some(other) => return Err(unknown("kind", other)),
+        };
+        let source = match self.source.as_deref().map(str::trim) {
+            None | Some("" | "all") => HistorySource::All,
+            Some("kotoyose") => HistorySource::Kotoyose,
+            Some(tool @ ("claude" | "codex" | "cursor" | "grok")) => {
+                HistorySource::Tool(tool.into())
+            }
+            Some(other) => return Err(unknown("source", other)),
+        };
+        Ok(SessionListFilter {
+            kind,
+            auto_owners: csv(self.auto_owners.as_deref()),
+            auto_aliases: csv(self.auto_aliases.as_deref()),
+            source,
+            child: self
+                .child
+                .as_deref()
+                .map(str::trim)
+                .filter(|child| !child.is_empty())
+                .map(str::to_owned),
+        })
+    }
+}
+
+fn csv(value: Option<&str>) -> Vec<String> {
+    value
+        .unwrap_or_default()
+        .split(',')
+        .map(str::trim)
+        .filter(|item| !item.is_empty())
+        .map(str::to_owned)
+        .collect()
 }
 
 #[derive(Debug, Deserialize)]
@@ -107,17 +176,18 @@ pub async fn list_client_sessions(
     Query(query): Query<SessionListQuery>,
 ) -> Result<Json<Value>, AppError> {
     let (limit, offset) = page(query.limit, query.offset, 50, 200)?;
-    let items = state
+    let page = state
         .sessions
-        .list_sessions(
-            usize::MAX,
-            0,
-            needle(query.q.as_deref()),
-            query.include_subagents,
-            Some(principal.key.name.as_str()),
-        )
+        .list_session_page(&StorageQuery {
+            limit,
+            offset,
+            q: needle(query.q.as_deref()),
+            include_subagents: query.include_subagents,
+            owner: Some(principal.key.name.as_str()),
+            filter: SessionListFilter::default(),
+        })
         .await?;
-    Ok(Json(page_value(items, limit, offset)))
+    Ok(Json(page_value(page.items, page.total, limit, offset)))
 }
 
 pub async fn export_sessions(
@@ -221,26 +291,30 @@ pub async fn client_session_detail(
 pub async fn list_admin_sessions(
     _admin: RequireAdmin,
     State(state): State<Arc<AppState>>,
-    Query(query): Query<SessionListQuery>,
+    Query(query): Query<AdminSessionListQuery>,
 ) -> Result<Json<Value>, AppError> {
     let (limit, offset) = page(query.limit, query.offset, 50, 500)?;
-    let items = state
+    let filter = query.filter()?;
+    let listed = state
         .sessions
-        .list_sessions(
-            usize::MAX,
-            0,
-            needle(query.q.as_deref()),
-            query.include_subagents,
-            None,
-        )
+        .list_session_page(&StorageQuery {
+            limit,
+            offset,
+            q: needle(query.q.as_deref()),
+            include_subagents: query.include_subagents,
+            owner: None,
+            filter,
+        })
         .await?;
+    let total = listed.total;
     let mut live: HashMap<_, _> = state
         .turns
         .list(ADMIN_OWNER)
         .into_iter()
         .filter_map(|turn| live_status(turn.status).map(|status| (turn.conversation_key, status)))
         .collect();
-    let items = items
+    let items: Vec<_> = listed
+        .items
         .into_iter()
         .map(|summary| {
             // 一覧は新しい順なので、会話の最初の行だけに実行状態を付ける。
@@ -256,7 +330,21 @@ pub async fn list_admin_sessions(
             }
         })
         .collect();
-    Ok(Json(page_value(items, limit, offset)))
+    Ok(Json(page_value(items, total, limit, offset)))
+}
+
+/// 会話ごとの owner と model の件数。kind・source・検索語は見ない。
+pub async fn session_facets(
+    _admin: RequireAdmin,
+    State(state): State<Arc<AppState>>,
+    Query(query): Query<FacetQuery>,
+) -> Result<Json<kotoyose_storage::SessionFacets>, AppError> {
+    Ok(Json(
+        state
+            .sessions
+            .session_facets(query.include_subagents)
+            .await?,
+    ))
 }
 
 #[derive(Serialize)]
@@ -556,9 +644,12 @@ fn page(
     Ok((limit, offset))
 }
 
-fn page_value<T: serde::Serialize>(items: Vec<T>, limit: usize, offset: usize) -> Value {
-    let total = items.len();
-    let items: Vec<T> = items.into_iter().skip(offset).take(limit).collect();
+fn page_value<T: serde::Serialize>(
+    items: Vec<T>,
+    total: usize,
+    limit: usize,
+    offset: usize,
+) -> Value {
     json!({
         "items": items,
         "total": total,

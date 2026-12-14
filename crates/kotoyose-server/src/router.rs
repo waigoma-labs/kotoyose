@@ -46,6 +46,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
             admin_session().put(sessions::put_session_title),
         )
         .route("/admin/sessions", get(sessions::list_admin_sessions))
+        .route("/admin/session-facets", get(sessions::session_facets))
         .route("/admin/sessions/{*conversation_key}", admin_session())
         .route("/admin/interactions", get(sessions::list_interactions))
         .route(

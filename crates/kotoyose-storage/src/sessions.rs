@@ -20,6 +20,12 @@ mod session_completion;
 pub use session_completion::{RESTART_REASON, RuntimeCompletion};
 #[path = "session_groups.rs"]
 mod session_groups;
+#[path = "session_list.rs"]
+mod session_list;
+pub use session_list::{
+    FacetCount, HistoryKind, HistorySource, SessionFacets, SessionListFilter, SessionListQuery,
+    SessionPage,
+};
 #[path = "session_metrics.rs"]
 mod session_metrics;
 pub use session_groups::{SessionScope, SessionSelection, SessionSubagents};
@@ -596,78 +602,12 @@ impl SessionRepository {
         }
     }
     async fn summarize(&self, rows: &[InteractionRecord]) -> Result<SessionSummary> {
-        let first = &rows[0];
-        let last = &rows[rows.len() - 1];
-        let key = first.conversation_key.clone().unwrap_or_default();
+        let key = rows[0].conversation_key.clone().unwrap_or_default();
         let custom = self.get_session_title(&key).await?;
         let project = self.get_session_settings(&key).await?.project;
-        let native = rows.iter().rev().find_map(|r| {
-            r.metadata
-                .get("session_title")
-                .and_then(Value::as_str)
-                .filter(|s| !s.trim().is_empty())
-                .map(str::to_owned)
-        });
-        let prompt = rows.iter().find_map(|r| {
-            r.prompt
-                .lines()
-                .find(|s| !s.trim().is_empty())
-                .map(|s| s.trim().chars().take(120).collect())
-        });
-        let delegation = rows
-            .iter()
-            .rev()
-            .find(|row| !SessionSubagents::Exclude.includes(row))
-            .map(|row| {
-                let parent_field = |key: &str| {
-                    row.metadata[key]
-                        .as_str()
-                        .filter(|value| !value.is_empty())
-                        .map(str::to_owned)
-                };
-                SessionDelegation {
-                    parent_conversation_key: parent_field("parent_conversation_key"),
-                    parent_turn_id: parent_field("parent_turn_id"),
-                }
-            });
-        // 行は received_at・id の昇順で渡るが、先頭は時刻と id で明示的に選ぶ。
-        let origin = rows
-            .iter()
-            .min_by_key(|row| (row.received_at, row.id))
-            .unwrap_or(first);
-        let mut owners: Vec<String> = rows
-            .iter()
-            .filter_map(|row| row.api_key_name.clone())
-            .collect();
-        owners.sort();
-        owners.dedup();
-        Ok(SessionSummary {
-            conversation_key: key,
-            runtime_session_id: first.runtime().map(str::to_owned),
-            provider: rows.iter().rev().find_map(|row| row.provider.clone()),
-            model: last.model.clone(),
-            title: custom.clone().or(native).or(prompt),
-            custom_title: custom,
-            turn_count: rows.len(),
-            first_seen_at: first.received_at,
-            last_seen_at: last.received_at,
-            total_tokens_in: rows
-                .iter()
-                .map(|r| i64::from(r.tokens_in.unwrap_or(0)))
-                .sum(),
-            total_tokens_out: rows
-                .iter()
-                .map(|r| i64::from(r.tokens_out.unwrap_or(0)))
-                .sum(),
-            project,
-            delegation,
-            origin_owner: origin.api_key_name.clone(),
-            origin_source: origin.source.clone(),
-            origin_by_tool: origin.metadata["import_by_tool"].as_bool(),
-            owners,
-        })
+        Ok(session_list::summarize_rows(rows, custom, project))
     }
-    /// キー指定時は集計・検索の両方をそのキーだけに限定する。None は管理用の全件一覧。
+    /// 既定の絞り込みで会話を新しい順に返す。None は管理用の全件一覧。
     pub async fn list_sessions(
         &self,
         limit: usize,
@@ -676,39 +616,18 @@ impl SessionRepository {
         include_subagents: bool,
         api_key_name: Option<&str>,
     ) -> Result<Vec<SessionSummary>> {
-        let subagents = if include_subagents {
-            SessionSubagents::Include
-        } else {
-            SessionSubagents::Exclude
-        };
-        let rows = self.records().await?.into_iter().filter(|row| {
-            row.deleted_at.is_none()
-                && api_key_name.is_none_or(|owner| row.api_key_name.as_deref() == Some(owner))
-                && subagents.includes(row)
-        });
-        let needle = q.unwrap_or("").trim().to_lowercase();
-        let mut summaries = vec![];
-        for ((_, provider, runtime), rows) in session_groups::group_sessions(rows) {
-            let mut summary = self.summarize(&rows).await?;
-            summary.runtime_session_id = runtime;
-            summary.provider = provider;
-            if needle.is_empty()
-                || serde_json::to_string(&summary)?
-                    .to_lowercase()
-                    .contains(&needle)
-                || rows
-                    .iter()
-                    .any(|r| r.prompt.to_lowercase().contains(&needle))
-            {
-                summaries.push(summary);
-            }
-        }
-        summaries.sort_by(|a, b| {
-            b.last_seen_at
-                .cmp(&a.last_seen_at)
-                .then(a.conversation_key.cmp(&b.conversation_key))
-        });
-        Ok(summaries.into_iter().skip(offset).take(limit).collect())
+        let q = q.map(str::trim).filter(|q| !q.is_empty());
+        Ok(self
+            .list_session_page(&SessionListQuery {
+                limit,
+                offset,
+                q,
+                include_subagents,
+                owner: api_key_name,
+                filter: SessionListFilter::default(),
+            })
+            .await?
+            .items)
     }
     /// scope=None は匿名キーの行だけを返す。タイトルは custom > native > 最初の prompt (120 文字)。
     pub async fn get_session_detail(
