@@ -143,3 +143,16 @@
   .key-row > .input:nth-child(3), .key-row > .ordered-moves { grid-column: auto; grid-row: auto; }
   .env-row > .btn { justify-self: start; }
 }
+
+/* Connection form: sections separated by a hairline with a small heading. */
+.form-sections { display: grid; gap: 0; }
+.form-section { display: grid; gap: 12px; padding-block: 16px; border-top: 1px solid var(--hairline); }
+.form-section.is-first { border-top: 0; padding-top: 0; }
+.form-section-title {
+  margin: 0;
+  color: var(--text-3);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}

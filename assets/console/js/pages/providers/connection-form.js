@@ -113,23 +113,45 @@ export function connectionForm(conn, { secrets, connections, refresh, defaultPro
   };
   placement.addEventListener("change", syncPathPickers);
   syncPathPickers();
-  const rows = propertyRows([
-    ...(isNew ? [{ label: "Connection ID", control: id }] : []),
-    { label: "Driver", control: driver },
-    { label: "Provider declaration", control: profile },
-    { label: "Machine", control: placement },
-    { label: "Authentication", control: kind },
-    { label: "Preset", control: preset, hint: presetNote },
-    ...pathFields,
-    { label: "Keys", control: keyMode },
-    { label: "Secret name", control: secret, hint: el("a", { href: "#/settings/secrets" }, "Manage Secrets") },
-    { label: "Environment variable", control: env },
-    { label: "Key list", control: keys.node },
-    { label: "Base URL", control: baseUrl },
-    { label: "Claude Code environment", control: claudeEnv.node },
-    { label: "Data policy", control: dataPolicy },
-    { label: "Dashboard", control: el("label", { class: "check" }, showQuota, "Show quota on Dashboard") },
-  ]);
+  const presetRow = { label: "Preset", control: preset, hint: presetNote };
+  const sections = [
+    ...(isNew ? [{ title: "Preset", rows: [presetRow] }] : []),
+    { title: "Connection", rows: [
+      ...(isNew ? [{ label: "Connection ID", control: id }] : []),
+      { label: "Driver", control: driver },
+      { label: "Provider declaration", control: profile },
+      { label: "Machine", control: placement },
+    ] },
+    { title: "Authentication", rows: [
+      { label: "Authentication", control: kind },
+      ...pathFields,
+      { label: "Keys", control: keyMode },
+      { label: "Secret name", control: secret, hint: el("a", { href: "#/settings/secrets" }, "Manage Secrets") },
+      { label: "Environment variable", control: env },
+      { label: "Key list", control: keys.node },
+      { label: "Base URL", control: baseUrl },
+    ] },
+    { title: "Claude Code environment", rows: [{ label: "Claude Code environment", control: claudeEnv.node }] },
+    { title: "Options", rows: [
+      { label: "Data policy", control: dataPolicy },
+      { label: "Dashboard", control: el("label", { class: "check" }, showQuota, "Show quota on Dashboard") },
+    ] },
+  ].map(({ title, rows: items }) => {
+    const grid = propertyRows(items);
+    const heading = el("h3", { class: "form-section-title" }, title);
+    return { grid, node: el("section", { class: "form-section" }, heading, grid), controls: items.map((item) => item.control) };
+  });
+  const rows = el("div", { class: "form-sections" }, sections.map((section) => section.node));
+  rows.setRowHidden = (control, hidden) => {
+    const section = sections.find((item) => item.controls.includes(control));
+    if (!section) return; // 既存接続には Preset 行がない。
+    section.grid.setRowHidden(control, hidden);
+    // 行がすべて隠れたセクションは見出しごと隠し、先頭の可視セクションだけ区切り線を外す。
+    for (const item of sections) {
+      item.node.hidden = ![...item.grid.querySelectorAll(".prop-value")].some((cell) => !cell.hidden);
+    }
+    sections.filter((item) => !item.node.hidden).forEach((item, index) => item.node.classList.toggle("is-first", index === 0));
+  };
   let presetCount = 0;
   const sync = () => {
     pathFields.forEach(({ control }) => rows.setRowHidden(control, kind.value !== "subscription"));
