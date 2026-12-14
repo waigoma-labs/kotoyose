@@ -1111,3 +1111,125 @@ async fn an_unreadable_editor_database_is_reported_as_a_scan_error() {
         "~/.config/Cursor/User/globalStorage/state.vscdb"
     );
 }
+
+fn editor_chat(db: &kotoyose_storage::testing::EditorDb, id: &str, updated: i64, data: Value) {
+    let mut data = data;
+    data["createdAt"] = json!(updated - 2_000);
+    data["lastUpdatedAt"] = json!(updated);
+    db.composer(id, data);
+    db.header(id, updated - 2_000, Some(updated), false);
+    db.bubble(
+        id,
+        "u",
+        1,
+        &format!("q {id}"),
+        Some(&editor_iso(updated - 1_000)),
+        json!({}),
+    );
+}
+
+#[tokio::test]
+async fn composers_still_being_written_are_left_unread_unremembered_and_counted_as_remaining() {
+    let h = harness();
+    let db = write_editor(&h);
+    let now = chrono::Utc::now().timestamp_millis();
+    // 10 秒前に更新 (窓の中)、古いが header が生成中、古いが composerData が生成中。
+    editor_chat(&db, "fresh", now - 10_000, json!({}));
+    editor_chat(&db, "gen-header", EDITOR_BASE, json!({}));
+    db.header_value("gen-header", &json!({"status":"generating"}));
+    editor_chat(&db, "gen-data", EDITOR_BASE, json!({"status":"generating"}));
+    let body = json!({"source_kind":"cursor-editor"});
+    let (_, page) = call(&h.app, "/admin/imports/collect", body.clone()).await;
+    // 落ち着いた 3 つだけが読まれ、3 つは残りとして数える。
+    assert_eq!(
+        (
+            page["files_processed"].clone(),
+            page["imported"].clone(),
+            page["files_remaining"].clone()
+        ),
+        (json!(3), json!(3), json!(3))
+    );
+    for id in ["fresh", "gen-header", "gen-data"] {
+        assert!(
+            h.state
+                .sessions
+                .get_session_detail(&format!("host:cursor-editor:{id}"), None, None, None)
+                .await
+                .unwrap()
+                .is_none(),
+            "{id}"
+        );
+    }
+    // 記録されていないので、次の収集でも同じく残りとして数える。
+    let (_, again) = call(&h.app, "/admin/imports/collect", body.clone()).await;
+    assert_eq!(
+        (
+            again["files_processed"].clone(),
+            again["files_unchanged"].clone(),
+            again["files_remaining"].clone()
+        ),
+        (json!(0), json!(3), json!(3))
+    );
+    // 生成が終わった (status が completed) composer は、次に読まれる。
+    db.conn
+        .execute(
+            "UPDATE cursorDiskKV SET value=?1 WHERE key='composerData:gen-data'",
+            [json!({"createdAt":EDITOR_BASE-2_000,"lastUpdatedAt":EDITOR_BASE+1,"status":"completed"}).to_string().into_bytes()],
+        )
+        .unwrap();
+    db.conn
+        .execute(
+            "UPDATE composerHeaders SET lastUpdatedAt=?1 WHERE composerId='gen-data'",
+            [EDITOR_BASE + 1],
+        )
+        .unwrap();
+    let (_, done) = call(&h.app, "/admin/imports/collect", body).await;
+    assert_eq!(
+        (
+            done["files_processed"].clone(),
+            done["files_remaining"].clone()
+        ),
+        (json!(1), json!(2))
+    );
+}
+
+#[tokio::test]
+async fn a_composer_that_fails_to_parse_is_not_remembered_and_is_retried() {
+    let h = harness();
+    let db = write_editor(&h);
+    editor_chat(&db, "broken", EDITOR_BASE, json!({}));
+    db.conn
+        .execute(
+            "UPDATE cursorDiskKV SET value=?1 WHERE key='composerData:broken'",
+            [b"{ not json".to_vec()],
+        )
+        .unwrap();
+    let body = json!({"source_kind":"cursor-editor"});
+    let (_, first) = call(&h.app, "/admin/imports/collect", body.clone()).await;
+    assert_eq!(first["errors"].as_array().unwrap().len(), 1);
+    assert_eq!(first["imported"], 3);
+    let (_, second) = call(&h.app, "/admin/imports/collect", body.clone()).await;
+    // 読めた 3 つは変更なし。失敗した 1 つだけがもう一度読まれる。
+    assert_eq!(
+        (
+            second["files_processed"].clone(),
+            second["files_unchanged"].clone(),
+            second["errors"].as_array().unwrap().len()
+        ),
+        (json!(1), json!(3), 1)
+    );
+    // 直ったら取り込まれる。
+    db.conn
+        .execute(
+            "UPDATE cursorDiskKV SET value=?1 WHERE key='composerData:broken'",
+            [json!({"createdAt":EDITOR_BASE-2_000})
+                .to_string()
+                .into_bytes()],
+        )
+        .unwrap();
+    let (_, fixed) = call(&h.app, "/admin/imports/collect", body).await;
+    assert_eq!(
+        (fixed["imported"].clone(), fixed["errors"].clone()),
+        (json!(1), json!([]))
+    );
+}

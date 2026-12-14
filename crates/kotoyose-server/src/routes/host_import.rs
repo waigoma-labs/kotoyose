@@ -29,6 +29,9 @@ const MAX_FILES_CAP: usize = 500;
 /// フォルダ指定の取り込みで読むファイル数の上限。
 const FOLDER_MAX_FILES: usize = 2000;
 
+/// child 1 台分の取り込み済み指紋 (短い hash → (mtime ns, size))。
+type ChildFingerprints = HashMap<String, (u64, u64)>;
+
 /// 取り込み済みファイルの (更新時刻 ns, サイズ)。
 type Fingerprint = (u128, u64);
 
@@ -47,8 +50,20 @@ pub struct HostImports {
     /// 自分の実行かどうかの結果を、ページをまたいで短時間だけ使い回す。
     own: Mutex<HashMap<String, Instant>>,
     unreadable: Mutex<std::collections::HashSet<(String, PathBuf)>>,
+    /// child ごとの取り込み済み指紋 (短い hash → [mtime ns, size])。収集のたびに child へ送り、
+    /// 取り込みが成功した batch だけを記録する。
+    child_seen: Mutex<HashMap<String, ChildFingerprints>>,
     /// `import_home` を symlink 解決した値 (初回の取り込みで 1 度だけ決める)。
     canonical_home: OnceLock<PathBuf>,
+}
+
+/// child へ送る既知指紋の上限 (1 件約 60 byte。frame の上限 1 MiB に収める)。
+const CHILD_KNOWN_MAX: usize = 8000;
+
+/// 先頭 16 文字 (`sha256:` を除く)。child も同じ短い形を受け付ける。
+fn short_hash(hash: &str) -> String {
+    let hash = hash.strip_prefix("sha256:").unwrap_or(hash);
+    hash.get(..16).unwrap_or(hash).to_owned()
 }
 
 const OWN_CACHE_TTL: Duration = Duration::from_secs(120);
@@ -73,6 +88,46 @@ impl HostImports {
                         (Some(done), Some(wanted)) => wanted >= done,
                     }
             })
+    }
+
+    /// child の `known_files` に渡す表。
+    pub(crate) fn child_known(&self, child: &str) -> Value {
+        let seen = self.child_seen.lock().expect("child fingerprints");
+        let map: serde_json::Map<String, Value> = seen
+            .get(child)
+            .into_iter()
+            .flatten()
+            .take(CHILD_KNOWN_MAX)
+            .map(|(hash, (nanos, size))| (hash.clone(), json!([nanos, size])))
+            .collect();
+        Value::Object(map)
+    }
+
+    /// 取り込みに成功した収集の batch から、完全に送り終えた単位の指紋を記録する。
+    pub(crate) fn record_child(&self, child: &str, response: &Value) {
+        let mut done: HashMap<String, Option<(u64, u64)>> = HashMap::new();
+        for batch in response["batches"].as_array().into_iter().flatten() {
+            let (Some(hash), Some(nanos), Some(size)) = (
+                batch["source_path_hash"].as_str(),
+                batch["file_mtime_ns"].as_u64(),
+                batch["file_size"].as_u64(),
+            ) else {
+                continue;
+            };
+            let complete = batch["complete"].as_bool() == Some(true);
+            let entry = done.entry(short_hash(hash)).or_insert(Some((nanos, size)));
+            if !complete {
+                *entry = None;
+            }
+        }
+        let mut seen = self.child_seen.lock().expect("child fingerprints");
+        let table = seen.entry(child.to_owned()).or_default();
+        for (hash, fingerprint) in done {
+            match fingerprint {
+                Some(value) => table.insert(hash, value),
+                None => table.remove(&hash),
+            };
+        }
     }
 
     /// 自分の実行と分かった session id か。`false` はページをまたいで覚えない
@@ -179,6 +234,8 @@ struct Outcome {
     /// 旧パーサが 1970 年の時刻で作った行のうち、取り込み直すために消した数。
     replaced: usize,
     files_processed: usize,
+    /// 書き込み途中で読まず、記録もしなかった composer の数。
+    deferred: usize,
     errors: Vec<Value>,
 }
 
@@ -237,20 +294,35 @@ async fn ingest(
     for file in files {
         let (source, path) = (file.source, file.path.clone());
         let editor = file.editor.clone();
+        // `Ok(None)`: composerData の status がまだ確定していない composer (読まず、記録もしない)。
         let parsed = tokio::task::spawn_blocking(move || match editor {
-            Some((db, unit)) => cursor_editor::parse_composer(&db, &unit),
-            None => parse(source, &path),
+            Some((db, unit)) => {
+                let status = cursor_editor::composer_status(&db, &unit.id)?;
+                if cursor_editor::status_settled(status.as_deref()) {
+                    cursor_editor::parse_composer(&db, &unit).map(Some)
+                } else {
+                    Ok(None)
+                }
+            }
+            None => parse(source, &path).map(Some),
         })
         .await
         .map_err(|_| AppError::new(StatusCode::INTERNAL_SERVER_ERROR, "import task failed"))?;
+        if matches!(parsed, Ok(None)) {
+            outcome.deferred += 1;
+            continue;
+        }
         outcome.files_processed += 1;
         let turns = match parsed {
-            Ok(turns) => turns,
-            Err(_) => {
+            Ok(Some(turns)) => turns,
+            _ => {
                 outcome.errors.push(json!({"source":source,"file":display_path(home,&file.path),"message":"could not be read"}));
-                state
-                    .host_imports
-                    .remember(source, &file.path, file.fingerprint, since);
+                // Cursor エディタの composer は書き込み中に読めないことがあるので、記録せず次に読み直す。
+                if file.editor.is_none() {
+                    state
+                        .host_imports
+                        .remember(source, &file.path, file.fingerprint, since);
+                }
                 continue;
             }
         };
@@ -566,6 +638,9 @@ async fn collect_page(
     let since_ns = since.and_then(|s| s.timestamp_nanos_opt());
     let mut unchanged = 0;
     let mut changed = Vec::new();
+    // 更新から間もない・生成中の composer。読まず、記録もしないので、あとのページや次の収集で読む。
+    let mut deferred = 0;
+    let now_ms = Utc::now().timestamp_millis();
     for candidate in candidates {
         if state.host_imports.covers(
             candidate.source,
@@ -575,12 +650,21 @@ async fn collect_page(
         ) {
             unchanged += 1;
         } else if since_ns.is_none_or(|ns| candidate.fingerprint.0 as i128 >= ns as i128) {
-            changed.push(candidate);
+            if candidate
+                .editor
+                .as_ref()
+                .is_some_and(|(_, unit)| !unit.is_settled(now_ms))
+            {
+                deferred += 1;
+            } else {
+                changed.push(candidate);
+            }
         }
     }
-    let remaining = changed.len().saturating_sub(max_files);
+    let mut remaining = changed.len().saturating_sub(max_files) + deferred;
     changed.truncate(max_files);
     let mut outcome = ingest(state, home.as_deref(), changed, since).await?;
+    remaining += outcome.deferred;
     outcome.errors.extend(unreadable);
     let mut response = outcome_json(&outcome);
     response.insert("scan_errors".into(), json!(scan_errors));

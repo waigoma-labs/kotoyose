@@ -95,6 +95,16 @@ impl EditorDb {
         );
     }
 
+    /// `composerHeaders.value` (ヘッダーの JSON) を書く。
+    pub fn header_value(&self, id: &str, value: &serde_json::Value) {
+        self.conn
+            .execute(
+                "UPDATE composerHeaders SET value=?2 WHERE composerId=?1",
+                rusqlite::params![id, value.to_string().into_bytes()],
+            )
+            .unwrap();
+    }
+
     /// `bubbleId:<composer>:<bubble>`。`extra` の項目は bubble にそのまま足す。
     pub fn bubble(
         &self,

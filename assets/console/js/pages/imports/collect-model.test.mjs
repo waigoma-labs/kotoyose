@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { COLLECT_SOURCES, addPage, byToolText, collectBody, emptyTotals, errorLine, progressText, sinceFor, summaryText } from "./collect-model.js";
+import { COLLECT_SOURCES, childHasMore, childLeft, addPage, byToolText, collectBody, emptyTotals, errorLine, progressText, sinceFor, summaryText } from "./collect-model.js";
 
 const now = new Date("2026-12-14T00:00:00.000Z");
 
@@ -65,4 +65,16 @@ test("the Cursor editor is its own source, after Cursor, and is sent by name", (
   assert.deepEqual(values, ["all", "claude", "codex", "cursor", "cursor-editor", "grok"]);
   assert.equal(COLLECT_SOURCES.find((item) => item.value === "cursor-editor").label, "Cursor (editor)");
   assert.deepEqual(collectBody("cursor-editor", "all", now), { source_kind: "cursor-editor" });
+});
+
+test("a child Collect continues only while pages read something and the left-over count shrinks", () => {
+  const page = (left, scanned) => ({ result: { files_remaining: left, files_scanned: scanned } });
+  assert.equal(childLeft({ imported: 2 }), 0);
+  assert.equal(childLeft(page(5, 1)), 5);
+  assert.equal(childHasMore(null, page(5, 200)), true);
+  assert.equal(childHasMore(5, page(3, 200)), true);
+  assert.equal(childHasMore(3, page(3, 200)), false, "no shrink");
+  assert.equal(childHasMore(null, page(0, 200)), false, "nothing left");
+  assert.equal(childHasMore(null, page(4, 0)), false, "nothing read");
+  assert.equal(childHasMore(null, { imported: 2 }), false, "an old child reports no count");
 });

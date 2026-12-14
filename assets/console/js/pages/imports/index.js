@@ -6,6 +6,7 @@ import { card } from "../../components/card.js";
 import { listRow } from "../../components/list.js";
 import { pageHeader } from "../../components/page.js";
 import { emptyState, errorState, loadingState } from "../../components/states.js";
+import { MAX_PAGES, childHasMore, childLeft } from "./collect-model.js";
 import { hostCollectSection } from "./host-collect.js";
 import { hostPathImportSection } from "./host-path-import.js";
 import { failure, resultSummary, turns } from "./result-view.js";
@@ -14,21 +15,48 @@ function hostImportCard() {
   return card({ title: "This host", body: el("div", { class: "import-sections" }, hostCollectSection(), hostPathImportSection()) });
 }
 
-/** The child's row and, under it, the result of its last collection. */
+/** The child's row and, under it, the result of its last collection. A child reads a bounded number of files per call, so Collect repeats until it reports nothing left. */
 function childRows(child) {
   const result = el("div", { class: "row-detail" });
+  let running = false;
+  let stopRequested = false;
   const collect = el("button", { class: "btn btn-sm", type: "button", onclick: async () => {
-    if (collect.disabled) return;
-    collect.disabled = true;
+    if (running) {
+      stopRequested = true;
+      collect.disabled = true;
+      return;
+    }
+    running = true;
+    stopRequested = false;
+    collect.textContent = "Stop";
     result.replaceChildren();
+    let imported = 0;
+    let batches = 0;
+    let pages = 0;
+    let previous = null;
+    let last = null;
     try {
-      const data = await api.collectChildSessions(child.name, {});
-      const batches = Number(data?.batches) || 0;
-      result.replaceChildren(resultSummary(data, (body) =>
-        `Imported ${turns(body?.imported)}${batches ? ` in ${batches} ${batches === 1 ? "batch" : "batches"}` : ""}.`));
+      for (;;) {
+        const page = await api.collectChildSessions(child.name, {});
+        if (!result.isConnected) return;
+        pages += 1;
+        last = page;
+        imported += Number(page?.imported) || 0;
+        batches += Number(page?.batches) || 0;
+        const more = childHasMore(previous, page);
+        previous = childLeft(page);
+        if (stopRequested || !more || pages >= MAX_PAGES) break;
+      }
+      const left = childLeft(last);
+      result.replaceChildren(resultSummary({ ...last, imported, batches }, (body) =>
+        `Imported ${turns(body.imported)}${body.batches ? ` in ${body.batches} ${body.batches === 1 ? "batch" : "batches"}` : ""}.${left > 0 ? ` ${left.toLocaleString("en-US")} left; run Collect again to continue.` : ""}`));
     } catch (error) {
-      result.replaceChildren(failure(error.message));
+      if (!result.isConnected) return;
+      const summary = imported > 0 ? `Imported ${turns(imported)} before the error. ` : "";
+      result.replaceChildren(failure(`${summary}${error.message}`));
     } finally {
+      running = false;
+      collect.textContent = "Collect";
       collect.disabled = false;
     }
   } }, "Collect");

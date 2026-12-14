@@ -168,4 +168,23 @@ api.collectChildSessions = async (name, body) => { collected.push([name, body]);
 await button("Collect", main.all("section").find((item) => /Connected children/.test(item.textContent))).fire("click");
 assert.deepEqual(collected, [["online", {}]]);
 assert.match(main.textContent, /Imported 2 turns\./);
+// A child that reports files left is collected again until nothing is left (or nothing shrinks).
+const left = [3, 1, 0];
+const pagesSeen = [];
+api.collectChildSessions = async (name, body) => {
+  pagesSeen.push([name, body]);
+  return { imported: 2, batches: 1, result: { files_scanned: 200, files_remaining: left[pagesSeen.length - 1] } };
+};
+await button("Collect", main.all("section").find((item) => /Connected children/.test(item.textContent))).fire("click");
+assert.equal(pagesSeen.length, 3);
+assert.match(main.textContent, /Imported 6 turns in 3 batches\./);
+assert.doesNotMatch(main.textContent, /left; run Collect again/);
+pagesSeen.length = 0;
+api.collectChildSessions = async () => {
+  pagesSeen.push(1);
+  return { imported: 1, batches: 1, result: { files_scanned: 200, files_remaining: 4 } };
+};
+await button("Collect", main.all("section").find((item) => /Connected children/.test(item.textContent))).fire("click");
+assert.equal(pagesSeen.length, 2, "a count that does not shrink stops the loop");
+assert.match(main.textContent, /4 left; run Collect again to continue\./);
 console.log("Console v2 import tests passed");
