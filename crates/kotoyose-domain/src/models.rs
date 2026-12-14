@@ -145,6 +145,8 @@ pub enum ModelSource {
     Api,
     /// 接続先の agent が `session/new` で報告したもの。
     Agent,
+    /// subscription CLI の一覧コマンドが報告したもの。
+    Cli,
     Config,
 }
 
@@ -172,6 +174,11 @@ pub struct AvailableModel {
     /// 保存済みの優先接続を適用する前の、同じ provider を提供する接続名 (既定の優先順)。
     pub connection_options: Vec<String>,
     pub sources: Vec<ModelSource>,
+    /// provider の CLI が一覧を返せていて、その中に無いとき false。選択肢からは外すが、
+    /// 設定の読み込みは壊さない。一覧を取れていない・取っていないときは true (不明)。
+    pub supported: bool,
+    /// CLI の一覧に最後に現れた時刻 (RFC 3339)。分かる場合だけ。
+    pub last_seen: Option<String>,
     #[serde(skip)]
     version: Vec<u64>,
 }
@@ -203,6 +210,14 @@ pub fn available_models(
     for (provider, models) in &config.discovered {
         for model in models {
             add(provider, &model.id, ModelSource::Agent);
+        }
+    }
+    for (provider, listing) in &config.cli_models {
+        for seen in &listing.seen {
+            // 同梱の項目の effort 付き別名は、その項目に畳む (別のモデルとして並べない)。
+            if !folded_into_bundled(provider, &seen.id) {
+                add(provider, &seen.id, ModelSource::Cli);
+            }
         }
     }
     for key in config.models.keys() {
@@ -241,7 +256,10 @@ pub fn available_models(
                 })
             });
             let (derived_family, version) = family_and_version(&model_ref.model);
+            let (supported, last_seen) = support(config, &model_ref, &sources);
             AvailableModel {
+                supported,
+                last_seen,
                 label: model_label(config, &model_ref),
                 driver: model_driver_for(config, &model_ref, over),
                 efforts: model_effort_choices(config, &model_ref),
@@ -341,6 +359,36 @@ fn display_order(left: &AvailableModel, right: &AvailableModel) -> Ordering {
         .then_with(|| left.model.cmp(&right.model))
 }
 
+/// CLI が報告した `id` が、同梱の項目 (完全一致、または effort 付きの別名) に当たるか。
+fn folded_into_bundled(provider: &str, id: &str) -> bool {
+    let provider = normalize_provider(provider);
+    bundled_catalog().iter().any(|entry| {
+        normalize_provider(&entry.provider) == provider
+            && (entry.model == id || crate::cli_models::is_effort_variant(&entry.model, id))
+    })
+}
+
+/// 未対応かどうかと、CLI で最後に見えた時刻。provider の一覧が信頼できるときだけ未対応にする。
+/// API や agent が報告したモデルは、CLI の一覧に無くても未対応にしない。
+fn support(
+    config: &ConfigV2,
+    model: &ModelRef,
+    sources: &BTreeSet<ModelSource>,
+) -> (bool, Option<String>) {
+    let Some(listing) = config.cli_models.get(&model.provider) else {
+        return (true, None);
+    };
+    let last_seen = listing
+        .seen
+        .iter()
+        .find(|seen| seen.id == model.model)
+        .map(|seen| seen.last_seen.clone());
+    let reported = sources.contains(&ModelSource::Api) || sources.contains(&ModelSource::Agent);
+    let supported =
+        !listing.authoritative() || reported || listing.offers(&model.provider, &model.model);
+    (supported, last_seen)
+}
+
 /// 同梱の `<モデル>-<段階>` が、agent の報告したモデルとその effort に畳まれているか。
 /// 畳まれたものは一覧から隠す (実行では引き続き使える)。他の出どころがあれば隠さない。
 fn folded_into_discovered(
@@ -372,7 +420,20 @@ pub(crate) fn model_label(config: &ConfigV2, model: &ModelRef) -> String {
         .and_then(|over| over.label.clone())
         .or_else(|| catalog_entry(model).and_then(|entry| entry.label.clone()))
         .or_else(|| discovered_entry(config, model).and_then(|entry| entry.label.clone()))
+        .or_else(|| cli_label(config, model))
         .unwrap_or_else(|| display_label(&model.model))
+}
+
+/// CLI の一覧が付けた表示名。
+fn cli_label(config: &ConfigV2, model: &ModelRef) -> Option<String> {
+    config
+        .cli_models
+        .get(normalize_provider(&model.provider))?
+        .seen
+        .iter()
+        .find(|seen| seen.id == model.model)?
+        .label
+        .clone()
 }
 
 /// alias の model 参照 (compose はその指定、flat は接続の provider と model から作る)。

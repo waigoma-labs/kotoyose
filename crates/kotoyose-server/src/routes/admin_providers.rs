@@ -765,6 +765,8 @@ pub async fn probe(
         .get(&name)
         .ok_or_else(|| AppError::new(StatusCode::NOT_FOUND, "connection not found"))?;
     state.provider_cache.write().await.invalidate(&name);
+    // 同じ接続の CLI のモデル一覧も裏で取り直す (待たない)。
+    crate::cli_listing::recheck(&state, Some(&name)).await;
     let row = view(&state, &config, &name, conn).await;
     Ok(Json(
         json!({"status":"ok","state":row["state"],"connection":row}),
@@ -967,6 +969,8 @@ pub async fn refresh(
     parts: Parts,
 ) -> Result<Json<Value>, AppError> {
     require_admin_csrf(&parts)?;
+    // 全接続の CLI のモデル一覧も裏で取り直す (待たない)。
+    crate::cli_listing::recheck(&state, None).await;
     Ok(Json(if query.async_mode {
         state.provider_cache.write().await.mark_stale();
         cached_rows(&state).await
