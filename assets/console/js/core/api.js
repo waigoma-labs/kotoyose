@@ -207,6 +207,7 @@ export const api = {
   pollConnectionLogin: (id, sessionId) => request("GET", `/admin/connections/${enc(id)}/login/${enc(sessionId)}`),
   submitConnectionLoginCode: (id, sessionId, code) => request("POST", `/admin/connections/${enc(id)}/login/${enc(sessionId)}/code`, { code }),
   cancelConnectionLogin: (id, sessionId) => request("DELETE", `/admin/connections/${enc(id)}/login/${enc(sessionId)}`),
+  providerPresets: () => request("GET", "/admin/providers/presets"),
   probeConnection: (name) => request("POST", `/admin/connections/${enc(name)}/probe`, {}),
   refreshConnection: (name) => request("POST", `/admin/connections/${enc(name)}/refresh`, {}),
   revokeApiKey: (name) => request("POST", `/admin/api-keys/${enc(name)}/revoke`, {}),

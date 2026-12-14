@@ -11,6 +11,7 @@ import { NEW_CONNECTION } from "./helpers.js";
 import { renderQuotaRows } from "../../components/provider-quota.js";
 import { connectionForm } from "./connection-form.js";
 import { connectionAuthSection } from "./connection-auth.js";
+import { keysSection } from "./key-table.js";
 
 function probeConnectionControl(id, refresh, statusEl) {
   const button = el("button", { class: "btn btn-sm", type: "button" }, "Check now");
@@ -90,6 +91,7 @@ export function openConnectionPane(detailPane, connections, selectedConnId, { pr
   const sections = [editor.header, editor.form];
   let auth = null;
   let statusBody = null;
+  let keys = null;
   if (conn) {
     const checkStatus = el("p", { class: "error small", role: "alert" });
     const headControls = el("div", { class: "chips" }, probeConnectionControl(conn.id, refresh, checkStatus));
@@ -100,6 +102,10 @@ export function openConnectionPane(detailPane, connections, selectedConnId, { pr
         headControls),
       checkStatus,
       statusBody));
+    if (Array.isArray(conn.keys)) {
+      keys = keysSection(conn);
+      sections.push(keys.node);
+    }
     if (initial.kind === "subscription") {
       auth = connectionAuthSection(initial, async () => {
         await api.probeConnection(conn.id);
@@ -124,16 +130,17 @@ export function openConnectionPane(detailPane, connections, selectedConnId, { pr
     isDirty: editor.isDirty,
     onDispose: () => auth?.teardown(),
   });
-  let shown = JSON.stringify(conn?.state);
+  let shown = JSON.stringify([conn?.state, conn?.keys]);
   return {
     update(latest) {
       const next = latest.find((item) => item.id === selectedConnId);
-      const state = JSON.stringify(next?.state);
+      const state = JSON.stringify([next?.state, next?.keys]);
       if (!next || state === shown || !statusBody?.isConnected) return;
       shown = state;
       const current = statusView(next);
       statusBody.replaceChildren(...statusDetails(current, setSecretNames));
       badge.replaceChildren(statusChip(connectionAuthBadge(current, setSecretNames)));
+      keys?.update(current);
       auth?.update(current);
     },
   };
