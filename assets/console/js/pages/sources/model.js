@@ -656,3 +656,21 @@ export function buildDeclaredOrigin(kind, fields) {
   if (!builder) return { error: "Declared origin must be npm or GitHub." };
   return builder(fields || {});
 }
+
+export const DEFAULT_TOKEN_NONE_LABEL = "None (unauthenticated: 60 requests/hour)";
+
+/** 既定の GitHub トークン用セレクトの選択肢 (空 = トークンなし)。 */
+export const defaultTokenChoices = (names) => [
+  { value: "", label: DEFAULT_TOKEN_NONE_LABEL },
+  ...(names || []).map((name) => ({ value: name, label: name })),
+];
+
+/** `GET /admin/secrets` の応答から、並べ替えた Secret 名の一覧を取り出す。 */
+export const secretNamesFrom = (payload) =>
+  (payload?.secrets || []).map((secret) => secret.name).filter(Boolean).sort();
+
+/** 既定トークン設定の応答を画面状態 (選択値と警告表示) にする。 */
+export function defaultTokenState(payload) {
+  const secret = payload?.secret || "";
+  return { secret, missing: Boolean(secret) && payload?.missing === true };
+}
