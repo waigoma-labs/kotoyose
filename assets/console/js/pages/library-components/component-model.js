@@ -52,6 +52,7 @@ export function modelBody(form) {
     connections: [...form.connections],
     ...(form.cost ? { cost: form.cost } : {}),
     ...(form.price ? { price: { ...form.price } } : {}),
+    ...(form.strengths ? { strengths: form.strengths } : {}),
   };
 }
 
