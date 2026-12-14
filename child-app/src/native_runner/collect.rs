@@ -115,10 +115,15 @@ pub(super) async fn run(
                 .filter(|t| since.is_some_and(|s| t.completed_at < s))
                 .count();
             skipped_since += file_skipped;
-            let mut selected = turns
+            let chosen: Vec<_> = turns
                 .into_iter()
-                .filter(|t| since.is_none_or(|s| t.completed_at >= s));
-            let base = json!({"source_kind":source,"source_path_hash":hash,"file_mtime_ns":nanos as u64,"file_size":size,"last_turn_index":last,"file_skipped_since":file_skipped});
+                .filter(|t| since.is_none_or(|s| t.completed_at >= s))
+                .collect();
+            // The host may only replace old rows of a session when every turn of it is sent.
+            let windowed =
+                since.is_some() || chosen.len() > max_turns.saturating_sub(turns_emitted);
+            let mut selected = chosen.into_iter();
+            let base = json!({"source_kind":source,"source_path_hash":hash,"file_mtime_ns":nanos as u64,"file_size":size,"last_turn_index":last,"file_skipped_since":file_skipped,"windowed":windowed});
             let mut batch = base.clone();
             batch["turns"] = json!([]);
             while turns_emitted < max_turns {

@@ -716,39 +716,20 @@ async fn old_copies_of_kotoyoses_own_codex_runs_are_filed_out_of_mine() {
 fn write_cursor(h: &Harness, agent: &str) {
     let dir = h.home.path().join(".cursor/chats/ws").join(agent);
     std::fs::create_dir_all(&dir).unwrap();
-    let conn = rusqlite::Connection::open(dir.join("store.db")).unwrap();
-    conn.execute_batch(
-        "CREATE TABLE meta(key TEXT,value TEXT);CREATE TABLE blobs(id TEXT,data BLOB);",
-    )
-    .unwrap();
-    let meta = json!({"agentId":agent,"latestRootBlobId":"00".repeat(32),"createdAt":1_796_021_315_001_i64});
-    conn.execute(
-        "INSERT INTO meta VALUES('0',?1)",
-        [hex::encode(meta.to_string())],
-    )
-    .unwrap();
-    let mut root = vec![];
-    for (i, message) in [
-        json!({"role":"user","content":[{"type":"text","text":"<timestamp>Monday, Nov 30, 2026, 3:48 PM (UTC+9)</timestamp>\n<user_query>hi</user_query>"}]}),
-        json!({"role":"assistant","content":[{"type":"text","text":"yo"}]}),
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        let id = [u8::try_from(i + 1).unwrap(); 32];
-        root.extend([13 << 3 | 2, 32]);
-        root.extend(id);
-        conn.execute(
-            "INSERT INTO blobs VALUES(?1,?2)",
-            rusqlite::params![hex::encode(id), message.to_string().into_bytes()],
-        )
-        .unwrap();
-    }
-    conn.execute(
-        "INSERT INTO blobs VALUES(?1,?2)",
-        rusqlite::params!["00".repeat(32), root],
-    )
-    .unwrap();
+    kotoyose_storage::testing::cursor_store(
+        &dir,
+        json!({"agentId":agent,"createdAt":1_796_021_315_001_i64}),
+        &[
+            (
+                13,
+                json!({"role":"user","content":[{"type":"text","text":"<timestamp>Monday, Nov 30, 2026, 3:48 PM (UTC+9)</timestamp>\n<user_query>hi</user_query>"}]}),
+            ),
+            (
+                13,
+                json!({"role":"assistant","content":[{"type":"text","text":"yo"}]}),
+            ),
+        ],
+    );
 }
 
 async fn epoch_row(h: &Harness, key: &str, source: &str, prompt: &str) -> i64 {

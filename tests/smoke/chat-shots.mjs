@@ -175,7 +175,6 @@ try {
           await page.route("**/*", intercept);
           if (values.rules) await page.addInitScript((rules) => localStorage.setItem("kotoyose.chat.historyRules", rules), values.rules);
           if (values.kind) await page.addInitScript((kind) => localStorage.setItem("kotoyose.chat.historyKind", kind), values.kind);
-      if (values.source) await page.addInitScript((source) => localStorage.setItem("kotoyose.chat.historySource", source), values.source);
           if (values.source) await page.addInitScript((source) => localStorage.setItem("kotoyose.chat.historySource", source), values.source);
           if (values.focus) await page.addInitScript(() => localStorage.setItem("kotoyose.chat.focus", "1"));
           if (values["default-alias"]) await page.addInitScript((name) => localStorage.setItem("kotoyose.chat.defaultAlias", name), values["default-alias"]);
@@ -210,6 +209,7 @@ try {
       await page.route("**/*", intercept);
       if (values.rules) await page.addInitScript((rules) => localStorage.setItem("kotoyose.chat.historyRules", rules), values.rules);
       if (values.kind) await page.addInitScript((kind) => localStorage.setItem("kotoyose.chat.historyKind", kind), values.kind);
+      if (values.source) await page.addInitScript((source) => localStorage.setItem("kotoyose.chat.historySource", source), values.source);
       if (values.focus) await page.addInitScript(() => localStorage.setItem("kotoyose.chat.focus", "1"));
       if (values["default-alias"]) await page.addInitScript((name) => localStorage.setItem("kotoyose.chat.defaultAlias", name), values["default-alias"]);
       await page.goto(origin + "/admin/ui" + hash, { waitUntil: "networkidle" });
