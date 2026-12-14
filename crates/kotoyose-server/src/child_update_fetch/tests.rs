@@ -67,7 +67,11 @@ async fn serve(State(shared): State<Arc<Shared>>, uri: Uri) -> Response {
         .map(|(_, tail)| tail)
     {
         let name = name.rsplit('/').next().unwrap();
-        Reply::Redirect(format!("/cdn/{name}"))
+        if name == "foreign.bin" {
+            Reply::Redirect("http://evil.example/x".into())
+        } else {
+            Reply::Redirect(format!("/cdn/{name}"))
+        }
     } else {
         match shared.files.lock().unwrap().get(&path) {
             Some(bytes) => Reply::Bytes(bytes.clone()),
@@ -100,8 +104,8 @@ impl Stub {
 
     fn commit(&self, sha: &str) {
         self.shared.files.lock().unwrap().insert(
-            format!("/api/repos/{REPO}/commits/v{VERSION}"),
-            json!({"sha": sha, "files": []}).to_string().into_bytes(),
+            format!("/api/repos/{REPO}/commits/refs/tags/v{VERSION}"),
+            format!("{sha}\n").into_bytes(),
         );
     }
 
@@ -239,7 +243,7 @@ async fn happy_path_with_offer_asset_publishes_a_loadable_layout() {
     let offer = stub.package("linux-x64", b"linux package", true);
     let root = tempfile::tempdir().unwrap();
     let fetch = service(&stub, true);
-    assert!(fetch.run(root.path()).await);
+    assert_eq!(fetch.run(root.path()).await, Pass::Waiting);
 
     let publication = Publication::current(root.path(), "linux-x64")
         .await
@@ -268,11 +272,11 @@ async fn happy_path_with_offer_asset_publishes_a_loadable_layout() {
         "app_update_end"
     );
 
-    // 資産が無いプラットフォームは、エラーなしで飛ばす。
+    // 資産が無いプラットフォームは飛ばし、理由を固定文で示す。
     for platform in ["windows-x64", "linux-arm64"] {
         let view = platform_view(&fetch, root.path(), platform).await;
         assert_eq!(view["status"], "missing");
-        assert!(view["last_error"].is_null(), "{platform}");
+        assert_eq!(view["last_error"], "Not in the release yet.", "{platform}");
     }
     let view = platform_view(&fetch, root.path(), "linux-x64").await;
     assert_eq!(view["status"], "current");
@@ -290,7 +294,7 @@ async fn all_platforms_publish_with_their_expected_names() {
         stub.package(platform, platform.as_bytes(), true);
     }
     let root = tempfile::tempdir().unwrap();
-    assert!(service(&stub, true).run(root.path()).await);
+    assert_eq!(service(&stub, true).run(root.path()).await, Pass::Done);
     for platform in PLATFORMS {
         let publication = Publication::current(root.path(), platform).await.unwrap();
         assert_eq!(publication.offer.version, VERSION);
@@ -309,7 +313,7 @@ async fn without_offer_asset_build_id_comes_from_the_commit_once() {
     stub.package("linux-x64", b"x64", false);
     stub.package("linux-arm64", b"arm", false);
     let root = tempfile::tempdir().unwrap();
-    assert!(service(&stub, true).run(root.path()).await);
+    assert_eq!(service(&stub, true).run(root.path()).await, Pass::Waiting);
     for platform in ["linux-x64", "linux-arm64"] {
         let publication = Publication::current(root.path(), platform).await.unwrap();
         assert_eq!(publication.offer.build_id, COMMIT);
@@ -331,7 +335,7 @@ async fn invalid_commit_sha_refuses_the_fallback_offer() {
     stub.package("linux-x64", b"x64", false);
     let root = tempfile::tempdir().unwrap();
     let fetch = service(&stub, true);
-    assert!(!fetch.run(root.path()).await);
+    assert_eq!(fetch.run(root.path()).await, Pass::Failed);
     assert!(
         Publication::current(root.path(), "linux-x64")
             .await
@@ -351,7 +355,7 @@ async fn digest_mismatch_does_not_publish_or_leave_files() {
     let root = tempfile::tempdir().unwrap();
     write_publication(root.path(), "linux-x64", "2.5.1", ".release-old");
     let fetch = service(&stub, true);
-    assert!(!fetch.run(root.path()).await);
+    assert_eq!(fetch.run(root.path()).await, Pass::Failed);
     let publication = Publication::current(root.path(), "linux-x64")
         .await
         .unwrap();
@@ -382,7 +386,7 @@ async fn oversized_package_is_refused_by_declared_and_actual_size() {
         let root = tempfile::tempdir().unwrap();
         let mut fetch = service(&stub, true);
         fetch.max_size = 16;
-        assert!(!fetch.run(root.path()).await, "lie={lie}");
+        assert_eq!(fetch.run(root.path()).await, Pass::Failed, "lie={lie}");
         assert!(
             Publication::current(root.path(), "linux-x64")
                 .await
@@ -406,7 +410,7 @@ async fn offer_asset_for_another_version_is_refused() {
     );
     let root = tempfile::tempdir().unwrap();
     let fetch = service(&stub, true);
-    assert!(!fetch.run(root.path()).await);
+    assert_eq!(fetch.run(root.path()).await, Pass::Failed);
     assert!(
         Publication::current(root.path(), "linux-x64")
             .await
@@ -441,7 +445,7 @@ async fn offer_asset_with_wrong_digest_or_size_is_refused() {
         &serde_json::to_vec(&offer).unwrap(),
     );
     let root = tempfile::tempdir().unwrap();
-    assert!(!service(&stub, true).run(root.path()).await);
+    assert_eq!(service(&stub, true).run(root.path()).await, Pass::Failed);
     assert!(
         Publication::current(root.path(), "linux-x64")
             .await
@@ -459,7 +463,7 @@ async fn current_publication_at_the_host_version_makes_no_request() {
         write_publication(root.path(), platform, VERSION, ".release-now");
     }
     let fetch = service(&stub, true);
-    assert!(fetch.run(root.path()).await);
+    assert_eq!(fetch.run(root.path()).await, Pass::Done);
     assert!(stub.hits().is_empty());
     // 起動時の自動取り込みも同様。
     Arc::new(fetch)
@@ -480,7 +484,7 @@ async fn a_newer_publication_is_never_downgraded() {
     let root = tempfile::tempdir().unwrap();
     write_publication(root.path(), "linux-x64", "2.6.0", ".release-newer");
     let fetch = service(&stub, true);
-    assert!(fetch.run(root.path()).await);
+    assert_eq!(fetch.run(root.path()).await, Pass::Done);
     let kept = Publication::current(root.path(), "linux-x64")
         .await
         .unwrap();
@@ -534,7 +538,9 @@ async fn off_never_runs_automatically() {
 #[tokio::test]
 async fn auto_retries_after_a_failure_until_done() {
     let stub = Stub::start().await;
-    stub.package("linux-x64", b"x64", true);
+    for platform in PLATFORMS {
+        stub.package(platform, platform.as_bytes(), true);
+    }
     *stub.shared.release_failures.lock().unwrap() = 2;
     let root = tempfile::tempdir().unwrap();
     let fetch = Arc::new(service(&stub, true));
@@ -564,7 +570,7 @@ async fn failed_attempt_is_reported_without_a_url() {
     *stub.shared.release_failures.lock().unwrap() = 1;
     let root = tempfile::tempdir().unwrap();
     let fetch = service(&stub, true);
-    assert!(!fetch.run(root.path()).await);
+    assert_eq!(fetch.run(root.path()).await, Pass::Failed);
     let view = platform_view(&fetch, root.path(), "linux-x64").await;
     let error = view["last_error"].as_str().unwrap();
     assert!(error.contains("status 500"));
@@ -597,7 +603,7 @@ async fn pruning_keeps_the_current_and_previous_snapshots_only() {
         .set_modified(future)
         .unwrap();
 
-    assert!(service(&stub, true).run(root.path()).await);
+    assert_eq!(service(&stub, true).run(root.path()).await, Pass::Waiting);
     let names = snapshots(root.path(), "linux-x64");
     assert!(!names.contains(&".release-ancient".to_owned()), "{names:?}");
     assert!(names.contains(&".release-previous".to_owned()));
@@ -612,6 +618,127 @@ async fn pruning_keeps_the_current_and_previous_snapshots_only() {
             .offer
             .version,
         VERSION
+    );
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn auto_publishes_an_asset_that_appears_after_the_first_run() {
+    let stub = Arc::new(Stub::start().await);
+    for platform in ["windows-x64", "linux-arm64"] {
+        stub.package(platform, platform.as_bytes(), true);
+    }
+    let root = tempfile::tempdir().unwrap();
+    let fetch = Arc::new(service(&stub, true));
+    let handle = fetch.spawn_auto(root.path().into()).unwrap();
+    // 最初の実行では linux-x64 が無いので、理由を出して待つ。
+    let mut waiting = false;
+    for _ in 0..200 {
+        let view = platform_view(&fetch, root.path(), "linux-x64").await;
+        if view["last_error"] == "Not in the release yet." {
+            waiting = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    assert!(waiting);
+    assert!(
+        Publication::current(root.path(), "linux-x64")
+            .await
+            .is_none()
+    );
+    stub.package("linux-x64", b"late", true);
+    tokio::time::timeout(Duration::from_secs(10), handle)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        Publication::current(root.path(), "linux-x64")
+            .await
+            .unwrap()
+            .offer
+            .version,
+        VERSION
+    );
+    assert!(platform_view(&fetch, root.path(), "linux-x64").await["last_error"].is_null());
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn waiting_for_an_asset_is_bounded() {
+    let stub = Stub::start().await;
+    for platform in ["windows-x64", "linux-arm64"] {
+        stub.package(platform, platform.as_bytes(), true);
+    }
+    let root = tempfile::tempdir().unwrap();
+    let fetch = Arc::new(service(&stub, true));
+    let handle = fetch.spawn_auto(root.path().into()).unwrap();
+    tokio::time::timeout(Duration::from_secs(10), handle)
+        .await
+        .unwrap()
+        .unwrap();
+    // 最初の 1 回と、1 分・5 分・30 分の再確認 3 回で止まる。
+    let releases = stub
+        .hits()
+        .iter()
+        .filter(|h| h.contains("/releases/tags/"))
+        .count();
+    assert_eq!(releases, 1 + WAITING_RECHECKS);
+    // 手動の取り込みは、止まったあとでも再び確認する。
+    assert_eq!(fetch.run(root.path()).await, Pass::Waiting);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn auto_waits_for_a_running_fetch_without_giving_up() {
+    let stub = Stub::start().await;
+    for platform in PLATFORMS {
+        stub.package(platform, platform.as_bytes(), true);
+    }
+    let root = tempfile::tempdir().unwrap();
+    let fetch = Arc::new(service(&stub, true));
+    let guard = fetch.acquire().unwrap();
+    let handle = fetch.spawn_auto(root.path().into()).unwrap();
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert!(stub.hits().is_empty());
+    assert!(!handle.is_finished());
+    drop(guard);
+    tokio::time::timeout(Duration::from_secs(10), handle)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(
+        Publication::current(root.path(), "windows-x64")
+            .await
+            .is_some()
+    );
+}
+
+#[tokio::test]
+async fn redirect_to_a_foreign_host_is_refused() {
+    let stub = Stub::start().await;
+    let source = Source::loopback(&stub.origin);
+    let root = tempfile::tempdir().unwrap();
+    let destination = root.path().join("out");
+    let url = stub
+        .origin
+        .join(&format!("{REPO}/releases/download/v{VERSION}/foreign.bin"))
+        .unwrap();
+    let result = source.download(url, &destination, 1024).await;
+    assert!(matches!(result, Err(FetchError::Network)));
+    assert!(!destination.exists());
+}
+
+#[tokio::test]
+async fn view_reports_auto_fetch_only_when_it_would_run() {
+    let stub = Stub::start().await;
+    let root = tempfile::tempdir().unwrap();
+    let on = service(&stub, true);
+    assert_eq!(on.view(root.path()).await["auto_fetch"], cfg!(unix));
+    assert_eq!(on.auto_enabled(), cfg!(unix));
+    assert_eq!(
+        service(&stub, false).view(root.path()).await["auto_fetch"],
+        false
     );
 }
 

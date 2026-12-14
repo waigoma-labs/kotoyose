@@ -707,6 +707,9 @@ Host は起動後に裏で、自分と同じバージョンの Child パッケ�
 - `Machines › Children` の `Child updates` に、プラットフォームごとの公開バージョン、Host との関係 (`Up to date` / `Behind host` / `Missing` / `Ahead of host`)、最後のエラーが出ます。`Fetch from release` で今すぐ取り込めます。
 - 設定は環境変数です。`KOTOYOSE_CHILD_UPDATES_FETCH=off` で自動の取り込みを止めます (オフラインの Host 向け。ボタンは使えます)。`KOTOYOSE_RELEASE_REPO=<owner>/<name>` で取得元を変えます。
 - オフラインの Host では、`scripts/publish-child-update.sh <dist ディレクトリ>` で手元のビルドを公開できます (従来どおり使えます)。
+- `.sha256` の検証が守るのは完全性 (取得中の破損や取り違え) で、真正性ではありません。GitHub Release 自体が信頼できることを前提にしており、この点は手動スクリプトでも同じです。
+- Release にまだ資産がないプラットフォームは `Not in the release yet.` と表示して飛ばし、1 分、5 分、30 分後に確認し直します。それでも出なければ、Host の再起動か `Fetch from release` まで待ちます。
+- 取り込みはプロキシを使いません。プロキシ越しでしか GitHub に出られない Host では自動の取り込みができないので、`KOTOYOSE_CHILD_UPDATES_FETCH=off` にして手動スクリプトで公開してください。
 - 2.5.1 以前のリリースには `.json` の offer がありません。その場合は Release のタグが指すコミットから `build_id` を作ります。
 
 ## 保存と取り込み
