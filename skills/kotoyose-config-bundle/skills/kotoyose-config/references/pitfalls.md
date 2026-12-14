@@ -13,11 +13,13 @@ Console の接続確認は `~/` を展開するため、確認が成功しても
 **対処**: `config_dir`、`home`、prompt と skill の `path` には絶対パスを書きます。
 見本の `~/` も置き換えてください。
 
-## 2. `skills` は system prompt が長くなる
+## 2. `skills_mode: inline` は system prompt が長くなる
 
-alias の `skills` は、選別せずに全ファイルの本文を毎回の実行に追加します。
+alias の `skills` は、既定の `skills_mode: index` では名前・説明・`SKILL.md` のパスだけを加えます。
+`inline` にすると `SKILL.md` の本文をそのまま加えるため、毎回の実行で長くなります。
+ファイルを読めない driver (`openai`) は、指定に関わらず `inline` として扱います。
 
-**対処**: その alias で常に必要な skill だけを指定します。
+**対処**: その alias で常に必要な skill だけを指定します。`openai` の alias には小さい skill を使います。
 
 ## 3. 参照先のファイルは検証されない
 
@@ -107,3 +109,17 @@ client の経路では `max_surface: full` と `allow_full: true` の両方が�
 Codex の `workspace-write` では、承認したコマンドがネットワークを使えません。
 
 **対処**: ネットワークが必要な作業には `full` を使います。
+
+## 14. `background` は compose の alias に書けない
+
+`background` は平たい項目です。`compose` と同じ alias に書くと、`alias compose cannot be mixed with flat fields` で拒否されます。
+compose の alias の非同期委譲の設定は、`compose.toolset` が指す toolset の `background` に書きます。
+
+**対処**: 範囲は `auto_wake` が `0`〜`200`、`timeout_minutes` が `1`〜`1440` です。範囲外は検証が拒否します。
+
+## 15. `cost` は 1〜5 の整数
+
+`models.<参照>.cost` は 1〜5 の整数です。`low` / `medium` / `high` も読めますが、保存し直すと `1` / `3` / `5` になります。
+`0` や `6` 以上、ほかの文字列は拒否します。
+
+**対処**: 新しく書くときは数値にします。

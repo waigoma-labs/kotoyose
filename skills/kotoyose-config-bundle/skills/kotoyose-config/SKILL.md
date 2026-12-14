@@ -62,7 +62,7 @@ v2.2 では、alias の中身を 3 つの部品に分けて書けます。平た
 
 ```yaml
 models:                       # 上書きだけ。書かなくてもモデルは `<provider>/<model>` で使える
-  claude/claude-sonnet-5-5: {effort: medium, cost: medium}
+  claude/claude-sonnet-5-5: {effort: medium, cost: 3}
 toolsets:
   coding: {prompts: [example-prompt], mcps: [], approval: edit-auto-ask}
 places:
