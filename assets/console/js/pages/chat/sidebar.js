@@ -170,8 +170,11 @@ export function mountSidebar(chat) {
   let historyKind = loadHistoryKind();
   let historySource = loadHistorySource();
   let historyRules = loadHistoryRules();
-  // True while a first-page load for a changed filter is pending, so "Show more" cannot page the old view.
+  // True while a first-page load for a changed filter is pending: the list shows a loading state, not the old view.
   let reloading = false;
+  // The kind/source/rules the rows in `sessions` were loaded for (the search text may differ without a swap).
+  let loadedView = "";
+  let resetScroll = false;
   let preferencesSeq = 0;
   let searchTimer = null;
 
@@ -255,13 +258,23 @@ export function mountSidebar(chat) {
 
   chat.renderSessionList = function() {
     const scrollTop = listWrap.scrollTop;
-    const displaySessions = filterSessions(
-      mergeProvisionalSessions(sessions, turnStore.provisionalSessions(), sidebarQuery), historyKind, historyRules, historySource);
+    // Server rows are shown as returned (so total and Show more stay true); only unsaved ones need the local filter.
+    const loaded = new Set(sessions);
+    const displaySessions = mergeProvisionalSessions(sessions, turnStore.provisionalSessions(), sidebarQuery)
+      .filter((item) => loaded.has(item) || filterSessions([item], historyKind, historyRules, historySource).length);
     // Mine without saved rules hides only tool-started imports, so an empty list there still means "none yet".
     const filtered = historyKind === HISTORY_KIND.AUTO || historySource !== HISTORY_SOURCE.ALL
       || (historyKind === HISTORY_KIND.MINE && hasRules());
     const emptyText = sidebarQuery.trim() ? `No matches for "${sidebarQuery.trim()}".`
       : filtered ? "No conversations of this kind." : "No conversations yet.";
+    // A reload for a changed view must not show the old view's rows, empty text, range or Show more.
+    if (reloading && listKnown) {
+      rangeLine.hidden = true;
+      rangeLine.textContent = "";
+      listWrap.replaceChildren(el("p", { class: "hint chat-sidebar-loading", role: "status" }, "Loading…"));
+      chat.onSessionsRendered?.();
+      return;
+    }
     const rangeText = historyRangeText({ loaded: sessions.length, total: sessionsTotal });
     rangeLine.hidden = !rangeText;
     // Rewriting identical text would make the status region announce it again.
@@ -402,7 +415,16 @@ export function mountSidebar(chat) {
     const key = JSON.stringify(options);
     // A changed filter starts over; only an unchanged one may re-fetch as many rows as are already loaded.
     const sameView = key === cachedSidebarKey;
-    if (!append) reloading = !sameView;
+    // Paging a list that was loaded for another query/kind/source/rules would mix two views: start over instead.
+    if (append && !sameView) append = false;
+    // A changed kind, source or rules (not just the search) swaps the whole view, so the old rows go away.
+    const viewChanged = JSON.stringify({ ...options, q: "" }) !== loadedView;
+    if (viewChanged) {
+      reloading = true;
+      resetScroll = true;
+      loadingMore = false;
+      if (listKnown) chat.renderSessionList();
+    }
     const isUnfilteredReload = !append && !sidebarQuery.trim();
     const reloadSnapshot = isUnfilteredReload
       ? turnStore.captureReloadSnapshot()
@@ -422,6 +444,7 @@ export function mountSidebar(chat) {
       cachedSessions = sessions;
       cachedSessionsTotal = sessionsTotal;
       cachedSidebarKey = key;
+      loadedView = JSON.stringify({ ...options, q: "" });
       if (reloadSnapshot) {
         turnStore.clearCompletedProvisionals(items, reloadSnapshot);
       }
@@ -437,6 +460,11 @@ export function mountSidebar(chat) {
         reloading = false;
         listKnown = true;
         chat.renderSessionList();
+        if (resetScroll) {
+          resetScroll = false;
+          listWrap.scrollTop = 0;
+          cachedSidebarScrollTop = 0;
+        }
       }
     }
   };
@@ -463,17 +491,15 @@ export function mountSidebar(chat) {
 
   // `opener` is the control that was used; focus returns to it. A drawer control that has gone away with the
   // drawer hands focus to the header's Chats button instead.
-  async function openPreferences(opener, { section = null } = {}) {
+  function openPreferences(opener, { section = null } = {}) {
     const inClosedDrawer = Boolean(opener && sidebar.contains?.(opener) && sidebar.getAttribute("data-drawer-open") === null
       && globalThis.matchMedia?.("(max-width: 640px)")?.matches);
     const trigger = inClosedDrawer ? drawer.toggle : opener?.isConnected === false ? null : opener;
-    // Counts come from the whole history; if that fails the dialog tallies the loaded rows instead.
+    // The sheet opens at once on the loaded rows' counts; the whole-history counts replace them when they arrive.
     const seq = ++preferencesSeq;
-    const facets = await api.sessionFacets().catch(() => undefined);
-    if (seq !== preferencesSeq || !chat.isAlive()) return;
     closeDialog?.();
-    closeDialog = openChatPreferencesDialog(chat.main, {
-      sessions, facets, catalog: chat.catalog, rules: historyRules, sendKey: loadSendKey(),
+    const handle = openChatPreferencesDialog(chat.main, {
+      sessions, catalog: chat.catalog, rules: historyRules, sendKey: loadSendKey(),
       defaultAlias: loadDefaultAlias(), trigger: trigger ?? gear, section,
       onSave: ({ rules, sendKey, defaultAlias }) => {
         if (defaultAlias !== undefined) saveDefaultAlias(defaultAlias);
@@ -484,13 +510,18 @@ export function mountSidebar(chat) {
         historyRules = rules;
         saveHistoryRules(rules);
         if (chat.isAlive()) {
-          // Rules do not change the All view, so only Mine/Automated go back to the server.
-          if (historyKind === HISTORY_KIND.ALL) chat.renderSessionList();
+          // Only a change to what the server is asked (Mine/Automated rules) reloads; e.g. label fields just redraw.
+          if (listKey() === cachedSidebarKey) chat.renderSessionList();
           else void chat.loadSessions({ append: false });
           chat.refreshNewChatSelection?.();
         }
       },
     });
+    closeDialog = handle;
+    // Late counts are dropped if another sheet or a newer preferences call took over meanwhile.
+    api.sessionFacets().then((facets) => {
+      if (seq === preferencesSeq && closeDialog === handle && chat.isAlive()) handle.setFacets?.(facets);
+    }).catch(() => {});
   }
   chat.openPreferences = openPreferences;
   // Top row, the same in both views: the view switch on the left, then the gear
@@ -525,6 +556,7 @@ export function mountSidebar(chat) {
     if (cachedSessions.length && cachedSidebarKey === listKey()) {
       sessions = cachedSessions;
       sessionsTotal = cachedSessionsTotal;
+      loadedView = JSON.stringify({ ...listOptions(), q: "" });
       listKnown = true;
       const scrollTop = cachedSidebarScrollTop;
       chat.renderSessionList();

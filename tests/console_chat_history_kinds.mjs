@@ -498,3 +498,109 @@ test("api.sessions builds the query string and api.sessionFacets its path", asyn
   assert.deepEqual(query(urls[3]), { limit: "100", offset: "0" });
   assert.ok(urls[4].includes("/admin/session-facets"));
 });
+
+// Holds every offset-0 request for one kind until released, so a reload can be observed mid-flight.
+function holdKind(kind, sessions = mixedSessions()) {
+  const held = { release: null };
+  api.sessions = (limit, offset, options) => {
+    const page = pageOf(sessions, { limit, offset, ...options });
+    return options.kind === kind
+      ? new Promise((resolve) => { held.release = () => resolve(page); }) : Promise.resolve(page);
+  };
+  return held;
+}
+
+test("while a changed view reloads there is no old Show more, range, rows or empty text", async (t) => {
+  const { node, chat } = await setup(t, { kind: "all" });
+  assert.ok(node.all("button").some((b) => b.textContent === "Show more"));
+  const held = holdKind("auto");
+  await chooseKind(node, "Automated");
+  assert.deepEqual(rows(node), []);
+  assert.ok(!node.all("button").some((b) => b.textContent === "Show more"));
+  assert.equal(rangeOf(node).hidden, true);
+  chat.renderSessionList();
+  assert.match(node.textContent, /Loading…/);
+  assert.ok(!/No conversations/.test(node.textContent), "a status re-render does not flash the empty text");
+  held.release();
+  await flush();
+  assert.equal(rows(node).length, 50);
+  assert.equal(rangeOf(node).textContent, "50 of 700");
+});
+
+test("Show more clicked inside the search debounce window restarts from offset 0", async (t) => {
+  const { node, calls } = await setup(t, { kind: "all" });
+  const input = node.all("input").find((i) => i.getAttribute("aria-label") === "Search chats");
+  input.value = "夕刊";
+  await input.fire("input");
+  await node.all("button").find((b) => b.textContent === "Show more").click();
+  await flush();
+  assert.equal(calls.at(-1).offset, 0);
+  assert.equal(calls.at(-1).q, "夕刊");
+  assert.ok(rows(node).length <= 50, "the old rows were not appended to");
+  await wait(250);
+});
+
+test("a finished kind switch scrolls the list back to the top", async (t) => {
+  const { node } = await setup(t, { kind: "all" });
+  const list = node.all("div").find((d) => d.className.includes("chat-sidebar-list"));
+  list.scrollTop = 400;
+  await chooseKind(node, "Automated");
+  await flush();
+  assert.equal(list.scrollTop, 0);
+});
+
+test("server rows are shown as returned; only unsaved rows get the local filter", async (t) => {
+  // A bot-owned row is Automated locally, but the server returned it for Mine: it must still show.
+  const bot = mixedSessions().find((item) => item.owners.length === 1 && item.owners[0] === "briefing-bot");
+  const { node, chat } = await setup(t, { kind: "mine", sessions: [] });
+  api.sessions = async () => ({ items: [bot], total: 1 });
+  await chat.loadSessions();
+  assert.equal(rows(node).length, 1, "drift between client and server rules cannot hide a returned row");
+});
+
+test("saving only the label fields redraws without a reload", async (t) => {
+  const { node, calls } = await setup(t);
+  await preferencesButton(node).click();
+  await flush();
+  const dialog = document.body.all("dialog")[0];
+  const field = dialog.all("input").find((i) => i.getAttribute("aria-label") === "Name automated chats by");
+  field.value = "edition_label";
+  const before = calls.length;
+  await dialog.all("form")[0].fire("submit", { preventDefault() {} });
+  await flush();
+  assert.equal(calls.length, before);
+});
+
+test("Chat settings opens at once and updates the counts in place when facets arrive", async (t) => {
+  const { node } = await setup(t, { rules: null });
+  let arrive;
+  api.sessionFacets = () => new Promise((resolve) => { arrive = () => resolve({
+    owners: [{ name: "briefing-bot", count: 700 }, { name: "zeta-bot", count: 2 }], models: [] }); });
+  await preferencesButton(node).click();
+  const dialog = document.body.all("dialog")[0];
+  assert.ok(dialog, "no wait for the request");
+  const box = () => dialog.all("label").find((l) => l.textContent.startsWith("briefing-bot ("));
+  assert.ok(box().textContent !== "briefing-bot (700)");
+  box().all("input")[0].checked = true;
+  arrive();
+  await flush();
+  assert.equal(box().textContent, "briefing-bot (700)");
+  assert.equal(box().all("input")[0].checked, true, "a box ticked meanwhile stays ticked");
+  assert.ok(dialog.all("label").some((l) => l.textContent === "zeta-bot (2)"));
+  dialog.remove();
+});
+
+test("late facets are dropped when another dialog took over", async (t) => {
+  const { node } = await setup(t, { rules: null });
+  let arrive;
+  api.sessionFacets = () => new Promise((resolve) => { arrive = () => resolve({ owners: [{ name: "late-bot", count: 1 }], models: [] }); });
+  await preferencesButton(node).click();
+  const first = document.body.all("dialog")[0];
+  await preferencesButton(node).click();
+  const second = document.body.all("dialog").at(-1);
+  arrive();
+  await flush();
+  assert.ok(!first.all("label").some((l) => l.textContent.startsWith("late-bot")), "the superseded sheet is untouched");
+  assert.ok(second.all("label").some((l) => l.textContent.startsWith("late-bot")), "the current sheet gets them");
+  document.body.all("dialog").forEach((d) => d.remove());
+});
