@@ -208,7 +208,7 @@ async fn groq_headers_reach_the_sink_on_success_without_extra_events() {
     task.await.unwrap();
     let seen = sink.0.lock().unwrap();
     assert_eq!(seen.len(), 1);
-    assert_eq!(seen[0].windows[0].name, "requests_day");
+    assert_eq!(seen[0].windows[0].name, "requests");
     assert_eq!(seen[0].windows[0].remaining, Some(999.0));
 }
 

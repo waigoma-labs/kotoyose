@@ -96,9 +96,11 @@ pub(crate) fn build_rows(
                     name: entry.name,
                     status,
                     cooldowns: cooldowns(pools, &scope, now),
+                    // 回復時刻を過ぎた窓は古い値なので、報告なしとして出さない。
                     windows: known
                         .windows
                         .into_iter()
+                        .filter(|(_, window)| window.resets_at.is_none_or(|at| at > now))
                         .map(|(name, window)| NamedWindow { name, window })
                         .collect(),
                     updated_at: known.updated_at,
@@ -133,6 +135,7 @@ fn label(name: &str) -> Option<&'static str> {
     Some(match name {
         "requests_day" => "Requests / day",
         "requests" => "Requests",
+        "tokens" => "Tokens",
         "tokens_minute" => "Tokens / minute",
         "credits" => "Credits",
         "free_requests_day" => "Free requests / day",
@@ -365,5 +368,28 @@ mod tests {
         assert_eq!(quota[1].used_percent, 25.0);
         assert_eq!(quota[1].label.as_deref(), Some("Requests / day"));
         assert_eq!(quota[0].source.as_deref(), Some("openrouter_key"));
+    }
+
+    #[test]
+    fn windows_past_their_reset_time_are_not_reported() {
+        let now = Utc::now();
+        let mut expired = window(1.0, 10.0);
+        expired.resets_at = Some(now - chrono::Duration::seconds(1));
+        let mut live = window(5.0, 10.0);
+        live.resets_at = Some(now + chrono::Duration::seconds(30));
+        let usage = HashMap::from([(
+            "r#default".to_owned(),
+            KeyUsage {
+                windows: [
+                    ("requests".to_owned(), expired),
+                    ("tokens".to_owned(), live),
+                ]
+                .into(),
+                ..Default::default()
+            },
+        )]);
+        let rows = build_rows(&connection(None), "r", &usage, &HashMap::new(), false, now).unwrap();
+        let names: Vec<_> = rows[0].windows.iter().map(|w| w.name.as_str()).collect();
+        assert_eq!(names, ["tokens"]);
     }
 }

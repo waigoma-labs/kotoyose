@@ -822,9 +822,9 @@ async fn response_headers_land_in_the_key_state_without_adding_events() {
     let main = &usage["router#main"];
     assert_eq!(main.source.as_deref(), Some("headers"));
     assert!(main.updated_at.is_some());
-    assert_eq!(main.windows["requests_day"].remaining, Some(750.0));
-    assert_eq!(main.windows["requests_day"].limit, Some(1000.0));
-    assert_eq!(main.windows["tokens_minute"].remaining, Some(5900.0));
+    assert_eq!(main.windows["requests"].remaining, Some(750.0));
+    assert_eq!(main.windows["requests"].limit, Some(1000.0));
+    assert_eq!(main.windows["tokens"].remaining, Some(5900.0));
     // 実行しなかったキーには行を作らない。
     assert!(!usage.contains_key("router#sub"));
     // 記録の metadata にも残量は入らない。
@@ -874,7 +874,7 @@ async fn a_single_key_connection_records_its_windows_under_the_default_key() {
     assert_eq!(status, StatusCode::OK, "{body}");
     let usage = h.state.key_usage.read().await;
     assert_eq!(
-        usage["solo#default"].windows["requests_day"].remaining,
+        usage["solo#default"].windows["requests"].remaining,
         Some(750.0)
     );
     assert_eq!(usage.len(), 1);
@@ -917,7 +917,7 @@ async fn the_connection_response_has_a_keys_table_and_the_next_keys_quota() {
         .as_array()
         .unwrap()
         .iter()
-        .find(|w| w["name"] == "requests_day")
+        .find(|w| w["name"] == "requests")
         .unwrap();
     assert_eq!(window["remaining"], 750.0);
     assert_eq!(window["limit"], 1000.0);
@@ -928,7 +928,7 @@ async fn the_connection_response_has_a_keys_table_and_the_next_keys_quota() {
         .iter()
         .map(|w| w["window"].as_str().unwrap())
         .collect();
-    assert_eq!(names, ["requests_day", "tokens_minute"]);
+    assert_eq!(names, ["requests", "tokens"]);
     assert_eq!(quota[0]["used_percent"], 25.0);
     // 残量を出さない接続 (show_quota: false) には変換しない。keys の表は出る。
     let solo = row(&rows, "solo");

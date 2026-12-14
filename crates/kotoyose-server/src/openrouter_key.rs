@@ -22,7 +22,10 @@ pub(crate) struct OpenrouterKey {
 }
 
 fn number(value: &Value, name: &str) -> Option<f64> {
-    value.get(name)?.as_f64().filter(|n| n.is_finite())
+    value
+        .get(name)?
+        .as_f64()
+        .filter(|n| n.is_finite() && *n >= 0.0)
 }
 
 fn window(remaining: Option<f64>, limit: Option<f64>, used: Option<f64>) -> KeyWindow {
@@ -118,22 +121,31 @@ pub(crate) async fn read_keys(state: &AppState, id: &str, connection: &Connectio
     else {
         return;
     };
-    for entry in connection.auth.key_entries().into_iter().take(MAX_KEYS) {
-        let Some(key) = resolve_secret(state, entry.secret.as_deref(), entry.env.as_deref()).await
-        else {
-            continue;
-        };
-        let Some(read) = fetch_key(base_url, &key).await else {
-            continue;
-        };
-        let state_id = kotoyose_domain::resolve::key_state_id(id, &entry.name);
-        let mut usage = state.key_usage.write().await;
+    // キーごとの要求は並べて出し、最悪でも打ち切り 1 回分で終わらせる。
+    let reads = futures_util::future::join_all(
+        connection
+            .auth
+            .key_entries()
+            .into_iter()
+            .take(MAX_KEYS)
+            .map(|entry| async move {
+                let key =
+                    resolve_secret(state, entry.secret.as_deref(), entry.env.as_deref()).await?;
+                Some((entry.name, fetch_key(base_url, &key).await?))
+            }),
+    )
+    .await;
+    let now = chrono::Utc::now();
+    let mut usage = state.key_usage.write().await;
+    for (name, read) in reads.into_iter().flatten() {
         merge_windows(
-            usage.entry(state_id).or_default(),
+            usage
+                .entry(kotoyose_domain::resolve::key_state_id(id, &name))
+                .or_default(),
             read.windows,
             SOURCE,
             read.is_free_tier,
-            chrono::Utc::now(),
+            now,
         );
     }
 }
@@ -163,6 +175,14 @@ mod tests {
             (Some(9.0), Some(50.0), Some(41.0))
         );
         assert!(by_name.values().all(|w| w.source == SOURCE));
+    }
+
+    #[test]
+    fn negative_values_are_not_read() {
+        let read = parse_key_response(
+            &json!({"data":{"limit": -1.0, "limit_remaining": -2.0, "usage_daily": -0.5}}),
+        );
+        assert!(read.windows.is_empty());
     }
 
     #[test]

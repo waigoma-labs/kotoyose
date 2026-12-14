@@ -7,7 +7,7 @@ use reqwest::header::HeaderMap;
 /// 残量の窓 1 件。読めた値だけ `Some` になる。
 #[derive(Debug, Clone, PartialEq)]
 pub struct RateLimitWindow {
-    /// 窓の名前 (`requests_day`、`tokens_minute`、`requests`)。
+    /// 窓の名前 (`requests`、`tokens`)。期間の意味 (1 日・1 分) は接続の側が決める。
     pub name: String,
     pub remaining: Option<f64>,
     pub limit: Option<f64>,
@@ -117,15 +117,15 @@ fn groq_window(
 }
 
 /// 応答ヘッダーから残量を読む。読めた値がなければ `None`。
-/// Groq の形 (`x-ratelimit-{limit,remaining,reset}-{requests,tokens}`、requests は 1 日、tokens は 1 分) を先に見て、
+/// Groq の形 (`x-ratelimit-{limit,remaining,reset}-{requests,tokens}`) を `requests` / `tokens` の窓として先に見て、
 /// なければ OpenRouter の 429 の形 (`X-RateLimit-{Limit,Remaining,Reset}`) を `requests` の窓として読む。
 pub fn parse_rate_limit_headers(
     headers: &HeaderMap,
     now: DateTime<Utc>,
 ) -> Option<RateLimitSnapshot> {
     let mut windows: Vec<_> = [
-        groq_window(headers, "requests", "requests_day", now),
-        groq_window(headers, "tokens", "tokens_minute", now),
+        groq_window(headers, "requests", "requests", now),
+        groq_window(headers, "tokens", "tokens", now),
     ]
     .into_iter()
     .flatten()
@@ -171,7 +171,7 @@ mod tests {
     }
 
     #[test]
-    fn groq_headers_give_a_day_requests_window_and_a_minute_tokens_window() {
+    fn groq_headers_give_requests_and_tokens_windows() {
         let headers = map(&[
             ("x-ratelimit-limit-requests", "14400"),
             ("x-ratelimit-remaining-requests", "14370"),
@@ -184,7 +184,7 @@ mod tests {
         assert_eq!(snapshot.source, "headers");
         assert_eq!(snapshot.windows.len(), 2);
         let requests = &snapshot.windows[0];
-        assert_eq!(requests.name, "requests_day");
+        assert_eq!(requests.name, "requests");
         assert_eq!(requests.limit, Some(14400.0));
         assert_eq!(requests.remaining, Some(14370.0));
         assert_eq!(
@@ -192,7 +192,7 @@ mod tests {
             Some(now() + Duration::milliseconds(179_560))
         );
         let tokens = &snapshot.windows[1];
-        assert_eq!(tokens.name, "tokens_minute");
+        assert_eq!(tokens.name, "tokens");
         assert_eq!(tokens.remaining, Some(17997.0));
         assert_eq!(
             tokens.resets_at,
