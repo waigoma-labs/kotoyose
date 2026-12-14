@@ -112,6 +112,11 @@ pub(crate) async fn catalog_credential(
     credential(state, &origin).await
 }
 
+/// 取り込み元の GitHub 取得に使う Secret の値。`token_secret` の指定を優先し、なければ
+/// `settings.sources_github_token` の既定値を使う。GitHub 以外は `None`。
+///
+/// 個別に指定した Secret が Store に無いときは 422。既定値の Secret が無いときは、既定値の取り違えで
+/// 全取り込み元が失敗しないよう、名前だけを警告に残してトークンなしで続ける。
 pub(crate) async fn token_secret(
     state: &AppState,
     origin: &SourceSpec,
@@ -124,20 +129,32 @@ pub(crate) async fn token_secret(
         }) => spec,
         _ => return Ok(None),
     };
-    let Some(name) = &github.token_secret else {
-        return Ok(None);
+    let (name, is_default) = match &github.token_secret {
+        Some(name) => (name.clone(), false),
+        None => match state.config.read().await.sources_github_token_secret() {
+            Some(name) => (name, true),
+            None => return Ok(None),
+        },
     };
     let store = state.secrets.read().await;
     let value = match store.as_ref() {
-        Some(store) => store.get_async(name).await?,
+        Some(store) => store.get_async(&name).await?,
         None => None,
     };
-    value.map(Some).ok_or_else(|| {
-        AppError::new(
+    match value {
+        Some(value) => Ok(Some(value)),
+        None if is_default => {
+            tracing::warn!(
+                secret = %name,
+                "the default GitHub token secret is missing; continuing without a token"
+            );
+            Ok(None)
+        }
+        None => Err(AppError::new(
             StatusCode::UNPROCESSABLE_ENTITY,
             format!("secret '{name}' not found"),
-        )
-    })
+        )),
+    }
 }
 
 // ロック順は config → Library / SourceStore。改名フックは config を保持した呼び出し元から実行する。

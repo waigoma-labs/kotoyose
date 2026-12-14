@@ -342,6 +342,7 @@ Console の `Sources` (`#/sources`) で、外部の skill や plugin を Library
 `Add source` で種類を選び、`Preview` で内容を確認してから取り込みます。名前が既存の skill や別の取り込み元と衝突するものは、改名してから取り込みます。
 
 - **token の Secret**: 私有リポジトリは、Secrets に登録した GitHub token の名前を指定して取得します (`git` コマンドは使いません)。token は `api.github.com` にだけ送り、エラー表示やログには出しません。token が無い・誤っている場合は「repository not found or private: set a token secret」と表示します。
+- **既定の token**: token を指定しない GitHub の取り込み元は、認証なしだと GitHub API の上限 (1 時間 60 回) にすぐ当たります。`settings.sources_github_token` に Secret の名前を置くと、`token_secret` を持たない GitHub の取り込み元と GitHub の marketplace カタログがその token を使います。取り込み元ごとに `token_secret` を指定した場合はそちらが優先されます。既定の Secret が見つからないときは、取り込み元を失敗させずに token なしで続けます。API は `GET` / `PUT /admin/settings/sources-github-token` (`{"secret": "<名前>" | null}`) です。
 - **接続先**: `api.github.com`、`codeload.github.com`、`registry.npmjs.org` だけに HTTPS で接続します。ローカルフォルダには、Library のリンク型と同じ制限 (Kotoyose のデータ領域・`/proc`・資格情報のディレクトリは不可) がかかります。
 - **取り込めるファイル**: 1 ファイルと 1 skill 全体のサイズ上限は Settings › Limits の値 (既定は 2 MiB / 16 MiB) で、1 skill あたり 256 ファイル、skill のフォルダーから数えて深さ 8 までです。UTF-8 でないファイル (画像など) はバイナリのまま取り込みます。`SKILL.md` だけは UTF-8 テキストが必要です。リンク・特殊ファイル・上限を超えるものはプレビューの `Skipped` / `Not imported` に表示し、取り込みません。npm は tarball を取得するだけで、install script の実行も依存パッケージの導入もしません。
 - **plugin の MCP は下書き**: plugin に含まれる MCP サーバーは、MCPs に `Draft` として表示されます。どの alias にも接続されず、起動もされません。警告 (Secret に置換した `${NAME}`、置換できない `${VAR}`、`${CLAUDE_PLUGIN_ROOT}`、`npx` / `uvx` / `node` など runtime が必要なコマンド) を読んで確認し、`Enable…` で MCP として登録します。不要な下書きは破棄できます。

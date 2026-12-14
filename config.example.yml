@@ -229,4 +229,7 @@ skills:
     description: skill 配線の見本。本文は起動時に読まない
 
 # 任意のマップ。移行ツールが予約するキーは migration_v1_subscription_secrets だけ。
+# Sources の GitHub 取得で token を指定しない取り込み元が使う Secret 名 (任意):
+#   settings:
+#     sources_github_token: github-pat
 settings: {}
