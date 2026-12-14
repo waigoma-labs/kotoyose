@@ -93,9 +93,16 @@ await button("Collect").fire("click");
 assert.equal(stuck, 1);
 assert.equal(button("Collect").disabled, false);
 
+// Pages that keep failing leave the same count behind: the loop stops instead of running to the page limit.
+let failing = 0;
+api.collectHostSessions = async () => { failing += 1; return { imported: 0, files_processed: 3, files_remaining: 7, errors: [{ source: "cursor-editor", file: "~/state.vscdb#a", message: "could not be read" }] }; };
+await button("Collect").fire("click");
+assert.equal(failing, 2);
+assert.match(main.textContent, /Files that could not be read \(1\)/);
+
 // The loop gives up after the page limit and says so.
 let endless = 0;
-api.collectHostSessions = async () => { endless += 1; return { imported: 0, files_processed: 1, files_remaining: 5, errors: [], scan_errors: [{ source: "codex", file: "~/.codex/sessions", message: "could not be scanned" }] }; };
+api.collectHostSessions = async () => { endless += 1; return { imported: 0, files_processed: 1, files_remaining: 1000 - endless, errors: [], scan_errors: [{ source: "codex", file: "~/.codex/sessions", message: "could not be scanned" }] }; };
 await button("Collect").fire("click");
 assert.equal(endless, 200);
 assert.match(main.textContent, /Stopped after 200 pages\. Run Collect again to continue\./);
@@ -107,8 +114,8 @@ let atLimit = 0;
 let finishPage;
 api.collectHostSessions = () => {
   atLimit += 1;
-  if (atLimit < 200) return Promise.resolve({ imported: 0, files_processed: 1, files_remaining: 5, errors: [] });
-  return new Promise((resolve) => { finishPage = () => resolve({ imported: 0, files_processed: 1, files_remaining: 5, errors: [] }); });
+  if (atLimit < 200) return Promise.resolve({ imported: 0, files_processed: 1, files_remaining: 1000 - atLimit, errors: [] });
+  return new Promise((resolve) => { finishPage = () => resolve({ imported: 0, files_processed: 1, files_remaining: 1000 - atLimit, errors: [] }); });
 };
 const limitRun = button("Collect").fire("click");
 while (!finishPage) await flush();

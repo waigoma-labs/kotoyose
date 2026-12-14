@@ -39,6 +39,8 @@ export function emptyTotals() {
   return { imported: 0, duplicates: 0, skippedOwn: 0, byTool: 0, filesProcessed: 0, filesLeft: null, errors: [], scanErrors: [] };
 }
 
+const sameError = (a, b) => a?.source === b?.source && a?.file === b?.file && a?.message === b?.message;
+
 const count = (value) => Math.max(0, Number(value) || 0);
 
 /** Totals with one more page added. The input is not modified. */
@@ -50,7 +52,9 @@ export function addPage(totals, page) {
     byTool: totals.byTool + count(page?.by_tool),
     filesProcessed: totals.filesProcessed + count(page?.files_processed),
     filesLeft: count(page?.files_remaining),
-    errors: totals.errors.concat(Array.isArray(page?.errors) ? page.errors : []),
+    // A file that cannot be read is reported again on every page; keep each one once.
+    errors: totals.errors.concat((Array.isArray(page?.errors) ? page.errors : [])
+      .filter((item) => !totals.errors.some((known) => sameError(known, item)))),
     // The same unreadable folder is reported on every page; keep each one once.
     scanErrors: totals.scanErrors.concat((Array.isArray(page?.scan_errors) ? page.scan_errors : [])
       .filter((item) => !totals.scanErrors.some((known) => known.source === item.source && known.file === item.file))),
@@ -101,4 +105,9 @@ export function childLeft(data) {
 export function childHasMore(previousLeft, data) {
   const left = childLeft(data);
   return left > 0 && count(data?.result?.files_scanned) > 0 && (previousLeft === null || left < previousLeft);
+}
+
+/** Whether the units left shrank since the previous page (the first page always counts). */
+export function leftShrank(previousLeft, left) {
+  return previousLeft === null || count(left) < previousLeft;
 }
