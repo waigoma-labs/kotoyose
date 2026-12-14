@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  candidateConnections, claudeEnvFromRows, firstKeyRow, keyRowToWire, keyRowsFromAuth, keyTableRow, keyTableRows,
-  presetFields, presetSecret, secretOptions, seedKeyRows, validateKeyRows, windowText,
+  claudeEnvFromRows, firstKeyRow, keyRowToWire, keyRowsFromAuth, keyTableRow, keyTableRows,
+  presetFields, presetNote, presetSecret, secretOptions, seedKeyRows, staleReferenceLabel, validKeyName, validateKeyRows, windowText,
 } from "./keys-model.js";
 
 test("a single-key auth becomes one default row", () => {
@@ -60,6 +60,7 @@ test("windows read in human form", () => {
   assert.equal(windowText({ name: "usage_daily", used: 0.4 }), "used today $0.40");
   assert.equal(windowText({ name: "tokens_minute", remaining: 4200 }), "tokens / min 4,200 left");
   assert.equal(windowText({ name: "tokens", remaining: 5000, limit: 6000 }), "tokens 5,000/6,000");
+  assert.equal(windowText({ name: "requests" }), "requests not reported");
   assert.equal(windowText({ name: "mystery_window", remaining: 2, limit: 3 }), "mystery window 2/3");
   assert.equal(windowText({ name: "requests", used: 3, limit: 30 }), "requests 3/30 used");
 });
@@ -71,8 +72,8 @@ test("a key row drops expired cooldowns and reports missing windows", () => {
     cooldowns: [{ model: "*", until: "2026-12-15T01:00:00Z", reason: "credits" }, { model: "g/x", until: "2026-12-14T00:00:00Z" }],
     windows: [],
   }, now);
-  assert.equal(row.status, "OK");
-  assert.equal(row.tone, "positive");
+  assert.equal(row.status, "Cooling down");
+  assert.equal(row.tone, "warning");
   assert.deepEqual(row.cooldowns, [{ model: null, until: "2026-12-15T01:00:00Z", reason: "credits" }]);
   assert.equal(row.notReported, true);
   assert.equal(keyTableRow({ name: "b", status: "weird" }, now).status, "Unknown");
@@ -85,7 +86,36 @@ test("secret options keep a saved reference form", () => {
     [{ value: "secret:a", label: "a" }, { value: "b", label: "b (not set)" }]);
 });
 
-test("combo candidates list connections with their key names", () => {
-  const config = { connections: { z: { auth: { keys: [{ name: "a" }, { name: "b" }] } }, m: { auth: { kind: "api_key" } } } };
-  assert.deepEqual(candidateConnections(config), [{ id: "m", keys: [] }, { id: "z", keys: ["a", "b"] }]);
+test("key names cannot hold the cooldown separators", () => {
+  assert.equal(validKeyName("team-a"), true);
+  assert.equal(validKeyName("a#b"), false);
+  assert.equal(validKeyName("a|b"), false);
+  assert.match(validateKeyRows([{ name: "a#b", secret: "s" }]), /not a valid key name/);
+});
+
+test("an active key-wide cooldown shows Cooling down unless rejected", () => {
+  const now = Date.parse("2026-12-15T00:00:00Z");
+  const cooldowns = [{ model: "*", until: "2026-12-15T01:00:00Z" }];
+  assert.deepEqual([keyTableRow({ name: "a", status: "ok", cooldowns }, now).tone, keyTableRow({ name: "a", status: "ok", cooldowns }, now).status], ["warning", "Cooling down"]);
+  assert.equal(keyTableRow({ name: "a", status: "unknown", cooldowns }, now).status, "Cooling down");
+  assert.equal(keyTableRow({ name: "a", status: "rejected", cooldowns }, now).status, "Rejected");
+  assert.equal(keyTableRow({ name: "a", status: "ok", cooldowns: [{ model: "g/x", until: "2026-12-15T01:00:00Z" }] }, now).status, "OK");
+});
+
+test("several, single, several keeps rows 2..N", () => {
+  const previous = [{ name: "main", secret: "s1", env: "" }, { name: "b", secret: "s2", env: "" }, { name: "c", secret: "", env: "E" }];
+  assert.deepEqual(seedKeyRows("s9", "", previous), [{ name: "main", secret: "s9", env: "" }, previous[1], previous[2]]);
+  assert.deepEqual(seedKeyRows("", "E", []), [{ name: "default", secret: "", env: "E" }]);
+});
+
+test("the preset note names a missing suggested secret", () => {
+  const preset = { note: "n", docs: "https://d", secret_hint: "groq-key" };
+  assert.equal(presetNote(preset, []).suggestedSecret, "groq-key");
+  assert.equal(presetNote(preset, [{ name: "groq-key" }]).suggestedSecret, "");
+  assert.equal(presetNote(preset, []).docs, "https://d");
+});
+
+test("stale references have readable labels", () => {
+  assert.equal(staleReferenceLabel("env:X"), "env: X");
+  assert.equal(staleReferenceLabel("secret:foo"), "foo (not set)");
 });

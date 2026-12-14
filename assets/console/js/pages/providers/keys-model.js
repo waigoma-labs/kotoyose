@@ -2,13 +2,19 @@
 
 export const DEFAULT_KEY_NAME = "default";
 
-/** Secret 名と同じ規則 (domain の valid_secret_name)。 */
+/** Secret 名と同じ規則 (domain の valid_secret_name) に、cooldown のキーの区切り `#` `|` の禁止を足したもの。 */
 export function validKeyName(name) {
   const text = String(name ?? "");
-  return text.trim() !== "" && text.length <= 128 && !/[/\\]/.test(text) && !text.includes("..");
+  return text.trim() !== "" && text.length <= 128 && !/[/\\#|]/.test(text) && !text.includes("..");
 }
 
 const bareSecret = (reference) => String(reference || "").replace(/^secret:/, "");
+
+/** 選択肢にない保存済みの参照 (`env:NAME` / `secret:name`) の表示名。 */
+export function staleReferenceLabel(reference) {
+  const text = String(reference || "");
+  return text.startsWith("env:") ? `env: ${text.slice(4)}` : `${bareSecret(text)} (not set)`;
+}
 
 /**
  * 保存済みの auth から、編集用の行 `{name, secret, env}` を作る。`keys` があればそれ、なければ 1 本の接続を `default` の 1 行として扱う。
@@ -45,9 +51,13 @@ export function validateKeyRows(rows) {
   return null;
 }
 
-/** 1 本→複数の切り替えで最初の行に入れる値 (今の単一キーの設定を `default` として引き継ぐ)。 */
-export function seedKeyRows(secret, env) {
-  return [{ name: DEFAULT_KEY_NAME, secret: secret || "", env: secret ? "" : env || "" }];
+/**
+ * 1 本→複数の切り替えの行。先頭の行だけ今の単一キーの設定に合わせ、2 本目以降は前の複数キーの行を残す
+ * (複数 → 1 本 → 複数と戻しても、2 本目以降が消えない)。
+ */
+export function seedKeyRows(secret, env, previous = []) {
+  const first = { name: previous[0]?.name || DEFAULT_KEY_NAME, secret: secret || "", env: secret ? "" : env || "" };
+  return [first, ...previous.slice(1)];
 }
 
 /** 複数→1 本へ戻すときに使う先頭の行。 */
@@ -60,6 +70,16 @@ export function firstKeyRow(rows) {
 export function presetSecret(preset, secrets) {
   const hint = preset?.secret_hint;
   return hint && secrets.some((secret) => secret.name === hint) ? hint : "";
+}
+
+/** プリセット選択後の注記。推奨の Secret がまだなければその名前を示す。 */
+export function presetNote(preset, secrets) {
+  const hint = preset?.secret_hint;
+  return {
+    text: preset?.note || "",
+    docs: preset?.docs || "",
+    suggestedSecret: hint && !presetSecret(preset, secrets) ? hint : "",
+  };
 }
 
 /** プリセットを選んだときに入れる値。環境変数は許可リストのキーだけ。 */
@@ -113,7 +133,7 @@ export function windowText(window) {
     return `${spec.label} ${spec.format(remaining)}${known(limit) ? `/${spec.format(limit)}` : " left"}`;
   }
   if (known(used)) return `${spec.label} ${spec.format(used)}${known(limit) ? `/${spec.format(limit)} used` : ""}`;
-  return spec.label;
+  return `${spec.label} not reported`;
 }
 
 /** 回復の目安 (日時は呼び出し側が整える。ここでは resets_text があればそれ)。 */
@@ -125,10 +145,12 @@ const STATUS_TONES = { ok: ["positive", "OK"], rejected: ["negative", "Rejected"
 
 /** 表の 1 行の表示用データ。`now` は cooldown の期限切れ判定用 (ミリ秒)。 */
 export function keyTableRow(row, now = Date.now()) {
-  const [tone, label] = STATUS_TONES[row.status] || STATUS_TONES.unknown;
+  let [tone, label] = STATUS_TONES[row.status] || STATUS_TONES.unknown;
   const cooldowns = (row.cooldowns || [])
     .filter((item) => !(Date.parse(item.until) <= now))
     .map((item) => ({ model: item.model === "*" ? null : item.model, until: item.until, reason: item.reason || "" }));
+  // キー全体の休止 (`*`) 中は、拒否されていない限り「Cooling down」を出す。
+  if (row.status !== "rejected" && cooldowns.some((item) => item.model === null)) [tone, label] = ["warning", "Cooling down"];
   const windows = (row.windows || []).map((window) => ({ text: windowText(window), reset: windowReset(window), resetsAt: window.resets_at || null }));
   return {
     name: row.name, tone, status: label, cooldowns, windows,
@@ -159,11 +181,4 @@ export function secretOptions(secrets, references = []) {
     value: refs.get(name) ?? name,
     label: set === false ? `${name} (not set)` : name,
   }));
-}
-
-/** combo の候補で選べる接続と、複数キーを持つ接続のキー名 (設定の `auth.keys` から)。 */
-export function candidateConnections(config) {
-  return Object.entries(config?.connections || {})
-    .map(([id, conn]) => ({ id, keys: (conn?.auth?.keys || []).map((key) => key.name) }))
-    .sort((a, b) => a.id.localeCompare(b.id));
 }

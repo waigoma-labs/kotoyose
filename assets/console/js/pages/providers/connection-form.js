@@ -13,9 +13,10 @@ import { providerName } from "../../components/provider-names.js";
 import { keysEditor } from "./keys-editor.js";
 import { claudeEnvEditor } from "./claude-env-editor.js";
 import {
-  claudeEnvFromRows, claudeEnvRows, firstKeyRow, keyRowToWire, keyRowsFromAuth, presetFields, presetSecret,
-  savedConnection, seedKeyRows, validateKeyRows,
+  claudeEnvFromRows, claudeEnvRows, firstKeyRow, keyRowsFromAuth, presetFields, presetNote as describePreset, presetSecret,
+  savedConnection, secretOptions, seedKeyRows, staleReferenceLabel, validateKeyRows,
 } from "./keys-model.js";
+import { claudeEnvBody as readClaudeEnv, connectionBody } from "./connection-body.js";
 
 const CONNECTION_ID_SUFFIX = { subscription: "sub", api_key: "apikey", local_llm: "endpoint" };
 const AUTH_CHOICES = Object.keys(CONNECTION_ID_SUFFIX).map((kind) => ({ value: kind, label: CONNECTION_AUTH_LABELS[kind] }));
@@ -70,18 +71,10 @@ export function connectionForm(conn, { secrets, connections, refresh, defaultPro
   const configDir = textInput(auth.config_dir || "");
   const home = textInput(auth.home || "");
   const savedReference = auth.secret || "";
-  const secretName = savedReference.replace(/^secret:/, "");
-  const secretChoices = secrets.map(({ name, set }) => ({
-    value: name === secretName ? savedReference : name,
-    label: set === false ? `${name} (not set)` : name,
-  }));
   const defaultSecret = isNew ? secrets.find(({ set }) => set === true)?.name : null;
   const secret = selectInput(defaultSecret || savedReference, [
-    ...secretChoices, { value: "", label: "Environment variable…" },
-  ], { "aria-label": "Secret name" }, {
-    staleLabel: (reference) => reference.startsWith("env:")
-      ? `env: ${reference.slice(4)}` : `${secretName} (not set)`,
-  });
+    ...secretOptions(secrets, [savedReference]), { value: "", label: "Environment variable…" },
+  ], { "aria-label": "Secret name" }, { staleLabel: staleReferenceLabel });
   const env = textInput(auth.env || "", { placeholder: "API_KEY_ENV_NAME", "aria-label": "Environment variable" });
   // 複数キー: 1 本の Secret の接続からも切り替えられる。
   const keyMode = selectInput(savedKeys ? "multiple" : "single",
@@ -142,7 +135,7 @@ export function connectionForm(conn, { secrets, connections, refresh, defaultPro
     pathFields.forEach(({ control }) => rows.setRowHidden(control, kind.value !== "subscription"));
     const apiKey = kind.value === "api_key";
     const several = apiKey && keyMode.value === "multiple";
-    rows.setRowHidden(preset, !(isNew || apiKey) || presetCount === 0);
+    rows.setRowHidden(preset, !isNew || presetCount === 0);
     rows.setRowHidden(keyMode, !apiKey);
     rows.setRowHidden(secret, !apiKey || several);
     rows.setRowHidden(env, !apiKey || several || Boolean(secret.value));
@@ -163,12 +156,15 @@ export function connectionForm(conn, { secrets, connections, refresh, defaultPro
     configDir.value = suggestedDir;
   };
   secret.addEventListener("change", sync);
+  // 複数 → 1 本へ畳む前の行。戻したときに 2 本目以降を復元する。
+  let lastKeyRows = [];
   driver.addEventListener("change", sync);
   keyMode.addEventListener("change", () => {
     if (keyMode.value === "multiple") {
-      keys.setRows(seedKeyRows(secret.value, env.value));
+      keys.setRows(seedKeyRows(secret.value, env.value, lastKeyRows));
     } else {
-      const first = firstKeyRow(keys.read());
+      lastKeyRows = keys.read();
+      const first = firstKeyRow(lastKeyRows);
       setSingleSecret(first.secret);
       env.value = first.env;
     }
@@ -177,16 +173,18 @@ export function connectionForm(conn, { secrets, connections, refresh, defaultPro
   // 保存済みの参照や選択肢にない値でも、選べるように足してから入れる。
   function setSingleSecret(reference) {
     if (reference && ![...secret.options].some((option) => option.value === reference)) {
-      secret.prepend(el("option", { value: reference }, reference.startsWith("env:") ? `env: ${reference.slice(4)}` : `${reference.replace(/^secret:/, "")} (not set)`));
+      secret.prepend(el("option", { value: reference }, staleReferenceLabel(reference)));
     }
     secret.value = reference;
   }
   // プリセットを選ぶと駆動・provider・URL・Secret の候補・env が入る。入った後も各欄は編集できる。
   let presets = [];
   const showPreset = (item) => {
-    presetNote.replaceChildren(...(item ? [
-      item.note || null,
-      item.docs ? el("a", { href: item.docs, target: "_blank", rel: "noreferrer noopener" }, " Docs") : null,
+    const note = item ? describePreset(item, secrets) : null;
+    presetNote.replaceChildren(...(note ? [
+      note.text ? el("span", {}, note.text) : null,
+      note.suggestedSecret ? el("span", {}, `Suggested secret: ${note.suggestedSecret}`) : null,
+      note.docs ? el("a", { href: note.docs, target: "_blank", rel: "noreferrer noopener" }, "Docs") : null,
     ] : []).filter(Boolean));
   };
   preset.addEventListener("change", () => {
@@ -225,7 +223,7 @@ export function connectionForm(conn, { secrets, connections, refresh, defaultPro
   placement.addEventListener("change", syncConfigDir);
   kind.addEventListener("change", () => {
     if (isNew && id.value === suggestedId) {
-      suggestedId = suggestConnectionId(provider, kind.value, connections);
+      suggestedId = suggestConnectionId(profile.value.trim() || provider, kind.value, connections);
       id.value = suggestedId;
     }
     sync();
@@ -237,29 +235,14 @@ export function connectionForm(conn, { secrets, connections, refresh, defaultPro
   const status = errorLine();
   const save = el("button", { class: "btn btn-primary", type: "submit", form: formId }, isNew ? "Create" : "Save");
   const unsaved = el("span", { class: "unsaved", role: "status" }, "Unsaved");
-  const optional = (input) => input.value.trim() || null;
   let savedAuth = auth;
-  const readKeyAuth = () => {
-    if (keyMode.value === "multiple") {
-      return { kind: "api_key", keys: keys.read().map(keyRowToWire), base_url: optional(baseUrl) };
-    }
-    const reference = secret.value || null;
-    const fallback = reference === savedAuth.secret ? savedAuth.env : undefined;
-    return {
-      kind: "api_key", secret: reference,
-      ...(!reference ? { env: optional(env) } : fallback != null ? { env: fallback } : {}),
-      base_url: optional(baseUrl),
-    };
-  };
-  const claudeEnvBody = () => (kind.value === "api_key" && driver.value === "claude"
-    ? { env: claudeEnvFromRows(claudeEnv.read(), null).env ?? {} } : {});
-  const readBody = () => ({
-    ...claudeEnvBody(),
-    driver: driver.value, provider: optional(profile), on: placement.value.trim(),
-    auth: kind.value === "subscription" ? { kind: "subscription", config_dir: optional(configDir), home: optional(home) }
-      : kind.value === "api_key" ? readKeyAuth() : { kind: "local_llm", base_url: baseUrl.value.trim() },
-    data_policy: dataPolicy.value, show_quota: showQuota.checked,
+  const fields = () => ({
+    driver: driver.value, provider: profile.value, on: placement.value, kind: kind.value,
+    configDir: configDir.value, home: home.value, baseUrl: baseUrl.value, dataPolicy: dataPolicy.value,
+    showQuota: showQuota.checked, keyMode: keyMode.value, secret: secret.value, env: env.value,
+    keyRows: keys.read(), claudeEnvRows: claudeEnv.read(),
   });
+  const readBody = () => connectionBody(fields(), savedAuth);
   const snapshot = (body) => JSON.stringify([id.value.trim(), body]);
   let baseline = snapshot(readBody());
   let busy = false;
@@ -310,7 +293,7 @@ export function connectionForm(conn, { secrets, connections, refresh, defaultPro
       const problem = validateKeyRows(keys.read());
       if (problem) { status.textContent = problem; return; }
     }
-    if (claudeEnvBody().env) {
+    if (readClaudeEnv(fields()).env) {
       const checked = claudeEnvFromRows(claudeEnv.read(), allowlist);
       if (checked.error) { status.textContent = checked.error; return; }
     }

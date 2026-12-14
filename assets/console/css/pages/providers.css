@@ -128,14 +128,15 @@
 
 /* Keys editor, Claude env editor, preset note, and the Keys table. */
 .key-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr) auto; gap: 8px; align-items: start; }
+.key-row > .input, .env-row > .input { width: 100%; min-width: 0; box-sizing: border-box; }
 .key-row > .input[hidden] { display: none; }
 .key-row > .input:nth-child(3) { grid-column: 2; }
 .key-row > .ordered-moves { grid-column: 3; grid-row: 1; }
-.env-row { display: grid; grid-template-columns: minmax(0, 1.8fr) minmax(0, 1fr) auto; gap: 8px; align-items: center; }
-.preset-note { display: block; font-size: 12px; color: var(--text-3); }
-.preset-note a { margin-left: 4px; }
+.env-row { display: grid; grid-template-columns: minmax(0, 4fr) minmax(104px, 1fr) auto; gap: 8px; align-items: center; }
+.preset-note { display: flex; flex-wrap: wrap; gap: 4px 8px; font-size: 12px; color: var(--text-3); }
 .key-cell { display: flex; flex-direction: column; gap: 2px; }
 @media (max-width: 600px) {
   .key-row, .env-row { grid-template-columns: minmax(0, 1fr); }
   .key-row > .input:nth-child(3), .key-row > .ordered-moves { grid-column: auto; grid-row: auto; }
+  .env-row > .btn { justify-self: start; }
 }
