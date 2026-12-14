@@ -604,3 +604,42 @@ test("late facets are dropped when another dialog took over", async (t) => {
   assert.ok(second.all("label").some((l) => l.textContent.startsWith("late-bot")), "the current sheet gets them");
   document.body.all("dialog").forEach((d) => d.remove());
 });
+
+test("a failed reload for a changed view shows an error, not the old view's rows or Show more", async (t) => {
+  const { node, chat } = await setup(t, { kind: "all" });
+  assert.equal(rows(node).length, 50);
+  api.sessions = async () => { throw new Error("down"); };
+  await chooseKind(node, "Automated");
+  await flush();
+  assert.deepEqual(rows(node), []);
+  assert.match(node.textContent, /Couldn't load conversations\./);
+  assert.ok(!node.all("button").some((b) => b.textContent === "Show more"));
+  assert.equal(rangeOf(node).hidden, true);
+  api.sessions = async (limit, offset, options) => pageOf(mixedSessions(), { limit, offset, ...options });
+  await chat.loadSessions();
+  await flush();
+  assert.equal(rows(node).length, 50, "the next refresh recovers");
+  assert.ok(!/Couldn't load/.test(node.textContent));
+});
+
+test("a transient failure of a reload for the same view keeps the list", async (t) => {
+  const { node, chat } = await setup(t, { kind: "all" });
+  api.sessions = async () => { throw new Error("down"); };
+  await chat.loadSessions();
+  await flush();
+  assert.equal(rows(node).length, 50);
+});
+
+test("late facets do nothing after the sheet closed itself", async (t) => {
+  const { node } = await setup(t, { rules: null });
+  let arrive;
+  api.sessionFacets = () => new Promise((resolve) => { arrive = () => resolve({ owners: [{ name: "late-bot", count: 1 }], models: [] }); });
+  await preferencesButton(node).click();
+  const dialog = document.body.all("dialog")[0];
+  await dialog.all("form")[0].fire("submit", { preventDefault() {} });
+  await flush();
+  const labelsBefore = dialog.all("label").length;
+  arrive();
+  await flush();
+  assert.equal(dialog.all("label").length, labelsBefore, "the detached sheet was not updated");
+});

@@ -7,12 +7,13 @@ import { pathPicker } from "../../components/path-picker.js";
 import { placeFolderLoader } from "../../components/place-folder-loader.js";
 import { dialogActions, dialogBody, settingRow } from "./settings-form.js";
 
-export function dialog(title, trigger, content, { className = "" } = {}) {
+export function dialog(title, trigger, content, { className = "", onClose } = {}) {
   const node = el("dialog", { class: `chat-project-dialog ${className}`.trim(), "aria-label": title },
     el("h2", { class: "card-title" }, title), content);
   function close() {
     node.remove();
     if (trigger?.isConnected) trigger.focus();
+    onClose?.();
   }
   node.addEventListener("cancel", (event) => { event.preventDefault(); close(); });
   return {
