@@ -110,9 +110,9 @@ export function displayTitle(item, rules, { formatTime = defaultFormatTime } = {
   return item.title || item.conversation_key || "—";
 }
 
-export function historyRangeText({ kind, source = HISTORY_SOURCE.ALL, shown, loaded, total }) {
-  if (kind === HISTORY_KIND.ALL && source === HISTORY_SOURCE.ALL) return `${loaded} of ${total}`;
-  return `${shown} shown · ${loaded} of ${total} loaded`;
+// Shown only while part of the matching list is still on the server.
+export function historyRangeText({ loaded, total }) {
+  return loaded < total ? `${loaded} of ${total}` : "";
 }
 
 const MINUTE = 60_000;

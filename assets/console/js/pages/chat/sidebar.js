@@ -27,9 +27,6 @@ import { createSidebarDrawer } from "./sidebar-drawer.js";
 const SESSION_LIMIT = 50;
 const SESSION_PAGE_MAX = 200;
 const SEARCH_DEBOUNCE_MS = 200;
-// Mine/Automated show a filtered view of the loaded pages; keep paging until it has this many rows.
-const AUTO_FILL_ROWS = 10;
-const AUTO_FILL_PAGES = 5;
 const KIND_LABELS = [
   [HISTORY_KIND.MINE, "Mine"], [HISTORY_KIND.AUTO, "Automated"], [HISTORY_KIND.ALL, "All"],
 ];
@@ -41,14 +38,15 @@ const SOURCE_CHOICES = [
 let sidebarQuery = "";
 let cachedSessions = [];
 let cachedSessionsTotal = 0;
-let cachedSidebarQuery = "";
+// Query, kind, source and rules the cached list was loaded with: the server filters, so all four decide reuse.
+let cachedSidebarKey = "";
 let cachedSidebarScrollTop = 0;
 // Test-only: the query and list cache survive remounts on purpose, so tests drop them between cases.
 export function _resetForTest() {
   sidebarQuery = "";
   cachedSessions = [];
   cachedSessionsTotal = 0;
-  cachedSidebarQuery = "";
+  cachedSidebarKey = "";
   cachedSidebarScrollTop = 0;
 }
 
@@ -172,8 +170,9 @@ export function mountSidebar(chat) {
   let historyKind = loadHistoryKind();
   let historySource = loadHistorySource();
   let historyRules = loadHistoryRules();
-  let autoBudget = 0;
-  let autoLoading = false;
+  // True while a first-page load for a changed filter is pending, so "Show more" cannot page the old view.
+  let reloading = false;
+  let preferencesSeq = 0;
   let searchTimer = null;
 
   function agentBadgesEqual(a, b) {
@@ -222,18 +221,23 @@ export function mountSidebar(chat) {
     saveHistorySource(source);
     applyFilter();
   }
+  // The server filters, so a changed kind or source restarts from the first page (loadSessions drops any
+  // response still in flight for the old one).
   function applyFilter() {
     filterMenu.sync();
     syncPlaceholder();
-    // Filtering is local, so the loaded pages stay. A pending auto-load for the old kind is dropped.
-    if (autoLoading) {
-      sidebarFetchSeq += 1;
-      autoLoading = false;
-      loadingMore = false;
-    }
-    autoBudget = AUTO_FILL_PAGES;
-    if (!continueAutoFill()) chat.renderSessionList();
+    void chat.loadSessions({ append: false });
   }
+  // What the list request carries; rules only matter for Mine/Automated, so All never reloads on a rules change.
+  function listOptions() {
+    const split = historyKind === HISTORY_KIND.MINE || historyKind === HISTORY_KIND.AUTO;
+    return {
+      q: sidebarQuery, kind: historyKind, source: historySource,
+      autoOwners: split ? historyRules?.autoOwners ?? [] : [],
+      autoAliases: split ? historyRules?.autoAliases ?? [] : [],
+    };
+  }
+  const listKey = () => JSON.stringify(listOptions());
   const filterMenu = createFilterMenu({
     kinds: KIND_LABELS, getKind: () => historyKind, setKind,
     sources: SOURCE_CHOICES, getSource: () => historySource, setSource,
@@ -253,16 +257,14 @@ export function mountSidebar(chat) {
     const scrollTop = listWrap.scrollTop;
     const displaySessions = filterSessions(
       mergeProvisionalSessions(sessions, turnStore.provisionalSessions(), sidebarQuery), historyKind, historyRules, historySource);
-    const emptyText = !displaySessions.length && sessions.length
-      ? `No conversations of this kind in the ${sessions.length} loaded.`
-      : sidebarQuery.trim() ? `No matches for "${sidebarQuery.trim()}".` : "No conversations yet.";
-    const unfiltered = historyKind === HISTORY_KIND.ALL && historySource === HISTORY_SOURCE.ALL;
-    const showRange = !unfiltered || sessions.length < sessionsTotal;
-    rangeLine.hidden = !showRange;
+    // Mine without saved rules hides only tool-started imports, so an empty list there still means "none yet".
+    const filtered = historyKind === HISTORY_KIND.AUTO || historySource !== HISTORY_SOURCE.ALL
+      || (historyKind === HISTORY_KIND.MINE && hasRules());
+    const emptyText = sidebarQuery.trim() ? `No matches for "${sidebarQuery.trim()}".`
+      : filtered ? "No conversations of this kind." : "No conversations yet.";
+    const rangeText = historyRangeText({ loaded: sessions.length, total: sessionsTotal });
+    rangeLine.hidden = !rangeText;
     // Rewriting identical text would make the status region announce it again.
-    const rangeText = !showRange ? "" : autoLoading ? "Loading more…" : historyRangeText({
-      kind: historyKind, source: historySource, shown: displaySessions.length, loaded: sessions.length, total: sessionsTotal,
-    });
     if (rangeLine.textContent !== rangeText) rangeLine.textContent = rangeText;
     rulesRow.hidden = !needsRulesHint();
     if (!displaySessions.length && !projects.length) {
@@ -349,14 +351,16 @@ export function mountSidebar(chat) {
   };
 
   // Without saved rules every automated run lands in Mine, so point at Preferences once owners show up.
+  function hasRules() {
+    return Boolean(historyRules?.autoOwners?.length || historyRules?.autoAliases?.length);
+  }
   function needsRulesHint() {
-    if (historyRules?.autoOwners?.length || historyRules?.autoAliases?.length) return false;
+    if (hasRules()) return false;
     return sessions.some((item) => Array.isArray(item.owners) && item.owners.some((owner) => owner !== CONSOLE_OWNER));
   }
 
-  // Paging follows the unfiltered pages, so an all-automated first page can still be paged past.
   function appendLoadMore() {
-    if (sessions.length >= sessionsTotal) return;
+    if (sessions.length >= sessionsTotal || reloading) return;
     const remaining = count(sessionsTotal - sessions.length);
     const btn = el("button", { type: "button", class: "btn btn-sm chat-sidebar-more", disabled: loadingMore },
       loadingMore ? "Loading…" : "Show more");
@@ -376,24 +380,13 @@ export function mountSidebar(chat) {
     }, historyRules);
   };
 
-  // Starts the next page while a filtered (kind or source) view is short of rows. Returns whether a load began.
-  function continueAutoFill() {
-    if ((historyKind === HISTORY_KIND.ALL && historySource === HISTORY_SOURCE.ALL)
-      || autoBudget <= 0 || sessions.length >= sessionsTotal) return false;
-    if (filterSessions(sessions, historyKind, historyRules, historySource).length >= AUTO_FILL_ROWS) return false;
-    autoBudget -= 1;
-    autoLoading = true;
-    void chat.loadSessions({ append: true, auto: true });
-    return true;
-  }
-
   // The server caps one page at 200, so a reload of the loaded set goes in chunks. Null when superseded.
-  async function fetchLoaded(wanted, query, seq) {
+  async function fetchLoaded(wanted, options, seq) {
     const items = [];
     let total = 0;
     while (items.length < wanted) {
       const limit = Math.min(SESSION_PAGE_MAX, wanted - items.length);
-      const res = await api.sessions(limit, items.length, { q: query });
+      const res = await api.sessions(limit, items.length, options);
       if (seq !== sidebarFetchSeq) return null;
       const page = (res && res.items) || [];
       items.push(...page);
@@ -403,16 +396,13 @@ export function mountSidebar(chat) {
     return { items, total };
   }
 
-  chat.loadSessions = async function({ append = false, auto = false } = {}) {
+  chat.loadSessions = async function({ append = false } = {}) {
     const seq = ++sidebarFetchSeq;
-    const query = sidebarQuery;
-    if (!append) {
-      autoLoading = false;
-      // Only a first render or a changed search earns a fresh budget; plain reloads keep what is spent.
-      if (!sessions.length || query !== cachedSidebarQuery) autoBudget = AUTO_FILL_PAGES;
-    } else if (!auto) {
-      autoLoading = false;
-    }
+    const options = listOptions();
+    const key = JSON.stringify(options);
+    // A changed filter starts over; only an unchanged one may re-fetch as many rows as are already loaded.
+    const sameView = key === cachedSidebarKey;
+    if (!append) reloading = !sameView;
     const isUnfilteredReload = !append && !sidebarQuery.trim();
     const reloadSnapshot = isUnfilteredReload
       ? turnStore.captureReloadSnapshot()
@@ -423,15 +413,15 @@ export function mountSidebar(chat) {
     }
     try {
       const res = append
-        ? await api.sessions(SESSION_LIMIT, sessions.length, { q: query })
-        : await fetchLoaded(Math.max(SESSION_LIMIT, cachedSessions.length), query, seq);
+        ? await api.sessions(SESSION_LIMIT, sessions.length, options)
+        : await fetchLoaded(sameView ? Math.max(SESSION_LIMIT, cachedSessions.length) : SESSION_LIMIT, options, seq);
       if (!res || !chat.isAlive() || seq !== sidebarFetchSeq) return null;
       const items = (res && res.items) || [];
       sessions = append ? [...sessions, ...items] : items;
       sessionsTotal = typeof res?.total === "number" ? res.total : sessions.length;
       cachedSessions = sessions;
       cachedSessionsTotal = sessionsTotal;
-      cachedSidebarQuery = sidebarQuery;
+      cachedSidebarKey = key;
       if (reloadSnapshot) {
         turnStore.clearCompletedProvisionals(items, reloadSnapshot);
       }
@@ -444,9 +434,9 @@ export function mountSidebar(chat) {
     } finally {
       if (chat.isAlive() && seq === sidebarFetchSeq) {
         loadingMore = false;
-        autoLoading = false;
+        reloading = false;
         listKnown = true;
-        if (!continueAutoFill()) chat.renderSessionList();
+        chat.renderSessionList();
       }
     }
   };
@@ -473,13 +463,17 @@ export function mountSidebar(chat) {
 
   // `opener` is the control that was used; focus returns to it. A drawer control that has gone away with the
   // drawer hands focus to the header's Chats button instead.
-  function openPreferences(opener, { section = null } = {}) {
+  async function openPreferences(opener, { section = null } = {}) {
     const inClosedDrawer = Boolean(opener && sidebar.contains?.(opener) && sidebar.getAttribute("data-drawer-open") === null
       && globalThis.matchMedia?.("(max-width: 640px)")?.matches);
     const trigger = inClosedDrawer ? drawer.toggle : opener?.isConnected === false ? null : opener;
+    // Counts come from the whole history; if that fails the dialog tallies the loaded rows instead.
+    const seq = ++preferencesSeq;
+    const facets = await api.sessionFacets().catch(() => undefined);
+    if (seq !== preferencesSeq || !chat.isAlive()) return;
     closeDialog?.();
     closeDialog = openChatPreferencesDialog(chat.main, {
-      sessions, catalog: chat.catalog, rules: historyRules, sendKey: loadSendKey(),
+      sessions, facets, catalog: chat.catalog, rules: historyRules, sendKey: loadSendKey(),
       defaultAlias: loadDefaultAlias(), trigger: trigger ?? gear, section,
       onSave: ({ rules, sendKey, defaultAlias }) => {
         if (defaultAlias !== undefined) saveDefaultAlias(defaultAlias);
@@ -490,8 +484,9 @@ export function mountSidebar(chat) {
         historyRules = rules;
         saveHistoryRules(rules);
         if (chat.isAlive()) {
-          autoBudget = AUTO_FILL_PAGES;
-          if (!continueAutoFill()) chat.renderSessionList();
+          // Rules do not change the All view, so only Mine/Automated go back to the server.
+          if (historyKind === HISTORY_KIND.ALL) chat.renderSessionList();
+          else void chat.loadSessions({ append: false });
           chat.refreshNewChatSelection?.();
         }
       },
@@ -505,7 +500,7 @@ export function mountSidebar(chat) {
     onclick: () => {
       const opener = gear;
       drawer.close();
-      openPreferences(opener);
+      return openPreferences(opener);
     },
   }, icon("gear"));
   const topControls = el("div", { class: "chat-sidebar-controls" });
@@ -527,7 +522,7 @@ export function mountSidebar(chat) {
   drawer.bind(sidebar, searchInput);
 
   function restore() {
-    if (cachedSessions.length && cachedSidebarQuery === sidebarQuery) {
+    if (cachedSessions.length && cachedSidebarKey === listKey()) {
       sessions = cachedSessions;
       sessionsTotal = cachedSessionsTotal;
       listKnown = true;

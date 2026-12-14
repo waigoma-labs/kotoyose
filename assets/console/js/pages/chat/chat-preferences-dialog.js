@@ -38,17 +38,19 @@ function checkGroup(label, entries, hint) {
  * `section: "history"` scrolls the sheet to History (the filter menu's "Choose automated runs…" opens it there).
  */
 export function openChatPreferencesDialog(root, {
-  sessions = [], catalog, rules, sendKey = SEND_KEY.AUTO, defaultAlias = null, onSave, trigger, section = null,
+  sessions = [], facets, catalog, rules, sendKey = SEND_KEY.AUTO, defaultAlias = null, onSave, trigger, section = null,
 }) {
-  const owners = tally(sessions.flatMap((item) => Array.isArray(item.owners) ? item.owners : [])
-    .filter((owner) => owner !== CONSOLE_OWNER));
+  // Facets cover the whole history; without them (request failed) the loaded rows are tallied instead.
+  const fromFacets = (entries) => new Map((entries ?? []).map(({ name, count }) => [name, count]));
+  const owners = facets ? fromFacets(facets.owners) : tally(sessions.flatMap((item) => Array.isArray(item.owners) ? item.owners : []));
+  owners.delete(CONSOLE_OWNER);
   // The model rule only applies to conversations with no owner, so only those are counted.
-  const models = tally(sessions.filter((item) => Array.isArray(item.owners) && item.owners.length === 0)
+  const models = facets ? fromFacets(facets.models) : tally(sessions.filter((item) => Array.isArray(item.owners) && item.owners.length === 0)
     .map((item) => item.model));
   const autoOwners = checkGroup("Sources", choices(owners, rules?.autoOwners ?? []),
-    "No other sources in the loaded conversations.");
+    "No other sources yet.");
   const autoAliases = checkGroup("Models without a source", choices(models, rules?.autoAliases ?? []),
-    "No models in the loaded conversations.");
+    "No models without a source yet.");
   const labelFields = el("input", {
     class: "input", "aria-label": "Name automated chats by", placeholder: "edition_label", value: (rules?.labelFields ?? []).join(", "),
   });

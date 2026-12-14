@@ -123,12 +123,9 @@ test("display_title_falls_back_to_conversation_key_then_dash", () => {
   assert.equal(displayTitle(item({ title: "", conversation_key: "" }), EMPTY), "—");
 });
 
-test("history_range_text_reports_shown_count_except_for_all", () => {
-  assert.equal(historyRangeText({ kind: HISTORY_KIND.ALL, shown: 50, loaded: 50, total: 710 }), "50 of 710");
-  assert.equal(
-    historyRangeText({ kind: HISTORY_KIND.MINE, shown: 10, loaded: 50, total: 710 }),
-    "10 shown · 50 of 710 loaded",
-  );
+test("history_range_text_shows_loaded_of_total_only_while_rows_remain", () => {
+  assert.equal(historyRangeText({ loaded: 50, total: 710 }), "50 of 710");
+  assert.equal(historyRangeText({ loaded: 710, total: 710 }), "");
 });
 
 function throwingStorage() {
@@ -250,11 +247,6 @@ test("sourceBadge labels imports by tool and names the child in the tooltip", ()
   assert.deepEqual(sourceBadge(item({ origin_source: "child:laptop", provider: "grok" })), { label: "Grok", title: "Grok · from laptop" });
   assert.equal(sourceBadge(item()), null);
   assert.equal(sourceBadge(item({ origin_source: "import", provider: "vim" })), null);
-});
-
-test("historyRangeText says loaded-of-total only when neither the kind nor the source filters", () => {
-  assert.equal(historyRangeText({ kind: "all", source: "all", shown: 3, loaded: 50, total: 90 }), "50 of 90");
-  assert.equal(historyRangeText({ kind: "all", source: "cursor", shown: 3, loaded: 50, total: 90 }), "3 shown · 50 of 90 loaded");
 });
 
 test("the source choice is stored per browser, ignores junk, and survives a broken storage", () => {
