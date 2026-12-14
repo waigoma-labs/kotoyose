@@ -289,7 +289,7 @@ frontmatter を含むファイル全体を渡します。
 | --- | --- |
 | `provider_order` | Console の provider の並び順 (文字列の一覧) |
 | `approval_timeout_seconds` | 承認待ちの上限秒数 (正の整数。未指定は `1800`) |
-| `skill_limits` | `{file_bytes, skill_bytes}` | skill のサイズ上限 (バイト)。`file_bytes` は 64 KiB〜64 MiB (既定 2 MiB)、`skill_bytes` は `file_bytes`〜256 MiB (既定 16 MiB)。片方だけでも書ける |
+| `skill_limits` | `{file_bytes, skill_bytes}` で skill のサイズ上限 (バイト)を指定する。`file_bytes` は 64 KiB〜64 MiB (既定 2 MiB)、`skill_bytes` は `file_bytes`〜256 MiB (既定 16 MiB)。片方だけでも書ける |
 | `migration_v1_subscription_secrets` | 移行ツールが予約する内部情報 |
 
 ## 9. 検証と反映
