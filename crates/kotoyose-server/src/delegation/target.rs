@@ -177,8 +177,10 @@ fn named(config: &Config, caller: &Caller, name: &str) -> Result<Resolved, ToolE
                     Caller::Grant(_) => ToolError(error.detail),
                 })?
                 .ok_or_else(|| ToolError(UNKNOWN_AGENT.into()))?;
-            let workspaces = run
-                .names()
+            let mut names = run.names();
+            let mut seen = std::collections::HashSet::new();
+            names.retain(|name| seen.insert(name.clone()));
+            let workspaces = names
                 .iter()
                 .map(|candidate| Workspace::of(&scratch, &scratch.aliases[candidate]))
                 .collect::<Result<Vec<_>, _>>()?;
@@ -250,8 +252,10 @@ fn compose(
         let run = expand(&mut scratch, &name)
             .map_err(|error| ToolError(error.detail))?
             .ok_or_else(|| ToolError("The combo could not be expanded".into()))?;
-        let workspaces = run
-            .names()
+        let mut names = run.names();
+        let mut seen = std::collections::HashSet::new();
+        names.retain(|name| seen.insert(name.clone()));
+        let workspaces = names
             .iter()
             .map(|candidate| Workspace::of(&scratch, &scratch.aliases[candidate]))
             .collect::<Result<Vec<_>, _>>()?;

@@ -18,6 +18,8 @@ pub mod meta {
     pub const TURN_SETTINGS: &str = "turn_settings";
     pub const NOTICES: &str = "wake_notices";
     pub const CANCEL_REASON: &str = "cancel_reason";
+    /// 実行に使った API キーの名前。`keys` を持つ接続だけ。
+    pub const KEY_NAME: &str = "connection_key";
 }
 
 impl SessionRepository {

@@ -35,6 +35,8 @@ struct Upstream {
 enum Reply {
     Ok(&'static str),
     Status(u16, Option<u64>),
+    /// 200 で始まり、最初の SSE がエラー。
+    Sse(&'static str),
 }
 
 async fn upstream_handler(
@@ -60,6 +62,11 @@ async fn upstream_handler(
                 "data: {}\n\ndata: [DONE]\n\n",
                 json!({"choices":[{"delta":{"content":text}}]})
             ),
+        )
+            .into_response(),
+        Reply::Sse(error) => (
+            [("content-type", "text/event-stream")],
+            format!("data: {error}\n\n"),
         )
             .into_response(),
         Reply::Status(code, retry_after) => {
@@ -197,6 +204,7 @@ async fn harness(
                 entry("main", Some("r-main"), None),
                 entry("sub", Some("r-sub"), None),
                 entry("ci", None, Some(ENV_NAME)),
+                entry("ghost", None, Some("KEY_FAILOVER_TEST_UNSET_KEY")),
             ]),
             None,
         ),
@@ -246,6 +254,15 @@ async fn harness(
             .aliases
             .insert(name.into(), combo_alias(&format!("{name}-combo")));
     }
+    config.clients.insert(
+        "caller".into(),
+        kotoyose_domain::ClientPolicy {
+            aliases: vec!["chat".into()],
+            places: vec![Placement::Local],
+            max_surface: kotoyose_domain::Surface::Read,
+            ..Default::default()
+        },
+    );
     let state = AppState::new(
         config,
         None,
@@ -601,4 +618,124 @@ async fn reconfirming_a_key_list_checks_every_key_and_records_each_result() {
         kotoyose_server::KeyStatus::Rejected
     );
     assert_eq!(usage["router#sub"].status, kotoyose_server::KeyStatus::Ok);
+}
+
+fn detached(model: &str) -> Request<Body> {
+    let mut request = turn(model);
+    request
+        .headers_mut()
+        .insert("x-kotoyose-detach", "1".parse().unwrap());
+    request
+}
+
+#[tokio::test]
+async fn a_detached_turn_switches_from_the_prepared_key_to_the_next() {
+    let h = harness(rate_limits(Reply::Status(429, None)), vec![]).await;
+    let (status, _, body) = send(&h, detached("chat")).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body.contains("hi"), "{body}");
+    assert_eq!(h.keys_called(), ["sk-main", "sk-sub"]);
+    assert_eq!(cooldown_keys(&h).await, ["router#main|openrouter/m"]);
+}
+
+#[tokio::test]
+async fn a_first_event_limit_switches_keys_and_rests_by_kind() {
+    let h = harness(
+        rate_limits(Reply::Sse(r#"{"error":{"message":"rate limit exceeded"}}"#)),
+        vec![],
+    )
+    .await;
+    let (status, _, body) = send(&h, turn("chat")).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(
+        body.contains("hi") && !body.contains("rate_limited"),
+        "{body}"
+    );
+    assert_eq!(h.keys_called(), ["sk-main", "sk-sub"]);
+    assert_eq!(cooldown_keys(&h).await, ["router#main|openrouter/m"]);
+    let h = harness(
+        rate_limits(Reply::Sse(
+            r#"{"error":{"code":402,"message":"Insufficient credits"}}"#,
+        )),
+        vec![],
+    )
+    .await;
+    let (status, _, body) = send(&h, turn("chat")).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(h.keys_called(), ["sk-main", "sk-sub"]);
+    assert_eq!(cooldown_keys(&h).await, ["router#main|*"]);
+}
+
+#[tokio::test]
+async fn a_key_that_started_resting_while_queued_is_not_used() {
+    let cell: Arc<std::sync::OnceLock<Arc<AppState>>> = Arc::default();
+    let hook = cell.clone();
+    let h = harness(
+        move |key, _| {
+            if key == "sk-main" {
+                // main が失敗した直後に、別の turn が sub を休ませた状況。
+                let state = hook.get().unwrap();
+                state
+                    .pool_state
+                    .try_write()
+                    .unwrap()
+                    .entry("router#sub|*".into())
+                    .or_default()
+                    .cooldown_until = Some(chrono::Utc::now() + chrono::Duration::minutes(5));
+                Reply::Status(429, None)
+            } else {
+                Reply::Ok("hi")
+            }
+        },
+        vec![],
+    )
+    .await;
+    cell.set(h.state.clone()).ok();
+    let (status, _, body) = send(&h, turn("chat")).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    // sub は飛ばし、次の ci を使う。
+    assert_eq!(h.keys_called(), ["sk-main", ENV_VALUE]);
+}
+
+#[tokio::test]
+async fn a_key_without_a_value_is_skipped_and_named_in_the_503() {
+    let h = harness(|_, _| Reply::Ok("hi"), vec![]).await;
+    {
+        let mut states = h.state.pool_state.write().await;
+        for key in ["main", "sub", "ci"] {
+            states
+                .entry(format!("router#{key}|openrouter/m"))
+                .or_default()
+                .cooldown_until = Some(chrono::Utc::now() + chrono::Duration::minutes(5));
+        }
+    }
+    let (status, _, body) = send(&h, turn("chat")).await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    assert!(h.keys_called().is_empty(), "no keyless request");
+    assert!(
+        body.contains("no available API keys for 'chat'")
+            && body.contains("openrouter/m (key ghost): no value")
+            && body.contains("openrouter/m (key main): cooling down until"),
+        "{body}"
+    );
+    // client には手掛かりを返さない。
+    let (_, key) = h.state.api_keys.create("k", Some("caller")).await.unwrap();
+    let request = Request::builder()
+        .method("POST")
+        .uri("http://localhost/v1/chat/completions")
+        .header("authorization", format!("Bearer {key}"))
+        .header("content-type", "application/json")
+        .header("x-conversation-key", "client-c")
+        .body(Body::from(
+            json!({"model":"chat","stream":true,"messages":[{"role":"user","content":"hi"}]})
+                .to_string(),
+        ))
+        .unwrap();
+    let (status, _, body) = send(&h, request).await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    assert!(body.contains("model temporarily unavailable"), "{body}");
+    assert!(
+        !body.contains("main") && !body.contains("openrouter"),
+        "{body}"
+    );
 }

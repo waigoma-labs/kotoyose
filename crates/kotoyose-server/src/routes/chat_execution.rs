@@ -47,6 +47,8 @@ struct Candidate {
     name: String,
     /// `keys` を持つ接続のとき、使うキーの名前。1 本の接続は `None` (今までどおり)。
     key: Option<String>,
+    /// 理由に書くモデル参照 (`provider/model`)。
+    label: String,
     /// この候補より後に試せるキーが同じ alias に残っているか。
     more_keys: bool,
     /// combo の候補と、`keys` を持つ接続が持つ。モデル別の cooldown の鍵。
@@ -451,6 +453,14 @@ impl Candidates {
     async fn next(&mut self, execution: &ExecutionContext) -> Result<Option<Candidate>, AppError> {
         loop {
             if let Some(candidate) = self.keys.pop_front() {
+                // 取り出す時点でも確かめる。待っている間に別の turn が休ませたキーを使わない。
+                if let Some(until) = self
+                    .resting_until(execution, &candidate.cooldown_key, &candidate.credits_key)
+                    .await
+                {
+                    self.skipped.push(candidate.resting_reason(until));
+                    continue;
+                }
                 return Ok(Some(candidate));
             }
             let Some((name, pinned)) = self.names.next() else {
@@ -495,6 +505,13 @@ impl Candidates {
                     ),
                 ),
             };
+            let label = target.map_or_else(
+                || {
+                    kotoyose_domain::alias_model_ref(&execution.config, alias)
+                        .unwrap_or_else(|| alias.model.clone())
+                },
+                |target| target.model_ref.clone(),
+            );
             let mut ready = Vec::new();
             for key in keys {
                 // combo の候補と複数キーの接続だけが cooldown の鍵を持つ。1 本の alias は今までどおり持たない。
@@ -512,29 +529,30 @@ impl Candidates {
                         key.as_deref(),
                     )
                 });
-                if let Some(until) = self
-                    .resting_until(execution, &cooldown_key, &credits_key)
-                    .await
-                {
-                    let label = target.map_or(alias.model.as_str(), |t| t.model_ref.as_str());
-                    let key_label = key
-                        .as_deref()
-                        .map(|key| format!(" (key {key})"))
-                        .unwrap_or_default();
-                    self.skipped.push(format!(
-                        "{label}{key_label}: cooling down until {}",
-                        until.to_rfc3339()
-                    ));
-                    continue;
-                }
-                ready.push(Candidate {
+                let candidate = Candidate {
                     name: name.clone(),
                     key,
+                    label: label.clone(),
                     more_keys: false,
                     cooldown_key,
                     credits_key,
                     policy: policy.clone(),
-                });
+                };
+                if let Some(until) = self
+                    .resting_until(execution, &candidate.cooldown_key, &candidate.credits_key)
+                    .await
+                {
+                    self.skipped.push(candidate.resting_reason(until));
+                    continue;
+                }
+                // 値を解決できないキーを、キーなしで送って 401 にしない。
+                if let Some(key) = &candidate.key
+                    && !key_has_value(execution, &connection_name, key).await
+                {
+                    self.skipped.push(candidate.reason("no value"));
+                    continue;
+                }
+                ready.push(candidate);
             }
             let last = ready.len().saturating_sub(1);
             for (index, candidate) in ready.iter_mut().enumerate() {
@@ -643,6 +661,9 @@ impl Candidates {
                         session_event,
                     );
                     let alias = &execution.config.aliases[&candidate.name];
+                    if let Some(key) = &candidate.key {
+                        record.metadata[kotoyose_storage::meta::KEY_NAME] = json!(key);
+                    }
                     record.metadata["rewind_target"] = json!({
                         "driver":execution.config.connections[&alias.connection].driver,
                         "model":alias.model,
@@ -674,6 +695,25 @@ impl Candidates {
             return Err(super::chat_combo::generic_no_members().into());
         }
         Err(last_error.unwrap_or_else(|| {
+            // alias のキーが全部使えないとき。client には手掛かりを返さない。
+            if execution.combo.is_none() {
+                return if self.for_client {
+                    AppError::new(
+                        StatusCode::SERVICE_UNAVAILABLE,
+                        "model temporarily unavailable",
+                    )
+                } else {
+                    AppError::new(
+                        StatusCode::SERVICE_UNAVAILABLE,
+                        format!(
+                            "no available API keys for '{}': {}",
+                            execution.body.model,
+                            self.skipped.join("; ")
+                        ),
+                    )
+                }
+                .into();
+            }
             // client には、候補のモデルや cooldown の手掛かりを返さない。
             if self.for_client {
                 super::chat_combo::generic_no_members().into()
@@ -895,7 +935,45 @@ impl Candidate {
     }
 }
 
+/// キーの値 (Secret の中身か環境変数) が解決できるか。
+async fn key_has_value(execution: &ExecutionContext, connection: &str, key: &str) -> bool {
+    let Some(entry) = execution
+        .config
+        .connections
+        .get(connection)
+        .and_then(|connection| {
+            connection
+                .auth
+                .key_entries()
+                .into_iter()
+                .find(|entry| entry.name == key)
+        })
+    else {
+        return false;
+    };
+    super::admin_provider_auth::resolve_secret(
+        &execution.state,
+        entry.secret.as_deref(),
+        entry.env.as_deref(),
+    )
+    .await
+    .is_some()
+}
+
 impl Candidate {
+    fn reason(&self, what: &str) -> String {
+        let key = self
+            .key
+            .as_deref()
+            .map(|key| format!(" (key {key})"))
+            .unwrap_or_default();
+        format!("{}{key}: {what}", self.label)
+    }
+
+    fn resting_reason(&self, until: chrono::DateTime<chrono::Utc>) -> String {
+        self.reason(&format!("cooling down until {}", until.to_rfc3339()))
+    }
+
     /// 認証の失敗を記録する。`keys` を持つ接続は、そのキーの状態だけを更新する。
     async fn record_rejected(&self, state: &AppState, connection: &str) {
         record_rejected(state, connection, self.key.as_deref()).await;
