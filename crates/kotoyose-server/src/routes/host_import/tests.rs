@@ -1233,3 +1233,32 @@ async fn a_composer_that_fails_to_parse_is_not_remembered_and_is_retried() {
         (json!(1), json!([]))
     );
 }
+
+#[tokio::test]
+async fn a_composer_deferred_on_its_status_does_not_use_a_page_slot() {
+    let h = harness();
+    let db = write_editor(&h);
+    // 一番新しい `sub` は composerData の status が生成中。
+    db.conn
+        .execute(
+            "UPDATE cursorDiskKV SET value=?1 WHERE key='composerData:sub'",
+            [json!({"createdAt":EDITOR_BASE+2_000_000,"lastUpdatedAt":EDITOR_BASE+2_002_000,"status":"generating"}).to_string().into_bytes()],
+        )
+        .unwrap();
+    let body = json!({"source_kind":"cursor-editor","max_files":1});
+    let (_, page) = call(&h.app, "/admin/imports/collect", body).await;
+    // 1 件分の枠は、生成中の sub ではなく次の new に使われる。残りは sub (生成中) と old。
+    assert_eq!(
+        (page["files_processed"].clone(), page["imported"].clone()),
+        (json!(1), json!(1))
+    );
+    assert_eq!(page["files_remaining"], 2);
+    assert!(
+        h.state
+            .sessions
+            .get_session_detail("host:cursor-editor:new", None, None, None)
+            .await
+            .unwrap()
+            .is_some()
+    );
+}

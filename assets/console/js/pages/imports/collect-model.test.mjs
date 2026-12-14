@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { COLLECT_SOURCES, childHasMore, childLeft, addPage, byToolText, collectBody, emptyTotals, errorLine, progressText, sinceFor, summaryText } from "./collect-model.js";
+import { COLLECT_SOURCES, leftShrank, childHasMore, childLeft, addPage, byToolText, collectBody, emptyTotals, errorLine, progressText, sinceFor, summaryText } from "./collect-model.js";
 
 const now = new Date("2026-12-14T00:00:00.000Z");
 
@@ -77,4 +77,15 @@ test("a child Collect continues only while pages read something and the left-ove
   assert.equal(childHasMore(null, page(0, 200)), false, "nothing left");
   assert.equal(childHasMore(null, page(4, 0)), false, "nothing read");
   assert.equal(childHasMore(null, { imported: 2 }), false, "an old child reports no count");
+});
+
+test("the same unreadable file is listed once however many pages report it, and the left-over count must shrink", () => {
+  const error = { source: "cursor-editor", file: "~/state.vscdb#a", message: "could not be read" };
+  let totals = addPage(emptyTotals(), { errors: [error], files_remaining: 5 });
+  totals = addPage(totals, { errors: [{ ...error }, { ...error, file: "~/state.vscdb#b" }], files_remaining: 5 });
+  assert.deepEqual(totals.errors.map((item) => item.file), ["~/state.vscdb#a", "~/state.vscdb#b"]);
+  assert.equal(leftShrank(null, 5), true);
+  assert.equal(leftShrank(5, 4), true);
+  assert.equal(leftShrank(5, 5), false);
+  assert.equal(leftShrank(5, undefined), true);
 });

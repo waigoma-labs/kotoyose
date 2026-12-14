@@ -29,8 +29,8 @@ const MAX_FILES_CAP: usize = 500;
 /// フォルダ指定の取り込みで読むファイル数の上限。
 const FOLDER_MAX_FILES: usize = 2000;
 
-/// child 1 台分の取り込み済み指紋 (短い hash → (mtime ns, size))。
-type ChildFingerprints = HashMap<String, (u64, u64)>;
+/// child 1 台分の取り込み済み指紋 (短い hash → (mtime ns, size, 記録した時刻 ns))。
+type ChildFingerprints = HashMap<String, (u64, u64, u128)>;
 
 /// 取り込み済みファイルの (更新時刻 ns, サイズ)。
 type Fingerprint = (u128, u64);
@@ -93,12 +93,13 @@ impl HostImports {
     /// child の `known_files` に渡す表。
     pub(crate) fn child_known(&self, child: &str) -> Value {
         let seen = self.child_seen.lock().expect("child fingerprints");
-        let map: serde_json::Map<String, Value> = seen
-            .get(child)
+        // 上限を超えるときは、最近記録した分を送る。
+        let mut entries: Vec<_> = seen.get(child).into_iter().flatten().collect();
+        entries.sort_by_key(|(_, (_, _, at))| std::cmp::Reverse(*at));
+        let map: serde_json::Map<String, Value> = entries
             .into_iter()
-            .flatten()
             .take(CHILD_KNOWN_MAX)
-            .map(|(hash, (nanos, size))| (hash.clone(), json!([nanos, size])))
+            .map(|(hash, (nanos, size, _))| (hash.clone(), json!([nanos, size])))
             .collect();
         Value::Object(map)
     }
@@ -120,11 +121,14 @@ impl HostImports {
                 *entry = None;
             }
         }
+        let at = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos());
         let mut seen = self.child_seen.lock().expect("child fingerprints");
         let table = seen.entry(child.to_owned()).or_default();
         for (hash, fingerprint) in done {
             match fingerprint {
-                Some(value) => table.insert(hash, value),
+                Some((nanos, size)) => table.insert(hash, (nanos, size, at)),
                 None => table.remove(&hash),
             };
         }
@@ -236,6 +240,8 @@ struct Outcome {
     files_processed: usize,
     /// 書き込み途中で読まず、記録もしなかった composer の数。
     deferred: usize,
+    /// ページの上限で読まなかった単位の数。
+    left_over: usize,
     errors: Vec<Value>,
 }
 
@@ -287,11 +293,17 @@ async fn ingest(
     home: Option<&Path>,
     files: Vec<Candidate>,
     since: Option<DateTime<Utc>>,
+    budget: usize,
 ) -> Result<Outcome, AppError> {
     let mut outcome = Outcome::default();
     let mut own_page = HashMap::new();
     let mut backfilled: std::collections::HashSet<(String, String)> = Default::default();
     for file in files {
+        // 読んだ数が上限に達したら、残りは読まずに数える。生成中で飛ばした分は上限に数えない。
+        if outcome.files_processed >= budget {
+            outcome.left_over += 1;
+            continue;
+        }
         let (source, path) = (file.source, file.path.clone());
         let editor = file.editor.clone();
         // `Ok(None)`: composerData の status がまだ確定していない composer (読まず、記録もしない)。
@@ -661,10 +673,8 @@ async fn collect_page(
             }
         }
     }
-    let mut remaining = changed.len().saturating_sub(max_files) + deferred;
-    changed.truncate(max_files);
-    let mut outcome = ingest(state, home.as_deref(), changed, since).await?;
-    remaining += outcome.deferred;
+    let mut outcome = ingest(state, home.as_deref(), changed, since, max_files).await?;
+    let remaining = deferred + outcome.deferred + outcome.left_over;
     outcome.errors.extend(unreadable);
     let mut response = outcome_json(&outcome);
     response.insert("scan_errors".into(), json!(scan_errors));
@@ -755,7 +765,7 @@ async fn run_import(
     .await
     .map_err(task_failed)??;
     let home = canonical_home(state).await;
-    let mut outcome = ingest(state, home.as_deref(), candidates, None).await?;
+    let mut outcome = ingest(state, home.as_deref(), candidates, None, usize::MAX).await?;
     for path in unreadable {
         outcome.errors.push(json!({"source":source,"file":display_path(home.as_deref(),&path),"message":"could not be read"}));
     }
