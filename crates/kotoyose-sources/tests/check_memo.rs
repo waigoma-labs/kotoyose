@@ -230,4 +230,5 @@ async fn failures_are_memoized_without_leaking_the_token() {
     assert_eq!(first, second);
     assert!(matches!(&second, UpdateState::Unknown { reason }
         if reason.contains("rate limited") && !reason.contains("super-secret")));
+    // 取り出したエラーの伏せ字処理は check.rs の単体テストで確かめる。
 }
