@@ -173,6 +173,33 @@ mod tests {
     }
 
     #[test]
+    fn bundled_preset_details() {
+        let by_id = |id: &str| api_presets().iter().find(|p| p.id == id).unwrap();
+        for (id, url) in [
+            ("openrouter", "https://openrouter.ai/api/v1"),
+            ("groq", "https://api.groq.com/openai/v1"),
+            (
+                "gemini",
+                "https://generativelanguage.googleapis.com/v1beta/openai/",
+            ),
+            ("cerebras", "https://api.cerebras.ai/v1"),
+            ("deepseek", "https://api.deepseek.com"),
+            ("nvidia", "https://integrate.api.nvidia.com/v1"),
+            ("sakura", "https://api.ai.sakura.ad.jp/v1"),
+            ("deepseek-anthropic", "https://api.deepseek.com/anthropic"),
+            ("zai-anthropic", "https://api.z.ai/api/anthropic"),
+            ("kimi-anthropic", "https://api.moonshot.ai/anthropic"),
+            ("minimax-anthropic", "https://api.minimax.io/anthropic"),
+            ("openrouter-anthropic", "https://openrouter.ai/api"),
+        ] {
+            assert_eq!(by_id(id).base_url, url, "{id}");
+        }
+        assert!(!by_id("sakura").models_endpoint);
+        assert!(by_id("gemini").note.contains("project"));
+        assert!(by_id("nvidia").note.contains("research"));
+    }
+
+    #[test]
     fn env_rules() {
         let ok: BTreeMap<_, _> = [("API_TIMEOUT_MS".to_string(), "1".to_string())].into();
         assert!(validate_claude_env(&ok).is_ok());
