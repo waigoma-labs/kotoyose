@@ -3,7 +3,7 @@
 use std::fmt;
 
 /// インポートの失敗。文字列には公開可能な説明、ホスト名、相対パスだけを渡す。
-#[derive(Debug, thiserror::Error)]
+#[derive(Debug, Clone, thiserror::Error)]
 pub enum SourceError {
     #[error("{0}")]
     Invalid(String),
