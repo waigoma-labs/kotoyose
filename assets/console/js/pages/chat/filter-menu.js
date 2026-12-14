@@ -1,13 +1,17 @@
-// The history filter: an icon button that opens a small menu of Mine / Automated / All plus a link to the rules.
+// The history filter: an icon button that opens a small menu of Mine / Automated / All, a Source group, and a link to the rules.
 import { icon } from "../../components/icons.js";
 import { el } from "../../core/dom.js";
 
 /**
  * @param {{ kinds: Array<[string, string]>, getKind: () => string, setKind: (kind: string) => void,
+ *   sources: Array<[string, string]>, getSource: () => string, setSource: (source: string) => void,
  *   chooseRules: (opener: HTMLElement) => void, className?: string }} deps
- *   `kinds` are [value, label] pairs; `chooseRules` opens Preferences at the history section
+ *   `kinds` and `sources` are [value, label] pairs (the first of each is the unfiltered default);
+ *   `chooseRules` opens Preferences at the history section
  */
-export function createFilterMenu({ kinds, getKind, setKind, chooseRules, className = "" }) {
+export function createFilterMenu({
+  kinds, getKind, setKind, sources, getSource, setSource, chooseRules, className = "",
+}) {
   const trigger = el("button", {
     type: "button", class: "chat-quiet-icon chat-filter-trigger", "aria-label": "Filter", title: "Filter",
     "aria-haspopup": "menu", "aria-expanded": "false",
@@ -27,16 +31,20 @@ export function createFilterMenu({ kinds, getKind, setKind, chooseRules, classNa
   const itemButtons = () => Array.from(menu.querySelectorAll("button"));
 
   function open(index) {
-    const current = getKind();
+    const choices = (pairs, current, choose) => pairs.map(([value, label]) => el("button", {
+      type: "button", role: "menuitemradio", tabindex: "-1", class: "chat-selection-option",
+      "aria-checked": String(value === current),
+      onclick: () => {
+        close(true);
+        choose(value);
+      },
+    }, label));
     menu.replaceChildren(
-      ...kinds.map(([kind, label]) => el("button", {
-        type: "button", role: "menuitemradio", tabindex: "-1", class: "chat-selection-option",
-        "aria-checked": String(kind === current),
-        onclick: () => {
-          close(true);
-          setKind(kind);
-        },
-      }, label)),
+      ...choices(kinds, getKind(), setKind),
+      el("div", { class: "chat-menu-separator", role: "separator" }),
+      el("div", { class: "chat-menu-heading", id: "chat-filter-source", role: "presentation" }, "Source"),
+      el("div", { role: "group", "aria-labelledby": "chat-filter-source" },
+        ...choices(sources, getSource(), setSource)),
       el("div", { class: "chat-menu-separator", role: "separator" }),
       el("button", {
         type: "button", role: "menuitem", tabindex: "-1", class: "chat-selection-option",
@@ -81,13 +89,17 @@ export function createFilterMenu({ kinds, getKind, setKind, chooseRules, classNa
     if (event.relatedTarget && !node.contains(event.relatedTarget)) close();
   });
 
-  /** A small mint dot on the icon while the list is not showing the owner's own chats. */
+  /** A small mint dot on the icon while the list is not the owner's own chats from every source. */
   function sync() {
-    const filtered = getKind() !== kinds[0][0];
-    if (filtered) trigger.setAttribute("data-filtered", "");
+    const kindFiltered = getKind() !== kinds[0][0];
+    const sourceFiltered = getSource() !== sources[0][0];
+    if (kindFiltered || sourceFiltered) trigger.setAttribute("data-filtered", "");
     else trigger.removeAttribute("data-filtered");
-    const label = kinds.find(([kind]) => kind === getKind())?.[1];
-    trigger.setAttribute("title", filtered && label ? `Filter: ${label}` : "Filter");
+    const labels = [
+      kindFiltered && kinds.find(([kind]) => kind === getKind())?.[1],
+      sourceFiltered && sources.find(([source]) => source === getSource())?.[1],
+    ].filter(Boolean);
+    trigger.setAttribute("title", labels.length ? `Filter: ${labels.join(" · ")}` : "Filter");
   }
   sync();
   return { node, sync, close };

@@ -429,6 +429,261 @@ fn cursor_sqlite_blob_tree_title() {
     assert_eq!(turns[0].session_title.as_deref(), Some("cursor title"));
     assert_eq!(turns[0].response, "answer");
 }
+/// 参照 field 番号と中身の組から、Cursor の store.db を作る。blob は 1 つ 1 メッセージ。
+fn cursor_store(
+    dir: &std::path::Path,
+    meta: serde_json::Value,
+    refs: &[(u8, serde_json::Value)],
+) -> std::path::PathBuf {
+    let path = dir.join("store.db");
+    let conn = rusqlite::Connection::open(&path).unwrap();
+    conn.execute_batch(
+        "CREATE TABLE meta(key TEXT,value TEXT);CREATE TABLE blobs(id TEXT,data BLOB);",
+    )
+    .unwrap();
+    let root = "00".repeat(32);
+    let mut meta = meta;
+    meta["agentId"] = json!("cursor-id");
+    meta["latestRootBlobId"] = json!(root);
+    conn.execute(
+        "INSERT INTO meta VALUES('0',?1)",
+        [hex::encode(meta.to_string())],
+    )
+    .unwrap();
+    let mut root_data = vec![];
+    for (i, (field, message)) in refs.iter().enumerate() {
+        let id = [u8::try_from(i + 1).unwrap(); 32];
+        root_data.extend([(field << 3) | 2, 32]);
+        root_data.extend(id);
+        conn.execute(
+            "INSERT INTO blobs VALUES(?1,?2)",
+            rusqlite::params![hex::encode(id), message.to_string().into_bytes()],
+        )
+        .unwrap();
+    }
+    conn.execute(
+        "INSERT INTO blobs VALUES(?1,?2)",
+        rusqlite::params![root, root_data],
+    )
+    .unwrap();
+    path
+}
+fn cursor_user(text: &str) -> serde_json::Value {
+    json!({"role":"user","content":[{"type":"text","text":text}]})
+}
+fn cursor_assistant(parts: serde_json::Value) -> serde_json::Value {
+    json!({"role":"assistant","content":parts})
+}
+fn cursor_messages(messages: Vec<serde_json::Value>) -> Vec<(u8, serde_json::Value)> {
+    messages.into_iter().map(|m| (13, m)).collect()
+}
+
+#[test]
+fn cursor_turns_take_their_time_from_the_timestamp_tag_or_created_at() {
+    let dir = tempfile::tempdir().unwrap();
+    let created: i64 = 1_796_021_315_001;
+    let path = cursor_store(
+        dir.path(),
+        json!({"createdAt":created}),
+        &cursor_messages(vec![
+            cursor_user(
+                "<timestamp>Monday, Nov 30, 2026, 3:48 PM (UTC+9)</timestamp>\n<user_query>\nfirst\n</user_query>",
+            ),
+            cursor_assistant(json!([{"type":"text","text":"a1"}])),
+            cursor_user("<user_query>second</user_query>"),
+            cursor_assistant(json!([{"type":"text","text":"a2"}])),
+            cursor_user(
+                "<timestamp>Tuesday, Dec 1, 2026, 12:05 AM (UTC-5:30)</timestamp><user_query>third</user_query>",
+            ),
+            cursor_user("<timestamp>garbage</timestamp>\n<user_query>fourth</user_query>"),
+        ]),
+    );
+    let turns = parse_cursor(&path).unwrap();
+    let stamps: Vec<_> = turns.iter().map(|t| t.received_at.to_rfc3339()).collect();
+    assert_eq!(turns[0].prompt, "first");
+    assert_eq!(stamps[0], "2026-11-30T06:48:00+00:00");
+    // タグが無い・読めないターンは createdAt + ターン番号 (秒)。
+    let base = chrono::DateTime::from_timestamp_millis(created).unwrap();
+    assert_eq!(turns[1].received_at, base + chrono::Duration::seconds(1));
+    assert_eq!(stamps[2], "2026-12-01T05:35:00+00:00");
+    assert_eq!(turns[3].received_at, base + chrono::Duration::seconds(3));
+    assert_eq!(turns[0].completed_at, turns[0].received_at);
+    // 同じ入力なら同じ値 (重複除外の鍵になる)。
+    let again = parse_cursor(&path).unwrap();
+    assert_eq!(again[1].received_at, turns[1].received_at);
+}
+
+#[test]
+fn cursor_without_any_time_source_keeps_the_epoch_fallback() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = cursor_store(
+        dir.path(),
+        json!({}),
+        &cursor_messages(vec![cursor_user("<user_query>q</user_query>")]),
+    );
+    let turns = parse_cursor(&path).unwrap();
+    assert_eq!(turns[0].received_at, chrono::DateTime::UNIX_EPOCH);
+}
+
+#[test]
+fn cursor_context_blocks_are_not_prompts_but_plain_text_is() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = cursor_store(
+        dir.path(),
+        json!({"createdAt": 1_796_021_315_001_i64}),
+        &cursor_messages(vec![
+            json!({"role":"user","content":"<user_info>\nOS Version: linux\n</user_info>\n<rules>x</rules>"}),
+            cursor_user("<conversation_summary>old</conversation_summary>"),
+            cursor_user(
+                "<timestamp>Monday, Nov 30, 2026, 3:48 PM (UTC+9)</timestamp>\n<user_query>real question</user_query>",
+            ),
+            cursor_assistant(json!([{"type":"text","text":"answer"}])),
+            cursor_user("plain follow-up without tags"),
+            cursor_assistant(json!([{"type":"text","text":"ok"}])),
+        ]),
+    );
+    let turns = parse_cursor(&path).unwrap();
+    let prompts: Vec<_> = turns.iter().map(|t| t.prompt.as_str()).collect();
+    assert_eq!(prompts, ["real question", "plain follow-up without tags"]);
+    assert_eq!(turns[0].response, "answer");
+    assert_eq!(turns[1].response, "ok");
+}
+
+#[test]
+fn a_cursor_turn_with_only_tool_calls_keeps_an_empty_response_on_its_own_turn() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = cursor_store(
+        dir.path(),
+        json!({"createdAt": 1_796_021_315_001_i64}),
+        &cursor_messages(vec![
+            cursor_user("<user_query>one</user_query>"),
+            cursor_assistant(json!([{"type":"reasoning","text":""},{"type":"tool-call"}])),
+            json!({"role":"tool","content":[{"type":"tool-result"}]}),
+            cursor_user("<user_query>two</user_query>"),
+            cursor_assistant(json!([{"type":"text","text":"two done"}])),
+        ]),
+    );
+    let turns = parse_cursor(&path).unwrap();
+    assert_eq!(turns.len(), 2);
+    assert_eq!(turns[0].response, "");
+    assert_eq!(turns[1].response, "two done");
+}
+
+#[test]
+fn cursor_root_field_13_is_read_first_and_siblings_keep_their_order() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = cursor_store(
+        dir.path(),
+        json!({"createdAt": 1_796_021_315_001_i64}),
+        &[
+            (3, cursor_user("<user_query>stray</user_query>")),
+            (13, cursor_user("<user_query>first</user_query>")),
+            (13, cursor_assistant(json!([{"type":"text","text":"r1"}]))),
+            (13, cursor_user("<user_query>second</user_query>")),
+            (13, cursor_assistant(json!([{"type":"text","text":"r2"}]))),
+        ],
+    );
+    let turns = parse_cursor(&path).unwrap();
+    let pairs: Vec<_> = turns
+        .iter()
+        .map(|t| (t.prompt.as_str(), t.response.as_str()))
+        .collect();
+    assert_eq!(pairs, [("first", "r1"), ("second", "r2"), ("stray", "")]);
+    assert_eq!(
+        turns.iter().map(|t| t.turn_index).collect::<Vec<_>>(),
+        [0, 1, 2]
+    );
+}
+
+#[test]
+fn cursor_subagent_sessions_are_flagged_and_models_come_from_structured_fields() {
+    let dir = tempfile::tempdir().unwrap();
+    let messages = || {
+        vec![
+            json!({"role":"system","content":"x","providerOptions":{"cursor":{"systemPromptFingerprint":{"model":"grok-4.7"}}}}),
+            cursor_user("<user_query>q</user_query>"),
+            cursor_assistant(json!([{"type":"text","text":"a"}])),
+        ]
+    };
+    let sub = cursor_store(
+        dir.path(),
+        json!({"createdAt": 1_796_021_315_001_i64, "subagentInfo":{"parentAgentId":"p"}}),
+        &cursor_messages(messages()),
+    );
+    let turns = parse_cursor(&sub).unwrap();
+    assert!(turns[0].is_subagent);
+    assert_eq!(turns[0].model, "grok-4.7");
+    assert_eq!(turns[0].launcher, None);
+    std::fs::remove_file(&sub).unwrap();
+    // meta.lastUsedModel が先。subagentInfo が無ければ top-level。
+    let top = cursor_store(
+        dir.path(),
+        json!({"createdAt": 1_796_021_315_001_i64, "lastUsedModel":"meta-model"}),
+        &cursor_messages(messages()),
+    );
+    let turns = parse_cursor(&top).unwrap();
+    assert!(!turns[0].is_subagent);
+    assert_eq!(turns[0].model, "meta-model");
+    std::fs::remove_file(&top).unwrap();
+    // どこにも無ければ unknown のまま。
+    let none = cursor_store(
+        dir.path(),
+        json!({"createdAt": 1_796_021_315_001_i64}),
+        &cursor_messages(messages()[1..].to_vec()),
+    );
+    assert_eq!(parse_cursor(&none).unwrap()[0].model, "unknown");
+}
+
+#[tokio::test]
+async fn epoch_cleanup_removes_only_the_epoch_rows_of_that_key_and_source() {
+    let repo = SessionRepository::default();
+    let epoch: chrono::DateTime<Utc> = chrono::DateTime::UNIX_EPOCH;
+    let real: chrono::DateTime<Utc> = "2026-11-30T06:48:00Z".parse().unwrap();
+    let mut ids = vec![];
+    for (key, source, at) in [
+        ("host:cursor:a", "import", epoch),
+        ("host:cursor:a", "import", epoch),
+        ("host:cursor:a", "import", real),
+        ("host:cursor:b", "import", epoch),
+        ("host:cursor:a", "child:laptop", epoch),
+        ("host:cursor:a", "console", epoch),
+    ] {
+        ids.push(
+            repo.record_received(InteractionRecord {
+                conversation_key: Some(key.into()),
+                source: Some(source.into()),
+                prompt: "p".into(),
+                received_at: at,
+                ..Default::default()
+            })
+            .await
+            .unwrap(),
+        );
+    }
+    assert_eq!(
+        repo.delete_epoch_import_rows("host:cursor:a", "import")
+            .await
+            .unwrap(),
+        2
+    );
+    for (i, id) in ids.iter().enumerate() {
+        let alive = repo.find_by_id(*id).await.unwrap().is_some();
+        assert_eq!(alive, i >= 2, "row {i}");
+    }
+    assert_eq!(
+        repo.delete_epoch_import_rows("host:cursor:a", "import")
+            .await
+            .unwrap(),
+        0
+    );
+    assert_eq!(
+        repo.delete_epoch_import_rows("host:cursor:a", "child:laptop")
+            .await
+            .unwrap(),
+        1
+    );
+}
+
 #[test]
 fn grok_summary_title_and_turns() {
     let dir = tempfile::tempdir().unwrap();

@@ -3,6 +3,17 @@
 export const HISTORY_KIND = Object.freeze({ MINE: "mine", AUTO: "auto", ALL: "all" });
 export const CONSOLE_OWNER = "admin";
 
+// Where a conversation came from: Kotoyose itself, or a tool whose history was imported (host or child).
+export const HISTORY_SOURCE = Object.freeze({
+  ALL: "all", KOTOYOSE: "kotoyose", CLAUDE: "claude", CODEX: "codex", CURSOR: "cursor", GROK: "grok",
+});
+export const SOURCE_LABELS = Object.freeze({
+  kotoyose: "Kotoyose", claude: "Claude Code", codex: "Codex", cursor: "Cursor", grok: "Grok",
+});
+const IMPORTED_TOOLS = ["claude", "codex", "cursor", "grok"];
+// An imported conversation whose tool is not one of the four: shown under All only, without a badge.
+const OTHER_IMPORT = "other";
+
 const DEFAULT_LABEL_FIELDS = ["edition_label"];
 
 function normalizeRules(rules) {
@@ -27,10 +38,39 @@ export function classifySession(item, rules) {
   return autoAliases.includes(item.model) ? "auto" : "unclassified";
 }
 
-export function filterSessions(items, kind, rules) {
-  if (kind === HISTORY_KIND.ALL) return items.slice();
-  if (kind === HISTORY_KIND.AUTO) return items.filter((item) => classifySession(item, rules) === "auto");
-  return items.filter((item) => classifySession(item, rules) !== "auto");
+function importOrigin(item) {
+  const origin = typeof item?.origin_source === "string" ? item.origin_source : "";
+  if (origin === "import") return { child: null };
+  if (origin.startsWith("child:")) return { child: origin.slice("child:".length) || null };
+  return null;
+}
+
+// "kotoyose" for anything not imported; the tool name for imports of a known tool; "other" otherwise.
+export function sessionSource(item) {
+  if (!importOrigin(item)) return HISTORY_SOURCE.KOTOYOSE;
+  return IMPORTED_TOOLS.includes(item.provider) ? item.provider : OTHER_IMPORT;
+}
+
+export function matchesSource(item, source) {
+  if (!source || source === HISTORY_SOURCE.ALL) return true;
+  return sessionSource(item) === source;
+}
+
+// The row label for an imported conversation: its tool, with the child's name in the tooltip. Null otherwise.
+export function sourceBadge(item) {
+  const source = sessionSource(item);
+  if (source === HISTORY_SOURCE.KOTOYOSE || source === OTHER_IMPORT) return null;
+  const label = SOURCE_LABELS[source];
+  const { child } = importOrigin(item);
+  return { label, title: child ? `${label} · from ${child}` : label };
+}
+
+// kind (Mine / Automated / All) and source combine with AND.
+export function filterSessions(items, kind, rules, source = HISTORY_SOURCE.ALL) {
+  const bySource = items.filter((item) => matchesSource(item, source));
+  if (kind === HISTORY_KIND.ALL) return bySource;
+  if (kind === HISTORY_KIND.AUTO) return bySource.filter((item) => classifySession(item, rules) === "auto");
+  return bySource.filter((item) => classifySession(item, rules) !== "auto");
 }
 
 function escapeRegExp(text) {
@@ -70,8 +110,8 @@ export function displayTitle(item, rules, { formatTime = defaultFormatTime } = {
   return item.title || item.conversation_key || "—";
 }
 
-export function historyRangeText({ kind, shown, loaded, total }) {
-  if (kind === HISTORY_KIND.ALL) return `${loaded} of ${total}`;
+export function historyRangeText({ kind, source = HISTORY_SOURCE.ALL, shown, loaded, total }) {
+  if (kind === HISTORY_KIND.ALL && source === HISTORY_SOURCE.ALL) return `${loaded} of ${total}`;
   return `${shown} shown · ${loaded} of ${total} loaded`;
 }
 

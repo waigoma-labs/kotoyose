@@ -6,7 +6,7 @@ import { el } from "../assets/console/js/core/dom.js";
 import { mixedSessions, pageOf } from "./support/chat-sessions-fixture.mjs";
 import { mountSidebar, _resetForTest } from "../assets/console/js/pages/chat/sidebar.js";
 import {
-  HISTORY_KIND_KEY, HISTORY_RULES_KEY, loadHistoryRules, loadSendKey,
+  HISTORY_KIND_KEY, HISTORY_RULES_KEY, HISTORY_SOURCE_KEY, loadHistoryRules, loadSendKey,
 } from "../assets/console/js/pages/chat/chat-preferences.js";
 
 installFakeDom();
@@ -23,11 +23,12 @@ function memoryStorage(seed = {}) {
   };
 }
 
-async function setup(t, { rules = withBot, kind, sessions = mixedSessions(), hold } = {}) {
+async function setup(t, { rules = withBot, kind, source, sessions = mixedSessions(), hold } = {}) {
   _resetForTest();
   globalThis.localStorage = memoryStorage({
     ...(rules && { [HISTORY_RULES_KEY]: JSON.stringify(rules) }),
     ...(kind && { [HISTORY_KIND_KEY]: kind }),
+    ...(source && { [HISTORY_SOURCE_KEY]: source }),
   });
   const calls = [];
   api.projects = async () => ({ projects: [] });
@@ -235,9 +236,12 @@ test("the filter is an icon button with a menu of Mine, Automated and All and a 
   await trigger.click();
   assert.equal(trigger.getAttribute("aria-expanded"), "true");
   const items = filterItems(node);
-  assert.deepEqual(items.map((b) => b.textContent), ["Mine", "Automated", "All", "Choose automated runs…"]);
-  assert.deepEqual(items.map((b) => b.getAttribute("role")), ["menuitemradio", "menuitemradio", "menuitemradio", "menuitem"]);
-  assert.deepEqual(items.map((b) => b.getAttribute("aria-checked")), ["false", "true", "false", null]);
+  assert.deepEqual(items.map((b) => b.textContent), [
+    "Mine", "Automated", "All", "All", "Kotoyose", "Claude Code", "Codex", "Cursor", "Grok", "Choose automated runs…"]);
+  assert.deepEqual(items.map((b) => b.getAttribute("role")), [...Array(9).fill("menuitemradio"), "menuitem"]);
+  assert.deepEqual(items.map((b) => b.getAttribute("aria-checked")),
+    ["false", "true", "false", "true", "false", "false", "false", "false", "false", null]);
+  assert.ok(trigger.parentElement.all("div").some((d) => d.textContent === "Source"), "the source group is headed");
   await items[0].click();
   assert.equal(trigger.getAttribute("aria-expanded"), "false", "picking closes the menu");
   assert.equal(globalThis.localStorage.getItem(HISTORY_KIND_KEY), "mine");
@@ -355,4 +359,74 @@ test("Chat settings opened at History puts the focus in History, not on the firs
   t.after(() => { close(); root.remove(); });
   const history = root.all("section").find((section) => section.getAttribute("data-section") === "history");
   assert.ok(history.all("input").includes(document.activeElement), "the focus is inside History");
+});
+
+// The Source group follows the three kinds; choose by position so the two "All" items stay distinct.
+async function chooseSource(node, label) {
+  await filterTrigger(node).click();
+  await filterItems(node).slice(3, 9).find((b) => b.textContent === label).click();
+}
+const titles = (node) => rows(node).map((a) => a.all("span").find((s) => s.className.includes("chat-session-title")).textContent);
+const badgeOf = (row) => row.all("span").find((s) => s.className.includes("chat-session-source"));
+// Rows 0-4: this host's Claude Code and Cursor, a child's Codex, and two that Kotoyose ran itself.
+function importedSet() {
+  const all = mixedSessions();
+  const pick = (title) => all.find((item) => item.title === title);
+  return [pick("旅行の計画"), pick("読書メモ"), pick("料理のメモ"), pick("買い物リスト"), pick("週末の予定")];
+}
+
+test("the Source filter narrows the list, combines with the kind, and is remembered", async (t) => {
+  const { node } = await setup(t, { kind: "all", sessions: importedSet() });
+  assert.equal(rows(node).length, 5);
+  await chooseSource(node, "Cursor");
+  assert.deepEqual(titles(node), ["読書メモ"]);
+  assert.equal(globalThis.localStorage.getItem(HISTORY_SOURCE_KEY), "cursor");
+  assert.equal(filterTrigger(node).getAttribute("data-filtered"), "", "the dot shows for a source even with kind All");
+  await chooseSource(node, "Codex");
+  assert.deepEqual(titles(node), ["料理のメモ"], "a child's import counts as its tool");
+  await chooseSource(node, "Kotoyose");
+  assert.deepEqual(titles(node).sort(), ["買い物リスト", "週末の予定"].sort());
+  // AND with the kind: Mine drops nothing here (no rules match), Automated leaves nothing.
+  await chooseKind(node, "Automated");
+  assert.deepEqual(titles(node), []);
+  await chooseKind(node, "Mine");
+  await chooseSource(node, "All");
+  assert.equal(rows(node).length, 5);
+  assert.equal(filterTrigger(node).getAttribute("data-filtered"), null, "Mine and All sources: no dot");
+});
+
+test("a stored source is applied at mount and an unknown one falls back to All", async (t) => {
+  const stored = await setup(t, { kind: "all", source: "claude", sessions: importedSet() });
+  assert.deepEqual(titles(stored.node), ["旅行の計画"]);
+  const unknown = await setup(t, { kind: "all", source: "vim", sessions: importedSet() });
+  assert.equal(rows(unknown.node).length, 5);
+});
+
+test("imported rows carry a quiet label with the child's name in its tooltip; Kotoyose rows have none", async (t) => {
+  const { node } = await setup(t, { kind: "all", sessions: importedSet() });
+  const byTitle = Object.fromEntries(rows(node).map((row, i) => [titles(node)[i], row]));
+  assert.equal(badgeOf(byTitle["旅行の計画"]).textContent, "Claude Code");
+  assert.equal(badgeOf(byTitle["旅行の計画"]).getAttribute("title"), "Claude Code");
+  assert.equal(badgeOf(byTitle["読書メモ"]).textContent, "Cursor");
+  assert.equal(badgeOf(byTitle["料理のメモ"]).textContent, "Codex");
+  assert.equal(badgeOf(byTitle["料理のメモ"]).getAttribute("title"), "Codex · from laptop");
+  assert.equal(badgeOf(byTitle["買い物リスト"]), undefined);
+  // The badge sits right after the title inside the head row, so the title is what ellipsizes.
+  const head = byTitle["旅行の計画"].all("div").find((d) => d.className.includes("chat-session-head"));
+  const classes = head.children.map((c) => c.className);
+  assert.ok(classes.findIndex((c) => c.includes("chat-session-source")) === classes.findIndex((c) => c.includes("chat-session-title")) + 1);
+});
+
+test("a source filter pages on until it finds matches, within the same budget", async (t) => {
+  // The one Claude Code import sits past the first page; paging reaches it.
+  const found = await setup(t, { kind: "all", source: "claude" });
+  await flush();
+  assert.ok(titles(found.node).includes("旅行の計画"));
+  // No Grok import exists: the search spends its 5 extra pages (300 rows), then stops with Show more left.
+  const missed = await setup(t, { kind: "all", source: "grok" });
+  await flush();
+  assert.equal(missed.calls.length, 6);
+  assert.deepEqual(titles(missed.node), []);
+  assert.match(missed.node.textContent, /No conversations of this kind in the 300 loaded\./);
+  assert.ok(missed.node.all("button").some((b) => b.textContent === "Show more"));
 });

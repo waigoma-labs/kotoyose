@@ -24,7 +24,7 @@ const POLICY: &[(&str, &str, Origin)] = &[
     ("claude", "sdk-ts", Origin::Tool),
 ];
 
-/// launcher と子エージェントかどうかから分類する。Codex の thread_spawn はツールが始めたものとして扱う。
+/// launcher と子エージェントかどうかから分類する。Codex の thread_spawn と Cursor の subagent はツールが始めたものとして扱う。
 pub fn classify(source: &str, launcher: Option<&str>, is_subagent: bool) -> Origin {
     let listed = launcher.and_then(|name| {
         POLICY
@@ -34,7 +34,7 @@ pub fn classify(source: &str, launcher: Option<&str>, is_subagent: bool) -> Orig
     });
     match listed {
         Some(origin) => origin,
-        None if is_subagent && source == "codex" => Origin::Tool,
+        None if is_subagent && matches!(source, "codex" | "cursor") => Origin::Tool,
         None => Origin::Interactive,
     }
 }
@@ -102,6 +102,9 @@ mod tests {
         assert_eq!(classify("codex", Some("codex-tui"), true), Origin::Tool);
         assert_eq!(classify("codex", Some("kotoyose"), true), Origin::Own);
         assert_eq!(classify("claude", None, true), Origin::Interactive);
+        // Cursor は launcher を持たないので、subagent だけがツール起動として分かれる。
+        assert_eq!(classify("cursor", None, true), Origin::Tool);
+        assert_eq!(classify("cursor", None, false), Origin::Interactive);
     }
 
     #[test]

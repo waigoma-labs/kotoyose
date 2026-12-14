@@ -197,11 +197,11 @@ pub async fn command(
                 "child collection failed",
             ));
         }
-        let imported = ingest_batches(&state, &name, &response).await?;
+        let (imported, replaced) = ingest_batches(&state, &name, &response).await?;
         let batches = response["batches"].as_array().map_or(0, Vec::len);
         let result = response.get("result").unwrap_or(&response);
         return Ok(Json(
-            json!({"status":"ok","imported":imported,"batches":batches,"result":result}),
+            json!({"status":"ok","imported":imported,"replaced":replaced,"batches":batches,"result":result}),
         ));
     }
     let response = state
@@ -246,8 +246,10 @@ async fn ingest_batches(
     state: &AppState,
     child: &str,
     response: &Value,
-) -> Result<usize, AppError> {
+) -> Result<(usize, usize), AppError> {
     let mut imported = 0;
+    let mut replaced = 0;
+    let mut swept: std::collections::HashSet<String> = Default::default();
     let mut backfilled: std::collections::HashSet<String> = Default::default();
     for batch in response["batches"].as_array().into_iter().flatten() {
         for item in batch
@@ -280,6 +282,19 @@ async fn ingest_batches(
                         .await?;
                 }
                 continue;
+            }
+            // 旧 Cursor パーサの 1970 年の行は、新しい時刻で取り込み直すので先に消す。
+            if turn.source_kind == "cursor"
+                && turn.received_at != chrono::DateTime::<chrono::Utc>::UNIX_EPOCH
+                && swept.insert(key.clone())
+            {
+                replaced += usize::try_from(
+                    state
+                        .sessions
+                        .delete_epoch_import_rows(&key, &child_source)
+                        .await?,
+                )
+                .unwrap_or(0);
             }
             let prompt = kotoyose_runtime::redact::redact(&turn.prompt, &[]);
             if state
@@ -333,7 +348,7 @@ async fn ingest_batches(
             imported += 1;
         }
     }
-    Ok(imported)
+    Ok((imported, replaced))
 }
 
 #[cfg(test)]
@@ -351,8 +366,14 @@ mod tests {
         let turn = json!({"source_kind":"claude","session_id":"native","turn_index":0,"prompt":"hello","response":"sk-ant-secret","model":"claude","session_title":"title","received_at":"2026-01-01T00:00:00Z","completed_at":"2026-01-01T00:00:01Z","tokens_in":3,"tokens_out":5,"is_subagent":false});
         let response =
             json!({"batches":[{"turns":[turn.clone(),turn.clone()]},{"sessions":[turn]}]});
-        assert_eq!(ingest_batches(&state, "child", &response).await.unwrap(), 1);
-        assert_eq!(ingest_batches(&state, "child", &response).await.unwrap(), 0);
+        assert_eq!(
+            ingest_batches(&state, "child", &response).await.unwrap().0,
+            1
+        );
+        assert_eq!(
+            ingest_batches(&state, "child", &response).await.unwrap().0,
+            0
+        );
         let detail = state
             .sessions
             .get_session_detail("child:child:claude:native", None, None, None)
@@ -376,8 +397,53 @@ mod tests {
                 &json!({"batches":[{"turns":[same_prompt,other_session]}]})
             )
             .await
-            .unwrap(),
+            .unwrap()
+            .0,
             2
+        );
+    }
+
+    #[tokio::test]
+    async fn child_cursor_turns_replace_only_their_own_epoch_rows() {
+        let state = AppState::new(
+            kotoyose_domain::ConfigV2::default(),
+            None,
+            kotoyose_storage::StoragePool::memory(),
+            crate::AdminAuthConfig::new("admin", Some("token".into())),
+            None,
+        );
+        let epoch = |key: &'static str, source: &'static str| {
+            let state = state.clone();
+            async move {
+                state
+                    .sessions
+                    .record_received(kotoyose_storage::InteractionRecord {
+                        conversation_key: Some(key.into()),
+                        source: Some(source.into()),
+                        prompt: "<user_info>old".into(),
+                        received_at: chrono::DateTime::UNIX_EPOCH,
+                        ..Default::default()
+                    })
+                    .await
+                    .unwrap()
+            }
+        };
+        let old = epoch("child:c:cursor:s", "child:c").await;
+        let other_child = epoch("child:c:cursor:s", "child:d").await;
+        let other_session = epoch("child:c:cursor:t", "child:c").await;
+        let turn = json!({"source_kind":"cursor","session_id":"s","turn_index":0,"prompt":"hi","response":"yo","model":"m","session_title":null,"received_at":"2026-11-30T06:48:00Z","completed_at":"2026-11-30T06:48:00Z","tokens_in":null,"tokens_out":null,"is_subagent":false});
+        let response = json!({"batches":[{"turns":[turn]}]});
+        assert_eq!(
+            ingest_batches(&state, "c", &response).await.unwrap(),
+            (1, 1)
+        );
+        assert!(state.sessions.find_by_id(old).await.unwrap().is_none());
+        for id in [other_child, other_session] {
+            assert!(state.sessions.find_by_id(id).await.unwrap().is_some());
+        }
+        assert_eq!(
+            ingest_batches(&state, "c", &response).await.unwrap(),
+            (0, 0)
         );
     }
 
@@ -392,7 +458,7 @@ mod tests {
         );
         let turn = |session: &str, launcher: Value| json!({"source_kind":"codex","session_id":session,"turn_index":0,"prompt":"hi","response":"yo","model":"m","session_title":null,"received_at":"2026-01-01T00:00:00Z","completed_at":"2026-01-01T00:00:01Z","tokens_in":null,"tokens_out":null,"is_subagent":false,"launcher":launcher});
         let response = json!({"batches":[{"turns":[turn("tool", json!("codex_exec")), turn("own", json!("kotoyose")), turn("plain", Value::Null)]}]});
-        assert_eq!(ingest_batches(&state, "c", &response).await.unwrap(), 2);
+        assert_eq!(ingest_batches(&state, "c", &response).await.unwrap().0, 2);
         let metadata = |key: &'static str| {
             let state = state.clone();
             async move {
@@ -415,7 +481,7 @@ mod tests {
         );
         assert!(metadata("child:c:codex:own").await.is_none());
         // 2 回目は重複で、分類済みの行は変わらない。
-        assert_eq!(ingest_batches(&state, "c", &response).await.unwrap(), 0);
+        assert_eq!(ingest_batches(&state, "c", &response).await.unwrap().0, 0);
     }
 
     #[tokio::test]
@@ -430,9 +496,9 @@ mod tests {
         let turn = |session: &str, prompt: &str, launcher: Value| json!({"source_kind":"codex","session_id":session,"turn_index":0,"prompt":prompt,"response":"yo","model":"m","session_title":null,"received_at":"2026-01-01T00:00:00Z","completed_at":"2026-01-01T00:00:01Z","tokens_in":null,"tokens_out":null,"is_subagent":false,"launcher":launcher});
         // launcher 不明で取り込んだ行 → 後の取り込みで分かれば書き足す。
         let unknown = json!({"batches":[{"turns":[turn("a", "one", Value::Null), turn("k", "one", Value::Null)]}]});
-        assert_eq!(ingest_batches(&state, "c", &unknown).await.unwrap(), 2);
+        assert_eq!(ingest_batches(&state, "c", &unknown).await.unwrap().0, 2);
         let known = json!({"batches":[{"turns":[turn("a", "one", json!("codex_exec")), turn("k", "one", json!("kotoyose"))]}]});
-        assert_eq!(ingest_batches(&state, "c", &known).await.unwrap(), 0);
+        assert_eq!(ingest_batches(&state, "c", &known).await.unwrap().0, 0);
         let row = |key: &'static str| {
             let state = state.clone();
             async move {
@@ -462,7 +528,7 @@ mod tests {
         ingest_batches(&state, "c", &older).await.unwrap();
         let codex_new =
             json!({"batches":[{"turns":[turn("b", "new", json!("codex_python_sdk"))]}]});
-        assert_eq!(ingest_batches(&state, "c", &codex_new).await.unwrap(), 1);
+        assert_eq!(ingest_batches(&state, "c", &codex_new).await.unwrap().0, 1);
         let detail = state
             .sessions
             .get_session_detail("child:c:codex:b", None, None, None)

@@ -57,6 +57,7 @@ http = "1"
 http-body-util = "0.1"
 kotoyose-domain = { path = "../kotoyose-domain" }
 kotoyose-storage = { path = "../kotoyose-storage" }
+rusqlite.workspace = true
 serde_json.workspace = true
 sqlx.workspace = true
 tempfile.workspace = true

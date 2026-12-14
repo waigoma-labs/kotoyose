@@ -391,6 +391,31 @@ impl SessionRepository {
             Ok(changed)
         }
     }
+    /// 旧 Cursor パーサが 1970 年の時刻で作った取り込み行を消す。会話キーと source が一致し、
+    /// `received_at` が Unix epoch の行だけが対象で、新しい時刻で取り込み直す前に呼ぶ。
+    pub async fn delete_epoch_import_rows(&self, key: &str, source: &str) -> Result<u64> {
+        if let Some(pool) = self.pool.postgres() {
+            Ok(sqlx::query("DELETE FROM kotoyose.interactions WHERE conversation_key=$1 AND source=$2 AND api_key_name IS NULL AND received_at=to_timestamp(0)")
+                .bind(key).bind(source).execute(pool).await?.rows_affected())
+        } else {
+            let mut memory = self.memory.lock().map_err(|_| StorageError::Lock)?;
+            let mut deleted = std::collections::HashSet::new();
+            memory.interactions.retain(|r| {
+                let hit = r.conversation_key.as_deref() == Some(key)
+                    && r.source.as_deref() == Some(source)
+                    && r.api_key_name.is_none()
+                    && r.received_at == DateTime::<Utc>::UNIX_EPOCH;
+                if hit {
+                    deleted.insert(r.id);
+                }
+                !hit
+            });
+            memory
+                .events
+                .retain(|event| !deleted.contains(&event.interaction_id));
+            Ok(deleted.len() as u64)
+        }
+    }
     /// この runtime session id が、Kotoyose 自身が実行した会話 (import / child 収集以外) のものか。
     /// Host の CLI が `~/.codex/sessions` などへ残した記録を、再度取り込まないために使う。
     pub async fn is_own_runtime_session(&self, session_id: &str) -> Result<bool> {

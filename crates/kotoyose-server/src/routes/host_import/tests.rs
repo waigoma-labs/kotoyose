@@ -711,3 +711,115 @@ async fn old_copies_of_kotoyoses_own_codex_runs_are_filed_out_of_mine() {
         assert_eq!(metadata["import_launcher"], "kotoyose");
     }
 }
+
+/// 1 ターンだけの Cursor store.db (時刻はタグから読まれる) を既定のフォルダへ書く。
+fn write_cursor(h: &Harness, agent: &str) {
+    let dir = h.home.path().join(".cursor/chats/ws").join(agent);
+    std::fs::create_dir_all(&dir).unwrap();
+    let conn = rusqlite::Connection::open(dir.join("store.db")).unwrap();
+    conn.execute_batch(
+        "CREATE TABLE meta(key TEXT,value TEXT);CREATE TABLE blobs(id TEXT,data BLOB);",
+    )
+    .unwrap();
+    let meta = json!({"agentId":agent,"latestRootBlobId":"00".repeat(32),"createdAt":1_796_021_315_001_i64});
+    conn.execute(
+        "INSERT INTO meta VALUES('0',?1)",
+        [hex::encode(meta.to_string())],
+    )
+    .unwrap();
+    let mut root = vec![];
+    for (i, message) in [
+        json!({"role":"user","content":[{"type":"text","text":"<timestamp>Monday, Nov 30, 2026, 3:48 PM (UTC+9)</timestamp>\n<user_query>hi</user_query>"}]}),
+        json!({"role":"assistant","content":[{"type":"text","text":"yo"}]}),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let id = [u8::try_from(i + 1).unwrap(); 32];
+        root.extend([13 << 3 | 2, 32]);
+        root.extend(id);
+        conn.execute(
+            "INSERT INTO blobs VALUES(?1,?2)",
+            rusqlite::params![hex::encode(id), message.to_string().into_bytes()],
+        )
+        .unwrap();
+    }
+    conn.execute(
+        "INSERT INTO blobs VALUES(?1,?2)",
+        rusqlite::params!["00".repeat(32), root],
+    )
+    .unwrap();
+}
+
+async fn epoch_row(h: &Harness, key: &str, source: &str, prompt: &str) -> i64 {
+    let id = h
+        .state
+        .sessions
+        .record_received(kotoyose_storage::InteractionRecord {
+            conversation_key: Some(key.into()),
+            provider: Some("cursor".into()),
+            source: Some(source.into()),
+            prompt: prompt.into(),
+            received_at: chrono::DateTime::UNIX_EPOCH,
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    h.state
+        .sessions
+        .record_completed(id, "r", None, None)
+        .await
+        .unwrap();
+    id
+}
+
+#[tokio::test]
+async fn collecting_cursor_replaces_the_rows_the_old_parser_dated_1970() {
+    let h = harness();
+    write_cursor(&h, "agent");
+    let old = epoch_row(&h, "host:cursor:agent", "import", "<user_info>junk").await;
+    let other_session = epoch_row(&h, "host:cursor:elsewhere", "import", "keep").await;
+    let other_source = epoch_row(&h, "host:cursor:agent", "child:x", "keep").await;
+    let (_, page) = call(&h.app, "/admin/imports/collect", json!({})).await;
+    assert_eq!(
+        (page["imported"].clone(), page["replaced"].clone()),
+        (json!(1), json!(1))
+    );
+    assert!(h.state.sessions.find_by_id(old).await.unwrap().is_none());
+    for id in [other_session, other_source] {
+        assert!(h.state.sessions.find_by_id(id).await.unwrap().is_some());
+    }
+    let detail = h
+        .state
+        .sessions
+        .get_session_detail("host:cursor:agent", None, None, None)
+        .await
+        .unwrap()
+        .unwrap();
+    let imported: Vec<_> = detail
+        .interactions
+        .iter()
+        .filter(|r| r.source.as_deref() == Some("import"))
+        .collect();
+    assert_eq!(imported.len(), 1);
+    assert_eq!(
+        imported[0].received_at.to_rfc3339(),
+        "2026-11-30T06:48:00+00:00"
+    );
+    // 2 回目は何も消さず、何も足さない。
+    let run = call(
+        &h.app,
+        "/admin/imports/run",
+        json!({"source_kind":"cursor","path":h.home.path().join(".cursor/chats")}),
+    )
+    .await
+    .1;
+    assert_eq!(
+        (
+            run["imported"].clone(),
+            run["duplicates"].clone(),
+            run["replaced"].clone()
+        ),
+        (json!(0), json!(1), json!(0))
+    );
+}
