@@ -112,6 +112,23 @@ pub async fn list_acp(
 
 /// 標準出力を `MAX_OUTPUT_BYTES` まで読み、終了コードが失敗なら一覧として扱わない。
 /// 子はプロセスグループごと終わらせる: 時間切れや早期 return でも、孫プロセスを残さない。
+/// 書き込みを終えた直後の実行ファイルは、別スレッドの fork と重なると ETXTBSY で起動できないことがある
+/// (CLI の自己更新の直後など)。少し待って数回だけやり直す。
+async fn spawn_retrying(
+    cmd: &mut tokio::process::Command,
+) -> std::io::Result<tokio::process::Child> {
+    let mut attempt = 0u64;
+    loop {
+        match cmd.spawn() {
+            Err(error) if error.kind() == std::io::ErrorKind::ExecutableFileBusy && attempt < 5 => {
+                attempt += 1;
+                tokio::time::sleep(std::time::Duration::from_millis(20 * attempt)).await;
+            }
+            other => return other,
+        }
+    }
+}
+
 async fn run_to_end(cmd: tokio::process::Command) -> Result<Vec<u8>, CliListFailure> {
     run_to_end_within(cmd, LIST_TIMEOUT, MAX_OUTPUT_BYTES).await
 }
@@ -125,7 +142,9 @@ async fn run_to_end_within(
     cmd.stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::null());
-    let child = cmd.spawn().map_err(|_| CliListFailure::Unavailable)?;
+    let child = spawn_retrying(&mut cmd)
+        .await
+        .map_err(|_| CliListFailure::Unavailable)?;
     let pid = child.id();
     let mut guard = ProcessGuard(child, pid);
     let mut stdout = guard.0.stdout.take().ok_or(CliListFailure::Unavailable)?;
