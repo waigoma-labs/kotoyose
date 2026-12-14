@@ -478,13 +478,21 @@ async fn live_state(state: &AppState, id: &str, conn: &Connection, on: &Placemen
             {
                 return json!({"auth":"unknown","cli_version":null,"quota":[]});
             }
-            if conn.auth.has_key_list() {
-                return probe_key_list(state, id, conn).await;
-            }
-            let Some(key) = resolve_secret(state, secret.as_deref(), env.as_deref()).await else {
-                return json!({"auth":"unknown","cli_version":null,"quota":[]});
-            };
-            probe_api_key(conn.driver == Driver::Claude, base_url.as_deref(), &key).await
+            // 残量の API (OpenRouter) は、接続の確認と同じタイミングでキーごとに読む。
+            let (status, ()) = tokio::join!(
+                async {
+                    if conn.auth.has_key_list() {
+                        return probe_key_list(state, id, conn).await;
+                    }
+                    let Some(key) = resolve_secret(state, secret.as_deref(), env.as_deref()).await
+                    else {
+                        return json!({"auth":"unknown","cli_version":null,"quota":[]});
+                    };
+                    probe_api_key(conn.driver == Driver::Claude, base_url.as_deref(), &key).await
+                },
+                crate::openrouter_key::refresh(state, id, conn)
+            );
+            status
         }
     }
 }
@@ -541,6 +549,22 @@ async fn row(
         result["state"]["quota"] = json!([]);
     }
     result["state"]["checking"] = json!(checking);
+    // API キー接続は、キーごとの表を付ける。CLI の残量がなければ、次に使われるキーの窓を残量として出す。
+    if let Some(keys) = crate::key_table::rows(state, id, conn).await {
+        if conn.show_quota
+            && result["state"]["quota"]
+                .as_array()
+                .is_some_and(|quota| quota.is_empty())
+            && let Some(next) = crate::key_table::next_key(&keys)
+        {
+            let windows = crate::key_table::quota_windows(next);
+            if !windows.is_empty() {
+                result["state"]["quota"] = json!(windows);
+                result["state"]["quota_source"] = json!(next.source);
+            }
+        }
+        result["keys"] = json!(keys);
+    }
     result
 }
 

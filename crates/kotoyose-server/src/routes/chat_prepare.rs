@@ -386,6 +386,10 @@ pub(super) async fn prepare_candidate(
         approvals,
         isolated,
         read_only_mounts: host_skills.mounts,
+        // 子機は対象外 (sink は送れない)。Host の API キー接続だけ、実行するキーに結び付ける。
+        rate_limits: (!on_child)
+            .then(|| crate::key_usage::key_sink(state, connection, &alias.connection, key))
+            .flatten(),
     };
     Ok(PreparedCandidate {
         request: req,
