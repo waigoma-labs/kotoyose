@@ -1,5 +1,6 @@
 import { el } from "../../core/dom.js";
 import { effortLabel, modelLabel } from "../../components/model-label.js";
+import { statusChip } from "../../components/badge.js";
 import { categories, isStale } from "./model-strengths.js";
 
 const CATEGORY_SHORT = { implementation: "impl" };
@@ -10,9 +11,9 @@ function strengthTags(strengths) {
   const names = categories(strengths).filter((name) => scores[name] != null);
   if (!names.length) return null;
   return el("span", { class: "strength-tags", title: "Strengths (1–5)" },
-    names.map((name) => el("span", { class: "strength-tag mono", title: `${name}: ${scores[name]} of 5` },
+    names.map((name) => el("span", { class: "chip chip-strength mono", title: `${name}: ${scores[name]} of 5` },
       `${CATEGORY_SHORT[name] ?? name} ${scores[name]}`)),
-    isStale(strengths) ? el("span", { class: "strength-tag is-stale", title: "Measured more than 90 days ago" }, "Stale") : null);
+    isStale(strengths) ? statusChip({ tone: "warning", label: "Stale", detail: null }) : null);
 }
 
 const EFFORT_SHORT = { minimal: "min", medium: "med", xhigh: "xhigh" };

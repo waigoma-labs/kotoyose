@@ -10,7 +10,7 @@ export function categories(strengths) {
   return [...STANDARD_CATEGORIES, ...extra];
 }
 
-/** True when `measured_at` is more than STALE_DAYS before `now`; false without a date. */
+/** True when `measured_at` is more than STALE_DAYS before `now`; false without a date or with an unparsable one. */
 export function isStale(strengths, now = new Date()) {
   const measured = Date.parse(strengths?.measured_at ?? "");
   return Number.isFinite(measured) && now.getTime() - measured > STALE_DAYS * DAY_MS;
@@ -27,4 +27,18 @@ export function strengthsBody(scores, original, now = new Date()) {
   const unchanged = entries.length === Object.keys(before).length && entries.every(([name, score]) => before[name] === score);
   if (unchanged && original) return { ...original, scores: { ...scores } };
   return { scores: { ...scores }, measured_by: "manual", measured_at: now.toISOString() };
+}
+
+/**
+ * The read-only measurement line of the editor. The date is the first ten characters of `measured_at` as stored,
+ * so an odd timestamp never throws and an offset is not shifted to UTC.
+ */
+export function measurementText(strengths, now = new Date()) {
+  const hasScores = Object.keys(strengths?.scores ?? {}).length > 0;
+  if (!strengths?.measured_at && !strengths?.measured_by) return hasScores ? "No measurement recorded." : "Not measured.";
+  const parts = ["Measured", strengths.measured_at ? String(strengths.measured_at).slice(0, 10) : null,
+    strengths.measured_by ? `· ${strengths.measured_by}` : null,
+    strengths.samples != null ? `· ${strengths.samples} tasks` : null,
+    isStale(strengths, now) ? "· Stale" : null];
+  return parts.filter(Boolean).join(" ");
 }

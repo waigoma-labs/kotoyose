@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { categories, isStale, strengthsBody } from "./model-strengths.js";
+import { categories, isStale, measurementText, strengthsBody } from "./model-strengths.js";
 
 const NOW = new Date("2026-12-14T00:00:00Z");
 const original = {
@@ -38,4 +38,22 @@ test("extra categories follow the standard ones", () => {
   assert.deepEqual(categories({ scores: { ui: 3, writing: 4, review: 5 } }),
     ["implementation", "review", "research", "ui", "writing"]);
   assert.deepEqual(categories(null), ["implementation", "review", "research", "ui"]);
+});
+
+test("an unparsable measured_at is never stale and does not throw", () => {
+  assert.equal(isStale({ scores: { ui: 1 }, measured_at: "2026-13-45T99:99:99Z" }, NOW), false);
+});
+
+test("the measurement line shows the stored date, tolerates odd timestamps and flags staleness", () => {
+  assert.equal(measurementText(original, NOW), "Measured 2026-12-01 · suite:core-v1 · 12 tasks");
+  assert.equal(measurementText({ scores: { ui: 1 }, measured_at: "2026-12-14T01:00:00+09:00", measured_by: "manual" }, NOW),
+    "Measured 2026-12-14 · manual");
+  assert.equal(measurementText({ scores: { ui: 1 }, measured_at: "2026-13-45T99:99:99Z" }, NOW), "Measured 2026-13-45");
+  assert.equal(measurementText({ scores: { ui: 1 }, measured_at: "2026-01-01T00:00:00Z", measured_by: "manual" }, NOW),
+    "Measured 2026-01-01 · manual · Stale");
+});
+
+test("the measurement line tells scores without a record from no scores at all", () => {
+  assert.equal(measurementText({ scores: { ui: 1 } }, NOW), "No measurement recorded.");
+  assert.equal(measurementText(null, NOW), "Not measured.");
 });
