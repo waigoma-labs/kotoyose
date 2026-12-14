@@ -337,7 +337,7 @@ export function moreMenu(items) {
   const trigger = action("⋯", { class: "btn btn-icon", "aria-label": "More actions", "aria-expanded": "false", onclick: () => {
     if (menu) return menu.close();
     const status = el("p", { class: "hint", role: "status" });
-    const buttons = items.map(({ label, onSelect, danger, confirmLabel, setBusy, onStatus, disabled }) => {
+    const buttons = items.map(({ label, onSelect, danger, confirmLabel, setBusy, onStatus, disabled, note }) => {
       const onConfirm = async () => {
         const active = document.activeElement;
         const opened = menu;
@@ -356,7 +356,10 @@ export function moreMenu(items) {
         }
       } });
     });
-    const popup = el("div", { class: "search-menu", role: "group", "aria-label": "More actions" }, buttons, status);
+    // A `note` is read before the destructive click, so it sits right under its item.
+    const rows = buttons.flatMap((button, index) => (items[index].note
+      ? [button, el("p", { class: "hint menu-note" }, items[index].note)] : [button]));
+    const popup = el("div", { class: "search-menu", role: "group", "aria-label": "More actions" }, rows, status);
     menu = openMenu(trigger, popup, buttons.find((button) => !button.disabled), () => { menu = null; });
   } });
   return el("span", {}, trigger);

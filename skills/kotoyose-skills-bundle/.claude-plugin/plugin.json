@@ -1,0 +1,12 @@
+{
+  "name": "kotoyose-skills-bundle",
+  "version": "0.1.0",
+  "description": "Kotoyose で skill を登録し、alias や toolset に付け、Sources から取り込み、束として配るための手順。",
+  "author": {
+    "name": "waigoma"
+  },
+  "homepage": "https://github.com/waigoma/kotoyose",
+  "repository": "https://github.com/waigoma/kotoyose",
+  "license": "Apache-2.0",
+  "keywords": ["kotoyose", "skills", "sources"]
+}

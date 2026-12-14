@@ -103,3 +103,14 @@
   flex: 1 1 10rem;
   min-width: min(10rem, 100%);
 }
+
+/* ── model strengths ── */
+
+.model-secondary:has(.strength-tags) { flex-wrap: wrap; }
+.strength-tags { display: flex; flex: 1 0 100%; flex-wrap: wrap; gap: 4px; }
+.chip-strength { flex: none; font-size: 10.5px; padding: 0 5px; line-height: 16px; white-space: nowrap; }
+.strengths-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(12rem, max-content)); column-gap: 32px; row-gap: 8px; }
+.strengths-item { display: flex; align-items: center; justify-content: flex-start; gap: 8px; }
+.strengths-name { width: 7.5rem; overflow-wrap: anywhere; color: var(--text-2); font-size: 12.5px; }
+.strengths-item .input { width: 64px; }
+.strengths-measured { margin-top: 6px; }

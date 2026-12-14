@@ -1,0 +1,12 @@
+{
+  "name": "kotoyose-delegation-bundle",
+  "version": "0.2.0",
+  "description": "Kotoyose の MCP で、別の alias やチームの枠で組み立てた組み合わせに作業を委譲するための手順。",
+  "author": {
+    "name": "waigoma"
+  },
+  "homepage": "https://github.com/waigoma/kotoyose",
+  "repository": "https://github.com/waigoma/kotoyose",
+  "license": "Apache-2.0",
+  "keywords": ["kotoyose", "delegation", "mcp"]
+}

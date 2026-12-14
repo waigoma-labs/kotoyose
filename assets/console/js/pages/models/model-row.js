@@ -1,5 +1,26 @@
 import { el } from "../../core/dom.js";
 import { effortLabel, modelLabel } from "../../components/model-label.js";
+import { statusChip } from "../../components/badge.js";
+import { categories, isStale } from "./model-strengths.js";
+
+/** The chip with a hover title only; `detail` would also print the text inside the compact tag row. */
+function withTitle(chip, title) {
+  chip.title = title;
+  return chip;
+}
+
+const CATEGORY_SHORT = { implementation: "impl" };
+
+/** Small "name score" tags for the categories that have a score, plus Stale when the measurement is old. */
+function strengthTags(strengths) {
+  const scores = strengths?.scores ?? {};
+  const names = categories(strengths).filter((name) => scores[name] != null);
+  if (!names.length) return null;
+  return el("span", { class: "strength-tags", title: "Strengths (1–5)" },
+    names.map((name) => el("span", { class: "chip chip-strength mono", title: `${name}: ${scores[name]} of 5` },
+      `${CATEGORY_SHORT[name] ?? name} ${scores[name]}`)),
+    isStale(strengths) ? withTitle(statusChip({ tone: "warning", label: "Stale" }), "Measured more than 90 days ago") : null);
+}
 
 const EFFORT_SHORT = { minimal: "min", medium: "med", xhigh: "xhigh" };
 /** Cost tiers run 1 (cheapest) to 5; a server or config from before them may still say low / medium / high. */
@@ -32,6 +53,7 @@ export function modelRow(model) {
         efforts.length ? el("span", { class: "effort-range", title: effortTitle }, effortRange(efforts)) : null,
         tier ? el("span", { class: "cost-tier", title: cost },
           el("span", { "aria-hidden": "true" }, "$".repeat(tier), el("span", { class: "cost-off" }, "$".repeat(COST_TIERS - tier))),
-          el("span", { class: "sr-only" }, cost)) : null) : null),
+          el("span", { class: "sr-only" }, cost)) : null) : null,
+      strengthTags(model.strengths)),
   };
 }

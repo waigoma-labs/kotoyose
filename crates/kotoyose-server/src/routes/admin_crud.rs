@@ -375,11 +375,30 @@ pub async fn delete_connection(
         .get_mut("migration_v1_subscription_secrets")
         .and_then(serde_yaml_ng::Value::as_mapping_mut)
     {
-        metadata.remove(serde_yaml_ng::Value::String(name));
+        metadata.remove(serde_yaml_ng::Value::String(name.clone()));
     }
+    // `models.<m>.connections` pins a model to those connections; a dangling name fails validation, and an
+    // emptied pin means "any connection of the provider", so report both for the caller.
+    let mut unpinned = Vec::new();
+    let mut unrestricted = Vec::new();
+    for (key, over) in &mut next.models {
+        let before = over.connections.len();
+        over.connections.retain(|pinned| pinned != &name);
+        if over.connections.len() == before {
+            continue;
+        }
+        unpinned.push(key.clone());
+        if over.connections.is_empty() {
+            unrestricted.push(key.clone());
+        }
+    }
+    next.models
+        .retain(|key, over| !unrestricted.contains(key) || *over != ModelOverride::default());
     *guard = state.commit_config(next).await?;
     state.provider_cache.write().await.clear();
-    Ok(Json(json!({"status":"ok"})))
+    Ok(Json(
+        json!({"status":"ok","unpinned":unpinned,"unrestricted":unrestricted}),
+    ))
 }
 
 pub(super) fn environment_roots(name: &str) -> Vec<PathBuf> {
