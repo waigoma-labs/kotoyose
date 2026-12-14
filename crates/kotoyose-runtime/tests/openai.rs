@@ -141,3 +141,22 @@ async fn incomplete_stream_is_error() {
     assert!(matches!(events.last(),Some(TurnEvent::Error{code,..}) if code=="protocol_error"));
     task.await.unwrap();
 }
+#[tokio::test]
+async fn http_402_is_credits_exhausted_and_not_a_rate_limit() {
+    let (url, task) = server(402, None, "").await;
+    let result = OpenAiDriver::new(AuthConfig::LocalLlm { base_url: url })
+        .run_turn(request())
+        .await;
+    let error = result.err().expect("402 fails the start");
+    assert!(matches!(
+        error,
+        RuntimeError::CreditsExhausted {
+            retry_after_secs: None
+        }
+    ));
+    assert!(matches!(
+        error.event_with_message("x".into()),
+        TurnEvent::Error { code, retryable: true, .. } if code == "credits_exhausted"
+    ));
+    task.await.unwrap();
+}

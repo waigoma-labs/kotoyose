@@ -16,6 +16,9 @@ pub enum RuntimeError {
         message: String,
         retry_after_secs: Option<u64>,
     },
+    /// 残高切れ (HTTP 402 など)。キー全体を休ませる。再試行までの秒数が通知された場合は保持する。
+    #[error("credits exhausted")]
+    CreditsExhausted { retry_after_secs: Option<u64> },
     #[error("capacity exhausted")]
     CapacityExhausted,
     #[error("child '{0}' is not connected")]
@@ -46,9 +49,41 @@ impl From<serde_json::Error> for RuntimeError {
         Self::ProtocolError("invalid JSON".into())
     }
 }
+/// 残高切れの表現。`credits` / `balance` の単語だけでは判定しない (誤って長く止めないため)。
+const CREDITS_MARKERS: [&str; 4] = [
+    "insufficient balance",
+    "insufficient credits",
+    "insufficient_quota",
+    "payment required",
+];
+
+/// 残高切れか。文字列の欄 (`error` / `message` / `result`) と数値の `code: 402` だけを見る。
+fn credits_exhausted(value: &serde_json::Value) -> bool {
+    let status =
+        regex::Regex::new(r#"\b(?:http|status|error|code)[\s:"']+402\b"#).expect("status pattern");
+    let fields = [value, &value["error"], &value["result"], &value["message"]]
+        .into_iter()
+        .flat_map(|entry| ["result", "error", "message"].map(|key| &entry[key]))
+        .chain([value])
+        .filter_map(serde_json::Value::as_str)
+        .map(str::to_ascii_lowercase);
+    let coded = [value, &value["error"]]
+        .into_iter()
+        .any(|entry| entry["code"].as_u64() == Some(402) || entry["code"].as_str() == Some("402"));
+    coded
+        || fields
+            .into_iter()
+            .any(|text| CREDITS_MARKERS.iter().any(|m| text.contains(m)) || status.is_match(&text))
+}
+
 impl RuntimeError {
     /// Provider の構造化エラーを分類する。応答本文や秘密値はエラーへ持ち込まない。
     pub fn classify_provider(value: &serde_json::Value) -> Self {
+        if credits_exhausted(value) {
+            return Self::CreditsExhausted {
+                retry_after_secs: value["retry_after_secs"].as_u64(),
+            };
+        }
         let text = value.to_string().to_ascii_lowercase();
         if [
             "rate_limit",
@@ -103,6 +138,7 @@ impl RuntimeError {
                 Self::AuthenticationFailed => "authentication_failed",
                 Self::UnsupportedModel => "unsupported_model",
                 Self::RateLimited { .. } => "rate_limited",
+                Self::CreditsExhausted { .. } => "credits_exhausted",
                 Self::CapacityExhausted => "capacity_exhausted",
                 Self::ChildUnavailable(_) => "child_unavailable",
                 Self::Timeout | Self::ExecutionLimit { .. } => "timeout",
@@ -117,6 +153,7 @@ impl RuntimeError {
             retryable: matches!(
                 self,
                 Self::RateLimited { .. }
+                    | Self::CreditsExhausted { .. }
                     | Self::CapacityExhausted
                     | Self::ChildUnavailable(_)
                     | Self::Timeout
@@ -222,6 +259,66 @@ mod tests {
             RuntimeError::classify_provider(&serde_json::json!({"message":"bad input"})),
             RuntimeError::ProviderError(_)
         ));
+    }
+}
+
+#[cfg(test)]
+mod credits_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn credits_exhaustion_is_told_apart_from_a_rate_limit() {
+        for value in [
+            json!({"error":"Insufficient Balance"}),
+            json!({"error":{"message":"Insufficient credits. Add more using https://openrouter.ai/credits"}}),
+            json!({"message":"insufficient_quota"}),
+            json!({"result":"API Error: Payment Required"}),
+            json!({"message":"HTTP 402"}),
+            json!({"error":"status: 402"}),
+            json!({"code":402,"message":"nope"}),
+            json!({"code":"402"}),
+        ] {
+            assert!(
+                matches!(
+                    RuntimeError::classify_provider(&value),
+                    RuntimeError::CreditsExhausted { .. }
+                ),
+                "{value}"
+            );
+        }
+        let error = RuntimeError::classify_provider(
+            &json!({"error":"insufficient balance","retry_after_secs":90}),
+        );
+        assert!(matches!(
+            error,
+            RuntimeError::CreditsExhausted {
+                retry_after_secs: Some(90)
+            }
+        ));
+        assert!(matches!(
+            error.event(),
+            TurnEvent::Error { code, retryable: true, .. } if code == "credits_exhausted"
+        ));
+    }
+
+    #[test]
+    fn the_words_credits_and_balance_alone_do_not_stop_a_key() {
+        for value in [
+            json!({"message":"your credits are shown in the balance panel"}),
+            json!({"message":"port 14020"}),
+            json!({"id":"request-402-a","error":"request failed"}),
+            json!({"message":"rate limit","note":"insufficient balance"}),
+            json!({"code":4020}),
+        ] {
+            assert!(
+                !matches!(
+                    RuntimeError::classify_provider(&value),
+                    RuntimeError::CreditsExhausted { .. }
+                ),
+                "{value}"
+            );
+        }
     }
 }
 
