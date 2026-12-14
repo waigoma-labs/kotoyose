@@ -61,6 +61,13 @@ impl AgentDriver for OpenAiDriver {
             .await
             .map_err(|_| limit())?
             .map_err(http_error)?;
+        // 429 / 402 で Err を返す前も含め、読めた残量を sink へ渡す。イベントには流さない。
+        if let Some(sink) = &req.rate_limits
+            && let Some(snapshot) =
+                crate::rate_limits::parse_rate_limit_headers(response.headers(), chrono::Utc::now())
+        {
+            sink.record(snapshot);
+        }
         match response.status().as_u16() {
             200..=299 => {}
             401 | 403 => return Err(RuntimeError::AuthenticationFailed),

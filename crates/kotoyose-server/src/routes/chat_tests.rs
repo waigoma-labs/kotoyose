@@ -185,6 +185,7 @@ printf '%s' "$CLAUDE_CONFIG_DIR" > "$CLAUDE_CONFIG_DIR/observed"
         approvals: None,
         isolated: false,
         read_only_mounts: Vec::new(),
+        rate_limits: None,
     };
     let driver = ClaudeDriver {
         binary,
