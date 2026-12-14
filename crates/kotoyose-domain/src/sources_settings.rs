@@ -15,21 +15,22 @@ pub fn valid_secret_name(name: &str) -> bool {
         && !name.contains("..")
 }
 
+fn invalid_token_secret() -> DomainError {
+    DomainError::Validation(format!(
+        "settings.{SOURCES_GITHUB_TOKEN_KEY} must be a valid secret name"
+    ))
+}
+
 impl ConfigV2 {
     /// `settings.sources_github_token` を検証して返す。未設定なら `None`。
     pub fn try_sources_github_token_secret(&self) -> Result<Option<String>, DomainError> {
         let Some(value) = self.settings.get(SOURCES_GITHUB_TOKEN_KEY) else {
             return Ok(None);
         };
-        let bad = || {
-            DomainError::Validation(format!(
-                "settings.{SOURCES_GITHUB_TOKEN_KEY} must be a valid secret name"
-            ))
-        };
         match value {
             serde_yaml_ng::Value::Null => Ok(None),
             serde_yaml_ng::Value::String(name) if valid_secret_name(name) => Ok(Some(name.clone())),
-            _ => Err(bad()),
+            _ => Err(invalid_token_secret()),
         }
     }
 
@@ -49,9 +50,7 @@ impl ConfigV2 {
             }
             Some(name) => {
                 if !valid_secret_name(name) {
-                    return Err(DomainError::Validation(format!(
-                        "settings.{SOURCES_GITHUB_TOKEN_KEY} must be a valid secret name"
-                    )));
+                    return Err(invalid_token_secret());
                 }
                 self.settings.insert(
                     SOURCES_GITHUB_TOKEN_KEY.into(),

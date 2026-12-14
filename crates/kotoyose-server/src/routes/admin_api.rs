@@ -6,7 +6,7 @@ use axum::http::header::{CACHE_CONTROL, CONTENT_LENGTH};
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use bytes::Bytes;
-use kotoyose_domain::{ClientPolicy, Placement, Surface};
+use kotoyose_domain::{ClientPolicy, Placement, Surface, valid_secret_name};
 use kotoyose_protocol::{
     Capability, PlatformPin, ProviderDeclaration, bundled_declarations, parse_declaration,
 };
@@ -718,14 +718,6 @@ fn valid_key_name(name: &str) -> bool {
         && bytes
             .iter()
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'.' | b'-'))
-}
-
-fn valid_secret_name(name: &str) -> bool {
-    !name.trim().is_empty()
-        && !name.contains('/')
-        && !name.contains('\\')
-        && !name.contains("..")
-        && name.len() <= 128
 }
 
 pub(super) fn catalog(rows: &[ProviderDeclaration], warnings: &[String]) -> Value {
