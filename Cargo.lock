@@ -1524,7 +1524,6 @@ dependencies = [
  "rcgen",
  "reqwest",
  "ring",
- "rusqlite",
  "rust-embed",
  "rustls",
  "semver",

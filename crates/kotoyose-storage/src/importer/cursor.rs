@@ -9,8 +9,15 @@ static CLOCK: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"([A-Z][a-z]{2}) (\d{1,2}), (\d{4}), (\d{1,2}:\d{2} [AP]M)(?: \(UTC(?:([+-])(\d{1,2})(?::(\d{2}))?)?\))?")
         .expect("static regex")
 });
-static CONTEXT_BLOCK: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^<[A-Za-z_][\w-]*[\s>]").expect("static regex"));
+static CONTEXT_OPEN: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^<([A-Za-z_][\w-]*)[\s>]").expect("static regex"));
+
+/// `<name>` で始まり、対応する `</name>` も含む。`<Button> doesn't render` のような本文は含めない。
+fn is_context_block(text: &str) -> bool {
+    CONTEXT_OPEN
+        .captures(text)
+        .is_some_and(|c| text.contains(&format!("</{}>", &c[1])))
+}
 
 /// `<timestamp>Monday, Nov 30, 2026, 3:48 PM (UTC+9)</timestamp>` の時刻。解釈できなければ None。
 fn timestamp_tag(raw: &str) -> Option<DateTime<Utc>> {
@@ -145,7 +152,7 @@ pub fn parse_cursor(path: &Path) -> Result<Vec<ImportedTurn>> {
                     .unwrap_or("")
                     .trim()
                     .into();
-            } else if CONTEXT_BLOCK.is_match(body.trim_start()) {
+            } else if is_context_block(body.trim_start()) {
                 // <user_info> などの注入コンテキストは、利用者の発話ではない。
                 continue;
             } else {

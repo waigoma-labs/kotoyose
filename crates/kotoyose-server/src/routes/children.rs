@@ -252,6 +252,8 @@ async fn ingest_batches(
     let mut swept: std::collections::HashSet<String> = Default::default();
     let mut backfilled: std::collections::HashSet<String> = Default::default();
     for batch in response["batches"].as_array().into_iter().flatten() {
+        // An old child sends no flag: treat it as windowed, so nothing is replaced from a partial view.
+        let windowed = batch["windowed"].as_bool().unwrap_or(true);
         for item in batch
             .get("turns")
             .or_else(|| batch.get("sessions"))
@@ -285,6 +287,7 @@ async fn ingest_batches(
             }
             // 旧 Cursor パーサの 1970 年の行は、新しい時刻で取り込み直すので先に消す。
             if turn.source_kind == "cursor"
+                && !windowed
                 && turn.received_at != chrono::DateTime::<chrono::Utc>::UNIX_EPOCH
                 && swept.insert(key.clone())
             {
@@ -432,7 +435,18 @@ mod tests {
         let other_child = epoch("child:c:cursor:s", "child:d").await;
         let other_session = epoch("child:c:cursor:t", "child:c").await;
         let turn = json!({"source_kind":"cursor","session_id":"s","turn_index":0,"prompt":"hi","response":"yo","model":"m","session_title":null,"received_at":"2026-11-30T06:48:00Z","completed_at":"2026-11-30T06:48:00Z","tokens_in":null,"tokens_out":null,"is_subagent":false});
-        let response = json!({"batches":[{"turns":[turn]}]});
+        // A windowed batch, or one from an old child with no flag, must not sweep.
+        let mut windowed = json!({"batches":[{"turns":[turn.clone()]}]});
+        windowed["batches"][0]["windowed"] = json!(true);
+        let mut flagless = json!({"batches":[{"turns":[turn.clone()]}]});
+        flagless["batches"][0]["turns"][0]["prompt"] = json!("hello");
+        for batch in [&windowed, &flagless] {
+            assert_eq!(ingest_batches(&state, "c", batch).await.unwrap(), (1, 0));
+            assert!(state.sessions.find_by_id(old).await.unwrap().is_some());
+        }
+        let mut response = json!({"batches":[{"turns":[turn]}]});
+        response["batches"][0]["windowed"] = json!(false);
+        response["batches"][0]["turns"][0]["prompt"] = json!("again");
         assert_eq!(
             ingest_batches(&state, "c", &response).await.unwrap(),
             (1, 1)

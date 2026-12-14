@@ -12,6 +12,8 @@ pub use api_keys::{ApiKeyMetadata, ApiKeyStore};
 pub use db::{StoragePool, init_schema};
 pub use error::StorageError;
 pub use importer::ImportedTurn;
+#[doc(hidden)]
+pub mod testing;
 pub use library::{LibraryDocument, LibraryFile, LibraryKind, LibraryStore};
 pub use projects::{Project, ProjectStore};
 pub use secrets::{SecretMetadata, SecretStore};

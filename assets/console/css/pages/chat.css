@@ -1682,7 +1682,7 @@ details.chat-tool-row > .chat-tool-summary:hover {
   border-radius: 3px;
   background: var(--accent);
 }
-.chat-filter-menu-items { min-width: 190px; }
+.chat-filter-menu-items { min-width: 190px; max-height: calc(100dvh - 120px); overflow-y: auto; }
 .chat-filter-menu-items[hidden] { display: none; }
 .chat-menu-heading { padding: 4px 10px 2px; font-size: 11px; color: var(--fx-3, var(--text-3)); }
 .chat-menu-separator { height: 1px; margin: 4px 2px; background: var(--hairline); }

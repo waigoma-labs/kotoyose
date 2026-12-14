@@ -429,45 +429,7 @@ fn cursor_sqlite_blob_tree_title() {
     assert_eq!(turns[0].session_title.as_deref(), Some("cursor title"));
     assert_eq!(turns[0].response, "answer");
 }
-/// 参照 field 番号と中身の組から、Cursor の store.db を作る。blob は 1 つ 1 メッセージ。
-fn cursor_store(
-    dir: &std::path::Path,
-    meta: serde_json::Value,
-    refs: &[(u8, serde_json::Value)],
-) -> std::path::PathBuf {
-    let path = dir.join("store.db");
-    let conn = rusqlite::Connection::open(&path).unwrap();
-    conn.execute_batch(
-        "CREATE TABLE meta(key TEXT,value TEXT);CREATE TABLE blobs(id TEXT,data BLOB);",
-    )
-    .unwrap();
-    let root = "00".repeat(32);
-    let mut meta = meta;
-    meta["agentId"] = json!("cursor-id");
-    meta["latestRootBlobId"] = json!(root);
-    conn.execute(
-        "INSERT INTO meta VALUES('0',?1)",
-        [hex::encode(meta.to_string())],
-    )
-    .unwrap();
-    let mut root_data = vec![];
-    for (i, (field, message)) in refs.iter().enumerate() {
-        let id = [u8::try_from(i + 1).unwrap(); 32];
-        root_data.extend([(field << 3) | 2, 32]);
-        root_data.extend(id);
-        conn.execute(
-            "INSERT INTO blobs VALUES(?1,?2)",
-            rusqlite::params![hex::encode(id), message.to_string().into_bytes()],
-        )
-        .unwrap();
-    }
-    conn.execute(
-        "INSERT INTO blobs VALUES(?1,?2)",
-        rusqlite::params![root, root_data],
-    )
-    .unwrap();
-    path
-}
+use kotoyose_storage::testing::cursor_store;
 fn cursor_user(text: &str) -> serde_json::Value {
     json!({"role":"user","content":[{"type":"text","text":text}]})
 }
@@ -547,6 +509,22 @@ fn cursor_context_blocks_are_not_prompts_but_plain_text_is() {
     assert_eq!(prompts, ["real question", "plain follow-up without tags"]);
     assert_eq!(turns[0].response, "answer");
     assert_eq!(turns[1].response, "ok");
+}
+
+#[test]
+fn a_message_that_only_starts_with_a_tag_is_still_a_prompt() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = cursor_store(
+        dir.path(),
+        json!({"createdAt": 1_796_021_315_001_i64}),
+        &cursor_messages(vec![
+            cursor_user("<Button> doesn't render"),
+            cursor_user("<user_info>ctx</user_info>"),
+        ]),
+    );
+    let turns = parse_cursor(&path).unwrap();
+    assert_eq!(turns.len(), 1);
+    assert_eq!(turns[0].prompt, "<Button> doesn't render");
 }
 
 #[test]

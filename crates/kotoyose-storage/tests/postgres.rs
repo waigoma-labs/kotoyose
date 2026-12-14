@@ -740,3 +740,89 @@ async fn postgres_handoff_is_scoped_by_owner_and_removed_by_session_deletion() {
     assert!(repo.handoff(&key, "owner").await.unwrap().is_none());
     repo.delete_session(&key).await.unwrap();
 }
+
+#[tokio::test]
+async fn postgres_epoch_cleanup_is_scoped_skips_soft_deleted_rows_and_cascades_events() {
+    let Ok(url) = std::env::var("KOTOYOSE_TEST_DATABASE_URL") else {
+        return;
+    };
+    let pool = sqlx::PgPool::connect(&url).await.unwrap();
+    init_schema(&pool).await.unwrap();
+    let repo = SessionRepository::new(pool.clone());
+    let key = format!("host:cursor:{}", uuid::Uuid::new_v4());
+    let epoch: chrono::DateTime<chrono::Utc> = chrono::DateTime::UNIX_EPOCH;
+    let real: chrono::DateTime<chrono::Utc> = "2026-11-30T06:48:00Z".parse().unwrap();
+    let mut ids = vec![];
+    for (source, at) in [
+        ("import", epoch),
+        ("import", real),
+        ("child:laptop", epoch),
+        ("import", epoch),
+    ] {
+        ids.push(
+            repo.record_received(InteractionRecord {
+                conversation_key: Some(key.clone()),
+                source: Some(source.into()),
+                prompt: format!("p{}", ids.len()),
+                received_at: at,
+                ..Default::default()
+            })
+            .await
+            .unwrap(),
+        );
+    }
+    // ids[3] is soft-deleted; ids[0] has an event that must go with it.
+    sqlx::query("UPDATE kotoyose.interactions SET deleted_at=now() WHERE id=$1")
+        .bind(ids[3])
+        .execute(&pool)
+        .await
+        .unwrap();
+    repo.append_event(InteractionEventRow {
+        id: 0,
+        interaction_id: ids[0],
+        seq: 1,
+        ts: chrono::Utc::now(),
+        kind: "usage".into(),
+        tool_name: None,
+        summary: None,
+        payload: Some(json!({})),
+    })
+    .await
+    .unwrap();
+    assert_eq!(repo.list_events(ids[0]).await.unwrap().len(), 1);
+    assert_eq!(
+        repo.delete_epoch_import_rows(&key, "import").await.unwrap(),
+        1
+    );
+    let alive = |id: i64| {
+        let pool = pool.clone();
+        async move {
+            sqlx::query_scalar::<_, bool>(
+                "SELECT EXISTS(SELECT 1 FROM kotoyose.interactions WHERE id=$1)",
+            )
+            .bind(id)
+            .fetch_one(&pool)
+            .await
+            .unwrap()
+        }
+    };
+    assert!(
+        !alive(ids[0]).await,
+        "the epoch row of that key and source is gone"
+    );
+    for id in &ids[1..] {
+        assert!(
+            alive(*id).await,
+            "row {id} stays: non-epoch, other source, or soft-deleted"
+        );
+    }
+    assert!(
+        repo.list_events(ids[0]).await.unwrap().is_empty(),
+        "events cascade"
+    );
+    sqlx::query("DELETE FROM kotoyose.interactions WHERE conversation_key=$1")
+        .bind(&key)
+        .execute(&pool)
+        .await
+        .unwrap();
+}
