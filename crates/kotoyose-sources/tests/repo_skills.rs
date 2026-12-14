@@ -141,3 +141,77 @@ fn public_skills_carry_no_private_details() {
         );
     }
 }
+
+/// 利用者が付ける名前をキーに持つ最上位のセクション。直下のキーは名前なので数えない。
+const NAMED_SECTIONS: &[&str] = &[
+    "connections",
+    "aliases",
+    "pools",
+    "clients",
+    "mcps",
+    "prompts",
+    "skills",
+    "models",
+    "toolsets",
+    "places",
+];
+
+/// 中身が利用者の自由な文字列になるキー (どの深さでも)。中のキーは数えない。
+const FREEFORM_KEYS: &[&str] = &["env", "headers"];
+
+/// 最上位の自由形式のマップ。中のキーは数えない。
+const FREEFORM_SECTIONS: &[&str] = &["settings"];
+
+/// `value` の中の仕様上のキーを `out` に集める。`depth` は最上位を 0 とした深さ。
+fn collect_schema_keys(
+    value: &serde_yaml_ng::Value,
+    depth: usize,
+    top: Option<&str>,
+    out: &mut std::collections::BTreeSet<String>,
+) {
+    match value {
+        serde_yaml_ng::Value::Mapping(map) => {
+            for (key, child) in map {
+                let key = key.as_str().expect("config keys are strings");
+                // セクション直下のキーは利用者が付けた名前なので、キーとしては数えない。
+                let is_name = depth == 1 && top.is_some_and(|t| NAMED_SECTIONS.contains(&t));
+                if !is_name {
+                    out.insert(key.to_string());
+                }
+                let freeform = FREEFORM_KEYS.contains(&key)
+                    || (depth == 0 && FREEFORM_SECTIONS.contains(&key));
+                if !freeform {
+                    let top = if depth == 0 { Some(key) } else { top };
+                    collect_schema_keys(child, depth + 1, top, out);
+                }
+            }
+        }
+        serde_yaml_ng::Value::Sequence(items) => {
+            for item in items {
+                collect_schema_keys(item, depth, top, out);
+            }
+        }
+        _ => {}
+    }
+}
+
+#[test]
+fn schema_reference_names_every_key_of_the_example_config() {
+    let example = std::fs::read_to_string(repo_root().join("config.example.yml")).unwrap();
+    let value: serde_yaml_ng::Value = serde_yaml_ng::from_str(&example).unwrap();
+    let mut keys = std::collections::BTreeSet::new();
+    collect_schema_keys(&value, 0, None, &mut keys);
+    assert!(keys.contains("driver") && keys.contains("candidates"));
+    let schema = std::fs::read_to_string(
+        repo_root().join("skills/kotoyose-config-bundle/skills/kotoyose-config/references/schema.md"),
+    )
+    .unwrap();
+    let missing: Vec<_> = keys
+        .iter()
+        .filter(|key| !schema.contains(&format!("`{key}`")))
+        .collect();
+    assert!(
+        missing.is_empty(),
+        "schema.md does not name these keys of config.example.yml: {missing:?}"
+    );
+}
