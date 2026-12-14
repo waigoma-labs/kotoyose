@@ -57,7 +57,7 @@ function checkGroup(label, entries, hint) {
  * `section: "history"` scrolls the sheet to History (the filter menu's "Choose automated runs…" opens it there).
  */
 export function openChatPreferencesDialog(root, {
-  sessions = [], facets, catalog, rules, sendKey = SEND_KEY.AUTO, defaultAlias = null, onSave, trigger, section = null,
+  sessions = [], facets, catalog, rules, sendKey = SEND_KEY.AUTO, defaultAlias = null, onSave, onClose, trigger, section = null,
 }) {
   // Facets cover the whole history; without them (not arrived or failed) the loaded rows are tallied instead.
   const fromFacets = (entries) => new Map((entries ?? []).map(({ name, count }) => [name, count]));
@@ -124,7 +124,7 @@ export function openChatPreferencesDialog(root, {
       panel.close();
     },
   }, dialogBody(newChats, typing, history), dialogActions({ save, cancel }));
-  const panel = dialog("Chat settings", trigger, form, { className: "chat-settings-dialog" });
+  const panel = dialog("Chat settings", trigger, form, { className: "chat-settings-dialog", onClose });
   panel.open(root);
   if (section === "history") {
     // showModal focused the first field; move to History's own so Tab continues from there.

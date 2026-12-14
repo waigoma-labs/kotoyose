@@ -175,6 +175,8 @@ export function mountSidebar(chat) {
   // The kind/source/rules the rows in `sessions` were loaded for (the search text may differ without a swap).
   let loadedView = "";
   let resetScroll = false;
+  // A reload for a changed view failed: say so instead of showing the old view's rows under the new filter.
+  let loadFailed = false;
   let preferencesSeq = 0;
   let searchTimer = null;
 
@@ -275,13 +277,14 @@ export function mountSidebar(chat) {
       chat.onSessionsRendered?.();
       return;
     }
+    const emptyNode = () => loadFailed ? errorLine("Couldn't load conversations.") : emptyState(emptyText);
     const rangeText = historyRangeText({ loaded: sessions.length, total: sessionsTotal });
     rangeLine.hidden = !rangeText;
     // Rewriting identical text would make the status region announce it again.
     if (rangeLine.textContent !== rangeText) rangeLine.textContent = rangeText;
     rulesRow.hidden = !needsRulesHint();
     if (!displaySessions.length && !projects.length) {
-      listWrap.replaceChildren(...(listKnown ? [emptyState(emptyText)] : []));
+      listWrap.replaceChildren(...(listKnown ? [emptyNode()] : []));
       appendLoadMore();
       listWrap.scrollTop = scrollTop;
       chat.onSessionsRendered?.();
@@ -357,7 +360,7 @@ export function mountSidebar(chat) {
       Array.from(listWrap.querySelectorAll("summary"))
         .find((node) => node.getAttribute("data-project") === focusedProject)?.focus();
     }
-    if (!displaySessions.length && listKnown) listWrap.append(emptyState(emptyText));
+    if (!displaySessions.length && listKnown) listWrap.append(emptyNode());
     appendLoadMore();
     listWrap.scrollTop = scrollTop;
     chat.onSessionsRendered?.();
@@ -420,6 +423,7 @@ export function mountSidebar(chat) {
     // A changed kind, source or rules (not just the search) swaps the whole view, so the old rows go away.
     const viewChanged = JSON.stringify({ ...options, q: "" }) !== loadedView;
     if (viewChanged) {
+      loadFailed = false;
       reloading = true;
       resetScroll = true;
       loadingMore = false;
@@ -439,6 +443,7 @@ export function mountSidebar(chat) {
         : await fetchLoaded(sameView ? Math.max(SESSION_LIMIT, cachedSessions.length) : SESSION_LIMIT, options, seq);
       if (!res || !chat.isAlive() || seq !== sidebarFetchSeq) return null;
       const items = (res && res.items) || [];
+      loadFailed = false;
       sessions = append ? [...sessions, ...items] : items;
       sessionsTotal = typeof res?.total === "number" ? res.total : sessions.length;
       cachedSessions = sessions;
@@ -452,7 +457,12 @@ export function mountSidebar(chat) {
         ? new Set(items.map((item) => item?.conversation_key).filter(Boolean))
         : null;
     } catch {
-      // Keep existing list on transient error.
+      // A transient error keeps the list, unless it belongs to another view than the one being asked for.
+      if (viewChanged && seq === sidebarFetchSeq) {
+        sessions = [];
+        sessionsTotal = 0;
+        loadFailed = true;
+      }
       return null;
     } finally {
       if (chat.isAlive() && seq === sidebarFetchSeq) {
@@ -501,6 +511,8 @@ export function mountSidebar(chat) {
     const handle = openChatPreferencesDialog(chat.main, {
       sessions, catalog: chat.catalog, rules: historyRules, sendKey: loadSendKey(),
       defaultAlias: loadDefaultAlias(), trigger: trigger ?? gear, section,
+      // Save / Cancel / Esc close the sheet itself; forget it so late facets never target a detached dialog.
+      onClose: () => { if (closeDialog === handle) closeDialog = null; },
       onSave: ({ rules, sendKey, defaultAlias }) => {
         if (defaultAlias !== undefined) saveDefaultAlias(defaultAlias);
         if (sendKey) {
