@@ -84,6 +84,7 @@ fn connection(driver: Driver, data_policy: DataPolicy) -> Connection {
         provider: None,
         data_policy,
         show_quota: false,
+        env: Default::default(),
     }
 }
 
@@ -178,6 +179,8 @@ fn config() -> ConfigV2 {
                 .map(|model| kotoyose_domain::ComboCandidate {
                     model: model.into(),
                     effort: None,
+                    connection: None,
+                    key: None,
                 })
                 .into(),
             description: None,

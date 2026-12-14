@@ -6,12 +6,14 @@ use crate::{AgentDriver, RuntimeError, TurnRequest, TurnStream, isolation};
 use async_trait::async_trait;
 use kotoyose_domain::{AuthConfig, FileDiff, ToolOutput, TurnEvent};
 use serde_json::{Value, json};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 /// Claude stream-json CLI。テスト時は binary を差し替えられる。
 pub struct ClaudeDriver {
     pub binary: String,
     pub auth: AuthConfig,
+    /// 接続の追加 env。許可リスト外のキーは実行時にも捨てる。
+    pub env: BTreeMap<String, String>,
 }
 impl ClaudeDriver {
     /// 認証方式と既定の実行コマンドを設定する。秘密の解決は turn 入力を優先する。
@@ -19,7 +21,13 @@ impl ClaudeDriver {
         Self {
             binary: "claude".into(),
             auth,
+            env: BTreeMap::new(),
         }
+    }
+    /// 接続の追加 env を渡す。
+    pub fn with_env(mut self, env: BTreeMap<String, String>) -> Self {
+        self.env = env;
+        self
     }
 }
 #[async_trait]
@@ -106,10 +114,22 @@ impl AgentDriver for ClaudeDriver {
                     .or_else(|| env.as_ref().and_then(|e| std::env::var(e).ok()))
                     .ok_or(RuntimeError::AuthenticationFailed)?;
                 if let Some(url) = base_url {
+                    // Claude Code 自身の設定にあるキーへのフォールバックを止めるため、空で渡す。
                     cmd.env("ANTHROPIC_BASE_URL", url)
-                        .env("ANTHROPIC_AUTH_TOKEN", key);
+                        .env("ANTHROPIC_AUTH_TOKEN", key)
+                        .env("ANTHROPIC_API_KEY", "");
                 } else {
                     cmd.env("ANTHROPIC_API_KEY", key);
+                }
+                for (name, value) in &self.env {
+                    if kotoyose_domain::presets::validate_claude_env(&BTreeMap::from([(
+                        name.clone(),
+                        value.clone(),
+                    )]))
+                    .is_ok()
+                    {
+                        cmd.env(name, value);
+                    }
                 }
             }
             _ => return Err(RuntimeError::AuthenticationFailed),

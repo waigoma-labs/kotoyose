@@ -1269,3 +1269,108 @@ async fn cached_child_connections_report_presence_without_waiting_for_the_child(
     assert_eq!(state["child_state"], "waiting");
     assert_eq!(state["checking"], false);
 }
+
+fn fresh_app() -> Router {
+    build_router(AppState::new(
+        ConfigV2::default(),
+        None,
+        StoragePool::memory(),
+        AdminAuthConfig::new("admin", None),
+        None,
+    ))
+}
+
+#[tokio::test]
+async fn presets_api_lists_bundled_presets_and_the_env_allowlist() {
+    let app = fresh_app();
+    let (status, body) = request(&app, "GET", "/admin/providers/presets", json!({}), false).await;
+    assert_eq!(status, StatusCode::OK);
+    let presets = body["presets"].as_array().unwrap();
+    assert_eq!(presets.len(), 12);
+    let kimi = presets
+        .iter()
+        .find(|p| p["id"] == "kimi-anthropic")
+        .unwrap();
+    assert_eq!(kimi["driver"], "claude");
+    assert_eq!(kimi["env"]["CLAUDE_CODE_SUBAGENT_MODEL"], "kimi-k3[1m]");
+    let sakura = presets.iter().find(|p| p["id"] == "sakura").unwrap();
+    assert_eq!(sakura["models_endpoint"], false);
+    let groq = presets.iter().find(|p| p["id"] == "groq").unwrap();
+    assert_eq!(groq["quota"]["kind"], "headers");
+    assert!(
+        body["claude_env_allowlist"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("API_TIMEOUT_MS"))
+    );
+}
+
+#[tokio::test]
+async fn connection_api_accepts_keys_and_env_and_rejects_invalid_with_422() {
+    let app = fresh_app();
+    let keys = json!({"driver":"openai","provider":"openrouter","auth":{"kind":"api_key","base_url":"https://openrouter.ai/api/v1","keys":[{"name":"main","secret":"or-main"},{"name":"sub","env":"OR_SUB"}]}});
+    let (status, saved) = request(&app, "PUT", "/admin/connections/or", keys, true).await;
+    assert_eq!(status, StatusCode::OK, "{saved}");
+    assert_eq!(saved["connection"]["keys"][1]["name"], "sub");
+    let kimi = json!({"driver":"claude","provider":"kimi","auth":{"kind":"api_key","base_url":"https://api.moonshot.ai/anthropic","secret":"k"},"env":{"CLAUDE_CODE_SUBAGENT_MODEL":"kimi-k3[1m]"}});
+    let (status, saved) = request(&app, "PUT", "/admin/connections/kimi", kimi, true).await;
+    assert_eq!(status, StatusCode::OK, "{saved}");
+    assert_eq!(
+        saved["connection"]["claude_env"]["CLAUDE_CODE_SUBAGENT_MODEL"],
+        "kimi-k3[1m]"
+    );
+    for bad in [
+        json!({"driver":"openai","provider":"x","auth":{"kind":"api_key","keys":[]}}),
+        json!({"driver":"openai","provider":"x","auth":{"kind":"api_key","secret":"a","keys":[{"name":"a","secret":"b"}]}}),
+        json!({"driver":"claude","provider":"x","auth":{"kind":"api_key","secret":"a"},"env":{"NODE_OPTIONS":"--x"}}),
+        json!({"driver":"openai","provider":"x","auth":{"kind":"api_key","secret":"a"},"env":{"API_TIMEOUT_MS":"1"}}),
+    ] {
+        let (status, _) = request(&app, "PUT", "/admin/connections/bad", bad, true).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    }
+}
+
+#[tokio::test]
+async fn combo_api_validates_candidate_connection_and_key() {
+    let app = fresh_app();
+    let keys = json!({"driver":"openai","provider":"openrouter","auth":{"kind":"api_key","keys":[{"name":"main","secret":"a"},{"name":"sub","secret":"b"}]}});
+    assert_eq!(
+        request(&app, "PUT", "/admin/connections/or", keys, true)
+            .await
+            .0,
+        StatusCode::OK
+    );
+    let pool = |candidate: Value| json!({"candidates":[candidate]});
+    for (candidate, expected) in [
+        (
+            json!({"model":"openrouter/m","connection":"or","key":"sub"}),
+            StatusCode::OK,
+        ),
+        (
+            json!({"model":"openrouter/m","connection":"or"}),
+            StatusCode::OK,
+        ),
+        (
+            json!({"model":"openrouter/m","key":"sub"}),
+            StatusCode::UNPROCESSABLE_ENTITY,
+        ),
+        (
+            json!({"model":"openrouter/m","connection":"or","key":"zzz"}),
+            StatusCode::UNPROCESSABLE_ENTITY,
+        ),
+        (
+            json!({"model":"openrouter/m","connection":"nope"}),
+            StatusCode::UNPROCESSABLE_ENTITY,
+        ),
+    ] {
+        let (status, body) = request(
+            &app,
+            "PUT",
+            "/admin/pools/free",
+            pool(candidate.clone()),
+            true,
+        )
+        .await;
+        assert_eq!(status, expected, "{candidate} -> {body}");
+    }
+}

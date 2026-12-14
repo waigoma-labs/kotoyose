@@ -187,6 +187,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
             "/admin/provider-declarations/{id}/bump-version",
             post(declaration_bump::bump),
         )
+        .route("/admin/providers/presets", get(admin_providers::presets))
         .route("/admin/connections", get(admin_providers::connections))
         .route(
             "/admin/connections/{name}",

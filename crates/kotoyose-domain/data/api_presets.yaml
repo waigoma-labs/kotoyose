@@ -1,0 +1,137 @@
+# API キー接続のプリセットと、claude driver の追加 env の許可リスト。
+# コードに分岐を足さず、行を足すだけで増やせる。値は各社の公式ページで 2026-12-14 に確認したもの。
+# モデル名は古くなりやすいので、Console では入れた後に編集できる値として扱う。
+
+# claude driver で接続の `env` に書けるキー。これ以外は設定の検証で失敗にする。
+claude_env_allowlist:
+  - ANTHROPIC_MODEL
+  - ANTHROPIC_DEFAULT_OPUS_MODEL
+  - ANTHROPIC_DEFAULT_SONNET_MODEL
+  - ANTHROPIC_DEFAULT_HAIKU_MODEL
+  - ANTHROPIC_DEFAULT_FABLE_MODEL
+  - ANTHROPIC_SMALL_FAST_MODEL
+  - CLAUDE_CODE_SUBAGENT_MODEL
+  - API_TIMEOUT_MS
+  - CLAUDE_CODE_AUTO_COMPACT_WINDOW
+  - CLAUDE_CODE_MAX_CONTEXT_TOKENS
+  - CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY
+
+presets:
+  # --- openai driver (OpenAI 互換) ---
+  - id: openrouter
+    label: OpenRouter
+    driver: openai
+    provider: openrouter
+    base_url: https://openrouter.ai/api/v1
+    secret_hint: openrouter-key
+    docs: https://openrouter.ai/docs/api-reference/limits
+    note: ":free models: 20 requests/min; 50 requests/day (1000 with 10+ credits purchased)."
+    quota: { kind: openrouter_key }
+  - id: groq
+    label: Groq
+    driver: openai
+    provider: groq
+    base_url: https://api.groq.com/openai/v1
+    secret_hint: groq-key
+    docs: https://console.groq.com/docs/rate-limits
+    note: "Free plan available. Limits are per model; remaining quota is read from response headers."
+    quota: { kind: headers }
+  - id: gemini
+    label: Google Gemini (OpenAI compatible)
+    driver: openai
+    provider: gemini
+    base_url: https://generativelanguage.googleapis.com/v1beta/openai/
+    secret_hint: gemini-key
+    docs: https://aistudio.google.com/docs/rate-limits
+    note: "Limits apply per project, so several keys from the same project do not add capacity."
+  - id: cerebras
+    label: Cerebras
+    driver: openai
+    provider: cerebras
+    base_url: https://api.cerebras.ai/v1
+    secret_hint: cerebras-key
+    docs: https://inference-docs.cerebras.ai/support/rate-limits
+    note: "Free trial: $5 of credit for 30 days."
+  - id: deepseek
+    label: DeepSeek
+    driver: openai
+    provider: deepseek
+    base_url: https://api.deepseek.com
+    secret_hint: deepseek-key
+    docs: https://api-docs.deepseek.com/quick_start/error_codes
+    note: "HTTP 402 means the balance is insufficient."
+  - id: nvidia
+    label: NVIDIA NIM
+    driver: openai
+    provider: nvidia
+    base_url: https://integrate.api.nvidia.com/v1
+    secret_hint: nvidia-key
+    docs: https://docs.api.nvidia.com/nim/reference/llm-apis
+    note: "Free for NVIDIA Developer Program members, for research, development and testing only (production needs NVIDIA AI Enterprise). Limits are per model and not published."
+  - id: sakura
+    label: Sakura AI Engine
+    driver: openai
+    provider: sakura
+    base_url: https://api.ai.sakura.ad.jp/v1
+    secret_hint: sakura-key
+    docs: https://ai.sakura.ad.jp/sakura-ai/ai-engine/
+    note: "Free plan: 3,000 chat requests/month on base models (e.g. gpt-oss-120b); beyond that requests fail with 429 and are not billed automatically. There is no /models endpoint, so enter model names by hand."
+    models_endpoint: false
+
+  # --- claude driver (Claude Code を Anthropic 互換エンドポイントへ向ける) ---
+  - id: deepseek-anthropic
+    label: DeepSeek (Claude Code)
+    driver: claude
+    provider: deepseek
+    base_url: https://api.deepseek.com/anthropic
+    secret_hint: deepseek-key
+    docs: https://api-docs.deepseek.com/guides/anthropic_api
+    note: "Claude model names are mapped automatically; no env needed. Check the official page for current model names."
+  - id: zai-anthropic
+    label: Z.ai GLM (Claude Code)
+    driver: claude
+    provider: zai
+    base_url: https://api.z.ai/api/anthropic
+    secret_hint: zai-key
+    docs: https://docs.z.ai/devpack/tool/claude
+    note: "Check the official page for the latest model names."
+    env:
+      ANTHROPIC_DEFAULT_OPUS_MODEL: "glm-5.4[1m]"
+      ANTHROPIC_DEFAULT_SONNET_MODEL: "glm-5.4[1m]"
+      ANTHROPIC_DEFAULT_HAIKU_MODEL: "glm-5.3-flash[1m]"
+      API_TIMEOUT_MS: "3000000"
+  - id: kimi-anthropic
+    label: Kimi (Claude Code)
+    driver: claude
+    provider: kimi
+    base_url: https://api.moonshot.ai/anthropic
+    secret_hint: kimi-key
+    docs: https://platform.kimi.ai/docs/guide/claude-code-kimi.md
+    note: "Check the official page for the latest model names."
+    env:
+      ANTHROPIC_DEFAULT_OPUS_MODEL: "kimi-k3[1m]"
+      ANTHROPIC_DEFAULT_SONNET_MODEL: "kimi-k3[1m]"
+      ANTHROPIC_DEFAULT_HAIKU_MODEL: "kimi-k3[1m]"
+      CLAUDE_CODE_SUBAGENT_MODEL: "kimi-k3[1m]"
+      CLAUDE_CODE_AUTO_COMPACT_WINDOW: "1000000"
+  - id: minimax-anthropic
+    label: MiniMax (Claude Code)
+    driver: claude
+    provider: minimax
+    base_url: https://api.minimax.io/anthropic
+    secret_hint: minimax-key
+    docs: https://platform.minimax.io/docs/m-plan/claude-code.md
+    note: "Requires an API key from the M Plan. Check the official page for the latest model names."
+    env:
+      ANTHROPIC_DEFAULT_OPUS_MODEL: "MiniMax-M4[1m]"
+      ANTHROPIC_DEFAULT_SONNET_MODEL: "MiniMax-M4[1m]"
+      ANTHROPIC_DEFAULT_HAIKU_MODEL: "MiniMax-M4[1m]"
+  - id: openrouter-anthropic
+    label: OpenRouter (Claude Code)
+    driver: claude
+    provider: openrouter
+    base_url: https://openrouter.ai/api
+    secret_hint: openrouter-key
+    docs: https://openrouter.ai/docs/guides/guides/claude-code-integration
+    note: "The base URL is https://openrouter.ai/api (not /api/v1). Quota is read from GET /api/v1/key."
+    quota: { kind: openrouter_key }

@@ -71,6 +71,7 @@ async fn bearer_stream_and_usage() {
         secret: None,
         env: None,
         base_url: Some(url),
+        keys: None,
     });
     let events = collect(driver.run_turn(req).await.unwrap(), None).await;
     success(&events, None);

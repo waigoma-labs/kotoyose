@@ -35,6 +35,7 @@ emit({'jsonrpc':'2.0','method':'turn/completed','params':{'turn':{'id':'turn-id'
             secret: None,
             env: None,
             base_url: Some("https://example.test/v1".into()),
+            keys: None,
         },
     };
     let dispatcher = RuntimeDispatcher::default();
@@ -116,6 +117,7 @@ emit({'jsonrpc':'2.0','method':'turn/completed','params':{'turn':{'status':'comp
         auth: AuthConfig::ApiKey {
             env: None,
             base_url: None,
+            keys: None,
             secret: None,
         },
     };
@@ -163,6 +165,7 @@ emit({'jsonrpc':'2.0','method':'turn/completed','params':{'turn':{'status':'comp
         auth: AuthConfig::ApiKey {
             env: None,
             base_url: None,
+            keys: None,
             secret: None,
         },
     };

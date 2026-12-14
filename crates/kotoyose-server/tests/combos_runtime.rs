@@ -51,6 +51,8 @@ fn combo(models: &[&str]) -> Pool {
             .map(|model| ComboCandidate {
                 model: (*model).into(),
                 effort: None,
+                connection: None,
+                key: None,
             })
             .collect(),
         ..Pool::default()
@@ -85,6 +87,7 @@ fn config() -> ConfigV2 {
             provider: None,
             data_policy: DataPolicy::NoTraining,
             show_quota: false,
+            env: Default::default(),
         },
     );
     config.places.insert(

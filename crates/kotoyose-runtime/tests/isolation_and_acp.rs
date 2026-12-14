@@ -194,6 +194,7 @@ v=read();reply(v,{'stopReason':'end_turn'})
             provider: Some("fake".into()),
             data_policy: Default::default(),
             show_quota: true,
+            env: Default::default(),
         };
         success(
             &collect(

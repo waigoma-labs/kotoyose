@@ -138,6 +138,7 @@ async fn fetch_pages(state: &AppState, connection: &Connection) -> Result<Vec<St
         secret,
         env,
         base_url,
+        ..
     } = &connection.auth
     else {
         return Err(ListError::NotApiKey);
