@@ -4,6 +4,7 @@ import { modelWithEffortLabel } from "../../components/model-label.js";
 import { api } from "../../core/api.js";
 import { el } from "../../core/dom.js";
 import { SAVED, entityForm, entityHash, entityPage } from "../../components/entity-page.js";
+import { statusChip } from "../../components/badge.js";
 import { loadTags, tagChips } from "../../components/tags-field.js";
 import { catalogNotice, loadCatalog } from "../library-components/sections.js";
 import { aliasComposePrefill } from "./alias-model.js";
@@ -22,6 +23,9 @@ export async function renderAliases(main, context) {
     Promise.resolve().then(() => api.mcpStatus()).catch(() => null)]);
   if (!main.isConnected) return;
   const aliasTags = tags?.alias;
+  // The server flags an alias whose model its provider's CLI no longer offers; the alias still loads.
+  const modelWarnings = Object.fromEntries((catalog?.aliases ?? [])
+    .filter((alias) => alias.model_warning).map((alias) => [alias.name, alias.model_warning]));
   return entityPage(main, context, {
     route: "aliases",
     title: "Aliases",
@@ -34,11 +38,13 @@ export async function renderAliases(main, context) {
     notices: [catalogNotice(error)],
     tagKind: "alias",
     tagsByName: aliasTags,
-    row: (_name, alias) => ({
+    row: (name, alias) => ({
       sub: alias.description || null,
       aside: el("span", {}, alias.compose
         ? modelWithEffortLabel(catalog, alias.compose.model, alias.compose.effort)
-        : alias.model),
+        : alias.model,
+      modelWarnings[name] ? statusChip({ tone: "warning", label: "Not supported" }) : null),
+      tooltip: modelWarnings[name] ?? undefined,
     }),
     editor: ({ name, isNew, value }) => {
       const compose = isNew ? aliasComposePrefill(context.query) : null;

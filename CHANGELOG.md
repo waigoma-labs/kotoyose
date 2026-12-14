@@ -13,6 +13,7 @@ API キーの接続で、無料・互換のエンドポイントを選びやす�
 - キーごとの残量を記録し、接続の欄に Keys の表 (状態、cooldown、残り、更新時刻) を出すようにしました。Groq 形式の `x-ratelimit-*` ヘッダーと OpenRouter の 429 のヘッダーを読み、OpenRouter は Check now のときに `/api/v1/key` も読みます。残量がわからないときは "not reported" と出ます。
 - エラーの種類 `credits_exhausted` を追加しました (やり直し可能)。
 - Sources 画面で、GitHub の取り込み元の既定のトークン (`settings.sources_github_token`) を選べるようにしました。取り込み元にトークンの指定がないときに使います。`GET` / `PUT /admin/settings/sources-github-token` でも読み書きできます。
+- subscription の CLI が出すモデルの一覧を、Models のカタログに取り込むようにしました。codex は `app-server` の `model/list`、claude は stream-json の `initialize` 応答、cursor は `--list-models`、antigravity は `models` を読みます (grok は `models` を試しますが、手元に CLI がなく未検証です)。Host の subscription 接続だけが対象で、`on: child:<名前>` の接続は取りに行きません。起動時、Models の `Refresh list`、Providers の Check now / Check all で裏で取り直し、待たせません (20 秒で打ち切り)。同梱カタログにない ID は `sources: ["cli"]` で一覧に加わります。同梱の項目は、CLI の一覧に同じ ID があるか、`-low` / `-medium` / `-high` / `-xhigh` (と `-fast`) を付けた ID があれば「提供されている」とみなし、接尾辞付きは別のモデルとして並べません。一覧を取れた provider で、CLI が出さなくなったモデルは「Not supported」と表示して選択肢 (alias・combo・Chat) から外します。それを指す alias や設定は読み込めたままで、警告を出します。取得に失敗した間・まだ取っていない間は、何も未対応にしません。Models ページに provider ごとの出どころ (CLI / 同梱)、最終取得時刻、失敗の理由を出します。`GET /admin/components/catalog` に `unsupported_models`、`model_sources`、各モデルの `supported` / `last_seen`、alias の `model_warning` を追加しました。
 
 ### 変更
 
