@@ -128,6 +128,8 @@ export const api = {
   clients: () => request("GET", "/admin/clients"),
   stats: () => request("GET", "/admin/stats"),
   children: () => request("GET", "/admin/children"),
+  childUpdates: () => request("GET", "/admin/child-updates"),
+  childUpdatesFetch: () => request("POST", "/admin/child-updates/fetch"),
   secrets: () => request("GET", "/admin/secrets"),
   providerDeclarations: () => request("GET", "/admin/provider-declarations"),
   refreshAllConnections: ({ async: asyncMode = false } = {}) =>

@@ -13,6 +13,7 @@ pub mod child_mtls;
 pub mod child_registry;
 mod child_relay;
 mod child_update;
+mod child_update_fetch;
 mod console;
 pub mod delegation;
 pub mod error;
@@ -46,6 +47,15 @@ pub use routes::admin_providers::warm_provider_cache;
 /// 起動時に 1 度呼ぶ。ACP 接続のモデル探索を裏で始める (待たない)。
 pub async fn warm_agent_models(state: std::sync::Arc<AppState>) {
     agent_listing::sync(&state).await;
+}
+/// 待ち受け開始後に 1 度呼ぶ。Child 更新パッケージの取り込みを裏で始める (待たない)。
+/// `KOTOYOSE_CHILD_UPDATES_FETCH=off` なら何もしない。
+pub fn spawn_child_update_fetch(state: &std::sync::Arc<AppState>) {
+    drop(
+        state
+            .child_update_fetch
+            .spawn_auto(state.update_dir.clone()),
+    );
 }
 pub use state::{AppState, PoolRuntimeState};
 
