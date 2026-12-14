@@ -3,6 +3,7 @@
 use std::{path::Path, sync::LazyLock};
 
 use chrono::{DateTime, Utc};
+use kotoyose_domain::valid_secret_name;
 use regex::Regex;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
@@ -401,13 +402,6 @@ pub(crate) fn valid_reference(value: &str) -> bool {
         && !value
             .chars()
             .any(|c| c.is_whitespace() || c.is_control() || "~^:?*[\\".contains(c))
-}
-
-fn valid_secret_name(name: &str) -> bool {
-    !name.trim().is_empty()
-        && name.len() <= 128
-        && !name.contains(['/', '\\'])
-        && !name.contains("..")
 }
 
 pub(crate) fn validate_path(path: Option<&str>) -> Result<(), SourceError> {
