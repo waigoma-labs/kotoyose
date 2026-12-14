@@ -1,6 +1,6 @@
 use crate::{
-    Alias, ApprovalMode, ClientPolicy, ConfigV2 as Config, Cost, Machine, ModelRef, Placement,
-    Surface, TeamFrame,
+    Alias, ApprovalMode, ClientPolicy, ConfigV2 as Config, Cost, Machine, ModelRef, ModelStrengths,
+    Placement, Surface, TeamFrame,
     approval::{ApprovalPolicy, PresetId},
     models::{alias_model_ref, model_label},
     resolve::{
@@ -171,6 +171,12 @@ pub struct AgentCard {
     /// モデル参照 (`<provider>/<model>`)。compose alias で combo を指す場合は combo 名。
     #[serde(skip_serializing_if = "Option::is_none")]
     model: Option<String>,
+    /// モデル自身の説明。`description` は alias の説明のまま。combo では出さない。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    model_description: Option<String>,
+    /// モデルの得意分野。combo では出さない。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    strengths: Option<ModelStrengths>,
     #[serde(skip_serializing_if = "Option::is_none")]
     cost: Option<Cost>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -199,10 +205,16 @@ pub fn agent_cards(
             let tags = tags.get(name).cloned().unwrap_or_default();
             let alias = config.aliases.get(name)?;
             let model = alias_model_ref(config, alias);
+            let (model_description, strengths) = model
+                .as_deref()
+                .map(|model| model_profile(config, model))
+                .unwrap_or_default();
             Some(AgentCard {
                 name: name.clone(),
                 kind: AgentKind::Alias,
                 description: alias.description.clone(),
+                model_description,
+                strengths,
                 tags,
                 cost: model.as_deref().and_then(|model| model_cost(config, model)),
                 efforts: card_efforts(config, alias, model.as_deref()),
@@ -212,6 +224,20 @@ pub fn agent_cards(
             })
         })
         .collect()
+}
+
+/// モデルの説明と得意分野。上書きの無いモデル、combo、解析できない参照は両方 `None`。
+fn model_profile(config: &Config, model_ref: &str) -> (Option<String>, Option<ModelStrengths>) {
+    if is_combo_name(model_ref) {
+        return (None, None);
+    }
+    let Ok(model) = ModelRef::parse(model_ref) else {
+        return (None, None);
+    };
+    match find_override(config, &model) {
+        Some(over) => (over.description.clone(), over.strengths.clone()),
+        None => (None, None),
+    }
 }
 
 /// 上書き → 価格 → 同梱カタログの順のコスト。
@@ -283,6 +309,8 @@ struct TeamModel {
     cost: Option<Cost>,
     #[serde(skip_serializing_if = "Option::is_none")]
     description: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    strengths: Option<ModelStrengths>,
     efforts: Vec<String>,
 }
 
@@ -334,15 +362,18 @@ fn team_model(config: &Config, name: &str) -> Option<TeamModel> {
             label: name.into(),
             cost: None,
             description: pool.description.clone(),
+            strengths: None,
             efforts: Vec::new(),
         });
     }
     let model = ModelRef::parse(name).ok()?;
+    let (description, strengths) = model_profile(config, name);
     Some(TeamModel {
         model_ref: name.into(),
         label: model_label(config, &model),
         cost: model_cost(config, name),
-        description: find_override(config, &model).and_then(|over| over.description.clone()),
+        description,
+        strengths,
         efforts: effort_choices(config, name),
     })
 }

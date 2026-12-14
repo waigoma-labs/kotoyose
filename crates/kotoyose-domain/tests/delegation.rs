@@ -353,3 +353,95 @@ fn omitted_place_uses_the_parent_and_an_empty_frame_only_allows_it() {
     assert!(error.ends_with("place11, place12, …)"));
     assert!(!error.contains("place13"));
 }
+
+const STRENGTHS_YAML: &str = "
+version: 2
+connections:
+  claude-cli: {driver: claude, provider: claude, on: local, auth: {kind: subscription}}
+models:
+  claude/strong:
+    description: Careful reviewer
+    strengths: {scores: {review: 5, ui: 2}}
+places:
+  local: {on: host}
+toolsets:
+  coding:
+    approval: read-only
+    team: {models: [claude/strong, bosses], toolsets: [coding], places: [local]}
+aliases:
+  rev: {compose: {model: claude/strong, toolset: coding, place: local}, description: Alias text}
+  group: {compose: {model: bosses, toolset: coding, place: local}}
+pools:
+  bosses: {description: Pool text, candidates: [{model: claude/strong}]}
+";
+
+fn team_models(config: &ConfigV2) -> serde_json::Value {
+    let frame = config.toolsets["coding"].team.as_ref().unwrap();
+    serde_json::to_value(team_card(config, frame, vec![])).unwrap()["models"].clone()
+}
+
+#[test]
+fn cards_carry_the_strengths_of_the_alias_model() {
+    let config = ConfigV2::from_yaml_str(STRENGTHS_YAML).unwrap();
+    let card = &cards(&config, &["rev"])[0];
+    assert_eq!(card["strengths"]["scores"]["review"], 5);
+    assert_eq!(card["model_description"], "Careful reviewer");
+    assert_eq!(card["description"], "Alias text");
+    let models = team_models(&config);
+    assert_eq!(models[0]["strengths"]["scores"]["review"], 5);
+    assert_eq!(models[0]["description"], "Careful reviewer");
+}
+
+#[test]
+fn strengths_follow_provider_aliases() {
+    // models のキーは anthropic/ (claude の別名)、alias は claude/ を指す。
+    let source = STRENGTHS_YAML.replace("  claude/strong:", "  anthropic/strong:");
+    let config = ConfigV2::from_yaml_str(&source).unwrap();
+    let card = &cards(&config, &["rev"])[0];
+    assert_eq!(card["strengths"]["scores"]["review"], 5);
+    assert_eq!(card["model_description"], "Careful reviewer");
+}
+
+#[test]
+fn combos_carry_no_strengths() {
+    let config = ConfigV2::from_yaml_str(STRENGTHS_YAML).unwrap();
+    let card = cards(&config, &["group"])[0].as_object().unwrap().clone();
+    assert!(!card.contains_key("strengths"));
+    assert!(!card.contains_key("model_description"));
+    let models = team_models(&config);
+    let combo = models[1].as_object().unwrap();
+    assert_eq!(combo["model_ref"], "bosses");
+    assert!(!combo.contains_key("strengths"));
+    assert_eq!(combo["description"], "Pool text");
+}
+
+#[test]
+fn cards_without_strengths_keep_their_shape() {
+    let config = config();
+    let card = cards(&config, &["legacy"])[0].as_object().unwrap().clone();
+    let mut keys: Vec<_> = card.keys().map(String::as_str).collect();
+    keys.sort();
+    assert_eq!(
+        keys,
+        [
+            "approval",
+            "cost",
+            "description",
+            "efforts",
+            "kind",
+            "model",
+            "name",
+            "place",
+            "tags"
+        ]
+    );
+    let models = team_models(&config);
+    let mut keys: Vec<_> = models[0]
+        .as_object()
+        .unwrap()
+        .keys()
+        .map(String::as_str)
+        .collect();
+    keys.sort();
+    assert_eq!(keys, ["cost", "efforts", "label", "model_ref"]);
+}
