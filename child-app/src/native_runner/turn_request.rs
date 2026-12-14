@@ -308,6 +308,7 @@ pub(super) fn resolve_turn(
             approvals: None,
             isolated: false,
             read_only_mounts: Vec::new(),
+            rate_limits: None,
         },
     ))
 }

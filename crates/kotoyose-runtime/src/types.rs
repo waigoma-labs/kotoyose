@@ -42,6 +42,8 @@ pub struct TurnRequest {
     /// 隔離実行で sandbox に読み取り専用で公開するディレクトリ (この turn の skill 展開先)。
     /// 隔離しない実行では使わない。
     pub read_only_mounts: Vec<crate::skills::ReadOnlyMount>,
+    /// 応答ヘッダーの残量の受け取り口。openai driver だけが使う。直列化されず、イベントにも流れない。
+    pub rate_limits: Option<Arc<dyn crate::rate_limits::RateLimitSink>>,
 }
 /// 破棄すると実行中の turn を取り消すイベント列。
 pub type TurnStream = Pin<Box<dyn Stream<Item = TurnEvent> + Send>>;

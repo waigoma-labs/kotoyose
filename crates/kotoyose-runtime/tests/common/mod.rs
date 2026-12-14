@@ -31,6 +31,7 @@ pub fn request() -> TurnRequest {
         approvals: None,
         isolated: false,
         read_only_mounts: Vec::new(),
+        rate_limits: None,
     }
 }
 pub fn approvals(req: &mut TurnRequest) -> Arc<ApprovalRegistry> {

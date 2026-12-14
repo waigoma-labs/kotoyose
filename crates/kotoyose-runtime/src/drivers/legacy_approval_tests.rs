@@ -20,6 +20,7 @@ fn request(approval: TurnApproval, approvals: Option<Arc<TurnApprovals>>) -> Tur
         approvals,
         isolated: false,
         read_only_mounts: Vec::new(),
+        rate_limits: None,
     }
 }
 

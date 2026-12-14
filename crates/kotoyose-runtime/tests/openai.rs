@@ -1,7 +1,10 @@
 mod common;
 use common::*;
 use kotoyose_domain::AuthConfig;
-use kotoyose_runtime::{AgentDriver, OpenAiDriver, RuntimeError, TurnEvent};
+use kotoyose_runtime::{
+    AgentDriver, OpenAiDriver, RateLimitSink, RateLimitSnapshot, RuntimeError, TurnEvent,
+};
+use std::sync::Arc;
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::TcpListener,
@@ -12,6 +15,16 @@ async fn server(
     expected_key: Option<&str>,
     body: &str,
 ) -> (String, tokio::task::JoinHandle<()>) {
+    server_with(status, expected_key, body, "").await
+}
+/// `extra` は応答に足すヘッダー行 (各行 `\r\n` 終わり)。
+async fn server_with(
+    status: u16,
+    expected_key: Option<&str>,
+    body: &str,
+    extra: &str,
+) -> (String, tokio::task::JoinHandle<()>) {
+    let extra = extra.to_owned();
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     let key = expected_key.map(str::to_owned);
@@ -53,7 +66,7 @@ async fn server(
         let v: serde_json::Value = serde_json::from_slice(&request[header_end..]).unwrap();
         assert_eq!(v["stream"], true);
         assert_eq!(v["model"], "test-model");
-        socket.write_all(format!("HTTP/1.1 {status} Test\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",body.len()).as_bytes()).await.unwrap();
+        socket.write_all(format!("HTTP/1.1 {status} Test\r\nContent-Type: text/event-stream\r\n{extra}Content-Length: {}\r\nConnection: close\r\n\r\n",body.len()).as_bytes()).await.unwrap();
         // UTF-8 と data 行がネットワーク境界を跨ぐケース。
         for chunk in body.as_bytes().chunks(7) {
             socket.write_all(chunk).await.unwrap();
@@ -159,4 +172,80 @@ async fn http_402_is_credits_exhausted_and_not_a_rate_limit() {
         TurnEvent::Error { code, retryable: true, .. } if code == "credits_exhausted"
     ));
     task.await.unwrap();
+}
+
+#[derive(Default)]
+struct Sink(std::sync::Mutex<Vec<RateLimitSnapshot>>);
+impl RateLimitSink for Sink {
+    fn record(&self, snapshot: RateLimitSnapshot) {
+        self.0.lock().unwrap().push(snapshot);
+    }
+}
+
+#[tokio::test]
+async fn groq_headers_reach_the_sink_on_success_without_extra_events() {
+    let body = "data: {\"choices\":[{\"delta\":{\"content\":\"hi\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n";
+    let extra = "x-ratelimit-limit-requests: 1000\r\nx-ratelimit-remaining-requests: 999\r\nx-ratelimit-reset-requests: 1m30s\r\n";
+    let (url, task) = server_with(200, None, body, extra).await;
+    let sink = Arc::new(Sink::default());
+    let mut req = request();
+    req.rate_limits = Some(sink.clone());
+    let events = collect(
+        OpenAiDriver::new(AuthConfig::LocalLlm { base_url: url })
+            .run_turn(req)
+            .await
+            .unwrap(),
+        None,
+    )
+    .await;
+    // イベントは本文と完了だけ。
+    assert!(
+        events
+            .iter()
+            .all(|e| matches!(e, TurnEvent::TextDelta { .. } | TurnEvent::Done { .. })),
+        "{events:?}"
+    );
+    task.await.unwrap();
+    let seen = sink.0.lock().unwrap();
+    assert_eq!(seen.len(), 1);
+    assert_eq!(seen[0].windows[0].name, "requests_day");
+    assert_eq!(seen[0].windows[0].remaining, Some(999.0));
+}
+
+#[tokio::test]
+async fn openrouter_429_headers_reach_the_sink_before_the_error_is_returned() {
+    let extra = "X-RateLimit-Limit: 20\r\nX-RateLimit-Remaining: 0\r\nX-RateLimit-Reset: 4102444800000\r\nretry-after: 7\r\n";
+    let (url, task) = server_with(429, None, "", extra).await;
+    let sink = Arc::new(Sink::default());
+    let mut req = request();
+    req.rate_limits = Some(sink.clone());
+    let result = OpenAiDriver::new(AuthConfig::LocalLlm { base_url: url })
+        .run_turn(req)
+        .await;
+    assert!(matches!(
+        result.err(),
+        Some(RuntimeError::RateLimited {
+            retry_after_secs: Some(7),
+            ..
+        })
+    ));
+    task.await.unwrap();
+    let seen = sink.0.lock().unwrap();
+    assert_eq!(seen.len(), 1);
+    assert_eq!(seen[0].windows[0].name, "requests");
+    assert_eq!(seen[0].windows[0].limit, Some(20.0));
+    assert_eq!(seen[0].windows[0].remaining, Some(0.0));
+}
+
+#[tokio::test]
+async fn no_headers_means_the_sink_is_not_called() {
+    let (url, task) = server(402, None, "").await;
+    let sink = Arc::new(Sink::default());
+    let mut req = request();
+    req.rate_limits = Some(sink.clone());
+    let _ = OpenAiDriver::new(AuthConfig::LocalLlm { base_url: url })
+        .run_turn(req)
+        .await;
+    task.await.unwrap();
+    assert!(sink.0.lock().unwrap().is_empty());
 }

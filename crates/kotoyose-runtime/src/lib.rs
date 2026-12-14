@@ -9,6 +9,7 @@ pub mod isolation;
 pub mod login;
 pub mod mcp_bridge;
 pub mod quota;
+pub mod rate_limits;
 pub mod redact;
 pub mod sandbox_prompt;
 pub mod secure_files;
@@ -24,6 +25,7 @@ pub use drivers::{
 };
 pub use error::RuntimeError;
 pub use kotoyose_domain::{ApprovalDecision, TurnEvent};
+pub use rate_limits::{RateLimitSink, RateLimitSnapshot, RateLimitWindow};
 pub use types::{
     AgentDriver, RuntimeDispatcher, SessionStateCache, TurnReference, TurnRequest, TurnStream,
 };
