@@ -1,3 +1,5 @@
+import { filterSessions } from "../../assets/console/js/pages/chat/history-model.js";
+
 export const FIXTURE_OWNERS = { console: "admin", bot: "briefing-bot", phone: "phone-app" };
 
 const interval = 30 * 60 * 1000;
@@ -50,9 +52,11 @@ export function mixedSessions({ now = Date.parse("2026-12-12T12:00:00Z") } = {})
   return items.sort((a, b) => b.last_seen_at.localeCompare(a.last_seen_at));
 }
 
-export function pageOf(items, { limit, offset, q }) {
+// Acts like the server: kind/source/rules filter first, then search, then the page.
+export function pageOf(items, { limit, offset, q, kind = "all", source = "all", autoOwners = [], autoAliases = [] }) {
   const query = (q ?? "").toLowerCase();
-  const filtered = query ? items.filter(({ title, conversation_key }) =>
-    title?.toLowerCase().includes(query) || conversation_key.toLowerCase().includes(query)) : items;
+  const kept = filterSessions(items, kind, { autoOwners, autoAliases }, source);
+  const filtered = query ? kept.filter(({ title, conversation_key }) =>
+    title?.toLowerCase().includes(query) || conversation_key.toLowerCase().includes(query)) : kept;
   return { items: filtered.slice(offset, offset + limit), total: filtered.length };
 }

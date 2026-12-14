@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { installFakeDom, flush } from "./support/fake-dom.mjs";
 import { api } from "../assets/console/js/core/api.js";
+// api is mutated by the stubs below; keep the real functions for the URL test.
+const realApi = { ...api };
 import { el } from "../assets/console/js/core/dom.js";
 import { mixedSessions, pageOf } from "./support/chat-sessions-fixture.mjs";
 import { mountSidebar, _resetForTest } from "../assets/console/js/pages/chat/sidebar.js";
@@ -32,11 +34,12 @@ async function setup(t, { rules = withBot, kind, source, sessions = mixedSession
   });
   const calls = [];
   api.projects = async () => ({ projects: [] });
-  api.sessions = async (limit, offset, { q } = {}) => {
-    calls.push({ limit, offset, q });
-    if (hold) await hold(offset);
-    return pageOf(sessions, { limit, offset, q });
+  api.sessions = async (limit, offset, options = {}) => {
+    calls.push({ limit, offset, ...options });
+    if (hold) await hold(offset, options);
+    return pageOf(sessions, { limit, offset, ...options });
   };
+  api.sessionFacets = async () => { throw new Error("facets are stubbed per test"); };
   const chat = { isAlive: () => true, main: document.body, catalog: { aliases: [] }, resetToNewChat() {} };
   const sidebar = mountSidebar(chat);
   document.body.append(sidebar.node);
@@ -55,68 +58,104 @@ async function chooseKind(node, label) {
   await filterTrigger(node).click();
   await filterItems(node).find((b) => b.textContent === label).click();
 }
+const rangeOf = (node) => node.all("p").find((p) => p.className.includes("chat-history-range"));
 const rulesRow = (node) => node.all("button").find((b) => b.className.includes("chat-rules-row"));
 const placeholder = (node) => node.all("input").find((i) => i.getAttribute("aria-label") === "Search chats").getAttribute("placeholder");
 
-test("mine view keeps paging when the first page is all automated", async (t) => {
+test("the first request carries the kind, source and rules; Show more keeps them and pages by offset", async (t) => {
   const { node, calls } = await setup(t);
-  await flush();
-  assert.equal(rows(node).length, 4, "the console-owned conversations show after the auto-loads");
-  const more = node.all("button").find((b) => b.textContent === "Show more");
-  assert.ok(more);
-  await more.click();
-  await flush();
-  assert.equal(calls.at(-1).offset, 300);
-});
-
-test("Mine pages on by itself while fewer than 10 rows show, and stops at 5 extra pages", async (t) => {
-  const { node, calls } = await setup(t);
-  await flush();
-  assert.deepEqual(calls.map((call) => call.offset), [0, 50, 100, 150, 200, 250]);
-  const range = node.all("p").find((p) => p.className.includes("chat-history-range"));
-  assert.equal(range.textContent, "4 shown · 300 of 710 loaded");
-});
-
-test("auto-load stops once 10 rows of the kind are visible", async (t) => {
-  const { node, calls } = await setup(t, { kind: "auto" });
-  await flush();
   assert.equal(calls.length, 1);
-  assert.ok(rows(node).length >= 10);
+  assert.deepEqual(calls[0], {
+    limit: 50, offset: 0, q: "", kind: "mine", source: "all", autoOwners: ["briefing-bot"], autoAliases: [],
+  });
+  assert.equal(rows(node).length, 10, "the server already returned only what is Mine");
+  assert.equal(rangeOf(node).hidden, true, "everything matching is loaded, so no range");
+  assert.ok(!node.all("button").some((b) => b.textContent === "Show more"));
+  await chooseKind(node, "All");
+  const more = node.all("button").find((b) => b.textContent === "Show more");
+  await more.click();
+  assert.deepEqual(calls.at(-1), { limit: 50, offset: 50, q: "", kind: "all", source: "all", autoOwners: [], autoAliases: [] });
 });
 
-test("the range line reads Loading more while an auto-load runs", async (t) => {
-  let release;
-  const { node } = await setup(t, { hold: (offset) => (offset === 50 ? new Promise((r) => { release = r; }) : null) });
-  const range = node.all("p").find((p) => p.className.includes("chat-history-range"));
-  assert.equal(range.textContent, "Loading more…");
-  release();
-  await flush();
-  assert.match(range.textContent, /^4 shown · /);
-});
-
-test("a kind switch during an auto-load cancels it", async (t) => {
-  let release;
-  const { node, calls } = await setup(t, { hold: (offset) => (offset === 50 ? new Promise((r) => { release = r; }) : null) });
-  assert.deepEqual(calls.map((call) => call.offset), [0, 50]);
+test("switching kind or source reloads from offset 0 with the new params", async (t) => {
+  const { node, calls } = await setup(t);
   await chooseKind(node, "Automated");
-  release();
-  await flush();
-  assert.deepEqual(calls.map((call) => call.offset), [0, 50], "no further page is requested");
-  const range = node.all("p").find((p) => p.className.includes("chat-history-range"));
-  assert.equal(range.textContent, "50 shown · 50 of 710 loaded", "the late page was dropped");
+  assert.deepEqual(calls.at(-1), {
+    limit: 50, offset: 0, q: "", kind: "auto", source: "all", autoOwners: ["briefing-bot"], autoAliases: [],
+  });
+  await chooseSource(node, "Cursor");
+  assert.equal(calls.at(-1).offset, 0);
+  assert.equal(calls.at(-1).source, "cursor");
+  assert.equal(calls.at(-1).kind, "auto");
 });
 
-test("a new search cancels an auto-load and starts from the first page", async (t) => {
+test("a response for the previous kind is ignored after a kind switch", async (t) => {
+  const { node } = await setup(t, { kind: "all" });
   let release;
-  const { node, calls } = await setup(t, { hold: (offset) => (offset === 50 ? new Promise((r) => { release = r; }) : null) });
+  api.sessions = (limit, offset, options) => {
+    const page = pageOf(mixedSessions(), { limit, offset, ...options });
+    return options.kind === "auto" ? new Promise((resolve) => { release = () => resolve(page); }) : Promise.resolve(page);
+  };
+  await chooseKind(node, "Automated");
+  await chooseKind(node, "Mine");
+  await flush();
+  assert.equal(rows(node).length, 10);
+  release();
+  await flush();
+  assert.equal(rows(node).length, 10, "the late Automated page was dropped");
+  assert.equal(rangeOf(node).hidden, true);
+});
+
+test("rules saved while in Mine reload with the new auto_owners; in All they do not reload", async (t) => {
+  const { node, calls } = await setup(t, { rules: null });
+  await preferencesButton(node).click();
+  await flush();
+  let dialog = document.body.all("dialog")[0];
+  dialog.all("label").find((l) => l.textContent.startsWith("briefing-bot (")).all("input")[0].checked = true;
+  const before = calls.length;
+  await dialog.all("form")[0].fire("submit", { preventDefault() {} });
+  await flush();
+  assert.deepEqual(loadHistoryRules().autoOwners, ["briefing-bot"]);
+  assert.equal(calls.length, before + 1);
+  assert.equal(calls.at(-1).offset, 0);
+  assert.deepEqual(calls.at(-1).autoOwners, ["briefing-bot"]);
+  assert.equal(document.body.all("dialog").length, 0);
+  await chooseKind(node, "All");
+  const inAll = calls.length;
+  await preferencesButton(node).click();
+  await flush();
+  dialog = document.body.all("dialog")[0];
+  await dialog.all("form")[0].fire("submit", { preventDefault() {} });
+  await flush();
+  assert.equal(calls.length, inAll, "rules do not change All");
+});
+
+test("the range line reads loaded of total while rows remain and hides once everything is loaded", async (t) => {
+  const { node } = await setup(t, { kind: "all" });
+  assert.equal(rangeOf(node).hidden, false);
+  assert.equal(rangeOf(node).textContent, "50 of 710");
+  const small = await setup(t, { kind: "all", sessions: mixedSessions().slice(0, 3) });
+  assert.equal(rangeOf(small.node).hidden, true);
+  assert.equal(rangeOf(small.node).textContent, "");
+});
+
+test("a filtered kind with nothing from the server says so", async (t) => {
+  const { node } = await setup(t, { kind: "all", source: "grok" });
+  assert.deepEqual(rows(node), []);
+  assert.match(node.textContent, /No conversations of this kind\./);
+  assert.ok(!/loaded/.test(node.textContent));
+});
+
+test("a new search starts from the first page and keeps the kind and rules", async (t) => {
+  const { node, calls } = await setup(t);
   const input = node.all("input").find((i) => i.getAttribute("aria-label") === "Search chats");
   input.value = "旅行";
   await input.fire("input");
   await wait(250);
-  release();
   await flush();
-  assert.equal(calls.at(-1).q, "旅行");
-  assert.ok(calls.slice(2).every((call) => call.q === "旅行"));
+  assert.deepEqual(calls.at(-1), {
+    limit: 50, offset: 0, q: "旅行", kind: "mine", source: "all", autoOwners: ["briefing-bot"], autoAliases: [],
+  });
   assert.equal(rows(node).length, 1);
 });
 
@@ -139,17 +178,6 @@ test("stale search response is ignored", async (t) => {
   assert.deepEqual(rows(node).map((row) => row.all("span")[0].textContent), ["result b"]);
 });
 
-test("range line is shown for a filtered kind and hidden for All once everything is loaded", async (t) => {
-  const small = mixedSessions().slice(0, 3);
-  const { node } = await setup(t, { sessions: small, kind: "all" });
-  const range = node.all("p").find((p) => p.className.includes("chat-history-range"));
-  assert.equal(range.getAttribute("role"), "status");
-  assert.equal(range.hidden, true);
-  await chooseKind(node, "Automated");
-  assert.equal(range.hidden, false);
-  assert.equal(range.textContent, "3 shown · 3 of 3 loaded");
-});
-
 test("automated rows show the registered label", async (t) => {
   const { node } = await setup(t, { kind: "auto" });
   assert.match(rows(node)[0].textContent, /^夕刊 · \d\d\/\d\d \d\d:\d\d/);
@@ -169,7 +197,6 @@ test("preferences dialog saves rules", async (t) => {
   await flush();
   assert.deepEqual(loadHistoryRules().autoOwners, ["briefing-bot"]);
   assert.equal(document.body.all("dialog").length, 0);
-  assert.match(node.textContent, /4 shown · 300 of 710 loaded/);
 });
 
 test("preferences dialog offers Send with (Auto by default) and saves the choice for the composer", async (t) => {
@@ -305,17 +332,6 @@ test("Automated models counts only conversations with no owner and says so", asy
   dialog.remove();
 });
 
-test("a plain reload after the auto-load cap requests no extra pages and shows no Loading more", async (t) => {
-  const { chat, node, calls } = await setup(t);
-  await flush();
-  assert.equal(calls.length, 6);
-  await chat.loadSessions();
-  await flush();
-  assert.ok(calls.slice(6).every((call) => call.offset < 300), "only the reload itself, no appended pages");
-  const range = node.all("p").find((p) => p.className.includes("chat-history-range"));
-  assert.equal(range.textContent, "4 shown · 300 of 710 loaded");
-});
-
 test("a reload with more than 200 rows loaded asks in chunks of at most 200 and keeps every row", async (t) => {
   const { chat, node, calls } = await setup(t, { kind: "all" });
   for (let i = 0; i < 5; i += 1) await chat.loadSessions({ append: true });
@@ -417,16 +433,213 @@ test("imported rows carry a quiet label with the child's name in its tooltip; Ko
   assert.ok(classes.findIndex((c) => c.includes("chat-session-source")) === classes.findIndex((c) => c.includes("chat-session-title")) + 1);
 });
 
-test("a source filter pages on until it finds matches, within the same budget", async (t) => {
-  // The one Claude Code import sits past the first page; paging reaches it.
-  const found = await setup(t, { kind: "all", source: "claude" });
-  await flush();
-  assert.ok(titles(found.node).includes("旅行の計画"));
-  // No Grok import exists: the search spends its 5 extra pages (300 rows), then stops with Show more left.
+test("a source with no matches shows the empty text and no Show more", async (t) => {
   const missed = await setup(t, { kind: "all", source: "grok" });
-  await flush();
-  assert.equal(missed.calls.length, 6);
   assert.deepEqual(titles(missed.node), []);
-  assert.match(missed.node.textContent, /No conversations of this kind in the 300 loaded\./);
-  assert.ok(missed.node.all("button").some((b) => b.textContent === "Show more"));
+  assert.equal(missed.calls.length, 1, "no extra pages are chased");
+  assert.ok(!missed.node.all("button").some((b) => b.textContent === "Show more"));
+});
+
+test("the dialog counts come from the facets endpoint and keep saved rules at 0", async (t) => {
+  const { node } = await setup(t, { rules: { autoOwners: ["old-bot"], autoAliases: [] } });
+  api.sessionFacets = async () => ({
+    owners: [{ name: "briefing-bot", count: 700 }, { name: "admin", count: 9 }],
+    models: [{ name: "gpt-x", count: 4 }],
+  });
+  await preferencesButton(node).click();
+  await flush();
+  const dialog = document.body.all("dialog")[0];
+  const labels = dialog.all("label").map((l) => l.textContent);
+  assert.ok(labels.includes("briefing-bot (700)"));
+  assert.ok(labels.includes("old-bot (0)"));
+  assert.ok(labels.includes("gpt-x (4)"));
+  assert.ok(!labels.some((text) => text.startsWith("admin (")));
+  dialog.remove();
+});
+
+test("the dialog falls back to the loaded rows when the facets request fails", async (t) => {
+  const { node } = await setup(t, { rules: null });
+  await preferencesButton(node).click();
+  await flush();
+  const dialog = document.body.all("dialog")[0];
+  assert.ok(dialog.all("label").some((l) => l.textContent.startsWith("briefing-bot (")));
+  dialog.remove();
+});
+
+test("the dialog hints say there is nothing yet when the facets are empty", async (t) => {
+  const { node } = await setup(t, { rules: null });
+  api.sessionFacets = async () => ({ owners: [], models: [] });
+  await preferencesButton(node).click();
+  await flush();
+  const dialog = document.body.all("dialog")[0];
+  assert.match(dialog.textContent, /No other sources yet\./);
+  assert.match(dialog.textContent, /No models without a source yet\./);
+  dialog.remove();
+});
+
+test("api.sessions builds the query string and api.sessionFacets its path", async () => {
+  const urls = [];
+  const original = globalThis.fetch;
+  globalThis.fetch = async (url) => {
+    urls.push(String(url));
+    return { ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => ({}), text: async () => "{}" };
+  };
+  try {
+    await realApi.sessions(50, 0, { q: " a ", kind: "mine", source: "cursor", autoOwners: ["x", "y"], autoAliases: ["m"] });
+    await realApi.sessions(50, 0, { kind: "all", source: "all", autoOwners: ["x"] });
+    await realApi.sessions(50, 50, { kind: "auto", autoOwners: [], autoAliases: [] });
+    await realApi.sessions();
+    await realApi.sessionFacets();
+  } finally { globalThis.fetch = original; }
+  const query = (url) => Object.fromEntries(new URL(url, "http://x").searchParams);
+  assert.deepEqual(query(urls[0]), { limit: "50", offset: "0", q: "a", kind: "mine", source: "cursor", auto_owners: "x,y", auto_aliases: "m" });
+  assert.deepEqual(query(urls[1]), { limit: "50", offset: "0" }, "All carries no kind, source or rules");
+  assert.deepEqual(query(urls[2]), { limit: "50", offset: "50", kind: "auto" }, "empty rule lists are omitted");
+  assert.deepEqual(query(urls[3]), { limit: "100", offset: "0" });
+  assert.ok(urls[4].includes("/admin/session-facets"));
+});
+
+// Holds every offset-0 request for one kind until released, so a reload can be observed mid-flight.
+function holdKind(kind, sessions = mixedSessions()) {
+  const held = { release: null };
+  api.sessions = (limit, offset, options) => {
+    const page = pageOf(sessions, { limit, offset, ...options });
+    return options.kind === kind
+      ? new Promise((resolve) => { held.release = () => resolve(page); }) : Promise.resolve(page);
+  };
+  return held;
+}
+
+test("while a changed view reloads there is no old Show more, range, rows or empty text", async (t) => {
+  const { node, chat } = await setup(t, { kind: "all" });
+  assert.ok(node.all("button").some((b) => b.textContent === "Show more"));
+  const held = holdKind("auto");
+  await chooseKind(node, "Automated");
+  assert.deepEqual(rows(node), []);
+  assert.ok(!node.all("button").some((b) => b.textContent === "Show more"));
+  assert.equal(rangeOf(node).hidden, true);
+  chat.renderSessionList();
+  assert.match(node.textContent, /Loading…/);
+  assert.ok(!/No conversations/.test(node.textContent), "a status re-render does not flash the empty text");
+  held.release();
+  await flush();
+  assert.equal(rows(node).length, 50);
+  assert.equal(rangeOf(node).textContent, "50 of 700");
+});
+
+test("Show more clicked inside the search debounce window restarts from offset 0", async (t) => {
+  const { node, calls } = await setup(t, { kind: "all" });
+  const input = node.all("input").find((i) => i.getAttribute("aria-label") === "Search chats");
+  input.value = "夕刊";
+  await input.fire("input");
+  await node.all("button").find((b) => b.textContent === "Show more").click();
+  await flush();
+  assert.equal(calls.at(-1).offset, 0);
+  assert.equal(calls.at(-1).q, "夕刊");
+  assert.ok(rows(node).length <= 50, "the old rows were not appended to");
+  await wait(250);
+});
+
+test("a finished kind switch scrolls the list back to the top", async (t) => {
+  const { node } = await setup(t, { kind: "all" });
+  const list = node.all("div").find((d) => d.className.includes("chat-sidebar-list"));
+  list.scrollTop = 400;
+  await chooseKind(node, "Automated");
+  await flush();
+  assert.equal(list.scrollTop, 0);
+});
+
+test("server rows are shown as returned; only unsaved rows get the local filter", async (t) => {
+  // A bot-owned row is Automated locally, but the server returned it for Mine: it must still show.
+  const bot = mixedSessions().find((item) => item.owners.length === 1 && item.owners[0] === "briefing-bot");
+  const { node, chat } = await setup(t, { kind: "mine", sessions: [] });
+  api.sessions = async () => ({ items: [bot], total: 1 });
+  await chat.loadSessions();
+  assert.equal(rows(node).length, 1, "drift between client and server rules cannot hide a returned row");
+});
+
+test("saving only the label fields redraws without a reload", async (t) => {
+  const { node, calls } = await setup(t);
+  await preferencesButton(node).click();
+  await flush();
+  const dialog = document.body.all("dialog")[0];
+  const field = dialog.all("input").find((i) => i.getAttribute("aria-label") === "Name automated chats by");
+  field.value = "edition_label";
+  const before = calls.length;
+  await dialog.all("form")[0].fire("submit", { preventDefault() {} });
+  await flush();
+  assert.equal(calls.length, before);
+});
+
+test("Chat settings opens at once and updates the counts in place when facets arrive", async (t) => {
+  const { node } = await setup(t, { rules: null });
+  let arrive;
+  api.sessionFacets = () => new Promise((resolve) => { arrive = () => resolve({
+    owners: [{ name: "briefing-bot", count: 700 }, { name: "zeta-bot", count: 2 }], models: [] }); });
+  await preferencesButton(node).click();
+  const dialog = document.body.all("dialog")[0];
+  assert.ok(dialog, "no wait for the request");
+  const box = () => dialog.all("label").find((l) => l.textContent.startsWith("briefing-bot ("));
+  assert.ok(box().textContent !== "briefing-bot (700)");
+  box().all("input")[0].checked = true;
+  arrive();
+  await flush();
+  assert.equal(box().textContent, "briefing-bot (700)");
+  assert.equal(box().all("input")[0].checked, true, "a box ticked meanwhile stays ticked");
+  assert.ok(dialog.all("label").some((l) => l.textContent === "zeta-bot (2)"));
+  dialog.remove();
+});
+
+test("late facets are dropped when another dialog took over", async (t) => {
+  const { node } = await setup(t, { rules: null });
+  let arrive;
+  api.sessionFacets = () => new Promise((resolve) => { arrive = () => resolve({ owners: [{ name: "late-bot", count: 1 }], models: [] }); });
+  await preferencesButton(node).click();
+  const first = document.body.all("dialog")[0];
+  await preferencesButton(node).click();
+  const second = document.body.all("dialog").at(-1);
+  arrive();
+  await flush();
+  assert.ok(!first.all("label").some((l) => l.textContent.startsWith("late-bot")), "the superseded sheet is untouched");
+  assert.ok(second.all("label").some((l) => l.textContent.startsWith("late-bot")), "the current sheet gets them");
+  document.body.all("dialog").forEach((d) => d.remove());
+});
+
+test("a failed reload for a changed view shows an error, not the old view's rows or Show more", async (t) => {
+  const { node, chat } = await setup(t, { kind: "all" });
+  assert.equal(rows(node).length, 50);
+  api.sessions = async () => { throw new Error("down"); };
+  await chooseKind(node, "Automated");
+  await flush();
+  assert.deepEqual(rows(node), []);
+  assert.match(node.textContent, /Couldn't load conversations\./);
+  assert.ok(!node.all("button").some((b) => b.textContent === "Show more"));
+  assert.equal(rangeOf(node).hidden, true);
+  api.sessions = async (limit, offset, options) => pageOf(mixedSessions(), { limit, offset, ...options });
+  await chat.loadSessions();
+  await flush();
+  assert.equal(rows(node).length, 50, "the next refresh recovers");
+  assert.ok(!/Couldn't load/.test(node.textContent));
+});
+
+test("a transient failure of a reload for the same view keeps the list", async (t) => {
+  const { node, chat } = await setup(t, { kind: "all" });
+  api.sessions = async () => { throw new Error("down"); };
+  await chat.loadSessions();
+  await flush();
+  assert.equal(rows(node).length, 50);
+});
+
+test("late facets do nothing after the sheet closed itself", async (t) => {
+  const { node } = await setup(t, { rules: null });
+  let arrive;
+  api.sessionFacets = () => new Promise((resolve) => { arrive = () => resolve({ owners: [{ name: "late-bot", count: 1 }], models: [] }); });
+  await preferencesButton(node).click();
+  const dialog = document.body.all("dialog")[0];
+  await dialog.all("form")[0].fire("submit", { preventDefault() {} });
+  await flush();
+  const labelsBefore = dialog.all("label").length;
+  arrive();
+  await flush();
+  assert.equal(dialog.all("label").length, labelsBefore, "the detached sheet was not updated");
 });
