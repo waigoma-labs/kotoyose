@@ -3,7 +3,7 @@ use crate::{auth::AdminAuthConfig, state::AppState};
 use axum::http::StatusCode;
 use kotoyose_sources::{
     bundle::{Bundle, LayoutHint, interpret},
-    model::{ItemKind, LocalSpec, Pin, Resolved, SourceRecord, SourceSpec},
+    model::{CatalogLocation, ItemKind, LocalSpec, Pin, Resolved, SourceRecord, SourceSpec},
     policy::Limits,
     tree::FileTree,
 };
@@ -416,4 +416,106 @@ async fn install_refuses_orphan_library_entry() {
             .unwrap()
             .is_empty()
     );
+}
+
+fn secrets_with(entries: &[(&str, &str)]) -> (tempfile::TempDir, kotoyose_storage::SecretStore) {
+    let dir = tempfile::tempdir().unwrap();
+    let store = kotoyose_storage::SecretStore::new(dir.path().join("secrets.json"), [7; 32]);
+    for (name, value) in entries {
+        store.set(name, value, None).unwrap();
+    }
+    (dir, store)
+}
+
+async fn with_default(state: &AppState, name: &str) {
+    state
+        .config
+        .write()
+        .await
+        .set_sources_github_token_secret(Some(name))
+        .unwrap();
+}
+
+#[tokio::test]
+async fn default_github_token_is_used_when_the_spec_names_none() {
+    let (_dir, store) = secrets_with(&[("default", "def-token-1")]);
+    let state = state(None);
+    *state.secrets.write().await = Some(store);
+    with_default(&state, "default").await;
+
+    let (token, secrets) = credential(&state, &github_origin(None)).await.unwrap();
+    assert!(token.is_some());
+    assert_eq!(secrets, vec!["def-token-1".to_owned()]);
+
+    // マーケットプレイスの GitHub カタログも既定値を使う。
+    let catalog = CatalogLocation::Github(kotoyose_sources::model::GithubSpec {
+        repo: "o/cat".into(),
+        path: None,
+        reference: None,
+        token_secret: None,
+    });
+    let (token, secrets) = catalog_credential(&state, &catalog).await.unwrap();
+    assert!(token.is_some());
+    assert_eq!(secrets, vec!["def-token-1".to_owned()]);
+
+    // 取得 (fetch) の伏せる値にも入る。
+    let resolved = Resolved {
+        concrete: github_origin(None),
+        pin: Pin::Content { sha256: "x".into() },
+        catalog_pin: None,
+    };
+    let (token, secrets) = fetch_credential(&state, &github_origin(None), &resolved)
+        .await
+        .unwrap();
+    assert!(token.is_some());
+    assert_eq!(secrets, vec!["def-token-1".to_owned()]);
+}
+
+#[tokio::test]
+async fn a_per_source_secret_wins_over_the_default() {
+    let (_dir, store) = secrets_with(&[("default", "def-token-1"), ("own", "own-token-2")]);
+    let state = state(None);
+    *state.secrets.write().await = Some(store);
+    with_default(&state, "default").await;
+    let secret = token_secret(&state, &github_origin(Some("own")))
+        .await
+        .unwrap();
+    assert_eq!(secret.as_deref(), Some("own-token-2"));
+    // 個別指定の Secret が無いときは既定値へ落とさず 422。
+    let err = token_secret(&state, &github_origin(Some("absent")))
+        .await
+        .unwrap_err();
+    assert_eq!(err.status, StatusCode::UNPROCESSABLE_ENTITY);
+}
+
+#[tokio::test]
+async fn a_missing_default_secret_continues_without_a_token() {
+    let state = state(None);
+    with_default(&state, "gone").await;
+    let (token, secrets) = credential(&state, &github_origin(None)).await.unwrap();
+    assert!(token.is_none() && secrets.is_empty());
+    let (_dir, store) = secrets_with(&[("other", "v")]);
+    *state.secrets.write().await = Some(store);
+    assert!(
+        token_secret(&state, &github_origin(None))
+            .await
+            .unwrap()
+            .is_none()
+    );
+}
+
+#[tokio::test]
+async fn the_default_does_not_apply_to_npm_or_local_origins() {
+    let (_dir, store) = secrets_with(&[("default", "def-token-1")]);
+    let state = state(None);
+    *state.secrets.write().await = Some(store);
+    with_default(&state, "default").await;
+    let npm = SourceSpec::Npm(kotoyose_sources::model::NpmSpec {
+        package: "p".into(),
+        version: None,
+        path: None,
+    });
+    assert!(token_secret(&state, &npm).await.unwrap().is_none());
+    let local = SourceSpec::Local(LocalSpec { path: "/x".into() });
+    assert!(token_secret(&state, &local).await.unwrap().is_none());
 }
