@@ -40,6 +40,10 @@ fn validate_api_keys(connection: &Connection) -> Result<(), DomainError> {
             if !valid_secret_name(&key.name) {
                 return Err(invalid("api_key key names must be valid secret names"));
             }
+            // `#` と `|` は pool_state のキー (`接続#キー|モデル`) の区切りなので、名前に使えない。
+            if key.name.contains(['#', '|']) {
+                return Err(invalid("api_key key names must not contain '#' or '|'"));
+            }
             if !seen.insert(key.name.as_str()) {
                 return Err(invalid("api_key key names must be unique"));
             }
