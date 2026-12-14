@@ -1567,6 +1567,9 @@ test('overview_runner_and_versions', async () => {
   assert.equal(get('runner').textContent, 'Idle');
   assert.equal(get('memory').textContent, '5.0 MiB');
   assert.equal(get('versions').textContent, 'Child v2.4.0 · Host v2.4.1');
+  current = { ...current, link: { ...current.link, host_version: null } };
+  await ui.intervals.values().next().value.callback();
+  assert.equal(get('versions').textContent, 'Child v2.4.0 · Host —');
   current = { ...current, runner_bytes: null, link: { ...current.link, work: 1 } };
   await ui.intervals.values().next().value.callback();
   assert.equal(get('runner').textContent, 'Busy');
