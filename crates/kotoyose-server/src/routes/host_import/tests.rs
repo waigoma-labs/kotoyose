@@ -804,3 +804,310 @@ async fn collecting_cursor_replaces_the_rows_the_old_parser_dated_1970() {
         (json!(0), json!(1), json!(0))
     );
 }
+
+// ---- Cursor エディタ (globalStorage/state.vscdb) ----
+
+const EDITOR_BASE: i64 = 1_796_021_315_000;
+
+fn editor_iso(ms: i64) -> String {
+    chrono::DateTime::from_timestamp_millis(ms)
+        .unwrap()
+        .format("%Y-%m-%dT%H:%M:%S%.3fZ")
+        .to_string()
+}
+
+/// ホームの `.config/Cursor/User/globalStorage` に、3 つの composer を持つ DB を作る。
+/// `old` は一番古い会話、`new` は新しい会話、`sub` は subagent。
+fn write_editor(h: &Harness) -> kotoyose_storage::testing::EditorDb {
+    let dir = h.home.path().join(".config/Cursor/User/globalStorage");
+    std::fs::create_dir_all(&dir).unwrap();
+    let db = kotoyose_storage::testing::EditorDb::new(&dir, true);
+    for (id, offset, subagent) in [
+        ("old", 0, false),
+        ("new", 1_000_000, false),
+        ("sub", 2_000_000, true),
+    ] {
+        let created = EDITOR_BASE + offset;
+        db.composer(
+            id,
+            json!({"createdAt":created,"lastUpdatedAt":created+2_000,"name":format!("{id} chat"),
+                "modelConfig":{"modelName":"gpt-5.2"},
+                "fullConversationHeadersOnly":[{"bubbleId":"u"},{"bubbleId":"a"}]}),
+        );
+        db.header(id, created, Some(created + 2_000), subagent);
+        db.bubble(
+            id,
+            "u",
+            1,
+            &format!("question {id}"),
+            Some(&editor_iso(created + 1_000)),
+            json!({}),
+        );
+        db.bubble(
+            id,
+            "a",
+            2,
+            &format!("answer {id}"),
+            Some(&editor_iso(created + 2_000)),
+            json!({}),
+        );
+    }
+    db
+}
+
+#[tokio::test]
+async fn collecting_the_cursor_editor_files_its_chats_under_cursor_and_apart_from_the_cli() {
+    let h = harness();
+    let _db = write_editor(&h);
+    write_cursor(&h, "agent");
+    let (status, page) = call(
+        &h.app,
+        "/admin/imports/collect",
+        json!({"source_kind":"cursor-editor"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        (
+            page["imported"].clone(),
+            page["files_processed"].clone(),
+            page["by_tool"].clone()
+        ),
+        (json!(3), json!(3), json!(1))
+    );
+    assert_eq!(page["scan_errors"], json!([]));
+    let detail = h
+        .state
+        .sessions
+        .get_session_detail("host:cursor-editor:new", None, None, None)
+        .await
+        .unwrap()
+        .unwrap();
+    let row = &detail.interactions[0];
+    assert_eq!(row.provider.as_deref(), Some("cursor"));
+    assert_eq!(row.source.as_deref(), Some("import"));
+    assert_eq!(row.model, "gpt-5.2");
+    assert_eq!(row.prompt, "question new");
+    assert_eq!(row.metadata["session_title"], "new chat");
+    assert_eq!(row.received_at.timestamp_millis(), EDITOR_BASE + 1_001_000);
+    // subagent は Automated に分かれる。
+    assert_eq!(
+        metadata_of(&h, "host:cursor-editor:sub").await["import_by_tool"],
+        true
+    );
+    assert_eq!(
+        metadata_of(&h, "host:cursor-editor:new").await["is_subagent"],
+        false
+    );
+    // CLI のキーとは混ざらない (CLI は別に取り込む)。
+    assert!(
+        h.state
+            .sessions
+            .get_session_detail("host:cursor:old", None, None, None)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    let (_, cli) = call(
+        &h.app,
+        "/admin/imports/collect",
+        json!({"source_kind":"cursor"}),
+    )
+    .await;
+    assert_eq!(cli["imported"], 1);
+    assert_eq!(cli["files_processed"], 1);
+}
+
+#[tokio::test]
+async fn an_unchanged_composer_is_not_read_again_and_a_changed_one_adds_only_new_turns() {
+    let h = harness();
+    let db = write_editor(&h);
+    let body = json!({"source_kind":"cursor-editor"});
+    call(&h.app, "/admin/imports/collect", body.clone()).await;
+    // 本文を書き換えても、更新時刻と bubble の数が同じなら読み直さない (指紋は composer 単位)。
+    db.conn
+        .execute(
+            "UPDATE cursorDiskKV SET value=?1 WHERE key='bubbleId:old:u'",
+            [
+                json!({"type":1,"text":"REWRITTEN","createdAt":editor_iso(EDITOR_BASE + 1_000)})
+                    .to_string()
+                    .into_bytes(),
+            ],
+        )
+        .unwrap();
+    let (_, same) = call(&h.app, "/admin/imports/collect", body.clone()).await;
+    assert_eq!(
+        (
+            same["files_processed"].clone(),
+            same["files_unchanged"].clone()
+        ),
+        (json!(0), json!(3))
+    );
+    assert_eq!(same["imported"], 0);
+    // 新しいターンと更新時刻を書いた composer だけが読み直される。
+    let created = EDITOR_BASE + 1_000_000;
+    db.bubble(
+        "new",
+        "u2",
+        1,
+        "follow up",
+        Some(&editor_iso(created + 3_000)),
+        json!({}),
+    );
+    db.bubble(
+        "new",
+        "a2",
+        2,
+        "follow answer",
+        Some(&editor_iso(created + 4_000)),
+        json!({}),
+    );
+    db.conn
+        .execute(
+            "UPDATE cursorDiskKV SET value=?1 WHERE key='composerData:new'",
+            [json!({"createdAt":created,"lastUpdatedAt":created+4_000,
+                "fullConversationHeadersOnly":[{"bubbleId":"u"},{"bubbleId":"a"},{"bubbleId":"u2"},{"bubbleId":"a2"}]})
+            .to_string().into_bytes()],
+        )
+        .unwrap();
+    db.conn
+        .execute(
+            "UPDATE composerHeaders SET lastUpdatedAt=?1 WHERE composerId='new'",
+            [created + 4_000],
+        )
+        .unwrap();
+    let (_, again) = call(&h.app, "/admin/imports/collect", body).await;
+    assert_eq!(
+        (
+            again["files_processed"].clone(),
+            again["files_unchanged"].clone()
+        ),
+        (json!(1), json!(2))
+    );
+    assert_eq!(
+        (again["imported"].clone(), again["duplicates"].clone()),
+        (json!(1), json!(1))
+    );
+}
+
+#[tokio::test]
+async fn composers_are_paged_by_max_files_newest_first() {
+    let h = harness();
+    let _db = write_editor(&h);
+    let mut remaining = vec![];
+    let mut order = vec![];
+    for _ in 0..3 {
+        let (_, page) = call(
+            &h.app,
+            "/admin/imports/collect",
+            json!({"source_kind":"cursor-editor","max_files":1}),
+        )
+        .await;
+        remaining.push(page["files_remaining"].as_u64().unwrap());
+        for id in ["sub", "new", "old"] {
+            if !order.contains(&id)
+                && h.state
+                    .sessions
+                    .get_session_detail(&format!("host:cursor-editor:{id}"), None, None, None)
+                    .await
+                    .unwrap()
+                    .is_some()
+            {
+                order.push(id);
+            }
+        }
+    }
+    assert_eq!(remaining, vec![2, 1, 0]);
+    assert_eq!(order, vec!["sub", "new", "old"]);
+}
+
+#[tokio::test]
+async fn since_skips_older_composers_without_reading_them() {
+    let h = harness();
+    let _db = write_editor(&h);
+    let since = editor_iso(EDITOR_BASE + 500_000);
+    let (_, page) = call(
+        &h.app,
+        "/admin/imports/collect",
+        json!({"source_kind":"cursor-editor","since":since}),
+    )
+    .await;
+    assert_eq!(
+        (page["files_processed"].clone(), page["imported"].clone()),
+        (json!(2), json!(2))
+    );
+    assert!(
+        h.state
+            .sessions
+            .get_session_detail("host:cursor-editor:old", None, None, None)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    // 広い範囲で続けると、old だけが残っていて読まれる。
+    let (_, wide) = call(
+        &h.app,
+        "/admin/imports/collect",
+        json!({"source_kind":"cursor-editor"}),
+    )
+    .await;
+    assert_eq!(
+        (wide["files_processed"].clone(), wide["imported"].clone()),
+        (json!(3), json!(1))
+    );
+}
+
+#[tokio::test]
+async fn a_missing_editor_database_adds_nothing_and_all_includes_the_editor() {
+    let h = harness();
+    let (status, page) = call(
+        &h.app,
+        "/admin/imports/collect",
+        json!({"source_kind":"cursor-editor"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        (
+            page["files_processed"].clone(),
+            page["scan_errors"].clone(),
+            page["errors"].clone()
+        ),
+        (json!(0), json!([]), json!([]))
+    );
+    let _db = write_editor(&h);
+    let (_, all) = call(&h.app, "/admin/imports/collect", json!({})).await;
+    assert_eq!(all["imported"], 3);
+    // フォルダ指定の取り込みは Cursor エディタを受け付けない。
+    let (status, _) = call(
+        &h.app,
+        "/admin/imports/run",
+        json!({"source_kind":"cursor-editor","path":h.home.path().join(".config")}),
+    )
+    .await;
+    assert_ne!(status, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn an_unreadable_editor_database_is_reported_as_a_scan_error() {
+    let h = harness();
+    let dir = h.home.path().join(".config/Cursor/User/globalStorage");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("state.vscdb"),
+        b"definitely not a sqlite database file",
+    )
+    .unwrap();
+    let (status, page) = call(
+        &h.app,
+        "/admin/imports/collect",
+        json!({"source_kind":"cursor-editor"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(page["scan_errors"][0]["source"], "cursor-editor");
+    assert_eq!(
+        page["scan_errors"][0]["file"],
+        "~/.config/Cursor/User/globalStorage/state.vscdb"
+    );
+}

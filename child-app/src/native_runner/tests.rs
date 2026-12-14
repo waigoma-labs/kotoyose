@@ -269,6 +269,191 @@ async fn rust_session_collection_redacts_every_string_and_rejects_source() {
     );
 }
 
+const EDITOR_BASE: i64 = 1_796_021_315_000;
+
+fn editor_iso(ms: i64) -> String {
+    chrono::DateTime::from_timestamp_millis(ms)
+        .unwrap()
+        .format("%Y-%m-%dT%H:%M:%S%.3fZ")
+        .to_string()
+}
+
+/// Linux の既定の場所 (`~/.config/Cursor/...`) に、新しい順に `n3 n2 n1` の composer を持つ DB を作る。
+fn editor_db(user: &Path) -> kotoyose_storage::testing::EditorDb {
+    let dir = user.join(".config/Cursor/User/globalStorage");
+    std::fs::create_dir_all(&dir).unwrap();
+    let db = kotoyose_storage::testing::EditorDb::new(&dir, true);
+    for (index, id) in ["n1", "n2", "n3"].into_iter().enumerate() {
+        let created = EDITOR_BASE + index as i64 * 1_000_000;
+        db.composer(id, json!({"createdAt":created,"lastUpdatedAt":created + 2_000,"modelConfig":{"modelName":"gpt-5.2"}}));
+        db.header(id, created, Some(created + 2_000), id == "n3");
+        db.bubble(
+            id,
+            "u",
+            1,
+            &format!("ask sk-{id}secret"),
+            Some(&editor_iso(created + 1_000)),
+            json!({}),
+        );
+        db.bubble(
+            id,
+            "a",
+            2,
+            &format!("reply {id}"),
+            Some(&editor_iso(created + 2_000)),
+            json!({}),
+        );
+    }
+    db
+}
+
+async fn drain(events: &mut mpsc::Receiver<Event>) -> (Vec<Value>, Value) {
+    let mut batches = vec![];
+    loop {
+        let frame = next(events).await;
+        match frame.envelope.kind.as_str() {
+            "session_collect_batch" => batches.push(frame.payload().unwrap()),
+            "session_collect_done" => return (batches, frame.payload().unwrap()),
+            other => panic!("unexpected frame {other}"),
+        }
+    }
+}
+
+// 既定の場所が Linux のもの。Windows と macOS の解決は kotoyose-storage の単体テストで確かめる。
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn cursor_editor_collection_sends_one_unit_per_composer_and_follows_policy() {
+    let home = setup();
+    write_policy(
+        home.path(),
+        json!({"session_import_sources":["cursor-editor"]}),
+    );
+    let user = tempfile::tempdir().unwrap();
+    let _db = editor_db(user.path());
+    let policy = policy(home.path()).unwrap();
+    let (sender, mut events) = mpsc::channel(32);
+    collect::run(
+        &sender,
+        3,
+        &policy,
+        &json!({"source_kind":"cursor-editor"}),
+        user.path(),
+    )
+    .await
+    .unwrap();
+    let (batches, done) = drain(&mut events).await;
+    // 新しい composer から送り、1 つにつき 1 バッチ。
+    assert_eq!(batches.len(), 3);
+    let ids: Vec<_> = batches
+        .iter()
+        .map(|b| b["turns"][0]["session_id"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(ids, ["n3", "n2", "n1"]);
+    for batch in &batches {
+        assert_eq!(batch["source_kind"], "cursor-editor");
+        assert_eq!(batch["windowed"], false);
+        assert_eq!(batch["turns"][0]["source_kind"], "cursor");
+        assert!(batch["file_mtime_ns"].as_u64().unwrap() > 0);
+    }
+    assert_eq!(batches[0]["turns"][0]["is_subagent"], true);
+    assert_eq!(batches[1]["turns"][0]["is_subagent"], false);
+    assert_eq!(batches[1]["turns"][0]["prompt"], "ask [REDACTED]");
+    assert_eq!(batches[1]["turns"][0]["model"], "gpt-5.2");
+    assert_eq!(
+        (
+            done["files_scanned"].clone(),
+            done["turns_collected"].clone()
+        ),
+        (json!(3), json!(3))
+    );
+    assert_eq!(done["errors"], json!([]));
+
+    // 範囲指定は windowed と、古い composer の読み飛ばし。
+    let since = editor_iso(EDITOR_BASE + 1_500_000);
+    collect::run(
+        &sender,
+        4,
+        &policy,
+        &json!({"source_kind":"cursor-editor","since":since}),
+        user.path(),
+    )
+    .await
+    .unwrap();
+    let (batches, done) = drain(&mut events).await;
+    assert_eq!(batches.len(), 1);
+    assert_eq!(batches[0]["windowed"], true);
+    assert_eq!(done["files_scanned"], 1);
+
+    // 件数の上限は composer を数える。
+    collect::run(&sender, 5, &policy, &json!({"max_files":2}), user.path())
+        .await
+        .unwrap();
+    let (batches, done) = drain(&mut events).await;
+    assert_eq!(
+        (batches.len(), done["files_scanned"].clone()),
+        (2, json!(2))
+    );
+
+    // 指紋が同じ composer は読み直さない。
+    let key = format!(
+        "sha256:{}",
+        super::hash(
+            format!(
+                "{}#n3",
+                user.path()
+                    .join(".config/Cursor/User/globalStorage/state.vscdb")
+                    .display()
+            )
+            .as_bytes()
+        )
+    );
+    let nanos = (EDITOR_BASE + 2_000_000 + 2_000) as u64 * 1_000_000;
+    let known = json!({key: [nanos, 2]});
+    collect::run(
+        &sender,
+        6,
+        &policy,
+        &json!({"known_files":known}),
+        user.path(),
+    )
+    .await
+    .unwrap();
+    let (batches, done) = drain(&mut events).await;
+    assert_eq!(batches.len(), 2);
+    assert_eq!(done["files_skipped_unchanged"], 1);
+
+    // cursor (CLI) だけを許可した child は、エディタを収集できない。
+    write_policy(home.path(), json!({"session_import_sources":["cursor"]}));
+    let cli_only = self::policy(home.path()).unwrap();
+    assert!(
+        collect::run(
+            &sender,
+            7,
+            &cli_only,
+            &json!({"source_kind":"cursor-editor"}),
+            user.path()
+        )
+        .await
+        .is_err()
+    );
+    // "all" に含まれる。DB が無い home では何も送らず、エラーにもしない。
+    write_policy(home.path(), json!({"session_import_sources":["all"]}));
+    let all = self::policy(home.path()).unwrap();
+    let empty = tempfile::tempdir().unwrap();
+    collect::run(
+        &sender,
+        8,
+        &all,
+        &json!({"source_kind":"cursor-editor"}),
+        empty.path(),
+    )
+    .await
+    .unwrap();
+    let (batches, done) = drain(&mut events).await;
+    assert!(batches.is_empty());
+    assert_eq!(done["errors"], json!([]));
+}
+
 fn approved_cli(home: &Path, bytes: &[u8]) -> String {
     let capability = if cfg!(windows) {
         "unrestricted"

@@ -42,3 +42,76 @@ pub fn cursor_store(
     .unwrap();
     path
 }
+
+/// Cursor エディタの `state.vscdb` (globalStorage) を模した DB。実物の形に合わせ、値は BLOB の JSON。
+pub struct EditorDb {
+    pub path: std::path::PathBuf,
+    pub conn: rusqlite::Connection,
+}
+
+impl EditorDb {
+    /// `headers_table` が false なら、`composerHeaders` を持たない古い DB になる。
+    pub fn new(dir: &std::path::Path, headers_table: bool) -> Self {
+        let path = dir.join("state.vscdb");
+        let conn = rusqlite::Connection::open(&path).unwrap();
+        conn.execute_batch(
+            "CREATE TABLE ItemTable (key TEXT UNIQUE ON CONFLICT REPLACE, value BLOB);
+             CREATE TABLE cursorDiskKV (key TEXT UNIQUE ON CONFLICT REPLACE, value BLOB);",
+        )
+        .unwrap();
+        if headers_table {
+            conn.execute_batch(
+                "CREATE TABLE composerHeaders (composerId TEXT PRIMARY KEY, workspaceId TEXT,
+                   createdAt INTEGER, lastUpdatedAt INTEGER, isArchived INTEGER, isSubagent INTEGER,
+                   recency INTEGER, checkpointAt INTEGER, value BLOB, subagentTypeName TEXT);",
+            )
+            .unwrap();
+        }
+        Self { path, conn }
+    }
+
+    /// 任意のキーに JSON を書く。`key` が None なら NULL キー (実物にある)。
+    pub fn raw(&self, key: Option<&str>, value: &serde_json::Value) {
+        self.conn
+            .execute(
+                "INSERT INTO cursorDiskKV(key, value) VALUES(?1, ?2)",
+                rusqlite::params![key, value.to_string().into_bytes()],
+            )
+            .unwrap();
+    }
+
+    /// `composerData:<id>`。`data` に composerId は自動で足す。
+    pub fn composer(&self, id: &str, mut data: serde_json::Value) {
+        data["composerId"] = json!(id);
+        self.raw(Some(&format!("composerData:{id}")), &data);
+    }
+
+    /// `composerHeaders` の行 (テーブルが無い DB では何もしない)。
+    pub fn header(&self, id: &str, created: i64, updated: Option<i64>, subagent: bool) {
+        let _ = self.conn.execute(
+            "INSERT INTO composerHeaders(composerId, createdAt, lastUpdatedAt, isArchived, isSubagent)
+             VALUES(?1, ?2, ?3, 0, ?4)",
+            rusqlite::params![id, created, updated, i64::from(subagent)],
+        );
+    }
+
+    /// `bubbleId:<composer>:<bubble>`。`extra` の項目は bubble にそのまま足す。
+    pub fn bubble(
+        &self,
+        composer: &str,
+        bubble: &str,
+        kind: i64,
+        text: &str,
+        created: Option<&str>,
+        extra: serde_json::Value,
+    ) {
+        let mut value = json!({"_v":3,"bubbleId":bubble,"type":kind,"text":text});
+        if let Some(created) = created {
+            value["createdAt"] = json!(created);
+        }
+        if let Some(extra) = extra.as_object() {
+            value.as_object_mut().unwrap().extend(extra.clone());
+        }
+        self.raw(Some(&format!("bubbleId:{composer}:{bubble}")), &value);
+    }
+}

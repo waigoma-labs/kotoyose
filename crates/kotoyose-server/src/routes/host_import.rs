@@ -11,7 +11,8 @@ use axum::{
 use chrono::{DateTime, Utc};
 use kotoyose_storage::importer::{
     self,
-    discover::{HOST_VISITED_LIMIT, SOURCES, SessionFile, discover_files, parse},
+    cursor_editor::{self, ComposerUnit, Platform},
+    discover::{HOST_VISITED_LIMIT, SOURCES, SessionFile, discover_files, parse, source_names},
     launcher::{self, Origin},
 };
 use serde::Deserialize;
@@ -132,8 +133,11 @@ fn display_path(home: Option<&Path>, path: &Path) -> String {
 
 struct Candidate {
     source: &'static str,
+    /// 指紋の保管庫での名前。Cursor エディタの composer は `<db>#<composerId>`。
     path: PathBuf,
     fingerprint: Fingerprint,
+    /// Cursor エディタの composer 1 つ分 (DB のパスと単位)。ファイルのソースでは None。
+    editor: Option<(PathBuf, ComposerUnit)>,
 }
 
 impl Candidate {
@@ -148,8 +152,19 @@ impl Candidate {
                 source,
                 path: file.path,
                 fingerprint: (nanos, file.size),
+                editor: None,
             }),
             None => Err(file.path),
+        }
+    }
+
+    /// composer 1 つ。指紋は更新時刻 (ns) と bubble キー数で、`since` の比較はファイルと同じ単位。
+    fn composer(db: &Path, unit: ComposerUnit) -> Self {
+        Self {
+            source: cursor_editor::SOURCE,
+            path: unit.key_path(db),
+            fingerprint: unit.fingerprint(),
+            editor: Some((db.to_owned(), unit)),
         }
     }
 }
@@ -221,9 +236,13 @@ async fn ingest(
     let mut backfilled: std::collections::HashSet<(String, String)> = Default::default();
     for file in files {
         let (source, path) = (file.source, file.path.clone());
-        let parsed = tokio::task::spawn_blocking(move || parse(source, &path))
-            .await
-            .map_err(|_| AppError::new(StatusCode::INTERNAL_SERVER_ERROR, "import task failed"))?;
+        let editor = file.editor.clone();
+        let parsed = tokio::task::spawn_blocking(move || match editor {
+            Some((db, unit)) => cursor_editor::parse_composer(&db, &unit),
+            None => parse(source, &path),
+        })
+        .await
+        .map_err(|_| AppError::new(StatusCode::INTERNAL_SERVER_ERROR, "import task failed"))?;
         outcome.files_processed += 1;
         let turns = match parsed {
             Ok(turns) => turns,
@@ -248,7 +267,12 @@ async fn ingest(
             turn.prompt = importer::redact(&turn.prompt);
             turn.response = importer::redact(&turn.response);
             turn.session_title = turn.session_title.as_deref().map(importer::redact);
-            let origin = launcher::classify(source, turn.launcher.as_deref(), turn.is_subagent);
+            // 方針の表はツール名 (turn.source_kind) で引く。収集のソース名 (cursor-editor) とは別。
+            let origin = launcher::classify(
+                &turn.source_kind,
+                turn.launcher.as_deref(),
+                turn.is_subagent,
+            );
             // Kotoyose が始めたセッションは、実行した側の会話として既にあるので取り込まない。
             let fields =
                 launcher::metadata_fields(turn.launcher.as_deref(), origin, turn.is_subagent);
@@ -367,8 +391,14 @@ fn outcome_json(outcome: &Outcome) -> serde_json::Map<String, Value> {
     map
 }
 
+/// フォルダ指定の取り込みで使えるツール。Cursor エディタは単一の DB なので含めない。
 fn known_source(kind: &str) -> Option<&'static str> {
     SOURCES.iter().map(|(s, _)| *s).find(|s| *s == kind)
+}
+
+/// 一括収集で選べるツール (フォルダのツールと Cursor エディタ)。
+fn collect_source(kind: &str) -> Option<&'static str> {
+    source_names().into_iter().find(|s| *s == kind)
 }
 
 fn unsupported() -> AppError {
@@ -416,10 +446,28 @@ struct Scan {
     unreadable: Vec<(&'static str, PathBuf)>,
 }
 
+/// Cursor エディタの DB から composer の単位を集める。DB が無ければ何も足さない。
+fn scan_editor(home: &Path, candidates: &mut Vec<Candidate>, scan_errors: &mut Vec<Value>) {
+    let appdata = std::env::var_os("APPDATA").map(PathBuf::from);
+    let db = cursor_editor::editor_db_path(Platform::current(), home, appdata.as_deref());
+    let units = match cursor_editor::editor_db_present(&db) {
+        Ok(false) => return,
+        Ok(true) => cursor_editor::list_composers(&db),
+        Err(error) => Err(error),
+    };
+    match units {
+        Ok(units) => candidates.extend(units.into_iter().map(|unit| Candidate::composer(&db, unit))),
+        Err(_) => scan_errors.push(json!({"source":cursor_editor::SOURCE,"file":display_path(Some(home),&db),"message":"could not be scanned"})),
+    }
+}
+
 fn scan(home: &Path, sources: &[&'static str]) -> Scan {
     let mut candidates = Vec::new();
     let mut scan_errors = Vec::new();
     let mut unreadable = Vec::new();
+    if sources.contains(&cursor_editor::SOURCE) {
+        scan_editor(home, &mut candidates, &mut scan_errors);
+    }
     for (source, relative) in SOURCES.iter().filter(|(s, _)| sources.contains(s)) {
         let root = home.join(relative);
         match discover_files(
@@ -459,9 +507,9 @@ pub async fn collect(
     require_admin_csrf(&parts)?;
     let kind = body.source_kind.as_deref().unwrap_or("all");
     let sources: Vec<&'static str> = if kind == "all" {
-        SOURCES.iter().map(|(s, _)| *s).collect()
+        source_names()
     } else {
-        vec![known_source(kind).ok_or_else(unsupported)?]
+        vec![collect_source(kind).ok_or_else(unsupported)?]
     };
     let since = body
         .since

@@ -749,6 +749,7 @@ test('Workspace edits and saves session history collection sources and origin la
     ['codex', false],
     ['antigravity', false],
     ['cursor', false],
+    ['cursor-editor', false],
     ['grok', false],
   ]);
   assert.equal(ui.elements.get('session-import-origin-hint').value, '');
@@ -763,7 +764,7 @@ test('Workspace edits and saves session history collection sources and origin la
   assert.deepEqual(policy.session_import_sources, ['claude', 'codex', 'cursor']);
   assert.equal(policy.session_import_origin_hint, 'work');
 
-  // Policy with ["all"] renders all 5 source checkboxes as checked.
+  // Policy with ["all"] renders every source checkbox as checked.
   policy = { ...policy, session_import_sources: ['all'], session_import_origin_hint: 'personal' };
   ui.showOverview();
   ui.select('settings/session-history');

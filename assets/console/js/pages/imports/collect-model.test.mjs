@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { addPage, byToolText, collectBody, emptyTotals, errorLine, progressText, sinceFor, summaryText } from "./collect-model.js";
+import { COLLECT_SOURCES, addPage, byToolText, collectBody, emptyTotals, errorLine, progressText, sinceFor, summaryText } from "./collect-model.js";
 
 const now = new Date("2026-12-14T00:00:00.000Z");
 
@@ -58,4 +58,11 @@ test("imports started by tools get one short note, in the summary and the path-i
   assert.equal(byToolText(1), "1 was started by tools and filed under Automated in Chat.");
   assert.equal(byToolText(0), "");
   assert.doesNotMatch(summaryText(emptyTotals()), /Automated/);
+});
+
+test("the Cursor editor is its own source, after Cursor, and is sent by name", () => {
+  const values = COLLECT_SOURCES.map((item) => item.value);
+  assert.deepEqual(values, ["all", "claude", "codex", "cursor", "cursor-editor", "grok"]);
+  assert.equal(COLLECT_SOURCES.find((item) => item.value === "cursor-editor").label, "Cursor (editor)");
+  assert.deepEqual(collectBody("cursor-editor", "all", now), { source_kind: "cursor-editor" });
 });

@@ -5,6 +5,7 @@ export const COLLECT_SOURCES = [
   { value: "claude", label: "Claude Code" },
   { value: "codex", label: "Codex" },
   { value: "cursor", label: "Cursor" },
+  { value: "cursor-editor", label: "Cursor (editor)" },
   { value: "grok", label: "Grok" },
 ];
 

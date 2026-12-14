@@ -254,6 +254,8 @@ async fn ingest_batches(
     for batch in response["batches"].as_array().into_iter().flatten() {
         // An old child sends no flag: treat it as windowed, so nothing is replaced from a partial view.
         let windowed = batch["windowed"].as_bool().unwrap_or(true);
+        // Cursor エディタの会話は、CLI と同じ source_kind (cursor) でも会話キーを分ける。
+        let editor = batch["source_kind"] == kotoyose_storage::importer::cursor_editor::SOURCE;
         for item in batch
             .get("turns")
             .or_else(|| batch.get("sessions"))
@@ -270,7 +272,12 @@ async fn ingest_batches(
             );
             let fields =
                 launcher::metadata_fields(turn.launcher.as_deref(), origin, turn.is_subagent);
-            let key = format!("child:{child}:{}:{}", turn.source_kind, turn.session_id);
+            let key_source = if editor {
+                kotoyose_storage::importer::cursor_editor::SOURCE
+            } else {
+                turn.source_kind.as_str()
+            };
+            let key = format!("child:{child}:{key_source}:{}", turn.session_id);
             let child_source = format!("child:{child}");
             // 子機の Kotoyose が始めたセッションは、子機側の会話として既にあるので取り込まない。
             // 過去に取り込んだ写しは Mine から外す。
@@ -287,6 +294,7 @@ async fn ingest_batches(
             }
             // 旧 Cursor パーサの 1970 年の行は、新しい時刻で取り込み直すので先に消す。
             if turn.source_kind == "cursor"
+                && !editor
                 && !windowed
                 && turn.received_at != chrono::DateTime::<chrono::Utc>::UNIX_EPOCH
                 && swept.insert(key.clone())
@@ -403,6 +411,59 @@ mod tests {
             .unwrap()
             .0,
             2
+        );
+    }
+
+    #[tokio::test]
+    async fn cursor_editor_batches_get_their_own_keys_and_never_sweep_cli_rows() {
+        let state = AppState::new(
+            kotoyose_domain::ConfigV2::default(),
+            None,
+            kotoyose_storage::StoragePool::memory(),
+            crate::AdminAuthConfig::new("admin", Some("token".into())),
+            None,
+        );
+        // 同じ id の Cursor CLI の 1970 年の行。エディタの取り込みでは消えない。
+        let cli = state
+            .sessions
+            .record_received(kotoyose_storage::InteractionRecord {
+                conversation_key: Some("child:c:cursor:comp".into()),
+                source: Some("child:c".into()),
+                prompt: "<user_info>old".into(),
+                received_at: chrono::DateTime::UNIX_EPOCH,
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        let turn = |prompt: &str, subagent: bool| json!({"source_kind":"cursor","session_id":"comp","turn_index":0,"prompt":prompt,"response":"yo","model":"m","session_title":"t","received_at":"2026-11-30T06:48:00Z","completed_at":"2026-11-30T06:48:05Z","tokens_in":null,"tokens_out":null,"is_subagent":subagent});
+        let response = json!({"batches":[{"source_kind":"cursor-editor","windowed":false,"turns":[turn("hi", true)]}]});
+        assert_eq!(
+            ingest_batches(&state, "c", &response).await.unwrap(),
+            (1, 0)
+        );
+        assert!(state.sessions.find_by_id(cli).await.unwrap().is_some());
+        let detail = state
+            .sessions
+            .get_session_detail("child:c:cursor-editor:comp", None, None, None)
+            .await
+            .unwrap()
+            .unwrap();
+        let row = &detail.interactions[0];
+        assert_eq!(row.provider.as_deref(), Some("cursor"));
+        assert_eq!(row.source.as_deref(), Some("child:c"));
+        // subagent は Cursor 方針でツール起動として分かれる。
+        assert_eq!(row.metadata["import_by_tool"], true);
+        assert!(
+            state
+                .sessions
+                .get_session_detail("child:c:cursor:comp", None, None, None)
+                .await
+                .unwrap()
+                .is_some()
+        );
+        assert_eq!(
+            ingest_batches(&state, "c", &response).await.unwrap(),
+            (0, 0)
         );
     }
 

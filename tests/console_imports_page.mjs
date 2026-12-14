@@ -35,11 +35,11 @@ await renderImports(main);
 assert.doesNotMatch(main.textContent, /offline/);
 const selects = main.all("select");
 const options = (node) => node.children.map((item) => item.textContent);
-assert.deepEqual(selects[0].children.map((node) => node.value), ["all", "claude", "codex", "cursor", "grok"]);
-assert.deepEqual(options(selects[0]), ["All sources", "Claude Code", "Codex", "Cursor", "Grok"]);
+assert.deepEqual(selects[0].children.map((node) => node.value), ["all", "claude", "codex", "cursor", "cursor-editor", "grok"]);
+assert.deepEqual(options(selects[0]), ["All sources", "Claude Code", "Codex", "Cursor", "Cursor (editor)", "Grok"]);
 assert.deepEqual(options(selects[1]), ["All time", "Last 7 days", "Last 30 days", "Last 90 days"]);
 assert.deepEqual(selects[2].children.map((node) => node.value), ["claude", "codex", "cursor", "grok"]);
-assert.match(main.textContent, /~\/\.claude\/projects, ~\/\.codex\/sessions, ~\/\.cursor\/chats and ~\/\.grok\/sessions/);
+assert.match(main.textContent, /~\/\.claude\/projects, ~\/\.codex\/sessions, ~\/\.cursor\/chats, ~\/\.grok\/sessions and the Cursor editor\x27s state\.vscdb/);
 assert.match(main.textContent, /A session file, or a folder to import every session in it/);
 assert.match(main.textContent, /~\/\.cursor\/chats, ~\/\.grok\/sessions/);
 

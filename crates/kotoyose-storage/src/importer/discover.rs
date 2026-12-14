@@ -14,6 +14,15 @@ pub const SOURCES: &[(&str, &str)] = &[
     ("cursor", ".cursor/chats"),
     ("grok", ".grok/sessions"),
 ];
+/// 収集できるツール名すべて。`SOURCES` はフォルダを走査するもので、Cursor エディタは単一の DB ファイルなので別に持つ。
+pub fn source_names() -> Vec<&'static str> {
+    SOURCES
+        .iter()
+        .map(|(s, _)| *s)
+        .chain([super::cursor_editor::SOURCE])
+        .collect()
+}
+
 /// child の走査上限。
 pub const CHILD_VISITED_LIMIT: usize = 20_000;
 /// Host は自分のホーム全体を見るので、child より大きい上限を使う。
