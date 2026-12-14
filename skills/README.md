@@ -9,9 +9,10 @@
 | --- | --- | --- |
 | `kotoyose-config-bundle` | `kotoyose-config` | `config.yml` を安全に編集・検証する規約と仕様表 |
 | `kotoyose-delegation-bundle` | `kotoyose-delegation` | `kotoyose` の MCP で別の alias や組み立てた組み合わせへ作業を委譲する手順 |
+| `kotoyose-skills-bundle` | `kotoyose-skills` | skill の登録・alias や toolset への配線・Sources からの取り込み・束の作り方 |
 | `example-bundle` | `hello-kotoyose` | skill の配線確認用の最小サンプル (marketplace には載せていません) |
 
-`kotoyose-config-bundle` と `kotoyose-delegation-bundle` は、リポジトリ直下の `.claude-plugin/marketplace.json` に載っています。
+`kotoyose-config-bundle`、`kotoyose-delegation-bundle`、`kotoyose-skills-bundle` は、リポジトリ直下の `.claude-plugin/marketplace.json` に載っています。
 
 ## 束の構造
 
@@ -37,6 +38,7 @@ Claude Code 自身で使う場合の入れ方です。
 claude plugin marketplace add waigoma/kotoyose
 claude plugin install kotoyose-config-bundle@kotoyose
 claude plugin install kotoyose-delegation-bundle@kotoyose
+claude plugin install kotoyose-skills-bundle@kotoyose
 ```
 
 束のフォルダーを手元で検査するときは `claude plugin validate <path>` を使います。

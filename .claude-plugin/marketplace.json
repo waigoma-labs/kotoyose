@@ -23,6 +23,14 @@
       "version": "0.1.0",
       "category": "development",
       "keywords": ["kotoyose", "delegation", "mcp"]
+    },
+    {
+      "name": "kotoyose-skills-bundle",
+      "source": "kotoyose-skills-bundle",
+      "description": "Kotoyose で skill を登録し、alias や toolset に付け、Sources から取り込み、束として配るための手順。",
+      "version": "0.1.0",
+      "category": "development",
+      "keywords": ["kotoyose", "skills", "sources"]
     }
   ]
 }
