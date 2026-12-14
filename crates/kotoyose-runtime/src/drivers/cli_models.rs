@@ -9,7 +9,7 @@
 //! 出力の解釈は `kotoyose_domain::cli_models` の純粋関数が担う。
 
 use super::{acp::AcpDriver, transport::JsonProcess};
-use crate::{RuntimeError, isolation};
+use crate::{RuntimeError, isolation, isolation::ProcessGuard};
 use kotoyose_domain::{
     AuthConfig, Connection, Driver, Placement, Surface,
     cli_models::{
@@ -105,27 +105,57 @@ pub async fn list_acp(
     let cwd = dir.path().to_string_lossy().into_owned();
     let cmd =
         AcpDriver::with_auth(argv, auth).build_command(Some(&cwd), isolated, Surface::Read, &[])?;
-    let output = tokio::time::timeout(LIST_TIMEOUT, run_to_end(cmd))
-        .await
-        .map_err(|_| CliListFailure::TimedOut)??;
+    let output = run_to_end(cmd).await?;
     let text = String::from_utf8_lossy(&output[..output.len().min(MAX_OUTPUT_BYTES)]).into_owned();
     non_empty(parse(&text))
 }
 
-/// 標準出力を読み切る。終了コードが失敗なら一覧として扱わない。
-async fn run_to_end(mut cmd: tokio::process::Command) -> Result<Vec<u8>, CliListFailure> {
+/// 標準出力を `MAX_OUTPUT_BYTES` まで読み、終了コードが失敗なら一覧として扱わない。
+/// 子はプロセスグループごと終わらせる: 時間切れや早期 return でも、孫プロセスを残さない。
+async fn run_to_end(cmd: tokio::process::Command) -> Result<Vec<u8>, CliListFailure> {
+    run_to_end_within(cmd, LIST_TIMEOUT, MAX_OUTPUT_BYTES).await
+}
+
+async fn run_to_end_within(
+    mut cmd: tokio::process::Command,
+    timeout: std::time::Duration,
+    limit: usize,
+) -> Result<Vec<u8>, CliListFailure> {
+    use tokio::io::AsyncReadExt;
     cmd.stdin(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .kill_on_drop(true);
-    let output = cmd
-        .output()
-        .await
-        .map_err(|_| CliListFailure::Unavailable)?;
-    output
-        .status
-        .success()
-        .then_some(output.stdout)
-        .ok_or(CliListFailure::Failed)
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null());
+    let child = cmd.spawn().map_err(|_| CliListFailure::Unavailable)?;
+    let pid = child.id();
+    let mut guard = ProcessGuard(child, pid);
+    let mut stdout = guard.0.stdout.take().ok_or(CliListFailure::Unavailable)?;
+    let read = async {
+        let mut bytes = Vec::new();
+        (&mut stdout)
+            .take(limit as u64)
+            .read_to_end(&mut bytes)
+            .await
+            .map_err(|_| CliListFailure::Failed)?;
+        Ok::<_, CliListFailure>(bytes)
+    };
+    let result = tokio::time::timeout(timeout, read).await;
+    // 上限で読むのをやめた場合も含め、出力を受け終えたらグループごと止める。
+    drop(stdout);
+    let status = match &result {
+        Ok(Ok(_)) => tokio::time::timeout(std::time::Duration::from_secs(2), guard.0.wait())
+            .await
+            .ok()
+            .and_then(Result::ok),
+        _ => None,
+    };
+    isolation::teardown(&mut guard.0).await;
+    let bytes = result.map_err(|_| CliListFailure::TimedOut)??;
+    match status {
+        // 上限に達して読むのをやめた出力は、閉じた pipe への書き込みで子が落ちても採用する。
+        _ if bytes.len() >= limit => Ok(bytes),
+        Some(status) if status.success() => Ok(bytes),
+        _ => Err(CliListFailure::Failed),
+    }
 }
 
 fn non_empty(models: Vec<CliModel>) -> Result<Vec<CliModel>, CliListFailure> {
@@ -273,6 +303,44 @@ mod tests {
             config_dir: Some(dir.join("home").to_string_lossy().into_owned()),
             home: None,
         }
+    }
+
+    fn alive(pid: &str) -> bool {
+        std::process::Command::new("kill")
+            .args(["-0", pid])
+            .stderr(std::process::Stdio::null())
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false)
+    }
+
+    #[tokio::test]
+    async fn a_timed_out_listing_leaves_no_grandchild_behind() {
+        let dir = tempfile::tempdir().unwrap();
+        let pidfile = dir.path().join("pid");
+        let bin = script(
+            dir.path(),
+            "agent",
+            &format!("sleep 30 &\necho $! > {}\nsleep 30", pidfile.display()),
+        );
+        let cmd = isolation::command(&bin, &[], None);
+        let result = run_to_end_within(cmd, Duration::from_millis(500), 1024).await;
+        assert!(matches!(result, Err(CliListFailure::TimedOut)));
+        let pid = std::fs::read_to_string(&pidfile).unwrap().trim().to_owned();
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert!(!alive(&pid), "grandchild {pid} survived the timeout");
+    }
+
+    #[tokio::test]
+    async fn output_is_bounded_while_it_is_read() {
+        let dir = tempfile::tempdir().unwrap();
+        // 上限の何倍も出し続ける CLI。全部を溜めずに打ち切る。
+        let bin = script(dir.path(), "agent", "yes abcdefghij");
+        let cmd = isolation::command(&bin, &[], None);
+        let bytes = run_to_end_within(cmd, Duration::from_secs(5), 4096)
+            .await
+            .unwrap();
+        assert_eq!(bytes.len(), 4096);
     }
 
     #[tokio::test]
