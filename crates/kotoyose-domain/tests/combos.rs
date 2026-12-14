@@ -237,3 +237,56 @@ fn combos_are_not_delegation_targets() {
     );
     assert_eq!(client_targets(&config, &all), ["lead", "remote", "risky"]);
 }
+
+const KEYED: &str = "
+version: 2
+connections:
+  router: {driver: openai, provider: openrouter, on: local, auth: {kind: api_key, base_url: 'https://openrouter.ai/api/v1', keys: [{name: main, secret: a}, {name: sub, secret: b}]}}
+  router2: {driver: openai, provider: openrouter, on: local, auth: {kind: api_key, secret: c}}
+places:
+  host: {on: host}
+pools:
+  free:
+    candidates:
+      - {model: openrouter/m, connection: router, key: main}
+      - {model: openrouter/m, connection: router, key: sub}
+      - {model: openrouter/m, connection: router2}
+";
+
+#[test]
+fn members_carry_the_connection_and_key_and_use_the_pinned_connection() {
+    let config = ConfigV2::from_yaml_str(KEYED).expect("config");
+    let members = combo_members(&config, "free", "host");
+    assert_eq!(
+        members
+            .iter()
+            .map(|m| (m.connection.as_deref(), m.key.as_deref()))
+            .collect::<Vec<_>>(),
+        [
+            (Some("router"), Some("main")),
+            (Some("router"), Some("sub")),
+            (Some("router2"), None)
+        ]
+    );
+    // 自動解決なら名前順で router が先だが、指定した router2 はそれを使う。
+    assert_eq!(members[2].runnable.as_deref(), Ok("router2"));
+    assert_eq!(members[0].runnable.as_deref(), Ok("router"));
+}
+
+#[test]
+fn key_cooldown_keys_add_the_key_name_only_for_key_lists() {
+    assert_eq!(
+        key_cooldown_key("openrouter/m", "router", Some("main")),
+        "router#main|openrouter/m"
+    );
+    assert_eq!(
+        key_cooldown_key("openrouter/m", "router", None),
+        cooldown_key("openrouter/m", "router")
+    );
+    assert_eq!(
+        key_wide_cooldown_key("router", Some("main")),
+        "router#main|*"
+    );
+    assert_eq!(key_wide_cooldown_key("router", None), "router|*");
+    assert_eq!(key_state_id("router", "main"), "router#main");
+}
