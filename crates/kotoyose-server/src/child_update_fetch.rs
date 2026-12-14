@@ -20,6 +20,8 @@ use std::{
 
 pub(crate) const DEFAULT_REPO: &str = "waigoma/kotoyose";
 const RETRY_SECONDS: [u64; 4] = [60, 300, 1800, 3600];
+/// 資産がまだ Release に無いだけのときに再確認する回数 (1 分、5 分、30 分)。
+const WAITING_RECHECKS: usize = 3;
 const CHECKSUM_CAP: u64 = 4096;
 const OFFER_CAP: u64 = 1024;
 
@@ -34,6 +36,8 @@ pub(crate) enum FetchError {
     RateLimited,
     #[error("The release server answered with status {0}.")]
     Status(u16),
+    #[error("Not in the release yet.")]
+    NotInRelease,
     #[error("The release metadata is invalid.")]
     Invalid,
     #[error("The package is larger than the allowed size.")]
@@ -63,6 +67,22 @@ struct Inner {
 struct Attempt {
     at: Option<DateTime<Utc>>,
     error: Option<String>,
+}
+
+/// 1 回の取り込みの結果。
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Pass {
+    Done,
+    /// 失敗はないが、資産がまだ Release に無いプラットフォームがある。
+    Waiting,
+    Failed,
+}
+
+enum Step {
+    Published,
+    /// 取得中により新しい版が公開された。
+    Newer,
+    Absent,
 }
 
 /// 公開状態と Host のバージョンの関係。
@@ -185,10 +205,15 @@ impl ChildUpdateFetch {
         }
         json!({
             "host_version": self.version.to_string(),
-            "auto_fetch": self.auto,
+            "auto_fetch": self.auto_enabled(),
             "running": running,
             "platforms": platforms,
         })
+    }
+
+    /// 自動取り込みが実際に動く設定か。Console はこれだけを「自動」と表示する。
+    fn auto_enabled(&self) -> bool {
+        self.auto && cfg!(unix)
     }
 
     fn acquire(self: &Arc<Self>) -> Option<RunGuard> {
@@ -216,23 +241,25 @@ impl ChildUpdateFetch {
         self: &Arc<Self>,
         dir: PathBuf,
     ) -> Option<tokio::task::JoinHandle<()>> {
-        if !self.auto || !cfg!(unix) {
+        if !self.auto_enabled() {
             return None;
         }
         let this = self.clone();
         Some(tokio::spawn(async move {
             let mut step = 0;
             loop {
-                let done = match this.acquire() {
-                    Some(guard) => {
-                        let done = this.run(&dir).await;
-                        drop(guard);
-                        done
-                    }
-                    None => false,
+                let Some(guard) = this.acquire() else {
+                    // 手動の取り込みが実行中。間隔の段階は進めず、短く待ち直す。
+                    tokio::time::sleep(this.retry[0]).await;
+                    continue;
                 };
-                if done {
-                    break;
+                let pass = this.run(&dir).await;
+                drop(guard);
+                match pass {
+                    Pass::Done => break,
+                    // 資産の遅れは有限回だけ待つ。以後は再起動かボタンまで止める。
+                    Pass::Waiting if step >= WAITING_RECHECKS => break,
+                    _ => {}
                 }
                 let delay = this.retry[step.min(this.retry.len() - 1)];
                 step += 1;
@@ -251,8 +278,8 @@ impl ChildUpdateFetch {
         );
     }
 
-    /// 足りない公開を 1 回取り込む。全プラットフォームが済んだ (失敗なし) なら true。
-    async fn run(&self, dir: &Path) -> bool {
+    /// 足りない公開を 1 回取り込む。
+    async fn run(&self, dir: &Path) -> Pass {
         let mut needed = Vec::new();
         for platform in PLATFORMS {
             if matches!(
@@ -263,7 +290,7 @@ impl ChildUpdateFetch {
             }
         }
         if needed.is_empty() {
-            return true;
+            return Pass::Done;
         }
         let version = self.version.to_string();
         let release = match self.source.release(&self.repo, &version).await {
@@ -273,45 +300,49 @@ impl ChildUpdateFetch {
                 for platform in needed {
                     self.record(platform, Some(&error));
                 }
-                return false;
+                return Pass::Failed;
             }
         };
         let mut commit = None;
-        let mut ok = true;
+        let mut pass = Pass::Done;
         for platform in needed {
             match self
                 .fetch_platform(dir, platform, &release, &mut commit)
                 .await
             {
-                Ok(published) => {
-                    if published {
-                        tracing::info!(platform, version = %version, "child update published");
-                    }
+                Ok(Step::Published) => {
+                    tracing::info!(platform, version = %version, "child update published");
                     self.record(platform, None);
+                }
+                Ok(Step::Newer) => self.record(platform, None),
+                Ok(Step::Absent) => {
+                    self.record(platform, Some(&FetchError::NotInRelease));
+                    if pass == Pass::Done {
+                        pass = Pass::Waiting;
+                    }
                 }
                 Err(error) => {
                     tracing::warn!(platform, %error, "child update fetch failed");
                     self.record(platform, Some(&error));
-                    ok = false;
+                    pass = Pass::Failed;
                 }
             }
         }
-        ok
+        pass
     }
 
-    /// 公開したら true。Release に資産が無い、または同時に新しい版が公開された場合は false。
     async fn fetch_platform(
         &self,
         dir: &Path,
         platform: &str,
         release: &source::Release,
         commit: &mut Option<String>,
-    ) -> Result<bool, FetchError> {
+    ) -> Result<Step, FetchError> {
         let version = self.version.to_string();
         let name = package_name(platform, &version);
         let find = |wanted: &str| release.assets.iter().find(|a| a.name == wanted);
         let Some(package) = find(&name) else {
-            return Ok(false);
+            return Ok(Step::Absent);
         };
         if package.size > self.max_size {
             return Err(FetchError::TooLarge);
@@ -404,12 +435,12 @@ impl ChildUpdateFetch {
 
         // 取得中に別の経路でより新しい版が公開されたら、下げない。
         if matches!(self.standing(dir, platform).await.0, Standing::Newer) {
-            return Ok(false);
+            return Ok(Step::Newer);
         }
         let path = snapshot.0.clone();
         blocking(move || publish::publish(&path)).await?;
         snapshot.keep();
-        Ok(true)
+        Ok(Step::Published)
     }
 }
 
