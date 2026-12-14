@@ -210,12 +210,20 @@ fn schema_reference_names_every_key_of_the_example_config() {
         repo_root().join("skills/kotoyose-config-bundle/skills/kotoyose-config/references/schema.md"),
     )
     .unwrap();
+    // 本文中の言及では足りない。表の行 (`|` で始まる行) に `key` の形で載っていること。
+    let rows: Vec<&str> = schema
+        .lines()
+        .filter(|line| line.trim_start().starts_with('|'))
+        .collect();
     let missing: Vec<_> = keys
         .iter()
-        .filter(|key| !schema.contains(&format!("`{key}`")))
+        .filter(|key| {
+            let needle = format!("`{key}`");
+            !rows.iter().any(|row| row.contains(&needle))
+        })
         .collect();
     assert!(
         missing.is_empty(),
-        "schema.md does not name these keys of config.example.yml: {missing:?}"
+        "schema.md has no table row naming these keys of config.example.yml: {missing:?}"
     );
 }
