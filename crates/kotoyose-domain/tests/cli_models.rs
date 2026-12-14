@@ -101,6 +101,22 @@ fn bundled_models_missing_from_a_successful_list_are_not_supported() {
 }
 
 #[test]
+fn grok_lists_add_models_but_never_mark_missing_ones() {
+    let mut config = ConfigV2::from_yaml_str(
+        "version: 2\nconnections:\n  grok-cli: {driver: acp, provider: grok, on: local, auth: {kind: subscription}}\n",
+    )
+    .unwrap();
+    config.cli_models.insert(
+        "grok".into(),
+        listing(parse_tab_list("grok-5\tGrok 5\n"), "t1"),
+    );
+    let models = list(&config);
+    assert!(find(&models, "grok/grok-5").is_some());
+    // 同梱の grok-4.7 は一覧に無いが、grok の形式は未検証なので未対応にしない。
+    assert!(find(&models, "grok/grok-4.7").unwrap().supported);
+}
+
+#[test]
 fn the_fixed_cursor_entry_is_never_marked_missing() {
     let mut config = config();
     config
@@ -181,7 +197,9 @@ fn user_overrides_stay_listed_but_flagged_and_api_models_are_not_marked() {
     );
     let models = list(&config);
     let custom = find(&models, "codex/my-custom").unwrap();
-    assert!(!custom.supported);
+    // 選択肢には残り (supported のまま)、一覧に無いことだけが印として付く。
+    assert!(custom.supported);
+    assert!(custom.not_offered);
     assert!(custom.sources.contains(&ModelSource::Config));
     // API が報告したモデルは CLI の一覧に無くても未対応にしない。
     let api = BTreeMap::from([("codex".to_owned(), vec!["gpt-api-only".to_owned()])]);

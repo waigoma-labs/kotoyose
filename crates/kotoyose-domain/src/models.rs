@@ -177,6 +177,8 @@ pub struct AvailableModel {
     /// provider の CLI が一覧を返せていて、その中に無いとき false。選択肢からは外すが、
     /// 設定の読み込みは壊さない。一覧を取れていない・取っていないときは true (不明)。
     pub supported: bool,
+    /// `models:` にだけ書かれたモデルが CLI の一覧に無いとき true。選択肢には残し、警告だけ出す。
+    pub not_offered: bool,
     /// CLI の一覧に最後に現れた時刻 (RFC 3339)。分かる場合だけ。
     pub last_seen: Option<String>,
     #[serde(skip)]
@@ -263,9 +265,10 @@ pub fn available_models(
                 })
             });
             let (derived_family, version) = family_and_version(&model_ref.model);
-            let (supported, last_seen) = support(config, &model_ref, &sources);
+            let (supported, not_offered, last_seen) = support(config, &model_ref, &sources);
             AvailableModel {
                 supported,
+                not_offered,
                 last_seen,
                 label: model_label(config, &model_ref),
                 driver: model_driver_for(config, &model_ref, over),
@@ -447,9 +450,9 @@ fn support(
     config: &ConfigV2,
     model: &ModelRef,
     sources: &BTreeSet<ModelSource>,
-) -> (bool, Option<String>) {
+) -> (bool, bool, Option<String>) {
     let Some(listing) = config.cli_models.get(&model.provider) else {
-        return (true, None);
+        return (true, false, None);
     };
     let last_seen = listing
         .seen
@@ -457,9 +460,17 @@ fn support(
         .find(|seen| seen.id == model.model)
         .map(|seen| seen.last_seen.clone());
     let reported = sources.contains(&ModelSource::Api) || sources.contains(&ModelSource::Agent);
-    let supported =
-        !listing.authoritative() || reported || listing.offers(&model.provider, &model.model);
-    (supported, last_seen)
+    let offered = !listing.authoritative()
+        || !crate::cli_models::marks_unsupported(&model.provider)
+        || reported
+        || listing.offers(&model.provider, &model.model);
+    // 利用者が `models:` にだけ書いたモデルは選択肢に残し、一覧に無いことだけを警告する。
+    let only_configured = sources.len() == 1 && sources.contains(&ModelSource::Config);
+    (
+        offered || only_configured,
+        !offered && only_configured,
+        last_seen,
+    )
 }
 
 /// 同梱の `<モデル>-<段階>` が、agent の報告したモデルとその effort に畳まれているか。

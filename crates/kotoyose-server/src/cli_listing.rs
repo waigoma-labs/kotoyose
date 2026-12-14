@@ -260,6 +260,7 @@ pub(crate) async fn apply(state: &AppState) {
 
 fn spawn_run(state: &Arc<AppState>, name: String, connection: Connection, force: bool) {
     let state = state.clone();
+    let requested = Instant::now();
     tokio::spawn(async move {
         // 強制の取り直しは、走っている取得の終わりを待ってから始める。
         let deadline = Instant::now() + WAIT_FOR_INFLIGHT;
@@ -283,8 +284,10 @@ fn spawn_run(state: &Arc<AppState>, name: String, connection: Connection, force:
                 .get(&name)
                 .is_some_and(|entry| {
                     entry.fresh() && entry.fingerprint == fingerprint(&connection)
+                        // 強制でも、要求より後に保存された結果があれば、その結果で足りる。
+                        && (!force || entry.stored >= requested)
                 });
-            if force || !fresh {
+            if !fresh {
                 run(&state, &name, &connection).await;
             }
         }

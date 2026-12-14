@@ -66,7 +66,7 @@ fn catalog_view(
             "places": places, "price": model.price, "family": model.family,
             "latest_in_family": model.latest_in_family, "released": model.released,
             "connections": model.connections, "connection_options": model.connection_options,
-            "supported": model.supported, "last_seen": model.last_seen,
+            "supported": model.supported, "not_offered": model.not_offered, "last_seen": model.last_seen,
         })
     };
     let models: Vec<_> = supported.into_iter().map(&mut model_json).collect();

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { catalogRefs } from "../../../core/model-catalog.js";
 import {
   allowedPresets, initialSelection, lastCompletedTurnModel, chooseModel, chooseModelEffort, chooseEffort,
   chooseToolset, choosePlace, chooseFolder, chooseAlias, modelGroups, savedGroups,
@@ -221,4 +222,30 @@ test("an unavailable default alias leaves no alias, no Full approval and no fore
   const noReadOnly = { ...catalog, presets: [{ id: "ask-all" }, { id: "full" }] };
   assert.equal(unavailableDefaultSelection({ ...leftover, approval: null }, noReadOnly).approval, "ask-all");
   assert.equal(unavailableDefaultSelection({ ...leftover, approval: "edit-auto" }, catalog).approval, "edit-auto");
+});
+
+const withUnsupported = {
+  ...catalog,
+  unsupported_models: [{ model_ref: "codex/gpt-old", provider: "codex", label: "GPT Old", supported: false,
+    efforts: ["low", "high"], places: { host: { connection: "codex-cli" } } }],
+};
+
+test("a saved model the CLI no longer offers stays selected with a warning and is not offered by the pickers", () => {
+  const selection = initialSelection({
+    catalog: withUnsupported, sessionSettings: { model: "codex/gpt-old", reasoning_effort: "high", place: "host" },
+  });
+  assert.equal(selection.model, "codex/gpt-old");
+  assert.equal(selection.effort, "high");
+  assert.deepEqual(validateSelection(selection, withUnsupported), []);
+  assert.match(chipLabels(selection, withUnsupported).modelWarning, /No longer offered/);
+  assert.equal(chipLabels(initialSelection({ catalog: withUnsupported }), withUnsupported).modelWarning, null);
+  const listed = modelGroups(withUnsupported, "host").flatMap(({ models }) => models.map(({ name }) => name));
+  assert.ok(!listed.includes("codex/gpt-old"));
+  // A new chat never falls back to it.
+  assert.notEqual(initialSelection({ catalog: withUnsupported }).model, "codex/gpt-old");
+});
+
+test("remembered efforts and connections are pruned against offered and unsupported models alike", () => {
+  assert.deepEqual(catalogRefs(withUnsupported), [opus, other, "codex/gpt-old"]);
+  assert.deepEqual(catalogRefs(null), []);
 });

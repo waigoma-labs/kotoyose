@@ -1,5 +1,5 @@
 import { groupByTag } from "../../../core/tag-view.js";
-import { effortStepsFor, findModel } from "../../../core/model-catalog.js";
+import { effortStepsFor, findModel, notOfferedNote } from "../../../core/model-catalog.js";
 import { effortLabel, modelLabel } from "../../../components/model-label.js";
 import { folderChipLabel } from "./folder-model.js";
 
@@ -260,6 +260,8 @@ export function chipLabels(sel, catalog) {
   const folderPath = sel?.folder ?? byName(catalog?.places, sel?.place)?.cwd;
   return {
     model: [label, effortLabel(sel?.effort)].filter(Boolean).join(" "),
+    // Set when the selected model is no longer offered by its provider's CLI; the chat still opens on it.
+    modelWarning: notOfferedNote(model),
     // A model run with an API key is billed per token: the chip says so.
     billing: effectiveConnection(sel, catalog)?.auth === "api_key" ? "API" : null,
     toolset: sel?.toolset ?? "No toolset",

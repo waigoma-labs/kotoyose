@@ -3,6 +3,7 @@ import { folderPicker } from "./folder-picker.js";
 import { modelConnectionMemory, modelEffortMemory } from "./selection/model-efforts.js";
 import { emptyLine, menuGroup, menuRow, searchField } from "./selection-menu.js";
 import { api } from "../../core/api.js";
+import { catalogRefs } from "../../core/model-catalog.js";
 import { icon } from "../../components/icons.js";
 import { el } from "../../core/dom.js";
 import { effortLabel } from "../../components/model-label.js";
@@ -501,7 +502,8 @@ export function mountSelectionRow(chat, onChange, { attach, send, meter, onPopup
     // Once the catalog is in, forget efforts and connections of models it no longer lists.
     if (!pruned && !chat.loadingSelection && chat.catalog.models?.length) {
       pruned = true;
-      const refs = chat.catalog.models.map(({ model_ref: ref }) => ref);
+      // Models the CLI no longer offers keep their remembered effort and connection: a saved chat may still use them.
+      const refs = catalogRefs(chat.catalog);
       chat.modelEfforts.prune(refs);
       chat.modelConnections.prune(refs);
     }
@@ -525,11 +527,14 @@ export function mountSelectionRow(chat, onChange, { attach, send, meter, onPopup
         // A phone shows this one-word form instead (chat.css); it inherits the chip's font size.
         short && el("span", { class: "chat-chip-label chat-chip-short", "aria-hidden": "true" }, short),
         billing && el("span", { class: "chat-chip-note" }, `· ${billing}`),
+        key === "model" && labels.modelWarning && el("span", { class: "chat-chip-note" }, "· not offered"),
         icon("chevron-down", { size: 14 }),
       ].filter(Boolean));
       const full = billing ? `${labels[key]} · ${billing}` : labels[key];
       chip.setAttribute("aria-label", `${TITLES[key]}: ${key === "folder" ? (noPlace ? "none" : `${labels.folder} · ${labels.place}`) : full}`);
-      chip.setAttribute("title", key === "folder" && noPlace ? "Choose a folder to work in" : full);
+      const warning = key === "model" ? labels.modelWarning : null;
+      chip.setAttribute("title", key === "folder" && noPlace ? "Choose a folder to work in" : warning ? `${full} · ${warning}` : full);
+      chip.classList.toggle("is-not-offered", Boolean(warning));
       // An alias fixes the model, toolset and approval: those chips step back while it holds.
       chip.classList.toggle("is-from-alias", mode === "alias" && key !== "folder");
     }
