@@ -1211,3 +1211,78 @@ async fn runtime_filtered_session_detail_and_delete_match_the_admin_list() {
     assert_eq!(rows[0]["runtime_session_id"], "older");
     assert_eq!(rows[0]["turn_count"], 1);
 }
+
+#[tokio::test]
+async fn deleting_a_pinned_connection_unpins_models_in_the_same_write() {
+    let mut config = ConfigV2::default();
+    for name in ["demo", "other"] {
+        config.connections.insert(
+            name.into(),
+            Connection {
+                driver: Driver::Openai,
+                auth: AuthConfig::LocalLlm {
+                    base_url: "http://127.0.0.1:9".into(),
+                },
+                on: Placement::Local,
+                provider: None,
+                data_policy: DataPolicy::NoTraining,
+                show_quota: true,
+            },
+        );
+    }
+    config.models.insert(
+        "openai/only".into(),
+        kotoyose_domain::ModelOverride {
+            connections: vec!["demo".into()],
+            ..Default::default()
+        },
+    );
+    config.models.insert(
+        "openai/labelled".into(),
+        kotoyose_domain::ModelOverride {
+            label: Some("Labelled".into()),
+            connections: vec!["demo".into()],
+            ..Default::default()
+        },
+    );
+    config.models.insert(
+        "openai/shared".into(),
+        kotoyose_domain::ModelOverride {
+            connections: vec!["demo".into(), "other".into()],
+            ..Default::default()
+        },
+    );
+    config.models.insert(
+        "openai/untouched".into(),
+        kotoyose_domain::ModelOverride {
+            connections: vec!["other".into()],
+            ..Default::default()
+        },
+    );
+    config.validate().expect("seed config");
+    let state = app_state(config, None);
+    let app = router(state.clone());
+
+    let response = send(&app, admin("DELETE", "/admin/connections/demo", None, true)).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = body_json(response).await;
+    assert_eq!(body["status"], "ok");
+    assert_eq!(
+        body["unpinned"],
+        json!(["openai/labelled", "openai/only", "openai/shared"])
+    );
+    assert_eq!(
+        body["unrestricted"],
+        json!(["openai/labelled", "openai/only"])
+    );
+
+    let committed = state.config.read().await.clone();
+    assert!(!committed.connections.contains_key("demo"));
+    assert!(!committed.models.contains_key("openai/only"));
+    let labelled = &committed.models["openai/labelled"];
+    assert_eq!(labelled.label.as_deref(), Some("Labelled"));
+    assert!(labelled.connections.is_empty());
+    assert_eq!(committed.models["openai/shared"].connections, ["other"]);
+    assert_eq!(committed.models["openai/untouched"].connections, ["other"]);
+    committed.validate().expect("committed config validates");
+}

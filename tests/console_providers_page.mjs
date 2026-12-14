@@ -17,7 +17,7 @@ const sub = (id, provider, auth, on = "local") => ({
   on, state: { auth },
 });
 const providerOrder = ["claude", "codex", "openai_compat", "antigravity", "cursor", "grok", "fixture"];
-const config = { aliases: { "claude/review": { connection: "claude-sub" } }, settings: { provider_order: providerOrder }, catalog: { drivers: {
+const config = { models: { "codex/gpt-x": { connections: ["codex-sub"] } }, aliases: { "claude/review": { connection: "claude-sub" } }, settings: { provider_order: providerOrder }, catalog: { drivers: {
   "claude.agent-sdk": { provider: "claude", places: { local: {} } },
 } } };
 const declarationCatalog = {
@@ -321,6 +321,7 @@ test("existing login and cancel work in the connection pane", async () => {
   await change(control("input", "Provider declaration"), "draft");
   assert.equal(isPeekDirty(), true);
   await button("⋯", detail()).fire("click");
+  assert.match(document.body.textContent, /unpins: codex\/gpt-x\. After that, codex\/gpt-x will be served by any .* connection/);
   await button("Delete", document.body).fire("click");
   await button("Confirm delete", document.body).fire("click");
   assert.deepEqual(requests.at(-1), ["delete", "codex-sub"]);
