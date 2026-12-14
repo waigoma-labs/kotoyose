@@ -17,6 +17,8 @@ import { automaticCostLabel } from "./model-cost.js";
 import { strengthsBody } from "./model-strengths.js";
 import { strengthsField } from "./model-strengths-field.js";
 import { COST_TIERS, costTier, modelRow } from "./model-row.js";
+import { isUnsupported, pageModels, sourceLines, unsupportedTitle } from "./model-support.js";
+import { dot } from "../../components/badge.js";
 
 export const modelHash = (name) => entityHash("models", name);
 
@@ -48,13 +50,18 @@ export async function renderModels(main, context) {
     loadCatalog(), api.models().then(({ models }) => ({ models }), (error) => ({ error })),
   ]);
   if (!main.isConnected) return;
-  const providers = [...new Set((catalog?.models ?? []).map(({ provider }) => provider).filter(Boolean))].sort();
+  const listed = pageModels(catalog);
+  const providers = [...new Set(listed.map(({ provider }) => provider).filter(Boolean))].sort();
   const configured = Object.entries(overrides.models || {}).map(([ref, override]) => {
     const separator = ref.indexOf("/");
     return { model_ref: ref, provider: ref.slice(0, separator), model: ref.slice(separator + 1),
       label: override.label, sources: ["config"] };
   });
-  const items = Object.fromEntries((catalog?.models ?? configured).map((model) => [model.model_ref, model]));
+  const items = Object.fromEntries((catalog ? listed : configured).map((model) => [model.model_ref, model]));
+  // Where each CLI provider's list comes from, when it was fetched, and why the last fetch failed.
+  const sources = sourceLines(catalog?.model_sources);
+  const sourceList = sources.length ? el("div", { class: "model-sources", "aria-label": "Model list sources" },
+    sources.map(({ provider, text, tone }) => el("p", { class: "hint" }, dot(tone), ` ${providerLabel(provider)}: ${text}`))) : null;
   const status = el("span", { class: "hint", role: "status" }, context.notice === SAVED ? null : context.notice);
   const refreshButton = el("button", { class: "btn", type: "button", onclick: async () => {
     if (isPeekDirty() && !await confirmDiscardChanges()) return;
@@ -85,7 +92,7 @@ export async function renderModels(main, context) {
     items,
     emptyText: "No models available.",
     notices: [catalogNotice(error),
-      overrides.error ? notice(`Could not load model overrides: ${overrides.error.message}`) : null, status],
+      overrides.error ? notice(`Could not load model overrides: ${overrides.error.message}`) : null, sourceList, status],
     headerActions: [refreshButton],
     groupBy: (model) => providerLabel(model.provider),
     searchText: (ref, model) => `${modelLabel(model)} ${ref}`,
@@ -139,6 +146,7 @@ export async function renderModels(main, context) {
         isChanged: isNew ? null : () => snapshot() !== savedFields,
         header: { description, badge: isNew ? null : el("span", { class: "model-ref mono hint" }, name) },
         sections: [
+          isUnsupported(entry) ? notice(unsupportedTitle(entry)) : null,
           propertyRows([
             ...(isNew ? [{ label: "Provider", control: provider }] : []),
             { label: "Label", control: label },

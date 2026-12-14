@@ -2,6 +2,7 @@ import { el } from "../../core/dom.js";
 import { effortLabel, modelLabel } from "../../components/model-label.js";
 import { statusChip } from "../../components/badge.js";
 import { categories, isStale } from "./model-strengths.js";
+import { isUnsupported, unsupportedTitle } from "./model-support.js";
 
 /** The chip with a hover title only; `detail` would also print the text inside the compact tag row. */
 function withTitle(chip, title) {
@@ -46,6 +47,8 @@ export function modelRow(model) {
   const effortTitle = `Efforts: ${efforts.map((step) => `${effortLabel(step)}${step === model.effort ? " (default)" : ""}`).join(", ")}`;
   return {
     title: modelLabel(model),
+    aside: isUnsupported(model)
+      ? withTitle(statusChip({ tone: "warning", label: "Not supported" }), unsupportedTitle(model)) : null,
     tooltip: [model.model ?? model.model_ref, efforts.length ? effortRange(efforts) : null, cost].filter(Boolean).join(" · "),
     secondary: el("span", { class: "model-secondary" },
       el("span", { class: "mono model-id" }, model.model ?? model.model_ref),
