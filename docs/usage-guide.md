@@ -154,7 +154,7 @@ alias の中身を、モデル・toolset・place に分けて書けます。従�
 
 | セクション | 主なキー |
 | --- | --- |
-| `models` | キーは `<provider>/<model>`。上書きしたい項目だけを書く: `label`、`description`、`effort` (既定の推論 effort)、`efforts` (選べる段階を絞る)、`context_window`、`cost` (1〜5。委譲先を選ぶ相対的な目安。旧表記の `low` / `medium` / `high` は 1 / 3 / 5 として読み、保存時は数値にします)、`price` (`{input, output}`。USD / 100 万 token)、`connections` (候補の接続名を優先順に)。書かなくてもモデルは使えます |
+| `models` | キーは `<provider>/<model>`。上書きしたい項目だけを書く: `label`、`description`、`effort` (既定の推論 effort)、`efforts` (選べる段階を絞る)、`context_window`、`cost` (1〜5。委譲先を選ぶ相対的な目安。旧表記の `low` / `medium` / `high` は 1 / 3 / 5 として読み、保存時は数値にします)、`price` (`{input, output}`。USD / 100 万 token)、`connections` (候補の接続名を優先順に)、`strengths` (得意分野の評点。後述)。書かなくてもモデルは使えます |
 | `pools` (Combos) | `candidates` (`{model, effort?}` の並び)、`cooldown_seconds` (既定 30)、`description`。後述 |
 | `toolsets` | `prompts`、`mcps`、`skills`、`skills_mode` (`index` / `inline`)、`delegates`、`team` (組み立てて委譲できる範囲。後述)、`approval` (既定の承認プリセット)、`description` |
 | `places` | `on` (`host` または `child:<name>`、必須)、`isolation` (`local` / `isolated`。`isolated` は `host` だけ)、`cwd`、`roots`、`description` |
@@ -163,7 +163,10 @@ agent (ACP) のモデルでは、`efforts` を固定の段階一覧と照合し�
 
 ```yaml
 models:
-  claude/claude-sonnet-5-5: {effort: medium, cost: medium}
+  claude/claude-sonnet-5-5:
+    effort: medium
+    cost: 3
+    strengths: {scores: {implementation: 4, review: 4}, measured_by: manual}
   openrouter/openai/gpt-x: {label: GPT X (OpenRouter), connections: [openrouter-api]}
 toolsets:
   coding: {prompts: [example-prompt], approval: edit-auto-ask}
@@ -565,7 +568,34 @@ toolsets:
 
 **モデルのコスト**
 
-モデルの `cost` (`models:` の上書きか同梱カタログの値) (`low` / `medium` / `high`) は、`list_agents` の `team.models[].cost` に出る相対的な目安です。金額ではありません。得意分野は、alias の `tags` と `description` に書きます。
+モデルの `cost` (`models:` の上書きか同梱カタログの値。1〜5) は、`list_agents` の `agents[].cost` と `team.models[].cost` に出る相対的な目安です。金額ではありません。
+
+**モデルの得意分野 (`strengths`)**
+
+`models.<参照>.strengths` に、モデルの得意分野を評点で書けます。`list_agents` が、委譲先を選ぶ材料として返します。
+
+```yaml
+models:
+  claude/claude-sonnet-5-5:
+    description: 実装とレビューに使う標準のモデル
+    strengths:
+      scores: {implementation: 4, review: 4, research: 3}
+      measured_at: "2026-12-01T00:00:00Z"
+      measured_by: manual
+      samples: 20
+```
+
+| キー | 内容 |
+| --- | --- |
+| `scores` | 必須で、1 つ以上。カテゴリ名から 1〜5 の整数への対応。カテゴリ名は alias などと同じ名前の規則 (slug) に従う。標準は `implementation`・`review`・`research`・`ui` だが、ほかの名前も書ける |
+| `measured_at` | 任意。測った日時 (RFC 3339 の形。例: `2026-12-01T00:00:00Z`)。形だけを検証する |
+| `measured_by` | 任意の自由な文字列 (空は不可)。慣例は、人が書いた値なら `manual`、評価の組なら `suite:<名前>` |
+| `samples` | 任意。評点の元にした問題の数 (0 以上の整数) |
+
+- 評点は少ない問題で測った参考値です。`samples` が小さい、または `measured_at` が 90 日より古いときは、弱い根拠として読みます。90 日は読み手のための目安で、サーバーは古さで評点を捨てません。
+- `strengths` を書かなくても、モデルは今までどおり動きます。
+- `list_agents` では、alias のカードの `strengths` と `model_description` (そのモデルの `description`)、`team.models[]` の `strengths` に出ます。combo にはどちらも付きません。alias の `description` は alias 自身の説明のままです。
+- Console の Models で、`strengths` を表示・編集できます。
 
 **起動と組み込み**
 

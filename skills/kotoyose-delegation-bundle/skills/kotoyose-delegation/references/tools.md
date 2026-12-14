@@ -28,7 +28,7 @@
 
 ## 戻り値
 
-- `ask_agent`: `text`・`conversation_id`、取得できたときは `usage`、`worktree` を使ったときは `worktree`。
+- `ask_agent`: `text`・`conversation_id`、取得できたときは `usage`、`worktree` を使ったときは `worktree`。`worktree` を使った依頼で子が失敗または取り消されたときは、エラーにならず、`status`・`conversation_id`・`worktree`・`error` を持つ通常の結果を返します。
 - `start_agent`: `task_id`・`conversation_id`。
 - `agent_status` / `cancel_agent`: `task_id`・`status`・`conversation_id`。終わっていれば、`completed` は `text`、それ以外は `error`。取得できたときは `usage` と `worktree` も付きます。
 
@@ -56,4 +56,4 @@
 | `Too many agents were started in the last hour (limit 60).` | 1 時間の上限。 |
 | `Unknown task` | 自分の `task_id` ではない、または捨てられた。 |
 | `This agent's turn has ended` | 親の turn が終わったあとの呼び出し。 |
-| `The agent failed: ...` / `The agent was cancelled` | 子の失敗と取り消し。 |
+| `The agent failed: ...` / `The agent was cancelled` | 子の失敗と取り消し。ただし `worktree` を使った依頼では、この文ではなく `status` と `error` を持つ通常の結果で返る。 |

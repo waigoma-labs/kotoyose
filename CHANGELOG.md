@@ -1,5 +1,22 @@
 # Kotoyose の変更履歴
 
+## 2.5.2 (未リリース)
+
+skill を plugin の束として配れるようにし、モデルの得意分野を設定に書けるようにしました。
+
+### 追加
+
+- リポジトリの `skills/` を、Claude の plugin marketplace (`.claude-plugin/marketplace.json`) として使えるようにしました。Sources から取り込めます。束は 3 つで、`kotoyose-config-bundle` (設定の編集と検証)、`kotoyose-delegation-bundle` (委譲の道具の使い方と、相手の選び方)、`kotoyose-skills-bundle` (skill の登録、alias や toolset への接続、Sources、束の作り方) です。
+- `models.<参照>.strengths` を追加しました。カテゴリごとの 1〜5 の評点 (`scores`) と、任意の `measured_at`・`measured_by`・`samples` を書けます。書かなくても、設定の読み込み・保存・`list_agents` の出力は今までと変わりません。
+- `list_agents` のカードに、モデルの `strengths` と `model_description` (そのモデル自身の説明) を追加しました。`team.models[]` にも `strengths` が付きます。combo には付きません。
+- Console の Models で、`strengths` を表示・編集できます。
+- `config.example.yml` と `docs/usage-guide.md` に、`strengths` の書き方を追加しました。
+
+### 修正
+
+- 委譲の skill で、`worktree` を使った依頼の子が失敗または取り消されたときの `ask_agent` の戻り値を、実際の動作に合わせました (エラーではなく、`status`・`worktree`・`error` を持つ通常の結果)。
+- 委譲の skill で、combo の `cost` と `efforts` の説明を、実際の出力に合わせました (`cost` は省かれ、`efforts` は空の一覧)。
+
 ## 2.5.1 (2026-12-14)
 
 Imports を、他のツールの会話履歴をまとめて取り込み、Chat で見分けられる形にしました。子機 (Child) も 2.5.1 へ更新すると、子機側の新しい取り込みが使えます。
