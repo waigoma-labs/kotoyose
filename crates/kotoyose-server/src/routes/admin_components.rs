@@ -50,9 +50,13 @@ fn catalog_view(
                 .models
                 .get(&model.model_ref)
                 .and_then(|over| over.description.clone());
+            let strengths = config
+                .models
+                .get(&model.model_ref)
+                .and_then(|over| over.strengths.clone());
             json!({
                 "model_ref": model.model_ref, "provider": model.provider, "model": model.model,
-                "label": model.label, "description": description, "driver": model.driver,
+                "label": model.label, "description": description, "strengths": strengths, "driver": model.driver,
                 "effort": model.effort, "efforts": model.efforts, "cost": model.cost,
                 "effort_options": model.effort_options,
                 "context_window": model.context_window, "sources": model.sources,
