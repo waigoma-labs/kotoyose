@@ -531,14 +531,14 @@ mod tests {
 
     #[test]
     fn paths_follow_each_platform() {
-        let home = Path::new("/home/u");
+        let home = Path::new("/users/u");
         assert_eq!(
             editor_db_path(Platform::Linux, home, None),
-            Path::new("/home/u/.config/Cursor/User/globalStorage/state.vscdb")
+            Path::new("/users/u/.config/Cursor/User/globalStorage/state.vscdb")
         );
         assert_eq!(
             editor_db_path(Platform::MacOs, home, None),
-            Path::new("/home/u/Library/Application Support/Cursor/User/globalStorage/state.vscdb")
+            Path::new("/users/u/Library/Application Support/Cursor/User/globalStorage/state.vscdb")
         );
         let appdata = Path::new("C:/Users/u/AppData/Roaming");
         let windows = editor_db_path(Platform::Windows, Path::new("C:/Users/u"), Some(appdata));
