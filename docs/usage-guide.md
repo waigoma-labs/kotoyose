@@ -696,7 +696,7 @@ Host の alias 設定だけで子機ポリシーは拡張できません。
 
 `Operation::Turn`、`Operation::Status`、`Operation::Quota`、`Operation::SessionCollect` に対応します。
 自動更新には `app-update/1` を使います。
-会話収集は子機の `session_import_sources` の明示許可が必要で、送信前に secret と思考内容を除去します。
+会話収集は子機の `session_import_sources` の明示許可が必要で、送信前に secret と思考内容を除去します。Cursor エディタの会話は、`cursor` とは別に `cursor-editor` (または `all`) を許可したときだけ収集します。
 
 ## 保存と取り込み
 
@@ -707,13 +707,13 @@ secret store は `KOTOYOSE_SECRETS_KEY` または `KOTOYOSE_MASTER_KEY_FILE` と
 
 Console の Imports から会話を取り込めます。
 `/admin/browse`、`/admin/imports/run`、`/admin/imports/collect` は allowed-roots を強制します。
-`/admin/imports/collect` は引数のパスを受け取らず、この Host のホーム直下にある `~/.claude/projects`・`~/.codex/sessions`・`~/.cursor/chats`・`~/.grok/sessions` だけを読みます。
+`/admin/imports/collect` は引数のパスを受け取らず、この Host のホーム直下にある `~/.claude/projects`・`~/.codex/sessions`・`~/.cursor/chats`・`~/.grok/sessions` だけを読みます。Cursor エディタの会話は、`state.vscdb` (Linux `~/.config/Cursor/User/globalStorage`、macOS `~/Library/Application Support/Cursor/User/globalStorage`、Windows `%APPDATA%\Cursor\User\globalStorage`) を読み取り専用で開いて取り込みます。
 
 「This host」の Collect は、これらのフォルダにある新しいターンをまとめて取り込みます。
 元のツールと期間 (All time・直近 7 / 30 / 90 日) を選べ、新しいファイルから 100 件ずつ処理して、残りがなくなるまで自動で続けます。
 途中で Stop を押すと、いまのページが終わった時点で止まります (サーバー側の処理は中断しません)。
 取り込み前に認証情報を伏せ、保存済みのターンと、Kotoyose 自身が実行した会話 (Host の CLI が上記フォルダに残した記録) は飛ばします。
-更新時刻とサイズが変わっていないファイルは、Host を再起動するまで再読込しません。読めなかったファイルは一覧に出し、同じファイルを繰り返し試しません。
+更新時刻とサイズが変わっていないファイルは、Host を再起動するまで再読込しません。Cursor エディタは 1 ファイルが数 GB になり Cursor が書き続けるため、ファイルではなく会話 (composer) ごとに更新時刻と記録数を比べ、変わった会話だけを読みます。Source の「Cursor (editor)」で選べ、All にも含まれます。DB のコピーは作りません。読めなかったファイルは一覧に出し、同じファイルを繰り返し試しません。
 ツールが始めたセッション (codex exec・SDK・Claude Code の Codex プラグイン・`claude -p`) は Chat の Automated に分類し、Kotoyose 自身の codex 実行 (originator が `kotoyose`) は取り込みません。
 再起動後の Collect は、それ以前に取り込んだ行にも同じ分類を書き足します。
 同時に走らせられる取り込みは 1 つで、2 つ目は 409 (`import_in_progress`) になります。

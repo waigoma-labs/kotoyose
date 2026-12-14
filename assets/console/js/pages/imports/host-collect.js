@@ -6,7 +6,7 @@ import { field, selectInput } from "../../components/form.js";
 import { COLLECT_RANGES, COLLECT_SOURCES, addPage, MAX_PAGES, collectBody, emptyTotals, errorLine, progressText, summaryText } from "./collect-model.js";
 import { failure, rawDetails } from "./result-view.js";
 
-const FOLDERS = "~/.claude/projects, ~/.codex/sessions, ~/.cursor/chats and ~/.grok/sessions";
+const FOLDERS = "~/.claude/projects, ~/.codex/sessions, ~/.cursor/chats, ~/.grok/sessions and the Cursor editor's state.vscdb";
 const LIMIT_MESSAGE = `Stopped after ${MAX_PAGES} pages. Run Collect again to continue.`;
 const BUSY_MESSAGE = "Another collection is already running.";
 
@@ -108,7 +108,7 @@ export function hostCollectSection() {
       field("Range", range),
       button),
     el("p", { class: "hint" },
-      `Imports every new turn from ${FOLDERS}. Files already collected are skipped until they change.`),
+      `Imports every new turn from ${FOLDERS}. Files and editor chats already collected are skipped until they change.`),
     status,
     detail);
   return root;

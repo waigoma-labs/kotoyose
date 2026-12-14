@@ -1,4 +1,5 @@
 mod cursor;
+pub mod cursor_editor;
 pub mod discover;
 pub mod launcher;
 use crate::error::{Result, StorageError};

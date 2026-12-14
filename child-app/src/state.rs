@@ -606,7 +606,7 @@ impl Policy {
         ensure!(
             self.session_import_sources.iter().all(|source| matches!(
                 source.as_str(),
-                "all" | "claude" | "codex" | "antigravity" | "cursor" | "grok"
+                "all" | "claude" | "codex" | "antigravity" | "cursor" | "cursor-editor" | "grok"
             )),
             "policy session_import_sources must be supported source names"
         );

@@ -308,6 +308,7 @@ const sessionImportSourceList = [
   ['codex', 'Codex'],
   ['antigravity', 'Antigravity'],
   ['cursor', 'Cursor'],
+  ['cursor-editor', 'Cursor (editor)'],
   ['grok', 'Grok'],
 ];
 
