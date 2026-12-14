@@ -1,8 +1,8 @@
 # Kotoyose の変更履歴
 
-## 2.5.2 (未リリース)
+## 2.5.2 (2026-12-14)
 
-skill を plugin の束として配れるようにし、モデルの得意分野を設定に書けるようにしました。
+skill を plugin の束として配れるようにし、モデルの得意分野を設定に書けるようにしました。子機の更新パッケージは、Host が Release から自分で取得するようになりました。
 
 ### 追加
 
@@ -11,6 +11,11 @@ skill を plugin の束として配れるようにし、モデルの得意分野
 - `list_agents` のカードに、モデルの `strengths` と `model_description` (そのモデル自身の説明) を追加しました。`team.models[]` にも `strengths` が付きます。combo には付きません。
 - Console の Models で、`strengths` を表示・編集できます。
 - `config.example.yml` と `docs/usage-guide.md` に、`strengths` の書き方を追加しました。
+- Host が起動後に、自分と同じ版の Child 更新パッケージを GitHub Release から取り込み、sha256 を確かめて配布場所に公開するようにしました。Release の後に手で公開する手順は要りません。`Machines › Children` の `Child updates` に配布中の版と状態が出て、`Fetch from release` で今すぐ取り込めます。オフラインの Host では `KOTOYOSE_CHILD_UPDATES_FETCH=off` で止め、従来の `scripts/publish-child-update.sh` を使えます。
+
+### 修正
+
+- Provider を削除すると、モデルの接続指定に残った名前で設定の検証が失敗する問題を直しました。削除と同じ保存で指定から外し、影響するモデルを削除前の確認に表示します。
 
 ## 2.5.1 (2026-12-14)
 

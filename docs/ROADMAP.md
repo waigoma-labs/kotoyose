@@ -11,11 +11,11 @@
 ### 2.5.x の候補
 
 - [x] Imports　`This host` の会話をまとめて取り込めるようにする。2.5.1 (2026-12-14) で対応。あわせて Cursor エディタの取り込み、Chat の Source 絞り込み、ツールが始めた会話の Automated への振り分け、子機 Collect のページ送りを入れた。
-- [ ] 2.5.2　Provider を削除すると、モデルの接続指定に残った名前で設定の検証が失敗する問題を直す (実装済み・未リリース)。
-- [ ] 2.5.2　子機の更新パッケージを、Host が自分と同じ版の GitHub Release から取得して配布する (手での配置を不要にする。実装済み・未リリース)。
-- [ ] 2.5.2　同梱 skill を Claude Code の plugin と Sources の両方から入れられるようにする (`.claude-plugin/marketplace.json`、委譲の skill の公開、設定の全項目を扱う `kotoyose-config`、skill の配線を扱う `kotoyose-skills`)。
-- [ ] 2.5.2　モデルの得意分野 (`models.<ref>.strengths`、種類ごとの 1〜5 の点数) を `list_agents` と Console の Models に出す。課題を解かせて採点するベンチマークは、この後に別に計画する。
-- [ ] 2.5.2　Chat の会話一覧を速くする。今は 1 ページ読むたびに全ターンを読み込んで Rust 側でまとめ、会話ごとにタイトルと設定を別に問い合わせている。Source / Mine / Automated の絞り込みもブラウザ側で行い、足りないと最大 5 ページを追加で読む。絞り込みと並べ替えとページ分けを SQL の WHERE / GROUP BY / LIMIT に移し、絞り込み条件を API に渡す。
+- [x] 2.5.2　Provider を削除すると、モデルの接続指定に残った名前で設定の検証が失敗する問題を直す。2.5.2 (2026-12-14) で対応。
+- [x] 2.5.2　子機の更新パッケージを、Host が自分と同じ版の GitHub Release から取得して配布する (手での配置を不要にする)。2.5.2 (2026-12-14) で対応。
+- [x] 2.5.2　同梱 skill を Claude Code の plugin と Sources の両方から入れられるようにする (`.claude-plugin/marketplace.json`、委譲の skill の公開、設定の全項目を扱う `kotoyose-config`、skill の配線を扱う `kotoyose-skills`)。
+- [x] 2.5.2　モデルの得意分野 (`models.<ref>.strengths`、種類ごとの 1〜5 の点数) を `list_agents` と Console の Models に出す。課題を解かせて採点するベンチマークは、この後に別に計画する。
+- [ ] 2.5.3　Chat の会話一覧を速くする。今は 1 ページ読むたびに全ターンを読み込んで Rust 側でまとめ、会話ごとにタイトルと設定を別に問い合わせている。Source / Mine / Automated の絞り込みもブラウザ側で行い、足りないと最大 5 ページを追加で読む。絞り込みと並べ替えとページ分けを SQL の WHERE / GROUP BY / LIMIT に移し、絞り込み条件を API に渡す。
 
 ### M0–M1　既存 Console 内で手触りを検証
 
