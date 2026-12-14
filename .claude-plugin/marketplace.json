@@ -12,7 +12,7 @@
       "name": "kotoyose-config-bundle",
       "source": "kotoyose-config-bundle",
       "description": "Kotoyose v2 の config.yml を安全に編集するための規約と仕様表。",
-      "version": "0.3.0",
+      "version": "0.4.0",
       "category": "development",
       "keywords": ["kotoyose", "config", "yaml"]
     },
@@ -20,7 +20,7 @@
       "name": "kotoyose-delegation-bundle",
       "source": "kotoyose-delegation-bundle",
       "description": "Kotoyose の MCP で、別の alias やチームの枠で組み立てた組み合わせに作業を委譲するための手順。",
-      "version": "0.1.0",
+      "version": "0.2.0",
       "category": "development",
       "keywords": ["kotoyose", "delegation", "mcp"]
     },

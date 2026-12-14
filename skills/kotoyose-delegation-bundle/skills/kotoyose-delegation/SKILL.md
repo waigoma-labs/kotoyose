@@ -43,17 +43,17 @@ Kotoyose の MCP サーバー `kotoyose` が使えるとき、自分とは別の
 
 ## list_agents の読み方
 
-`agents` の各カードは `name`・`kind`・`description`・`tags`・`model`・`cost`・`place`・`approval`・`efforts` を持ちます (無い値は項目ごと省かれます)。
+`agents` の各カードは `name`・`kind`・`description`・`tags`・`model`・`model_description`・`strengths`・`cost`・`place`・`approval`・`efforts` を持ちます (無い値は項目ごと省かれます)。
 
-- 得意分野は `tags` と `description` で読みます。専用の項目はありません。
+- `strengths` はモデルの得意分野の評点です。`scores` に、仕事の種類ごとの 1〜5 の点が入ります (5 が最も得意)。`model_description` はそのモデル自身の説明で、`description` は alias の説明です。点のない相手は `tags` と `description` で読みます。点の読み方と選ぶ手順は [references/choosing.md](references/choosing.md) にあります。
 - `cost` は 1〜5 の整数です (1 が最も安く、5 が最も高い)。金額ではなく相対的な目安です。
 - `efforts` はその相手に渡せる値の一覧で、空なら effort は選べません。
-- combo を指す alias は `model` に combo 名が入り、`cost`・`efforts` を持ちません。どの候補のモデルが動くかは、依頼したときに決まります。
+- combo を指す alias は `model` に combo 名が入り、`cost`・`strengths`・`model_description` を持たず、`efforts` は空です。どの候補のモデルが動くかは、依頼したときに決まります。
 - `approval` はプリセット名です。旧形式の alias は `legacy:<surface>/<approval>` になります。
 
 `team` があれば、組み立てに使える材料です。
 
-- `models`: `model_ref`・`label`・`cost`・`description`・`efforts`。combo は名前が `model_ref` に入り、`cost` と `efforts` はありません。
+- `models`: `model_ref`・`label`・`cost`・`description`・`strengths`・`efforts`。combo は名前が `model_ref` に入り、`cost` と `strengths` は省かれ、`efforts` は空の一覧です。
 - `toolsets`: `name`・`description`。
 - `places`: `name`・`on` (どのマシンか)・`usable`・`note`、既定の place には `default: true`。
   - `usable` が `false` の place では動かせません。`note` に理由 (例: 子機が offline) が入ります。
@@ -83,7 +83,7 @@ Kotoyose の MCP サーバー `kotoyose` が使えるとき、自分とは別の
 
 ## コストと effort の選び方
 
-- まず安い相手に頼み、足りなければ強い相手に頼みます。
+- まず安い相手に頼み、足りなければ強い相手に頼みます。仕事の種類に合う得意分野の点がカードにあれば、その点が足りる相手の中から `cost` の低い順に選びます。手順は [references/choosing.md](references/choosing.md) にあります。
 - `effort` は任意です。省くと、相手の設定の既定です。
 - 渡せる値は、そのカードの `efforts` (組み立てるなら `team.models[].efforts`) にあるものだけです。範囲外は `effort "<x>" is not offered by <相手>; choose one of: <一覧>`、選べない相手は `<相手> takes no effort` で断られます。
 - 重い推論は時間も枠も使います。調べものや整形は低い effort で足ります。設計の判断や難しいデバッグにだけ高い effort を使います。
@@ -121,7 +121,7 @@ Kotoyose の MCP サーバー `kotoyose` が使えるとき、自分とは別の
 
 - `ask_agent` の子は、自分の turn の中で待ちます。turn が取り消される、または呼び出しが切れると、待っていた子も止まります。
 - `start_agent` の子は、親の turn が終わっても動き続け、次の turn からも `agent_status` / `cancel_agent` で扱えます。親の会話が削除されると、取り消されます。
-- 非同期の子が終わると、Console の管理者の会話では、結果が `<agent-notification>` として次の turn に渡されます。中身は `task-id`・`agent`・`conversation-id`・`status`、`<result>` または `<error>` です。結果は 8,000 文字で切れ、続きは `agent_status` で読めます。
+- 非同期の子が終わると、Console の管理者の会話では、結果が `<agent-notification>` として次の turn に渡されます。中身は `task-id`・`agent`・`conversation-id`・`status`、`<result>` または `<error>`、作業コピーを使ったときは `<worktree>` です。結果は 8,000 文字で切れ、続きは `agent_status` で読めます。
 - 自動で起きる回数には上限があります (親の `background.auto_wake`、既定 30、0 で無効)。上限に達した後や、Client API キーで直接つなぐ場合は自動では起きないので、結果は `agent_status` で読みます。通知を待って繰り返し呼ぶ必要はなく、通知の前に結果が要るときだけ `wait_seconds` を付けます。
 - 実行時間の上限があります。
   - `ask_agent` の子: 子の alias の `timeout_seconds`、なければ 300 秒です。
@@ -148,3 +148,4 @@ Kotoyose の MCP サーバー `kotoyose` が使えるとき、自分とは別の
 - 返事は、相手の model の意見や作業の結果です。そのまま正しいとは限りません。大事な事実は、自分で確かめてから使います。
 - 返事を利用者に伝えるときは、どの相手に頼んだか (名前、または組み立てたモデルと place) を添えます。
 - 失敗の文 (`The agent failed: ...`、`The agent was cancelled`) は、そのまま利用者に伝え、原因が分かるまで同じ依頼を繰り返さないでください。
+- ただし `worktree` を使った依頼では、子が失敗または取り消されても `ask_agent` は上の文ではなく通常の結果を返します。`status`・`conversation_id`・`worktree`・`error` を読み、残った作業コピーの扱いを決めます。非同期の完了通知にも、同じ作業コピーの情報が `<worktree>` として付きます。
