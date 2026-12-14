@@ -64,14 +64,15 @@ impl AgentDriver for OpenAiDriver {
         match response.status().as_u16() {
             200..=299 => {}
             401 | 403 => return Err(RuntimeError::AuthenticationFailed),
+            402 => {
+                return Err(RuntimeError::CreditsExhausted {
+                    retry_after_secs: retry_after(&response),
+                });
+            }
             429 => {
                 return Err(RuntimeError::RateLimited {
                     message: "HTTP 429".into(),
-                    retry_after_secs: response
-                        .headers()
-                        .get("retry-after")
-                        .and_then(|h| h.to_str().ok())
-                        .and_then(|s| s.parse().ok()),
+                    retry_after_secs: retry_after(&response),
                 });
             }
             code => return Err(RuntimeError::ProviderError(format!("HTTP {code}"))),
@@ -146,6 +147,13 @@ impl AgentDriver for OpenAiDriver {
             }
         }))
     }
+}
+fn retry_after(response: &reqwest::Response) -> Option<u64> {
+    response
+        .headers()
+        .get("retry-after")
+        .and_then(|h| h.to_str().ok())
+        .and_then(|s| s.parse().ok())
 }
 fn http_error(error: reqwest::Error) -> RuntimeError {
     if error.is_timeout() {

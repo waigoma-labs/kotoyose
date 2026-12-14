@@ -593,9 +593,9 @@ fn assistant_auth_error(value: &serde_json::Value) -> Option<RuntimeError> {
         return None;
     }
     match RuntimeError::classify_provider(value) {
-        error @ (RuntimeError::RateLimited { .. } | RuntimeError::AuthenticationFailed) => {
-            Some(error)
-        }
+        error @ (RuntimeError::RateLimited { .. }
+        | RuntimeError::CreditsExhausted { .. }
+        | RuntimeError::AuthenticationFailed) => Some(error),
         _ if auth_text => Some(RuntimeError::AuthenticationFailed),
         _ => None,
     }

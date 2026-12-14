@@ -78,7 +78,10 @@ impl JsonProcess {
                 let context = crate::redact::redact(&String::from_utf8_lossy(&tail), &self.secrets);
                 tracing::warn!(stderr = %context, "process exited unexpectedly");
                 let classified = RuntimeError::classify_provider(&json!({"message":context}));
-                if matches!(classified, RuntimeError::RateLimited { .. }) {
+                if matches!(
+                    classified,
+                    RuntimeError::RateLimited { .. } | RuntimeError::CreditsExhausted { .. }
+                ) {
                     return Err(classified);
                 }
                 return Err(RuntimeError::ProcessFailed(
@@ -146,7 +149,9 @@ pub(super) fn response(v: &Value) -> Result<Value, RuntimeError> {
         let classified = RuntimeError::classify_provider(e);
         if matches!(
             classified,
-            RuntimeError::RateLimited { .. } | RuntimeError::AuthenticationFailed
+            RuntimeError::RateLimited { .. }
+                | RuntimeError::CreditsExhausted { .. }
+                | RuntimeError::AuthenticationFailed
         ) {
             return Err(classified);
         }
