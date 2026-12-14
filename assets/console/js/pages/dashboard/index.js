@@ -1,7 +1,8 @@
 // Dashboard: what needs attention, and the latest requests. Uses only the existing admin reads.
 
 import { cliVersionLabel, providerOf, providerPanels } from "../../components/provider-badges.js";
-import { findModel, modelLabel, splitCooldownKey } from "../../components/model-label.js";
+import { findModel, modelLabel } from "../../components/model-label.js";
+import { cooldownSource, parseCooldownKey } from "../../components/cooldown-key.js";
 import { api, encodeSegment } from "../../core/api.js";
 import { anyChecking, connectionPoller } from "../../core/connection-poll.js";
 import { setNavCount } from "../../components/nav.js";
@@ -42,12 +43,15 @@ export function attentionItems(config, pools, connections = [], catalog = null) 
   }
   for (const [name, runtime] of Object.entries(pools.pools || {})) {
     if (runtime.cooldown_until && Date.parse(runtime.cooldown_until) > Date.now()) {
-      const [connection, ref] = splitCooldownKey(name);
-      const label = modelLabel(findModel(catalog, ref) || { model_ref: ref });
+      const parsed = parseCooldownKey(name);
+      const label = parsed.model === null ? "All models" : modelLabel(findModel(catalog, parsed.model) || { model_ref: parsed.model });
+      const conn = (connections || []).find((item) => item.id === parsed.connection);
+      const action = parsed.model !== null ? { label: "Open model", href: `#/models/${encodeSegment(parsed.model)}` }
+        : conn ? { label: "Open connection", href: connectionHash(conn.id, connectionProviderId(conn, config)) } : undefined;
       items.push({
-        tone: "warning", title: `${[connection, label].filter(Boolean).join(" · ")} cooling down`,
+        tone: "warning", title: `${[cooldownSource(parsed), label].filter(Boolean).join(" · ")} cooling down`,
         detail: [runtime.last_error, `Until ${timeLabel(runtime.cooldown_until)}`],
-        action: { label: "Open model", href: `#/models/${encodeSegment(ref)}` },
+        action,
       });
     }
   }
