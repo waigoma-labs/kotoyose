@@ -224,12 +224,23 @@ export const api = {
   },
   interaction: (id) => request("GET", `/admin/interactions/${enc(id)}`),
   interactionEvents: (id, afterSeq = -1) => request("GET", `/admin/interactions/${enc(id)}/events?after_seq=${Number(afterSeq)}`),
-  sessions: (limit = 100, offset = 0, { includeSubagents = false, q = "" } = {}) => {
+  sessions: (limit = 100, offset = 0, {
+    includeSubagents = false, q = "", kind = "all", source = "all", autoOwners = [], autoAliases = [],
+  } = {}) => {
     const params = new URLSearchParams({ limit: String(Number(limit)), offset: String(Number(offset)) });
     if (includeSubagents) params.set("include_subagents", "true");
     if (q && q.trim()) params.set("q", q.trim());
+    if (kind && kind !== "all") params.set("kind", kind);
+    if (source && source !== "all") params.set("source", source);
+    // The rules only change the Mine/Automated split, so All never carries them.
+    if (kind === "mine" || kind === "auto") {
+      if (autoOwners?.length) params.set("auto_owners", autoOwners.join(","));
+      if (autoAliases?.length) params.set("auto_aliases", autoAliases.join(","));
+    }
     return request("GET", `/admin/sessions?${params.toString()}`);
   },
+  sessionFacets: ({ includeSubagents = false } = {}) =>
+    request("GET", `/admin/session-facets${includeSubagents ? "?include_subagents=true" : ""}`),
   setSessionTitle: (conversationKey, title) => request("PUT", "/admin/sessions/title", { conversation_key: conversationKey, title }),
   putSessionSettings: (body) => request("PUT", "/admin/sessions/settings", body),
   deleteSession: (conversationKey) => request("DELETE", `/admin/sessions/${enc(conversationKey)}`),

@@ -22,15 +22,34 @@ function choices(counts, saved) {
   return names.map((name) => ({ name, count: counts.get(name) ?? 0, checked: saved.includes(name) }));
 }
 
+// Late facets update the group in place: counts change without touching the boxes, and the boxes are only
+// rebuilt when a name is new, keeping what the owner already ticked and the focused box.
 function checkGroup(label, entries, hint) {
-  const boxes = entries.map(({ name, count, checked }) => {
-    const input = el("input", { type: "checkbox", value: name, checked });
-    input.checked = checked;
-    return { input, row: el("label", { class: "chat-preferences-choice" }, input, el("span", {}, `${name} (${count})`)) };
-  });
-  const node = el("div", { class: "chat-preferences-group", role: "group", "aria-label": label },
-    boxes.length ? boxes.map(({ row }) => row) : el("p", { class: "hint" }, hint));
-  return { node, values: () => boxes.filter(({ input }) => input.checked).map(({ input }) => input.value) };
+  let boxes = [];
+  const node = el("div", { class: "chat-preferences-group", role: "group", "aria-label": label });
+  const build = (list) => {
+    const state = new Map(boxes.map(({ input }) => [input.value, input.checked]));
+    const focused = boxes.find(({ input }) => input === document.activeElement)?.input.value;
+    boxes = list.map(({ name, count, checked }) => {
+      const on = state.has(name) ? state.get(name) : checked;
+      const input = el("input", { type: "checkbox", value: name, checked: on });
+      input.checked = on;
+      const text = el("span", {}, `${name} (${count})`);
+      return { input, text, row: el("label", { class: "chat-preferences-choice" }, input, text) };
+    });
+    node.replaceChildren(...(boxes.length ? boxes.map(({ row }) => row) : [el("p", { class: "hint" }, hint)]));
+    if (focused) boxes.find(({ input }) => input.value === focused)?.input.focus();
+  };
+  build(entries);
+  return {
+    node,
+    values: () => boxes.filter(({ input }) => input.checked).map(({ input }) => input.value),
+    update(list) {
+      const same = list.length === boxes.length && list.every(({ name }, i) => boxes[i].input.value === name);
+      if (!same) return build(list);
+      list.forEach(({ name, count }, i) => { boxes[i].text.textContent = `${name} (${count})`; });
+    },
+  };
 }
 
 /**
@@ -38,17 +57,23 @@ function checkGroup(label, entries, hint) {
  * `section: "history"` scrolls the sheet to History (the filter menu's "Choose automated runs…" opens it there).
  */
 export function openChatPreferencesDialog(root, {
-  sessions = [], catalog, rules, sendKey = SEND_KEY.AUTO, defaultAlias = null, onSave, trigger, section = null,
+  sessions = [], facets, catalog, rules, sendKey = SEND_KEY.AUTO, defaultAlias = null, onSave, onClose, trigger, section = null,
 }) {
-  const owners = tally(sessions.flatMap((item) => Array.isArray(item.owners) ? item.owners : [])
-    .filter((owner) => owner !== CONSOLE_OWNER));
-  // The model rule only applies to conversations with no owner, so only those are counted.
-  const models = tally(sessions.filter((item) => Array.isArray(item.owners) && item.owners.length === 0)
-    .map((item) => item.model));
-  const autoOwners = checkGroup("Sources", choices(owners, rules?.autoOwners ?? []),
-    "No other sources in the loaded conversations.");
-  const autoAliases = checkGroup("Models without a source", choices(models, rules?.autoAliases ?? []),
-    "No models in the loaded conversations.");
+  // Facets cover the whole history; without them (not arrived or failed) the loaded rows are tallied instead.
+  const fromFacets = (entries) => new Map((entries ?? []).map(({ name, count }) => [name, count]));
+  const countsFor = (source) => {
+    const owners = source ? fromFacets(source.owners)
+      : tally(sessions.flatMap((item) => Array.isArray(item.owners) ? item.owners : []));
+    owners.delete(CONSOLE_OWNER);
+    // The model rule only applies to conversations with no owner, so only those are counted.
+    const models = source ? fromFacets(source.models)
+      : tally(sessions.filter((item) => Array.isArray(item.owners) && item.owners.length === 0).map((item) => item.model));
+    return { owners, models };
+  };
+  const initial = countsFor(facets);
+  const autoOwners = checkGroup("Sources", choices(initial.owners, rules?.autoOwners ?? []), "No other sources yet.");
+  const autoAliases = checkGroup("Models without a source", choices(initial.models, rules?.autoAliases ?? []),
+    "No models without a source yet.");
   const labelFields = el("input", {
     class: "input", "aria-label": "Name automated chats by", placeholder: "edition_label", value: (rules?.labelFields ?? []).join(", "),
   });
@@ -99,12 +124,20 @@ export function openChatPreferencesDialog(root, {
       panel.close();
     },
   }, dialogBody(newChats, typing, history), dialogActions({ save, cancel }));
-  const panel = dialog("Chat settings", trigger, form, { className: "chat-settings-dialog" });
+  const panel = dialog("Chat settings", trigger, form, { className: "chat-settings-dialog", onClose });
   panel.open(root);
   if (section === "history") {
     // showModal focused the first field; move to History's own so Tab continues from there.
     history.scrollIntoView?.({ block: "start" });
     history.querySelector("input")?.focus();
   }
-  return panel.close;
+  const close = () => panel.close();
+  close.setFacets = (late) => {
+    const counts = countsFor(late);
+    // Saved rules and anything ticked meanwhile stay listed even when the history has none of them.
+    const keep = (saved, group) => [...new Set([...(saved ?? []), ...group.values()])];
+    autoOwners.update(choices(counts.owners, keep(rules?.autoOwners, autoOwners)));
+    autoAliases.update(choices(counts.models, keep(rules?.autoAliases, autoAliases)));
+  };
+  return close;
 }
