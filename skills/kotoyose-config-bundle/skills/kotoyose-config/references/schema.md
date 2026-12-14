@@ -10,7 +10,7 @@
 | `version` | `2` | 必須 |
 | `connections` | 名前 -> connection | driver、認証、実行先、データ利用方針 |
 | `aliases` | 名前 -> alias | モデル、実行場所、権限、参照する部品。キーが呼び出し名になる。平たい形か `compose` の形 |
-| `models` | `<provider>/<model>` -> 上書き | label・description・effort・efforts・context window・cost・price・connections の上書き (2.2)。モデルの指し方は 3a |
+| `models` | `<provider>/<model>` -> 上書き | label・description・effort・efforts・context window・cost・price・connections・strengths の上書き (2.2。`strengths` は 2.5.2)。モデルの指し方は 3a |
 | `toolsets` | 名前 -> toolset | prompt・MCP・skill・委譲先・承認プリセットの既定値 (2.2) |
 | `places` | 名前 -> place | 機械・隔離・cwd・許可ルート (2.2) |
 | `pools` | 名前 -> combo | モデルの控えの並び (画面では Combos)。alias の `compose.model` に名前を書いて使う |
@@ -168,7 +168,7 @@ compose の alias はメモリ上で平たい alias に展開され、保存時�
 | | `cost` | 1〜5 の整数 | 委譲先を選ぶ相対的な目安 (`list_agents` に出る。1 が最も安く 5 が最も高い)。`low` (1)・`medium` (3)・`high` (5) も読めるが、保存時は数値になる。範囲外は拒否。省略時は `price` (なければ同梱の価格表) の `output` から段階を決め、価格もなければ同梱カタログの値 |
 | | `price` | `{input, output}` | API 価格 (USD / 100 万 token)。どちらも有限で 0 以上。省略時は同梱の価格表 |
 | | `connections` | `connections` の名前の一覧 | 優先順。すべて同じ driver。同じ provider の接続が place の機械に複数あるときは必須 |
-| | `strengths` | `{scores, measured_at?, measured_by?, samples?}` | 得意分野の評点。`list_agents` のカードに出る。省略可で、省略しても動作は変わらない。未知のキーは拒否 |
+| | `strengths` (2.5.2) | `{scores, measured_at?, measured_by?, samples?}` | 得意分野の評点。2.5.2 より前のサーバーは未知のキーとして拒否する。`list_agents` のカードに出る。省略可で、省略しても動作は変わらない。未知のキーは拒否 |
 | | `scores` (`strengths` の中) | カテゴリ名 -> 1〜5 の整数 | 必須で 1 つ以上。カテゴリ名は slug。標準は `implementation`・`review`・`research`・`ui`。範囲外・不正な名前は拒否 |
 | | `measured_at` (`strengths` の中) | RFC 3339 の日時 | 任意。形だけを検証する (例: `2026-12-01T00:00:00Z`)。90 日より古い評点は弱い根拠として読むのが慣例で、サーバーは強制しない |
 | | `measured_by` (`strengths` の中) | 文字列 | 任意の自由な文字列。空は拒否。慣例は `manual` と `suite:<名前>` |
@@ -274,7 +274,7 @@ prompts:
     path: docs/example-prompt.md
 skills:
   hello-kotoyose:
-    path: skills/example-bundle/skills/hello-kotoyose/SKILL.md
+    path: skills/example-bundle/skills/hello-kotoyose
 ```
 
 | キー | 型 | 備考 |
@@ -284,7 +284,7 @@ skills:
 
 本文はリクエストのたびに読みます。読めない場合、その実行は失敗します。
 skill の `path` はファイルか、`SKILL.md` を含むディレクトリを指定します。
-frontmatter を含むファイル全体を渡します。
+渡し方は `skills_mode` に従います。`inline` は `SKILL.md` の全文 (frontmatter を含む) を、既定の `index` は名前・説明・`SKILL.md` のパスだけを渡します。
 
 ## 8. settings
 

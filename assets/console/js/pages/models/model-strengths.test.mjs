@@ -56,4 +56,6 @@ test("the measurement line shows the stored date, tolerates odd timestamps and f
 test("the measurement line tells scores without a record from no scores at all", () => {
   assert.equal(measurementText({ scores: { ui: 1 } }, NOW), "No measurement recorded.");
   assert.equal(measurementText(null, NOW), "Not measured.");
+  assert.equal(measurementText({ scores: { ui: 1 }, measured_by: "manual" }, NOW), "Source: manual");
+  assert.equal(measurementText({ scores: { ui: 1 }, measured_by: "manual", samples: 3 }, NOW), "Source: manual · 3 tasks");
 });

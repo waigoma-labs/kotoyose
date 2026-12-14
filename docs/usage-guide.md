@@ -570,7 +570,7 @@ toolsets:
 
 モデルの `cost` (`models:` の上書きか同梱カタログの値。1〜5) は、`list_agents` の `agents[].cost` と `team.models[].cost` に出る相対的な目安です。金額ではありません。
 
-**モデルの得意分野 (`strengths`)**
+**モデルの得意分野 (`strengths`、2.5.2)**
 
 `models.<参照>.strengths` に、モデルの得意分野を評点で書けます。`list_agents` が、委譲先を選ぶ材料として返します。
 
@@ -581,7 +581,7 @@ models:
     strengths:
       scores: {implementation: 4, review: 4, research: 3}
       measured_at: "2026-12-01T00:00:00Z"
-      measured_by: manual
+      measured_by: suite:example
       samples: 20
 ```
 
