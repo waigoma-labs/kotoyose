@@ -384,6 +384,31 @@ v=read();assert v['method']=='session/prompt';reply(v,{'stopReason':'end_turn'})
     );
 }
 
+/// agent が `<model>-<effort>` の ID だけを出すとき、base の model と effort はその ID で選ぶ。
+#[tokio::test]
+async fn base_model_and_effort_select_the_suffixed_id_the_agent_advertises() {
+    let dir = tempfile::tempdir().unwrap();
+    let binary = script(
+        dir.path(),
+        r#"
+v=read();reply(v,{'protocolVersion':1})
+v=read();reply(v,{'sessionId':'s','models':{'availableModels':[{'modelId':'test-model-low','name':'T Low'},{'modelId':'test-model-high','name':'T High'}],'currentModelId':'test-model-low'}})
+v=read();assert v['method']=='session/set_model' and v['params']['modelId']=='test-model-high';reply(v,{})
+v=read();assert v['method']=='session/prompt';reply(v,{'stopReason':'end_turn'})
+"#,
+    );
+    let mut req = request();
+    req.reasoning_effort = Some("high".into());
+    success(
+        &collect(
+            AcpDriver::new(vec![binary]).run_turn(req).await.unwrap(),
+            None,
+        )
+        .await,
+        Some("s"),
+    );
+}
+
 /// 旧来の alias や client の要求が持つ effort は、agent が受け付けなくても turn を失敗させない。
 #[tokio::test]
 async fn effort_the_agent_does_not_offer_is_ignored() {

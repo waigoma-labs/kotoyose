@@ -212,11 +212,17 @@ pub fn available_models(
             add(provider, &model.id, ModelSource::Agent);
         }
     }
-    for (provider, listing) in &config.cli_models {
-        for seen in &listing.seen {
-            // 同梱の項目の effort 付き別名は、その項目に畳む (別のモデルとして並べない)。
-            if !folded_into_bundled(provider, &seen.id) {
-                add(provider, &seen.id, ModelSource::Cli);
+    for provider in config.cli_models.keys() {
+        let groups = cli_groups(config, provider);
+        for seen in &config.cli_models[provider].seen {
+            // effort 違いの ID は base の 1 件にまとめ、接尾辞付きは別のモデルとして並べない。
+            // 同梱の項目の effort 付き別名も、その項目に畳む。
+            match crate::cli_models::split_effort(&seen.id) {
+                Some((base, _)) if groups.iter().any(|group| group.base == base) => {
+                    add(provider, base, ModelSource::Cli);
+                }
+                _ if folded_into_bundled(provider, &seen.id) => {}
+                _ => add(provider, &seen.id, ModelSource::Cli),
             }
         }
     }
@@ -229,6 +235,7 @@ pub fn available_models(
         .into_iter()
         .filter(|((provider, model), sources)| {
             !folded_into_discovered(config, provider, model, sources)
+                && !folded_into_cli_group(config, provider, model, sources)
         })
         .filter(|((provider, model), _)| {
             connected.contains(provider.as_str())
@@ -359,6 +366,72 @@ fn display_order(left: &AvailableModel, right: &AvailableModel) -> Ordering {
         .then_with(|| left.model.cmp(&right.model))
 }
 
+/// provider の CLI 一覧から、effort 違いをまとめた model。base が同梱・`models:`・agent の報告に
+/// あるものは、接尾辞付きが 1 種類だけでもまとめる。
+pub(crate) fn cli_groups(
+    config: &ConfigV2,
+    provider: &str,
+) -> Vec<crate::cli_models::VariantGroup> {
+    let provider = normalize_provider(provider);
+    let Some(listing) = config.cli_models.get(provider) else {
+        return Vec::new();
+    };
+    let known = |base: &str| {
+        bundled_catalog()
+            .iter()
+            .any(|entry| normalize_provider(&entry.provider) == provider && entry.model == base)
+            || config.models.keys().any(|key| {
+                ModelRef::parse(key).is_ok_and(|parsed| {
+                    normalize_provider(&parsed.provider) == provider && parsed.model == base
+                })
+            })
+            || config
+                .discovered
+                .iter()
+                .filter(|(name, _)| normalize_provider(name) == provider)
+                .any(|(_, models)| models.iter().any(|found| found.id == base))
+    };
+    let all: Vec<_> = listing
+        .seen
+        .iter()
+        .map(|seen| crate::cli_models::CliModel {
+            id: seen.id.clone(),
+            label: seen.label.clone(),
+        })
+        .collect();
+    crate::cli_models::group_variants(&all, &known)
+}
+
+/// 同梱・上書きだけの `<base>-<effort>` の行が、CLI のまとめた base に畳まれているか (実行には使える)。
+fn folded_into_cli_group(
+    config: &ConfigV2,
+    provider: &str,
+    model: &str,
+    sources: &BTreeSet<ModelSource>,
+) -> bool {
+    if sources
+        .iter()
+        .any(|source| !matches!(source, ModelSource::Bundled | ModelSource::Config))
+    {
+        return false;
+    }
+    let Some((base, effort)) = crate::cli_models::split_effort(model) else {
+        return false;
+    };
+    cli_groups(config, provider)
+        .iter()
+        .any(|group| group.base == base && group.efforts.iter().any(|found| found == effort))
+}
+
+/// CLI の一覧が示す、model ごとの effort。まとめた base だけが持つ。
+pub(crate) fn cli_efforts(config: &ConfigV2, model: &ModelRef) -> Option<Vec<String>> {
+    cli_groups(config, &model.provider)
+        .into_iter()
+        .find(|group| group.base == model.model)
+        .map(|group| group.efforts)
+        .filter(|efforts| !efforts.is_empty())
+}
+
 /// CLI が報告した `id` が、同梱の項目 (完全一致、または effort 付きの別名) に当たるか。
 fn folded_into_bundled(provider: &str, id: &str) -> bool {
     let provider = normalize_provider(provider);
@@ -426,14 +499,20 @@ pub(crate) fn model_label(config: &ConfigV2, model: &ModelRef) -> String {
 
 /// CLI の一覧が付けた表示名。
 fn cli_label(config: &ConfigV2, model: &ModelRef) -> Option<String> {
+    let provider = normalize_provider(&model.provider);
     config
         .cli_models
-        .get(normalize_provider(&model.provider))?
+        .get(provider)?
         .seen
         .iter()
-        .find(|seen| seen.id == model.model)?
-        .label
-        .clone()
+        .find(|seen| seen.id == model.model)
+        .and_then(|seen| seen.label.clone())
+        .or_else(|| {
+            cli_groups(config, provider)
+                .into_iter()
+                .find(|group| group.base == model.model)
+                .and_then(|group| group.label)
+        })
 }
 
 /// alias の model 参照 (compose はその指定、flat は接続の provider と model から作る)。

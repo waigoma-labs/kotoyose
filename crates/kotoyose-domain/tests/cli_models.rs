@@ -213,3 +213,52 @@ fn aliases_that_reference_an_unsupported_model_still_load_and_validate() {
     assert!(config.validate().is_ok());
     assert!(config.aliases.contains_key("fast"));
 }
+
+const AGY: &str = "Fetching available models...\ngemini-4-hydrogen-high\tGemini 4 Hydrogen (High)\ngemini-4-hydrogen-xhigh\tGemini 4 Hydrogen (XHigh)\ngemini-4-hydrogen-low\tGemini 4 Hydrogen (Low)\ngemini-4-neon-high\tGemini 4 Neon (High)\ngemini-4-neon-low\tGemini 4 Neon (Low)\nclaude-opus-5-5-low\tClaude Opus 5.5 (Low)\nclaude-opus-5-5-high\tClaude Opus 5.5 (High)\ngemini-pro-orchestrator\tOrchestrator (Carbon)\n";
+
+#[test]
+fn effort_suffixed_antigravity_ids_collapse_into_one_base_row_with_the_found_efforts() {
+    let mut config = config();
+    config
+        .cli_models
+        .insert("antigravity".into(), listing(parse_tab_list(AGY), "t1"));
+    let models = list(&config);
+    let opus = find(&models, "antigravity/claude-opus-5-5").expect("synthesized base");
+    assert_eq!(opus.efforts, ["low", "high"]);
+    assert_eq!(opus.label, "Claude Opus 5.5");
+    assert_eq!(opus.sources, [ModelSource::Cli]);
+    assert!(opus.supported);
+    assert_eq!(
+        find(&models, "antigravity/gemini-4-neon").unwrap().efforts,
+        ["low", "high"]
+    );
+    // 接尾辞付きの ID は行にも選択肢にも出ない。
+    for hidden in [
+        "claude-opus-5-5-low",
+        "claude-opus-5-5-high",
+        "gemini-4-neon-high",
+        "gemini-4-neon-low",
+    ] {
+        assert!(
+            find(&models, &format!("antigravity/{hidden}")).is_none(),
+            "{hidden}"
+        );
+    }
+    // 同梱の `gemini-4-hydrogen-high` 自身が接尾辞付きなので、base の行に畳む (実行では使える)。
+    let hydrogen = find(&models, "antigravity/gemini-4-hydrogen").unwrap();
+    assert_eq!(hydrogen.efforts, ["low", "high", "xhigh"]);
+    assert!(find(&models, "antigravity/gemini-4-hydrogen-high").is_none());
+    // effort の無い ID はそのまま。
+    assert!(find(&models, "antigravity/gemini-pro-orchestrator").is_some());
+}
+
+#[test]
+fn a_bundled_base_takes_its_efforts_from_the_cli_list() {
+    let mut config = config();
+    config
+        .cli_models
+        .insert("cursor".into(), listing(parse_cursor_list(CURSOR), "t1"));
+    let grok = find(&list(&config), "cursor/grok-4.7").unwrap().clone();
+    // `-low` と `-high-fast` が見つかった。`-fast` は effort に数えない。
+    assert_eq!(grok.efforts, ["low", "high"]);
+}
