@@ -68,6 +68,8 @@ presets:
     secret_hint: nvidia-key
     docs: https://docs.api.nvidia.com/nim/reference/llm-apis
     note: "Free for NVIDIA Developer Program members, for research, development and testing only (production needs NVIDIA AI Enterprise). Limits are per model and not published."
+    # /models には embedding・安全性判定・翻訳などチャットに使えないものも並ぶ。
+    exclude_models: [embed, safety, guard, detector, pii, translate, clip, calibration, decider, starcoder]
   - id: sakura
     label: Sakura AI Engine
     driver: openai
