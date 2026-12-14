@@ -9,6 +9,7 @@ use semver::Version;
 use crate::{
     archive::extract_tar_gz,
     bundle::{Bundle, LayoutHint, interpret},
+    check::CheckMemo,
     error::{SourceError, Token},
     github,
     http::SourceHttp,
@@ -68,7 +69,7 @@ impl SourceClient {
         token: Option<&Token>,
         local: &dyn LocalReader,
     ) -> Result<(Catalog, Pin), SourceError> {
-        self.read_catalog(at, None, token, local)
+        self.read_catalog(at, None, token, local, None)
             .await
             .map_err(|err| err.redacted(token))
     }
@@ -79,22 +80,24 @@ impl SourceClient {
         pinned: Option<&Pin>,
         token: Option<&Token>,
         local: &dyn LocalReader,
+        memo: Option<&CheckMemo>,
     ) -> Result<(Catalog, Pin), SourceError> {
         match at {
             CatalogLocation::Github(spec) => {
                 spec.validate()?;
-                let pin = match pinned {
-                    Some(pin @ Pin::Github { .. }) => pin.clone(),
-                    Some(_) => return Err(SourceError::Mismatch),
-                    None => github::resolve(&self.http, spec, token).await?,
-                };
-                let sha = github_sha(&pin)?;
-                let path = match spec.path.as_deref() {
-                    Some(base) => format!("{}/{CATALOG_PATH}", base.trim_end_matches('/')),
-                    None => CATALOG_PATH.into(),
-                };
-                let bytes = github::raw_file(&self.http, &spec.repo, sha, &path, token).await?;
-                Ok((parse_catalog(&bytes)?, pin))
+                // 固定済みでない読み取りだけを、同じ束の中で共有する。
+                if let (None, Some(memo)) = (pinned, memo) {
+                    return memo
+                        .catalog(
+                            &spec.repo,
+                            spec.path.as_deref(),
+                            spec.reference.as_deref(),
+                            token,
+                            self.read_github_catalog(spec, None, token, Some(memo)),
+                        )
+                        .await;
+                }
+                self.read_github_catalog(spec, pinned, token, memo).await
             }
             CatalogLocation::Local(spec) => {
                 SourceSpec::Local(spec.clone()).validate()?;
@@ -112,6 +115,27 @@ impl SourceClient {
                 Ok((parse_catalog(bytes)?, pin))
             }
         }
+    }
+
+    async fn read_github_catalog(
+        &self,
+        spec: &GithubSpec,
+        pinned: Option<&Pin>,
+        token: Option<&Token>,
+        memo: Option<&CheckMemo>,
+    ) -> Result<(Catalog, Pin), SourceError> {
+        let pin = match pinned {
+            Some(pin @ Pin::Github { .. }) => pin.clone(),
+            Some(_) => return Err(SourceError::Mismatch),
+            None => github::resolve_with(&self.http, spec, token, memo).await?,
+        };
+        let sha = github_sha(&pin)?;
+        let path = match spec.path.as_deref() {
+            Some(base) => format!("{}/{CATALOG_PATH}", base.trim_end_matches('/')),
+            None => CATALOG_PATH.into(),
+        };
+        let bytes = github::raw_file(&self.http, &spec.repo, sha, &path, token).await?;
+        Ok((parse_catalog(&bytes)?, pin))
     }
 
     /// 取得元を検証し、カタログを含めてプレビュー対象の版を固定する。
@@ -135,7 +159,9 @@ impl SourceClient {
         origin.validate()?;
         let (concrete, catalog_pin) = match origin {
             SourceSpec::Marketplace(spec) => {
-                let (catalog, pin) = self.read_catalog(&spec.catalog, None, token, local).await?;
+                let (catalog, pin) = self
+                    .read_catalog(&spec.catalog, None, token, local, None)
+                    .await?;
                 (
                     concrete_spec(&spec.catalog, &pin, find_plugin(&catalog, spec)?)?,
                     Some(pin),
@@ -201,7 +227,7 @@ impl SourceClient {
             SourceSpec::Marketplace(spec) => {
                 let pin = resolved.catalog_pin.as_ref().ok_or(SourceError::Mismatch)?;
                 let (catalog, _) = self
-                    .read_catalog(&spec.catalog, Some(pin), token, local)
+                    .read_catalog(&spec.catalog, Some(pin), token, local, None)
                     .await?;
                 let plugin = find_plugin(&catalog, spec).map_err(|_| SourceError::Mismatch)?;
                 if concrete_spec(&spec.catalog, pin, plugin)? != resolved.concrete {
@@ -279,7 +305,19 @@ impl SourceClient {
         token: Option<&Token>,
         local: &dyn LocalReader,
     ) -> UpdateState {
-        self.check_inner(record, token, local)
+        self.check_with(record, token, local, &CheckMemo::new())
+            .await
+    }
+
+    /// `check` と同じだが、同じ束の確認で GitHub の読み取りをメモで共有する。
+    pub async fn check_with(
+        &self,
+        record: &SourceRecord,
+        token: Option<&Token>,
+        local: &dyn LocalReader,
+        memo: &CheckMemo,
+    ) -> UpdateState {
+        self.check_inner(record, token, local, memo)
             .await
             .unwrap_or_else(|err| UpdateState::Unknown {
                 reason: err.redacted(token).to_string(),
@@ -291,6 +329,7 @@ impl SourceClient {
         record: &SourceRecord,
         token: Option<&Token>,
         local: &dyn LocalReader,
+        memo: &CheckMemo,
     ) -> Result<UpdateState, SourceError> {
         record.origin.validate()?;
         match &record.provenance {
@@ -311,12 +350,14 @@ impl SourceClient {
             },
             Provenance::Imported { resolved, .. } => {
                 if let SourceSpec::Marketplace(spec) = &record.origin {
-                    return self.check_marketplace(spec, resolved, token, local).await;
+                    return self
+                        .check_marketplace(spec, resolved, token, local, memo)
+                        .await;
                 }
                 if record.origin.identity() != resolved.concrete.identity() {
                     return Err(SourceError::Mismatch);
                 }
-                self.check_concrete(&resolved.concrete, &resolved.pin, token, local)
+                self.check_concrete(&resolved.concrete, &resolved.pin, token, local, memo)
                     .await
             }
         }
@@ -328,8 +369,11 @@ impl SourceClient {
         resolved: &Resolved,
         token: Option<&Token>,
         local: &dyn LocalReader,
+        memo: &CheckMemo,
     ) -> Result<UpdateState, SourceError> {
-        let (catalog, head) = self.read_catalog(&spec.catalog, None, token, local).await?;
+        let (catalog, head) = self
+            .read_catalog(&spec.catalog, None, token, local, Some(memo))
+            .await?;
         let plugin = find_plugin(&catalog, spec)?;
         let pinned = resolved.catalog_pin.as_ref().ok_or(SourceError::Mismatch)?;
         // 相対 GitHub ソースでは、カタログの SHA の変化を取得先の変更と区別する。
@@ -341,9 +385,11 @@ impl SourceClient {
             });
         }
         if let (PluginSource::Relative(_), SourceSpec::Github(_)) = (&plugin.source, &concrete) {
-            return self.check_concrete(&concrete, pinned, token, local).await;
+            return self
+                .check_concrete(&concrete, pinned, token, local, memo)
+                .await;
         }
-        self.check_concrete(&concrete, &resolved.pin, token, local)
+        self.check_concrete(&concrete, &resolved.pin, token, local, memo)
             .await
     }
 
@@ -353,11 +399,12 @@ impl SourceClient {
         pin: &Pin,
         token: Option<&Token>,
         local: &dyn LocalReader,
+        memo: &CheckMemo,
     ) -> Result<UpdateState, SourceError> {
         concrete.validate()?;
         match (concrete, pin) {
             (SourceSpec::Github(spec), Pin::Github { .. }) => {
-                github::check(&self.http, spec, pin, token).await
+                github::check_with(&self.http, spec, pin, token, Some(memo)).await
             }
             (
                 SourceSpec::Npm(spec),

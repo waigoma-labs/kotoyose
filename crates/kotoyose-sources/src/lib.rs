@@ -3,6 +3,7 @@
 mod accounting;
 pub mod archive;
 pub mod bundle;
+pub mod check;
 pub mod error;
 pub mod github;
 pub mod http;

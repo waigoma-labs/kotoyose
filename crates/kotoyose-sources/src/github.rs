@@ -6,6 +6,7 @@ use serde::{Deserialize, de::DeserializeOwned};
 use url::Url;
 
 use crate::{
+    check::CheckMemo,
     error::{SourceError, Token},
     http::SourceHttp,
     model::{GithubSpec, GithubTracking, Pin, UpdateState, validate_repo},
@@ -23,8 +24,18 @@ pub async fn resolve(
     spec: &GithubSpec,
     token: Option<&Token>,
 ) -> Result<Pin, SourceError> {
+    resolve_with(http, spec, token, None).await
+}
+
+/// `resolve` と同じだが、メモがあれば既定ブランチとブランチの先頭を共有する。
+pub(crate) async fn resolve_with(
+    http: &SourceHttp,
+    spec: &GithubSpec,
+    token: Option<&Token>,
+    memo: Option<&CheckMemo>,
+) -> Result<Pin, SourceError> {
     spec.validate()?;
-    let api = Repository::new(http, &spec.repo, token)?;
+    let api = Repository::new(http, &spec.repo, token)?.memoized(memo);
     let (sha, tracking) = match spec.reference.as_deref() {
         None => {
             let name = api.default_branch().await?;
@@ -89,11 +100,22 @@ pub async fn check(
     pin: &Pin,
     token: Option<&Token>,
 ) -> Result<UpdateState, SourceError> {
+    check_with(http, spec, pin, token, None).await
+}
+
+/// `check` と同じだが、メモがあれば既定ブランチとブランチの先頭を共有する。
+pub(crate) async fn check_with(
+    http: &SourceHttp,
+    spec: &GithubSpec,
+    pin: &Pin,
+    token: Option<&Token>,
+    memo: Option<&CheckMemo>,
+) -> Result<UpdateState, SourceError> {
     spec.validate()?;
     let Pin::Github { sha, tracking } = pin else {
         return Err(SourceError::Mismatch);
     };
-    let api = Repository::new(http, &spec.repo, token)?;
+    let api = Repository::new(http, &spec.repo, token)?.memoized(memo);
     let branch = match tracking {
         GithubTracking::Tag { name } => return api.check_tag(Some(name)).await,
         GithubTracking::Branch { name } => name.clone(),
@@ -121,7 +143,9 @@ pub async fn declared_check(
 struct Repository<'a> {
     http: &'a SourceHttp,
     token: Option<&'a Token>,
+    repo: String,
     base: Url,
+    memo: Option<&'a CheckMemo>,
 }
 
 impl<'a> Repository<'a> {
@@ -135,7 +159,18 @@ impl<'a> Repository<'a> {
         append_segments(&mut base, &["repos"])?;
         let (owner, name) = repo.split_once('/').expect("validated repository");
         append_segments(&mut base, &[owner, name])?;
-        Ok(Self { http, token, base })
+        Ok(Self {
+            http,
+            token,
+            repo: repo.to_owned(),
+            base,
+            memo: None,
+        })
+    }
+
+    fn memoized(mut self, memo: Option<&'a CheckMemo>) -> Self {
+        self.memo = memo;
+        self
     }
 
     fn url(&self, segments: &[&str]) -> Result<Url, SourceError> {
@@ -179,6 +214,16 @@ impl<'a> Repository<'a> {
     }
 
     async fn default_branch(&self) -> Result<String, SourceError> {
+        match self.memo {
+            Some(memo) => {
+                memo.default_branch(&self.repo, self.token, self.fetch_default_branch())
+                    .await
+            }
+            None => self.fetch_default_branch().await,
+        }
+    }
+
+    async fn fetch_default_branch(&self) -> Result<String, SourceError> {
         let metadata: Metadata =
             serde_json::from_slice(&self.metadata().await?).map_err(|_| invalid_response())?;
         Ok(metadata.default_branch)
@@ -193,6 +238,16 @@ impl<'a> Repository<'a> {
     }
 
     async fn branch_head(&self, name: &str) -> Result<String, SourceError> {
+        match self.memo {
+            Some(memo) => {
+                memo.branch_head(&self.repo, name, self.token, self.fetch_branch_head(name))
+                    .await
+            }
+            None => self.fetch_branch_head(name).await,
+        }
+    }
+
+    async fn fetch_branch_head(&self, name: &str) -> Result<String, SourceError> {
         let branch: GitRef = self.json(self.ref_url("heads", name)?).await?;
         checked_sha(&branch.object.sha)
     }
