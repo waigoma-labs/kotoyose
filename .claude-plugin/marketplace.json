@@ -15,6 +15,14 @@
       "version": "0.3.0",
       "category": "development",
       "keywords": ["kotoyose", "config", "yaml"]
+    },
+    {
+      "name": "kotoyose-delegation-bundle",
+      "source": "kotoyose-delegation-bundle",
+      "description": "Kotoyose の MCP で、別の alias やチームの枠で組み立てた組み合わせに作業を委譲するための手順。",
+      "version": "0.1.0",
+      "category": "development",
+      "keywords": ["kotoyose", "delegation", "mcp"]
     }
   ]
 }
