@@ -5,7 +5,7 @@ import { api } from "../../core/api.js";
 import { el } from "../../core/dom.js";
 import { fieldGroup, segmentedControl } from "../../components/form.js";
 import { errorLine, errorState, loadingState } from "../../components/states.js";
-import { sourceLabel } from "./model.js";
+import { secretNamesFrom, sourceLabel } from "./model.js";
 import {
   githubFieldsGrid,
   localFolderField,
@@ -300,7 +300,7 @@ function renderFlow(initialState, { onSaved }) {
   // Secrets 一覧は非同期で読み込み、取得できたらトークン選択肢へ反映する (失敗しても公開リポジトリは使える)。
   api.secrets().then((data) => {
     if (!mounted) return;
-    secretNames = (data?.secrets || []).map((secret) => secret.name).filter(Boolean).sort();
+    secretNames = secretNamesFrom(data);
     refreshSecretSelects();
   }).catch(() => {});
 

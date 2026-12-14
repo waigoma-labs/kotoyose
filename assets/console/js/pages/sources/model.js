@@ -659,11 +659,6 @@ export function buildDeclaredOrigin(kind, fields) {
 
 export const DEFAULT_TOKEN_NONE_LABEL = "None (unauthenticated: 60 requests/hour)";
 
-/** 既定の GitHub トークン用セレクトの選択肢 (空 = トークンなし)。 */
-export const defaultTokenChoices = (names) => [
-  { value: "", label: DEFAULT_TOKEN_NONE_LABEL },
-  ...(names || []).map((name) => ({ value: name, label: name })),
-];
 
 /** `GET /admin/secrets` の応答から、並べ替えた Secret 名の一覧を取り出す。 */
 export const secretNamesFrom = (payload) =>

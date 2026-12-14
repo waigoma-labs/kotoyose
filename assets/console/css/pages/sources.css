@@ -1,6 +1,7 @@
 /* Sources page: js/pages/sources/ */
 
 .sources-notice-slot:empty,
+.sources-check-error:empty,
 .sources-list-slot:empty { display: none; }
 
 .sources-list .row-status {
@@ -235,14 +236,13 @@
   margin-inline-end: auto;
 }
 
-.default-token { margin-bottom: 12px; }
 .default-token-line {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: 8px 12px;
 }
-.default-token-label { font-weight: 500; }
 .default-token .input { width: auto; min-width: 220px; max-width: 100%; }
-.default-token-warning { color: var(--warning, var(--text-2)); }
+.default-token-status.is-warning { color: var(--warning); }
+.default-token-status:empty { display: none; }
 .default-token .error:empty { display: none; }

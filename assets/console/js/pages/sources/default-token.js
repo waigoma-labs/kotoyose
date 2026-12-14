@@ -2,42 +2,50 @@
 
 import { api } from "../../core/api.js";
 import { el } from "../../core/dom.js";
-import { selectInput } from "../../components/form.js";
+import { selectInput, setSelectChoices } from "../../components/form.js";
 import { errorLine } from "../../components/states.js";
-import { defaultTokenChoices, defaultTokenState, secretNamesFrom } from "./model.js";
+import { secretChoices } from "./add-flow-fields.js";
+import { defaultTokenState, DEFAULT_TOKEN_NONE_LABEL, secretNamesFrom } from "./model.js";
 
 const MISSING_TEXT = "Secret not found — requests run without a token";
 const HINT = "Used for GitHub sources that don't set their own token.";
+const SAVED_MS = 3000;
 
-/** 設定行を作る。取得に失敗したときは行ごと表示しない (一覧の邪魔をしない)。 */
+/** 設定行を作る。設定そのものを読めなかったときは行ごと表示しない (一覧の邪魔をしない)。 */
 export function createDefaultTokenRow({ isActive = () => true } = {}) {
   const root = el("div", { class: "default-token", hidden: true });
   const error = errorLine();
   let names = [];
   let current = "";
+  let savedTimer = null;
 
-  const select = selectInput("", defaultTokenChoices([]), { id: "default-github-token", disabled: true });
-  const warning = el("span", { class: "default-token-warning small", role: "status", hidden: true }, MISSING_TEXT);
-  const saved = el("span", { class: "default-token-saved small muted", role: "status", hidden: true }, "Saved.");
+  const select = selectInput("", secretChoices([], DEFAULT_TOKEN_NONE_LABEL), { id: "default-github-token", disabled: true });
+  // 常に存在する aria-live 領域。警告と "Saved." は中身だけ差し替える。
+  const status = el("span", { class: "default-token-status small", role: "status" });
 
-  const draw = ({ secret, missing }) => {
+  const draw = ({ secret, missing }, savedText = "") => {
     current = secret;
-    select.replaceChildren(...defaultTokenChoices(names).map((choice) => el("option", { value: choice.value }, choice.label)));
-    if (secret && !names.includes(secret)) select.prepend(el("option", { value: secret }, secret));
+    // 保存済みの名前が Secret 一覧にない (削除済み) ときも、選択肢に残して値を保つ。
+    const offered = secret && !names.includes(secret) ? [...names, secret] : names;
+    setSelectChoices(select, secretChoices(offered, DEFAULT_TOKEN_NONE_LABEL));
     select.value = secret;
-    warning.hidden = !missing;
+    status.classList.toggle("is-warning", missing);
+    status.textContent = missing ? MISSING_TEXT : savedText;
+    clearTimeout(savedTimer);
+    if (savedText && !missing) {
+      savedTimer = setTimeout(() => { if (status.textContent === savedText) status.textContent = ""; }, SAVED_MS);
+    }
   };
 
   select.addEventListener("change", async () => {
     const next = select.value;
     select.disabled = true;
     error.textContent = "";
-    saved.hidden = true;
+    status.textContent = "";
     try {
       const result = await api.saveSourcesGithubToken(next);
       if (!isActive()) return;
-      draw(defaultTokenState(result));
-      saved.hidden = false;
+      draw(defaultTokenState(result), "Saved.");
     } catch (failure) {
       if (!isActive()) return;
       select.value = current;
@@ -49,23 +57,19 @@ export function createDefaultTokenRow({ isActive = () => true } = {}) {
 
   root.append(
     el("div", { class: "default-token-line" },
-      el("label", { class: "default-token-label", for: "default-github-token" }, "Default GitHub token"),
-      select, warning, saved),
+      el("label", { class: "field-label", for: "default-github-token" }, "Default GitHub token"),
+      select, status),
     el("p", { class: "hint" }, HINT),
     error,
   );
 
   (async () => {
-    try {
-      const [setting, secrets] = await Promise.all([api.sourcesGithubToken(), api.secrets()]);
-      if (!isActive()) return;
-      names = secretNamesFrom(secrets);
-      draw(defaultTokenState(setting));
-      select.disabled = false;
-      root.hidden = false;
-    } catch {
-      /* 設定を読めなければ行を出さない。 */
-    }
+    const [setting, secrets] = await Promise.allSettled([api.sourcesGithubToken(), api.secrets()]);
+    if (!isActive() || setting.status !== "fulfilled") return;
+    names = secrets.status === "fulfilled" ? secretNamesFrom(secrets.value) : [];
+    draw(defaultTokenState(setting.value));
+    select.disabled = false;
+    root.hidden = false;
   })();
 
   return root;
