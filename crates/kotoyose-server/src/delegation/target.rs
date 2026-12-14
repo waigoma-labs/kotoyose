@@ -178,7 +178,7 @@ fn named(config: &Config, caller: &Caller, name: &str) -> Result<Resolved, ToolE
                 })?
                 .ok_or_else(|| ToolError(UNKNOWN_AGENT.into()))?;
             let workspaces = run
-                .names
+                .names()
                 .iter()
                 .map(|candidate| Workspace::of(&scratch, &scratch.aliases[candidate]))
                 .collect::<Result<Vec<_>, _>>()?;
@@ -251,7 +251,7 @@ fn compose(
             .map_err(|error| ToolError(error.detail))?
             .ok_or_else(|| ToolError("The combo could not be expanded".into()))?;
         let workspaces = run
-            .names
+            .names()
             .iter()
             .map(|candidate| Workspace::of(&scratch, &scratch.aliases[candidate]))
             .collect::<Result<Vec<_>, _>>()?;

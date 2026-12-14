@@ -18,6 +18,7 @@ mod console;
 pub mod delegation;
 pub mod error;
 pub mod host_update;
+mod key_usage;
 mod library;
 mod linked_paths;
 mod mcp;
@@ -57,6 +58,7 @@ pub fn spawn_child_update_fetch(state: &std::sync::Arc<AppState>) {
             .spawn_auto(state.update_dir.clone()),
     );
 }
+pub use key_usage::{KeyStatus, KeyUsage};
 pub use state::{AppState, PoolRuntimeState};
 
 pub(crate) const ADMIN_OWNER: &str = "admin";

@@ -39,15 +39,23 @@ pub(super) enum RewindHistory {
     Included,
 }
 
+/// 準備する候補。alias 名と、`keys` を持つ接続で使うキーの名前。
+#[derive(Clone, Copy)]
+pub(super) struct CandidateRef<'a> {
+    pub name: &'a str,
+    pub key: Option<&'a str>,
+}
+
 pub(super) async fn prepare_candidate(
     execution: &ExecutionContext,
-    name: &str,
+    candidate: CandidateRef<'_>,
     conversation: &str,
     cache_key: &str,
     existing: Option<&SessionDetail>,
     policy: Option<&ClientPolicy>,
     strategy: super::rewind::Strategy,
 ) -> Result<PreparedCandidate, AppError> {
+    let CandidateRef { name, key } = candidate;
     let ExecutionContext {
         state,
         config,
@@ -204,9 +212,14 @@ pub(super) async fn prepare_candidate(
                 )
             });
     system_prompt.extend(sandbox.iter().cloned());
-    let (resolved_secret, mut output_secrets) =
-        super::admin_provider_auth::execution_secrets(state, config, connection, &alias.connection)
-            .await?;
+    let (resolved_secret, mut output_secrets) = super::admin_provider_auth::execution_secrets(
+        state,
+        config,
+        connection,
+        &alias.connection,
+        key,
+    )
+    .await?;
     // Host で実行する MCP だけ `secret:NAME` を解決する。子機は自身の policy の MCP を使い、
     // Host からは名前 (mcp_refs) しか送らない。
     let mut mcps: std::collections::BTreeMap<_, _> = alias

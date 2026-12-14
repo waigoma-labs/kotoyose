@@ -6,10 +6,7 @@ use axum::http::StatusCode;
 use kotoyose_domain::{
     Alias, Compose, ConfigV2, DomainError, ModelRef,
     delegation::ComposeRequest,
-    resolve::{
-        Combination, adhoc_alias_name, combination_alias, combo_members, cooldown_key,
-        is_combo_name,
-    },
+    resolve::{Combination, adhoc_alias_name, combination_alias, combo_members, is_combo_name},
 };
 use std::collections::BTreeMap;
 
@@ -20,10 +17,20 @@ const DEFAULT_COOLDOWN_SECONDS: u64 = 30;
 #[derive(Debug, Clone)]
 pub(crate) struct RunTarget {
     pub model_ref: String,
-    /// combo をまたいで共有する cooldown の鍵 (`{connection}|{model_ref}`)。
-    pub cooldown_key: String,
+    /// 実行する接続。cooldown の鍵 (`{connection}[#{key}]|{model_ref}`) の部品。
+    pub connection: String,
+    /// provider の別名を正規にしたモデル参照。combo をまたいで cooldown を共有する。
+    pub canonical_ref: String,
     /// この候補を一時的な組み合わせとして指す指定。委譲の親が自分の定義を引き直すのに使う。
     pub request: ComposeRequest,
+}
+
+/// 展開した候補の並びの 1 件。キーは一時 alias 名に入れない (入れると再開用の鍵と記録のモデル名が変わる)。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ComboEntry {
+    pub name: String,
+    /// 候補が指定したキー名。省略時は接続の `keys` の順に切り替える。
+    pub key: Option<String>,
 }
 
 /// 展開した combo の実行計画。
@@ -31,12 +38,22 @@ pub(crate) struct RunTarget {
 pub(crate) struct ComboRun {
     pub combo: String,
     pub cooldown_seconds: u64,
-    /// 一時 alias 名から実行先へ。
+    /// 一時 alias 名から実行先へ。同じ alias を別のキーで並べても実行先は 1 つ。
     pub targets: BTreeMap<String, RunTarget>,
-    /// 定義順の一時 alias 名。
-    pub names: Vec<String>,
+    /// 定義順の候補。(一時 alias 名, 指定されたキー) の組で区別する。
+    pub members: Vec<ComboEntry>,
     /// 動かせず飛ばした候補とその理由。
     pub skipped: Vec<String>,
+}
+
+impl ComboRun {
+    /// 定義順の一時 alias 名 (同じ alias を別のキーで並べた候補は重複する)。
+    pub(crate) fn names(&self) -> Vec<String> {
+        self.members
+            .iter()
+            .map(|entry| entry.name.clone())
+            .collect()
+    }
 }
 
 /// alias が combo を指す未展開の compose かを返す。
@@ -115,7 +132,7 @@ pub(crate) fn expand(
             .unwrap_or(DEFAULT_COOLDOWN_SECONDS),
         combo: compose.model.clone(),
         targets: BTreeMap::new(),
-        names: Vec::new(),
+        members: Vec::new(),
         skipped: Vec::new(),
     };
     for member in combo_members(config, &compose.model, &compose.place) {
@@ -133,10 +150,18 @@ pub(crate) fn expand(
             toolset: compose.toolset.as_deref(),
             place: &compose.place,
             approval: compose.approval,
-            connection: None,
+            connection: member.connection.as_deref(),
         };
         let name = adhoc_alias_name(&combination);
+        let entry = ComboEntry {
+            name: name.clone(),
+            key: member.key.clone(),
+        };
+        if run.members.contains(&entry) {
+            continue;
+        }
         if run.targets.contains_key(&name) {
+            run.members.push(entry);
             continue;
         }
         let mut candidate = match combination_alias(config, &combination) {
@@ -155,7 +180,8 @@ pub(crate) fn expand(
             name.clone(),
             RunTarget {
                 // provider の別名 (`anthropic/x` と `claude/x`) は同じ鍵にする。
-                cooldown_key: cooldown_key(&canonical_ref(&member.model_ref), &connection),
+                canonical_ref: canonical_ref(&member.model_ref),
+                connection,
                 request: ComposeRequest {
                     model: member.model_ref.clone(),
                     effort: member.effort.clone(),
@@ -166,15 +192,15 @@ pub(crate) fn expand(
                 model_ref: member.model_ref,
             },
         );
-        run.names.push(name);
+        run.members.push(entry);
     }
-    if run.names.is_empty() {
+    if run.members.is_empty() {
         return Err(no_members(&run.skipped));
     }
     Ok(Some(run))
 }
 
-fn canonical_ref(model_ref: &str) -> String {
+pub(crate) fn canonical_ref(model_ref: &str) -> String {
     ModelRef::parse(model_ref)
         .map(|parsed| parsed.canonical().to_string())
         .unwrap_or_else(|_| model_ref.to_owned())

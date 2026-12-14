@@ -144,7 +144,7 @@ pub(super) async fn prepare(
     let names = match &combo {
         Some(run) => {
             body.reasoning_effort = None;
-            run.names.clone()
+            run.names()
         }
         None => candidates(&config, &body.model)?,
     };

@@ -38,6 +38,8 @@ pub(crate) enum ListError {
     UnknownConnection,
     NotApiKey,
     NoKey,
+    /// プリセットが `/models` を持たないと示す相手。モデル名は手で入れる。
+    NoModelsEndpoint,
     InsecureBase,
     Rejected,
     Unreachable,
@@ -54,6 +56,7 @@ impl ListError {
             Self::UnknownConnection => "connection not found",
             Self::NotApiKey => "connection does not use an API key",
             Self::NoKey => "API key is not configured",
+            Self::NoModelsEndpoint => "endpoint has no model list; enter model names by hand",
             Self::InsecureBase => "API base URL requires HTTPS unless loopback",
             Self::Rejected => "API key rejected",
             Self::Unreachable => "API endpoint unreachable",
@@ -143,11 +146,28 @@ async fn fetch_pages(state: &AppState, connection: &Connection) -> Result<Vec<St
     else {
         return Err(ListError::NotApiKey);
     };
-    let key = resolve_secret(state, secret.as_deref(), env.as_deref())
-        .await
-        .ok_or(ListError::NoKey)?;
-    let provider = provider_key(connection);
-    let anthropic = matches!(provider, "claude" | "anthropic");
+    if base_url
+        .as_deref()
+        .and_then(|url| kotoyose_domain::presets::preset_for(url, connection.driver))
+        .is_some_and(|preset| !preset.models_endpoint)
+    {
+        return Err(ListError::NoModelsEndpoint);
+    }
+    // `keys` を持つ接続は、使える最初のキーで一覧を取る。
+    let key = if connection.auth.has_key_list() {
+        let mut found = None;
+        for entry in connection.auth.key_entries() {
+            found = resolve_secret(state, entry.secret.as_deref(), entry.env.as_deref()).await;
+            if found.is_some() {
+                break;
+            }
+        }
+        found
+    } else {
+        resolve_secret(state, secret.as_deref(), env.as_deref()).await
+    }
+    .ok_or(ListError::NoKey)?;
+    let anthropic = connection.driver == kotoyose_domain::Driver::Claude;
     let mut ids: Vec<String> = Vec::new();
     let mut after: Option<String> = None;
     for _ in 0..MAX_PAGES {
@@ -155,7 +175,7 @@ async fn fetch_pages(state: &AppState, connection: &Connection) -> Result<Vec<St
         if let Some(cursor) = after.as_deref() {
             query.push(("after_id", cursor));
         }
-        let response = api_models_get(provider, base_url.as_deref(), &key, &query)
+        let response = api_models_get(anthropic, base_url.as_deref(), &key, &query)
             .await
             .map_err(|error| match error {
                 ApiRequestError::InsecureBase => ListError::InsecureBase,

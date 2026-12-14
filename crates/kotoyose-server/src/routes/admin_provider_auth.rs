@@ -37,11 +37,11 @@ pub(crate) enum ApiRequestError {
     Unreachable,
 }
 
-/// `GET {base}/v1/models?{query}` (anthropic) または `GET {base}/models` (openai 互換) を送る。
+/// `GET {base}/v1/models?{query}` (`anthropic`: claude driver) または `GET {base}/models` (openai 互換) を送る。
 /// URL の組み立て・ヘッダー・HTTPS 強制 (loopback のみ http 可)・リダイレクト無効・8 秒の上限を
 /// probe と一覧取得で共有する。`query` は anthropic の要求にだけ付く。
 pub(crate) async fn api_models_get(
-    provider: &str,
+    anthropic: bool,
     base_url: Option<&str>,
     key: &str,
     query: &[(&str, &str)],
@@ -56,7 +56,7 @@ pub(crate) async fn api_models_get(
             return Err(ApiRequestError::InsecureBase);
         }
     }
-    let anthropic = matches!(provider, "claude" | "anthropic")
+    let anthropic = anthropic
         || base_url
             .and_then(|url| reqwest::Url::parse(url).ok())
             .is_some_and(|url| url.host_str() == Some("api.anthropic.com"));
@@ -100,9 +100,9 @@ pub(crate) async fn api_models_get(
         .map_err(|_| ApiRequestError::Unreachable)
 }
 
-pub(super) async fn probe_api_key(provider: &str, base_url: Option<&str>, key: &str) -> Value {
+pub(super) async fn probe_api_key(anthropic: bool, base_url: Option<&str>, key: &str) -> Value {
     let mut result_view = json!({"auth":"unknown","cli_version":null,"quota":[]});
-    match api_models_get(provider, base_url, key, &[("limit", "1")]).await {
+    match api_models_get(anthropic, base_url, key, &[("limit", "1")]).await {
         Err(ApiRequestError::InsecureBase) => {
             return json!({"auth":"unknown","cli_version":null,"quota":[],"last_error":"API base URL requires HTTPS unless loopback"});
         }
@@ -116,16 +116,136 @@ pub(super) async fn probe_api_key(provider: &str, base_url: Option<&str>, key: &
     result_view
 }
 
+/// Secret の参照 (`env:NAME` / `secret:NAME` / 名前) から値を読む。
+async fn read_secret_reference(
+    state: &AppState,
+    reference: &str,
+) -> Result<Option<String>, crate::error::AppError> {
+    use crate::error::AppError;
+    use axum::http::StatusCode;
+    if let Some(name) = reference.strip_prefix("env:") {
+        return Ok(std::env::var(name).ok());
+    }
+    Ok(state
+        .secrets
+        .read()
+        .await
+        .as_ref()
+        .ok_or_else(|| AppError::new(StatusCode::SERVICE_UNAVAILABLE, "secret store unavailable"))?
+        .get_async(reference.strip_prefix("secret:").unwrap_or(reference))
+        .await?)
+}
+
+/// `keys` を持つ接続の、選んだ 1 本の値。`key` が `None` なら先頭。値がなければ `None`。
+async fn key_entry_secret(
+    state: &AppState,
+    connection: &kotoyose_domain::Connection,
+    key: Option<&str>,
+) -> Result<Option<String>, crate::error::AppError> {
+    let entries = connection.auth.key_entries();
+    let Some(entry) = (match key {
+        Some(name) => entries.iter().find(|entry| entry.name == name),
+        None => entries.first(),
+    }) else {
+        return Ok(None);
+    };
+    let value = match (&entry.secret, &entry.env) {
+        (Some(reference), _) => read_secret_reference(state, reference).await?,
+        (None, Some(env)) => std::env::var(env).ok(),
+        (None, None) => None,
+    };
+    Ok(value.filter(|value| !value.is_empty()))
+}
+
+/// 全接続の `keys[].env` (と `env:` 参照) の値。Store の外にあるキーが出力に漏れないよう伏せ字の対象にする。
+fn key_list_env_values(config: &kotoyose_domain::ConfigV2) -> Vec<String> {
+    config
+        .connections
+        .values()
+        .filter(|connection| connection.auth.has_key_list())
+        .flat_map(|connection| connection.auth.key_entries())
+        .filter_map(|entry| {
+            let name = entry
+                .env
+                .or_else(|| entry.secret?.strip_prefix("env:").map(str::to_owned))?;
+            std::env::var(name).ok()
+        })
+        .filter(|value| !value.is_empty())
+        .collect()
+}
+
+/// 1 回の再確認で確かめるキーの上限。
+const MAX_PROBED_KEYS: usize = 8;
+
+/// `keys` を持つ接続をキーごとに確かめ、結果をキーの状態へ入れる。接続の結果は、1 本でも通れば ok、
+/// 全部拒否なら logged_out、それ以外は unknown。通ったキーの `rejected` はここで消える。
+pub(super) async fn probe_key_list(
+    state: &AppState,
+    id: &str,
+    connection: &kotoyose_domain::Connection,
+) -> Value {
+    use crate::key_usage::{KeyStatus, set_status};
+    let kotoyose_domain::AuthConfig::ApiKey { base_url, .. } = &connection.auth else {
+        return json!({"auth":"unknown","cli_version":null,"quota":[]});
+    };
+    let anthropic = connection.driver == kotoyose_domain::Driver::Claude;
+    let mut verdicts = Vec::new();
+    for entry in connection
+        .auth
+        .key_entries()
+        .into_iter()
+        .take(MAX_PROBED_KEYS)
+    {
+        let Some(key) = resolve_secret(state, entry.secret.as_deref(), entry.env.as_deref()).await
+        else {
+            verdicts.push(json!({"auth":"unknown"}));
+            continue;
+        };
+        let result = probe_api_key(anthropic, base_url.as_deref(), &key).await;
+        match result["auth"].as_str() {
+            Some("ok") => set_status(state, id, &entry.name, KeyStatus::Ok).await,
+            Some("logged_out") => set_status(state, id, &entry.name, KeyStatus::Rejected).await,
+            _ => {}
+        }
+        verdicts.push(result);
+    }
+    let auth_is = |wanted: &str| verdicts.iter().any(|verdict| verdict["auth"] == wanted);
+    let mut result = if auth_is("ok") {
+        json!({"auth":"ok","cli_version":null,"quota":[]})
+    } else if !verdicts.is_empty()
+        && verdicts
+            .iter()
+            .all(|verdict| verdict["auth"] == "logged_out")
+    {
+        json!({"auth":"logged_out","cli_version":null,"quota":[],"last_error":"API key rejected"})
+    } else {
+        json!({"auth":"unknown","cli_version":null,"quota":[]})
+    };
+    if result["auth"] != "logged_out"
+        && let Some(error) = verdicts
+            .iter()
+            .find_map(|verdict| verdict.get("last_error"))
+    {
+        result["last_error"] = error.clone();
+    }
+    result
+}
+
 // 実行用の認証値と出力マスク対象を同じスナップショットから解決する。
+// `keys` を持つ接続は、接続全体ではなく `key` で選んだ 1 本の値を返す。
 pub(super) async fn execution_secrets(
     state: &AppState,
     config: &kotoyose_domain::ConfigV2,
     connection: &kotoyose_domain::Connection,
     connection_id: &str,
+    key: Option<&str>,
 ) -> Result<(Option<String>, Vec<String>), crate::error::AppError> {
     use crate::error::AppError;
     use axum::http::StatusCode;
     let resolved_secret = match &connection.auth {
+        kotoyose_domain::AuthConfig::ApiKey { .. } if connection.auth.has_key_list() => {
+            key_entry_secret(state, connection, key).await?
+        }
         kotoyose_domain::AuthConfig::ApiKey {
             secret: Some(key), ..
         } if key.starts_with("env:") => std::env::var(key.trim_start_matches("env:")).ok(),
@@ -169,6 +289,7 @@ pub(super) async fn execution_secrets(
         _ => None,
     };
     let mut output_secrets: Vec<String> = resolved_secret.iter().cloned().collect();
+    output_secrets.extend(key_list_env_values(config));
     if let kotoyose_domain::AuthConfig::ApiKey { env: Some(env), .. } = &connection.auth
         && let Ok(value) = std::env::var(env)
     {
@@ -205,12 +326,13 @@ mod tests {
 
     #[tokio::test]
     async fn probes_use_provider_headers_paths_and_status_codes() {
-        for (provider, path, status, expected) in [
-            ("claude", "/v1/models?limit=1", 200, "ok"),
-            ("anthropic", "/v1/models?limit=1", 401, "logged_out"),
-            ("openai", "/v1/models", 403, "logged_out"),
-            ("codex", "/v1/models", 204, "ok"),
-            ("openai_compat", "/v1/models", 503, "unknown"),
+        // 先頭は claude driver (Anthropic 互換) かどうか。provider の名前では決めない。
+        for (anthropic, path, status, expected) in [
+            (true, "/v1/models?limit=1", 200, "ok"),
+            (true, "/v1/models?limit=1", 401, "logged_out"),
+            (false, "/v1/models", 403, "logged_out"),
+            (false, "/v1/models", 204, "ok"),
+            (false, "/v1/models", 503, "unknown"),
         ] {
             let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
             let base = format!("http://{}", listener.local_addr().unwrap());
@@ -220,7 +342,7 @@ mod tests {
                     Router::new().fallback(move |req: Request| async move {
                         assert_eq!(req.method(), "GET");
                         assert_eq!(req.uri().to_string(), path);
-                        if matches!(provider, "claude" | "anthropic") {
+                        if anthropic {
                             assert_eq!(req.headers()["authorization"], "Bearer fixture-key");
                             assert!(!req.headers().contains_key("x-api-key"));
                             assert_eq!(req.headers()["anthropic-version"], "2023-06-01");
@@ -233,12 +355,12 @@ mod tests {
                 .await
                 .unwrap();
             });
-            let base = if matches!(provider, "claude" | "anthropic") {
+            let base = if anthropic {
                 base
             } else {
                 format!("{base}/v1")
             };
-            let result = probe_api_key(provider, Some(&base), "fixture-key").await;
+            let result = probe_api_key(anthropic, Some(&base), "fixture-key").await;
             server.abort();
             assert_eq!(result["auth"], expected);
             if expected == "logged_out" {
@@ -257,7 +379,7 @@ mod tests {
             "http://localhost.evil.test",
             "http://127.0.0.2",
         ] {
-            let result = probe_api_key("claude", Some(base), "fixture-key").await;
+            let result = probe_api_key(true, Some(base), "fixture-key").await;
             assert_eq!(result["auth"], "unknown");
             assert_eq!(
                 result["last_error"],
@@ -272,7 +394,7 @@ mod tests {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let base = format!("http://{}", listener.local_addr().unwrap());
         drop(listener);
-        let result = probe_api_key("claude", Some(&base), "fixture-key").await;
+        let result = probe_api_key(true, Some(&base), "fixture-key").await;
         assert_eq!(result["auth"], "unknown");
         assert_eq!(result["last_error"], "API endpoint unreachable");
     }

@@ -54,6 +54,8 @@ pub struct AppState {
     /// TLS リスナーと管理 API が共有する v1 永続レジストリ。
     pub child_registry: std::sync::RwLock<Option<Arc<crate::child_registry::ChildRegistry>>>,
     pub pool_state: Arc<RwLock<HashMap<String, PoolRuntimeState>>>,
+    /// `keys` を持つ接続のキーごとの状態 (鍵は `{connection}#{key}`)。
+    pub key_usage: RwLock<HashMap<String, crate::key_usage::KeyUsage>>,
     pub drivers: HashMap<String, Arc<dyn AgentDriver>>,
     /// ブラウザー接続から独立したターンを保持する。
     pub turns: Arc<crate::turns::TurnRegistry>,
@@ -205,6 +207,7 @@ impl AppState {
             child_hub: Arc::new(ChildHub::default()),
             child_registry: std::sync::RwLock::new(None),
             pool_state: Arc::new(RwLock::new(HashMap::new())),
+            key_usage: Default::default(),
             drivers,
             turns: Arc::new(crate::turns::TurnRegistry::with_approvals(approvals)),
             delegation: Arc::new(crate::delegation::Delegation::new(sessions.clone())),
