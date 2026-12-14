@@ -14,6 +14,7 @@ pub mod child_registry;
 mod child_relay;
 mod child_update;
 mod child_update_fetch;
+mod cli_listing;
 mod console;
 pub mod delegation;
 pub mod error;
@@ -47,9 +48,11 @@ pub use child_hub_skills::ChildSkillError;
 pub use console::console_version;
 pub use router::build_router;
 pub use routes::admin_providers::warm_provider_cache;
-/// 起動時に 1 度呼ぶ。ACP 接続のモデル探索を裏で始める (待たない)。
+/// 起動時に 1 度呼ぶ。ACP 接続と subscription CLI のモデル探索を裏で始める (待たない)。
 pub async fn warm_agent_models(state: std::sync::Arc<AppState>) {
+    state.model_listing.cli.enable();
     agent_listing::sync(&state).await;
+    cli_listing::sync(&state).await;
 }
 /// 待ち受け開始後に 1 度呼ぶ。Child 更新パッケージの取り込みを裏で始める (待たない)。
 /// `KOTOYOSE_CHILD_UPDATES_FETCH=off` なら何もしない。

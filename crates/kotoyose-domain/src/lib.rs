@@ -1,5 +1,6 @@
 mod alias_serde;
 pub mod approval;
+pub mod cli_models;
 pub mod components;
 pub mod config;
 pub mod delegation;
@@ -19,6 +20,7 @@ pub mod tags;
 pub mod toolset_refs;
 pub mod turn_metrics;
 mod validation;
+pub use cli_models::{CliListing, CliListings, CliModel, SeenModel};
 pub use components::*;
 pub use config::*;
 pub use error::DomainError;

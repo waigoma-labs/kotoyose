@@ -58,6 +58,16 @@ pub trait AgentDriver: Send + Sync {
             "model discovery is not supported".into(),
         ))
     }
+    /// subscription CLI の一覧コマンドの代わりに一覧を答えられるか。差し替え用の driver だけが true にする。
+    fn lists_cli_models(&self) -> bool {
+        false
+    }
+    /// `lists_cli_models` が true の driver が、CLI の一覧を返す。
+    async fn list_cli_models(
+        &self,
+    ) -> Result<Vec<kotoyose_domain::CliModel>, crate::drivers::cli_models::CliListFailure> {
+        Err(crate::drivers::cli_models::CliListFailure::Unavailable)
+    }
 }
 /// 会話キーに対応する再開 ID を保持する。永続化は呼び出し側の責務。
 #[derive(Default)]
@@ -183,6 +193,39 @@ impl RuntimeDispatcher {
         AcpDriver::with_auth(command, connection.auth.clone())
             .discover(connection.on == kotoyose_domain::Placement::Isolated)
             .await
+    }
+    /// subscription 接続の CLI に、選べるモデルの一覧を尋ねる。Host 上の接続だけが対象。
+    /// ACP 系は `acp_commands` の上書き、なければ宣言と PATH で実行ファイルを解決する。
+    pub async fn list_cli_models(
+        &self,
+        connection: &Connection,
+        declarations: &[ProviderDeclaration],
+    ) -> Result<Vec<kotoyose_domain::CliModel>, crate::drivers::cli_models::CliListFailure> {
+        use crate::drivers::cli_models::{CliListFailure, list_acp, list_claude, list_codex};
+        if !crate::drivers::cli_models::lists_models(connection) {
+            return Err(CliListFailure::Unavailable);
+        }
+        let isolated = connection.on == kotoyose_domain::Placement::Isolated;
+        match connection.driver {
+            Driver::Claude => list_claude("claude", &connection.auth, isolated).await,
+            Driver::Codex => list_codex("codex", &connection.auth, isolated).await,
+            Driver::Acp => {
+                let provider = connection.provider.as_deref().unwrap_or_default();
+                let command = match self.acp_commands.get(provider) {
+                    Some(command) => command.clone(),
+                    None => crate::host_acp::resolve_command(
+                        provider,
+                        declarations,
+                        "",
+                        kotoyose_domain::Surface::Read,
+                        self.host_acp_data_dir.as_deref(),
+                    )
+                    .map_err(CliListFailure::from)?,
+                };
+                list_acp(command, connection.auth.clone(), provider, isolated).await
+            }
+            Driver::Openai => Err(CliListFailure::Unavailable),
+        }
     }
     /// 注入した driver で実行し、Done を消費した時点で再開 ID を保存する。
     pub async fn run_with_driver(

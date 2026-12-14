@@ -48,6 +48,12 @@ pub(crate) enum ListError {
     AgentUnavailable,
     /// ACP の agent が時間内に model を答えなかった、または不正な応答だった。
     AgentFailed,
+    /// subscription CLI の一覧コマンドを起動できない。
+    CliUnavailable,
+    /// subscription CLI が時間内に一覧を返さなかった。
+    CliTimedOut,
+    /// subscription CLI の一覧が失敗・空・解釈不能だった。
+    CliFailed,
 }
 
 impl ListError {
@@ -63,6 +69,9 @@ impl ListError {
             Self::BadResponse => "unexpected model list response",
             Self::AgentUnavailable => "agent could not be started",
             Self::AgentFailed => "agent did not report its models",
+            Self::CliUnavailable => "CLI could not be started",
+            Self::CliTimedOut => "CLI timed out listing models",
+            Self::CliFailed => "CLI did not report its models",
         }
     }
 }
@@ -90,6 +99,8 @@ pub(crate) struct ModelListing {
     entries: Mutex<HashMap<String, Entry>>,
     inflight: Mutex<HashSet<String>>,
     pub(crate) agents: crate::agent_listing::AgentListing,
+    /// subscription CLI の一覧コマンドの結果。
+    pub(crate) cli: crate::cli_listing::CliListingCache,
 }
 
 fn fingerprint(connection: &Connection) -> String {
@@ -351,10 +362,17 @@ pub(crate) async fn refresh(
         result
     }));
     // agent の探索は API と並べて待つ。各 agent は自分の上限で打ち切られる。
-    let (results, (agent_ids, agent_errors)) =
-        tokio::join!(api, crate::agent_listing::refresh(&state));
+    let (results, (agent_ids, agent_errors), (cli_ids, cli_errors)) = tokio::join!(
+        api,
+        crate::agent_listing::refresh(&state),
+        crate::cli_listing::refresh(&state)
+    );
     let mut merged: BTreeMap<String, Vec<String>> = agent_ids;
+    for (provider, ids) in cli_ids {
+        merge(&mut merged, &provider, &ids);
+    }
     let mut errors = agent_errors;
+    errors.extend(cli_errors);
     for ((name, connection), result) in connections.iter().zip(results) {
         match &result {
             Ok(ids) => merge(&mut merged, provider_key(connection), ids),

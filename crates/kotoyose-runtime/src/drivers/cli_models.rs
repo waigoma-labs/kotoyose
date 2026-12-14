@@ -1,0 +1,390 @@
+//! subscription CLI が答えるモデル一覧の取得。モデルを選ぶ前の読み取りだけで、prompt は送らない。
+//!
+//! - codex: `codex app-server` の JSON-RPC `model/list`
+//! - claude: stream-json の `initialize` 応答に載る `models`
+//! - cursor: `--list-models`、antigravity: `models`、grok: `models` (grok は実機で未検証)
+//!
+//! 起動する binary・環境・隔離は、各 driver が turn で使うものと同じ組み立てを通す。
+//! 失敗の理由は 3 種類だけにし、コマンドライン・環境・標準エラーを含めない。
+//! 出力の解釈は `kotoyose_domain::cli_models` の純粋関数が担う。
+
+use super::{acp::AcpDriver, transport::JsonProcess};
+use crate::{RuntimeError, isolation};
+use kotoyose_domain::{
+    AuthConfig, Connection, Driver, Placement, Surface,
+    cli_models::{
+        CliModel, parse_claude_models, parse_codex_models, parse_cursor_list, parse_tab_list,
+    },
+    normalize_provider,
+};
+use serde_json::{Value, json};
+use std::time::Duration;
+
+/// 1 回の取得にかける上限。
+pub const LIST_TIMEOUT: Duration = Duration::from_secs(20);
+/// 標準出力として読む上限。超えた分は捨てる。
+const MAX_OUTPUT_BYTES: usize = 1024 * 1024;
+/// `model/list` のページ数の上限。
+const MAX_PAGES: usize = 5;
+
+/// 取得できなかった理由。メッセージは固定で、秘密や環境の値を含まない。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CliListFailure {
+    /// 実行ファイルが無い・起動できない・隔離を作れない。
+    Unavailable,
+    /// 時間内に答えなかった。
+    TimedOut,
+    /// 終了コードが失敗、出力が空・解釈できない。
+    Failed,
+}
+
+impl CliListFailure {
+    pub fn message(self) -> &'static str {
+        match self {
+            Self::Unavailable => "CLI could not be started",
+            Self::TimedOut => "CLI timed out listing models",
+            Self::Failed => "CLI did not report its models",
+        }
+    }
+}
+
+impl From<RuntimeError> for CliListFailure {
+    fn from(error: RuntimeError) -> Self {
+        match error {
+            RuntimeError::ProviderError(_) | RuntimeError::IsolationError(_) => Self::Unavailable,
+            // 起動の失敗 (実行ファイルが無いなど) は I/O エラーとして届く。
+            RuntimeError::ProcessFailed(message) if message == "I/O failure" => Self::Unavailable,
+            _ => Self::Failed,
+        }
+    }
+}
+
+/// この接続の CLI から一覧を取れるか。Host 上の subscription 接続だけが対象。
+pub fn lists_models(connection: &Connection) -> bool {
+    matches!(connection.on, Placement::Local | Placement::Isolated)
+        && matches!(connection.auth, AuthConfig::Subscription { .. })
+        && match connection.driver {
+            Driver::Claude | Driver::Codex => true,
+            Driver::Acp => {
+                acp_list_args(connection.provider.as_deref().unwrap_or_default()).is_some()
+            }
+            Driver::Openai => false,
+        }
+}
+
+/// 一覧コマンドの引数と、出力の解釈。
+type ListCommand = (&'static [&'static str], fn(&str) -> Vec<CliModel>);
+
+/// ACP 系 CLI の一覧コマンド。
+fn acp_list_args(provider: &str) -> Option<ListCommand> {
+    match normalize_provider(provider) {
+        "cursor" => Some((&["--list-models"], parse_cursor_list)),
+        "antigravity" => Some((&["models"], parse_tab_list)),
+        // grok の `models` の出力形式は実機で確かめていない。タブ区切りとして読む。
+        "grok" => Some((&["models"], parse_tab_list)),
+        _ => None,
+    }
+}
+
+/// ACP 系 (cursor / antigravity / grok) の一覧コマンドを走らせる。
+/// `command` は解決済みの実行ファイル (先頭) で、HOME などの隔離は ACP の turn と同じ組み立てを使う。
+pub async fn list_acp(
+    command: Vec<String>,
+    auth: AuthConfig,
+    provider: &str,
+    isolated: bool,
+) -> Result<Vec<CliModel>, CliListFailure> {
+    let (args, parse) = acp_list_args(provider).ok_or(CliListFailure::Unavailable)?;
+    let binary = command
+        .first()
+        .cloned()
+        .ok_or(CliListFailure::Unavailable)?;
+    let mut argv = vec![binary];
+    argv.extend(args.iter().map(|arg| (*arg).to_owned()));
+    let dir = tempfile::tempdir().map_err(|_| CliListFailure::Unavailable)?;
+    let cwd = dir.path().to_string_lossy().into_owned();
+    let cmd =
+        AcpDriver::with_auth(argv, auth).build_command(Some(&cwd), isolated, Surface::Read, &[])?;
+    let output = tokio::time::timeout(LIST_TIMEOUT, run_to_end(cmd))
+        .await
+        .map_err(|_| CliListFailure::TimedOut)??;
+    let text = String::from_utf8_lossy(&output[..output.len().min(MAX_OUTPUT_BYTES)]).into_owned();
+    non_empty(parse(&text))
+}
+
+/// 標準出力を読み切る。終了コードが失敗なら一覧として扱わない。
+async fn run_to_end(mut cmd: tokio::process::Command) -> Result<Vec<u8>, CliListFailure> {
+    cmd.stdin(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .kill_on_drop(true);
+    let output = cmd
+        .output()
+        .await
+        .map_err(|_| CliListFailure::Unavailable)?;
+    output
+        .status
+        .success()
+        .then_some(output.stdout)
+        .ok_or(CliListFailure::Failed)
+}
+
+fn non_empty(models: Vec<CliModel>) -> Result<Vec<CliModel>, CliListFailure> {
+    if models.is_empty() {
+        Err(CliListFailure::Failed)
+    } else {
+        Ok(models)
+    }
+}
+
+/// codex の `model/list`。接続の `CODEX_HOME` を渡して app-server を起動する。
+pub async fn list_codex(
+    binary: &str,
+    auth: &AuthConfig,
+    isolated: bool,
+) -> Result<Vec<CliModel>, CliListFailure> {
+    let AuthConfig::Subscription { home, config_dir } = auth else {
+        return Err(CliListFailure::Unavailable);
+    };
+    let auth_dir = home.as_deref().or(config_dir.as_deref());
+    let args = ["app-server".to_owned()];
+    let mut cmd = if isolated {
+        isolation::isolated_command(binary, &args, None, Surface::Read, auth_dir)?
+    } else {
+        isolation::command(binary, &args, None)
+    };
+    if let Some(dir) = auth_dir {
+        cmd.env("CODEX_HOME", dir);
+    }
+    let mut process = JsonProcess::spawn(cmd)?;
+    let work = async {
+        process
+            .request(
+                "initialize",
+                json!({"clientInfo":{"name":"kotoyose","version":env!("CARGO_PKG_VERSION")},"capabilities":{"experimentalApi":true}}),
+            )
+            .await?;
+        process
+            .send(json!({"jsonrpc":"2.0","method":"initialized","params":{}}))
+            .await?;
+        let mut models = Vec::new();
+        let mut cursor: Option<String> = None;
+        for _ in 0..MAX_PAGES {
+            let params = cursor
+                .as_ref()
+                .map_or_else(|| json!({}), |cursor| json!({"cursor": cursor}));
+            let result = process.request("model/list", params).await?;
+            models.extend(parse_codex_models(&result));
+            match result["nextCursor"].as_str() {
+                Some(next) => cursor = Some(next.to_owned()),
+                None => break,
+            }
+        }
+        Ok::<_, RuntimeError>(models)
+    };
+    let result = tokio::time::timeout(LIST_TIMEOUT, work).await;
+    process.close().await;
+    let models = result
+        .map_err(|_| CliListFailure::TimedOut)?
+        .map_err(CliListFailure::from)?;
+    non_empty(dedupe(models))
+}
+
+/// claude の `initialize` 応答の `models`。`CLAUDE_CONFIG_DIR` を接続の設定に合わせる。
+pub async fn list_claude(
+    binary: &str,
+    auth: &AuthConfig,
+    isolated: bool,
+) -> Result<Vec<CliModel>, CliListFailure> {
+    let AuthConfig::Subscription { config_dir, .. } = auth else {
+        return Err(CliListFailure::Unavailable);
+    };
+    let dir = tempfile::tempdir().map_err(|_| CliListFailure::Unavailable)?;
+    let cwd = dir.path().to_string_lossy().into_owned();
+    let args: Vec<String> = [
+        "--output-format",
+        "stream-json",
+        "--input-format",
+        "stream-json",
+        "--verbose",
+    ]
+    .map(String::from)
+    .into();
+    let mut cmd = if isolated {
+        isolation::isolated_command(
+            binary,
+            &args,
+            Some(&cwd),
+            Surface::Read,
+            config_dir.as_deref(),
+        )?
+    } else {
+        isolation::command(binary, &args, Some(&cwd))
+    };
+    if let Some(config_dir) = config_dir {
+        cmd.env("CLAUDE_CONFIG_DIR", config_dir);
+    }
+    let mut process = JsonProcess::spawn(cmd)?;
+    let work = async {
+        process
+            .send(json!({"type":"control_request","request_id":"init","request":{"subtype":"initialize","hooks":{}}}))
+            .await?;
+        loop {
+            let value = process.read().await?;
+            if value["type"] == "control_response" && value["response"]["request_id"] == "init" {
+                return Ok::<Value, RuntimeError>(value);
+            }
+        }
+    };
+    let result = tokio::time::timeout(LIST_TIMEOUT, work).await;
+    process.close().await;
+    let value = result
+        .map_err(|_| CliListFailure::TimedOut)?
+        .map_err(CliListFailure::from)?;
+    if value["response"]["subtype"] != "success" {
+        return Err(CliListFailure::Failed);
+    }
+    non_empty(parse_claude_models(
+        &value["response"]["response"]["models"],
+    ))
+}
+
+fn dedupe(models: Vec<CliModel>) -> Vec<CliModel> {
+    let mut seen = std::collections::HashSet::new();
+    models
+        .into_iter()
+        .filter(|entry| seen.insert(entry.id.clone()))
+        .collect()
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+
+    fn script(dir: &std::path::Path, name: &str, body: &str) -> String {
+        let path = dir.join(name);
+        std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        path.to_string_lossy().into_owned()
+    }
+
+    fn subscription(dir: &std::path::Path) -> AuthConfig {
+        AuthConfig::Subscription {
+            config_dir: Some(dir.join("home").to_string_lossy().into_owned()),
+            home: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn cursor_lists_models_with_the_connection_home() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join("home")).unwrap();
+        // 引数と、接続の HOME が渡ったことを確かめる。
+        let bin = script(
+            dir.path(),
+            "agent",
+            "[ \"$1\" = --list-models ] && [ \"$CURSOR_CONFIG_DIR\" = \"$HOME\" ] || exit 3\nprintf 'Available models\\n\\ncomposer-2.5 - Composer 2.5 (default)\\ngrok-4.7-low - Grok 4.7 Low\\342\\200\\213\\n\\nTip: use --model <id>\\n'",
+        );
+        let models = list_acp(vec![bin], subscription(dir.path()), "cursor", false)
+            .await
+            .unwrap();
+        assert_eq!(
+            models.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(),
+            ["composer-2.5", "grok-4.7-low"]
+        );
+        assert_eq!(models[1].label.as_deref(), Some("Grok 4.7 Low"));
+    }
+
+    #[tokio::test]
+    async fn antigravity_reads_tab_separated_lines() {
+        let dir = tempfile::tempdir().unwrap();
+        let bin = script(
+            dir.path(),
+            "agy",
+            "[ \"$1\" = models ] || exit 3\nprintf 'Fetching available models...\\ngemini-4-hydrogen-high\\tGemini 4 Hydrogen (High)\\n'",
+        );
+        let models = list_acp(vec![bin], subscription(dir.path()), "agy", false)
+            .await
+            .unwrap();
+        assert_eq!(models[0].id, "gemini-4-hydrogen-high");
+    }
+
+    #[tokio::test]
+    async fn failures_are_classified_without_leaking_output() {
+        let dir = tempfile::tempdir().unwrap();
+        let failing = script(dir.path(), "bad", "echo secret-token >&2; exit 1");
+        let error = list_acp(vec![failing], subscription(dir.path()), "cursor", false)
+            .await
+            .unwrap_err();
+        assert_eq!(error, CliListFailure::Failed);
+        assert!(!error.message().contains("secret"));
+        let empty = script(dir.path(), "empty", "echo 'Error: not logged in'");
+        assert_eq!(
+            list_acp(vec![empty], subscription(dir.path()), "cursor", false)
+                .await
+                .unwrap_err(),
+            CliListFailure::Failed
+        );
+        let missing = list_acp(
+            vec!["/nonexistent/agent".into()],
+            subscription(dir.path()),
+            "cursor",
+            false,
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(missing, CliListFailure::Unavailable);
+    }
+
+    #[tokio::test]
+    async fn codex_speaks_app_server_model_list() {
+        let dir = tempfile::tempdir().unwrap();
+        // initialize → initialized → model/list の順に答える最小の app-server。
+        let bin = script(
+            dir.path(),
+            "codex",
+            "[ \"$1\" = app-server ] && [ -n \"$CODEX_HOME\" ] || exit 3\nread l\necho '{\"id\":1,\"result\":{}}'\nread l\nread l\necho '{\"id\":2,\"result\":{\"data\":[{\"id\":\"gpt-6.3-astra\",\"displayName\":\"GPT-6.3-Astra\",\"hidden\":false},{\"id\":\"gpt-hidden\",\"hidden\":true}],\"nextCursor\":null}}'\nsleep 1",
+        );
+        let models = list_codex(&bin, &subscription(dir.path()), false)
+            .await
+            .unwrap();
+        assert_eq!(models.len(), 1);
+        assert_eq!(models[0].id, "gpt-6.3-astra");
+    }
+
+    #[tokio::test]
+    async fn claude_reads_models_from_the_initialize_response() {
+        let dir = tempfile::tempdir().unwrap();
+        let bin = script(
+            dir.path(),
+            "claude",
+            "[ -n \"$CLAUDE_CONFIG_DIR\" ] || exit 3\nread l\necho '{\"type\":\"system\"}'\necho '{\"type\":\"control_response\",\"response\":{\"subtype\":\"success\",\"request_id\":\"init\",\"response\":{\"models\":[{\"value\":\"default\",\"resolvedModel\":\"claude-opus-5-5\"},{\"value\":\"opus\",\"resolvedModel\":\"claude-opus-5-5\",\"displayName\":\"Opus 5.5\"}]}}}'\nsleep 1",
+        );
+        let models = list_claude(&bin, &subscription(dir.path()), false)
+            .await
+            .unwrap();
+        assert_eq!(models.len(), 1);
+        assert_eq!(models[0].id, "claude-opus-5-5");
+    }
+
+    #[test]
+    fn only_host_subscription_connections_of_known_clis_are_listable() {
+        let mut connection: Connection = serde_json::from_value(json!({
+            "driver":"codex","provider":"codex","on":"local","auth":{"kind":"subscription"}
+        }))
+        .unwrap();
+        assert!(lists_models(&connection));
+        connection.on = Placement::Child("win".into());
+        assert!(!lists_models(&connection));
+        let api: Connection = serde_json::from_value(json!({
+            "driver":"claude","provider":"claude","on":"local","auth":{"kind":"api_key","env":"K"}
+        }))
+        .unwrap();
+        assert!(!lists_models(&api));
+        let unknown: Connection = serde_json::from_value(json!({
+            "driver":"acp","provider":"mystery","on":"local","auth":{"kind":"subscription"}
+        }))
+        .unwrap();
+        assert!(!lists_models(&unknown));
+    }
+}

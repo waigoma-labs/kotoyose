@@ -40,6 +40,9 @@ pub struct ConfigV2 {
     /// 接続先の agent が報告した model と effort。保存せず、サーバが取得結果から差し込む。
     #[serde(skip)]
     pub discovered: crate::models::DiscoveredModels,
+    /// subscription CLI の一覧の取得結果。保存せず、サーバが取得結果から差し込む。
+    #[serde(skip)]
+    pub cli_models: crate::cli_models::CliListings,
 }
 
 impl Default for ConfigV2 {
@@ -58,6 +61,7 @@ impl Default for ConfigV2 {
             skills: BTreeMap::new(),
             settings: BTreeMap::new(),
             discovered: BTreeMap::new(),
+            cli_models: BTreeMap::new(),
         }
     }
 }

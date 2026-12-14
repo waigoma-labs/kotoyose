@@ -1,0 +1,314 @@
+//! subscription CLI が答えるモデル一覧の解釈と、同梱カタログとの突き合わせ (純粋関数)。
+//!
+//! プロセスの実行は runtime / server が担い、ここは出力の文字列・JSON だけを受け取る。
+//! 一覧を取れた provider では、同梱カタログに載っていても CLI が出さないモデルを
+//! 「未対応」と印付けする。取得に失敗した・まだ取っていない場合は何も印付けしない。
+
+use serde::Serialize;
+use serde_json::Value;
+
+/// CLI が報告した 1 件。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CliModel {
+    pub id: String,
+    pub label: Option<String>,
+}
+
+/// 過去に一覧へ現れたモデル。最後に見えた時刻を持つ (メモリ上だけ)。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SeenModel {
+    pub id: String,
+    pub label: Option<String>,
+    /// RFC 3339。
+    pub last_seen: String,
+}
+
+/// provider ごとの CLI 一覧の取得結果。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CliListing {
+    /// 直近に成功した取得で返ったモデル。
+    pub current: Vec<CliModel>,
+    /// 一度でも現れたモデルと最後に見えた時刻。`current` を含む。
+    pub seen: Vec<SeenModel>,
+    /// 直近に成功した時刻 (RFC 3339)。一度も成功していなければ `None`。
+    pub fetched_at: Option<String>,
+    /// 直近の試行が失敗したときの理由。成功すれば `None`。
+    pub error: Option<String>,
+}
+
+impl CliListing {
+    /// 「一覧に無い = 未対応」と言える状態か。直近の取得が成功しているときだけ。
+    pub fn authoritative(&self) -> bool {
+        self.fetched_at.is_some() && self.error.is_none()
+    }
+
+    /// 現在の一覧が `model` を提供しているか (完全一致、または effort 付きの別名)。
+    pub fn offers(&self, provider: &str, model: &str) -> bool {
+        always_offered(provider, model)
+            || self
+                .current
+                .iter()
+                .any(|listed| listed.id == model || is_effort_variant(model, &listed.id))
+    }
+}
+
+/// provider (正規名) → 取得結果。
+pub type CliListings = std::collections::BTreeMap<String, CliListing>;
+
+/// effort を表す接尾辞。`<id>-<effort>[-fast]` を同じモデルの別名とみなす。
+pub const EFFORT_SUFFIXES: [&str; 4] = ["low", "medium", "high", "xhigh"];
+
+/// `id` が `base` に effort (と `-fast`) を付けたものか。完全一致は含めない。
+/// 例: `grok-4.7` に対する `grok-4.7-low`、`grok-4.7-high-fast`。
+pub fn is_effort_variant(base: &str, id: &str) -> bool {
+    let Some(rest) = id
+        .strip_prefix(base)
+        .and_then(|rest| rest.strip_prefix('-'))
+    else {
+        return false;
+    };
+    let effort = rest.strip_suffix("-fast").unwrap_or(rest);
+    EFFORT_SUFFIXES.contains(&effort)
+}
+
+/// 一覧に出ないが CLI が受け付ける固定の指定 (provider 正規名, model)。
+const ALWAYS_OFFERED: [(&str, &str); 1] = [("cursor", "auto")];
+
+fn always_offered(provider: &str, model: &str) -> bool {
+    ALWAYS_OFFERED
+        .iter()
+        .any(|(known, id)| *known == provider && *id == model)
+}
+
+/// 表示や ID に混ざる不可視文字 (ゼロ幅スペースなど) を取り除く。
+pub fn strip_invisible(text: &str) -> String {
+    text.chars()
+        .filter(|c| {
+            !matches!(
+                c,
+                '\u{200B}'..='\u{200F}' | '\u{2060}' | '\u{FEFF}' | '\u{00AD}' | '\u{202A}'..='\u{202E}'
+            )
+        })
+        .collect()
+}
+
+fn valid_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 200
+        && id.chars().all(|c| {
+            c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-' | '/' | '[' | ']' | '=')
+        })
+}
+
+fn model(id: &str, label: &str) -> Option<CliModel> {
+    let id = strip_invisible(id).trim().to_owned();
+    if !valid_id(&id) {
+        return None;
+    }
+    let label = strip_invisible(label).trim().to_owned();
+    Some(CliModel {
+        label: (!label.is_empty() && label != id).then_some(label),
+        id,
+    })
+}
+
+fn dedupe(models: Vec<CliModel>) -> Vec<CliModel> {
+    let mut seen = std::collections::HashSet::new();
+    models
+        .into_iter()
+        .filter(|entry| seen.insert(entry.id.clone()))
+        .collect()
+}
+
+/// `cursor-agent --list-models`。`<id> - <label>` の行だけを拾い、見出しや Tip 行は捨てる。
+/// 既定を示す ` (default)` はラベルから外す。
+pub fn parse_cursor_list(output: &str) -> Vec<CliModel> {
+    dedupe(
+        output
+            .lines()
+            .filter_map(|line| {
+                let (id, label) = line.split_once(" - ")?;
+                let label = strip_invisible(label);
+                let label = label.trim().trim_end_matches("(default)").trim_end();
+                model(id, label)
+            })
+            .collect(),
+    )
+}
+
+/// `agy models`。`<id>\t<label>` の行だけを拾い、`Fetching available models...` は捨てる。
+pub fn parse_tab_list(output: &str) -> Vec<CliModel> {
+    dedupe(
+        output
+            .lines()
+            .filter_map(|line| {
+                let (id, label) = line.split_once('\t')?;
+                model(id, label)
+            })
+            .collect(),
+    )
+}
+
+/// codex app-server `model/list` の `result`。`hidden: true` は一覧に出さない。
+pub fn parse_codex_models(result: &Value) -> Vec<CliModel> {
+    dedupe(
+        result["data"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|item| item["hidden"] != true)
+            .filter_map(|item| {
+                let id = item["id"].as_str().or_else(|| item["model"].as_str())?;
+                model(id, item["displayName"].as_str().unwrap_or_default())
+            })
+            .collect(),
+    )
+}
+
+/// Claude Code の `initialize` 応答の `models`。実体の ID (`resolvedModel`) を使い、
+/// 別名 (`opus` など) と `default` は同じモデルの重複なので落とす。
+pub fn parse_claude_models(models: &Value) -> Vec<CliModel> {
+    dedupe(
+        models
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|item| item["value"] != "default")
+            .filter_map(|item| {
+                let id = item["resolvedModel"]
+                    .as_str()
+                    .or_else(|| item["value"].as_str())?;
+                model(id, item["displayName"].as_str().unwrap_or_default())
+            })
+            .collect(),
+    )
+}
+
+/// Console 向けの provider の出どころ。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ListingSource {
+    /// 同梱カタログだけ (未取得・失敗)。
+    Bundled,
+    /// CLI の一覧を取得できている。
+    Cli,
+}
+
+/// `fetched_at` があれば CLI、無ければ同梱カタログ。
+pub fn listing_source(listing: Option<&CliListing>) -> ListingSource {
+    match listing {
+        Some(listing) if listing.fetched_at.is_some() => ListingSource::Cli,
+        _ => ListingSource::Bundled,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    const CURSOR: &str = "Available models\n\ncomposer-2.5 - Composer 2.5 (default)\ngrok-4.7-low - Grok 4.7 Low\ngrok-4.7-low-fast - Grok 4.7 Low Fast\u{200B}\u{200B}\ngrok-4.7-xhigh - Grok 4.7 Extra High\ncursor-grok-4.6-medium - Grok 4.6 Medium\n\nTip: use --model <id> (or /model <id> in interactive mode) to switch. Parameterized models also accept quoted overrides, e.g. --model 'claude-opus-4-8[context=1m,effort=high,fast=false]'.\n";
+    const AGY: &str = "Fetching available models...\ngemini-4-hydrogen-high\tGemini 4 Hydrogen (High)\ngemini-pro-orchestrator\tOrchestrator (Carbon)\nclaude-opus-5-5-low\tClaude Opus 5.5 (Low)\n";
+
+    #[test]
+    fn cursor_list_skips_headings_tips_and_zero_width_chars() {
+        let models = parse_cursor_list(CURSOR);
+        let ids: Vec<_> = models.iter().map(|m| m.id.as_str()).collect();
+        assert_eq!(
+            ids,
+            [
+                "composer-2.5",
+                "grok-4.7-low",
+                "grok-4.7-low-fast",
+                "grok-4.7-xhigh",
+                "cursor-grok-4.6-medium"
+            ]
+        );
+        assert_eq!(models[0].label.as_deref(), Some("Composer 2.5"));
+        assert_eq!(models[2].label.as_deref(), Some("Grok 4.7 Low Fast"));
+    }
+
+    #[test]
+    fn agy_list_skips_the_fetching_line() {
+        let models = parse_tab_list(AGY);
+        assert_eq!(models.len(), 3);
+        assert_eq!(models[0].id, "gemini-4-hydrogen-high");
+        assert_eq!(models[0].label.as_deref(), Some("Gemini 4 Hydrogen (High)"));
+    }
+
+    #[test]
+    fn garbage_and_empty_output_yield_nothing() {
+        assert!(parse_cursor_list("").is_empty());
+        assert!(parse_cursor_list("Error: not logged in\n").is_empty());
+        assert!(parse_tab_list("Error: not logged in\n").is_empty());
+    }
+
+    #[test]
+    fn codex_models_use_ids_and_skip_hidden() {
+        let result = json!({"data":[
+            {"id":"gpt-6.3-astra","displayName":"GPT-6.3-Astra","hidden":false},
+            {"id":"gpt-old","displayName":"Old","hidden":true},
+            {"id":"gpt-6.2-sol","displayName":"GPT-6.2-Sol"}
+        ],"nextCursor":null});
+        let models = parse_codex_models(&result);
+        assert_eq!(
+            models.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(),
+            ["gpt-6.3-astra", "gpt-6.2-sol"]
+        );
+        assert!(parse_codex_models(&json!({})).is_empty());
+    }
+
+    #[test]
+    fn claude_models_use_resolved_ids_without_default_or_duplicates() {
+        let models = json!([
+            {"value":"default","resolvedModel":"claude-opus-5-5","displayName":"Default (recommended)"},
+            {"value":"opus","resolvedModel":"claude-opus-5-5","displayName":"Opus 5.5"},
+            {"value":"claude-opus-5-5","resolvedModel":"claude-opus-5-5","displayName":"Opus 5.5"},
+            {"value":"sonnet","resolvedModel":"claude-sonnet-5-5","displayName":"Sonnet 5.5"}
+        ]);
+        let parsed = parse_claude_models(&models);
+        assert_eq!(
+            parsed.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(),
+            ["claude-opus-5-5", "claude-sonnet-5-5"]
+        );
+    }
+
+    #[test]
+    fn effort_variants_match_with_optional_fast() {
+        assert!(is_effort_variant("grok-4.7", "grok-4.7-low"));
+        assert!(is_effort_variant("grok-4.7", "grok-4.7-high-fast"));
+        assert!(is_effort_variant("grok-4.7", "grok-4.7-xhigh"));
+        assert!(!is_effort_variant("grok-4.7", "grok-4.7"));
+        assert!(!is_effort_variant("grok-4.7", "grok-4.7-fast"));
+        assert!(!is_effort_variant("grok-4.7", "grok-4.70-low"));
+        assert!(!is_effort_variant("grok-4.7", "cursor-grok-4.7-low"));
+        assert!(!is_effort_variant("grok-4.7", "grok-4.7-turbo"));
+    }
+
+    #[test]
+    fn offers_by_exact_id_variant_or_fixed_entry() {
+        let listing = CliListing {
+            current: parse_cursor_list(CURSOR),
+            fetched_at: Some("2026-12-15T00:00:00Z".into()),
+            ..Default::default()
+        };
+        assert!(listing.authoritative());
+        assert!(listing.offers("cursor", "composer-2.5"));
+        assert!(listing.offers("cursor", "grok-4.7"));
+        assert!(listing.offers("cursor", "auto"));
+        assert!(!listing.offers("cursor", "gone-model"));
+        assert!(!listing.offers("claude", "auto"));
+    }
+
+    #[test]
+    fn authority_needs_a_success_and_no_later_failure() {
+        let mut listing = CliListing::default();
+        assert!(!listing.authoritative());
+        listing.fetched_at = Some("t".into());
+        assert!(listing.authoritative());
+        listing.error = Some("CLI timed out".into());
+        assert!(!listing.authoritative());
+        assert_eq!(listing_source(Some(&listing)), ListingSource::Cli);
+        assert_eq!(listing_source(None), ListingSource::Bundled);
+    }
+}
