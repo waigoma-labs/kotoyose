@@ -1,0 +1,37 @@
+// 接続フォームの入力から、保存 API へ送る本文を作る。DOM には触れない。
+import { claudeEnvFromRows, keyRowToWire } from "./keys-model.js";
+
+const optional = (value) => String(value ?? "").trim() || null;
+
+/** API キー接続の auth。複数キーなら keys、1 本なら secret か env (保存済みの env は同じ Secret のままなら残す)。 */
+export function keyAuthBody(fields, savedAuth = {}) {
+  const baseUrl = optional(fields.baseUrl);
+  if (fields.keyMode === "multiple") {
+    return { kind: "api_key", keys: fields.keyRows.map(keyRowToWire), base_url: baseUrl };
+  }
+  const reference = fields.secret || null;
+  const fallback = reference === savedAuth.secret ? savedAuth.env : undefined;
+  return {
+    kind: "api_key", secret: reference,
+    ...(!reference ? { env: optional(fields.env) } : fallback != null ? { env: fallback } : {}),
+    base_url: baseUrl,
+  };
+}
+
+/** claude driver の API キー接続だけが追加の env を持つ。それ以外は欄ごと送らない。 */
+export function claudeEnvBody(fields) {
+  return fields.kind === "api_key" && fields.driver === "claude"
+    ? { env: claudeEnvFromRows(fields.claudeEnvRows, null).env ?? {} } : {};
+}
+
+export function connectionBody(fields, savedAuth = {}) {
+  const auth = fields.kind === "subscription"
+    ? { kind: "subscription", config_dir: optional(fields.configDir), home: optional(fields.home) }
+    : fields.kind === "api_key" ? keyAuthBody(fields, savedAuth)
+      : { kind: "local_llm", base_url: String(fields.baseUrl ?? "").trim() };
+  return {
+    ...claudeEnvBody(fields),
+    driver: fields.driver, provider: optional(fields.provider), on: String(fields.on ?? "").trim(),
+    auth, data_policy: fields.dataPolicy, show_quota: fields.showQuota,
+  };
+}

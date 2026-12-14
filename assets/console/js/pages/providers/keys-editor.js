@@ -1,7 +1,7 @@
 // 複数キーの編集欄: 行の追加・削除・並べ替え。各行は名前と Secret (または環境変数名)。
 import { el } from "../../core/dom.js";
 import { selectInput, textInput } from "../../components/form.js";
-import { secretOptions } from "./keys-model.js";
+import { secretOptions, staleReferenceLabel } from "./keys-model.js";
 
 const ENV_CHOICE = { value: "", label: "Environment variable…" };
 
@@ -10,11 +10,10 @@ export function keysEditor({ rows = [], secrets = [] }) {
   const list = el("div", { class: "stack key-rows" });
   const changed = () => list.dispatchEvent(new Event("input", { bubbles: true }));
   const choices = (reference) => [...secretOptions(secrets, [reference]), ENV_CHOICE];
-  const staleLabel = (reference) => reference.startsWith("env:") ? `env: ${reference.slice(4)}` : `${reference.replace(/^secret:/, "")} (not set)`;
 
   function make(row) {
     const name = textInput(row.name, { "aria-label": "Key name", placeholder: "Key name" });
-    const secret = selectInput(row.secret || "", choices(row.secret), { "aria-label": "Key secret" }, { staleLabel });
+    const secret = selectInput(row.secret || "", choices(row.secret), { "aria-label": "Key secret" }, { staleLabel: staleReferenceLabel });
     const env = textInput(row.env, { "aria-label": "Key environment variable", placeholder: "API_KEY_ENV_NAME" });
     const syncEnv = () => { env.hidden = Boolean(secret.value); };
     secret.addEventListener("change", syncEnv);
@@ -29,6 +28,9 @@ export function keysEditor({ rows = [], secrets = [] }) {
         draw();
         changed();
       };
+      for (const [control, name] of [[row.name, "name"], [row.secret, "secret"], [row.env, "environment variable"]]) {
+        control.setAttribute("aria-label", `Key ${index + 1} ${name}`);
+      }
       const button = (label, props) => el("button", { type: "button", class: "btn btn-sm", ...props }, label);
       return el("div", { class: "key-row" },
         row.name, row.secret, row.env,

@@ -12,10 +12,14 @@ export function claudeEnvEditor({ rows = [], allowlist: initial = [] }) {
     value: textInput(value, { "aria-label": "Environment variable value", placeholder: "Value" }),
   });
   function draw() {
-    list.replaceChildren(...state.map((row, index) => el("div", { class: "env-row" },
+    list.replaceChildren(...state.map((row, index) => {
+      row.key.setAttribute("aria-label", `Variable ${index + 1} name`);
+      row.value.setAttribute("aria-label", `Variable ${index + 1} value`);
+      return el("div", { class: "env-row" },
       row.key, row.value,
-      el("button", { type: "button", class: "btn btn-sm btn-quiet-danger", "aria-label": `Remove variable ${index + 1}`,
-        onclick: () => { state.splice(index, 1); draw(); changed(); } }, "Remove"))));
+      el("button", { type: "button", class: "btn btn-sm", "aria-label": `Remove variable ${index + 1}`,
+        onclick: () => { state.splice(index, 1); draw(); changed(); } }, "Remove"));
+    }));
   }
   const setRows = (next) => {
     state.splice(0, state.length, ...next.map(make));

@@ -13,7 +13,7 @@ import { effortLabel, findModel, modelLabel, modelEffortInput } from "../../comp
 import { cooldownSource, parseCooldownKey } from "../../components/cooldown-key.js";
 import { catalogNotice, loadCatalog } from "../library-components/sections.js";
 import { timeLabel } from "../../core/format.js";
-import { candidateConnections } from "../providers/keys-model.js";
+import { candidateConnections, candidateKey, keyNamesOf } from "../../components/key-choices.js";
 
 export function candidatesField(value, catalog, config = null) {
   const list = el("div", { class: "stack" });
@@ -30,7 +30,7 @@ export function candidatesField(value, catalog, config = null) {
     // 接続とキーは省略できる。省略すると、モデルを持つ接続から自動で選ぶ。
     const connection = selectInput(candidate.connection || "", [{ value: "", label: "Any connection" },
       ...connections.map(({ id }) => ({ value: id, label: id }))], { "aria-label": "Candidate connection" });
-    const keyNames = (id) => connections.find((item) => item.id === id)?.keys || [];
+    const keyNames = (id) => keyNamesOf(connections, id);
     const keyChoices = (id) => [{ value: "", label: "Any key" }, ...keyNames(id).map((name) => ({ value: name, label: name }))];
     const key = selectInput(candidate.key || "", keyChoices(connection.value),
       { "aria-label": "Candidate key", disabled: keyNames(connection.value).length === 0 },
@@ -50,6 +50,10 @@ export function candidatesField(value, catalog, config = null) {
         changed();
         model.focus();
       };
+      // 並べ替えで番号が変わるので、描き直すたびに付け直す。
+      for (const [control, name] of [[model, "model"], [connection, "connection"], [key, "key"]]) {
+        control.setAttribute("aria-label", `Candidate ${index + 1} ${name}`);
+      }
       return el("div", { class: "form-section combo-candidate" },
         el("h3", { class: "field-label" }, `Candidate ${index + 1}`),
         el("div", { class: "form-grid" }, field("Model", model), field("Effort", effort),
@@ -80,7 +84,7 @@ export function candidatesField(value, catalog, config = null) {
       model: model.value,
       ...(effort.value ? { effort: effort.value } : {}),
       ...(connection.value ? { connection: connection.value } : {}),
-      ...(connection.value && key.value ? { key: key.value } : {}),
+      ...(candidateKey(connections, connection.value, key.disabled ? "" : key.value) ? { key: key.value } : {}),
     })),
   };
 }
@@ -107,13 +111,13 @@ function comboRow(value, catalog) {
 }
 
 /** The candidates cooling down now (or the error reading them); nothing at all while none is recorded. */
-function cooldownCard(state, catalog) {
+function cooldownCard(state, catalog, connectionIds) {
   const runtime = Object.entries(state.pools || {});
   if (!state.error && !runtime.length) return null;
   const body = state.error ? errorState(state.error)
     : runtime.length
       ? el("div", { class: "rows" }, runtime.map(([name, value]) => {
-        const parsed = parseCooldownKey(name);
+        const parsed = parseCooldownKey(name, connectionIds);
         const ref = parsed.model;
         const cooling = Date.parse(value.cooldown_until) > Date.now();
         return listRow({
@@ -150,7 +154,7 @@ export async function renderCombos(main, context) {
     emptyText: "No combos yet. Create one to chain models with a fallback order.",
     row: (_name, value) => comboRow(value, catalog),
     notices: [catalogNotice(error)],
-    extra: cooldownCard(state, catalog),
+    extra: cooldownCard(state, catalog, Object.keys(config.connections || {})),
     editor: ({ name, isNew, value }) => {
       const candidates = candidatesField(value.candidates, catalog, config);
       const cooldown = textInput(value.cooldown_seconds ?? "", {

@@ -41,9 +41,10 @@ export function attentionItems(config, pools, connections = [], catalog = null) 
       });
     }
   }
+  const connectionIds = [...Object.keys(config?.connections || {}), ...(connections || []).map((conn) => conn.id)];
   for (const [name, runtime] of Object.entries(pools.pools || {})) {
     if (runtime.cooldown_until && Date.parse(runtime.cooldown_until) > Date.now()) {
-      const parsed = parseCooldownKey(name);
+      const parsed = parseCooldownKey(name, connectionIds);
       const label = parsed.model === null ? "All models" : modelLabel(findModel(catalog, parsed.model) || { model_ref: parsed.model });
       const conn = (connections || []).find((item) => item.id === parsed.connection);
       const action = parsed.model !== null ? { label: "Open model", href: `#/models/${encodeSegment(parsed.model)}` }
