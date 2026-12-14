@@ -10,6 +10,12 @@ import { CONNECTION_AUTH_LABELS, connectionHash, connectionProviderId } from "..
 import { NEW_CONNECTION } from "./helpers.js";
 import { deleteImpact, deleteNote } from "./connection-delete.js";
 import { providerName } from "../../components/provider-names.js";
+import { keysEditor } from "./keys-editor.js";
+import { claudeEnvEditor } from "./claude-env-editor.js";
+import {
+  claudeEnvFromRows, claudeEnvRows, firstKeyRow, keyRowToWire, keyRowsFromAuth, presetFields, presetSecret,
+  savedConnection, seedKeyRows, validateKeyRows,
+} from "./keys-model.js";
 
 const CONNECTION_ID_SUFFIX = { subscription: "sub", api_key: "apikey", local_llm: "endpoint" };
 const AUTH_CHOICES = Object.keys(CONNECTION_ID_SUFFIX).map((kind) => ({ value: kind, label: CONNECTION_AUTH_LABELS[kind] }));
@@ -43,14 +49,16 @@ export async function loadMachineChoices(select, loadChildren = () => api.childr
   setSelectChoices(select, [...HOST_MACHINES, ...childChoices], { staleLabel: machineLabel });
 }
 
-export function connectionForm(conn, { secrets, connections, refresh, defaultProvider, backHash, badge, config }) {
+export function connectionForm(conn, { secrets, connections, refresh, defaultProvider, backHash, badge, config, loadPresets = () => api.providerPresets() }) {
   const isNew = conn === null;
   const start = conn || {};
   const provider = isNew
     ? (defaultProvider === "openai_compat" ? "openai" : defaultProvider || "claude")
     : (Object.hasOwn(start, "profile") ? start.profile : start.provider) ?? "";
   const driverId = start.driver || ({ claude: "claude", codex: "codex", openai: "openai", openai_compat: "openai" }[provider] || "acp");
-  const auth = start.auth || { kind: isNew && driverId === "openai" ? "api_key" : "subscription" };
+  const saved = savedConnection(start, config);
+  const auth = isNew ? { kind: driverId === "openai" ? "api_key" : "subscription" } : { ...(start.auth || {}), ...saved.auth };
+  const savedKeys = Array.isArray(auth.keys) && auth.keys.length > 0;
   let suggestedId = isNew ? suggestConnectionId(provider, auth.kind, connections) : null;
   const id = textInput(suggestedId ?? start.id, { required: true, disabled: !isNew, "aria-label": "Connection ID" });
   const driver = selectInput(driverId, ["claude", "codex", "acp", "openai"], { "aria-label": "Driver" });
@@ -75,6 +83,14 @@ export function connectionForm(conn, { secrets, connections, refresh, defaultPro
       ? `env: ${reference.slice(4)}` : `${secretName} (not set)`,
   });
   const env = textInput(auth.env || "", { placeholder: "API_KEY_ENV_NAME", "aria-label": "Environment variable" });
+  // 複数キー: 1 本の Secret の接続からも切り替えられる。
+  const keyMode = selectInput(savedKeys ? "multiple" : "single",
+    [{ value: "single", label: "Single key" }, { value: "multiple", label: "Several keys" }], { "aria-label": "Key mode" });
+  const keys = keysEditor({ rows: savedKeys ? keyRowsFromAuth(auth) : [], secrets });
+  let allowlist = [];
+  const claudeEnv = claudeEnvEditor({ rows: claudeEnvRows(saved.claudeEnv), allowlist });
+  const preset = selectInput("", [{ value: "", label: "Custom" }], { "aria-label": "Preset" });
+  const presetNote = el("span", { class: "preset-note" });
   const baseUrl = textInput(auth.base_url || "", { placeholder: "https://api.example.com/v1", "aria-label": "Base URL" });
   const dataPolicy = selectInput(start.data_policy === "trains" ? "training_allowed" : start.data_policy || "no_training", ["no_training", "training_allowed", "unknown"], { "aria-label": "Data policy" });
   const showQuota = el("input", { type: "checkbox", checked: start.show_quota !== false, "aria-label": "Show quota on Dashboard" });
@@ -110,17 +126,28 @@ export function connectionForm(conn, { secrets, connections, refresh, defaultPro
     { label: "Provider declaration", control: profile },
     { label: "Machine", control: placement },
     { label: "Authentication", control: kind },
+    { label: "Preset", control: preset, hint: presetNote },
     ...pathFields,
+    { label: "Keys", control: keyMode },
     { label: "Secret name", control: secret, hint: el("a", { href: "#/settings/secrets" }, "Manage Secrets") },
     { label: "Environment variable", control: env },
+    { label: "Key list", control: keys.node },
     { label: "Base URL", control: baseUrl },
+    { label: "Claude Code environment", control: claudeEnv.node },
     { label: "Data policy", control: dataPolicy },
     { label: "Dashboard", control: el("label", { class: "check" }, showQuota, "Show quota on Dashboard") },
   ]);
+  let presetCount = 0;
   const sync = () => {
     pathFields.forEach(({ control }) => rows.setRowHidden(control, kind.value !== "subscription"));
-    rows.setRowHidden(secret, kind.value !== "api_key");
-    rows.setRowHidden(env, kind.value !== "api_key" || Boolean(secret.value));
+    const apiKey = kind.value === "api_key";
+    const several = apiKey && keyMode.value === "multiple";
+    rows.setRowHidden(preset, !(isNew || apiKey) || presetCount === 0);
+    rows.setRowHidden(keyMode, !apiKey);
+    rows.setRowHidden(secret, !apiKey || several);
+    rows.setRowHidden(env, !apiKey || several || Boolean(secret.value));
+    rows.setRowHidden(keys.node, !several);
+    rows.setRowHidden(claudeEnv.node, !(apiKey && driver.value === "claude"));
     rows.setRowHidden(baseUrl, kind.value === "subscription");
     baseUrl.required = kind.value === "local_llm";
   };
@@ -136,6 +163,60 @@ export function connectionForm(conn, { secrets, connections, refresh, defaultPro
     configDir.value = suggestedDir;
   };
   secret.addEventListener("change", sync);
+  driver.addEventListener("change", sync);
+  keyMode.addEventListener("change", () => {
+    if (keyMode.value === "multiple") {
+      keys.setRows(seedKeyRows(secret.value, env.value));
+    } else {
+      const first = firstKeyRow(keys.read());
+      setSingleSecret(first.secret);
+      env.value = first.env;
+    }
+    sync();
+  });
+  // 保存済みの参照や選択肢にない値でも、選べるように足してから入れる。
+  function setSingleSecret(reference) {
+    if (reference && ![...secret.options].some((option) => option.value === reference)) {
+      secret.prepend(el("option", { value: reference }, reference.startsWith("env:") ? `env: ${reference.slice(4)}` : `${reference.replace(/^secret:/, "")} (not set)`));
+    }
+    secret.value = reference;
+  }
+  // プリセットを選ぶと駆動・provider・URL・Secret の候補・env が入る。入った後も各欄は編集できる。
+  let presets = [];
+  const showPreset = (item) => {
+    presetNote.replaceChildren(...(item ? [
+      item.note || null,
+      item.docs ? el("a", { href: item.docs, target: "_blank", rel: "noreferrer noopener" }, " Docs") : null,
+    ] : []).filter(Boolean));
+  };
+  preset.addEventListener("change", () => {
+    const item = presets.find((candidate) => candidate.id === preset.value);
+    showPreset(item);
+    if (!item) return;
+    const fields = presetFields(item, allowlist);
+    kind.value = "api_key";
+    driver.value = fields.driver;
+    profile.value = fields.provider;
+    baseUrl.value = fields.baseUrl;
+    const hinted = presetSecret(item, secrets);
+    if (hinted && keyMode.value === "single") setSingleSecret(hinted);
+    claudeEnv.setRows(claudeEnvRows(fields.env));
+    if (isNew && id.value === suggestedId) {
+      suggestedId = suggestConnectionId(fields.provider, "api_key", connections);
+      id.value = suggestedId;
+    }
+    sync();
+    syncConfigDir();
+    id.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  loadPresets().then((result) => {
+    presets = result.presets || [];
+    allowlist = result.claude_env_allowlist || [];
+    claudeEnv.setAllowlist(allowlist);
+    setSelectChoices(preset, [{ value: "", label: "Custom" }, ...presets.map((item) => ({ value: item.id, label: item.label }))]);
+    presetCount = presets.length;
+    sync();
+  }).catch(() => { /* プリセットなしでも手入力できる。 */ });
   configDir.addEventListener("input", () => { configDirEdited = true; });
   home.addEventListener("input", syncConfigDir);
   id.addEventListener("input", syncConfigDir);
@@ -159,6 +240,9 @@ export function connectionForm(conn, { secrets, connections, refresh, defaultPro
   const optional = (input) => input.value.trim() || null;
   let savedAuth = auth;
   const readKeyAuth = () => {
+    if (keyMode.value === "multiple") {
+      return { kind: "api_key", keys: keys.read().map(keyRowToWire), base_url: optional(baseUrl) };
+    }
     const reference = secret.value || null;
     const fallback = reference === savedAuth.secret ? savedAuth.env : undefined;
     return {
@@ -167,7 +251,10 @@ export function connectionForm(conn, { secrets, connections, refresh, defaultPro
       base_url: optional(baseUrl),
     };
   };
+  const claudeEnvBody = () => (kind.value === "api_key" && driver.value === "claude"
+    ? { env: claudeEnvFromRows(claudeEnv.read(), null).env ?? {} } : {});
   const readBody = () => ({
+    ...claudeEnvBody(),
     driver: driver.value, provider: optional(profile), on: placement.value.trim(),
     auth: kind.value === "subscription" ? { kind: "subscription", config_dir: optional(configDir), home: optional(home) }
       : kind.value === "api_key" ? readKeyAuth() : { kind: "local_llm", base_url: baseUrl.value.trim() },
@@ -218,6 +305,14 @@ export function connectionForm(conn, { secrets, connections, refresh, defaultPro
     if (!/^(local|isolated|child:[A-Za-z0-9_.-]+)$/.test(body.on)) {
       status.textContent = "Choose a machine.";
       return;
+    }
+    if (body.auth.kind === "api_key" && keyMode.value === "multiple") {
+      const problem = validateKeyRows(keys.read());
+      if (problem) { status.textContent = problem; return; }
+    }
+    if (claudeEnvBody().env) {
+      const checked = claudeEnvFromRows(claudeEnv.read(), allowlist);
+      if (checked.error) { status.textContent = checked.error; return; }
     }
     const submitted = snapshot(body);
     setBusy(true);

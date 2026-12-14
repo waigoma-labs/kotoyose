@@ -125,3 +125,17 @@
 .provider-offerings + p:empty,
 .provider-pane-header > p:empty { display: none; }
 .decl-main .state-chip { font-family: var(--font-ui); font-size: 12px; }
+
+/* Keys editor, Claude env editor, preset note, and the Keys table. */
+.key-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr) auto; gap: 8px; align-items: start; }
+.key-row > .input[hidden] { display: none; }
+.key-row > .input:nth-child(3) { grid-column: 2; }
+.key-row > .ordered-moves { grid-column: 3; grid-row: 1; }
+.env-row { display: grid; grid-template-columns: minmax(0, 1.8fr) minmax(0, 1fr) auto; gap: 8px; align-items: center; }
+.preset-note { display: block; font-size: 12px; color: var(--text-3); }
+.preset-note a { margin-left: 4px; }
+.key-cell { display: flex; flex-direction: column; gap: 2px; }
+@media (max-width: 600px) {
+  .key-row, .env-row { grid-template-columns: minmax(0, 1fr); }
+  .key-row > .input:nth-child(3), .key-row > .ordered-moves { grid-column: auto; grid-row: auto; }
+}

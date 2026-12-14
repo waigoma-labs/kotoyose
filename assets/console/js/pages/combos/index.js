@@ -5,17 +5,20 @@ import { el } from "../../core/dom.js";
 import { statusChip } from "../../components/badge.js";
 import { card } from "../../components/card.js";
 import { SAVED, entityForm, entityHash, entityPage } from "../../components/entity-page.js";
-import { field, fieldGroup, selectInput, textInput } from "../../components/form.js";
+import { field, fieldGroup, selectInput, setSelectChoices, textInput } from "../../components/form.js";
 import { listRow } from "../../components/list.js";
 import { descriptionField } from "../../components/settings-parts.js";
 import { errorState } from "../../components/states.js";
-import { effortLabel, findModel, modelLabel, modelEffortInput, splitCooldownKey } from "../../components/model-label.js";
+import { effortLabel, findModel, modelLabel, modelEffortInput } from "../../components/model-label.js";
+import { cooldownSource, parseCooldownKey } from "../../components/cooldown-key.js";
 import { catalogNotice, loadCatalog } from "../library-components/sections.js";
 import { timeLabel } from "../../core/format.js";
+import { candidateConnections } from "../providers/keys-model.js";
 
-export function candidatesField(value, catalog) {
+export function candidatesField(value, catalog, config = null) {
   const list = el("div", { class: "stack" });
   const choices = (catalog?.models || []).map((model) => ({ value: model.model_ref, label: modelLabel(model) }));
+  const connections = candidateConnections(config);
   const rows = [];
   const changed = () => {
     draw();
@@ -24,10 +27,23 @@ export function candidatesField(value, catalog) {
   function add(candidate = {}) {
     const model = selectInput(candidate.model, choices, { "aria-label": "Candidate model", required: true });
     const effort = modelEffortInput(catalog, model, candidate.effort);
-    rows.push({ model, effort });
+    // 接続とキーは省略できる。省略すると、モデルを持つ接続から自動で選ぶ。
+    const connection = selectInput(candidate.connection || "", [{ value: "", label: "Any connection" },
+      ...connections.map(({ id }) => ({ value: id, label: id }))], { "aria-label": "Candidate connection" });
+    const keyNames = (id) => connections.find((item) => item.id === id)?.keys || [];
+    const keyChoices = (id) => [{ value: "", label: "Any key" }, ...keyNames(id).map((name) => ({ value: name, label: name }))];
+    const key = selectInput(candidate.key || "", keyChoices(connection.value),
+      { "aria-label": "Candidate key", disabled: keyNames(connection.value).length === 0 },
+      { staleLabel: (name) => `${name} (missing)` });
+    connection.addEventListener("change", () => {
+      setSelectChoices(key, keyChoices(connection.value));
+      if (!keyNames(connection.value).includes(key.value)) key.value = "";
+      key.disabled = keyNames(connection.value).length === 0;
+    });
+    rows.push({ model, effort, connection, key });
   }
   function draw() {
-    list.replaceChildren(...rows.map(({ model, effort }, index) => {
+    list.replaceChildren(...rows.map(({ model, effort, connection, key }, index) => {
       const move = (offset) => {
         const next = index + offset;
         [rows[index], rows[next]] = [rows[next], rows[index]];
@@ -36,7 +52,8 @@ export function candidatesField(value, catalog) {
       };
       return el("div", { class: "form-section combo-candidate" },
         el("h3", { class: "field-label" }, `Candidate ${index + 1}`),
-        el("div", { class: "form-grid" }, field("Model", model), field("Effort", effort)),
+        el("div", { class: "form-grid" }, field("Model", model), field("Effort", effort),
+          field("Connection", connection), field("Key", key)),
         el("div", { class: "ordered-moves" },
           el("button", { type: "button", class: "btn btn-sm", disabled: index === 0,
             "aria-label": `Move candidate ${index + 1} up`, onclick: () => move(-1) }, "↑"),
@@ -59,7 +76,12 @@ export function candidatesField(value, catalog) {
     node: fieldGroup("Candidates (in priority order)", el("div", { class: "stack" }, list, addButton), {
       hint: el("span", { class: "hint" }, "Tried top to bottom. A candidate in cooldown is skipped."),
     }),
-    read: () => rows.map(({ model, effort }) => ({ model: model.value, ...(effort.value ? { effort: effort.value } : {}) })),
+    read: () => rows.map(({ model, effort, connection, key }) => ({
+      model: model.value,
+      ...(effort.value ? { effort: effort.value } : {}),
+      ...(connection.value ? { connection: connection.value } : {}),
+      ...(connection.value && key.value ? { key: key.value } : {}),
+    })),
   };
 }
 
@@ -68,10 +90,11 @@ const cooldownLabel = (seconds) => seconds < 60 ? `${seconds}s`
 
 /** A combo's list row: its candidate chain as a tooltip and its member count on the right. */
 function comboRow(value, catalog) {
-  const steps = (value.candidates || []).map(({ model, effort }, index) => [
+  const steps = (value.candidates || []).map(({ model, effort, connection, key }, index) => [
     index ? el("span", { class: "combo-arrow", "aria-hidden": "true" }, "→") : null,
     el("span", { class: "combo-step" }, modelLabel(findModel(catalog, model) || { model_ref: model }),
-      effort ? el("span", { class: "combo-step-effort" }, ` ${effortLabel(effort)}`) : null),
+      effort ? el("span", { class: "combo-step-effort" }, ` ${effortLabel(effort)}`) : null,
+      connection ? el("span", { class: "combo-step-effort" }, ` via ${connection}${key ? `#${key}` : ""}`) : null),
   ]);
   const count = steps.length;
   const cooldown = Number(value.cooldown_seconds);
@@ -90,17 +113,20 @@ function cooldownCard(state, catalog) {
   const body = state.error ? errorState(state.error)
     : runtime.length
       ? el("div", { class: "rows" }, runtime.map(([name, value]) => {
-        const [connection, ref] = splitCooldownKey(name);
+        const parsed = parseCooldownKey(name);
+        const ref = parsed.model;
         const cooling = Date.parse(value.cooldown_until) > Date.now();
         return listRow({
-          title: [connection, modelLabel(findModel(catalog, ref) || { model_ref: ref })].filter(Boolean).join(" · "),
+          title: [cooldownSource(parsed), ref === null ? "All models" : modelLabel(findModel(catalog, ref) || { model_ref: ref })]
+            .filter(Boolean).join(" · "),
           titleMono: true,
           sub: value.last_error || null,
           meta: [
             cooling ? el("span", { class: "small muted" }, `until ${timeLabel(value.cooldown_until)}`) : null,
             statusChip(cooling ? { tone: "warning", label: "Cooling down" } : { tone: "positive", label: "Ready" }),
           ],
-          href: `#/models/${encodeSegment(ref)}`,
+          // 全モデルの休止には行き先のモデルがない。
+          href: ref === null ? undefined : `#/models/${encodeSegment(ref)}`,
         });
       }))
       : null;
@@ -126,7 +152,7 @@ export async function renderCombos(main, context) {
     notices: [catalogNotice(error)],
     extra: cooldownCard(state, catalog),
     editor: ({ name, isNew, value }) => {
-      const candidates = candidatesField(value.candidates, catalog);
+      const candidates = candidatesField(value.candidates, catalog, config);
       const cooldown = textInput(value.cooldown_seconds ?? "", {
         type: "number", min: 0, "aria-label": "Cooldown seconds",
       });
