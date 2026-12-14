@@ -37,6 +37,20 @@ enum Reply {
     Status(u16, Option<u64>),
     /// 200 で始まり、最初の SSE がエラー。
     Sse(&'static str),
+    /// 応答ヘッダー付きの成功。
+    OkWith(&'static str, &'static [(&'static str, &'static str)]),
+    /// 応答ヘッダー付きの失敗。
+    StatusWith(u16, &'static [(&'static str, &'static str)]),
+}
+
+fn with_headers(
+    mut response: Response,
+    headers: &'static [(&'static str, &'static str)],
+) -> Response {
+    for (name, value) in headers {
+        response.headers_mut().insert(*name, value.parse().unwrap());
+    }
+    response
 }
 
 async fn upstream_handler(
@@ -64,6 +78,20 @@ async fn upstream_handler(
             ),
         )
             .into_response(),
+        Reply::OkWith(text, headers) => with_headers(
+            (
+                [("content-type", "text/event-stream")],
+                format!(
+                    "data: {}\n\ndata: [DONE]\n\n",
+                    json!({"choices":[{"delta":{"content":text}}]})
+                ),
+            )
+                .into_response(),
+            headers,
+        ),
+        Reply::StatusWith(code, headers) => {
+            with_headers(StatusCode::from_u16(code).unwrap().into_response(), headers)
+        }
         Reply::Sse(error) => (
             [("content-type", "text/event-stream")],
             format!("data: {error}\n\n"),
@@ -432,6 +460,7 @@ async fn a_rejected_key_does_not_move_on_and_is_recorded_per_key() {
         "router#main".into(),
         kotoyose_server::KeyUsage {
             status: kotoyose_server::KeyStatus::Rejected,
+            ..Default::default()
         },
     );
     let _ = send(&ok, turn("chat")).await;
@@ -591,6 +620,7 @@ async fn reconfirming_a_key_list_checks_every_key_and_records_each_result() {
         "router#sub".into(),
         kotoyose_server::KeyUsage {
             status: kotoyose_server::KeyStatus::Rejected,
+            ..Default::default()
         },
     );
     let (status, _, body) = send(
@@ -737,5 +767,204 @@ async fn a_key_without_a_value_is_skipped_and_named_in_the_503() {
     assert!(
         !body.contains("main") && !body.contains("openrouter"),
         "{body}"
+    );
+}
+
+const GROQ_HEADERS: &[(&str, &str)] = &[
+    ("x-ratelimit-limit-requests", "1000"),
+    ("x-ratelimit-remaining-requests", "750"),
+    ("x-ratelimit-reset-requests", "2m0s"),
+    ("x-ratelimit-limit-tokens", "6000"),
+    ("x-ratelimit-remaining-tokens", "5900"),
+    ("x-ratelimit-reset-tokens", "1s"),
+];
+
+async fn connections(h: &Harness) -> Value {
+    let (status, _, body) = send(
+        h,
+        Request::builder()
+            .uri("http://localhost/admin/connections")
+            .header("x-kotoyose-admin", "1")
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    serde_json::from_str(&body).unwrap()
+}
+
+fn row<'a>(rows: &'a Value, id: &str) -> &'a Value {
+    rows["connections"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["id"] == id)
+        .unwrap()
+}
+
+#[tokio::test]
+async fn response_headers_land_in_the_key_state_without_adding_events() {
+    let reference = harness(|_, _| Reply::Ok("hi"), vec![]).await;
+    let (_, _, plain) = send(&reference, turn("chat")).await;
+    let h = harness(|_, _| Reply::OkWith("hi", GROQ_HEADERS), vec![]).await;
+    let (status, _, body) = send(&h, turn("chat")).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    // 残量はイベント列にも client の出力にも出ない。
+    assert_eq!(
+        body.matches("data:").count(),
+        plain.matches("data:").count()
+    );
+    assert!(
+        !body.contains("ratelimit") && !body.contains("750"),
+        "{body}"
+    );
+    let usage = h.state.key_usage.read().await;
+    let main = &usage["router#main"];
+    assert_eq!(main.source.as_deref(), Some("headers"));
+    assert!(main.updated_at.is_some());
+    assert_eq!(main.windows["requests_day"].remaining, Some(750.0));
+    assert_eq!(main.windows["requests_day"].limit, Some(1000.0));
+    assert_eq!(main.windows["tokens_minute"].remaining, Some(5900.0));
+    // 実行しなかったキーには行を作らない。
+    assert!(!usage.contains_key("router#sub"));
+    // 記録の metadata にも残量は入らない。
+    let detail = h
+        .state
+        .sessions
+        .get_session_detail("c1", None, None, Some("admin"))
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(!detail.interactions[0].metadata.to_string().contains("750"));
+}
+
+#[tokio::test]
+async fn a_429_with_headers_records_the_window_and_still_switches_keys() {
+    let h = harness(
+        |key, _| {
+            if key == "sk-main" {
+                Reply::StatusWith(
+                    429,
+                    &[
+                        ("x-ratelimit-limit", "20"),
+                        ("x-ratelimit-remaining", "0"),
+                        ("x-ratelimit-reset", "4102444800000"),
+                    ],
+                )
+            } else {
+                Reply::Ok("hi")
+            }
+        },
+        vec![],
+    )
+    .await;
+    let (status, _, body) = send(&h, turn("chat")).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(h.keys_called(), ["sk-main", "sk-sub"]);
+    let usage = h.state.key_usage.read().await;
+    let window = &usage["router#main"].windows["requests"];
+    assert_eq!((window.remaining, window.limit), (Some(0.0), Some(20.0)));
+    assert!(window.resets_at.is_some());
+}
+
+#[tokio::test]
+async fn a_single_key_connection_records_its_windows_under_the_default_key() {
+    let h = harness(|_, _| Reply::OkWith("hi", GROQ_HEADERS), vec![]).await;
+    let (status, _, body) = send(&h, turn("single")).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let usage = h.state.key_usage.read().await;
+    assert_eq!(
+        usage["solo#default"].windows["requests_day"].remaining,
+        Some(750.0)
+    );
+    assert_eq!(usage.len(), 1);
+}
+
+#[tokio::test]
+async fn the_connection_response_has_a_keys_table_and_the_next_keys_quota() {
+    let h = harness(
+        |key, _| {
+            if key == "sk-main" {
+                Reply::StatusWith(402, &[])
+            } else {
+                Reply::OkWith("hi", GROQ_HEADERS)
+            }
+        },
+        vec![],
+    )
+    .await;
+    h.state
+        .config
+        .write()
+        .await
+        .connections
+        .get_mut("router")
+        .unwrap()
+        .show_quota = true;
+    let _ = send(&h, turn("chat")).await;
+    let rows = connections(&h).await;
+    let router = row(&rows, "router");
+    let keys = router["keys"].as_array().unwrap();
+    let names: Vec<_> = keys.iter().map(|k| k["name"].as_str().unwrap()).collect();
+    assert_eq!(names, ["main", "sub", "ci", "ghost"]);
+    // main は 402 でキー全体が休み、sub は成功して窓を持つ。
+    assert_eq!(keys[0]["cooldowns"][0]["model"], "*");
+    assert!(keys[0]["cooldowns"][0]["until"].is_string());
+    assert_eq!(keys[1]["status"], "ok");
+    assert_eq!(keys[1]["source"], "headers");
+    assert!(keys[1]["updated_at"].is_string());
+    let window = keys[1]["windows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|w| w["name"] == "requests_day")
+        .unwrap();
+    assert_eq!(window["remaining"], 750.0);
+    assert_eq!(window["limit"], 1000.0);
+    assert_eq!(window["source"], "headers");
+    // 残量は、次に使われるキー (main は休み中なので sub) の窓の変換。
+    let quota = router["state"]["quota"].as_array().unwrap();
+    let names: Vec<_> = quota
+        .iter()
+        .map(|w| w["window"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["requests_day", "tokens_minute"]);
+    assert_eq!(quota[0]["used_percent"], 25.0);
+    // 残量を出さない接続 (show_quota: false) には変換しない。keys の表は出る。
+    let solo = row(&rows, "solo");
+    assert_eq!(solo["keys"][0]["name"], "default");
+    assert!(solo["state"]["quota"].as_array().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn the_record_names_the_key_only_for_multi_key_connections() {
+    let h = harness(rate_limits(Reply::Status(429, None)), vec![]).await;
+    let _ = send(&h, turn("chat")).await;
+    let detail = h
+        .state
+        .sessions
+        .get_session_detail("c1", None, None, Some("admin"))
+        .await
+        .unwrap()
+        .unwrap();
+    let metadata = &detail.interactions.last().unwrap().metadata;
+    assert_eq!(metadata[kotoyose_storage::meta::KEY_NAME], "sub");
+    let single = harness(|_, _| Reply::Ok("hi"), vec![]).await;
+    let _ = send(&single, turn("single")).await;
+    let detail = single
+        .state
+        .sessions
+        .get_session_detail("c1", None, None, Some("admin"))
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(
+        detail
+            .interactions
+            .last()
+            .unwrap()
+            .metadata
+            .get(kotoyose_storage::meta::KEY_NAME)
+            .is_none()
     );
 }

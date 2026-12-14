@@ -37,6 +37,24 @@ pub(crate) enum ApiRequestError {
     Unreachable,
 }
 
+/// HTTPS の base URL、またはループバックの http だけを許す。
+pub(crate) fn is_safe_base(base: &str) -> bool {
+    reqwest::Url::parse(base).is_ok_and(|url| {
+        url.scheme() == "https"
+            || (url.scheme() == "http"
+                && matches!(url.host_str(), Some("127.0.0.1" | "[::1]" | "localhost")))
+    })
+}
+
+/// リダイレクトしない・8 秒で打ち切る、API キー接続の要求用のクライアント。
+pub(crate) fn safe_client() -> Result<reqwest::Client, ApiRequestError> {
+    reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(Duration::from_secs(8))
+        .build()
+        .map_err(|_| ApiRequestError::Unreachable)
+}
+
 /// `GET {base}/v1/models?{query}` (`anthropic`: claude driver) または `GET {base}/models` (openai 互換) を送る。
 /// URL の組み立て・ヘッダー・HTTPS 強制 (loopback のみ http 可)・リダイレクト無効・8 秒の上限を
 /// probe と一覧取得で共有する。`query` は anthropic の要求にだけ付く。
@@ -46,15 +64,10 @@ pub(crate) async fn api_models_get(
     key: &str,
     query: &[(&str, &str)],
 ) -> Result<reqwest::Response, ApiRequestError> {
-    if let Some(base) = base_url {
-        let safe = reqwest::Url::parse(base).is_ok_and(|url| {
-            url.scheme() == "https"
-                || (url.scheme() == "http"
-                    && matches!(url.host_str(), Some("127.0.0.1" | "[::1]" | "localhost")))
-        });
-        if !safe {
-            return Err(ApiRequestError::InsecureBase);
-        }
+    if let Some(base) = base_url
+        && !is_safe_base(base)
+    {
+        return Err(ApiRequestError::InsecureBase);
     }
     let anthropic = anthropic
         || base_url
@@ -76,12 +89,7 @@ pub(crate) async fn api_models_get(
     if anthropic && !query.is_empty() {
         url.query_pairs_mut().extend_pairs(query);
     }
-    let client = reqwest::Client::builder()
-        .redirect(reqwest::redirect::Policy::none())
-        .timeout(Duration::from_secs(8))
-        .build()
-        .map_err(|_| ApiRequestError::Unreachable)?;
-    let request = client.get(url);
+    let request = safe_client()?.get(url);
     let request = if anthropic && base_url.is_none() {
         request
             .header("x-api-key", key)
