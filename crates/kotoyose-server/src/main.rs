@@ -54,6 +54,8 @@ async fn main() -> anyhow::Result<()> {
     tracing::info!(update_dir = %state.update_dir.display(), "Child update publication directory");
     let update = state.host_update.clone();
     update.spawn_background_checks();
+    // 待ち受け開始後に裏で取り込む。起動を待たせない。
+    kotoyose_server::spawn_child_update_fetch(&state);
     let restart = update.clone();
     let shutdown = async move {
         tokio::select! {

@@ -89,6 +89,14 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         )
         .route("/admin/machine", get(admin_api::machine))
         .route(
+            "/admin/child-updates",
+            get(crate::routes::admin_child_updates::view),
+        )
+        .route(
+            "/admin/child-updates/fetch",
+            post(crate::routes::admin_child_updates::fetch),
+        )
+        .route(
             "/admin/host-update",
             get(crate::routes::admin_host_update::view),
         )
