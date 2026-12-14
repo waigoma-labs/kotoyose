@@ -312,6 +312,10 @@ fn default_effort_choices(
     {
         return entry.efforts.clone();
     }
+    // CLI の一覧が effort 違いの ID をまとめた base は、見つかった effort だけを選べる。
+    if discovered && let Some(efforts) = crate::models::cli_efforts(config, model) {
+        return efforts;
+    }
     if let Some(entry) = catalog_entry(model).filter(|entry| !entry.efforts.is_empty()) {
         return entry.efforts.clone();
     }

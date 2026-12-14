@@ -228,7 +228,14 @@ impl AgentDriver for AcpDriver {
                     || result.get("models").is_some()
                     || result.get("configOptions").is_some()
                 {
-                    select_model(&mut process, &result, &session, &req.model).await?;
+                    select_model(
+                        &mut process,
+                        &result,
+                        &session,
+                        &req.model,
+                        req.reasoning_effort.as_deref(),
+                    )
+                    .await?;
                     if let Some(effort) = req.reasoning_effort.as_deref() {
                         select_thought_level(&mut process, &result, &session, &req.model, effort)
                             .await?;
@@ -452,6 +459,7 @@ async fn select_model(
     result: &Value,
     sid: &str,
     model: &str,
+    effort: Option<&str>,
 ) -> Result<(), RuntimeError> {
     let mut advertised = Vec::new();
     choices(
@@ -467,10 +475,20 @@ async fn select_model(
     if let Some(c) = config {
         choices(&c["options"], &mut configured, "value");
     }
-    let exact = advertised
-        .iter()
-        .chain(&configured)
-        .any(|(id, _)| *id == model);
+    let has = |wanted: &str| {
+        advertised
+            .iter()
+            .chain(&configured)
+            .any(|(id, _)| *id == wanted)
+    };
+    // agent が `<model>-<effort>` の形でしか model を出さないとき (cursor・antigravity の一覧)、
+    // base の model と effort を、その ID に寄せる。base がそのまま出ていれば従来どおり。
+    let suffixed = effort.map(|effort| format!("{model}-{effort}"));
+    let model = match suffixed.as_deref() {
+        Some(candidate) if !has(model) && has(candidate) => candidate,
+        _ => model,
+    };
+    let exact = has(model);
     let mut ids: Vec<&str> = advertised
         .iter()
         .chain(&configured)

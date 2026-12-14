@@ -71,6 +71,85 @@ pub fn is_effort_variant(base: &str, id: &str) -> bool {
     EFFORT_SUFFIXES.contains(&effort)
 }
 
+/// `<id>-<effort>[-fast]` を `(id, effort)` に分ける。effort の接尾辞が無ければ `None`。
+pub fn split_effort(id: &str) -> Option<(&str, &str)> {
+    let stem = id.strip_suffix("-fast").unwrap_or(id);
+    EFFORT_SUFFIXES.iter().find_map(|effort| {
+        let base = stem.strip_suffix(effort)?.strip_suffix('-')?;
+        (!base.is_empty()).then_some((base, *effort))
+    })
+}
+
+/// effort 違いの ID を 1 つにまとめた model。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VariantGroup {
+    /// 利用者が選ぶ ID (effort の接尾辞を除いたもの)。
+    pub base: String,
+    /// 表示名。base 自身が一覧にあればその名前、無ければ接尾辞側の名前から effort の語を除いたもの。
+    pub label: Option<String>,
+    /// 一覧に現れた effort。`EFFORT_SUFFIXES` の順。
+    pub efforts: Vec<String>,
+}
+
+/// 表示名から effort の語 (`(High)`、`Low Fast` など) を取り除く。
+fn strip_effort_words(label: &str) -> String {
+    let trimmed = label.trim();
+    if trimmed.ends_with(')')
+        && let Some(open) = trimmed.rfind(" (")
+    {
+        return trimmed[..open].trim_end().to_owned();
+    }
+    let mut words: Vec<&str> = trimmed.split_whitespace().collect();
+    const WORDS: [&str; 6] = ["low", "medium", "high", "xhigh", "extra", "fast"];
+    while words
+        .last()
+        .is_some_and(|word| WORDS.contains(&word.to_ascii_lowercase().as_str()))
+    {
+        words.pop();
+    }
+    words.join(" ")
+}
+
+/// 一覧のうち、同じ base を共有して effort だけが違う ID を 1 つにまとめる。
+/// まとめるのは、base 自身が一覧にある・接尾辞付きが 2 種類以上ある・`known(base)` が真のとき。
+/// 接尾辞付きが 1 つだけで base も知られていない ID は、そのままの ID として残す。
+pub fn group_variants(models: &[CliModel], known: &dyn Fn(&str) -> bool) -> Vec<VariantGroup> {
+    let mut groups: Vec<(String, Vec<(&CliModel, &str)>)> = Vec::new();
+    for entry in models {
+        if let Some((base, effort)) = split_effort(&entry.id) {
+            match groups.iter_mut().find(|(known_base, _)| known_base == base) {
+                Some((_, members)) => members.push((entry, effort)),
+                None => groups.push((base.to_owned(), vec![(entry, effort)])),
+            }
+        }
+    }
+    groups
+        .into_iter()
+        .filter_map(|(base, members)| {
+            let own = models.iter().find(|entry| entry.id == base);
+            let efforts: Vec<String> = EFFORT_SUFFIXES
+                .iter()
+                .filter(|effort| members.iter().any(|(_, found)| found == *effort))
+                .map(|effort| (*effort).to_owned())
+                .collect();
+            let distinct = efforts.len() >= 2;
+            (own.is_some() || distinct || known(&base)).then(|| VariantGroup {
+                label: own
+                    .and_then(|entry| entry.label.clone())
+                    .or_else(|| {
+                        members
+                            .iter()
+                            .find_map(|(entry, _)| entry.label.as_deref())
+                            .map(strip_effort_words)
+                    })
+                    .filter(|label| !label.is_empty()),
+                base,
+                efforts,
+            })
+        })
+        .collect()
+}
+
 /// 一覧に出ないが CLI が受け付ける固定の指定 (provider 正規名, model)。
 const ALWAYS_OFFERED: [(&str, &str); 1] = [("cursor", "auto")];
 
@@ -283,6 +362,60 @@ mod tests {
         assert!(!is_effort_variant("grok-4.7", "grok-4.70-low"));
         assert!(!is_effort_variant("grok-4.7", "cursor-grok-4.7-low"));
         assert!(!is_effort_variant("grok-4.7", "grok-4.7-turbo"));
+    }
+
+    fn m(id: &str, label: &str) -> CliModel {
+        CliModel {
+            id: id.into(),
+            label: Some(label.into()),
+        }
+    }
+
+    #[test]
+    fn split_effort_strips_the_suffix_and_an_optional_fast() {
+        assert_eq!(
+            split_effort("grok-4.7-high-fast"),
+            Some(("grok-4.7", "high"))
+        );
+        assert_eq!(
+            split_effort("claude-opus-5-5-low"),
+            Some(("claude-opus-5-5", "low"))
+        );
+        assert_eq!(
+            split_effort("gemini-4-neon-xhigh"),
+            Some(("gemini-4-neon", "xhigh"))
+        );
+        assert_eq!(split_effort("composer-2.5"), None);
+        assert_eq!(split_effort("grok-4.7-fast"), None);
+        assert_eq!(split_effort("-low"), None);
+    }
+
+    #[test]
+    fn effort_variants_collapse_to_one_base_with_the_found_efforts() {
+        let models = vec![
+            m("claude-opus-5-5-low", "Claude Opus 5.5 (Low)"),
+            m("claude-opus-5-5-high", "Claude Opus 5.5 (High)"),
+            m("gemini-4-neon-medium", "Gemini 4 Neon (Medium)"),
+            m("gemini-4-neon-xhigh", "Gemini 4 Neon (XHigh)"),
+            m("grok-4.7-low", "Grok 4.7 Low"),
+            m("grok-4.7-high-fast", "Grok 4.7 High Fast"),
+            m("lonely-high", "Lonely (High)"),
+            m("composer-2.5", "Composer 2.5"),
+        ];
+        let groups = group_variants(&models, &|_| false);
+        let by = |base: &str| groups.iter().find(|g| g.base == base).cloned();
+        let opus = by("claude-opus-5-5").unwrap();
+        assert_eq!(opus.efforts, ["low", "high"]);
+        assert_eq!(opus.label.as_deref(), Some("Claude Opus 5.5"));
+        assert_eq!(by("gemini-4-neon").unwrap().efforts, ["medium", "xhigh"]);
+        assert_eq!(by("grok-4.7").unwrap().label.as_deref(), Some("Grok 4.7"));
+        // 1 種類だけで base も知られていない ID はまとめない。知られていればまとめる。
+        assert!(by("lonely").is_none());
+        let known = group_variants(&models, &|base| base == "lonely");
+        assert!(known.iter().any(|g| g.base == "lonely"));
+        // base 自身が一覧にあれば、その名前を使う。
+        let with_base = group_variants(&[m("x", "X Model"), m("x-low", "X (Low)")], &|_| false);
+        assert_eq!(with_base[0].label.as_deref(), Some("X Model"));
     }
 
     #[test]
