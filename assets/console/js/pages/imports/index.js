@@ -6,7 +6,7 @@ import { card } from "../../components/card.js";
 import { listRow } from "../../components/list.js";
 import { pageHeader } from "../../components/page.js";
 import { emptyState, errorState, loadingState } from "../../components/states.js";
-import { MAX_PAGES, childHasMore, childLeft } from "./collect-model.js";
+import { MAX_PAGES, childHasMore, childLeft, childProgressText } from "./collect-model.js";
 import { hostCollectSection } from "./host-collect.js";
 import { hostPathImportSection } from "./host-path-import.js";
 import { failure, resultSummary, turns } from "./result-view.js";
@@ -17,6 +17,7 @@ function hostImportCard() {
 
 /** The child's row and, under it, the result of its last collection. A child reads a bounded number of files per call, so Collect repeats until it reports nothing left. */
 function childRows(child) {
+  const live = el("p", { class: "small muted", role: "status", "aria-live": "polite", hidden: true });
   const result = el("div", { class: "row-detail" });
   let running = false;
   let stopRequested = false;
@@ -30,6 +31,8 @@ function childRows(child) {
     stopRequested = false;
     collect.textContent = "Stop";
     result.replaceChildren();
+    live.textContent = "Collecting…";
+    live.hidden = false;
     let imported = 0;
     let batches = 0;
     let pages = 0;
@@ -43,13 +46,15 @@ function childRows(child) {
         last = page;
         imported += Number(page?.imported) || 0;
         batches += Number(page?.batches) || 0;
+        const left = childLeft(page);
         const more = childHasMore(previous, page);
-        previous = childLeft(page);
+        previous = left;
+        live.textContent = childProgressText({ imported, pages, left });
         if (stopRequested || !more || pages >= MAX_PAGES) break;
       }
-      const left = childLeft(last);
+      const remaining = childLeft(last);
       result.replaceChildren(resultSummary({ ...last, imported, batches }, (body) =>
-        `Imported ${turns(body.imported)}${body.batches ? ` in ${body.batches} ${body.batches === 1 ? "batch" : "batches"}` : ""}.${left > 0 ? ` ${left.toLocaleString("en-US")} left; run Collect again to continue.` : ""}`));
+        `Imported ${turns(body.imported)}${body.batches ? ` in ${body.batches} ${body.batches === 1 ? "batch" : "batches"}` : ""}.${remaining > 0 ? ` ${remaining.toLocaleString("en-US")} left; run Collect again to continue.` : ""}`));
     } catch (error) {
       if (!result.isConnected) return;
       const summary = imported > 0 ? `Imported ${turns(imported)} before the error. ` : "";
@@ -58,9 +63,10 @@ function childRows(child) {
       running = false;
       collect.textContent = "Collect";
       collect.disabled = false;
+      if (result.isConnected) { live.textContent = ""; live.hidden = true; }
     }
   } }, "Collect");
-  return [listRow({ title: child.name, titleMono: true, sub: "Collects the sessions recorded on this child.", meta: collect }), result];
+  return [listRow({ title: child.name, titleMono: true, sub: "Collects the sessions recorded on this child.", meta: collect }), live, result];
 }
 
 async function childrenCard(slot, main) {
