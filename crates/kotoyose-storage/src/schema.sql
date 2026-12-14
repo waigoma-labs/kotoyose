@@ -247,12 +247,11 @@ CREATE TABLE IF NOT EXISTS kotoyose.library_sources (
     updated_at timestamptz NOT NULL DEFAULT now()
 );
 
--- 会話一覧を SQL で集計するための生成列。metadata から行ごとに決まるので書き込み側は触らない。
+-- 会話一覧を SQL で集計するための生成列。既存の大きな表を 1 回の書き換えで済ませるため 1 文にまとめる。metadata から行ごとに決まるので書き込み側は触らない。
 ALTER TABLE kotoyose.interactions
     ADD COLUMN IF NOT EXISTS is_subagent BOOLEAN GENERATED ALWAYS AS (
         COALESCE(metadata->'is_subagent' = 'true'::jsonb, false)
-        OR COALESCE(metadata->'agent_origin' = '"subagent"'::jsonb, false)) STORED;
-ALTER TABLE kotoyose.interactions
+        OR COALESCE(metadata->'agent_origin' = '"subagent"'::jsonb, false)) STORED,
     ADD COLUMN IF NOT EXISTS import_by_tool BOOLEAN GENERATED ALWAYS AS (
         CASE WHEN jsonb_typeof(metadata->'import_by_tool') = 'boolean'
              THEN (metadata->>'import_by_tool')::boolean END) STORED;

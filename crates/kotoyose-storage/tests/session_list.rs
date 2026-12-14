@@ -45,6 +45,7 @@ struct Row<'a> {
     at: i64,
     provider: Option<&'a str>,
     runtime: Option<&'a str>,
+    claude: Option<&'a str>,
     model: &'a str,
     owner: Option<&'a str>,
     source: Option<&'a str>,
@@ -59,6 +60,7 @@ async fn put(repo: &SessionRepository, row: Row<'_>) -> i64 {
             received_at: t0() + Duration::seconds(row.at),
             provider: row.provider.map(Into::into),
             runtime_session_id: row.runtime.map(Into::into),
+            claude_session_id: row.claude.map(Into::into),
             model: if row.model.is_empty() {
                 "plain-model".into()
             } else {
@@ -341,6 +343,62 @@ async fn fixture(repo: &SessionRepository, p: &str) {
         )
         .await;
     }
+    // 大文字小文字の並びが C と en_US で逆になる組。
+    for key in ["Bz", "az"] {
+        put(
+            repo,
+            Row {
+                key: &k(key),
+                at: 61,
+                provider: Some("claude"),
+                prompt: "case",
+                ..Default::default()
+            },
+        )
+        .await;
+    }
+    // runtime_session_id がなく claude_session_id だけを持つ行。
+    put(
+        repo,
+        Row {
+            key: &k("cl"),
+            at: 62,
+            provider: Some("claude"),
+            claude: Some("cl-sess"),
+            prompt: "legacy",
+            ..Default::default()
+        },
+    )
+    .await;
+    // 題名: 空白・文字列でない session_title は飛ばす。
+    for (at, title) in [(63, json!("   ")), (64, json!(5))] {
+        put(
+            repo,
+            Row {
+                key: &k("ttl"),
+                at,
+                provider: Some("claude"),
+                prompt: "fallback prompt",
+                metadata: json!({"session_title": title}),
+                ..Default::default()
+            },
+        )
+        .await;
+    }
+    for (at, title) in [(65, json!("good")), (66, json!("  "))] {
+        put(
+            repo,
+            Row {
+                key: &k("ttl2"),
+                at,
+                provider: Some("claude"),
+                prompt: "unused",
+                metadata: json!({"session_title": title}),
+                ..Default::default()
+            },
+        )
+        .await;
+    }
     // 同時刻の並び。provider は byte 順。
     put(
         repo,
@@ -436,7 +494,7 @@ async fn grouping_summary_and_order() {
         fixture(&repo, &p).await;
         let all = page(&repo, &p, false, None, Default::default()).await;
         // subonly と gone は出ない。a は 2 グループ。
-        assert_eq!(all.total, 16, "total counts groups");
+        assert_eq!(all.total, 21, "total counts groups");
         let a: Vec<_> = own(&all, &p)
             .into_iter()
             .filter(|s| s.conversation_key == format!("{p}-a"))
@@ -462,6 +520,31 @@ async fn grouping_summary_and_order() {
             .find(|s| s.conversation_key.ends_with("-imp"))
             .unwrap();
         assert_eq!(imp.title.as_deref(), Some("imported"));
+        let title_of = |name: &str| {
+            own(&all, &p)
+                .into_iter()
+                .find(|s| s.conversation_key.ends_with(name))
+                .unwrap()
+                .title
+                .clone()
+        };
+        assert_eq!(title_of("-ttl").as_deref(), Some("fallback prompt"));
+        assert_eq!(title_of("-ttl2").as_deref(), Some("good"));
+        let cl = own(&all, &p)
+            .into_iter()
+            .find(|s| s.conversation_key.ends_with("-cl"))
+            .unwrap();
+        assert_eq!(cl.runtime_session_id.as_deref(), Some("cl-sess"));
+        let case: Vec<_> = own(&all, &p)
+            .into_iter()
+            .filter(|s| s.conversation_key.ends_with("z"))
+            .map(|s| s.conversation_key.clone())
+            .collect();
+        assert_eq!(
+            case,
+            vec![format!("{p}-Bz"), format!("{p}-az")],
+            "byte order, not locale"
+        );
         let blank = own(&all, &p)
             .into_iter()
             .find(|s| s.conversation_key.ends_with("-blank"))
@@ -686,6 +769,13 @@ async fn search_covers_every_row_and_ignores_timestamps() {
         assert_eq!(hits(&format!("alias-{p}")).await, strs(&["alias"]), "model");
         assert!(hits("rt-a2").await.contains(&"a".to_owned()), "runtime id");
         assert!(hits("CODEX").await.contains(&"imp".to_owned()), "provider");
+        assert!(
+            hits("cl-sess").await.contains(&"cl".to_owned()),
+            "claude_session_id"
+        );
+        // NUL は無視し、空になれば検索なしと同じ。
+        assert_eq!(hits(&format!("{p}\0")).await, hits(&p).await);
+        assert!(!hits("\0").await.is_empty());
         // 時刻の文字列には当たらない。
         assert!(
             hits(&t0().format("%Y-%m-%dT%H:%M").to_string())

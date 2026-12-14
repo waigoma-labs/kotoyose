@@ -321,6 +321,17 @@ impl SessionRepository {
 
     /// 会話 (provider・runtime ごとのグループ) を絞り込み・検索・並べ替えてページで返す。
     pub async fn list_session_page(&self, query: &SessionListQuery<'_>) -> Result<SessionPage> {
+        // NUL は PostgreSQL の text に入らないので、両方の実装で検索語から除く。
+        let cleaned = query.q.map(|q| q.replace('\0', ""));
+        let cleaned = cleaned.as_deref().map(str::trim).filter(|q| !q.is_empty());
+        let query = &SessionListQuery {
+            limit: query.limit,
+            offset: query.offset,
+            q: cleaned,
+            include_subagents: query.include_subagents,
+            owner: query.owner,
+            filter: query.filter.clone(),
+        };
         if let Some(pool) = self.pool.postgres() {
             return pg::page(pool, query).await;
         }
