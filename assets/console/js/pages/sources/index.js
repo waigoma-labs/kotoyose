@@ -83,6 +83,7 @@ export async function renderSources(main, { rest = [], refresh = async () => {},
   const addLink = (className) => el("a", { class: className, href: `${BACK}/new` }, "Add source");
   const noticeSlot = el("div", { class: "sources-notice-slot" });
   const checkError = errorLine();
+  checkError.classList.add("sources-check-error");
   const listSlot = el("div", { class: "sources-list-slot" },
     card({ title: "All sources", flush: true, body: loadingState() }));
 

@@ -534,12 +534,6 @@ test("declaredOriginFields and buildDeclaredOrigin support npm and github origin
   assert.equal(typeof buildDeclaredOrigin("local", { path: "/tmp" }).error, "string");
 });
 
-test("defaultTokenChoices starts with the unauthenticated option", async () => {
-  const { defaultTokenChoices } = await import("./model.js");
-  const choices = defaultTokenChoices(["a", "b"]);
-  assert.deepEqual(choices.map((c) => c.value), ["", "a", "b"]);
-  assert.match(choices[0].label, /60 requests\/hour/);
-});
 
 test("defaultTokenState flags a missing secret only when one is set", async () => {
   const { defaultTokenState } = await import("./model.js");

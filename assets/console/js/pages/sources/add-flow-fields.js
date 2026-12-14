@@ -10,8 +10,8 @@ import { pluginSourceLabel } from "./add-flow-state.js";
 const TOKEN_HINT = "Needed for private repositories.";
 
 /** Secrets 名一覧から Token secret セレクトの選択肢を組み立てる。 */
-export const secretChoices = (names) => [
-  { value: "", label: "None (public repository)" },
+export const secretChoices = (names, noneLabel = "None (public repository)") => [
+  { value: "", label: noneLabel },
   ...names.map((name) => ({ value: name, label: name })),
 ];
 
