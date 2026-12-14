@@ -175,6 +175,23 @@ api.collectChildSessions = async (name, body) => { collected.push([name, body]);
 await button("Collect", main.all("section").find((item) => /Connected children/.test(item.textContent))).fire("click");
 assert.deepEqual(collected, [["online", {}]]);
 assert.match(main.textContent, /Imported 2 turns\./);
+// The live line shows while a child pages, then clears when the run ends; the summary stays in the result.
+const childSection = main.all("section").find((item) => /Connected children/.test(item.textContent));
+const liveLine = () => childSection.all("p").find((item) => item.getAttribute("role") === "status");
+let resolveChild;
+api.collectChildSessions = () => new Promise((resolve) => { resolveChild = resolve; });
+const childRun = button("Collect", childSection).fire("click");
+await flush();
+assert.equal(liveLine().textContent, "Collecting…");
+resolveChild({ imported: 12, batches: 1, result: { files_scanned: 200, files_remaining: 1234 } });
+await flush();
+assert.equal(liveLine().textContent, "Imported 12 turns · 1 page · 1,234 left");
+resolveChild({ imported: 3, batches: 1, result: { files_scanned: 5, files_remaining: 0 } });
+await childRun;
+await flush();
+assert.equal(liveLine().textContent, "");
+assert.match(childSection.textContent, /Imported 15 turns in 2 batches\./);
+
 // A child that reports files left is collected again until nothing is left (or nothing shrinks).
 const left = [3, 1, 0];
 const pagesSeen = [];

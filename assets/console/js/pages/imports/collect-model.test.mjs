@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { COLLECT_SOURCES, leftShrank, childHasMore, childLeft, addPage, byToolText, collectBody, emptyTotals, errorLine, progressText, sinceFor, summaryText } from "./collect-model.js";
+import { COLLECT_SOURCES, leftShrank, childHasMore, childLeft, childProgressText, addPage, byToolText, collectBody, emptyTotals, errorLine, progressText, sinceFor, summaryText } from "./collect-model.js";
 
 const now = new Date("2026-12-14T00:00:00.000Z");
 
@@ -88,4 +88,18 @@ test("the same unreadable file is listed once however many pages report it, and 
   assert.equal(leftShrank(5, 4), true);
   assert.equal(leftShrank(5, 5), false);
   assert.equal(leftShrank(5, undefined), true);
+});
+
+test("the child progress line shows the running totals, with singular and plural and thousands separators", () => {
+  assert.equal(childProgressText({ imported: 12, pages: 3, left: 1234 }), "Imported 12 turns · 3 pages · 1,234 left");
+  assert.equal(childProgressText({ imported: 1, pages: 1, left: 1 }), "Imported 1 turn · 1 page · 1 left");
+  assert.equal(childProgressText({ imported: 1234, pages: 200, left: 0 }), "Imported 1,234 turns · 200 pages");
+  assert.equal(childProgressText({ imported: 0, pages: 0 }), "Imported 0 turns · 0 pages");
+});
+
+test("the child progress line leaves out the left part when it is 0, null or unknown", () => {
+  assert.equal(childProgressText({ imported: 2, pages: 1, left: 0 }), "Imported 2 turns · 1 page");
+  assert.equal(childProgressText({ imported: 2, pages: 1, left: null }), "Imported 2 turns · 1 page");
+  assert.equal(childProgressText({ imported: 2, pages: 1 }), "Imported 2 turns · 1 page");
+  assert.equal(childProgressText(), "Imported 0 turns · 0 pages");
 });

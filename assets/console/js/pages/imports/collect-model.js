@@ -98,6 +98,13 @@ export function childLeft(data) {
   return count(data?.result?.files_remaining);
 }
 
+/** The live line while a child Collect runs: the running totals, and the units left when the child reports them. */
+export function childProgressText({ imported, pages, left } = {}) {
+  const parts = [`Imported ${plural(count(imported), "turn", "turns")}`, plural(count(pages), "page", "pages")];
+  if (count(left) > 0) parts.push(`${count(left).toLocaleString("en-US")} left`);
+  return parts.join(" · ");
+}
+
 /**
  * Whether another child Collect should follow. It stops when nothing is left, when the page read
  * nothing, or when the left-over count did not shrink (so a unit that never completes cannot loop).
