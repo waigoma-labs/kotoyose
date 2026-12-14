@@ -478,7 +478,8 @@ async fn live_state(state: &AppState, id: &str, conn: &Connection, on: &Placemen
             {
                 return json!({"auth":"unknown","cli_version":null,"quota":[]});
             }
-            // 残量の API (OpenRouter) は、接続の確認と同じタイミングでキーごとに読む。
+            // 設定にないキーの行を捨て、残量の API (OpenRouter) は接続の確認と同じタイミングでキーごとに読む。
+            crate::key_usage::prune(state).await;
             let (status, ()) = tokio::join!(
                 async {
                     if conn.auth.has_key_list() {
