@@ -62,7 +62,11 @@ fn marketplace_lists_every_public_bundle_with_matching_versions() {
     let names: Vec<_> = catalog.plugins.iter().map(|p| p.name.as_str()).collect();
     assert_eq!(
         names,
-        ["kotoyose-config-bundle", "kotoyose-delegation-bundle"]
+        [
+            "kotoyose-config-bundle",
+            "kotoyose-delegation-bundle",
+            "kotoyose-skills-bundle"
+        ]
     );
     for plugin in &catalog.plugins {
         let path = relative_path(plugin);
