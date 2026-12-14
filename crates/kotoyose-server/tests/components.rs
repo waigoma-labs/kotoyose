@@ -147,6 +147,43 @@ async fn model_overrides_round_trip_by_encoded_reference() {
 }
 
 #[tokio::test]
+async fn a_model_saves_and_lists_its_strengths() {
+    let (_, app) = setup(&compose_yaml(), None);
+    let strengths = json!({"scores": {"review": 5}, "measured_by": "manual"});
+    let (status, body) = request(
+        &app,
+        "PUT",
+        "/admin/models/claude%2Foriginal",
+        json!({"strengths": strengths}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, catalog) = request(&app, "GET", "/admin/components/catalog", Value::Null).await;
+    assert_eq!(status, StatusCode::OK, "{catalog}");
+    assert_eq!(model_row(&catalog)["strengths"], strengths);
+    let (_, listed) = request(&app, "GET", "/admin/models", Value::Null).await;
+    assert_eq!(listed["models"]["claude/original"]["strengths"], strengths);
+}
+
+#[tokio::test]
+async fn a_score_out_of_range_is_refused() {
+    let (state, app) = setup(&compose_yaml(), None);
+    let before = state.config.read().await.models.clone();
+    let (status, body) = request(
+        &app,
+        "PUT",
+        "/admin/models/claude%2Foriginal",
+        json!({"strengths": {"scores": {"review": 9}}}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    assert!(body.to_string().contains("must be 1-5"), "{body}");
+    assert_eq!(state.config.read().await.models, before);
+    let (_, catalog) = request(&app, "GET", "/admin/components/catalog", Value::Null).await;
+    assert_eq!(model_row(&catalog)["strengths"], Value::Null);
+}
+
+#[tokio::test]
 async fn first_component_write_backs_up_v21_config() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("config.yml");
@@ -504,6 +541,7 @@ async fn catalog_lists_explicit_efforts_toolsets_flat_aliases_and_pools() {
     assert_eq!(engine["efforts"], json!(["high", "low"]));
     assert_eq!(engine["context_window"], 1000);
     assert_eq!(engine["cost"], Value::Null);
+    assert_eq!(engine["strengths"], Value::Null);
     assert_eq!(
         body["toolsets"],
         json!([{
