@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 use axum::http::StatusCode;
 use kotoyose_sources::{
     bundle::Bundle,
+    check::CheckMemo,
     model::{CheckResult, ItemRef, Provenance, Resolved, SourceRecord, SourceSpec, UpdateState},
 };
 
@@ -96,10 +97,17 @@ async fn record_credential(
 }
 
 /// 更新の有無を調べる。結果は返すだけで保存しない。
-async fn run_check(state: &AppState, record: &SourceRecord) -> Result<CheckResult, AppError> {
+async fn run_check(
+    state: &AppState,
+    record: &SourceRecord,
+    memo: &CheckMemo,
+) -> Result<CheckResult, AppError> {
     let (token, secrets) = record_credential(state, record).await?;
     let (client, local) = super::limited_tools(state).await;
-    let result = match client.check(record, token.as_ref(), &local).await {
+    let result = match client
+        .check_with(record, token.as_ref(), &local, memo)
+        .await
+    {
         UpdateState::Unknown { reason } => UpdateState::Unknown {
             reason: scrub(&reason, &secrets),
         },
@@ -114,7 +122,7 @@ async fn run_check(state: &AppState, record: &SourceRecord) -> Result<CheckResul
 /// 取り込み・更新の直後に確認し、結果を記録へ残す。取り込んだ版が最新なら Up to date になる。
 /// 取り込み自体は済んでいるので、取得元に届かないときや保存できないときは未確認のままにする。
 async fn check_after_apply(state: &AppState, record: SourceRecord) -> SourceRecord {
-    let Ok(result) = run_check(state, &record).await else {
+    let Ok(result) = run_check(state, &record, &CheckMemo::new()).await else {
         return record;
     };
     if matches!(result.state, UpdateState::Unknown { .. })
@@ -149,7 +157,7 @@ async fn save_check(
 
 pub(crate) async fn check(state: &AppState, id: &str) -> Result<CheckView, AppError> {
     let record = find(state, id).await?;
-    let result = run_check(state, &record).await?;
+    let result = run_check(state, &record, &CheckMemo::new()).await?;
     save_check(state, &record, &result).await?;
     Ok(CheckView::from(&result))
 }
@@ -157,8 +165,10 @@ pub(crate) async fn check(state: &AppState, id: &str) -> Result<CheckView, AppEr
 /// 全記録を順に確認する。1 件の失敗 (取得元の消失など) は Unknown として返して記録にも残し、残りを続ける。
 pub(crate) async fn check_all(state: &AppState) -> Result<BTreeMap<String, CheckView>, AppError> {
     let mut checks = BTreeMap::new();
+    // 束の間だけ共有し、同じ GitHub カタログやブランチを記録ごとに取り直さない。
+    let memo = CheckMemo::new();
     for record in load_all(state).await? {
-        let result = match run_check(state, &record).await {
+        let result = match run_check(state, &record, &memo).await {
             Ok(result) => result,
             Err(err) => CheckResult {
                 checked_at: chrono::Utc::now(),
@@ -294,7 +304,9 @@ mod tests {
             last_check: None,
             declined: Default::default(),
         };
-        let err = run_check(&state, &record).await.unwrap_err();
+        let err = run_check(&state, &record, &CheckMemo::new())
+            .await
+            .unwrap_err();
         assert_eq!(err.status, StatusCode::UNPROCESSABLE_ENTITY);
     }
 }
