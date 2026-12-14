@@ -8,6 +8,7 @@ import { listRow } from "../../components/list.js";
 import { pageHeader } from "../../components/page.js";
 import { openPeek, updatePeekBadge } from "../../components/peek.js";
 import { emptyState, errorLine, errorState, loadingState, notice } from "../../components/states.js";
+import { createDefaultTokenRow } from "./default-token.js";
 import { createAddFlow, createUpdateFlow } from "./add-flow.js";
 import { sourceDetailBody, updateStatusChip } from "./detail.js";
 import {
@@ -92,6 +93,7 @@ export async function renderSources(main, { rest = [], refresh = async () => {},
       actions: [checkAllBtn, addLink("btn btn-primary")],
     }),
     noticeSlot,
+    createDefaultTokenRow({ isActive: () => main.isConnected }),
     checkError,
     listSlot,
   );

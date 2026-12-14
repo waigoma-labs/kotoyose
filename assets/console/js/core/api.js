@@ -290,6 +290,8 @@ export const api = {
   updateSource: (id, body) => request("POST", `/admin/sources/${enc(id)}/update`, body),
   checkSource: (id) => request("POST", `/admin/sources/${enc(id)}/check`, {}),
   checkAllSources: () => request("POST", "/admin/sources/check", {}),
+  sourcesGithubToken: () => request("GET", "/admin/settings/sources-github-token"),
+  saveSourcesGithubToken: (secret) => request("PUT", "/admin/settings/sources-github-token", { secret: secret || null }),
   forgetSource: (id) => request("DELETE", `/admin/sources/${enc(id)}`),
   enableMcpDraft: (id, draft, name = null) =>
     request("POST", `/admin/sources/${enc(id)}/drafts/${enc(draft)}/enable`, name ? { name } : {}),
