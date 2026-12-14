@@ -2,16 +2,9 @@
 
 import { el } from "../../core/dom.js";
 import { selectInput } from "../../components/form.js";
-import { categories } from "./model-strengths.js";
+import { categories, measurementText } from "./model-strengths.js";
 
 const SCORES = [1, 2, 3, 4, 5];
-
-function measurementText(strengths) {
-  if (!strengths?.measured_at && !strengths?.measured_by) return "Not measured. Saved scores are marked as a manual measurement.";
-  const date = strengths.measured_at ? new Date(strengths.measured_at).toISOString().slice(0, 10) : null;
-  return ["Measured", date, strengths.measured_by ? `· ${strengths.measured_by}` : null,
-    strengths.samples != null ? `· ${strengths.samples} tasks` : null].filter(Boolean).join(" ");
-}
 
 /** `{ node, read }`: `read()` is the category -> score map of the selects that are set. */
 export function strengthsField(strengths) {
