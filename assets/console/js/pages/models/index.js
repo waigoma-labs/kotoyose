@@ -14,6 +14,8 @@ import { catalogNotice, loadCatalog, placeMatrixSection } from "../library-compo
 import { composeUsers, modelBody } from "../library-components/component-model.js";
 import { modelEffortFields } from "./model-efforts.js";
 import { automaticCostLabel } from "./model-cost.js";
+import { strengthsBody } from "./model-strengths.js";
+import { strengthsField } from "./model-strengths-field.js";
 import { COST_TIERS, costTier, modelRow } from "./model-row.js";
 
 export const modelHash = (name) => entityHash("models", name);
@@ -120,10 +122,12 @@ export async function renderModels(main, context) {
         unit: "connection", items: value.connections ?? [], ordered: true, menuMode: "add",
         options: connectionOptions.map((name) => ({ value: name, label: name })),
       });
+      const originalStrengths = value.strengths ?? entry?.strengths ?? null;
+      const strengths = strengthsField(originalStrengths);
       // Track the raw price fields so an incomplete pair can be edited before save validation runs.
       const snapshot = () => JSON.stringify([
         label.value, description.value, cost.value, inputPrice.value, outputPrice.value,
-        effortFields.read(), contextWindow.value, connections.read(),
+        effortFields.read(), contextWindow.value, connections.read(), strengths.read(),
       ]);
       let savedFields = snapshot();
       const { form, isDirty } = entityForm({
@@ -143,6 +147,8 @@ export async function renderModels(main, context) {
             { label: "Cost", control: cost, hint: "Auto follows the output price." },
             { label: "Input price", control: inputPrice, hint: "USD per 1M tokens." },
             { label: "Output price", control: outputPrice, hint: "Empty uses the bundled price." },
+            { label: "Strengths", control: strengths.node,
+              hint: "1 (weak) to 5 (strong). Editing a score records it as a manual measurement." },
             { label: "Preferred connections, in order",
               control: el("div", { role: "group", "aria-label": "Preferred connections, in order" },
                 isNew ? el("p", { class: "hint" }, "Save the model to choose connections.") : connections.node),
@@ -168,6 +174,7 @@ export async function renderModels(main, context) {
             ...effortFields.read(),
             context_window: readNumber(contextWindow),
             connections: connections.read(),
+            strengths: strengthsBody(strengths.read(), originalStrengths),
           }));
           savedFields = submittedFields;
           return isNew ? { hash: modelHash(ref) } : { refresh: SAVED };

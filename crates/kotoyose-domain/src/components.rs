@@ -27,6 +27,9 @@ pub struct ModelOverride {
     pub price: Option<ModelPrice>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub connections: Vec<String>,
+    /// 得意分野の評点。省略時は得意分野を持たない。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub strengths: Option<crate::strengths::ModelStrengths>,
 }
 
 /// 実行時に利用するツール設定と既定の承認プリセット。

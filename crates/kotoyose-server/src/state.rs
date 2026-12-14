@@ -48,6 +48,8 @@ pub struct AppState {
     pub(crate) approval_owners: std::sync::Mutex<HashMap<String, String>>,
     /// Child パッケージの公開先。起動前にテスト用ディレクトリへ差し替え可能。
     pub update_dir: PathBuf,
+    /// GitHub Release から Child パッケージを取り込む。
+    pub(crate) child_update_fetch: Arc<crate::child_update_fetch::ChildUpdateFetch>,
     pub child_hub: Arc<ChildHub>,
     /// TLS リスナーと管理 API が共有する v1 永続レジストリ。
     pub child_registry: std::sync::RwLock<Option<Arc<crate::child_registry::ChildRegistry>>>,
@@ -199,6 +201,7 @@ impl AppState {
             approvals: approvals.clone(),
             approval_owners: std::sync::Mutex::new(HashMap::new()),
             update_dir: crate::child_update::directory(),
+            child_update_fetch: Arc::new(crate::child_update_fetch::ChildUpdateFetch::from_env()),
             child_hub: Arc::new(ChildHub::default()),
             child_registry: std::sync::RwLock::new(None),
             pool_state: Arc::new(RwLock::new(HashMap::new())),

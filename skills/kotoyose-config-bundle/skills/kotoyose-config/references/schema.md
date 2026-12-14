@@ -10,7 +10,7 @@
 | `version` | `2` | 必須 |
 | `connections` | 名前 -> connection | driver、認証、実行先、データ利用方針 |
 | `aliases` | 名前 -> alias | モデル、実行場所、権限、参照する部品。キーが呼び出し名になる。平たい形か `compose` の形 |
-| `models` | `<provider>/<model>` -> 上書き | label・effort・efforts・context window・cost・connections の上書き (2.2)。モデルの指し方は 3a |
+| `models` | `<provider>/<model>` -> 上書き | label・description・effort・efforts・context window・cost・price・connections・strengths の上書き (2.2。`strengths` は 2.5.2)。モデルの指し方は 3a |
 | `toolsets` | 名前 -> toolset | prompt・MCP・skill・委譲先・承認プリセットの既定値 (2.2) |
 | `places` | 名前 -> place | 機械・隔離・cwd・許可ルート (2.2) |
 | `pools` | 名前 -> combo | モデルの控えの並び (画面では Combos)。alias の `compose.model` に名前を書いて使う |
@@ -99,12 +99,13 @@ aliases:
 | `timeout_seconds` | 正の整数 | `300` | `0` は不可 |
 | `mcps` | 名前の一覧 | `[]` | `claude` / `codex` / `acp` に渡す。`openai` は使わない |
 | `prompts` | 名前の一覧 | `[]` | 本文を順に連結して system prompt にする |
-| `skills` | 名前の一覧 | `[]` | 本文を system prompt に追加する。子機には本文を渡す |
+| `skills` | 名前の一覧 | `[]` | `skills_mode` に従って system prompt に加える (既定は名前・説明・`SKILL.md` のパスだけ)。子機にはファイルのツリーを渡す |
 | `delegates` | alias 名の一覧 | `[]` | 参照と循環を検証する。委譲先になる (2.2 以降)。`delegates` か `team` があると、デタッチ実行の Host の turn に `kotoyose` の MCP が自動で付く |
 | `team` | `{models, toolsets, places, max_approval}` | なし | 組み立てて委譲できる範囲 (flat の alias のみ。compose の alias は toolset から引き継ぐ)。3a の表を参照 |
 | `fixed_conversation_key` | 文字列 | なし | `X-Conversation-Key` がないリクエストの会話キー。保存先は呼び出し元ごとに分かれる |
 | `bare` | bool | `false` | `child:<slug>` の実行に渡す。Host の driver は参照しない |
 | `skills_mode` | `index` / `inline` | `index` | skill の渡し方。`index` は名前・説明・`SKILL.md` のパスだけを渡す |
+| `background` | `{auto_wake, timeout_minutes}` | なし | 非同期委譲の設定。平たい alias だけに書ける (compose の alias は toolset の `background` を使う)。下の表を参照 |
 | `approval_preset` | `read-only` / `edit-auto` / `edit-auto-ask` / `ask-all` / `full` | なし | 指定すると `surface` と `approval` より優先する。上限はプリセットの `ceiling` |
 
 ### data_policy と Host の実行
@@ -143,13 +144,13 @@ aliases:
     timeout_seconds: 600
 ```
 
-| キー | 型 | 備考 |
+| `compose` の中のキー | 型 | 備考 |
 | --- | --- | --- |
-| `compose.model` | `<provider>/<model>` か combo (`pools`) の名前 | 必須。`/` を含めばモデル参照、含まなければ combo 名 |
-| `compose.effort` | 文字列 | 省略時はモデルの既定。そのモデルが持つ段階であること。combo を指すときは書けない (候補ごとに持つ) |
-| `compose.toolset` | toolsets の名前 | 省略時は toolset なし |
-| `compose.place` | places の名前 | 必須 |
-| `compose.approval` | プリセット | 省略時は toolset の `approval`、それも無ければ `edit-auto-ask` |
+| `model` | `<provider>/<model>` か combo (`pools`) の名前 | 必須。`/` を含めばモデル参照、含まなければ combo 名 |
+| `effort` | 文字列 | 省略時はモデルの既定。そのモデルが持つ段階であること。combo を指すときは書けない (候補ごとに持つ) |
+| `toolset` | toolsets の名前 | 省略時は toolset なし |
+| `place` | places の名前 | 必須 |
+| `approval` | プリセット | 省略時は toolset の `approval`、それも無ければ `edit-auto-ask` |
 | `description` / `timeout_seconds` / `fixed_conversation_key` | 平たい形と同じ | compose と併記できる唯一のキー |
 
 compose の alias はメモリ上で平たい alias に展開され、保存時は compose の形に戻ります。
@@ -164,12 +165,19 @@ compose の alias はメモリ上で平たい alias に展開され、保存時�
 | | `effort` | 文字列 | 既定の推論 effort。接続の driver の段階に含まれること |
 | | `efforts` | 文字列の一覧 | 選べる段階を絞る。省略時は driver の段階 |
 | | `context_window` | 正の整数 | `0` は不可 |
-| | `cost` | `low` / `medium` / `high` | 委譲先を選ぶ相対的な目安 (`list_agents` に出る) |
+| | `cost` | 1〜5 の整数 | 委譲先を選ぶ相対的な目安 (`list_agents` に出る。1 が最も安く 5 が最も高い)。`low` (1)・`medium` (3)・`high` (5) も読めるが、保存時は数値になる。範囲外は拒否。省略時は `price` (なければ同梱の価格表) の `output` から段階を決め、価格もなければ同梱カタログの値 |
+| | `price` | `{input, output}` | API 価格 (USD / 100 万 token)。どちらも有限で 0 以上。省略時は同梱の価格表 |
 | | `connections` | `connections` の名前の一覧 | 優先順。すべて同じ driver。同じ provider の接続が place の機械に複数あるときは必須 |
+| | `strengths` (2.5.2) | `{scores, measured_at?, measured_by?, samples?}` | 得意分野の評点。2.5.2 より前のサーバーは未知のキーとして拒否する。`list_agents` のカードに出る。省略可で、省略しても動作は変わらない。未知のキーは拒否 |
+| | `scores` (`strengths` の中) | カテゴリ名 -> 1〜5 の整数 | 必須で 1 つ以上。カテゴリ名は slug。標準は `implementation`・`review`・`research`・`ui`。範囲外・不正な名前は拒否 |
+| | `measured_at` (`strengths` の中) | RFC 3339 の日時 | 任意。形だけを検証する (例: `2026-12-01T00:00:00Z`)。90 日より古い評点は弱い根拠として読むのが慣例で、サーバーは強制しない |
+| | `measured_by` (`strengths` の中) | 文字列 | 任意の自由な文字列。空は拒否。慣例は `manual` と `suite:<名前>` |
+| | `samples` (`strengths` の中) | 0 以上の整数 | 任意。評点の元にした問題の数 |
 | `toolsets` | `description` | 文字列 | |
 | | `prompts`, `mcps`, `skills`, `delegates` | 名前の一覧 | alias の同名キーと同じ参照規則 |
 | | `skills_mode` | `index` / `inline` | 既定 `index` |
 | | `approval` | プリセット | この toolset の既定の承認プリセット |
+| | `background` | `{auto_wake, timeout_minutes}` | 非同期委譲の設定。alias の `background` と同じ形 |
 | | `team` | 下の表 | 組み立てて委譲できる範囲。alias の `team` と同じ形 |
 | `places` | `on` | `host` / `child:<slug>` | 必須 |
 | | `isolation` | `local` / `isolated` | 既定 `local`。`child:<slug>` では `isolated` 不可 |
@@ -178,6 +186,14 @@ compose の alias はメモリ上で平たい alias に展開され、保存時�
 | | `description` | 文字列 | |
 
 driver ごとの effort の段階は、claude が `low` `medium` `high` `xhigh` `max`、codex が `none` `minimal` `low` `medium` `high` `xhigh`、openai が `none` `minimal` `low` `medium` `high` で、acp には段階がありません。
+
+`background` (toolset と flat の alias) のキーです。どちらも省略でき、未知のキーは拒否します。
+親の turn では、選んだ toolset の `background` を先に使い、なければ alias の `background`、どちらもなければ既定値です。
+
+| キー | 型 | 既定 | 備考 |
+| --- | --- | --- | --- |
+| `auto_wake` | 整数 | `30` | 連続して自動で起こせる回数。`0` で無効。`0`〜`200` |
+| `timeout_minutes` | 整数 | `60` | 非同期の子の実行時間の上限 (分)。子の alias に実行時間の指定がないときに使う。`1`〜`1440` |
 
 `team` (toolset と flat の alias) のキーです。`deny_unknown_fields` で、未知のキーは拒否します。
 
@@ -258,17 +274,17 @@ prompts:
     path: docs/example-prompt.md
 skills:
   hello-kotoyose:
-    path: skills/example-bundle/skills/hello-kotoyose/SKILL.md
+    path: skills/example-bundle/skills/hello-kotoyose
 ```
 
 | キー | 型 | 備考 |
 | --- | --- | --- |
-| `path` | 文字列 (必須、空不可) | 相対パスはサーバーの作業ディレクトリが基準。`~` は展開しない |
+| `path` | 文字列 (省略可、書くなら空不可) | 省略すると管理型で、本文は Kotoyose が保存する。書くとリンク型で、外部のファイルが正本になる。相対パスはサーバーの作業ディレクトリが基準。`~` は展開しない |
 | `description` | 文字列 | |
 
 本文はリクエストのたびに読みます。読めない場合、その実行は失敗します。
 skill の `path` はファイルか、`SKILL.md` を含むディレクトリを指定します。
-frontmatter を含むファイル全体を渡します。
+渡し方は `skills_mode` に従います。`inline` は `SKILL.md` の全文 (frontmatter を含む) を、既定の `index` は名前・説明・`SKILL.md` のパスだけを渡します。
 
 ## 8. settings
 
@@ -278,6 +294,7 @@ frontmatter を含むファイル全体を渡します。
 | --- | --- |
 | `provider_order` | Console の provider の並び順 (文字列の一覧) |
 | `approval_timeout_seconds` | 承認待ちの上限秒数 (正の整数。未指定は `1800`) |
+| `skill_limits` | `{file_bytes, skill_bytes}` で skill のサイズ上限 (バイト)を指定する。`file_bytes` は 64 KiB〜64 MiB (既定 2 MiB)、`skill_bytes` は `file_bytes`〜256 MiB (既定 16 MiB)。片方だけでも書ける |
 | `migration_v1_subscription_secrets` | 移行ツールが予約する内部情報 |
 
 ## 9. 検証と反映

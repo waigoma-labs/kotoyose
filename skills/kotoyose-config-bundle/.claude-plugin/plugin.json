@@ -1,5 +1,12 @@
 {
   "name": "kotoyose-config-bundle",
-  "version": "0.2.0",
-  "description": "Kotoyose v2 の config.yml を安全に編集するための規約と仕様表。"
+  "version": "0.4.0",
+  "description": "Kotoyose v2 の config.yml を安全に編集するための規約と仕様表。",
+  "author": {
+    "name": "waigoma"
+  },
+  "homepage": "https://github.com/waigoma/kotoyose",
+  "repository": "https://github.com/waigoma/kotoyose",
+  "license": "Apache-2.0",
+  "keywords": ["kotoyose", "config", "yaml"]
 }

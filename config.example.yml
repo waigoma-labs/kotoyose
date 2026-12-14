@@ -130,12 +130,22 @@ aliases:
     description: claude が使用上限のとき codex へ回る
 
 # モデルは `<provider>/<model>` で指す。同梱カタログと API の一覧にあるモデルは書かなくても使え、
-# `models:` には上書きしたい項目 (label・effort・efforts・context_window・cost・connections) だけを書く。
+# `models:` には上書きしたい項目 (label・description・effort・efforts・context_window・cost・strengths・connections) だけを書く。
+# `cost` は 1〜5 の相対的な目安。`strengths.scores` はカテゴリごとの 1〜5 の評点で、委譲先を選ぶ参考値。
 # 同じ provider の接続が 1 つの place に複数あるときは、`connections` で優先順を決める。
 models:
   claude/claude-sonnet-5-5:
+    description: 実装とレビューに使う標準のモデル
     effort: medium
-    cost: medium
+    cost: 3
+    strengths:
+      scores:
+        implementation: 4
+        review: 4
+        research: 3
+      measured_at: "2026-12-01T00:00:00Z"
+      measured_by: suite:example
+      samples: 20
 
 # place は alias の `compose` と Chat の選択が使う実行場所。toolset は prompt・MCP・skill と既定の承認。
 places:

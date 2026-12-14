@@ -39,6 +39,14 @@ test("modelBody keeps the order of connections and efforts and nulls empty optio
   });
 });
 
+test("modelBody carries strengths and omits them when null", () => {
+  const form = { label: "", description: "", effort: "", efforts: [], context_window: null, connections: [] };
+  const strengths = { scores: { review: 4 }, measured_by: "manual" };
+  assert.deepEqual(modelBody({ ...form, strengths }).strengths, strengths);
+  assert.equal("strengths" in modelBody({ ...form, strengths: null }), false);
+  assert.equal("strengths" in modelBody(form), false);
+});
+
 test("toolsetBody sends the approval preset only when one is chosen", () => {
   const form = { description: "", prompts: ["p"], mcps: [], skills: [], skills_mode: "index", delegates: [], approval: "" };
   assert.deepEqual(toolsetBody(form), {

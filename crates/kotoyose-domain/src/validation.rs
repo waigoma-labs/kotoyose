@@ -336,6 +336,11 @@ pub(crate) fn validate_components(config: &ConfigV2) -> Result<(), DomainError> 
         if over.price.is_some_and(|price| !price.is_valid()) {
             return Err(invalid("model price must be finite and not negative"));
         }
+        if let Some(strengths) = &over.strengths {
+            strengths
+                .check()
+                .map_err(|reason| invalid(&format!("models.{key:?}: {reason}")))?;
+        }
         if over
             .connections
             .iter()

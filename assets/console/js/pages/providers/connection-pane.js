@@ -86,7 +86,7 @@ export function openConnectionPane(detailPane, connections, selectedConnId, { pr
   });
   const initial = conn && statusView(conn);
   const badge = initial ? el("span", {}, statusChip(connectionAuthBadge(initial, setSecretNames))) : null;
-  const editor = connectionForm(conn, { secrets, connections, refresh, defaultProvider: providerId, backHash, badge });
+  const editor = connectionForm(conn, { secrets, connections, refresh, defaultProvider: providerId, backHash, badge, config });
   const sections = [editor.header, editor.form];
   let auth = null;
   let statusBody = null;
