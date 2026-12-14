@@ -61,6 +61,36 @@ connections:
     provider: local
     data_policy: no_training
     show_quota: false
+  # 複数の API キー (任意)。`secret` / `env` の代わりに `keys` を書く (同時指定は不可)。
+  # name は接続の中で一意 (`/` `\` `..` `#` `|` は使えない)。上から順に使い、429 で次のキーへ進む。
+  #
+  #   openrouter:
+  #     driver: openai
+  #     provider: openrouter
+  #     auth:
+  #       kind: api_key
+  #       base_url: https://openrouter.ai/api/v1
+  #       keys:
+  #         - name: main
+  #           secret: openrouter-main
+  #         - name: ci
+  #           env: OPENROUTER_CI_KEY
+  #
+  # Anthropic 互換のエンドポイントへ向ける claude 接続。`env` は許可リストのキーだけ書ける。
+  #
+  #   kimi:
+  #     driver: claude
+  #     provider: kimi
+  #     auth:
+  #       kind: api_key
+  #       base_url: https://api.moonshot.ai/anthropic
+  #       secret: kimi-key
+  #     env:
+  #       ANTHROPIC_DEFAULT_OPUS_MODEL: "kimi-k3[1m]"
+  #       ANTHROPIC_DEFAULT_SONNET_MODEL: "kimi-k3[1m]"
+  #       ANTHROPIC_DEFAULT_HAIKU_MODEL: "kimi-k3[1m]"
+  #       CLAUDE_CODE_SUBAGENT_MODEL: "kimi-k3[1m]"
+  #       CLAUDE_CODE_AUTO_COMPACT_WINDOW: "1000000"
 
 # place: local / isolated / child:<slug>。surface は read < write < full。
 # approval は auto（既定）か client。cwd の上書きは allow_cwd_override と
@@ -169,6 +199,10 @@ pools:
       - model: claude/claude-sonnet-5-5
       - model: codex/gpt-6.2-sol
         effort: high
+      # 候補で接続とキーを指定できる (`key` は `connection` と一緒にだけ、`keys` の name を書く):
+      #   - model: openrouter/deepseek/deepseek-r1:free
+      #     connection: openrouter
+      #     key: main
 
 # 空の aliases は何も許可しない。scope は sessions:export と sessions:continue だけ。
 clients:

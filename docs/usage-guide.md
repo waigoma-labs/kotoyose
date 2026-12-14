@@ -301,6 +301,82 @@ connections:
 kotoyose-cli validate --config config.yml
 ```
 
+### API キーの接続 (プリセット・複数キー・残量)
+
+**プリセット**
+
+Console の Providers › New connection › Preset で選ぶと、driver、provider 名、`base_url`、推奨の Secret 名 (claude driver なら `env` も) がフォームに入ります。保存されるのは普通の接続の設定で、プリセットの id は残りません。入った値は保存前に編集できます。一覧は `GET /admin/providers/presets` で取れます。
+
+| driver | preset id |
+| --- | --- |
+| `openai` | `openrouter`、`groq`、`gemini`、`cerebras`、`deepseek`、`nvidia`、`sakura` |
+| `claude` (Anthropic 互換) | `deepseek-anthropic`、`zai-anthropic`、`kimi-anthropic`、`minimax-anthropic`、`openrouter-anthropic` |
+
+- `gemini` の上限はプロジェクト単位です。同じプロジェクトのキーを並べても上限は増えません。
+- `nvidia` は規約上、研究・開発・テスト用途のみです。本番には使わないでください。
+- `sakura` の無償プランは chat が月 3,000 回までで、超えると 429 になります。モデル一覧の API がないので、モデル名は手で入れます (接続の確認でも一覧は取りません)。
+- モデル名の初期値は作成時点の公式ページの値です。古くなるので、公式ページで最新のモデル名を確認してください。
+
+**複数のキー (`auth.keys`)**
+
+1 つの接続に複数の鍵を持たせるには、`secret` / `env` の代わりに `keys` を書きます。両方は書けず、`keys: []` と名前の重複も検証で失敗します。
+
+```yaml
+connections:
+  openrouter:
+    driver: openai
+    provider: openrouter
+    auth:
+      kind: api_key
+      base_url: https://openrouter.ai/api/v1
+      keys:
+        - {name: main, secret: openrouter-main}
+        - {name: ci, env: OPENROUTER_CI_KEY}
+```
+
+- 各キーは `name` と、`secret` か `env` のどちらか 1 つを持ちます。`name` は接続の中で一意で、Secret 名と同じ形式です。`/`、`\`、`..`、`#`、`|` は使えません。
+- 上から順に使います。429 (使用上限) は、そのキーをそのモデルについてだけ休ませて次のキーでやり直します。402 や残高切れ (`credits_exhausted`) は、そのキー全体を 1 時間 (`Retry-After` があればその秒数) 休ませます。
+- 401 / 403 は次のキーへ進まず、そのキーを `rejected` と記録します (設定ミスを隠さないため)。そのキーで成功するか、Providers の再確認が通ると消えます。
+- 値が取れないキー (Secret や環境変数が空) は飛ばします。全部のキーが休み中なら、combo の候補なら飛ばし、alias なら今までと同じ失敗を返します。
+- キーを切り替えても会話は分かれません (会話の再開の鍵は接続名で決まります)。1 本の接続は今までどおり動きます。
+
+**接続の `env` (claude driver)**
+
+Anthropic 互換のエンドポイントでは、Claude Code の裏の処理 (要約、サブエージェント) が `claude-haiku-*` などの既定のモデル名を呼びます。接続に `env` を書くと、それらのモデルを各社の名前へ割り当てられます。`driver: claude` で `auth.kind: api_key` のときだけ使えます。
+
+- 書けるのは許可リストのキーだけです (`ANTHROPIC_MODEL`、`ANTHROPIC_DEFAULT_OPUS_MODEL` / `_SONNET_MODEL` / `_HAIKU_MODEL` / `_FABLE_MODEL`、`ANTHROPIC_SMALL_FAST_MODEL`、`CLAUDE_CODE_SUBAGENT_MODEL`、`API_TIMEOUT_MS`、`CLAUDE_CODE_AUTO_COMPACT_WINDOW`、`CLAUDE_CODE_MAX_CONTEXT_TOKENS`、`CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY`)。それ以外は検証で失敗します。許可リストは `crates/kotoyose-domain/data/api_presets.yaml` にあります。
+- 値は文字列で、1 つ 4 KiB までです。秘密は入れず、鍵は `auth` に置きます。
+- `base_url` があるとき、Host は `ANTHROPIC_API_KEY` を空にして CLI へ渡します (`~/.claude` などの別のキーへのフォールバックを止めるため)。`env` はその後に重ねます。
+
+**combo の候補で接続とキーを指定する**
+
+```yaml
+pools:
+  free:
+    candidates:
+      - {model: openrouter/deepseek/deepseek-r1:free, connection: openrouter, key: main}
+      - {model: openrouter/deepseek/deepseek-r1:free, connection: openrouter, key: ci}
+```
+
+- `connection` を書くと、場所からの自動解決ではなくその接続を使います。その接続がその場所で動かせなければ、理由付きで飛ばします。
+- `key` は `connection` と一緒にだけ書け、その接続の `keys` の `name` でなければなりません。書いた候補はそのキーだけを使い、接続の中での切り替えはしません。
+- 同じモデルを別のキーで並べても、2 件とも候補に残ります。
+
+**Keys の表と残量**
+
+Providers の接続のカードに、キーごとの Keys の表が出ます。状態は OK、Cooling down until …、Rejected のどれかで、残りと更新時刻が付きます。状態と残量は Host のメモリだけに持ち、再起動で消えます。
+
+- 残量は応答ヘッダーから読みます (Groq の `x-ratelimit-*-requests` / `-tokens`、OpenRouter の 429 の `X-RateLimit-*`)。429 や 402 の応答のヘッダーも使います。
+- OpenRouter は `GET /api/v1/key` も読み、`Check now` のときに更新します (クレジット、無料枠の残りなど)。接続の `base_url` のホストがプリセットと同じなら、手で書いた接続にも効きます。
+- 読めないものは `not reported` と表示します。
+- 接続の残量表示 (`show_quota`) と Chat の使用枠には、次に使われるキーの値が出ます。
+- `Check now` は、`keys` を持つ接続ではキーごとに確かめます (8 本まで)。
+
+**エラーコードと記録**
+
+- `credits_exhausted`: 残高切れ (HTTP 402 など)。`retryable: true` で、キー全体の cooldown になります。`rate_limited` (429) はモデル別の cooldown です。
+- `keys` を持つ接続のターンの記録 (`interactions.metadata`) には、使ったキーの名前が `connection_key` として入ります。
+
 ## Library (prompt・skill・MCP)
 
 prompt と skill は 2 種類の持ち方があります。
