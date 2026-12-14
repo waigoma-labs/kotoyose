@@ -106,7 +106,7 @@ version: 2
 connections:
   local: {driver: openai, auth: {kind: local_llm, base_url: 'http://localhost:9'}}
 models:
-  openai/m-fast: {cost: low}
+  openai/m-fast: {cost: low, strengths: {scores: {review: 5, ui: 2}}}
   openai/m-boss2: {}
 places:
   host: {on: host}
@@ -114,6 +114,7 @@ toolsets:
   coding:
     approval: edit-auto-ask
     delegates: [worker, lead]
+    team: {models: [openai/m-fast], toolsets: [coding], places: [host]}
 aliases:
   boss: {compose: {model: openai/m-fast, toolset: coding, place: host}}
   worker: {connection: local, model: m-worker, surface: write}
@@ -501,6 +502,18 @@ async fn kys_key_lists_only_client_aliases() {
         .collect();
     assert_eq!(names, ["idler", "worker"]);
     assert!(value.get("team").is_none());
+}
+
+#[tokio::test]
+async fn list_agents_team_models_carry_strengths() {
+    let h = harness();
+    let (_turn, token) = h.parent("conv-strengths");
+    let (error, value) = h.call(&token, "list_agents", json!({})).await;
+    assert!(!error, "{value}");
+    assert_eq!(
+        value["team"]["models"][0]["strengths"]["scores"],
+        json!({"review": 5, "ui": 2})
+    );
 }
 
 #[tokio::test]
