@@ -144,7 +144,7 @@ models:
         review: 4
         research: 3
       measured_at: "2026-12-01T00:00:00Z"
-      measured_by: manual
+      measured_by: suite:example
       samples: 20
 
 # place は alias の `compose` と Chat の選択が使う実行場所。toolset は prompt・MCP・skill と既定の承認。

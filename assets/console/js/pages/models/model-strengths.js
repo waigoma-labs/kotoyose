@@ -36,7 +36,10 @@ export function strengthsBody(scores, original, now = new Date()) {
 export function measurementText(strengths, now = new Date()) {
   const hasScores = Object.keys(strengths?.scores ?? {}).length > 0;
   if (!strengths?.measured_at && !strengths?.measured_by) return hasScores ? "No measurement recorded." : "Not measured.";
-  const parts = ["Measured", strengths.measured_at ? String(strengths.measured_at).slice(0, 10) : null,
+  if (!strengths.measured_at) {
+    return [`Source: ${strengths.measured_by}`, strengths.samples != null ? `· ${strengths.samples} tasks` : null].filter(Boolean).join(" ");
+  }
+  const parts = ["Measured", String(strengths.measured_at).slice(0, 10),
     strengths.measured_by ? `· ${strengths.measured_by}` : null,
     strengths.samples != null ? `· ${strengths.samples} tasks` : null,
     isStale(strengths, now) ? "· Stale" : null];

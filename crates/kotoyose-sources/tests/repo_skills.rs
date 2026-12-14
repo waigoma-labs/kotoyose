@@ -27,8 +27,8 @@ fn catalog() -> Catalog {
     parse_catalog(&bytes).unwrap()
 }
 
-/// `skills/` の下の `.md` と `.json` (README と各束の本文・定義)。
-fn public_skill_files() -> Vec<PathBuf> {
+/// `skills/` と `.claude-plugin/` の下の `.md` と `.json` (README・各束の本文と定義・marketplace)。
+fn public_hygiene_files() -> Vec<PathBuf> {
     fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
         for entry in std::fs::read_dir(dir).unwrap() {
             let path = entry.unwrap().path();
@@ -44,6 +44,7 @@ fn public_skill_files() -> Vec<PathBuf> {
     }
     let mut files = Vec::new();
     walk(&repo_root().join("skills"), &mut files);
+    walk(&repo_root().join(".claude-plugin"), &mut files);
     files.sort();
     files
 }
@@ -131,10 +132,10 @@ fn every_listed_bundle_yields_skills_with_name_and_description() {
 #[test]
 fn public_skills_carry_no_private_details() {
     let banned = regex::Regex::new(
-        r"/home/|/Users/|C:\\Users|192\.168\.|\b10\.\d+\.\d+\.\d+|taskhub|secretary",
+        r"/home/|/Users/|C:\\Users|192\.168\.|\b10\.\d+\.\d+\.\d+|taskhub|secretary|[\w-]\.(local|lan|ts\.net|internal)\b",
     )
     .unwrap();
-    let files = public_skill_files();
+    let files = public_hygiene_files();
     assert!(!files.is_empty());
     for file in files {
         let text = std::fs::read_to_string(&file).unwrap();
@@ -207,7 +208,8 @@ fn schema_reference_names_every_key_of_the_example_config() {
     collect_schema_keys(&value, 0, None, &mut keys);
     assert!(keys.contains("driver") && keys.contains("candidates"));
     let schema = std::fs::read_to_string(
-        repo_root().join("skills/kotoyose-config-bundle/skills/kotoyose-config/references/schema.md"),
+        repo_root()
+            .join("skills/kotoyose-config-bundle/skills/kotoyose-config/references/schema.md"),
     )
     .unwrap();
     // 本文中の言及では足りない。表の行 (`|` で始まる行) に `key` の形で載っていること。

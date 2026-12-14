@@ -3,6 +3,12 @@ import { effortLabel, modelLabel } from "../../components/model-label.js";
 import { statusChip } from "../../components/badge.js";
 import { categories, isStale } from "./model-strengths.js";
 
+/** The chip with a hover title only; `detail` would also print the text inside the compact tag row. */
+function withTitle(chip, title) {
+  chip.title = title;
+  return chip;
+}
+
 const CATEGORY_SHORT = { implementation: "impl" };
 
 /** Small "name score" tags for the categories that have a score, plus Stale when the measurement is old. */
@@ -13,7 +19,7 @@ function strengthTags(strengths) {
   return el("span", { class: "strength-tags", title: "Strengths (1–5)" },
     names.map((name) => el("span", { class: "chip chip-strength mono", title: `${name}: ${scores[name]} of 5` },
       `${CATEGORY_SHORT[name] ?? name} ${scores[name]}`)),
-    isStale(strengths) ? statusChip({ tone: "warning", label: "Stale", detail: null }) : null);
+    isStale(strengths) ? withTitle(statusChip({ tone: "warning", label: "Stale" }), "Measured more than 90 days ago") : null);
 }
 
 const EFFORT_SHORT = { minimal: "min", medium: "med", xhigh: "xhigh" };

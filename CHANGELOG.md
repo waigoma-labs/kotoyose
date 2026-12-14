@@ -12,11 +12,6 @@ skill を plugin の束として配れるようにし、モデルの得意分野
 - Console の Models で、`strengths` を表示・編集できます。
 - `config.example.yml` と `docs/usage-guide.md` に、`strengths` の書き方を追加しました。
 
-### 修正
-
-- 委譲の skill で、`worktree` を使った依頼の子が失敗または取り消されたときの `ask_agent` の戻り値を、実際の動作に合わせました (エラーではなく、`status`・`worktree`・`error` を持つ通常の結果)。
-- 委譲の skill で、combo の `cost` と `efforts` の説明を、実際の出力に合わせました (`cost` は省かれ、`efforts` は空の一覧)。
-
 ## 2.5.1 (2026-12-14)
 
 Imports を、他のツールの会話履歴をまとめて取り込み、Chat で見分けられる形にしました。子機 (Child) も 2.5.1 へ更新すると、子機側の新しい取り込みが使えます。
