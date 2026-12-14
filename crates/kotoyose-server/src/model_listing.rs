@@ -218,6 +218,13 @@ async fn fetch_pages(state: &AppState, connection: &Connection) -> Result<Vec<St
     }
     let mut seen = HashSet::new();
     ids.retain(|id| seen.insert(id.clone()));
+    // プリセットが知っている、チャットに使えないモデル (embedding など) を外す。
+    if let Some(preset) = base_url
+        .as_deref()
+        .and_then(|url| kotoyose_domain::presets::preset_for(url, connection.driver))
+    {
+        ids = preset.filter_models(ids);
+    }
     Ok(ids)
 }
 

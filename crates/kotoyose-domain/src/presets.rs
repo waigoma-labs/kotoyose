@@ -42,6 +42,27 @@ pub struct ApiPreset {
     /// `/models` を持つか。持たなければモデル一覧を取りに行かない。
     #[serde(default = "yes")]
     pub models_endpoint: bool,
+    /// `/models` の ID のうち、チャットに使えないもの (embedding、安全性判定など) を外す部分文字列。
+    /// 大文字小文字を区別しない。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub exclude_models: Vec<String>,
+}
+
+impl ApiPreset {
+    /// `/models` の ID の一覧から、`exclude_models` に当たるものを除く。
+    pub fn filter_models(&self, ids: Vec<String>) -> Vec<String> {
+        let patterns: Vec<String> = self
+            .exclude_models
+            .iter()
+            .map(|pattern| pattern.to_ascii_lowercase())
+            .collect();
+        ids.into_iter()
+            .filter(|id| {
+                let id = id.to_ascii_lowercase();
+                !patterns.iter().any(|pattern| id.contains(pattern))
+            })
+            .collect()
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -197,6 +218,43 @@ mod tests {
         assert!(!by_id("sakura").models_endpoint);
         assert!(by_id("gemini").note.contains("project"));
         assert!(by_id("nvidia").note.contains("research"));
+        assert!(by_id("sakura").exclude_models.is_empty());
+    }
+
+    #[test]
+    fn nvidia_keeps_chat_models_and_drops_the_rest_of_its_catalog() {
+        const LISTED: &str = "bigcode/starcoder2-15b fastino/gliner2-pii google/gemma-3-12b-it google/gemma-3-4b-it minimaxai/minimax-m3.1-flash mistralai/mistral-large-4-1t-a52b moonshotai/kimi-k3.1-pro nvidia/ai-synthetic-video-detector nvidia/cosmos-reason2-8b nvidia/embed-qa-4 nvidia/ising-calibration-1.5-31b nvidia/llama-3.1-nemoguard-8b-topic-control nvidia/llama-3.1-nemotron-safety-guard-8b-v3 nvidia/llama-3.2-nemoretriever-1b-vlm-embed-v1 nvidia/llama-3.2-nv-embedqa-1b-v1 nvidia/nemotron-3-nano-omni-30b-a3b-reasoning nvidia/nemotron-3-ultra-550b-a55b nvidia/nemotron-3.5-bolt-e4b nvidia/nemotron-3.5-content-safety nvidia/nemotron-3.5-embed-1b nvidia/nemotron-3.5-embed-8b nvidia/nemotron-3.5-lightning-30b-a3b nvidia/nemotron-3.5-super-vl-120b-a12b nvidia/nv-embedqa-mistral-7b-v2 nvidia/nvclip nvidia/riva-translate-4b-instruct-v2 perplexity-ai/pplx-decider-v1.3 poolside/laguna-xs-2.1 snowflake/arctic-embed-l stepfun-ai/step-5-preview thinkingmachines/inkling-2-mini thinkingmachines/inkling-2-small z-ai/glm-5.3-flash";
+        let preset = preset_for("https://integrate.api.nvidia.com/v1", Driver::Openai).unwrap();
+        let ids: Vec<String> = LISTED.split(' ').map(str::to_owned).collect();
+        assert_eq!(ids.len(), 33);
+        let kept = preset.filter_models(ids);
+        assert_eq!(
+            kept,
+            [
+                "google/gemma-3-12b-it",
+                "google/gemma-3-4b-it",
+                "minimaxai/minimax-m3.1-flash",
+                "mistralai/mistral-large-4-1t-a52b",
+                "moonshotai/kimi-k3.1-pro",
+                "nvidia/cosmos-reason2-8b",
+                "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning",
+                "nvidia/nemotron-3-ultra-550b-a55b",
+                "nvidia/nemotron-3.5-bolt-e4b",
+                "nvidia/nemotron-3.5-lightning-30b-a3b",
+                "nvidia/nemotron-3.5-super-vl-120b-a12b",
+                "poolside/laguna-xs-2.1",
+                "stepfun-ai/step-5-preview",
+                "thinkingmachines/inkling-2-mini",
+                "thinkingmachines/inkling-2-small",
+                "z-ai/glm-5.3-flash",
+            ]
+        );
+        // 大文字小文字は区別しない。
+        assert!(
+            preset
+                .filter_models(vec!["NVIDIA/NV-EMBEDQA-X".into()])
+                .is_empty()
+        );
     }
 
     #[test]
