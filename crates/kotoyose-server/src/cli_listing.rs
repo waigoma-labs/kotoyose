@@ -181,6 +181,8 @@ fn classify(failure: CliListFailure) -> ListError {
 
 async fn run(state: &AppState, name: &str, connection: &Connection) {
     let declarations = state.declarations.read().await.clone();
+    // 指紋は展開前の接続から作る (`sync` が設定の接続と突き合わせるため)。
+    let print = fingerprint(connection);
     let mut connection = connection.clone();
     crate::routes::expand_host_auth_paths(&mut connection.auth);
     let result = match state.drivers.get(name) {
@@ -195,18 +197,18 @@ async fn run(state: &AppState, name: &str, connection: &Connection) {
     if let Err(failure) = &result {
         tracing::debug!(connection = %name, kind = ?failure, "cli model listing failed");
     }
-    store(state, name, &connection, result.map_err(classify));
+    store(state, name, print, &connection, result.map_err(classify));
     apply(state).await;
 }
 
 fn store(
     state: &AppState,
     name: &str,
+    print: String,
     connection: &Connection,
     result: Result<Vec<CliModel>, ListError>,
 ) {
     let cache = &state.model_listing.cli;
-    let print = fingerprint(connection);
     let provider = provider_key(connection).to_owned();
     let now = chrono::Utc::now().to_rfc3339();
     let mut entries = cache.entries.lock().expect("cli listing");

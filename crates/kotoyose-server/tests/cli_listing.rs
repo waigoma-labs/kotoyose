@@ -61,7 +61,7 @@ struct Fixture {
 
 fn fixture(on: &str, reply: Reply) -> Fixture {
     let config = ConfigV2::from_yaml_str(&format!(
-        "version: 2\nconnections:\n  codex-cli: {{driver: codex, provider: codex, on: '{on}', auth: {{kind: subscription}}}}\naliases:\n  luna: {{connection: codex-cli, model: gpt-6-luna, place: '{on}'}}\n"
+        "version: 2\nconnections:\n  codex-cli: {{driver: codex, provider: codex, on: '{on}', auth: {{kind: subscription, config_dir: '~/codex-home'}}}}\naliases:\n  luna: {{connection: codex-cli, model: gpt-6-luna, place: '{on}'}}\n"
     ))
     .unwrap_or_else(|error| panic!("{error}"));
     let calls = Arc::new(AtomicUsize::new(0));
