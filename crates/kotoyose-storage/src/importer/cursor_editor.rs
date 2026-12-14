@@ -34,7 +34,9 @@ impl Platform {
 /// `globalStorage/state.vscdb` の場所。Windows は `APPDATA` (無ければ `home\AppData\Roaming`)。
 pub fn editor_db_path(platform: Platform, home: &Path, appdata: Option<&Path>) -> PathBuf {
     let base = match platform {
+        // APPDATA が使えるのは、対象のホームの下にあるときだけ (別ユーザーで動く常駐の環境変数を避ける)。
         Platform::Windows => appdata
+            .filter(|a| a.starts_with(home))
             .map(Path::to_path_buf)
             .unwrap_or_else(|| home.join("AppData").join("Roaming")),
         Platform::Linux => home.join(".config"),
@@ -55,9 +57,26 @@ pub struct ComposerUnit {
     /// `bubbleId:<id>:` 配下のキー数 (索引だけで数える。composerData の JSON は読まない)。
     pub bubbles: u64,
     pub is_subagent: bool,
+    /// ヘッダー (または composerData) の `status`。無ければ None。
+    pub status: Option<String>,
+}
+
+/// 更新から、この時間が過ぎるまでは書き込み途中とみなす。
+pub const SETTLE_MS: i64 = 120_000;
+
+/// `status` が確定した値か。無い・completed・none・aborted は確定。それ以外 (生成中など) は未確定。
+/// aborted は中断済みで二度と変わらないので確定として扱う (取り込めなくなるのを避ける)。
+pub fn status_settled(status: Option<&str>) -> bool {
+    matches!(status, None | Some("completed" | "none" | "aborted"))
 }
 
 impl ComposerUnit {
+    /// 更新から `SETTLE_MS` 経っていて、status が確定しているか。未確定は読まず、指紋も記録しない。
+    pub fn is_settled(&self, now_ms: i64) -> bool {
+        self.stamp_ms() <= now_ms.saturating_sub(SETTLE_MS)
+            && status_settled(self.status.as_deref())
+    }
+
     /// 更新時刻 (無ければ作成時刻) の ms。
     pub fn stamp_ms(&self) -> i64 {
         if self.updated_ms > 0 {
@@ -109,19 +128,52 @@ fn immutable_uri(path: &Path) -> String {
     format!("file:{lead}{}?immutable=1", uri_escape(&raw))
 }
 
-/// 読み取り専用で開く。`-wal` があるとき (Cursor が書き込み中) は通常の読み取りで WAL を見る。
-/// 無いときは `immutable=1` で開き、`-wal` と `-shm` を隣に作らない。
-fn open(path: &Path) -> Result<Connection> {
-    let conn = if sibling(path, "-wal").exists() {
-        Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?
+/// DB の開き方。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OpenMode {
+    Plain,
+    Immutable,
+}
+
+/// ヘッダーの 18-19 バイト目 (read/write version) が 2 なら WAL モード。
+fn is_wal_mode(path: &Path) -> bool {
+    use std::io::Read;
+    let mut header = [0_u8; 20];
+    std::fs::File::open(path)
+        .and_then(|mut f| f.read_exact(&mut header))
+        .is_ok()
+        && (header[18] == 2 || header[19] == 2)
+}
+
+/// 開き方の判断。ロールバック (journal) モードは常に通常の読み取り専用で、`-journal` が残っていれば
+/// SQLite が拒否する (壊れた読み取りをしない)。WAL モードは `-wal` と `-shm` が揃うときだけ通常。
+/// どちらかが無いときは immutable で開き、`-shm` を作らせない。この場合、書き込み中の
+/// 最新の WAL は見えず、少し古い内容を読むことがある。
+pub fn open_mode(wal_mode: bool, wal: bool, shm: bool) -> OpenMode {
+    if wal_mode && !(wal && shm) {
+        OpenMode::Immutable
     } else {
-        Connection::open_with_flags(
+        OpenMode::Plain
+    }
+}
+
+fn open(path: &Path) -> Result<Connection> {
+    let mode = open_mode(
+        is_wal_mode(path),
+        sibling(path, "-wal").exists(),
+        sibling(path, "-shm").exists(),
+    );
+    let conn = match mode {
+        OpenMode::Plain => Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?,
+        OpenMode::Immutable => Connection::open_with_flags(
             immutable_uri(path),
             OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_URI,
-        )?
+        )?,
     };
     conn.busy_timeout(Duration::from_secs(5))?;
     conn.pragma_update(None, "query_only", true)?;
+    // 1 つの読み取りトランザクションで、composerData と bubble を同じ時点から読む。
+    conn.execute_batch("BEGIN")?;
     Ok(conn)
 }
 
@@ -200,36 +252,114 @@ fn from_headers(conn: &Connection) -> Result<Option<Vec<ComposerUnit>>> {
                 updated_ms,
                 bubbles: 0,
                 is_subagent,
+                status: None,
             }))
         })?
         .filter_map(|row| row.transpose())
         .collect::<std::result::Result<Vec<_>, _>>()?;
+    let mut units = units;
+    // `value` (小さな JSON) の status。列が無い版では何もしない。
+    if let Ok(mut statement) = conn.prepare(
+        "SELECT composerId, CASE WHEN json_valid(CAST(value AS TEXT))
+                THEN json_extract(CAST(value AS TEXT), '$.status') END FROM composerHeaders",
+    ) {
+        let statuses = statement
+            .query_map([], |row| {
+                let id = bytes(row.get_ref(0)?).and_then(|b| std::str::from_utf8(b).ok());
+                let status = bytes(row.get_ref(1)?).and_then(|b| std::str::from_utf8(b).ok());
+                Ok(id.zip(status).map(|(i, s)| (i.to_owned(), s.to_owned())))
+            })?
+            .filter_map(|row| row.transpose())
+            .collect::<std::result::Result<HashMap<_, _>, _>>()?;
+        for unit in &mut units {
+            unit.status = statuses.get(&unit.id).cloned();
+        }
+    }
+    add_unlisted(conn, &mut units)?;
     Ok(Some(units))
+}
+
+/// `composerHeaders` に無く `composerData` にだけある composer を足す。キーだけを索引で数え、
+/// 足りない分の行だけを読む。
+fn add_unlisted(conn: &Connection, units: &mut Vec<ComposerUnit>) -> Result<()> {
+    let known: std::collections::HashSet<String> = units.iter().map(|u| u.id.clone()).collect();
+    let (lo, hi) = range(COMPOSER_PREFIX);
+    let mut keys = conn.prepare("SELECT key FROM cursorDiskKV WHERE key >= ?1 AND key < ?2")?;
+    let ids = keys
+        .query_map([lo, hi], |row| {
+            Ok(bytes(row.get_ref(0)?)
+                .and_then(|b| std::str::from_utf8(b).ok())
+                .and_then(|k| k.strip_prefix(COMPOSER_PREFIX))
+                .map(str::to_owned))
+        })?
+        .filter_map(|row| row.transpose())
+        .collect::<std::result::Result<Vec<_>, _>>()?;
+    for id in ids.into_iter().filter(|id| !known.contains(id)) {
+        let row = conn
+            .query_row(
+                "SELECT json_extract(v, '$.createdAt'), json_extract(v, '$.lastUpdatedAt'),
+                        json_extract(v, '$.isDraft'), json_type(v, '$.subagentInfo'),
+                        json_extract(v, '$.status')
+                 FROM (SELECT CAST(value AS TEXT) AS v FROM cursorDiskKV WHERE key=?1)
+                 WHERE json_valid(v)",
+                [format!("{COMPOSER_PREFIX}{id}")],
+                |row| Ok(unit_from_row(&id, row, 0)),
+            )
+            .optional()?;
+        units.extend(row.flatten());
+    }
+    Ok(())
+}
+
+/// `createdAt, lastUpdatedAt, isDraft, subagentInfo の型, status` の並びの行から単位を作る。下書きは None。
+fn unit_from_row(id: &str, row: &rusqlite::Row<'_>, at: usize) -> Option<ComposerUnit> {
+    let get = |i: usize| row.get_ref(at + i).ok();
+    let draft = get(2).and_then(number).is_some_and(|n| n != 0);
+    let status = get(4)
+        .and_then(bytes)
+        .and_then(|b| std::str::from_utf8(b).ok())
+        .map(str::to_owned);
+    (!draft).then(|| ComposerUnit {
+        id: id.to_owned(),
+        created_ms: get(0).and_then(number).unwrap_or(0),
+        updated_ms: get(1).and_then(number).unwrap_or(0),
+        bubbles: 0,
+        is_subagent: matches!(get(3), Some(ValueRef::Text(t)) if t == b"object"),
+        status,
+    })
+}
+
+/// `composerData` の status (1 行だけ読む)。無ければ None。
+pub fn composer_status(path: &Path, id: &str) -> Result<Option<String>> {
+    let conn = open(path)?;
+    Ok(conn
+        .query_row(
+            "SELECT CASE WHEN json_valid(v) THEN json_extract(v, '$.status') END
+             FROM (SELECT CAST(value AS TEXT) AS v FROM cursorDiskKV WHERE key=?1)",
+            [format!("{COMPOSER_PREFIX}{id}")],
+            |row| {
+                Ok(bytes(row.get_ref(0)?)
+                    .and_then(|b| std::str::from_utf8(b).ok())
+                    .map(str::to_owned))
+            },
+        )
+        .optional()?
+        .flatten())
 }
 
 fn from_composer_data(conn: &Connection) -> Result<Vec<ComposerUnit>> {
     let (lo, hi) = range(COMPOSER_PREFIX);
     let mut statement = conn.prepare(
         "SELECT substr(key, ?3), json_extract(v, '$.createdAt'), json_extract(v, '$.lastUpdatedAt'),
-                json_extract(v, '$.isDraft'), json_type(v, '$.subagentInfo')
+                json_extract(v, '$.isDraft'), json_type(v, '$.subagentInfo'), json_extract(v, '$.status')
          FROM (SELECT key, CAST(value AS TEXT) AS v FROM cursorDiskKV
                WHERE key >= ?1 AND key < ?2 AND json_valid(CAST(value AS TEXT)))",
     )?;
     let skip = i64::try_from(COMPOSER_PREFIX.len() + 1).unwrap_or(14);
     let units = statement
         .query_map(rusqlite::params![lo, hi, skip], |row| {
-            let draft = number(row.get_ref(3)?).is_some_and(|n| n != 0);
             let id = bytes(row.get_ref(0)?).and_then(|b| std::str::from_utf8(b).ok());
-            let is_subagent = matches!(row.get_ref(4)?, ValueRef::Text(t) if t == b"object");
-            let created_ms = number(row.get_ref(1)?).unwrap_or(0);
-            let updated_ms = number(row.get_ref(2)?).unwrap_or(0);
-            Ok(id.filter(|_| !draft).map(|id| ComposerUnit {
-                id: id.to_owned(),
-                created_ms,
-                updated_ms,
-                bubbles: 0,
-                is_subagent,
-            }))
+            Ok(id.and_then(|id| unit_from_row(id, row, 1)))
         })?
         .filter_map(|row| row.transpose())
         .collect::<std::result::Result<Vec<_>, _>>()?;
@@ -410,11 +540,16 @@ mod tests {
             editor_db_path(Platform::MacOs, home, None),
             Path::new("/home/u/Library/Application Support/Cursor/User/globalStorage/state.vscdb")
         );
-        let appdata = Path::new("C:\\Users\\u\\AppData\\Roaming");
-        let windows = editor_db_path(Platform::Windows, Path::new("C:\\Users\\u"), Some(appdata));
+        let appdata = Path::new("C:/Users/u/AppData/Roaming");
+        let windows = editor_db_path(Platform::Windows, Path::new("C:/Users/u"), Some(appdata));
         assert_eq!(
             windows,
             appdata.join("Cursor/User/globalStorage/state.vscdb")
+        );
+        // 別ユーザーの APPDATA はホームの外なので使わない。
+        assert_eq!(
+            editor_db_path(Platform::Windows, home, Some(appdata)),
+            home.join("AppData/Roaming/Cursor/User/globalStorage/state.vscdb")
         );
         // APPDATA が無い環境ではホーム配下の既定を使う。
         assert_eq!(
@@ -443,6 +578,7 @@ mod tests {
             updated_ms: 0,
             bubbles: 7,
             is_subagent: false,
+            status: None,
         };
         assert_eq!(unit.fingerprint(), (1_000_000_000, 7));
         let updated = ComposerUnit {

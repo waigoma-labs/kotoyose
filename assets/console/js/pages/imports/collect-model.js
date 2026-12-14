@@ -88,3 +88,17 @@ export function byToolText(count) {
   if (value === 0) return "";
   return `${value.toLocaleString("en-US")} ${value === 1 ? "was" : "were"} started by tools and filed under Automated in Chat.`;
 }
+
+/** Units a child still has to read after one Collect (0 when the child does not report it). */
+export function childLeft(data) {
+  return count(data?.result?.files_remaining);
+}
+
+/**
+ * Whether another child Collect should follow. It stops when nothing is left, when the page read
+ * nothing, or when the left-over count did not shrink (so a unit that never completes cannot loop).
+ */
+export function childHasMore(previousLeft, data) {
+  const left = childLeft(data);
+  return left > 0 && count(data?.result?.files_scanned) > 0 && (previousLeft === null || left < previousLeft);
+}

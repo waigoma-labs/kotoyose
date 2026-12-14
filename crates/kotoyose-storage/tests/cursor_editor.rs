@@ -1,4 +1,7 @@
-use kotoyose_storage::importer::cursor_editor::{ComposerUnit, list_composers, parse_composer};
+use kotoyose_storage::importer::cursor_editor::{
+    ComposerUnit, OpenMode, SETTLE_MS, composer_status, list_composers, open_mode, parse_composer,
+    status_settled,
+};
 use kotoyose_storage::testing::EditorDb;
 use serde_json::json;
 use std::path::Path;
@@ -366,6 +369,91 @@ fn a_file_that_is_not_a_cursor_db_or_has_no_kv_table_is_an_error_or_empty() {
     )
     .unwrap();
     assert!(list_composers(&junk).is_err());
+}
+
+#[test]
+fn the_open_mode_never_uses_immutable_for_rollback_and_only_for_incomplete_wal_sets() {
+    use OpenMode::{Immutable, Plain};
+    // (wal_mode, -wal, -shm)。ロールバックは -journal の有無に関わらず通常。
+    for (wal_mode, wal, shm, expected) in [
+        (false, false, false, Plain),
+        (false, true, true, Plain),
+        (false, true, false, Plain),
+        (true, true, true, Plain),
+        (true, true, false, Immutable),
+        (true, false, true, Immutable),
+        (true, false, false, Immutable),
+    ] {
+        assert_eq!(
+            open_mode(wal_mode, wal, shm),
+            expected,
+            "{wal_mode} {wal} {shm}"
+        );
+    }
+}
+
+#[test]
+fn a_rollback_journal_database_is_read_without_side_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = scenario(dir.path(), true);
+    let mode: String = db
+        .conn
+        .query_row("PRAGMA journal_mode", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(mode, "delete");
+    let path = db.path.clone();
+    drop(db);
+    for u in &list_composers(&path).unwrap() {
+        parse_composer(&path, u).unwrap();
+    }
+    assert_eq!(files(dir.path()), ["state.vscdb"]);
+}
+
+#[test]
+fn composers_only_in_composer_data_are_listed_next_to_the_headers_and_status_is_read() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = scenario(dir.path(), true);
+    // ヘッダーの無い composer (古い会話) と、下書き。
+    db.composer(
+        "old1",
+        json!({"createdAt":BASE-5_000,"lastUpdatedAt":BASE-4_000,"status":"generating",
+        "subagentInfo":{"parentComposerId":"ca"}}),
+    );
+    at(&db, "old1", "u", 1, "legacy q", BASE - 4_500);
+    db.composer("old2", json!({"createdAt":BASE-9_000,"isDraft":true}));
+    at(&db, "old2", "u", 1, "draft", BASE - 9_000);
+    db.header_value("cb", &json!({"status":"completed"}));
+    db.header_value("cg", &json!({"status":"generating"}));
+    let units = list_composers(&db.path).unwrap();
+    let ids: Vec<_> = units.iter().map(|u| u.id.as_str()).collect();
+    assert!(ids.contains(&"old1") && !ids.contains(&"old2"), "{ids:?}");
+    let old1 = unit(&units, "old1");
+    assert!(old1.is_subagent);
+    assert_eq!(old1.status.as_deref(), Some("generating"));
+    assert_eq!(unit(&units, "cb").status.as_deref(), Some("completed"));
+    assert_eq!(
+        composer_status(&db.path, "old1").unwrap().as_deref(),
+        Some("generating")
+    );
+    assert_eq!(composer_status(&db.path, "ca").unwrap(), None);
+    assert_eq!(parse_composer(&db.path, &old1).unwrap().len(), 1);
+}
+
+#[test]
+fn a_composer_is_settled_after_the_window_and_only_with_a_final_status() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = scenario(dir.path(), true);
+    db.header_value("cg", &json!({"status":"generating"}));
+    let units = list_composers(&db.path).unwrap();
+    let ca = unit(&units, "ca");
+    let stamp = ca.stamp_ms();
+    assert!(!ca.is_settled(stamp + SETTLE_MS - 1));
+    assert!(ca.is_settled(stamp + SETTLE_MS));
+    // 古くても status が生成中なら未確定。
+    assert!(!unit(&units, "cg").is_settled(i64::MAX / 2));
+    assert!(status_settled(None) && status_settled(Some("completed")));
+    assert!(status_settled(Some("none")) && status_settled(Some("aborted")));
+    assert!(!status_settled(Some("generating")));
 }
 
 /// 2,000 composer / 50,000 bubble の DB で、初回と変更なしの再実行にかかる時間を測る。

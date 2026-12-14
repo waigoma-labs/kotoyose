@@ -454,6 +454,137 @@ async fn cursor_editor_collection_sends_one_unit_per_composer_and_follows_policy
     assert_eq!(done["errors"], json!([]));
 }
 
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn an_oversized_turn_is_truncated_or_skipped_without_aborting_the_collection() {
+    let home = setup();
+    write_policy(
+        home.path(),
+        json!({"session_import_sources":["cursor-editor"]}),
+    );
+    let user = tempfile::tempdir().unwrap();
+    let dir = user.path().join(".config/Cursor/User/globalStorage");
+    std::fs::create_dir_all(&dir).unwrap();
+    let db = kotoyose_storage::testing::EditorDb::new(&dir, true);
+    db.composer(
+        "big",
+        json!({"createdAt":EDITOR_BASE,"lastUpdatedAt":EDITOR_BASE + 9_000}),
+    );
+    db.header("big", EDITOR_BASE, Some(EDITOR_BASE + 9_000), false);
+    let t = |ms: i64| Some(editor_iso(EDITOR_BASE + ms));
+    db.bubble("big", "b1", 1, "small", t(1_000).as_deref(), json!({}));
+    db.bubble("big", "b2", 2, "fine", t(2_000).as_deref(), json!({}));
+    db.bubble(
+        "big",
+        "b3",
+        1,
+        "huge answer",
+        t(3_000).as_deref(),
+        json!({}),
+    );
+    db.bubble(
+        "big",
+        "b4",
+        2,
+        &"é".repeat(400_000),
+        t(4_000).as_deref(),
+        json!({}),
+    );
+    db.bubble(
+        "big",
+        "b5",
+        1,
+        &"p".repeat(300_000),
+        t(5_000).as_deref(),
+        json!({}),
+    );
+    db.bubble("big", "b6", 2, "unseen", t(6_000).as_deref(), json!({}));
+    db.bubble("big", "b7", 1, "after", t(7_000).as_deref(), json!({}));
+    let policy = policy(home.path()).unwrap();
+    let (sender, mut events) = mpsc::channel(32);
+    collect::run(
+        &sender,
+        3,
+        &policy,
+        &json!({"source_kind":"cursor-editor"}),
+        user.path(),
+    )
+    .await
+    .unwrap();
+    let (batches, done) = drain(&mut events).await;
+    let turns: Vec<&Value> = batches
+        .iter()
+        .flat_map(|b| b["turns"].as_array().unwrap())
+        .collect();
+    let prompts: Vec<_> = turns
+        .iter()
+        .map(|t| t["prompt"].as_str().unwrap().len())
+        .collect();
+    // 小さい 2 つと、切り詰めた 1 つ。prompt が収まらない turn だけが飛ばされる。
+    assert_eq!(turns.len(), 3, "{prompts:?}");
+    assert_eq!(turns[0]["truncated"], false);
+    assert_eq!(turns[1]["truncated"], true);
+    assert!(serde_json::to_vec(turns[1]).unwrap().len() < 128 * 1024);
+    assert_eq!(turns[2]["prompt"], "after");
+    assert_eq!(done["truncations_count"], 1);
+    assert_eq!(done["errors"].as_array().unwrap().len(), 1);
+    assert!(
+        done["errors"][0]
+            .as_str()
+            .unwrap()
+            .contains("turn too large")
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn known_units_do_not_use_up_max_files_so_repeated_collects_reach_older_history() {
+    let home = setup();
+    write_policy(
+        home.path(),
+        json!({"session_import_sources":["cursor-editor"]}),
+    );
+    let user = tempfile::tempdir().unwrap();
+    let db = editor_db(user.path());
+    // 更新から間もない composer は読まず、残りとして数える。
+    let now = chrono::Utc::now().timestamp_millis();
+    db.composer(
+        "live",
+        json!({"createdAt":now - 20_000,"lastUpdatedAt":now - 5_000}),
+    );
+    db.header("live", now - 20_000, Some(now - 5_000), false);
+    db.bubble(
+        "live",
+        "u",
+        1,
+        "typing",
+        Some(&editor_iso(now - 6_000)),
+        json!({}),
+    );
+    let policy = policy(home.path()).unwrap();
+    let (sender, mut events) = mpsc::channel(32);
+    let mut known = json!({});
+    let mut seen = vec![];
+    let mut lefts = vec![];
+    for round in 0..4_u32 {
+        let body = json!({"source_kind":"cursor-editor","max_files":1,"known_files":known});
+        collect::run(&sender, 10 + round, &policy, &body, user.path())
+            .await
+            .unwrap();
+        let (batches, done) = drain(&mut events).await;
+        lefts.push(done["files_remaining"].as_u64().unwrap());
+        for batch in &batches {
+            seen.push(batch["turns"][0]["session_id"].as_str().unwrap().to_owned());
+            // host と同じ短い形で記録する。
+            let hash = batch["source_path_hash"].as_str().unwrap();
+            known[&hash[7..23]] = json!([batch["file_mtime_ns"], batch["file_size"]]);
+        }
+    }
+    // 新しい順に 1 件ずつ。最後は、生成中の 1 件だけが残る。
+    assert_eq!(seen, ["n3", "n2", "n1"]);
+    assert_eq!(lefts, [3, 2, 1, 1]);
+}
+
 fn approved_cli(home: &Path, bytes: &[u8]) -> String {
     let capability = if cfg!(windows) {
         "unrestricted"

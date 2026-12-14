@@ -175,6 +175,15 @@ pub async fn command(
         _ => "provider_declarations",
     };
     if kind == "session_collect" {
+        // 範囲指定の収集は、取り込み済みの記録と食い違うので使わない (指紋は全期間の収集だけ)。
+        let all_time = body.get("since").is_none_or(Value::is_null);
+        let mut body = body;
+        if all_time
+            && let Some(object) = body.as_object_mut()
+            && !object.contains_key("known_files")
+        {
+            object.insert("known_files".into(), state.host_imports.child_known(&name));
+        }
         let (terminal, response) = state
             .child_hub
             .request_control_typed(
@@ -198,6 +207,9 @@ pub async fn command(
             ));
         }
         let (imported, replaced) = ingest_batches(&state, &name, &response).await?;
+        if all_time {
+            state.host_imports.record_child(&name, &response);
+        }
         let batches = response["batches"].as_array().map_or(0, Vec::len);
         let result = response.get("result").unwrap_or(&response);
         return Ok(Json(
@@ -412,6 +424,32 @@ mod tests {
             .0,
             2
         );
+    }
+
+    #[test]
+    fn child_fingerprints_are_kept_per_child_and_only_for_units_sent_in_full() {
+        let imports = crate::routes::host_import::HostImports::default();
+        let batch = |hash: &str, nanos: u64, complete: bool| json!({"source_path_hash":hash,"file_mtime_ns":nanos,"file_size":7,"complete":complete,"turns":[]});
+        let long = format!("sha256:{}", "ab".repeat(32));
+        // 同じ単位が複数 batch に分かれ、最後が不完全 (件数の上限) なら記録しない。
+        imports.record_child(
+            "c",
+            &json!({"batches":[batch(&long, 5, true), batch("sha256:cccccccccccccccc0000", 9, true),
+                batch("sha256:dddddddddddddddd0000", 1, true), batch("sha256:dddddddddddddddd0000", 1, false)]}),
+        );
+        let known = imports.child_known("c");
+        assert_eq!(known["abababababababab"], json!([5, 7]));
+        assert_eq!(known["cccccccccccccccc"], json!([9, 7]));
+        assert!(known.get("dddddddddddddddd").is_none());
+        assert_eq!(imports.child_known("other"), json!({}));
+        // 古い child (complete を送らない) の batch は記録しない。
+        imports.record_child("old", &json!({"batches":[{"source_path_hash":long,"file_mtime_ns":1,"file_size":1,"turns":[]}]}));
+        assert_eq!(imports.child_known("old"), json!({}));
+        // 変更された単位は新しい指紋で上書きされ、不完全になったら消える。
+        imports.record_child("c", &json!({"batches":[batch(&long, 6, true)]}));
+        assert_eq!(imports.child_known("c")["abababababababab"], json!([6, 7]));
+        imports.record_child("c", &json!({"batches":[batch(&long, 8, false)]}));
+        assert!(imports.child_known("c").get("abababababababab").is_none());
     }
 
     #[tokio::test]
