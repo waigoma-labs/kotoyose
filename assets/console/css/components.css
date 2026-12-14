@@ -1742,3 +1742,4 @@ p.card-body.muted {
 .account-heading { padding: 8px 12px; border-bottom: 1px solid var(--hairline); overflow-wrap: anywhere; }
 .account-popup .account-update { color: var(--accent); }
 .account-popup kbd { margin-left: auto; }
+.menu-note { padding: 4px 6px 6px; max-width: 320px; overflow-wrap: anywhere; }
