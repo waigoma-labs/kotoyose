@@ -64,6 +64,24 @@ pub fn api_presets() -> &'static [ApiPreset] {
     &file().presets
 }
 
+/// URL のホスト部 (小文字、ポートなし)。スキームがなければ `None`。
+fn host_of(url: &str) -> Option<String> {
+    let rest = url.split_once("://")?.1;
+    let authority = rest.split(['/', '?', '#']).next()?;
+    let authority = authority.rsplit('@').next()?;
+    let host = authority.split(':').next()?;
+    (!host.is_empty()).then(|| host.to_ascii_lowercase())
+}
+
+/// 接続の `base_url` のホストと driver が一致する最初のプリセット。手で書いた接続でも、
+/// 残量の読み方や `/models` の有無をプリセットのデータで決めるのに使う。
+pub fn preset_for(base_url: &str, driver: Driver) -> Option<&'static ApiPreset> {
+    let host = host_of(base_url)?;
+    api_presets().iter().find(|preset| {
+        preset.driver == driver && host_of(&preset.base_url).as_deref() == Some(&host)
+    })
+}
+
 /// claude driver の接続の `env` に書けるキーの一覧。
 pub fn claude_env_allowlist() -> &'static [String] {
     &file().claude_env_allowlist
@@ -93,6 +111,27 @@ pub fn validate_claude_env(env: &BTreeMap<String, String>) -> Result<(), String>
 mod tests {
     use super::*;
     use std::collections::BTreeSet;
+
+    #[test]
+    fn a_preset_is_found_by_host_and_driver() {
+        let sakura = preset_for("https://api.ai.sakura.ad.jp/v1", Driver::Openai).unwrap();
+        assert!(!sakura.models_endpoint);
+        // 別のパスや大文字でも、同じホストなら同じプリセット。
+        assert_eq!(
+            preset_for("https://OPENROUTER.AI/api/v1/", Driver::Openai)
+                .unwrap()
+                .id,
+            "openrouter"
+        );
+        assert_eq!(
+            preset_for("https://openrouter.ai/api", Driver::Claude)
+                .unwrap()
+                .id,
+            "openrouter-anthropic"
+        );
+        assert!(preset_for("https://example.com/v1", Driver::Openai).is_none());
+        assert!(preset_for("not a url", Driver::Openai).is_none());
+    }
 
     #[test]
     fn bundled_presets_are_consistent() {

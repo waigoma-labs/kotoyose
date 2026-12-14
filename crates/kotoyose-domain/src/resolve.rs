@@ -362,6 +362,10 @@ pub fn config_offers_effort(config: &ConfigV2, model_ref: &str, effort: &str) ->
 pub struct ComboMember {
     pub model_ref: String,
     pub effort: Option<String>,
+    /// 候補が指定した接続。省略時は場所からの自動解決。
+    pub connection: Option<String>,
+    /// 候補が指定したキー名。`connection` と一緒にだけ入る。
+    pub key: Option<String>,
     /// 動かせるなら接続名、動かせないなら理由。
     pub runnable: Result<String, DomainError>,
 }
@@ -375,9 +379,16 @@ pub fn combo_members(config: &ConfigV2, combo: &str, place: &str) -> Vec<ComboMe
     pool.candidates
         .iter()
         .map(|candidate| ComboMember {
-            runnable: resolve_connection(config, &candidate.model, place),
+            runnable: resolve_connection_as(
+                config,
+                &candidate.model,
+                place,
+                candidate.connection.as_deref(),
+            ),
             model_ref: candidate.model.clone(),
             effort: candidate.effort.clone(),
+            connection: candidate.connection.clone(),
+            key: candidate.key.clone(),
         })
         .collect()
 }
@@ -385,6 +396,29 @@ pub fn combo_members(config: &ConfigV2, combo: &str, place: &str) -> Vec<ComboMe
 /// 使用上限の cooldown の鍵。combo をまたいで同じモデル・接続なら共有する。
 pub fn cooldown_key(model_ref: &str, connection: &str) -> String {
     format!("{connection}|{model_ref}")
+}
+
+/// キーの鍵の部品。`keys` を持つ接続は `{connection}#{key}`、1 本の接続は接続名のまま。
+fn key_scope(connection: &str, key: Option<&str>) -> String {
+    match key {
+        Some(key) => format!("{connection}#{key}"),
+        None => connection.to_owned(),
+    }
+}
+
+/// キーを区別した cooldown の鍵 (`{connection}#{key}|{model_ref}`)。`key` が `None` なら `cooldown_key` と同じ。
+pub fn key_cooldown_key(model_ref: &str, connection: &str, key: Option<&str>) -> String {
+    format!("{}|{model_ref}", key_scope(connection, key))
+}
+
+/// 残高切れでキー全体を外す cooldown の鍵 (`{connection}#{key}|*`、1 本の接続は `{connection}|*`)。
+pub fn key_wide_cooldown_key(connection: &str, key: Option<&str>) -> String {
+    format!("{}|*", key_scope(connection, key))
+}
+
+/// キーごとの状態の鍵 (`{connection}#{key}`)。
+pub fn key_state_id(connection: &str, key: &str) -> String {
+    format!("{connection}#{key}")
 }
 
 /// 一時 alias 名を返す。承認プリセットの選択は名前に含めない。
