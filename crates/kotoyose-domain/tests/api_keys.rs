@@ -41,6 +41,8 @@ fn invalid_key_lists_fail() {
         "      keys: []\n",
         "      keys:\n        - {name: a, secret: x}\n        - {name: a, secret: y}\n",
         "      keys:\n        - {name: 'a/b', secret: x}\n",
+        "      keys:\n        - {name: 'a#b', secret: x}\n",
+        "      keys:\n        - {name: 'a|b', secret: x}\n",
         "      keys:\n        - {name: '', secret: x}\n",
         "      keys:\n        - {name: a}\n",
         "      keys:\n        - {name: a, secret: x, env: Y}\n",
