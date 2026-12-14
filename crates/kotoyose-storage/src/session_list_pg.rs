@@ -9,11 +9,11 @@ use std::collections::HashMap;
 
 /// 検索語の判定に使う行の列。$11 は ILIKE のパターン。
 const ROW_MATCH: &str = r"(conversation_key ILIKE $11 ESCAPE '\'
-    OR prompt ILIKE $11 ESCAPE '\'
     OR model ILIKE $11 ESCAPE '\'
     OR provider ILIKE $11 ESCAPE '\'
     OR runtime_session_id ILIKE $11 ESCAPE '\'
     OR claude_session_id ILIKE $11 ESCAPE '\'
+    OR prompt ILIKE $11 ESCAPE '\'
     OR (CASE WHEN jsonb_typeof(metadata->'session_title') = 'string'
              THEN metadata->>'session_title' END) ILIKE $11 ESCAPE '\')";
 
@@ -31,30 +31,37 @@ fn grouping_ctes(search: bool) -> String {
 fn grouping_base(search: bool, extra: &str) -> String {
     let mut sql = String::from("WITH ");
     if search {
+        // 行の判定は 1 回だけ行い、候補の会話と hit の両方で使う。
         sql += &format!(
-            r"cand AS (
-  SELECT conversation_key FROM kotoyose.interactions
+            r"row_hits AS (
+  SELECT id AS hid, conversation_key AS hkey FROM kotoyose.interactions
   WHERE deleted_at IS NULL AND conversation_key IS NOT NULL
     AND ($1::text IS NULL OR api_key_name = $1) AND ($2::bool OR NOT is_subagent)
     AND COALESCE({ROW_MATCH}, false)
+), cand AS (
+  SELECT hkey AS conversation_key FROM row_hits
   UNION SELECT conversation_key FROM kotoyose.session_titles WHERE title ILIKE $11 ESCAPE '\'
   UNION SELECT conversation_key FROM kotoyose.session_settings WHERE project ILIKE $11 ESCAPE '\'
 ), "
         );
     }
     sql += "base AS (
-  SELECT id, conversation_key, received_at, provider, model, api_key_name, source,
-         COALESCE(runtime_session_id, claude_session_id) AS rt, tokens_in, tokens_out, import_by_tool";
+  SELECT i.id, i.conversation_key, i.received_at, i.provider, i.model, i.api_key_name, i.source,
+         COALESCE(i.runtime_session_id, i.claude_session_id) AS rt, i.tokens_in, i.tokens_out, i.import_by_tool";
     if search {
-        sql += &format!(",\n         COALESCE({ROW_MATCH}, false) AS hit");
+        sql += ",\n         (h.hid IS NOT NULL) AS hit";
     }
     sql += "
-  FROM kotoyose.interactions
-  WHERE deleted_at IS NULL AND conversation_key IS NOT NULL
-    AND ($1::text IS NULL OR api_key_name = $1) AND ($2::bool OR NOT is_subagent)";
+  FROM kotoyose.interactions i";
+    if search {
+        sql += "\n  LEFT JOIN row_hits h ON h.hid = i.id";
+    }
+    sql += "
+  WHERE i.deleted_at IS NULL AND i.conversation_key IS NOT NULL
+    AND ($1::text IS NULL OR i.api_key_name = $1) AND ($2::bool OR NOT i.is_subagent)";
     sql += extra;
     if search {
-        sql += "\n    AND conversation_key IN (SELECT conversation_key FROM cand)";
+        sql += "\n    AND i.conversation_key IN (SELECT conversation_key FROM cand)";
     }
     sql += r#"
 ), prov AS (
@@ -72,21 +79,18 @@ fn grouping_base(search: bool, extra: &str) -> String {
 /// グループごとの集計 (agg) までの CTE。grouping_base の続き。
 fn aggregate_ctes(search: bool) -> String {
     format!(
-        r#", ranked AS (
-  SELECT *, row_number() OVER (PARTITION BY conversation_key, gp, gr ORDER BY received_at, id) AS rn,
-            count(*) OVER (PARTITION BY conversation_key, gp, gr) AS cnt FROM grp
-), agg AS (
+        r#", agg AS (
   SELECT conversation_key, gp, gr, count(*) AS turn_count,
          min(received_at) AS first_seen, max(received_at) AS last_seen,
          COALESCE(sum(tokens_in), 0)::bigint AS tokens_in,
          COALESCE(sum(tokens_out), 0)::bigint AS tokens_out,
-         max(model) FILTER (WHERE rn = cnt) AS model,
-         max(api_key_name) FILTER (WHERE rn = 1) AS origin_owner,
-         max(source) FILTER (WHERE rn = 1) AS origin_source,
-         bool_or(import_by_tool) FILTER (WHERE rn = 1) AS origin_by_tool,
+         (array_agg(model ORDER BY received_at DESC, id DESC))[1] AS model,
+         (array_agg(api_key_name ORDER BY received_at, id))[1] AS origin_owner,
+         (array_agg(source ORDER BY received_at, id))[1] AS origin_source,
+         (array_agg(import_by_tool ORDER BY received_at, id))[1] AS origin_by_tool,
          COALESCE(array_agg(DISTINCT api_key_name COLLATE "C")
                   FILTER (WHERE api_key_name IS NOT NULL), '{{}}'::text[]) AS owners{hit}
-  FROM ranked GROUP BY conversation_key, gp, gr
+  FROM grp GROUP BY conversation_key, gp, gr
 )"#,
         hit = if search {
             ",\n         bool_or(hit) AS hit"
@@ -101,7 +105,7 @@ const FILTER: &str = r"
   WHERE ($3::text = 'all'
          OR ($3 = 'auto') = (NOT ('admin' = ANY(owners)) AND (origin_by_tool IS TRUE
               OR (cardinality(owners) > 0 AND owners <@ $4::text[])
-              OR (cardinality(owners) = 0 AND model = ANY($5::text[])))))
+              OR (cardinality(owners) = 0 AND COALESCE(model, '') = ANY($5::text[])))))
     AND ($6::text = 'all'
          OR ($6 = 'kotoyose' AND NOT imported)
          OR ($6 = 'tool' AND imported AND gp = $7::text))
@@ -333,7 +337,7 @@ pub(super) async fn facets(pool: &PgPool, include_subagents: bool) -> Result<Ses
         r#"{ctes}
 SELECT 'owner' AS kind, o AS name, count(*) AS n FROM agg, unnest(owners) o WHERE o <> 'admin' GROUP BY o
 UNION ALL
-SELECT 'model', model, count(*) FROM agg WHERE cardinality(owners) = 0 GROUP BY model"#,
+SELECT 'model', COALESCE(model, ''), count(*) FROM agg WHERE cardinality(owners) = 0 GROUP BY COALESCE(model, '')"#,
         ctes = grouping_ctes(false)
     );
     let rows: Vec<(String, String, i64)> = sqlx::query_as(&sql)
