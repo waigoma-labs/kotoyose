@@ -539,6 +539,12 @@ async fn client_api_key_scopes_models_and_sessions() {
         .collect();
     assert_eq!(keys, vec!["conv-narrow"]);
     assert!(!listed.to_string().contains("only-wide"));
+    // 件数も自分の会話だけで数え、ページ外では items が空になる。
+    assert_eq!(listed["total"], 1);
+    let beyond =
+        body_json(send(&app, bearer(&narrow_token, "/v1/sessions?limit=5&offset=3")).await).await;
+    assert_eq!(beyond["items"], json!([]));
+    assert_eq!(beyond["total"], 1);
 
     let own = body_json(send(&app, bearer(&narrow_token, "/v1/sessions/conv-narrow")).await).await;
     assert_eq!(own["title"], "Named chat");
@@ -1064,6 +1070,113 @@ async fn origin_fields_come_from_one_record() {
     assert_eq!(row["origin_owner"], "briefing-bot");
     assert_eq!(row["origin_source"], Value::Null);
     assert_eq!(row["owners"], json!(["admin", "briefing-bot"]));
+}
+
+async fn seed_history(state: &AppState) {
+    let start = chrono::Utc::now();
+    let rows = [
+        ("mine", Some("admin"), None, json!({}), "claude"),
+        ("bot", Some("briefing-bot"), None, json!({}), "claude"),
+        (
+            "imp-claude",
+            None,
+            Some("import"),
+            json!({"import_by_tool": true}),
+            "claude",
+        ),
+        (
+            "imp-codex",
+            None,
+            Some("import"),
+            json!({"import_by_tool": false}),
+            "codex",
+        ),
+        ("kid", None, Some("child:win"), json!({}), "claude"),
+    ];
+    for (i, (key, owner, source, metadata, provider)) in rows.into_iter().enumerate() {
+        state
+            .sessions
+            .record_received(InteractionRecord {
+                conversation_key: Some(key.into()),
+                api_key_name: owner.map(str::to_owned),
+                source: source.map(str::to_owned),
+                provider: Some(provider.into()),
+                model: "fast-model".into(),
+                received_at: start + chrono::Duration::seconds(i as i64),
+                metadata,
+                ..InteractionRecord::default()
+            })
+            .await
+            .unwrap();
+    }
+}
+
+fn row_keys(body: &Value) -> Vec<&str> {
+    body["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| row["conversation_key"].as_str().unwrap())
+        .collect()
+}
+
+#[tokio::test]
+async fn admin_session_list_filters_and_pages_on_the_server() {
+    let state = app_state(fixture(), None);
+    seed_history(&state).await;
+    let app = router(state);
+    let get = |path: &str| {
+        let app = app.clone();
+        let path = path.to_owned();
+        async move { body_json(send(&app, admin("GET", &path, None, false)).await).await }
+    };
+    let auto = get("/admin/sessions?kind=auto&auto_owners=%20briefing-bot,,").await;
+    assert_eq!(row_keys(&auto), ["imp-claude", "bot"]);
+    assert_eq!(auto["total"], 2);
+    let mine = get("/admin/sessions?kind=mine&auto_owners=briefing-bot").await;
+    assert_eq!(row_keys(&mine), ["kid", "imp-codex", "mine"]);
+    let codex = get("/admin/sessions?source=codex").await;
+    assert_eq!(row_keys(&codex), ["imp-codex"]);
+    let kotoyose = get("/admin/sessions?source=kotoyose").await;
+    assert_eq!(row_keys(&kotoyose), ["bot", "mine"]);
+    let child = get("/admin/sessions?child=win").await;
+    assert_eq!(row_keys(&child), ["kid"]);
+    // total は絞り込み後の全件で、items はそのページだけ。
+    let paged = get("/admin/sessions?limit=2&offset=1").await;
+    assert_eq!(row_keys(&paged), ["imp-codex", "imp-claude"]);
+    assert_eq!(
+        (
+            paged["total"].clone(),
+            paged["limit"].clone(),
+            paged["offset"].clone()
+        ),
+        (json!(5), json!(2), json!(1))
+    );
+    let beyond = get("/admin/sessions?limit=2&offset=50").await;
+    assert!(row_keys(&beyond).is_empty());
+    assert_eq!(beyond["total"], 5);
+    for bad in ["kind=other", "source=gemini"] {
+        let response = send(
+            &app,
+            admin("GET", &format!("/admin/sessions?{bad}"), None, false),
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY, "{bad}");
+    }
+}
+
+#[tokio::test]
+async fn admin_session_facets_count_conversations() {
+    let state = app_state(fixture(), None);
+    seed_history(&state).await;
+    let app = router(state);
+    let body =
+        body_json(send(&app, admin("GET", "/admin/session-facets", None, false)).await).await;
+    assert_eq!(
+        body["owners"],
+        json!([{"name": "briefing-bot", "count": 1}])
+    );
+    assert_eq!(body["models"], json!([{"name": "fast-model", "count": 3}]));
 }
 
 #[tokio::test]
