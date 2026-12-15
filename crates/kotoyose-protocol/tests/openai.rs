@@ -368,3 +368,23 @@ fn subagent_progress_frame_carries_mode_conversation_key_and_compose() {
     assert!(body.get("compose").is_none());
     assert!(body.get("mode").is_none());
 }
+
+#[test]
+fn handoff_consent_is_opt_in_and_never_set_by_delegation() {
+    let selection: kotoyose_protocol::TurnSelection =
+        serde_json::from_value(json!({"allow_training_handoff": true})).unwrap();
+    assert!(selection.allow_training_handoff);
+    assert!(!kotoyose_protocol::TurnSelection::default().allow_training_handoff);
+    // 付けない値は直列化にも出ない。
+    let value = serde_json::to_value(kotoyose_protocol::TurnSelection::default()).unwrap();
+    assert!(value.get("allow_training_handoff").is_none());
+    let composed =
+        kotoyose_protocol::TurnSelection::from(kotoyose_domain::delegation::ComposeRequest {
+            model: "pool".into(),
+            effort: None,
+            toolset: None,
+            place: None,
+            approval: None,
+        });
+    assert!(!composed.allow_training_handoff);
+}

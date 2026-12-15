@@ -677,6 +677,8 @@ async fn postgres_handoff_is_scoped_by_owner_and_removed_by_session_deletion() {
         cwd: None,
         place: "local".into(),
         origins: Default::default(),
+        source_runs: Default::default(),
+        training_consent: Vec::new(),
         created_at: chrono::Utc::now(),
     };
     assert!(

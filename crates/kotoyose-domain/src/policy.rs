@@ -1,7 +1,8 @@
 use crate::{
-    Alias, ClientPolicy, Compose, ConfigV2, DomainError, Placement, Surface,
+    Alias, ClientPolicy, Compose, ConfigV2, Connection, DataPolicy, DomainError, Placement,
+    Surface,
     approval::{ApprovalPolicy, alias_ceiling},
-    resolve::{combo_members, effective_preset, is_combo_name},
+    resolve::{combo_members, effective_preset, is_combo_name, provider_key},
 };
 
 /// Unix・Windows・UNC・~/ を字句的に正規化する。環境変数や HOME は読まない。
@@ -167,18 +168,35 @@ pub fn authorize_scope(client: &ClientPolicy, scope: &str) -> Result<(), DomainE
         Err(DomainError::PermissionDenied("missing client scope".into()))
     }
 }
-/// 対象 alias への履歴転送を検証する。combo を指す alias は、その場所で動かせる全候補の接続を検証する。
-/// origin 未指定・不明時は安全側に倒し、学習リスクのある接続を拒否する。
-pub fn check_handoff_data_policy(
+/// 引き継ぎ元の 1 ターンが動いた接続の記録。ターンの metadata (`run_connection`) に残る。
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
+pub struct SourceRun {
+    /// `provider_key` で正規化した提供元。
+    pub provider: String,
+    /// そのターンを動かした時点の data_policy。
+    pub data_policy: DataPolicy,
+}
+
+impl SourceRun {
+    /// 接続からターン記録用の値を作る。
+    pub fn of(connection: &Connection) -> Self {
+        Self {
+            provider: provider_key(connection).to_owned(),
+            data_policy: connection.data_policy,
+        }
+    }
+}
+
+/// 対象 alias が動かしうる接続の名前。combo を指す alias は、その場所で動かせる全候補。
+pub fn handoff_connections(
     config: &ConfigV2,
     target_alias: &str,
-    origin_hint: Option<&str>,
-) -> Result<(), DomainError> {
+) -> Result<Vec<String>, DomainError> {
     let alias = config
         .aliases
         .get(target_alias)
         .ok_or_else(|| DomainError::NotFound("target alias".into()))?;
-    let connections: Vec<String> = match combo_compose(alias) {
+    match combo_compose(alias) {
         Some(compose) => {
             let members: Vec<_> = combo_members(config, &compose.model, &compose.place)
                 .into_iter()
@@ -189,16 +207,42 @@ pub fn check_handoff_data_policy(
                     "combo has no runnable members".into(),
                 ));
             }
-            members
+            Ok(members)
         }
-        None => vec![alias.connection.clone()],
-    };
-    for name in connections {
+        None => Ok(vec![alias.connection.clone()]),
+    }
+}
+
+/// 対象 alias への履歴転送を検証する。combo を指す alias は、その場所で動かせる全候補の接続を検証する。
+/// origin 未指定・不明時は安全側に倒し、学習リスクのある接続を拒否する。
+pub fn check_handoff_data_policy(
+    config: &ConfigV2,
+    target_alias: &str,
+    origin_hint: Option<&str>,
+) -> Result<(), DomainError> {
+    check_handoff_row(config, target_alias, origin_hint, None, false)
+}
+
+/// 引き継ぎ元の 1 ターンを対象 alias へ渡してよいか。次のどれかなら許可する。
+/// 渡す先が no_training / origin が public・personal / 利用者の承諾 (`consent`) /
+/// そのターンが、渡す先と同じ提供元の no_training でない接続で動いていた (`run`)。
+/// `run` が無い行 (古い記録・取り込み・不明) は `run` を使わず、従来どおり origin で判定する。
+pub fn check_handoff_row(
+    config: &ConfigV2,
+    target_alias: &str,
+    origin_hint: Option<&str>,
+    run: Option<&SourceRun>,
+    consent: bool,
+) -> Result<(), DomainError> {
+    for name in handoff_connections(config, target_alias)? {
         let connection = config
             .connections
             .get(&name)
             .ok_or_else(|| DomainError::NotFound("connection".into()))?;
-        if !connection.data_policy.can_send(origin_hint) {
+        let same_provider = run.is_some_and(|run| {
+            run.data_policy != DataPolicy::NoTraining && run.provider == provider_key(connection)
+        });
+        if !(consent || same_provider || connection.data_policy.can_send(origin_hint)) {
             return Err(DomainError::PolicyViolation(
                 "handoff requires no_training or explicitly public/personal origin".into(),
             ));

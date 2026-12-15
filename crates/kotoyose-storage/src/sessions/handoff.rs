@@ -54,6 +54,13 @@ pub struct HandoffRecord {
     pub tail: String,
     pub tail_bytes: usize,
     pub origins: std::collections::BTreeSet<Option<String>>,
+    /// 行ごとの (origin, 動いた接続の記録)。旧レコードには無く、そのときは `origins` だけで判定する。
+    #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    pub source_runs:
+        std::collections::BTreeSet<(Option<String>, Option<kotoyose_domain::SourceRun>)>,
+    /// 引き継ぎの承諾で許した渡す先の接続。以降のターンで同じ接続へ渡すときだけ再利用する。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub training_consent: Vec<String>,
     pub file: Option<String>,
     pub file_reason: Option<String>,
     pub cwd: Option<String>,
@@ -80,14 +87,20 @@ pub struct KeptTurn {
 
 impl From<&InteractionRecord> for KeptTurn {
     fn from(row: &InteractionRecord) -> Self {
-        let metadata = ["messages", "origin_hint", "run_target", "rewind_target"]
-            .into_iter()
-            .filter_map(|key| {
-                row.metadata
-                    .get(key)
-                    .map(|value| (key.into(), value.clone()))
-            })
-            .collect();
+        let metadata = [
+            "messages",
+            "origin_hint",
+            "run_target",
+            "run_connection",
+            "rewind_target",
+        ]
+        .into_iter()
+        .filter_map(|key| {
+            row.metadata
+                .get(key)
+                .map(|value| (key.into(), value.clone()))
+        })
+        .collect();
         Self {
             id: row.id,
             prompt: row.prompt.clone(),
