@@ -85,29 +85,79 @@ pub fn remove(base: &Path, conversation_id: &str, owner_id: &str) -> Result<(), 
     Ok(())
 }
 
-/// 会話の `projects/` が、通常ファイルの合計で `limit` バイトを超えているか。symlink は辿らず数えない。
-/// 超えた時点で打ち切る。置き場が無ければ false。
-pub fn projects_exceed(config_dir: &Path, limit: u64) -> bool {
-    fn walk(path: &Path, total: &mut u64, limit: u64) -> bool {
-        let Ok(entries) = std::fs::read_dir(path) else {
-            return false;
-        };
-        for entry in entries.flatten() {
-            let Ok(kind) = entry.file_type() else {
-                continue;
-            };
-            if kind.is_file() {
-                *total += entry.metadata().map_or(0, |m| m.len());
-            } else if kind.is_dir() && walk(&entry.path(), total, limit) {
-                return true;
-            }
-            if *total > limit {
-                return true;
-            }
+/// 会話キーの置き場を、全 owner の分まとめて消す (会話の削除は owner を問わずキー単位のため)。
+/// 無ければ何もしない。symlink は辿らず、会話・owner のディレクトリが symlink ならリンクだけを外す。
+pub fn remove_conversation(base: &Path, conversation_id: &str) -> Result<(), RuntimeError> {
+    if !valid_component(conversation_id) {
+        return Err(invalid());
+    }
+    let path = base.join(conversation_id);
+    let result = match std::fs::symlink_metadata(&path) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => Err(error),
+        // remove_dir_all は中の symlink を辿らずにリンクだけを消す。
+        Ok(meta) if meta.is_dir() && !meta.file_type().is_symlink() => {
+            std::fs::remove_dir_all(&path)
         }
+        Ok(_) => std::fs::remove_file(&path),
+    };
+    Ok(result?)
+}
+
+/// 走査の深さと件数の上限。これを超える置き場は異常とみなす。
+const MAX_DEPTH: usize = 16;
+const MAX_ENTRIES: usize = 10_000;
+
+/// 会話の `projects/` が、通常ファイルの合計で `limit` バイトを超えているか。
+/// 置き場はモデルが書けるため、fd 基準 (`O_NOFOLLOW`) で数え、symlink や特殊ファイルは辿らず 1 件と数える。
+/// 失敗側に倒す: 置き場が無ければ false、それ以外の読み取り失敗・深さと件数の超過は true (新しいセッションで始める)。
+pub fn projects_exceed(config_dir: &Path, limit: u64) -> bool {
+    #[cfg(unix)]
+    {
+        use fdwalk::{Dir, Kind};
+        fn walk(dir: &Dir, depth: usize, total: &mut u64, entries: &mut usize, limit: u64) -> bool {
+            if depth > MAX_DEPTH {
+                return true;
+            }
+            let Ok(list) = dir.entries() else {
+                return true;
+            };
+            for (name, kind) in list {
+                *entries += 1;
+                if *entries > MAX_ENTRIES {
+                    return true;
+                }
+                match kind {
+                    Kind::File => match dir.len(&name) {
+                        Ok(len) => *total += len,
+                        Err(_) => return true,
+                    },
+                    Kind::Dir => match dir.child_dir(&name) {
+                        Ok(child) => {
+                            if walk(&child, depth + 1, total, entries, limit) {
+                                return true;
+                            }
+                        }
+                        Err(_) => return true,
+                    },
+                    Kind::Other => {}
+                }
+                if *total > limit {
+                    return true;
+                }
+            }
+            false
+        }
+        match Dir::open(&projects_dir(config_dir)) {
+            Ok(root) => walk(&root, 0, &mut 0, &mut 0, limit),
+            Err(error) => error.kind() != std::io::ErrorKind::NotFound,
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (config_dir, limit);
         false
     }
-    walk(&projects_dir(config_dir), &mut 0, limit)
 }
 
 /// 分岐元の Claude セッション (`projects/*/<id>.jsonl` と同名のディレクトリ) を、
@@ -364,6 +414,26 @@ mod fdwalk {
             Ok(out)
         }
 
+        /// 通常ファイルの大きさ (symlink は辿らない)。
+        pub fn len(&self, name: &OsStr) -> io::Result<u64> {
+            let name = cstr(name)?;
+            let mut st = std::mem::MaybeUninit::<libc::stat>::zeroed();
+            // SAFETY: fd と name は有効で、st は書き込み可能な領域。
+            let rc = unsafe {
+                libc::fstatat(
+                    self.0.as_raw_fd(),
+                    name.as_ptr(),
+                    st.as_mut_ptr(),
+                    libc::AT_SYMLINK_NOFOLLOW,
+                )
+            };
+            if rc != 0 {
+                return Err(io::Error::last_os_error());
+            }
+            // SAFETY: fstatat が成功したので初期化済み。
+            Ok(u64::try_from(unsafe { st.assume_init() }.st_size).unwrap_or(0))
+        }
+
         fn kind(&self, name: &OsStr) -> io::Result<Kind> {
             let name = cstr(name)?;
             let mut st = std::mem::MaybeUninit::<libc::stat>::zeroed();
@@ -614,5 +684,75 @@ mod tests {
         std::fs::remove_dir(base.path().join("q")).unwrap();
         symlink(outside.path(), base.path().join("q")).unwrap();
         assert!(held.entries().unwrap().is_empty());
+    }
+
+    #[test]
+    fn remove_conversation_removes_every_owner_without_following_symlinks() {
+        let base = tempfile::tempdir().unwrap();
+        config_dir(base.path(), "conv", "a").unwrap();
+        config_dir(base.path(), "conv", "b").unwrap();
+        #[cfg(unix)]
+        {
+            let outside = tempfile::tempdir().unwrap();
+            std::fs::write(outside.path().join("keep"), "x").unwrap();
+            std::os::unix::fs::symlink(outside.path(), base.path().join("conv/c")).unwrap();
+            std::os::unix::fs::symlink(outside.path(), base.path().join("link")).unwrap();
+            remove_conversation(base.path(), "link").unwrap();
+            assert!(base.path().join("link").symlink_metadata().is_err());
+            remove_conversation(base.path(), "conv").unwrap();
+            assert!(outside.path().join("keep").exists());
+        }
+        #[cfg(not(unix))]
+        remove_conversation(base.path(), "conv").unwrap();
+        assert!(!base.path().join("conv").exists());
+        remove_conversation(base.path(), "conv").unwrap();
+        assert!(remove_conversation(base.path(), "../x").is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn size_check_fails_closed() {
+        use std::os::unix::fs::PermissionsExt;
+        let base = tempfile::tempdir().unwrap();
+        // 通常の小さな置き場は上限内。
+        let dir = config_dir(base.path(), "ok", "o").unwrap();
+        std::fs::create_dir_all(dir.join("projects/p")).unwrap();
+        std::fs::write(dir.join("projects/p/s.jsonl"), "x").unwrap();
+        assert!(!projects_exceed(&dir, 1 << 20));
+        // 読めない子ディレクトリ。
+        let locked = config_dir(base.path(), "locked", "o").unwrap();
+        std::fs::create_dir_all(locked.join("projects/p")).unwrap();
+        std::fs::set_permissions(
+            locked.join("projects/p"),
+            std::fs::Permissions::from_mode(0o000),
+        )
+        .unwrap();
+        let readable = std::fs::read_dir(locked.join("projects/p")).is_ok();
+        if !readable {
+            assert!(projects_exceed(&locked, 1 << 20));
+        }
+        std::fs::set_permissions(
+            locked.join("projects/p"),
+            std::fs::Permissions::from_mode(0o700),
+        )
+        .unwrap();
+        // 深すぎる入れ子。
+        let deep = config_dir(base.path(), "deep", "o").unwrap();
+        let mut path = deep.join("projects");
+        for _ in 0..=MAX_DEPTH + 1 {
+            path.push("d");
+        }
+        std::fs::create_dir_all(&path).unwrap();
+        assert!(projects_exceed(&deep, 1 << 20));
+        // 件数が多すぎる。
+        let many = config_dir(base.path(), "many", "o").unwrap();
+        for n in 0..=MAX_ENTRIES {
+            std::fs::File::create(many.join(format!("projects/{n}"))).unwrap();
+        }
+        assert!(projects_exceed(&many, u64::MAX));
+        // symlink は辿らず数える対象にも大きさを足さない。
+        let linked = config_dir(base.path(), "linked", "o").unwrap();
+        std::os::unix::fs::symlink(base.path(), linked.join("projects/loop")).unwrap();
+        assert!(!projects_exceed(&linked, 1 << 20));
     }
 }

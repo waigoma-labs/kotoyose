@@ -92,10 +92,10 @@ fn prepare_with_limit(
     Ok(Store::Ready(dir))
 }
 
-/// 会話を削除した owner の置き場だけを消す。他の owner の同名の会話は残す。
+/// 会話キーの置き場を全 owner の分消す。会話の削除 (DB) がキー単位で owner を問わないため、揃える。
 /// 失敗しても削除自体は成功させ、警告だけ残す。
-pub(crate) fn forget(base: &Path, owner: &str, conversation: &str) {
-    if let Err(error) = session_store::remove(base, &component(conversation), &component(owner)) {
+pub(crate) fn forget(base: &Path, conversation: &str) {
+    if let Err(error) = session_store::remove_conversation(base, &component(conversation)) {
         tracing::warn!(%error, "could not remove the Claude session directory of a deleted conversation");
     }
 }
@@ -171,7 +171,7 @@ mod tests {
             }),
         ));
         assert!(dest.join("projects/p/sid.jsonl").is_file());
-        forget(base.path(), "admin", "dst");
+        forget(base.path(), "dst");
         assert!(!dest.exists());
         assert!(source.exists());
         // 保存済みセッションの無い分岐元でも、ディレクトリだけは用意する。
@@ -195,13 +195,15 @@ mod tests {
     }
 
     #[test]
-    fn forget_removes_only_the_deleting_owners_store() {
+    fn forget_removes_every_owners_store_for_the_key() {
         let base = tempfile::tempdir().unwrap();
         let admin = ready(prepare(base.path(), "admin", "same-key", None));
         let other = ready(prepare(base.path(), "api-key", "same-key", None));
-        forget(base.path(), "admin", "same-key");
+        let elsewhere = ready(prepare(base.path(), "admin", "other-key", None));
+        forget(base.path(), "same-key");
         assert!(!admin.exists());
-        assert!(other.exists());
+        assert!(!other.exists());
+        assert!(elsewhere.exists());
     }
 
     #[test]
