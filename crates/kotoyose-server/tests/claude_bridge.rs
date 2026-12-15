@@ -755,3 +755,84 @@ async fn bearer_of_another_kind_does_not_shadow_the_api_key_header() {
     );
     assert_eq!(send(&b, request).await.0, StatusCode::OK);
 }
+
+#[tokio::test]
+async fn success_clears_the_rejected_mark_of_the_key() {
+    let first = std::sync::atomic::AtomicBool::new(true);
+    let b = bridge(&["a", "b"], move |key| {
+        if key == "sk-a" && first.swap(false, std::sync::atomic::Ordering::SeqCst) {
+            Reply::Status(401, None, "")
+        } else {
+            text_sse("ok")
+        }
+    })
+    .await;
+    let status_of = |b: &Bridge| {
+        let state = b.state.clone();
+        async move { state.key_usage.read().await.get("nv#a").map(|u| u.status) }
+    };
+    // a が 401 で拒否され、b で通る。
+    assert_eq!(post_messages(&b, true).await.0, StatusCode::OK);
+    assert_eq!(
+        status_of(&b).await,
+        Some(kotoyose_server::KeyStatus::Rejected)
+    );
+    // a が通ったら拒否の印は消える。
+    assert_eq!(post_messages(&b, true).await.0, StatusCode::OK);
+    assert_eq!(status_of(&b).await, Some(kotoyose_server::KeyStatus::Ok));
+}
+
+#[tokio::test]
+async fn exhausted_responses_stop_claude_code_retries() {
+    // 429 で全部休み。
+    let b = bridge(&["a", "b"], |_| Reply::Status(429, Some(30), "")).await;
+    let (status, headers, body) = post_messages(&b, true).await;
+    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(headers["x-should-retry"], "false");
+    assert!(headers.contains_key("retry-after"));
+    assert!(error_of(&body).1.contains("rate limited"), "{body}");
+    // 401 で全部拒否。
+    let b = bridge(&["a", "b"], |_| Reply::Status(401, None, "")).await;
+    let (_, headers, _) = post_messages(&b, true).await;
+    assert_eq!(headers["x-should-retry"], "false");
+}
+
+#[tokio::test]
+async fn credits_exhaustion_says_payment_required() {
+    let b = bridge(&["a", "b"], |_| Reply::Status(402, Some(30), "")).await;
+    let (status, headers, body) = post_messages(&b, true).await;
+    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(headers["x-should-retry"], "false");
+    assert!(error_of(&body).1.contains("payment required"), "{body}");
+    // 休みが残ったままの次の要求も同じ。
+    let (_, _, body) = post_messages(&b, true).await;
+    assert!(error_of(&body).1.contains("payment required"), "{body}");
+}
+
+#[tokio::test]
+async fn retry_after_zero_still_rests_the_key() {
+    let b = bridge(&[], |_| Reply::Status(429, Some(0), "")).await;
+    let (status, _, body) = post_messages(&b, true).await;
+    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS, "{body}");
+    assert_eq!(error_of(&body).0, "rate_limit_error");
+}
+
+#[tokio::test]
+async fn token_kinds_do_not_cross_over() {
+    let b = bridge(&[], |_| text_sse("ok")).await;
+    // 委譲の kyd_ は変換口を通らない。
+    let request = call(
+        MESSAGES,
+        Some("kyd_0123456789abcdef0123456789abcdef"),
+        anthropic_body(true),
+        &[],
+        local(),
+    );
+    assert_eq!(send(&b, request).await.0, StatusCode::UNAUTHORIZED);
+    // 生きている kyb_ は /v1 の chat と mcp には通らない。
+    for uri in ["/v1/chat/completions", "/v1/mcp"] {
+        let request = call(uri, Some(&b.token), b"{}".to_vec(), &[], local());
+        assert_eq!(send(&b, request).await.0, StatusCode::UNAUTHORIZED, "{uri}");
+    }
+    assert_eq!(calls_to(&b), 0);
+}
