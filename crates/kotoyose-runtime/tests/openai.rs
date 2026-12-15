@@ -141,6 +141,45 @@ async fn http_status_is_typed() {
     }
 }
 #[tokio::test]
+async fn provider_error_carries_the_reason_from_the_body() {
+    for (status, body, expected) in [
+        (
+            404,
+            r#"{"error":{"message":"model not served"}}"#,
+            "HTTP 404: model not served",
+        ),
+        (
+            410,
+            r#"{"title":"Gone","detail":"end of life"}"#,
+            "HTTP 410: end of life",
+        ),
+        (500, "upstream broke", "HTTP 500: upstream broke"),
+        (500, "", "HTTP 500"),
+    ] {
+        let (url, task) = server(status, None, body).await;
+        let result = OpenAiDriver::new(AuthConfig::LocalLlm { base_url: url })
+            .run_turn(request())
+            .await;
+        match result {
+            Err(RuntimeError::ProviderError(message)) => assert_eq!(message, expected),
+            _ => panic!("expected a provider error for {status}"),
+        }
+        task.await.unwrap();
+    }
+}
+#[tokio::test]
+async fn provider_error_reason_is_cut_to_a_short_length() {
+    let (url, task) = server(500, None, &"y".repeat(4_000)).await;
+    let result = OpenAiDriver::new(AuthConfig::LocalLlm { base_url: url })
+        .run_turn(request())
+        .await;
+    match result {
+        Err(RuntimeError::ProviderError(message)) => assert!(message.chars().count() <= 220),
+        _ => panic!("expected a provider error"),
+    }
+    task.await.unwrap();
+}
+#[tokio::test]
 async fn incomplete_stream_is_error() {
     let (url, task) = server(200, None, "data: {\"choices\":[]}\n\n").await;
     let events = collect(

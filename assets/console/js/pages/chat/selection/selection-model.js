@@ -303,6 +303,9 @@ export function chipLabels(sel, catalog) {
     // The folder as the chip names it; null when there is none.
     folderName: folderPath ? folderChipLabel(folderPath) : sel?.noFolder ? "No folder" : null,
     approval: APPROVAL_NAMES[approval] ?? approval ?? "Default approval",
+    // The whole folder chip: "No folder" stands alone (no place name appended), otherwise "folder · place".
+    folderChip: !sel?.place ? "Choose folder" : !folderPath && sel?.noFolder ? "No folder"
+      : [folderPath ? folderChipLabel(folderPath) : null, sel.place].filter(Boolean).join(" · "),
   };
 }
 

@@ -88,6 +88,8 @@ test("No folder sends no cwd, shows no note and clears the stored folder", () =>
   assert.equal(sel.noFolder, true);
   assert.equal(requestFields(sel, catalog).cwd, null);
   assert.equal(chipLabels({ ...sel, place: "bare" }, catalog).folderName, "No folder");
+  assert.equal(chipLabels({ ...sel, place: "bare" }, catalog).folderChip, "No folder");
+  assert.equal(chipLabels({ ...sel, place: null }, catalog).folderChip, "Choose folder");
   assert.equal(settingsPatch(sel).cwd, null);
   const consenting = chooseNoFolder(pick("claude/opus", { trainingWorkspace: true }));
   assert.equal(requestFields(consenting, catalog).cwd, null);
