@@ -150,18 +150,12 @@ pub(super) async fn start_candidate(
             if let Some(driver) = state.drivers.get(&alias.connection) {
                 state.runtime.run_with_driver(driver.as_ref(), req).await
             } else {
-                let mut connection = connection.clone();
+                let mut connection = crate::claude_bridge::connection_to_launch(
+                    connection,
+                    state.bound.get().copied(),
+                    &req.model,
+                )?;
                 expand_host_auth_paths(&mut connection.auth);
-                if matches!(connection.auth, kotoyose_domain::AuthConfig::Bridge { .. }) {
-                    let bound = state.bound.get().ok_or_else(|| {
-                        RuntimeError::ProviderError("bridge endpoint is not ready".into())
-                    })?;
-                    connection = crate::claude_bridge::launch_connection(
-                        &connection,
-                        &crate::claude_bridge::bridge_base_url(*bound),
-                        &req.model,
-                    );
-                }
                 let declarations = state.declarations.read().await.clone();
                 state
                     .runtime

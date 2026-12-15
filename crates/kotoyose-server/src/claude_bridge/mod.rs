@@ -5,4 +5,4 @@ mod launch;
 // BridgeGrant は変換口の経路 (次の作業) が使う。
 #[allow(unused_imports)]
 pub(crate) use grants::{BridgeGrant, BridgeGrants, BridgeLease};
-pub(crate) use launch::{bridge_base_url, launch_connection};
+pub(crate) use launch::connection_to_launch;
