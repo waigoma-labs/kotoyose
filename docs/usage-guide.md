@@ -301,6 +301,18 @@ connections:
 - Host (`local` / `isolated`) の実行では、`data_policy` が `no_training` 以外の接続には workspace・MCP・skill・個別承認が付かず、権限が `read` に固定されます (「Config v2」)。プロキシ先の契約に合わせて設定してください。
 - `data_policy: training_allowed` の接続に作業フォルダを渡すには、Chat で会話ごとに同意します。workspace を使う driver (`claude` / `codex` / `acp`) の **API キーの接続** (`auth.kind: api_key`) を Host で動かすとき、入力欄のフォルダのチップの下に `Allow this folder for a model that may train on your data` が出ます (既定はオフ)。オフの間は cwd を送らず、`Folder not shared with this model (it may train on your data).` と表示します。オンにすると、フォルダを選んだ会話の各ターンが `selection.allow_training_workspace: true` と cwd を送ります (フォルダがなければ `Choose a folder to share with this model.` と出して送らず、サーバーは cwd のない同意を 422 で断ります。alias や place の既定のフォルダには落としません)。共有するのは**ファイルの読み取りと編集だけ**で、alias の承認が `full` でも上限は `write`、コマンドの実行とその他の道具は個別承認でも許可しません (隔離実行は購読の認証ディレクトリを束ね、ネットワークも共有するため)。フォルダの検査 (`cwd_allowed_roots` と client の `workspace_roots`) は従来どおり効きます。Kotoyose が足す MCP・skill、委譲 (`ask_agent`)、引き継ぎのファイルは同意があっても付きませんが、共有したフォルダの中のプロジェクトのファイル (`.mcp.json`、`.claude/`、`CLAUDE.md` など) は CLI から見えます。同意は毎リクエストで明示するもので、サーバーは保存せず、`/v1` の client は送れません。`no_training` の接続と Child では不要です。`data_policy: unknown` の接続は、同意があっても従来どおりです。購読 (`subscription`) の接続は、隔離実行が認証ディレクトリを書込可能で束ねるため同意を受け付けず (サーバーは 422)、Chat も同意を出さずに `Folder not shared…` と表示します。API キーの接続は認証ディレクトリを束ねません。ただし、モデルが共有フォルダに書いたファイルには、後で別のツールが実行する設定 (`.claude/settings.json` の hooks、`.mcp.json`、`.git/hooks`、ビルドスクリプトなど) が含まれうるため、そのフォルダで別のエージェントやツールを動かす前に変更を確認してください。
 - `openai` driver (API キー・ローカル LLM) は作業フォルダを使いません。Chat は cwd を送らず `This model does not use folders.` と表示します。cwd を送ると、`data_policy` が `no_training` 以外の接続では `403` (cwd なしで送るよう案内) になります。
+- `kind: bridge` は `claude` driver 専用です。Claude Code を、`openai` driver の接続 (`auth` が `api_key` または `local_llm`) の先で動かします。Host の `/v1/bridge/anthropic` が Anthropic Messages と OpenAI Chat Completions を変換し、変換先の接続のキーで呼ぶので、外部の中継は要りません。道具は Claude Code が実行します。Child の接続 (`on: child:*`) には使えません。`provider` と `data_policy` は変換先に従い、`tools` を省略すると `Read, Edit, Write, Bash, Glob, Grep` だけを渡します (`tools: []` で Claude Code の既定)。
+
+```yaml
+connections:
+  nv:
+    driver: openai
+    auth: { kind: api_key, secret: nvidia-key, base_url: https://integrate.api.nvidia.com/v1 }
+  nv-claude:
+    driver: claude
+    auth: { kind: bridge, connection: nv, tools: [Read, Edit, Bash] }   # tools は省略可
+```
+
 - `base_url` の URL 形式は `validate` では検査しません (`local_llm` の空文字だけ拒否します)。設定ファイルの構文と参照の確認には使えますが、疎通は確かめられないため、反映後に Chat から短い turn を流して確認してください。
 
 ```sh
