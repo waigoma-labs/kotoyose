@@ -229,7 +229,6 @@ export async function renderChat(main, { config, rest }) {
     headerRight);
   const stage = el("section", { class: "card chat-stage", "aria-label": "Active conversation" },
     header,
-    chat.handoffBanner,
     chat.errorArea,
     tabs.panelsWrap,
     chat.composerForm,
@@ -237,7 +236,7 @@ export async function renderChat(main, { config, rest }) {
   // The tab list sits on its own row under the header in both views. A new chat has nothing to switch between, so the
   // focus view shows no tabs then.
   function placeTabs() {
-    chat.handoffBanner.before(tabs.tablist);
+    chat.errorArea.before(tabs.tablist);
     syncTabsVisible();
     scrollbar.measure();
   }
@@ -366,7 +365,7 @@ export async function renderChat(main, { config, rest }) {
       chat.bindLiveTurn(key);
       chat.refreshInsights();
       void chat.sessionEvents.ensureAllEvents();
-      await chat.syncHandoffBanner();
+      await chat.syncHandoffNotice();
       chat.renderSessionList();
       chat.syncSendButton();
       return true;

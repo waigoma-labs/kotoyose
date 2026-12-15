@@ -1,6 +1,5 @@
 // 入力欄の選択チップとポップオーバー。
 import { folderPicker } from "./folder-picker.js";
-import { CONSENT_LABEL } from "./selection/workspace-model.js";
 import { modelConnectionMemory, modelEffortMemory } from "./selection/model-efforts.js";
 import { emptyLine, menuGroup, menuRow, searchField } from "./selection-menu.js";
 import { api } from "../../core/api.js";
@@ -172,14 +171,6 @@ const CHIP_ICONS = { folder: "folder", toolset: "wrench", approval: "shield" };
 export function mountSelectionRow(chat, onChange, { attach, send, meter, onPopup = () => {} }) {
   const row = el("div", { class: "chat-selection-row" });
   const top = el("div", { class: "chat-selection-top" });
-  // What the folder means for the chosen model: a note, and for a model that may train on the data, the consent.
-  const folderNote = el("div", { class: "chat-folder-note", hidden: true });
-  const noteText = el("span", { class: "chat-folder-note-text", role: "status" });
-  const consentBox = el("input", { type: "checkbox", "aria-label": CONSENT_LABEL });
-  consentBox.addEventListener("change", () => onChange(chooseTrainingWorkspace(chat.selection, chat.catalog, consentBox.checked)));
-  const consent = el("label", { class: "chat-folder-consent", hidden: true }, consentBox, el("span", {}, CONSENT_LABEL));
-  // The consent leads the line; the note follows only when it says something the checkbox does not.
-  folderNote.append(consent, noteText);
   const aliasTag = el("span", { class: "chip chat-alias-tag", hidden: true });
   const aliasLabel = el("span", { class: "chat-alias-name" });
   aliasTag.append(icon("person", { size: 14 }), aliasLabel, el("button", {
@@ -522,11 +513,11 @@ export function mountSelectionRow(chat, onChange, { attach, send, meter, onPopup
     chips.approval.classList.toggle("chat-approval-full", chat.selection.approval === "full");
     const labels = chipLabels(chat.selection, chat.catalog);
     const use = workspaceOf(chat.selection, chat.catalog);
-    // While the consent is offered and not given, its label already says why the folder is withheld.
-    noteText.textContent = use.consentable && !use.consent ? "" : use.note ?? "";
-    consent.hidden = !use.consentable;
-    consentBox.checked = use.consent;
-    folderNote.hidden = !use.note && !use.consentable;
+    // What the folder means for the chosen model (note, and the consent for one that may train) shows in the strip above the composer.
+    chat.sendNotice.setFolder({
+      consentable: use.consentable, consent: use.consent, note: use.note,
+      onChange: (checked) => onChange(chooseTrainingWorkspace(chat.selection, chat.catalog, checked)),
+    });
     if (chat.defaultAliasProblem) labels.model = "Choose model";
     chat.syncHeaderModel?.();
     const noPlace = !chat.selection.place;
@@ -563,5 +554,5 @@ export function mountSelectionRow(chat, onChange, { attach, send, meter, onPopup
   }
   top.addEventListener("scroll", syncOverflow);
   if (typeof ResizeObserver === "function") new ResizeObserver(syncOverflow).observe(top);
-  return { top, row, folderNote };
+  return { top, row };
 }

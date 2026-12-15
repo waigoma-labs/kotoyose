@@ -1,3 +1,4 @@
+import { mountSendNotice } from "./send-notice.js";
 import { api } from "../../core/api.js";
 import { icon } from "../../components/icons.js";
 import { el, svgEl } from "../../core/dom.js";
@@ -199,7 +200,7 @@ export function mountComposer(chat) {
     chat.syncSelectionRow();
     chat.updateHeader();
     chat.renderAttachments();
-    void chat.syncHandoffBanner();
+    void chat.syncHandoffNotice();
     chat.syncSendButton();
 
     if (!key) return;
@@ -234,6 +235,7 @@ export function mountComposer(chat) {
     return save;
   }
   chat.moveToProject = (project) => applySelection({ ...chat.selection, project }, "project");
+  chat.sendNotice = mountSendNotice();
   const attachments = buildAttachments(chat);
   const { sendBtn, reasonLine } = buildMessageInput(chat, attachments.addFiles);
   // Any choice in a picker is the owner choosing again, which ends a blocked default alias.
@@ -252,7 +254,7 @@ export function mountComposer(chat) {
   // The ring opens the Context tab; the page root wires `chat.openContext` (the Context tab, in both views).
   const meter = mountContextMeter(() => chat.openContext?.());
   chat.updateContextMeter = (context) => meter.update(context, { show: Boolean(chat.conversationKey) });
-  const { top, row, folderNote } = mountSelectionRow(chat, choose, {
+  const { top, row } = mountSelectionRow(chat, choose, {
     attach: attachments.button, send: sendBtn, meter: meter.node,
     onPopup: (open) => {
       chat.selectionPopupOpen = open;
@@ -261,12 +263,12 @@ export function mountComposer(chat) {
   });
 
   chat.composerForm = el("form", { class: "chat-composer" },
+    chat.sendNotice.node,
     el("div", { class: "chat-composer-box" },
       reasonLine,
       attachments.list,
       attachments.fileInput,
       top,
-      folderNote,
       chat.textarea,
       row));
   wireComposerForm(chat, attachments.addFiles, sendBtn);

@@ -190,11 +190,11 @@ const pathField = () => main.all("input").find((n) => n.getAttribute("aria-label
 const hover = (node) => node.fire("pointerover", { target: node, bubbles: true });
 const key = (node, name) => node.fire("keydown", { key: name, target: node, bubbles: true, preventDefault() {}, stopPropagation() { this.stopped = true; } });
 
-function composerTest(name, run, settings = { model: "codex/sol", place: "host", cwd: "/custom" }, model = null) {
+function composerTest(name, run, settings = { model: "codex/sol", place: "host", cwd: "/custom" }, model = null, withCatalog = catalog) {
   test(name, async () => {
     resetChatMocks();
     api.children = async () => ({ children: [{ name: "win", status: "online", connected: true }] });
-    api.componentsCatalog = async () => catalog;
+    api.componentsCatalog = async () => withCatalog ?? catalog;
     api.tags = async () => ({ tags: { alias: { "local-claude": ["daily"] } } });
     api.sessionDetail = async () => ({ turns: model ? [{ model, status: "completed", prompt: "Previous" }] : [], settings });
     const cleanup = await renderChat(main, { config, rest: ["chat:selection"] });
@@ -1818,31 +1818,143 @@ for (const [target, forks] of [["work", false], ["win", true]]) {
   });
 }
 
-test("a model that may train offers the folder consent first, without repeating why the folder is withheld", async () => {
-  resetChatMocks();
-  api.tags = async () => ({ tags: {} });
-  const connections = [{ name: "nv-claude", auth: "bridge", places: ["host"], uses_workspace: true, data_policy: "training_allowed", workspace_consent: true }];
-  api.componentsCatalog = async () => ({
-    ...catalog,
-    models: [{ ...catalog.models[0], latest_in_family: true, connections }, ...catalog.models.slice(1)],
-  });
-  const cleanup = await renderChat(main, { config, rest: ["chat:selection"] });
-  try {
-    const note = main.all("div").find((node) => node.className === "chat-folder-note");
-    assert.equal(note.hidden, false);
-    const consent = note.children.find((node) => node.className === "chat-folder-consent");
-    const text = note.children.find((node) => node.className === "chat-folder-note-text");
-    assert.equal(consent.hidden, false);
-    // The checkbox leads the line; the withheld note is not shown beside it.
-    assert.equal(note.children[0], consent);
-    assert.equal(text.textContent, "");
-  } finally {
-    cleanup();
-  }
+// ── the strip above the composer box (send-notice.js) ──────────────────────────────────────────────────────────────
+const strip = () => main.all("div").find((node) => node.className === "chat-send-notice");
+const stripBox = (label) => strip().all("input").find((node) => node.getAttribute("aria-label") === label);
+const FOLDER_CONSENT = "Allow this folder for a model that may train on your data";
+const chipText = (name) => chip(name).textContent;
+/** The catalog where codex/sol on the Host may train (`consent`: an API-key connection offers the folder consent). */
+const trainingCatalog = (consent = true) => ({
+  ...catalog,
+  models: catalog.models.slice(0, 2).map((model) => ({
+    ...model,
+    connections: [
+      { name: "c", auth: consent ? "api_key" : "subscription", places: ["host"], uses_workspace: true, data_policy: "training_allowed", workspace_consent: consent },
+      { name: "w", auth: "api_key", places: ["win"], uses_workspace: true, data_policy: "no_training" },
+    ],
+  })).concat(catalog.models.slice(2)),
+});
+function trainingTest(name, run, { consent = true, settings, model } = {}) {
+  composerTest(name, async () => {
+    await run();
+  }, settings, model, trainingCatalog(consent));
+}
+
+composerTest("the strip is hidden when the next send has nothing to say", async () => {
+  assert.equal(strip().hidden, true);
+  assert.equal(main.all("div").some((node) => node.className === "chat-handoff-banner"), false);
 });
 
+composerTest("the fork notice sits in the strip right above the composer box, not at the top", async () => {
+  api.handoffPreview = async () => ({ handoff_turns_included: 1, handoff_turns_total: 1, preview_bytes: 53 });
+  await chip("model").fire("click");
+  await button("fast").fire("click");
+  await flush();
+  assert.equal(strip().hidden, false);
+  assert.match(strip().textContent, /Run target changed \(sol → fast\) — sending will fork context into a new conversation\./);
+  assert.match(strip().textContent, /1\/1 turns · 53 B/);
+  const form = main.all("form").at(-1);
+  const siblings = form.children;
+  assert.equal(siblings[siblings.indexOf(strip()) + 1].className, "chat-composer-box");
+  assert.equal(main.all("header")[0].parent?.children.some((node) => /Run target changed/.test(node.textContent) && node !== form), false);
+  // Back on the previous model the strip empties again.
+  await chip("model").fire("click");
+  await button("sol").fire("click");
+  await flush();
+  assert.equal(strip().hidden, true);
+}, previousCompose, "adhoc:codex/sol/-/host");
+
+composerTest("a blocked handoff shows its reason in the strip and keeps Send disabled", async () => {
+  api.handoffPreview = async () => ({ policy_blocked_reason: "policy violation: handoff requires no_training", allowed: false });
+  await chip("model").fire("click");
+  await button("fast").fire("click");
+  await flush();
+  assert.match(strip().textContent, /policy violation: handoff requires no_training/);
+  const reason = strip().all("p").find((node) => node.className === "error");
+  assert.ok(reason);
+  assert.equal(send().disabled, true);
+}, previousCompose, "adhoc:codex/sol/-/host");
+
+composerTest("a folderless model says so in the strip, as one muted line", async () => {
+  assert.equal(strip().hidden, false);
+  assert.match(strip().textContent, /This model does not use folders\./);
+  assert.equal(strip().all("div").find((node) => node.className === "chat-send-notice-consent").hidden, true);
+}, undefined, null, { ...catalog, models: [{ ...catalog.models[0], connections: [
+  { name: "c", auth: "api_key", places: ["host"], uses_workspace: false, data_policy: "no_training" },
+] }, ...catalog.models.slice(1)] });
+
+trainingTest("a model that may train offers only the folder consent, as a single line in the strip", async () => {
+  assert.equal(strip().hidden, false);
+  const line = strip().all("div").find((node) => node.className === "chat-send-notice-consent");
+  assert.equal(line.hidden, false);
+  assert.match(line.textContent, /This model may train on your data\. Share with it:/);
+  assert.equal(stripBox(FOLDER_CONSENT).parent.parent, line);
+  assert.equal(stripBox(FOLDER_CONSENT).parent.hidden, false);
+  assert.match(stripBox(FOLDER_CONSENT).parent.textContent, /share a folder with this model/);
+  assert.equal(stripBox("Send this conversation to a model that may train on your data").parent.hidden, true);
+  // Nothing else repeats why the folder is withheld.
+  assert.equal(strip().all("div").find((node) => node.className === "chat-send-notice-note").hidden, true);
+});
+
+trainingTest("an unconsented Host folder shows as No folder, disables the Host rows and leaves a Child selectable", async () => {
+  assert.equal(chipText("folder"), "No folder");
+  await chip("folder").fire("click");
+  const host = machine("This machine");
+  assert.equal(Boolean(host.disabled), true);
+  assert.match(host.textContent, /Allow sharing a folder first/);
+  const child = machine("win");
+  assert.equal(Boolean(child.disabled), false);
+  await more("Folders on win").fire("click");
+  await row("win").fire("click");
+  await flush();
+  assert.match(chipText("folder"), /win/);
+});
+
+trainingTest("checking the folder consent brings the remembered folder back, unchecking hides it again", async () => {
+  assert.equal(chipText("folder"), "No folder");
+  stripBox(FOLDER_CONSENT).checked = true;
+  await stripBox(FOLDER_CONSENT).fire("change");
+  await flush();
+  assert.match(chipText("folder"), /custom/);
+  await chip("folder").fire("click");
+  assert.equal(Boolean(machine("This machine").disabled), false);
+  await chip("folder").fire("click");
+  stripBox(FOLDER_CONSENT).checked = false;
+  await stripBox(FOLDER_CONSENT).fire("change");
+  await flush();
+  assert.equal(chipText("folder"), "No folder");
+  stripBox(FOLDER_CONSENT).checked = true;
+  await stripBox(FOLDER_CONSENT).fire("change");
+  await flush();
+  assert.match(chipText("folder"), /custom/, "the remembered folder survived");
+});
+
+trainingTest("a model that never gets a folder keeps the Host folder locked and offers no consent", async () => {
+  assert.equal(chipText("folder"), "No folder");
+  assert.equal(strip().all("div").find((node) => node.className === "chat-send-notice-consent").hidden, true);
+  assert.match(strip().textContent, /Folder not shared with this model/);
+  await chip("folder").fire("click");
+  const host = machine("This machine");
+  assert.equal(Boolean(host.disabled), true);
+  assert.match(host.textContent, /This model never gets a folder/);
+}, { consent: false });
+
+trainingTest("the handoff consent and the folder consent share one line when both are offered", async () => {
+  api.handoffPreview = async () => consentable;
+  await chip("model").fire("click");
+  await button("fast").fire("click");
+  await flush();
+  const handoff = stripBox(HANDOFF_CONSENT);
+  const folder = stripBox(FOLDER_CONSENT);
+  assert.ok(handoff && folder);
+  assert.equal(handoff.parent.parent, folder.parent.parent);
+  assert.equal(handoff.parent.hidden, false);
+  assert.equal(folder.parent.hidden, false);
+  assert.match(strip().textContent, /this conversation/);
+}, { settings: previousCompose, model: "adhoc:codex/sol/-/host" });
+
 const HANDOFF_CONSENT = "Send this conversation to a model that may train on your data";
-const consentBox = () => main.all("input").find((node) => node.getAttribute("aria-label") === HANDOFF_CONSENT);
+const consentBox = () => main.all("input").find((node) => node.getAttribute("aria-label") === HANDOFF_CONSENT && !node.parent.hidden);
 const consentable = { policy_blocked_reason: "policy violation: handoff requires no_training", policy_consentable: true, allowed: false };
 
 composerTest("the handoff consent shows only for a block the consent can lift", async () => {
@@ -1852,7 +1964,7 @@ composerTest("the handoff consent shows only for a block the consent can lift", 
   await flush();
   assert.ok(consentBox(), "consentable block offers the checkbox");
   assert.equal(consentBox().checked, false);
-  assert.ok(main.textContent.includes(HANDOFF_CONSENT));
+  assert.match(strip().textContent, /this conversation/);
   api.handoffPreview = async () => ({ policy_blocked_reason: "something else", allowed: false });
   await chip("model").fire("click");
   await button("sol").fire("click");

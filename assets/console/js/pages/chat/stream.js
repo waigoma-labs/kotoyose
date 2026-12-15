@@ -109,7 +109,7 @@ async function runForkTurn(chat, rawText) {
     chat.bindLiveTurn(key);
     chat.renderSessionList?.();
     chat.scrollToBottom(true);
-    void chat.syncHandoffBanner();
+    void chat.syncHandoffNotice();
     void chat.loadSessions();
   } catch (err) {
     if (stillOnSource()) chat.errorArea.replaceChildren(errorLine(err.message));
