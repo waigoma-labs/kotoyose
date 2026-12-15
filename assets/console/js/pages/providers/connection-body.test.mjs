@@ -50,3 +50,14 @@ test("subscription and local endpoints keep their shapes", () => {
   assert.deepEqual(connectionBody({ ...base, kind: "local_llm", baseUrl: " http://x " }).auth,
     { kind: "local_llm", base_url: "http://x" });
 });
+
+test("a bridge connection sends the target and tools, no key fields, and keeps the extra env", () => {
+  const body = connectionBody({
+    ...base, driver: "claude", kind: "bridge", provider: "nvidia", bridgeConnection: "nv", bridgeTools: ["Read"],
+    claudeEnvRows: [{ key: "MAX_THINKING_TOKENS", value: "0" }],
+  });
+  assert.deepEqual(body.auth, { kind: "bridge", connection: "nv", tools: ["Read"] });
+  assert.equal(body.provider, null);
+  assert.deepEqual(body.env, { MAX_THINKING_TOKENS: "0" });
+  assert.equal(body.on, "local");
+});

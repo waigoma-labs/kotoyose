@@ -58,3 +58,78 @@ fn canonical_auth_preserves_console_states() {
         assert_eq!(canonical_auth(&json!(input)), expected);
     }
 }
+
+fn bridge_config() -> ConfigV2 {
+    ConfigV2::from_yaml_str(
+        "version: 2
+connections:
+  ep: {driver: openai, provider: local-box, auth: {kind: local_llm, base_url: 'http://127.0.0.1:9/v1'}}
+  nv:
+    driver: openai
+    provider: nvidia
+    data_policy: training_allowed
+    auth: {kind: api_key, base_url: 'https://example.invalid/v1', keys: [{name: a, secret: a}, {name: b, secret: b}]}
+  ep-claude: {driver: claude, auth: {kind: bridge, connection: ep}}
+  nv-claude: {driver: claude, auth: {kind: bridge, connection: nv}}
+",
+    )
+    .unwrap()
+}
+
+fn memory_state() -> Arc<AppState> {
+    AppState::new(
+        Default::default(),
+        None,
+        kotoyose_storage::StoragePool::memory(),
+        crate::AdminAuthConfig::new("admin", None),
+        None,
+    )
+}
+
+#[tokio::test]
+async fn bridge_connection_reports_the_target_state() {
+    let config = bridge_config();
+    let state = memory_state();
+    *state.config.write().await = config.clone();
+    // 変換先 (local_llm) の状態が bridge の行にも出る。
+    let row = view(
+        &state,
+        &config,
+        "ep-claude",
+        &config.connections["ep-claude"],
+    )
+    .await;
+    assert_eq!(row["state"]["auth"], "ok");
+    // 変換先のキーの表も bridge の行に出る。
+    let row = view(
+        &state,
+        &config,
+        "nv-claude",
+        &config.connections["nv-claude"],
+    )
+    .await;
+    assert_eq!(row["keys"].as_array().map(Vec::len), Some(2));
+    // 変換先の認証失敗は bridge の行にも反映される。
+    state
+        .auth_failures
+        .write()
+        .await
+        .insert("ep".into(), std::time::Instant::now());
+    let row = view(
+        &state,
+        &config,
+        "ep-claude",
+        &config.connections["ep-claude"],
+    )
+    .await;
+    assert_eq!(row["state"]["auth"], "login_required");
+}
+
+#[tokio::test]
+async fn saved_bridge_returns_inherited_fields() {
+    let config = bridge_config();
+    let state = memory_state();
+    let row = saved_view(&state, &config, "nv-claude").await;
+    assert_eq!(row["profile"], "nvidia");
+    assert_eq!(row["data_policy"], "trains");
+}

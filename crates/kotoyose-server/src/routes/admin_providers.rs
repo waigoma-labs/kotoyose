@@ -464,8 +464,17 @@ async fn live_state(state: &AppState, id: &str, conn: &Connection, on: &Placemen
             subscription(conn, &binary(provider(conn))).await
         }
         AuthConfig::LocalLlm { .. } => json!({"auth":"ok","cli_version":null}),
-        // bridge は変換先の接続が状態を持つ。この接続自体は確認しない。
-        AuthConfig::Bridge { .. } => json!({"auth":"unknown","cli_version":null,"quota":[]}),
+        // bridge は変換先の接続が状態を持つ。変換先の確認結果を使う。
+        AuthConfig::Bridge { .. } => {
+            let config = state.config.read().await.clone();
+            match kotoyose_domain::resolve::bridge_target(&config, conn) {
+                Some((target_id, target)) => {
+                    let target_on = place(&config, target_id, target);
+                    Box::pin(live_state(state, target_id, target, &target_on)).await
+                }
+                None => json!({"auth":"unknown","cli_version":null,"quota":[]}),
+            }
+        }
         AuthConfig::ApiKey {
             secret,
             env,
@@ -543,7 +552,10 @@ async fn row(
     mut status: Value,
     checking: bool,
 ) -> Value {
-    if status["auth"] != "logged_out" && state.auth_failures.read().await.contains_key(id) {
+    // bridge は変換先の認証失敗・キーの表を使う。
+    let (source_id, source) =
+        kotoyose_domain::resolve::bridge_target(config, conn).unwrap_or((id, conn));
+    if status["auth"] != "logged_out" && state.auth_failures.read().await.contains_key(source_id) {
         status["auth"] = json!("login_required");
     }
     let mut result = connection_view(config, id, conn);
@@ -553,7 +565,7 @@ async fn row(
     }
     result["state"]["checking"] = json!(checking);
     // API キー接続は、キーごとの表を付ける。CLI の残量がなければ、次に使われるキーの窓を残量として出す。
-    if let Some(keys) = crate::key_table::rows(state, id, conn).await {
+    if let Some(keys) = crate::key_table::rows(state, source_id, source).await {
         if conn.show_quota
             && result["state"]["quota"]
                 .as_array()
@@ -569,6 +581,11 @@ async fn row(
         result["keys"] = json!(keys);
     }
     result
+}
+
+/// 保存後の設定から行を作る。継承後の provider / data_policy を返すため、送られた値ではなく設定の接続を使う。
+async fn saved_view(state: &AppState, config: &ConfigV2, name: &str) -> Value {
+    view(state, config, name, &config.connections[name]).await
 }
 
 /// 新しいキャッシュがなければ probe の完了を待つ。
@@ -892,7 +909,7 @@ pub async fn put_connection(
     state.auth_failures.write().await.remove(&name);
     state.provider_cache.write().await.clear();
     Ok(Json(
-        json!({"status":"ok","name":name,"connection":view(&state,&config,&name,&conn).await}),
+        json!({"status":"ok","name":name,"connection":saved_view(&state,&config,&name).await}),
     ))
 }
 

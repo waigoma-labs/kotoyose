@@ -1,4 +1,5 @@
 // 接続フォームの入力から、保存 API へ送る本文を作る。DOM には触れない。
+import { bridgeAuth } from "./bridge-model.js";
 import { claudeEnvFromRows, keyRowToWire } from "./keys-model.js";
 
 const optional = (value) => String(value ?? "").trim() || null;
@@ -18,9 +19,9 @@ export function keyAuthBody(fields, savedAuth = {}) {
   };
 }
 
-/** claude driver の API キー接続だけが追加の env を持つ。それ以外は欄ごと送らない。 */
+/** claude driver の API キー・bridge 接続だけが追加の env を持つ。それ以外は欄ごと送らない。 */
 export function claudeEnvBody(fields) {
-  return fields.kind === "api_key" && fields.driver === "claude"
+  return (fields.kind === "api_key" || fields.kind === "bridge") && fields.driver === "claude"
     ? { env: claudeEnvFromRows(fields.claudeEnvRows, null).env ?? {} } : {};
 }
 
@@ -28,10 +29,11 @@ export function connectionBody(fields, savedAuth = {}) {
   const auth = fields.kind === "subscription"
     ? { kind: "subscription", config_dir: optional(fields.configDir), home: optional(fields.home) }
     : fields.kind === "api_key" ? keyAuthBody(fields, savedAuth)
-      : { kind: "local_llm", base_url: String(fields.baseUrl ?? "").trim() };
+      : fields.kind === "bridge" ? bridgeAuth({ connection: fields.bridgeConnection, tools: fields.bridgeTools })
+        : { kind: "local_llm", base_url: String(fields.baseUrl ?? "").trim() };
   return {
     ...claudeEnvBody(fields),
-    driver: fields.driver, provider: optional(fields.provider), on: String(fields.on ?? "").trim(),
+    driver: fields.driver, provider: fields.kind === "bridge" ? null : optional(fields.provider), on: String(fields.on ?? "").trim(),
     auth, data_policy: fields.dataPolicy, show_quota: fields.showQuota,
   };
 }

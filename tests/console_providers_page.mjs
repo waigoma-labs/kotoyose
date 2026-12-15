@@ -475,7 +475,7 @@ test("the new connection ID follows the route provider and authentication until 
   const id = control("input", "Connection ID");
   const auth = control("select", "Authentication");
   assert.deepEqual(auth.all("option").map((option) => [option.value, option.textContent]), [
-    ["subscription", "Login"], ["api_key", "API key"], ["local_llm", "Local LLM"],
+    ["subscription", "Login"], ["api_key", "API key"], ["local_llm", "Local LLM"], ["bridge", "Through Kotoyose"],
   ]);
   assert.equal(id.value, "claude-sub");
   await change(control("input", "Provider declaration"), "claude-cli");
@@ -661,4 +661,30 @@ test("the provider list keeps its scroll position when another provider is opene
   assert.equal(list().scrollTop, 90);
   teardown?.();
   teardown = undefined;
+});
+
+test("Through Kotoyose asks for the target and tools, hides the key fields and saves a bridge auth", async () => {
+  rows = [...moreConnections, { id: "nv", driver: "openai", provider: "nvidia", kind: "api_key", auth: { kind: "api_key", secret: "nv-key" }, state: { auth: "ok" } }];
+  const writes = [];
+  api.putConnection = async (...args) => writes.push(args);
+  await show("#/providers/claude/connection/new");
+  const hidden = (kind, label) => control(kind, label).parentNode.hidden;
+  assert.equal(hidden("input", "Claude Code tools"), true);
+  await change(control("select", "Authentication"), "bridge");
+  const target = control("select", "OpenAI-compatible connection");
+  assert.deepEqual(target.all("option").map((option) => option.value), ["nv"]);
+  assert.equal(hidden("select", "OpenAI-compatible connection"), false);
+  assert.equal(control("input", "Claude Code tools").value, "Read, Edit, Write, Bash, Glob, Grep");
+  for (const [kind, label] of [["input", "Base URL"], ["input", "Provider declaration"], ["select", "Data policy"]]) {
+    assert.equal(hidden(kind, label), true, `${label} is hidden`);
+  }
+  assert.deepEqual(control("select", "Machine").all("option").filter((option) => option.value.startsWith("child:")), []);
+  await submit("Create");
+  assert.deepEqual(writes.at(-1)[1].auth, { kind: "bridge", connection: "nv" });
+  assert.equal(writes.at(-1)[1].provider, null);
+  await show("#/providers/claude/connection/new");
+  await change(control("select", "Authentication"), "bridge");
+  await change(control("input", "Claude Code tools"), "");
+  await submit("Create");
+  assert.deepEqual(writes.at(-1)[1].auth, { kind: "bridge", connection: "nv", tools: [] });
 });

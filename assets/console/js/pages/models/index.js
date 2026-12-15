@@ -12,6 +12,7 @@ import { notice } from "../../components/states.js";
 import { usedBySection } from "../../components/used-by.js";
 import { catalogNotice, loadCatalog, placeMatrixSection } from "../library-components/sections.js";
 import { composeUsers, modelBody } from "../library-components/component-model.js";
+import { bridgeNote } from "../providers/bridge-model.js";
 import { modelEffortFields } from "./model-efforts.js";
 import { automaticCostLabel } from "./model-cost.js";
 import { strengthsBody } from "./model-strengths.js";
@@ -125,9 +126,12 @@ export async function renderModels(main, context) {
       const effortFields = modelEffortFields(steps, value, isNew);
       const contextWindow = textInput(value.context_window ?? "", { "aria-label": "Context window", type: "number", min: 0 });
       const connectionOptions = entry?.connection_options ?? (entry?.connections ?? []).map(({ name }) => name);
+      const viaNote = (name) => bridgeNote({ ...context.config?.connections?.[name], id: name });
       const connections = itemList({
-        unit: "connection", items: value.connections ?? [], ordered: true, menuMode: "add",
-        options: connectionOptions.map((name) => ({ value: name, label: name })),
+        unit: "connection", describe: (name) => viaNote(name) || undefined, items: value.connections ?? [], ordered: true, menuMode: "add",
+        options: connectionOptions.map((name) => ({
+          value: name, label: name, description: viaNote(name) || undefined,
+        })),
       });
       const originalStrengths = value.strengths ?? entry?.strengths ?? null;
       const strengths = strengthsField(originalStrengths);

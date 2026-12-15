@@ -8,11 +8,12 @@ import { emptyState, errorLine } from "../../components/states.js";
 import { NEW_CONNECTION } from "./helpers.js";
 import { providerProgram } from "./providers-model.js";
 
-function connectionRow(provider, { id, authLabel, keySource, on, badge }) {
+function connectionRow(provider, { id, authLabel, keySource, via, on, badge }) {
   return el("a", { class: "connection-row", href: connectionHash(id, provider) },
     el("span", { class: "connection-name mono" }, id),
     el("span", { class: "small muted" }, authLabel),
     keySource && el("span", { class: "mono small muted" }, keySource),
+    via && el("span", { class: "small muted" }, via),
     el("span", { class: "mono small muted" }, on),
     statusChip(badge),
     el("span", { class: "connection-chevron", "aria-hidden": "true" }, "›"));
@@ -85,8 +86,8 @@ export function renderProviderPane(pane, entry, ctx) {
       if (program.textContent !== newProgram) program.textContent = newProgram;
       check.disabled = Boolean(checking) || !next.connections.length;
       check.textContent = checking === id ? "Checking…" : "Check now";
-      const items = next.connections.map(({ id, authLabel, keySource, on, badge }) =>
-        ({ id, authLabel, keySource, on: on || "local", badge }));
+      const items = next.connections.map(({ id, authLabel, keySource, via, on, badge }) =>
+        ({ id, authLabel, keySource, via, on: on || "local", badge }));
       const nextRows = JSON.stringify(items);
       if (rowSignature !== nextRows) {
         rowSignature = nextRows;
