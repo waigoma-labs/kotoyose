@@ -116,3 +116,21 @@ test("folderDetail: where a recent folder sits under its place's root", async ()
   assert.equal(folderDetail({ name: "w", cwd: "/x" }, "/x/y"), "y", "a place without roots counts from its cwd");
   assert.equal(folderDetail({ name: "w", roots: ["/x"] }, "/a/very/long/path/that/no/root/of/this/place/holds"), "/a/very/lon…/of/this/place/holds");
 });
+
+test("new_folder_is_created_then_chosen", async () => {
+  const { createAndChooseFolder, newFolderPath } = folderModel;
+  assert.equal(newFolderPath("/w/", "a"), "/w/a");
+  assert.equal(newFolderPath("C:\\w", "a"), "C:\\w\\a");
+  const calls = [];
+  const path = await createAndChooseFolder({
+    current: "/w", name: " new ",
+    create: async (p) => { calls.push(["create", p]); return { path: p }; },
+    choose: async (p) => { calls.push(["choose", p]); },
+  });
+  assert.equal(path, "/w/new");
+  assert.deepEqual(calls, [["create", "/w/new"], ["choose", "/w/new"]]);
+  assert.equal(await createAndChooseFolder({ current: "/w", name: " ", create: assert.fail, choose: assert.fail }), null);
+  await assert.rejects(createAndChooseFolder({
+    current: "/w", name: "x", create: async () => { throw new Error("no"); }, choose: assert.fail,
+  }), /no/);
+});

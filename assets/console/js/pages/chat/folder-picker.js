@@ -5,7 +5,7 @@ import { el } from "../../core/dom.js";
 import { errorLine } from "../../components/states.js";
 import { placeBody } from "../library-components/component-model.js";
 import {
-  HOST, folderChipLabel, folderDetail, folderMachines, folderMenu, looksLikePath, machineOf, placeForFolder, placeNameFor,
+  HOST, createAndChooseFolder, folderChipLabel, folderDetail, folderMachines, folderMenu, looksLikePath, machineOf, placeForFolder, placeNameFor,
   shortenPath,
 } from "./selection/folder-model.js";
 import { emptyLine, menuGroup, menuRow, searchField } from "./selection-menu.js";
@@ -25,7 +25,7 @@ function onEnter(input, action) {
   });
 }
 
-function newFolderControl(place, current, load) {
+function newFolderControl(place, current, pick) {
   const input = el("input", { type: "text", class: "input", "aria-label": "New folder name" });
   const status = el("p", { class: "hint", role: "status" });
   const create = el("button", { type: "button", class: "btn btn-sm", onclick: submit }, "Create");
@@ -39,16 +39,18 @@ function newFolderControl(place, current, load) {
     },
   }, "New folder");
 
+  // A created folder is chosen for the chat at once (the popup closes and the chip shows it); a refusal stays here.
   async function submit() {
-    const name = input.value.trim();
-    if (!name || create.disabled) return;
-    const separator = /\\/.test(current) ? "\\" : "/";
-    const path = /[/\\]$/.test(current) ? current + name : current + separator + name;
+    if (create.disabled) return;
     create.disabled = input.disabled = true;
     status.textContent = "";
     try {
-      const result = await api.createPlaceFolder(place, path);
-      await load(result.path);
+      await createAndChooseFolder({
+        current, name: input.value, choose: pick, create: (path) => api.createPlaceFolder(place, path),
+      });
+      input.value = "";
+      fields.hidden = true;
+      toggle.setAttribute("aria-expanded", "false");
     } catch (err) {
       status.textContent = err.message;
     } finally {
@@ -194,9 +196,9 @@ export function folderPicker(chat, ui, { recentFolders = new Map(), children = a
       return placePathPicker({
         recover: null, buttonLabel: "Open folder…", startLabel: "Home",
         title: `Folders on ${words}`, browseWhere: words, ...chooser(HOST), onChoose: onPick,
-        folderActions: (path, load) => {
+        folderActions: (path) => {
           const place = placeForFolder(places, HOST, path);
-          return place && folderMenu({ place }).canBrowse ? newFolderControl(place.name, path, load) : null;
+          return place && folderMenu({ place }).canBrowse ? newFolderControl(place.name, path, onPick) : null;
         },
       });
     }
@@ -207,7 +209,7 @@ export function folderPicker(chat, ui, { recentFolders = new Map(), children = a
       recover: null, buttonLabel: "Open folder…",
       loader: placeFolderLoader(place.name), title: `Folders on ${words}`, browseWhere: words,
       ...chooser(machine.id), onChoose: onPick,
-      folderActions: (path, load) => newFolderControl(place.name, path, load),
+      folderActions: (path) => newFolderControl(place.name, path, onPick),
     });
   }
 

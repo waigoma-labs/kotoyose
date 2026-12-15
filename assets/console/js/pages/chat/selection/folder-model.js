@@ -146,3 +146,22 @@ export function folderDetail(place, path) {
   }
   return shortenPath(String(path ?? ""), 32);
 }
+
+/** The path of a new folder named `name` inside `current`, keeping the separator style of `current`. */
+export function newFolderPath(current, name) {
+  const separator = /\\/.test(current) ? "\\" : "/";
+  return /[/\\]$/.test(current) ? current + name : current + separator + name;
+}
+
+/**
+ * Create a folder in `current` and choose it for the chat at once. `create(path)` resolves to the created path; a
+ * refusal from it, or from `choose`, rejects so the caller can keep its field open with the reason.
+ * @returns {Promise<string|null>} the chosen path, or null when the name is empty
+ */
+export async function createAndChooseFolder({ current, name, create, choose }) {
+  const trimmed = String(name ?? "").trim();
+  if (!trimmed) return null;
+  const { path } = await create(newFolderPath(current, trimmed));
+  await choose(path);
+  return path;
+}
