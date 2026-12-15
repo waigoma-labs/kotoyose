@@ -119,6 +119,7 @@ fn catalog_view(
                 // Console が作業フォルダを送るかを決める。openai driver は使わない。
                 "data_policy": connection.map(|conn| conn.data_policy),
                 "uses_workspace": driver.map(|driver| driver != kotoyose_domain::Driver::Openai),
+                "workspace_consent": connection.map(kotoyose_domain::resolve::workspace_consent),
                 "model": alias.model, "model_ref": alias_model_ref(config, alias), "combo": combo,
                 "place": alias.compose.as_ref().map(|compose| &compose.place),
                 "placement": combo.is_none().then_some(&alias.place),

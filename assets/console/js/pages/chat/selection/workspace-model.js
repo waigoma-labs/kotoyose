@@ -15,7 +15,7 @@ export const CONSENT_LABEL = "Allow this folder for a model that may train on yo
 /**
  * How a send treats the folder.
  * @param {object} input
- * @param {{ usesWorkspace?: boolean, dataPolicy?: string }|null} input.traits the connection that runs the turn
+ * @param {{ usesWorkspace?: boolean, dataPolicy?: string, workspaceConsent?: boolean }|null} input.traits the connection that runs the turn
  *   (null: not known, e.g. a combo, which the server decides per member)
  * @param {boolean} input.onHost whether the place runs on this machine (a Child is not restricted by the data policy)
  * @param {boolean} [input.noFolder] "No folder" was chosen
@@ -30,6 +30,10 @@ export function workspaceUse({ traits = null, onHost = true, noFolder = false, c
   if (traits?.usesWorkspace === false) return { ...base, kind: "none", sendCwd: false, note: noFolder ? null : WORKSPACE_NOTES.none };
   if (onHost && traits?.dataPolicy === "training_allowed") {
     if (noFolder) return { ...base, kind: "withheld", sendCwd: false };
+    // The consent is offered only where the server accepts it (an API-key connection); a subscription never shares.
+    if (traits.workspaceConsent !== true) {
+      return { ...base, kind: "withheld", sendCwd: false, note: WORKSPACE_NOTES.withheld };
+    }
     // The server refuses the consent without a cwd and never falls back to the place's folder.
     const shared = consent && hasFolder;
     return {
