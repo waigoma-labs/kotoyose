@@ -519,3 +519,46 @@ emit({'type':'result','session_id':'forked','is_error':False})
         assert_eq!(reference.get().map(String::as_str), Some("last"));
     }
 }
+
+#[tokio::test]
+async fn claude_tools_flag() {
+    let dir = tempfile::tempdir().unwrap();
+    // (指定, 期待される --tools の値。None は引数なし)
+    let cases: [(Option<Vec<String>>, Option<&str>); 3] = [
+        (Some(vec!["Read".into(), "Bash".into()]), Some("Read,Bash")),
+        (None, None),
+        (Some(vec![]), None),
+    ];
+    for (tools, expected) in cases {
+        let checks = match expected {
+            Some(value) => format!("assert sys.argv[sys.argv.index('--tools')+1]=={value:?}"),
+            None => "assert '--tools' not in sys.argv".to_string(),
+        };
+        let binary = script(
+            dir.path(),
+            &format!(
+                "{checks}\n{}",
+                r#"
+v=read()
+emit({'type':'control_response','response':{'subtype':'success','request_id':v['request_id'],'response':{}}})
+assert read()['type']=='user'
+emit({'type':'result','session_id':'s','is_error':False})
+"#
+            ),
+        );
+        let driver = ClaudeDriver {
+            binary,
+            env: Default::default(),
+            auth: AuthConfig::Subscription {
+                home: None,
+                config_dir: None,
+            },
+        };
+        let mut req = request();
+        req.claude_tools = tools;
+        success(
+            &collect(driver.run_turn(req).await.unwrap(), None).await,
+            Some("s"),
+        );
+    }
+}
