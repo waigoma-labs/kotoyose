@@ -440,6 +440,9 @@ async fn terminal_session(
         };
         claimed
     };
+    // `ui` を前面で動かすときは、利用者が明示的に画面を求めているので必ずブラウザを開く。
+    #[cfg(target_os = "linux")]
+    let preview = matches!(mode, desktop::Mode::Preview);
     let state = Arc::new(Control::new(|| {}));
     let (commands, inbox) = mpsc::channel(8);
     mode.request_initial_page(home, &commands);
@@ -459,7 +462,11 @@ async fn terminal_session(
                     tracing::warn!("settings URL write failed: {}", error.kind());
                 }
                 #[cfg(target_os = "linux")]
-                update_linux::open_browser(&url);
+                if preview {
+                    browser::open(&url);
+                } else {
+                    update_linux::open_browser(&url);
+                }
             }
             desktop::Notice::Url(url) => {
                 if let Err(error) = writeln!(std::io::stdout().lock(), "{url}") {
