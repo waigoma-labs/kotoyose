@@ -1,4 +1,4 @@
-use super::chat_combo::combo_compose;
+use super::{chat_combo::combo_compose, expand_home, folders::place_roots};
 use crate::{auth::RequireAdmin, child_hub::ChildHub, state::AppState};
 use axum::{Json, extract::State};
 use kotoyose_domain::{
@@ -90,9 +90,14 @@ fn catalog_view(
         .places
         .iter()
         .map(|(name, place)| {
+            // Host の `~` はここで展開する。Console は roots と Host の絶対パスを文字列で突き合わせるため。
+            let (mut cwd, roots) = (place.cwd.clone(), place_roots(place));
+            if matches!(place.on, Machine::Host) {
+                cwd.iter_mut().for_each(expand_home);
+            }
             json!({
                 "name": name, "on": place.on, "isolation": place.isolation,
-                "description": place.description, "cwd": place.cwd, "roots": place.roots, "browse": browse_status(place, hub),
+                "description": place.description, "cwd": cwd, "roots": roots, "browse": browse_status(place, hub),
             })
         })
         .collect();
