@@ -1915,6 +1915,13 @@ async fn training_workspace_consent_grants_only_folder_and_approval() {
                 let connection = config.connections.get_mut("local").unwrap();
                 connection.data_policy = policy;
                 connection.driver = driver;
+                connection.auth = AuthConfig::ApiKey {
+                    secret: None,
+                    // 実行時に解決できる環境変数 (値は使わない)。
+                    env: Some("PATH".into()),
+                    base_url: None,
+                    keys: None,
+                };
                 config.mcps.insert(
                     "tool".into(),
                     McpServer::Stdio {
@@ -1986,6 +1993,32 @@ async fn training_workspace_consent_grants_only_folder_and_approval() {
     }
 }
 
+/// 購読の認証の接続は、同意があっても cwd を受け取らず 422 になる (認証ディレクトリを束ねるため)。
+#[tokio::test]
+async fn training_workspace_consent_needs_an_api_key_connection() {
+    let workspace = tempfile::tempdir().unwrap();
+    let path = workspace.path().to_string_lossy().into_owned();
+    let mut config = config();
+    let connection = config.connections.get_mut("local").unwrap();
+    connection.data_policy = DataPolicy::TrainingAllowed;
+    connection.driver = Driver::Claude;
+    connection.auth = AuthConfig::Subscription {
+        config_dir: None,
+        home: None,
+    };
+    config.aliases.get_mut("fast").unwrap().cwd = Some(path.clone());
+    let (state, capture) = capture_state(config);
+    let app = build_router(state);
+    let selection = Some(json!({"allow_training_workspace": true}));
+    let response = send(&app, request_with_selection(&path, selection)).await;
+    assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(json_body(response).await.to_string().contains("API-key"));
+    assert!(capture.0.lock().unwrap().is_empty());
+    // 同意なしなら従来どおり (cwd を送れば 403)。
+    let response = send(&app, request_with_selection(&path, None)).await;
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+}
+
 /// 同意があっても cwd がなければ、alias の既定フォルダへ落とさず 422 にする。
 #[tokio::test]
 async fn training_workspace_consent_without_a_folder_is_refused() {
@@ -1993,6 +2026,12 @@ async fn training_workspace_consent_without_a_folder_is_refused() {
     let mut config = config();
     config.connections.get_mut("local").unwrap().data_policy = DataPolicy::TrainingAllowed;
     config.connections.get_mut("local").unwrap().driver = Driver::Claude;
+    config.connections.get_mut("local").unwrap().auth = AuthConfig::ApiKey {
+        secret: Some("s".into()),
+        env: None,
+        base_url: None,
+        keys: None,
+    };
     config.aliases.get_mut("fast").unwrap().cwd = Some(workspace.path().to_string_lossy().into());
     let (state, capture) = capture_state(config);
     let app = build_router(state);

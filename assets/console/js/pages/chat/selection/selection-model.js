@@ -214,7 +214,9 @@ export function workspaceOf(sel, catalog) {
   const source = named ? aliasView : connection;
   const place = byName(catalog?.places, sel?.place);
   return workspaceUse({
-    traits: source ? { usesWorkspace: source.uses_workspace, dataPolicy: source.data_policy } : null,
+    traits: source
+      ? { usesWorkspace: source.uses_workspace, dataPolicy: source.data_policy, workspaceConsent: source.workspace_consent }
+      : null,
     onHost: !place || machineOf(place) === HOST,
     noFolder: sel?.noFolder === true, consent: sel?.trainingWorkspace === true, placeFolder: Boolean(place?.cwd),
     hasFolder: Boolean(sel?.folder),

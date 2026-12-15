@@ -103,6 +103,14 @@ pub enum AuthConfig {
     },
 }
 
+impl AuthConfig {
+    /// 学習に使われうる接続へ作業フォルダを渡す同意を受け付ける認証か。
+    /// 隔離実行が認証ディレクトリを束ねる購読は受け付けない (API キーは束ねない)。
+    pub fn allows_training_workspace(&self) -> bool {
+        matches!(self, Self::ApiKey { .. })
+    }
+}
+
 /// 複数キー接続の 1 本。`secret` (Secret 名) か `env` (環境変数名) のどちらか 1 つを持つ。
 #[derive(Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]

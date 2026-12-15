@@ -77,13 +77,23 @@ pub(super) async fn prepare_candidate(
     // training_allowed の接続で workspace を使う driver に作業フォルダと、Write 上限・実行不可の承認を渡す。
     // 毎ターン送られた値だけを見る。/v1 では selection が使えないため外部 client は同意できない。
     // MCP・skill・隔離実行・委譲は同意があっても制限のまま。
-    let consented = restricted
+    let consent_asked = restricted
         && connection.data_policy == DataPolicy::TrainingAllowed
         && connection.driver != Driver::Openai
         && body
             .selection
             .as_ref()
             .is_some_and(|selection| selection.allow_training_workspace);
+    // 購読の接続は認証ディレクトリを隔離実行へ書込可能で束ねる。そこへ書かれた設定や読まれた
+    // トークンから実行や持ち出しにつながるため、同意は API キーの接続にだけ使える。
+    // 候補ごとに判定する (pool の候補が購読なら、その候補の準備が 422 で失敗する)。
+    if consent_asked && !connection.auth.allows_training_workspace() {
+        return Err(AppError::new(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "sharing a folder needs an API-key connection; this connection signs in with a subscription",
+        ));
+    }
+    let consented = consent_asked;
     let gated = restricted && !consented;
     if gated && body.cwd.is_some() {
         // openai driver は作業フォルダを使わない。黙って捨てずに、送らないよう案内して拒否する。

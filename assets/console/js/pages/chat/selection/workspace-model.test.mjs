@@ -14,11 +14,13 @@ const catalog = {
     { model_ref: "nvidia/llama", provider: "nvidia", places: { host: { connection: "nv" }, box: { connection: "nv" } },
       connections: [conn("nv", { uses_workspace: false, data_policy: "training_allowed", places: ["host", "box"] })] },
     { model_ref: "claude/opus", provider: "claude", places: { host: { connection: "free" }, box: { connection: "free" } },
-      connections: [conn("free", { data_policy: "training_allowed", places: ["host", "box"] })] },
+      connections: [conn("free", { data_policy: "training_allowed", workspace_consent: true, places: ["host", "box"] })] },
+    { model_ref: "claude/sub", provider: "claude", places: { host: { connection: "sub" } },
+      connections: [conn("sub", { auth: "subscription", data_policy: "training_allowed", places: ["host"] })] },
     { model_ref: "claude/safe", provider: "claude", places: { host: { connection: "safe" } },
       connections: [conn("safe", { places: ["host"] })] },
   ],
-  aliases: [{ name: "free-alias", compose: null, place: "host", model_ref: "claude/opus", uses_workspace: true, data_policy: "training_allowed" }],
+  aliases: [{ name: "free-alias", compose: null, place: "host", model_ref: "claude/opus", uses_workspace: true, data_policy: "training_allowed", workspace_consent: true }],
   places: [{ name: "host", cwd: "/work" }, { name: "bare" }, { name: "box", on: "child:box" }],
 };
 const pick = (model, extra = {}) => ({ ...initialSelection({ catalog, settings: {} }), mode: "compose", model, place: "host", connection: null, folder: "/work/app", ...extra });
@@ -43,6 +45,15 @@ test("a training-allowed workspace model withholds the folder until this convers
   assert.equal(fields.selection.allow_training_workspace, true);
   assert.equal(workspaceOf(on, catalog).note, null);
   assert.equal(chooseTrainingWorkspace(on, catalog, false).trainingWorkspace, false);
+});
+
+test("a subscription connection never offers the consent and never sends the folder", () => {
+  const sel = pick("claude/sub", { trainingWorkspace: true });
+  const use = workspaceOf(sel, catalog);
+  assert.equal(use.consentable, false);
+  assert.equal(use.note, WORKSPACE_NOTES.withheld);
+  assert.equal(requestFields(sel, catalog).cwd, null);
+  assert.equal(requestFields(sel, catalog).selection.allow_training_workspace, undefined);
 });
 
 test("the consent without a chosen folder sends neither a cwd nor the consent", () => {

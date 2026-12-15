@@ -555,7 +555,7 @@ async fn catalog_lists_explicit_efforts_toolsets_flat_aliases_and_pools() {
         json!({
             "name": "flat", "form": "flat", "compose": null, "driver": "claude",
             "model": "original", "model_ref": "claude/original", "combo": null, "place": null, "placement": "local", "approval_preset": null, "description": null,
-            "data_policy": "no_training", "uses_workspace": true,
+            "data_policy": "no_training", "uses_workspace": true, "workspace_consent": false,
         })
     );
     assert_eq!(
@@ -650,8 +650,8 @@ async fn catalog_models_carry_price_family_order_and_connections() {
         );
         assert_eq!(
             connection.as_object().unwrap().len(),
-            5,
-            "name, auth, data_policy, uses_workspace and places; no secrets or paths"
+            6,
+            "name, auth, data_policy, uses_workspace, workspace_consent and places; no secrets or paths"
         );
     }
 }

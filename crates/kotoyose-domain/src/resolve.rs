@@ -115,6 +115,13 @@ pub fn model_driver(config: &ConfigV2, model_ref: &str) -> Option<Driver> {
     model_driver_for(config, &model, find_override(config, &model))
 }
 
+/// 同意でフォルダを渡せる接続か (サーバーの判定と同じ条件)。
+pub fn workspace_consent(connection: &crate::Connection) -> bool {
+    connection.data_policy == crate::DataPolicy::TrainingAllowed
+        && connection.driver != crate::Driver::Openai
+        && connection.auth.allows_training_workspace()
+}
+
 /// モデルを動かせる接続を既定の優先順で返す。`models.<ref>.connections` があればその順、
 /// なければ subscription → api_key → その他、同じ種類は名前順。
 fn ordered_connections<'a>(
@@ -156,6 +163,9 @@ pub struct ModelConnection {
     pub data_policy: crate::DataPolicy,
     /// 作業フォルダ (cwd) を使う driver か。openai driver (API・ローカル LLM) は使わない。
     pub uses_workspace: bool,
+    /// Chat が「学習に使われうるモデルへフォルダを渡す」同意を出せるか。
+    /// training_allowed で workspace を使い、API キーで認証する接続だけ。
+    pub workspace_consent: bool,
     pub places: Vec<String>,
 }
 
@@ -172,6 +182,7 @@ pub fn model_connection_options(config: &ConfigV2, model_ref: &str) -> Vec<Model
             auth: connection.auth.kind(),
             data_policy: connection.data_policy,
             uses_workspace: connection.driver != crate::Driver::Openai,
+            workspace_consent: workspace_consent(connection),
             places: config
                 .places
                 .iter()

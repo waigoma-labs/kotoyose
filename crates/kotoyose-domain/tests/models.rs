@@ -200,7 +200,7 @@ fn several_connections_default_to_subscription_then_api_key_then_name() {
         serde_json::to_value(&options[0]).unwrap(),
         serde_json::json!({
             "name": "claude-cli", "auth": "subscription", "data_policy": "no_training",
-            "uses_workspace": true, "places": ["host"]
+            "uses_workspace": true, "workspace_consent": false, "places": ["host"]
         })
     );
 }
