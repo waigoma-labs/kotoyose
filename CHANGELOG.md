@@ -1,5 +1,18 @@
 # Kotoyose の変更履歴
 
+## 2.5.6 (未リリース)
+
+### 変更
+
+- alias に `timeout_seconds` がないターンの実行時間の上限を、300 秒 (5 分) から 3600 秒 (60 分) に延ばしました。開発に使うと 5 分では足りず、`turn execution limit exceeded: 300` で止まっていたためです。全体の既定は `settings.turn_timeout_seconds` (`1`〜`86400` の整数) で変えられます。優先順は alias の `timeout_seconds`、非同期の子の `background.timeout_minutes`、`settings.turn_timeout_seconds`、3600 秒です。承認待ちの時間は従来どおり数えません。Child も、Host から上限が届かない古い依頼では 3600 秒を使います。
+- 上限で止まったターンは、Console に `Stopped at the run-time limit (60 min). Raise settings.turn_timeout_seconds or the alias's timeout_seconds ...` と出すようにしました (以前は `turn execution limit exceeded: <秒>` のまま)。
+
+### 修正
+
+- Linux の Child を systemd で常駐させていると、`kotoyose-child-app ui` が何も出さずに終わっていた問題を直しました (#1)。常駐中の Child が設定画面の URL を `ui` を実行した端末へ返し、その端末に URL を出して、その端末の環境でブラウザを開きます (常駐側は開きません)。WSL では `wslview`、なければ `cmd.exe /c start` で Windows のブラウザを開きます。常駐側が古い版のときは従来の依頼に戻り、URL をログで探す方法を出します。Child を常駐させずに `ui` を前面で起動したときも、ブラウザを開くようにしました。Windows と macOS のトレイの動きは変わりません。
+- Child の登録コードの接続先を分かりやすくしました (#2)。Console の Enroll a child の住所欄に、空欄のときに使う Host の住所 (`KOTOYOSE_CHILD_ADDRESS`、なければ Console を開いた URL のホスト名と Child 用のポート) を出し、Child 用のポートが有効でないときはその旨を出します。発行後は `Child connects to: <住所>` と有効期限 (現地時刻と残り分数) を出し、住所が `localhost` / `127.0.0.0/8` / `::1` なら別のマシンからは届かないと警告します。コードは省略して表示し、`Show code`、`Copy code`、`Copy command` (`kotoyose-child-app enroll <code> --name <name>`) のボタンを付けました (http の LAN の住所で開いた Console でもコピーできます)。既定の住所は `GET /admin/children/enrollment` で取れます。
+- Child が Host に接続できないとき、`cannot connect to <host>:<port>: connection refused; check the host's child port (KOTOYOSE_CHILD_PORT, default 8443)` のように、住所と確認すべき点を出すようにしました (タイムアウト、経路なし、名前解決の失敗も同様)。
+
 ## 2.5.5 (未リリース)
 
 ### 追加
