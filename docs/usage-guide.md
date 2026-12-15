@@ -818,6 +818,12 @@ Windows インストーラーは 14 MB で、Python の同梱はありません�
 Host に `KOTOYOSE_CHILD_PORT=8443` を設定すると、`:8443` の mTLS WebSocket リスナーが有効になります。
 必要に応じて `KOTOYOSE_CHILD_BIND` で bind 先を制限します。
 Console から登録し、Child 側で provider、workspace、実行権限を承認します。
+
+Console の `Enroll a child` で登録コードを発行します。住所欄を空にすると、コードには `KOTOYOSE_CHILD_ADDRESS` があればその値、なければ Console を開いている URL のホスト名に `KOTOYOSE_CHILD_PORT` (既定 8443) を付けた住所が入ります。この既定の住所は発行前に住所欄の入力例として表示され、発行後は `Child connects to:` に、コードへ入った住所が表示されます。
+Host の Child 用ポートが無効 (`KOTOYOSE_CHILD_PORT` が未設定) のときは、その旨のヒントが出ます。
+住所が `localhost`、`127.0.0.0/8`、`::1` のときは、別のマシンの Child から届かないという警告が出ます。`KOTOYOSE_CHILD_ADDRESS` を Host に設定するか、住所欄に Child から届く住所 (例: `192.168.1.10:8443`) を入力してください。
+登録コードは既定で `kyc1.eyJo…Xk3Q` のように省略表示されます。`Show` で全文を表示し、`Copy code` でコード、`Copy command` で Child 側でそのまま実行できる `kotoyose-child-app enroll <code> --name <name>` をコピーできます。コードは単回使用で、有効期限は 5 分です。
+Child が Host に接続できないときは、エラーに接続先 (`<host>:<port>`) が入ります。`connection refused` は Host の Child 用ポート (`KOTOYOSE_CHILD_PORT`、既定 8443) と住所のポートを照合し、`connection timed out` はファイアウォールと経路を確認してください。
 Host の alias 設定だけで子機ポリシーは拡張できません。
 
 接続フォームの Machine で Child を選ぶと、Config directory と Home directory の Browse… は Child ユーザーのホームからフォルダを表示します。
