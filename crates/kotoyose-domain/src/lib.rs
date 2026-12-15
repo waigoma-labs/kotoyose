@@ -31,8 +31,8 @@ pub use models::{
     normalize_provider,
 };
 pub use policy::{
-    SourceRun, authorize_alias, check_handoff_data_policy, check_handoff_row, handoff_connections,
-    validate_cwd,
+    SourceRun, authorize_alias, check_handoff_data_policy, check_handoff_row,
+    handoff_connection_allows, handoff_connections, validate_cwd,
 };
 pub use presets::{ApiPreset, QuotaSource, api_presets, claude_env_allowlist};
 pub use pricing::{ModelPrice, PriceEntry, bundled_prices, family_and_version};
