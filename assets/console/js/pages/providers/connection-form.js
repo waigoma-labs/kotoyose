@@ -76,6 +76,11 @@ export function connectionForm(conn, { secrets, connections, refresh, defaultPro
   let machineChoices = HOST_MACHINES;
   let shownMachines = null;
   const syncMachines = () => {
+    // Child に置いた接続を bridge にしたら、この Host に戻す (古い選択肢も残さない)。
+    if (kind.value === "bridge" && placement.value.startsWith("child:")) {
+      placement.value = "local";
+      shownMachines = null;
+    }
     const choices = kind.value === "bridge" ? HOST_MACHINES : machineChoices;
     if (choices === shownMachines) return;
     shownMachines = choices;
@@ -179,10 +184,14 @@ export function connectionForm(conn, { secrets, connections, refresh, defaultPro
     sections.filter((item) => !item.node.hidden).forEach((item, index) => item.node.classList.toggle("is-first", index === 0));
   };
   let presetCount = 0;
+  let authDriver = driver.value;
   const sync = () => {
     // Claude Code 以外へ切り替えたら、bridge は選べない。
     if (driver.value !== "claude" && kind.value === "bridge") kind.value = "subscription";
-    setSelectChoices(kind, authChoices(driver.value));
+    if (driver.value !== authDriver) {
+      authDriver = driver.value;
+      setSelectChoices(kind, authChoices(authDriver));
+    }
     pathFields.forEach(({ control }) => rows.setRowHidden(control, kind.value !== "subscription"));
     const apiKey = kind.value === "api_key";
     const several = apiKey && keyMode.value === "multiple";

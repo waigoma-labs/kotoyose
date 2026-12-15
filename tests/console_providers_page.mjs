@@ -688,3 +688,36 @@ test("Through Kotoyose asks for the target and tools, hides the key fields and s
   await submit("Create");
   assert.deepEqual(writes.at(-1)[1].auth, { kind: "bridge", connection: "nv", tools: [] });
 });
+
+const nvRow = { id: "nv", driver: "openai", provider: "nvidia", kind: "api_key", auth: { kind: "api_key", secret: "nv-key" }, state: { auth: "ok" } };
+
+test("switching a Child connection to Through Kotoyose moves it to this machine", async () => {
+  rows = [{ ...moreConnections.find(({ id }) => id === "claude-key"), on: "child:win" }, nvRow];
+  const writes = [];
+  api.putConnection = async (...args) => writes.push(args);
+  await show("#/providers/claude/connection/claude-key");
+  assert.equal(control("select", "Machine").value, "child:win");
+  await change(control("select", "Authentication"), "bridge");
+  const machine = control("select", "Machine");
+  assert.equal(machine.value, "local");
+  assert.deepEqual(machine.all("option").filter((option) => option.value.startsWith("child:")), []);
+  await submit();
+  assert.equal(writes.at(-1)[1].on, "local");
+  assert.equal(writes.at(-1)[1].auth.kind, "bridge");
+});
+
+test("an existing bridge connection saves back as a bridge auth with default tools omitted", async () => {
+  rows = [{ id: "nv-claude", driver: "claude", provider: "nvidia", kind: "bridge", on: "isolated", connection: "nv",
+    auth: { kind: "bridge", connection: "nv" }, state: { auth: "unknown" } }, nvRow];
+  const writes = [];
+  api.putConnection = async (...args) => writes.push(args);
+  await show("#/providers/nvidia/connection/nv-claude");
+  assert.equal(control("select", "Authentication").value, "bridge");
+  assert.equal(control("input", "Claude Code tools").value, "Read, Edit, Write, Bash, Glob, Grep");
+  await change(control("select", "Data policy"), "training_allowed");
+  await submit();
+  const body = writes.at(-1)[1];
+  assert.deepEqual(body.auth, { kind: "bridge", connection: "nv" });
+  assert.equal(body.on, "isolated");
+  assert.equal(body.driver, "claude");
+});
