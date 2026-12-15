@@ -6,6 +6,7 @@ import {
   chooseToolset, choosePlace, chooseFolder, chooseAlias, modelGroups, savedGroups,
   effortStepsFor, validateSelection, requestFields, chipLabels, settingsPatch, runTargetForModel,
   chooseModelConnection, connectionsAt, effectiveConnection, runTarget, storedConnection, unavailableDefaultSelection,
+  placeChangeKeepsConversation,
 } from "./selection-model.js";
 
 const opus = "claude/claude-opus-5-5";
@@ -248,4 +249,31 @@ test("a saved model the CLI no longer offers stays selected with a warning and i
 test("remembered efforts and connections are pruned against offered and unsupported models alike", () => {
   assert.deepEqual(catalogRefs(withUnsupported), [opus, other, "codex/gpt-old"]);
   assert.deepEqual(catalogRefs(null), []);
+});
+
+test("a place change keeps the conversation only for a folderless model that stays on the same Host connection", () => {
+  const nemotron = "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning";
+  const cat = {
+    models: [
+      { model_ref: nemotron, provider: "nvidia", connections: [
+        { name: "nv", places: ["host", "work", "win"], uses_workspace: false, data_policy: "training_allowed" }] },
+      { model_ref: "x/two", provider: "x", connections: [
+        { name: "a", places: ["host"], uses_workspace: false }, { name: "b", places: ["work"], uses_workspace: false }] },
+      { model_ref: opus, provider: "claude", connections: [{ name: "local", places: ["host", "work"], uses_workspace: true }] },
+    ],
+    places: [{ name: "host", on: "host", cwd: "/h" }, { name: "work", on: "host", cwd: "/w" }, { name: "win", on: "child:win", cwd: "C:/w" }],
+  };
+  const sel = (model, place) => ({ mode: "compose", model, place, connection: null });
+  const prev = (model, place, connection) => ({ mode: "compose", name: model, place, ...(connection ? { connection } : {}) });
+  assert.equal(placeChangeKeepsConversation(prev(nemotron, "host"), sel(nemotron, "work"), cat), true);
+  assert.equal(placeChangeKeepsConversation(prev(nemotron, "host", "nv"), sel(nemotron, "work"), cat), true);
+  // A Child place runs the turn elsewhere.
+  assert.equal(placeChangeKeepsConversation(prev(nemotron, "host"), sel(nemotron, "win"), cat), false);
+  assert.equal(placeChangeKeepsConversation(prev(nemotron, "win"), sel(nemotron, "host"), cat), false);
+  // Another effective connection runs it.
+  assert.equal(placeChangeKeepsConversation(prev("x/two", "host"), sel("x/two", "work"), cat), false);
+  // A model that uses folders resumes by place.
+  assert.equal(placeChangeKeepsConversation(prev(opus, "host"), sel(opus, "work"), cat), false);
+  // Aliases and unknown models keep today's rule.
+  assert.equal(placeChangeKeepsConversation({ mode: "alias", name: "lead", place: "host" }, { mode: "alias", alias: "lead", place: "work" }, cat), false);
 });

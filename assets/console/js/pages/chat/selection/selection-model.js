@@ -224,6 +224,21 @@ export function workspaceOf(sel, catalog) {
 }
 
 /**
+ * Whether moving a conversation's last run target to the selected place keeps it in the same conversation. True only
+ * for a model that does not use folders (an API model: the server rebuilds its history from every turn, with no
+ * session keyed by place) whose turn stays on the Host with the same effective connection. Models, aliases and
+ * every other place change go on forking.
+ */
+export function placeChangeKeepsConversation(previous, sel, catalog) {
+  if (previous?.mode !== SELECTION_MODE.COMPOSE || sel?.mode !== SELECTION_MODE.COMPOSE || previous.name !== sel.model) return false;
+  const onHost = (name) => { const place = byName(catalog?.places, name); return Boolean(place) && machineOf(place) === HOST; };
+  if (!onHost(previous.place) || !onHost(sel.place)) return false;
+  const before = effectiveConnection({ ...previous, model: previous.name }, catalog);
+  const after = effectiveConnection(sel, catalog);
+  return Boolean(before && after) && before.name === after.name && workspaceOf(sel, catalog).kind === "none";
+}
+
+/**
  * The request fields of a selection. With the catalog, the folder is left out when the model does not use it or
  * may train on it (unless this conversation allowed that), and the consent travels in `selection` for that send only.
  */
