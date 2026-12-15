@@ -33,6 +33,8 @@ pub(super) struct PreparedCandidate {
     pub output_secrets: Vec<String>,
     /// この候補のために発行した委譲の grant。候補が起動に失敗したら失効させる。
     pub grant: Option<std::sync::Arc<crate::delegation::Grant>>,
+    /// bridge の接続で発行した turn ごとのトークン。候補の出力ストリームと寿命を揃える。
+    pub bridge_lease: Option<crate::claude_bridge::BridgeLease>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -249,7 +251,7 @@ pub(super) async fn prepare_candidate(
                 )
             });
     system_prompt.extend(sandbox.iter().cloned());
-    let (resolved_secret, mut output_secrets) = super::admin_provider_auth::execution_secrets(
+    let (mut resolved_secret, mut output_secrets) = super::admin_provider_auth::execution_secrets(
         state,
         config,
         connection,
@@ -257,6 +259,22 @@ pub(super) async fn prepare_candidate(
         key,
     )
     .await?;
+    // bridge の接続は鍵を持たず、turn ごとのトークンで Host の変換口へ入る。
+    let mut bridge_lease = None;
+    if !on_child
+        && let Some((upstream, _)) = kotoyose_domain::resolve::bridge_target(config, connection)
+    {
+        if state.bound.get().is_none() {
+            return Err(AppError::new(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "bridge endpoint is not ready",
+            ));
+        }
+        let lease = state.bridge_grants.issue(upstream, &alias.model);
+        resolved_secret = Some(lease.token().to_owned());
+        output_secrets.push(lease.token().to_owned());
+        bridge_lease = Some(lease);
+    }
     // Host で実行する MCP だけ `secret:NAME` を解決する。子機は自身の policy の MCP を使い、
     // Host からは名前 (mcp_refs) しか送らない。
     let mut mcps: std::collections::BTreeMap<_, _> = alias
@@ -427,7 +445,7 @@ pub(super) async fn prepare_candidate(
         rate_limits: (!on_child)
             .then(|| crate::key_usage::key_sink(state, connection, &alias.connection, key))
             .flatten(),
-        claude_tools: None,
+        claude_tools: connection.auth.bridge_tools(),
     };
     Ok(PreparedCandidate {
         request: req,
@@ -441,6 +459,7 @@ pub(super) async fn prepare_candidate(
         declaration_sha256,
         output_secrets,
         grant: issued,
+        bridge_lease,
     })
 }
 /// ファイルを読めない driver (openai) は index の指定に関わらず inline にする。

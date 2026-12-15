@@ -792,6 +792,8 @@ impl Candidate {
         let state = &execution.state;
         let timeout = std::time::Duration::from_secs(prepared.request.timeout_seconds);
         let secrets = std::mem::take(&mut prepared.output_secrets);
+        // 札は起動に失敗すれば drop で失効し、成功すれば出力ストリームと一緒に生きる。
+        let bridge_lease = prepared.bridge_lease.take();
         // 起動に失敗した (または別の候補へ移る) 候補の grant は、親 turn を待たずに失効させる。
         let unused_grant = UnusedGrant(prepared.grant.clone().map(|grant| (state.clone(), grant)));
         let cooldown_seconds = execution
@@ -945,9 +947,14 @@ impl Candidate {
                 .last_used = Some(chrono::Utc::now());
         }
         unused_grant.keep();
-        Ok(Attempt::Selected(Box::pin(
-            futures_util::stream::iter(buffered.into_iter().chain(first)).chain(stream),
-        )))
+        let selected = futures_util::stream::iter(buffered.into_iter().chain(first)).chain(stream);
+        Ok(Attempt::Selected(Box::pin(async_stream::stream! {
+            let _lease = bridge_lease;
+            futures_util::pin_mut!(selected);
+            while let Some(event) = selected.next().await {
+                yield event;
+            }
+        })))
     }
 }
 

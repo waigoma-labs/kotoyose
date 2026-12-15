@@ -30,13 +30,18 @@ const INVALID_PARAMS: i64 = -32602;
 /// IPv6 のループバック (`::1`) だけで待ち受けるときは IPv4 側に届かないので `[::1]` のまま、
 /// それ以外は待ち受けたアドレス。
 pub(crate) fn mcp_url(bound: SocketAddr) -> String {
+    format!("{}/v1/mcp", loopback_origin(bound))
+}
+
+/// `mcp_url` と bridge の URL が共有する origin (`http://host:port`)。
+pub(crate) fn loopback_origin(bound: SocketAddr) -> String {
     let ip = bound.ip();
     if ip.is_unspecified() || ip == std::net::Ipv4Addr::LOCALHOST {
-        return format!("http://127.0.0.1:{}/v1/mcp", bound.port());
+        return format!("http://127.0.0.1:{}", bound.port());
     }
     match ip {
-        std::net::IpAddr::V4(ip) => format!("http://{ip}:{}/v1/mcp", bound.port()),
-        std::net::IpAddr::V6(ip) => format!("http://[{ip}]:{}/v1/mcp", bound.port()),
+        std::net::IpAddr::V4(ip) => format!("http://{ip}:{}", bound.port()),
+        std::net::IpAddr::V6(ip) => format!("http://[{ip}]:{}", bound.port()),
     }
 }
 
