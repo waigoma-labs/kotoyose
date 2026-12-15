@@ -184,3 +184,18 @@ async fn bridge_turn_before_listening_is_not_ready() {
     );
     assert!(driver.seen.lock().unwrap().is_empty());
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn aborting_the_turn_revokes_the_token() {
+    let (state, driver, app) = state(true);
+    let request = tokio::spawn({
+        let app = app.clone();
+        async move { app.oneshot(chat(&[])).await }
+    });
+    let seen = wait_for_driver(&driver).await;
+    assert!(state.bridge_token_alive(&seen.0));
+    // 途中で切る (ストリームを drop する)。駆動側はまだ止まっている。
+    request.abort();
+    let _ = request.await;
+    wait_revoked(&state, &seen.0).await;
+}
