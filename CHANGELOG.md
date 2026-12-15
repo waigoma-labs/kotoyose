@@ -4,9 +4,9 @@
 
 ### 追加
 
-- Claude Code を OpenAI 互換の接続 (NVIDIA、OpenRouter、Groq、ローカル LLM など) で動かせるようにしました。`driver: claude` の接続に `auth: { kind: bridge, connection: <openai の接続>, tools?: [...] }` を書く (Console では Through Kotoyose) と、Claude Code は Host 自身の `/v1/bridge/anthropic` へ向かいます。Host が Anthropic Messages と OpenAI Chat Completions を相互に変換し、変換先の接続を自分のキーで呼びます。複数キーの切り替えと cooldown は通常の turn と共有します。道具は Claude Code が実行し、Kotoyose は変換だけを行います。ターンごとの一時トークン (`kyb_`) を使い、受け付けるのはループバックだけです。9router や LiteLLM のような外部の中継は要りません。
+- Claude Code を OpenAI 互換の接続 (NVIDIA、OpenRouter、Groq、ローカル LLM など) で動かせるようにしました。`driver: claude` の接続に `auth: { kind: bridge, connection: <openai の接続>, tools?: [...] }` を書く (Console では Through Kotoyose) と、Claude Code は Host 自身の `/v1/bridge/anthropic` へ向かいます。Host が Anthropic Messages と OpenAI Chat Completions を相互に変換し、変換先の接続を自分のキーで呼びます。複数キーの切り替えと cooldown は通常の turn と共有します。道具は Claude Code が実行し、Kotoyose は変換だけを行います。ターンごとの一時トークン (`kyb_`) を使い、受け付けるのは Host と同じマシンからの呼び出しだけです。9router や LiteLLM のような外部の中継は要りません。
 - bridge の変換先は `driver: openai` の接続 (`auth` が `api_key` または `local_llm`) です。`provider` と `data_policy` は変換先に従います。`tools` を省略すると `Read, Edit, Write, Bash, Glob, Grep` だけを渡し (プロンプトを小さく保つため)、`tools: []` なら Claude Code の既定の道具をそのまま使います。Child の接続 (`on: child:*`) では使えず、設定の検証で断ります。
-- 変換先が `data_policy: training_allowed` / `unknown` の bridge は隔離実行になり、会話ごとのフォルダの同意がなければファイルに触れません。同意があっても読み取りと編集だけで、Bash は使えません (`unknown` は同意できません)。隔離実行には `~/.local/share/claude/versions` の外にある `claude` の実行ファイルが必要です。
+- 変換先が `data_policy: training_allowed` / `unknown` の bridge は隔離実行になり、会話ごとのフォルダの同意がなければファイルに触れません。同意があっても読み取りと編集だけで、Bash は使えません (`unknown` は同意できません)。隔離実行の許可リストに、ネイティブ版 Claude Code の置き場所 `~/.local/share/claude/versions` を読み取り専用で足しました。
 
 ### 修正
 
