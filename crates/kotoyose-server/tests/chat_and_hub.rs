@@ -1951,14 +1951,26 @@ async fn training_workspace_consent_grants_only_folder_and_approval() {
                 let req = capture.take();
                 assert_eq!(req.cwd.as_deref(), Some(workspace_path.as_str()), "{label}");
                 assert!(req.approvals.is_some(), "{label}");
-                assert_eq!(
-                    req.approval,
-                    kotoyose_domain::approval::TurnApproval::Legacy {
-                        surface: Surface::Full,
-                        approval: ApprovalMode::Client,
-                    },
-                    "{label}"
-                );
+                if policy == DataPolicy::NoTraining {
+                    assert_eq!(
+                        req.approval,
+                        kotoyose_domain::approval::TurnApproval::Legacy {
+                            surface: Surface::Full,
+                            approval: ApprovalMode::Client,
+                        },
+                        "{label}"
+                    );
+                } else {
+                    // 同意した turn は Write 上限で、実行と他の道具は個別承認でも許さない。
+                    use kotoyose_domain::approval::{Rule, ToolClass, TurnApproval};
+                    let TurnApproval::Policy(policy) = req.approval else {
+                        panic!("{label}: consent uses a policy");
+                    };
+                    assert_eq!(policy.ceiling, Surface::Write, "{label}");
+                    assert_eq!(policy.rule(ToolClass::Execute), Rule::Deny, "{label}");
+                    assert_eq!(policy.rule(ToolClass::Other), Rule::Deny, "{label}");
+                    assert_eq!(policy.rule(ToolClass::Edit), Rule::Ask, "{label}");
+                }
                 if policy == DataPolicy::NoTraining {
                     assert!(req.mcps.contains_key("tool"), "{label}");
                 } else {
@@ -1972,6 +1984,30 @@ async fn training_workspace_consent_grants_only_folder_and_approval() {
             }
         }
     }
+}
+
+/// 同意があっても cwd がなければ、alias の既定フォルダへ落とさず 422 にする。
+#[tokio::test]
+async fn training_workspace_consent_without_a_folder_is_refused() {
+    let workspace = tempfile::tempdir().unwrap();
+    let mut config = config();
+    config.connections.get_mut("local").unwrap().data_policy = DataPolicy::TrainingAllowed;
+    config.connections.get_mut("local").unwrap().driver = Driver::Claude;
+    config.aliases.get_mut("fast").unwrap().cwd = Some(workspace.path().to_string_lossy().into());
+    let (state, capture) = capture_state(config);
+    let app = build_router(state);
+    let response = send(
+        &app,
+        request(
+            "POST",
+            "/admin/chat/completions",
+            json!({"model":"fast","selection":{"allow_training_workspace":true},"messages":[{"role":"user","content":"hi"}]}),
+            None,
+        ),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(capture.0.lock().unwrap().is_empty());
 }
 
 fn request_with_selection(cwd: &str, selection: Option<Value>) -> Request<Body> {

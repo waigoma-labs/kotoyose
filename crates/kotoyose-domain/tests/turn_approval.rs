@@ -153,3 +153,35 @@ fn restricted_approval_is_read_only_for_preset_and_legacy_aliases() {
         .has_ask()
     );
 }
+
+#[test]
+fn consented_approval_caps_at_write_and_never_allows_commands() {
+    let cases = [
+        (Surface::Full, ApprovalMode::Client, Some(PresetId::Full)),
+        (Surface::Full, ApprovalMode::Auto, None),
+        (Surface::Full, ApprovalMode::Client, None),
+        (
+            Surface::Write,
+            ApprovalMode::Auto,
+            Some(PresetId::EditAutoAsk),
+        ),
+        (Surface::Read, ApprovalMode::Auto, Some(PresetId::ReadOnly)),
+    ];
+    for (surface, approval, preset) in cases {
+        let TurnApproval::Policy(policy) = consented_approval(&alias(surface, approval, preset))
+        else {
+            panic!("consent always yields a policy");
+        };
+        assert!(policy.ceiling <= Surface::Write, "{surface:?} {preset:?}");
+        assert_eq!(policy.rule(ToolClass::Execute), Rule::Deny);
+        assert_eq!(policy.rule(ToolClass::Other), Rule::Deny);
+        // 個別承認の許可 (セッション許可) でも実行は Allow に上がらない。
+        let granted = policy.with_grants(&ToolClass::ALL.into_iter().collect());
+        assert_eq!(granted.rule(ToolClass::Execute), Rule::Deny);
+    }
+    // 読み取り専用の alias は読み取り専用のまま。
+    assert_eq!(
+        consented_approval(&alias(Surface::Read, ApprovalMode::Auto, None)).ceiling(),
+        Surface::Read
+    );
+}

@@ -45,6 +45,15 @@ test("a training-allowed workspace model withholds the folder until this convers
   assert.equal(chooseTrainingWorkspace(on, catalog, false).trainingWorkspace, false);
 });
 
+test("the consent without a chosen folder sends neither a cwd nor the consent", () => {
+  const sel = pick("claude/opus", { trainingWorkspace: true, folder: null });
+  const fields = requestFields(sel, catalog);
+  assert.equal(fields.cwd, null);
+  assert.equal(fields.selection.allow_training_workspace, undefined);
+  assert.equal(workspaceOf(sel, catalog).note, WORKSPACE_NOTES.chooseFolder);
+  assert.equal(workspaceOf(sel, catalog).consent, true);
+});
+
 test("the consent is for training-allowed models on this machine only", () => {
   const safe = pick("claude/safe", { trainingWorkspace: true });
   assert.equal(requestFields(safe, catalog).cwd, "/work/app");
