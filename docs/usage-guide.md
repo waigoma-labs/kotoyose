@@ -304,6 +304,7 @@ connections:
 - `openai` driver (API キー・ローカル LLM) は作業フォルダを使いません。Chat は cwd を送らず `This model does not use folders.` と表示します。cwd を送ると、`data_policy` が `no_training` 以外の接続では `403` (cwd なしで送るよう案内) になります。
 - `kind: bridge` は `claude` driver 専用です。Claude Code を、`openai` driver の接続 (`auth` が `api_key` または `local_llm`) の先で動かします。Host の `/v1/bridge/anthropic` が Anthropic Messages と OpenAI Chat Completions を変換し、変換先の接続のキーで呼ぶので、外部の中継は要りません。道具は Claude Code が実行します。Child の接続 (`on: child:*`) には使えません。`provider` と `data_policy` は変換先に従い、`tools` を省略すると `Read, Edit, Write, Bash, Glob, Grep` だけを渡します (`tools: []` で Claude Code の既定)。
 - bridge の変換先が `data_policy: training_allowed` または `unknown` のとき、Claude Code は隔離実行になります。会話ごとのフォルダの同意 (上の項目。bridge の接続も対象) がなければファイルには触れません。`/v1` の client と委譲の turn は同意を送れません。同意があっても読み取りと編集だけで、Bash は使えません。`unknown` は同意できません。
+- 認証ディレクトリを持たない隔離実行の Claude Code (bridge など) は、会話ごとの置き場 `~/.local/share/kotoyose/bridge-sessions/<会話>/<owner>/` に transcript だけを残して、次のターンで `--resume` します。sandbox へ公開するのはその `projects/` だけで (書込可能)、設定は毎回空の tmpfs から始まるため、モデルが書いた `settings.json` や hook は次のターンに残りません。fork / 巻き戻しでは、分岐元として記録された会話のセッションだけを複製します。会話を削除すると置き場も消えます。保存済みセッションが無い会話 (この仕組みより前のものなど) は、再開に失敗した同じターンで再開なしにやり直し、ターンの metadata に `session_restarted: true` が付きます (それまでの文脈は引き継がれません)。
 - 隔離実行でも、公式のネイティブインストーラーの Claude Code (`~/.local/share/claude/versions`) は読み取り専用で使えます。npm でのインストールも従来どおり使えます。
 - 変換口 (`/v1/bridge/anthropic`) は Host と同じマシンからの呼び出し (ループバックか Host の待ち受けアドレス) だけを受け付け、ターンごとのトークン (`kyb_`) で守られます。守りの水準は `/v1/mcp` と同じです。
 
