@@ -1824,20 +1824,20 @@ const stripBox = (label) => strip().all("input").find((node) => node.getAttribut
 const FOLDER_CONSENT = "Allow this folder for a model that may train on your data";
 const chipText = (name) => chip(name).textContent;
 /** The catalog where codex/sol on the Host may train (`consent`: an API-key connection offers the folder consent). */
-const trainingCatalog = (consent = true) => ({
+const trainingCatalog = (consent = true, policy = "training_allowed") => ({
   ...catalog,
   models: catalog.models.slice(0, 2).map((model) => ({
     ...model,
     connections: [
-      { name: "c", auth: consent ? "api_key" : "subscription", places: ["host"], uses_workspace: true, data_policy: "training_allowed", workspace_consent: consent },
+      { name: "c", auth: consent ? "api_key" : "subscription", places: ["host"], uses_workspace: true, data_policy: policy, workspace_consent: consent },
       { name: "w", auth: "api_key", places: ["win"], uses_workspace: true, data_policy: "no_training" },
     ],
   })).concat(catalog.models.slice(2)),
 });
-function trainingTest(name, run, { consent = true, settings, model } = {}) {
+function trainingTest(name, run, { consent = true, policy, settings, model } = {}) {
   composerTest(name, async () => {
     await run();
-  }, settings, model, trainingCatalog(consent));
+  }, settings, model, trainingCatalog(consent, policy));
 }
 
 composerTest("the strip is hidden when the next send has nothing to say", async () => {
@@ -1953,6 +1953,34 @@ trainingTest("a model that never gets a folder keeps the Host folder locked and 
   assert.equal(Boolean(host.disabled), true);
   assert.match(host.textContent, /This model never gets a folder/);
 }, { consent: false });
+
+trainingTest("a model with an unknown data policy locks the Host folder and offers no way in", async () => {
+  assert.equal(chipText("folder"), "No folder");
+  await chip("folder").fire("click");
+  const host = machine("This machine");
+  assert.equal(Boolean(host.disabled), true);
+  assert.match(host.textContent, /This model never gets a folder/);
+  // No path to a Host folder is left: no panel, no New folder, no Open folder.
+  assert.equal(more("Folders on this machine"), undefined);
+  assert.equal(main.all("button").some((b) => ["New folder", "Open folder…"].includes(b.textContent)), false);
+  await more("Folders on win").fire("click");
+  await row("win").fire("click");
+  await flush();
+  assert.match(chipText("folder"), /win/);
+}, { consent: false, policy: "unknown" });
+
+trainingTest("the folder consent unlocks the Host panel and its Open folder control", async () => {
+  await chip("folder").fire("click");
+  assert.equal(more("Folders on this machine"), undefined, "locked: no panel");
+  await chip("folder").fire("click");
+  stripBox(FOLDER_CONSENT).checked = true;
+  await stripBox(FOLDER_CONSENT).fire("change");
+  await flush();
+  await chip("folder").fire("click");
+  await more("Folders on this machine").fire("click");
+  // New folder lives behind Open folder… inside this panel; both come back with the consent.
+  assert.ok(button("Open folder…"));
+});
 
 trainingTest("the handoff consent and the folder consent share one line when both are offered", async () => {
   api.handoffPreview = async () => consentable;

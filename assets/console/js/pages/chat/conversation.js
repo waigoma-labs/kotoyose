@@ -42,6 +42,7 @@ export function mountConversation(chat) {
   chat.deleting = false;
 
   // The fork notice and the handoff consent live in the strip above the composer (send-notice.js).
+  // mountComposer builds chat.sendNotice, so it must run before mountConversation.
   const notice = chat.sendNotice;
   chat.forkBlockedReason = null;
   let handoffRevision = 0;
@@ -89,7 +90,7 @@ export function mountConversation(chat) {
     if (!handoffConsentOffered(preview, chat.trainingHandoffConsent)) return notice.setHandoff(null);
     notice.setHandoff({
       checked: chat.trainingHandoffConsent,
-      turns: preview?.handoff_turns_included,
+      turns: preview?.handoff_turns_included ?? preview?.handoff_turns_total,
       onChange: (checked) => {
         chat.trainingHandoffConsent = checked;
         consentTarget = targetKey();

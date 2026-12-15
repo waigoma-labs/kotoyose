@@ -23,9 +23,10 @@ export function mountSendNotice() {
   const consentLine = el("div", { class: "chat-send-notice-consent", hidden: true },
     el("span", { class: "chat-send-notice-lead" }, "This model may train on your data. Share with it:"),
     handoffLabel, folderLabel);
-  const noteLine = el("div", { class: "chat-send-notice-note", role: "status", hidden: true });
+  // The strip is the one live region; its lines carry no role of their own.
+  const noteLine = el("div", { class: "chat-send-notice-note", hidden: true });
   // Why Send is blocked (an invalid selection). Alone it stays the composer box's own tab; beside other content it joins the strip.
-  const reasonLine = el("p", { class: "error chat-send-notice-reason", role: "status", hidden: true });
+  const reasonLine = el("p", { class: "error chat-send-notice-reason", hidden: true });
   node.append(forkLine, consentLine, noteLine, reasonLine);
 
   let fork = null;
@@ -87,12 +88,12 @@ export function mountSendNotice() {
       handoff = next;
       render();
     },
-    /** @param {{ consentable: boolean, consent: boolean, note: string|null, onChange: (checked: boolean) => void }|null} next */
     /** @param {string} text the reason Send is blocked, "" for none */
     setReason(text) {
       reason = text || "";
       render();
     },
+    /** @param {{ consentable: boolean, consent: boolean, note: string|null, onChange: (checked: boolean) => void }|null} next */
     setFolder(next) {
       folder = next;
       render();
