@@ -227,6 +227,8 @@
 }
 
 .chat-handoff-banner[hidden] { display: none; }
+/* The handoff consent takes its own line under the summary. */
+.chat-handoff-banner .chat-folder-consent { flex-basis: 100%; font-size: 12px; }
 
 .chat-error-area:empty { display: none; }
 .chat-error-area {

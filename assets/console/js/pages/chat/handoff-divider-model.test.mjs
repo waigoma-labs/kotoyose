@@ -28,3 +28,11 @@ test("fork fields preserve the preview selection", () => {
     source_session: "source", source_provider: "claude", source_runtime_session_id: "runtime",
   } });
 });
+
+test("the handoff consent is added to the request only when given", async () => {
+  const { withHandoffConsent } = await import("./handoff-divider-model.js");
+  const fields = { model: "m", selection: { approval: "full" } };
+  assert.equal(withHandoffConsent(fields, false), fields);
+  assert.deepEqual(withHandoffConsent(fields, true).selection, { approval: "full", allow_training_handoff: true });
+  assert.equal(fields.selection.allow_training_handoff, undefined);
+});

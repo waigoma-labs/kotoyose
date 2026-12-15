@@ -1840,3 +1840,75 @@ test("a model that may train offers the folder consent first, without repeating 
     cleanup();
   }
 });
+
+const HANDOFF_CONSENT = "Send this conversation to a model that may train on your data";
+const consentBox = () => main.all("input").find((node) => node.getAttribute("aria-label") === HANDOFF_CONSENT);
+const consentable = { policy_blocked_reason: "policy violation: handoff requires no_training", policy_consentable: true, allowed: false };
+
+composerTest("the handoff consent shows only for a block the consent can lift", async () => {
+  api.handoffPreview = async () => consentable;
+  await chip("model").fire("click");
+  await button("fast").fire("click");
+  await flush();
+  assert.ok(consentBox(), "consentable block offers the checkbox");
+  assert.equal(consentBox().checked, false);
+  assert.ok(main.textContent.includes(HANDOFF_CONSENT));
+  api.handoffPreview = async () => ({ policy_blocked_reason: "something else", allowed: false });
+  await chip("model").fire("click");
+  await button("sol").fire("click");
+  await chip("model").fire("click");
+  await button("fast").fire("click");
+  await flush();
+  assert.equal(consentBox(), undefined, "another reason has no checkbox");
+}, previousCompose, "adhoc:codex/sol/-/host");
+
+composerTest("checking the handoff consent previews again with it, the send carries it, and it is reset after", async () => {
+  const previews = [];
+  api.handoffPreview = async (body) => {
+    previews.push(body);
+    return body.selection.allow_training_handoff ? { allowed: true, handoff_turns_included: 1, handoff_turns_total: 1, preview_bytes: 3 } : consentable;
+  };
+  let sent;
+  api.chatStream = async (body) => { sent = body; const sse = createControlledSse(); sse.close(); return sse.response; };
+  await chip("model").fire("click");
+  await button("fast").fire("click");
+  await flush();
+  assert.equal(previews.at(-1).selection.allow_training_handoff, undefined);
+  consentBox().checked = true;
+  await consentBox().fire("change");
+  await flush();
+  assert.equal(previews.at(-1).selection.allow_training_handoff, true);
+  assert.ok(consentBox(), "stays visible while checked");
+  assert.equal(consentBox().checked, true);
+  const ta = main.querySelector("textarea");
+  ta.value = "Fork this";
+  await ta.fire("input");
+  await main.all("form").at(-1).fire("submit", { preventDefault() {} });
+  await flush();
+  assert.equal(previews.at(-1).selection.allow_training_handoff, true, "the send-time preview carries it");
+  assert.equal(sent.selection.allow_training_handoff, true, "the send carries it");
+  // The next change of target starts unchecked.
+  await chip("model").fire("click");
+  await button("sol").fire("click");
+  await flush();
+  assert.equal(previews.at(-1).selection.allow_training_handoff, undefined);
+}, previousCompose, "adhoc:codex/sol/-/host");
+
+composerTest("the handoff consent is unchecked when the run target changes", async () => {
+  const previews = [];
+  api.handoffPreview = async (body) => { previews.push(body); return consentable; };
+  await chip("model").fire("click");
+  await button("fast").fire("click");
+  await flush();
+  consentBox().checked = true;
+  await consentBox().fire("change");
+  await flush();
+  assert.equal(previews.at(-1).selection.allow_training_handoff, true);
+  await chip("model").fire("click");
+  await button("sol").fire("click");
+  await chip("model").fire("click");
+  await button("fast").fire("click");
+  await flush();
+  assert.equal(previews.at(-1).selection.allow_training_handoff, undefined);
+  assert.equal(consentBox().checked, false);
+}, previousCompose, "adhoc:codex/sol/-/host");
