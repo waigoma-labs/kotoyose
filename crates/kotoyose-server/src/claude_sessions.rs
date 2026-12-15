@@ -27,17 +27,30 @@ pub(crate) fn needed(connection: &Connection, isolated: bool, on_child: bool) ->
         && isolation::auth_directory(&connection.auth).is_none()
 }
 
+/// 分岐元。分岐が許可された (記録された) 会話と owner の置き場だけから複製する。
+pub(crate) struct ForkSource<'a> {
+    pub fork: &'a ForkFrom,
+    pub conversation: &'a str,
+    pub owner: &'a str,
+}
+
 /// 会話のディレクトリを用意する。分岐のときは分岐元のセッションを複製する (分岐元の置き場は公開しない)。
 pub(crate) fn prepare(
     base: &Path,
     owner: &str,
     conversation: &str,
-    fork: Option<&ForkFrom>,
+    fork: Option<ForkSource<'_>>,
 ) -> Result<PathBuf, RuntimeError> {
     let dir = session_store::config_dir(base, &component(conversation), &component(owner))?;
-    if let Some(fork) = fork {
+    if let Some(source) = fork {
         // 保存済みのセッションが無ければ何もしない (従来どおり CLI が失敗を返す)。
-        session_store::copy_session(base, &fork.session_id, &dir)?;
+        session_store::copy_session(
+            base,
+            &component(source.conversation),
+            &component(source.owner),
+            &source.fork.session_id,
+            &dir,
+        )?;
     }
     Ok(dir)
 }
@@ -109,7 +122,17 @@ mod tests {
             session_id: "sid".into(),
             at: "turn".into(),
         };
-        let dest = prepare(base.path(), "admin", "dst", Some(&fork)).unwrap();
+        let dest = prepare(
+            base.path(),
+            "admin",
+            "dst",
+            Some(ForkSource {
+                fork: &fork,
+                conversation: "src",
+                owner: "admin",
+            }),
+        )
+        .unwrap();
         assert!(dest.join("projects/p/sid.jsonl").is_file());
         forget(base.path(), "dst");
         assert!(!dest.exists());
@@ -120,9 +143,18 @@ mod tests {
             at: "turn".into(),
         };
         assert!(
-            prepare(base.path(), "admin", "new", Some(&none))
-                .unwrap()
-                .is_dir()
+            prepare(
+                base.path(),
+                "admin",
+                "new",
+                Some(ForkSource {
+                    fork: &none,
+                    conversation: "src",
+                    owner: "admin",
+                })
+            )
+            .unwrap()
+            .is_dir()
         );
     }
 }

@@ -405,3 +405,47 @@ async fn sandbox_binds_only_the_turn_skill_directories_read_only() {
     assert!(output.status.success(), "{error}");
     assert_eq!(output.stdout, b"skill body");
 }
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn session_projects_are_the_only_persistent_part_of_the_config_dir() {
+    if !isolation::bwrap_available() {
+        return;
+    }
+    let base = tempfile::tempdir().unwrap();
+    let dir = kotoyose_runtime::session_store::config_dir(base.path(), "conv", "owner").unwrap();
+    std::fs::write(dir.join("settings.json"), "{}").unwrap();
+    let script = format!(
+        "ls {0} > /tmp/listing; echo kept > {0}/projects/transcript; cat /tmp/listing",
+        isolation::SESSION_CONFIG_DIR
+    );
+    let mut cmd = isolation::isolated_command_with_session(
+        "/bin/sh",
+        &["-c".into(), script],
+        None,
+        Surface::Read,
+        None,
+        &[],
+        Some(&dir.join("projects")),
+    )
+    .unwrap();
+    let output = cmd.output().await.unwrap();
+    let error = String::from_utf8_lossy(&output.stderr);
+    if !output.status.success()
+        && (error.contains("Operation not permitted")
+            || error.contains("No permissions to create new namespace")
+            || error.contains("Creating new namespace failed"))
+    {
+        eprintln!("bwrap execution unavailable: {error}");
+        return;
+    }
+    assert!(output.status.success(), "{error}");
+    // 設定ファイルは見えず、transcript だけがホストへ残る。
+    assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), "projects");
+    assert_eq!(
+        std::fs::read_to_string(dir.join("projects/transcript"))
+            .unwrap()
+            .trim(),
+        "kept"
+    );
+}
