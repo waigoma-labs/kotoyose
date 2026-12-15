@@ -310,3 +310,29 @@ async fn no_headers_means_the_sink_is_not_called() {
     task.await.unwrap();
     assert!(sink.0.lock().unwrap().is_empty());
 }
+
+#[tokio::test]
+async fn send_chat_reports_status_reason_and_retry_after() {
+    use kotoyose_runtime::drivers::openai_http::{UpstreamError, send_chat};
+    let (url, task) = server_with(
+        429,
+        None,
+        r#"{"error":{"message":"slow down"}}"#,
+        "retry-after: 7\r\n",
+    )
+    .await;
+    let body = serde_json::json!({"model":"test-model","stream":true});
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
+    let error = send_chat(&reqwest::Client::new(), &url, None, &body, None, deadline)
+        .await
+        .unwrap_err();
+    assert_eq!(
+        error,
+        UpstreamError::Status {
+            status: 429,
+            reason: Some("slow down".into()),
+            retry_after_secs: Some(7)
+        }
+    );
+    task.await.unwrap();
+}

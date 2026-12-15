@@ -4,6 +4,7 @@ pub mod claude;
 pub mod cli_models;
 pub mod codex;
 pub mod openai;
+pub mod openai_http;
 mod transport;
 
 use crate::{RuntimeError, TurnApprovals, TurnRequest};
