@@ -22,7 +22,8 @@ const RETRY: Duration = Duration::from_millis(100);
 const OPEN_TIMEOUT: Duration = Duration::from_secs(3);
 const QUIT_TIMEOUT: Duration = Duration::from_secs(15);
 // Starting the settings server can take longer than RETRY, so the URL request waits longer.
-const URL_TIMEOUT: Duration = Duration::from_millis(1500);
+// Keep it above URL_REPLY_TIMEOUT so a slow reply is not mistaken for an old service.
+const URL_TIMEOUT: Duration = Duration::from_millis(2500);
 const URL_REPLY_TIMEOUT: Duration = Duration::from_secs(2);
 const MAX_URL: usize = 512;
 const TAG: usize = 32;

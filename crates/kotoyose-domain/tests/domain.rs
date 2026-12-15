@@ -367,7 +367,7 @@ fn tool_result_output_roundtrip() {
 
 #[test]
 fn approval_timeout_must_be_a_positive_integer() {
-    for invalid in ["0", "-1", "1.5", "\"42\"", "null", "true"] {
+    for invalid in ["0", "-1", "86401", "1.5", "\"42\"", "null", "true"] {
         let config: ConfigV2 = serde_yaml_ng::from_str(&format!(
             "version: 2\nsettings:\n  approval_timeout_seconds: {invalid}\n"
         ))
@@ -391,7 +391,7 @@ fn approval_timeout_must_be_a_positive_integer() {
 
 #[test]
 fn turn_timeout_must_be_a_positive_integer() {
-    for invalid in ["0", "-1", "1.5", "\"42\"", "null", "true"] {
+    for invalid in ["0", "-1", "86401", "1.5", "\"42\"", "null", "true"] {
         let config: ConfigV2 = serde_yaml_ng::from_str(&format!(
             "version: 2\nsettings:\n  turn_timeout_seconds: {invalid}\n"
         ))

@@ -426,20 +426,22 @@ async fn terminal_session(
     use std::{io::Write, sync::Arc};
     use tokio::sync::mpsc;
 
-    let (instance, listener) = if matches!(mode, desktop::Mode::Preview) {
-        match instance::claim_for_ui(home)? {
-            instance::Claimed::Primary(instance, listener) => (instance, listener),
-            instance::Claimed::Existing(url) => {
-                show_existing(url);
-                return Ok(desktop::Exit::Stop);
+    // Windows / macOS では常駐中のトレイが従来どおり自分でブラウザを開くので、URL の受け取りは Linux だけにする。
+    let (instance, listener) =
+        if cfg!(target_os = "linux") && matches!(mode, desktop::Mode::Preview) {
+            match instance::claim_for_ui(home)? {
+                instance::Claimed::Primary(instance, listener) => (instance, listener),
+                instance::Claimed::Existing(url) => {
+                    show_existing(url);
+                    return Ok(desktop::Exit::Stop);
+                }
             }
-        }
-    } else {
-        let Some(claimed) = instance::claim(home)? else {
-            return Ok(desktop::Exit::Stop);
+        } else {
+            let Some(claimed) = instance::claim(home)? else {
+                return Ok(desktop::Exit::Stop);
+            };
+            claimed
         };
-        claimed
-    };
     // `ui` を前面で動かすときは、利用者が明示的に画面を求めているので必ずブラウザを開く。
     #[cfg(target_os = "linux")]
     let preview = matches!(mode, desktop::Mode::Preview);
