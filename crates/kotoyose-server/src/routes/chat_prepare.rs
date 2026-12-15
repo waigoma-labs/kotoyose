@@ -375,9 +375,11 @@ pub(super) async fn prepare_candidate(
     );
     // 認証ディレクトリのない隔離実行は、会話ごとの置き場へセッションを残して次の turn で再開する。
     // 用意できなければ従来どおり (置き場なし) で動かす。
+    let mut store_full = false;
     let claude_config_dir = if crate::claude_sessions::needed(connection, isolated, on_child) {
         let base = state.claude_sessions_dir.clone();
         // 分岐元は、この分岐で許可して記録した会話・owner だけ。session id だけでは探さない。
+        // 記録に owner が無い (不明な) ときは複製しない。
         let source = match &fork_from {
             Some(fork) => state
                 .sessions
@@ -385,20 +387,12 @@ pub(super) async fn prepare_candidate(
                 .await
                 .ok()
                 .flatten()
-                .filter(|record| record.fork_from.as_ref() == Some(fork))
-                .map(|record| {
-                    (
-                        record.source_session,
-                        record
-                            .source_owner
-                            .unwrap_or_else(|| crate::ADMIN_OWNER.to_owned()),
-                    )
-                }),
+                .and_then(|record| crate::claude_sessions::fork_source(&record, fork)),
             None => None,
         };
         let (owner, conversation, fork) =
             (owner.clone(), conversation.to_owned(), fork_from.clone());
-        tokio::task::spawn_blocking(move || {
+        let store = tokio::task::spawn_blocking(move || {
             let fork_source =
                 fork.as_ref()
                     .zip(source.as_ref())
@@ -419,11 +413,20 @@ pub(super) async fn prepare_candidate(
                     tracing::warn!(%error, "could not prepare the Claude session directory");
                 })
                 .ok()
-        })
+        });
+        match store {
+            Some(crate::claude_sessions::Store::Ready(dir)) => Some(dir),
+            // 上限を超えた会話は、置き場なしの新しいセッションで始める (再開先は無い)。
+            Some(crate::claude_sessions::Store::Full) => {
+                store_full = true;
+                None
+            }
+            None => None,
+        }
     } else {
         None
     };
-    let req = TurnRequest {
+    let mut req = TurnRequest {
         conversation_key: cache_key.to_owned(),
         alias_name: name.to_owned(),
         model: alias.model.clone(),
@@ -510,6 +513,9 @@ pub(super) async fn prepare_candidate(
         claude_config_dir,
         session_restarted: Default::default(),
     };
+    if store_full {
+        req.resume_session_id = None;
+    }
     Ok(PreparedCandidate {
         request: req,
         rewind_history,
