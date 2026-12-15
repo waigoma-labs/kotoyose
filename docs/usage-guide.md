@@ -187,7 +187,7 @@ aliases:
     description: 上限に当たったら次のモデルへ
 ```
 
-- `compose` の alias は `compose: {model, effort?, toolset?, place, approval?}` と、`description`、`timeout_seconds`、`fixed_conversation_key` だけを持てます。平たい項目 (`connection` など) とは同居できません。
+- `compose` の alias は `compose: {model, effort?, toolset?, place, approval?}` と、`description`、`timeout_seconds`、`fixed_conversation_key` だけを持てます。`timeout_seconds` を省略したときの実行時間の上限は `settings.turn_timeout_seconds` (未指定は 3600 秒。2.5.5 までは 300 秒) です。平たい項目 (`connection` など) とは同居できません。
 - `model` には、`<provider>/<model>` か、combo の名前 (`/` を含まない名前) を書きます。combo を指すときは `effort` を書けません (候補ごとに持ちます)。
 - 接続は、`models.<参照>.connections` があればその順で place の機械に合う最初のものを使います。省略時は `connection.provider` (なければ driver 名。`anthropic` → `claude` のような別名は正規名に寄せます) がモデル参照の provider と等しく、place の機械に合う接続のうち、subscription → api_key → その他、同じ種類は名前順で最初のものを選びます。同じ機械に claude の接続が複数あってもエラーにはなりません。Console の直接のモデル選択では、`selection.connection` で接続を指定できます (そのモデルを受け付け、選んだ place で動く接続に限り、違えば `422`)。接続を変えると別の会話として始まります。0 件のときだけ `no connection` のエラーです。
 - `host` の place は `on: local` / `isolated` の接続、`child:<name>` の place は `on: child:<name>` の接続に対応します。
@@ -537,6 +537,10 @@ Console Chat は `POST /admin/chat/completions` に `X-Kotoyose-Detach: 1` を�
 - **Stop の動作**: 実行中は送信ボタンが `Stop` に変わります。`Stop` を押すと `POST /admin/chat/turns/{turn_id}/cancel` を送り、サーバー側のターンをキャンセルします（最初のイベント到着前に押した場合も、ターン ID を受け取り次第キャンセルを送ります）。停止したターンは `Failed` ではなく `Stopped` と表示されます。
 - **同時実行の制限**: 同じ会話でターンが実行中の間に次のターンを開始しようとすると `409` (`turn_in_progress`) になります。
 
+### ターン実行時間の上限 (`turn_timeout_seconds`)
+
+`config.yml` の `settings.turn_timeout_seconds` に正の整数（秒）を設定すると、1 ターンの実行時間の上限を変更できます（未指定時は `3600` 秒 = 60 分。2.5.5 までの既定値は `300` 秒でした）。優先順位は、alias の `timeout_seconds`、非同期の子の `background.timeout_minutes`、`settings.turn_timeout_seconds`、`3600` 秒の順です。承認待ちの時間は数えません。設定はターン開始時に読み取るため、設定の再読み込み後に始まるターンから反映されます。上限を超えたターンは `turn execution limit exceeded: <秒>` で失敗し、Console には上限の分数と設定名が表示されます。`null` や `0` 以下の値は設定検証で拒否されます。
+
 ### 承認待機タイムアウト (`approval_timeout_seconds`)
 
 `config.yml` の `settings.approval_timeout_seconds` に正の整数（秒）を設定すると、承認待ちの上限時間を変更できます（未指定時は `1800` 秒。2.1 の既定値は `120` 秒）。全 principal に適用され、`/v1/chat/completions` の `x-kotoyose-approvals` 利用者も対象です。承認待機時間は alias の `timeout_seconds` に算入しません。設定値はターン開始時に読み取り、Child へのターン開始プリセット (`preset.approval_timeout_seconds`) にも渡します。`null` や `0` 以下の値は設定検証で拒否されます。
@@ -728,7 +732,7 @@ alias に `delegates` か `team` があると、デタッチ実行 (Console の 
 **上限と取り消し**
 
 - 会話ごとに、同時に動く子は 4 件、1 時間に始められる子は 60 件までです。API キーで直接つなぐ場合は、非同期の子が同時 4 件までで、1 時間あたりの上限はありません。
-- 非同期の子の実行時間は、子の alias の `timeout_seconds`、なければ 60 分までです。承認待ちの時間は数えません。上限を過ぎた子は、理由付きで取り消されます。`ask_agent` の子と親の turn は、これまでどおり alias の `timeout_seconds` に従います。
+- 非同期の子の実行時間は、子の alias の `timeout_seconds`、なければ `background.timeout_minutes` (既定 60 分) までです。承認待ちの時間は数えません。上限を過ぎた子は、理由付きで取り消されます。`ask_agent` の子と親の turn は、これまでどおり alias の `timeout_seconds` に従います。
 - 終わった子の結果は、メモリ上では終了から 1 時間で捨てます。そのあとも、同じ会話の `agent_status` は記録から状態と結果を返します。
 - `agent_status` に `wait_seconds` (最大 300) を渡すと、子が終わるか時間が来るまで待って返します。
 

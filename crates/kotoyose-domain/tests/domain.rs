@@ -388,3 +388,24 @@ fn approval_timeout_must_be_a_positive_integer() {
         assert!(ConfigV2::from_yaml_str(valid).is_ok(), "{valid}");
     }
 }
+
+#[test]
+fn turn_timeout_must_be_a_positive_integer() {
+    for invalid in ["0", "-1", "1.5", "\"42\"", "null", "true"] {
+        let config: ConfigV2 = serde_yaml_ng::from_str(&format!(
+            "version: 2\nsettings:\n  turn_timeout_seconds: {invalid}\n"
+        ))
+        .unwrap();
+        assert!(config.validate().is_err(), "{invalid}");
+        assert!(config.to_yaml_string().is_err(), "{invalid}");
+    }
+    for valid in [
+        "version: 2",
+        "version: 2\nsettings:\n  turn_timeout_seconds: 7200",
+    ] {
+        assert!(ConfigV2::from_yaml_str(valid).is_ok(), "{valid}");
+    }
+    let config =
+        ConfigV2::from_yaml_str("version: 2\nsettings:\n  turn_timeout_seconds: 7200").unwrap();
+    assert_eq!(config.turn_timeout_seconds().unwrap(), Some(7200));
+}

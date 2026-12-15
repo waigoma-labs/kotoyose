@@ -164,3 +164,16 @@ export function normalizeSessionLiveStatus(status, item = null) {
   }
   return status || null;
 }
+
+const EXECUTION_LIMIT_PATTERN = /^turn execution limit exceeded: (\d+)$/;
+
+// Turns a stored turn error into a readable line; unknown messages pass through unchanged.
+export function describeTurnError(message) {
+  const match = typeof message === "string" ? EXECUTION_LIMIT_PATTERN.exec(message.trim()) : null;
+  if (!match) return message;
+  const seconds = Number(match[1]);
+  const limit = seconds > 0 && seconds % 60 === 0
+    ? `${seconds / 60} min`
+    : `${seconds} ${seconds === 1 ? "second" : "seconds"}`;
+  return `Stopped at the run-time limit (${limit}). Raise settings.turn_timeout_seconds or the alias's timeout_seconds to allow longer turns.`;
+}
