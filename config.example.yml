@@ -266,4 +266,6 @@ skills:
 # Sources の GitHub 取得で token を指定しない取り込み元が使う Secret 名 (任意):
 #   settings:
 #     sources_github_token: github-pat
+# turn の実行時間の上限 (秒、正の整数)。未指定は 3600。alias の timeout_seconds が優先:
+#     turn_timeout_seconds: 3600
 settings: {}

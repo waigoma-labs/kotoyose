@@ -96,7 +96,7 @@ aliases:
 | `allow_cwd_override` | bool | `false` | リクエストの `cwd` を許可する。`cwd_allowed_roots` が必須 |
 | `cwd_allowed_roots` | 絶対パスの一覧 | `[]` | `local` / `isolated` で空なら `cwd` 自体が許可範囲。`child:<slug>` では `cwd` もこの範囲内に書く |
 | `reasoning_effort` | 文字列 | なし | リクエストの指定が優先 |
-| `timeout_seconds` | 正の整数 | `300` | `0` は不可 |
+| `timeout_seconds` | 正の整数 | `settings.turn_timeout_seconds` (未指定は `3600`) | `0` は不可。2.5.5 までの既定は `300` |
 | `mcps` | 名前の一覧 | `[]` | `claude` / `codex` / `acp` に渡す。`openai` は使わない |
 | `prompts` | 名前の一覧 | `[]` | 本文を順に連結して system prompt にする |
 | `skills` | 名前の一覧 | `[]` | `skills_mode` に従って system prompt に加える (既定は名前・説明・`SKILL.md` のパスだけ)。子機にはファイルのツリーを渡す |
@@ -294,6 +294,7 @@ skill の `path` はファイルか、`SKILL.md` を含むディレクトリを�
 | --- | --- |
 | `provider_order` | Console の provider の並び順 (文字列の一覧) |
 | `approval_timeout_seconds` | 承認待ちの上限秒数 (正の整数。未指定は `1800`) |
+| `turn_timeout_seconds` | turn の実行時間の上限秒数 (正の整数。未指定は `3600`。2.5.5 までは `300` だった)。alias の `timeout_seconds` が優先 |
 | `skill_limits` | `{file_bytes, skill_bytes}` で skill のサイズ上限 (バイト)を指定する。`file_bytes` は 64 KiB〜64 MiB (既定 2 MiB)、`skill_bytes` は `file_bytes`〜256 MiB (既定 16 MiB)。片方だけでも書ける |
 | `migration_v1_subscription_secrets` | 移行ツールが予約する内部情報 |
 
