@@ -852,6 +852,8 @@ details.chat-tool-row > .chat-tool-summary:hover {
   align-items: center;
   gap: 2px 12px;
   margin: 0 0 2px;
+  /* Lines up with the chips' text above (their horizontal padding). */
+  padding: 0 6px;
   font-size: 12px;
   line-height: 1.4;
   color: var(--text-3);
