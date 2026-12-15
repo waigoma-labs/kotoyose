@@ -796,10 +796,11 @@ details.chat-tool-row > .chat-tool-summary:hover {
    Hidden when empty, so the gap above the box is only the composer's own. */
 .chat-send-notice {
   /* Takes back the composer's gap (8px) and one pixel of the box's border: strip and box touch. */
-  margin: 0 0 -9px;
+  margin: 0 12px -9px;
   position: relative;
   min-width: 0;
-  padding: 7px 14px 10px;
+  box-sizing: border-box;
+  padding: 4px 12px 10px;
   border: 1px solid var(--hairline);
   border-bottom: 0;
   border-radius: 14px 14px 0 0;
@@ -822,7 +823,7 @@ details.chat-tool-row > .chat-tool-summary:hover {
 /* Beside other content the reason joins the strip; the box's own tab would sit on top of it. */
 .chat-send-notice:not([hidden]) ~ .chat-composer-box .chat-composer-tab { display: none; }
 @media (max-width: 480px) {
-  .chat-send-notice { padding: 6px 10px 10px; }
+  .chat-send-notice { margin-inline: 10px; padding: 4px 10px 10px; }
 }
 
 .chat-attachments[hidden] { display: none; }
