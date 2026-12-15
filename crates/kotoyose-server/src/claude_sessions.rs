@@ -34,14 +34,51 @@ pub(crate) struct ForkSource<'a> {
     pub owner: &'a str,
 }
 
+/// 会話の `projects/` の上限。これを超えた会話は永続化せず、その実行は新しいセッションで始める。
+const MAX_STORE_BYTES: u64 = 256 * 1024 * 1024;
+
+/// 会話の置き場の用意の結果。
+pub(crate) enum Store {
+    Ready(PathBuf),
+    /// 上限を超えている。置き場を使わず (公開せず) 実行する。
+    Full,
+}
+
+/// 分岐元の会話と owner。記録に owner が無ければ不明として None (複製しない)。
+pub(crate) fn fork_source(
+    record: &kotoyose_storage::HandoffRecord,
+    fork: &ForkFrom,
+) -> Option<(String, String)> {
+    (record.fork_from.as_ref() == Some(fork))
+        .then(|| record.source_owner.clone())
+        .flatten()
+        .map(|owner| (record.source_session.clone(), owner))
+}
+
 /// 会話のディレクトリを用意する。分岐のときは分岐元のセッションを複製する (分岐元の置き場は公開しない)。
 pub(crate) fn prepare(
     base: &Path,
     owner: &str,
     conversation: &str,
     fork: Option<ForkSource<'_>>,
-) -> Result<PathBuf, RuntimeError> {
+) -> Result<Store, RuntimeError> {
+    prepare_with_limit(base, owner, conversation, fork, MAX_STORE_BYTES)
+}
+
+fn prepare_with_limit(
+    base: &Path,
+    owner: &str,
+    conversation: &str,
+    fork: Option<ForkSource<'_>>,
+    limit: u64,
+) -> Result<Store, RuntimeError> {
     let dir = session_store::config_dir(base, &component(conversation), &component(owner))?;
+    if session_store::projects_exceed(&dir, limit) {
+        tracing::warn!(
+            "the Claude session store of a conversation is over its size limit; running without it"
+        );
+        return Ok(Store::Full);
+    }
     if let Some(source) = fork {
         // 保存済みのセッションが無ければ何もしない (従来どおり CLI が失敗を返す)。
         session_store::copy_session(
@@ -52,12 +89,13 @@ pub(crate) fn prepare(
             &dir,
         )?;
     }
-    Ok(dir)
+    Ok(Store::Ready(dir))
 }
 
-/// 会話を削除したとき、その置き場も消す。失敗しても削除自体は成功させ、警告だけ残す。
-pub(crate) fn forget(base: &Path, conversation: &str) {
-    if let Err(error) = session_store::remove(base, &component(conversation)) {
+/// 会話を削除した owner の置き場だけを消す。他の owner の同名の会話は残す。
+/// 失敗しても削除自体は成功させ、警告だけ残す。
+pub(crate) fn forget(base: &Path, owner: &str, conversation: &str) {
+    if let Err(error) = session_store::remove(base, &component(conversation), &component(owner)) {
         tracing::warn!(%error, "could not remove the Claude session directory of a deleted conversation");
     }
 }
@@ -104,25 +142,25 @@ mod tests {
     #[test]
     fn directories_are_per_conversation_and_owner_with_hashed_names() {
         let base = tempfile::tempdir().unwrap();
-        let a = prepare(base.path(), "admin", "../../etc", None).unwrap();
+        let a = ready(prepare(base.path(), "admin", "../../etc", None));
         assert!(a.starts_with(base.path()));
         assert_eq!(a.strip_prefix(base.path()).unwrap().components().count(), 2);
-        assert_ne!(a, prepare(base.path(), "admin", "other", None).unwrap());
-        assert_ne!(a, prepare(base.path(), "key", "../../etc", None).unwrap());
-        assert_eq!(a, prepare(base.path(), "admin", "../../etc", None).unwrap());
+        assert_ne!(a, ready(prepare(base.path(), "admin", "other", None)));
+        assert_ne!(a, ready(prepare(base.path(), "key", "../../etc", None)));
+        assert_eq!(a, ready(prepare(base.path(), "admin", "../../etc", None)));
     }
 
     #[test]
     fn fork_copies_the_source_session_and_forget_removes_the_directory() {
         let base = tempfile::tempdir().unwrap();
-        let source = prepare(base.path(), "admin", "src", None).unwrap();
+        let source = ready(prepare(base.path(), "admin", "src", None));
         std::fs::create_dir_all(source.join("projects/p")).unwrap();
         std::fs::write(source.join("projects/p/sid.jsonl"), "x").unwrap();
         let fork = ForkFrom {
             session_id: "sid".into(),
             at: "turn".into(),
         };
-        let dest = prepare(
+        let dest = ready(prepare(
             base.path(),
             "admin",
             "dst",
@@ -131,10 +169,9 @@ mod tests {
                 conversation: "src",
                 owner: "admin",
             }),
-        )
-        .unwrap();
+        ));
         assert!(dest.join("projects/p/sid.jsonl").is_file());
-        forget(base.path(), "dst");
+        forget(base.path(), "admin", "dst");
         assert!(!dest.exists());
         assert!(source.exists());
         // 保存済みセッションの無い分岐元でも、ディレクトリだけは用意する。
@@ -143,7 +180,7 @@ mod tests {
             at: "turn".into(),
         };
         assert!(
-            prepare(
+            ready(prepare(
                 base.path(),
                 "admin",
                 "new",
@@ -152,9 +189,71 @@ mod tests {
                     conversation: "src",
                     owner: "admin",
                 })
-            )
-            .unwrap()
+            ))
             .is_dir()
         );
+    }
+
+    #[test]
+    fn forget_removes_only_the_deleting_owners_store() {
+        let base = tempfile::tempdir().unwrap();
+        let admin = ready(prepare(base.path(), "admin", "same-key", None));
+        let other = ready(prepare(base.path(), "api-key", "same-key", None));
+        forget(base.path(), "admin", "same-key");
+        assert!(!admin.exists());
+        assert!(other.exists());
+    }
+
+    #[test]
+    fn an_over_limit_store_is_not_used() {
+        let base = tempfile::tempdir().unwrap();
+        let dir = ready(prepare(base.path(), "admin", "big", None));
+        std::fs::create_dir_all(dir.join("projects/p")).unwrap();
+        std::fs::write(dir.join("projects/p/s.jsonl"), vec![0u8; 100]).unwrap();
+        assert!(matches!(
+            prepare_with_limit(base.path(), "admin", "big", None, 100).unwrap(),
+            Store::Ready(_)
+        ));
+        assert!(matches!(
+            prepare_with_limit(base.path(), "admin", "big", None, 99).unwrap(),
+            Store::Full
+        ));
+    }
+
+    #[test]
+    fn the_fork_source_needs_a_recorded_owner() {
+        let fork = ForkFrom {
+            session_id: "sid".into(),
+            at: "turn".into(),
+        };
+        let mut record: kotoyose_storage::HandoffRecord =
+            serde_json::from_value(serde_json::json!({
+                "source_session": "src", "from": "", "to": "", "turns_total": 0,
+                "turns_included": 0, "tail": "", "tail_bytes": 0, "origins": [],
+                "file": null, "file_reason": null, "cwd": null, "place": "host",
+                "created_at": "2026-01-01T00:00:00Z"
+            }))
+            .unwrap();
+        record.fork_from = Some(fork.clone());
+        // 記録に owner が無ければ、admin とみなさず複製しない。
+        assert_eq!(fork_source(&record, &fork), None);
+        record.source_owner = Some("admin".into());
+        assert_eq!(
+            fork_source(&record, &fork),
+            Some(("src".into(), "admin".into()))
+        );
+        // 記録した分岐と違う分岐は複製しない。
+        let other = ForkFrom {
+            session_id: "other".into(),
+            at: "turn".into(),
+        };
+        assert_eq!(fork_source(&record, &other), None);
+    }
+
+    fn ready(store: Result<Store, RuntimeError>) -> PathBuf {
+        match store.unwrap() {
+            Store::Ready(dir) => dir,
+            Store::Full => panic!("unexpected size limit"),
+        }
     }
 }
