@@ -15,6 +15,8 @@ pub(crate) enum KeyPick {
     /// 全部が cooldown・残高切れ。一番早い再開の時刻。
     Resting {
         until: DateTime<Utc>,
+        /// その休みが残高切れ (402) 由来か。
+        credits: bool,
     },
     /// 値を解決できないキーしか残っていない。
     NoValue,
@@ -36,24 +38,36 @@ pub(crate) async fn pick_key(
     model_ref: &str,
     tried: &[String],
 ) -> KeyPick {
-    let mut resting: Option<DateTime<Utc>> = None;
+    let mut resting: Option<(DateTime<Utc>, bool)> = None;
     let mut no_value = false;
     let now = Utc::now();
     for entry in upstream.auth.key_entries() {
         let key = cooldown_name(upstream, &entry.name);
         let until = {
             let states = state.pool_state.read().await;
+            // (再開の時刻, キー全体の休みか)。長い方が、このキーを使えるようになる時刻。
             [
-                key_cooldown_key(model_ref, upstream_name, key.as_deref()),
-                key_wide_cooldown_key(upstream_name, key.as_deref()),
+                (
+                    key_cooldown_key(model_ref, upstream_name, key.as_deref()),
+                    false,
+                ),
+                (key_wide_cooldown_key(upstream_name, key.as_deref()), true),
             ]
             .iter()
-            .filter_map(|id| states.get(id).and_then(|s| s.cooldown_until))
-            .filter(|until| *until > now)
-            .max()
+            .filter_map(|(id, wide)| {
+                states
+                    .get(id)
+                    .and_then(|s| s.cooldown_until)
+                    .map(|until| (until, *wide))
+            })
+            .filter(|(until, _)| *until > now)
+            .max_by_key(|(until, _)| *until)
         };
         if let Some(until) = until {
-            resting = Some(resting.map_or(until, |current| current.min(until)));
+            resting = Some(match resting {
+                Some(current) if current.0 <= until.0 => current,
+                _ => until,
+            });
             continue;
         }
         if tried.contains(&entry.name) {
@@ -76,7 +90,7 @@ pub(crate) async fn pick_key(
         }
     }
     match (resting, no_value) {
-        (Some(until), _) => KeyPick::Resting { until },
+        (Some((until, credits)), _) => KeyPick::Resting { until, credits },
         (None, true) => KeyPick::NoValue,
         (None, false) => KeyPick::None,
     }

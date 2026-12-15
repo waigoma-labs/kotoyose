@@ -62,6 +62,15 @@ pub(super) fn error_response(
     response
 }
 
+/// Claude Code の自動再試行を止める。bridge 自身が尽きたと判断した応答に付ける。
+/// Claude Code は `x-should-retry` を見る (2.1.347 に文字列あり。実機での挙動は未確認)。
+fn no_retry(mut response: Response) -> Response {
+    response
+        .headers_mut()
+        .insert("x-should-retry", header::HeaderValue::from_static("false"));
+    response
+}
+
 /// 本文を大きさ確認の上で JSON にする。
 fn parse(body: &Bytes) -> Result<Value, Box<Response>> {
     if body.len() > MAX_BODY {
@@ -221,7 +230,12 @@ async fn forward(
         )
         .await;
         let error = match sent {
-            Ok(response) => return respond(response, grant, stream, redacted).await,
+            Ok(response) => {
+                if target.keyed {
+                    clear_rejected(state, target.name, key.as_deref()).await;
+                }
+                return respond(response, grant, stream, redacted).await;
+            }
             Err(error) => error,
         };
         let UpstreamError::Status {
@@ -232,6 +246,7 @@ async fn forward(
         else {
             return transport_failure(&error);
         };
+        tracing::debug!(status, connection = target.name, "bridge upstream failure");
         // まだ何も返していないので、キーを替えてやり直せる。
         if target.keyed {
             match status {
@@ -241,7 +256,7 @@ async fn forward(
                         state,
                         &id,
                         "HTTP 429",
-                        retry_after_secs.unwrap_or(DEFAULT_RATE_REST),
+                        retry_after_secs.unwrap_or(DEFAULT_RATE_REST).max(1),
                     )
                     .await;
                     continue;
@@ -252,7 +267,7 @@ async fn forward(
                         state,
                         &id,
                         "HTTP 402",
-                        retry_after_secs.unwrap_or(DEFAULT_CREDITS_REST),
+                        retry_after_secs.unwrap_or(DEFAULT_CREDITS_REST).max(1),
                     )
                     .await;
                     continue;
@@ -284,41 +299,61 @@ async fn forward(
 }
 
 /// 使えるキーが尽きたときの応答。休み > 今回受けた 401/403 > 値なし。
+/// いずれも bridge が尽きたと判断したので、Claude Code の再試行は止める。
 fn exhausted(pick: &KeyPick, rejected: Option<u16>) -> Response {
-    if let KeyPick::Resting { until } = pick {
+    if let KeyPick::Resting { until, credits } = pick {
         let seconds = (*until - chrono::Utc::now()).num_seconds().max(0) as u64 + 1;
-        return error_response(
+        // 残高切れは chat 層が credits_exhausted と分類できる文言にする。
+        let message = if *credits {
+            "payment required: all keys are out of credits"
+        } else {
+            "all keys are rate limited"
+        };
+        return no_retry(error_response(
             StatusCode::TOO_MANY_REQUESTS,
             "rate_limit_error",
-            "all keys are rate limited",
+            message,
             Some(seconds),
-        );
+        ));
     }
     match (rejected, pick) {
-        (Some(403), _) => error_response(
+        (Some(403), _) => no_retry(error_response(
             StatusCode::FORBIDDEN,
             "permission_error",
             "permission denied",
             None,
-        ),
-        (Some(_), _) => error_response(
+        )),
+        (Some(_), _) => no_retry(error_response(
             StatusCode::UNAUTHORIZED,
             "authentication_error",
             "authentication failed",
             None,
-        ),
-        (None, KeyPick::NoValue) => error_response(
+        )),
+        (None, KeyPick::NoValue) => no_retry(error_response(
             StatusCode::UNAUTHORIZED,
             "authentication_error",
             "no key value",
             None,
-        ),
+        )),
         _ => error_response(
             StatusCode::INTERNAL_SERVER_ERROR,
             "api_error",
             "no usable key",
             None,
         ),
+    }
+}
+
+/// 成功したキーの拒否の印を消す (chat_execution の Done と同じ)。
+/// 複数キーはそのキーだけ、1 本の接続は印と provider のキャッシュを消す。
+async fn clear_rejected(state: &Arc<AppState>, target: &str, key: Option<&str>) {
+    if let Some(key) = key {
+        crate::key_usage::set_status(state, target, key, crate::key_usage::KeyStatus::Ok).await;
+        return;
+    }
+    let cleared = state.auth_failures.write().await.remove(target).is_some();
+    if cleared {
+        state.provider_cache.write().await.invalidate(target);
     }
 }
 
@@ -374,4 +409,28 @@ async fn respond(
 fn client() -> &'static reqwest::Client {
     static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
     CLIENT.get_or_init(reqwest::Client::new)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::AdminAuthConfig;
+    use kotoyose_domain::ConfigV2;
+    use kotoyose_storage::StoragePool;
+
+    /// 1 本の接続は、成功で接続単位の拒否の印を消す。
+    #[tokio::test]
+    async fn success_clears_the_connection_mark_of_a_single_key() {
+        let state = AppState::new(
+            ConfigV2::from_yaml_str("version: 2\n").unwrap(),
+            None,
+            StoragePool::memory(),
+            AdminAuthConfig::new("admin", None),
+            None,
+        );
+        crate::routes::record_rejected(&state, "nv", None).await;
+        assert!(state.auth_failures.read().await.contains_key("nv"));
+        clear_rejected(&state, "nv", None).await;
+        assert!(!state.auth_failures.read().await.contains_key("nv"));
+    }
 }
