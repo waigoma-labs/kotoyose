@@ -41,8 +41,9 @@ export function mountConversation(chat) {
   chat.execLink = el("a", { class: "btn btn-sm chat-exec-link", hidden: true, href: "#/executions" }, "Executions");
   chat.deleting = false;
 
-  // The fork notice and the handoff consent live in the strip above the composer (send-notice.js).
-  // mountComposer builds chat.sendNotice, so it must run before mountConversation.
+  // Fork / Handoff banner: what the next send does to the conversation. The consents live in the strip above the
+  // composer (send-notice.js); mountComposer builds chat.sendNotice, so it must run before mountConversation.
+  chat.handoffBanner = el("div", { class: "chat-handoff-banner", hidden: true, "aria-live": "polite" });
   const notice = chat.sendNotice;
   chat.forkBlockedReason = null;
   let handoffRevision = 0;
@@ -94,7 +95,7 @@ export function mountConversation(chat) {
       onChange: (checked) => {
         chat.trainingHandoffConsent = checked;
         consentTarget = targetKey();
-        void chat.syncHandoffNotice();
+        void chat.syncHandoffBanner();
       },
     });
   };
@@ -109,19 +110,20 @@ export function mountConversation(chat) {
   chat.blockHandoff = (reason, preview) => {
     handoffRevision += 1;
     chat.forkBlockedReason = reason;
-    notice.patchFork({ detail: "", error: reason });
+    chat.handoffBanner.replaceChildren(errorLine(reason));
     offerConsent(preview);
     chat.syncSendButton();
   };
 
-  chat.syncHandoffNotice = async function() {
+  chat.syncHandoffBanner = async function() {
     const rev = ++handoffRevision;
     chat.forkBlockedReason = null;
     if (!chat.shouldForkOnSend() || (chat.trainingHandoffConsent && targetKey() !== consentTarget)) {
       chat.trainingHandoffConsent = false;
     }
     if (!chat.shouldForkOnSend()) {
-      notice.setFork(null);
+      chat.handoffBanner.hidden = true;
+      chat.handoffBanner.replaceChildren();
       notice.setHandoff(null);
       chat.syncSendButton();
       return;
@@ -132,7 +134,9 @@ export function mountConversation(chat) {
     const summary = isImport
       ? `Imported conversation — sending will fork context onto ${targetLabel(selected)}.`
       : `Run target changed (${targetLabel(previous, byConnection)} → ${targetLabel(selected, byConnection)}) — sending will fork context into a new conversation.`;
-    notice.setFork({ summary, detail: "Checking handoff…", error: null });
+    const detail = el("span", { class: "small muted mono" }, "Checking handoff…");
+    chat.handoffBanner.replaceChildren(el("span", { class: "small" }, summary), detail);
+    chat.handoffBanner.hidden = false;
     // A consent already given stays put while the preview runs; one not given waits for the preview to offer it.
     offerConsent(chat.trainingHandoffConsent ? {} : null);
     chat.scrollToBottomIfPinned?.();
@@ -143,15 +147,15 @@ export function mountConversation(chat) {
       const blocked = handoffBlockedReason(preview);
       if (blocked !== null) {
         chat.forkBlockedReason = blocked;
-        notice.patchFork({ detail: "", error: blocked });
+        detail.replaceChildren(errorLine(blocked));
       } else {
-        notice.patchFork({ detail: `${preview.handoff_turns_included}/${preview.handoff_turns_total} turns · ${formatBytes(preview.preview_bytes)}${preview.handoff_truncated ? " · truncated" : ""}${preview.file_planned ? " · transcript file planned" : ""}`, error: null });
+        detail.textContent = `${preview.handoff_turns_included}/${preview.handoff_turns_total} turns · ${formatBytes(preview.preview_bytes)}${preview.handoff_truncated ? " · truncated" : ""}${preview.file_planned ? " · transcript file planned" : ""}`;
       }
       offerConsent(preview);
       chat.syncSendButton();
     } catch {
       if (chat.isAlive() && rev === handoffRevision) {
-        notice.patchFork({ detail: "" });
+        detail.textContent = "";
         offerConsent(null);
       }
     }
@@ -406,7 +410,7 @@ export function mountConversation(chat) {
     chat.updateHeader();
     chat.renderAttachments();
     chat.renderWelcome();
-    void chat.syncHandoffNotice();
+    void chat.syncHandoffBanner();
     chat.syncSendButton();
   };
 
@@ -624,7 +628,7 @@ export function mountConversation(chat) {
     chat.syncSelectionRow();
     chat.updateHeader();
     chat.renderWelcome();
-    void chat.syncHandoffNotice();
+    void chat.syncHandoffBanner();
     chat.renderSessionList();
     chat.syncSendButton();
     chat.textarea.focus();

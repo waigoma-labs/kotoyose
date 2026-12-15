@@ -1840,53 +1840,56 @@ function trainingTest(name, run, { consent = true, policy, settings, model } = {
   }, settings, model, trainingCatalog(consent, policy));
 }
 
+const banner = () => main.all("div").find((node) => node.className === "chat-handoff-banner");
+
 composerTest("the strip is hidden when the next send has nothing to say", async () => {
   assert.equal(strip().hidden, true);
-  assert.equal(main.all("div").some((node) => node.className === "chat-handoff-banner"), false);
+  assert.equal(banner().hidden, true);
 });
 
-composerTest("the fork notice sits in the strip right above the composer box, not at the top", async () => {
+composerTest("the fork notice stays in the banner at the top of the conversation, without any checkbox", async () => {
   api.handoffPreview = async () => ({ handoff_turns_included: 1, handoff_turns_total: 1, preview_bytes: 53 });
   await chip("model").fire("click");
   await button("fast").fire("click");
   await flush();
-  assert.equal(strip().hidden, false);
-  assert.match(strip().textContent, /Run target changed \(sol → fast\) — sending will fork context into a new conversation\./);
-  assert.match(strip().textContent, /1\/1 turns · 53 B/);
-  const form = main.all("form").at(-1);
-  const siblings = form.children;
-  assert.equal(siblings[siblings.indexOf(strip()) + 1].className, "chat-composer-box");
-  assert.equal(main.all("header")[0].parent?.children.some((node) => /Run target changed/.test(node.textContent) && node !== form), false);
-  // Back on the previous model the strip empties again.
+  assert.equal(banner().hidden, false);
+  assert.match(banner().textContent, /Run target changed \(sol → fast\) — sending will fork context into a new conversation\./);
+  assert.match(banner().textContent, /1\/1 turns · 53 B/);
+  assert.equal(banner().all("input").length, 0);
+  assert.equal(main.all("form").at(-1).children.includes(banner()), false, "not in the composer");
+  assert.equal(strip().hidden, true, "nothing to consent to");
   await chip("model").fire("click");
   await button("sol").fire("click");
   await flush();
-  assert.equal(strip().hidden, true);
+  assert.equal(banner().hidden, true);
 }, previousCompose, "adhoc:codex/sol/-/host");
 
-composerTest("an invalid selection reason joins the strip beside a fork notice, and stays the box tab alone", async () => {
+composerTest("the Send-blocked reason joins the strip while the strip is open", async () => {
   const reasonOf = () => strip().all("p").find((node) => node.className.includes("chat-send-notice-reason"));
   await flush();
   assert.equal(strip().hidden, false);
-  assert.match(strip().textContent, /Run target changed \(sol → mini\)/);
   assert.equal(reasonOf().hidden, false);
   assert.match(reasonOf().textContent, /Server says no connection/);
-}, { model: "codex/mini", place: "host", cwd: "/custom" }, "adhoc:codex/sol/-/host");
+}, { model: "codex/mini", place: "host", cwd: "/custom" }, null, {
+  ...catalog, models: [catalog.models[0], catalog.models[1], {
+    ...catalog.models[2],
+    connections: [{ name: "c", auth: "api_key", places: ["host"], uses_workspace: false, data_policy: "no_training" }],
+  }, ...catalog.models.slice(3)],
+});
 
-composerTest("the reason alone stays the box tab and does not open the strip", async () => {
+composerTest("the Send-blocked reason alone stays the box tab and does not open the strip", async () => {
+  await flush();
   assert.equal(strip().hidden, true);
   assert.equal(main.all("p").find((node) => node.className === "chat-composer-tab").hidden, false);
 }, { model: "codex/mini", place: "host", cwd: "/custom" });
 
-
-composerTest("a blocked handoff shows its reason in the strip and keeps Send disabled", async () => {
+composerTest("a blocked handoff shows its reason in the banner and keeps Send disabled", async () => {
   api.handoffPreview = async () => ({ policy_blocked_reason: "policy violation: handoff requires no_training", allowed: false });
   await chip("model").fire("click");
   await button("fast").fire("click");
   await flush();
-  assert.match(strip().textContent, /policy violation: handoff requires no_training/);
-  const reason = strip().all("p").find((node) => node.className === "error");
-  assert.ok(reason);
+  assert.match(banner().textContent, /policy violation: handoff requires no_training/);
+  assert.ok(banner().all("p").find((node) => node.className === "error"));
   assert.equal(send().disabled, true);
 }, previousCompose, "adhoc:codex/sol/-/host");
 
@@ -1911,25 +1914,32 @@ trainingTest("a model that may train offers only the folder consent, as a single
   assert.equal(strip().all("div").find((node) => node.className === "chat-send-notice-note").hidden, true);
 });
 
-trainingTest("an unconsented Host folder shows as No folder, disables the Host rows and leaves a Child selectable", async () => {
+trainingTest("an unconsented Host folder disables the chip, which says No folder and why", async () => {
   assert.equal(chipText("folder"), "No folder");
+  assert.equal(chip("folder").disabled, true);
+  assert.equal(chip("folder").getAttribute("title"), "Allow sharing a folder first");
+  // A disabled button receives no click, so no popup can open.
+});
+
+trainingTest("a Child place keeps the folder chip enabled, with the Host rows disabled", async () => {
+  assert.equal(chip("folder").disabled, false);
   await chip("folder").fire("click");
   const host = machine("This machine");
   assert.equal(Boolean(host.disabled), true);
   assert.match(host.textContent, /Allow sharing a folder first/);
-  const child = machine("win");
-  assert.equal(Boolean(child.disabled), false);
+  assert.equal(Boolean(machine("win").disabled), false);
   await more("Folders on win").fire("click");
   await row("win").fire("click");
   await flush();
   assert.match(chipText("folder"), /win/);
-});
+}, { settings: { model: "codex/sol", place: "win", cwd: "C:/work" } });
 
-trainingTest("checking the folder consent brings the remembered folder back, unchecking hides it again", async () => {
+trainingTest("checking the folder consent enables the chip and brings the remembered folder back, unchecking locks it again", async () => {
   assert.equal(chipText("folder"), "No folder");
   stripBox(FOLDER_CONSENT).checked = true;
   await stripBox(FOLDER_CONSENT).fire("change");
   await flush();
+  assert.equal(chip("folder").disabled, false);
   assert.match(chipText("folder"), /custom/);
   await chip("folder").fire("click");
   assert.equal(Boolean(machine("This machine").disabled), false);
@@ -1938,49 +1948,26 @@ trainingTest("checking the folder consent brings the remembered folder back, unc
   await stripBox(FOLDER_CONSENT).fire("change");
   await flush();
   assert.equal(chipText("folder"), "No folder");
+  assert.equal(chip("folder").disabled, true);
   stripBox(FOLDER_CONSENT).checked = true;
   await stripBox(FOLDER_CONSENT).fire("change");
   await flush();
   assert.match(chipText("folder"), /custom/, "the remembered folder survived");
 });
 
-trainingTest("a model that never gets a folder keeps the Host folder locked and offers no consent", async () => {
+trainingTest("a model that never gets a folder keeps the chip disabled and offers no consent", async () => {
   assert.equal(chipText("folder"), "No folder");
+  assert.equal(chip("folder").disabled, true);
+  assert.equal(chip("folder").getAttribute("title"), "This model never gets a folder");
   assert.equal(strip().all("div").find((node) => node.className === "chat-send-notice-consent").hidden, true);
   assert.match(strip().textContent, /Folder not shared with this model/);
-  await chip("folder").fire("click");
-  const host = machine("This machine");
-  assert.equal(Boolean(host.disabled), true);
-  assert.match(host.textContent, /This model never gets a folder/);
 }, { consent: false });
 
-trainingTest("a model with an unknown data policy locks the Host folder and offers no way in", async () => {
+trainingTest("a model with an unknown data policy keeps the chip disabled", async () => {
   assert.equal(chipText("folder"), "No folder");
-  await chip("folder").fire("click");
-  const host = machine("This machine");
-  assert.equal(Boolean(host.disabled), true);
-  assert.match(host.textContent, /This model never gets a folder/);
-  // No path to a Host folder is left: no panel, no New folder, no Open folder.
-  assert.equal(more("Folders on this machine"), undefined);
-  assert.equal(main.all("button").some((b) => ["New folder", "Open folder…"].includes(b.textContent)), false);
-  await more("Folders on win").fire("click");
-  await row("win").fire("click");
-  await flush();
-  assert.match(chipText("folder"), /win/);
+  assert.equal(chip("folder").disabled, true);
+  assert.equal(chip("folder").getAttribute("title"), "This model never gets a folder");
 }, { consent: false, policy: "unknown" });
-
-trainingTest("the folder consent unlocks the Host panel and its Open folder control", async () => {
-  await chip("folder").fire("click");
-  assert.equal(more("Folders on this machine"), undefined, "locked: no panel");
-  await chip("folder").fire("click");
-  stripBox(FOLDER_CONSENT).checked = true;
-  await stripBox(FOLDER_CONSENT).fire("change");
-  await flush();
-  await chip("folder").fire("click");
-  await more("Folders on this machine").fire("click");
-  // New folder lives behind Open folder… inside this panel; both come back with the consent.
-  assert.ok(button("Open folder…"));
-});
 
 trainingTest("the handoff consent and the folder consent share one line when both are offered", async () => {
   api.handoffPreview = async () => consentable;

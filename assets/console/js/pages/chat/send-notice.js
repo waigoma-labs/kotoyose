@@ -1,19 +1,17 @@
 import { el } from "../../core/dom.js";
-import { errorLine } from "../../components/states.js";
 import { CONSENT_LABEL } from "./selection/workspace-model.js";
 import { HANDOFF_CONSENT_LABEL } from "./helpers.js";
 
 /**
- * The strip peeking out above the composer box: everything about what the next send will do. The fork notice (run
- * target changed, preview detail, blocked reason), the two consents for a model that may train on the data (this
- * conversation, this folder) on one line, and the folder note. Hidden when it has nothing to show.
+ * The strip peeking out above the composer box: the two consents for a model that may train on the data (this
+ * conversation, this folder) on one line, and the folder note. Hidden when it has nothing to show. (The fork notice
+ * stays in the conversation's banner.)
  *
- * Each source pushes its own part (`setFork`, `setHandoff`, `setFolder`); the strip only draws what it was given.
- * @returns {{ node: HTMLElement, setFork: Function, patchFork: Function, setHandoff: Function, setFolder: Function }}
+ * Each source pushes its own part (`setHandoff`, `setFolder`, `setReason`); the strip only draws what it was given.
+ * @returns {{ node: HTMLElement, setHandoff: Function, setFolder: Function, setReason: Function }}
  */
 export function mountSendNotice() {
   const node = el("div", { class: "chat-send-notice", hidden: true, "aria-live": "polite" });
-  const forkLine = el("div", { class: "chat-send-notice-fork", hidden: true });
   const handoffBox = el("input", { type: "checkbox", "aria-label": HANDOFF_CONSENT_LABEL });
   const handoffText = el("span", {});
   const handoffLabel = el("label", { class: "chat-send-consent", hidden: true }, handoffBox, handoffText);
@@ -27,9 +25,8 @@ export function mountSendNotice() {
   const noteLine = el("div", { class: "chat-send-notice-note", hidden: true });
   // Why Send is blocked (an invalid selection). Alone it stays the composer box's own tab; beside other content it joins the strip.
   const reasonLine = el("p", { class: "error chat-send-notice-reason", hidden: true });
-  node.append(forkLine, consentLine, noteLine, reasonLine);
+  node.append(consentLine, noteLine, reasonLine);
 
-  let fork = null;
   let handoff = null;
   let folder = null;
   let reason = "";
@@ -38,15 +35,6 @@ export function mountSendNotice() {
   folderBox.addEventListener("change", () => folder?.onChange?.(folderBox.checked));
 
   function render() {
-    const lines = [];
-    if (fork) {
-      if (fork.summary) lines.push(el("span", { class: "small" }, fork.summary));
-      if (fork.detail) lines.push(el("span", { class: "small muted mono" }, fork.detail));
-      if (fork.error) lines.push(errorLine(fork.error));
-    }
-    forkLine.replaceChildren(...lines);
-    forkLine.hidden = !lines.length;
-
     handoffLabel.hidden = !handoff;
     if (handoff) {
       handoffBox.checked = Boolean(handoff.checked);
@@ -66,7 +54,7 @@ export function mountSendNotice() {
     noteLine.textContent = note;
     noteLine.hidden = !note;
 
-    node.hidden = forkLine.hidden && consentLine.hidden && noteLine.hidden;
+    node.hidden = consentLine.hidden && noteLine.hidden;
     // The reason alone never opens the strip: the box's tab shows it then.
     reasonLine.hidden = node.hidden || !reason;
     reasonLine.textContent = reason;
@@ -74,15 +62,6 @@ export function mountSendNotice() {
 
   return {
     node,
-    /** @param {{ summary?: string, detail?: string, error?: string|null }|null} next */
-    setFork(next) {
-      fork = next;
-      render();
-    },
-    patchFork(patch) {
-      fork = { ...fork, ...patch };
-      render();
-    },
     /** @param {{ checked: boolean, turns?: number, onChange: (checked: boolean) => void }|null} next */
     setHandoff(next) {
       handoff = next;
