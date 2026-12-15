@@ -26,7 +26,7 @@ impl JsonProcess {
                     .flatten()
             })
             .collect();
-        let mut child = command.spawn()?;
+        let mut child = spawn_retrying_busy(&mut command)?;
         let pid = child.id();
         let stderr = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
         let tail = stderr.clone();
@@ -203,5 +203,22 @@ mod tests {
             response(&json!({"error":{"code":429,"message":"RESOURCE_EXHAUSTED"}})),
             Err(RuntimeError::RateLimited { .. })
         ));
+    }
+}
+
+/// 書き込み直後の実行ファイルは、並行して fork した別プロセスが書き込みの fd を
+/// exec まで持ち続ける間 ETXTBSY で起動できない。短く待って数回だけ試し直す。
+fn spawn_retrying_busy(
+    command: &mut tokio::process::Command,
+) -> std::io::Result<tokio::process::Child> {
+    let mut attempt = 0u64;
+    loop {
+        match command.spawn() {
+            Err(error) if error.kind() == std::io::ErrorKind::ExecutableFileBusy && attempt < 5 => {
+                attempt += 1;
+                std::thread::sleep(std::time::Duration::from_millis(10 * attempt));
+            }
+            other => return other,
+        }
     }
 }
