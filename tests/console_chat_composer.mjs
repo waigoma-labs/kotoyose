@@ -797,7 +797,8 @@ composerTest("folder_picker_creates_folder_and_reopens_it", async () => {
   await button("Create").fire("click");
   await flush();
   assert.deepEqual(calls, [["win", "C:\\work\\.."], ["win", "C:\\work\\notes"]]);
-  assert.equal(pathField().value, "C:\\work\\notes");
+  assert.equal(pathField(), undefined, "the picker closes once the created folder is chosen");
+  assert.match(chip("folder").textContent, /notes/, "the chip shows the created folder");
 }, { model: "codex/sol", place: "win" });
 
 test("approval_card_allow_for_session", async () => {
@@ -1296,7 +1297,7 @@ test("folder popup without places still lists this machine and every Child", asy
     const headings = popup().all("div").filter((node) => node.className === "chat-selection-group").map((node) => node.textContent);
     assert.deepEqual(headings, ["Workspaces"], "no Recent group without places, but never a bare search box");
     assert.deepEqual(popup().all("button").filter((b) => b.className === "chat-selection-option").map((b) => b.textContent),
-      ["This machine", "win", "mac-minioffline"]);
+      ["No folderRun without a folder", "This machine", "win", "mac-minioffline"], "No folder leads the machines");
     assert.ok(more("Folders on this machine"));
     const offline = popup().all("button").find((b) => b.textContent === "mac-minioffline");
     assert.equal(offline.disabled, true, "an offline Child's row opens nothing");
@@ -1443,13 +1444,13 @@ composerTest("the folder popup lists five recent folders over a fixed row of mac
   await flush();
   const list = popup().all("div").find((node) => node.getAttribute("aria-label") === "Folders");
   const footer = popup().all("div").find((node) => node.className === "chat-folder-machines");
-  assert.equal(list.all("button").filter((b) => b.getAttribute("role") === "radio").length, 5);
+  assert.equal(list.all("button").filter((b) => b.getAttribute("role") === "radio").length, 6, "No folder plus five recent folders");
   assert.equal(footer.parentElement, list.parentElement, "the machines sit beside the list, not in its scroll");
   assert.ok(footer.contains(machine("This machine")));
   const search = main.all("input").find((node) => node.getAttribute("aria-label") === "Search folders");
   search.value = "r";
   await search.fire("input");
-  assert.equal(list.all("button").filter((b) => b.getAttribute("role") === "radio").length, 8, "a search lists every match");
+  assert.equal(list.all("button").filter((b) => b.getAttribute("role") === "radio").length, 9, "a search lists No folder and every match");
 });
 
 composerTest("Open folder turns the machine panel into the folder browser, and Places turns it back", async () => {
