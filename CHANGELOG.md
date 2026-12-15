@@ -17,6 +17,9 @@ API キーの接続で、無料・互換のエンドポイントを選びやす�
 
 ### 変更
 
+- Chat のフォルダ選択に `No folder` を追加しました。選ぶとその会話では cwd を送らず、チップに `No folder` と出ます (会話ごとにこのブラウザへ保存します。place が自分のフォルダを持つときは、cwd なしでもサーバーがそれを開くため、その旨を表示します)。
+- `data_policy: training_allowed` の接続で、フォルダを選んだだけで 403 になっていた Chat を直しました。`openai` driver はフォルダを使わないため、cwd を送らず `This model does not use folders.` と表示します。workspace を使う driver (`claude` / `codex` / `acp`) の Host 実行では、フォルダのチップの下に会話ごとの `Allow this folder for a model that may train on your data` (既定はオフ) を出し、オフの間は cwd を送らず `Folder not shared with this model (it may train on your data).` と表示します。オンにすると、その会話の各ターンが `selection.allow_training_workspace: true` と cwd を送り、サーバーは cwd と alias 本来の承認上限を渡します。フォルダの範囲は従来の検査のままで、MCP・skill・隔離実行・委譲 (`ask_agent`)・引き継ぎは同意があっても従来どおり制限します。同意はサーバーに保存せず、`/v1` では送れず、`no_training` の接続と Child には影響しません。サーバーは `openai` driver に cwd が送られたとき、黙って捨てず「cwd なしで送る」案内つきの 403 で断ります。
+- `GET /admin/components/catalog` の各モデルの `connections` と alias に `data_policy` と `uses_workspace` を追加しました。
 - Sources の Check all で、同じリポジトリのカタログ・既定ブランチ・先頭のコミットの読み取りを 1 回の実行の中で使い回すようにしました。marketplace の取り込み元が多いときの GitHub への問い合わせが減ります。
 - cooldown の表示 (Dashboard、Combos) に、キーの名前と「All models」(キー全体の休止) を出すようにしました。
 - キーの名前に `#` と `|` を使えないようにしました。
