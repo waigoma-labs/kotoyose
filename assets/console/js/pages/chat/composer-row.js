@@ -528,7 +528,7 @@ export function mountSelectionRow(chat, onChange, { attach, send, meter, onPopup
     if (chat.defaultAliasProblem) labels.model = "Choose model";
     chat.syncHeaderModel?.();
     const noPlace = !chat.selection.place;
-    const folderText = noPlace ? "Choose folder" : [labels.folderName, labels.place].filter(Boolean).join(" · ");
+    const folderText = labels.folderChip;
     for (const [key, chip] of Object.entries(chips)) {
       chip.disabled = Boolean(chat.loadingSelection || !PICKERS[key]);
       const label = key === "folder" ? folderText : labels[key];
