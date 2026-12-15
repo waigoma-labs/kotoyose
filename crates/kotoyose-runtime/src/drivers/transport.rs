@@ -53,6 +53,18 @@ impl JsonProcess {
             next_id: 0,
         })
     }
+    /// 直近の stderr が、再開先のセッションが無いという Claude Code の終了理由か。
+    /// プロセスが終わった直後の stderr は少し遅れて届くため、短く待つ。
+    pub async fn resume_target_missing(&mut self) -> bool {
+        for _ in 0..20 {
+            if self.stderr_task.is_finished() {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        let tail = self.stderr.lock().expect("stderr tail");
+        String::from_utf8_lossy(&tail).contains("No conversation found with session ID")
+    }
     pub async fn send(&mut self, value: Value) -> Result<(), RuntimeError> {
         let mut bytes = serde_json::to_vec(&value)?;
         if bytes.len() > 1024 * 1024 {

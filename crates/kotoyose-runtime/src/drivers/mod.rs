@@ -315,3 +315,6 @@ mod legacy_approval_tests;
 
 #[cfg(test)]
 mod reserved_tool_tests;
+
+#[cfg(test)]
+mod session_dir_tests;

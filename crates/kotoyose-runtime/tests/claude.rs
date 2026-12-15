@@ -562,3 +562,132 @@ emit({'type':'result','session_id':'s','is_error':False})
         );
     }
 }
+
+fn session_request() -> kotoyose_runtime::TurnRequest {
+    let mut req = request();
+    req.resolved_secret = Some("key".into());
+    req
+}
+
+fn session_driver(binary: String) -> ClaudeDriver {
+    ClaudeDriver {
+        binary,
+        env: Default::default(),
+        auth: AuthConfig::ApiKey {
+            secret: None,
+            env: None,
+            base_url: Some("https://example.test".into()),
+            keys: None,
+        },
+    }
+}
+
+/// 実物と同じく、保存済みセッションが無い `--resume` は stderr に理由を出して直ちに終了する。
+const SESSION_CLI: &str = r#"
+d=os.environ['CLAUDE_CONFIG_DIR']
+open(os.environ['LAUNCH_LOG'],'a').write(' '.join(sys.argv[1:])+'\n') if 'LAUNCH_LOG' in os.environ else None
+if '--resume' in sys.argv:
+    sid=sys.argv[sys.argv.index('--resume')+1]
+    if not os.path.exists(os.path.join(d,'projects','p',sid+'.jsonl')):
+        sys.stderr.write('No conversation found with session ID: '+sid+'\n');sys.stderr.flush();sys.exit(1)
+v=read();emit({'type':'control_response','response':{'subtype':'success','request_id':v['request_id'],'response':{}}})
+read()
+sid='sess-1' if '--resume' not in sys.argv else sys.argv[sys.argv.index('--resume')+1]
+os.makedirs(os.path.join(d,'projects','p'),exist_ok=True)
+open(os.path.join(d,'projects','p',sid+'.jsonl'),'w').write('x')
+emit({'type':'assistant','message':{'content':[{'type':'text','text':'ok'}]}})
+emit({'type':'result','is_error':False,'session_id':sid})
+"#;
+
+#[tokio::test]
+async fn config_dir_keeps_the_session_for_the_next_turn() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = tempfile::tempdir().unwrap();
+    let driver = session_driver(script(dir.path(), SESSION_CLI));
+    let mut first = session_request();
+    first.claude_config_dir = Some(config.path().to_owned());
+    success(
+        &collect(driver.run_turn(first).await.unwrap(), None).await,
+        Some("sess-1"),
+    );
+    let mut second = session_request();
+    second.claude_config_dir = Some(config.path().to_owned());
+    second.resume_session_id = Some("sess-1".into());
+    let restarted = second.session_restarted.clone();
+    success(
+        &collect(driver.run_turn(second).await.unwrap(), None).await,
+        Some("sess-1"),
+    );
+    assert!(!restarted.load(std::sync::atomic::Ordering::SeqCst));
+}
+
+#[tokio::test]
+async fn missing_resume_target_restarts_once_without_resume() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = tempfile::tempdir().unwrap();
+    let log = dir.path().join("launches.log");
+    let driver = session_driver(script(
+        dir.path(),
+        &format!("os.environ['LAUNCH_LOG']={:?}\n{SESSION_CLI}", log),
+    ));
+    let mut req = session_request();
+    req.claude_config_dir = Some(config.path().to_owned());
+    req.resume_session_id = Some("gone".into());
+    let restarted = req.session_restarted.clone();
+    success(
+        &collect(driver.run_turn(req).await.unwrap(), None).await,
+        Some("sess-1"),
+    );
+    assert!(restarted.load(std::sync::atomic::Ordering::SeqCst));
+    let launches = std::fs::read_to_string(&log).unwrap();
+    let launches: Vec<_> = launches.lines().collect();
+    assert_eq!(launches.len(), 2, "{launches:?}");
+    assert!(launches[0].contains("--resume gone"));
+    assert!(!launches[1].contains("--resume"));
+}
+
+#[tokio::test]
+async fn other_startup_failures_are_not_restarted() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = tempfile::tempdir().unwrap();
+    let log = dir.path().join("launches.log");
+    let driver = session_driver(script(
+        dir.path(),
+        &format!(
+            "open({:?},'a').write('x')\nsys.stderr.write('boom\\n');sys.exit(1)",
+            log
+        ),
+    ));
+    let mut req = session_request();
+    req.claude_config_dir = Some(config.path().to_owned());
+    req.resume_session_id = Some("saved".into());
+    let restarted = req.session_restarted.clone();
+    let events = collect(driver.run_turn(req).await.unwrap(), None).await;
+    assert!(
+        events
+            .iter()
+            .any(|e| matches!(e, TurnEvent::Error { code, .. } if code == "process_failed")),
+        "{events:?}"
+    );
+    assert!(!restarted.load(std::sync::atomic::Ordering::SeqCst));
+    assert_eq!(std::fs::read_to_string(&log).unwrap(), "x");
+}
+
+#[tokio::test]
+async fn resume_failure_without_a_session_directory_is_not_restarted() {
+    // 隔離の会話ディレクトリを持たない実行 (従来の経路) は、失敗をそのまま返す。
+    let dir = tempfile::tempdir().unwrap();
+    let driver = session_driver(script(
+        dir.path(),
+        "sys.stderr.write('No conversation found with session ID: s\\n');sys.exit(1)",
+    ));
+    let mut req = session_request();
+    req.resume_session_id = Some("s".into());
+    let events = collect(driver.run_turn(req).await.unwrap(), None).await;
+    assert!(
+        events
+            .iter()
+            .any(|e| matches!(e, TurnEvent::Error { code, .. } if code == "process_failed")),
+        "{events:?}"
+    );
+}

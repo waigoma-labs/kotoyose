@@ -187,6 +187,8 @@ printf '%s' "$CLAUDE_CONFIG_DIR" > "$CLAUDE_CONFIG_DIR/observed"
         read_only_mounts: Vec::new(),
         rate_limits: None,
         claude_tools: None,
+        claude_config_dir: None,
+        session_restarted: Default::default(),
     };
     let driver = ClaudeDriver {
         binary,

@@ -475,7 +475,7 @@ fn executable(path: &Path) -> bool {
     }
 }
 
-pub(crate) fn auth_directory(auth: &kotoyose_domain::AuthConfig) -> Option<&str> {
+pub fn auth_directory(auth: &kotoyose_domain::AuthConfig) -> Option<&str> {
     match auth {
         kotoyose_domain::AuthConfig::Subscription { config_dir, home } => {
             config_dir.as_deref().or(home.as_deref())
