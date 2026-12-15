@@ -198,6 +198,25 @@ pub(super) fn source_run(row: &InteractionRecord) -> Option<SourceRun> {
     serde_json::from_value(row.metadata.get("run_connection")?.clone()).ok()
 }
 
+/// 承諾がなければ渡せなかった渡す先の接続。承諾が要らなかった接続は含めない。
+fn consent_needed(config: &ConfigV2, target: &str, rows: &[InteractionRecord]) -> Vec<String> {
+    kotoyose_domain::handoff_connections(config, target)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|name| {
+            config.connections.get(name).is_some_and(|connection| {
+                rows.iter().any(|row| {
+                    !kotoyose_domain::handoff_connection_allows(
+                        connection,
+                        row.metadata["origin_hint"].as_str(),
+                        source_run(row).as_ref(),
+                    )
+                })
+            })
+        })
+        .collect()
+}
+
 /// Console が付けた、この 1 回の引き継ぎの承諾。
 pub(super) fn consent_of(selection: Option<&kotoyose_protocol::TurnSelection>) -> bool {
     selection.is_some_and(|selection| selection.allow_training_handoff)
@@ -621,7 +640,7 @@ pub(super) fn make_record(
             })
             .collect(),
         training_consent: if consent {
-            kotoyose_domain::handoff_connections(&execution.config, name).unwrap_or_default()
+            consent_needed(&execution.config, name, &history.rows)
         } else {
             Vec::new()
         },

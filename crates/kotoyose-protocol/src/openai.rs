@@ -229,7 +229,8 @@ pub struct TurnSelection {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub allow_training_workspace: bool,
     /// 学習に使われうる接続へ会話を引き継ぐ、その 1 回の同意。Console だけが付けられ、
-    /// `/v1` と委譲では常に false。サーバーは保存しない (使った turn に印だけ残す)。
+    /// `/v1` と委譲では常に false。要求のフラグ自体は保存しない。承諾が要った引き継ぎの記録だけが、
+    /// 承諾した渡す先の接続の一覧を持ち (その会話の以降のターン用)、使った turn に印を残す。
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub allow_training_handoff: bool,
 }

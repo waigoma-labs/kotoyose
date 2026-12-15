@@ -281,3 +281,66 @@ async fn a_consented_handoff_keeps_working_on_later_turns_for_that_target_only()
     // 承諾していない接続 (別の学習されうる接続) へ切り替えたターンは断る。
     assert_eq!(send(&app, next("nemo")).await.0, StatusCode::FORBIDDEN);
 }
+
+#[tokio::test]
+async fn consent_is_stored_only_for_connections_that_needed_it() {
+    let (state, app) = setup();
+    turn(&app, "nemo-src", "nemo").await;
+    // no_training の渡す先は承諾なしで通るので、承諾を送っても何も残さない。
+    let (status, out) = handoff(&app, "c-safe", "nemo-src", "safe", true).await;
+    assert_eq!(status, StatusCode::OK, "{out}");
+    let record = state
+        .sessions
+        .handoff("c-safe", "admin")
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(record.training_consent.is_empty());
+    // 承諾が要った接続だけを残す。
+    turn(&app, "other-src", "foreign").await;
+    let (status, out) = handoff(&app, "c-glm", "other-src", "glm", true).await;
+    assert_eq!(status, StatusCode::OK, "{out}");
+    let record = state
+        .sessions
+        .handoff("c-glm", "admin")
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(record.training_consent, vec!["nv-claude".to_owned()]);
+}
+
+#[tokio::test]
+async fn v1_chat_ignores_the_handoff_and_its_consent() {
+    let (state, app) = setup();
+    let (_, token) = state.api_keys.create("key", Some("caller")).await.unwrap();
+    turn(&app, "other-src", "foreign").await;
+    let body = json!({
+        "model": "glm", "selection": {"allow_training_handoff": true},
+        "handoff": {"source_session": "other-src"},
+        "messages": [{"role": "user", "content": "x"}],
+    });
+    let mut req = request("/v1/chat/completions", body, Some(&token), Some("v1-conv"));
+    req.headers_mut().remove("x-kotoyose-admin");
+    assert_eq!(send(&app, req).await.0, StatusCode::OK);
+    // 引き継ぎは行われず、承諾の印も残らない。
+    assert!(
+        state
+            .sessions
+            .handoff("v1-conv", "key")
+            .await
+            .unwrap()
+            .is_none()
+    );
+    let detail = state
+        .sessions
+        .get_session_detail("v1-conv", None, None, Some("key"))
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(
+        detail.interactions[0]
+            .metadata
+            .get("training_handoff_consent")
+            .is_none()
+    );
+}

@@ -213,6 +213,18 @@ pub fn handoff_connections(
     }
 }
 
+/// 承諾なしで、その行を渡す先の接続へ渡してよいか。
+pub fn handoff_connection_allows(
+    connection: &Connection,
+    origin_hint: Option<&str>,
+    run: Option<&SourceRun>,
+) -> bool {
+    let same_provider = run.is_some_and(|run| {
+        run.data_policy != DataPolicy::NoTraining && run.provider == provider_key(connection)
+    });
+    same_provider || connection.data_policy.can_send(origin_hint)
+}
+
 /// 対象 alias への履歴転送を検証する。combo を指す alias は、その場所で動かせる全候補の接続を検証する。
 /// origin 未指定・不明時は安全側に倒し、学習リスクのある接続を拒否する。
 pub fn check_handoff_data_policy(
@@ -239,10 +251,7 @@ pub fn check_handoff_row(
             .connections
             .get(&name)
             .ok_or_else(|| DomainError::NotFound("connection".into()))?;
-        let same_provider = run.is_some_and(|run| {
-            run.data_policy != DataPolicy::NoTraining && run.provider == provider_key(connection)
-        });
-        if !(consent || same_provider || connection.data_policy.can_send(origin_hint)) {
+        if !(consent || handoff_connection_allows(connection, origin_hint, run)) {
             return Err(DomainError::PolicyViolation(
                 "handoff requires no_training or explicitly public/personal origin".into(),
             ));
