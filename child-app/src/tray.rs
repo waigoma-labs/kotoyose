@@ -340,6 +340,7 @@ fn pump(
                             show_error(messages::open_error(problem));
                         }
                     }
+                    Event::Notice(Notice::Url(_)) => {}
                     Event::Notice(Notice::Error(message)) => {
                         show_error(messages::action_error(&message))
                     }
