@@ -464,6 +464,8 @@ async fn live_state(state: &AppState, id: &str, conn: &Connection, on: &Placemen
             subscription(conn, &binary(provider(conn))).await
         }
         AuthConfig::LocalLlm { .. } => json!({"auth":"ok","cli_version":null}),
+        // bridge は変換先の接続が状態を持つ。この接続自体は確認しない。
+        AuthConfig::Bridge { .. } => json!({"auth":"unknown","cli_version":null,"quota":[]}),
         AuthConfig::ApiKey {
             secret,
             env,

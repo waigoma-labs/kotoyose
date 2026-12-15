@@ -70,13 +70,47 @@ fn validate_api_keys(connection: &Connection) -> Result<(), DomainError> {
     }
     if !connection.env.is_empty() {
         if connection.driver != Driver::Claude
-            || !matches!(connection.auth, AuthConfig::ApiKey { .. })
+            || !matches!(
+                connection.auth,
+                AuthConfig::ApiKey { .. } | AuthConfig::Bridge { .. }
+            )
         {
             return Err(invalid(
-                "connection env requires the claude driver with api_key auth",
+                "connection env requires the claude driver with api_key or bridge auth",
             ));
         }
         presets::validate_claude_env(&connection.env).map_err(|reason| invalid(&reason))?;
+    }
+    Ok(())
+}
+
+/// bridge の接続の形と変換先を確かめる。エラーに値は含めない。
+fn validate_bridge(config: &ConfigV2, connection: &Connection) -> Result<(), DomainError> {
+    let AuthConfig::Bridge {
+        connection: target, ..
+    } = &connection.auth
+    else {
+        return Ok(());
+    };
+    if connection.driver != Driver::Claude {
+        return Err(invalid("bridge auth requires the claude driver"));
+    }
+    if matches!(connection.on, Placement::Child(_)) {
+        return Err(invalid("bridge auth cannot run on a child"));
+    }
+    let Some(target) = config.connections.get(target) else {
+        return Err(invalid("bridge target connection does not exist"));
+    };
+    if target.driver != Driver::Openai {
+        return Err(invalid("bridge target must use the openai driver"));
+    }
+    if !matches!(
+        target.auth,
+        AuthConfig::ApiKey { .. } | AuthConfig::LocalLlm { .. }
+    ) {
+        return Err(invalid(
+            "bridge target must use api_key or local_llm auth and cannot be a bridge",
+        ));
     }
     Ok(())
 }
@@ -139,6 +173,7 @@ pub(crate) fn validate(config: &ConfigV2) -> Result<(), DomainError> {
             return Err(invalid("local_llm requires base_url"));
         }
         validate_api_keys(connection)?;
+        validate_bridge(config, connection)?;
     }
     for (name, alias) in &config.aliases {
         if config.pools.contains_key(name) {
@@ -546,6 +581,9 @@ fn validate_combo_candidate(config: &ConfigV2, candidate: &ComboCandidate) -> Re
                 .get(name)
                 .ok_or_else(|| format!("unknown connection {name:?}"))?;
             if let Some(key) = key {
+                if matches!(connection.auth, AuthConfig::Bridge { .. }) {
+                    return Err(format!("bridge connection {name:?} cannot name a key"));
+                }
                 let AuthConfig::ApiKey {
                     keys: Some(keys), ..
                 } = &connection.auth
