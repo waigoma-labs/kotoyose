@@ -38,6 +38,8 @@ fn bare(approval: TurnApproval, approvals: Option<Arc<TurnApprovals>>) -> TurnRe
         read_only_mounts: Vec::new(),
         rate_limits: None,
         claude_tools: None,
+        claude_config_dir: None,
+        session_restarted: Default::default(),
     }
 }
 

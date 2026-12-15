@@ -9,6 +9,7 @@ use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashMap};
 
 /// Claude stream-json CLI。テスト時は binary を差し替えられる。
+#[derive(Clone)]
 pub struct ClaudeDriver {
     pub binary: String,
     pub auth: AuthConfig,
@@ -29,11 +30,14 @@ impl ClaudeDriver {
         self.env = env;
         self
     }
-}
-#[async_trait]
-impl AgentDriver for ClaudeDriver {
-    async fn run_turn(&self, req: TurnRequest) -> Result<TurnStream, RuntimeError> {
-        let input = prompt(&req)?;
+
+    /// 起動コマンドを作る。`resume` が false なら再開・分岐の指定を外す (再開失敗のやり直し用)。
+    pub(super) fn command(
+        &self,
+        req: &TurnRequest,
+        resume: bool,
+        mcp: Option<&tempfile::NamedTempFile>,
+    ) -> Result<tokio::process::Command, RuntimeError> {
         let mut args = vec![
             "--output-format".into(),
             "stream-json".into(),
@@ -46,7 +50,7 @@ impl AgentDriver for ClaudeDriver {
             "--model".into(),
             req.model.clone(),
         ];
-        if let Some(fork) = &req.fork_from {
+        if resume && let Some(fork) = &req.fork_from {
             args.extend([
                 "--resume".into(),
                 fork.session_id.clone(),
@@ -54,7 +58,7 @@ impl AgentDriver for ClaudeDriver {
                 fork.at.clone(),
                 "--fork-session".into(),
             ]);
-        } else if let Some(id) = &req.resume_session_id {
+        } else if resume && let Some(id) = &req.resume_session_id {
             args.extend(["--resume".into(), id.clone()]);
         }
         if let Some(effort) = &req.reasoning_effort {
@@ -67,20 +71,26 @@ impl AgentDriver for ClaudeDriver {
         if let Some(tools) = req.claude_tools.as_ref().filter(|tools| !tools.is_empty()) {
             args.extend(["--tools".into(), tools.join(",")]);
         }
-        let mcp = if !req.mcps.is_empty() {
-            let mut file = tempfile::NamedTempFile::new()?;
-            serde_json::to_writer(&mut file, &json!({"mcpServers":req.mcps}))?;
+        if mcp.is_some() {
             args.extend([
                 "--mcp-config".into(),
                 if req.isolated {
                     "/run/kotoyose/mcp-config.json".into()
                 } else {
-                    file.path().to_string_lossy().into()
+                    mcp.map_or_else(String::new, |file| file.path().to_string_lossy().into())
                 },
             ]);
-            Some(file)
-        } else {
-            None
+        }
+        let auth_dir = isolation::auth_directory(&self.auth);
+        let session_dir = req
+            .claude_config_dir
+            .as_deref()
+            .filter(|_| auth_dir.is_none());
+        let home_dir = match session_dir {
+            Some(dir) => Some(dir.to_str().ok_or_else(|| {
+                RuntimeError::IsolationError("session directory is not valid UTF-8".into())
+            })?),
+            None => auth_dir,
         };
         let mut cmd = if req.isolated {
             isolation::isolated_command_with_mounts(
@@ -88,16 +98,15 @@ impl AgentDriver for ClaudeDriver {
                 &args,
                 req.cwd.as_deref(),
                 req.approval.ceiling(),
-                isolation::auth_directory(&self.auth),
-                &mcp.as_ref()
+                home_dir,
+                &mcp.into_iter()
                     .map(|file| {
                         (
                             file.path(),
                             std::path::Path::new("/run/kotoyose/mcp-config.json"),
                         )
                     })
-                    .into_iter()
-                    .chain(mounts(&req))
+                    .chain(mounts(req))
                     .collect::<Vec<_>>(),
             )?
         } else {
@@ -138,166 +147,63 @@ impl AgentDriver for ClaudeDriver {
             }
             _ => return Err(RuntimeError::AuthenticationFailed),
         }
-        let mut process = JsonProcess::spawn(cmd)?;
+        // 認証ディレクトリを持たない接続では、会話ごとの永続ディレクトリを設定の置き場にする。
+        if let Some(dir) = session_dir {
+            cmd.env("CLAUDE_CONFIG_DIR", dir);
+        }
+        Ok(cmd)
+    }
+}
+
+#[async_trait]
+impl AgentDriver for ClaudeDriver {
+    async fn run_turn(&self, req: TurnRequest) -> Result<TurnStream, RuntimeError> {
+        let input = prompt(&req)?;
+        let mcp = if req.mcps.is_empty() {
+            None
+        } else {
+            let mut file = tempfile::NamedTempFile::new()?;
+            serde_json::to_writer(&mut file, &json!({"mcpServers":req.mcps}))?;
+            Some(file)
+        };
+        let mut process = JsonProcess::spawn(self.command(&req, true, mcp.as_ref())?)?;
+        let driver = self.clone();
         let (tx, rx) = tokio::sync::mpsc::channel(64);
         tokio::spawn(async move {
-            let _mcp = mcp;
+            // 隔離した会話の再開だけ、保存済みセッションが無いときに再開なしで 1 回やり直す。
+            let can_restart = req.claude_config_dir.is_some()
+                && req.fork_from.is_none()
+                && req.resume_session_id.is_some();
+            let mut probe = StartupProbe::default();
             let work = async {
-                process.send(json!({"type":"control_request","request_id":"init","request":{"subtype":"initialize","hooks":{}}})).await?;
+                let mut resume = req.resume_session_id.clone();
                 loop {
-                    let v = process.read().await?;
-                    if v["type"] == "control_response" && v["response"]["request_id"] == "init" {
-                        if v["response"]["subtype"] != "success" {
-                            return Err(RuntimeError::ProtocolError(
-                                "Claude initialize rejected".into(),
-                            ));
-                        }
-                        break;
+                    let outcome = converse(
+                        &mut process,
+                        &req,
+                        &tx,
+                        &input,
+                        resume.as_deref(),
+                        &mut probe,
+                    )
+                    .await;
+                    let Err(error) = outcome else {
+                        return outcome;
+                    };
+                    if !(can_restart
+                        && resume.is_some()
+                        && !probe.output
+                        && (probe.resume_missing || process.resume_target_missing().await))
+                    {
+                        return Err(error);
                     }
-                }
-                process.send(json!({"type":"user","message":{"role":"user","content":input},"parent_tool_use_id":null,"session_id":req.resume_session_id.clone().unwrap_or_default()})).await?;
-                let mut session = req.resume_session_id.clone();
-                let mut text_streams = ClaudeTextStreams::default();
-                let mut thinking_streamed = false;
-                let mut tools = HashMap::new();
-                let mut latest_context_tokens = None;
-                let mut turn_reference = None;
-                loop {
-                    let v = process.read().await?;
-                    if let Some(id) = v["session_id"].as_str() {
-                        session = Some(id.into());
-                    }
-                    match v["type"].as_str() {
-                        Some("control_request") => {
-                            let r = &v["request"];
-                            if r["subtype"] != "can_use_tool" {
-                                process.send(json!({"type":"control_response","response":{"subtype":"error","request_id":v["request_id"],"error":"Unsupported control request"}})).await?;
-                                continue;
-                            }
-                            let allowed = if r["subtype"] == "can_use_tool" {
-                                let name = text(r, "tool_name");
-                                claude_permission(&req, &tx, &text(r, "tool_use_id"), &name).await?
-                            } else {
-                                false
-                            };
-                            let result = if allowed {
-                                json!({"behavior":"allow","updatedInput":r["input"]})
-                            } else {
-                                json!({"behavior":"deny","message":"Permission denied"})
-                            };
-                            process.send(json!({"type":"control_response","response":{"subtype":"success","request_id":v["request_id"],"response":result}})).await?;
-                        }
-                        Some("stream_event") => {
-                            let e = &v["event"];
-                            let parent = v["parent_tool_use_id"].as_str();
-                            if e["type"] == "message_start" {
-                                text_streams.start(parent, e["message"]["id"].as_str());
-                            } else if e["type"] == "message_stop" {
-                                text_streams.stop(parent);
-                            } else if e["type"] == "content_block_start" {
-                                text_streams.block_start(
-                                    parent,
-                                    e["index"].as_u64(),
-                                    &e["content_block"],
-                                );
-                            } else if e["type"] == "content_block_delta" {
-                                let delta = &e["delta"];
-                                let event = match delta["type"].as_str() {
-                                    Some("text_delta") => Some(TurnEvent::TextDelta {
-                                        text: text(delta, "text"),
-                                        block: text_streams.delta(parent, e["index"].as_u64()),
-                                    }),
-                                    Some("thinking_delta") => {
-                                        thinking_streamed = true;
-                                        Some(TurnEvent::ThinkingDelta {
-                                            text: text(delta, "thinking"),
-                                        })
-                                    }
-                                    _ => None,
-                                };
-                                if let Some(e) = event {
-                                    tx.send(e).await.map_err(|_| RuntimeError::Cancelled)?;
-                                }
-                            }
-                        }
-                        Some("assistant" | "user") => {
-                            if v["type"] == "assistant"
-                                && let Some(error) = assistant_auth_error(&v)
-                            {
-                                return Err(error);
-                            }
-                            if v["type"] == "assistant" && v["parent_tool_use_id"].is_null() {
-                                turn_reference = v["uuid"].as_str().map(str::to_owned);
-                            }
-                            if let Some(tokens) = assistant_context_tokens(&v) {
-                                latest_context_tokens = Some(tokens);
-                            }
-                            if let Some(blocks) = v["message"]["content"].as_array() {
-                                let is_assistant = v["type"] == "assistant";
-                                let message =
-                                    is_assistant.then(|| v["message"]["id"].as_str()).flatten();
-                                let parent = v["parent_tool_use_id"].as_str();
-                                for (index, block) in blocks.iter().enumerate() {
-                                    let block_id = if block["type"] == "text" {
-                                        if !is_assistant {
-                                            continue;
-                                        }
-                                        match text_streams.summary(
-                                            parent,
-                                            message,
-                                            (blocks.len() > 1).then_some(index as u64),
-                                        ) {
-                                            TextSummary::Streamed => continue,
-                                            TextSummary::Fallback(id) => id,
-                                        }
-                                    } else {
-                                        None
-                                    };
-                                    emit_block(&tx, block, block_id, thinking_streamed, &mut tools)
-                                        .await?;
-                                }
-                            }
-                        }
-                        Some("error") => return Err(RuntimeError::classify_provider(&v)),
-                        Some("result") => {
-                            if v["is_error"] == true {
-                                return Err(RuntimeError::classify_provider(&v));
-                            }
-                            if v["usage"].is_object() {
-                                let mut e = usage(&v["usage"]);
-                                if let TurnEvent::Usage {
-                                    cost_usd,
-                                    context_tokens,
-                                    context_window,
-                                    ..
-                                } = &mut e
-                                {
-                                    *cost_usd = v["total_cost_usd"].as_f64();
-                                    *context_tokens = latest_context_tokens;
-                                    *context_window = result_context_window(&v, &req.model);
-                                }
-                                let _ = tx.send(e).await;
-                            }
-                            if let Some(fork) = &req.fork_from
-                                && session.as_ref().is_none_or(|id| id == &fork.session_id)
-                            {
-                                return Err(RuntimeError::ProtocolError(
-                                    "missing forked session id".into(),
-                                ));
-                            }
-                            if let Some(reference) = turn_reference {
-                                let _ = req.turn_reference.set(reference);
-                            }
-                            tx.send(TurnEvent::Done {
-                                runtime_session_id: session,
-                                finish_reason: "stop".into(),
-                            })
-                            .await
-                            .map_err(|_| RuntimeError::Cancelled)?;
-                            return Ok(());
-                        }
-                        _ => {}
-                    }
+                    tracing::warn!("saved Claude session not found; restarting without resume");
+                    process.close().await;
+                    process = JsonProcess::spawn(driver.command(&req, false, mcp.as_ref())?)?;
+                    req.session_restarted
+                        .store(true, std::sync::atomic::Ordering::SeqCst);
+                    resume = None;
+                    probe = StartupProbe::default();
                 }
             };
             let result = tokio::select! {_=tx.closed()=>Err(RuntimeError::Cancelled),r=super::run_with_turn_deadline(work,std::time::Duration::from_secs(req.timeout_seconds),req.approvals.as_deref())=>r.flatten()};
@@ -313,6 +219,196 @@ impl AgentDriver for ClaudeDriver {
             process.close().await;
         });
         Ok(Box::pin(tokio_stream::wrappers::ReceiverStream::new(rx)))
+    }
+}
+
+/// 起動直後の失敗の見分けに使う、1 回の実行で見えたことの記録。
+#[derive(Default)]
+struct StartupProbe {
+    /// モデルの出力 (stream / assistant / user / result) を 1 件でも受け取った。
+    output: bool,
+    /// `startup_failure_reason: resume_target_not_found` を受け取った。
+    resume_missing: bool,
+}
+
+impl StartupProbe {
+    fn note(&mut self, message: &Value) {
+        // 理由は応答の直下、`response`、その中の `response` のいずれかに付き得る。
+        let reason = |value: &Value| value["startup_failure_reason"] == "resume_target_not_found";
+        if reason(message)
+            || reason(&message["response"])
+            || reason(&message["response"]["response"])
+        {
+            self.resume_missing = true;
+        } else if matches!(
+            message["type"].as_str(),
+            Some("stream_event" | "assistant" | "user" | "result")
+        ) {
+            self.output = true;
+        }
+    }
+}
+
+/// 初期化から turn の完了までを 1 本の接続で進める。
+async fn converse(
+    process: &mut JsonProcess,
+    req: &TurnRequest,
+    tx: &tokio::sync::mpsc::Sender<TurnEvent>,
+    input: &str,
+    resume: Option<&str>,
+    probe: &mut StartupProbe,
+) -> Result<(), RuntimeError> {
+    process.send(json!({"type":"control_request","request_id":"init","request":{"subtype":"initialize","hooks":{}}})).await?;
+    loop {
+        let v = process.read().await?;
+        probe.note(&v);
+        if v["type"] == "control_response" && v["response"]["request_id"] == "init" {
+            if v["response"]["subtype"] != "success" {
+                return Err(RuntimeError::ProtocolError(
+                    "Claude initialize rejected".into(),
+                ));
+            }
+            break;
+        }
+    }
+    process.send(json!({"type":"user","message":{"role":"user","content":input},"parent_tool_use_id":null,"session_id":resume.unwrap_or_default()})).await?;
+    let mut session = resume.map(str::to_owned);
+    let mut text_streams = ClaudeTextStreams::default();
+    let mut thinking_streamed = false;
+    let mut tools = HashMap::new();
+    let mut latest_context_tokens = None;
+    let mut turn_reference = None;
+    loop {
+        let v = process.read().await?;
+        probe.note(&v);
+        if let Some(id) = v["session_id"].as_str() {
+            session = Some(id.into());
+        }
+        match v["type"].as_str() {
+            Some("control_request") => {
+                let r = &v["request"];
+                if r["subtype"] != "can_use_tool" {
+                    process.send(json!({"type":"control_response","response":{"subtype":"error","request_id":v["request_id"],"error":"Unsupported control request"}})).await?;
+                    continue;
+                }
+                let allowed = if r["subtype"] == "can_use_tool" {
+                    let name = text(r, "tool_name");
+                    claude_permission(req, tx, &text(r, "tool_use_id"), &name).await?
+                } else {
+                    false
+                };
+                let result = if allowed {
+                    json!({"behavior":"allow","updatedInput":r["input"]})
+                } else {
+                    json!({"behavior":"deny","message":"Permission denied"})
+                };
+                process.send(json!({"type":"control_response","response":{"subtype":"success","request_id":v["request_id"],"response":result}})).await?;
+            }
+            Some("stream_event") => {
+                let e = &v["event"];
+                let parent = v["parent_tool_use_id"].as_str();
+                if e["type"] == "message_start" {
+                    text_streams.start(parent, e["message"]["id"].as_str());
+                } else if e["type"] == "message_stop" {
+                    text_streams.stop(parent);
+                } else if e["type"] == "content_block_start" {
+                    text_streams.block_start(parent, e["index"].as_u64(), &e["content_block"]);
+                } else if e["type"] == "content_block_delta" {
+                    let delta = &e["delta"];
+                    let event = match delta["type"].as_str() {
+                        Some("text_delta") => Some(TurnEvent::TextDelta {
+                            text: text(delta, "text"),
+                            block: text_streams.delta(parent, e["index"].as_u64()),
+                        }),
+                        Some("thinking_delta") => {
+                            thinking_streamed = true;
+                            Some(TurnEvent::ThinkingDelta {
+                                text: text(delta, "thinking"),
+                            })
+                        }
+                        _ => None,
+                    };
+                    if let Some(e) = event {
+                        tx.send(e).await.map_err(|_| RuntimeError::Cancelled)?;
+                    }
+                }
+            }
+            Some("assistant" | "user") => {
+                if v["type"] == "assistant"
+                    && let Some(error) = assistant_auth_error(&v)
+                {
+                    return Err(error);
+                }
+                if v["type"] == "assistant" && v["parent_tool_use_id"].is_null() {
+                    turn_reference = v["uuid"].as_str().map(str::to_owned);
+                }
+                if let Some(tokens) = assistant_context_tokens(&v) {
+                    latest_context_tokens = Some(tokens);
+                }
+                if let Some(blocks) = v["message"]["content"].as_array() {
+                    let is_assistant = v["type"] == "assistant";
+                    let message = is_assistant.then(|| v["message"]["id"].as_str()).flatten();
+                    let parent = v["parent_tool_use_id"].as_str();
+                    for (index, block) in blocks.iter().enumerate() {
+                        let block_id = if block["type"] == "text" {
+                            if !is_assistant {
+                                continue;
+                            }
+                            match text_streams.summary(
+                                parent,
+                                message,
+                                (blocks.len() > 1).then_some(index as u64),
+                            ) {
+                                TextSummary::Streamed => continue,
+                                TextSummary::Fallback(id) => id,
+                            }
+                        } else {
+                            None
+                        };
+                        emit_block(tx, block, block_id, thinking_streamed, &mut tools).await?;
+                    }
+                }
+            }
+            Some("error") => return Err(RuntimeError::classify_provider(&v)),
+            Some("result") => {
+                if v["is_error"] == true {
+                    return Err(RuntimeError::classify_provider(&v));
+                }
+                if v["usage"].is_object() {
+                    let mut e = usage(&v["usage"]);
+                    if let TurnEvent::Usage {
+                        cost_usd,
+                        context_tokens,
+                        context_window,
+                        ..
+                    } = &mut e
+                    {
+                        *cost_usd = v["total_cost_usd"].as_f64();
+                        *context_tokens = latest_context_tokens;
+                        *context_window = result_context_window(&v, &req.model);
+                    }
+                    let _ = tx.send(e).await;
+                }
+                if let Some(fork) = &req.fork_from
+                    && session.as_ref().is_none_or(|id| id == &fork.session_id)
+                {
+                    return Err(RuntimeError::ProtocolError(
+                        "missing forked session id".into(),
+                    ));
+                }
+                if let Some(reference) = turn_reference {
+                    let _ = req.turn_reference.set(reference);
+                }
+                tx.send(TurnEvent::Done {
+                    runtime_session_id: session,
+                    finish_reason: "stop".into(),
+                })
+                .await
+                .map_err(|_| RuntimeError::Cancelled)?;
+                return Ok(());
+            }
+            _ => {}
+        }
     }
 }
 #[derive(Default)]

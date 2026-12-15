@@ -457,6 +457,8 @@ pub(super) async fn prepare_candidate(
             .then(|| crate::key_usage::key_sink(state, connection, &alias.connection, key))
             .flatten(),
         claude_tools: connection.auth.bridge_tools(),
+        claude_config_dir: None,
+        session_restarted: Default::default(),
     };
     Ok(PreparedCandidate {
         request: req,
