@@ -86,19 +86,14 @@ impl ClaudeDriver {
             .claude_config_dir
             .as_deref()
             .filter(|_| auth_dir.is_none());
-        let home_dir = match session_dir {
-            Some(dir) => Some(dir.to_str().ok_or_else(|| {
-                RuntimeError::IsolationError("session directory is not valid UTF-8".into())
-            })?),
-            None => auth_dir,
-        };
+        let projects = session_dir.map(crate::session_store::projects_dir);
         let mut cmd = if req.isolated {
-            isolation::isolated_command_with_mounts(
+            isolation::isolated_command_with_session(
                 &self.binary,
                 &args,
                 req.cwd.as_deref(),
                 req.approval.ceiling(),
-                home_dir,
+                auth_dir,
                 &mcp.into_iter()
                     .map(|file| {
                         (
@@ -108,6 +103,7 @@ impl ClaudeDriver {
                     })
                     .chain(mounts(req))
                     .collect::<Vec<_>>(),
+                projects.as_deref(),
             )?
         } else {
             isolation::command(&self.binary, &args, req.cwd.as_deref())
@@ -147,9 +143,18 @@ impl ClaudeDriver {
             }
             _ => return Err(RuntimeError::AuthenticationFailed),
         }
-        // 認証ディレクトリを持たない接続では、会話ごとの永続ディレクトリを設定の置き場にする。
+        // 認証ディレクトリを持たない接続は、設定を実行ごとに空の tmpfs に置き、会話の transcript
+        // (`projects/`) だけを永続させる。モデルが書いた設定や hook を次の実行へ持ち込まない。
+        // 隔離しない実行 (テストのみ) では会話ディレクトリをそのまま設定の置き場にする。
         if let Some(dir) = session_dir {
-            cmd.env("CLAUDE_CONFIG_DIR", dir);
+            cmd.env(
+                "CLAUDE_CONFIG_DIR",
+                if req.isolated {
+                    std::path::Path::new(isolation::SESSION_CONFIG_DIR)
+                } else {
+                    dir
+                },
+            );
         }
         Ok(cmd)
     }

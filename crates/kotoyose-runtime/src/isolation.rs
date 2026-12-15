@@ -120,9 +120,35 @@ pub fn isolated_command_with_mounts(
     home_dir: Option<&str>,
     extra_ro_files: &[(&Path, &Path)],
 ) -> Result<Command, RuntimeError> {
+    isolated_command_with_session(binary, args, cwd, surface, home_dir, extra_ro_files, None)
+}
+
+/// sandbox 内の Claude Code の設定ディレクトリ。tmpfs 上にあり、実行ごとに空から始まる。
+pub const SESSION_CONFIG_DIR: &str = "/tmp/kotoyose-claude-config";
+
+/// `isolated_command_with_mounts` に加え、`session_projects` (会話の transcript の置き場) だけを
+/// `SESSION_CONFIG_DIR/projects` へ書込可能で公開する。設定・hook・命令ファイルなど他のものは持ち込まない。
+/// `session_projects` は symlink でない実在のディレクトリで、資格情報や Kotoyose の状態を含まない場所に限る。
+pub fn isolated_command_with_session(
+    binary: &str,
+    args: &[String],
+    cwd: Option<&str>,
+    surface: kotoyose_domain::Surface,
+    home_dir: Option<&str>,
+    extra_ro_files: &[(&Path, &Path)],
+    session_projects: Option<&Path>,
+) -> Result<Command, RuntimeError> {
     #[cfg(not(target_os = "linux"))]
     {
-        let _ = (binary, args, cwd, surface, home_dir, extra_ro_files);
+        let _ = (
+            binary,
+            args,
+            cwd,
+            surface,
+            home_dir,
+            extra_ro_files,
+            session_projects,
+        );
         Err(RuntimeError::IsolationError(
             "bwrap isolation is only supported on Linux".into(),
         ))
@@ -259,6 +285,18 @@ pub fn isolated_command_with_mounts(
                 cmd.arg("--dir").arg(parent);
             }
             cmd.arg("--bind").arg(source).arg(destination);
+        }
+        if let Some(projects) = session_projects {
+            let real = std::fs::symlink_metadata(projects)
+                .is_ok_and(|m| m.is_dir() && !m.file_type().is_symlink());
+            if !real || !safe_writable_directory(projects) {
+                return Err(RuntimeError::IsolationError(
+                    "unsafe session directory".into(),
+                ));
+            }
+            cmd.arg("--bind")
+                .arg(projects)
+                .arg(Path::new(SESSION_CONFIG_DIR).join("projects"));
         }
         // ~/.local/bin のランチャーは自身の位置を基準に import する場合がある。
         // ただし途中に symlink のディレクトリを挟むと (例: Codex の

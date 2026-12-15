@@ -65,27 +65,36 @@ fn config_env(cmd: &tokio::process::Command) -> Option<String> {
 }
 
 #[test]
-fn session_dir_is_the_only_writable_mount_and_the_config_dir() {
+fn only_the_projects_directory_is_bound_and_the_config_dir_is_fresh() {
     if !isolation::bwrap_available() {
         return;
     }
     let base = tempfile::tempdir().unwrap();
     let dir = crate::session_store::config_dir(base.path(), "conv", "owner").unwrap();
+    // モデルが置いた設定や hook は、次の実行へ持ち込まれない。
+    std::fs::write(dir.join("settings.json"), "{}").unwrap();
+    std::fs::write(dir.join("CLAUDE.md"), "x").unwrap();
     let cmd = driver(api_key())
         .command(&request(Some(&dir)), true, None)
         .unwrap();
     let args = args(&cmd);
-    let path = dir.to_string_lossy();
+    let projects = dir.join("projects").to_string_lossy().into_owned();
+    let target = format!("{}/projects", isolation::SESSION_CONFIG_DIR);
     assert!(
         args.windows(3)
-            .any(|a| a[0] == "--bind" && a[1] == path && a[2] == path),
+            .any(|a| a[0] == "--bind" && a[1] == projects && a[2] == target),
         "{args:?}"
     );
-    // 書込可能な bind は会話ディレクトリだけ (cwd なし)。他の会話や ~/.claude は見えない。
+    // 書込可能な bind は projects だけ (cwd なし)。置き場の他のファイルや ~/.claude は見えない。
     assert_eq!(args.iter().filter(|a| *a == "--bind").count(), 1);
+    assert!(!args.iter().any(|a| a == &dir.to_string_lossy()));
+    assert!(!args.iter().any(|a| a.contains("settings.json")));
     assert!(!args.iter().any(|a| a.contains(".claude")));
     assert!(!args.iter().any(|a| a == &base.path().to_string_lossy()));
-    assert_eq!(config_env(&cmd).as_deref(), Some(&*path));
+    assert_eq!(
+        config_env(&cmd).as_deref(),
+        Some(isolation::SESSION_CONFIG_DIR)
+    );
 }
 
 #[test]
@@ -94,15 +103,28 @@ fn unsafe_session_dir_is_refused() {
         return;
     }
     let base = tempfile::tempdir().unwrap();
-    std::fs::write(base.path().join("master.key"), "k").unwrap();
+    // projects が無い・symlink・資格情報を含む場所はどれも拒否する。
+    let bare = base.path().join("bare");
+    std::fs::create_dir(&bare).unwrap();
     assert!(
         driver(api_key())
-            .command(&request(Some(base.path())), true, None)
+            .command(&request(Some(&bare)), true, None)
             .is_err()
     );
+    let linked = base.path().join("linked");
+    std::fs::create_dir(&linked).unwrap();
+    std::os::unix::fs::symlink(base.path(), linked.join("projects")).unwrap();
     assert!(
         driver(api_key())
-            .command(&request(Some(&base.path().join("missing"))), true, None)
+            .command(&request(Some(&linked)), true, None)
+            .is_err()
+    );
+    let keyed = base.path().join("keyed");
+    std::fs::create_dir_all(keyed.join("projects")).unwrap();
+    std::fs::write(keyed.join("projects/master.key"), "k").unwrap();
+    assert!(
+        driver(api_key())
+            .command(&request(Some(&keyed)), true, None)
             .is_err()
     );
 }

@@ -137,15 +137,16 @@ async fn consecutive_turns_share_one_directory_and_the_second_resumes() {
     let (_state, fake, app) = setup(sessions.path());
     assert_eq!(turn(&app, "open", "c1", json!({})).await, StatusCode::OK);
     assert_eq!(turn(&app, "open", "c1", json!({})).await, StatusCode::OK);
-    let requests = fake.0.lock().unwrap();
-    assert_eq!(requests.len(), 2, "the fake CLI refused to resume");
-    let dir = requests[0].claude_config_dir.clone().expect("directory");
-    assert!(dir.starts_with(sessions.path()) && dir.is_dir());
-    assert_eq!(requests[1].claude_config_dir.as_ref(), Some(&dir));
-    assert!(requests.iter().all(|req| req.isolated));
-    assert_eq!(requests[1].resume_session_id.as_deref(), Some("sess-1"));
+    {
+        let requests = fake.0.lock().unwrap();
+        assert_eq!(requests.len(), 2, "the fake CLI refused to resume");
+        let dir = requests[0].claude_config_dir.clone().expect("directory");
+        assert!(dir.starts_with(sessions.path()) && dir.is_dir());
+        assert_eq!(requests[1].claude_config_dir.as_ref(), Some(&dir));
+        assert!(requests.iter().all(|req| req.isolated));
+        assert_eq!(requests[1].resume_session_id.as_deref(), Some("sess-1"));
+    }
     // 別の会話は別のディレクトリで、前の会話のセッションは見えない。
-    drop(requests);
     assert_eq!(turn(&app, "open", "c2", json!({})).await, StatusCode::OK);
     let others = dirs(&fake);
     assert_ne!(others[2], others[0]);

@@ -377,10 +377,39 @@ pub(super) async fn prepare_candidate(
     // 用意できなければ従来どおり (置き場なし) で動かす。
     let claude_config_dir = if crate::claude_sessions::needed(connection, isolated, on_child) {
         let base = state.claude_sessions_dir.clone();
+        // 分岐元は、この分岐で許可して記録した会話・owner だけ。session id だけでは探さない。
+        let source = match &fork_from {
+            Some(fork) => state
+                .sessions
+                .handoff(conversation, owner)
+                .await
+                .ok()
+                .flatten()
+                .filter(|record| record.fork_from.as_ref() == Some(fork))
+                .map(|record| {
+                    (
+                        record.source_session,
+                        record
+                            .source_owner
+                            .unwrap_or_else(|| crate::ADMIN_OWNER.to_owned()),
+                    )
+                }),
+            None => None,
+        };
         let (owner, conversation, fork) =
             (owner.clone(), conversation.to_owned(), fork_from.clone());
         tokio::task::spawn_blocking(move || {
-            crate::claude_sessions::prepare(&base, &owner, &conversation, fork.as_ref())
+            let fork_source =
+                fork.as_ref()
+                    .zip(source.as_ref())
+                    .map(
+                        |(fork, (conversation, owner))| crate::claude_sessions::ForkSource {
+                            fork,
+                            conversation,
+                            owner,
+                        },
+                    );
+            crate::claude_sessions::prepare(&base, &owner, &conversation, fork_source)
         })
         .await
         .ok()
