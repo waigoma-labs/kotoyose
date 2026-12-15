@@ -40,8 +40,6 @@ struct ToolCall {
     args: String,
     /// ブロックへ流した長さ。
     emitted: usize,
-    /// ブロックを出し終えた (以後の断片は捨てる)。
-    closed: bool,
     started: bool,
 }
 
@@ -54,6 +52,9 @@ pub struct StreamTranslator {
     next_index: u64,
     tools: BTreeMap<u64, ToolCall>,
     has_tool_use: bool,
+    /// tool_use の開始後に来た reasoning / text。end() でまとめて出す。
+    held_thinking: String,
+    held_text: String,
     finish_reason: Option<String>,
     usage: Option<Value>,
     done: bool,
@@ -70,6 +71,8 @@ impl StreamTranslator {
             next_index: 0,
             tools: BTreeMap::new(),
             has_tool_use: false,
+            held_thinking: String::new(),
+            held_text: String::new(),
             finish_reason: None,
             usage: None,
             done: false,
@@ -114,17 +117,25 @@ impl StreamTranslator {
         let delta = &choice["delta"];
         for key in ["reasoning_content", "reasoning"] {
             if let Some(text) = delta[key].as_str().filter(|t| !t.is_empty()) {
+                if self.has_tool_use {
+                    self.held_thinking.push_str(text);
+                    continue;
+                }
                 self.switch_to(Open::Thinking, &mut out);
                 out.push(self.delta_event("thinking_delta", "thinking", text));
             }
         }
         if let Some(text) = delta["content"].as_str().filter(|t| !t.is_empty()) {
-            self.switch_to(Open::Text, &mut out);
-            out.push(self.delta_event("text_delta", "text", text));
+            if self.has_tool_use {
+                self.held_text.push_str(text);
+            } else {
+                self.switch_to(Open::Text, &mut out);
+                out.push(self.delta_event("text_delta", "text", text));
+            }
         }
         if let Some(calls) = delta["tool_calls"].as_array() {
-            for call in calls {
-                self.push_tool_fragment(call, &mut out);
+            for (position, call) in calls.iter().enumerate() {
+                self.push_tool_fragment(call, position as u64, &mut out);
             }
         }
         if let Some(reason) = choice["finish_reason"].as_str() {
@@ -152,6 +163,17 @@ impl StreamTranslator {
             .collect();
         for index in pending {
             self.switch_to(Open::Tool(index), &mut out);
+        }
+        // tool_use の後に来て溜めた reasoning / text を新しいブロックで出す
+        if !self.held_thinking.is_empty() {
+            self.switch_to(Open::Thinking, &mut out);
+            let text = std::mem::take(&mut self.held_thinking);
+            out.push(self.delta_event("thinking_delta", "thinking", &text));
+        }
+        if !self.held_text.is_empty() {
+            self.switch_to(Open::Text, &mut out);
+            let text = std::mem::take(&mut self.held_text);
+            out.push(self.delta_event("text_delta", "text", &text));
         }
         self.close_open(&mut out);
         let usage = anthropic_usage(self.usage.as_ref().unwrap_or(&Value::Null));
@@ -183,12 +205,9 @@ impl StreamTranslator {
         }]
     }
 
-    fn push_tool_fragment(&mut self, call: &Value, out: &mut Vec<SseEvent>) {
-        let index = call["index"].as_u64().unwrap_or(0);
+    fn push_tool_fragment(&mut self, call: &Value, position: u64, out: &mut Vec<SseEvent>) {
+        let index = call["index"].as_u64().unwrap_or(position);
         let tool = self.tools.entry(index).or_default();
-        if tool.closed {
-            return;
-        }
         if let Some(id) = call["id"].as_str().filter(|s| !s.is_empty()) {
             tool.id.get_or_insert_with(|| id.to_owned());
         }
@@ -249,12 +268,7 @@ impl StreamTranslator {
                 data: json!({"type": "content_block_delta", "index": index,
                     "delta": {"type": "signature_delta", "signature": THINKING_SIGNATURE}}),
             }),
-            Open::Tool(i) => {
-                if let Some(tool) = self.tools.get_mut(&i) {
-                    tool.closed = true;
-                }
-            }
-            Open::Text => {}
+            Open::Tool(_) | Open::Text => {}
         }
         out.push(SseEvent {
             event: "content_block_stop",
@@ -556,5 +570,92 @@ mod tests {
             .is_empty()
         );
         assert!(t.push(&delta(json!({"content":""}))).is_empty());
+    }
+
+    fn tcall(i: u64, id: Option<&str>, args: &str) -> Value {
+        let mut c = json!({"index":i,"function":{"arguments":args}});
+        if let Some(id) = id {
+            c["id"] = json!(id);
+            c["function"]["name"] = json!(format!("n{i}"));
+        }
+        delta(json!({"tool_calls":[c]}))
+    }
+    fn block_text(ev: &[SseEvent], field: &str, dtype: &str) -> String {
+        ev.iter()
+            .filter(|e| e.data["delta"]["type"] == dtype)
+            .map(|e| e.data["delta"][field].as_str().unwrap())
+            .collect()
+    }
+    fn contiguous(ev: &[SseEvent]) {
+        let starts: Vec<u64> = ev
+            .iter()
+            .filter(|e| e.event == "content_block_start")
+            .map(|e| e.data["index"].as_u64().unwrap())
+            .collect();
+        assert_eq!(starts, (0..starts.len() as u64).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn text_between_tool_fragments_keeps_arguments() {
+        let ev = run(&[
+            tcall(0, Some("a"), "{\"a\""),
+            delta(json!({"content":"hi"})),
+            tcall(0, None, ":1}"),
+            finish("tool_calls"),
+        ]);
+        assert_eq!(joined_json(&ev, 0), "{\"a\":1}");
+        assert_eq!(block_text(&ev, "text", "text_delta"), "hi");
+        let text_start = ev
+            .iter()
+            .find(|e| e.data["content_block"]["type"] == "text")
+            .unwrap();
+        assert_eq!(text_start.data["index"], 1);
+        contiguous(&ev);
+        assert_eq!(ev.last().unwrap().event, "message_stop");
+    }
+
+    #[test]
+    fn reasoning_between_tool_fragments_keeps_arguments() {
+        let ev = run(&[
+            tcall(0, Some("a"), "{\"a\""),
+            delta(json!({"reasoning_content":"why"})),
+            tcall(0, None, ":1}"),
+            finish("tool_calls"),
+        ]);
+        assert_eq!(joined_json(&ev, 0), "{\"a\":1}");
+        assert_eq!(block_text(&ev, "thinking", "thinking_delta"), "why");
+        assert_eq!(block_text(&ev, "signature", "signature_delta"), "kyb1");
+        contiguous(&ev);
+    }
+
+    #[test]
+    fn second_tool_starts_then_first_continues() {
+        let ev = run(&[
+            tcall(0, Some("a"), "{\"x\""),
+            tcall(1, Some("b"), "{\"y\""),
+            tcall(0, None, ":1}"),
+            tcall(1, None, ":2}"),
+            finish("tool_calls"),
+        ]);
+        assert_eq!(joined_json(&ev, 0), "{\"x\":1}");
+        assert_eq!(joined_json(&ev, 1), "{\"y\":2}");
+        contiguous(&ev);
+    }
+
+    #[test]
+    fn fragment_without_index_uses_array_position() {
+        let ev = run(&[
+            delta(json!({"tool_calls":[
+                {"id":"a","function":{"name":"f","arguments":"{}"}},
+                {"id":"b","function":{"name":"g","arguments":"{}"}}
+            ]})),
+            finish("tool_calls"),
+        ]);
+        assert_eq!(
+            ev.iter()
+                .filter(|e| e.event == "content_block_start")
+                .count(),
+            2
+        );
     }
 }
