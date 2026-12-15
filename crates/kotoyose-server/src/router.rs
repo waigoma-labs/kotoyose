@@ -175,6 +175,10 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/child/ws", get(children::websocket))
         .route("/admin/children", get(children::list))
         .route("/admin/children/enroll", post(children::enroll))
+        .route(
+            "/admin/children/enrollment",
+            get(children::enrollment_defaults),
+        )
         .route("/admin/children/{name}", delete(children::delete))
         .route(
             "/admin/children/{name}/home-folders",
