@@ -718,3 +718,40 @@ async fn query_string_is_ignored() {
     .await;
     assert_eq!(status, StatusCode::OK);
 }
+
+#[tokio::test]
+async fn ok_status_with_error_body_is_an_api_error() {
+    let b = bridge(&[], |_| {
+        Reply::Json(json!({"error": {"message": "quota exceeded for sk-solo"}}))
+    })
+    .await;
+    let (status, _, body) = post_messages(&b, false).await;
+    assert_eq!(status, StatusCode::BAD_GATEWAY);
+    let (kind, message) = error_of(&body);
+    assert_eq!(kind, "api_error");
+    assert!(message.contains("quota exceeded"), "{message}");
+    assert!(!message.contains("sk-solo"), "{message}");
+}
+
+#[tokio::test]
+async fn ok_status_without_choices_is_an_api_error() {
+    let b = bridge(&[], |_| Reply::Json(json!({"choices": []}))).await;
+    let (status, _, body) = post_messages(&b, false).await;
+    assert_eq!(status, StatusCode::BAD_GATEWAY);
+    let (kind, message) = error_of(&body);
+    assert_eq!(kind, "api_error");
+    assert_eq!(message, "upstream returned no choices");
+}
+
+#[tokio::test]
+async fn bearer_of_another_kind_does_not_shadow_the_api_key_header() {
+    let b = bridge(&[], |_| text_sse("ok")).await;
+    let request = call(
+        MESSAGES,
+        Some("kys_other"),
+        anthropic_body(true),
+        &[("x-api-key", b.token.as_str())],
+        local(),
+    );
+    assert_eq!(send(&b, request).await.0, StatusCode::OK);
+}

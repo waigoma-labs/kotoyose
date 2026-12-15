@@ -344,15 +344,31 @@ async fn respond(
             StreamTranslator::new(id, grant.model.clone(), secrets),
         );
     }
-    match tokio::time::timeout(STALL_LIMIT, response.json::<Value>()).await {
-        Ok(Ok(value)) => Json(to_anthropic_message(&value, &grant.model)).into_response(),
-        _ => error_response(
-            StatusCode::BAD_GATEWAY,
-            "api_error",
-            "invalid upstream response",
-            None,
-        ),
+    let value = match tokio::time::timeout(STALL_LIMIT, response.json::<Value>()).await {
+        Ok(Ok(value)) => value,
+        _ => {
+            return error_response(
+                StatusCode::BAD_GATEWAY,
+                "api_error",
+                "invalid upstream response",
+                None,
+            );
+        }
+    };
+    // 200 でも choices が無ければ、空の応答にせず失敗として返す。
+    if value["choices"][0].is_null() {
+        let message = match &value["error"] {
+            Value::Null => "upstream returned no choices".to_owned(),
+            error => {
+                let text = error["message"]
+                    .as_str()
+                    .map_or_else(|| error.to_string(), str::to_owned);
+                redact(&text, &secrets)
+            }
+        };
+        return error_response(StatusCode::BAD_GATEWAY, "api_error", &message, None);
     }
+    Json(to_anthropic_message(&value, &grant.model)).into_response()
 }
 
 fn client() -> &'static reqwest::Client {

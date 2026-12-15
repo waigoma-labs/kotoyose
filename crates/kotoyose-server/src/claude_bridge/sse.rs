@@ -99,10 +99,6 @@ pub(super) fn sse_response(
                 }
                 Some(Ok(more)) => buffer.extend_from_slice(&more),
             }
-            if buffer.len() > LINE_LIMIT {
-                yield Ok(bytes(translator.fail("api_error", "upstream line too large")));
-                return;
-            }
             while let Some(data) = next_data(&mut buffer) {
                 match data {
                     Data::Done => {
@@ -115,6 +111,11 @@ pub(super) fn sse_response(
                         return;
                     }
                 }
+            }
+            // 完結した行を処理した後の残りが、1 行として大きすぎないか。
+            if buffer.len() > LINE_LIMIT {
+                yield Ok(bytes(translator.fail("api_error", "upstream line too large")));
+                return;
             }
         }
     };
