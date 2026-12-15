@@ -460,6 +460,9 @@ pub fn valid_slug(name: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || b"-_.".contains(&c))
 }
 
+/// `settings.turn_timeout_seconds` を省略したときの turn 実行上限(秒)。2.5.5 までは 300 秒だった。
+pub const DEFAULT_TURN_TIMEOUT_SECONDS: u64 = 3600;
+
 const ENGINES_REPLACED: &str = "`engines` was replaced by `models` in 2.2: reference models as \"<provider>/<model>\" and put overrides under `models:`";
 
 impl ConfigV2 {
@@ -474,6 +477,23 @@ impl ConfigV2 {
                     .ok_or_else(|| {
                         DomainError::Validation(
                             "approval_timeout_seconds must be a positive integer".into(),
+                        )
+                    })
+            })
+            .transpose()
+    }
+
+    /// 正の整数で指定された turn 実行上限を秒で返す。省略時は None を返す。
+    pub fn turn_timeout_seconds(&self) -> Result<Option<u64>, DomainError> {
+        self.settings
+            .get("turn_timeout_seconds")
+            .map(|value| {
+                value
+                    .as_u64()
+                    .filter(|&seconds| seconds > 0)
+                    .ok_or_else(|| {
+                        DomainError::Validation(
+                            "turn_timeout_seconds must be a positive integer".into(),
                         )
                     })
             })
@@ -549,6 +569,7 @@ impl ConfigV2 {
 
     fn validated_config(mut config: Cow<'_, Self>) -> Result<Cow<'_, Self>, DomainError> {
         config.approval_timeout_seconds()?;
+        config.turn_timeout_seconds()?;
         config.try_skill_limits()?;
         config.try_sources_github_token_secret()?;
         if config

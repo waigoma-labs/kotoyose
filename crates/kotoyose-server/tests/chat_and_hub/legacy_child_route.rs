@@ -151,7 +151,7 @@ async fn child_turn_uses_legacy_route_declaration_and_windows_cwd() {
             let mut expected_preset = json!({
                 "route":"child", "on":"child:child", "bare":true,
                 "approval_timeout_seconds":if effort.is_some() { 321 } else { 1800 },
-                "timeout_seconds":if effort.is_some() { 120 } else { 300 },
+                "timeout_seconds":if effort.is_some() { 120 } else { 3600 },
                 "allow_cwd_override":true,"cwd_allowed_roots":["C:\\work"],"mcp_refs":[],
             });
             if driver != Driver::Claude {
