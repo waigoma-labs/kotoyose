@@ -105,13 +105,40 @@ pub enum AuthConfig {
     LocalLlm {
         base_url: String,
     },
+    /// Claude Code を、別の OpenAI 互換の接続 (`connection`) へ変換して動かす。キーは持たない。
+    Bridge {
+        connection: String,
+        /// Claude Code に許すツール。省略は既定の 6 個、空配列は絞らない。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        tools: Option<Vec<String>>,
+    },
 }
+
+/// bridge の接続で `tools` を省略したときに Claude Code へ許すツール。
+pub const DEFAULT_BRIDGE_TOOLS: [&str; 6] = ["Read", "Edit", "Write", "Bash", "Glob", "Grep"];
 
 impl AuthConfig {
     /// 学習に使われうる接続へ作業フォルダを渡す同意を受け付ける認証か。
-    /// 隔離実行が認証ディレクトリを束ねる購読は受け付けない (API キーは束ねない)。
+    /// 隔離実行が認証ディレクトリを束ねる購読は受け付けない (API キーと bridge は束ねない)。
     pub fn allows_training_workspace(&self) -> bool {
-        matches!(self, Self::ApiKey { .. })
+        matches!(self, Self::ApiKey { .. } | Self::Bridge { .. })
+    }
+
+    /// bridge の許可ツール。省略は既定、空配列は絞らない (None)。bridge 以外は None。
+    pub fn bridge_tools(&self) -> Option<Vec<String>> {
+        let Self::Bridge { tools, .. } = self else {
+            return None;
+        };
+        match tools {
+            None => Some(
+                DEFAULT_BRIDGE_TOOLS
+                    .iter()
+                    .map(|t| (*t).to_string())
+                    .collect(),
+            ),
+            Some(list) if list.is_empty() => None,
+            Some(list) => Some(list.clone()),
+        }
     }
 }
 
@@ -145,6 +172,7 @@ pub enum AuthKind {
     Subscription,
     ApiKey,
     Other,
+    Bridge,
 }
 
 impl AuthConfig {
@@ -153,6 +181,7 @@ impl AuthConfig {
             Self::Subscription { .. } => AuthKind::Subscription,
             Self::ApiKey { .. } => AuthKind::ApiKey,
             Self::LocalLlm { .. } => AuthKind::Other,
+            Self::Bridge { .. } => AuthKind::Bridge,
         }
     }
 
@@ -493,10 +522,42 @@ impl ConfigV2 {
         Self::validated_config(Cow::Borrowed(self)).map(|_| ())
     }
 
+    /// bridge の provider / data_policy を変換先から写す。変換先が無い・bridge の連鎖は
+    /// 触らず、検証が断る。
+    fn inherit_bridge_fields(&mut self) {
+        let copies: Vec<(String, Option<String>, DataPolicy)> = self
+            .connections
+            .iter()
+            .filter_map(|(name, c)| {
+                let AuthConfig::Bridge { connection, .. } = &c.auth else {
+                    return None;
+                };
+                let target = self.connections.get(connection)?;
+                if matches!(target.auth, AuthConfig::Bridge { .. }) {
+                    return None;
+                }
+                Some((name.clone(), target.provider.clone(), target.data_policy))
+            })
+            .collect();
+        for (name, provider, policy) in copies {
+            if let Some(c) = self.connections.get_mut(&name) {
+                c.provider = provider;
+                c.data_policy = policy;
+            }
+        }
+    }
+
     fn validated_config(mut config: Cow<'_, Self>) -> Result<Cow<'_, Self>, DomainError> {
         config.approval_timeout_seconds()?;
         config.try_skill_limits()?;
         config.try_sources_github_token_secret()?;
+        if config
+            .connections
+            .values()
+            .any(|c| matches!(c.auth, AuthConfig::Bridge { .. }))
+        {
+            config.to_mut().inherit_bridge_fields();
+        }
         crate::validation::validate_components(&config)?;
         if config.aliases.values().any(|alias| alias.compose.is_some()) {
             config.to_mut().materialize()?;
@@ -530,6 +591,7 @@ impl std::fmt::Debug for AuthConfig {
             Self::Subscription { .. } => "Subscription(<redacted>)",
             Self::ApiKey { .. } => "ApiKey(<redacted>)",
             Self::LocalLlm { .. } => "LocalLlm(<redacted>)",
+            Self::Bridge { .. } => "Bridge(<redacted>)",
         })
     }
 }

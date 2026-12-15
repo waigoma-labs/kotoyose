@@ -1,5 +1,5 @@
 use crate::{
-    Alias, ApprovalMode, AuthKind, Compose, ConfigV2, Connection, DomainError, Driver,
+    Alias, ApprovalMode, AuthConfig, AuthKind, Compose, ConfigV2, Connection, DomainError, Driver,
     ModelOverride, ModelRef,
     approval::{ApprovalPolicy, DEFAULT_PRESET, PresetId, effort_steps},
     models::{available_models, catalog_entry, discovered_entry, normalize_provider},
@@ -103,10 +103,29 @@ pub(crate) fn model_driver_for(
     model: &ModelRef,
     over: Option<&ModelOverride>,
 ) -> Option<Driver> {
-    let mut drivers =
-        model_connections(config, model, over).map(|(_, connection)| connection.driver);
+    // bridge は変換先と同じ provider を持つが driver は変換先と違う。数えない。
+    let mut drivers = model_connections(config, model, over)
+        .filter(|(_, connection)| !matches!(connection.auth, AuthConfig::Bridge { .. }))
+        .map(|(_, connection)| connection.driver);
     let first = drivers.next()?;
     drivers.all(|driver| driver == first).then_some(first)
+}
+
+/// bridge の接続なら、変換先の接続名と接続を返す。変換先が無い・bridge 以外は None。
+pub fn bridge_target<'a>(
+    config: &'a ConfigV2,
+    connection: &Connection,
+) -> Option<(&'a str, &'a Connection)> {
+    let AuthConfig::Bridge {
+        connection: name, ..
+    } = &connection.auth
+    else {
+        return None;
+    };
+    config
+        .connections
+        .get_key_value(name)
+        .map(|(name, target)| (name.as_str(), target))
 }
 
 /// モデルの候補接続すべてに共通する driver を返す。

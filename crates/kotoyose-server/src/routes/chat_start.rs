@@ -72,6 +72,7 @@ pub(super) async fn start_candidate(
                     AuthConfig::Subscription { .. } => "subscription",
                     AuthConfig::ApiKey { .. } => "api_key",
                     AuthConfig::LocalLlm { .. } => "local_llm",
+                    AuthConfig::Bridge { .. } => "bridge",
                 },
                 "on": format!("child:{child}"),
                 "data_policy": match connection.data_policy {
