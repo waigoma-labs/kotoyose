@@ -217,6 +217,7 @@ export function workspaceOf(sel, catalog) {
     traits: source ? { usesWorkspace: source.uses_workspace, dataPolicy: source.data_policy } : null,
     onHost: !place || machineOf(place) === HOST,
     noFolder: sel?.noFolder === true, consent: sel?.trainingWorkspace === true, placeFolder: Boolean(place?.cwd),
+    hasFolder: Boolean(sel?.folder),
   });
 }
 

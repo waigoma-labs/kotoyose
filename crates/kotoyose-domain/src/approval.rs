@@ -315,6 +315,23 @@ pub fn restricted_approval(alias: &Alias) -> TurnApproval {
     }
 }
 
+/// 学習に使われうる接続へ作業フォルダを渡すことに同意した Host turn の承認方式。
+/// alias の方針を上限 Write までに抑え、コマンド実行とその他の道具は個別承認でも許さない (Deny)。
+/// 隔離実行は購読の認証ディレクトリを書込可能で束ねネットワークも共有するため、
+/// コマンドを許すと認証情報を持ち出せる。ファイルの読み取りと編集だけを残す。
+pub fn consented_approval(alias: &Alias) -> TurnApproval {
+    let mut policy = match alias_approval(alias) {
+        TurnApproval::Policy(policy) => policy,
+        TurnApproval::Legacy { surface, approval } => {
+            ApprovalPolicy::from_legacy(surface, approval)
+        }
+    };
+    policy.ceiling = policy.ceiling.min(Surface::Write);
+    policy.rules.execute = Rule::Deny;
+    policy.rules.other = Rule::Deny;
+    TurnApproval::Policy(policy)
+}
+
 /// alias が実行時に持つ権限上限。認可と検証は実行経路と同じ上限を使う。
 pub fn alias_ceiling(alias: &Alias) -> Surface {
     alias_approval(alias).ceiling()

@@ -11,7 +11,9 @@ use crate::{
 use axum::http::StatusCode;
 use kotoyose_domain::{
     ClientPolicy, DataPolicy, Driver, Placement, SkillsMode, Surface,
-    approval::{TurnApproval, alias_approval, alias_ceiling, restricted_approval},
+    approval::{
+        TurnApproval, alias_approval, alias_ceiling, consented_approval, restricted_approval,
+    },
     policy::{path_within, validate_cwd},
 };
 use kotoyose_runtime::{TurnApprovals, TurnRequest, skills::SkillTree};
@@ -72,7 +74,7 @@ pub(super) async fn prepare_candidate(
     // Host の実行では、学習利用の恐れがある接続へ workspace・MCP・skill・書込権限を渡さない。
     let restricted = !on_child && !connection.data_policy.allows_capabilities();
     // 利用者が会話ごとに明示した同意 (`selection.allow_training_workspace`) があるときだけ、
-    // training_allowed の接続で workspace を使う driver に作業フォルダと通常の承認上限を渡す。
+    // training_allowed の接続で workspace を使う driver に作業フォルダと、Write 上限・実行不可の承認を渡す。
     // 毎ターン送られた値だけを見る。/v1 では selection が使えないため外部 client は同意できない。
     // MCP・skill・隔離実行・委譲は同意があっても制限のまま。
     let consented = restricted
@@ -92,9 +94,19 @@ pub(super) async fn prepare_candidate(
         };
         return Err(AppError::new(StatusCode::FORBIDDEN, message));
     }
+    // 同意があっても、共有するフォルダを明示させる (alias や place の既定のフォルダへは落とさない)。
+    if consented && body.cwd.is_none() {
+        return Err(AppError::new(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "choose a folder to share with this model",
+        ));
+    }
     // 制限時は個別承認が surface を超える操作を許可できないよう、承認なしの読み取り専用に固定する。
+    // 同意した turn は、ファイルの読み取りと編集だけ (コマンド実行は個別承認でも不可)。
     let approval = if gated {
         restricted_approval(alias)
+    } else if consented {
+        consented_approval(alias)
     } else {
         alias_approval(alias)
     };
