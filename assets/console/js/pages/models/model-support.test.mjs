@@ -20,6 +20,11 @@ test("only an explicit supported:false counts as unsupported", () => {
 test("the unsupported title mentions when the model was last seen, if known", () => {
   assert.match(unsupportedTitle({ last_seen: "2026-12-15T10:00:00Z" }), /Last seen/);
   assert.doesNotMatch(unsupportedTitle({}), /Last seen/);
+  const gone = unsupportedTitle({ unavailable: { status: 410, reason: "end of life", at: "2026-12-15T10:00:00Z" } });
+  assert.match(gone, /HTTP 410 \(end of life\)/);
+  assert.match(gone, /24 hours/);
+  assert.doesNotMatch(gone, /CLI/);
+  assert.match(unsupportedTitle({ unavailable: { status: 404, reason: null, at: "2026-12-15T10:00:00Z" } }), /HTTP 404 /);
 });
 
 test("source lines report CLI, bundled, unreachable Children and failures", () => {

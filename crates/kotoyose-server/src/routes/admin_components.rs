@@ -14,6 +14,8 @@ pub async fn catalog(_admin: RequireAdmin, State(state): State<Arc<AppState>>) -
     // API のモデル一覧はキャッシュだけを使い、無ければ裏で取りに行く。待たせない。
     crate::agent_listing::sync(&state).await;
     crate::cli_listing::sync(&state).await;
+    // 24 時間たった記録を外す。変わらなければ書かない。
+    crate::model_unavailable::apply(&state).await;
     let api_models = crate::model_listing::cached_api_models(&state).await;
     let config = state.config.read().await;
     Json(catalog_view(&config, &state.child_hub, &api_models))
@@ -67,6 +69,7 @@ fn catalog_view(
             "latest_in_family": model.latest_in_family, "released": model.released,
             "connections": model.connections, "connection_options": model.connection_options,
             "supported": model.supported, "not_offered": model.not_offered, "last_seen": model.last_seen,
+            "unavailable": model.unavailable,
         })
     };
     let models: Vec<_> = supported.into_iter().map(&mut model_json).collect();

@@ -26,6 +26,7 @@ mod linked_paths;
 mod mcp;
 pub mod mcp_bridge;
 mod model_listing;
+mod model_unavailable;
 mod openrouter_key;
 mod router;
 mod routes;

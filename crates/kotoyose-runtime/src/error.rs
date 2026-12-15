@@ -10,6 +10,9 @@ pub enum RuntimeError {
     AuthenticationFailed,
     #[error("unsupported model")]
     UnsupportedModel,
+    /// API が 404 / 410 で model を受け付けなかった。理由は秘匿処理済みの短い文。
+    #[error("model unavailable: HTTP {status}{}", reason.as_ref().map(|r| format!(": {r}")).unwrap_or_default())]
+    ModelUnavailable { status: u16, reason: Option<String> },
     /// 利用制限。再試行までの秒数が通知された場合は保持する。
     #[error("rate limited: {message}")]
     RateLimited {
@@ -136,7 +139,8 @@ impl RuntimeError {
         TurnEvent::Error {
             code: match self {
                 Self::AuthenticationFailed => "authentication_failed",
-                Self::UnsupportedModel => "unsupported_model",
+                // 新しい wire code は増やさず、既存の unsupported_model に載せる。
+                Self::UnsupportedModel | Self::ModelUnavailable { .. } => "unsupported_model",
                 Self::RateLimited { .. } => "rate_limited",
                 Self::CreditsExhausted { .. } => "credits_exhausted",
                 Self::CapacityExhausted => "capacity_exhausted",

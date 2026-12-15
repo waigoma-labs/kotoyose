@@ -85,6 +85,13 @@ impl AgentDriver for OpenAiDriver {
             }
             code => {
                 let reason = error_reason(response, &secrets).await;
+                // 404 / 410 は model が提供されていない合図。呼び出し側が選択肢から外せるよう区別する。
+                if matches!(code, 404 | 410) {
+                    return Err(RuntimeError::ModelUnavailable {
+                        status: code,
+                        reason,
+                    });
+                }
                 return Err(RuntimeError::ProviderError(match reason {
                     Some(reason) => format!("HTTP {code}: {reason}"),
                     None => format!("HTTP {code}"),

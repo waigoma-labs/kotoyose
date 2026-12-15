@@ -652,6 +652,12 @@ impl Candidates {
                     last_error = Some(failure);
                 }
                 Attempt::Selected(stream) => {
+                    // 起動できたモデルは、以前の 404 / 410 の記録を外す。
+                    if let Some(model_ref) = candidate_model_ref(execution, &candidate.name)
+                        && execution.state.model_listing.unavailable.clear(&model_ref)
+                    {
+                        crate::model_unavailable::apply(&execution.state).await;
+                    }
                     execution.handoff_attempt.commit();
                     let session_event = session.event();
                     let mut record = execution.record(
@@ -845,6 +851,16 @@ impl Candidate {
             Err(error) => {
                 if matches!(error, RuntimeError::AuthenticationFailed) {
                     self.record_rejected(state, &connection).await;
+                }
+                // 404 / 410 は model 側の問題。選択肢から外すため記録する (次の候補への retry は従来どおり)。
+                if let RuntimeError::ModelUnavailable { status, reason } = &error
+                    && let Some(model_ref) = candidate_model_ref(execution, &self.name)
+                {
+                    state
+                        .model_listing
+                        .unavailable
+                        .mark(&model_ref, *status, reason.clone());
+                    crate::model_unavailable::apply(state).await;
                 }
                 let message = kotoyose_runtime::redact::redact(&error.to_string(), &secrets);
                 if native_rewind && !matches!(error, RuntimeError::Cancelled) {
@@ -1125,6 +1141,18 @@ impl ExecutionContext {
         }
     }
 }
+/// 候補 alias のモデル参照。`available_models` と同じ鍵 (provider は正規名) にそろえる。
+fn candidate_model_ref(execution: &ExecutionContext, alias: &str) -> Option<String> {
+    let alias = execution.config.aliases.get(alias)?;
+    let raw = kotoyose_domain::alias_model_ref(&execution.config, alias)?;
+    Some(
+        kotoyose_domain::ModelRef::parse(&raw)
+            .ok()?
+            .canonical()
+            .to_string(),
+    )
+}
+
 fn retryable_start_error(error: &RuntimeError) -> bool {
     !matches!(
         error,

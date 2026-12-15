@@ -143,16 +143,6 @@ async fn http_status_is_typed() {
 #[tokio::test]
 async fn provider_error_carries_the_reason_from_the_body() {
     for (status, body, expected) in [
-        (
-            404,
-            r#"{"error":{"message":"model not served"}}"#,
-            "HTTP 404: model not served",
-        ),
-        (
-            410,
-            r#"{"title":"Gone","detail":"end of life"}"#,
-            "HTTP 410: end of life",
-        ),
         (500, "upstream broke", "HTTP 500: upstream broke"),
         (500, "", "HTTP 500"),
     ] {
@@ -163,6 +153,38 @@ async fn provider_error_carries_the_reason_from_the_body() {
         match result {
             Err(RuntimeError::ProviderError(message)) => assert_eq!(message, expected),
             _ => panic!("expected a provider error for {status}"),
+        }
+        task.await.unwrap();
+    }
+}
+#[tokio::test]
+async fn not_found_and_gone_mark_the_model_unavailable() {
+    for (status, body, expected) in [
+        (
+            404,
+            r#"{"error":{"message":"model not served"}}"#,
+            Some("model not served"),
+        ),
+        (
+            410,
+            r#"{"title":"Gone","detail":"end of life"}"#,
+            Some("end of life"),
+        ),
+        (404, "", None),
+    ] {
+        let (url, task) = server(status, None, body).await;
+        let result = OpenAiDriver::new(AuthConfig::LocalLlm { base_url: url })
+            .run_turn(request())
+            .await;
+        match result {
+            Err(RuntimeError::ModelUnavailable {
+                status: got,
+                reason,
+            }) => {
+                assert_eq!(got, status);
+                assert_eq!(reason.as_deref(), expected);
+            }
+            _ => panic!("expected ModelUnavailable for {status}"),
         }
         task.await.unwrap();
     }

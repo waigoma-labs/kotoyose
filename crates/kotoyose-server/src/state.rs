@@ -122,6 +122,7 @@ impl AppState {
         // 保存しない取得結果は、設定を差し替えても消さない。
         config.discovered = self.model_listing.agents.discovered();
         config.cli_models = self.model_listing.cli.snapshot();
+        config.unavailable_models = self.model_listing.unavailable.snapshot();
         if let Some(path) = &self.config_path {
             let temporary = path.with_extension(format!("{}.tmp", uuid::Uuid::new_v4()));
             let result = async {
