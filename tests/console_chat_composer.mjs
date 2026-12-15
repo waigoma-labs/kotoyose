@@ -1864,6 +1864,21 @@ composerTest("the fork notice sits in the strip right above the composer box, no
   assert.equal(strip().hidden, true);
 }, previousCompose, "adhoc:codex/sol/-/host");
 
+composerTest("an invalid selection reason joins the strip beside a fork notice, and stays the box tab alone", async () => {
+  const reasonOf = () => strip().all("p").find((node) => node.className.includes("chat-send-notice-reason"));
+  await flush();
+  assert.equal(strip().hidden, false);
+  assert.match(strip().textContent, /Run target changed \(sol → mini\)/);
+  assert.equal(reasonOf().hidden, false);
+  assert.match(reasonOf().textContent, /Server says no connection/);
+}, { model: "codex/mini", place: "host", cwd: "/custom" }, "adhoc:codex/sol/-/host");
+
+composerTest("the reason alone stays the box tab and does not open the strip", async () => {
+  assert.equal(strip().hidden, true);
+  assert.equal(main.all("p").find((node) => node.className === "chat-composer-tab").hidden, false);
+}, { model: "codex/mini", place: "host", cwd: "/custom" });
+
+
 composerTest("a blocked handoff shows its reason in the strip and keeps Send disabled", async () => {
   api.handoffPreview = async () => ({ policy_blocked_reason: "policy violation: handoff requires no_training", allowed: false });
   await chip("model").fire("click");

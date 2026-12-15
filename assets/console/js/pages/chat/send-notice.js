@@ -24,11 +24,14 @@ export function mountSendNotice() {
     el("span", { class: "chat-send-notice-lead" }, "This model may train on your data. Share with it:"),
     handoffLabel, folderLabel);
   const noteLine = el("div", { class: "chat-send-notice-note", role: "status", hidden: true });
-  node.append(forkLine, consentLine, noteLine);
+  // Why Send is blocked (an invalid selection). Alone it stays the composer box's own tab; beside other content it joins the strip.
+  const reasonLine = el("p", { class: "error chat-send-notice-reason", role: "status", hidden: true });
+  node.append(forkLine, consentLine, noteLine, reasonLine);
 
   let fork = null;
   let handoff = null;
   let folder = null;
+  let reason = "";
 
   handoffBox.addEventListener("change", () => handoff?.onChange?.(handoffBox.checked));
   folderBox.addEventListener("change", () => folder?.onChange?.(folderBox.checked));
@@ -63,6 +66,9 @@ export function mountSendNotice() {
     noteLine.hidden = !note;
 
     node.hidden = forkLine.hidden && consentLine.hidden && noteLine.hidden;
+    // The reason alone never opens the strip: the box's tab shows it then.
+    reasonLine.hidden = node.hidden || !reason;
+    reasonLine.textContent = reason;
   }
 
   return {
@@ -82,6 +88,11 @@ export function mountSendNotice() {
       render();
     },
     /** @param {{ consentable: boolean, consent: boolean, note: string|null, onChange: (checked: boolean) => void }|null} next */
+    /** @param {string} text the reason Send is blocked, "" for none */
+    setReason(text) {
+      reason = text || "";
+      render();
+    },
     setFolder(next) {
       folder = next;
       render();

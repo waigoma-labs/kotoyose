@@ -113,6 +113,7 @@ function buildMessageInput(chat, addFiles) {
     reasonLine.textContent = reason;
     // An open picker is where the reason gets fixed, so the tab steps aside meanwhile.
     reasonLine.hidden = Boolean(chat.loadingSelection || !reason || chat.selectionPopupOpen);
+    chat.sendNotice.setReason(reasonLine.hidden ? "" : reason);
     reasonLine.title = reason;
     const action = chat.isStreaming?.() ? (chat.isStopping?.() ? "Stopping" : "Stop")
       : chat.shouldForkOnSend?.() ? "Fork & send" : "Send";
