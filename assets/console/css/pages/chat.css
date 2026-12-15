@@ -805,7 +805,9 @@ details.chat-tool-row > .chat-tool-summary:hover {
 .chat-send-notice-lead { color: var(--text-3); }
 .chat-send-consent { display: inline-flex; align-items: center; gap: 6px; color: var(--text-2); cursor: pointer; }
 .chat-send-consent input { margin: 0; accent-color: var(--accent); }
-/* The strip already says why Send waits; the box's own reason tab would sit on top of it. */
+.chat-send-notice-reason { margin: 3px 0 0; font-size: 12px; }
+.chat-send-notice-reason:first-child { margin-top: 0; }
+/* Beside other content the reason joins the strip; the box's own tab would sit on top of it. */
 .chat-send-notice:not([hidden]) ~ .chat-composer-box .chat-composer-tab { display: none; }
 @media (max-width: 480px) {
   .chat-send-notice { padding: 6px 10px 10px; }
