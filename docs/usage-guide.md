@@ -299,6 +299,8 @@ connections:
 - 隔離実行 (`on: isolated`) でも、CLI の環境は最小限の OS 変数に絞られたうえで、上の変数だけが追加されて `bwrap` の中へ引き継がれます。bwrap はネットワークを共有するので、`base_url` に到達できる必要があります。
 - `openai` driver の `kind: api_key` も `base_url` を受け付けます (省略時は `https://api.openai.com/v1`)。これは CLI ではなく Host が HTTP で直接呼びます。ACP 系の driver (`acp`) は `base_url` を使いません。
 - Host (`local` / `isolated`) の実行では、`data_policy` が `no_training` 以外の接続には workspace・MCP・skill・個別承認が付かず、権限が `read` に固定されます (「Config v2」)。プロキシ先の契約に合わせて設定してください。
+- `data_policy: training_allowed` の接続に作業フォルダを渡すには、Chat で会話ごとに同意します。workspace を使う driver (`claude` / `codex` / `acp`) を Host で動かすとき、入力欄のフォルダのチップの下に `Allow this folder for a model that may train on your data` が出ます (既定はオフ)。オフの間は cwd を送らず、`Folder not shared with this model (it may train on your data).` と表示します。オンにすると、その会話の各ターンが `selection.allow_training_workspace: true` を付けて cwd を送り、フォルダの検査 (`cwd_allowed_roots` と client の `workspace_roots`) と alias 本来の承認上限が効きます。同意しても、MCP・skill・委譲 (`ask_agent`)・引き継ぎのファイルは付かず、隔離実行のままです。同意は毎リクエストで明示するもので、サーバーは保存せず、`/v1` の client は送れません。`no_training` の接続と Child では不要です。`data_policy: unknown` の接続は、同意があっても従来どおりです。
+- `openai` driver (API キー・ローカル LLM) は作業フォルダを使いません。Chat は cwd を送らず `This model does not use folders.` と表示します。cwd を送ると、`data_policy` が `no_training` 以外の接続では `403` (cwd なしで送るよう案内) になります。
 - `base_url` の URL 形式は `validate` では検査しません (`local_llm` の空文字だけ拒否します)。設定ファイルの構文と参照の確認には使えますが、疎通は確かめられないため、反映後に Chat から短い turn を流して確認してください。
 
 ```sh
@@ -541,7 +543,7 @@ TTFT はターンの受信から最初のテキスト・思考の差分、また
 
 | 位置 | 部品 | 選ぶもの |
 | --- | --- | --- |
-| 上の行 | `フォルダ · 場所 ▾` のチップ | 作業フォルダと place を 1 つで選びます。検索、最近使った (フォルダ + 場所)、場所 › フォルダの一覧、`フォルダを開く…` (パスの手入力と参照)。狭い画面では横に開かず下に積みます |
+| 上の行 | `フォルダ · 場所 ▾` のチップ | 作業フォルダと place を 1 つで選びます。検索、`No folder` (この会話では cwd を送りません)、最近使った (フォルダ + 場所)、場所 › フォルダの一覧、`フォルダを開く…` (パスの手入力と参照)。狭い画面では横に開かず下に積みます |
 | 上の行 | alias の札、ツールセット | alias の札は alias を選んだときだけ出ます (× で外す)。ツールセットは `No toolset` か `toolsets` のどれか。入りきらないときは横にスクロールし、右端が薄くなります |
 | 下の行 | `+` | 添付 |
 | 下の行 | モデル + effort (例 `Opus 5.5 High ▾`) | 上に `Effort ›`、下に `Model ›`。effort はそのモデルが対応する段と `default` で、選択中が塗られます。effort が既定のときは表示名だけを出します。モデルは provider ごとに並び、最後に `Combos` と、たためる `Saved` (保存した alias。タグごと、タグ無しは `No tag`) が続きます。モデル名の横の薄い文字は、そのモデルで最後に使った effort です |
