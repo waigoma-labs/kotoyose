@@ -391,10 +391,11 @@ test("creating a connection in the OpenAI-compatible API pane stores the OpenAI 
 test("connection editor lays its fields out as property rows", async () => {
   rows = moreConnections;
   await show("#/providers/claude/connection/claude-sub");
-  const grid = classes("prop-rows", "div", detail())[0];
-  assert.ok(grid);
-  const labels = classes("prop-label", "div", grid);
-  const values = classes("prop-value", "div", grid);
+  const grids = classes("prop-rows", "div", detail());
+  assert.deepEqual(classes("form-section-title", "h3", detail()).map((node) => node.textContent),
+    ["Connection", "Authentication", "Claude Code environment", "Options"], "an existing connection has no Preset section");
+  const labels = grids.flatMap((grid) => classes("prop-label", "div", grid));
+  const values = grids.flatMap((grid) => classes("prop-value", "div", grid));
   for (const label of ["Driver", "Authentication"]) assert.ok(labels.some((node) => node.textContent === label));
   for (const [kind, secretHidden, pathsHidden] of [["subscription", true, false], ["api_key", false, true]]) {
     await change(control("select", "Authentication"), kind);
@@ -479,9 +480,9 @@ test("the new connection ID follows the route provider and authentication until 
   assert.equal(id.value, "claude-sub");
   await change(control("input", "Provider declaration"), "claude-cli");
   await change(auth, "api_key");
-  assert.equal(id.value, "claude-apikey");
+  assert.equal(id.value, "claude-cli-apikey", "the ID follows the declared provider once it is edited");
   await change(auth, "local_llm");
-  assert.equal(id.value, "claude-endpoint");
+  assert.equal(id.value, "claude-cli-endpoint");
   await change(id, "my-connection");
   await change(auth, "subscription");
   assert.equal(id.value, "my-connection");
