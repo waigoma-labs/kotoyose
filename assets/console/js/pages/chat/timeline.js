@@ -15,7 +15,7 @@ import {
   overlayAgentEntry,
   reconstructTextFromEvents,
 } from "./tool-event.js";
-import { TURN_STATUS, resolveHistoricalTurnStatus } from "./turn-status.js";
+import { TURN_STATUS, describeTurnError, resolveHistoricalTurnStatus } from "./turn-status.js";
 import {
   buildToolRow,
   isEntryFailed,
@@ -372,7 +372,7 @@ function renderBubbleContent(turn, events) {
   const responseText = reconstructed !== null ? reconstructed : (turn.response || "");
 
   if (status === TURN_STATUS.FAILED) {
-    const err = errorLine(turn.error_message || "Turn failed");
+    const err = errorLine(describeTurnError(turn.error_message) || "Turn failed");
     return responseText ? [renderMarkdown(responseText), err] : [err];
   }
   if (status === TURN_STATUS.STOPPED) {
