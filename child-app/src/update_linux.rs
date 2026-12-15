@@ -487,17 +487,8 @@ pub fn take_reopen(home: &Path) -> bool {
 }
 
 pub fn open_browser(url: &str) {
-    if (["DISPLAY", "WAYLAND_DISPLAY"]
-        .iter()
-        .any(|name| std::env::var_os(name).is_some_and(|value| !value.is_empty())))
-        && (in_service() || std::env::var_os(update::OPEN_SETTINGS).is_some())
-    {
-        let url = url.to_owned();
-        tokio::spawn(async move {
-            let mut command = tokio::process::Command::new("xdg-open");
-            command.arg(&url);
-            let _ = service::checked(command, "open child settings").await;
-        });
+    if in_service() || std::env::var_os(update::OPEN_SETTINGS).is_some() {
+        crate::browser::open(url);
     }
 }
 

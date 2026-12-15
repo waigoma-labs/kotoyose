@@ -67,6 +67,10 @@ type ActionResult = Result<String, ActionError>;
 
 pub enum Request {
     Open(&'static str),
+    /// `ui` を実行したプロセスが URL を受け取るための依頼。サービス側ではブラウザを開かない。
+    OpenUrl {
+        reply: oneshot::Sender<String>,
+    },
     Action {
         action: Action,
         interrupt: bool,
@@ -77,6 +81,8 @@ pub enum Request {
 // Kept separate from link status so that the GUI only receives messages it renders.
 pub enum Notice {
     Browser(String),
+    /// 呼び出し側が開くので、ログへ出すだけでよい URL。
+    Url(String),
     Error(String),
 }
 
@@ -253,7 +259,12 @@ pub async fn run(
             };
             match request {
                 None => break (Action::Exit { restart: false }, None),
-                Some(Request::Open(reason)) => {
+                Some(request @ (Request::Open(_) | Request::OpenUrl { .. })) => {
+                    let (reason, reply) = match request {
+                        Request::Open(reason) => (reason, None),
+                        Request::OpenUrl { reply } => ("ui_request", Some(reply)),
+                        _ => unreachable!(),
+                    };
                     local_log::record(&home, local_log::Event::SettingsOpened(reason));
                     if server.as_ref().is_none_or(web::Server::finished) {
                         match web::Server::start(home.clone(), state.clone(), commands.clone())
@@ -270,7 +281,13 @@ pub async fn run(
                         }
                     }
                     match server.as_ref().expect("running settings server").open() {
-                        Ok(url) => notify(Notice::Browser(url)),
+                        Ok(url) => match reply {
+                            Some(reply) => {
+                                let _ = reply.send(url.clone());
+                                notify(Notice::Url(url));
+                            }
+                            None => notify(Notice::Browser(url)),
+                        },
                         Err(error) => notify(Notice::Error(format!(
                             "settings open failed: {}",
                             error.kind()

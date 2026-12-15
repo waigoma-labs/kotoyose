@@ -14,6 +14,8 @@ mod policy;
 mod tray;
 mod web;
 
+#[cfg(target_os = "linux")]
+mod browser;
 mod delegation_relay;
 mod enrollment;
 mod frame;
@@ -424,8 +426,19 @@ async fn terminal_session(
     use std::{io::Write, sync::Arc};
     use tokio::sync::mpsc;
 
-    let Some((instance, listener)) = instance::claim(home)? else {
-        return Ok(desktop::Exit::Stop);
+    let (instance, listener) = if matches!(mode, desktop::Mode::Preview) {
+        match instance::claim_for_ui(home)? {
+            instance::Claimed::Primary(instance, listener) => (instance, listener),
+            instance::Claimed::Existing(url) => {
+                show_existing(url);
+                return Ok(desktop::Exit::Stop);
+            }
+        }
+    } else {
+        let Some(claimed) = instance::claim(home)? else {
+            return Ok(desktop::Exit::Stop);
+        };
+        claimed
     };
     let state = Arc::new(Control::new(|| {}));
     let (commands, inbox) = mpsc::channel(8);
@@ -448,6 +461,11 @@ async fn terminal_session(
                 #[cfg(target_os = "linux")]
                 update_linux::open_browser(&url);
             }
+            desktop::Notice::Url(url) => {
+                if let Err(error) = writeln!(std::io::stdout().lock(), "{url}") {
+                    tracing::warn!("settings URL write failed: {}", error.kind());
+                }
+            }
             desktop::Notice::Error(message) => tracing::warn!("{message}"),
         },
     )
@@ -456,6 +474,27 @@ async fn terminal_session(
     let _ = listener.await;
     drop(instance);
     result
+}
+
+/// 既存インスタンスから受け取った URL を端末へ出し、呼び出し側のデスクトップ環境で開く。
+fn show_existing(url: Option<String>) {
+    use std::io::Write;
+
+    match url {
+        Some(url) => {
+            if let Err(error) = writeln!(std::io::stdout().lock(), "{url}") {
+                tracing::warn!("settings URL write failed: {}", error.kind());
+            }
+            #[cfg(target_os = "linux")]
+            browser::open(&url);
+        }
+        None => {
+            let _ = writeln!(
+                std::io::stderr().lock(),
+                "Settings opened in the running child. If no browser appeared, find the URL with: journalctl --user -u kotoyose-child -n 50"
+            );
+        }
+    }
 }
 
 fn runtime() -> std::io::Result<tokio::runtime::Runtime> {
