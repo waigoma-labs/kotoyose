@@ -152,6 +152,10 @@ pub(crate) fn model_connection_names(config: &ConfigV2, model: &ModelRef) -> Vec
 pub struct ModelConnection {
     pub name: String,
     pub auth: AuthKind,
+    /// 接続の学習利用リスク。Console が同意の要否を決めるために使う。
+    pub data_policy: crate::DataPolicy,
+    /// 作業フォルダ (cwd) を使う driver か。openai driver (API・ローカル LLM) は使わない。
+    pub uses_workspace: bool,
     pub places: Vec<String>,
 }
 
@@ -166,6 +170,8 @@ pub fn model_connection_options(config: &ConfigV2, model_ref: &str) -> Vec<Model
         .map(|(name, connection)| ModelConnection {
             name: name.clone(),
             auth: connection.auth.kind(),
+            data_policy: connection.data_policy,
+            uses_workspace: connection.driver != crate::Driver::Openai,
             places: config
                 .places
                 .iter()

@@ -224,6 +224,10 @@ pub struct TurnSelection {
     /// 実行に使う接続の名前。モデルを受け付け、選んだ place で動くものに限る。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub connection: Option<String>,
+    /// 学習に使われうる (training_allowed) 接続へ作業フォルダを渡す、この会話での同意。
+    /// 毎リクエスト明示した場合だけ有効で、サーバーは保存しない。
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub allow_training_workspace: bool,
 }
 
 impl From<kotoyose_domain::delegation::ComposeRequest> for TurnSelection {
@@ -236,6 +240,7 @@ impl From<kotoyose_domain::delegation::ComposeRequest> for TurnSelection {
             approval: request.approval,
             project: None,
             connection: None,
+            allow_training_workspace: false,
         }
     }
 }

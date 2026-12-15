@@ -198,7 +198,10 @@ fn several_connections_default_to_subscription_then_api_key_then_name() {
     assert_eq!(apikey.places, ["host"]);
     assert_eq!(
         serde_json::to_value(&options[0]).unwrap(),
-        serde_json::json!({"name": "claude-cli", "auth": "subscription", "places": ["host"]})
+        serde_json::json!({
+            "name": "claude-cli", "auth": "subscription", "data_policy": "no_training",
+            "uses_workspace": true, "places": ["host"]
+        })
     );
 }
 

@@ -110,14 +110,15 @@ fn catalog_view(
             } else {
                 "flat"
             };
-            let driver = config
-                .connections
-                .get(&alias.connection)
-                .map(|conn| conn.driver);
+            let connection = config.connections.get(&alias.connection);
+            let driver = connection.map(|conn| conn.driver);
             // combo を指す alias は候補ごとに実行先が決まるので、接続・場所の配置は持たない。
             let combo = combo_compose(config, name).map(|compose| &compose.model);
             let mut view = json!({
                 "name": name, "form": form, "compose": alias.compose, "driver": driver,
+                // Console が作業フォルダを送るかを決める。openai driver は使わない。
+                "data_policy": connection.map(|conn| conn.data_policy),
+                "uses_workspace": driver.map(|driver| driver != kotoyose_domain::Driver::Openai),
                 "model": alias.model, "model_ref": alias_model_ref(config, alias), "combo": combo,
                 "place": alias.compose.as_ref().map(|compose| &compose.place),
                 "placement": combo.is_none().then_some(&alias.place),
