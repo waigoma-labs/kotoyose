@@ -373,6 +373,27 @@ pub(super) async fn prepare_candidate(
         sandbox.as_deref(),
         mcps.keys(),
     );
+    // 認証ディレクトリのない隔離実行は、会話ごとの置き場へセッションを残して次の turn で再開する。
+    // 用意できなければ従来どおり (置き場なし) で動かす。
+    let claude_config_dir = if crate::claude_sessions::needed(connection, isolated, on_child) {
+        let base = state.claude_sessions_dir.clone();
+        let (owner, conversation, fork) =
+            (owner.clone(), conversation.to_owned(), fork_from.clone());
+        tokio::task::spawn_blocking(move || {
+            crate::claude_sessions::prepare(&base, &owner, &conversation, fork.as_ref())
+        })
+        .await
+        .ok()
+        .and_then(|result| {
+            result
+                .inspect_err(|error| {
+                    tracing::warn!(%error, "could not prepare the Claude session directory");
+                })
+                .ok()
+        })
+    } else {
+        None
+    };
     let req = TurnRequest {
         conversation_key: cache_key.to_owned(),
         alias_name: name.to_owned(),
@@ -457,7 +478,7 @@ pub(super) async fn prepare_candidate(
             .then(|| crate::key_usage::key_sink(state, connection, &alias.connection, key))
             .flatten(),
         claude_tools: connection.auth.bridge_tools(),
-        claude_config_dir: None,
+        claude_config_dir,
         session_restarted: Default::default(),
     };
     Ok(PreparedCandidate {
