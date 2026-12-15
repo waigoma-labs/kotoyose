@@ -1,4 +1,5 @@
 //! 外部 agent、承認、provider 配布物を扱う Rust runtime。
+pub mod anthropic_bridge;
 pub mod approvals;
 pub mod drivers;
 pub mod error;
