@@ -1,8 +1,11 @@
 //! Claude Code を、Host の変換口 (`/v1/bridge/anthropic`) 経由で別の接続へ向ける。
+mod caller;
 mod grants;
+mod keys;
 mod launch;
+mod route;
+mod sse;
 
-// BridgeGrant は変換口の経路 (次の作業) が使う。
-#[allow(unused_imports)]
 pub(crate) use grants::{BridgeGrant, BridgeGrants, BridgeLease};
 pub(crate) use launch::connection_to_launch;
+pub(crate) use route::{MAX_BODY, count_tokens, messages};

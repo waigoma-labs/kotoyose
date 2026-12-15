@@ -126,6 +126,14 @@ pub fn build_router(state: Arc<AppState>) -> Router {
                     kotoyose_protocol::delegation_relay::MAX_BODY,
                 )),
         )
+        .route(
+            "/v1/bridge/anthropic/v1/messages",
+            post(crate::claude_bridge::messages).layer(bridge_body_limit()),
+        )
+        .route(
+            "/v1/bridge/anthropic/v1/messages/count_tokens",
+            post(crate::claude_bridge::count_tokens).layer(bridge_body_limit()),
+        )
         .route("/v1/chat/completions", post(chat::client))
         .route("/admin/chat/completions", post(chat::admin))
         .route(
@@ -354,6 +362,11 @@ pub fn build_router(state: Arc<AppState>) -> Router {
 
 /// Library の本文・ファイルを書く API の本文上限。設定で上げられる 1 ファイルの最大値に合わせる。
 /// 実際の上限は設定値で検証し、これは JSON のエスケープ分も含めて受け取れるようにするためのもの。
+/// 上限を 1 バイト超えた本文もハンドラーまで通し、Anthropic 形式の 413 を返せるようにする。
+fn bridge_body_limit() -> DefaultBodyLimit {
+    DefaultBodyLimit::max(crate::claude_bridge::MAX_BODY + 1)
+}
+
 fn library_body_limit() -> DefaultBodyLimit {
     DefaultBodyLimit::max(2 * kotoyose_domain::SkillLimits::MAX_FILE_BYTES + 64 * 1024)
 }

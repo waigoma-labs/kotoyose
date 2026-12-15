@@ -1018,7 +1018,7 @@ impl Candidate {
 }
 
 /// 認証の失敗の記録先。`keys` を持つ接続はキー単位、1 本の接続は接続単位 (`auth_failures`)。
-async fn record_rejected(state: &AppState, connection: &str, key: Option<&str>) {
+pub(crate) async fn record_rejected(state: &AppState, connection: &str, key: Option<&str>) {
     match key {
         Some(key) => {
             crate::key_usage::set_status(
@@ -1170,7 +1170,7 @@ fn retryable_start_error(error: &RuntimeError) -> bool {
     )
 }
 
-async fn cooldown(state: &AppState, key: &str, message: &str, seconds: u64) {
+pub(crate) async fn cooldown(state: &AppState, key: &str, message: &str, seconds: u64) {
     let mut states = state.pool_state.write().await;
     // 期限切れの cooldown は外し、1 日以上使われていない候補の行は捨てる。
     let now = chrono::Utc::now();

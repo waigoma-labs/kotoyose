@@ -3,16 +3,22 @@ use async_trait::async_trait;
 use axum::{
     Router,
     body::Body,
-    http::{Request, StatusCode},
+    extract::{ConnectInfo, State},
+    http::{HeaderMap, Request, StatusCode},
+    response::{IntoResponse, Response},
+    routing::post,
 };
 use http_body_util::BodyExt;
-use kotoyose_domain::{ConfigV2, TurnEvent};
+use kotoyose_domain::{
+    ApiKeyEntry, AuthConfig, ConfigV2, Connection, DataPolicy, Driver, Placement, TurnEvent,
+};
 use kotoyose_runtime::{AgentDriver, RuntimeError, TurnRequest, TurnStream};
 use kotoyose_server::{AdminAuthConfig, AppState, build_router};
-use kotoyose_storage::StoragePool;
+use kotoyose_storage::{SecretStore, StoragePool};
 use serde_json::{Value, json};
 use std::{
     collections::HashMap,
+    net::SocketAddr,
     sync::{Arc, Mutex},
     time::Duration,
 };
@@ -198,4 +204,517 @@ async fn aborting_the_turn_revokes_the_token() {
     request.abort();
     let _ = request.await;
     wait_revoked(&state, &seen.0).await;
+}
+
+// ---- Anthropic Messages の変換口 ----
+
+type Rule = Arc<dyn Fn(&str) -> Reply + Send + Sync>;
+
+/// 受けた (キーの値, 本文) と、その応答を決める関数。
+#[derive(Clone)]
+struct Upstream {
+    calls: Arc<Mutex<Vec<(String, Value)>>>,
+    rule: Rule,
+}
+
+#[derive(Clone)]
+enum Reply {
+    /// 200 の SSE (本文そのまま)。
+    Sse(String),
+    /// 200 の JSON。
+    Json(Value),
+    /// 失敗。(HTTP 番号, retry-after, 本文)
+    Status(u16, Option<u64>, &'static str),
+}
+
+async fn upstream_handler(
+    State(upstream): State<Upstream>,
+    headers: HeaderMap,
+    body: String,
+) -> Response {
+    let key = headers["authorization"]
+        .to_str()
+        .unwrap()
+        .trim_start_matches("Bearer ")
+        .to_owned();
+    let reply = (upstream.rule)(&key);
+    upstream
+        .calls
+        .lock()
+        .unwrap()
+        .push((key, serde_json::from_str(&body).unwrap()));
+    match reply {
+        Reply::Sse(text) => ([("content-type", "text/event-stream")], text).into_response(),
+        Reply::Json(value) => axum::Json(value).into_response(),
+        Reply::Status(code, retry_after, text) => {
+            let mut response = (StatusCode::from_u16(code).unwrap(), text).into_response();
+            if let Some(seconds) = retry_after {
+                response
+                    .headers_mut()
+                    .insert("retry-after", seconds.to_string().parse().unwrap());
+            }
+            response
+        }
+    }
+}
+
+struct Bridge {
+    state: Arc<AppState>,
+    app: Router,
+    calls: Arc<Mutex<Vec<(String, Value)>>>,
+    token: String,
+    _secrets: tempfile::TempDir,
+}
+
+const MODEL_REF: &str = "nvidia/glm-5.4";
+
+fn text_sse(text: &str) -> Reply {
+    Reply::Sse(format!(
+        "data: {}\n\ndata: {}\n\ndata: [DONE]\n\n",
+        json!({"choices":[{"delta":{"content":text}}]}),
+        json!({"choices":[{"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":3,"completion_tokens":2}}),
+    ))
+}
+
+/// `keys` が空なら 1 本のキー (`secret: solo`)、あれば a, b のように名前付きの複数キー。
+async fn bridge(keys: &[&str], rule: impl Fn(&str) -> Reply + Send + Sync + 'static) -> Bridge {
+    let upstream = Upstream {
+        calls: Arc::default(),
+        rule: Arc::new(rule),
+    };
+    let calls = upstream.calls.clone();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}/v1", listener.local_addr().unwrap());
+    tokio::spawn(async move {
+        axum::serve(
+            listener,
+            Router::new()
+                .route("/v1/chat/completions", post(upstream_handler))
+                .layer(axum::extract::DefaultBodyLimit::disable())
+                .with_state(upstream),
+        )
+        .await
+        .unwrap();
+    });
+    let dir = tempfile::tempdir().unwrap();
+    let store = SecretStore::new(dir.path().join("secrets.json"), [7; 32]);
+    store.set("solo", "sk-solo", None).unwrap();
+    let entries: Vec<ApiKeyEntry> = keys
+        .iter()
+        .map(|name| {
+            store
+                .set(&format!("k-{name}"), &format!("sk-{name}"), None)
+                .unwrap();
+            ApiKeyEntry {
+                name: (*name).into(),
+                secret: Some(format!("k-{name}")),
+                env: None,
+            }
+        })
+        .collect();
+    let mut config = ConfigV2::default();
+    config.connections.insert(
+        "nv".into(),
+        Connection {
+            driver: Driver::Openai,
+            auth: AuthConfig::ApiKey {
+                secret: keys.is_empty().then(|| "solo".to_owned()),
+                env: None,
+                base_url: Some(base),
+                keys: (!keys.is_empty()).then_some(entries),
+            },
+            on: Placement::Local,
+            provider: Some("nvidia".into()),
+            data_policy: DataPolicy::TrainingAllowed,
+            show_quota: false,
+            env: Default::default(),
+        },
+    );
+    let state = AppState::new(
+        config,
+        None,
+        StoragePool::memory(),
+        AdminAuthConfig::new("admin", None),
+        Some(store),
+    );
+    let token = state.issue_bridge_token_for_test("nv", "glm-5.4");
+    let app = build_router(state.clone());
+    Bridge {
+        state,
+        app,
+        calls,
+        token,
+        _secrets: dir,
+    }
+}
+
+const MESSAGES: &str = "/v1/bridge/anthropic/v1/messages";
+
+fn local() -> Option<SocketAddr> {
+    Some(SocketAddr::from(([127, 0, 0, 1], 5555)))
+}
+
+fn call(
+    uri: &str,
+    token: Option<&str>,
+    body: Vec<u8>,
+    headers: &[(&str, &str)],
+    peer: Option<SocketAddr>,
+) -> Request<Body> {
+    let mut request = Request::builder()
+        .method("POST")
+        .uri(uri)
+        .header("content-type", "application/json");
+    if let Some(token) = token {
+        request = request.header("authorization", format!("Bearer {token}"));
+    }
+    for (name, value) in headers {
+        request = request.header(*name, *value);
+    }
+    let mut request = request.body(Body::from(body)).unwrap();
+    if let Some(peer) = peer {
+        request.extensions_mut().insert(ConnectInfo(peer));
+    }
+    request
+}
+
+fn anthropic_body(stream: bool) -> Vec<u8> {
+    json!({
+        "model": "claude-sonnet", "max_tokens": 64, "stream": stream,
+        "system": "be brief",
+        "messages": [{"role": "user", "content": "hi"}],
+    })
+    .to_string()
+    .into_bytes()
+}
+
+async fn send(b: &Bridge, request: Request<Body>) -> (StatusCode, HeaderMap, String) {
+    let response = b.app.clone().oneshot(request).await.unwrap();
+    let (parts, body) = response.into_parts();
+    let body = String::from_utf8(body.collect().await.unwrap().to_bytes().to_vec()).unwrap();
+    (parts.status, parts.headers, body)
+}
+
+async fn post_messages(b: &Bridge, stream: bool) -> (StatusCode, HeaderMap, String) {
+    let request = call(
+        MESSAGES,
+        Some(&b.token),
+        anthropic_body(stream),
+        &[],
+        local(),
+    );
+    send(b, request).await
+}
+
+/// SSE の本文を (イベント名, data) の列にする。
+fn events(body: &str) -> Vec<(String, Value)> {
+    body.split("\n\n")
+        .filter(|block| !block.trim().is_empty())
+        .map(|block| {
+            let mut name = String::new();
+            let mut data = Value::Null;
+            for line in block.lines() {
+                if let Some(rest) = line.strip_prefix("event: ") {
+                    name = rest.into();
+                } else if let Some(rest) = line.strip_prefix("data: ") {
+                    data = serde_json::from_str(rest).unwrap();
+                }
+            }
+            (name, data)
+        })
+        .collect()
+}
+
+fn error_of(body: &str) -> (String, String) {
+    let value: Value = serde_json::from_str(body).unwrap();
+    (
+        value["error"]["type"].as_str().unwrap().to_owned(),
+        value["error"]["message"].as_str().unwrap().to_owned(),
+    )
+}
+
+fn calls_to(b: &Bridge) -> usize {
+    b.calls.lock().unwrap().len()
+}
+
+#[tokio::test]
+async fn streams_text_and_tool_calls_end_to_end() {
+    let chunks = [
+        json!({"choices":[{"delta":{"reasoning_content":"think"}}]}),
+        json!({"choices":[{"delta":{"content":"hello"}}]}),
+        json!({"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_1","function":{"name":"Read","arguments":"{\"path\":"}}]}}]}),
+        json!({"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"\"a.txt\"}"}}]}}]}),
+        json!({"choices":[{"delta":{},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":5,"completion_tokens":4}}),
+    ];
+    let mut sse: String = chunks.iter().map(|c| format!("data: {c}\n\n")).collect();
+    sse.push_str("data: [DONE]\n\n");
+    let b = bridge(&[], move |_| Reply::Sse(sse.clone())).await;
+    let (status, headers, body) = post_messages(&b, true).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(
+        headers["content-type"]
+            .to_str()
+            .unwrap()
+            .starts_with("text/event-stream")
+    );
+    let events = events(&body);
+    assert_eq!(events.first().unwrap().0, "message_start");
+    assert_eq!(events.last().unwrap().0, "message_stop");
+    let tool_args: String = events
+        .iter()
+        .filter(|(_, data)| data["delta"]["type"] == "input_json_delta")
+        .map(|(_, data)| data["delta"]["partial_json"].as_str().unwrap())
+        .collect();
+    assert_eq!(tool_args, "{\"path\":\"a.txt\"}");
+    assert!(
+        events
+            .iter()
+            .any(|(_, d)| d["content_block"]["type"] == "tool_use")
+    );
+    let calls = b.calls.lock().unwrap();
+    assert_eq!(calls[0].1["model"], "glm-5.4");
+    assert_eq!(calls[0].1["messages"][0]["role"], "system");
+    assert_eq!(calls[0].0, "sk-solo");
+}
+
+#[tokio::test]
+async fn non_stream_returns_one_message() {
+    let b = bridge(&[], |_| {
+        Reply::Json(json!({
+            "choices":[{"message":{"role":"assistant","content":"hello"},"finish_reason":"stop"}],
+            "usage":{"prompt_tokens":3,"completion_tokens":2}
+        }))
+    })
+    .await;
+    let (status, _, body) = post_messages(&b, false).await;
+    assert_eq!(status, StatusCode::OK);
+    let message: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(message["type"], "message");
+    assert_eq!(message["stop_reason"], "end_turn");
+    assert_eq!(message["content"][0]["text"], "hello");
+    assert_eq!(b.calls.lock().unwrap()[0].1["stream"], false);
+}
+
+#[tokio::test]
+async fn rate_limited_key_rotates_and_is_shared() {
+    let b = bridge(&["a", "b"], |key| match key {
+        "sk-a" => Reply::Status(429, Some(30), ""),
+        _ => text_sse("ok"),
+    })
+    .await;
+    let (status, _, body) = post_messages(&b, true).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(events(&body).last().unwrap().0, "message_stop");
+    let key = kotoyose_domain::resolve::key_cooldown_key(MODEL_REF, "nv", Some("a"));
+    let states = b.state.pool_state.read().await;
+    assert!(states.get(&key).unwrap().cooldown_until.is_some());
+}
+
+#[tokio::test]
+async fn single_key_cooldown_uses_the_plain_key() {
+    let b = bridge(&[], |_| Reply::Status(429, None, "")).await;
+    let (status, _, body) = post_messages(&b, true).await;
+    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(error_of(&body).0, "rate_limit_error");
+    let key = kotoyose_domain::resolve::key_cooldown_key(MODEL_REF, "nv", None);
+    let states = b.state.pool_state.read().await;
+    assert!(states.get(&key).unwrap().cooldown_until.is_some());
+}
+
+#[tokio::test]
+async fn all_keys_resting_returns_rate_limit_error() {
+    let b = bridge(&["a", "b"], |_| Reply::Status(429, Some(30), "")).await;
+    let (status, headers, body) = post_messages(&b, true).await;
+    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(error_of(&body).0, "rate_limit_error");
+    let seconds: u64 = headers["retry-after"].to_str().unwrap().parse().unwrap();
+    assert!((1..=30).contains(&seconds), "{seconds}");
+    assert_eq!(calls_to(&b), 2);
+}
+
+#[tokio::test]
+async fn all_keys_rejected_returns_authentication_error() {
+    let b = bridge(&["a", "b"], |_| Reply::Status(401, None, "")).await;
+    let (status, _, body) = post_messages(&b, true).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    assert_eq!(error_of(&body).0, "authentication_error");
+    assert_eq!(calls_to(&b), 2);
+}
+
+#[tokio::test]
+async fn gone_model_is_marked_and_returns_not_found() {
+    let b = bridge(&[], |_| Reply::Status(410, None, "")).await;
+    let (status, _, body) = post_messages(&b, true).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(error_of(&body).0, "not_found_error");
+    assert!(
+        b.state
+            .config
+            .read()
+            .await
+            .unavailable_models
+            .contains_key(MODEL_REF)
+    );
+}
+
+#[tokio::test]
+async fn rejects_bad_callers_without_calling_upstream() {
+    let b = bridge(&[], |_| text_sse("ok")).await;
+    let revoked = b.state.issue_bridge_token_for_test("nv", "glm-5.4");
+    b.state.revoke_bridge_token_for_test(&revoked);
+    let token = b.token.clone();
+    let cases: Vec<(&str, Request<Body>, StatusCode)> = vec![
+        (
+            "no token",
+            call(MESSAGES, None, anthropic_body(true), &[], local()),
+            StatusCode::UNAUTHORIZED,
+        ),
+        (
+            "revoked",
+            call(MESSAGES, Some(&revoked), anthropic_body(true), &[], local()),
+            StatusCode::UNAUTHORIZED,
+        ),
+        (
+            "api key",
+            call(
+                MESSAGES,
+                Some("kys_abc"),
+                anthropic_body(true),
+                &[],
+                local(),
+            ),
+            StatusCode::UNAUTHORIZED,
+        ),
+        (
+            "x-forwarded-for",
+            call(
+                MESSAGES,
+                Some(&token),
+                anthropic_body(true),
+                &[("x-forwarded-for", "1.2.3.4")],
+                local(),
+            ),
+            StatusCode::FORBIDDEN,
+        ),
+        (
+            "x-real-ip",
+            call(
+                MESSAGES,
+                Some(&token),
+                anthropic_body(true),
+                &[("x-real-ip", "1.2.3.4")],
+                local(),
+            ),
+            StatusCode::FORBIDDEN,
+        ),
+        (
+            "remote peer",
+            call(
+                MESSAGES,
+                Some(&token),
+                anthropic_body(true),
+                &[],
+                Some(SocketAddr::from(([10, 0, 0, 5], 5555))),
+            ),
+            StatusCode::FORBIDDEN,
+        ),
+        (
+            "no connect info",
+            call(MESSAGES, Some(&token), anthropic_body(true), &[], None),
+            StatusCode::FORBIDDEN,
+        ),
+    ];
+    for (label, request, expected) in cases {
+        let (status, _, body) = send(&b, request).await;
+        assert_eq!(status, expected, "{label}: {body}");
+        assert_eq!(calls_to(&b), 0, "{label}");
+    }
+    // IPv4 射影のループバックは通る。
+    let mapped = SocketAddr::from((
+        std::net::Ipv6Addr::new(0, 0, 0, 0, 0, 0xffff, 0x7f00, 1),
+        5555,
+    ));
+    let request = call(
+        MESSAGES,
+        Some(&token),
+        anthropic_body(true),
+        &[],
+        Some(mapped),
+    );
+    assert_eq!(send(&b, request).await.0, StatusCode::OK);
+    // x-api-key でも通る。
+    let request = call(
+        MESSAGES,
+        None,
+        anthropic_body(true),
+        &[("x-api-key", token.as_str())],
+        local(),
+    );
+    assert_eq!(send(&b, request).await.0, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn context_overflow_maps_to_prompt_too_long() {
+    let b = bridge(&[], |_| {
+        Reply::Status(
+            400,
+            None,
+            r#"{"error":{"message":"maximum context length is 8192 tokens"}}"#,
+        )
+    })
+    .await;
+    let (status, _, body) = post_messages(&b, true).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let (kind, message) = error_of(&body);
+    assert_eq!(kind, "invalid_request_error");
+    assert!(message.starts_with("prompt is too long"), "{message}");
+}
+
+#[tokio::test]
+async fn large_body_is_accepted_up_to_the_limit() {
+    let b = bridge(&[], |_| {
+        Reply::Json(json!({
+            "choices":[{"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}]
+        }))
+    })
+    .await;
+    let big = json!({
+        "model": "m", "max_tokens": 8, "stream": false,
+        "messages": [{"role": "user", "content": "x".repeat(3 * 1024 * 1024)}],
+    })
+    .to_string()
+    .into_bytes();
+    let (status, _, body) = send(&b, call(MESSAGES, Some(&b.token), big, &[], local())).await;
+    assert_eq!(status, StatusCode::OK, "{}", &body[..body.len().min(200)]);
+    let over = vec![b' '; 32 * 1024 * 1024 + 1];
+    let (status, _, body) = send(&b, call(MESSAGES, Some(&b.token), over, &[], local())).await;
+    assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE);
+    assert_eq!(error_of(&body).0, "request_too_large");
+}
+
+#[tokio::test]
+async fn count_tokens_estimates() {
+    let b = bridge(&[], |_| text_sse("ok")).await;
+    let uri = format!("{MESSAGES}/count_tokens");
+    let (status, _, body) = send(
+        &b,
+        call(&uri, Some(&b.token), anthropic_body(false), &[], local()),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let value: Value = serde_json::from_str(&body).unwrap();
+    assert!(value["input_tokens"].as_u64().unwrap() > 0);
+    assert_eq!(calls_to(&b), 0);
+}
+
+#[tokio::test]
+async fn query_string_is_ignored() {
+    let b = bridge(&[], |_| text_sse("ok")).await;
+    let uri = format!("{MESSAGES}?beta=true");
+    let (status, _, _) = send(
+        &b,
+        call(&uri, Some(&b.token), anthropic_body(true), &[], local()),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
 }

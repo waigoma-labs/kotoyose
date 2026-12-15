@@ -1,0 +1,361 @@
+//! `POST /v1/bridge/anthropic/v1/messages` と `.../count_tokens`。Claude Code の要求を変換先へ流す。
+use super::{
+    BridgeGrant,
+    caller::BridgeCaller,
+    keys::{KeyPick, cooldown_name, pick_key},
+    sse::{STALL_LIMIT, sse_response},
+};
+use crate::{
+    routes::{cooldown, record_rejected},
+    state::AppState,
+};
+use axum::{
+    Json,
+    body::Bytes,
+    extract::State,
+    http::{StatusCode, header},
+    response::{IntoResponse, Response},
+};
+use kotoyose_domain::{
+    AuthConfig, Connection, ModelRef,
+    resolve::{key_cooldown_key, key_wide_cooldown_key, provider_key},
+};
+use kotoyose_runtime::{
+    anthropic_bridge::{
+        count::estimate_input_tokens,
+        errors::{UpstreamFailure, anthropic_error, error_body},
+        request::to_openai_request,
+        response::to_anthropic_message,
+        stream::StreamTranslator,
+    },
+    drivers::openai_http::{UpstreamError, send_chat},
+    redact::redact,
+};
+use serde_json::{Value, json};
+use std::{
+    sync::{Arc, OnceLock},
+    time::Duration,
+};
+
+/// 受け付ける本文の上限。axum 側の上限はこれより 1 バイト大きく、超過を JSON で返せるようにする。
+pub(crate) const MAX_BODY: usize = 32 * 1024 * 1024;
+const MAX_MESSAGE: usize = 200;
+/// 変換先の応答ヘッダーを待つ上限。
+const HEADER_WAIT: Duration = Duration::from_secs(120);
+const DEFAULT_RATE_REST: u64 = 60;
+const DEFAULT_CREDITS_REST: u64 = 3600;
+
+/// Anthropic 形式のエラー応答。
+pub(super) fn error_response(
+    status: StatusCode,
+    kind: &str,
+    message: &str,
+    retry_after: Option<u64>,
+) -> Response {
+    let message: String = message.chars().take(MAX_MESSAGE).collect();
+    let mut response = (status, Json(error_body(kind, &message))).into_response();
+    if let Some(seconds) = retry_after {
+        response
+            .headers_mut()
+            .insert(header::RETRY_AFTER, seconds.into());
+    }
+    response
+}
+
+/// 本文を大きさ確認の上で JSON にする。
+fn parse(body: &Bytes) -> Result<Value, Box<Response>> {
+    if body.len() > MAX_BODY {
+        return Err(Box::new(error_response(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "request_too_large",
+            "request body is too large",
+            None,
+        )));
+    }
+    serde_json::from_slice(body).map_err(|_| {
+        Box::new(error_response(
+            StatusCode::BAD_REQUEST,
+            "invalid_request_error",
+            "request body must be JSON",
+            None,
+        ))
+    })
+}
+
+pub(crate) async fn count_tokens(
+    State(_state): State<Arc<AppState>>,
+    BridgeCaller(_grant): BridgeCaller,
+    body: Bytes,
+) -> Response {
+    match parse(&body) {
+        Ok(value) => Json(json!({"input_tokens": estimate_input_tokens(&value)})).into_response(),
+        Err(response) => *response,
+    }
+}
+
+pub(crate) async fn messages(
+    State(state): State<Arc<AppState>>,
+    BridgeCaller(grant): BridgeCaller,
+    body: Bytes,
+) -> Response {
+    let value = match parse(&body) {
+        Ok(value) => value,
+        Err(response) => return *response,
+    };
+    drop(body);
+    let stream = value["stream"] == true;
+    let mut request = match to_openai_request(&value, &grant.model) {
+        Ok(request) => request,
+        Err(error) => {
+            return error_response(
+                StatusCode::BAD_REQUEST,
+                "invalid_request_error",
+                &error.0,
+                None,
+            );
+        }
+    };
+    drop(value);
+    if !stream {
+        request["stream"] = json!(false);
+    }
+    let Some(connection) = state
+        .config
+        .read()
+        .await
+        .connections
+        .get(&grant.upstream)
+        .cloned()
+    else {
+        return error_response(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "api_error",
+            "bridge target is missing",
+            None,
+        );
+    };
+    forward(&state, &grant, &connection, &request, stream).await
+}
+
+/// 変換先の接続と、そこで使うキーの扱い。
+struct Target<'a> {
+    name: &'a str,
+    base_url: &'a str,
+    model_ref: String,
+    /// API キー接続か (local_llm はキー無しで呼ぶ)。
+    keyed: bool,
+}
+
+async fn forward(
+    state: &Arc<AppState>,
+    grant: &BridgeGrant,
+    connection: &Connection,
+    request: &Value,
+    stream: bool,
+) -> Response {
+    let (base_url, keyed) = match &connection.auth {
+        AuthConfig::ApiKey { base_url, .. } => (
+            base_url.as_deref().unwrap_or("https://api.openai.com/v1"),
+            true,
+        ),
+        AuthConfig::LocalLlm { base_url } => (base_url.as_str(), false),
+        _ => {
+            return error_response(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "api_error",
+                "bridge target must be an API key or local connection",
+                None,
+            );
+        }
+    };
+    let target = Target {
+        name: &grant.upstream,
+        base_url,
+        model_ref: ModelRef {
+            provider: provider_key(connection).to_owned(),
+            model: grant.model.clone(),
+        }
+        .canonical()
+        .to_string(),
+        keyed,
+    };
+    // 1 本の接続の env の値も、出力に出さない対象に入れる。
+    let mut secrets: Vec<String> = Vec::new();
+    if let AuthConfig::ApiKey {
+        env: Some(env),
+        keys: None,
+        ..
+    } = &connection.auth
+        && let Ok(value) = std::env::var(env)
+    {
+        secrets.push(value);
+    }
+    let mut tried: Vec<String> = Vec::new();
+    let mut rejected: Option<u16> = None;
+    loop {
+        let (name, value) = if target.keyed {
+            match pick_key(state, target.name, connection, &target.model_ref, &tried).await {
+                KeyPick::Key { name, value } => (Some(name), Some(value)),
+                other => return exhausted(&other, rejected),
+            }
+        } else {
+            (None, None)
+        };
+        let key = name
+            .as_deref()
+            .and_then(|name| cooldown_name(connection, name));
+        if let Some(name) = &name {
+            tried.push(name.clone());
+        }
+        let mut redacted = secrets.clone();
+        redacted.extend(value.clone());
+        let sink = crate::key_usage::key_sink(state, connection, target.name, key.as_deref());
+        let deadline = tokio::time::Instant::now() + HEADER_WAIT;
+        let sent = send_chat(
+            client(),
+            target.base_url,
+            value.as_deref(),
+            request,
+            sink.as_ref(),
+            deadline,
+        )
+        .await;
+        let error = match sent {
+            Ok(response) => return respond(response, grant, stream, redacted).await,
+            Err(error) => error,
+        };
+        let UpstreamError::Status {
+            status,
+            reason,
+            retry_after_secs,
+        } = error
+        else {
+            return transport_failure(&error);
+        };
+        // まだ何も返していないので、キーを替えてやり直せる。
+        if target.keyed {
+            match status {
+                429 => {
+                    let id = key_cooldown_key(&target.model_ref, target.name, key.as_deref());
+                    cooldown(
+                        state,
+                        &id,
+                        "HTTP 429",
+                        retry_after_secs.unwrap_or(DEFAULT_RATE_REST),
+                    )
+                    .await;
+                    continue;
+                }
+                402 => {
+                    let id = key_wide_cooldown_key(target.name, key.as_deref());
+                    cooldown(
+                        state,
+                        &id,
+                        "HTTP 402",
+                        retry_after_secs.unwrap_or(DEFAULT_CREDITS_REST),
+                    )
+                    .await;
+                    continue;
+                }
+                401 | 403 => {
+                    record_rejected(state, target.name, key.as_deref()).await;
+                    rejected = Some(status);
+                    continue;
+                }
+                _ => {}
+            }
+        }
+        if matches!(status, 404 | 410) {
+            state
+                .model_listing
+                .unavailable
+                .mark(&target.model_ref, status, reason.clone());
+            crate::model_unavailable::apply(state).await;
+        }
+        let (code, kind, message) = anthropic_error(&UpstreamFailure { status, reason });
+        let message = redact(&message, &redacted);
+        return error_response(
+            StatusCode::from_u16(code).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR),
+            kind,
+            &message,
+            None,
+        );
+    }
+}
+
+/// 使えるキーが尽きたときの応答。休み > 今回受けた 401/403 > 値なし。
+fn exhausted(pick: &KeyPick, rejected: Option<u16>) -> Response {
+    if let KeyPick::Resting { until } = pick {
+        let seconds = (*until - chrono::Utc::now()).num_seconds().max(0) as u64 + 1;
+        return error_response(
+            StatusCode::TOO_MANY_REQUESTS,
+            "rate_limit_error",
+            "all keys are rate limited",
+            Some(seconds),
+        );
+    }
+    match (rejected, pick) {
+        (Some(403), _) => error_response(
+            StatusCode::FORBIDDEN,
+            "permission_error",
+            "permission denied",
+            None,
+        ),
+        (Some(_), _) => error_response(
+            StatusCode::UNAUTHORIZED,
+            "authentication_error",
+            "authentication failed",
+            None,
+        ),
+        (None, KeyPick::NoValue) => error_response(
+            StatusCode::UNAUTHORIZED,
+            "authentication_error",
+            "no key value",
+            None,
+        ),
+        _ => error_response(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "api_error",
+            "no usable key",
+            None,
+        ),
+    }
+}
+
+fn transport_failure(error: &UpstreamError) -> Response {
+    let (status, message) = match error {
+        UpstreamError::Timeout => (StatusCode::GATEWAY_TIMEOUT, "upstream timed out"),
+        _ => (StatusCode::BAD_GATEWAY, "upstream connection failed"),
+    };
+    error_response(status, "api_error", message, None)
+}
+
+/// 変換先の成功応答を Anthropic の形で返す。
+async fn respond(
+    response: reqwest::Response,
+    grant: &BridgeGrant,
+    stream: bool,
+    secrets: Vec<String>,
+) -> Response {
+    if stream {
+        let id = format!("msg_{}", uuid::Uuid::new_v4().simple());
+        return sse_response(
+            response,
+            StreamTranslator::new(id, grant.model.clone(), secrets),
+        );
+    }
+    match tokio::time::timeout(STALL_LIMIT, response.json::<Value>()).await {
+        Ok(Ok(value)) => Json(to_anthropic_message(&value, &grant.model)).into_response(),
+        _ => error_response(
+            StatusCode::BAD_GATEWAY,
+            "api_error",
+            "invalid upstream response",
+            None,
+        ),
+    }
+}
+
+fn client() -> &'static reqwest::Client {
+    static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
+    CLIENT.get_or_init(reqwest::Client::new)
+}
