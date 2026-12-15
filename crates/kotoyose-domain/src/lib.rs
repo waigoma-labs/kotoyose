@@ -30,7 +30,10 @@ pub use models::{
     UnavailableModel, alias_model_ref, available_models, bundled_catalog, display_label,
     normalize_provider,
 };
-pub use policy::{authorize_alias, check_handoff_data_policy, validate_cwd};
+pub use policy::{
+    SourceRun, authorize_alias, check_handoff_data_policy, check_handoff_row, handoff_connections,
+    validate_cwd,
+};
 pub use presets::{ApiPreset, QuotaSource, api_presets, claude_env_allowlist};
 pub use pricing::{ModelPrice, PriceEntry, bundled_prices, family_and_version};
 pub use skill_content::{SKILL_LIMITS_KEY, SkillContent, SkillLimits};

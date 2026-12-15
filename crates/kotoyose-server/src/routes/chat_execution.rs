@@ -670,6 +670,18 @@ impl Candidates {
                     if let Some(key) = &candidate.key {
                         record.metadata[kotoyose_storage::meta::KEY_NAME] = json!(key);
                     }
+                    // どの接続で動いたか (引き継ぎの判定に使う)。承諾を使った引き継ぎには印を残す。
+                    let connection = &execution.config.connections[&alias.connection];
+                    record.metadata["run_connection"] = json!({
+                        "connection": alias.connection,
+                        "provider": kotoyose_domain::SourceRun::of(connection).provider,
+                        "data_policy": connection.data_policy,
+                    });
+                    if execution.body.handoff.is_some()
+                        && super::handoff::consent_of(execution.body.selection.as_ref())
+                    {
+                        record.metadata["training_handoff_consent"] = json!(true);
+                    }
                     record.metadata["rewind_target"] = json!({
                         "driver":execution.config.connections[&alias.connection].driver,
                         "model":alias.model,

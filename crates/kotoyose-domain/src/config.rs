@@ -213,7 +213,7 @@ impl AuthConfig {
     }
 }
 
-#[derive(Debug, Default, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Default, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(rename_all = "snake_case")]
 /// 学習利用リスク。省略時は NoTraining とし、移行時の不明な API 接続は Unknown とする。
 pub enum DataPolicy {

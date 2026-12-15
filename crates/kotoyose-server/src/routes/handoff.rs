@@ -1,7 +1,7 @@
 use super::{chat_context::ExecutionContext, sessions_continue::source_rows};
 use crate::{error::AppError, state::AppState};
 use axum::http::StatusCode;
-use kotoyose_domain::{Alias, ConfigV2, Connection, Driver, Placement};
+use kotoyose_domain::{Alias, ConfigV2, Connection, DomainError, Driver, Placement, SourceRun};
 use kotoyose_protocol::handoff::{self, FILE_LIMIT};
 use kotoyose_storage::{ForkKind, ForkMode, HandoffRecord, InteractionRecord, SessionDetail};
 use std::collections::HashSet;
@@ -187,22 +187,44 @@ pub(super) async fn chain_from(
     })
 }
 
+/// 引き継ぎを断る理由。`consentable` は、利用者の承諾で通せる (データ方針による) 断りか。
+pub(super) struct Block {
+    pub reason: String,
+    pub consentable: bool,
+}
+
+/// その行を動かした接続の記録 (`run_connection`)。無い・読めない行は None (origin だけで判定する)。
+pub(super) fn source_run(row: &InteractionRecord) -> Option<SourceRun> {
+    serde_json::from_value(row.metadata.get("run_connection")?.clone()).ok()
+}
+
+/// Console が付けた、この 1 回の引き継ぎの承諾。
+pub(super) fn consent_of(selection: Option<&kotoyose_protocol::TurnSelection>) -> bool {
+    selection.is_some_and(|selection| selection.allow_training_handoff)
+}
+
 pub(super) fn blocked(
     config: &ConfigV2,
     target: &str,
     rows: &[InteractionRecord],
-) -> Option<String> {
+    consent: bool,
+) -> Option<Block> {
     rows.iter()
         .filter_map(|row| {
-            kotoyose_domain::check_handoff_data_policy(
+            kotoyose_domain::check_handoff_row(
                 config,
                 target,
                 row.metadata["origin_hint"].as_str(),
+                source_run(row).as_ref(),
+                consent,
             )
             .err()
         })
         .next_back()
-        .map(|error| error.to_string())
+        .map(|error| Block {
+            consentable: matches!(error, DomainError::PolicyViolation(_)),
+            reason: error.to_string(),
+        })
 }
 
 pub(super) fn file_unavailable(alias: &Alias, connection: &Connection) -> Option<&'static str> {
@@ -225,7 +247,10 @@ pub(super) fn file_planned(
     cwd: Option<&str>,
 ) -> bool {
     config.aliases.get(target).is_some_and(|alias| {
-        let connection = &config.connections[&alias.connection];
+        // combo を指す alias は接続を持たない。ファイルは作らない。
+        let Some(connection) = config.connections.get(&alias.connection) else {
+            return false;
+        };
         (cwd.is_some() || alias.cwd.is_some())
             && file_unavailable(alias, connection).is_none()
             && match &alias.place {
@@ -460,9 +485,22 @@ pub(super) fn stored_block(
     cwd: Option<&str>,
     record: &HandoffRecord,
 ) -> Result<String, AppError> {
-    for origin in &record.origins {
-        kotoyose_domain::check_handoff_data_policy(&execution.config, name, origin.as_deref())
-            .map_err(|error| AppError::new(StatusCode::FORBIDDEN, error.to_string()))?;
+    // 既に承諾して作った引き継ぎは、承諾した接続へ渡す限り、毎ターン承諾しなくてよい。
+    let consent = consent_of(execution.body.selection.as_ref())
+        || (!record.training_consent.is_empty()
+            && kotoyose_domain::handoff_connections(&execution.config, name)
+                .is_ok_and(|names| names.iter().all(|n| record.training_consent.contains(n))));
+    let check = |origin: Option<&str>, run: Option<&SourceRun>| {
+        kotoyose_domain::check_handoff_row(&execution.config, name, origin, run, consent)
+            .map_err(|error| AppError::new(StatusCode::FORBIDDEN, error.to_string()))
+    };
+    if record.source_runs.is_empty() {
+        for origin in &record.origins {
+            check(origin.as_deref(), None)?;
+        }
+    }
+    for (origin, run) in &record.source_runs {
+        check(origin.as_deref(), run.as_ref())?;
     }
     let alias = &execution.config.aliases[name];
     let connection = &execution.config.connections[&alias.connection];
@@ -539,8 +577,9 @@ pub(super) fn make_record(
     request: kotoyose_protocol::ChatHandoff,
     history: &History,
 ) -> Result<HandoffRecord, AppError> {
-    if let Some(reason) = blocked(&execution.config, name, &history.rows) {
-        return Err(AppError::new(StatusCode::FORBIDDEN, reason));
+    let consent = consent_of(execution.body.selection.as_ref());
+    if let Some(block) = blocked(&execution.config, name, &history.rows, consent) {
+        return Err(AppError::new(StatusCode::FORBIDDEN, block.reason));
     }
     let alias = &execution.config.aliases[name];
     let tail = history.tail();
@@ -571,6 +610,21 @@ pub(super) fn make_record(
             .iter()
             .map(|row| row.metadata["origin_hint"].as_str().map(str::to_owned))
             .collect(),
+        source_runs: history
+            .rows
+            .iter()
+            .map(|row| {
+                (
+                    row.metadata["origin_hint"].as_str().map(str::to_owned),
+                    source_run(row),
+                )
+            })
+            .collect(),
+        training_consent: if consent {
+            kotoyose_domain::handoff_connections(&execution.config, name).unwrap_or_default()
+        } else {
+            Vec::new()
+        },
         file: None,
         file_reason: None,
         cwd: cwd.map(str::to_owned),
@@ -759,6 +813,8 @@ mod tests {
             file: Some(".kotoyose/handoff/test.md".into()),
             file_reason: None,
             origins: Default::default(),
+            source_runs: Default::default(),
+            training_consent: Vec::new(),
             cwd: None,
             place: "local".into(),
             created_at: chrono::Utc::now(),

@@ -108,7 +108,8 @@ async fn history(
         }
         None => body.model.clone(),
     };
-    let blocked = super::handoff::blocked(&config, &target, &rows);
+    let consent = super::handoff::consent_of(body.selection.as_ref());
+    let blocked = super::handoff::blocked(&config, &target, &rows, consent).map(|b| b.reason);
     let turns = super::handoff::format_turns(&rows);
     Ok(Handoff {
         summary: super::handoff::newest(&turns, 64 * 1024).join("\n\n"),
@@ -148,7 +149,10 @@ pub async fn preview(
         body.source_provider.as_deref(),
     )
     .await?;
-    let blocked = super::handoff::blocked(&config, &target, &history.rows);
+    let consent = super::handoff::consent_of(body.selection.as_ref());
+    let block = super::handoff::blocked(&config, &target, &history.rows, consent);
+    let consentable = block.as_ref().is_some_and(|b| b.consentable);
+    let blocked = block.map(|b| b.reason);
     let tail = history.tail();
     let file_planned = blocked.is_none()
         && super::handoff::file_planned(&state, &config, &target, body.cwd.as_deref());
@@ -157,7 +161,7 @@ pub async fn preview(
         "handoff_turns_total":history.rows.len(),"handoff_turns_included":tail.included,
         "handoff_truncated":tail.truncated || history.rows.len() != tail.included,
         "preview_bytes":tail.text.len(),"tail_turns":tail.included,"file_planned":file_planned,
-        "policy_blocked_reason":blocked,"transfer_policy":{"allowed":blocked.is_none()},"allowed":blocked.is_none()}),
+        "policy_blocked_reason":blocked,"policy_consentable":consentable,"transfer_policy":{"allowed":blocked.is_none()},"allowed":blocked.is_none()}),
     ))
 }
 
