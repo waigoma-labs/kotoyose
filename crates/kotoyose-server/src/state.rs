@@ -115,6 +115,21 @@ impl AppState {
         self.bridge_grants.lookup(token).is_some()
     }
 
+    /// 結合テスト用: 失効しない bridge トークンを発行する。
+    #[doc(hidden)]
+    pub fn issue_bridge_token_for_test(&self, upstream: &str, model: &str) -> String {
+        let lease = self.bridge_grants.issue(upstream, model);
+        let token = lease.token().to_owned();
+        std::mem::forget(lease);
+        token
+    }
+
+    /// 結合テスト用: bridge トークンを失効させる。
+    #[doc(hidden)]
+    pub fn revoke_bridge_token_for_test(&self, token: &str) {
+        self.bridge_grants.revoke(token);
+    }
+
     pub(crate) fn self_url(&self) -> Option<&str> {
         self.self_url.get().map(String::as_str)
     }

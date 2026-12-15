@@ -262,8 +262,19 @@ pub(super) async fn prepare_candidate(
     // bridge の接続は鍵を持たず、turn ごとのトークンで Host の変換口へ入る。
     let mut bridge_lease = None;
     if !on_child
-        && let Some((upstream, _)) = kotoyose_domain::resolve::bridge_target(config, connection)
+        && let Some((upstream, target)) =
+            kotoyose_domain::resolve::bridge_target(config, connection)
     {
+        // 変換口が返す出力にも、変換先の 1 本の env の値を出さない。
+        if let kotoyose_domain::AuthConfig::ApiKey {
+            env: Some(env),
+            keys: None,
+            ..
+        } = &target.auth
+            && let Ok(value) = std::env::var(env)
+        {
+            output_secrets.push(value);
+        }
         if state.bound.get().is_none() {
             return Err(AppError::new(
                 StatusCode::SERVICE_UNAVAILABLE,

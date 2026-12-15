@@ -7,8 +7,7 @@ use std::{
 /// トークンの接頭辞。伏せ字の対象 (`kotoyose-runtime::redact`) と揃える。
 pub(crate) const TOKEN_PREFIX: &str = "kyb_";
 
-/// 1 turn に発行したトークンと、その行き先。行き先は変換口の経路 (次の作業) が読む。
-#[allow(dead_code)]
+/// 1 turn に発行したトークンと、その行き先。行き先は変換口の経路が読む。
 #[derive(Debug)]
 pub(crate) struct BridgeGrant {
     pub token: String,
