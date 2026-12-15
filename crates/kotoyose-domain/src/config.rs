@@ -43,6 +43,9 @@ pub struct ConfigV2 {
     /// subscription CLI の一覧の取得結果。保存せず、サーバが取得結果から差し込む。
     #[serde(skip)]
     pub cli_models: crate::cli_models::CliListings,
+    /// 実行で 404 / 410 を受けたモデル (`provider/model` が鍵)。保存せず、サーバが実行結果から差し込む。
+    #[serde(skip)]
+    pub unavailable_models: BTreeMap<String, crate::models::UnavailableModel>,
 }
 
 impl Default for ConfigV2 {
@@ -62,6 +65,7 @@ impl Default for ConfigV2 {
             settings: BTreeMap::new(),
             discovered: BTreeMap::new(),
             cli_models: BTreeMap::new(),
+            unavailable_models: BTreeMap::new(),
         }
     }
 }

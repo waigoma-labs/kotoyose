@@ -150,6 +150,15 @@ pub enum ModelSource {
     Config,
 }
 
+/// API が 404 / 410 で受け付けなかったモデルの記録。保存せず、サーバが実行結果から差し込む。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct UnavailableModel {
+    pub status: u16,
+    pub reason: Option<String>,
+    /// 記録した時刻 (RFC 3339)。
+    pub at: String,
+}
+
 /// 選べるモデル 1 件。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct AvailableModel {
@@ -181,6 +190,8 @@ pub struct AvailableModel {
     pub not_offered: bool,
     /// CLI の一覧に最後に現れた時刻 (RFC 3339)。分かる場合だけ。
     pub last_seen: Option<String>,
+    /// API が 404 / 410 を返した記録。あるときは supported も false になる。
+    pub unavailable: Option<UnavailableModel>,
     #[serde(skip)]
     version: Vec<u64>,
 }
@@ -265,11 +276,21 @@ pub fn available_models(
                 })
             });
             let (derived_family, version) = family_and_version(&model_ref.model);
-            let (supported, not_offered, last_seen) = support(config, &model_ref, &sources);
+            let (mut supported, mut not_offered, last_seen) = support(config, &model_ref, &sources);
+            // 実行で 404 / 410 を受けたモデルは、CLI 一覧の判定に関わらず選択肢から外す。
+            let unavailable = config
+                .unavailable_models
+                .get(&model_ref.to_string())
+                .cloned();
+            if unavailable.is_some() {
+                supported = false;
+                not_offered = false;
+            }
             AvailableModel {
                 supported,
                 not_offered,
                 last_seen,
+                unavailable,
                 label: model_label(config, &model_ref),
                 driver: model_driver_for(config, &model_ref, over),
                 efforts: model_effort_choices(config, &model_ref),
@@ -593,4 +614,50 @@ fn capitalize(word: &str) -> String {
         .next()
         .map(|first| first.to_ascii_uppercase().to_string() + chars.as_str())
         .unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn config_with(unavailable: &[&str]) -> ConfigV2 {
+        let mut config = ConfigV2::from_yaml_str(
+            "version: 2\nconnections:\n  nv: {driver: openai, provider: openai, on: local, auth: {kind: api_key, secret: K, base_url: 'http://x'}}\nmodels:\n  openai/only-written: {label: W}\n",
+        )
+        .expect("config");
+        for key in unavailable {
+            config.unavailable_models.insert(
+                (*key).into(),
+                UnavailableModel {
+                    status: 410,
+                    reason: Some("end of life".into()),
+                    at: "2026-12-15T00:00:00Z".into(),
+                },
+            );
+        }
+        config
+    }
+
+    #[test]
+    fn unavailable_models_are_unsupported_even_when_only_written_under_models() {
+        let config = config_with(&["openai/only-written"]);
+        let models = available_models(&config, &BTreeMap::new());
+        let model = models
+            .iter()
+            .find(|m| m.model_ref == "openai/only-written")
+            .expect("listed");
+        assert!(!model.supported);
+        assert!(!model.not_offered);
+        assert_eq!(model.unavailable.as_ref().map(|u| u.status), Some(410));
+    }
+
+    #[test]
+    fn models_without_a_record_are_untouched() {
+        let models = available_models(&config_with(&[]), &BTreeMap::new());
+        assert!(
+            models
+                .iter()
+                .all(|m| m.supported && m.unavailable.is_none())
+        );
+    }
 }

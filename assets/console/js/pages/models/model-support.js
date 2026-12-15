@@ -15,6 +15,11 @@ export function isUnsupported(model) {
 
 /** Hover text for the Not supported chip. */
 export function unsupportedTitle(model) {
+  const gone = model?.unavailable;
+  if (gone) {
+    const reason = gone.reason ? ` (${gone.reason})` : "";
+    return `The provider answered HTTP ${gone.status}${reason} ${timeLabel(gone.at)}, so it is left out of the pickers until a run with it succeeds, 24 hours pass, or the Host restarts.`;
+  }
   const seen = model?.last_seen ? ` Last seen ${timeLabel(model.last_seen)}.` : "";
   return `The provider's CLI no longer lists this model, so it is left out of the pickers.${seen}`;
 }

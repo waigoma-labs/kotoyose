@@ -101,6 +101,8 @@ pub(crate) struct ModelListing {
     pub(crate) agents: crate::agent_listing::AgentListing,
     /// subscription CLI の一覧コマンドの結果。
     pub(crate) cli: crate::cli_listing::CliListingCache,
+    /// 実行で 404 / 410 を受けたモデル。
+    pub(crate) unavailable: crate::model_unavailable::ModelUnavailable,
 }
 
 fn fingerprint(connection: &Connection) -> String {
