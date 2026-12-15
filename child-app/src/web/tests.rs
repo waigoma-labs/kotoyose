@@ -823,7 +823,7 @@ async fn desktop_opens_loopback_lazily_and_closes_on_exit() {
 
             commands.send(Command::Open("tray_menu")).await.unwrap();
             let url = match notices.recv().await.unwrap() {
-                crate::desktop::Notice::Browser(url) => url,
+                crate::desktop::Notice::Browser(url) | crate::desktop::Notice::Url(url) => url,
                 crate::desktop::Notice::Error(error) => panic!("{error}"),
             };
             commands
@@ -831,7 +831,7 @@ async fn desktop_opens_loopback_lazily_and_closes_on_exit() {
                 .await
                 .unwrap();
             let other_url = match notices.recv().await.unwrap() {
-                crate::desktop::Notice::Browser(url) => url,
+                crate::desktop::Notice::Browser(url) | crate::desktop::Notice::Url(url) => url,
                 crate::desktop::Notice::Error(error) => panic!("{error}"),
             };
             let logs = crate::local_log::tail(home.path()).unwrap();
