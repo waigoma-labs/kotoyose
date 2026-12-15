@@ -44,11 +44,14 @@ pub fn to_anthropic_message(response: &Value, model: &str) -> Value {
     for call in message["tool_calls"].as_array().into_iter().flatten() {
         has_tool_use = true;
         let raw = call["function"]["arguments"].as_str().unwrap_or("");
-        // 読めない引数は包んで渡す (Claude Code の検証で落ち、モデルがやり直せる)
+        // 読めない・オブジェクトでない引数は包んで渡す (Claude Code の検証で落ち、モデルがやり直せる)
         let input = if raw.trim().is_empty() {
             json!({})
         } else {
-            serde_json::from_str(raw).unwrap_or_else(|_| json!({"_raw_arguments": raw}))
+            match serde_json::from_str::<Value>(raw) {
+                Ok(parsed) if parsed.is_object() => parsed,
+                _ => json!({"_raw_arguments": raw}),
+            }
         };
         content.push(json!({
             "type": "tool_use",
@@ -130,6 +133,15 @@ mod tests {
         assert_eq!(m["content"][0]["input"], json!({"_raw_arguments":"{oops"}));
         assert_eq!(m["stop_reason"], "tool_use");
         assert!(m["id"].as_str().unwrap().starts_with("msg_"));
+    }
+
+    #[test]
+    fn non_object_arguments_are_wrapped() {
+        for raw in ["null", "[]", "3"] {
+            let r = json!({"choices":[{"message":{"tool_calls":[{"id":"t","function":{"name":"X","arguments":raw}}]},"finish_reason":"tool_calls"}]});
+            let m = to_anthropic_message(&r, "m");
+            assert_eq!(m["content"][0]["input"], json!({"_raw_arguments": raw}));
+        }
     }
 
     #[test]

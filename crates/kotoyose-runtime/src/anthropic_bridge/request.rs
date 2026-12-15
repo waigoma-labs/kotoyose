@@ -23,7 +23,7 @@ pub fn to_openai_request(body: &Value, model: &str) -> Result<Value, BridgeReque
         let keep_reasoning = boundary.is_none_or(|b| i > b);
         match message["role"].as_str() {
             Some("assistant") => {
-                messages.push(assistant_message(&message["content"], keep_reasoning))
+                messages.extend(assistant_message(&message["content"], keep_reasoning))
             }
             _ => user_messages(&message["content"], &mut messages),
         }
@@ -44,8 +44,9 @@ pub fn to_openai_request(body: &Value, model: &str) -> Result<Value, BridgeReque
     let tools = convert_tools(&body["tools"]);
     if !tools.is_empty() {
         out["tools"] = Value::Array(tools);
+        // tools が無いのに tool_choice を送ると 400 になる
+        apply_tool_choice(&body["tool_choice"], &mut out);
     }
-    apply_tool_choice(&body["tool_choice"], &mut out);
     Ok(out)
 }
 
@@ -73,7 +74,8 @@ fn joined_text(blocks: &[Value]) -> String {
     texts.join("\n")
 }
 
-fn assistant_message(content: &Value, keep_reasoning: bool) -> Value {
+/// 本文・tool_calls・reasoning のどれも無ければ None (空の assistant は 400 になる変換先がある)。
+fn assistant_message(content: &Value, keep_reasoning: bool) -> Option<Value> {
     let mut texts = Vec::new();
     let mut reasoning = Vec::new();
     let mut calls = Vec::new();
@@ -88,7 +90,7 @@ fn assistant_message(content: &Value, keep_reasoning: bool) -> Value {
                         "type": "function",
                         "function": {
                             "name": block["name"],
-                            "arguments": serde_json::to_string(&block["input"]).unwrap_or_default(),
+                            "arguments": tool_arguments(&block["input"]),
                         },
                     })),
                     // 印付きの thinking だけ戻す (redacted_thinking と他社の署名は捨てる)
@@ -112,10 +114,20 @@ fn assistant_message(content: &Value, keep_reasoning: bool) -> Value {
         out["tool_calls"] = Value::Array(calls);
     }
     let reasoning = reasoning.join("\n");
-    if keep_reasoning && !reasoning.is_empty() {
+    let has_reasoning = keep_reasoning && !reasoning.is_empty();
+    if has_reasoning {
         out["reasoning_content"] = json!(reasoning);
     }
-    out
+    let empty = text.is_empty() && out.get("tool_calls").is_none() && !has_reasoning;
+    (!empty).then_some(out)
+}
+
+/// input が無い・null のときは "{}" (空文字や null は変換先の検証で落ちる)。
+fn tool_arguments(input: &Value) -> String {
+    if input.is_null() {
+        return "{}".into();
+    }
+    serde_json::to_string(input).unwrap_or_else(|_| "{}".into())
 }
 
 /// tool_result を先に tool メッセージとして出し、残りを user メッセージにする。
@@ -335,7 +347,8 @@ mod tests {
             .filter(|x| x["role"] == "assistant")
             .map(|x| x["reasoning_content"].as_str())
             .collect();
-        assert_eq!(rc, vec![None, Some("old"), Some("new"), None]);
+        // "older" は reasoning が捨てられ空になるので assistant ごと出ない
+        assert_eq!(rc, vec![Some("old"), Some("new"), None]);
     }
 
     #[test]
@@ -352,7 +365,11 @@ mod tests {
         assert_eq!(out["tool_choice"], "auto");
         assert_eq!(out["parallel_tool_calls"], false);
         let c = |tc: Value| {
-            conv(json!({"messages":[{"role":"user","content":"x"}],"tool_choice":tc}))["tool_choice"].clone()
+            conv(
+                json!({"messages":[{"role":"user","content":"x"}],"tool_choice":tc,
+                "tools":[{"name":"X","input_schema":{"type":"object"}}]}),
+            )["tool_choice"]
+                .clone()
         };
         assert_eq!(c(json!({"type":"any"})), "required");
         assert_eq!(c(json!({"type":"none"})), "none");
@@ -386,6 +403,44 @@ mod tests {
         assert_eq!(out["temperature"], 0.5);
         assert_eq!(out["top_p"], 0.9);
         assert!(!out.to_string().contains("cache_control"));
+    }
+
+    #[test]
+    fn server_side_tools_only_leave_no_tool_fields() {
+        let out = conv(json!({"messages":[{"role":"user","content":"x"}],
+            "tools":[{"type":"web_search_20250305","name":"web_search"}],
+            "tool_choice":{"type":"any","disable_parallel_tool_use":true}}));
+        for k in ["tools", "tool_choice", "parallel_tool_calls"] {
+            assert!(out.get(k).is_none(), "{k}");
+        }
+        let none =
+            conv(json!({"messages":[{"role":"user","content":"x"}],"tool_choice":{"type":"auto"}}));
+        assert!(none.get("tool_choice").is_none());
+    }
+
+    #[test]
+    fn missing_tool_use_input_becomes_empty_object() {
+        let out = conv(json!({"messages":[
+            {"role":"assistant","content":[{"type":"tool_use","id":"a","name":"X"},
+                {"type":"tool_use","id":"b","name":"X","input":null}]}]}));
+        let calls = &out["messages"][0]["tool_calls"];
+        assert_eq!(calls[0]["function"]["arguments"], "{}");
+        assert_eq!(calls[1]["function"]["arguments"], "{}");
+    }
+
+    #[test]
+    fn empty_assistant_message_is_skipped() {
+        let out = conv(json!({"messages":[
+            {"role":"user","content":"q"},
+            {"role":"assistant","content":[{"type":"thinking","thinking":"x","signature":"real"}]},
+            {"role":"user","content":"q2"}]}));
+        let roles: Vec<&str> = out["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|m| m["role"].as_str().unwrap())
+            .collect();
+        assert_eq!(roles, vec!["user", "user"]);
     }
 
     #[test]
