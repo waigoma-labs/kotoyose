@@ -1787,3 +1787,33 @@ test("every approval value has its own short label of at most five characters", 
   assert.ok(shorts.every((label) => label && label.length <= 5));
   assert.deepEqual(shorts, ["Read", "Ask", "Edit", "Auto", "Full"]);
 });
+
+for (const [target, forks] of [["work", false], ["win", true]]) {
+  test(`a folderless API model ${forks ? "forks when the place moves to a Child" : "keeps its conversation when the folder moves on the Host"}`, async () => {
+    resetChatMocks();
+    let preview;
+    api.handoffPreview = async (body) => { preview = body; return {}; };
+    api.children = async () => ({ children: [{ name: "win", status: "online", connected: true }] });
+    api.tags = async () => ({ tags: {} });
+    const connections = [{ name: "nv", auth: "api_key", places: ["host", "work", "win"], uses_workspace: false, data_policy: "training_allowed" }];
+    api.componentsCatalog = async () => ({
+      ...catalog,
+      models: [{ ...catalog.models[0], latest_in_family: true, connections,
+        places: { ...catalog.models[0].places, work: { connection: "nv" } } }, ...catalog.models.slice(1)],
+      places: [...catalog.places, { name: "work", on: "host", browse: "host", cwd: "/work", roots: ["/work"] }],
+    });
+    api.sessionDetail = async () => ({ turns: [{ model: "adhoc:codex/sol/-/host", status: "completed", prompt: "Previous" }], settings: previousCompose });
+    const cleanup = await renderChat(main, { config, rest: ["chat:selection"] });
+    try {
+      await chip("folder").fire("click");
+      await flush();
+      await more(target === "win" ? "Folders on win" : "Folders on this machine").fire("click");
+      await row(target).fire("click");
+      await flush();
+      assert.equal(Boolean(preview), forks);
+      assert.equal(/Run target changed/.test(main.textContent), forks);
+    } finally {
+      cleanup();
+    }
+  });
+}

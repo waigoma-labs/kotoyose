@@ -16,7 +16,7 @@ import { turnStore } from "./turn-store.js";
 import { loadDefaultAlias } from "./chat-preferences.js";
 
 import {
-  chipLabels, chooseAlias, requestFields, runTarget, runTargetForModel, SELECTION_MODE, unavailableDefaultSelection,
+  chipLabels, chooseAlias, placeChangeKeepsConversation, requestFields, runTarget, runTargetForModel, SELECTION_MODE, unavailableDefaultSelection,
 } from "./selection/selection-model.js";
 
 export function mountConversation(chat) {
@@ -73,8 +73,10 @@ export function mountConversation(chat) {
     if (chat.conversationKey.startsWith("import:")) return true;
     const previous = previousTarget();
     const selected = selectedTarget();
+    // A folderless API model on the Host keeps its conversation across a place change: its history is rebuilt from every turn.
+    const placeChanged = previous?.place !== selected.place && !placeChangeKeepsConversation(previous, chat.selection, chat.catalog);
     return Boolean(previous && chat.requestModel()
-      && (previous.name !== selected.name || previous.place !== selected.place || connectionChanged(previous, selected)));
+      && (previous.name !== selected.name || placeChanged || connectionChanged(previous, selected)));
   };
 
   chat.handoffPreviewBody = (fields = requestFields(chat.selection, chat.catalog)) => ({
