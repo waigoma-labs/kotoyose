@@ -347,7 +347,7 @@ export async function renderChat(main, { config, rest }) {
         || liveRecord?.model
         || null;
       if (initial) {
-        const settings = detail?.settings;
+        const settings = detail?.settings && { ...detail.settings, ...chat.folderFlags.get(key) };
         chat.sessionConnection = storedConnection(settings);
         const liveAlias = liveRecord?.model;
         chat.selection = chat.initialSelection(

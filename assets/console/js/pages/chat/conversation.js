@@ -77,7 +77,7 @@ export function mountConversation(chat) {
       && (previous.name !== selected.name || previous.place !== selected.place || connectionChanged(previous, selected)));
   };
 
-  chat.handoffPreviewBody = (fields = requestFields(chat.selection)) => ({
+  chat.handoffPreviewBody = (fields = requestFields(chat.selection, chat.catalog)) => ({
     source_conversation_key: chat.conversationKey,
     source_provider: chat.sourceProvider,
     source_runtime_session_id: chat.sourceRuntimeSessionId,

@@ -1,5 +1,6 @@
 // 入力欄の選択チップとポップオーバー。
 import { folderPicker } from "./folder-picker.js";
+import { CONSENT_LABEL } from "./selection/workspace-model.js";
 import { modelConnectionMemory, modelEffortMemory } from "./selection/model-efforts.js";
 import { emptyLine, menuGroup, menuRow, searchField } from "./selection-menu.js";
 import { api } from "../../core/api.js";
@@ -8,7 +9,7 @@ import { icon } from "../../components/icons.js";
 import { el } from "../../core/dom.js";
 import { effortLabel } from "../../components/model-label.js";
 import {
-  clearAlias, allowedPresets, approvalShortLabel, chipLabels, chooseAlias, chooseApproval, chooseModel, chooseModelConnection, chooseModelEffort,
+  chooseTrainingWorkspace, workspaceOf, clearAlias, allowedPresets, approvalShortLabel, chipLabels, chooseAlias, chooseApproval, chooseModel, chooseModelConnection, chooseModelEffort,
   chooseToolset, connectionsAt, effectiveConnection, effortStepsFor, modelGroups, providerLabel, savedGroups,
 } from "./selection/selection-model.js";
 
@@ -171,6 +172,13 @@ const CHIP_ICONS = { folder: "folder", toolset: "wrench", approval: "shield" };
 export function mountSelectionRow(chat, onChange, { attach, send, meter, onPopup = () => {} }) {
   const row = el("div", { class: "chat-selection-row" });
   const top = el("div", { class: "chat-selection-top" });
+  // What the folder means for the chosen model: a note, and for a model that may train on the data, the consent.
+  const folderNote = el("div", { class: "chat-folder-note", hidden: true });
+  const noteText = el("span", { class: "chat-folder-note-text", role: "status" });
+  const consentBox = el("input", { type: "checkbox", "aria-label": CONSENT_LABEL });
+  consentBox.addEventListener("change", () => onChange(chooseTrainingWorkspace(chat.selection, chat.catalog, consentBox.checked)));
+  const consent = el("label", { class: "chat-folder-consent", hidden: true }, consentBox, el("span", {}, CONSENT_LABEL));
+  folderNote.append(noteText, consent);
   const aliasTag = el("span", { class: "chip chat-alias-tag", hidden: true });
   const aliasLabel = el("span", { class: "chat-alias-name" });
   aliasTag.append(icon("person", { size: 14 }), aliasLabel, el("button", {
@@ -512,6 +520,11 @@ export function mountSelectionRow(chat, onChange, { attach, send, meter, onPopup
     aliasLabel.textContent = alias ? alias + (mode === "compose" ? " (changed)" : "") : "";
     chips.approval.classList.toggle("chat-approval-full", chat.selection.approval === "full");
     const labels = chipLabels(chat.selection, chat.catalog);
+    const use = workspaceOf(chat.selection, chat.catalog);
+    noteText.textContent = use.note ?? "";
+    consent.hidden = !use.consentable;
+    consentBox.checked = use.consent;
+    folderNote.hidden = !use.note && !use.consentable;
     if (chat.defaultAliasProblem) labels.model = "Choose model";
     chat.syncHeaderModel?.();
     const noPlace = !chat.selection.place;
@@ -548,5 +561,5 @@ export function mountSelectionRow(chat, onChange, { attach, send, meter, onPopup
   }
   top.addEventListener("scroll", syncOverflow);
   if (typeof ResizeObserver === "function") new ResizeObserver(syncOverflow).observe(top);
-  return { top, row };
+  return { top, row, folderNote };
 }

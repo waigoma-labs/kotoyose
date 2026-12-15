@@ -1,7 +1,8 @@
 import { groupByTag } from "../../../core/tag-view.js";
 import { effortStepsFor, findModel, notOfferedNote } from "../../../core/model-catalog.js";
 import { effortLabel, modelLabel } from "../../../components/model-label.js";
-import { folderChipLabel } from "./folder-model.js";
+import { HOST, folderChipLabel, machineOf } from "./folder-model.js";
+import { workspaceUse } from "./workspace-model.js";
 
 export { effortStepsFor };
 
@@ -55,6 +56,7 @@ function compose(catalog, fields) {
     toolset, place, folder: fields.cwd ?? fields.folder ?? null,
     approval: fields.approval ?? byName(catalog?.toolsets, toolset)?.approval ?? catalog?.default_preset ?? null,
     project: fields.project ?? null,
+    noFolder: fields.noFolder === true, trainingWorkspace: fields.trainingWorkspace === true,
   };
 }
 
@@ -70,6 +72,7 @@ export function chooseAlias(sel, catalog, name) {
       approval: parts.approval ?? alias.approval_preset,
       project: sel.project,
       folder: !place || place === sel.place ? sel.folder : null,
+      noFolder: sel.noFolder, trainingWorkspace: sel.trainingWorkspace,
     }),
     place,
     alias: name, mode: SELECTION_MODE.ALIAS,
@@ -150,7 +153,11 @@ export function chooseModelConnection(sel, catalog, model, connection, remembere
 }
 
 export const chooseEffort = (sel, catalog, effort) => edit(sel, { effort: supportedEffort(catalog, sel.model, effort) });
-export const chooseFolder = (sel, _catalog, folder) => ({ ...sel, folder: folder?.trim() || null });
+export const chooseFolder = (sel, _catalog, folder) => ({ ...sel, folder: folder?.trim() || null, noFolder: false });
+/** Run without a folder: no cwd is sent for this conversation. */
+export const chooseNoFolder = (sel) => ({ ...sel, folder: null, noFolder: true });
+/** The consent to give the folder to a model that may train on the data (per conversation, off by default). */
+export const chooseTrainingWorkspace = (sel, _catalog, allowed) => ({ ...sel, trainingWorkspace: allowed === true });
 export const chooseApproval = (sel, _catalog, approval) => edit(sel, { approval });
 export const chooseToolset = (sel, _catalog, toolset) => edit(sel, { toolset });
 export const clearAlias = (sel) => ({ ...sel, alias: null, mode: SELECTION_MODE.COMPOSE });
@@ -161,7 +168,7 @@ export function choosePlace(sel, catalog, place) {
     ? sel.model : catalog.models?.find((item) => usable(item, place))?.model_ref ?? null;
   const same = model === sel.model;
   return edit(sel, {
-    place, folder: null, model, effort: same ? sel.effort : null,
+    place, folder: null, noFolder: false, model, effort: same ? sel.effort : null,
     connection: same ? offeredConnection(catalog, model, place, sel.connection) : null,
   });
 }
@@ -199,18 +206,39 @@ export function validateSelection(sel, catalog) {
   return [];
 }
 
-export function requestFields(sel) {
+/** What the model that will run the turn says about folders (see `workspaceUse`). Without a catalog: a plain folder. */
+export function workspaceOf(sel, catalog) {
+  const named = sel?.mode === SELECTION_MODE.ALIAS;
+  const aliasView = named ? byName(catalog?.aliases, sel.alias) : null;
+  const connection = named ? null : effectiveConnection(sel, catalog);
+  const source = named ? aliasView : connection;
+  const place = byName(catalog?.places, sel?.place);
+  return workspaceUse({
+    traits: source ? { usesWorkspace: source.uses_workspace, dataPolicy: source.data_policy } : null,
+    onHost: !place || machineOf(place) === HOST,
+    noFolder: sel?.noFolder === true, consent: sel?.trainingWorkspace === true, placeFolder: Boolean(place?.cwd),
+  });
+}
+
+/**
+ * The request fields of a selection. With the catalog, the folder is left out when the model does not use it or
+ * may train on it (unless this conversation allowed that), and the consent travels in `selection` for that send only.
+ */
+export function requestFields(sel, catalog = null) {
   const { approval, project, alias, model, toolset, place, folder, effort, connection } = sel ?? {};
-  if (sel?.mode === SELECTION_MODE.ALIAS) return { model: alias ?? "", selection: { approval, project }, cwd: folder };
-  if (!model) return { model: "", selection: { approval, project }, cwd: folder };
+  const use = catalog ? workspaceOf(sel, catalog) : null;
+  const cwd = (use ? use.sendCwd : sel?.noFolder !== true) ? folder : null;
+  const consent = use?.sendConsent ? { allow_training_workspace: true } : {};
+  if (sel?.mode === SELECTION_MODE.ALIAS) return { model: alias ?? "", selection: { approval, project, ...consent }, cwd };
+  if (!model) return { model: "", selection: { approval, project, ...consent }, cwd };
   const selectedEffort = model.includes("/") ? effort : null;
   return {
     model: model && place ? `adhoc:${model}/${toolset || "-"}/${place}${selectedEffort ? `@${selectedEffort}` : ""}` : "",
     selection: {
       model, toolset, place, approval, project,
-      ...(selectedEffort ? { effort: selectedEffort } : {}), ...(connection ? { connection } : {}),
+      ...(selectedEffort ? { effort: selectedEffort } : {}), ...(connection ? { connection } : {}), ...consent,
     },
-    cwd: folder,
+    cwd,
   };
 }
 
@@ -257,7 +285,9 @@ export function chipLabels(sel, catalog) {
   const model = findModel(catalog, sel?.model);
   const label = model ? modelLabel(model) : sel?.model ?? "Choose model";
   const approval = sel?.approval ?? catalog?.default_preset;
-  const folderPath = sel?.folder ?? byName(catalog?.places, sel?.place)?.cwd;
+  // The server opens the place's own folder when no cwd is sent, so "No folder" shows it for a model that may use it.
+  const placeFolder = byName(catalog?.places, sel?.place)?.cwd;
+  const folderPath = sel?.noFolder ? (workspaceOf(sel, catalog).kind === "normal" ? placeFolder : null) : sel?.folder ?? placeFolder;
   return {
     model: [label, effortLabel(sel?.effort)].filter(Boolean).join(" "),
     // Set when the selected model is no longer offered by its provider's CLI; the chat still opens on it.
@@ -268,7 +298,7 @@ export function chipLabels(sel, catalog) {
     place: sel?.place ?? "Choose place",
     folder: folderPath ?? "No folder",
     // The folder as the chip names it; null when there is none.
-    folderName: folderPath ? folderChipLabel(folderPath) : null,
+    folderName: folderPath ? folderChipLabel(folderPath) : sel?.noFolder ? "No folder" : null,
     approval: APPROVAL_NAMES[approval] ?? approval ?? "Default approval",
   };
 }
@@ -301,6 +331,7 @@ export function unavailableDefaultSelection(base, catalog) {
   const fromAlias = base.mode === SELECTION_MODE.ALIAS;
   return {
     ...base, alias: null, mode: SELECTION_MODE.COMPOSE, approval, project: null, toolset: null,
+    noFolder: false, trainingWorkspace: false,
     ...(fromAlias && { effort: null, connection: null }),
     folder: byName(catalog?.places, base.place)?.cwd ?? null,
   };

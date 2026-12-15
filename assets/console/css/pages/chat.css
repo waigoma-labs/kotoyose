@@ -845,6 +845,22 @@ details.chat-tool-row > .chat-tool-summary:hover {
 .chat-selection-top::-webkit-scrollbar { display: none; }
 /* The right edge fades only while more chips wait off screen (composer-row.js sets data-overflow). */
 .chat-selection-top[data-overflow] { mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent); }
+/* What the folder means for the chosen model (composer-row.js): a note and, for a model that may train, the consent. */
+.chat-folder-note {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 12px;
+  margin: 0 0 2px;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--text-3);
+}
+.chat-folder-note[hidden],
+.chat-folder-consent[hidden] { display: none; }
+.chat-folder-note-text:empty { display: none; }
+.chat-folder-consent { display: inline-flex; align-items: center; gap: 6px; color: var(--text-2); cursor: pointer; }
+.chat-folder-consent input { margin: 0; accent-color: var(--accent); }
 .chat-selection-row {
   display: flex;
   align-items: center;
