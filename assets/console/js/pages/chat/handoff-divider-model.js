@@ -8,6 +8,11 @@ export function forkFields(fields, preview) {
   } };
 }
 
+/** The request fields with the one-time consent to hand the conversation to a model that may train on it. */
+export function withHandoffConsent(fields, consent) {
+  return consent ? { ...fields, selection: { ...fields.selection, allow_training_handoff: true } } : fields;
+}
+
 export function dividerModel(record) {
   if (record.kind === "rewind") {
     const count = record.turns_total;

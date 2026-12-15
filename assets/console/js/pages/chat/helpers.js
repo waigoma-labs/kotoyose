@@ -38,6 +38,16 @@ export function handoffBlockedReason(preview) {
     : null);
 }
 
+export const HANDOFF_CONSENT_LABEL = "Send this conversation to a model that may train on your data";
+
+/**
+ * Whether the banner offers the handoff consent: the preview says the data-policy block can be lifted by it
+ * (`policy_consentable`), or the consent is already given (the re-preview then passes and no longer says so).
+ */
+export function handoffConsentOffered(preview, checked) {
+  return checked || (preview?.policy_consentable === true && handoffBlockedReason(preview) !== null);
+}
+
 export function parseRoute(rest) {
   if (!rest || rest.length === 0) return { conversationKey: null, provider: null, runtimeSessionId: null };
   return {

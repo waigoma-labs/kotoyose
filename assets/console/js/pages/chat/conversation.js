@@ -7,7 +7,8 @@ import { el } from "../../core/dom.js";
 import { mountHeaderMenu } from "./header-menu.js";
 import { confirmDialog } from "../../components/confirm.js";
 import { errorLine } from "../../components/states.js";
-import { runTargetLabel, executionsHref, handoffBlockedReason, replaceChatHash } from "./helpers.js";
+import { runTargetLabel, executionsHref, handoffBlockedReason, handoffConsentOffered, HANDOFF_CONSENT_LABEL, replaceChatHash } from "./helpers.js";
+import { withHandoffConsent } from "./handoff-divider-model.js";
 import { formatBytes } from "./attachments.js";
 import { TURN_EVENTS_STATE } from "./session-events.js";
 import { buildWakeStatusDivider, renderHistoricalTurn } from "./timeline.js";
@@ -79,23 +80,43 @@ export function mountConversation(chat) {
       && (previous.name !== selected.name || placeChanged || connectionChanged(previous, selected)));
   };
 
-  chat.handoffPreviewBody = (fields = requestFields(chat.selection, chat.catalog)) => ({
+  // The user's one-time consent to hand the conversation to a model that may train on it. It belongs to the run
+  // target it was given for, and a send clears it.
+  chat.trainingHandoffConsent = false;
+  let consentTarget = null;
+  const targetKey = () => JSON.stringify(selectedTarget());
+  const consentRow = (preview) => {
+    if (!handoffConsentOffered(preview, chat.trainingHandoffConsent)) return null;
+    const box = el("input", { type: "checkbox", "aria-label": HANDOFF_CONSENT_LABEL });
+    box.checked = chat.trainingHandoffConsent;
+    box.addEventListener("change", () => {
+      chat.trainingHandoffConsent = box.checked;
+      consentTarget = targetKey();
+      void chat.syncHandoffBanner();
+    });
+    return el("label", { class: "chat-folder-consent" }, box, el("span", {}, HANDOFF_CONSENT_LABEL));
+  };
+
+  chat.handoffPreviewBody = (fields = withHandoffConsent(requestFields(chat.selection, chat.catalog), chat.trainingHandoffConsent)) => ({
     source_conversation_key: chat.conversationKey,
     source_provider: chat.sourceProvider,
     source_runtime_session_id: chat.sourceRuntimeSessionId,
     ...fields,
   });
 
-  chat.blockHandoff = (reason) => {
+  chat.blockHandoff = (reason, preview) => {
     handoffRevision += 1;
     chat.forkBlockedReason = reason;
-    chat.handoffBanner.replaceChildren(errorLine(reason));
+    chat.handoffBanner.replaceChildren(errorLine(reason), ...[consentRow(preview)].filter(Boolean));
     chat.syncSendButton();
   };
 
   chat.syncHandoffBanner = async function() {
     const rev = ++handoffRevision;
     chat.forkBlockedReason = null;
+    if (!chat.shouldForkOnSend() || (chat.trainingHandoffConsent && targetKey() !== consentTarget)) {
+      chat.trainingHandoffConsent = false;
+    }
     if (!chat.shouldForkOnSend()) {
       chat.handoffBanner.hidden = true;
       chat.handoffBanner.replaceChildren();
@@ -123,6 +144,8 @@ export function mountConversation(chat) {
       } else {
         detail.textContent = `${preview.handoff_turns_included}/${preview.handoff_turns_total} turns · ${formatBytes(preview.preview_bytes)}${preview.handoff_truncated ? " · truncated" : ""}${preview.file_planned ? " · transcript file planned" : ""}`;
       }
+      const consent = consentRow(preview);
+      if (consent) chat.handoffBanner.append(consent);
       chat.syncSendButton();
     } catch {
       if (chat.isAlive() && rev === handoffRevision) detail.textContent = "";

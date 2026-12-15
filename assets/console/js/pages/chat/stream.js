@@ -1,7 +1,7 @@
 import { noticeDividerModel, stripNotices } from "./agent-notice.js";
 import { rewindButton } from "./rewind.js";
 import { rewindFields } from "./rewind-model.js";
-import { forkFields } from "./handoff-divider-model.js";
+import { forkFields, withHandoffConsent } from "./handoff-divider-model.js";
 import { api } from "../../core/api.js";
 import { el } from "../../core/dom.js";
 import { errorLine } from "../../components/states.js";
@@ -54,7 +54,7 @@ function startTurn(conversationKey, fields, content, prompt, attachments, title)
 async function runForkTurn(chat, rawText) {
   const selection = chat.selection;
   const sourceKey = chat.conversationKey;
-  const fields = requestFields(selection, chat.catalog);
+  const fields = withHandoffConsent(requestFields(selection, chat.catalog), chat.trainingHandoffConsent);
   const previewBody = chat.handoffPreviewBody(fields);
   const attachments = chat.attachments.slice();
   const draft = chat.textarea.value;
@@ -70,7 +70,7 @@ async function runForkTurn(chat, rawText) {
     if (!stillOnSource()) return;
     const blocked = handoffBlockedReason(preview);
     if (blocked !== null) {
-      if (chat.selection === selection) chat.blockHandoff(blocked);
+      if (chat.selection === selection) chat.blockHandoff(blocked, preview);
       return;
     }
 
@@ -85,6 +85,7 @@ async function runForkTurn(chat, rawText) {
     chat.renderAttachments();
     turnStore.setOpenConversation(key);
     startTurn(key, forkFields(fields, previewBody), content, rawText, attachments, title);
+    chat.trainingHandoffConsent = false;
 
     chat.conversationKey = key;
     chat.handoff = null;
