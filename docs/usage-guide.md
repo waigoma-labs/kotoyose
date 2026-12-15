@@ -539,7 +539,7 @@ Console Chat は `POST /admin/chat/completions` に `X-Kotoyose-Detach: 1` を�
 
 ### ターン実行時間の上限 (`turn_timeout_seconds`)
 
-`config.yml` の `settings.turn_timeout_seconds` に正の整数（秒）を設定すると、1 ターンの実行時間の上限を変更できます（未指定時は `3600` 秒 = 60 分。2.5.5 までの既定値は `300` 秒でした）。優先順位は、alias の `timeout_seconds`、非同期の子の `background.timeout_minutes`、`settings.turn_timeout_seconds`、`3600` 秒の順です。承認待ちの時間は数えません。設定はターン開始時に読み取るため、設定の再読み込み後に始まるターンから反映されます。上限を超えたターンは `turn execution limit exceeded: <秒>` で失敗し、Console には上限の分数と設定名が表示されます。`null` や `0` 以下の値は設定検証で拒否されます。
+`config.yml` の `settings.turn_timeout_seconds` に正の整数（秒）を設定すると、1 ターンの実行時間の上限を変更できます（未指定時は `3600` 秒 = 60 分。2.5.5 までの既定値は `300` 秒でした）。優先順位は、alias の `timeout_seconds`、非同期の子の `background.timeout_minutes`、`settings.turn_timeout_seconds`、`3600` 秒の順です。承認待ちの時間は数えません。設定はターン開始時に読み取るため、設定の再読み込み後に始まるターンから反映されます。上限を超えたターンは `turn execution limit exceeded: <秒>` で失敗し、Console には上限の分数と設定名が表示されます。`1` から `86400` (24 時間) までの整数だけを受け付け、`null` や範囲外の値は設定検証で拒否されます。
 
 ### 承認待機タイムアウト (`approval_timeout_seconds`)
 

@@ -289,8 +289,8 @@ pub(super) fn resolve_turn(
             approval,
             timeout_seconds: preset["timeout_seconds"]
                 .as_u64()
-                .unwrap_or(300)
-                .clamp(1, 86_400),
+                .unwrap_or(kotoyose_domain::config::DEFAULT_TURN_TIMEOUT_SECONDS)
+                .clamp(1, kotoyose_domain::config::MAX_TURN_TIMEOUT_SECONDS),
             fork_from: payload
                 .get("fork_from")
                 .cloned()

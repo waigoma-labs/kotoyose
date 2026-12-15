@@ -462,6 +462,8 @@ pub fn valid_slug(name: &str) -> bool {
 
 /// `settings.turn_timeout_seconds` を省略したときの turn 実行上限(秒)。2.5.5 までは 300 秒だった。
 pub const DEFAULT_TURN_TIMEOUT_SECONDS: u64 = 3600;
+/// `settings.turn_timeout_seconds` の上限 (24 時間)。Child も同じ値で切り詰める。
+pub const MAX_TURN_TIMEOUT_SECONDS: u64 = 86_400;
 
 const ENGINES_REPLACED: &str = "`engines` was replaced by `models` in 2.2: reference models as \"<provider>/<model>\" and put overrides under `models:`";
 
@@ -490,10 +492,10 @@ impl ConfigV2 {
             .map(|value| {
                 value
                     .as_u64()
-                    .filter(|&seconds| seconds > 0)
+                    .filter(|&seconds| (1..=MAX_TURN_TIMEOUT_SECONDS).contains(&seconds))
                     .ok_or_else(|| {
                         DomainError::Validation(
-                            "turn_timeout_seconds must be a positive integer".into(),
+                            "turn_timeout_seconds must be an integer from 1 to 86400".into(),
                         )
                     })
             })
