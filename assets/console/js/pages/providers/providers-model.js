@@ -1,4 +1,5 @@
 import { PROVIDER_NAME_TABLE, canonicalProviderId, providerName } from "../../components/provider-names.js";
+import { bridgeNote } from "./bridge-model.js";
 import { connectionAttention, connectionAuthBadge, connectionProviderId, CONNECTION_AUTH_LABELS, isExpiredByTimestamp } from "../../components/provider-connections.js";
 
 const CLI_PROVIDERS = new Set(["claude", "codex", "antigravity", "cursor", "grok"]);
@@ -61,6 +62,7 @@ export function providerEntries(connections, config, declarationsByProvider, mac
     const view = {
       ...projected, providerId: id, badge, attention, authLabel: CONNECTION_AUTH_LABELS[kind] || kind,
       keySource: kind === "api_key" ? keySource : "",
+      via: bridgeNote(conn),
     };
     entryFor(id).connections.push(view);
     const driver = DRIVER_IDS[conn.driver] || conn.driver;

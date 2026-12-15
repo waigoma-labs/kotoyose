@@ -16,10 +16,14 @@ import {
   claudeEnvFromRows, claudeEnvRows, firstKeyRow, keyRowsFromAuth, presetFields, presetNote as describePreset, presetSecret,
   savedConnection, secretOptions, seedKeyRows, staleReferenceLabel, validateKeyRows,
 } from "./keys-model.js";
+import { bridgeTargets, parseTools, toolsText } from "./bridge-model.js";
 import { claudeEnvBody as readClaudeEnv, connectionBody } from "./connection-body.js";
 
-const CONNECTION_ID_SUFFIX = { subscription: "sub", api_key: "apikey", local_llm: "endpoint" };
-const AUTH_CHOICES = Object.keys(CONNECTION_ID_SUFFIX).map((kind) => ({ value: kind, label: CONNECTION_AUTH_LABELS[kind] }));
+const CONNECTION_ID_SUFFIX = { subscription: "sub", api_key: "apikey", local_llm: "endpoint", bridge: "bridge" };
+const choiceFor = (kind) => ({ value: kind, label: CONNECTION_AUTH_LABELS[kind] });
+const AUTH_CHOICES = ["subscription", "api_key", "local_llm"].map(choiceFor);
+// Through Kotoyose は Claude Code (claude driver) だけの選択肢。
+const authChoices = (driverId) => (driverId === "claude" ? [...AUTH_CHOICES, choiceFor("bridge")] : AUTH_CHOICES);
 
 export function suggestConnectionId(provider, kind, connections) {
   const base = (provider || "connection").trim().toLowerCase().replace(/[^a-z0-9-]+/g, "-") || "connection";
@@ -43,11 +47,13 @@ const machineLabel = (on) => (on.startsWith("child:") ? `${on.slice("child:".len
 /** Adds the enrolled Children to the machine choices; revoked ones are left out, offline ones stay (marked). */
 export async function loadMachineChoices(select, loadChildren = () => api.children()) {
   let children = [];
-  try { children = (await loadChildren()).children || []; } catch { return; /* This machine stays choosable. */ }
+  try { children = (await loadChildren()).children || []; } catch { return null; /* This machine stays choosable. */ }
   const childChoices = children.filter((child) => !child.revoked).map((child) => ({
     value: `child:${child.name}`, label: child.connected === false ? `${child.name} · offline` : child.name,
   }));
-  setSelectChoices(select, [...HOST_MACHINES, ...childChoices], { staleLabel: machineLabel });
+  const choices = [...HOST_MACHINES, ...childChoices];
+  setSelectChoices(select, choices, { staleLabel: machineLabel });
+  return choices;
 }
 
 export function connectionForm(conn, { secrets, connections, refresh, defaultProvider, backHash, badge, config, loadPresets = () => api.providerPresets() }) {
@@ -66,8 +72,21 @@ export function connectionForm(conn, { secrets, connections, refresh, defaultPro
   const profile = textInput(provider, { "aria-label": "Provider declaration" });
   const placement = selectInput(start.on || "local", HOST_MACHINES, { required: true, "aria-label": "Machine" },
     { staleLabel: machineLabel });
-  loadMachineChoices(placement);
-  const kind = selectInput(auth.kind, AUTH_CHOICES, { "aria-label": "Authentication" });
+  // bridge の接続は Child に置けない (Host 側で変換するため)。
+  let machineChoices = HOST_MACHINES;
+  let shownMachines = null;
+  const syncMachines = () => {
+    const choices = kind.value === "bridge" ? HOST_MACHINES : machineChoices;
+    if (choices === shownMachines) return;
+    shownMachines = choices;
+    setSelectChoices(placement, choices, { staleLabel: machineLabel });
+  };
+  const kind = selectInput(auth.kind, authChoices(driverId), { "aria-label": "Authentication" });
+  loadMachineChoices(placement).then((choices) => {
+    if (choices) machineChoices = choices;
+    shownMachines = null;
+    syncMachines();
+  });
   const configDir = textInput(auth.config_dir || "");
   const home = textInput(auth.home || "");
   const savedReference = auth.secret || "";
@@ -84,6 +103,10 @@ export function connectionForm(conn, { secrets, connections, refresh, defaultPro
   const claudeEnv = claudeEnvEditor({ rows: claudeEnvRows(saved.claudeEnv), allowlist });
   const preset = selectInput("", [{ value: "", label: "Custom" }], { "aria-label": "Preset" });
   const presetNote = el("span", { class: "preset-note" });
+  const targets = bridgeTargets(connections);
+  const bridgeConnection = selectInput(auth.connection || targets[0] || "",
+    targets.map((name) => ({ value: name, label: name })), { "aria-label": "OpenAI-compatible connection" });
+  const bridgeTools = textInput(toolsText(auth.tools), { placeholder: "Claude Code defaults", "aria-label": "Claude Code tools" });
   const baseUrl = textInput(auth.base_url || "", { placeholder: "https://api.example.com/v1", "aria-label": "Base URL" });
   const dataPolicy = selectInput(start.data_policy === "trains" ? "training_allowed" : start.data_policy || "no_training", ["no_training", "training_allowed", "unknown"], { "aria-label": "Data policy" });
   const showQuota = el("input", { type: "checkbox", checked: start.show_quota !== false, "aria-label": "Show quota on Dashboard" });
@@ -130,6 +153,9 @@ export function connectionForm(conn, { secrets, connections, refresh, defaultPro
       { label: "Environment variable", control: env },
       { label: "Key list", control: keys.node },
       { label: "Base URL", control: baseUrl },
+      { label: "OpenAI-compatible connection", control: bridgeConnection,
+        hint: targets.length ? "Claude Code talks to this connection through the Host." : "Add an OpenAI-compatible connection with a key or an endpoint first." },
+      { label: "Claude Code tools", control: bridgeTools, hint: "Comma separated. Empty uses the Claude Code defaults." },
     ] },
     { title: "Claude Code environment", rows: [{ label: "Claude Code environment", control: claudeEnv.node }] },
     { title: "Options", rows: [
@@ -154,6 +180,9 @@ export function connectionForm(conn, { secrets, connections, refresh, defaultPro
   };
   let presetCount = 0;
   const sync = () => {
+    // Claude Code 以外へ切り替えたら、bridge は選べない。
+    if (driver.value !== "claude" && kind.value === "bridge") kind.value = "subscription";
+    setSelectChoices(kind, authChoices(driver.value));
     pathFields.forEach(({ control }) => rows.setRowHidden(control, kind.value !== "subscription"));
     const apiKey = kind.value === "api_key";
     const several = apiKey && keyMode.value === "multiple";
@@ -162,8 +191,15 @@ export function connectionForm(conn, { secrets, connections, refresh, defaultPro
     rows.setRowHidden(secret, !apiKey || several);
     rows.setRowHidden(env, !apiKey || several || Boolean(secret.value));
     rows.setRowHidden(keys.node, !several);
-    rows.setRowHidden(claudeEnv.node, !(apiKey && driver.value === "claude"));
-    rows.setRowHidden(baseUrl, kind.value === "subscription");
+    const bridge = kind.value === "bridge";
+    rows.setRowHidden(claudeEnv.node, !((apiKey || bridge) && driver.value === "claude"));
+    rows.setRowHidden(baseUrl, kind.value === "subscription" || bridge);
+    rows.setRowHidden(bridgeConnection, !bridge);
+    rows.setRowHidden(bridgeTools, !bridge);
+    // provider と data policy は変換先から引き継ぐので聞かない。
+    rows.setRowHidden(profile, bridge);
+    rows.setRowHidden(dataPolicy, bridge);
+    syncMachines();
     baseUrl.required = kind.value === "local_llm";
   };
   // 自動入力は名前に追従させ、利用者が消去・編集した値は尊重する。
@@ -263,6 +299,7 @@ export function connectionForm(conn, { secrets, connections, refresh, defaultPro
     configDir: configDir.value, home: home.value, baseUrl: baseUrl.value, dataPolicy: dataPolicy.value,
     showQuota: showQuota.checked, keyMode: keyMode.value, secret: secret.value, env: env.value,
     keyRows: keys.read(), claudeEnvRows: claudeEnv.read(),
+    bridgeConnection: bridgeConnection.value, bridgeTools: parseTools(bridgeTools.value),
   });
   const readBody = () => connectionBody(fields(), savedAuth);
   const snapshot = (body) => JSON.stringify([id.value.trim(), body]);
@@ -309,6 +346,10 @@ export function connectionForm(conn, { secrets, connections, refresh, defaultPro
     const body = readBody();
     if (!/^(local|isolated|child:[A-Za-z0-9_.-]+)$/.test(body.on)) {
       status.textContent = "Choose a machine.";
+      return;
+    }
+    if (body.auth.kind === "bridge" && !body.auth.connection) {
+      status.textContent = "Choose an OpenAI-compatible connection.";
       return;
     }
     if (body.auth.kind === "api_key" && keyMode.value === "multiple") {

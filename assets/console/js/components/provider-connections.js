@@ -36,6 +36,7 @@ export const CONNECTION_AUTH_LABELS = {
   api_key: "API key",
   local_llm: "Local LLM",
   endpoint: "Local LLM",
+  bridge: "Through Kotoyose",
 };
 
 function isKeyOrEndpointConnection(conn) {
