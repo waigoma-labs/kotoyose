@@ -64,6 +64,68 @@ pub fn stop_reason(error: &anyhow::Error) -> Option<Stop> {
         .and_then(|rejected| rejected.stop)
 }
 
+/// Why the TCP connection to the host could not be opened; each reason has a fixed, secret-free message.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Unreachable {
+    Refused,
+    TimedOut,
+    NoRoute,
+    NameLookup,
+}
+
+/// The connection failure with the host address and a short hint; the address is not a secret.
+#[derive(Debug)]
+pub struct HostUnreachable(String);
+
+impl std::fmt::Display for HostUnreachable {
+    fn fmt(&self, format: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        format.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for HostUnreachable {}
+
+impl HostUnreachable {
+    pub fn new(host: &str, port: u16, reason: Unreachable) -> Self {
+        let (what, hint) = match reason {
+            Unreachable::Refused => (
+                "connection refused",
+                "check the host's child port (KOTOYOSE_CHILD_PORT, default 8443)",
+            ),
+            Unreachable::TimedOut => (
+                "connection timed out",
+                "check the firewall and the network route to the host",
+            ),
+            Unreachable::NoRoute => (
+                "no route to host",
+                "check the network route and the host address",
+            ),
+            Unreachable::NameLookup => (
+                "host name could not be resolved",
+                "check the host address and DNS",
+            ),
+        };
+        let host = host.chars().filter(|c| !c.is_control()).collect::<String>();
+        Self(format!("cannot connect to {host}:{port}: {what}; {hint}"))
+    }
+}
+
+/// Classifies a failed `TcpStream::connect`; `None` leaves other errors to the generic message.
+pub fn classify_connect_error(error: &io::Error) -> Option<Unreachable> {
+    match error.kind() {
+        io::ErrorKind::ConnectionRefused => Some(Unreachable::Refused),
+        io::ErrorKind::TimedOut => Some(Unreachable::TimedOut),
+        io::ErrorKind::HostUnreachable | io::ErrorKind::NetworkUnreachable => {
+            Some(Unreachable::NoRoute)
+        }
+        _ => {
+            let text = error.to_string().to_lowercase();
+            (text.contains("lookup address") || text.contains("name or service not known"))
+                .then_some(Unreachable::NameLookup)
+        }
+    }
+}
+
 #[derive(Debug)]
 pub struct SlowRetry(&'static str);
 
@@ -111,6 +173,9 @@ pub fn status_error(error: &anyhow::Error) -> String {
         }
         .to_owned();
     }
+    if let Some(unreachable) = error.downcast_ref::<HostUnreachable>() {
+        return unreachable.to_string();
+    }
     for source in error.chain() {
         let reason = source.to_string();
         match reason.as_str() {
@@ -127,7 +192,6 @@ pub fn status_error(error: &anyhow::Error) -> String {
             | "enrollment not confirmed; recovering the staged certificate"
             | "host heartbeat timed out"
             | "disconnected from host"
-            | "host connection timed out"
             | "host response timed out"
             | "host socket write timed out" => return reason,
             _ => {}
@@ -384,7 +448,15 @@ pub async fn connect(
         None => config.with_no_client_auth(),
     };
     timeout(OPEN_TIMEOUT, async {
-        let tcp = TcpStream::connect((host, port)).await?;
+        let tcp =
+            TcpStream::connect((host, port)).await.map_err(
+                |error| match classify_connect_error(&error) {
+                    Some(reason) => {
+                        anyhow::Error::new(error).context(HostUnreachable::new(host, port, reason))
+                    }
+                    None => error.into(),
+                },
+            )?;
         tcp.set_nodelay(true)?;
         let tls = TlsConnector::from(Arc::new(config))
             .connect(name, tcp)
@@ -415,7 +487,9 @@ pub async fn connect(
         Ok((ws, pem))
     })
     .await
-    .context("host connection timed out")?
+    .map_err(|error| {
+        anyhow::Error::new(error).context(HostUnreachable::new(host, port, Unreachable::TimedOut))
+    })?
 }
 
 pub async fn request(ws: &mut Socket, frame: Frame, want: &str) -> Result<Frame> {
@@ -554,6 +628,42 @@ pub async fn hello(
 
 #[cfg(test)]
 mod tests {
+    use super::{HostUnreachable, Unreachable, classify_connect_error, status_error};
+    use std::io::{Error, ErrorKind};
+
+    #[test]
+    fn connect_failures_name_the_address_and_hint() {
+        let refused = classify_connect_error(&Error::from(ErrorKind::ConnectionRefused));
+        assert_eq!(refused, Some(Unreachable::Refused));
+        let message = HostUnreachable::new("10.0.0.5", 8443, Unreachable::Refused).to_string();
+        assert_eq!(
+            message,
+            "cannot connect to 10.0.0.5:8443: connection refused; check the host's child port (KOTOYOSE_CHILD_PORT, default 8443)"
+        );
+        let timeout = HostUnreachable::new("10.0.0.5", 9443, Unreachable::TimedOut).to_string();
+        assert!(timeout.starts_with("cannot connect to 10.0.0.5:9443: connection timed out"));
+        assert!(timeout.contains("firewall"));
+        assert_eq!(
+            classify_connect_error(&Error::other(
+                "failed to lookup address information: Name or service not known"
+            )),
+            Some(Unreachable::NameLookup)
+        );
+        assert_eq!(
+            classify_connect_error(&Error::from(ErrorKind::PermissionDenied)),
+            None
+        );
+    }
+
+    #[test]
+    fn status_error_reports_the_unreachable_host_not_the_os_error() {
+        let error = anyhow::Error::new(Error::from(ErrorKind::ConnectionRefused))
+            .context(HostUnreachable::new("host.lan", 8443, Unreachable::Refused));
+        let text = status_error(&error);
+        assert!(text.starts_with("cannot connect to host.lan:8443: connection refused;"));
+        assert!(!text.contains("os error"));
+    }
+
     #[test]
     fn host_version_is_read_from_hello_ok_and_absent_for_old_hosts() {
         use serde_json::json;

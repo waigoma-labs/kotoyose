@@ -829,3 +829,28 @@ async fn oversized_outbound_frame_does_not_disconnect_child() {
     assert_eq!(host.state.child_hub.names(), ["win"]);
     host.finish().await;
 }
+
+#[tokio::test]
+async fn enrollment_defaults_report_the_address_enroll_would_use() {
+    let host = TestHost::start(None).await;
+    let defaults = admin(&host, "GET", "/admin/children/enrollment", json!({})).await;
+    // `KOTOYOSE_CHILD_ADDRESS` が環境にあるときは、それがそのまま既定になる。
+    let address = defaults["default_address"].as_str().unwrap();
+    match std::env::var("KOTOYOSE_CHILD_ADDRESS") {
+        Ok(configured) => assert_eq!(address, configured.trim()),
+        Err(_) => assert!(address.starts_with("host.example:"), "{address}"),
+    }
+    assert!(defaults["child_port"].as_u64().unwrap() > 0);
+    assert_eq!(
+        defaults["listening"],
+        json!(std::env::var("KOTOYOSE_CHILD_PORT").is_ok_and(|v| !v.trim().is_empty()))
+    );
+    let issued = admin(
+        &host,
+        "POST",
+        "/admin/children/enroll",
+        json!({"name":"lan-box"}),
+    )
+    .await;
+    assert_eq!(issued["address"], defaults["default_address"]);
+}

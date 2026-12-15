@@ -213,6 +213,7 @@ export const api = {
   revokeApiKey: (name) => request("POST", `/admin/api-keys/${enc(name)}/revoke`, {}),
   childStatus: (name) => request("POST", `/admin/children/${enc(name)}/status`, {}),
   pushChildDeclarations: (name) => request("POST", `/admin/children/${enc(name)}/push-declarations`, {}),
+  childEnrollmentDefaults: () => request("GET", "/admin/children/enrollment"),
   enrollChild: (name, address) => request("POST", "/admin/children/enroll", { name, ...(address ? { address } : {}) }),
   deleteChild: (name, { purge = false } = {}) => request("DELETE", `/admin/children/${enc(name)}${purge ? "?purge=1" : ""}`),
   collectChildSessions: (name, body) => request("POST", `/admin/children/${enc(name)}/collect`, body),

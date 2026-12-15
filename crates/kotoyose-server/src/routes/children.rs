@@ -57,6 +57,54 @@ pub async fn list(_admin: RequireAdmin, State(state): State<Arc<AppState>>) -> J
     }
     Json(json!({"children":children}))
 }
+const DEFAULT_CHILD_PORT: &str = "8443";
+
+/// 住所欄が空のときに登録コードへ入れる Child 接続先。
+/// `KOTOYOSE_CHILD_ADDRESS` があればそれを、なければ `<Host ヘッダーのホスト名>:<KOTOYOSE_CHILD_PORT>` を使う。
+fn default_address(parts: &Parts) -> String {
+    let host_header = parts
+        .headers
+        .get(axum::http::header::HOST)
+        .and_then(|value| value.to_str().ok());
+    resolve_default_address(
+        std::env::var("KOTOYOSE_CHILD_ADDRESS").ok().as_deref(),
+        std::env::var("KOTOYOSE_CHILD_PORT").ok().as_deref(),
+        host_header,
+    )
+}
+
+fn resolve_default_address(
+    configured: Option<&str>,
+    port: Option<&str>,
+    host_header: Option<&str>,
+) -> String {
+    if let Some(address) = configured.map(str::trim).filter(|value| !value.is_empty()) {
+        return address.to_owned();
+    }
+    let port = port
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .unwrap_or(DEFAULT_CHILD_PORT);
+    let host = host_header
+        .and_then(|value| value.parse::<axum::http::uri::Authority>().ok())
+        .map(|authority| authority.host().to_owned())
+        .unwrap_or_else(|| "localhost".into());
+    format!("{host}:{port}")
+}
+
+/// 登録コードを発行する前に、住所欄が空のときの接続先と Child 用リスナーの有無を返す。
+pub async fn enrollment_defaults(_admin: RequireAdmin, parts: Parts) -> Json<Value> {
+    let port = std::env::var("KOTOYOSE_CHILD_PORT").ok();
+    let child_port = port
+        .as_deref()
+        .and_then(|value| value.trim().parse::<u16>().ok())
+        .unwrap_or(8443);
+    Json(json!({
+        "default_address": default_address(&parts),
+        "child_port": child_port,
+        "listening": port.is_some_and(|value| !value.trim().is_empty()),
+    }))
+}
 pub async fn enroll(
     _admin: RequireAdmin,
     State(state): State<Arc<AppState>>,
@@ -73,20 +121,11 @@ pub async fn enroll(
         .expect("child registry slot")
         .as_ref()
     {
-        let port = std::env::var("KOTOYOSE_CHILD_PORT").unwrap_or_else(|_| "8443".into());
         let address = body
             .address
-            .or_else(|| std::env::var("KOTOYOSE_CHILD_ADDRESS").ok())
-            .unwrap_or_else(|| {
-                let host = parts
-                    .headers
-                    .get(axum::http::header::HOST)
-                    .and_then(|value| value.to_str().ok())
-                    .and_then(|value| value.parse::<axum::http::uri::Authority>().ok())
-                    .map(|authority| authority.host().to_owned())
-                    .unwrap_or_else(|| "localhost".into());
-                format!("{host}:{port}")
-            });
+            .map(|address| address.trim().to_owned())
+            .filter(|address| !address.is_empty())
+            .unwrap_or_else(|| default_address(&parts));
         let (code, expires_at) = registry
             .issue(&address, Some(&body.name), Duration::from_secs(300))
             .map_err(|_| {
@@ -653,6 +692,44 @@ mod tests {
                 .interactions
                 .iter()
                 .all(|r| r.metadata["import_by_tool"] == true)
+        );
+    }
+}
+
+#[cfg(test)]
+mod default_address_tests {
+    use super::resolve_default_address as resolve;
+
+    #[test]
+    fn configured_address_wins_over_the_host_header() {
+        assert_eq!(
+            resolve(
+                Some("10.0.0.5:9000"),
+                Some("8443"),
+                Some("console.lan:8000")
+            ),
+            "10.0.0.5:9000"
+        );
+    }
+
+    #[test]
+    fn host_header_hostname_gets_the_child_port() {
+        assert_eq!(
+            resolve(None, Some("9443"), Some("console.lan:8000")),
+            "console.lan:9443"
+        );
+        assert_eq!(
+            resolve(Some("  "), None, Some("192.168.1.4")),
+            "192.168.1.4:8443"
+        );
+    }
+
+    #[test]
+    fn missing_or_bad_host_header_falls_back_to_localhost() {
+        assert_eq!(resolve(None, None, None), "localhost:8443");
+        assert_eq!(
+            resolve(None, Some(""), Some("not a host")),
+            "localhost:8443"
         );
     }
 }
