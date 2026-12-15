@@ -4,17 +4,16 @@ import { api, encodeSegment } from "../../core/api.js";
 import { el } from "../../core/dom.js";
 import { statusChip } from "../../components/badge.js";
 import { card } from "../../components/card.js";
-import { field, textInput } from "../../components/form.js";
 import { listRow } from "../../components/list.js";
 import { pageHeader } from "../../components/page.js";
 import { openPeek } from "../../components/peek.js";
 import { emptyState, errorState, loadingState } from "../../components/states.js";
 import { childPresenceBadge } from "../../components/provider-badges.js";
 import { childPeekBody, childPlatform, childState, mcpNames } from "./detail.js";
+import { enrollmentCard } from "./enrollment.js";
 import { childUpdatesCard } from "./updates.js";
 
 const BACK = "#/children";
-const NAME_PATTERN = "[A-Za-z0-9][A-Za-z0-9_.-]{0,63}";
 
 export const childHash = (name) => `${BACK}/${encodeSegment(name)}`;
 
@@ -24,43 +23,6 @@ export function childChip(child) {
   if (presence) return presence;
   if (child.revoked) return { tone: "negative", label: "Revoked" };
   return child.connected ? { tone: "positive", label: "Online" } : { tone: "warning", label: "Disconnected" };
-}
-
-function enrollmentCard() {
-  const name = textInput("", { required: true, pattern: NAME_PATTERN, maxlength: 64, "aria-label": "Child name" }, { mono: false });
-  const address = textInput("", { placeholder: "127.0.0.1:9443", "aria-label": "Address children dial" });
-  const status = el("p", { class: "hint", role: "status" });
-  const code = el("p", { class: "mono", hidden: true });
-  const issue = el("button", { class: "btn btn-primary", type: "button" }, "Issue enrollment code");
-  issue.addEventListener("click", async () => {
-    if (issue.disabled) return;
-    issue.disabled = true;
-    status.className = "hint";
-    status.textContent = "";
-    code.textContent = "";
-    code.hidden = true;
-    try {
-      const slug = name.value.trim();
-      if (!slug || !new RegExp(`^${NAME_PATTERN}$`).test(slug)) throw new Error("A child name slug is required.");
-      const issued = await api.enrollChild(slug, address.value.trim());
-      code.textContent = issued.code;
-      code.hidden = false;
-      status.textContent = issued.expires_at ? `Expires ${issued.expires_at}` : "Enrollment code issued.";
-    } catch (error) {
-      status.className = "error";
-      status.textContent = error.message;
-    } finally {
-      issue.disabled = false;
-    }
-  });
-  return card({
-    title: "Enroll a child",
-    body: el("div", { class: "form" },
-      field("Child name", name, { hint: el("span", { class: "hint" }, "Letters, digits, dot, dash and underscore; used as the place name child:<name>.") }),
-      field("Address in the enrollment code", address, { hint: el("span", { class: "hint" }, "Where the child dials this host. Leave empty to use the default.") }),
-      el("div", { class: "form-actions" }, status, issue),
-      code),
-  });
 }
 
 function childRow(child, selected) {

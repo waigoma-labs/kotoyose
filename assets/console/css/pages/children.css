@@ -1,0 +1,14 @@
+/* Enrollment card (js/pages/children/enrollment.js). */
+.enroll-result { display: grid; gap: 8px; min-width: 0; }
+.enroll-code {
+  margin: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--hairline);
+  border-radius: 8px;
+  background: var(--page);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+  word-break: break-all;
+  min-width: 0;
+}
+.enroll-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
