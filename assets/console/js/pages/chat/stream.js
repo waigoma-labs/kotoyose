@@ -54,7 +54,7 @@ function startTurn(conversationKey, fields, content, prompt, attachments, title)
 async function runForkTurn(chat, rawText) {
   const selection = chat.selection;
   const sourceKey = chat.conversationKey;
-  const fields = requestFields(selection);
+  const fields = requestFields(selection, chat.catalog);
   const previewBody = chat.handoffPreviewBody(fields);
   const attachments = chat.attachments.slice();
   const draft = chat.textarea.value;
@@ -441,6 +441,7 @@ export function mountStream(chat) {
     chat.lastRunTarget = runTarget(chat.selection);
     if (!chat.conversationKey) {
       chat.conversationKey = newConversationKey();
+      chat.saveFolderFlags();
       chat.resetSettingsBaseline();
       savePreferredModel(chat.lastRunTarget.name);
       chat.sessionTitle = derivePromptTitle(rawText) || chat.conversationKey;
@@ -458,7 +459,7 @@ export function mountStream(chat) {
     // Bind subscription BEFORE turnStore.start() so start() emits directly into one TurnView (no duplicate view).
     chat.bindLiveTurn(chat.conversationKey);
 
-    const fields = rewindFields(requestFields(chat.selection), chat.rewindDraft);
+    const fields = rewindFields(requestFields(chat.selection, chat.catalog), chat.rewindDraft);
     if (chat.rewindDraft) {
       chat.pendingHandoff = chat.conversationKey;
       chat.rewindDraft = null;

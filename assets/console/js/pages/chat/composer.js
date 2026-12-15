@@ -9,6 +9,7 @@ import { loadSendKey } from "./chat-preferences.js";
 import { selectionInfo, savePreferredModel } from "./helpers.js";
 import { formatBytes, readAttachments } from "./attachments.js";
 import { settingsPatch, validateSelection } from "./selection/selection-model.js";
+import { folderFlagStore } from "./selection/workspace-model.js";
 
 function attachmentChip(chat, item, idx) {
   const remove = el("button", {
@@ -175,6 +176,12 @@ export function mountComposer(chat) {
   let saveRevision = 0;
   let settingsSaveError = null;
   let savedSettings;
+  // "No folder" and the consent for a model that may train on the data are kept per conversation in this browser.
+  chat.folderFlags = folderFlagStore();
+  chat.saveFolderFlags = () => {
+    const { noFolder, trainingWorkspace } = chat.selection;
+    if (chat.conversationKey) chat.folderFlags.set(chat.conversationKey, { noFolder, trainingWorkspace });
+  };
   chat.resetSettingsBaseline = (selection = chat.selection) => { savedSettings = settingsPatch(selection); };
   function applySelection(selection, onlyField = null) {
     const fields = settingsPatch(selection);
@@ -182,10 +189,12 @@ export function mountComposer(chat) {
     // The connection is not saved with the settings here: the server stores the one each turn asks for, so a reopened
     // conversation resumes on what it ran with. It is compared apart.
     if (!onlyField && selection.alias === chat.selection.alias && selection.connection === chat.selection.connection
+      && selection.noFolder === chat.selection.noFolder && selection.trainingWorkspace === chat.selection.trainingWorkspace
       && Object.keys(fields).every((key) => fields[key] === current[key])) return;
     const key = chat.conversationKey;
     const baseline = savedSettings ??= current;
     chat.selection = selection;
+    chat.saveFolderFlags();
     if (key) savePreferredModel(selection.mode === "alias" ? selection.alias : selection.model);
     chat.syncSelectionRow();
     chat.updateHeader();
@@ -243,7 +252,7 @@ export function mountComposer(chat) {
   // The ring opens the Context tab; the page root wires `chat.openContext` (the Context tab, in both views).
   const meter = mountContextMeter(() => chat.openContext?.());
   chat.updateContextMeter = (context) => meter.update(context, { show: Boolean(chat.conversationKey) });
-  const { top, row } = mountSelectionRow(chat, choose, {
+  const { top, row, folderNote } = mountSelectionRow(chat, choose, {
     attach: attachments.button, send: sendBtn, meter: meter.node,
     onPopup: (open) => {
       chat.selectionPopupOpen = open;
@@ -257,6 +266,7 @@ export function mountComposer(chat) {
       attachments.list,
       attachments.fileInput,
       top,
+      folderNote,
       chat.textarea,
       row));
   wireComposerForm(chat, attachments.addFiles, sendBtn);

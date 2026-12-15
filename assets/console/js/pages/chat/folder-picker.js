@@ -9,7 +9,7 @@ import {
   shortenPath,
 } from "./selection/folder-model.js";
 import { emptyLine, menuGroup, menuRow, searchField } from "./selection-menu.js";
-import { chooseFolder, choosePlace } from "./selection/selection-model.js";
+import { chooseFolder, chooseNoFolder, choosePlace } from "./selection/selection-model.js";
 
 // The machines stay in view under the recent folders, so only a few recent ones are listed before a search.
 const RECENT_LIMIT = 5;
@@ -230,7 +230,7 @@ export function folderPicker(chat, ui, { recentFolders = new Map(), children = a
         const root = place.roots?.[0] ?? place.cwd ?? null;
         return menuRow({
           label: place.name, detail: root && shortenPath(root, 30), title: root, icon: "place",
-          checked: selection.place === place.name && !selection.folder, onSelect: () => choose(place.name, null),
+          checked: selection.place === place.name && !selection.folder && !selection.noFolder, onSelect: () => choose(place.name, null),
         }).node;
       });
       const folderRows = machineFolders(machine).filter(({ path }) => matches(path)).map(({ place, path }) => menuRow({
@@ -318,8 +318,19 @@ export function folderPicker(chat, ui, { recentFolders = new Map(), children = a
       .map(machineRow)));
   }
 
+  // "No folder": nothing is sent as the working folder for this conversation.
+  const noFolderSlot = el("div");
+  function renderNoFolder() {
+    const shown = !query() || "no folder".includes(query().toLowerCase());
+    fill(noFolderSlot, shown ? menuRow({
+      label: "No folder", detail: "Run without a folder", checked: selection.noFolder === true,
+      onSelect: () => ui.apply((sel) => chooseNoFolder(sel)),
+    }).node : null);
+  }
+
   function render() {
     // Typing again drops a refusal for the earlier path.
+    renderNoFolder();
     fill(useSlot, useRow(currentMachine, query()));
     renderRecent();
     renderMachines();
@@ -347,7 +358,7 @@ export function folderPicker(chat, ui, { recentFolders = new Map(), children = a
   return {
     initialFocus: search.input, placement: "roomiest",
     // Only the recent folders scroll; the machines stay under them like a footer.
-    content: [search.node, el("div", { class: "chat-menu-list", role: "radiogroup", "aria-label": "Folders" }, useSlot, recentSlot), machinesSlot],
+    content: [search.node, el("div", { class: "chat-menu-list", role: "radiogroup", "aria-label": "Folders" }, noFolderSlot, useSlot, recentSlot), machinesSlot],
   };
 }
 
