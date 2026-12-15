@@ -10,7 +10,7 @@ use crate::{
 };
 use axum::http::StatusCode;
 use kotoyose_domain::{
-    ClientPolicy, Driver, Placement, SkillsMode, Surface,
+    ClientPolicy, DataPolicy, Driver, Placement, SkillsMode, Surface,
     approval::{TurnApproval, alias_approval, alias_ceiling, restricted_approval},
     policy::{path_within, validate_cwd},
 };
@@ -71,14 +71,29 @@ pub(super) async fn prepare_candidate(
     let connection = &config.connections[&alias.connection];
     // Host の実行では、学習利用の恐れがある接続へ workspace・MCP・skill・書込権限を渡さない。
     let restricted = !on_child && !connection.data_policy.allows_capabilities();
-    if restricted && body.cwd.is_some() {
-        return Err(AppError::new(
-            StatusCode::FORBIDDEN,
-            "cwd is not allowed by the connection data policy",
-        ));
+    // 利用者が会話ごとに明示した同意 (`selection.allow_training_workspace`) があるときだけ、
+    // training_allowed の接続で workspace を使う driver に作業フォルダと通常の承認上限を渡す。
+    // 毎ターン送られた値だけを見る。/v1 では selection が使えないため外部 client は同意できない。
+    // MCP・skill・隔離実行・委譲は同意があっても制限のまま。
+    let consented = restricted
+        && connection.data_policy == DataPolicy::TrainingAllowed
+        && connection.driver != Driver::Openai
+        && body
+            .selection
+            .as_ref()
+            .is_some_and(|selection| selection.allow_training_workspace);
+    let gated = restricted && !consented;
+    if gated && body.cwd.is_some() {
+        // openai driver は作業フォルダを使わない。黙って捨てずに、送らないよう案内して拒否する。
+        let message = if connection.driver == Driver::Openai {
+            "this model does not use a working folder; send the request without cwd"
+        } else {
+            "cwd is not allowed by the connection data policy"
+        };
+        return Err(AppError::new(StatusCode::FORBIDDEN, message));
     }
     // 制限時は個別承認が surface を超える操作を許可できないよう、承認なしの読み取り専用に固定する。
-    let approval = if restricted {
+    let approval = if gated {
         restricted_approval(alias)
     } else {
         alias_approval(alias)
@@ -97,7 +112,7 @@ pub(super) async fn prepare_candidate(
         body.cwd.clone()
     } else if on_child {
         child_cwd(alias, body.cwd.as_deref(), capability.as_deref())?
-    } else if restricted {
+    } else if gated {
         None
     } else {
         let mut requested = body.cwd.clone();
@@ -157,7 +172,7 @@ pub(super) async fn prepare_candidate(
         .approval_timeout_seconds()
         .map_err(|error| AppError::new(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?
         .unwrap_or(crate::state::DEFAULT_APPROVAL_TIMEOUT_SECONDS);
-    let approvals = (!restricted && flag(headers, "x-kotoyose-approvals")).then(|| {
+    let approvals = (!gated && flag(headers, "x-kotoyose-approvals")).then(|| {
         let turn = TurnApprovals::with_timeout(
             state.approvals.clone(),
             owner.to_owned(),

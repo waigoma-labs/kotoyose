@@ -1895,6 +1895,94 @@ async fn restricted_data_policy_strips_capabilities_on_host_turns() {
     }
 }
 
+/// 会話ごとの同意 (`selection.allow_training_workspace`) がある training_allowed の Host turn だけが、
+/// 作業フォルダと通常の承認上限を受け取る。MCP・skill・委譲は同意があっても渡さない。
+#[tokio::test]
+async fn training_workspace_consent_grants_only_folder_and_approval() {
+    let files = tempfile::tempdir().unwrap();
+    let workspace = tempfile::tempdir().unwrap();
+    let workspace_path = workspace.path().to_string_lossy().into_owned();
+    for policy in [
+        DataPolicy::NoTraining,
+        DataPolicy::TrainingAllowed,
+        DataPolicy::Unknown,
+    ] {
+        for driver in [Driver::Openai, Driver::Claude, Driver::Codex, Driver::Acp] {
+            for consent in [false, true] {
+                let dir = tempfile::tempdir_in(files.path()).unwrap();
+                let mut config = config();
+                wire_prompt_and_skill(&mut config, dir.path());
+                let connection = config.connections.get_mut("local").unwrap();
+                connection.data_policy = policy;
+                connection.driver = driver;
+                config.mcps.insert(
+                    "tool".into(),
+                    McpServer::Stdio {
+                        command: "example-mcp".into(),
+                        args: Vec::new(),
+                        env: Default::default(),
+                    },
+                );
+                let alias = config.aliases.get_mut("fast").unwrap();
+                alias.surface = Surface::Full;
+                alias.approval = ApprovalMode::Client;
+                alias.mcps = vec!["tool".into()];
+                alias.cwd = Some(workspace_path.clone());
+                let (state, capture) = capture_state(config);
+                let app = build_router(state);
+                let granted = policy == DataPolicy::NoTraining
+                    || (consent
+                        && policy == DataPolicy::TrainingAllowed
+                        && driver != Driver::Openai);
+                let selection = consent.then(|| json!({"allow_training_workspace": true}));
+                let mut request = request_with_selection(&workspace_path, selection);
+                request
+                    .headers_mut()
+                    .insert("x-kotoyose-approvals", "1".parse().unwrap());
+                let response = send(&app, request).await;
+                let label = format!("{policy:?} {driver:?} consent={consent}");
+                if !granted {
+                    assert_eq!(response.status(), StatusCode::FORBIDDEN, "{label}");
+                    assert!(capture.0.lock().unwrap().is_empty(), "{label}");
+                    continue;
+                }
+                assert_eq!(response.status(), StatusCode::OK, "{label}");
+                response.into_body().collect().await.unwrap();
+                let req = capture.take();
+                assert_eq!(req.cwd.as_deref(), Some(workspace_path.as_str()), "{label}");
+                assert!(req.approvals.is_some(), "{label}");
+                assert_eq!(
+                    req.approval,
+                    kotoyose_domain::approval::TurnApproval::Legacy {
+                        surface: Surface::Full,
+                        approval: ApprovalMode::Client,
+                    },
+                    "{label}"
+                );
+                if policy == DataPolicy::NoTraining {
+                    assert!(req.mcps.contains_key("tool"), "{label}");
+                } else {
+                    // 同意しても MCP と skill は渡さず、隔離実行のまま。
+                    assert!(req.mcps.is_empty(), "{label}");
+                    assert!(req.isolated, "{label}");
+                    let system = req.system_prompt.as_deref().unwrap();
+                    assert!(!system.contains("review"), "{label}: {system}");
+                    assert!(req.read_only_mounts.is_empty(), "{label}");
+                }
+            }
+        }
+    }
+}
+
+fn request_with_selection(cwd: &str, selection: Option<Value>) -> Request<Body> {
+    request(
+        "POST",
+        "/admin/chat/completions",
+        json!({"model":"fast","cwd":cwd,"stream":true,"selection":selection,"messages":[{"role":"user","content":"hi"}]}),
+        None,
+    )
+}
+
 #[tokio::test]
 async fn host_skills_extend_the_system_prompt() {
     for place in [Placement::Local, Placement::Isolated] {
