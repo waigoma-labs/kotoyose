@@ -152,6 +152,16 @@ pub(super) async fn start_candidate(
             } else {
                 let mut connection = connection.clone();
                 expand_host_auth_paths(&mut connection.auth);
+                if matches!(connection.auth, kotoyose_domain::AuthConfig::Bridge { .. }) {
+                    let bound = state.bound.get().ok_or_else(|| {
+                        RuntimeError::ProviderError("bridge endpoint is not ready".into())
+                    })?;
+                    connection = crate::claude_bridge::launch_connection(
+                        &connection,
+                        &crate::claude_bridge::bridge_base_url(*bound),
+                        &req.model,
+                    );
+                }
                 let declarations = state.declarations.read().await.clone();
                 state
                     .runtime

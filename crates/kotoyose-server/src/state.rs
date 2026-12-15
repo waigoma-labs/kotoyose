@@ -64,6 +64,9 @@ pub struct AppState {
     /// 子 turn の CLI が自分へ届く `/v1/mcp` の URL。待ち受けが決まってから 1 度だけ設定する。
     /// 未設定なら orchestrator の turn に `kotoyose` MCP を渡さない。
     self_url: std::sync::OnceLock<String>,
+    /// 待ち受けたアドレス。bridge の起動 URL を作るのに使う。
+    pub(crate) bound: std::sync::OnceLock<std::net::SocketAddr>,
+    pub(crate) bridge_grants: Arc<crate::claude_bridge::BridgeGrants>,
     pub config: Arc<RwLock<ConfigV2>>,
     pub config_path: Option<PathBuf>,
     pub sessions: Arc<SessionRepository>,
@@ -103,6 +106,13 @@ impl AppState {
     /// 待ち受けアドレスから、同じ機械の CLI が使う `/v1/mcp` の URL を決める。2 回目以降の設定は無視する。
     pub fn set_self_url(&self, bound: std::net::SocketAddr) {
         let _ = self.self_url.set(crate::routes::mcp_server::mcp_url(bound));
+        let _ = self.bound.set(bound);
+    }
+
+    /// 結合テスト用: bridge トークンがまだ有効か。
+    #[doc(hidden)]
+    pub fn bridge_token_alive(&self, token: &str) -> bool {
+        self.bridge_grants.lookup(token).is_some()
     }
 
     pub(crate) fn self_url(&self) -> Option<&str> {
@@ -214,6 +224,8 @@ impl AppState {
             turns: Arc::new(crate::turns::TurnRegistry::with_approvals(approvals)),
             delegation: Arc::new(crate::delegation::Delegation::new(sessions.clone())),
             self_url: std::sync::OnceLock::new(),
+            bound: std::sync::OnceLock::new(),
+            bridge_grants: Arc::default(),
             host_imports: Default::default(),
             import_home: std::env::var_os("HOME").map(PathBuf::from),
             config: Arc::new(RwLock::new(config)),
