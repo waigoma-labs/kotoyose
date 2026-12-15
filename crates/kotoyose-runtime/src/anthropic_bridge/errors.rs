@@ -73,10 +73,16 @@ mod tests {
                 .starts_with("prompt is too long")
         );
         assert_eq!(map(401, None).1, "authentication_error");
-        assert_eq!(map(403, None), (403, "permission_error", map(403, None).2));
+        assert_eq!(
+            map(403, None),
+            (403, "permission_error", "permission denied".to_string())
+        );
         assert_eq!(map(404, None).0, 404);
         assert_eq!(map(410, None).1, "not_found_error");
-        assert_eq!(map(413, None), (413, "request_too_large", map(413, None).2));
+        assert_eq!(
+            map(413, None),
+            (413, "request_too_large", "request too large".to_string())
+        );
         assert_eq!(map(429, None).1, "rate_limit_error");
         assert_eq!(map(402, None).0, 429);
         for s in [500, 502, 503] {
