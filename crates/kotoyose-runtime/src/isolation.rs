@@ -301,10 +301,12 @@ fn safe_executable_parent(path: &Path) -> bool {
     if let Some(home) = std::env::var_os("HOME").and_then(|h| PathBuf::from(h).canonicalize().ok())
         && path.starts_with(&home)
     {
+        // `.local/share/claude/versions` はネイティブ版 Claude Code の実体の置き場所 (認証は `~/.claude`)。
         return [
             ".local/bin",
             ".local/lib",
             ".local/share/kotoyose/tools",
+            ".local/share/claude/versions",
             ".npm-global",
             ".nvm",
             ".cargo/bin",
@@ -551,6 +553,72 @@ mod windows_tests {
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn native_claude_versions_directory_is_exposed_read_only() {
+        use std::os::unix::fs::PermissionsExt;
+        const MARKER: &str = "KOTOYOSE_TEST_CLAUDE_VERSIONS_HOME";
+        if std::env::var_os(MARKER).is_none() {
+            let home = tempfile::tempdir().unwrap();
+            let tools = home.path().join("bin");
+            std::fs::create_dir(&tools).unwrap();
+            let bwrap = tools.join("bwrap");
+            std::fs::write(&bwrap, "fake bwrap").unwrap();
+            std::fs::set_permissions(&bwrap, std::fs::Permissions::from_mode(0o700)).unwrap();
+            let output = std::process::Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "isolation::tests::native_claude_versions_directory_is_exposed_read_only",
+                ])
+                .env("HOME", home.path())
+                .env("PATH", tools)
+                .env(MARKER, "1")
+                .output()
+                .unwrap();
+            assert!(
+                output.status.success(),
+                "{}\n{}",
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr)
+            );
+            assert!(String::from_utf8_lossy(&output.stdout).contains("1 passed"));
+            return;
+        }
+        // ネイティブ版の配置: ~/.local/bin/claude → ~/.local/share/claude/versions/<版>
+        let home = PathBuf::from(std::env::var_os("HOME").unwrap());
+        let versions = home.join(".local/share/claude/versions");
+        std::fs::create_dir_all(&versions).unwrap();
+        let binary = versions.join("2.1.347");
+        std::fs::write(&binary, "binary").unwrap();
+        std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let bin = home.join(".local/bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        std::os::unix::fs::symlink(&binary, bin.join("claude")).unwrap();
+        assert!(safe_executable_parent(&versions));
+        // 上の階層は出さない
+        assert!(!safe_executable_parent(&home.join(".local/share/claude")));
+        assert!(!safe_executable_parent(&home.join(".local/share")));
+        let command = isolated_command(
+            bin.join("claude").to_str().unwrap(),
+            &[],
+            None,
+            kotoyose_domain::Surface::Read,
+            None,
+        )
+        .unwrap();
+        let args: Vec<_> = command.as_std().get_args().collect();
+        assert!(args.windows(3).any(|args| args
+            == [
+                std::ffi::OsStr::new("--ro-bind"),
+                versions.as_os_str(),
+                versions.as_os_str()
+            ]));
+        assert!(
+            !args
+                .windows(3)
+                .any(|args| args[0] == "--bind" && args[1] == versions.as_os_str())
+        );
+    }
 
     #[test]
     fn standalone_codex_bin_is_the_only_credential_subdirectory_exposed() {
