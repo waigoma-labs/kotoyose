@@ -214,6 +214,20 @@
   gap: 6px;
 }
 
+.chat-handoff-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--hairline-soft);
+  background: rgba(88, 166, 255, 0.08);
+  flex-shrink: 0;
+}
+
+.chat-handoff-banner[hidden] { display: none; }
+
 .chat-error-area:empty { display: none; }
 .chat-error-area {
   padding: 8px 14px 0;
@@ -797,8 +811,6 @@ details.chat-tool-row > .chat-tool-summary:hover {
 }
 .chat-send-notice[hidden],
 .chat-send-notice [hidden] { display: none; }
-.chat-send-notice-fork { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 10px; }
-.chat-send-notice-fork .error { margin: 0; font-size: 12px; }
 .chat-send-notice-consent { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 14px; }
 .chat-send-notice-consent:not(:first-child),
 .chat-send-notice-note:not(:first-child) { margin-top: 3px; }

@@ -201,7 +201,7 @@ export function mountComposer(chat) {
     chat.syncSelectionRow();
     chat.updateHeader();
     chat.renderAttachments();
-    void chat.syncHandoffNotice();
+    void chat.syncHandoffBanner();
     chat.syncSendButton();
 
     if (!key) return;
