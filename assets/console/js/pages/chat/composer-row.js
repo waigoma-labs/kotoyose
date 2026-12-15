@@ -178,7 +178,8 @@ export function mountSelectionRow(chat, onChange, { attach, send, meter, onPopup
   const consentBox = el("input", { type: "checkbox", "aria-label": CONSENT_LABEL });
   consentBox.addEventListener("change", () => onChange(chooseTrainingWorkspace(chat.selection, chat.catalog, consentBox.checked)));
   const consent = el("label", { class: "chat-folder-consent", hidden: true }, consentBox, el("span", {}, CONSENT_LABEL));
-  folderNote.append(noteText, consent);
+  // The consent leads the line; the note follows only when it says something the checkbox does not.
+  folderNote.append(consent, noteText);
   const aliasTag = el("span", { class: "chip chat-alias-tag", hidden: true });
   const aliasLabel = el("span", { class: "chat-alias-name" });
   aliasTag.append(icon("person", { size: 14 }), aliasLabel, el("button", {
@@ -521,7 +522,8 @@ export function mountSelectionRow(chat, onChange, { attach, send, meter, onPopup
     chips.approval.classList.toggle("chat-approval-full", chat.selection.approval === "full");
     const labels = chipLabels(chat.selection, chat.catalog);
     const use = workspaceOf(chat.selection, chat.catalog);
-    noteText.textContent = use.note ?? "";
+    // While the consent is offered and not given, its label already says why the folder is withheld.
+    noteText.textContent = use.consentable && !use.consent ? "" : use.note ?? "";
     consent.hidden = !use.consentable;
     consentBox.checked = use.consent;
     folderNote.hidden = !use.note && !use.consentable;

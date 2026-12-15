@@ -1817,3 +1817,26 @@ for (const [target, forks] of [["work", false], ["win", true]]) {
     }
   });
 }
+
+test("a model that may train offers the folder consent first, without repeating why the folder is withheld", async () => {
+  resetChatMocks();
+  api.tags = async () => ({ tags: {} });
+  const connections = [{ name: "nv-claude", auth: "bridge", places: ["host"], uses_workspace: true, data_policy: "training_allowed", workspace_consent: true }];
+  api.componentsCatalog = async () => ({
+    ...catalog,
+    models: [{ ...catalog.models[0], latest_in_family: true, connections }, ...catalog.models.slice(1)],
+  });
+  const cleanup = await renderChat(main, { config, rest: ["chat:selection"] });
+  try {
+    const note = main.all("div").find((node) => node.className === "chat-folder-note");
+    assert.equal(note.hidden, false);
+    const consent = note.children.find((node) => node.className === "chat-folder-consent");
+    const text = note.children.find((node) => node.className === "chat-folder-note-text");
+    assert.equal(consent.hidden, false);
+    // The checkbox leads the line; the withheld note is not shown beside it.
+    assert.equal(note.children[0], consent);
+    assert.equal(text.textContent, "");
+  } finally {
+    cleanup();
+  }
+});
