@@ -1,4 +1,5 @@
 import { noticeDividerModel, stripNotices } from "./agent-notice.js";
+import { describeTurnError } from "./turn-status.js";
 import { rewindButton } from "./rewind.js";
 import { rewindFields } from "./rewind-model.js";
 import { forkFields, withHandoffConsent } from "./handoff-divider-model.js";
@@ -236,7 +237,7 @@ function createTurnView(chat, conversationKey, record) {
         this.showingThinkingPlaceholder = false;
         timeline.setThinkingState("idle");
         if (nextRecord.status === TURN_STATUS.FAILED) {
-          const line = errorLine(nextRecord.error || "Turn failed");
+          const line = errorLine(describeTurnError(nextRecord.error) || "Turn failed");
           if (nextRecord.text) bodyWrap.append(line);
           else bodyWrap.replaceChildren(line);
         } else if (nextRecord.status === TURN_STATUS.STOPPED) {

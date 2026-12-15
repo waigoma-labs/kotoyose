@@ -1075,7 +1075,7 @@ async fn toolset_timeout_minutes_changes_the_default() {
 }
 
 #[tokio::test]
-async fn sync_child_and_parent_keep_300() {
+async fn sync_child_and_parent_use_the_default_turn_timeout() {
     use kotoyose_server::turn_start::{TurnStart, start_turn};
     let h = harness();
     let turn = start_turn(
@@ -1106,7 +1106,7 @@ async fn sync_child_and_parent_keep_300() {
             .iter()
             .map(|req| req.timeout_seconds)
             .collect::<Vec<_>>(),
-        [300, 300]
+        [3600, 3600]
     );
 }
 

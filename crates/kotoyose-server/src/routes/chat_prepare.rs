@@ -196,6 +196,9 @@ pub(super) async fn prepare_candidate(
         .approval_timeout_seconds()
         .map_err(|error| AppError::new(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?
         .unwrap_or(crate::state::DEFAULT_APPROVAL_TIMEOUT_SECONDS);
+    let turn_timeout_setting = config
+        .turn_timeout_seconds()
+        .map_err(|error| AppError::new(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?;
     let approvals = (!gated && flag(headers, "x-kotoyose-approvals")).then(|| {
         let turn = TurnApprovals::with_timeout(
             state.approvals.clone(),
@@ -423,10 +426,11 @@ pub(super) async fn prepare_candidate(
             .clone()
             .or_else(|| alias.reasoning_effort.clone()),
         approval,
-        timeout_seconds: alias
-            .timeout_seconds
-            .or(execution.default_timeout_seconds)
-            .unwrap_or(300),
+        timeout_seconds: resolve_turn_timeout(
+            alias.timeout_seconds,
+            execution.default_timeout_seconds,
+            turn_timeout_setting,
+        ),
         fork_from: fork_from.clone(),
         turn_reference: Default::default(),
         resume_session_id: if fork_from.is_some() {
@@ -811,5 +815,38 @@ async fn child_capability_matches_the_child_platform_pin() {
                 "agy-cli on child desktop runs only with full access; set the chat permission to Full"
             );
         }
+    }
+}
+
+/// turn の実行上限。alias、非同期子の既定、settings、組み込み既定の順に優先する。
+fn resolve_turn_timeout(
+    alias: Option<u64>,
+    execution_default: Option<u64>,
+    setting: Option<u64>,
+) -> u64 {
+    alias
+        .or(execution_default)
+        .or(setting)
+        .unwrap_or(kotoyose_domain::config::DEFAULT_TURN_TIMEOUT_SECONDS)
+}
+
+#[cfg(test)]
+mod turn_timeout_tests {
+    use super::resolve_turn_timeout;
+
+    #[test]
+    fn falls_back_to_one_hour_without_alias_or_setting() {
+        assert_eq!(resolve_turn_timeout(None, None, None), 3600);
+    }
+
+    #[test]
+    fn setting_replaces_the_builtin_default() {
+        assert_eq!(resolve_turn_timeout(None, None, Some(7200)), 7200);
+    }
+
+    #[test]
+    fn alias_and_async_child_default_win_over_setting() {
+        assert_eq!(resolve_turn_timeout(Some(90), Some(600), Some(7200)), 90);
+        assert_eq!(resolve_turn_timeout(None, Some(600), Some(7200)), 600);
     }
 }
