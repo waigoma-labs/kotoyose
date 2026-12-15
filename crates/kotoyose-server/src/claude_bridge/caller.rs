@@ -50,14 +50,15 @@ impl FromRequestParts<Arc<AppState>> for BridgeCaller {
                 None,
             )
         };
-        let token = bearer_token(&parts.headers)
-            .or_else(|| {
-                parts
-                    .headers
-                    .get("x-api-key")
-                    .and_then(|value| value.to_str().ok())
-            })
-            .filter(|token| token.starts_with(TOKEN_PREFIX))
+        // 別の種類の Bearer が x-api-key を隠さないよう、kyb_ で始まる最初のものを使う。
+        let api_key = parts
+            .headers
+            .get("x-api-key")
+            .and_then(|value| value.to_str().ok());
+        let token = [bearer_token(&parts.headers), api_key]
+            .into_iter()
+            .flatten()
+            .find(|token| token.starts_with(TOKEN_PREFIX))
             .ok_or_else(unauthorized)?;
         state
             .bridge_grants
