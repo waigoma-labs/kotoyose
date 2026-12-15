@@ -43,6 +43,21 @@ pub(crate) enum FolderSite {
     Child { name: String, roots: Vec<String> },
 }
 
+/// Place の roots を実行先の表記にそろえる。Host の `~` は HOME へ展開し、Child の roots は Child 側の表記のまま返す。
+pub(crate) fn place_roots(place: &Place) -> Vec<String> {
+    place
+        .roots
+        .iter()
+        .cloned()
+        .map(|mut root| {
+            if matches!(place.on, Machine::Host) {
+                super::expand_home(&mut root);
+            }
+            root
+        })
+        .collect()
+}
+
 /// 設定から Place を引く。未知の Place と roots の無い Place は、フォルダ操作の前に拒否する。
 pub(crate) fn folder_site(config: &ConfigV2, name: &str) -> Result<FolderSite, AppError> {
     let place = known_place(config, name)?;
@@ -54,7 +69,7 @@ pub(crate) fn folder_site(config: &ConfigV2, name: &str) -> Result<FolderSite, A
     }
     Ok(match &place.on {
         Machine::Host => FolderSite::Host {
-            roots: place.roots.iter().map(PathBuf::from).collect(),
+            roots: place_roots(place).into_iter().map(PathBuf::from).collect(),
         },
         Machine::Child(name) => FolderSite::Child {
             name: name.clone(),
@@ -253,7 +268,7 @@ pub(crate) fn inside_roots(place: &Place, path: &str) -> Result<PathBuf, String>
         .map_err(|_| format!("cwd {path:?} must be an absolute path without '..'"))?;
     let inside = match &place.on {
         Machine::Host => {
-            let roots: Vec<PathBuf> = place.roots.iter().map(PathBuf::from).collect();
+            let roots: Vec<PathBuf> = place_roots(place).into_iter().map(PathBuf::from).collect();
             contains(FsPath::new(&normalized), &roots)
         }
         Machine::Child(_) => place
@@ -278,7 +293,7 @@ pub async fn recent(
     let (on, roots) = {
         let config = state.config.read().await;
         let place = known_place(&config, &name)?;
-        (place.on.clone(), place.roots.clone())
+        (place.on.clone(), place_roots(place))
     };
     let folders = recent_filled(&state, &name, on, roots).await?;
     Ok(Json(json!({"folders": folders})))
