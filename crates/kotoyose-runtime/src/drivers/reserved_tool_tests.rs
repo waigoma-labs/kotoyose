@@ -37,6 +37,7 @@ fn bare(approval: TurnApproval, approvals: Option<Arc<TurnApprovals>>) -> TurnRe
         isolated: false,
         read_only_mounts: Vec::new(),
         rate_limits: None,
+        claude_tools: None,
     }
 }
 

@@ -44,6 +44,8 @@ pub struct TurnRequest {
     pub read_only_mounts: Vec<crate::skills::ReadOnlyMount>,
     /// 応答ヘッダーの残量の受け取り口。openai driver だけが使う。直列化されず、イベントにも流れない。
     pub rate_limits: Option<Arc<dyn crate::rate_limits::RateLimitSink>>,
+    /// claude driver だけが使う。Some かつ非空なら `--tools` で組み込みツールを絞る。
+    pub claude_tools: Option<Vec<String>>,
 }
 /// 破棄すると実行中の turn を取り消すイベント列。
 pub type TurnStream = Pin<Box<dyn Stream<Item = TurnEvent> + Send>>;

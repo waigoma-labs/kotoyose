@@ -427,6 +427,7 @@ pub(super) async fn prepare_candidate(
         rate_limits: (!on_child)
             .then(|| crate::key_usage::key_sink(state, connection, &alias.connection, key))
             .flatten(),
+        claude_tools: None,
     };
     Ok(PreparedCandidate {
         request: req,

@@ -63,6 +63,10 @@ impl AgentDriver for ClaudeDriver {
         if let Some(system) = &req.system_prompt {
             args.extend(["--system-prompt".into(), system.clone()]);
         }
+        // 組み込みツールの絞り込み (空なら指定しない)
+        if let Some(tools) = req.claude_tools.as_ref().filter(|tools| !tools.is_empty()) {
+            args.extend(["--tools".into(), tools.join(",")]);
+        }
         let mcp = if !req.mcps.is_empty() {
             let mut file = tempfile::NamedTempFile::new()?;
             serde_json::to_writer(&mut file, &json!({"mcpServers":req.mcps}))?;
