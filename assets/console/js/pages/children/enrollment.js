@@ -1,6 +1,7 @@
 // The "Enroll a child" card: issue a code, show where the child dials, and hand the code over safely.
 
 import { api } from "../../core/api.js";
+import { writeClipboard } from "../../core/clipboard.js";
 import { el } from "../../core/dom.js";
 import { clockLabel } from "../../core/format.js";
 import { card } from "../../components/card.js";
@@ -12,32 +13,6 @@ import {
 } from "./enrollment-model.js";
 
 const NAME_PATTERN = "[A-Za-z0-9][A-Za-z0-9_.-]{0,63}";
-
-/** `navigator.clipboard` exists only in secure contexts; a Console opened over plain http on a LAN address falls back to `execCommand`. */
-async function writeClipboard(text) {
-  if (globalThis.navigator?.clipboard?.writeText) {
-    try {
-      await navigator.clipboard.writeText(text);
-      return true;
-    } catch {
-      // Fall through to the legacy path (permission denied, unfocused document, …).
-    }
-  }
-  const scratch = el("textarea", { readonly: true, "aria-hidden": "true", style: "position:fixed;top:0;left:0;opacity:0" });
-  scratch.value = text;
-  const focused = document.activeElement;
-  document.body.append(scratch);
-  scratch.focus();
-  scratch.select();
-  try {
-    return document.execCommand("copy");
-  } catch {
-    return false;
-  } finally {
-    scratch.remove();
-    focused?.focus?.();
-  }
-}
 
 async function copyText(text, status, done) {
   const copied = await writeClipboard(text);

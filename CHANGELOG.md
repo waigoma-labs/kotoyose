@@ -5,6 +5,7 @@
 ### 変更
 
 - Console の Chat サイドバーを見やすくしました。プロジェクトの見出しは 1 行目にタイトルだけ、2 行目に `place · フォルダ名` の短い補足を出し (フルパスは見出しのツールチップ)、`+` と `⋯` は枠のない小さなボタンにしました。あわせて、会話の行を右クリック (キーボードの ContextMenu キーや長押しも可) すると、開いていない会話でも「Move to project」でプロジェクトへ移せます。
+- Chat のサイドバーで会話の行を右クリックすると、新しいタブで開く、名前の変更、リンクのコピー、プロジェクトへの移動、Fork、会話 ID のコピー、削除を選べるようにしました。Fork は、元の会話の全ターンを引き継ぐ新しい会話を作ります (対象が合えば CLI セッションをそのまま複製します。送信するまでは保存されません)。Fork と削除は、ターンの実行中は選べません。
 - alias に `timeout_seconds` がないターンの実行時間の上限を、300 秒 (5 分) から 3600 秒 (60 分) に延ばしました。開発に使うと 5 分では足りず、`turn execution limit exceeded: 300` で止まっていたためです。全体の既定は `settings.turn_timeout_seconds` (`1`〜`86400` の整数) で変えられます。優先順は alias の `timeout_seconds`、非同期の子の `background.timeout_minutes`、`settings.turn_timeout_seconds`、3600 秒です。承認待ちの時間は従来どおり数えません。Console の Settings › Limits の「Turn run time」から分単位で変更でき、保存すると次のターンから反映されます。Child も、Host から上限が届かない古い依頼では 3600 秒を使います。
 - 上限で止まったターンは、Console に `Stopped at the run-time limit (60 min). Raise it in Settings › Limits (or the alias's timeout_seconds) ...` と出すようにしました (以前は `turn execution limit exceeded: <秒>` のまま)。
 

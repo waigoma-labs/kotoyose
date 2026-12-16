@@ -17,10 +17,16 @@ import {
 import { openChatPreferencesDialog } from "./chat-preferences-dialog.js";
 import { createFilterMenu } from "./filter-menu.js";
 import { panelBadge } from "./agents-model.js";
-import { turnStore, TURN_STATUS_META } from "./turn-store.js";
+import { isLiveTurnStatus, turnStore, TURN_STATUS_META } from "./turn-store.js";
 
 import { groupSessions, pinnedPositionChanges, projectSelection } from "./projects-model.js";
 import { openSessionContextMenu } from "./session-context-menu.js";
+import { absoluteChatUrl, sessionMenuGroups } from "./session-context-menu-model.js";
+import { requestFork } from "./fork-intent.js";
+import { forkConversation } from "./rewind.js";
+import { confirmDialog } from "../../components/confirm.js";
+import { promptDialog } from "../../components/prompt-dialog.js";
+import { writeClipboard } from "../../core/clipboard.js";
 import { openMoveProjectDialog, openProjectDialog } from "./project-dialog.js";
 
 import { createSidebarDrawer } from "./sidebar-drawer.js";
@@ -348,9 +354,10 @@ export function mountSidebar(chat) {
           link.addEventListener("contextmenu", (event) => {
             event.preventDefault();
             openSessionContextMenu(event, link, {
-              projects, project: item.project,
-              onChoose: (project) => void moveListed(item, project),
-              onNewProject: chat.catalog ? () => editProject(null, link, (created) => void moveListed(item, created.name)) : null,
+              groups: sessionMenuGroups({
+                running: isLiveTurnStatus(liveStatus), projects, project: item.project, canCreateProject: Boolean(chat.catalog),
+              }),
+              onAction: (entry) => void runMenuAction(entry, item, link),
             });
           });
         }
@@ -595,6 +602,7 @@ export function mountSidebar(chat) {
 
   }
   function cleanup() {
+    clearTimeout(flashTimer);
     cachedSidebarScrollTop = listWrap.scrollTop;
     if (searchTimer) clearTimeout(searchTimer);
     unsubscribeStatuses();
@@ -612,6 +620,72 @@ export function mountSidebar(chat) {
       chat.renderSessionList();
     } catch (err) {
       if (chat.isAlive()) projectStatus.textContent = err.message;
+    }
+  }
+
+  let flashTimer = null;
+  /** A short confirmation (or failure) under the list, cleared again after a moment. */
+  function flash(text) {
+    clearTimeout(flashTimer);
+    projectStatus.textContent = "";
+    projectStatus.textContent = text;
+    flashTimer = setTimeout(() => { projectStatus.textContent = ""; }, 3000);
+  }
+
+  async function copy(text, done) {
+    flash(await writeClipboard(text) ? done : "Could not copy to the clipboard.");
+  }
+
+  async function renameListed(item) {
+    const key = item.conversation_key;
+    if (key === chat.conversationKey) return chat.renameConversation?.();
+    const typed = await promptDialog({
+      title: "Rename conversation", label: "Chat title", value: item.custom_title || item.title || "",
+    });
+    if (typed === null || !chat.isAlive()) return;
+    try {
+      await api.setSessionTitle(key, typed || null);
+      if (chat.isAlive()) void chat.loadSessions();
+    } catch (err) {
+      if (chat.isAlive()) flash(err.message);
+    }
+  }
+
+  async function deleteListed(item) {
+    const key = item.conversation_key;
+    if (key === chat.conversationKey) return chat.deleteConversation?.();
+    if (!await confirmDialog({ title: "Delete this conversation?", confirmLabel: "Confirm delete" })) return;
+    try {
+      await api.deleteSession(key);
+      turnStore.forget(key);
+      if (chat.isAlive()) void chat.loadSessions();
+    } catch (err) {
+      if (chat.isAlive()) flash(err.message);
+    }
+  }
+
+  // The open conversation forks in place; another one is opened first and forks once its turns have loaded.
+  function forkListed(item) {
+    if (item.conversation_key === chat.conversationKey) {
+      if (!forkConversation(chat)) flash("This conversation cannot be forked right now.");
+      return;
+    }
+    requestFork(item.conversation_key);
+    location.hash = chatHref(item);
+  }
+
+  function runMenuAction(entry, item, link) {
+    const href = chatHref(item);
+    switch (entry.id) {
+      case "open-tab": return void window.open(absoluteChatUrl(href, location.href), "_blank", "noopener");
+      case "copy-link": return copy(absoluteChatUrl(href, location.href), "Link copied.");
+      case "copy-id": return copy(item.conversation_key, "Conversation ID copied.");
+      case "rename": return renameListed(item);
+      case "move": return moveListed(item, entry.project);
+      case "new-project": return void editProject(null, link, (created) => void moveListed(item, created.name));
+      case "fork": return forkListed(item);
+      case "delete": return deleteListed(item);
+      default: return undefined;
     }
   }
 

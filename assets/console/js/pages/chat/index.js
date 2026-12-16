@@ -15,6 +15,8 @@ import { mountContextPanel } from "./context-panel.js";
 import { applyStoredFocusMode, setFocusMode, trackScrollbarWidth } from "./focus-mode.js";
 import { parseRoute, preferredModel } from "./helpers.js";
 import { mountSidePane } from "./side-pane.js";
+import { takeFork } from "./fork-intent.js";
+import { forkConversation } from "./rewind.js";
 import { mountSidebar } from "./sidebar.js";
 import { mountComposer } from "./composer.js";
 import { mountConversation } from "./conversation.js";
@@ -448,7 +450,13 @@ export async function renderChat(main, { config, rest }) {
     activeTurnsPromise,
   ];
   if (chat.conversationKey) {
-    initialLoadInFlight = reloadConversation({ initial: true }).finally(() => {
+    initialLoadInFlight = reloadConversation({ initial: true }).then((ok) => {
+      // "Fork" chosen on a row that was not open: now that its turns are here, branch into the new conversation.
+      const forkRequested = takeFork(chat.conversationKey);
+      if (ok && forkRequested && !forkConversation(chat)) {
+        chat.errorArea.replaceChildren(errorLine("This conversation cannot be forked right now."));
+      }
+    }).finally(() => {
       initialLoadInFlight = null;
     });
     tasks.push(initialLoadInFlight);
