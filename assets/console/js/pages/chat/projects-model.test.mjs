@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { groupSessions, projectSelection } from "./projects-model.js";
+import { groupSessions, lastPathSegment, moveChoices, projectHint, projectSelection } from "./projects-model.js";
 
 test("groups_partition_pinned_and_unpinned_with_independent_sorting", () => {
   const projects = [
@@ -99,4 +99,35 @@ test("projectSelection returns Partial<Selection> from project defaults", () => 
   );
 
   assert.deepEqual(projectSelection(null), {});
+});
+
+test("lastPathSegment_handles_posix_windows_and_trailing_separators", () => {
+  assert.equal(lastPathSegment("/home/sebas/programming/yoso-engine"), "yoso-engine");
+  assert.equal(lastPathSegment("/home/sebas/yoso-engine/"), "yoso-engine");
+  assert.equal(lastPathSegment("C:\\a\\b"), "b");
+  assert.equal(lastPathSegment("C:\\a\\b\\\\"), "b");
+  assert.equal(lastPathSegment("/"), "/");
+  assert.equal(lastPathSegment("  "), null);
+  assert.equal(lastPathSegment(null), null);
+});
+
+test("projectHint_shortens_the_folder_and_keeps_the_full_text", () => {
+  assert.deepEqual(projectHint({ place: "programming", folder: "/home/sebas/programming/yoso-engine" }),
+    { short: "programming · yoso-engine", full: "programming · /home/sebas/programming/yoso-engine" });
+  assert.deepEqual(projectHint({ place: "win", folder: "C:\\a\\b" }), { short: "win · b", full: "win · C:\\a\\b" });
+  assert.deepEqual(projectHint({ place: "host" }), { short: "host", full: "host" });
+  assert.deepEqual(projectHint({}), { short: null, full: null });
+  assert.deepEqual(projectHint(null), { short: null, full: null });
+});
+
+test("moveChoices_lists_projects_then_no_project_and_marks_the_current_one", () => {
+  const projects = [{ name: "a", label: "Alpha" }, { name: "b" }];
+  assert.deepEqual(moveChoices(projects, "b"), [
+    { project: "a", label: "Alpha", current: false },
+    { project: "b", label: "b", current: true },
+    { project: null, label: "No project", current: false },
+  ]);
+  assert.equal(moveChoices(projects, null).at(-1).current, true);
+  assert.equal(moveChoices(projects, "gone").at(-1).current, true);
+  assert.deepEqual(moveChoices(undefined, null), [{ project: null, label: "No project", current: true }]);
 });
