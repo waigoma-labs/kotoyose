@@ -107,7 +107,7 @@ async fn rewind_retries_native_once_and_preserves_only_kept_turns() {
         assert_eq!(requests.len(), 2);
         let fork = requests[0].fork_from.as_ref().unwrap();
         assert_eq!(
-            (&*fork.session_id, &*fork.at),
+            (&*fork.session_id, fork.at.as_deref().unwrap()),
             ("source-runtime", "rewind-point")
         );
         assert!(requests[1].fork_from.is_none());
@@ -187,7 +187,7 @@ async fn fork_without_a_cut_keeps_every_turn_natively_and_when_carried() {
         // The native fork starts from the source's latest turn.
         let fork = requests[0].fork_from.as_ref().unwrap();
         assert_eq!(
-            (&*fork.session_id, &*fork.at),
+            (&*fork.session_id, fork.at.as_deref().unwrap()),
             ("source-runtime", "rewind-point")
         );
         // The mock fails the native attempt once, so the retried (carried) attempt hands over the whole history as text.
@@ -261,7 +261,10 @@ async fn fork_through_keeps_exactly_up_to_the_pinned_turn() {
     assert_eq!(status, StatusCode::OK, "{body}");
     let requests = capture.0.lock().unwrap();
     assert_eq!(requests.len(), 2);
-    assert_eq!(requests[0].fork_from.as_ref().unwrap().at, "ref-2");
+    assert_eq!(
+        requests[0].fork_from.as_ref().unwrap().at.as_deref(),
+        Some("ref-2")
+    );
     let context = requests[1].system_prompt.as_deref().unwrap();
     assert!(context.contains("first-turn") && context.contains("pinned-turn"));
     assert!(!context.contains("late-turn"));
@@ -285,7 +288,10 @@ async fn fork_without_bounds_stops_at_the_last_completed_turn() {
     let (status, body) = send(&app, fork_turn("tail-fork", "tail-source")).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     let requests = capture.0.lock().unwrap();
-    assert_eq!(requests[0].fork_from.as_ref().unwrap().at, "ref-1");
+    assert_eq!(
+        requests[0].fork_from.as_ref().unwrap().at.as_deref(),
+        Some("ref-1")
+    );
     let context = requests[1].system_prompt.as_deref().unwrap();
     assert!(context.contains("done-turn") && !context.contains("still-running"));
 }
@@ -609,7 +615,10 @@ async fn rewind_compares_last_kept_driver_and_cwd_and_falls_back_after_codex_fai
     assert_eq!(requests.len(), 4);
     assert!(requests[0].fork_from.is_none());
     assert!(requests[0].resume_session_id.is_none());
-    assert_eq!(requests[1].fork_from.as_ref().unwrap().at, "rewind-point");
+    assert_eq!(
+        requests[1].fork_from.as_ref().unwrap().at.as_deref(),
+        Some("rewind-point")
+    );
     assert!(requests[2].fork_from.is_none());
     assert!(
         requests[2]
