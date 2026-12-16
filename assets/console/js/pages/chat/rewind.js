@@ -2,7 +2,7 @@ import { confirmDialog } from "../../components/confirm.js";
 import { el } from "../../core/dom.js";
 import { turnStore } from "./turn-store.js";
 import { replaceChatHash } from "./helpers.js";
-import { canRewind, forkDraft, rewindDraft, REWIND_CONFIRM_FILES, REWIND_CONFIRM_FORK, REWIND_CONFIRM_TITLE, REWIND_LABEL } from "./rewind-model.js";
+import { canRewind, forkBlocker, forkDraft, rewindDraft, REWIND_CONFIRM_FILES, REWIND_CONFIRM_FORK, REWIND_CONFIRM_TITLE, REWIND_LABEL } from "./rewind-model.js";
 import { renderHistoricalTurn } from "./timeline.js";
 
 function rewindConfirmOptions(attachmentsMissing) {
@@ -54,13 +54,15 @@ export function startDraftConversation(chat, draft) {
   chat.textarea.focus();
 }
 
-/** Forks the open conversation: a new conversation that keeps all its turns. Returns false when there is nothing to fork. */
+/** Forks the open conversation: a new conversation that keeps its finished turns. Returns false when it cannot be forked. */
 export function forkConversation(chat) {
+  if (forkBlocker({ turns: chat.turns, running: chat.isStreaming() })) return false;
   const draft = forkDraft({
     source: chat.conversationKey, provider: chat.sourceProvider, runtime: chat.sourceRuntimeSessionId,
     turns: chat.turns, inherited: chat.rewindContext,
+    text: chat.textarea.value, attachments: chat.attachments,
   });
-  if (!draft || chat.isStreaming()) return false;
+  if (!draft) return false;
   startDraftConversation(chat, draft);
   return true;
 }
