@@ -1456,28 +1456,70 @@ details.chat-tool-row > .chat-tool-summary:hover {
   .chat-composer-box { padding: 8px 10px 6px; }
 }
 
+/* Two lines: the title with the quiet tools on its right, then a short place · folder hint. */
 .chat-project-head {
-  display: flex;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
-  gap: 4px;
-  padding: 4px 8px;
+  column-gap: 4px;
+  padding: 8px 8px 4px 12px;
 }
 
-.chat-project-head h3,
+.chat-project-title,
 .chat-project-pinned {
   margin: 0;
-  color: var(--muted);
-  font-size: 12px;
+  color: var(--text-2);
+  font-size: 13px;
   font-weight: 600;
 }
 
-.chat-project-head h3 { flex: 1; min-width: 0; overflow-wrap: anywhere; }
-.chat-project-pinned { padding: 6px 8px; border-bottom: 1px solid var(--hairline); }
-.chat-project-group + .chat-project-group { margin-top: 8px; }
+.chat-project-title {
+  grid-column: 1;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.chat-project-title .icon { flex: none; color: var(--text-3); }
+.chat-project-title span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chat-project-hint {
+  grid-column: 1;
+  margin: 0;
+  overflow: hidden;
+  color: var(--text-3);
+  font-size: 11.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.chat-project-title:only-child { grid-row: 1; }
+.chat-project-tools { grid-column: 2; grid-row: 1; display: flex; align-items: center; }
+.chat-project-add,
+.chat-project-menu summary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 24px;
+  height: 24px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-3);
+  font: inherit;
+  line-height: 1;
+  cursor: pointer;
+}
+.chat-project-add:hover,
+.chat-project-menu summary:hover,
+.chat-project-menu[open] summary { background: var(--raised); color: var(--text); }
+.chat-project-menu summary::-webkit-details-marker { display: none; }
+.chat-project-pinned { padding: 8px 12px 4px; font-size: 11.5px; font-weight: 500; color: var(--text-3); border-bottom: 0; }
+.chat-project-group + .chat-project-group { margin-top: 4px; }
 .chat-project-menu { position: relative; }
-.chat-project-menu summary { cursor: pointer; list-style: none; padding: 4px 8px; }
+.chat-project-menu summary { list-style: none; }
 .chat-project-menu-items {
   position: absolute;
+  margin-top: 2px;
   right: 0;
   z-index: 5;
   min-width: 120px;
@@ -1856,3 +1898,27 @@ details.chat-tool-row > .chat-tool-summary:hover {
   }
   .chat-header :is(.chat-header-settings, .chat-exec-link, .chat-agents-toggle) { display: none; }
 }
+
+/* Touch: the tools keep a 44px tap area without making the heading row taller. */
+@media (max-width: 640px) {
+  .chat-project-add,
+  .chat-project-menu summary { min-width: 44px; height: 44px; margin-block: -10px; }
+}
+
+/* Right-click menu on a conversation row: placed at the pointer, above the drawer. */
+.chat-session-menu {
+  position: fixed;
+  z-index: 60;
+  min-width: 180px;
+  max-width: min(320px, calc(100vw - 16px));
+  max-height: calc(100dvh - 16px);
+  overflow-y: auto;
+  padding: 4px;
+  background: var(--card);
+  border: 1px solid var(--hairline);
+  border-radius: 8px;
+  box-shadow: 0 8px 24px rgb(0 0 0 / 30%);
+}
+.chat-session-menu .chat-selection-option { align-items: center; }
+.chat-session-menu .chat-selection-option > span,
+.chat-session-menu .chat-selection-option { overflow-wrap: anywhere; }

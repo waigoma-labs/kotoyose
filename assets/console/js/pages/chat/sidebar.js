@@ -20,6 +20,7 @@ import { panelBadge } from "./agents-model.js";
 import { turnStore, TURN_STATUS_META } from "./turn-store.js";
 
 import { groupSessions, pinnedPositionChanges, projectSelection } from "./projects-model.js";
+import { openSessionContextMenu } from "./session-context-menu.js";
 import { openMoveProjectDialog, openProjectDialog } from "./project-dialog.js";
 
 import { createSidebarDrawer } from "./sidebar-drawer.js";
@@ -70,10 +71,10 @@ export function mountSidebar(chat) {
     chat.renderSessionList();
   }
 
-  function editProject(project, trigger) {
+  function editProject(project, trigger, onSaved) {
     closeDialog?.();
     closeDialog = openProjectDialog(chat.main, {
-      catalog: chat.catalog, project, trigger, onSave: updateProject,
+      catalog: chat.catalog, project, trigger, onSave: (saved) => { updateProject(saved); onSaved?.(saved); },
     });
   }
 
@@ -110,7 +111,7 @@ export function mountSidebar(chat) {
   }
 
   function section(group, pinned, renderSession) {
-    const { project, title, subtitle } = group;
+    const { project, title, subtitle, hint } = group;
     const heading = [title, subtitle].filter(Boolean).join(" · ");
     const index = pinned.indexOf(project);
     const actions = project && el("details", { class: "chat-project-menu" });
@@ -151,12 +152,14 @@ export function mountSidebar(chat) {
         action("Move down", () => reorder(pinned, index, 1), index < 0 || index >= pinned.length - 1)));
     }
     return el("section", { class: "chat-project-group", "aria-label": heading },
-      el("div", { class: "chat-project-head" },
-        el("h3", { title: heading }, heading),
-        project && el("button", {
-          class: "btn btn-sm", type: "button", "aria-label": `New chat in ${title}`,
-          onclick: () => newProjectChat(project),
-        }, "+"), actions),
+      el("div", { class: "chat-project-head", title: subtitle || null },
+        el("h3", { class: "chat-project-title" }, project && icon("folder", { size: 14 }), el("span", {}, title)),
+        hint?.short && el("p", { class: "chat-project-hint" }, hint.short),
+        el("div", { class: "chat-project-tools" },
+          project && el("button", {
+            class: "chat-project-add", type: "button", "aria-label": `New chat in ${title}`,
+            onclick: () => newProjectChat(project),
+          }, "+"), actions)),
       group.sessions.map(renderSession));
   }
 
@@ -341,6 +344,16 @@ export function mountSidebar(chat) {
           // The registered label already carries the time.
           item.last_seen_at && !(!item.custom_title && labelTitle(item, historyRules))
             ? ` · ${timeLabel(item.last_seen_at)}` : ""));
+        if (item.conversation_key) {
+          link.addEventListener("contextmenu", (event) => {
+            event.preventDefault();
+            openSessionContextMenu(event, link, {
+              projects, project: item.project,
+              onChoose: (project) => void moveListed(item, project),
+              onNewProject: chat.catalog ? () => editProject(null, link, (created) => void moveListed(item, created.name)) : null,
+            });
+          });
+        }
         link.addEventListener("click", () => {
           cachedSidebarScrollTop = listWrap.scrollTop;
           drawer.close();
@@ -599,6 +612,31 @@ export function mountSidebar(chat) {
       chat.renderSessionList();
     } catch (err) {
       if (chat.isAlive()) projectStatus.textContent = err.message;
+    }
+  }
+
+  // Moves any listed conversation: the active one through the composer selection, others by a settings patch.
+  async function moveListed(item, project) {
+    const key = item.conversation_key;
+    if (!key || projectWritePending) return;
+    projectWritePending = true;
+    projectStatus.textContent = "";
+    try {
+      if (key === chat.conversationKey) {
+        if (chat.loadingSelection) throw new Error("Wait for the chat to finish loading before moving it.");
+        if (!await chat.moveToProject(project)) throw new Error("The chat changed before the move could be saved.");
+      } else {
+        await api.putSessionSettings({ conversation_key: key, project });
+      }
+      if (!chat.isAlive()) return;
+      sessions = sessions.map((row) => row.conversation_key === key ? { ...row, project } : row);
+      cachedSessions = sessions;
+      chat.renderSessionList();
+      void chat.loadSessions();
+    } catch (err) {
+      if (chat.isAlive()) projectStatus.textContent = err.message;
+    } finally {
+      projectWritePending = false;
     }
   }
 
