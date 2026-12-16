@@ -137,6 +137,23 @@ pub(super) fn cut(rows: &mut Vec<InteractionRecord>, id: i64) -> Result<String, 
     Ok(preview)
 }
 
+/// `id` のターンまで (そのターンを含む) を残す。
+pub(super) fn cut_through(rows: &mut Vec<InteractionRecord>, id: i64) -> Result<(), AppError> {
+    let index = rows
+        .iter()
+        .position(|row| row.id == id)
+        .ok_or_else(invalid_cut)?;
+    rows.truncate(index + 1);
+    Ok(())
+}
+
+/// 境界を指定しない Fork で、末尾の未完了のターン (実行中・失敗) を外す。分岐点にしないため。
+pub(super) fn drop_unfinished_tail(rows: &mut Vec<InteractionRecord>) {
+    while rows.last().is_some_and(|row| row.status != "completed") {
+        rows.pop();
+    }
+}
+
 #[derive(Default)]
 pub(super) enum Input {
     #[default]
@@ -300,7 +317,13 @@ pub(super) async fn prepare(
         None,
     )
     .await?;
-    let owner = match request.before_interaction {
+    if request.before_interaction.is_some() && request.through_interaction.is_some() {
+        return Err(AppError::new(
+            StatusCode::BAD_REQUEST,
+            "before_interaction and through_interaction are mutually exclusive",
+        ));
+    }
+    let owner = match request.before_interaction.or(request.through_interaction) {
         Some(id) => rows.iter().find(|row| row.id == id),
         None => rows.last(),
     }
@@ -315,11 +338,18 @@ pub(super) async fn prepare(
             .collect(),
     )
     .await?;
-    // 境界がなければ (Fork) 全ターンを残す。切断位置も切断の要約も記録しない。
-    let preview = request
-        .before_interaction
-        .map(|id| cut(&mut history.rows, id))
-        .transpose()?;
+    // Fork は切断位置も切断の要約も記録しない。through はそのターンまで、境界なしは完了したターンだけを残す。
+    let preview = match (request.before_interaction, request.through_interaction) {
+        (Some(id), _) => Some(cut(&mut history.rows, id)?),
+        (None, Some(id)) => {
+            cut_through(&mut history.rows, id)?;
+            None
+        }
+        (None, None) => {
+            drop_unfinished_tail(&mut history.rows);
+            None
+        }
+    };
     if let Some(last) = history.rows.last_mut() {
         handoff::fill_run_target(state, last).await?;
     }
@@ -456,6 +486,22 @@ mod tests {
             .collect();
         assert!(cut(&mut rows, 4).is_err());
         assert_eq!(cut(&mut rows, 2).unwrap(), "語".repeat(40));
+        assert_eq!(rows.iter().map(|row| row.id).collect::<Vec<_>>(), [1]);
+    }
+
+    #[test]
+    fn through_keeps_the_target_and_unfinished_tail_is_dropped() {
+        let row = |id, status: &str| InteractionRecord {
+            id,
+            status: status.into(),
+            ..Default::default()
+        };
+        let mut rows = vec![row(1, "completed"), row(2, "completed"), row(3, "failed")];
+        assert!(cut_through(&mut rows, 9).is_err());
+        cut_through(&mut rows, 2).unwrap();
+        assert_eq!(rows.iter().map(|row| row.id).collect::<Vec<_>>(), [1, 2]);
+        let mut rows = vec![row(1, "completed"), row(2, "in_progress"), row(3, "failed")];
+        drop_unfinished_tail(&mut rows);
         assert_eq!(rows.iter().map(|row| row.id).collect::<Vec<_>>(), [1]);
     }
 
