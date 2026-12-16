@@ -1,11 +1,11 @@
 import { el } from "../../core/dom.js";
 import { dividerModel } from "./handoff-divider-model.js";
 
-function buildRewindLabel({ preview, countText, truncated }) {
+function buildRewindLabel({ preview, countText, truncated, fork }) {
   return el("span", { class: "chat-handoff-label chat-rewind-label" },
-    el("span", { class: "chat-rewind-glyph", "aria-hidden": "true" }, "↺"),
-    " Rewound from ",
-    el("span", { class: "chat-rewind-preview" }, `"${preview}"`),
+    el("span", { class: "chat-rewind-glyph", "aria-hidden": "true" }, fork ? "⑂" : "↺"),
+    fork ? " Forked" : " Rewound from ",
+    fork ? null : el("span", { class: "chat-rewind-preview" }, `"${preview}"`),
     el("span", { class: "chat-handoff-count" }, ` · ${countText}`),
     truncated ? el("span", { class: "chat-rewind-truncated" }, " · history truncated") : null);
 }

@@ -36,3 +36,14 @@ test("the handoff consent is added to the request only when given", async () => 
   assert.deepEqual(withHandoffConsent(fields, true).selection, { approval: "full", allow_training_handoff: true });
   assert.equal(fields.selection.allow_training_handoff, undefined);
 });
+
+test("a rewind record without a cut is labelled as a fork", () => {
+  const rewound = dividerModel({ kind: "rewind", cut_preview: "Try again", turns_total: 2 });
+  assert.equal(rewound.label, '↺ Rewound from "Try again" · 2 turns kept');
+  assert.equal(rewound.fork, false);
+  const forked = dividerModel({ kind: "rewind", cut_before: null, cut_preview: null, turns_total: 3 });
+  assert.equal(forked.label, "⑂ Forked · 3 turns kept");
+  assert.equal(forked.fork, true);
+  assert.equal(dividerModel({ kind: "rewind", mode: "handoff", turns_total: 1, kept_truncated: true }).label,
+    "⑂ Forked · 1 turn carried · history truncated");
+});

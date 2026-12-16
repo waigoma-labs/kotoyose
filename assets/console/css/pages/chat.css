@@ -1944,3 +1944,16 @@ details.chat-tool-row > .chat-tool-summary:hover {
 .chat-session-menu .chat-selection-option { align-items: center; }
 .chat-session-menu .chat-selection-option > span,
 .chat-session-menu .chat-selection-option { overflow-wrap: anywhere; }
+.chat-session-menu-sep { height: 1px; margin: 4px 2px; background: var(--hairline-soft); }
+.chat-session-menu .chat-selection-option[aria-disabled="true"] { opacity: .5; cursor: default; }
+.chat-session-menu .chat-selection-option.chat-session-menu-danger { color: var(--negative); }
+.chat-session-menu .chat-selection-option:hover:not([aria-disabled="true"]),
+.chat-session-menu .chat-selection-option[aria-expanded="true"] { background: var(--raised); }
+.chat-session-menu-parent::after {
+  content: "▸";
+  margin-inline-start: auto;
+  padding-inline-start: 8px;
+  color: var(--text-2);
+}
+/* The project list opens beside the menu, above it. */
+.chat-session-submenu { z-index: 61; }

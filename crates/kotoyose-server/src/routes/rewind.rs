@@ -300,12 +300,13 @@ pub(super) async fn prepare(
         None,
     )
     .await?;
-    let owner = rows
-        .iter()
-        .find(|row| row.id == request.before_interaction)
-        .ok_or_else(invalid_cut)?
-        .api_key_name
-        .clone();
+    let owner = match request.before_interaction {
+        Some(id) => rows.iter().find(|row| row.id == id),
+        None => rows.last(),
+    }
+    .ok_or_else(invalid_cut)?
+    .api_key_name
+    .clone();
     let mut history = handoff::chain_from(
         state,
         &request.source_session,
@@ -314,7 +315,11 @@ pub(super) async fn prepare(
             .collect(),
     )
     .await?;
-    let preview = cut(&mut history.rows, request.before_interaction)?;
+    // 境界がなければ (Fork) 全ターンを残す。切断位置も切断の要約も記録しない。
+    let preview = request
+        .before_interaction
+        .map(|id| cut(&mut history.rows, id))
+        .transpose()?;
     if let Some(last) = history.rows.last_mut() {
         handoff::fill_run_target(state, last).await?;
     }
@@ -335,8 +340,8 @@ pub(super) async fn prepare(
     )?;
     record.kind = ForkKind::Rewind;
     record.mode = plan.mode();
-    record.cut_before = Some(request.before_interaction);
-    record.cut_preview = Some(preview);
+    record.cut_before = request.before_interaction;
+    record.cut_preview = preview;
     if let Plan::Fork(fork) = &plan {
         record.fork_from = Some(fork.clone());
         record.fork_driver = Some(driver);
@@ -452,5 +457,22 @@ mod tests {
         assert!(cut(&mut rows, 4).is_err());
         assert_eq!(cut(&mut rows, 2).unwrap(), "語".repeat(40));
         assert_eq!(rows.iter().map(|row| row.id).collect::<Vec<_>>(), [1]);
+    }
+
+    #[test]
+    fn a_request_without_a_cut_means_fork() {
+        use kotoyose_protocol::rewind::Rewind;
+        let request: Rewind =
+            serde_json::from_value(serde_json::json!({"source_session": "s"})).unwrap();
+        assert_eq!(request.before_interaction, None);
+        let cut: Rewind = serde_json::from_value(
+            serde_json::json!({"source_session": "s", "before_interaction": 3}),
+        )
+        .unwrap();
+        assert_eq!(cut.before_interaction, Some(3));
+        assert!(
+            serde_json::from_value::<Rewind>(serde_json::json!({"source_session": "s", "x": 1}))
+                .is_err()
+        );
     }
 }
