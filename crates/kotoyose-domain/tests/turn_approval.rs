@@ -191,43 +191,21 @@ fn tools(names: &[&str]) -> Option<Vec<String>> {
 }
 
 #[test]
-fn execute_denied_turns_do_not_offer_bash_to_claude_code() {
-    let consented = consented_approval(&alias(Surface::Full, ApprovalMode::Auto, None));
-    let gated = restricted_approval(&alias(Surface::Full, ApprovalMode::Auto, None));
-    for approval in [consented, gated] {
-        assert!(approval.denies_execute());
-        // 明示の一覧からは Bash だけを外し、他の道具は残す。
-        let (list, disallowed) = claude_tool_selection(tools(&["Read", "Bash", "Edit"]), approval);
-        assert_eq!(list, tools(&["Read", "Edit"]));
-        assert!(disallowed.is_empty());
-        // 一覧がなければ Bash を使えない道具として渡す。
-        let (list, disallowed) = claude_tool_selection(None, approval);
-        assert_eq!(list, None);
-        assert_eq!(disallowed, vec!["Bash".to_string()]);
-    }
+fn hidden_bash_is_removed_from_the_list_or_disallowed() {
+    // 明示の一覧からは Bash だけを外し、他の道具は残す。
+    let (list, disallowed) = claude_tool_selection(tools(&["Read", "Bash", "Edit"]), true);
+    assert_eq!(list, tools(&["Read", "Edit"]));
+    assert!(disallowed.is_empty());
+    // 一覧がなければ Bash を使えない道具として渡す。
+    let (list, disallowed) = claude_tool_selection(None, true);
+    assert_eq!(list, None);
+    assert_eq!(disallowed, vec!["Bash".to_string()]);
 }
 
 #[test]
-fn execute_allowed_or_asked_turns_keep_bash() {
-    let approvals = [
-        alias_approval(&alias(Surface::Full, ApprovalMode::Auto, None)),
-        alias_approval(&alias(Surface::Full, ApprovalMode::Client, None)),
-        alias_approval(&alias(
-            Surface::Write,
-            ApprovalMode::Auto,
-            Some(PresetId::Full),
-        )),
-        alias_approval(&alias(
-            Surface::Write,
-            ApprovalMode::Auto,
-            Some(PresetId::AskAll),
-        )),
-    ];
-    for approval in approvals {
-        assert!(!approval.denies_execute());
-        let (list, disallowed) = claude_tool_selection(tools(&["Read", "Bash"]), approval);
-        assert_eq!(list, tools(&["Read", "Bash"]));
-        assert!(disallowed.is_empty());
-        assert_eq!(claude_tool_selection(None, approval), (None, vec![]));
-    }
+fn bash_is_kept_when_not_hidden() {
+    let (list, disallowed) = claude_tool_selection(tools(&["Read", "Bash"]), false);
+    assert_eq!(list, tools(&["Read", "Bash"]));
+    assert!(disallowed.is_empty());
+    assert_eq!(claude_tool_selection(None, false), (None, vec![]));
 }

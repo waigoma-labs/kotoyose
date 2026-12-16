@@ -33,8 +33,15 @@ connections:
     data_policy: training_allowed
     auth: {kind: api_key, base_url: 'https://example.invalid/v1', secret: nv-key}
   nv-claude: {driver: claude, auth: {kind: bridge, connection: nv}}
+  nv-safe:
+    driver: openai
+    provider: nvidia
+    data_policy: no_training
+    auth: {kind: api_key, base_url: 'https://example.invalid/v1', secret: nv-key}
+  nv-claude-safe: {driver: claude, auth: {kind: bridge, connection: nv-safe}}
 aliases:
   glm: {connection: nv-claude, model: glm-5.4}
+  glm-ro: {connection: nv-claude-safe, model: glm-5.4}
   glm-full: {connection: nv-claude, model: glm-5.4, surface: full, cwd: /tmp}
 ";
 
@@ -80,8 +87,13 @@ fn state(bound: bool) -> (Arc<AppState>, Arc<Recorder>, Router) {
         disallowed: Mutex::default(),
         release: Arc::new(Notify::new()),
     });
-    let drivers: HashMap<String, Arc<dyn AgentDriver>> =
-        HashMap::from([("nv-claude".into(), driver.clone() as Arc<dyn AgentDriver>)]);
+    let drivers: HashMap<String, Arc<dyn AgentDriver>> = HashMap::from([
+        ("nv-claude".into(), driver.clone() as Arc<dyn AgentDriver>),
+        (
+            "nv-claude-safe".into(),
+            driver.clone() as Arc<dyn AgentDriver>,
+        ),
+    ]);
     let state = AppState::with_drivers(
         ConfigV2::from_yaml_str(CONFIG).expect("config"),
         None,
@@ -143,6 +155,24 @@ fn assert_launch(seen: &(String, Option<Vec<String>>, String)) {
         Some(&["Read", "Edit", "Write", "Glob", "Grep"].map(String::from)[..])
     );
     assert_eq!(seen.2, "glm-5.4");
+}
+
+/// データポリシーで制限されない接続の読み取り専用 alias は、読み取りのコマンドのために Bash を残す。
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn read_only_alias_on_a_no_training_connection_keeps_bash() {
+    let (_state, driver, app) = state(true);
+    let body =
+        json!({"model": "glm-ro", "stream": true, "messages": [{"role": "user", "content": "hi"}]});
+    let mut request = chat(&[("x-kotoyose-detach", "1"), ("x-kotoyose-events", "1")]);
+    *request.body_mut() = Body::from(body.to_string());
+    let response = app.clone().oneshot(request).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let (_, tools, _) = wait_for_driver(&driver).await;
+    assert_eq!(
+        tools.as_deref(),
+        Some(&["Read", "Edit", "Write", "Bash", "Glob", "Grep"].map(String::from)[..])
+    );
+    driver.release.notify_one();
 }
 
 /// 同意した turn は Bash を出さず、一覧にない道具は元のまま残る。同意がない (gated) turn も同じ。

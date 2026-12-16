@@ -283,15 +283,6 @@ impl TurnApproval {
         }
     }
 
-    /// コマンドの実行をこの turn の方針が拒否するかを返す。旧 alias も `from_legacy` の方針で判定する。
-    pub fn denies_execute(self) -> bool {
-        let policy = match self {
-            Self::Legacy { surface, approval } => ApprovalPolicy::from_legacy(surface, approval),
-            Self::Policy(policy) => policy,
-        };
-        policy.rules.execute == Rule::Deny
-    }
-
     /// 個別承認を要しうるかを返す。
     pub fn has_ask(self) -> bool {
         match self {
@@ -301,14 +292,16 @@ impl TurnApproval {
     }
 }
 
-/// Claude Code へ渡す (`--tools` の一覧, `--disallowedTools` の一覧) を、turn の承認方式から決める。
-/// コマンド実行が拒否される turn では Bash を出さない (出すとモデルが拒否され続けて Write / Edit へ移らない)。
+/// Claude Code へ渡す (`--tools` の一覧, `--disallowedTools` の一覧) を決める。
+/// `hide_bash` はデータポリシーで制限された turn (同意あり・なし) で立てる。この turn は読み取りの
+/// コマンドも含めて実行を許さないため、Bash を出すとモデルが拒否され続けて Write / Edit へ移らない。
 /// 一覧があれば Bash を外し、一覧がなければ Bash を使えない道具として渡す。許可方針そのものは変えない。
+/// 通常の読み取り専用 alias は読み取りのコマンド (`ls`、`git diff` など) を使えるので、対象にしない。
 pub fn claude_tool_selection(
     tools: Option<Vec<String>>,
-    approval: TurnApproval,
+    hide_bash: bool,
 ) -> (Option<Vec<String>>, Vec<String>) {
-    if !approval.denies_execute() {
+    if !hide_bash {
         return (tools, Vec::new());
     }
     match tools {
