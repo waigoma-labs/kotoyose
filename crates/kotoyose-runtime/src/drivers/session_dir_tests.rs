@@ -139,14 +139,16 @@ fn auth_directory_wins_and_unisolated_runs_keep_their_shape() {
         config_dir: Some(auth.path().to_string_lossy().into()),
         home: None,
     };
-    // 認証ディレクトリを持つ接続は従来どおり (会話ディレクトリは使わない)。
-    let cmd = driver(subscription)
-        .command(&request(Some(&dir)), true, None)
-        .unwrap();
-    assert_eq!(
-        config_env(&cmd).as_deref(),
-        Some(&*auth.path().to_string_lossy())
-    );
+    // 認証ディレクトリを持つ接続は従来どおり (会話ディレクトリは使わない)。隔離は bwrap がある環境だけ確かめる。
+    if isolation::bwrap_available() {
+        let cmd = driver(subscription)
+            .command(&request(Some(&dir)), true, None)
+            .unwrap();
+        assert_eq!(
+            config_env(&cmd).as_deref(),
+            Some(&*auth.path().to_string_lossy())
+        );
+    }
     // 隔離しない実行は会話ディレクトリを公開せず、設定も渡さない。
     let mut plain = request(None);
     plain.isolated = false;
