@@ -47,6 +47,9 @@ let cachedSessionsTotal = 0;
 // Query, kind, source and rules the cached list was loaded with: the server filters, so all four decide reuse.
 let cachedSidebarKey = "";
 let cachedSidebarScrollTop = 0;
+// The project list survives remounts too: opening another chat redraws the page, and starting from an empty list
+// would draw every row ungrouped until the projects arrived again (the list visibly jumps on each click).
+let cachedProjects = [];
 // Test-only: the query and list cache survive remounts on purpose, so tests drop them between cases.
 export function _resetForTest() {
   sidebarQuery = "";
@@ -54,6 +57,7 @@ export function _resetForTest() {
   cachedSessionsTotal = 0;
   cachedSidebarKey = "";
   cachedSidebarScrollTop = 0;
+  cachedProjects = [];
 }
 
 function chatHref(session) {
@@ -63,7 +67,7 @@ function chatHref(session) {
 }
 
 export function mountSidebar(chat) {
-  let projects = [];
+  let projects = cachedProjects;
   let closeDialog;
   let openMenu = null;
   let projectWritePending = false;
@@ -72,7 +76,7 @@ export function mountSidebar(chat) {
 
   function updateProject(project) {
     if (!chat.isAlive()) return;
-    projects = [...projects.filter(({ name }) => name !== project.name), project];
+    projects = cachedProjects = [...projects.filter(({ name }) => name !== project.name), project];
     chat.renderSessionList();
   }
 
@@ -614,7 +618,7 @@ export function mountSidebar(chat) {
     try {
       const result = await api.projects();
       if (!chat.isAlive()) return;
-      projects = result.projects ?? [];
+      projects = cachedProjects = result.projects ?? [];
       chat.renderSessionList();
     } catch (err) {
       if (chat.isAlive()) projectStatus.textContent = err.message;
