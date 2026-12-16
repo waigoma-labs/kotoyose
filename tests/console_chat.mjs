@@ -471,7 +471,7 @@ test("rewind_ui_confirm_context_and_divider", async () => {
   turnStore._resetForTest();
 });
 
-test("fork_from_the_row_menu_keeps_every_turn_with_an_empty_composer", async () => {
+test("fork_from_the_row_menu_keeps_every_turn_and_the_composer_text", async () => {
   resetChatMocks();
   Object.getPrototypeOf(main).getBoundingClientRect ??= () => ({ left: 0, right: 100, top: 0, bottom: 20, width: 100, height: 20 });
   window.addEventListener ??= () => {};
@@ -488,11 +488,12 @@ test("fork_from_the_row_menu_keeps_every_turn_with_an_empty_composer", async () 
   });
   const cleanup = await renderChat(main, { config, rest: ["chat:fork-src"] });
   await flush();
+  main.all("textarea")[0].value = "half-typed";
   const row = main.all("a").find((a) => a.className.includes("chat-session-item"));
   await row.fire("contextmenu", { preventDefault() {}, clientX: 5, clientY: 5 });
   await document.body.all("button").find((b) => b.textContent === "Fork").click();
   await flush();
-  assert.equal(main.all("textarea")[0].value, "", "a fork starts with an empty composer");
+  assert.equal(main.all("textarea")[0].value, "half-typed", "the composer text survives the fork");
   assert.ok(main.all("div").find((n) => n.className === "chat-rewind-context").textContent.includes("Second turn"));
   const divider = main.all("div").find((n) => n.className.includes("chat-handoff-divider--rewind"));
   assert.ok(divider.all("span").some((n) => n.className === "chat-rewind-glyph" && n.textContent === "⑂"));
@@ -500,6 +501,25 @@ test("fork_from_the_row_menu_keeps_every_turn_with_an_empty_composer", async () 
   assert.ok(!divider.textContent.includes("Rewound"));
   cleanup();
   turnStore._resetForTest();
+});
+
+test("fork_flag_in_the_route_forks_after_load_and_leaves_the_address", async () => {
+  resetChatMocks();
+  const replaced = [];
+  const previous = { history: globalThis.history, location: globalThis.location };
+  globalThis.location = { hash: "#/chat/chat%3Aflag-src?fork=1" };
+  globalThis.history = { state: null, replaceState: (_state, _title, url) => replaced.push(url) };
+  api.sessionDetail = async () => ({
+    title: "Flag Source",
+    turns: [{ id: 10, prompt: "Only turn", response: "Answer", model: "local-claude", status: "completed" }],
+  });
+  const cleanup = await renderChat(main, { config, rest: ["chat:flag-src"], query: new URLSearchParams("fork=1") });
+  await flush();
+  assert.ok(replaced.includes("#/chat/chat%3Aflag-src"), "the flag is dropped from the address");
+  assert.ok(main.all("div").some((n) => n.className.includes("chat-handoff-divider--rewind") && n.textContent.includes("Forked")));
+  cleanup();
+  turnStore._resetForTest();
+  Object.assign(globalThis, previous);
 });
 
 console.log("Console chat tests passed");

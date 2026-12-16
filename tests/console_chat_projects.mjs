@@ -335,12 +335,33 @@ test("row_menu_move_submenu_patches_the_project", async (t) => {
   assert.deepEqual(patches, [{ conversation_key: "loose", project: "work" }]);
 });
 
-test("row_menu_fork_of_another_conversation_opens_it_and_asks_for_a_fork", async (t) => {
+test("row_menu_fork_of_another_conversation_opens_it_with_the_fork_flag", async (t) => {
   const main = await setup(t);
   const { open, item } = rowMenu(main);
-  const { takeFork } = await import("../assets/console/js/pages/chat/fork-intent.js");
   await open("Loose");
   await item("Fork").click();
-  assert.equal(location.hash, "#/chat/loose");
-  assert.equal(takeFork("loose"), true);
+  assert.equal(location.hash, "#/chat/loose?fork=1");
+});
+
+test("row_menu_keyboard_enters_the_submenu_and_escape_closes_only_it", async (t) => {
+  const main = await setup(t);
+  const { open, item } = rowMenu(main);
+  const menu = await open("Loose");
+  const parent = item("Move to project");
+  parent.focus();
+  const key = (name) => ({ key: name, bubbles: true, preventDefault() {}, stopPropagation() {} });
+  await parent.fire("keydown", key("ArrowRight"));
+  assert.equal(parent.getAttribute("aria-expanded"), "true");
+  assert.equal(document.activeElement, item("Work"), "focus lands on the checked project, else the first");
+  await item("Work").fire("keydown", key("Escape"));
+  assert.equal(parent.getAttribute("aria-expanded"), "false");
+  assert.equal(document.activeElement, parent, "focus returns to the parent item");
+  assert.ok(byClass(document.body, "div", "chat-session-menu"), "the main menu stays open");
+  await parent.fire("keydown", key("Enter"));
+  await parent.fire("keydown", key("ArrowRight"));
+  assert.equal(parent.getAttribute("aria-expanded"), "true", "ArrowRight on an open list never closes it");
+  await item("Work").fire("keydown", key("ArrowLeft"));
+  assert.equal(document.activeElement, parent);
+  await menu.fire("keydown", key("Escape"));
+  assert.equal(byClass(document.body, "div", "chat-session-menu"), undefined);
 });

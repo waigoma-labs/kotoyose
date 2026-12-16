@@ -74,18 +74,35 @@ export function rewindDraft({ source, provider, runtime, turns, inherited = [] }
   };
 }
 
-/** A new, unsent conversation that keeps every turn of `source`: the rewind request without a cut. */
-export function forkDraft({ source, provider, runtime, turns, inherited = [] }) {
-  const kept = [...inherited, ...turns];
+/** A turn a fork can start from: finished normally (a running or failed one has nothing to continue from). */
+const finished = (turn) => turn.status == null || turn.status === "completed";
+
+/** Why the conversation cannot be forked right now, or null. A turn running elsewhere shows as in progress. */
+export function forkBlocker({ turns, running }) {
+  if (running || turns.some(isInProgressInteraction)) return "Wait for the running turn to finish";
+  return null;
+}
+
+/**
+ * A new, unsent conversation that keeps the turns of `source` up to its last finished one: the rewind request with
+ * `through_interaction` pinning that turn, so a turn that arrives later is not swept in. The composer text and
+ * attachments of the conversation it replaces are carried over.
+ */
+export function forkDraft({ source, provider, runtime, turns, inherited = [], text = "", attachments = [] }) {
+  const last = turns.findLastIndex(finished);
+  const own = turns.slice(0, last + 1);
+  const kept = [...inherited, ...own];
   if (!source || !kept.length) return null;
+  const through = own.at(-1)?.id;
   return {
     request: {
       source_session: source,
       source_provider: provider ?? undefined,
       source_runtime_session_id: runtime ?? undefined,
+      through_interaction: through ?? undefined,
     },
-    text: "",
-    attachments: [],
+    text,
+    attachments: attachments.slice(),
     attachmentsMissing: false,
     kept,
     divider: { kind: "rewind", cut_preview: null, turns_total: kept.length },

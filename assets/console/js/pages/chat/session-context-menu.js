@@ -26,6 +26,7 @@ export function openSessionContextMenu(event, row, { groups, onAction }) {
   closeSessionContextMenu();
   let submenu = null;
   let submenuOwner = null;
+  const parents = new Map();
 
   function choose(entry) {
     close(true);
@@ -47,7 +48,13 @@ export function openSessionContextMenu(event, row, { groups, onAction }) {
       button.setAttribute("aria-haspopup", "menu");
       button.setAttribute("aria-expanded", "false");
       button.classList.add("chat-session-menu-parent");
-      button.addEventListener("click", () => (submenuOwner === button ? closeSubmenu() : openSubmenu(button, entry, false)));
+      parents.set(button, entry);
+      // A click from the keyboard (detail 0) goes into the list; a pointer click toggles it.
+      button.addEventListener("click", (event2) => {
+        if (event2?.detail === 0) enterSubmenu(button);
+        else if (submenuOwner === button) closeSubmenu();
+        else openSubmenu(button, entry, false);
+      });
       button.addEventListener("mouseenter", () => { if (submenuOwner !== button) openSubmenu(button, entry, false); });
     } else {
       button.addEventListener("click", () => {
@@ -79,7 +86,8 @@ export function openSessionContextMenu(event, row, { groups, onAction }) {
     owner.setAttribute("aria-expanded", "true");
     submenu = el("div", { class: "chat-session-menu chat-session-submenu", role: "menu", "aria-label": entry.label },
       entry.submenu.map((item) => entryButton(item, true)));
-    submenu.addEventListener("keydown", onKey);
+    const panel = submenu;
+    submenu.addEventListener("keydown", (event2) => onKey(event2, panel));
     document.body.append(submenu);
     const at = owner.getBoundingClientRect();
     const width = submenu.getBoundingClientRect().width;
@@ -89,18 +97,25 @@ export function openSessionContextMenu(event, row, { groups, onAction }) {
     place(submenu, x, at.top - 4);
     if (focus) (submenu.querySelector("[aria-checked=\"true\"]") ?? submenu.querySelector("button"))?.focus();
   }
+  /** Opens the list of a parent item (if it is not open) and moves focus into it. */
+  function enterSubmenu(button) {
+    if (submenuOwner !== button) openSubmenu(button, parents.get(button), false);
+    (submenu.querySelector("[aria-checked=\"true\"]") ?? submenu.querySelector("button"))?.focus();
+  }
   function closeSubmenu(restoreFocus = false) {
     if (!submenu) return;
+    // Focus inside the list must not fall to the page when the list goes away.
+    const hadFocus = submenu.contains(document.activeElement);
     submenu.remove();
     submenuOwner.setAttribute("aria-expanded", "false");
-    if (restoreFocus) submenuOwner.focus();
+    if (restoreFocus || hadFocus) submenuOwner.focus();
     submenu = null;
     submenuOwner = null;
   }
 
-  function onKey(event2) {
-    const list = Array.from(event2.currentTarget.querySelectorAll("button"));
-    const inSubmenu = event2.currentTarget === submenu;
+  function onKey(event2, panel) {
+    const list = Array.from(panel.querySelectorAll("button"));
+    const inSubmenu = panel !== menu;
     const key = event2.key;
     if (key === "Escape") {
       event2.preventDefault();
@@ -112,10 +127,9 @@ export function openSessionContextMenu(event, row, { groups, onAction }) {
     } else if (key === "ArrowLeft" && inSubmenu) {
       event2.preventDefault();
       closeSubmenu(true);
-    } else if (key === "ArrowRight" && !inSubmenu && document.activeElement?.getAttribute("aria-haspopup")) {
+    } else if (!inSubmenu && parents.has(document.activeElement) && ["ArrowRight", "Enter", " "].includes(key)) {
       event2.preventDefault();
-      document.activeElement.click();
-      submenu?.querySelector("button")?.focus();
+      enterSubmenu(document.activeElement);
     } else if (["ArrowDown", "ArrowUp", "Home", "End"].includes(key)) {
       event2.preventDefault();
       const index = list.indexOf(document.activeElement);
@@ -126,20 +140,24 @@ export function openSessionContextMenu(event, row, { groups, onAction }) {
   }
   const outside = (event2) => { if (!menu.contains(event2.target) && !submenu?.contains(event2.target)) close(); };
   const dismiss = () => close();
+  // The menu and its list scroll on their own; only a scroll elsewhere closes them.
+  const dismissOnScroll = (event2) => {
+    if (!menu.contains(event2.target) && !submenu?.contains(event2.target)) close();
+  };
   function close(restoreFocus = false) {
     if (current?.menu !== menu) return;
     current = null;
     document.removeEventListener("pointerdown", outside, true);
-    window.removeEventListener("scroll", dismiss, true);
+    window.removeEventListener("scroll", dismissOnScroll, true);
     window.removeEventListener("resize", dismiss);
     window.removeEventListener("blur", dismiss);
     closeSubmenu();
     menu.remove();
     if (restoreFocus && row.isConnected) row.focus();
   }
-  menu.addEventListener("keydown", onKey);
+  menu.addEventListener("keydown", (event2) => onKey(event2, menu));
   document.addEventListener("pointerdown", outside, true);
-  window.addEventListener("scroll", dismiss, true);
+  window.addEventListener("scroll", dismissOnScroll, true);
   window.addEventListener("resize", dismiss);
   window.addEventListener("blur", dismiss);
   current = { menu, close };

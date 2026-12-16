@@ -15,7 +15,6 @@ import { mountContextPanel } from "./context-panel.js";
 import { applyStoredFocusMode, setFocusMode, trackScrollbarWidth } from "./focus-mode.js";
 import { parseRoute, preferredModel } from "./helpers.js";
 import { mountSidePane } from "./side-pane.js";
-import { takeFork } from "./fork-intent.js";
 import { forkConversation } from "./rewind.js";
 import { mountSidebar } from "./sidebar.js";
 import { mountComposer } from "./composer.js";
@@ -30,10 +29,15 @@ import { isInProgressInteraction, partitionHistoryTurns } from "./turn-status.js
 import { initialSelection, requestFields, storedConnection } from "./selection/selection-model.js";
 import { turnStore } from "./turn-store.js";
 
-export async function renderChat(main, { config, rest }) {
+export async function renderChat(main, { config, rest, query = null }) {
   const chat = { main, config, rest };
   main.classList.add("main--wide", "main--chat");
   const initialRoute = parseRoute(rest);
+  // "Fork" chosen on a row that was not open travels in the link (`?fork=1`); it is read once and dropped from the address.
+  const forkRequested = query?.get?.("fork") === "1";
+  if (forkRequested && globalThis.history?.replaceState) {
+    globalThis.history.replaceState(globalThis.history.state, "", String(globalThis.location?.hash ?? "").replace(/\?fork=1$/, ""));
+  }
 
   let disposed = false;
   let lastEventsError = null;
@@ -452,8 +456,7 @@ export async function renderChat(main, { config, rest }) {
   if (chat.conversationKey) {
     initialLoadInFlight = reloadConversation({ initial: true }).then((ok) => {
       // "Fork" chosen on a row that was not open: now that its turns are here, branch into the new conversation.
-      const forkRequested = takeFork(chat.conversationKey);
-      if (ok && forkRequested && !forkConversation(chat)) {
+      if (forkRequested && !(ok && forkConversation(chat))) {
         chat.errorArea.replaceChildren(errorLine("This conversation cannot be forked right now."));
       }
     }).finally(() => {
