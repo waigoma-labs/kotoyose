@@ -137,6 +137,8 @@ export const api = {
   browse: (path) => request("GET", path ? `/admin/browse?path=${enc(path)}` : "/admin/browse"),
   skillLimits: () => request("GET", "/admin/settings/skill-limits"),
   saveSkillLimits: (limits) => request("PUT", "/admin/settings/skill-limits", limits),
+  turnTimeout: () => request("GET", "/admin/settings/turn-timeout"),
+  saveTurnTimeout: (body) => request("PUT", "/admin/settings/turn-timeout", body),
   saveProviderOrder: (providerOrder) => request("PUT", "/admin/settings/provider-order", { provider_order: providerOrder }),
   connections: ({ cached = false } = {}) =>
     request("GET", cached ? "/admin/connections?cached=1" : "/admin/connections"),
