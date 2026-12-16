@@ -21,6 +21,7 @@ Chat のサイドバーに会話の右クリックメニュー (Fork など) を
 - Child の登録コードの接続先を分かりやすくしました (#2)。Console の Enroll a child の住所欄に、空欄のときに使う Host の住所 (`KOTOYOSE_CHILD_ADDRESS`、なければ Console を開いた URL のホスト名と Child 用のポート) を出し、Child 用のポートが有効でないときはその旨を出します。発行後は `Child connects to: <住所>` と有効期限 (現地時刻と残り分数) を出し、住所が `localhost` / `127.0.0.0/8` / `::1` なら別のマシンからは届かないと警告します。コードは省略して表示し、`Show code`、`Copy code`、`Copy command` (`kotoyose-child-app enroll <code> --name <name>`) のボタンを付けました (http の LAN の住所で開いた Console でもコピーできます)。既定の住所は `GET /admin/children/enrollment` で取れます。
 - Child が Host に接続できないとき、`cannot connect to <host>:<port>: connection refused; check the host's child port (KOTOYOSE_CHILD_PORT, default 8443)` のように、住所と確認すべき点を出すようにしました (タイムアウト、経路なし、名前解決の失敗も同様)。
 - Chat で別の会話を開くたびに、サイドバーの会話が一瞬プロジェクトから外れて並び、ちらついていたのを直しました。ページを描き直すときに、前に読んだプロジェクトの一覧を使います。「New project」も、押せない表示に一瞬戻らなくなりました。
+- データポリシーで制限された turn で bridge の道具の一覧が `Bash` だけのとき、Bash を外した空の一覧が Claude Code の既定の道具 (Bash を含む) の意味になり、Bash が出てしまう問題を直しました。制限された turn では、一覧の有無にかかわらず Bash を使えない道具として渡します (実行そのものは従来どおり承認の方針で断っていました)。
 
 ## 2.5.5 (2026-12-16)
 

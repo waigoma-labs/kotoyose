@@ -195,7 +195,11 @@ fn hidden_bash_is_removed_from_the_list_or_disallowed() {
     // 明示の一覧からは Bash だけを外し、他の道具は残す。
     let (list, disallowed) = claude_tool_selection(tools(&["Read", "Bash", "Edit"]), true);
     assert_eq!(list, tools(&["Read", "Edit"]));
-    assert!(disallowed.is_empty());
+    assert_eq!(disallowed, vec!["Bash".to_string()]);
+    // Bash だけの一覧は空になる。空は既定の道具 (Bash を含む) の意味なので、Bash は使えない道具としても渡す。
+    let (list, disallowed) = claude_tool_selection(tools(&["Bash"]), true);
+    assert_eq!(list, tools(&[]));
+    assert_eq!(disallowed, vec!["Bash".to_string()]);
     // 一覧がなければ Bash を使えない道具として渡す。
     let (list, disallowed) = claude_tool_selection(None, true);
     assert_eq!(list, None);
