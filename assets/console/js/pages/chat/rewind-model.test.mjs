@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { canRewind, forkDraft, rewindDraft, rewindFields, REWIND_CONFIRM } from "./rewind-model.js";
+import { canRewind, forkBlocker, forkDraft, rewindDraft, rewindFields, REWIND_CONFIRM } from "./rewind-model.js";
 import { dividerModel } from "./handoff-divider-model.js";
 
 test("only prior user turns in idle conversations offer rewind", () => {
@@ -85,16 +85,28 @@ test("rewind restores the owner's text without notification blocks", () => {
   assert.equal(draft.divider.cut_preview, "Continue with step 2");
 });
 
-test("fork keeps every turn, sends no cut and starts with an empty composer", () => {
-  const turns = [{ id: 1, prompt: "one" }, { id: 2, prompt: "two" }];
-  const draft = forkDraft({ source: "original", provider: "claude", runtime: "session", turns, inherited: [{ id: 0 }] });
-  assert.deepEqual(draft.request, { source_session: "original", source_provider: "claude", source_runtime_session_id: "session" });
+test("fork keeps the finished turns, pins the last one and carries the composer", () => {
+  const turns = [{ id: 1, prompt: "one", status: "completed" }, { id: 2, prompt: "two" }, { id: 3, prompt: "late", status: "failed" }];
+  const draft = forkDraft({
+    source: "original", provider: "claude", runtime: "session", turns, inherited: [{ id: 0 }],
+    text: "draft", attachments: [{ name: "a" }],
+  });
+  assert.deepEqual(draft.request, {
+    source_session: "original", source_provider: "claude", source_runtime_session_id: "session", through_interaction: 2,
+  });
   assert.equal("before_interaction" in draft.request, false);
   assert.deepEqual(draft.divider, { kind: "rewind", cut_preview: null, turns_total: 3 });
   assert.equal(draft.kept.length, 3);
-  assert.equal(draft.text, "");
-  assert.deepEqual(draft.attachments, []);
+  assert.equal(draft.text, "draft");
+  assert.deepEqual(draft.attachments, [{ name: "a" }]);
   assert.deepEqual(rewindFields({ model: "m" }, draft), { model: "m", rewind: draft.request });
   assert.equal(forkDraft({ source: "original", turns: [] }), null);
+  assert.equal(forkDraft({ source: "original", turns: [{ id: 1, status: "failed" }] }), null);
   assert.equal(forkDraft({ source: null, turns }), null);
+});
+
+test("fork is refused while a turn runs here or elsewhere", () => {
+  assert.equal(forkBlocker({ turns: [{ id: 1, status: "completed" }], running: false }), null);
+  assert.ok(forkBlocker({ turns: [], running: true }));
+  assert.ok(forkBlocker({ turns: [{ id: 1, status: "in_progress" }], running: false }));
 });

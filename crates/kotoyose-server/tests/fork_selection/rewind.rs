@@ -1,6 +1,17 @@
 use super::*;
 
 async fn rewind_seed(state: &AppState, key: &str, owner: &str, model: &str, prompt: &str) -> i64 {
+    rewind_seed_at(state, key, owner, model, prompt, "rewind-point").await
+}
+
+async fn rewind_seed_at(
+    state: &AppState,
+    key: &str,
+    owner: &str,
+    model: &str,
+    prompt: &str,
+    turn_ref: &str,
+) -> i64 {
     let config = state.config.read().await;
     let alias = &config.aliases[model];
     let target = json!({"driver": config.connections[&alias.connection].driver, "model": alias.model, "cwd": alias.cwd});
@@ -26,7 +37,7 @@ async fn rewind_seed(state: &AppState, key: &str, owner: &str, model: &str, prom
             None,
             kotoyose_storage::RuntimeCompletion {
                 session_id: Some("source-runtime"),
-                turn_ref: Some("rewind-point"),
+                turn_ref: Some(turn_ref),
             },
         )
         .await
@@ -193,6 +204,90 @@ async fn fork_without_a_cut_keeps_every_turn_natively_and_when_carried() {
     assert!(detail["handoff"]["cut_before"].is_null());
     assert!(detail["handoff"]["cut_preview"].is_null());
     assert_eq!(detail["rewind_context"].as_array().unwrap().len(), 2);
+}
+
+fn bounded_fork(key: &str, source: &str, bounds: Value) -> Request<Body> {
+    let mut rewind = json!({"source_session": source});
+    rewind
+        .as_object_mut()
+        .unwrap()
+        .extend(bounds.as_object().unwrap().clone());
+    let mut turn = request(
+        "POST",
+        "/admin/chat/completions",
+        json!({"model":"fast", "messages":[{"role":"user","content":"next"}], "rewind": rewind}),
+        None,
+    );
+    turn.headers_mut()
+        .insert("x-conversation-key", key.parse().unwrap());
+    turn
+}
+
+#[tokio::test]
+async fn fork_through_keeps_exactly_up_to_the_pinned_turn() {
+    let (state, capture, app) = setup();
+    rewind_seed_at(&state, "pin-source", "admin", "fast", "first-turn", "ref-1").await;
+    let pinned = rewind_seed_at(
+        &state,
+        "pin-source",
+        "admin",
+        "fast",
+        "pinned-turn",
+        "ref-2",
+    )
+    .await;
+    rewind_seed_at(&state, "pin-source", "admin", "fast", "late-turn", "ref-3").await;
+    let before = pinned;
+    for bounds in [
+        json!({"through_interaction": pinned, "before_interaction": before}),
+        json!({"through_interaction": 999_999}),
+    ] {
+        assert_eq!(
+            send(&app, bounded_fork("pin-fork", "pin-source", bounds))
+                .await
+                .0,
+            StatusCode::BAD_REQUEST
+        );
+    }
+    let (status, body) = send(
+        &app,
+        bounded_fork(
+            "pin-fork",
+            "pin-source",
+            json!({"through_interaction": pinned}),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let requests = capture.0.lock().unwrap();
+    assert_eq!(requests.len(), 2);
+    assert_eq!(requests[0].fork_from.as_ref().unwrap().at, "ref-2");
+    let context = requests[1].system_prompt.as_deref().unwrap();
+    assert!(context.contains("first-turn") && context.contains("pinned-turn"));
+    assert!(!context.contains("late-turn"));
+}
+
+#[tokio::test]
+async fn fork_without_bounds_stops_at_the_last_completed_turn() {
+    let (state, capture, app) = setup();
+    rewind_seed_at(&state, "tail-source", "admin", "fast", "done-turn", "ref-1").await;
+    state
+        .sessions
+        .record_received(kotoyose_storage::InteractionRecord {
+            conversation_key: Some("tail-source".into()),
+            api_key_name: Some("admin".into()),
+            model: "fast".into(),
+            prompt: "still-running".into(),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    let (status, body) = send(&app, fork_turn("tail-fork", "tail-source")).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let requests = capture.0.lock().unwrap();
+    assert_eq!(requests[0].fork_from.as_ref().unwrap().at, "ref-1");
+    let context = requests[1].system_prompt.as_deref().unwrap();
+    assert!(context.contains("done-turn") && !context.contains("still-running"));
 }
 
 #[tokio::test]

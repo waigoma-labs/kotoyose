@@ -22,7 +22,6 @@ import { isLiveTurnStatus, turnStore, TURN_STATUS_META } from "./turn-store.js";
 import { groupSessions, pinnedPositionChanges, projectSelection } from "./projects-model.js";
 import { openSessionContextMenu } from "./session-context-menu.js";
 import { absoluteChatUrl, sessionMenuGroups } from "./session-context-menu-model.js";
-import { requestFork } from "./fork-intent.js";
 import { forkConversation } from "./rewind.js";
 import { confirmDialog } from "../../components/confirm.js";
 import { promptDialog } from "../../components/prompt-dialog.js";
@@ -303,8 +302,7 @@ export function mountSidebar(chat) {
     const focusedProject = document.activeElement?.getAttribute("data-project");
     preservingFocus(listWrap, () => {
       function renderSession(item) {
-        const selected = Boolean(chat.conversationKey && item.conversation_key === chat.conversationKey
-          && (!chat.sourceRuntimeSessionId || item.runtime_session_id === chat.sourceRuntimeSessionId));
+        const selected = isOpenRow(item);
         const liveStatus = liveStatuses.get(item);
         const statusMeta = liveStatus ? TURN_STATUS_META[liveStatus] : null;
         const showStatus = Boolean(statusMeta?.badge);
@@ -636,9 +634,19 @@ export function mountSidebar(chat) {
     flash(await writeClipboard(text) ? done : "Could not copy to the clipboard.");
   }
 
+  // The row of the conversation that is open (same key, and the same runtime session when one was opened).
+  function isOpenRow(item) {
+    return Boolean(chat.conversationKey && item.conversation_key === chat.conversationKey
+      && (!chat.sourceRuntimeSessionId || item.runtime_session_id === chat.sourceRuntimeSessionId));
+  }
+
   async function renameListed(item) {
     const key = item.conversation_key;
-    if (key === chat.conversationKey) return chat.renameConversation?.();
+    if (isOpenRow(item)) {
+      // On a phone the header form sits behind the drawer.
+      drawer.close();
+      return chat.renameConversation?.();
+    }
     const typed = await promptDialog({
       title: "Rename conversation", label: "Chat title", value: item.custom_title || item.title || "",
     });
@@ -653,7 +661,7 @@ export function mountSidebar(chat) {
 
   async function deleteListed(item) {
     const key = item.conversation_key;
-    if (key === chat.conversationKey) return chat.deleteConversation?.();
+    if (isOpenRow(item)) return chat.deleteConversation?.();
     if (!await confirmDialog({ title: "Delete this conversation?", confirmLabel: "Confirm delete" })) return;
     try {
       await api.deleteSession(key);
@@ -664,14 +672,18 @@ export function mountSidebar(chat) {
     }
   }
 
-  // The open conversation forks in place; another one is opened first and forks once its turns have loaded.
+  // The open conversation forks in place; another one is opened with `?fork=1` and forks once its turns have loaded.
   function forkListed(item) {
-    if (item.conversation_key === chat.conversationKey) {
-      if (!forkConversation(chat)) flash("This conversation cannot be forked right now.");
+    if (isOpenRow(item)) {
+      if (forkConversation(chat)) {
+        drawer.close();
+        chat.textarea.focus();
+      }
+      else flash("This conversation cannot be forked right now.");
       return;
     }
-    requestFork(item.conversation_key);
-    location.hash = chatHref(item);
+    drawer.close();
+    location.hash = `${chatHref(item)}?fork=1`;
   }
 
   function runMenuAction(entry, item, link) {
