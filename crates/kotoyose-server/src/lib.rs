@@ -15,6 +15,7 @@ mod child_relay;
 mod child_update;
 mod child_update_fetch;
 mod claude_bridge;
+mod claude_sessions;
 mod cli_listing;
 mod console;
 pub mod delegation;

@@ -14,17 +14,23 @@
 - Child の登録コードの接続先を分かりやすくしました (#2)。Console の Enroll a child の住所欄に、空欄のときに使う Host の住所 (`KOTOYOSE_CHILD_ADDRESS`、なければ Console を開いた URL のホスト名と Child 用のポート) を出し、Child 用のポートが有効でないときはその旨を出します。発行後は `Child connects to: <住所>` と有効期限 (現地時刻と残り分数) を出し、住所が `localhost` / `127.0.0.0/8` / `::1` なら別のマシンからは届かないと警告します。コードは省略して表示し、`Show code`、`Copy code`、`Copy command` (`kotoyose-child-app enroll <code> --name <name>`) のボタンを付けました (http の LAN の住所で開いた Console でもコピーできます)。既定の住所は `GET /admin/children/enrollment` で取れます。
 - Child が Host に接続できないとき、`cannot connect to <host>:<port>: connection refused; check the host's child port (KOTOYOSE_CHILD_PORT, default 8443)` のように、住所と確認すべき点を出すようにしました (タイムアウト、経路なし、名前解決の失敗も同様)。
 
-## 2.5.5 (未リリース)
+## 2.5.5 (2026-12-16)
+
+OpenAI 互換の API キーの接続 (NVIDIA など) を、外部の中継なしで Claude Code から道具付きで使えるようにしました。学習されうる接続まわりの承諾とフォルダの扱いも見直しました。
 
 ### 追加
 
 - Claude Code を OpenAI 互換の接続 (NVIDIA、OpenRouter、Groq、ローカル LLM など) で動かせるようにしました。`driver: claude` の接続に `auth: { kind: bridge, connection: <openai の接続>, tools?: [...] }` を書く (Console では Through Kotoyose) と、Claude Code は Host 自身の `/v1/bridge/anthropic` へ向かいます。Host が Anthropic Messages と OpenAI Chat Completions を相互に変換し、変換先の接続を自分のキーで呼びます。複数キーの切り替えと cooldown は通常の turn と共有します。道具は Claude Code が実行し、Kotoyose は変換だけを行います。ターンごとの一時トークン (`kyb_`) を使い、受け付けるのは Host と同じマシンからの呼び出しだけです。9router や LiteLLM のような外部の中継は要りません。
 - bridge の変換先は `driver: openai` の接続 (`auth` が `api_key` または `local_llm`) です。`provider` と `data_policy` は変換先に従います。`tools` を省略すると `Read, Edit, Write, Bash, Glob, Grep` だけを渡し (プロンプトを小さく保つため)、`tools: []` なら Claude Code の既定の道具をそのまま使います。Child の接続 (`on: child:*`) では使えず、設定の検証で断ります。
 - 変換先が `data_policy: training_allowed` / `unknown` の bridge は隔離実行になり、会話ごとのフォルダの同意がなければファイルに触れません。同意があっても読み取りと編集だけで、Bash は使えません (`unknown` は同意できません)。隔離実行の許可リストに、ネイティブ版 Claude Code の置き場所 `~/.local/share/claude/versions` を読み取り専用で足しました。
-- 学習されうる接続への会話の引き継ぎを通せるようにしました。元の会話のターンが、渡す先と同じ提供元の `no_training` でない接続 (bridge を含む) で動いていたなら、自動で渡せます (各ターンが動いた接続を `run_connection` に記録し、記録のない古いターンは従来どおり origin で判定します)。それ以外で断られたときは、バナーの `Send this conversation to a model that may train on your data` で、その 1 回だけ許可できます (`selection.allow_training_handoff`。`/v1` と委譲は送れません。要求のフラグは保存せず、承諾が要った引き継ぎの記録だけが承諾した接続の一覧を持ち、使ったターンに印を残します)。
+- データポリシーで制限された turn (フォルダ共有に同意した turn と、同意のない turn) では、Claude Code に Bash を出さないようにしました。Bash を試して拒否され続け、Write / Edit へ移れない問題を防ぎます。権限の方針は変えていません。
+- 学習されうる接続への会話の引き継ぎを通せるようにしました。元の会話のターンが、渡す先と同じ提供元の `no_training` でない接続 (bridge を含む) で動いていたなら、自動で渡せます (各ターンが動いた接続を `run_connection` に記録し、記録のない古いターンは従来どおり origin で判定します)。それ以外で断られたときは、入力欄の上の帯の `this conversation` のチェック (`Send this conversation to a model that may train on your data`) で、その 1 回だけ許可できます (`selection.allow_training_handoff`。`/v1` と委譲は送れません。要求のフラグは保存せず、承諾が要った引き継ぎの記録だけが承諾した接続の一覧を持ち、使ったターンに印を残します)。
+- 隔離実行の Claude Code (bridge など、認証ディレクトリを持たない接続) の会話が、2 ターン目以降も続くようにしました。以前は隔離実行の `/home` が実行ごとに消えるため、セッションが失われて `--resume` が `No conversation found` で即失敗していました。会話ごとの置き場 `~/.local/share/kotoyose/bridge-sessions/` に transcript (`projects/`) だけを残し、sandbox へはその `projects/` だけを書込可能で公開します (設定・hook・`CLAUDE.md` は毎回空の tmpfs から始まり、モデルが書いても次のターンに持ち込まれません)。fork / 巻き戻しでは、記録された分岐元の会話のセッションだけを複製します (symlink は辿りません)。会話を削除すると置き場も消えます。この修正より前の会話などで保存済みセッションが無いときは、起動直後の `No conversation found` に限り同じターンで再開なしにやり直し、ターンの metadata に `session_restarted: true` を残します。
+- Chat で、学習されうるモデルへの承諾 (会話の引き継ぎとフォルダの共有) を、入力欄の上の帯に 1 行でまとめました。フォルダの共有を承諾するまでは、フォルダのチップを `No folder` に固定して選べなくし、承諾すると前に選んでいたフォルダに戻ります (`unknown` のモデルではずっと選べません)。
 
 ### 修正
 
+- フォルダを使わないモデル (`openai` driver) の会話で、Host 上のフォルダを変えると新しい会話に分かれてエラーになる問題を直しました。
 - API キーの接続で 404 / 410 を返したモデルを選択肢から外し、Models に理由を出すようにしました。次に成功した実行・24 時間経過・Host の再起動のいずれかで戻ります。
 - OpenAI 互換の接続が 404 や 410 などで失敗したとき、`provider error: HTTP 404` だけで理由が見えない問題を直しました。応答本文 (先頭 4 KB、3 秒まで) から `error.message`、`detail`、`message`、`title` などを読み、`HTTP 404: <理由>` の形で出します。理由は空白をまとめて 200 文字までに切り、API キーなどの秘密値は伏せます。429・402・401・403 の扱いは変わりません。
 - Chat のフォルダのチップで、`No folder` を選んだときに place の名前が `No folder · agent-harness-server` のように付く問題を直しました。`No folder` だけを表示します。

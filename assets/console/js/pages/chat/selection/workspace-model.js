@@ -10,6 +10,12 @@ export const WORKSPACE_NOTES = Object.freeze({
   chooseFolder: "Choose a folder to share with this model.",
 });
 
+/** Why the folder cannot be chosen on the Host for this model (`workspaceUse().locked`). */
+export const FOLDER_LOCKS = Object.freeze({
+  needConsent: "Allow sharing a folder first",
+  never: "This model never gets a folder",
+});
+
 export const CONSENT_LABEL = "Allow this folder for a model that may train on your data";
 
 /**
@@ -23,26 +29,26 @@ export const CONSENT_LABEL = "Allow this folder for a model that may train on yo
  * @param {boolean} [input.hasFolder] a folder is chosen (the consent shares nothing, and is not sent, without one)
  * @param {boolean} [input.placeFolder] the place has its own folder, which the server uses when no cwd is sent
  * @returns {{ kind: "normal"|"none"|"withheld"|"shared", sendCwd: boolean, note: string|null,
- *   consentable: boolean, consent: boolean, sendConsent: boolean }}
+ *   consentable: boolean, consent: boolean, sendConsent: boolean, locked: string|null }} `locked` is why a Host folder cannot be chosen
  */
 export function workspaceUse({ traits = null, onHost = true, noFolder = false, consent = false, placeFolder = false, hasFolder = true } = {}) {
-  const base = { sendCwd: !noFolder, note: null, consentable: false, consent: false, sendConsent: false };
+  const base = { sendCwd: !noFolder, note: null, consentable: false, consent: false, sendConsent: false, locked: null };
   if (traits?.usesWorkspace === false) return { ...base, kind: "none", sendCwd: false, note: noFolder ? null : WORKSPACE_NOTES.none };
   if (onHost && traits?.dataPolicy === "training_allowed") {
-    if (noFolder) return { ...base, kind: "withheld", sendCwd: false };
     // The consent is offered only where the server accepts it (an API-key connection); a subscription never shares.
     if (traits.workspaceConsent !== true) {
-      return { ...base, kind: "withheld", sendCwd: false, note: WORKSPACE_NOTES.withheld };
+      return { ...base, kind: "withheld", sendCwd: false, note: noFolder ? null : WORKSPACE_NOTES.withheld, locked: FOLDER_LOCKS.never };
     }
     // The server refuses the consent without a cwd and never falls back to the place's folder.
     const shared = consent && hasFolder;
     return {
       ...base, kind: shared ? "shared" : "withheld", sendCwd: shared, consentable: true, consent,
       note: shared ? null : consent ? WORKSPACE_NOTES.chooseFolder : WORKSPACE_NOTES.withheld, sendConsent: shared,
+      locked: consent ? null : FOLDER_LOCKS.needConsent,
     };
   }
   if (onHost && traits?.dataPolicy === "unknown") {
-    return { ...base, kind: "withheld", sendCwd: false, note: noFolder ? null : WORKSPACE_NOTES.unknown };
+    return { ...base, kind: "withheld", sendCwd: false, note: noFolder ? null : WORKSPACE_NOTES.unknown, locked: FOLDER_LOCKS.never };
   }
   // The server falls back to the place's own folder when no cwd is sent, so "No folder" cannot remove it here.
   return { ...base, kind: "normal", note: noFolder && placeFolder ? WORKSPACE_NOTES.placeFolder : null };

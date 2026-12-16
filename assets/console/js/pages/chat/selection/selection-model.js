@@ -223,6 +223,11 @@ export function workspaceOf(sel, catalog) {
   });
 }
 
+/** Why a folder cannot be chosen on `placeName` for the selected model (null: it can). Child places are never locked. */
+export function folderLock(sel, catalog, placeName) {
+  return workspaceOf({ ...sel, place: placeName }, catalog).locked;
+}
+
 /**
  * Whether moving a conversation's last run target to the selected place keeps it in the same conversation. True only
  * for a model that does not use folders (an API model: the server rebuilds its history from every turn, with no
@@ -305,7 +310,10 @@ export function chipLabels(sel, catalog) {
   const approval = sel?.approval ?? catalog?.default_preset;
   // The server opens the place's own folder when no cwd is sent, so "No folder" shows it for a model that may use it.
   const placeFolder = byName(catalog?.places, sel?.place)?.cwd;
-  const folderPath = sel?.noFolder ? (workspaceOf(sel, catalog).kind === "normal" ? placeFolder : null) : sel?.folder ?? placeFolder;
+  const use = workspaceOf(sel, catalog);
+  // A folder the model will not get shows as none; the choice stays in the selection for when the consent is given.
+  const folderPath = use.kind === "withheld" && !use.sendCwd ? null
+    : sel?.noFolder ? (use.kind === "normal" ? placeFolder : null) : sel?.folder ?? placeFolder;
   return {
     model: [label, effortLabel(sel?.effort)].filter(Boolean).join(" "),
     // Set when the selected model is no longer offered by its provider's CLI; the chat still opens on it.
@@ -319,7 +327,7 @@ export function chipLabels(sel, catalog) {
     folderName: folderPath ? folderChipLabel(folderPath) : sel?.noFolder ? "No folder" : null,
     approval: APPROVAL_NAMES[approval] ?? approval ?? "Default approval",
     // The whole folder chip: "No folder" stands alone (no place name appended), otherwise "folder · place".
-    folderChip: !sel?.place ? "Choose folder" : !folderPath && sel?.noFolder ? "No folder"
+    folderChip: !sel?.place ? "Choose folder" : !folderPath && (sel?.noFolder || use.kind === "withheld") ? "No folder"
       : [folderPath ? folderChipLabel(folderPath) : null, sel.place].filter(Boolean).join(" · "),
   };
 }

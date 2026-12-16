@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  WORKSPACE_NOTES, folderFlagStore, workspaceUse,
+  FOLDER_LOCKS, WORKSPACE_NOTES, folderFlagStore, workspaceUse,
 } from "./workspace-model.js";
 import {
   chipLabels, chooseFolder, chooseNoFolder, choosePlace, chooseTrainingWorkspace, initialSelection, requestFields,
-  workspaceOf, settingsPatch,
+  workspaceOf, settingsPatch, folderLock,
 } from "./selection-model.js";
 
 const conn = (name, extra) => ({ name, auth: "api_key", uses_workspace: true, data_policy: "no_training", places: ["host"], ...extra });
@@ -94,8 +94,34 @@ test("No folder sends no cwd, shows no note and clears the stored folder", () =>
   const consenting = chooseNoFolder(pick("claude/opus", { trainingWorkspace: true }));
   assert.equal(requestFields(consenting, catalog).cwd, null);
   assert.equal(requestFields(consenting, catalog).selection.allow_training_workspace, undefined);
-  assert.equal(workspaceOf(consenting, catalog).note, null);
-  assert.equal(workspaceOf(consenting, catalog).consentable, false);
+  // The consent stays offered after No folder: it is what unlocks choosing a folder again.
+  assert.equal(workspaceOf(consenting, catalog).note, WORKSPACE_NOTES.chooseFolder);
+  assert.equal(workspaceOf(consenting, catalog).consentable, true);
+});
+
+test("the Host folder is locked while a training-allowed model has no consent, and the chip says No folder", () => {
+  const off = pick("claude/opus");
+  assert.equal(workspaceOf(off, catalog).locked, FOLDER_LOCKS.needConsent);
+  assert.equal(chipLabels(off, catalog).folderChip, "No folder");
+  assert.equal(folderLock(off, catalog, "host"), FOLDER_LOCKS.needConsent);
+  // A Child is not restricted by the data policy.
+  assert.equal(folderLock(off, catalog, "box"), null);
+  assert.equal(chipLabels({ ...off, place: "box" }, catalog).folderChip, "app · box");
+  // The folder is remembered in the selection but not sent.
+  assert.equal(off.folder, "/work/app");
+  assert.equal(requestFields(off, catalog).cwd, null);
+  const on = chooseTrainingWorkspace(off, catalog, true);
+  assert.equal(workspaceOf(on, catalog).locked, null);
+  assert.equal(chipLabels(on, catalog).folderChip, "app · host");
+  assert.equal(chooseTrainingWorkspace(on, catalog, false).folder, "/work/app");
+  assert.equal(chipLabels(chooseTrainingWorkspace(on, catalog, false), catalog).folderChip, "No folder");
+});
+
+test("a model that never gets a folder keeps the Host folder locked", () => {
+  const sub = pick("claude/sub", { trainingWorkspace: true });
+  assert.equal(workspaceOf(sub, catalog).locked, FOLDER_LOCKS.never);
+  assert.equal(chipLabels(sub, catalog).folderChip, "No folder");
+  assert.equal(workspaceOf(pick("claude/safe"), catalog).locked, null);
 });
 
 test("a place with its own folder still opens it when No folder is chosen for a model that may use it", () => {

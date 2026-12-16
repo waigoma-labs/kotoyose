@@ -33,6 +33,9 @@ pub fn request() -> TurnRequest {
         read_only_mounts: Vec::new(),
         rate_limits: None,
         claude_tools: None,
+        claude_disallowed_tools: Vec::new(),
+        claude_config_dir: None,
+        session_restarted: Default::default(),
     }
 }
 pub fn approvals(req: &mut TurnRequest) -> Arc<ApprovalRegistry> {

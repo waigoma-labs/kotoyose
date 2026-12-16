@@ -202,6 +202,7 @@
 
 /* ── the desk ───────────────────────────────────── */
 [data-chat-focus] .chat-composer { background: var(--page); padding: 8px var(--focus-gutter) 16px; gap: 4px; }
+[data-chat-focus] .chat-send-notice { margin: 0 16px -5px; background: var(--card); border-radius: 14px 14px 0 0; padding: 4px 14px 10px; }
 [data-chat-focus] .chat-composer-box {
   border-radius: 20px;
   background: var(--card);

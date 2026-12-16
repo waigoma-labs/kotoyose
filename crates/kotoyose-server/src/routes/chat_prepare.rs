@@ -376,7 +376,66 @@ pub(super) async fn prepare_candidate(
         sandbox.as_deref(),
         mcps.keys(),
     );
-    let req = TurnRequest {
+    // 認証ディレクトリのない隔離実行は、会話ごとの置き場へセッションを残して次の turn で再開する。
+    // 用意できなければ従来どおり (置き場なし) で動かす。
+    let mut store_full = false;
+    let claude_config_dir = if crate::claude_sessions::needed(connection, isolated, on_child) {
+        let base = state.claude_sessions_dir.clone();
+        // 分岐元は、この分岐で許可して記録した会話・owner だけ。session id だけでは探さない。
+        // 記録に owner が無い (不明な) ときは複製しない。
+        let source = match &fork_from {
+            Some(fork) => state
+                .sessions
+                .handoff(conversation, owner)
+                .await
+                .ok()
+                .flatten()
+                .and_then(|record| crate::claude_sessions::fork_source(&record, fork)),
+            None => None,
+        };
+        let (owner, conversation, fork) =
+            (owner.clone(), conversation.to_owned(), fork_from.clone());
+        let store = tokio::task::spawn_blocking(move || {
+            let fork_source =
+                fork.as_ref()
+                    .zip(source.as_ref())
+                    .map(
+                        |(fork, (conversation, owner))| crate::claude_sessions::ForkSource {
+                            fork,
+                            conversation,
+                            owner,
+                        },
+                    );
+            crate::claude_sessions::prepare(&base, &owner, &conversation, fork_source)
+        })
+        .await
+        .ok()
+        .and_then(|result| {
+            result
+                .inspect_err(|error| {
+                    tracing::warn!(%error, "could not prepare the Claude session directory");
+                })
+                .ok()
+        });
+        match store {
+            Some(crate::claude_sessions::Store::Ready(dir)) => Some(dir),
+            // 上限を超えた会話は、置き場なしの新しいセッションで始める (再開先は無い)。
+            Some(crate::claude_sessions::Store::Full) => {
+                store_full = true;
+                None
+            }
+            None => None,
+        }
+    } else {
+        None
+    };
+    // データポリシーで制限された turn (同意あり・なし) では、Claude Code へ Bash を出さない (方針そのものは変えない)。
+    // 通常の読み取り専用 alias は読み取りのコマンドを使うので対象にしない。
+    let (claude_tools, claude_disallowed_tools) = kotoyose_domain::approval::claude_tool_selection(
+        connection.auth.bridge_tools(),
+        gated || consented,
+    );
+    let mut req = TurnRequest {
         conversation_key: cache_key.to_owned(),
         alias_name: name.to_owned(),
         model: alias.model.clone(),
@@ -460,8 +519,14 @@ pub(super) async fn prepare_candidate(
         rate_limits: (!on_child)
             .then(|| crate::key_usage::key_sink(state, connection, &alias.connection, key))
             .flatten(),
-        claude_tools: connection.auth.bridge_tools(),
+        claude_tools,
+        claude_disallowed_tools,
+        claude_config_dir,
+        session_restarted: Default::default(),
     };
+    if store_full {
+        req.resume_session_id = None;
+    }
     Ok(PreparedCandidate {
         request: req,
         rewind_history,

@@ -1,6 +1,5 @@
 // 入力欄の選択チップとポップオーバー。
 import { folderPicker } from "./folder-picker.js";
-import { CONSENT_LABEL } from "./selection/workspace-model.js";
 import { modelConnectionMemory, modelEffortMemory } from "./selection/model-efforts.js";
 import { emptyLine, menuGroup, menuRow, searchField } from "./selection-menu.js";
 import { api } from "../../core/api.js";
@@ -172,14 +171,6 @@ const CHIP_ICONS = { folder: "folder", toolset: "wrench", approval: "shield" };
 export function mountSelectionRow(chat, onChange, { attach, send, meter, onPopup = () => {} }) {
   const row = el("div", { class: "chat-selection-row" });
   const top = el("div", { class: "chat-selection-top" });
-  // What the folder means for the chosen model: a note, and for a model that may train on the data, the consent.
-  const folderNote = el("div", { class: "chat-folder-note", hidden: true });
-  const noteText = el("span", { class: "chat-folder-note-text", role: "status" });
-  const consentBox = el("input", { type: "checkbox", "aria-label": CONSENT_LABEL });
-  consentBox.addEventListener("change", () => onChange(chooseTrainingWorkspace(chat.selection, chat.catalog, consentBox.checked)));
-  const consent = el("label", { class: "chat-folder-consent", hidden: true }, consentBox, el("span", {}, CONSENT_LABEL));
-  // The consent leads the line; the note follows only when it says something the checkbox does not.
-  folderNote.append(consent, noteText);
   const aliasTag = el("span", { class: "chip chat-alias-tag", hidden: true });
   const aliasLabel = el("span", { class: "chat-alias-name" });
   aliasTag.append(icon("person", { size: 14 }), aliasLabel, el("button", {
@@ -522,17 +513,19 @@ export function mountSelectionRow(chat, onChange, { attach, send, meter, onPopup
     chips.approval.classList.toggle("chat-approval-full", chat.selection.approval === "full");
     const labels = chipLabels(chat.selection, chat.catalog);
     const use = workspaceOf(chat.selection, chat.catalog);
-    // While the consent is offered and not given, its label already says why the folder is withheld.
-    noteText.textContent = use.consentable && !use.consent ? "" : use.note ?? "";
-    consent.hidden = !use.consentable;
-    consentBox.checked = use.consent;
-    folderNote.hidden = !use.note && !use.consentable;
+    // What the folder means for the chosen model (note, and the consent for one that may train) shows in the strip above the composer.
+    chat.sendNotice.setFolder({
+      consentable: use.consentable, consent: use.consent, note: use.note,
+      onChange: (checked) => onChange(chooseTrainingWorkspace(chat.selection, chat.catalog, checked)),
+    });
     if (chat.defaultAliasProblem) labels.model = "Choose model";
     chat.syncHeaderModel?.();
     const noPlace = !chat.selection.place;
     const folderText = labels.folderChip;
     for (const [key, chip] of Object.entries(chips)) {
-      chip.disabled = Boolean(chat.loadingSelection || !PICKERS[key]);
+      // A folder the model would not get cannot be chosen on the Host: the chip says No folder and waits for the consent.
+      const locked = key === "folder" ? use.locked : null;
+      chip.disabled = Boolean(chat.loadingSelection || !PICKERS[key] || locked);
       const label = key === "folder" ? folderText : labels[key];
       const billing = key === "model" ? labels.billing : null;
       const short = key === "approval" ? approvalShortLabel(chat.selection.approval ?? chat.catalog?.default_preset, label) : null;
@@ -548,7 +541,7 @@ export function mountSelectionRow(chat, onChange, { attach, send, meter, onPopup
       const full = billing ? `${labels[key]} · ${billing}` : labels[key];
       chip.setAttribute("aria-label", `${TITLES[key]}: ${key === "folder" ? (noPlace ? "none" : `${labels.folder} · ${labels.place}`) : full}`);
       const warning = key === "model" ? labels.modelWarning : null;
-      chip.setAttribute("title", key === "folder" && noPlace ? "Choose a folder to work in" : warning ? `${full} · ${warning}` : full);
+      chip.setAttribute("title", locked ?? (key === "folder" && noPlace ? "Choose a folder to work in" : warning ? `${full} · ${warning}` : full));
       chip.classList.toggle("is-not-offered", Boolean(warning));
       // An alias fixes the model, toolset and approval: those chips step back while it holds.
       chip.classList.toggle("is-from-alias", mode === "alias" && key !== "folder");
@@ -563,5 +556,5 @@ export function mountSelectionRow(chat, onChange, { attach, send, meter, onPopup
   }
   top.addEventListener("scroll", syncOverflow);
   if (typeof ResizeObserver === "function") new ResizeObserver(syncOverflow).observe(top);
-  return { top, row, folderNote };
+  return { top, row };
 }

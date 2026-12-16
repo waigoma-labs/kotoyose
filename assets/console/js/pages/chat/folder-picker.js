@@ -9,7 +9,7 @@ import {
   shortenPath,
 } from "./selection/folder-model.js";
 import { emptyLine, menuGroup, menuRow, searchField } from "./selection-menu.js";
-import { chooseFolder, chooseNoFolder, choosePlace } from "./selection/selection-model.js";
+import { chooseFolder, chooseNoFolder, choosePlace, folderLock } from "./selection/selection-model.js";
 
 // The machines stay in view under the recent folders, so only a few recent ones are listed before a search.
 const RECENT_LIMIT = 5;
@@ -126,6 +126,12 @@ export function folderPicker(chat, ui, { recentFolders = new Map(), children = a
   let refreshSide = null;
   const choose = (place, path) => ui.apply((sel, all) => chooseFolder(choosePlace(sel, all, place), all, path));
   const isCurrent = (place, path) => selection.place === place && selection.folder === path;
+  // The Host's folders are off while the model would not get them (consent first, or never); a Child is not restricted.
+  const lockOf = (placeName) => folderLock(selection, catalog, placeName);
+  const hostLock = () => {
+    for (const place of places) if (machineOf(place) === HOST && lockOf(place.name)) return lockOf(place.name);
+    return null;
+  };
   const currentMachine = machineOf(places.find(({ name }) => name === selection.place));
 
   /** The place a folder outside every place would become: named after it, unique among the places. */
@@ -155,8 +161,9 @@ export function folderPicker(chat, ui, { recentFolders = new Map(), children = a
     if (!looksLikePath(path)) return null;
     const { label, note } = folderAction(machine, path);
     const status = errorLine();
+    const lock = machine === HOST ? hostLock() : null;
     const row = menuRow({
-      label: `${label} ${path}`, detail: label === "Add" ? note : null,
+      label: `${label} ${path}`, detail: lock ?? (label === "Add" ? note : null), disabled: Boolean(lock),
       title: `${path} on ${machineWords(machines.find(({ id }) => id === machine) ?? { id: HOST })}`,
       icon: "folder", action: true,
       onSelect: async () => {
@@ -287,8 +294,8 @@ export function folderPicker(chat, ui, { recentFolders = new Map(), children = a
     const entries = [...recent].sort(([a], [b]) => (b === current) - (a === current))
       .flatMap(([place, paths]) => paths.filter((path) => matches(path, place)).map((path) => ({ place, path })));
     fill(recentSlot, menuGroup("Recent", entries.slice(0, query() ? undefined : RECENT_LIMIT).map(({ place, path }) => menuRow({
-      label: folderChipLabel(path), detail: places.length > 1 ? place : null, title: path, icon: "folder",
-      checked: isCurrent(place, path), onSelect: () => choose(place, path),
+      label: folderChipLabel(path), detail: lockOf(place) ?? (places.length > 1 ? place : null), title: path, icon: "folder",
+      disabled: Boolean(lockOf(place)), checked: isCurrent(place, path), onSelect: () => choose(place, path),
     }).node)));
   }
 
@@ -302,6 +309,13 @@ export function folderPicker(chat, ui, { recentFolders = new Map(), children = a
       }).node;
     }
     let open = null;
+    const lock = machine.id === HOST ? hostLock() : null;
+    if (lock) {
+      return menuRow({
+        label: machine.label, detail: lock, icon: "machine", action: true, disabled: true,
+        title: "The machine Kotoyose runs on",
+      }).node;
+    }
     const row = menuRow({
       label: machine.label, detail: here?.name, icon: "machine", action: true,
       title: machine.id === HOST ? "The machine Kotoyose runs on" : `Child ${machine.label}`,

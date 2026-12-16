@@ -92,6 +92,8 @@ async fn write_events(
 
 pub(super) struct RecordedRoute {
     pub reference: kotoyose_runtime::TurnReference,
+    /// 保存済みセッションを再開できず、再開なしでやり直した turn。
+    pub session_restarted: kotoyose_runtime::SessionRestarted,
     pub cache_key: String,
     pub provider: Option<String>,
     pub model: String,
@@ -175,6 +177,20 @@ async fn persist(
                     .await?
             }
         };
+        if route.is_some_and(|route| {
+            route
+                .session_restarted
+                .load(std::sync::atomic::Ordering::SeqCst)
+        }) {
+            // 印の保存に失敗しても turn の結果は変えない。
+            if let Err(error) = state
+                .sessions
+                .merge_interaction_metadata(id, &json!({"session_restarted": true}))
+                .await
+            {
+                tracing::warn!(%error, "could not mark the restarted session");
+            }
+        }
         Ok(metrics)
     }
     .await;

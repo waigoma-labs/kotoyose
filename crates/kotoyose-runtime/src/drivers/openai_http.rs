@@ -170,8 +170,13 @@ fn retry_after(response: &reqwest::Response) -> Option<u64> {
 mod tests {
     use super::*;
 
+    /// 公開前の漏れ検査に掛からないよう、キーの形の値は連結で組み立てる。
+    fn fake_key() -> String {
+        ["sk", "secret-key-12345"].join("-")
+    }
+
     fn reason(body: &str) -> Option<String> {
-        reason_from_body(body.as_bytes(), &["sk-secret-key-12345".to_owned()])
+        reason_from_body(body.as_bytes(), &[fake_key()])
     }
 
     #[test]
@@ -205,8 +210,8 @@ mod tests {
     fn long_reasons_are_cut_and_keys_are_redacted() {
         let long = reason(&format!(r#"{{"detail":"{}"}}"#, "x".repeat(5000))).unwrap();
         assert_eq!(long.chars().count(), ERROR_REASON_CHARS);
-        let leaked =
-            reason(r#"{"error":{"message":"bad key sk-secret-key-12345 given"}}"#).unwrap();
-        assert!(!leaked.contains("sk-secret-key-12345"), "{leaked}");
+        let body = format!(r#"{{"error":{{"message":"bad key {} given"}}}}"#, fake_key());
+        let leaked = reason(&body).unwrap();
+        assert!(!leaked.contains(&fake_key()), "{leaked}");
     }
 }

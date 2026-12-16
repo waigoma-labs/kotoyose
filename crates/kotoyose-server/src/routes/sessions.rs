@@ -421,6 +421,7 @@ async fn delete_reserved_session(
         for key in keys {
             state.runtime.sessions.remove(&key);
         }
+        crate::claude_sessions::forget(&state.claude_sessions_dir, conversation_key);
         // 削除した会話の保持中ターンを残すと、Console が存在しない interaction を取得しに行く。
         state.turns.forget_finished(ADMIN_OWNER, conversation_key);
         handoffs
