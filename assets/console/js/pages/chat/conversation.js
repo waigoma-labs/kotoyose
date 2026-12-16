@@ -187,6 +187,8 @@ export function mountConversation(chat) {
     }
   }
 
+  chat.renameConversation = renameConversation;
+  chat.deleteConversation = deleteConversation;
   const headerMenu = mountHeaderMenu({
     onRename: renameConversation, onDelete: deleteConversation, extraItems: () => chat.menuExtras?.() ?? [],
     hasConversation: () => Boolean(chat.conversationKey),
