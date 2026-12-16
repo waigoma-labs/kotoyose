@@ -138,6 +138,63 @@ async fn rewind_retries_native_once_and_preserves_only_kept_turns() {
     assert_eq!(original["turns"].as_array().unwrap().len(), 2);
 }
 
+fn fork_turn(key: &str, source: &str) -> Request<Body> {
+    let mut turn = request(
+        "POST",
+        "/admin/chat/completions",
+        json!({
+            "model":"fast", "messages":[{"role":"user","content":"next"}],
+            "rewind":{"source_session":source}
+        }),
+        None,
+    );
+    turn.headers_mut()
+        .insert("x-conversation-key", key.parse().unwrap());
+    turn
+}
+
+#[tokio::test]
+async fn fork_without_a_cut_keeps_every_turn_natively_and_when_carried() {
+    let (state, capture, app) = setup();
+    rewind_seed(&state, "full-source", "admin", "fast", "first-turn").await;
+    rewind_seed(&state, "full-source", "admin", "fast", "last-turn").await;
+    rewind_seed(&state, "other-source", "other-owner", "fast", "private").await;
+    // A source that does not exist, or that this owner cannot see, is still rejected.
+    assert_eq!(
+        send(&app, fork_turn("fork-all", "missing")).await.0,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        send(&app, fork_turn("fork-all", "other-source")).await.0,
+        StatusCode::NOT_FOUND
+    );
+    let (status, body) = send(&app, fork_turn("fork-all", "full-source")).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    {
+        let requests = capture.0.lock().unwrap();
+        assert_eq!(requests.len(), 2);
+        // The native fork starts from the source's latest turn.
+        let fork = requests[0].fork_from.as_ref().unwrap();
+        assert_eq!(
+            (&*fork.session_id, &*fork.at),
+            ("source-runtime", "rewind-point")
+        );
+        // The mock fails the native attempt once, so the retried (carried) attempt hands over the whole history as text.
+        assert!(requests[1].fork_from.is_none());
+        let context = requests[1].system_prompt.as_deref().unwrap();
+        assert!(context.contains("first-turn") && context.contains("last-turn"));
+    }
+    let (_, detail) = send(
+        &app,
+        request("GET", "/admin/sessions/fork-all", Value::Null, None),
+    )
+    .await;
+    assert_eq!(detail["handoff"]["kind"], "rewind");
+    assert!(detail["handoff"]["cut_before"].is_null());
+    assert!(detail["handoff"]["cut_preview"].is_null());
+    assert_eq!(detail["rewind_context"].as_array().unwrap().len(), 2);
+}
+
 #[tokio::test]
 async fn rewind_openai_reconstructs_history_and_keeps_it_on_follow_up() {
     let (_, capture, _) = setup();
