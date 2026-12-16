@@ -4,6 +4,7 @@
 
 ### 変更
 
+- Console の Chat サイドバーを見やすくしました。プロジェクトの見出しは 1 行目にタイトルだけ、2 行目に `place · フォルダ名` の短い補足を出し (フルパスは見出しのツールチップ)、`+` と `⋯` は枠のない小さなボタンにしました。あわせて、会話の行を右クリック (キーボードの ContextMenu キーや長押しも可) すると、開いていない会話でも「Move to project」でプロジェクトへ移せます。
 - alias に `timeout_seconds` がないターンの実行時間の上限を、300 秒 (5 分) から 3600 秒 (60 分) に延ばしました。開発に使うと 5 分では足りず、`turn execution limit exceeded: 300` で止まっていたためです。全体の既定は `settings.turn_timeout_seconds` (`1`〜`86400` の整数) で変えられます。優先順は alias の `timeout_seconds`、非同期の子の `background.timeout_minutes`、`settings.turn_timeout_seconds`、3600 秒です。承認待ちの時間は従来どおり数えません。Child も、Host から上限が届かない古い依頼では 3600 秒を使います。
 - 上限で止まったターンは、Console に `Stopped at the run-time limit (60 min). Raise settings.turn_timeout_seconds or the alias's timeout_seconds ...` と出すようにしました (以前は `turn execution limit exceeded: <秒>` のまま)。
 

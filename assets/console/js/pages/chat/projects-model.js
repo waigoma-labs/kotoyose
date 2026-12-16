@@ -21,6 +21,33 @@ function projectSubtitle(project) {
   return parts.length ? parts.join(" · ") : null;
 }
 
+/** フォルダパスの最後の区切り (/ と \\ の両方、末尾の区切りは無視) だけを返す。 */
+export function lastPathSegment(folder) {
+  const text = str(folder);
+  if (!text) return null;
+  const parts = text.split(/[\\/]+/).filter(Boolean);
+  return parts.length ? parts[parts.length - 1] : text;
+}
+
+/** ヘッダ 2 行目の短いヒント (`place · フォルダ末尾`) と、ツールチップ用のフル表記。 */
+export function projectHint(project) {
+  const place = str(project?.place);
+  const folder = str(project?.folder);
+  const tail = lastPathSegment(folder);
+  const short = [place, tail].filter(Boolean).join(" · ");
+  return { short: short || null, full: projectSubtitle(project) };
+}
+
+/** 会話行のコンテキストメニューの選択肢。現在のプロジェクトは current: true。 */
+export function moveChoices(projects = [], currentProject = null) {
+  const current = str(currentProject);
+  const list = (Array.isArray(projects) ? projects : []).filter((p) => p && str(p.name));
+  return [
+    ...list.map((p) => ({ project: p.name, label: str(p.label) || p.name, current: p.name === current })),
+    { project: null, label: NO_PROJECT_TITLE, current: !current || !list.some((p) => p.name === current) },
+  ];
+}
+
 const projectPosition = (project) => (
   typeof project?.position === "number" && Number.isFinite(project.position)
     ? project.position
@@ -71,6 +98,7 @@ export function groupSessions(sessions = [], projects = []) {
     project,
     title: str(project.label) || project.name,
     subtitle: projectSubtitle(project),
+    hint: projectHint(project),
     sessions: list,
   });
   const unpinned = others.map(toGroup);

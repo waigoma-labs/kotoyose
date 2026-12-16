@@ -41,7 +41,7 @@ test("sidebar_groups_by_project", async (t) => {
   const main = await setup(t);
   const pinned = main.all("section").find((node) => node.getAttribute("aria-label") === "Pinned");
   assert.ok(pinned);
-  assert.match(pinned.textContent, /Work · host · \/work.*Assigned/);
+  assert.match(pinned.textContent, /Workhost · work.*Assigned/);
   assert.doesNotMatch(pinned.textContent, /Unpinned|No project/);
   assert.match(main.querySelector("aside").textContent, /Unpinned.*No project.*Loose/);
 });
