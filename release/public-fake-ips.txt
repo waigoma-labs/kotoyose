@@ -2,3 +2,9 @@
 crates/kotoyose-sources/src/policy.rs 10.0.0.1
 crates/kotoyose-sources/src/policy.rs 100.64.0.1
 crates/kotoyose-server/src/claude_bridge/launch.rs 192.168.1.5
+assets/console/js/pages/children/enrollment-model.test.mjs 10.0.0.5
+assets/console/js/pages/children/enrollment-model.test.mjs 192.168.1.4
+child-app/src/link.rs 10.0.0.5
+crates/kotoyose-server/src/routes/children.rs 10.0.0.5
+crates/kotoyose-server/src/routes/children.rs 192.168.1.4
+docs/usage-guide.md 192.168.1.10
