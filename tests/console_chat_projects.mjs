@@ -46,6 +46,22 @@ test("sidebar_groups_by_project", async (t) => {
   assert.match(main.querySelector("aside").textContent, /Unpinned.*No project.*Loose/);
 });
 
+test("reopening_the_chat_page_keeps_the_project_groups_while_projects_reload", async (t) => {
+  // Opening another chat redraws the page; the rows must not fall back to "ungrouped" until the projects arrive.
+  const first = await setup(t);
+  assert.ok(first.all("section").find((node) => node.getAttribute("aria-label") === "Pinned"));
+  const main = el("main");
+  document.body.append(main);
+  let answer;
+  api.projects = () => new Promise((resolve) => { answer = resolve; });
+  const rendered = renderChat(main, { config: {}, rest: ["loose"] });
+  t.after(async () => { answer({ projects: [] }); (await rendered)(); main.remove(); });
+  for (let i = 0; i < 5; i += 1) await flush();
+  const pinned = main.all("section").find((node) => node.getAttribute("aria-label") === "Pinned");
+  assert.ok(pinned, "the cached projects group the rows before the reload answers");
+  assert.match(pinned.textContent, /Assigned/);
+});
+
 test("new_chat_in_project_seeds_selection", async (t) => {
   let selection;
   const chat = {

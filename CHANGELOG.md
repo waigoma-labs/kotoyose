@@ -11,6 +11,7 @@
 - 上限で止まったターンは、Console に `Stopped at the run-time limit (60 min). Raise it in Settings › Limits (or the alias's timeout_seconds) ...` と出すようにしました (以前は `turn execution limit exceeded: <秒>` のまま)。
 
 ### 修正
+- Chat で別の会話を開くたびに、サイドバーの会話が一瞬プロジェクトから外れて並び、ちらついていたのを直しました。ページを描き直すときに、前に読んだプロジェクトの一覧を使います。
 
 - Linux の Child を systemd で常駐させていると、`kotoyose-child-app ui` が何も出さずに終わっていた問題を直しました (#1)。常駐中の Child が設定画面の URL を `ui` を実行した端末へ返し、その端末に URL を出して、その端末の環境でブラウザを開きます (常駐側は開きません)。WSL では `wslview`、なければ `cmd.exe /c start` で Windows のブラウザを開きます。常駐側が古い版のときは従来の依頼に戻り、URL をログで探す方法を出します。Child を常駐させずに `ui` を前面で起動したときも、ブラウザを開くようにしました。Windows と macOS のトレイの動きは変わりません。
 - Child の登録コードの接続先を分かりやすくしました (#2)。Console の Enroll a child の住所欄に、空欄のときに使う Host の住所 (`KOTOYOSE_CHILD_ADDRESS`、なければ Console を開いた URL のホスト名と Child 用のポート) を出し、Child 用のポートが有効でないときはその旨を出します。発行後は `Child connects to: <住所>` と有効期限 (現地時刻と残り分数) を出し、住所が `localhost` / `127.0.0.0/8` / `::1` なら別のマシンからは届かないと警告します。コードは省略して表示し、`Show code`、`Copy code`、`Copy command` (`kotoyose-child-app enroll <code> --name <name>`) のボタンを付けました (http の LAN の住所で開いた Console でもコピーできます)。既定の住所は `GET /admin/children/enrollment` で取れます。
