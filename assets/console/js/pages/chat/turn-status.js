@@ -175,5 +175,5 @@ export function describeTurnError(message) {
   const limit = seconds > 0 && seconds % 60 === 0
     ? `${seconds / 60} min`
     : `${seconds} ${seconds === 1 ? "second" : "seconds"}`;
-  return `Stopped at the run-time limit (${limit}). Raise settings.turn_timeout_seconds or the alias's timeout_seconds to allow longer turns.`;
+  return `Stopped at the run-time limit (${limit}). Raise it in Settings › Limits (or the alias's timeout_seconds) to allow longer turns.`;
 }
