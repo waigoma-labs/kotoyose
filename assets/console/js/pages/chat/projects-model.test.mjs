@@ -102,8 +102,8 @@ test("projectSelection returns Partial<Selection> from project defaults", () => 
 });
 
 test("lastPathSegment_handles_posix_windows_and_trailing_separators", () => {
-  assert.equal(lastPathSegment("/home/sebas/programming/yoso-engine"), "yoso-engine");
-  assert.equal(lastPathSegment("/home/sebas/yoso-engine/"), "yoso-engine");
+  assert.equal(lastPathSegment("/srv/dev/programming/yoso-engine"), "yoso-engine");
+  assert.equal(lastPathSegment("/srv/dev/yoso-engine/"), "yoso-engine");
   assert.equal(lastPathSegment("C:\\a\\b"), "b");
   assert.equal(lastPathSegment("C:\\a\\b\\\\"), "b");
   assert.equal(lastPathSegment("/"), "/");
@@ -112,8 +112,8 @@ test("lastPathSegment_handles_posix_windows_and_trailing_separators", () => {
 });
 
 test("projectHint_shortens_the_folder_and_keeps_the_full_text", () => {
-  assert.deepEqual(projectHint({ place: "programming", folder: "/home/sebas/programming/yoso-engine" }),
-    { short: "programming · yoso-engine", full: "programming · /home/sebas/programming/yoso-engine" });
+  assert.deepEqual(projectHint({ place: "programming", folder: "/srv/dev/programming/yoso-engine" }),
+    { short: "programming · yoso-engine", full: "programming · /srv/dev/programming/yoso-engine" });
   assert.deepEqual(projectHint({ place: "win", folder: "C:\\a\\b" }), { short: "win · b", full: "win · C:\\a\\b" });
   assert.deepEqual(projectHint({ place: "host" }), { short: "host", full: "host" });
   assert.deepEqual(projectHint({}), { short: null, full: null });

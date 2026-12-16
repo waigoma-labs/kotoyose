@@ -401,14 +401,14 @@ mod tests {
             show_quota: false,
             env: Default::default(),
         };
-        let home = Path::new("/home/u");
+        let home = Path::new("/srv/u");
         let sub = |config_dir: Option<&str>, home: Option<&str>| AuthConfig::Subscription {
             config_dir: config_dir.map(Into::into),
             home: home.map(Into::into),
         };
         assert_eq!(
             config_root(Some(home), &connection(sub(None, None))),
-            Some(PathBuf::from("/home/u/.claude"))
+            Some(PathBuf::from("/srv/u/.claude"))
         );
         assert_eq!(
             config_root(Some(home), &connection(sub(Some("/acct"), None))),
