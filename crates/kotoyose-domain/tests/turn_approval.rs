@@ -185,3 +185,27 @@ fn consented_approval_caps_at_write_and_never_allows_commands() {
         Surface::Read
     );
 }
+
+fn tools(names: &[&str]) -> Option<Vec<String>> {
+    Some(names.iter().map(|n| (*n).to_string()).collect())
+}
+
+#[test]
+fn hidden_bash_is_removed_from_the_list_or_disallowed() {
+    // 明示の一覧からは Bash だけを外し、他の道具は残す。
+    let (list, disallowed) = claude_tool_selection(tools(&["Read", "Bash", "Edit"]), true);
+    assert_eq!(list, tools(&["Read", "Edit"]));
+    assert!(disallowed.is_empty());
+    // 一覧がなければ Bash を使えない道具として渡す。
+    let (list, disallowed) = claude_tool_selection(None, true);
+    assert_eq!(list, None);
+    assert_eq!(disallowed, vec!["Bash".to_string()]);
+}
+
+#[test]
+fn bash_is_kept_when_not_hidden() {
+    let (list, disallowed) = claude_tool_selection(tools(&["Read", "Bash"]), false);
+    assert_eq!(list, tools(&["Read", "Bash"]));
+    assert!(disallowed.is_empty());
+    assert_eq!(claude_tool_selection(None, false), (None, vec![]));
+}

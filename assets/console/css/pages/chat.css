@@ -227,8 +227,6 @@
 }
 
 .chat-handoff-banner[hidden] { display: none; }
-/* The handoff consent takes its own line under the summary. */
-.chat-handoff-banner .chat-folder-consent { flex-basis: 100%; font-size: 12px; }
 
 .chat-error-area:empty { display: none; }
 .chat-error-area {
@@ -794,6 +792,40 @@ details.chat-tool-row > .chat-tool-summary:hover {
 }
 .chat-composer-tab[hidden] { display: none; }
 
+/* What the next send will do (send-notice.js): a strip peeking out above the composer box, one outline with it.
+   Hidden when empty, so the gap above the box is only the composer's own. */
+.chat-send-notice {
+  /* Takes back the composer's gap (8px) and one pixel of the box's border: strip and box touch. */
+  margin: 0 12px -9px;
+  position: relative;
+  min-width: 0;
+  box-sizing: border-box;
+  padding: 4px 12px 10px;
+  border: 1px solid var(--hairline);
+  border-bottom: 0;
+  border-radius: 14px 14px 0 0;
+  background: var(--raised);
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--text-3);
+  overflow-wrap: anywhere;
+}
+.chat-send-notice[hidden],
+.chat-send-notice [hidden] { display: none; }
+.chat-send-notice-consent { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 14px; }
+.chat-send-notice-consent:not(:first-child),
+.chat-send-notice-note:not(:first-child) { margin-top: 3px; }
+.chat-send-notice-lead { color: var(--text-3); }
+.chat-send-consent { display: inline-flex; align-items: center; gap: 6px; color: var(--text-2); cursor: pointer; }
+.chat-send-consent input { margin: 0; accent-color: var(--accent); }
+.chat-send-notice-reason { margin: 3px 0 0; font-size: 12px; }
+.chat-send-notice-reason:first-child { margin-top: 0; }
+/* Beside other content the reason joins the strip; the box's own tab would sit on top of it. */
+.chat-send-notice:not([hidden]) ~ .chat-composer-box .chat-composer-tab { display: none; }
+@media (max-width: 480px) {
+  .chat-send-notice { margin-inline: 10px; padding: 4px 10px 10px; }
+}
+
 .chat-attachments[hidden] { display: none; }
 
 .chat-attach-chip {
@@ -847,24 +879,6 @@ details.chat-tool-row > .chat-tool-summary:hover {
 .chat-selection-top::-webkit-scrollbar { display: none; }
 /* The right edge fades only while more chips wait off screen (composer-row.js sets data-overflow). */
 .chat-selection-top[data-overflow] { mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent); }
-/* What the folder means for the chosen model (composer-row.js): a note and, for a model that may train, the consent. */
-.chat-folder-note {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 2px 12px;
-  margin: 0 0 2px;
-  /* Lines up with the chips' text above (their horizontal padding). */
-  padding: 0 6px;
-  font-size: 12px;
-  line-height: 1.4;
-  color: var(--text-3);
-}
-.chat-folder-note[hidden],
-.chat-folder-consent[hidden] { display: none; }
-.chat-folder-note-text:empty { display: none; }
-.chat-folder-consent { display: inline-flex; align-items: center; gap: 6px; color: var(--text-2); cursor: pointer; }
-.chat-folder-consent input { margin: 0; accent-color: var(--accent); }
 .chat-selection-row {
   display: flex;
   align-items: center;

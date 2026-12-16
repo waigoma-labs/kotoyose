@@ -14,6 +14,7 @@ pub mod rate_limits;
 pub mod redact;
 pub mod sandbox_prompt;
 pub mod secure_files;
+pub mod session_store;
 pub mod skills;
 pub mod types;
 pub use approvals::{ApprovalRegistry, TurnApprovals};
@@ -28,7 +29,8 @@ pub use error::RuntimeError;
 pub use kotoyose_domain::{ApprovalDecision, TurnEvent};
 pub use rate_limits::{RateLimitSink, RateLimitSnapshot, RateLimitWindow};
 pub use types::{
-    AgentDriver, RuntimeDispatcher, SessionStateCache, TurnReference, TurnRequest, TurnStream,
+    AgentDriver, RuntimeDispatcher, SessionRestarted, SessionStateCache, TurnReference,
+    TurnRequest, TurnStream,
 };
 
 pub mod handoff_file;

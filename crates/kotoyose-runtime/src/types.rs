@@ -18,6 +18,9 @@ use std::{
 /// 完了時に取得した CLI のターン位置。配信する TurnEvent から独立して保持する。
 pub type TurnReference = Arc<std::sync::OnceLock<String>>;
 
+/// 再開できずにセッションを作り直したかの印。driver が書き、呼び出し側が turn の記録に残す。
+pub type SessionRestarted = Arc<std::sync::atomic::AtomicBool>;
+
 /// 解決済みの turn 入力。秘密は Debug やイベントに出力しない。
 #[derive(Clone)]
 pub struct TurnRequest {
@@ -46,6 +49,13 @@ pub struct TurnRequest {
     pub rate_limits: Option<Arc<dyn crate::rate_limits::RateLimitSink>>,
     /// claude driver だけが使う。Some かつ非空なら `--tools` で組み込みツールを絞る。
     pub claude_tools: Option<Vec<String>>,
+    /// claude driver だけが使う。非空なら `--disallowedTools` で使えない道具を渡す。
+    pub claude_disallowed_tools: Vec<String>,
+    /// 隔離した claude driver が `CLAUDE_CONFIG_DIR` として使う、会話ごとの永続ディレクトリ。
+    /// 認証ディレクトリを持たない接続だけに設定される。隔離実行ではこのパスだけを書込可能で公開する。
+    pub claude_config_dir: Option<std::path::PathBuf>,
+    /// 保存済みセッションの再開に失敗して、再開なしでやり直した turn で立つ (claude driver が書く)。
+    pub session_restarted: SessionRestarted,
 }
 /// 破棄すると実行中の turn を取り消すイベント列。
 pub type TurnStream = Pin<Box<dyn Stream<Item = TurnEvent> + Send>>;

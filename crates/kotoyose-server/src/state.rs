@@ -85,6 +85,8 @@ pub struct AppState {
     pub source_client: Arc<kotoyose_sources::SourceClient>,
     /// Host turn の skill 展開先 (`<dir>/<content-hash>/<skill>/`)。CLI の自動探索パスや作業場所の外に置く。
     pub skill_cache_dir: PathBuf,
+    /// 隔離した Claude Code の会話ごとのセッション置き場。
+    pub claude_sessions_dir: PathBuf,
     pub secrets: Arc<RwLock<Option<SecretStore>>>,
     pub auth: Arc<AdminAuthConfig>,
     pub admin_sessions: Arc<AdminSessionStore>,
@@ -254,6 +256,7 @@ impl AppState {
                 kotoyose_sources::policy::Endpoints::public(),
             )),
             skill_cache_dir: skill_cache_dir(),
+            claude_sessions_dir: crate::claude_sessions::default_dir(),
             api_keys: Arc::new(ApiKeyStore::new(pool)),
             secrets: Arc::new(RwLock::new(secrets)),
             auth: Arc::new(auth),

@@ -201,6 +201,7 @@ pub(super) async fn run(
                 session_event,
                 stream,
                 reference,
+                session_restarted,
             } = result.map_err(|failure| failure.http)?;
             if let Err(error) = super::chat_settings::save_console_settings(
                 &execution.state,
@@ -218,6 +219,7 @@ pub(super) async fn run(
             let model = record.model.clone();
             let route = RecordedRoute {
                 reference,
+                session_restarted,
                 cache_key,
                 provider: record.provider.clone(),
                 model: record.model.clone(),
@@ -629,14 +631,15 @@ impl Candidates {
                 Err(error) => return Err(error.into()),
             };
             let mut prepared = prepared;
-            let (attempt, reference, cwd) = loop {
+            let (attempt, reference, session_restarted, cwd) = loop {
                 let reference = prepared.request.turn_reference.clone();
+                let session_restarted = prepared.request.session_restarted.clone();
                 let cwd = prepared.request.cwd.clone();
                 let attempt = candidate
                     .try_start(execution, prepared, self.selection, self.cancel.clone())
                     .await?;
                 if !matches!(attempt, Attempt::Carry) {
-                    break (attempt, reference, cwd);
+                    break (attempt, reference, session_restarted, cwd);
                 }
                 prepared = candidate
                     .prepare(execution, &session, Strategy::Carry)
@@ -700,6 +703,7 @@ impl Candidates {
                     };
                     return Ok(Selected {
                         reference,
+                        session_restarted,
                         record,
                         cache_key: session.cache_key,
                         session_event,
