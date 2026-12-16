@@ -410,3 +410,17 @@ fn turn_timeout_must_be_within_one_day() {
         ConfigV2::from_yaml_str("version: 2\nsettings:\n  turn_timeout_seconds: 7200").unwrap();
     assert_eq!(config.turn_timeout_seconds().unwrap(), Some(7200));
 }
+
+#[test]
+fn set_turn_timeout_seconds_round_trips_and_rejects_out_of_range() {
+    let mut config = ConfigV2::default();
+    config.set_turn_timeout_seconds(Some(7200)).unwrap();
+    assert_eq!(config.turn_timeout_seconds().unwrap(), Some(7200));
+    config.validate().unwrap();
+    for invalid in [0, 86_401] {
+        assert!(config.set_turn_timeout_seconds(Some(invalid)).is_err());
+    }
+    assert_eq!(config.turn_timeout_seconds().unwrap(), Some(7200));
+    config.set_turn_timeout_seconds(None).unwrap();
+    assert_eq!(config.turn_timeout_seconds().unwrap(), None);
+}

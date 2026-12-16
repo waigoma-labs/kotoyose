@@ -1,5 +1,5 @@
-// Limits: the size limits for skills (one file, and one skill in total). They apply to Sources imports,
-// the Library, and the files handed to the agent, and take effect on the next operation without a restart.
+// Limits: the size limits for skills (one file, and one skill in total) and the run-time limit of a turn.
+// Both take effect on the next operation or turn without a restart.
 
 import { api } from "../../core/api.js";
 import { el } from "../../core/dom.js";
@@ -8,6 +8,7 @@ import { field, textInput } from "../../components/form.js";
 import { pageHeader } from "../../components/page.js";
 import { errorLine, errorState, loadingState } from "../../components/states.js";
 import { mibLabel, mibText, parseLimits } from "./model.js";
+import { turnLimitCard } from "./turn-limit.js";
 
 function limitsForm(limits, onSaved) {
   const { defaults, bounds } = limits;
@@ -73,12 +74,12 @@ function limitsForm(limits, onSaved) {
 export async function renderLimits(main, { refresh }) {
   main.append(pageHeader({
     title: "Limits",
-    subtitle: "Size limits for skills imported from Sources, stored in the Library, and handed to agents. Binary files such as images count too.",
+    subtitle: "Size limits for skills imported from Sources, stored in the Library, and handed to agents (binary files such as images count too), and how long a single turn may run.",
   }));
   const body = el("div", {}, loadingState());
   main.append(el("div", { class: "page-stack" }, card({
     title: "Skill size", ariaLabel: "Skill size limits", flush: true, body,
-  })));
+  }), turnLimitCard({ refresh })));
   try {
     const limits = await api.skillLimits();
     if (!main.isConnected) return;
