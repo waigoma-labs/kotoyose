@@ -47,3 +47,14 @@ test("a rewind record without a cut is labelled as a fork", () => {
   assert.equal(dividerModel({ kind: "rewind", mode: "handoff", turns_total: 1, kept_truncated: true }).label,
     "⑂ Forked · 1 turn carried · history truncated");
 });
+
+test("the native import banner is shown only when the server says the fork is native", async () => {
+  const { nativeImportBanner } = await import("./handoff-divider-model.js");
+  assert.equal(nativeImportBanner({ native: false, handoff_turns_total: 3 }), null);
+  assert.equal(nativeImportBanner({}), null);
+  assert.equal(nativeImportBanner(null), null);
+  assert.equal(nativeImportBanner({ native: "yes" }), null);
+  const banner = nativeImportBanner({ native: true });
+  assert.match(banner.summary, /continues it in a new conversation with its full context/);
+  assert.match(banner.detail, /not modified/);
+});

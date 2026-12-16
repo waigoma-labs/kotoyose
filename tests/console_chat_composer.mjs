@@ -1864,6 +1864,16 @@ composerTest("the fork notice stays in the banner at the top of the conversation
   assert.equal(banner().hidden, true);
 }, previousCompose, "adhoc:codex/sol/-/host");
 
+composerTest("a native import fork says the session continues with its full context, not a turn count", async () => {
+  api.handoffPreview = async () => ({ native: true, handoff_turns_included: 1, handoff_turns_total: 1, preview_bytes: 53 });
+  await chip("model").fire("click");
+  await button("fast").fire("click");
+  await flush();
+  assert.equal(banner().hidden, false);
+  assert.match(banner().textContent, /Imported Claude Code session — sending continues it in a new conversation with its full context\./);
+  assert.doesNotMatch(banner().textContent, /Run target changed|1\/1 turns/);
+}, previousCompose, "adhoc:codex/sol/-/host");
+
 composerTest("the Send-blocked reason joins the strip while the strip is open", async () => {
   const reasonOf = () => strip().all("p").find((node) => node.className.includes("chat-send-notice-reason"));
   await flush();

@@ -588,6 +588,8 @@ Chat の過去のユーザーメッセージで **Rewind** を選ぶと、その
 
 対応する Claude Code と Codex は CLI セッションを指定位置で分岐します。OpenAI 互換の接続では保存済みメッセージから履歴を組み立てます。モデル変更や古いセッションなどで分岐を使えない場合、指定位置より前のターンだけを引き継ぎの文脈として渡し、区切りに **carried** と表示します。Child で CLI セッションを分岐するには **rewind/1** に対応する更新が必要です。
 
+Claude Code から取り込んだ会話 (`host:claude:<session id>`) は、次の条件がすべて揃うと、履歴をテキストで渡す代わりに元のセッションから分岐して続けます (`claude --resume <session> --fork-session`)。実行先が Host の Claude Code alias (Child と隔離実行、`data_policy` で制限された接続は対象外) で、作業フォルダが取り込んだセッションの `cwd` と同じ (alias の `cwd` か Chat のフォルダ。フォルダを選んでいないと合いません)、モデルが取り込んだターンのモデル ID と同じ (日付の付いた ID も同じ扱い)、Claude Code の transcript (`~/.claude/projects/*/<session>.jsonl`、接続が `config_dir` を持つときはその下) がこの PC にある、の 4 つです。合うときは Fork & Send のバナーが `Imported Claude Code session — sending continues it in a new conversation with its full context.` になります。元のセッションのファイルは読むだけで書き換えません。分岐を始められなかったときと、条件が 1 つでも合わないときは、従来どおりテキストで引き継ぎます。取り込み済みの会話もそのまま対象です (取り込み直しは要りません)。
+
 分岐を保存した時点で残すターンを新しい会話に記録するので、元の会話を削除した後も履歴を参照できます。履歴の保存上限は 4 MiB です。超えた場合は新しい方からターン単位で残し、区切りに **history truncated** と表示します。OpenAI 互換の接続では、その範囲の履歴をモデルに渡します。CLI のネイティブ分岐には、CLI が持つ元のセッションを使います。最初の応答を停止した場合、次の送信で同じ位置から分岐し直します。
 
 作業フォルダのファイル変更はそのまま残ります。
