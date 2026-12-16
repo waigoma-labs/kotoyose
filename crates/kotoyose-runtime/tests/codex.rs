@@ -558,7 +558,7 @@ emit({'jsonrpc':'2.0','method':'turn/completed','params':{'threadId':'forked','t
     let mut req = request();
     req.fork_from = Some(kotoyose_protocol::rewind::ForkFrom {
         session_id: "source".into(),
-        at: "kept".into(),
+        at: Some("kept".into()),
     });
     let reference = req.turn_reference.clone();
     success(

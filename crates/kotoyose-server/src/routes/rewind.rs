@@ -1,5 +1,5 @@
 use super::chat_context::ExecutionContext;
-use super::{handoff, sessions_continue::source_rows};
+use super::{handoff, import_fork, sessions_continue::source_rows};
 use crate::error::AppError;
 use axum::http::StatusCode;
 use kotoyose_domain::{Driver, Placement};
@@ -56,7 +56,7 @@ fn decide(
         ) => match (row.runtime(), row.runtime_turn_ref.as_deref()) {
             (Some(session_id), Some(at)) => Plan::Fork(ForkFrom {
                 session_id: session_id.into(),
-                at: at.into(),
+                at: Some(at.into()),
             }),
             _ => Plan::Carry,
         },
@@ -271,6 +271,21 @@ pub(super) async fn prepare(
                 input: Input::None,
             });
         }
+        if strategy == Strategy::PreferNative
+            && let Some(request) = &execution.body.handoff
+            && let Some(prepared) = fork_import(
+                execution,
+                name,
+                key,
+                cwd,
+                existing,
+                stored.as_ref(),
+                request,
+            )
+            .await?
+        {
+            return Ok(prepared);
+        }
         return Ok(Prepared {
             block: handoff::prepare(execution, name, key, cwd, existing, stored).await?,
             input: Input::None,
@@ -357,29 +372,119 @@ pub(super) async fn prepare(
         Strategy::PreferNative => plan(execution, name, cwd, &history.rows),
         Strategy::Carry => Plan::Carry,
     };
-    let mut record = handoff::make_record(
+    let source = kotoyose_protocol::ChatHandoff {
+        source_session: request.source_session,
+        source_provider: request.source_provider,
+        source_runtime_session_id: request.source_runtime_session_id,
+    };
+    let cut = Cut {
+        before: request.before_interaction,
+        preview,
+    };
+    save_fork(
         execution,
         name,
+        key,
         cwd,
-        kotoyose_protocol::ChatHandoff {
-            source_session: request.source_session,
-            source_provider: request.source_provider,
-            source_runtime_session_id: request.source_runtime_session_id,
-        },
-        &history,
-    )?;
+        stored.as_ref(),
+        source,
+        history,
+        cut,
+        plan,
+    )
+    .await
+}
+
+/// 切断位置と、その要約。Fork は両方とも持たない。
+struct Cut {
+    before: Option<i64>,
+    preview: Option<String>,
+}
+
+/// 分岐の記録を保存し、最初のターンが使う入力を返す。
+#[allow(clippy::too_many_arguments)]
+async fn save_fork(
+    execution: &ExecutionContext,
+    name: &str,
+    key: &str,
+    cwd: Option<&str>,
+    stored: Option<&HandoffRecord>,
+    source: kotoyose_protocol::ChatHandoff,
+    history: handoff::History,
+    cut: Cut,
+    plan: Plan,
+) -> Result<Prepared, AppError> {
+    let driver = execution.config.connections[&execution.config.aliases[name].connection].driver;
+    let mut record = handoff::make_record(execution, name, cwd, source, &history)?;
     record.kind = ForkKind::Rewind;
     record.mode = plan.mode();
-    record.cut_before = request.before_interaction;
-    record.cut_preview = preview;
+    record.cut_before = cut.before;
+    record.cut_preview = cut.preview;
     if let Plan::Fork(fork) = &plan {
         record.fork_from = Some(fork.clone());
         record.fork_driver = Some(driver);
     }
     let input = plan.input(&record);
-    let block =
-        handoff::save_record(execution, name, key, stored.as_ref(), record, &history.rows).await?;
+    let block = handoff::save_record(execution, name, key, stored, record, &history.rows).await?;
     Ok(Prepared { block, input })
+}
+
+/// 取り込んだ Claude Code の会話への初回の引き継ぎを、元のセッションからの分岐に置き換える。
+/// 分岐できない (条件を満たさない) ときは None で、従来のテキストの引き継ぎへ進む。
+async fn fork_import(
+    execution: &ExecutionContext,
+    name: &str,
+    key: &str,
+    cwd: Option<&str>,
+    existing: Option<&SessionDetail>,
+    stored: Option<&HandoffRecord>,
+    request: &serde_json::Value,
+) -> Result<Option<Prepared>, AppError> {
+    let Ok(source) = serde_json::from_value::<kotoyose_protocol::ChatHandoff>(request.clone())
+    else {
+        return Ok(None);
+    };
+    if !source.source_session.starts_with(import_fork::KEY_PREFIX) {
+        return Ok(None);
+    }
+    handoff::check_new(
+        execution,
+        key,
+        existing,
+        stored,
+        &source.source_session,
+        ForkKind::Handoff,
+    )?;
+    let rows = source_rows(
+        &execution.state,
+        &source.source_session,
+        source.source_runtime_session_id.as_deref(),
+        source.source_provider.as_deref(),
+        None,
+    )
+    .await?;
+    let Some(fork) = import_fork::plan(&execution.state, &execution.config, name, cwd, &rows).await
+    else {
+        return Ok(None);
+    };
+    let history = handoff::chain_from(&execution.state, &source.source_session, rows).await?;
+    let cut = Cut {
+        before: None,
+        preview: None,
+    };
+    save_fork(
+        execution,
+        name,
+        key,
+        cwd,
+        stored,
+        source,
+        history,
+        cut,
+        Plan::Fork(fork),
+    )
+    .await
+    .map(Some)
 }
 
 pub(super) fn kept_rows(record: &HandoffRecord) -> Vec<InteractionRecord> {
@@ -433,7 +538,7 @@ mod tests {
                 Supported,
                 Plan::Fork(ForkFrom {
                     session_id: "session".into(),
-                    at: "turn".into(),
+                    at: Some("turn".into()),
                 }),
             ),
             (
@@ -443,7 +548,7 @@ mod tests {
                 Supported,
                 Plan::Fork(ForkFrom {
                     session_id: "session".into(),
-                    at: "turn".into(),
+                    at: Some("turn".into()),
                 }),
             ),
             (

@@ -156,8 +156,18 @@ pub async fn preview(
     let tail = history.tail();
     let file_planned = blocked.is_none()
         && super::handoff::file_planned(&state, &config, &target, body.cwd.as_deref());
+    // 取り込んだ Claude Code の会話を同じ条件で続けるなら、テキストではなく元のセッションから分岐する。
+    let native = blocked.is_none() && {
+        let cwd = body
+            .cwd
+            .as_deref()
+            .or_else(|| config.aliases.get(&target).and_then(|a| a.cwd.as_deref()));
+        super::import_fork::plan(&state, &config, &target, cwd, &history.rows)
+            .await
+            .is_some()
+    };
     Ok(Json(
-        json!({"summary":tail.text,"handoff_summary":tail.text,
+        json!({"native":native,"summary":tail.text,"handoff_summary":tail.text,
         "handoff_turns_total":history.rows.len(),"handoff_turns_included":tail.included,
         "handoff_truncated":tail.truncated || history.rows.len() != tail.included,
         "preview_bytes":tail.text.len(),"tail_turns":tail.included,"file_planned":file_planned,
