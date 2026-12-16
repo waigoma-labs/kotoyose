@@ -35,6 +35,7 @@ connections:
   nv-claude: {driver: claude, auth: {kind: bridge, connection: nv}}
 aliases:
   glm: {connection: nv-claude, model: glm-5.4}
+  glm-full: {connection: nv-claude, model: glm-5.4, surface: full, cwd: /tmp}
 ";
 
 /// 起動時に受け取った (トークン, ツール, モデル)。
@@ -43,6 +44,7 @@ type Launch = (Option<String>, Option<Vec<String>>, String);
 /// 受け取った turn を記録し、合図があるまで終わらない。
 struct Recorder {
     seen: Mutex<Vec<Launch>>,
+    disallowed: Mutex<Vec<Vec<String>>>,
     release: Arc<Notify>,
 }
 
@@ -54,6 +56,10 @@ impl AgentDriver for Recorder {
             req.claude_tools.clone(),
             req.model.clone(),
         ));
+        self.disallowed
+            .lock()
+            .unwrap()
+            .push(req.claude_disallowed_tools.clone());
         let release = self.release.clone();
         Ok(Box::pin(async_stream::stream! {
             yield TurnEvent::TextDelta { text: "hi".into(), block: None };
@@ -71,6 +77,7 @@ impl AgentDriver for Recorder {
 fn state(bound: bool) -> (Arc<AppState>, Arc<Recorder>, Router) {
     let driver = Arc::new(Recorder {
         seen: Mutex::default(),
+        disallowed: Mutex::default(),
         release: Arc::new(Notify::new()),
     });
     let drivers: HashMap<String, Arc<dyn AgentDriver>> =
@@ -132,9 +139,42 @@ fn assert_launch(seen: &(String, Option<Vec<String>>, String)) {
     assert!(seen.0.starts_with("kyb_"), "{}", seen.0);
     assert_eq!(
         seen.1.as_deref(),
-        Some(&["Read", "Edit", "Write", "Bash", "Glob", "Grep"].map(String::from)[..])
+        // 既定の alias は learning 対象の接続で制限される (gated) ため、コマンド実行は拒否され Bash は出ない。
+        Some(&["Read", "Edit", "Write", "Glob", "Grep"].map(String::from)[..])
     );
     assert_eq!(seen.2, "glm-5.4");
+}
+
+/// 同意した turn は Bash を出さず、一覧にない道具は元のまま残る。同意がない (gated) turn も同じ。
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn execute_denied_bridge_turns_do_not_offer_bash() {
+    let cwd = "/tmp";
+    for consent in [true, false] {
+        let (_state, driver, app) = state(true);
+        let mut body = json!({"model": "glm-full", "stream": true, "messages": [{"role": "user", "content": "hi"}]});
+        if consent {
+            body["cwd"] = json!(cwd);
+            body["selection"] = json!({"allow_training_workspace": true});
+        }
+        let mut request = chat(&[("x-kotoyose-detach", "1"), ("x-kotoyose-events", "1")]);
+        *request.body_mut() = Body::from(body.to_string());
+        let response = app.clone().oneshot(request).await.unwrap();
+        let status = response.status();
+        if status != StatusCode::OK {
+            panic!(
+                "{status} {:?}",
+                response.into_body().collect().await.unwrap().to_bytes()
+            );
+        }
+        let (_, tools, _) = wait_for_driver(&driver).await;
+        assert_eq!(
+            tools.as_deref(),
+            Some(&["Read", "Edit", "Write", "Glob", "Grep"].map(String::from)[..]),
+            "consent={consent}"
+        );
+        assert!(driver.disallowed.lock().unwrap()[0].is_empty());
+        driver.release.notify_one();
+    }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

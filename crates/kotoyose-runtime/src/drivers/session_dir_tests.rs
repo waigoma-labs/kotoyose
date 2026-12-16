@@ -28,6 +28,7 @@ fn request(dir: Option<&std::path::Path>) -> TurnRequest {
         read_only_mounts: Vec::new(),
         rate_limits: None,
         claude_tools: None,
+        claude_disallowed_tools: Vec::new(),
         claude_config_dir: dir.map(Into::into),
         session_restarted: Default::default(),
     }

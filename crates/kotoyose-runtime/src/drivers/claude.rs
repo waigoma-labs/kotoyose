@@ -71,6 +71,12 @@ impl ClaudeDriver {
         if let Some(tools) = req.claude_tools.as_ref().filter(|tools| !tools.is_empty()) {
             args.extend(["--tools".into(), tools.join(",")]);
         }
+        if !req.claude_disallowed_tools.is_empty() {
+            args.extend([
+                "--disallowedTools".into(),
+                req.claude_disallowed_tools.join(","),
+            ]);
+        }
         if mcp.is_some() {
             args.extend([
                 "--mcp-config".into(),

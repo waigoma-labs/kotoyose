@@ -283,12 +283,40 @@ impl TurnApproval {
         }
     }
 
+    /// コマンドの実行をこの turn の方針が拒否するかを返す。旧 alias も `from_legacy` の方針で判定する。
+    pub fn denies_execute(self) -> bool {
+        let policy = match self {
+            Self::Legacy { surface, approval } => ApprovalPolicy::from_legacy(surface, approval),
+            Self::Policy(policy) => policy,
+        };
+        policy.rules.execute == Rule::Deny
+    }
+
     /// 個別承認を要しうるかを返す。
     pub fn has_ask(self) -> bool {
         match self {
             Self::Legacy { approval, .. } => approval == ApprovalMode::Client,
             Self::Policy(policy) => policy.has_ask(),
         }
+    }
+}
+
+/// Claude Code へ渡す (`--tools` の一覧, `--disallowedTools` の一覧) を、turn の承認方式から決める。
+/// コマンド実行が拒否される turn では Bash を出さない (出すとモデルが拒否され続けて Write / Edit へ移らない)。
+/// 一覧があれば Bash を外し、一覧がなければ Bash を使えない道具として渡す。許可方針そのものは変えない。
+pub fn claude_tool_selection(
+    tools: Option<Vec<String>>,
+    approval: TurnApproval,
+) -> (Option<Vec<String>>, Vec<String>) {
+    if !approval.denies_execute() {
+        return (tools, Vec::new());
+    }
+    match tools {
+        Some(list) => (
+            Some(list.into_iter().filter(|tool| tool != "Bash").collect()),
+            Vec::new(),
+        ),
+        None => (None, vec!["Bash".to_string()]),
     }
 }
 
