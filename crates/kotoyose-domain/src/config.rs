@@ -502,6 +502,25 @@ impl ConfigV2 {
             .transpose()
     }
 
+    /// `settings.turn_timeout_seconds` を書く。`None` は設定を外して既定値に戻す。範囲外は拒否する。
+    pub fn set_turn_timeout_seconds(&mut self, seconds: Option<u64>) -> Result<(), DomainError> {
+        match seconds {
+            None => {
+                self.settings.remove("turn_timeout_seconds");
+            }
+            Some(seconds) if (1..=MAX_TURN_TIMEOUT_SECONDS).contains(&seconds) => {
+                self.settings
+                    .insert("turn_timeout_seconds".into(), seconds.into());
+            }
+            Some(_) => {
+                return Err(DomainError::Validation(
+                    "turn_timeout_seconds must be an integer from 1 to 86400".into(),
+                ));
+            }
+        }
+        Ok(())
+    }
+
     /// YAML を解析して不変条件も検証する。エラーには入力値を含めない。
     pub fn from_yaml_str(input: &str) -> Result<Self, DomainError> {
         let config = serde_yaml_ng::from_str(input).map_err(|error| {

@@ -64,7 +64,7 @@ test("partitionHistoryTurns separates live-owned interactions from historical tu
 });
 
 test("describeTurnError explains the execution limit in minutes or seconds", () => {
-  assert.match(describeTurnError("turn execution limit exceeded: 3600"), /^Stopped at the run-time limit \(60 min\)\. Raise settings\.turn_timeout_seconds/);
+  assert.match(describeTurnError("turn execution limit exceeded: 3600"), /^Stopped at the run-time limit \(60 min\)\. Raise it in Settings › Limits \(or the alias's timeout_seconds\)/);
   assert.match(describeTurnError("turn execution limit exceeded: 60"), /\(1 min\)/);
   assert.match(describeTurnError("turn execution limit exceeded: 90"), /\(90 seconds\)/);
   assert.match(describeTurnError("turn execution limit exceeded: 1"), /\(1 second\)/);
