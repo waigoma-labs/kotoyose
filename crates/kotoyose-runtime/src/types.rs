@@ -49,6 +49,8 @@ pub struct TurnRequest {
     pub rate_limits: Option<Arc<dyn crate::rate_limits::RateLimitSink>>,
     /// claude driver だけが使う。Some かつ非空なら `--tools` で組み込みツールを絞る。
     pub claude_tools: Option<Vec<String>>,
+    /// claude driver だけが使う。非空なら `--disallowedTools` で使えない道具を渡す。
+    pub claude_disallowed_tools: Vec<String>,
     /// 隔離した claude driver が `CLAUDE_CONFIG_DIR` として使う、会話ごとの永続ディレクトリ。
     /// 認証ディレクトリを持たない接続だけに設定される。隔離実行ではこのパスだけを書込可能で公開する。
     pub claude_config_dir: Option<std::path::PathBuf>,

@@ -426,6 +426,9 @@ pub(super) async fn prepare_candidate(
     } else {
         None
     };
+    // コマンド実行を拒否する turn では、Claude Code へ Bash を出さない (方針そのものは変えない)。
+    let (claude_tools, claude_disallowed_tools) =
+        kotoyose_domain::approval::claude_tool_selection(connection.auth.bridge_tools(), approval);
     let mut req = TurnRequest {
         conversation_key: cache_key.to_owned(),
         alias_name: name.to_owned(),
@@ -509,7 +512,8 @@ pub(super) async fn prepare_candidate(
         rate_limits: (!on_child)
             .then(|| crate::key_usage::key_sink(state, connection, &alias.connection, key))
             .flatten(),
-        claude_tools: connection.auth.bridge_tools(),
+        claude_tools,
+        claude_disallowed_tools,
         claude_config_dir,
         session_restarted: Default::default(),
     };
