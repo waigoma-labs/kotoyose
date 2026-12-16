@@ -50,6 +50,8 @@ let cachedSidebarScrollTop = 0;
 // The project list survives remounts too: opening another chat redraws the page, and starting from an empty list
 // would draw every row ungrouped until the projects arrived again (the list visibly jumps on each click).
 let cachedProjects = [];
+// Whether the projects ever loaded in this page session: New project then starts enabled instead of blinking from dim.
+let projectsLoaded = false;
 // Test-only: the query and list cache survive remounts on purpose, so tests drop them between cases.
 export function _resetForTest() {
   sidebarQuery = "";
@@ -58,6 +60,7 @@ export function _resetForTest() {
   cachedSidebarKey = "";
   cachedSidebarScrollTop = 0;
   cachedProjects = [];
+  projectsLoaded = false;
 }
 
 function chatHref(session) {
@@ -574,7 +577,9 @@ export function mountSidebar(chat) {
   const newChatRow = el("button", { type: "button", class: "chat-focus-action", onclick: () => startNewChat() },
     icon("compose"), "New chat");
   const newProjectRow = el("button", {
-    type: "button", class: "chat-focus-action", disabled: true, onclick: () => editProject(null, newProjectRow),
+    type: "button", class: "chat-focus-action", disabled: !projectsLoaded,
+    // The dialog needs the catalog; on a redraw the button is enabled a moment before it arrives.
+    onclick: () => { if (chat.catalog) editProject(null, newProjectRow); },
   }, icon("folder-plus"), "New project");
   const sidebar = el("aside", { id: "chat-sidebar", class: "card chat-sidebar", "aria-label": "Conversations" },
     el("div", { class: "card-head chat-sidebar-head" },
@@ -619,6 +624,7 @@ export function mountSidebar(chat) {
       const result = await api.projects();
       if (!chat.isAlive()) return;
       projects = cachedProjects = result.projects ?? [];
+      projectsLoaded = true;
       chat.renderSessionList();
     } catch (err) {
       if (chat.isAlive()) projectStatus.textContent = err.message;
