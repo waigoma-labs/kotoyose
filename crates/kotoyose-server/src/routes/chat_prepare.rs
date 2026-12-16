@@ -426,9 +426,12 @@ pub(super) async fn prepare_candidate(
     } else {
         None
     };
-    // コマンド実行を拒否する turn では、Claude Code へ Bash を出さない (方針そのものは変えない)。
-    let (claude_tools, claude_disallowed_tools) =
-        kotoyose_domain::approval::claude_tool_selection(connection.auth.bridge_tools(), approval);
+    // データポリシーで制限された turn (同意あり・なし) では、Claude Code へ Bash を出さない (方針そのものは変えない)。
+    // 通常の読み取り専用 alias は読み取りのコマンドを使うので対象にしない。
+    let (claude_tools, claude_disallowed_tools) = kotoyose_domain::approval::claude_tool_selection(
+        connection.auth.bridge_tools(),
+        gated || consented,
+    );
     let mut req = TurnRequest {
         conversation_key: cache_key.to_owned(),
         alias_name: name.to_owned(),
