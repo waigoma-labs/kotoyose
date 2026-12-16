@@ -1,21 +1,26 @@
 # Kotoyose の変更履歴
 
-## 2.5.6 (未リリース)
+## 2.5.6 (2026-12-16)
+
+Chat のサイドバーに会話の右クリックメニュー (Fork など) を足し、Claude Code から取り込んだ会話をそのまま続けられるようにしました。ターンの実行時間の上限を 60 分に延ばし、Settings › Limits で変えられるようにしました。Child まわりの issue 2 件 (#1・#2) も直しました。
+
+### 追加
+
+- Chat のサイドバーで会話の行を右クリックすると、新しいタブで開く、名前の変更、リンクのコピー、プロジェクトへの移動、Fork、会話 ID のコピー、削除を選べるようにしました。Fork は、元の会話の全ターンを引き継ぐ新しい会話を作ります (対象が合えば CLI セッションをそのまま複製します。送信するまでは保存されません)。Fork と削除は、ターンの実行中は選べません。
+- Claude Code から取り込んだ会話を、同じ PC・同じ作業フォルダ・同じモデルの Claude Code alias で続けると、履歴をテキストで渡す代わりに元のセッションから分岐して続けるようになりました (CLI の文脈、ツールの結果ごと引き継ぎます)。元のセッションのファイルは書き換えません。条件が合わないとき (別のフォルダやモデル、Codex の取り込み、Child、transcript が見つからないとき) は従来どおりテキストで引き継ぎます。
 
 ### 変更
 
 - Console の Chat サイドバーを見やすくしました。プロジェクトの見出しは 1 行目にタイトルだけ、2 行目に `place · フォルダ名` の短い補足を出し (フルパスは見出しのツールチップ)、`+` と `⋯` は枠のない小さなボタンにしました。あわせて、会話の行を右クリック (キーボードの ContextMenu キーや長押しも可) すると、開いていない会話でも「Move to project」でプロジェクトへ移せます。
-- Chat のサイドバーで会話の行を右クリックすると、新しいタブで開く、名前の変更、リンクのコピー、プロジェクトへの移動、Fork、会話 ID のコピー、削除を選べるようにしました。Fork は、元の会話の全ターンを引き継ぐ新しい会話を作ります (対象が合えば CLI セッションをそのまま複製します。送信するまでは保存されません)。Fork と削除は、ターンの実行中は選べません。
-- Claude Code から取り込んだ会話を、同じ PC・同じ作業フォルダ・同じモデルの Claude Code alias で続けると、履歴をテキストで渡す代わりに元のセッションから分岐して続けるようになりました (CLI の文脈、ツールの結果ごと引き継ぎます)。元のセッションのファイルは書き換えません。条件が合わないとき (別のフォルダやモデル、Codex の取り込み、Child、transcript が見つからないとき) は従来どおりテキストで引き継ぎます。
 - alias に `timeout_seconds` がないターンの実行時間の上限を、300 秒 (5 分) から 3600 秒 (60 分) に延ばしました。開発に使うと 5 分では足りず、`turn execution limit exceeded: 300` で止まっていたためです。全体の既定は `settings.turn_timeout_seconds` (`1`〜`86400` の整数) で変えられます。優先順は alias の `timeout_seconds`、非同期の子の `background.timeout_minutes`、`settings.turn_timeout_seconds`、3600 秒です。承認待ちの時間は従来どおり数えません。Console の Settings › Limits の「Turn run time」から分単位で変更でき、保存すると次のターンから反映されます。Child も、Host から上限が届かない古い依頼では 3600 秒を使います。
 - 上限で止まったターンは、Console に `Stopped at the run-time limit (60 min). Raise it in Settings › Limits (or the alias's timeout_seconds) ...` と出すようにしました (以前は `turn execution limit exceeded: <秒>` のまま)。
 
 ### 修正
-- Chat で別の会話を開くたびに、サイドバーの会話が一瞬プロジェクトから外れて並び、ちらついていたのを直しました。ページを描き直すときに、前に読んだプロジェクトの一覧を使います。「New project」も、押せない表示に一瞬戻らなくなりました。
 
 - Linux の Child を systemd で常駐させていると、`kotoyose-child-app ui` が何も出さずに終わっていた問題を直しました (#1)。常駐中の Child が設定画面の URL を `ui` を実行した端末へ返し、その端末に URL を出して、その端末の環境でブラウザを開きます (常駐側は開きません)。WSL では `wslview`、なければ `cmd.exe /c start` で Windows のブラウザを開きます。常駐側が古い版のときは従来の依頼に戻り、URL をログで探す方法を出します。Child を常駐させずに `ui` を前面で起動したときも、ブラウザを開くようにしました。Windows と macOS のトレイの動きは変わりません。
 - Child の登録コードの接続先を分かりやすくしました (#2)。Console の Enroll a child の住所欄に、空欄のときに使う Host の住所 (`KOTOYOSE_CHILD_ADDRESS`、なければ Console を開いた URL のホスト名と Child 用のポート) を出し、Child 用のポートが有効でないときはその旨を出します。発行後は `Child connects to: <住所>` と有効期限 (現地時刻と残り分数) を出し、住所が `localhost` / `127.0.0.0/8` / `::1` なら別のマシンからは届かないと警告します。コードは省略して表示し、`Show code`、`Copy code`、`Copy command` (`kotoyose-child-app enroll <code> --name <name>`) のボタンを付けました (http の LAN の住所で開いた Console でもコピーできます)。既定の住所は `GET /admin/children/enrollment` で取れます。
 - Child が Host に接続できないとき、`cannot connect to <host>:<port>: connection refused; check the host's child port (KOTOYOSE_CHILD_PORT, default 8443)` のように、住所と確認すべき点を出すようにしました (タイムアウト、経路なし、名前解決の失敗も同様)。
+- Chat で別の会話を開くたびに、サイドバーの会話が一瞬プロジェクトから外れて並び、ちらついていたのを直しました。ページを描き直すときに、前に読んだプロジェクトの一覧を使います。「New project」も、押せない表示に一瞬戻らなくなりました。
 
 ## 2.5.5 (2026-12-16)
 
