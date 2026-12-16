@@ -210,7 +210,10 @@ mod tests {
     fn long_reasons_are_cut_and_keys_are_redacted() {
         let long = reason(&format!(r#"{{"detail":"{}"}}"#, "x".repeat(5000))).unwrap();
         assert_eq!(long.chars().count(), ERROR_REASON_CHARS);
-        let body = format!(r#"{{"error":{{"message":"bad key {} given"}}}}"#, fake_key());
+        let body = format!(
+            r#"{{"error":{{"message":"bad key {} given"}}}}"#,
+            fake_key()
+        );
         let leaked = reason(&body).unwrap();
         assert!(!leaked.contains(&fake_key()), "{leaked}");
     }
