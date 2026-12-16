@@ -13,6 +13,18 @@ export function withHandoffConsent(fields, consent) {
   return consent ? { ...fields, selection: { ...fields.selection, allow_training_handoff: true } } : fields;
 }
 
+/**
+ * What the banner says when the server will continue an imported Claude Code session natively (preview.native):
+ * the whole session context carries over, so there is no turn count or transcript size to show.
+ */
+export function nativeImportBanner(preview) {
+  if (preview?.native !== true) return null;
+  return {
+    summary: "Imported Claude Code session — sending continues it in a new conversation with its full context.",
+    detail: "The original session file is not modified.",
+  };
+}
+
 export function dividerModel(record) {
   if (record.kind === "rewind") {
     const count = record.turns_total;
