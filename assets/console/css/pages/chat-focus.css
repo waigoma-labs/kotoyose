@@ -50,7 +50,7 @@
 /* Section headings are small and dim. */
 [data-chat-focus] .chat-project-group + .chat-project-group { margin-top: 0; }
 [data-chat-focus] .chat-project-head { padding: 16px 8px 4px 18px; gap: 2px; }
-[data-chat-focus] .chat-project-head h3,
+[data-chat-focus] .chat-project-title,
 [data-chat-focus] .chat-project-pinned {
   color: var(--fx-3);
   font-size: 12px;
@@ -58,16 +58,18 @@
   letter-spacing: 0;
   text-transform: none;
 }
+[data-chat-focus] .chat-project-title .icon { display: none; }
+[data-chat-focus] .chat-project-hint { color: var(--fx-3); opacity: .75; font-size: 11px; }
 [data-chat-focus] .chat-project-pinned { border-bottom: 0; padding: 16px 8px 4px 18px; }
-[data-chat-focus] .chat-project-head .btn {
+[data-chat-focus] .chat-project-add {
   min-height: 24px; width: 24px; padding: 0; justify-content: center;
   border: 0; background: transparent; color: var(--fx-3);
 }
-[data-chat-focus] .chat-project-head .btn:hover { background: var(--fx-hover); color: var(--fx-2); }
+[data-chat-focus] .chat-project-add:hover { background: var(--fx-hover); color: var(--fx-2); }
 [data-chat-focus] .chat-project-menu summary { color: var(--fx-3); padding: 0 6px; border-radius: 6px; line-height: 24px; }
 [data-chat-focus] .chat-project-menu summary:hover { background: var(--fx-hover); color: var(--fx-2); }
 @media (hover: hover) and (min-width: 641px) {
-  [data-chat-focus] .chat-project-head:not(:hover, :focus-within, :has(details[open])) :is(.btn, .chat-project-menu) { opacity: 0; }
+  [data-chat-focus] .chat-project-head:not(:hover, :focus-within, :has(details[open])) :is(.chat-project-add, .chat-project-menu) { opacity: 0; }
 }
 
 /* One line per conversation: title, then the short age (and a dot while something is happening). */
@@ -295,7 +297,7 @@
 @media (max-width: 640px) {
   /* Every tap target is at least 44px; the visual stays as on a desktop, the extra is padding and transparent area. */
   [data-chat-focus] .chat-session-item { min-height: 44px; height: 44px; }
-  [data-chat-focus] .chat-project-head .btn,
+  [data-chat-focus] .chat-project-add,
   [data-chat-focus] .chat-project-menu summary {
     min-width: 44px; min-height: 44px; margin-block: -12px; display: inline-flex; align-items: center; justify-content: center;
   }
