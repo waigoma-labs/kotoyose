@@ -164,7 +164,9 @@ impl AgentDriver for CodexDriver {
                 }
                 let method = if let Some(fork) = &req.fork_from {
                     params["threadId"] = json!(fork.session_id);
-                    params["lastTurnId"] = json!(fork.at);
+                    if let Some(at) = &fork.at {
+                        params["lastTurnId"] = json!(at);
+                    }
                     "thread/fork"
                 } else if let Some(id) = &req.resume_session_id {
                     params["threadId"] = json!(id);

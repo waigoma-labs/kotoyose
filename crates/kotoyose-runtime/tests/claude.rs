@@ -478,10 +478,17 @@ async fn rewind_flags_and_last_assistant_uuid() {
         None,
         Some(kotoyose_protocol::rewind::ForkFrom {
             session_id: "source".into(),
-            at: "kept".into(),
+            at: Some("kept".into()),
+        }),
+        // 切断位置の無い分岐は、セッション全体を残す。
+        Some(kotoyose_protocol::rewind::ForkFrom {
+            session_id: "source".into(),
+            at: None,
         }),
     ] {
-        let checks = if fork.is_some() {
+        let checks = if fork.as_ref().is_some_and(|fork| fork.at.is_none()) {
+            "idx=sys.argv.index('--resume'); assert sys.argv[idx:idx+3]==['--resume','source','--fork-session']; assert '--resume-session-at' not in sys.argv"
+        } else if fork.is_some() {
             "idx=sys.argv.index('--resume'); assert sys.argv[idx:idx+5]==['--resume','source','--resume-session-at','kept','--fork-session']"
         } else {
             "assert all(flag not in sys.argv for flag in ['--resume','--resume-session-at','--fork-session'])"
