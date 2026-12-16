@@ -202,7 +202,10 @@ async fn execute_denied_bridge_turns_do_not_offer_bash() {
             Some(&["Read", "Edit", "Write", "Glob", "Grep"].map(String::from)[..]),
             "consent={consent}"
         );
-        assert!(driver.disallowed.lock().unwrap()[0].is_empty());
+        assert_eq!(
+            driver.disallowed.lock().unwrap()[0],
+            vec!["Bash".to_string()]
+        );
         driver.release.notify_one();
     }
 }

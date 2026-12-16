@@ -295,7 +295,9 @@ impl TurnApproval {
 /// Claude Code へ渡す (`--tools` の一覧, `--disallowedTools` の一覧) を決める。
 /// `hide_bash` はデータポリシーで制限された turn (同意あり・なし) で立てる。この turn は読み取りの
 /// コマンドも含めて実行を許さないため、Bash を出すとモデルが拒否され続けて Write / Edit へ移らない。
-/// 一覧があれば Bash を外し、一覧がなければ Bash を使えない道具として渡す。許可方針そのものは変えない。
+/// 一覧からは Bash を外し、どちらの場合も Bash を使えない道具として渡す。一覧が Bash だけだと外した
+/// 結果が空になり、空の一覧は Claude Code の既定の道具 (Bash を含む) を意味するため、外すだけでは戻ってしまう。
+/// 許可方針そのものは変えない。
 /// 通常の読み取り専用 alias は読み取りのコマンド (`ls`、`git diff` など) を使えるので、対象にしない。
 pub fn claude_tool_selection(
     tools: Option<Vec<String>>,
@@ -304,13 +306,8 @@ pub fn claude_tool_selection(
     if !hide_bash {
         return (tools, Vec::new());
     }
-    match tools {
-        Some(list) => (
-            Some(list.into_iter().filter(|tool| tool != "Bash").collect()),
-            Vec::new(),
-        ),
-        None => (None, vec!["Bash".to_string()]),
-    }
+    let tools = tools.map(|list| list.into_iter().filter(|tool| tool != "Bash").collect());
+    (tools, vec!["Bash".to_string()])
 }
 
 /// alias が実行時に使う承認方式。preset がなければ旧経路のままにする。
