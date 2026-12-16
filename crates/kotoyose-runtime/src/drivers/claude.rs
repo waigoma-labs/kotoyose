@@ -51,13 +51,11 @@ impl ClaudeDriver {
             req.model.clone(),
         ];
         if resume && let Some(fork) = &req.fork_from {
-            args.extend([
-                "--resume".into(),
-                fork.session_id.clone(),
-                "--resume-session-at".into(),
-                fork.at.clone(),
-                "--fork-session".into(),
-            ]);
+            args.extend(["--resume".into(), fork.session_id.clone()]);
+            if let Some(at) = &fork.at {
+                args.extend(["--resume-session-at".into(), at.clone()]);
+            }
+            args.push("--fork-session".into());
         } else if resume && let Some(id) = &req.resume_session_id {
             args.extend(["--resume".into(), id.clone()]);
         }

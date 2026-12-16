@@ -8,7 +8,7 @@ import { mountHeaderMenu } from "./header-menu.js";
 import { confirmDialog } from "../../components/confirm.js";
 import { errorLine } from "../../components/states.js";
 import { runTargetLabel, executionsHref, handoffBlockedReason, handoffConsentOffered, replaceChatHash } from "./helpers.js";
-import { withHandoffConsent } from "./handoff-divider-model.js";
+import { nativeImportBanner, withHandoffConsent } from "./handoff-divider-model.js";
 import { formatBytes } from "./attachments.js";
 import { TURN_EVENTS_STATE } from "./session-events.js";
 import { buildWakeStatusDivider, renderHistoricalTurn } from "./timeline.js";
@@ -135,7 +135,8 @@ export function mountConversation(chat) {
       ? `Imported conversation — sending will fork context onto ${targetLabel(selected)}.`
       : `Run target changed (${targetLabel(previous, byConnection)} → ${targetLabel(selected, byConnection)}) — sending will fork context into a new conversation.`;
     const detail = el("span", { class: "small muted mono" }, "Checking handoff…");
-    chat.handoffBanner.replaceChildren(el("span", { class: "small" }, summary), detail);
+    const summaryNode = el("span", { class: "small" }, summary);
+    chat.handoffBanner.replaceChildren(summaryNode, detail);
     chat.handoffBanner.hidden = false;
     // A consent already given stays put while the preview runs; one not given waits for the preview to offer it.
     offerConsent(chat.trainingHandoffConsent ? {} : null);
@@ -148,6 +149,10 @@ export function mountConversation(chat) {
       if (blocked !== null) {
         chat.forkBlockedReason = blocked;
         detail.replaceChildren(errorLine(blocked));
+      } else if (nativeImportBanner(preview)) {
+        const native = nativeImportBanner(preview);
+        summaryNode.textContent = native.summary;
+        detail.textContent = native.detail;
       } else {
         detail.textContent = `${preview.handoff_turns_included}/${preview.handoff_turns_total} turns · ${formatBytes(preview.preview_bytes)}${preview.handoff_truncated ? " · truncated" : ""}${preview.file_planned ? " · transcript file planned" : ""}`;
       }

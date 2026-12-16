@@ -158,7 +158,7 @@ mod tests {
         std::fs::write(source.join("projects/p/sid.jsonl"), "x").unwrap();
         let fork = ForkFrom {
             session_id: "sid".into(),
-            at: "turn".into(),
+            at: Some("turn".into()),
         };
         let dest = ready(prepare(
             base.path(),
@@ -177,7 +177,7 @@ mod tests {
         // 保存済みセッションの無い分岐元でも、ディレクトリだけは用意する。
         let none = ForkFrom {
             session_id: "unknown".into(),
-            at: "turn".into(),
+            at: Some("turn".into()),
         };
         assert!(
             ready(prepare(
@@ -226,7 +226,7 @@ mod tests {
     fn the_fork_source_needs_a_recorded_owner() {
         let fork = ForkFrom {
             session_id: "sid".into(),
-            at: "turn".into(),
+            at: Some("turn".into()),
         };
         let mut record: kotoyose_storage::HandoffRecord =
             serde_json::from_value(serde_json::json!({
@@ -247,7 +247,7 @@ mod tests {
         // 記録した分岐と違う分岐は複製しない。
         let other = ForkFrom {
             session_id: "other".into(),
-            at: "turn".into(),
+            at: Some("turn".into()),
         };
         assert_eq!(fork_source(&record, &other), None);
     }
