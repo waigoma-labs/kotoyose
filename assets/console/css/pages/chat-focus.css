@@ -48,7 +48,10 @@
 /* The rows (top row, actions, search) are shared with the console view and live in chat.css. */
 
 /* Section headings are small and dim. */
-[data-chat-focus] .chat-project-group + .chat-project-group { margin-top: 0; }
+[data-chat-focus] .chat-project-group:not(:first-child) { margin-top: 12px; }
+[data-chat-focus] .chat-project-pinned + .chat-project-group { margin-top: 0; }
+[data-chat-focus] .chat-project-group > .chat-session-item { margin-left: 20px; }
+[data-chat-focus] .chat-project-title:has(.icon) + .chat-project-hint { padding-left: 0; }
 [data-chat-focus] .chat-project-head { padding: 16px 8px 4px 18px; gap: 2px; }
 [data-chat-focus] .chat-project-title,
 [data-chat-focus] .chat-project-pinned {
