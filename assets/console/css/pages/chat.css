@@ -1492,6 +1492,8 @@ details.chat-tool-row > .chat-tool-summary:hover {
   white-space: nowrap;
 }
 .chat-project-title:only-child { grid-row: 1; }
+/* Line the hint up with the name, past the folder icon. */
+.chat-project-title:has(.icon) + .chat-project-hint { padding-left: 20px; }
 .chat-project-tools { grid-column: 2; grid-row: 1; display: flex; align-items: center; }
 .chat-project-add,
 .chat-project-menu summary {
@@ -1514,7 +1516,13 @@ details.chat-tool-row > .chat-tool-summary:hover {
 .chat-project-menu[open] summary { background: var(--raised); color: var(--text); }
 .chat-project-menu summary::-webkit-details-marker { display: none; }
 .chat-project-pinned { padding: 8px 12px 4px; font-size: 11.5px; font-weight: 500; color: var(--text-3); border-bottom: 0; }
-.chat-project-group + .chat-project-group { margin-top: 4px; }
+.chat-project-group:not(:first-child) { margin-top: 16px; }
+.chat-project-pinned + .chat-project-group { margin-top: 0; }
+/* The gap separates the projects, so the last row needs no rule of its own. */
+.chat-project-group > .chat-session-item:last-child { border-bottom: 0; }
+/* Rows sit under their project's name so the nesting reads at a glance. */
+.chat-project-group > .chat-session-item { padding-left: 32px; }
+.chat-project-group > .chat-session-item[aria-current="true"] { padding-left: 30px; }
 .chat-project-menu { position: relative; }
 .chat-project-menu summary { list-style: none; }
 .chat-project-menu-items {
