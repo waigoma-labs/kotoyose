@@ -74,6 +74,24 @@ export function rewindDraft({ source, provider, runtime, turns, inherited = [] }
   };
 }
 
+/** A new, unsent conversation that keeps every turn of `source`: the rewind request without a cut. */
+export function forkDraft({ source, provider, runtime, turns, inherited = [] }) {
+  const kept = [...inherited, ...turns];
+  if (!source || !kept.length) return null;
+  return {
+    request: {
+      source_session: source,
+      source_provider: provider ?? undefined,
+      source_runtime_session_id: runtime ?? undefined,
+    },
+    text: "",
+    attachments: [],
+    attachmentsMissing: false,
+    kept,
+    divider: { kind: "rewind", cut_preview: null, turns_total: kept.length },
+  };
+}
+
 export function rewindFields(fields, draft) {
   return draft ? { ...fields, rewind: draft.request } : fields;
 }

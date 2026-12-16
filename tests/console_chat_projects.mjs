@@ -265,3 +265,82 @@ test("project_dialog_browse_needs_a_place_and_names_it", async (t) => {
   assert.equal(browse().disabled, false);
   assert.equal(browse().getAttribute("aria-label"), "Browse folders in host");
 });
+
+// The right-click menu of a conversation row.
+function rowMenu(main) {
+  const proto = Object.getPrototypeOf(main);
+  proto.getBoundingClientRect ??= () => ({ left: 0, right: 100, top: 0, bottom: 20, width: 100, height: 20 });
+  window.addEventListener ??= () => {};
+  window.removeEventListener ??= () => {};
+  document.documentElement.clientWidth ||= 1000;
+  document.documentElement.clientHeight ||= 800;
+  const row = (title) => main.all("a").find((a) => a.className.includes("chat-session-item") && a.textContent.includes(title));
+  const open = async (title) => {
+    await row(title).fire("contextmenu", { preventDefault() {}, clientX: 5, clientY: 5 });
+    return byClass(document.body, "div", "chat-session-menu");
+  };
+  const item = (label) => document.body.all("button").find((b) => b.textContent === label);
+  return { open, item };
+}
+
+test("row_menu_lists_the_conversation_actions_and_copies_the_id", async (t) => {
+  const main = await setup(t);
+  const { open, item } = rowMenu(main);
+  const menu = await open("Loose");
+  assert.deepEqual(menu.all("button").map((b) => b.textContent),
+    ["Open in new tab", "Rename", "Copy link", "Move to project", "Fork", "Copy conversation ID", "Delete"]);
+  assert.equal(menu.all("div").filter((node) => node.getAttribute("role") === "separator").length, 4);
+  let copied = null;
+  Object.defineProperty(globalThis, "navigator", { configurable: true, value: { clipboard: { writeText: async (text) => { copied = text; } } } });
+  t.after(() => { delete globalThis.navigator; });
+  await item("Copy conversation ID").click();
+  await flush();
+  assert.equal(copied, "loose");
+  assert.equal(byClass(document.body, "div", "chat-session-menu"), undefined);
+  assert.match(main.querySelector("aside").textContent, /Conversation ID copied/);
+});
+
+test("row_menu_renames_and_deletes_a_conversation_that_is_not_open", async (t) => {
+  const main = await setup(t);
+  const { open, item } = rowMenu(main);
+  const titles = [];
+  api.setSessionTitle = async (key, title) => { titles.push([key, title]); return { title }; };
+  const deleted = [];
+  api.deleteSession = async (key) => { deleted.push(key); };
+  await open("Loose");
+  await item("Rename").click();
+  const dialog = byClass(document.body, "form", "confirm-dialog");
+  dialog.querySelector("input").value = "  Renamed ";
+  await dialog.fire("submit", { preventDefault() {} });
+  await flush();
+  assert.deepEqual(titles, [["loose", "Renamed"]]);
+  await open("Loose");
+  await item("Delete").click();
+  await flush();
+  await document.body.all("button").find((b) => b.textContent === "Confirm delete").click();
+  await flush();
+  assert.deepEqual(deleted, ["loose"]);
+});
+
+test("row_menu_move_submenu_patches_the_project", async (t) => {
+  const main = await setup(t);
+  const { open, item } = rowMenu(main);
+  const patches = [];
+  api.putSessionSettings = async (patch) => { patches.push(patch); };
+  await open("Loose");
+  await item("Move to project").click();
+  assert.equal(item("Move to project").getAttribute("aria-expanded"), "true");
+  await item("Work").click();
+  await flush();
+  assert.deepEqual(patches, [{ conversation_key: "loose", project: "work" }]);
+});
+
+test("row_menu_fork_of_another_conversation_opens_it_and_asks_for_a_fork", async (t) => {
+  const main = await setup(t);
+  const { open, item } = rowMenu(main);
+  const { takeFork } = await import("../assets/console/js/pages/chat/fork-intent.js");
+  await open("Loose");
+  await item("Fork").click();
+  assert.equal(location.hash, "#/chat/loose");
+  assert.equal(takeFork("loose"), true);
+});

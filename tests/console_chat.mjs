@@ -471,4 +471,35 @@ test("rewind_ui_confirm_context_and_divider", async () => {
   turnStore._resetForTest();
 });
 
+test("fork_from_the_row_menu_keeps_every_turn_with_an_empty_composer", async () => {
+  resetChatMocks();
+  Object.getPrototypeOf(main).getBoundingClientRect ??= () => ({ left: 0, right: 100, top: 0, bottom: 20, width: 100, height: 20 });
+  window.addEventListener ??= () => {};
+  window.removeEventListener ??= () => {};
+  document.documentElement.clientWidth ||= 1000;
+  document.documentElement.clientHeight ||= 800;
+  api.sessions = async () => ({ items: [{ conversation_key: "chat:fork-src", title: "Fork Source" }] });
+  api.sessionDetail = async () => ({
+    title: "Fork Source",
+    turns: [
+      { id: 10, prompt: "First turn", response: "First answer", model: "local-claude" },
+      { id: 11, prompt: "Second turn", response: "Second answer", model: "local-claude" },
+    ],
+  });
+  const cleanup = await renderChat(main, { config, rest: ["chat:fork-src"] });
+  await flush();
+  const row = main.all("a").find((a) => a.className.includes("chat-session-item"));
+  await row.fire("contextmenu", { preventDefault() {}, clientX: 5, clientY: 5 });
+  await document.body.all("button").find((b) => b.textContent === "Fork").click();
+  await flush();
+  assert.equal(main.all("textarea")[0].value, "", "a fork starts with an empty composer");
+  assert.ok(main.all("div").find((n) => n.className === "chat-rewind-context").textContent.includes("Second turn"));
+  const divider = main.all("div").find((n) => n.className.includes("chat-handoff-divider--rewind"));
+  assert.ok(divider.all("span").some((n) => n.className === "chat-rewind-glyph" && n.textContent === "⑂"));
+  assert.ok(divider.textContent.includes("Forked") && divider.textContent.includes("2 turns kept"));
+  assert.ok(!divider.textContent.includes("Rewound"));
+  cleanup();
+  turnStore._resetForTest();
+});
+
 console.log("Console chat tests passed");

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { canRewind, rewindDraft, rewindFields, REWIND_CONFIRM } from "./rewind-model.js";
+import { canRewind, forkDraft, rewindDraft, rewindFields, REWIND_CONFIRM } from "./rewind-model.js";
 import { dividerModel } from "./handoff-divider-model.js";
 
 test("only prior user turns in idle conversations offer rewind", () => {
@@ -83,4 +83,18 @@ test("rewind restores the owner's text without notification blocks", () => {
   const draft = rewindDraft({ source: "original", turns: [turnWithNotice] }, turnWithNotice);
   assert.equal(draft.text, "Continue with step 2");
   assert.equal(draft.divider.cut_preview, "Continue with step 2");
+});
+
+test("fork keeps every turn, sends no cut and starts with an empty composer", () => {
+  const turns = [{ id: 1, prompt: "one" }, { id: 2, prompt: "two" }];
+  const draft = forkDraft({ source: "original", provider: "claude", runtime: "session", turns, inherited: [{ id: 0 }] });
+  assert.deepEqual(draft.request, { source_session: "original", source_provider: "claude", source_runtime_session_id: "session" });
+  assert.equal("before_interaction" in draft.request, false);
+  assert.deepEqual(draft.divider, { kind: "rewind", cut_preview: null, turns_total: 3 });
+  assert.equal(draft.kept.length, 3);
+  assert.equal(draft.text, "");
+  assert.deepEqual(draft.attachments, []);
+  assert.deepEqual(rewindFields({ model: "m" }, draft), { model: "m", rewind: draft.request });
+  assert.equal(forkDraft({ source: "original", turns: [] }), null);
+  assert.equal(forkDraft({ source: null, turns }), null);
 });

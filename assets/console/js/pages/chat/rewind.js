@@ -2,7 +2,7 @@ import { confirmDialog } from "../../components/confirm.js";
 import { el } from "../../core/dom.js";
 import { turnStore } from "./turn-store.js";
 import { replaceChatHash } from "./helpers.js";
-import { canRewind, rewindDraft, REWIND_CONFIRM_FILES, REWIND_CONFIRM_FORK, REWIND_CONFIRM_TITLE, REWIND_LABEL } from "./rewind-model.js";
+import { canRewind, forkDraft, rewindDraft, REWIND_CONFIRM_FILES, REWIND_CONFIRM_FORK, REWIND_CONFIRM_TITLE, REWIND_LABEL } from "./rewind-model.js";
 import { renderHistoricalTurn } from "./timeline.js";
 
 function rewindConfirmOptions(attachmentsMissing) {
@@ -20,6 +20,49 @@ function rewindConfirmOptions(attachmentsMissing) {
     cancelLabel: "Cancel",
     tone: "primary",
   };
+}
+
+/** Replaces the open conversation with a new, unsent one prepared from `draft` (rewind and fork share it). */
+export function startDraftConversation(chat, draft) {
+  chat.rewindDraft = draft;
+  chat.rewindContext = draft.kept;
+  chat.conversationKey = null;
+  chat.sourceProvider = null;
+  chat.sourceRuntimeSessionId = null;
+  chat.sessionTitle = null;
+  chat.sessionCustomTitle = null;
+  chat.turns = [];
+  chat.lastRunTarget = null;
+  chat.sessionLastModel = null;
+  chat.handoff = draft.divider;
+  chat.pendingHandoff = null;
+  chat.attachments = draft.attachments.slice();
+  chat.textarea.value = draft.text;
+  chat.sessionEvents?.setTurns([]);
+  chat.showDelegatedFrom(null);
+  turnStore.setOpenConversation(null);
+  chat.bindLiveTurn(null);
+  chat.resetSettingsBaseline();
+  chat.resetPanels?.();
+  chat.renderAttachments();
+  chat.updateHeader();
+  chat.renderTurns();
+  chat.renderSessionList?.();
+  chat.fitTextarea?.();
+  chat.syncSendButton();
+  replaceChatHash();
+  chat.textarea.focus();
+}
+
+/** Forks the open conversation: a new conversation that keeps all its turns. Returns false when there is nothing to fork. */
+export function forkConversation(chat) {
+  const draft = forkDraft({
+    source: chat.conversationKey, provider: chat.sourceProvider, runtime: chat.sourceRuntimeSessionId,
+    turns: chat.turns, inherited: chat.rewindContext,
+  });
+  if (!draft || chat.isStreaming()) return false;
+  startDraftConversation(chat, draft);
+  return true;
 }
 
 export function rewindButton(chat, turn) {
@@ -42,34 +85,7 @@ export function rewindButton(chat, turn) {
     if (!draft) return;
     if (!await confirmDialog(rewindConfirmOptions(draft.attachmentsMissing))) return;
     if (!chat.isAlive() || chat.conversationKey !== source || !canRewind(turn, options())) return;
-    chat.rewindDraft = draft;
-    chat.rewindContext = draft.kept;
-    chat.conversationKey = null;
-    chat.sourceProvider = null;
-    chat.sourceRuntimeSessionId = null;
-    chat.sessionTitle = null;
-    chat.sessionCustomTitle = null;
-    chat.turns = [];
-    chat.lastRunTarget = null;
-    chat.sessionLastModel = null;
-    chat.handoff = draft.divider;
-    chat.pendingHandoff = null;
-    chat.attachments = draft.attachments.slice();
-    chat.textarea.value = draft.text;
-    chat.sessionEvents?.setTurns([]);
-    chat.showDelegatedFrom(null);
-    turnStore.setOpenConversation(null);
-    chat.bindLiveTurn(null);
-    chat.resetSettingsBaseline();
-    chat.resetPanels?.();
-    chat.renderAttachments();
-    chat.updateHeader();
-    chat.renderTurns();
-    chat.renderSessionList?.();
-    chat.fitTextarea?.();
-    chat.syncSendButton();
-    replaceChatHash();
-    chat.textarea.focus();
+    startDraftConversation(chat, draft);
   });
   return button;
 }
