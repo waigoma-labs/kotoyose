@@ -78,5 +78,6 @@ test("the decided summary names the answers, masks secrets and says Skipped", ()
   const answers = { stack: ["Rust"], extras: ["Docs", "CI"], token: ["abc"] };
   assert.equal(decidedSummary(questions, "answer", answers), "Answered: Stack: Rust; Extras: Docs, CI; Token: ••••");
   assert.equal(decidedSummary(questions, "reject_once"), "Skipped");
-  assert.equal(decidedSummary(questions, "decided"), "Answered", "a replayed decision has no answers to show");
+  assert.equal(decidedSummary(questions, "decided"), "Decided", "an outcome that is not known stays neutral");
+  assert.equal(decidedSummary(questions, "answer"), "Answered", "an answer replayed without its text");
 });

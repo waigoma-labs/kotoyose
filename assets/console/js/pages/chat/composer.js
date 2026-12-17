@@ -112,12 +112,15 @@ function buildMessageInput(chat, addFiles) {
     for (const action of chat.messagesEl?.querySelectorAll(".chat-rewind-action") ?? []) {
       action.hidden = chat.isStreaming();
     }
-    const reason = chat.defaultAliasProblem || (validateSelection(chat.selection, chat.catalog)[0] ?? chat.approvalNote ?? "");
-    reasonLine.textContent = reason;
+    const reason = chat.defaultAliasProblem || (validateSelection(chat.selection, chat.catalog)[0] ?? "");
+    // The fallback note of the conversation it was made in is shown in the same tab, but it never blocks Send.
+    const note = chat.approvalNote?.key === chat.conversationKey ? chat.approvalNote.text : "";
+    const shown = reason || note;
+    reasonLine.textContent = shown;
     // An open picker is where the reason gets fixed, so the tab steps aside meanwhile.
-    reasonLine.hidden = Boolean(chat.loadingSelection || !reason || chat.selectionPopupOpen);
-    chat.sendNotice.setReason(reasonLine.hidden ? "" : reason);
-    reasonLine.title = reason;
+    reasonLine.hidden = Boolean(chat.loadingSelection || !shown || chat.selectionPopupOpen);
+    chat.sendNotice.setReason(reasonLine.hidden ? "" : shown);
+    reasonLine.title = shown;
     const action = chat.isStreaming?.() ? (chat.isStopping?.() ? "Stopping" : "Stop")
       : chat.shouldForkOnSend?.() ? "Fork & send" : "Send";
     sendBtn.setAttribute("aria-label", action);
@@ -250,7 +253,7 @@ export function mountComposer(chat) {
     chat.defaultAliasProblem = null;
     // A target that cannot run Auto puts the approval back; the reason line says so instead of Send failing with 422.
     const { selection, fellBack } = settleAutoApproval(chat.selection, picked, chat.catalog);
-    chat.approvalNote = fellBack ? `Auto approval is off: ${AUTO_UNSUPPORTED.toLowerCase()}` : null;
+    chat.approvalNote = fellBack ? { key: chat.conversationKey, text: `Auto approval is off: ${AUTO_UNSUPPORTED.toLowerCase()}` } : null;
     const saved = applySelection(selection);
     if (blocked) {
       chat.syncSelectionRow();

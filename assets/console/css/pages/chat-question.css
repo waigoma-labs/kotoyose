@@ -63,3 +63,10 @@
   color: var(--text-2);
   overflow-wrap: anywhere;
 }
+
+fieldset.chat-question-list {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+}

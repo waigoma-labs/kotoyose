@@ -89,6 +89,7 @@ export function answerBody(questions, states) {
 /** "Answered: <header>: <label>" for a decided card; "Skipped" when the questions were declined. */
 export function decidedSummary(questions, decision, answers) {
   if (decision === QUESTION_DECISION.SKIP) return "Skipped";
+  if (decision !== QUESTION_DECISION.ANSWER) return "Decided";
   if (!answers) return "Answered";
   const parts = questions.map((question) => {
     const values = answers?.[question.id] ?? [];

@@ -247,6 +247,10 @@ composerTest("auto_is_disabled_for_an_unsupported_connection_and_a_target_change
   await row("fast").fire("click");
   assert.equal(chip("approval").getAttribute("aria-label"), "Approval: Ask all", "falls back to the default preset");
   assert.match(reasonLine().textContent, /not supported by this connection/);
+  const ta = main.all("textarea")[0];
+  ta.value = "Go";
+  await ta.fire("input");
+  assert.equal(send().disabled, false, "the fallback note does not block Send");
   await chip("approval").fire("click");
   const auto = row("Auto");
   assert.ok(auto, "Auto stays listed");
