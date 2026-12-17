@@ -455,7 +455,14 @@ async fn catalog_lists_presets_effort_steps_and_matrix() {
         .collect();
     assert_eq!(
         json!(ids),
-        json!(["read-only", "ask-all", "edit-auto", "edit-auto-ask", "full"])
+        json!([
+            "read-only",
+            "ask-all",
+            "edit-auto",
+            "edit-auto-ask",
+            "auto",
+            "full"
+        ])
     );
     assert_eq!(body["presets"][0]["ceiling"], "read");
     assert_eq!(
@@ -556,6 +563,7 @@ async fn catalog_lists_explicit_efforts_toolsets_flat_aliases_and_pools() {
             "name": "flat", "form": "flat", "compose": null, "driver": "claude",
             "model": "original", "model_ref": "claude/original", "combo": null, "place": null, "placement": "local", "approval_preset": null, "description": null,
             "data_policy": "no_training", "uses_workspace": true, "workspace_consent": false,
+            "auto_mode": "native",
         })
     );
     assert_eq!(

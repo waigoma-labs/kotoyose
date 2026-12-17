@@ -168,3 +168,43 @@ async fn overlapping_approval_waits_count_once_and_exclude_gaps() {
     assert_eq!(c.await.unwrap(), ApprovalDecision::AllowOnce);
     assert_eq!(approvals.waiting_total(), Duration::from_millis(2500));
 }
+
+#[tokio::test]
+async fn question_requests_carry_answers_and_reject_session_grants() {
+    use kotoyose_domain::{ApprovalAnswer, ApprovalQuestion};
+    let registry = Arc::new(ApprovalRegistry::new(Duration::from_secs(2)));
+    let approvals = TurnApprovals::new(registry.clone(), "alice");
+    let question = ApprovalQuestion {
+        id: "q".into(),
+        question: "Which?".into(),
+        ..Default::default()
+    };
+    let (event, pending) = approvals
+        .request_questions("tool", "Question", vec![question.clone()])
+        .unwrap();
+    let TurnEvent::PermissionRequest {
+        request_id,
+        questions,
+        ..
+    } = event
+    else {
+        panic!("expected a permission request");
+    };
+    assert_eq!(questions, Some(vec![question.clone()]));
+    assert_eq!(registry.questions(&request_id), Some(vec![question]));
+    assert!(!registry.allows_session_grant(&request_id));
+    let answers = [("q".to_owned(), vec!["free text".to_owned()])].into();
+    assert!(registry.decide(
+        "alice",
+        &request_id,
+        ApprovalAnswer {
+            decision: ApprovalDecision::AllowOnce,
+            answers: Some(answers),
+        }
+    ));
+    let answer = pending.wait_answer().await.unwrap();
+    assert_eq!(answer.decision, ApprovalDecision::AllowOnce);
+    assert_eq!(answer.answers.unwrap()["q"], ["free text"]);
+    // 回答後は質問の登録も外れる。
+    assert_eq!(registry.questions(&request_id), None);
+}

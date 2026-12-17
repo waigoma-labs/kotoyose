@@ -106,6 +106,27 @@ async fn ask(
     Ok(Some(pending.wait().await?))
 }
 
+/// 質問をユーザーへ出し、回答を返す。承認チャネルがない・拒否・期限切れは None。
+/// 質問は preset の許可・拒否の対象外で、自動では回答しない。
+async fn ask_questions(
+    req: &TurnRequest,
+    tx: &mpsc::Sender<TurnEvent>,
+    id: &str,
+    title: &str,
+    questions: Vec<kotoyose_domain::ApprovalQuestion>,
+) -> Result<Option<kotoyose_domain::QuestionAnswers>, RuntimeError> {
+    let Some(approvals) = &req.approvals else {
+        return Ok(None);
+    };
+    let (event, pending) = approvals.request_questions(id, title, questions)?;
+    tx.send(event).await.map_err(|_| RuntimeError::Cancelled)?;
+    let answer = pending.wait_answer().await?;
+    Ok(match answer.decision {
+        ApprovalDecision::RejectOnce => None,
+        _ => answer.answers,
+    })
+}
+
 /// 旧 alias の種別単位の判定。上限ごとに自動で許可する種別を表で持つ。
 const LEGACY_AUTO_ALLOWED: [(Surface, &[&str]); 2] = [
     (Surface::Read, &["read", "search"]),

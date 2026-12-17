@@ -32,6 +32,12 @@ fn preset_table_matches_spec() {
             Write,
             [Allow, Allow, Ask, Ask],
         ),
+        (
+            Auto,
+            "Auto (provider reviews risky actions)",
+            Surface::Full,
+            [Allow, Ask, Ask, Ask],
+        ),
         (Full, "Allow everything", Surface::Full, [Allow; 4]),
     ];
     assert_eq!(DEFAULT_PRESET, EditAutoAsk);
@@ -46,7 +52,11 @@ fn preset_table_matches_spec() {
     );
     for row in PRESETS {
         assert_eq!(ApprovalPolicy::preset(row.id), row.policy);
-        assert_eq!(row.policy.has_ask(), matches!(row.id, EditAutoAsk | AskAll));
+        assert_eq!(
+            row.policy.has_ask(),
+            matches!(row.id, EditAutoAsk | AskAll | Auto)
+        );
+        assert_eq!(row.policy.provider_auto, row.id == Auto);
     }
 }
 
@@ -244,6 +254,7 @@ fn approval_enum_order_and_wire_values() {
         (PresetId::EditAuto, "edit-auto"),
         (PresetId::EditAutoAsk, "edit-auto-ask"),
         (PresetId::AskAll, "ask-all"),
+        (PresetId::Auto, "auto"),
         (PresetId::Full, "full"),
     ] {
         assert_eq!(serde_json::to_value(id).unwrap(), name);
@@ -260,4 +271,118 @@ fn tool_class_names_round_trip_and_match_serde() {
     // 旧実装が種別名を保存していた値などは、許可として復元しない。
     assert_eq!(ToolClass::from_name("write"), None);
     assert_eq!(ToolClass::from_name(""), None);
+}
+
+#[test]
+fn auto_preset_is_gated_like_full_and_never_loosens_restricted_turns() {
+    let mut client = ClientPolicy {
+        max_surface: Surface::Full,
+        ..Default::default()
+    };
+    assert!(!preset_allowed(&client, PresetId::Auto));
+    client.allow_full = true;
+    assert!(preset_allowed(&client, PresetId::Auto));
+    client.allow_full = false;
+    client.max_surface = Surface::Write;
+    assert!(!preset_allowed(&client, PresetId::Auto));
+
+    let alias = Alias {
+        approval_preset: Some(PresetId::Auto),
+        ..Default::default()
+    };
+    assert!(alias_approval(&alias).provider_auto());
+    // 制限された turn は読み取り専用のまま、provider の自動レビューにも任せない。
+    let restricted = restricted_approval(&alias);
+    assert!(!restricted.provider_auto());
+    assert_eq!(
+        restricted,
+        TurnApproval::Policy(ApprovalPolicy::preset(PresetId::ReadOnly))
+    );
+    // 同意あり turn は Write 上限と execute / other の拒否を保ち、自動レビューを外す。
+    let TurnApproval::Policy(consented) = consented_approval(&alias) else {
+        panic!("a preset alias stays a policy");
+    };
+    assert!(!consented.provider_auto);
+    assert_eq!(consented.ceiling, Surface::Write);
+    assert_eq!(consented.rule(ToolClass::Execute), Rule::Deny);
+    assert_eq!(consented.rule(ToolClass::Other), Rule::Deny);
+    // provider の自動レビューは、持たない上限より寛容として扱う。
+    assert!(!ApprovalPolicy::preset(PresetId::Auto).within(ApprovalPolicy::preset(PresetId::Full)));
+    assert!(
+        ApprovalPolicy::preset(PresetId::AskAll).within(ApprovalPolicy::preset(PresetId::Auto))
+    );
+}
+
+#[test]
+fn auto_mode_support_by_driver() {
+    assert_eq!(AutoMode::of(Driver::Claude, false), AutoMode::Native);
+    assert_eq!(AutoMode::of(Driver::Codex, false), AutoMode::Native);
+    assert_eq!(AutoMode::of(Driver::Openai, true), AutoMode::Unsupported);
+    assert_eq!(AutoMode::of(Driver::Acp, false), AutoMode::Unsupported);
+    assert_eq!(AutoMode::of(Driver::Acp, true), AutoMode::Native);
+}
+
+fn question(id: &str, options: &[&str], multi: bool, other: bool) -> ApprovalQuestion {
+    ApprovalQuestion {
+        id: id.into(),
+        question: format!("{id}?"),
+        options: options
+            .iter()
+            .map(|label| QuestionOption {
+                label: (*label).into(),
+                description: String::new(),
+            })
+            .collect(),
+        multi_select: multi,
+        allow_other: other,
+        ..Default::default()
+    }
+}
+
+#[test]
+fn answers_are_validated_against_the_questions() {
+    let questions = [
+        question("a", &["x", "y"], false, false),
+        question("b", &["p", "q"], true, true),
+    ];
+    let answers = |pairs: &[(&str, &[&str])]| -> QuestionAnswers {
+        pairs
+            .iter()
+            .map(|(id, values)| {
+                (
+                    (*id).to_owned(),
+                    values.iter().map(|v| (*v).to_owned()).collect(),
+                )
+            })
+            .collect()
+    };
+    assert!(validate_answers(&questions, &answers(&[("a", &["x"]), ("b", &["p", "q"])])).is_ok());
+    // 自由記述は許す質問だけ。
+    assert!(
+        validate_answers(
+            &questions,
+            &answers(&[("a", &["x"]), ("b", &["free text"])])
+        )
+        .is_ok()
+    );
+    for bad in [
+        answers(&[("a", &["x"])]),
+        answers(&[("a", &["z"]), ("b", &["p"])]),
+        answers(&[("a", &["x", "y"]), ("b", &["p"])]),
+        answers(&[("a", &["x"]), ("b", &[])]),
+        answers(&[("a", &["x"]), ("b", &["p"]), ("c", &["p"])]),
+    ] {
+        assert!(validate_answers(&questions, &bad).is_err(), "{bad:?}");
+    }
+    let long = "x".repeat(ANSWER_TEXT_MAX_CHARS + 1);
+    assert!(
+        validate_answers(
+            &questions,
+            &answers(&[("a", &["x"]), ("b", &[long.as_str()])])
+        )
+        .is_err()
+    );
+    // 選択肢のない質問は自由記述になる。
+    let free = [question("t", &[], false, false)];
+    assert!(validate_answers(&free, &answers(&[("t", &["anything"])])).is_ok());
 }

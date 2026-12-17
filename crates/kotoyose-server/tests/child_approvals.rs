@@ -484,3 +484,72 @@ async fn data_policy_restricted_legacy_alias_stays_read_auto() {
         assert!(requests[0].cwd.is_none() && requests[0].mcps.is_empty());
     }
 }
+
+fn question_frame(stream: u64, request_id: &str) -> Frame {
+    Frame {
+        stream,
+        kind: "permission_request".into(),
+        payload: json!({"type":"permission_request","request_id":request_id,
+            "tool_call_id":"tool","title":"AskUserQuestion","tool_kind":"other",
+            "questions":[{"id":"Which?","question":"Which?","options":[{"label":"A"},{"label":"B"}]}]}),
+    }
+}
+
+/// 質問は preset が Allow / Deny でも自動で答えず、ユーザーへ出す。回答は広告した Child にだけ載せる。
+async fn answered_question(features: &[&str]) -> Frame {
+    let hub = Arc::new(ChildHub::default());
+    let (tx, mut rx) = mpsc::channel(16);
+    hub.register_child_with_info(
+        "child",
+        tx,
+        Some(serde_json::from_value(json!({"features": features})).expect("hello info")),
+    );
+    let registry = Arc::new(kotoyose_runtime::ApprovalRegistry::new(WAIT));
+    let approvals = Arc::new(TurnApprovals::new(registry.clone(), "owner"));
+    let mut events = pump(
+        hub.dispatch_turn_with_approvals(
+            "child",
+            start_request(),
+            Some(approvals),
+            policy_of(PresetId::Full),
+        )
+        .await
+        .unwrap(),
+    );
+    let stream = rx.recv().await.unwrap().stream;
+    hub.handle_incoming_frame("child", question_frame(stream, "q1"))
+        .await
+        .unwrap();
+    let Some(TurnEvent::PermissionRequest {
+        request_id,
+        questions: Some(questions),
+        ..
+    }) = tokio::time::timeout(WAIT, events.recv()).await.unwrap()
+    else {
+        panic!("expected the question to reach the user");
+    };
+    assert_eq!(questions[0].id, "Which?");
+    assert!(registry.decide(
+        "owner",
+        &request_id,
+        kotoyose_domain::ApprovalAnswer {
+            decision: ApprovalDecision::AllowOnce,
+            answers: Some([("Which?".to_owned(), vec!["B".to_owned()])].into()),
+        }
+    ));
+    reply(&mut rx).await
+}
+
+#[tokio::test]
+async fn child_question_answers_ride_the_frame_when_the_child_advertises_them() {
+    let frame = answered_question(&[kotoyose_protocol::QUESTION_ANSWERS_FEATURE]).await;
+    assert_eq!(frame.payload["decision"], "allow_once");
+    assert_eq!(frame.payload["answers"], json!({"Which?": ["B"]}));
+}
+
+#[tokio::test]
+async fn an_old_child_still_gets_a_plain_decision_for_a_question() {
+    let frame = answered_question(&[]).await;
+    assert_eq!(frame.payload["decision"], "allow_once");
+    assert!(frame.payload.get("answers").is_none());
+}

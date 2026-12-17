@@ -522,7 +522,7 @@ impl ChildHub {
             name: name.into(),
             stream,
         };
-        let (outbox, relay) = {
+        let (outbox, relay, answers_ok) = {
             let children = self.children.lock().expect("children");
             let child = children
                 .get(name)
@@ -562,7 +562,12 @@ impl ChildHub {
                     .extra
                     .insert("delegation".into(), serde_json::to_value(relay)?);
             }
-            (child.outbox.clone(), binding)
+            let answers_ok = child.info.as_ref().is_some_and(|info| {
+                info.features
+                    .iter()
+                    .any(|f| f == kotoyose_protocol::QUESTION_ANSWERS_FEATURE)
+            });
+            (child.outbox.clone(), binding, answers_ok)
         };
         outbox
             .send(Frame {
@@ -577,21 +582,40 @@ impl ChildHub {
             let _relay = relay;
             while let Some(event) = rx.recv().await {
                 let done = matches!(event, TurnEvent::Done {..} | TurnEvent::Error {..});
-                if let TurnEvent::PermissionRequest { request_id, tool_call_id, title, tool_kind } = &event {
-                    let decision = match crate::child_relay::plan(approval, approvals.as_deref(), tool_kind) {
-                        RelayStep::Answer(decision) => decision,
-                        RelayStep::Surface(class) => {
-                            let decision = match crate::child_relay::surface(approvals.as_deref(), tool_call_id, title, tool_kind) {
-                                Some((local_event, pending)) => {
-                                    yield local_event;
-                                    pending.wait().await.unwrap_or(ApprovalDecision::RejectOnce)
+                if let TurnEvent::PermissionRequest { request_id, tool_call_id, title, tool_kind, questions } = &event {
+                    let mut answers = None;
+                    let decision = match questions {
+                        // 質問は preset で自動回答せず、常にユーザーへ出す。
+                        Some(questions) => match crate::child_relay::surface_questions(approvals.as_deref(), tool_call_id, title, questions.clone()) {
+                            Some((local_event, pending)) => {
+                                yield local_event;
+                                match pending.wait_answer().await {
+                                    Ok(answer) => {
+                                        answers = answer.answers.filter(|_| answers_ok);
+                                        answer.decision
+                                    }
+                                    Err(_) => ApprovalDecision::RejectOnce,
                                 }
-                                None => ApprovalDecision::RejectOnce,
-                            };
-                            crate::child_relay::child_decision(class, approvals.as_deref(), decision)
-                        }
+                            }
+                            None => ApprovalDecision::RejectOnce,
+                        },
+                        None => match crate::child_relay::plan(approval, approvals.as_deref(), tool_kind) {
+                            RelayStep::Answer(decision) => decision,
+                            RelayStep::Surface(class) => {
+                                let decision = match crate::child_relay::surface(approvals.as_deref(), tool_call_id, title, tool_kind) {
+                                    Some((local_event, pending)) => {
+                                        yield local_event;
+                                        pending.wait().await.unwrap_or(ApprovalDecision::RejectOnce)
+                                    }
+                                    None => ApprovalDecision::RejectOnce,
+                                };
+                                crate::child_relay::child_decision(class, approvals.as_deref(), decision)
+                            }
+                        },
                     };
-                    if guard.hub.send(&guard.name, Frame { stream, kind: "permission_response".into(), payload: serde_json::json!({"request_id":request_id,"decision":decision}) }).await.is_err() { break; }
+                    let mut payload = serde_json::json!({"request_id":request_id,"decision":decision});
+                    if let Some(answers) = answers { payload["answers"] = serde_json::json!(answers); }
+                    if guard.hub.send(&guard.name, Frame { stream, kind: "permission_response".into(), payload }).await.is_err() { break; }
                 } else { yield event; }
                 if done { break; }
             }

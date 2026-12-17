@@ -1,5 +1,7 @@
 use crate::RuntimeError;
-use kotoyose_domain::{ApprovalDecision, TurnEvent, approval::ToolClass};
+use kotoyose_domain::{
+    ApprovalAnswer, ApprovalDecision, ApprovalQuestion, TurnEvent, approval::ToolClass,
+};
 use std::{
     collections::{BTreeSet, HashMap, HashSet},
     sync::{Arc, Mutex},
@@ -10,7 +12,7 @@ use tokio::{
     time::Instant,
 };
 
-type Pending = HashMap<String, HashMap<String, oneshot::Sender<ApprovalDecision>>>;
+type Pending = HashMap<String, HashMap<String, oneshot::Sender<ApprovalAnswer>>>;
 #[derive(Default)]
 struct WaitClock {
     timing: Mutex<WaitTiming>,
@@ -54,6 +56,8 @@ pub struct ApprovalRegistry {
     pending: Mutex<Pending>,
     /// セッション許可を受け付けない要求の id。旧 alias の turn が登録する。
     one_shot_only: Mutex<HashSet<String>>,
+    /// 質問を伴う要求の質問。回答の検証と再表示に使う。
+    questions: Mutex<HashMap<String, Vec<ApprovalQuestion>>>,
     timeout: Duration,
 }
 impl Default for ApprovalRegistry {
@@ -67,6 +71,7 @@ impl ApprovalRegistry {
         Self {
             pending: Mutex::new(HashMap::new()),
             one_shot_only: Mutex::new(HashSet::new()),
+            questions: Mutex::new(HashMap::new()),
             timeout,
         }
     }
@@ -93,14 +98,33 @@ impl ApprovalRegistry {
             .contains(request_id)
     }
 
+    /// 質問を伴う未回答の要求の質問を返す。通常の承認や回答済みの要求は None。
+    pub fn questions(&self, request_id: &str) -> Option<Vec<ApprovalQuestion>> {
+        self.questions
+            .lock()
+            .expect("approval questions")
+            .get(request_id)
+            .cloned()
+    }
+
     /// 所有 principal と一致する未回答の要求に一度だけ回答する。
-    pub fn decide(&self, principal: &str, request_id: &str, decision: ApprovalDecision) -> bool {
+    pub fn decide(
+        &self,
+        principal: &str,
+        request_id: &str,
+        decision: impl Into<ApprovalAnswer>,
+    ) -> bool {
+        let decision = decision.into();
         let mut map = self.pending.lock().expect("approval mutex");
         let sender = map.get_mut(principal).and_then(|p| p.remove(request_id));
         if sender.is_some() {
             self.one_shot_only
                 .lock()
                 .expect("approval one-shot set")
+                .remove(request_id);
+            self.questions
+                .lock()
+                .expect("approval questions")
                 .remove(request_id);
         }
         if map.get(principal).is_some_and(HashMap::is_empty) {
@@ -114,6 +138,7 @@ impl ApprovalRegistry {
         clock: Arc<WaitClock>,
         timeout: Duration,
         session_grants: bool,
+        questions: Option<Vec<ApprovalQuestion>>,
     ) -> Result<PendingApproval, RuntimeError> {
         let mut map = self.pending.lock().expect("approval mutex");
         let requests = map.entry(principal.into()).or_default();
@@ -128,6 +153,12 @@ impl ApprovalRegistry {
                 .lock()
                 .expect("approval one-shot set")
                 .insert(id.clone());
+        }
+        if let Some(questions) = questions {
+            self.questions
+                .lock()
+                .expect("approval questions")
+                .insert(id.clone(), questions);
         }
         Ok(PendingApproval {
             registry: self.clone(),
@@ -146,15 +177,20 @@ pub struct PendingApproval {
     registry: Arc<ApprovalRegistry>,
     principal: String,
     pub id: String,
-    rx: Option<oneshot::Receiver<ApprovalDecision>>,
+    rx: Option<oneshot::Receiver<ApprovalAnswer>>,
 }
 impl PendingApproval {
     /// 回答を待つ。期限切れは当該要求だけを RejectOnce とし、登録を解除する。
-    pub async fn wait(mut self) -> Result<ApprovalDecision, RuntimeError> {
+    pub async fn wait(self) -> Result<ApprovalDecision, RuntimeError> {
+        Ok(self.wait_answer().await?.decision)
+    }
+
+    /// 回答 (質問への回答を含む) を待つ。期限切れは RejectOnce。
+    pub async fn wait_answer(mut self) -> Result<ApprovalAnswer, RuntimeError> {
         let _waiting = self.clock.enter();
         match tokio::time::timeout(self.timeout, self.rx.take().expect("receiver")).await {
             Ok(result) => result.map_err(|_| RuntimeError::Cancelled),
-            Err(_) => Ok(ApprovalDecision::RejectOnce),
+            Err(_) => Ok(ApprovalDecision::RejectOnce.into()),
         }
     }
 }
@@ -254,11 +290,33 @@ impl TurnApprovals {
         title: &str,
         kind: &str,
     ) -> Result<(TurnEvent, PendingApproval), RuntimeError> {
+        self.request_with(tool_call_id, title, kind, None)
+    }
+
+    /// 質問への回答を求める要求を登録する。セッション許可の対象にならない。
+    pub fn request_questions(
+        &self,
+        tool_call_id: &str,
+        title: &str,
+        questions: Vec<ApprovalQuestion>,
+    ) -> Result<(TurnEvent, PendingApproval), RuntimeError> {
+        self.request_with(tool_call_id, title, "other", Some(questions))
+    }
+
+    fn request_with(
+        &self,
+        tool_call_id: &str,
+        title: &str,
+        kind: &str,
+        questions: Option<Vec<ApprovalQuestion>>,
+    ) -> Result<(TurnEvent, PendingApproval), RuntimeError> {
+        let asks = questions.is_some();
         let pending = self.registry.register(
             &self.principal,
             self.clock.clone(),
             self.timeout,
-            self.session_grants,
+            self.session_grants && !asks,
+            questions.clone(),
         )?;
         Ok((
             TurnEvent::PermissionRequest {
@@ -266,6 +324,7 @@ impl TurnApprovals {
                 tool_call_id: tool_call_id.into(),
                 title: title.into(),
                 tool_kind: kind.into(),
+                questions,
             },
             pending,
         ))

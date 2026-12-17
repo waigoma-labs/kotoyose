@@ -14,7 +14,7 @@ use axum::{
     http::{HeaderMap, StatusCode, request::Parts},
     response::Response,
 };
-use kotoyose_domain::{ApprovalDecision, ClientPolicy, approval::ToolClass};
+use kotoyose_domain::{ApprovalAnswer, ApprovalDecision, ClientPolicy, approval::ToolClass};
 use kotoyose_protocol::ChatCompletionRequest;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -148,6 +148,7 @@ pub(super) async fn prepare(
         }
         None => candidates(&config, &body.model)?,
     };
+    reject_unsupported_auto(&state, &config, &names)?;
     // 保存済みのセッション許可は管理 API の turn だけが受け取る。
     let requested_approval = body
         .selection
@@ -187,9 +188,76 @@ pub(super) async fn prepare(
         handoff_attempt: Default::default(),
     })
 }
+/// 承認 API が受け取る回答の種類。`answer` は質問への回答で、内部では 1 回限りの許可として扱う。
+#[derive(Deserialize, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+enum DecisionKind {
+    AllowOnce,
+    AllowForSession,
+    RejectOnce,
+    Answer,
+}
+
+/// `auto` の承認プリセットは、provider 自身の自動モードを持つ driver でだけ動く。
+fn reject_unsupported_auto(
+    state: &AppState,
+    config: &kotoyose_domain::ConfigV2,
+    names: &[String],
+) -> Result<(), AppError> {
+    use kotoyose_domain::approval::{AutoMode, PresetId};
+    for name in names {
+        let Some(alias) = config.aliases.get(name) else {
+            continue;
+        };
+        if alias.approval_preset != Some(PresetId::Auto) {
+            continue;
+        }
+        let Some(connection) = config.connections.get(&alias.connection) else {
+            continue;
+        };
+        let discovered = state.model_listing.agents.auto_mode(&alias.connection);
+        if AutoMode::of(connection.driver, discovered) == AutoMode::Unsupported {
+            return Err(AppError::new(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "the auto approval preset is not supported by this model's driver",
+            ));
+        }
+    }
+    Ok(())
+}
+
 #[derive(Deserialize)]
 pub struct DecisionBody {
-    decision: ApprovalDecision,
+    decision: DecisionKind,
+    /// 質問ごとの回答 (質問 id → 選んだ選択肢または入力文)。`decision: "answer"` のとき必須。
+    #[serde(default)]
+    answers: Option<kotoyose_domain::QuestionAnswers>,
+}
+
+/// 本文を内部の回答へ変換する。質問を伴う要求には回答の検証を課し、通常の承認には `answer` を許さない。
+fn to_answer(state: &AppState, id: &str, body: &DecisionBody) -> Result<ApprovalAnswer, AppError> {
+    let invalid = |message: String| AppError::new(StatusCode::UNPROCESSABLE_ENTITY, message);
+    let questions = state.approvals.questions(id);
+    match (body.decision, questions) {
+        (DecisionKind::RejectOnce, _) => Ok(ApprovalDecision::RejectOnce.into()),
+        (DecisionKind::Answer, Some(questions)) => {
+            let answers = body
+                .answers
+                .clone()
+                .ok_or_else(|| invalid("answers are required for a question".into()))?;
+            kotoyose_domain::validate_answers(&questions, &answers).map_err(invalid)?;
+            Ok(ApprovalAnswer {
+                decision: ApprovalDecision::AllowOnce,
+                answers: Some(answers),
+            })
+        }
+        (DecisionKind::Answer, None) => Err(invalid("this request does not take answers".into())),
+        (_, Some(_)) => Err(invalid(
+            "a question must be answered with decision \"answer\" or declined".into(),
+        )),
+        (DecisionKind::AllowOnce, None) => Ok(ApprovalDecision::AllowOnce.into()),
+        (DecisionKind::AllowForSession, None) => Ok(ApprovalDecision::AllowForSession.into()),
+    }
 }
 pub async fn client_approval(
     principal: ApiKeyPrincipal,
@@ -198,13 +266,14 @@ pub async fn client_approval(
     Json(body): Json<DecisionBody>,
 ) -> Result<Json<Value>, AppError> {
     // セッション許可は Console (admin) 専用。API 経路の承認は 1 回限りに保つ。
-    if body.decision == ApprovalDecision::AllowForSession {
+    if body.decision == DecisionKind::AllowForSession {
         return Err(AppError::new(
             StatusCode::UNPROCESSABLE_ENTITY,
             "allow_for_session is not available for API keys",
         ));
     }
-    decide(&state, &principal.key.name, &id, body.decision)
+    let answer = to_answer(&state, &id, &body)?;
+    decide(&state, &principal.key.name, &id, answer)
 }
 pub async fn admin_approval(
     _admin: RequireAdmin,
@@ -215,8 +284,8 @@ pub async fn admin_approval(
 ) -> Result<Json<Value>, AppError> {
     require_admin_csrf(&parts)?;
     // 旧 alias の turn はセッション許可の対象外。分類単位の許可を持たない。
-    if body.decision == ApprovalDecision::AllowForSession
-        && !state.approvals.allows_session_grant(&id)
+    let answer = to_answer(&state, &id, &body)?;
+    if body.decision == DecisionKind::AllowForSession && !state.approvals.allows_session_grant(&id)
     {
         return Err(AppError::new(
             StatusCode::UNPROCESSABLE_ENTITY,
@@ -230,10 +299,10 @@ pub async fn admin_approval(
         .get(&id)
         .cloned()
         .unwrap_or_else(|| crate::ADMIN_OWNER.into());
-    if body.decision == ApprovalDecision::AllowForSession {
+    if body.decision == DecisionKind::AllowForSession {
         remember_session_grant(&state, &owner, &id).await?;
     }
-    decide(&state, &owner, &id, body.decision)
+    decide(&state, &owner, &id, answer)
 }
 /// 許可する分類を、要求を持つ実行中ターンの会話へ保存する。保存先は要求 ID から引いた会話だけで、
 /// 実行中のターンが見つからない要求 (接続連動の実行など) はそのターンの間だけの許可になる。
@@ -252,9 +321,9 @@ fn decide(
     state: &AppState,
     owner: &str,
     id: &str,
-    decision: ApprovalDecision,
+    answer: ApprovalAnswer,
 ) -> Result<Json<Value>, AppError> {
-    if state.approvals.decide(owner, id, decision) {
+    if state.approvals.decide(owner, id, answer) {
         state
             .approval_owners
             .lock()
