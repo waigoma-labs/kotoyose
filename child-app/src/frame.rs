@@ -9,7 +9,9 @@ use serde_json::{Value, json, value::RawValue};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
 pub const MAX_RECORD: usize = 1024 * 1024;
+#[cfg(test)]
 pub const MAX_SKILL_TURN_RECORD: usize = 2 * MAX_RECORD;
+pub const MAX_TURN_RECORD: usize = kotoyose_protocol::MAX_TURN_RECORD;
 pub const MAX_STREAM: u32 = 1_000_000_000;
 pub const IPC: u64 = 1;
 
@@ -48,7 +50,7 @@ pub struct Frame {
 impl Frame {
     pub fn parse(body: String) -> Result<Self> {
         ensure!(
-            (1..=handoff::MAX_WRITE_RECORD).contains(&body.len()),
+            (1..=handoff::MAX_WRITE_RECORD.max(MAX_TURN_RECORD)).contains(&body.len()),
             "invalid frame length"
         );
         let incoming: Incoming<'_> = serde_json::from_str(&body)?;
@@ -61,13 +63,7 @@ impl Frame {
                 incoming.kind == handoff::WRITE
                     || (body.len() <= kotoyose_protocol::delegation_relay::MAX_RELAY_RECORD
                         && kotoyose_protocol::delegation_relay::carries_body(&incoming.kind))
-                    || (body.len() <= MAX_SKILL_TURN_RECORD
-                        && incoming.kind == "turn"
-                        && incoming.payload.is_some_and(|raw| {
-                            serde_json::from_str::<Value>(raw.get()).is_ok_and(|payload| {
-                                payload.get("skill_folders").is_some_and(Value::is_array)
-                            })
-                        })),
+                    || (body.len() <= MAX_TURN_RECORD && incoming.kind == "turn"),
                 "invalid frame length"
             );
         }
@@ -296,15 +292,11 @@ mod tests {
         let frame = Frame::try_new(1, "turn", payload.clone()).unwrap();
         assert!(frame.body.len() > MAX_RECORD);
         assert!(Frame::try_new(1, "delta", payload).is_err());
-        assert!(Frame::try_new(1, "turn", json!({"text": "x".repeat(MAX_RECORD)})).is_err());
-        assert!(
-            Frame::try_new(
-                1,
-                "turn",
-                json!({"skill_folders": ["x".repeat(MAX_SKILL_TURN_RECORD)]})
-            )
-            .is_err()
-        );
+        // 画像付きの turn は 1 MiB を超えてよいが、MAX_TURN_RECORD までで、他の kind は従来どおり。
+        let big = Frame::try_new(1, "turn", json!({"text": "x".repeat(3 * MAX_RECORD)})).unwrap();
+        assert!(big.body.len() > MAX_SKILL_TURN_RECORD);
+        assert!(Frame::try_new(1, "delta", json!({"text": "x".repeat(MAX_RECORD)})).is_err());
+        assert!(Frame::try_new(1, "turn", json!({"text": "x".repeat(MAX_TURN_RECORD)})).is_err());
 
         let mut record = Vec::new();
         write_record(&mut record, &frame.body).await.unwrap();

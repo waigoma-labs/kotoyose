@@ -63,6 +63,7 @@ pub(crate) fn features(platform: &str, app_update: bool) -> Vec<&'static str> {
         "local-llm/1",
         kotoyose_protocol::SKILL_FOLDERS_FEATURE,
         kotoyose_protocol::SKILL_CACHE_FEATURE,
+        kotoyose_protocol::TURN_LARGE_FEATURE,
         kotoyose_protocol::FOLDERS_FEATURE,
         kotoyose_protocol::WORKTREE_FEATURE,
         kotoyose_protocol::HOME_FOLDERS_FEATURE,
