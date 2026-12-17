@@ -374,10 +374,10 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .with_state(state)
 }
 
-/// 上限を 1 バイト超えた本文もハンドラーまで通し、Anthropic 形式の 413 を返せるようにする。
 /// チャット API の本文上限。base64 の画像 (1 枚 20 MiB まで、最大 20 枚) を載せるため 64 MiB とする。
 const CHAT_BODY_LIMIT: usize = 64 * 1024 * 1024;
 
+/// 上限を 1 バイト超えた本文もハンドラーまで通し、Anthropic 形式の 413 を返せるようにする。
 fn bridge_body_limit() -> DefaultBodyLimit {
     DefaultBodyLimit::max(crate::claude_bridge::MAX_BODY + 1)
 }

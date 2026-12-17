@@ -522,7 +522,7 @@ impl ChildHub {
             name: name.into(),
             stream,
         };
-        let (outbox, relay) = {
+        let (outbox, relay, large_turns) = {
             let children = self.children.lock().expect("children");
             let child = children
                 .get(name)
@@ -562,13 +562,32 @@ impl ChildHub {
                     .extra
                     .insert("delegation".into(), serde_json::to_value(relay)?);
             }
-            (child.outbox.clone(), binding)
+            let large_turns = child.info.as_ref().is_some_and(|info| {
+                info.features
+                    .iter()
+                    .any(|f| f == kotoyose_protocol::TURN_LARGE_FEATURE)
+            });
+            (child.outbox.clone(), binding, large_turns)
         };
+        let payload = serde_json::to_value(request)?;
+        if !large_turns {
+            // 旧 Child の reader は上限を超えるとリンクごと切るので、その turn だけ失敗させる。
+            let old_limit = if payload.get("skill_folders").is_some_and(|v| v.is_array()) {
+                kotoyose_protocol::MAX_SKILL_TURN_RECORD
+            } else {
+                kotoyose_protocol::MAX_RECORD
+            };
+            if serde_json::to_vec(&payload)?.len() + 256 > old_limit {
+                return Err(RuntimeError::ProtocolError(
+                    "This Child is too old for large attachments; update it".into(),
+                ));
+            }
+        }
         outbox
             .send(Frame {
                 stream,
                 kind: "turn".into(),
-                payload: serde_json::to_value(request)?,
+                payload,
             })
             .await
             .map_err(|_| RuntimeError::Cancelled)?;
