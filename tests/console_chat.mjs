@@ -16,6 +16,7 @@ const { api } = await load("core/api.js");
 const { el } = await load("core/dom.js");
 const { renderChat } = await load("pages/chat/index.js");
 const { turnStore } = await load("pages/chat/turn-store.js");
+const { saveDraft, loadDraft, _resetForTest: resetDrafts } = await load("pages/chat/draft-store.js");
 
 const flush = () => new Promise((r) => setImmediate(r));
 const main = el("main");
@@ -523,3 +524,61 @@ test("fork_flag_in_the_route_forks_after_load_and_leaves_the_address", async () 
 });
 
 console.log("Console chat tests passed");
+
+test("sending_a_rewind_draft_keeps_the_new_chat_draft", async () => {
+  resetChatMocks();
+  turnStore._resetForTest();
+  resetDrafts();
+  saveDraft("new:", { text: "keep me" });
+  api.sessionDetail = async () => ({
+    title: "Rewind Source",
+    turns: [
+      { id: 10, prompt: "First turn", response: "First answer", model: "local-claude" },
+      { id: 11, prompt: "Second turn", response: "Second answer", model: "local-claude" },
+    ],
+  });
+  const cleanup = await renderChat(main, { config, rest: ["chat:rewind-src"] });
+  await flush();
+  const rewind = main.all("button").filter((b) => b.className.includes("chat-rewind-action"))[1];
+  const confirming = rewind.fire("click");
+  await flush();
+  const dialog = () => document.body.all("div").find((n) => n.attributes.role === "alertdialog");
+  await dialog().fire("keydown", { key: "Enter", bubbles: true, preventDefault() {}, stopPropagation() {} });
+  await confirming;
+  await flush();
+  assert.equal(main.all("textarea")[0].value, "Second turn");
+  await main.all("form").at(-1).fire("submit", { preventDefault() {} });
+  await flush();
+  assert.equal(loadDraft("new:")?.text, "keep me");
+  cleanup();
+  turnStore._resetForTest();
+  resetDrafts();
+});
+
+test("fork_and_send_keeps_the_new_chat_draft", async () => {
+  resetChatMocks();
+  turnStore._resetForTest();
+  resetDrafts();
+  saveDraft("new:", { text: "keep me" });
+  api.sessionDetail = async () => ({
+    title: "Imported Session", custom_title: null,
+    turns: [{ id: 7, prompt: "Old question", response: "Old answer", model: "local-claude" }],
+  });
+  api.handoffTail = async () => ({ tail: "Old context" });
+  api.handoffPreview = async () => ({
+    handoff_summary: "Old context", handoff_turns_included: 1, handoff_turns_total: 1,
+    preview_bytes: 512, handoff_truncated: false, policy_blocked_reason: null,
+  });
+  const cleanup = await renderChat(main, { config, rest: ["import:claude:abc", "claude", "abc"] });
+  await flush();
+  assert.ok(main.all("button").find((b) => b.getAttribute("aria-label") === "Fork & send"));
+  const ta = main.all("textarea")[0];
+  ta.value = "Continue this";
+  await ta.fire("input");
+  await main.all("form").at(-1).fire("submit", { preventDefault() {} });
+  await flush();
+  assert.equal(loadDraft("new:")?.text, "keep me");
+  cleanup();
+  turnStore._resetForTest();
+  resetDrafts();
+});
