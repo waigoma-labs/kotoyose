@@ -1256,7 +1256,7 @@ composerTest("the message box grows with its text up to 40% of the window and re
   globalThis.innerHeight = 1000;
   try {
     const ta = main.all("textarea")[0];
-    assert.equal(ta.getAttribute("rows"), "2");
+    assert.equal(ta.getAttribute("rows"), "1");
     ta.value = "one\ntwo\nthree";
     ta.scrollHeight = 150;
     await ta.fire("input");
