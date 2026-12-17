@@ -1,12 +1,12 @@
 import {
   activeDraftKey, clearDraft, isEmptyDraft, loadDraft, sameSelection, saveDraft, setActiveDraftKey,
 } from "./draft-store.js";
-import { connectionsAt, SELECTION_MODE, validateSelection } from "./selection/selection-model.js";
+import { TURN_STATUS, isLiveTurnStatus, turnStore } from "./turn-store.js";
+import { connectionsAt, validateSelection } from "./selection/selection-model.js";
 
 /** 保存済みの選択が今のカタログでまだ使えるか。使えない項目は既定へ戻す。 */
 export function validDraftSelection(saved, fallback, catalog) {
   if (!saved) return fallback;
-  if (saved.mode === SELECTION_MODE.ALIAS && !catalog?.aliases?.some((alias) => alias.name === saved.alias)) return fallback;
   if (validateSelection(saved, catalog).length) return { ...fallback, project: saved.project ?? fallback.project };
   const keepsConnection = !saved.connection || connectionsAt(catalog, saved.model, saved.place).some(({ name }) => name === saved.connection);
   return keepsConnection ? saved : { ...saved, connection: null };
@@ -28,6 +28,10 @@ export function mountDraft(chat) {
   };
 
   chat.clearDraft = () => clearDraft(chat.draftKey);
+  // 送信直前の下書き。新規チャットでなければ null。
+  chat.snapshotDraft = () => (isNewChat() ? {
+    key: chat.draftKey, text: chat.textarea.value, attachments: chat.attachments.slice(), selection: chat.selection,
+  } : null);
 
   // 下書きがあればそれで画面を埋める。なければ false。
   chat.restoreDraft = (key) => {
@@ -39,8 +43,10 @@ export function mountDraft(chat) {
     chat.selection = !draft.selection || sameSelection(draft.selection, baseline)
       ? chat.selection
       : validDraftSelection(draft.selection, chat.selection, chat.catalog);
-    chat.attachments = draft.attachments;
-    chat.textarea.value = draft.text;
+    chat.defaultAliasProblem = null;
+    // 読み込み中に打った文字や添付は上書きしない。
+    if (!chat.attachments.length) chat.attachments = draft.attachments;
+    if (!chat.textarea.value) chat.textarea.value = draft.text;
     return true;
   };
 
@@ -50,4 +56,21 @@ export function mountDraft(chat) {
     chat.syncSelectionRow();
     chat.syncSendButton();
   };
+}
+
+/**
+ * 送信した下書きを、サーバーが受理した時点で消す。受理前に失敗したら元へ戻す。
+ * 戻した下書きは、次に新規チャットを開いたときに復元される。
+ */
+export function watchSentDraft(snapshot, conversationKey) {
+  let unsubscribe = () => {};
+  const settled = (record) => {
+    const accepted = Boolean(record?.turnId) || (record && !isLiveTurnStatus(record.status));
+    if (!accepted) return;
+    if (record.status === TURN_STATUS.FAILED && !record.turnId) saveDraft(snapshot.key, snapshot);
+    else clearDraft(snapshot.key);
+    unsubscribe();
+  };
+  unsubscribe = turnStore.subscribe(conversationKey, settled);
+  settled(turnStore.get(conversationKey));
 }
