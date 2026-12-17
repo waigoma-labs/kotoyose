@@ -1,4 +1,5 @@
-// User message view: the text, attached image thumbnails (click opens the lightbox) and chips for attached files.
+// User message view: small image thumbnails above the bubble (click opens the lightbox), then the bubble with
+// chips for attached files and the text.
 // `parts` comes from message-attachments.js `userMessageParts` (pure).
 
 import { el } from "../../core/dom.js";
@@ -17,8 +18,8 @@ function thumbnail(image) {
 export function buildUserMessage({ text, images = [], files = [] }, { fallbackText = null } = {}) {
   const shownText = text || (images.length || files.length ? "" : fallbackText);
   return el("article", { class: "chat-msg chat-msg--user" },
+    images.length ? el("div", { class: "chat-msg-thumbs" }, images.map(thumbnail)) : null,
     el("div", { class: "chat-msg-bubble" },
-      images.length ? el("div", { class: "chat-msg-thumbs" }, images.map(thumbnail)) : null,
       files.length ? el("div", { class: "chips chat-msg-attachments" }, files.map((name) => el("span", { class: "chip" }, name))) : null,
       shownText ? el("div", { class: "chat-msg-text" }, shownText) : null));
 }

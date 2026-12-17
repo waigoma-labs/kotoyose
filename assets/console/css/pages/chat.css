@@ -314,24 +314,30 @@
 .chat-msg-thumbs {
   display: flex;
   flex-wrap: wrap;
+  justify-content: flex-end;
   gap: 6px;
-  margin-bottom: 6px;
+}
+
+/* Thumbnails sit above the bubble like attachments; the bubble keeps its own width under them. */
+.chat-msg--user > .chat-msg-thumbs,
+.chat-msg--user > .chat-msg-bubble {
+  align-self: flex-end;
 }
 
 .chat-msg-thumb {
   padding: 0;
-  border: 0;
-  background: none;
+  border: 1px solid var(--hairline-soft);
+  background: var(--raised);
   border-radius: 8px;
   line-height: 0;
+  overflow: hidden;
   cursor: zoom-in;
 }
 
 .chat-msg-thumb-img {
   display: block;
-  max-width: 100%;
-  max-height: 160px;
-  border-radius: 8px;
+  max-width: 200px;
+  max-height: 112px;
   object-fit: cover;
 }
 
