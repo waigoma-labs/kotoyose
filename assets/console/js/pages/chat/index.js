@@ -19,6 +19,7 @@ import { forkConversation } from "./rewind.js";
 import { mountSidebar } from "./sidebar.js";
 import { mountComposer } from "./composer.js";
 import { mountConversation } from "./conversation.js";
+import { activeDraftKey, draftKey, loadDraft } from "./draft-store.js";
 import { createSessionEventsStore } from "./session-events.js";
 import { mountStatusBar } from "./status-bar.js";
 import { mountStream } from "./stream.js";
@@ -291,6 +292,8 @@ export async function renderChat(main, { config, rest, query = null }) {
     if (initialRoute.conversationKey) return;
     chat.selection = chat.newChatSelection();
     chat.loadingSelection = false;
+    const key = loadDraft(activeDraftKey()) ? activeDraftKey() : draftKey(null);
+    if (chat.restoreDraft?.(key)) chat.syncDraftView();
     chat.syncSelectionRow();
     chat.renderAttachments();
     chat.renderWelcome();
@@ -479,6 +482,7 @@ export async function renderChat(main, { config, rest, query = null }) {
     agentsSync.cleanup();
     sidePane.cleanup();
     sidebar.cleanup();
+    chat.saveDraft?.();
     chat.conversationCleanup?.();
     chat.closeSelectionPopup?.();
     chat.streamCleanup?.();
