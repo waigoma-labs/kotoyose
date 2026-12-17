@@ -5,8 +5,8 @@
 import { dot } from "../../components/badge.js";
 import { el } from "../../core/dom.js";
 import {
-  ANSWER_TEXT_MAX, QUESTION_DECISION, allAnswered, answerBody, decidedSummary, emptyAnswerState, questionsOf,
-  setOtherText, toggleOption, toggleOther,
+  ANSWER_TEXT_MAX, QUESTION_DECISION, allAnswered, answerBody, decidedSummary, emptyAnswerState, isAnswered,
+  questionsOf, setOtherText, toggleOption, toggleOther,
 } from "./question-card-model.js";
 
 let cardSeq = 0;
@@ -64,11 +64,61 @@ function questionBlock(question, groupName, getState, setState, onChange) {
     onChange();
   });
 
-  return el("div", { class: "chat-question-item" },
+  return el("div", { class: "chat-question-item", role: "group", "aria-label": question.header || question.question },
     question.header ? el("span", { class: "chat-question-header small muted" }, question.header) : null,
     el("p", { class: "chat-question-prompt" }, question.question),
     rows.length ? el("div", { class: "chat-question-options", role: question.multi ? "group" : "radiogroup", "aria-label": question.question }, rows) : null,
     rows.length && !otherInput ? null : text);
+}
+
+/**
+ * Several questions show one at a time: a step per question (✓ once answered) and Back / Next, so the card does not
+ * grow down the page. Every answer is kept while moving between steps; Submit still needs all of them.
+ */
+function buildPager(questions, blocks, getStates) {
+  let current = 0;
+  let busy = false;
+  const back = el("button", { type: "button", class: "btn btn-sm" }, "Back");
+  const next = el("button", { type: "button", class: "btn btn-sm" }, "Next");
+  const count = el("span", { class: "chat-question-count small muted", "aria-live": "polite" });
+  const steps = questions.map((question, index) => {
+    const mark = el("span", { class: "chat-question-step-mark", "aria-hidden": "true" }, "✓");
+    const step = el("button", { type: "button", class: "chat-question-step", role: "tab" },
+      mark, el("span", { class: "chat-question-step-label" }, question.header || `Question ${index + 1}`));
+    step.addEventListener("click", () => show(index));
+    return { step, mark };
+  });
+
+  function sync() {
+    const states = getStates();
+    blocks.forEach((block, index) => { block.hidden = index !== current; });
+    steps.forEach(({ step, mark }, index) => {
+      const answered = isAnswered(questions[index], states[questions[index].id]);
+      step.classList.toggle("is-current", index === current);
+      step.classList.toggle("is-answered", answered);
+      step.setAttribute("aria-selected", index === current ? "true" : "false");
+      step.setAttribute("aria-label", `${questions[index].header || `Question ${index + 1}`}${answered ? " (answered)" : ""}`);
+      step.disabled = busy;
+      mark.hidden = !answered;
+    });
+    back.disabled = busy || current === 0;
+    next.disabled = busy;
+    next.hidden = current === questions.length - 1;
+    count.textContent = `${current + 1} / ${questions.length}`;
+  }
+  function show(index) {
+    current = Math.max(0, Math.min(questions.length - 1, index));
+    sync();
+  }
+  back.addEventListener("click", () => show(current - 1));
+  next.addEventListener("click", () => show(current + 1));
+  sync();
+  return {
+    steps: el("div", { class: "chat-question-steps", role: "tablist", "aria-label": "Questions" }, steps.map((s) => s.step)),
+    nav: el("div", { class: "chat-question-nav" }, back, count, next),
+    sync,
+    setBusy(value) { busy = value; sync(); },
+  };
 }
 
 /**
@@ -89,15 +139,17 @@ export function buildQuestionCard(ev, onDecide) {
     question, `chat-question-${seq}-${question.id}`,
     () => states[question.id], (next) => { states[question.id] = next; }, syncSubmit));
   const list = el("fieldset", { class: "chat-question-list" }, blocks);
-  const actions = el("div", { class: "chat-approval-actions" }, buttons, status);
+  const pager = questions.length > 1 ? buildPager(questions, blocks, () => states) : null;
+  const actions = el("div", { class: "chat-approval-actions" }, pager?.nav, buttons, status);
   const card = el("div", { class: "chat-approval chat-question", role: "region", "aria-label": "Question from the agent" },
-    el("div", { class: "chat-approval-head" }, headChip),
+    el("div", { class: "chat-approval-head" }, headChip, pager?.steps),
     list,
     actions);
 
   let submitting = false;
   function syncSubmit() {
     submit.disabled = submitting || !allAnswered(questions, states);
+    pager?.sync();
   }
 
   let decided = false;
@@ -118,6 +170,7 @@ export function buildQuestionCard(ev, onDecide) {
     submitting = true;
     list.disabled = true;
     for (const button of buttons) button.disabled = true;
+    pager?.setBusy(true);
     status.className = "small muted";
     status.textContent = "Submitting…";
     try {
@@ -127,6 +180,7 @@ export function buildQuestionCard(ev, onDecide) {
       submitting = false;
       list.disabled = false;
       skip.disabled = false;
+      pager?.setBusy(false);
       syncSubmit();
       status.className = "error";
       status.textContent = err.message;

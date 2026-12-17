@@ -127,3 +127,57 @@ fieldset.chat-question-list {
   padding: 0;
   min-width: 0;
 }
+
+/* Several questions: one step per question, one question shown at a time. */
+.chat-question-steps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+
+.chat-question-step {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 10px;
+  border: 1px solid var(--hairline);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text-2);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.chat-question-step:hover:not(:disabled) { background: var(--raised); color: var(--text); }
+
+.chat-question-step.is-current {
+  border-color: rgba(63, 185, 166, 0.55);
+  background: var(--tag-1-bg);
+  color: var(--text);
+}
+
+.chat-question-step-mark {
+  color: var(--accent);
+  font-weight: 700;
+}
+
+.chat-question-step:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.chat-question-step:disabled { cursor: default; }
+
+/* The step already names the question, so the small header above the prompt would repeat it. */
+.chat-question:has(.chat-question-steps) .chat-question-header { display: none; }
+
+.chat-question-nav {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-inline-end: auto;
+}
+
+.chat-question-count { font-variant-numeric: tabular-nums; }

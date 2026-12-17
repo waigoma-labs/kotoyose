@@ -110,3 +110,36 @@ test("an unknown outcome shows a neutral Decided, not Answered", () => {
   assert.ok(!card.textContent.includes("Answered"));
   assert.ok(card.classList.contains("is-decided"));
 });
+
+test("several questions show one at a time with steps, Back and Next, and keep every answer", async () => {
+  const calls = [];
+  const card = buildQuestionCard(request(), async (...args) => { calls.push(args); });
+  const items = card.all("div").filter((node) => node.className.includes("chat-question-item"));
+  const steps = card.all("button").filter((node) => node.className.includes("chat-question-step"));
+  assert.equal(items.length, 2);
+  assert.deepEqual(items.map((node) => node.hidden), [false, true], "only the first question shows");
+  assert.equal(steps.length, 2);
+  assert.equal(button(card, "Back").disabled, true);
+  assert.ok(card.textContent.includes("1 / 2"));
+
+  const [rust, , , , token] = card.all("input");
+  await choose(rust);
+  assert.ok(steps[0].classList.contains("is-answered"), "an answered step is marked");
+  await button(card, "Next").fire("click");
+  assert.deepEqual(items.map((node) => node.hidden), [true, false]);
+  assert.equal(button(card, "Next").hidden, true, "Next hides on the last question");
+  assert.equal(button(card, "Submit").disabled, true, "Submit still waits for every answer");
+  await type(token, "abc");
+  await steps[0].fire("click");
+  assert.deepEqual(items.map((node) => node.hidden), [false, true], "a step jumps to its question");
+  assert.equal(rust.checked, true, "answers stay while moving");
+  await button(card, "Submit").fire("click");
+  assert.deepEqual(calls, [["req-1", "answer", { stack: ["Rust"], token: ["abc"] }]]);
+});
+
+test("a single question shows no steps or Back / Next", () => {
+  const card = buildQuestionCard(request({ questions: [request().questions[0]] }), async () => {});
+  assert.equal(card.all("button").some((node) => node.className.includes("chat-question-step")), false);
+  assert.equal(button(card, "Next"), undefined);
+  assert.equal(button(card, "Back"), undefined);
+});
