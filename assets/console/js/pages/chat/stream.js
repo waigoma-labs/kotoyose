@@ -189,7 +189,9 @@ function createTurnView(chat, conversationKey, record) {
         const card = buildPendingCard(approval,
           (id, decision, answers) => turnStore.decideApproval(conversationKey, id, decision, answers));
         this.renderedApprovals.set(approval.request_id, card);
-        approvalsWrap.append(card);
+        // The card stays where the request arrived; later output goes below it. A request known only from the
+        // pending list (no frame seen) goes under the turn.
+        (segmentView.approvalSlot(approval.request_id) ?? approvalsWrap).append(card);
       }
 
       if (live) this.wasLive = true;

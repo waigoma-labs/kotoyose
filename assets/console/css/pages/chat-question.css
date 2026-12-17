@@ -206,3 +206,5 @@ fieldset.chat-question-list {
   padding-inline: 6px;
   line-height: 0;
 }
+
+.chat-segment--approval:empty { display: none; }

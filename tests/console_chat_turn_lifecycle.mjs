@@ -590,7 +590,11 @@ test("reopen_awaiting_approval_replay_no_notifications_preserves_status_and_card
     assert.equal(turnStore.get("chat:reopen-aw").status, "awaiting_approval");
     assert.equal(main.all("button").filter((b) => b.textContent === "Allow once").length, 1);
     assert.equal(main.all("button").filter((b) => b.textContent === "Reject once").length, 1);
-    assert.ok(main.textContent.includes("Part A Part B"));
+    // Each card stays where its request arrived: Part A, the old (decided) card, Part B, the live card.
+    const flow = main.textContent;
+    assert.ok(flow.indexOf("Part A") < flow.indexOf("Old read"), "the old card follows Part A");
+    assert.ok(flow.indexOf("Old read") < flow.indexOf("Part B"), "Part B goes below the old card");
+    assert.ok(flow.indexOf("Part B") < flow.indexOf("Live deploy"), "the live card follows Part B");
     cleanup();
   } finally {
     document.hidden = false;

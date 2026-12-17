@@ -1,7 +1,7 @@
 // Pure builder that arranges one assistant turn into chronological segments (no DOM).
 //
-// A segment is `{ type: "text", text }`, `{ type: "thinking", text }` or `{ type: "tools", ids, events }`, kept in
-// arrival order. Consecutive items of one type coalesce; any other type closes the current segment. The live reducer
+// A segment is `{ type: "text", text }`, `{ type: "thinking", text }`, `{ type: "tools", ids, events }` or
+// `{ type: "approval", requestId }` (where a live approval or question card sits), kept in arrival order. Consecutive items of one type coalesce; any other type closes the current segment. The live reducer
 // feeds the builder frame by frame, and history replays persisted `TurnEvent` rows through `buildSegments`, so both
 // produce the same list. `record.text` / `record.events` stay the flat views the metrics and Trajectory read.
 
@@ -18,11 +18,12 @@ export const SEGMENT_TYPE = Object.freeze({
   TEXT: "text",
   THINKING: "thinking",
   TOOLS: "tools",
+  APPROVAL: "approval",
 });
 
 /** Empty builder: `items` is the ordered segment list, `owners` maps a tool id to the tools segment holding it. */
 export function createSegmentBuilder() {
-  return { items: [], owners: new Map() };
+  return { items: [], owners: new Map(), approvals: new Set() };
 }
 
 function lastSegment(builder) {
@@ -75,6 +76,16 @@ function appendSegmentToolEvent(builder, raw, id) {
     builder.owners.set(id, segment);
   }
   segment.events.push(raw);
+}
+
+/**
+ * Mark where a live permission request (approval or question) arrived, so its card stays at that point and later
+ * output goes below it. Each request id is placed once.
+ */
+export function appendSegmentApproval(builder, requestId) {
+  if (!requestId || builder.approvals?.has(requestId)) return;
+  builder.approvals?.add(requestId);
+  builder.items.push({ type: SEGMENT_TYPE.APPROVAL, requestId });
 }
 
 /**

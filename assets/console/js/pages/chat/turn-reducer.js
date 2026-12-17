@@ -9,7 +9,7 @@ import {
   appendConversationText,
   trajectoryRowCategory,
 } from "./tool-event.js";
-import { appendSegmentText, applySegmentEvent, createSegmentBuilder } from "./segments.js";
+import { appendSegmentApproval, appendSegmentText, applySegmentEvent, createSegmentBuilder } from "./segments.js";
 
 /** Precedence for deriving `resolvedModel`: header > first differing chunk > turns list. */
 const RESOLVED_MODEL_PRIORITY = Object.freeze({
@@ -285,6 +285,7 @@ function applyKotoyoseEvent(entry, parsed, frameSeq, effects) {
     case "permission_request":
       recordEventLog(entry, parsed, frameSeq);
       record.insightsVersion += 1;
+      appendSegmentApproval(record.segments, parsed.request_id);
       applyPermissionRequest(entry, parsed, frameSeq, effects);
       return;
     default:
