@@ -31,6 +31,8 @@ struct Entry {
     models: Option<Vec<DiscoveredModel>>,
     /// 直近の試行の結果。
     result: Result<(), ListError>,
+    /// 最後に取れた探索で、agent が `auto` の承認モードを提示した。
+    auto_mode: bool,
 }
 
 impl Entry {
@@ -52,6 +54,15 @@ pub(crate) struct AgentListing {
 }
 
 impl AgentListing {
+    /// 接続の agent が `auto` の承認モードを提示したか。未探索・失敗は false。
+    pub(crate) fn auto_mode(&self, connection: &str) -> bool {
+        self.entries
+            .lock()
+            .expect("agent listing")
+            .get(connection)
+            .is_some_and(|entry| entry.auto_mode)
+    }
+
     /// 取得済みの model を provider ごとに合流する。
     pub(crate) fn discovered(&self) -> DiscoveredModels {
         let entries = self.entries.lock().expect("agent listing");
@@ -163,7 +174,7 @@ async fn discover(
     state: &AppState,
     connection: &Connection,
     name: &str,
-) -> Result<Vec<DiscoveredModel>, ListError> {
+) -> Result<(Vec<DiscoveredModel>, bool), ListError> {
     let isolated = connection.on == Placement::Isolated;
     let result = if let Some(driver) = state.drivers.get(name) {
         driver.discover(isolated).await
@@ -177,7 +188,7 @@ async fn discover(
             .await
     };
     match result {
-        Ok(catalog) => Ok(to_discovered(&catalog)),
+        Ok(catalog) => Ok((to_discovered(&catalog), catalog.auto_mode)),
         Err(error) => {
             tracing::debug!(connection = %name, kind = ?classify(&error), "agent model discovery failed");
             Err(classify(&error))
@@ -197,8 +208,13 @@ async fn run(state: &AppState, name: &str, connection: &Connection) {
             _ => None,
         };
         let models = match &result {
-            Ok(models) => Some(models.clone()),
+            Ok((models, _)) => Some(models.clone()),
             Err(_) => kept,
+        };
+        let auto_mode = match (&result, entries.get(name)) {
+            (Ok((_, auto)), _) => *auto,
+            (Err(_), Some(old)) if old.fingerprint == print => old.auto_mode,
+            _ => false,
         };
         entries.insert(
             name.to_owned(),
@@ -208,6 +224,7 @@ async fn run(state: &AppState, name: &str, connection: &Connection) {
                 provider: provider_key(connection).to_owned(),
                 models,
                 result: result.map(|_| ()),
+                auto_mode,
             },
         );
     }

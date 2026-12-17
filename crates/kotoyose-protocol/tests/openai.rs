@@ -111,6 +111,7 @@ fn projects_every_turn_event_into_sse() {
             tool_call_id: "call-1".into(),
             title: "Allow read".into(),
             tool_kind: "function".into(),
+            questions: None,
         },
         TurnEvent::SubagentProgress {
             mode: None,
@@ -387,4 +388,44 @@ fn handoff_consent_is_opt_in_and_never_set_by_delegation() {
             approval: None,
         });
     assert!(!composed.allow_training_handoff);
+}
+
+#[test]
+fn question_requests_carry_questions_and_answer_options() {
+    let event = TurnEvent::PermissionRequest {
+        request_id: "req-q".into(),
+        tool_call_id: "call-q".into(),
+        title: "Question".into(),
+        tool_kind: "other".into(),
+        questions: Some(vec![kotoyose_domain::ApprovalQuestion {
+            id: "q1".into(),
+            header: "Pick".into(),
+            question: "Which?".into(),
+            options: vec![kotoyose_domain::QuestionOption {
+                label: "A".into(),
+                description: "first".into(),
+            }],
+            multi_select: true,
+            allow_other: true,
+            is_secret: false,
+        }]),
+    };
+    let sse = turn_event_to_sse("chatcmpl-1", 1_700_000_000, "m", &event).unwrap();
+    let body = data_json(&sse);
+    assert_eq!(body["kind"], "permission_request");
+    assert_eq!(body["options"], json!(["answer", "reject_once"]));
+    assert_eq!(body["questions"][0]["id"], "q1");
+    assert_eq!(body["questions"][0]["options"][0]["label"], "A");
+    assert_eq!(body["questions"][0]["multi_select"], true);
+    // 質問のない要求の形は変わらない。
+    let plain = TurnEvent::PermissionRequest {
+        request_id: "r".into(),
+        tool_call_id: "c".into(),
+        title: "t".into(),
+        tool_kind: "execute".into(),
+        questions: None,
+    };
+    let plain = data_json(&turn_event_to_sse("c", 1, "m", &plain).unwrap());
+    assert!(plain.get("questions").is_none());
+    assert_eq!(plain["options"], json!(["allow_once", "reject_once"]));
 }

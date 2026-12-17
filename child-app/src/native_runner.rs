@@ -69,6 +69,7 @@ pub(crate) fn features(platform: &str, app_update: bool) -> Vec<&'static str> {
         kotoyose_protocol::HOME_FOLDERS_FEATURE,
         kotoyose_protocol::handoff::FEATURE,
         kotoyose_protocol::rewind::FEATURE,
+        kotoyose_protocol::QUESTION_ANSWERS_FEATURE,
     ];
     if platform == "windows-x64" {
         features.push("provider-data-unrestricted/1");
@@ -141,8 +142,9 @@ pub(crate) async fn serve(
                 }
                 if kind == "permission_response" {
                     if let Ok(payload) = frame.payload()
-                        && let (Some(request), Ok(decision)) = (payload["request_id"].as_str(), serde_json::from_value(payload["decision"].clone())) {
-                        registry.decide(&format!("{fingerprint}:{id}"), request, decision);
+                        && let (Some(request), Ok(decision)) = (payload["request_id"].as_str(), serde_json::from_value::<kotoyose_domain::ApprovalDecision>(payload["decision"].clone())) {
+                        let answers = serde_json::from_value(payload["answers"].clone()).ok();
+                        registry.decide(&format!("{fingerprint}:{id}"), request, kotoyose_domain::ApprovalAnswer { decision, answers });
                     }
                     continue;
                 }

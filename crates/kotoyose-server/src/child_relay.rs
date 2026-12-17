@@ -53,6 +53,18 @@ pub(crate) fn child_decision(
     }
 }
 
+/// 質問を承認 registry へ登録する。質問は preset で自動回答せず、常にユーザーへ出す。
+pub(crate) fn surface_questions(
+    approvals: Option<&TurnApprovals>,
+    tool_call_id: &str,
+    title: &str,
+    questions: Vec<kotoyose_domain::ApprovalQuestion>,
+) -> Option<(TurnEvent, PendingApproval)> {
+    approvals?
+        .request_questions(tool_call_id, title, questions)
+        .ok()
+}
+
 /// 要求を承認 registry へ登録し、配信するイベントと回答の待機ハンドルを返す。
 /// 承認チャネルが無い、または登録できないときは None で、呼び出し側は拒否として扱う。
 pub(crate) fn surface(

@@ -30,6 +30,8 @@ pub struct AgentCatalog {
     pub thought_levels: Vec<AgentChoice>,
     /// `base-level` 形式から読み取った base ごとの thought level。空なら共通の一覧を使う。
     pub model_thought_levels: std::collections::BTreeMap<String, Vec<AgentChoice>>,
+    /// agent が `auto` の承認モードを提示した。
+    pub auto_mode: bool,
 }
 
 impl AgentCatalog {
@@ -91,6 +93,7 @@ impl AgentCatalog {
         for levels in model_thought_levels.values_mut() {
             levels.sort_by_key(|l| thought_levels.iter().position(|t| t.id == l.id));
         }
+        let auto_mode = super::acp::advertises_auto_mode(result);
         Self {
             models: all
                 .into_iter()
@@ -98,6 +101,7 @@ impl AgentCatalog {
                 .collect(),
             thought_levels,
             model_thought_levels,
+            auto_mode,
         }
     }
 }
