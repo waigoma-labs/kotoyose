@@ -1,4 +1,4 @@
-// 新規チャットの下書きを、画面を離れても残すためのメモリ上の置き場。
+// チャットの下書き (新規チャットと既存の会話) を、画面を離れても残すためのメモリ上の置き場。
 // 画像は base64 で大きいので sessionStorage には載せず、このタブの間だけ保持する。
 
 const PLAIN_KEY = "new:";
@@ -8,6 +8,11 @@ let activeKey = PLAIN_KEY;
 /** 下書きの鍵。プロジェクトごとに別の下書きを持つ。 */
 export function draftKey(project) {
   return PLAIN_KEY + (project || "");
+}
+
+/** 既存の会話の下書きの鍵。会話ごとに別の下書きを持つ。 */
+export function conversationDraftKey(conversationKey) {
+  return "conv:" + conversationKey;
 }
 
 /** 新規チャット画面を開き直したときに戻る下書きの鍵。 */
