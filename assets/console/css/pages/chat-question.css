@@ -181,3 +181,8 @@ fieldset.chat-question-list {
 }
 
 .chat-question-count { font-variant-numeric: tabular-nums; }
+
+.chat-question-page {
+  padding-inline: 6px;
+  line-height: 0;
+}

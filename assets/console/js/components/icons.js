@@ -15,6 +15,8 @@ const SHAPES = {
   more: [["path", { d: "M5.5 12h.01M12 12h.01M18.5 12h.01" }]],
   plus: [["path", { d: "M12 5v14M5 12h14" }]],
   "chevron-down": [["path", { d: "M6 9.5l6 6 6-6" }]],
+  "chevron-left": [["path", { d: "M14.5 6l-6 6 6 6" }]],
+  "chevron-right": [["path", { d: "M9.5 6l6 6-6 6" }]],
   "arrow-up": [["path", { d: "M12 19V5M6 11l6-6 6 6" }]],
   close: [["path", { d: "M6 6l12 12M18 6L6 18" }]],
   folder: [["path", { d: "M3 7a2 2 0 0 1 2-2h4l2 2.5h8a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" }]],

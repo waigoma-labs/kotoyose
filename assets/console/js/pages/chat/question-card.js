@@ -3,6 +3,7 @@
 // calls the API itself. The answer rules live in question-card-model.js.
 
 import { dot } from "../../components/badge.js";
+import { icon } from "../../components/icons.js";
 import { el } from "../../core/dom.js";
 import {
   ANSWER_TEXT_MAX, QUESTION_DECISION, allAnswered, answerBody, decidedSummary, emptyAnswerState, isAnswered,
@@ -72,14 +73,14 @@ function questionBlock(question, groupName, getState, setState, onChange) {
 }
 
 /**
- * Several questions show one at a time: a step per question (✓ once answered) and Back / Next, so the card does not
+ * Several questions show one at a time: a step per question (✓ once answered) and ‹ / › buttons, so the card does not
  * grow down the page. Every answer is kept while moving between steps; Submit still needs all of them.
  */
 function buildPager(questions, blocks, getStates) {
   let current = 0;
   let busy = false;
-  const back = el("button", { type: "button", class: "btn btn-sm" }, "Back");
-  const next = el("button", { type: "button", class: "btn btn-sm" }, "Next");
+  const back = el("button", { type: "button", class: "btn btn-sm chat-question-page", "aria-label": "Previous question", title: "Previous question" }, icon("chevron-left", { size: 16 }));
+  const next = el("button", { type: "button", class: "btn btn-sm chat-question-page", "aria-label": "Next question", title: "Next question" }, icon("chevron-right", { size: 16 }));
   const count = el("span", { class: "chat-question-count small muted", "aria-live": "polite" });
   const steps = questions.map((question, index) => {
     const mark = el("span", { class: "chat-question-step-mark", "aria-hidden": "true" }, "✓");

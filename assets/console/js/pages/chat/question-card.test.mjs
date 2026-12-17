@@ -15,6 +15,7 @@ const request = (extra = {}) => ({
   ...extra,
 });
 const button = (card, label) => card.all("button").find((node) => node.textContent === label);
+const pageButton = (card, label) => card.all("button").find((node) => node.getAttribute("aria-label") === label);
 const choose = async (input) => { input.checked = true; await input.fire("change"); };
 const type = async (input, value) => { input.value = value; await input.fire("input"); };
 
@@ -111,7 +112,7 @@ test("an unknown outcome shows a neutral Decided, not Answered", () => {
   assert.ok(card.classList.contains("is-decided"));
 });
 
-test("several questions show one at a time with steps, Back and Next, and keep every answer", async () => {
+test("several questions show one at a time with steps and ‹ / › buttons, and keep every answer", async () => {
   const calls = [];
   const card = buildQuestionCard(request(), async (...args) => { calls.push(args); });
   const items = card.all("div").filter((node) => node.className.includes("chat-question-item"));
@@ -119,15 +120,15 @@ test("several questions show one at a time with steps, Back and Next, and keep e
   assert.equal(items.length, 2);
   assert.deepEqual(items.map((node) => node.hidden), [false, true], "only the first question shows");
   assert.equal(steps.length, 2);
-  assert.equal(button(card, "Back").disabled, true);
+  assert.equal(pageButton(card, "Previous question").disabled, true);
   assert.ok(card.textContent.includes("1 / 2"));
 
   const [rust, , , , token] = card.all("input");
   await choose(rust);
   assert.ok(steps[0].classList.contains("is-answered"), "an answered step is marked");
-  await button(card, "Next").fire("click");
+  await pageButton(card, "Next question").fire("click");
   assert.deepEqual(items.map((node) => node.hidden), [true, false]);
-  assert.equal(button(card, "Next").hidden, true, "Next hides on the last question");
+  assert.equal(pageButton(card, "Next question").hidden, true, "Next hides on the last question");
   assert.equal(button(card, "Submit").disabled, true, "Submit still waits for every answer");
   await type(token, "abc");
   await steps[0].fire("click");
@@ -137,9 +138,9 @@ test("several questions show one at a time with steps, Back and Next, and keep e
   assert.deepEqual(calls, [["req-1", "answer", { stack: ["Rust"], token: ["abc"] }]]);
 });
 
-test("a single question shows no steps or Back / Next", () => {
+test("a single question shows no steps or page buttons", () => {
   const card = buildQuestionCard(request({ questions: [request().questions[0]] }), async () => {});
   assert.equal(card.all("button").some((node) => node.className.includes("chat-question-step")), false);
-  assert.equal(button(card, "Next"), undefined);
-  assert.equal(button(card, "Back"), undefined);
+  assert.equal(pageButton(card, "Next question"), undefined);
+  assert.equal(pageButton(card, "Previous question"), undefined);
 });
