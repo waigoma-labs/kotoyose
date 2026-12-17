@@ -96,6 +96,8 @@ pub(crate) struct PromptInput {
     pub images: Vec<PromptImage>,
 }
 
+/// 全メッセージの画像を、テキストの後ろへ出現順にまとめる。
+/// console は最新の user メッセージだけを送る (履歴は CLI 側の再開に任せる) ので、この順序で足りる。
 fn prompt_input(req: &TurnRequest) -> PromptInput {
     let mut out = Vec::new();
     let mut images = Vec::new();
@@ -121,18 +123,6 @@ fn prompt_input(req: &TurnRequest) -> PromptInput {
         text: out.join("\n\n"),
         images,
     }
-}
-
-/// 画像を扱えない CLI 向け。画像があれば provider 名を示して拒否する。
-#[allow(dead_code)]
-fn prompt_text_only(req: &TurnRequest, provider: &str) -> Result<String, RuntimeError> {
-    let input = prompt_input(req);
-    if !input.images.is_empty() {
-        return Err(RuntimeError::ProtocolError(format!(
-            "{provider} does not accept images"
-        )));
-    }
-    Ok(input.text)
 }
 
 /// 承認を要求する応答の宛先。承認チャネルがなければ判断を保留せず拒否する。

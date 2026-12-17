@@ -108,7 +108,9 @@ impl JsonProcess {
                 .position(|b| *b == b'\n')
                 .map_or(buf.len(), |i| i + 1);
             if bytes.len() + n > MAX_LINE_BYTES {
-                return Err(RuntimeError::ProtocolError("message too large".into()));
+                return Err(RuntimeError::ProtocolError(
+                    "the conversation history with attachments is too large to resume".into(),
+                ));
             }
             let complete = buf[n - 1] == b'\n';
             bytes.extend_from_slice(&buf[..n]);

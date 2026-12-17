@@ -128,6 +128,7 @@ fn acp_mcp_server(
 
 /// `session/prompt` のブロック列。画像があるのに非対応なら、起動済みの会話を作る前に失敗させる。
 fn acp_prompt_blocks(
+    agent: &str,
     text: &str,
     images: &[PromptImage],
     supports_image: bool,
@@ -137,9 +138,9 @@ fn acp_prompt_blocks(
         return Ok(blocks);
     }
     if !supports_image {
-        return Err(RuntimeError::ProtocolError(
-            "ACP agent does not accept images".into(),
-        ));
+        return Err(RuntimeError::ProtocolError(format!(
+            "{agent} does not accept images"
+        )));
     }
     for image in images {
         match image {
@@ -147,9 +148,9 @@ fn acp_prompt_blocks(
                 blocks.push(json!({"type":"image","mimeType":media_type,"data":data}));
             }
             PromptImage::Url(_) => {
-                return Err(RuntimeError::ProtocolError(
-                    "ACP agent does not accept image URLs; attach the image as a data URL".into(),
-                ));
+                return Err(RuntimeError::ProtocolError(format!(
+                    "{agent} does not accept image URLs; attach the image as a data URL"
+                )));
             }
         }
     }
@@ -171,6 +172,11 @@ impl AgentDriver for AcpDriver {
             None => prompt.text,
         };
         let images = prompt.images;
+        let agent = if req.alias_name.is_empty() {
+            "ACP agent".to_owned()
+        } else {
+            req.alias_name.clone()
+        };
         let cmd = self.build_command(
             req.cwd.as_deref(),
             req.isolated,
@@ -231,6 +237,7 @@ impl AgentDriver for AcpDriver {
                     .collect::<Result<Vec<_>, _>>()?;
                 // 画像はエージェントが宣言したときだけ送る。URL 画像は取得しないので受けない。
                 let blocks = acp_prompt_blocks(
+                    &agent,
                     &input,
                     &images,
                     init["agentCapabilities"]["promptCapabilities"]["image"] == true,

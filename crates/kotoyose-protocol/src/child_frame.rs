@@ -16,6 +16,11 @@ pub const MAX_RECORD: usize = 1024 * 1024;
 pub const MAX_SKILL_TURN_RECORD: usize = 2 * MAX_RECORD;
 /// turn の上限。画像 (data URL) を載せるため大きく取る。child-app の `MAX_TURN_RECORD`。
 pub const MAX_TURN_RECORD: usize = 64 * 1024 * 1024;
+/// 1 MiB を超える `turn` (画像付き) を受け取れることを示す hello の機能名。
+///
+/// 広告しない Child は旧 reader (1 MiB、skill folder 付きは 2 MiB) で読むので、超える turn を送るとリンクごと切れる。
+/// Host は広告のない Child への大きな turn を送らずに、その turn だけ失敗させる。
+pub const TURN_LARGE_FEATURE: &str = "turn-large/1";
 /// skill のファイルツリーを `skill_folders` で受け取り、Child 側で展開できることを示す hello の機能名。
 ///
 /// これを広告した Child にだけ、turn の `skill_folders` (`[{name, description?, files: {path: content}}]`) と
