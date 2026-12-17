@@ -34,6 +34,9 @@ pub enum TurnEvent {
         tool_call_id: String,
         title: String,
         tool_kind: String,
+        /// 質問への回答を求める要求のとき、提示する質問。通常の承認では付かない。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        questions: Option<Vec<ApprovalQuestion>>,
     },
     SubagentProgress {
         id: String,
@@ -129,4 +132,95 @@ pub enum SessionEvent {
     Resumed,
     Created,
     First,
+}
+
+/// 質問の選択肢。
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
+pub struct QuestionOption {
+    pub label: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub description: String,
+}
+
+/// 承認の代わりにユーザーへ尋ねる 1 件の質問。
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
+pub struct ApprovalQuestion {
+    pub id: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub header: String,
+    pub question: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub options: Vec<QuestionOption>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub multi_select: bool,
+    /// 選択肢以外の自由記述を受け付ける。選択肢がない質問は常に自由記述になる。
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub allow_other: bool,
+    /// 入力を伏せて表示すべき質問 (パスワードなど)。
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub is_secret: bool,
+}
+
+/// 自由記述の回答の最大文字数。
+pub const ANSWER_TEXT_MAX_CHARS: usize = 2000;
+
+/// 質問ごとの回答 (質問 id → 選んだ選択肢または入力文)。
+pub type QuestionAnswers = std::collections::BTreeMap<String, Vec<String>>;
+
+/// 1 件の要求への回答。質問への回答は `answers` に載る。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ApprovalAnswer {
+    pub decision: ApprovalDecision,
+    pub answers: Option<QuestionAnswers>,
+}
+
+impl From<ApprovalDecision> for ApprovalAnswer {
+    fn from(decision: ApprovalDecision) -> Self {
+        Self {
+            decision,
+            answers: None,
+        }
+    }
+}
+
+/// 回答が質問の定義に合うかを検証する。全質問に回答があり、選択肢の質問は提示された
+/// 選択肢だけ (自由記述を許す質問は 2000 文字までの文)、単一選択は 1 件、複数選択は 1 件以上。
+pub fn validate_answers(
+    questions: &[ApprovalQuestion],
+    answers: &QuestionAnswers,
+) -> Result<(), String> {
+    if let Some(unknown) = answers
+        .keys()
+        .find(|id| !questions.iter().any(|q| &q.id == *id))
+    {
+        return Err(format!("unknown question id: {unknown}"));
+    }
+    for question in questions {
+        let given = answers
+            .get(&question.id)
+            .filter(|values| !values.is_empty())
+            .ok_or_else(|| format!("missing answer for question: {}", question.id))?;
+        if !question.multi_select && given.len() != 1 {
+            return Err(format!("question {} takes exactly one answer", question.id));
+        }
+        let free_text = question.allow_other || question.options.is_empty();
+        for value in given {
+            if question.options.iter().any(|o| &o.label == value) {
+                continue;
+            }
+            if !free_text {
+                return Err(format!(
+                    "answer for question {} is not one of the offered options",
+                    question.id
+                ));
+            }
+            if value.trim().is_empty() || value.chars().count() > ANSWER_TEXT_MAX_CHARS {
+                return Err(format!(
+                    "answer for question {} must be 1 to {ANSWER_TEXT_MAX_CHARS} characters",
+                    question.id
+                ));
+            }
+        }
+    }
+    Ok(())
 }

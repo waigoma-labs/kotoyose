@@ -47,6 +47,10 @@ impl ToolRules {
 pub struct ApprovalPolicy {
     pub ceiling: Surface,
     pub rules: ToolRules,
+    /// provider 自身の自動レビュー (Claude の auto mode など) に危険な操作の判断を任せる。
+    /// provider が確認を上げてきた要求は、`rules` に従って利用者へ尋ねる。
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub provider_auto: bool,
 }
 
 /// 設定に保存する固定プリセットの識別子。
@@ -57,6 +61,7 @@ pub enum PresetId {
     EditAuto,
     EditAutoAsk,
     AskAll,
+    Auto,
     Full,
 }
 
@@ -68,6 +73,7 @@ impl PresetId {
             Self::EditAuto => "edit-auto",
             Self::EditAutoAsk => "edit-auto-ask",
             Self::AskAll => "ask-all",
+            Self::Auto => "auto",
             Self::Full => "full",
         }
     }
@@ -86,6 +92,7 @@ const fn preset_row(
     label: &'static str,
     ceiling: Surface,
     [read, edit, execute, other]: [Rule; 4],
+    provider_auto: bool,
 ) -> Preset {
     Preset {
         id,
@@ -98,12 +105,13 @@ const fn preset_row(
                 execute,
                 other,
             },
+            provider_auto,
         },
     }
 }
 
 /// 表示順 (厳しい順) のプリセット一覧。順序に意味を持つ処理はなく、`ApprovalPolicy::preset` だけが添字を使う。各行のルールは read、edit、execute、other の順。
-pub const PRESETS: [Preset; 5] = {
+pub const PRESETS: [Preset; 6] = {
     use PresetId::*;
     use Rule::*;
     [
@@ -112,26 +120,37 @@ pub const PRESETS: [Preset; 5] = {
             "Read only",
             Surface::Read,
             [Allow, Deny, Deny, Deny],
+            false,
         ),
         preset_row(
             AskAll,
             "Ask for everything but reads",
             Surface::Write,
             [Allow, Ask, Ask, Ask],
+            false,
         ),
         preset_row(
             EditAuto,
             "Auto edit, no commands",
             Surface::Write,
             [Allow, Allow, Deny, Deny],
+            false,
         ),
         preset_row(
             EditAutoAsk,
             "Auto edit, ask for the rest",
             Surface::Write,
             [Allow, Allow, Ask, Ask],
+            false,
         ),
-        preset_row(Full, "Allow everything", Surface::Full, [Allow; 4]),
+        preset_row(
+            Auto,
+            "Auto (provider reviews risky actions)",
+            Surface::Full,
+            [Allow, Ask, Ask, Ask],
+            true,
+        ),
+        preset_row(Full, "Allow everything", Surface::Full, [Allow; 4], false),
     ]
 };
 
@@ -189,7 +208,8 @@ impl ApprovalPolicy {
             PresetId::AskAll => 1,
             PresetId::EditAuto => 2,
             PresetId::EditAutoAsk => 3,
-            PresetId::Full => 4,
+            PresetId::Auto => 4,
+            PresetId::Full => 5,
         };
         PRESETS[index].policy
     }
@@ -208,6 +228,7 @@ impl ApprovalPolicy {
                     execute: Rule::Ask,
                     other: Rule::Ask,
                 },
+                provider_auto: false,
             },
         }
     }
@@ -216,6 +237,7 @@ impl ApprovalPolicy {
     /// どの分類のルールも上限と同じかより厳しい (Allow < Ask < Deny) ときだけ真。
     pub fn within(self, limit: Self) -> bool {
         self.ceiling <= limit.ceiling
+            && (!self.provider_auto || limit.provider_auto)
             && ToolClass::ALL
                 .into_iter()
                 .all(|class| self.rule(class) >= limit.rule(class))
@@ -254,6 +276,27 @@ impl ApprovalPolicy {
     }
 }
 
+/// driver が provider 自身の自動承認モード (`auto` preset) に対応するか。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AutoMode {
+    /// driver が provider の自動モードへ切り替えられる。
+    Native,
+    /// 対応しない。`auto` preset の turn は受け付けない。
+    Unsupported,
+}
+
+impl AutoMode {
+    /// driver ごとの対応。ACP は探索で `auto` モードを見つけたときだけ対応する。
+    pub fn of(driver: Driver, acp_advertises_auto: bool) -> Self {
+        match driver {
+            Driver::Claude | Driver::Codex => Self::Native,
+            Driver::Acp if acp_advertises_auto => Self::Native,
+            Driver::Acp | Driver::Openai => Self::Unsupported,
+        }
+    }
+}
+
 /// 明示されたプリセットを優先し、省略時は旧設定の方針を返す。
 pub fn alias_policy(alias: &Alias) -> ApprovalPolicy {
     match alias.approval_preset {
@@ -281,6 +324,11 @@ impl TurnApproval {
             Self::Legacy { surface, .. } => surface,
             Self::Policy(policy) => policy.ceiling,
         }
+    }
+
+    /// provider の自動レビューへ判断を任せる方針か。
+    pub fn provider_auto(self) -> bool {
+        matches!(self, Self::Policy(policy) if policy.provider_auto)
     }
 
     /// 個別承認を要しうるかを返す。
@@ -345,6 +393,8 @@ pub fn consented_approval(alias: &Alias) -> TurnApproval {
         }
     };
     policy.ceiling = policy.ceiling.min(Surface::Write);
+    // provider の自動レビューに任せない。確認とコマンドの拒否は Kotoyose の規則だけで決める。
+    policy.provider_auto = false;
     policy.rules.execute = Rule::Deny;
     policy.rules.other = Rule::Deny;
     TurnApproval::Policy(policy)

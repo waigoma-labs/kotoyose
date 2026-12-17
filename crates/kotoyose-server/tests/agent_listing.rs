@@ -58,6 +58,7 @@ fn hydrogen() -> AgentCatalog {
         models: vec![choice("gemini-4-hydrogen", "Gemini 4 Hydrogen")],
         thought_levels: vec![choice("low", "Low"), choice("high", "High")],
         model_thought_levels: Default::default(),
+        auto_mode: false,
     }
 }
 

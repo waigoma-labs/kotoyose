@@ -431,15 +431,23 @@ pub fn turn_event_to_sse(
             tool_call_id,
             title,
             tool_kind,
-        } => json!({
-            "object": "kotoyose.event",
-            "kind": "permission_request",
-            "request_id": request_id,
-            "tool_call_id": tool_call_id,
-            "title": title,
-            "tool_kind": tool_kind,
-            "options": ["allow_once", "reject_once"],
-        }),
+            questions,
+        } => {
+            let mut frame = json!({
+                "object": "kotoyose.event",
+                "kind": "permission_request",
+                "request_id": request_id,
+                "tool_call_id": tool_call_id,
+                "title": title,
+                "tool_kind": tool_kind,
+                "options": ["allow_once", "reject_once"],
+            });
+            if let Some(questions) = questions {
+                frame["questions"] = json!(questions);
+                frame["options"] = json!(["answer", "reject_once"]);
+            }
+            frame
+        }
         TurnEvent::SubagentProgress {
             id,
             alias,

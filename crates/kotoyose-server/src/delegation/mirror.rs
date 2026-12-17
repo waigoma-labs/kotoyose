@@ -56,13 +56,19 @@ impl MirroredApproval {
             request_id,
             title,
             tool_kind,
+            questions,
             ..
         } = &self.event
         else {
             return None;
         };
-        self.pending(registry, owner)
-            .then(|| json!({"request_id": request_id, "title": title, "tool_kind": tool_kind}))
+        self.pending(registry, owner).then(|| {
+            let mut row = json!({"request_id": request_id, "title": title, "tool_kind": tool_kind});
+            if let Some(questions) = questions {
+                row["questions"] = json!(questions);
+            }
+            row
+        })
     }
 
     pub(super) fn project(&mut self, parent: &Arc<LiveTurn>, label: &str) {

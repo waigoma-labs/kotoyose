@@ -985,6 +985,7 @@ fn windows_native_features_include_update_and_unrestricted() {
         "skill-folders/1",
         "skill-cache/1",
         "home-folders/1",
+        "question-answers/1",
     ] {
         assert!(features.contains(&expected));
     }

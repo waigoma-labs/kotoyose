@@ -18,7 +18,12 @@ pub async fn catalog(_admin: RequireAdmin, State(state): State<Arc<AppState>>) -
     crate::model_unavailable::apply(&state).await;
     let api_models = crate::model_listing::cached_api_models(&state).await;
     let config = state.config.read().await;
-    Json(catalog_view(&config, &state.child_hub, &api_models))
+    Json(catalog_view(
+        &config,
+        &state.child_hub,
+        &api_models,
+        &state.model_listing.agents,
+    ))
 }
 
 /// Console のカタログ。`api_models` は provider → API で得たモデル ID (取れていなければ空)。
@@ -26,6 +31,7 @@ fn catalog_view(
     config: &ConfigV2,
     hub: &ChildHub,
     api_models: &BTreeMap<String, Vec<String>>,
+    agents: &crate::agent_listing::AgentListing,
 ) -> Value {
     let presets = PRESETS.map(|preset| {
         json!({
@@ -127,6 +133,7 @@ fn catalog_view(
                 "place": alias.compose.as_ref().map(|compose| &compose.place),
                 "placement": combo.is_none().then_some(&alias.place),
                 "approval_preset": alias.approval_preset, "description": alias.description,
+                "auto_mode": connection.map(|conn| auto_mode(agents, &alias.connection, conn)),
             });
             // 参照先が CLI の一覧から消えたとき。alias は読み込めるが、実行は失敗しうる。
             if alias_model_ref(config, alias)
@@ -153,6 +160,8 @@ fn catalog_view(
         "default_preset": DEFAULT_PRESET,
         // Console は管理者で、client の上限を持たない。承認のプリセットは全て選べる。
         "allow_full": true,
+        // `auto` の承認プリセットに対応するかを接続ごとに示す (`native` / `unsupported`)。
+        "auto_mode": config.connections.iter().map(|(name, conn)| (name.clone(), auto_mode(agents, name, conn))).collect::<BTreeMap<_, _>>(),
         // 従来の alias のフォームで選べる Surface と Approval。`ALL` の順に並べる。
         "surfaces": Surface::ALL,
         "approval_modes": ApprovalMode::ALL,
@@ -169,6 +178,14 @@ fn catalog_view(
         "aliases": aliases,
         "combos": combos,
     })
+}
+
+fn auto_mode(
+    agents: &crate::agent_listing::AgentListing,
+    name: &str,
+    connection: &kotoyose_domain::Connection,
+) -> kotoyose_domain::approval::AutoMode {
+    kotoyose_domain::approval::AutoMode::of(connection.driver, agents.auto_mode(name))
 }
 
 fn browse_status(place: &Place, hub: &ChildHub) -> &'static str {
