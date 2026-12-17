@@ -33,21 +33,29 @@ export function append(node, children) {
  * that had it is matched again by its target, class, and provider section.
  */
 export function preservingFocus(container, replace) {
-  const focusables = () => ["a", "button", "summary"].flatMap((tag) =>
+  const focusables = () => ["a", "button", "summary", "input", "textarea"].flatMap((tag) =>
     Array.from(container.querySelectorAll(tag), (node) => {
       let provider = "";
       for (let parent = node; parent && parent !== container && !provider; parent = parent.parentNode) {
         provider = parent.getAttribute?.("data-provider") || "";
       }
-      return { node, key: JSON.stringify([tag, node.getAttribute("href"), node.className, provider]) };
+      // A field is told apart by its name and label as well: its class is shared by its siblings.
+      const field = tag === "input" || tag === "textarea"
+        ? [node.getAttribute("type"), node.getAttribute("name"), node.getAttribute("aria-label")] : [];
+      return { node, key: JSON.stringify([tag, node.getAttribute("href"), node.className, provider, ...field]) };
     }));
   const before = focusables();
   const focused = before.find((item) => item.node === document.activeElement);
   const position = before.filter((item) => item.key === focused?.key).indexOf(focused);
+  const { selectionStart, selectionEnd } = focused?.node ?? {};
   replace();
   if (!focused) return;
   const matches = focusables().filter((item) => item.key === focused.key);
-  matches[position]?.node.focus({ preventScroll: true });
+  const next = matches[position]?.node;
+  next?.focus({ preventScroll: true });
+  if (next && typeof selectionStart === "number" && typeof next.setSelectionRange === "function") {
+    try { next.setSelectionRange(selectionStart, selectionEnd); } catch { /* a field type without a selection */ }
+  }
 }
 
 const SVG_NS = "http://www.w3.org/2000/svg";

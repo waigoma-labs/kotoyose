@@ -88,3 +88,25 @@ test("buildPendingCard keeps the approval card for requests without questions", 
   const question = buildPendingCard(request(), async () => {});
   assert.ok(question.className.includes("chat-question"));
 });
+
+test("while an answer is in flight Submit stays disabled even when inputs change", async () => {
+  let release;
+  const card = buildQuestionCard(request(), () => new Promise((resolve) => { release = resolve; }));
+  const inputs = card.all("input");
+  await choose(inputs[0]);
+  await type(inputs[4], "abc");
+  const pending = button(card, "Submit").fire("click");
+  await type(inputs[4], "abcd");
+  assert.equal(button(card, "Submit").disabled, true);
+  release();
+  await pending;
+  assert.ok(card.textContent.includes("Answered"));
+});
+
+test("an unknown outcome shows a neutral Decided, not Answered", () => {
+  const card = buildQuestionCard(request(), async () => {});
+  card.syncDecision("decided");
+  assert.ok(card.textContent.includes("Decided"));
+  assert.ok(!card.textContent.includes("Answered"));
+  assert.ok(card.classList.contains("is-decided"));
+});

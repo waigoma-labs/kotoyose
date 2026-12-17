@@ -88,30 +88,35 @@ export function buildQuestionCard(ev, onDecide) {
   const blocks = questions.map((question) => questionBlock(
     question, `chat-question-${seq}-${question.id}`,
     () => states[question.id], (next) => { states[question.id] = next; }, syncSubmit));
+  const list = el("fieldset", { class: "chat-question-list" }, blocks);
   const actions = el("div", { class: "chat-approval-actions" }, buttons, status);
   const card = el("div", { class: "chat-approval chat-question", role: "region", "aria-label": "Question from the agent" },
     el("div", { class: "chat-approval-head" }, headChip),
-    el("div", { class: "chat-question-list" }, blocks),
+    list,
     actions);
 
+  let submitting = false;
   function syncSubmit() {
-    submit.disabled = !allAnswered(questions, states);
+    submit.disabled = submitting || !allAnswered(questions, states);
   }
 
   let decided = false;
   function applyDecision(decision, answers) {
     if (!decision || decided) return;
     decided = true;
-    const skipped = decision === QUESTION_DECISION.SKIP;
+    const answered = decision === QUESTION_DECISION.ANSWER;
     card.classList.remove("is-allowed", "is-rejected", "is-decided");
-    card.classList.add(skipped ? "is-decided" : "is-allowed");
-    headChip.replaceChildren(dot(skipped ? "" : "positive"), skipped ? "Skipped" : "Answered");
+    card.classList.add(answered ? "is-allowed" : "is-decided");
+    const headline = answered ? "Answered" : decision === QUESTION_DECISION.SKIP ? "Skipped" : "Decided";
+    headChip.replaceChildren(dot(answered ? "positive" : ""), headline);
     status.className = "small muted";
     status.textContent = decidedSummary(questions, decision, answers);
     card.replaceChildren(el("div", { class: "chat-approval-head" }, headChip), el("p", { class: "chat-question-summary small" }, status.textContent));
   }
 
   async function decide(decision, answers) {
+    submitting = true;
+    list.disabled = true;
     for (const button of buttons) button.disabled = true;
     status.className = "small muted";
     status.textContent = "Submitting…";
@@ -119,6 +124,8 @@ export function buildQuestionCard(ev, onDecide) {
       await onDecide(ev.request_id, decision, answers);
       applyDecision(decision, answers);
     } catch (err) {
+      submitting = false;
+      list.disabled = false;
       skip.disabled = false;
       syncSubmit();
       status.className = "error";
