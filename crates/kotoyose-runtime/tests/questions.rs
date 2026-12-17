@@ -106,12 +106,12 @@ async fn claude_question_is_asked_and_answers_reach_updated_input() {
         &registry,
         |qs| {
             assert_eq!(qs.len(), 2);
-            assert_eq!(qs[0].id, "Which?");
+            assert_eq!(qs[0].id, "q0");
             assert_eq!(qs[0].options[0].description, "first");
             assert!(qs[1].multi_select && qs[0].allow_other);
             ApprovalAnswer {
                 decision: ApprovalDecision::AllowOnce,
-                answers: Some(answers(&[("Which?", &["A"]), ("Many?", &["X", "Y"])])),
+                answers: Some(answers(&[("q0", &["A"]), ("q1", &["X", "Y"])])),
             }
         },
     )
@@ -212,7 +212,7 @@ async fn codex_user_input_round_trip() {
     let dir = tempfile::tempdir().unwrap();
     let binary = codex_script(
         dir.path(),
-        "assert 'approvalsReviewer' not in p, p",
+        "assert p['approvalsReviewer']=='user', p",
         "assert v['result']=={'answers':{'color':{'answers':['blue']},'pw':{'answers':['hunter2']}}}, v",
     );
     let mut req = policy_request(PresetId::EditAutoAsk);
@@ -262,7 +262,7 @@ async fn codex_auto_preset_routes_approvals_to_the_auto_reviewer() {
     let dir = tempfile::tempdir().unwrap();
     let binary = script(
         dir.path(),
-        "v=read();reply(v,{})\nread()\nv=read();p=v['params'];assert p['approvalPolicy']=='on-request' and p['approvalsReviewer']=='auto_review', p\nreply(v,{'thread':{'id':'t'}})\nv=read();reply(v,{'turn':{'id':'u'}})\nemit({'jsonrpc':'2.0','id':'a','method':'item/commandExecution/requestApproval','params':{'itemId':'tool','reason':'run'}})\nv=read();assert v['result']['decision']=='accept', v\nemit({'jsonrpc':'2.0','method':'turn/completed','params':{'turn':{'id':'u','status':'completed'}}})\n",
+        "v=read();reply(v,{})\nread()\nv=read();p=v['params'];assert p['approvalPolicy']=='on-request' and p['approvalsReviewer']=='auto_review' and p['sandbox']=='workspace-write', p\nreply(v,{'thread':{'id':'t'}})\nv=read();reply(v,{'turn':{'id':'u'}})\nemit({'jsonrpc':'2.0','id':'a','method':'item/commandExecution/requestApproval','params':{'itemId':'tool','reason':'run'}})\nv=read();assert v['result']['decision']=='accept', v\nemit({'jsonrpc':'2.0','method':'turn/completed','params':{'turn':{'id':'u','status':'completed'}}})\n",
     );
     let mut req = policy_request(PresetId::Auto);
     req.resolved_secret = Some("key".into());
@@ -345,4 +345,117 @@ async fn acp_discovery_reports_an_advertised_auto_mode() {
     );
     let catalog = AcpDriver::new(vec![binary]).discover(false).await.unwrap();
     assert!(catalog.auto_mode);
+}
+
+const ASK_DUP: &str = "emit({'type':'control_request','request_id':'r','request':{'subtype':'can_use_tool','tool_name':'AskUserQuestion','tool_use_id':'q1','input':{'questions':[{'question':'Same?','options':[{'label':'A'},{'label':'B'}]},{'question':'Other?','options':[{'label':'C'}]},{'question':'Same?','options':[{'label':'A'},{'label':'B'}]}]}}})\nv=read();r=v['response']['response']\n";
+
+#[tokio::test]
+async fn claude_duplicate_question_texts_get_distinct_ids() {
+    let dir = tempfile::tempdir().unwrap();
+    let binary = script(
+        dir.path(),
+        &format!(
+            "{CLAUDE_HEAD}{ASK_DUP}assert r['behavior']=='allow' and r['updatedInput']['answers']['Other?']=='C', r\n{FINISH}"
+        ),
+    );
+    let mut req = policy_request(PresetId::Full);
+    let registry = with_channel(&mut req);
+    let events = drive(
+        claude(binary).run_turn(req).await.unwrap(),
+        &registry,
+        |qs| {
+            let ids: Vec<_> = qs.iter().map(|q| q.id.as_str()).collect();
+            assert_eq!(ids, ["q0", "q1", "q2"]);
+            ApprovalAnswer {
+                decision: ApprovalDecision::AllowOnce,
+                answers: Some(answers(&[("q0", &["A"]), ("q1", &["C"]), ("q2", &["B"])])),
+            }
+        },
+    )
+    .await;
+    success(&events, Some("s"));
+}
+
+#[tokio::test]
+async fn claude_question_timeout_has_its_own_message() {
+    let dir = tempfile::tempdir().unwrap();
+    let binary = script(
+        dir.path(),
+        &format!(
+            "{CLAUDE_HEAD}{ASK}assert r=={{'behavior':'deny','message':'The question timed out without an answer'}}, r\n{FINISH}"
+        ),
+    );
+    let mut req = policy_request(PresetId::Full);
+    req.approvals = Some(Arc::new(TurnApprovals::with_timeout(
+        Arc::new(ApprovalRegistry::new(Duration::from_millis(50))),
+        "owner",
+        Duration::from_millis(50),
+    )));
+    let events = collect(claude(binary).run_turn(req).await.unwrap(), None).await;
+    success(&events, Some("s"));
+}
+
+#[tokio::test]
+async fn claude_question_is_denied_at_once_when_the_turn_takes_no_questions() {
+    let dir = tempfile::tempdir().unwrap();
+    let binary = script(
+        dir.path(),
+        &format!(
+            "{CLAUDE_HEAD}{ASK}assert r=={{'behavior':'deny','message':'No user is available to answer questions'}}, r\n{FINISH}"
+        ),
+    );
+    let mut req = policy_request(PresetId::Full);
+    req.approvals = Some(Arc::new(
+        TurnApprovals::new(
+            Arc::new(ApprovalRegistry::new(Duration::from_secs(2))),
+            "owner",
+        )
+        .without_questions(),
+    ));
+    let events = collect(claude(binary).run_turn(req).await.unwrap(), None).await;
+    success(&events, Some("s"));
+    assert!(
+        !events
+            .iter()
+            .any(|e| matches!(e, TurnEvent::PermissionRequest { .. }))
+    );
+}
+
+/// 制限・同意ありの turn は、alias が auto でも provider の自動モードに入らない。
+fn narrowed(consented: bool) -> TurnApproval {
+    let alias = kotoyose_domain::Alias {
+        approval_preset: Some(PresetId::Auto),
+        ..Default::default()
+    };
+    if consented {
+        kotoyose_domain::approval::consented_approval(&alias)
+    } else {
+        kotoyose_domain::approval::restricted_approval(&alias)
+    }
+}
+
+#[tokio::test]
+async fn narrowed_turns_never_enter_a_provider_auto_mode() {
+    for consented in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let binary = script(
+            dir.path(),
+            &format!("assert '--permission-mode' not in sys.argv, sys.argv\n{CLAUDE_HEAD}{FINISH}"),
+        );
+        let mut req = request();
+        req.approval = narrowed(consented);
+        let events = collect(claude(binary).run_turn(req).await.unwrap(), None).await;
+        success(&events, Some("s"));
+
+        let dir = tempfile::tempdir().unwrap();
+        let binary = script(
+            dir.path(),
+            "v=read();reply(v,{})\nread()\nv=read();p=v['params'];assert p['approvalsReviewer']=='user' and p['sandbox']!='danger-full-access', p\nreply(v,{'thread':{'id':'t'}})\nv=read();reply(v,{'turn':{'id':'u'}})\nemit({'jsonrpc':'2.0','method':'turn/completed','params':{'turn':{'id':'u','status':'completed'}}})\n",
+        );
+        let mut req = request();
+        req.resolved_secret = Some("key".into());
+        req.approval = narrowed(consented);
+        let events = collect(codex(binary).run_turn(req).await.unwrap(), None).await;
+        success(&events, Some("t"));
+    }
 }

@@ -159,16 +159,21 @@ impl AgentDriver for CodexDriver {
                     .send(json!({"jsonrpc":"2.0","method":"initialized","params":{}}))
                     .await?;
                 // 隔離時は作業ディレクトリの権限とネットワークを bwrap に委ねる。
+                // auto は上限が Full でも、sandbox を狭めて逸脱を承認要求に上げさせる (レビュー対象にする)。
                 let sandbox = match (req.isolated, req.approval.ceiling()) {
+                    (false, Surface::Full) if req.approval.provider_auto() => "workspace-write",
                     (true, _) | (false, Surface::Full) => "danger-full-access",
                     (false, Surface::Read) => "read-only",
                     (false, Surface::Write) => "workspace-write",
                 };
                 let mut params = json!({"model":req.model,"cwd":req.cwd,"sandbox":sandbox,"approvalPolicy":codex_approval_policy(&req.approval),"developerInstructions":req.system_prompt});
-                if req.approval.provider_auto() {
+                // 既定は eligible な session で auto_review になるため、auto 以外は明示的に利用者へ回す。
+                params["approvalsReviewer"] = json!(if req.approval.provider_auto() {
                     // 承認要求を Codex 自身の自動レビューへ回す。レビューが解決しない要求だけが届く。
-                    params["approvalsReviewer"] = json!("auto_review");
-                }
+                    "auto_review"
+                } else {
+                    "user"
+                });
                 if !mcps.is_empty() {
                     params["config"] = json!({"mcp_servers":mcps});
                 }
@@ -228,11 +233,13 @@ impl AgentDriver for CodexDriver {
                             questions,
                         )
                         .await?;
-                        let answers: serde_json::Map<String, Value> = answered
-                            .into_iter()
-                            .flatten()
-                            .map(|(id, values)| (id, json!({"answers": values})))
-                            .collect();
+                        let answers: serde_json::Map<String, Value> = match answered {
+                            super::QuestionOutcome::Answered(answers) => answers
+                                .into_iter()
+                                .map(|(id, values)| (id, json!({"answers": values})))
+                                .collect(),
+                            _ => Default::default(),
+                        };
                         process
                             .send(
                                 json!({"jsonrpc":"2.0","id":v["id"],"result":{"answers":answers}}),

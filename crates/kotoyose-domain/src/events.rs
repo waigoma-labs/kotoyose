@@ -203,6 +203,15 @@ pub fn validate_answers(
         if !question.multi_select && given.len() != 1 {
             return Err(format!("question {} takes exactly one answer", question.id));
         }
+        let cap = question.options.len()
+            + usize::from(question.allow_other || question.options.is_empty());
+        if given.len() > cap {
+            return Err(format!("too many answers for question {}", question.id));
+        }
+        let mut seen = std::collections::BTreeSet::new();
+        if !given.iter().all(|value| seen.insert(value)) {
+            return Err(format!("duplicate answers for question {}", question.id));
+        }
         let free_text = question.allow_other || question.options.is_empty();
         for value in given {
             if question.options.iter().any(|o| &o.label == value) {
