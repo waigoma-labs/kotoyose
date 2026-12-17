@@ -1,6 +1,6 @@
 use super::{
-    acp_mcp_tool, cap_tool_input, cap_tool_output, is_reserved_delegation_tool, mounts, permission,
-    prompt, text, transport::JsonProcess, usage,
+    PromptImage, acp_mcp_tool, cap_tool_input, cap_tool_output, is_reserved_delegation_tool,
+    mounts, permission, prompt_input, text, transport::JsonProcess, usage,
 };
 use crate::{AgentDriver, RuntimeError, TurnRequest, TurnStream, isolation};
 use async_trait::async_trait;
@@ -126,6 +126,37 @@ fn acp_mcp_server(
     Ok(value)
 }
 
+/// `session/prompt` のブロック列。画像があるのに非対応なら、起動済みの会話を作る前に失敗させる。
+fn acp_prompt_blocks(
+    agent: &str,
+    text: &str,
+    images: &[PromptImage],
+    supports_image: bool,
+) -> Result<Vec<Value>, RuntimeError> {
+    let mut blocks = vec![json!({"type":"text","text":text})];
+    if images.is_empty() {
+        return Ok(blocks);
+    }
+    if !supports_image {
+        return Err(RuntimeError::ProtocolError(format!(
+            "{agent} does not accept images"
+        )));
+    }
+    for image in images {
+        match image {
+            PromptImage::Base64 { media_type, data } => {
+                blocks.push(json!({"type":"image","mimeType":media_type,"data":data}));
+            }
+            PromptImage::Url(_) => {
+                return Err(RuntimeError::ProtocolError(format!(
+                    "{agent} does not accept image URLs; attach the image as a data URL"
+                )));
+            }
+        }
+    }
+    Ok(blocks)
+}
+
 #[async_trait]
 impl AgentDriver for AcpDriver {
     async fn discover(
@@ -135,9 +166,16 @@ impl AgentDriver for AcpDriver {
         AcpDriver::discover(self, isolated).await
     }
     async fn run_turn(&self, req: TurnRequest) -> Result<TurnStream, RuntimeError> {
+        let prompt = prompt_input(&req);
         let input = match &req.system_prompt {
-            Some(system) => format!("system: {system}\n\n{}", prompt(&req)?),
-            None => prompt(&req)?,
+            Some(system) => format!("system: {system}\n\n{}", prompt.text),
+            None => prompt.text,
+        };
+        let images = prompt.images;
+        let agent = if req.alias_name.is_empty() {
+            "ACP agent".to_owned()
+        } else {
+            req.alias_name.clone()
         };
         let cmd = self.build_command(
             req.cwd.as_deref(),
@@ -197,6 +235,13 @@ impl AgentDriver for AcpDriver {
                         acp_mcp_server(name, server, capabilities, bridge, req.isolated)
                     })
                     .collect::<Result<Vec<_>, _>>()?;
+                // 画像はエージェントが宣言したときだけ送る。URL 画像は取得しないので受けない。
+                let blocks = acp_prompt_blocks(
+                    &agent,
+                    &input,
+                    &images,
+                    init["agentCapabilities"]["promptCapabilities"]["image"] == true,
+                )?;
                 let mut params = json!({"cwd":cwd,"mcpServers":mcps});
                 if resumed {
                     params["sessionId"] = json!(req.resume_session_id);
@@ -244,7 +289,7 @@ impl AgentDriver for AcpDriver {
                 let prompt_id = process
                     .start(
                         "session/prompt",
-                        json!({"sessionId":session,"prompt":[{"type":"text","text":input}]}),
+                        json!({"sessionId":session,"prompt":blocks}),
                     )
                     .await?;
                 let mut context_usage = ContextUsage::default();

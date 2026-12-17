@@ -5,6 +5,9 @@ use tokio::{
     process::{ChildStdin, ChildStdout},
 };
 
+/// JSON 1 行の上限 (送受信とも)。画像は base64 で 1 行に載るため、画像 1 枚 20 MiB x 複数枚が入る 64 MiB とする。
+pub(super) const MAX_LINE_BYTES: usize = 64 * 1024 * 1024;
+
 pub(super) struct JsonProcess {
     pub guard: ProcessGuard,
     stdin: ChildStdin,
@@ -67,7 +70,7 @@ impl JsonProcess {
     }
     pub async fn send(&mut self, value: Value) -> Result<(), RuntimeError> {
         let mut bytes = serde_json::to_vec(&value)?;
-        if bytes.len() > 1024 * 1024 {
+        if bytes.len() > MAX_LINE_BYTES {
             return Err(RuntimeError::ProtocolError("message too large".into()));
         }
         bytes.push(b'\n');
@@ -104,8 +107,10 @@ impl JsonProcess {
                 .iter()
                 .position(|b| *b == b'\n')
                 .map_or(buf.len(), |i| i + 1);
-            if bytes.len() + n > 1024 * 1024 {
-                return Err(RuntimeError::ProtocolError("message too large".into()));
+            if bytes.len() + n > MAX_LINE_BYTES {
+                return Err(RuntimeError::ProtocolError(
+                    "the conversation history with attachments is too large to resume".into(),
+                ));
             }
             let complete = buf[n - 1] == b'\n';
             bytes.extend_from_slice(&buf[..n]);

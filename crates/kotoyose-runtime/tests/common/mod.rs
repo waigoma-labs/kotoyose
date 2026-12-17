@@ -80,3 +80,22 @@ pub fn script(dir: &std::path::Path, body: &str) -> String {
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700)).unwrap();
     path.to_string_lossy().into()
 }
+/// 画像 1 枚付きの user メッセージ (text + image_url)。
+pub fn with_image(req: &mut TurnRequest, url: &str) {
+    use kotoyose_protocol::{ContentPart, ImageUrl};
+    let image_url: ImageUrl =
+        serde_json::from_value(serde_json::json!({ "url": url })).expect("valid image url");
+    req.messages = vec![ChatMessage {
+        role: "user".into(),
+        content: MessageContent::Parts(vec![
+            ContentPart::Text {
+                text: "look".into(),
+            },
+            ContentPart::ImageUrl { image_url },
+        ]),
+    }];
+}
+/// 1 MiB を超える PNG の data URL (中身は画像として正しくなくてよい)。
+pub fn big_png_data_url() -> String {
+    format!("data:image/png;base64,{}", "A".repeat(2 * 1024 * 1024))
+}

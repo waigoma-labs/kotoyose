@@ -134,8 +134,14 @@ pub fn build_router(state: Arc<AppState>) -> Router {
             "/v1/bridge/anthropic/v1/messages/count_tokens",
             post(crate::claude_bridge::count_tokens).layer(bridge_body_limit()),
         )
-        .route("/v1/chat/completions", post(chat::client))
-        .route("/admin/chat/completions", post(chat::admin))
+        .route(
+            "/v1/chat/completions",
+            post(chat::client).layer(DefaultBodyLimit::max(CHAT_BODY_LIMIT)),
+        )
+        .route(
+            "/admin/chat/completions",
+            post(chat::admin).layer(DefaultBodyLimit::max(CHAT_BODY_LIMIT)),
+        )
         .route(
             "/admin/chat/conversation-agents/{*conversation_key}",
             get(crate::routes::chat_agents::conversation),
@@ -367,6 +373,9 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .layer(TraceLayer::new_for_http())
         .with_state(state)
 }
+
+/// チャット API の本文上限。base64 の画像 (1 枚 20 MiB まで、最大 20 枚) を載せるため 64 MiB とする。
+const CHAT_BODY_LIMIT: usize = 64 * 1024 * 1024;
 
 /// 上限を 1 バイト超えた本文もハンドラーまで通し、Anthropic 形式の 413 を返せるようにする。
 fn bridge_body_limit() -> DefaultBodyLimit {

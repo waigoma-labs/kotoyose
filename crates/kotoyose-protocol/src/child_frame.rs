@@ -1,7 +1,8 @@
 //! Host と Child が共有する長さ接頭辞付き JSON フレーム。
 //!
-//! 上限は `child-app` の `frame.rs` に合わせる。本文が 1 MiB を超えてよいのは、
-//! `kind == "turn"` かつ `payload.skill_folders` が配列のときだけで、その上限は 2 MiB。
+//! 上限は `child-app` の `frame.rs` に合わせる。本文が 1 MiB を超えてよいのは `kind == "turn"` だけで、
+//! その上限は `MAX_TURN_RECORD` (画像を base64 で載せるため)。他の kind は従来の上限のまま。
+//! 1 MiB の reader を持つ旧 Child は、画像付きの大きな turn を受け取れない。
 
 use bytes::{Bytes, BytesMut};
 use kotoyose_domain::TurnEvent;
@@ -13,6 +14,13 @@ use thiserror::Error;
 pub const MAX_RECORD: usize = 1024 * 1024;
 /// skill folder 付き turn の上限。child-app の `MAX_SKILL_TURN_RECORD`。
 pub const MAX_SKILL_TURN_RECORD: usize = 2 * MAX_RECORD;
+/// turn の上限。画像 (data URL) を載せるため大きく取る。child-app の `MAX_TURN_RECORD`。
+pub const MAX_TURN_RECORD: usize = 64 * 1024 * 1024;
+/// 1 MiB を超える `turn` (画像付き) を受け取れることを示す hello の機能名。
+///
+/// 広告しない Child は旧 reader (1 MiB、skill folder 付きは 2 MiB) で読むので、超える turn を送るとリンクごと切れる。
+/// Host は広告のない Child への大きな turn を送らずに、その turn だけ失敗させる。
+pub const TURN_LARGE_FEATURE: &str = "turn-large/1";
 /// skill のファイルツリーを `skill_folders` で受け取り、Child 側で展開できることを示す hello の機能名。
 ///
 /// これを広告した Child にだけ、turn の `skill_folders` (`[{name, description?, files: {path: content}}]`) と
@@ -79,7 +87,7 @@ pub fn encode_frame(stream: u64, kind: &str, payload: &Value) -> Result<Bytes, F
         payload,
     })
     .map_err(|_| FrameError::Json)?;
-    check_body_len(kind, payload, body.len(), FrameDirection::ToChild)?;
+    check_body_len(kind, body.len(), FrameDirection::ToChild)?;
     let len = u32::try_from(body.len()).map_err(|_| FrameError::Length)?;
     let mut buffer = BytesMut::with_capacity(4 + body.len());
     buffer.extend_from_slice(&len.to_be_bytes());
@@ -127,7 +135,7 @@ fn decode(bytes: &[u8], direction: FrameDirection) -> Result<Frame, FrameError> 
         Some(value) if value.is_object() => value.clone(),
         Some(_) => return Err(FrameError::Payload),
     };
-    check_body_len(kind, &payload, text.len(), direction)?;
+    check_body_len(kind, text.len(), direction)?;
     Ok(Frame {
         stream,
         kind: kind.to_owned(),
@@ -139,23 +147,18 @@ impl FrameDirection {
     fn max_record(self) -> usize {
         match self {
             Self::ToHost => crate::delegation_relay::MAX_RELAY_RECORD,
-            Self::ToChild => crate::handoff::MAX_WRITE_RECORD,
+            Self::ToChild => crate::handoff::MAX_WRITE_RECORD.max(MAX_TURN_RECORD),
         }
     }
 }
 
-fn check_body_len(
-    kind: &str,
-    payload: &Value,
-    len: usize,
-    direction: FrameDirection,
-) -> Result<(), FrameError> {
+fn check_body_len(kind: &str, len: usize, direction: FrameDirection) -> Result<(), FrameError> {
     let limit = if kind == crate::handoff::WRITE && matches!(direction, FrameDirection::ToChild) {
         crate::handoff::MAX_WRITE_RECORD
     } else if crate::delegation_relay::carries_body(kind) {
         crate::delegation_relay::MAX_RELAY_RECORD
-    } else if kind == "turn" && payload.get("skill_folders").is_some_and(Value::is_array) {
-        MAX_SKILL_TURN_RECORD
+    } else if kind == "turn" {
+        MAX_TURN_RECORD
     } else {
         MAX_RECORD
     };

@@ -1,6 +1,6 @@
 use super::{
-    cap_tool_input, cap_tool_output, mounts, permission, prompt, text, tool_kind,
-    transport::JsonProcess, usage,
+    PromptInput, cap_tool_input, cap_tool_output, mounts, permission, prompt_input, text,
+    tool_kind, transport::JsonProcess, usage,
 };
 use crate::{AgentDriver, RuntimeError, TurnRequest, TurnStream, isolation};
 use async_trait::async_trait;
@@ -100,10 +100,22 @@ pub(super) fn codex_mcp_servers(
     Ok(mcps)
 }
 
+/// `turn/start` の input。テキストの後ろに画像 (`ImageUserInput`) を出現順で並べる。
+fn codex_input(input: &PromptInput) -> Value {
+    let mut items = vec![json!({"type":"text","text":input.text})];
+    items.extend(
+        input
+            .images
+            .iter()
+            .map(|image| json!({"type":"image","url":image.as_url()})),
+    );
+    Value::Array(items)
+}
+
 #[async_trait]
 impl AgentDriver for CodexDriver {
     async fn run_turn(&self, req: TurnRequest) -> Result<TurnStream, RuntimeError> {
-        let input = prompt(&req)?;
+        let input = prompt_input(&req);
         let mcps = codex_mcp_servers(&req)?;
         let auth_dir = match &self.auth {
             AuthConfig::Subscription { home, config_dir } => {
@@ -184,7 +196,8 @@ impl AgentDriver for CodexDriver {
                 {
                     return Err(RuntimeError::ProtocolError("missing thread id".into()));
                 }
-                let mut params = json!({"threadId":thread_id,"input":[{"type":"text","text":input}],"cwd":req.cwd});
+                let mut params =
+                    json!({"threadId":thread_id,"input":codex_input(&input),"cwd":req.cwd});
                 if let Some(effort) = &req.reasoning_effort {
                     params["effort"] = json!(effort);
                 }

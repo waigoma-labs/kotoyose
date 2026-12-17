@@ -1,6 +1,6 @@
 import { findModel, modelLabel } from "../../components/model-label.js";
 import { encodeSegment } from "../../core/api.js";
-const IMAGE_UNSUPPORTED_DRIVERS = new Set(["acp", "cli.acp", "cli.print", "openai.chat"]);
+const IMAGE_UNSUPPORTED_DRIVERS = new Set(["cli.print", "openai.chat"]);
 const STORAGE_MODEL_KEY = "kotoyose.chat.model";
 const PROMPT_TITLE_MAX_CHARS = 120;
 export const enc = encodeSegment;

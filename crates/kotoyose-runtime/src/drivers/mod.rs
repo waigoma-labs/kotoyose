@@ -62,34 +62,69 @@ fn mounts(req: &TurnRequest) -> Vec<(&std::path::Path, &std::path::Path)> {
         .collect()
 }
 
-fn prompt(req: &TurnRequest) -> Result<String, RuntimeError> {
+/// 添付画像 1 枚。data URL は MIME と base64 に分け、http(s) は URL のまま持つ。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum PromptImage {
+    Base64 { media_type: String, data: String },
+    Url(String),
+}
+
+impl PromptImage {
+    fn parse(url: &str) -> Self {
+        url.strip_prefix("data:")
+            .and_then(|rest| rest.split_once(";base64,"))
+            .map(|(media_type, data)| Self::Base64 {
+                media_type: media_type.to_owned(),
+                data: data.to_owned(),
+            })
+            .unwrap_or_else(|| Self::Url(url.to_owned()))
+    }
+
+    /// data URL か http(s) URL として 1 本の文字列に戻す。
+    pub(crate) fn as_url(&self) -> String {
+        match self {
+            Self::Base64 { media_type, data } => format!("data:{media_type};base64,{data}"),
+            Self::Url(url) => url.clone(),
+        }
+    }
+}
+
+/// CLI へ渡す入力。`"role: text"` に平らにしたテキストと、出現順の画像。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct PromptInput {
+    pub text: String,
+    pub images: Vec<PromptImage>,
+}
+
+/// 全メッセージの画像を、テキストの後ろへ出現順にまとめる。
+/// console は最新の user メッセージだけを送る (履歴は CLI 側の再開に任せる) ので、この順序で足りる。
+fn prompt_input(req: &TurnRequest) -> PromptInput {
     let mut out = Vec::new();
+    let mut images = Vec::new();
     for message in &req.messages {
         let text = match &message.content {
             MessageContent::Text(s) => s.clone(),
             MessageContent::Parts(parts) => {
-                if parts
-                    .iter()
-                    .any(|p| matches!(p, ContentPart::ImageUrl { .. }))
-                {
-                    return Err(RuntimeError::ProtocolError(
-                        "CLI text adapter does not accept images".into(),
-                    ));
+                let mut texts = Vec::new();
+                for part in parts {
+                    match part {
+                        ContentPart::Text { text } => texts.push(text.as_str()),
+                        ContentPart::ImageUrl { image_url } => {
+                            images.push(PromptImage::parse(&image_url.url));
+                        }
+                    }
                 }
-                parts
-                    .iter()
-                    .map(|p| match p {
-                        ContentPart::Text { text } => text.as_str(),
-                        _ => "",
-                    })
-                    .collect::<Vec<_>>()
-                    .join("\n")
+                texts.join("\n")
             }
         };
         out.push(format!("{}: {}", message.role, text));
     }
-    Ok(out.join("\n\n"))
+    PromptInput {
+        text: out.join("\n\n"),
+        images,
+    }
 }
+
 /// 承認を要求する応答の宛先。承認チャネルがなければ判断を保留せず拒否する。
 async fn ask(
     req: &TurnRequest,
