@@ -567,3 +567,32 @@ emit({'jsonrpc':'2.0','method':'turn/completed','params':{'threadId':'forked','t
     );
     assert_eq!(reference.get().map(String::as_str), Some("next"));
 }
+
+#[tokio::test]
+async fn image_parts_become_image_inputs_and_large_lines_pass() {
+    let dir = tempfile::tempdir().unwrap();
+    let binary = script(
+        dir.path(),
+        r#"
+v=read();reply(v,{})
+v=read()
+v=read();reply(v,{'thread':{'id':'thread-id'}})
+v=read();assert v['method']=='turn/start';i=v['params']['input']
+assert i[0]['type']=='text' and 'look' in i[0]['text']
+assert i[1]=={'type':'image','url':'data:image/png;base64,'+'A'*(2*1024*1024)}
+reply(v,{'turn':{'id':'turn-id'}})
+emit({'jsonrpc':'2.0','method':'turn/completed','params':{'turn':{'id':'turn-id','status':'completed'}}})
+"#,
+    );
+    let driver = CodexDriver {
+        binary,
+        auth: AuthConfig::Subscription {
+            config_dir: None,
+            home: None,
+        },
+    };
+    let mut req = request();
+    with_image(&mut req, &big_png_data_url());
+    let events = collect(driver.run_turn(req).await.unwrap(), None).await;
+    success(&events, Some("thread-id"));
+}

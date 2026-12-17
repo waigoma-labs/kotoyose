@@ -629,3 +629,18 @@ async fn combo_selection_clears_the_saved_alias_and_records_the_model() {
         .unwrap();
     assert_eq!(settings.alias, None);
 }
+
+/// 画像付きの本文は axum の既定 (2 MB) を超えても受け付ける。
+#[tokio::test]
+async fn chat_completions_accepts_a_request_body_larger_than_two_megabytes() {
+    let (_state, driver, app) = state(false);
+    let image = format!("data:image/png;base64,{}", "A".repeat(4 * 1024 * 1024));
+    let messages = json!({"messages": [{"role": "user", "content": [
+        {"type": "text", "text": "look"},
+        {"type": "image_url", "image_url": {"url": image}},
+    ]}]});
+    let response = send(&app, detached("ask", "big-image", messages)).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    wait_idle(&app).await;
+    assert_eq!(driver.seen().len(), 1);
+}

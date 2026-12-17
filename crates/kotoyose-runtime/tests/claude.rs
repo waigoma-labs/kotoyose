@@ -3,6 +3,7 @@ mod common;
 use common::*;
 use kotoyose_domain::{AuthConfig, McpServer, Surface};
 use kotoyose_runtime::{AgentDriver, ClaudeDriver, TurnEvent};
+use serde_json::json;
 
 #[tokio::test]
 async fn subscription_and_custom_endpoint_stream_control_and_mcp() {
@@ -737,5 +738,65 @@ async fn resume_failure_without_a_session_directory_is_not_restarted() {
             .iter()
             .any(|e| matches!(e, TurnEvent::Error { code, .. } if code == "process_failed")),
         "{events:?}"
+    );
+}
+
+#[tokio::test]
+async fn image_parts_are_sent_as_image_blocks_and_large_lines_pass() {
+    let dir = tempfile::tempdir().unwrap();
+    let binary = script(
+        dir.path(),
+        r#"
+v=read();emit({'type':'control_response','response':{'subtype':'success','request_id':v['request_id']}})
+v=read();c=v['message']['content']
+assert isinstance(c,list) and c[0]['type']=='text' and 'look' in c[0]['text']
+assert c[1]=={'type':'image','source':{'type':'base64','media_type':'image/png','data':'A'*(2*1024*1024)}}
+assert c[2]=={'type':'image','source':{'type':'url','url':'https://example.test/a.png'}}
+emit({'type':'result','is_error':False,'session_id':'s'})
+"#,
+    );
+    let mut req = request();
+    with_image(&mut req, &big_png_data_url());
+    if let kotoyose_protocol::MessageContent::Parts(parts) = &mut req.messages[0].content {
+        parts.push(kotoyose_protocol::ContentPart::ImageUrl {
+            image_url: serde_json::from_value(json!({"url":"https://example.test/a.png"})).unwrap(),
+        });
+    }
+    let driver = ClaudeDriver {
+        binary,
+        env: Default::default(),
+        auth: AuthConfig::Subscription {
+            config_dir: None,
+            home: None,
+        },
+    };
+    success(
+        &collect(driver.run_turn(req).await.unwrap(), None).await,
+        Some("s"),
+    );
+}
+
+#[tokio::test]
+async fn text_only_turn_still_sends_a_plain_string() {
+    let dir = tempfile::tempdir().unwrap();
+    let binary = script(
+        dir.path(),
+        r#"
+v=read();emit({'type':'control_response','response':{'subtype':'success','request_id':v['request_id']}})
+v=read();assert v['message']['content']=='user: hello'
+emit({'type':'result','is_error':False,'session_id':'s'})
+"#,
+    );
+    let driver = ClaudeDriver {
+        binary,
+        env: Default::default(),
+        auth: AuthConfig::Subscription {
+            config_dir: None,
+            home: None,
+        },
+    };
+    success(
+        &collect(driver.run_turn(request()).await.unwrap(), None).await,
+        Some("s"),
     );
 }
