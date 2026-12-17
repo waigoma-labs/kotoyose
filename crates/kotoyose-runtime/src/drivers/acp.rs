@@ -286,6 +286,9 @@ impl AgentDriver for AcpDriver {
                             .await?;
                     }
                 }
+                if req.approval.provider_auto() {
+                    select_auto_mode(&mut process, &result, &session).await;
+                }
                 let prompt_id = process
                     .start(
                         "session/prompt",
@@ -611,6 +614,62 @@ async fn select_model(
         }
     }
     Err(RuntimeError::UnsupportedModel)
+}
+
+const AUTO_MODE: &str = "auto";
+
+/// `session/new` の結果が `auto` の承認モードを提示しているか。
+/// `modes.availableModes` の id、または id `mode` の select の値で示される。
+pub(super) fn advertises_auto_mode(result: &Value) -> bool {
+    auto_mode_config(result).is_some()
+        || result["modes"]["availableModes"]
+            .as_array()
+            .is_some_and(|modes| modes.iter().any(|m| m["id"] == AUTO_MODE))
+}
+
+/// `auto` を値に持つ `mode` の select。
+fn auto_mode_config(result: &Value) -> Option<&Value> {
+    result["configOptions"].as_array()?.iter().find(|v| {
+        v["id"] == "mode" && {
+            let mut values = Vec::new();
+            choices(&v["options"], &mut values, "value");
+            values.iter().any(|(id, _)| *id == AUTO_MODE)
+        }
+    })
+}
+
+/// エージェントが提示する `auto` モードを選ぶ。提示がなければ何もせず、承認要求は
+/// すべて利用者へ尋ねる (ask-all と同じ)。切り替えに失敗しても尋ねる側へ倒れるだけなので、続行する。
+async fn select_auto_mode(p: &mut JsonProcess, result: &Value, sid: &str) {
+    let in_modes = result["modes"]["availableModes"]
+        .as_array()
+        .is_some_and(|modes| modes.iter().any(|m| m["id"] == AUTO_MODE));
+    let outcome = if in_modes {
+        if result["modes"]["currentModeId"] == AUTO_MODE {
+            return;
+        }
+        p.request(
+            "session/set_mode",
+            json!({"sessionId":sid,"modeId":AUTO_MODE}),
+        )
+        .await
+        .map(|_| ())
+    } else if let Some(option) = auto_mode_config(result) {
+        if option["currentValue"] == AUTO_MODE {
+            return;
+        }
+        p.request(
+            "session/set_config_option",
+            json!({"sessionId":sid,"configId":option["id"],"value":AUTO_MODE}),
+        )
+        .await
+        .map(|_| ())
+    } else {
+        return;
+    };
+    if let Err(error) = outcome {
+        tracing::warn!(%error, "could not switch the agent to auto mode; asking for every request");
+    }
 }
 
 /// effort を `thought_level` の select に当てる。best-effort で、select が無い・値が無い・model ID が

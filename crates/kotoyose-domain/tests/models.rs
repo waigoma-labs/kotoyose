@@ -505,6 +505,7 @@ fn presets_are_listed_from_strict_to_open() {
             PresetId::AskAll,
             PresetId::EditAuto,
             PresetId::EditAutoAsk,
+            PresetId::Auto,
             PresetId::Full
         ]
     );

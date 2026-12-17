@@ -60,6 +60,9 @@ impl ClaudeDriver {
         } else if resume && let Some(id) = &req.resume_session_id {
             args.extend(["--resume".into(), id.clone()]);
         }
+        if req.approval.provider_auto() {
+            args.extend(["--permission-mode".into(), "auto".into()]);
+        }
         if let Some(effort) = &req.reasoning_effort {
             args.extend(["--effort".into(), effort.clone()]);
         }
@@ -316,6 +319,11 @@ async fn converse(
                 let r = &v["request"];
                 if r["subtype"] != "can_use_tool" {
                     process.send(json!({"type":"control_response","response":{"subtype":"error","request_id":v["request_id"],"error":"Unsupported control request"}})).await?;
+                    continue;
+                }
+                if r["tool_name"] == "AskUserQuestion" {
+                    let result = ask_user_question(req, tx, r).await?;
+                    process.send(json!({"type":"control_response","response":{"subtype":"success","request_id":v["request_id"],"response":result}})).await?;
                     continue;
                 }
                 let allowed = if r["subtype"] == "can_use_tool" {
@@ -700,6 +708,79 @@ pub(super) async fn claude_permission(
         return Ok(true);
     }
     permission(req, tx, id, name, tool_kind(name)).await
+}
+
+/// Claude の `AskUserQuestion` の入力を、提示する質問へ変換する。質問文を id にする (回答の鍵が質問文のため)。
+fn claude_questions(input: &Value) -> Vec<kotoyose_domain::ApprovalQuestion> {
+    input["questions"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .enumerate()
+        .map(|(index, q)| kotoyose_domain::ApprovalQuestion {
+            // 質問文は重複しうるため、位置で識別する。回答は送るときに質問文へ戻す。
+            id: format!("q{index}"),
+            header: text(q, "header"),
+            question: text(q, "question"),
+            options: q["options"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|o| kotoyose_domain::QuestionOption {
+                    label: text(o, "label"),
+                    description: text(o, "description"),
+                })
+                .collect(),
+            multi_select: q["multiSelect"].as_bool().unwrap_or(false),
+            // Claude Code は常に自由記述の "Other" を添える。
+            allow_other: true,
+            is_secret: false,
+        })
+        .collect()
+}
+
+/// `AskUserQuestion` への応答。preset の対象外で、回答は `updatedInput.answers` (質問文 → 選択肢) に載せる。
+async fn ask_user_question(
+    req: &TurnRequest,
+    tx: &tokio::sync::mpsc::Sender<TurnEvent>,
+    request: &Value,
+) -> Result<Value, RuntimeError> {
+    let questions = claude_questions(&request["input"]);
+    if !req
+        .approvals
+        .as_ref()
+        .is_some_and(|a| a.accepts_questions())
+    {
+        return Ok(json!({"behavior":"deny","message":"No user is available to answer questions"}));
+    }
+    if questions.is_empty() {
+        return Ok(json!({"behavior":"deny","message":"No questions were provided"}));
+    }
+    let id = text(request, "tool_use_id");
+    let outcome = super::ask_questions(req, tx, &id, "AskUserQuestion", questions.clone()).await?;
+    Ok(match outcome {
+        super::QuestionOutcome::Answered(answers) => {
+            let mut input = request["input"].clone();
+            let joined: serde_json::Map<String, Value> = answers
+                .into_iter()
+                .filter_map(|(qid, values)| {
+                    let question = questions.iter().find(|q| q.id == qid)?;
+                    Some((question.question.clone(), Value::String(values.join(", "))))
+                })
+                .collect();
+            input["answers"] = Value::Object(joined);
+            json!({"behavior":"allow","updatedInput":input})
+        }
+        super::QuestionOutcome::TimedOut => {
+            json!({"behavior":"deny","message":"The question timed out without an answer"})
+        }
+        super::QuestionOutcome::Declined => {
+            json!({"behavior":"deny","message":"The user declined to answer"})
+        }
+        super::QuestionOutcome::Unavailable => {
+            json!({"behavior":"deny","message":"No user is available to answer questions"})
+        }
+    })
 }
 
 fn assistant_auth_error(value: &serde_json::Value) -> Option<RuntimeError> {

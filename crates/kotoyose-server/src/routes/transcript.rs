@@ -549,6 +549,7 @@ mod tests {
             tool_call_id: "t".into(),
             title: "helper: Run".into(),
             tool_kind: "execute".into(),
+            questions: None,
         }));
         assert!(turn.inject(progress("delegate:child-key", "in_progress")));
         // 両方が流れ終わるまで待つ (承認要求は直接、進捗は記録側を通る)。

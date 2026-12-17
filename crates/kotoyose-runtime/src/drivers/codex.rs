@@ -34,16 +34,22 @@ enum AskScope {
     BeyondRead,
     /// すべて Allow で、判断する要求がない。
     Nothing,
+    /// provider の自動レビューが先に判断し、そこで解決しない要求だけを runtime が尋ねる。
+    ProviderAuto,
 }
 
 /// 確認の範囲ごとの Codex approvalPolicy。
-const CODEX_APPROVAL_POLICY: [(AskScope, &str); 3] = [
+const CODEX_APPROVAL_POLICY: [(AskScope, &str); 4] = [
     (AskScope::IncludesRead, "on-request"),
+    (AskScope::ProviderAuto, "on-request"),
     (AskScope::BeyondRead, "untrusted"),
     (AskScope::Nothing, "never"),
 ];
 
 fn ask_scope(approval: &TurnApproval) -> AskScope {
+    if approval.provider_auto() {
+        return AskScope::ProviderAuto;
+    }
     match approval {
         TurnApproval::Legacy {
             approval: ApprovalMode::Client,
@@ -165,12 +171,21 @@ impl AgentDriver for CodexDriver {
                     .send(json!({"jsonrpc":"2.0","method":"initialized","params":{}}))
                     .await?;
                 // 隔離時は作業ディレクトリの権限とネットワークを bwrap に委ねる。
+                // auto は上限が Full でも、sandbox を狭めて逸脱を承認要求に上げさせる (レビュー対象にする)。
                 let sandbox = match (req.isolated, req.approval.ceiling()) {
+                    (false, Surface::Full) if req.approval.provider_auto() => "workspace-write",
                     (true, _) | (false, Surface::Full) => "danger-full-access",
                     (false, Surface::Read) => "read-only",
                     (false, Surface::Write) => "workspace-write",
                 };
                 let mut params = json!({"model":req.model,"cwd":req.cwd,"sandbox":sandbox,"approvalPolicy":codex_approval_policy(&req.approval),"developerInstructions":req.system_prompt});
+                // 既定は eligible な session で auto_review になるため、auto 以外は明示的に利用者へ回す。
+                params["approvalsReviewer"] = json!(if req.approval.provider_auto() {
+                    // 承認要求を Codex 自身の自動レビューへ回す。レビューが解決しない要求だけが届く。
+                    "auto_review"
+                } else {
+                    "user"
+                });
                 if !mcps.is_empty() {
                     params["config"] = json!({"mcp_servers":mcps});
                 }
@@ -219,6 +234,30 @@ impl AgentDriver for CodexDriver {
                         if let Some(id) = v.get("id") {
                             process.send(json!({"jsonrpc":"2.0","id":id,"error":{"code":-32602,"message":"Wrong turn"}})).await?;
                         }
+                        continue;
+                    }
+                    if v.get("id").is_some() && method == "item/tool/requestUserInput" {
+                        let questions = codex_questions(p);
+                        let answered = super::ask_questions(
+                            &req,
+                            &tx,
+                            &text(p, "itemId"),
+                            "Question",
+                            questions,
+                        )
+                        .await?;
+                        let answers: serde_json::Map<String, Value> = match answered {
+                            super::QuestionOutcome::Answered(answers) => answers
+                                .into_iter()
+                                .map(|(id, values)| (id, json!({"answers": values})))
+                                .collect(),
+                            _ => Default::default(),
+                        };
+                        process
+                            .send(
+                                json!({"jsonrpc":"2.0","id":v["id"],"result":{"answers":answers}}),
+                            )
+                            .await?;
                         continue;
                     }
                     if v.get("id").is_some() && !method.is_empty() {
@@ -355,6 +394,32 @@ impl AgentDriver for CodexDriver {
         Ok(Box::pin(tokio_stream::wrappers::ReceiverStream::new(rx)))
     }
 }
+/// `item/tool/requestUserInput` の質問を提示用に変換する。
+fn codex_questions(params: &Value) -> Vec<kotoyose_domain::ApprovalQuestion> {
+    params["questions"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|q| kotoyose_domain::ApprovalQuestion {
+            id: text(q, "id"),
+            header: text(q, "header"),
+            question: text(q, "question"),
+            options: q["options"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|o| kotoyose_domain::QuestionOption {
+                    label: text(o, "label"),
+                    description: text(o, "description"),
+                })
+                .collect(),
+            multi_select: false,
+            allow_other: q["isOther"].as_bool().unwrap_or(false),
+            is_secret: q["isSecret"].as_bool().unwrap_or(false),
+        })
+        .collect()
+}
+
 fn tool_item_type(item: &Value) -> Option<&str> {
     match item["type"].as_str()? {
         name @ ("commandExecution" | "fileChange" | "mcpToolCall" | "webSearch"

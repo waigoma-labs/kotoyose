@@ -30,6 +30,10 @@ pub const SKILL_FOLDERS_FEATURE: &str = "skill-folders/1";
 ///
 /// これを広告した Child にだけ folder 系フレームを送る。
 pub const FOLDERS_FEATURE: &str = "folders/1";
+/// `permission_response` の `answers` (質問への回答) を受け取れることを示す hello の機能名。
+///
+/// これを広告しない Child には、回答を載せず従来の `decision` だけを返す。
+pub const QUESTION_ANSWERS_FEATURE: &str = "question-answers/1";
 /// Child のホーム配下を一覧できることを示す hello feature。
 pub const HOME_FOLDERS_FEATURE: &str = "home-folders/1";
 /// `skill_folders` に使える JSON の上限。通常レコード分を他の項目に残す。
