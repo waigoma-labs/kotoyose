@@ -805,7 +805,8 @@ async fn oversized_outbound_frame_does_not_disconnect_child() {
             "win",
             Frame {
                 stream: 1,
-                kind: "turn".into(),
+                // turn は 64 MiB まで送れるので、上限が 1 MiB のままの種類で確かめる。
+                kind: "probe".into(),
                 payload: json!({"prompt":"x".repeat(1024 * 1024)}),
             },
         )
