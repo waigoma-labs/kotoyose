@@ -90,8 +90,8 @@ export async function renderChat(main, { config, rest, query = null }) {
       await api.cancelAgent(taskId);
       agentsSync?.refreshNow();
     },
-    onDecideApproval: async (requestId, decision) => {
-      await api.decideChatApproval(requestId, decision);
+    onDecideApproval: async (requestId, decision, answers) => {
+      await (answers ? api.decideChatApproval(requestId, decision, answers) : api.decideChatApproval(requestId, decision));
       agentsSync?.refreshNow();
     },
   });

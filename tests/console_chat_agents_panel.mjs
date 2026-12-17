@@ -285,6 +285,34 @@ test("an open side pane on a desktop-to-narrow resize shows the modal backdrop a
   }
 });
 
+test("a delegated agent's question renders the question card in the panel and posts the answers", async () => {
+  resetMocks();
+  const decided = [];
+  api.decideChatApproval = async (...args) => { decided.push(args); return { ok: true }; };
+  api.sessions = async () => ({ items: [{ conversation_key: "chat:agents-q", title: "Parent chat", model: "local-claude" }], total: 1 });
+  api.agentsSummary = async () => ({ conversations: { "chat:agents-q": { running: 1, approvals: 1, pending_notices: 0, parent_turn_id: null, last_wake: null } } });
+  api.conversationAgents = async () => ({
+    agents: [{
+      task_id: "task-q-1", conversation_id: "delegate-q-1", label: "planner", status: "running",
+      started_at: new Date().toISOString(), ended_at: null, tool: null, delivered: false, error: null,
+      approvals: [{ request_id: "req-q-1", title: "Ask", questions: [{ id: "stack", header: "Stack", question: "Which stack?", options: [{ label: "Rust" }, { label: "Go" }] }] }],
+    }],
+    pending_notices: 0, chain: null, wake_error: null, parent_turn_id: null,
+  });
+  const cleanup = await renderChat(main, { config, rest: ["chat:agents-q"] });
+  await flush();
+  const panel = findAgentsPanel(main);
+  assert.equal(panel.all("button").some((b) => b.textContent === "Allow once"), false, "no approval card for a question");
+  assert.ok(panel.textContent.includes("Which stack?"));
+  const rust = panel.all("input").find((node) => node.getAttribute("value") === "Rust");
+  rust.checked = true;
+  await rust.fire("change");
+  await panel.all("button").find((b) => b.textContent === "Submit").fire("click");
+  await flush();
+  assert.deepEqual(decided, [["req-q-1", "answer", { stack: ["Rust"] }]]);
+  cleanup();
+});
+
 test("approval auto-open and badge do not lag one poll when the summary is stale", async () => {
   resetMocks();
   // The summary poll is stale (no approvals yet) while the conversation detail already lists one.

@@ -8,7 +8,7 @@ import { icon } from "../../components/icons.js";
 import { el } from "../../core/dom.js";
 import { effortLabel } from "../../components/model-label.js";
 import {
-  chooseTrainingWorkspace, workspaceOf, clearAlias, allowedPresets, approvalShortLabel, chipLabels, chooseAlias, chooseApproval, chooseModel, chooseModelConnection, chooseModelEffort,
+  AUTO_HINT, AUTO_PRESET, AUTO_UNSUPPORTED, autoSupported, chooseTrainingWorkspace, workspaceOf, clearAlias, allowedPresets, approvalShortLabel, chipLabels, chooseAlias, chooseApproval, chooseModel, chooseModelConnection, chooseModelEffort,
   chooseToolset, connectionsAt, effectiveConnection, effortStepsFor, modelGroups, providerLabel, savedGroups,
 } from "./selection/selection-model.js";
 
@@ -142,9 +142,16 @@ const PICKERS = {
   },
   folder: folderPicker,
   approval({ catalog, selection }, ui) {
-    return radioPicker(TITLES.approval, allowedPresets(catalog).map(({ id, label }) => menuRow({
-      label, checked: selection.approval === id, onSelect: () => ui.apply(chooseApproval, id),
-    })));
+    return radioPicker(TITLES.approval, allowedPresets(catalog).map(({ id, label }) => {
+      // Auto is listed for every target; it is only chosen where the provider has its own auto mode.
+      const auto = id === AUTO_PRESET;
+      const unsupported = auto && !autoSupported(selection, catalog);
+      return menuRow({
+        label, checked: selection.approval === id, disabled: unsupported,
+        detail: auto ? (unsupported ? AUTO_UNSUPPORTED : AUTO_HINT) : null, title: auto ? (unsupported ? AUTO_UNSUPPORTED : AUTO_HINT) : null,
+        onSelect: () => ui.apply(chooseApproval, id),
+      });
+    }));
   },
 };
 

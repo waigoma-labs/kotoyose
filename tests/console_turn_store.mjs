@@ -883,3 +883,30 @@ test("turnStore: a rejected Stop can be retried", async () => {
     turnStore._resetForTest();
   }
 });
+
+test("turnStore: a question request keeps its questions and an answer reaches the API with the answers", async () => {
+  turnStore._resetForTest();
+  const prevStream = api.chatStream;
+  const prevApprove = api.decideChatApproval;
+  const sent = [];
+  api.decideChatApproval = async (...args) => { sent.push(args); };
+  const frames = [
+    { object: "kotoyose.event", kind: "turn_started", turn_id: "t-q", interaction_id: 1, conversation_key: "chat:q1" },
+    { object: "kotoyose.event", kind: "permission_request", request_id: "req-q", tool_call_id: "tc-q", title: "Ask", options: ["answer", "reject_once"],
+      questions: [{ id: "stack", header: "Stack", question: "Which?", options: [{ label: "Rust" }] }] },
+  ].map((frame, id) => `id: ${id}\ndata: ${JSON.stringify(frame)}\n\n`);
+  api.chatStream = async () => makeSseResponse([...frames, "id: 2\ndata: [DONE]\n\n"], new Map([["x-kotoyose-turn-id", "t-q"]]));
+  try {
+    turnStore.setOpenConversation("chat:q1");
+    const rec = turnStore.start({ conversationKey: "chat:q1", body: { model: "m", stream: true, messages: [] } });
+    await flush();
+    assert.equal(rec.approvals[0].questions[0].id, "stack");
+    await turnStore.decideApproval("chat:q1", "req-q", "answer", { stack: ["Rust"] });
+    assert.deepEqual(sent, [["req-q", "answer", { stack: ["Rust"] }]]);
+    assert.equal(rec.approvals[0].decision, "answer");
+    assert.deepEqual(rec.approvals[0].answers, { stack: ["Rust"] });
+  } finally {
+    api.chatStream = prevStream;
+    api.decideChatApproval = prevApprove;
+  }
+});
