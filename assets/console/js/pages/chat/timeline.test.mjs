@@ -743,3 +743,20 @@ test("a stored turn with events renders segments in order and keeps the Activity
   await toggle.fire("click");
   assert.equal(toggle.getAttribute("aria-expanded"), "false");
 });
+
+test("a finished live turn with only thinking keeps its Thinking row on re-render", () => {
+  installFakeDom();
+  const nodes = renderHistoricalTurn({
+    id: null,
+    prompt: "Hm",
+    response: "Ok",
+    model: "local",
+    status: "completed",
+    _turnRecord: { events: [], segments: { items: [
+      { type: "thinking", text: "Pondering" },
+      { type: "text", text: "Ok" },
+    ] } },
+  });
+  const assistant = nodes[nodes.length - 1];
+  assert.ok(assistant.all("details").some((d) => d.className.includes("chat-thinking") && d.textContent.includes("Pondering")));
+});

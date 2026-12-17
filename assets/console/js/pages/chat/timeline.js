@@ -194,10 +194,10 @@ export function renderHistoricalTurn(turn, { initialEvents = null, loadEvents = 
   const liveRecord = turn._turnRecord;
   if (Array.isArray(initialEvents)) {
     applyLoadedEvents(initialEvents, { expand: false });
-  } else if (Array.isArray(liveRecord?.events) && liveRecord.events.length > 0) {
+  } else if (liveRecord?.segments?.items?.length > 0) {
     // A turn that just finished in this page keeps its segments; the flat events only feed the status.
     loadedEvents = true;
-    renderTurnBody({ items: liveRecord.segments?.items ?? [], events: liveRecord.events });
+    renderTurnBody({ items: liveRecord.segments?.items ?? [], events: liveRecord.events ?? [] });
     syncToggleLabel();
   } else {
     renderTurnBody({ items: [], events: null });

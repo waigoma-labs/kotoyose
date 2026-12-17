@@ -22,6 +22,12 @@ export function openImageLightbox(src, alt = "Image") {
   const overlay = el("div", { class: "image-lightbox", role: "dialog", "aria-modal": "true", "aria-label": alt }, image, closeButton);
 
   const onKey = (event) => {
+    if (event.key === "Tab") {
+      // 閉じるボタンだけがフォーカス可能なので、Tab はそこに留める。
+      event.preventDefault?.();
+      closeButton.focus();
+      return;
+    }
     if (event.key !== "Escape") return;
     event.stopPropagation?.();
     close();

@@ -531,32 +531,6 @@ export function appendConversationText(state, delta, block, { afterToolCall, has
   return appendTextDelta(state, delta, block);
 }
 
-/**
- * Reconstruct assistant text from historical `interaction_events`, sharing the exact same
- * block-boundary rules as the live turn reducer. Returns null if no text_delta exists.
- */
-export function reconstructTextFromEvents(events) {
-  if (!Array.isArray(events) || !events.length) return null;
-  let state = createTextBlockState();
-  let hasText = false;
-  let hasExplicitTextBlocks = false;
-  let afterToolCall = false;
-  for (const raw of events) {
-    const ev = normalizeToolEvent(raw);
-    if (ev.eventKind === "text_block_start") {
-      hasExplicitTextBlocks = true;
-      state = markTextBlockStart(state);
-    } else if (ev.eventKind === "tool_call" || ev.eventKind === "tool_call_update") {
-      afterToolCall = true;
-    } else if (ev.eventKind === "text_delta" && typeof ev.text === "string" && ev.text) {
-      hasText = true;
-      state = appendConversationText(state, ev.text, ev.block, { afterToolCall, hasExplicitTextBlocks });
-      afterToolCall = false;
-    }
-  }
-  return hasText ? state.text : null;
-}
-
 /** Map a tool entry's name/kind to a human-readable summary label via `TOOL_NAME_LABELS`. */
 export function formatToolLabel(entry) {
   const rawName = typeof entry?.toolName === "string" ? entry.toolName.trim() : "";

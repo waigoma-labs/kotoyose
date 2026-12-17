@@ -10,6 +10,7 @@ import { durationLabel, tokenPair } from "../../core/format.js";
 import { runTargetLabel, derivePromptTitle, handoffBlockedReason, newConversationKey, replaceChatHash, savePreferredModel } from "./helpers.js";
 import { composeOutgoingContent } from "./attachments.js";
 import { buildApprovalCard, buildNoticeDivider } from "./timeline.js";
+import { closeImageLightbox } from "../../components/image-lightbox.js";
 import { buildSegmentView } from "./segment-view.js";
 import { userMessageParts } from "./message-attachments.js";
 import { buildUserMessage } from "./user-message.js";
@@ -375,6 +376,7 @@ export function mountStream(chat) {
   };
 
   chat.streamCleanup = function() {
+    closeImageLightbox();
     renderCancelError(null);
     if (unsubscribe) {
       unsubscribe();
