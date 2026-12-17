@@ -287,6 +287,84 @@
 
 .chat-segment--text { overflow-wrap: anywhere; }
 
+/* Two or more Thinking / tool rows in a row, folded into one quiet line ("Thought, ran 9 commands"). */
+.chat-steps { font-size: 12px; }
+
+.chat-steps-summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 0;
+  cursor: pointer;
+  color: var(--text-3);
+  font-weight: 500;
+  list-style: none;
+  user-select: none;
+}
+
+.chat-steps-summary::-webkit-details-marker { display: none; }
+
+.chat-steps-summary::after {
+  content: "›";
+  display: inline-block;
+  font-size: 14px;
+  line-height: 1;
+  transition: transform 120ms ease;
+}
+
+.chat-steps[open] > .chat-steps-summary::after { transform: rotate(90deg); }
+
+.chat-steps-summary:hover { color: var(--text); }
+
+.chat-steps.is-error > .chat-steps-summary { color: var(--negative-text); }
+
+.chat-steps-body {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 6px 0 2px;
+  padding-inline-start: 12px;
+  border-inline-start: 1px solid var(--hairline);
+}
+
+/* The running turn: three pulsing dots, what it is doing, and how long it has run. */
+.chat-live {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--text-2);
+}
+
+.chat-live-dots {
+  display: inline-flex;
+  gap: 3px;
+}
+
+.chat-live-dots > span {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--accent);
+  animation: chat-live-pulse 1.2s ease-in-out infinite;
+}
+
+.chat-live-dots > span:nth-child(2) { animation-delay: 0.15s; }
+.chat-live-dots > span:nth-child(3) { animation-delay: 0.3s; }
+
+.chat-live.is-waiting .chat-live-dots > span { background: var(--warning); }
+
+.chat-live-time { color: var(--text-3); }
+
+@keyframes chat-live-pulse {
+  0%, 80%, 100% { opacity: 0.25; transform: scale(0.8); }
+  40% { opacity: 1; transform: scale(1); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .chat-steps-summary::after { transition: none; }
+  .chat-live-dots > span { animation: none; opacity: 0.7; }
+}
+
 .chat-msg-bubble {
   padding: 10px 14px;
   border-radius: 10px;

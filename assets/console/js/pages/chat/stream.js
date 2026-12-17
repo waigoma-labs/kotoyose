@@ -15,6 +15,7 @@ import { closeImageLightbox } from "../../components/image-lightbox.js";
 import { buildSegmentView } from "./segment-view.js";
 import { userMessageParts } from "./message-attachments.js";
 import { buildUserMessage } from "./user-message.js";
+import { buildLiveIndicator } from "./live-indicator.js";
 import { buildTurnTail } from "./turn-tail.js";
 import { requestFields, runTarget, validateSelection } from "./selection/selection-model.js";
 import { turnStore, isLiveTurnStatus } from "./turn-store.js";
@@ -120,7 +121,7 @@ async function runForkTurn(chat, rawText) {
 function createTurnView(chat, conversationKey, record) {
   const segmentView = buildSegmentView();
   const approvalsWrap = el("div", { class: "chat-approvals-wrap" });
-  // 区間の下: 最初のイベント前の "Thinking…"、失敗・停止・空応答の注記。
+  // 区間の下: 動いている間は進み具合の行、終わったら失敗・停止・空応答の注記。
   const tailWrap = el("div", { class: "chat-msg-tail" });
   const metaWrap = el("div", { class: "chat-msg-meta" });
   const target = el("div", { class: "chat-run-target small muted", hidden: true });
@@ -146,7 +147,7 @@ function createTurnView(chat, conversationKey, record) {
     tailWrap,
     metaWrap,
     renderedApprovals: new Map(),
-    showingThinkingPlaceholder: false,
+    liveIndicator: null,
     wasLive: isLiveTurnStatus(record.status),
     finalized: false,
     syncAgents(nextAgents) {
@@ -193,16 +194,19 @@ function createTurnView(chat, conversationKey, record) {
 
       if (live) this.wasLive = true;
 
-      // Before the first event the turn shows a "Thinking…" placeholder; the first segment replaces it.
-      const showPlaceholder = live && segmentView.isEmpty();
-      if (showPlaceholder !== this.showingThinkingPlaceholder) {
-        this.showingThinkingPlaceholder = showPlaceholder;
-        tailWrap.replaceChildren(...(showPlaceholder ? [el("span", { class: "muted small" }, "Thinking…")] : []));
+      // While the turn runs, a moving line says what it is doing and for how long.
+      if (live && !this.finalized) {
+        if (!this.liveIndicator) {
+          this.liveIndicator = buildLiveIndicator();
+          tailWrap.replaceChildren(this.liveIndicator.node);
+        }
+        this.liveIndicator.sync(nextRecord);
       }
 
       if (!live && !this.finalized) {
         this.finalized = true;
-        this.showingThinkingPlaceholder = false;
+        this.liveIndicator?.stop();
+        this.liveIndicator = null;
         tailWrap.replaceChildren(...buildTurnTail({
           status: nextRecord.status,
           hasText: Boolean(nextRecord.text),

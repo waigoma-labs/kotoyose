@@ -294,6 +294,8 @@ export function buildToolTimeline({ computeDiff = null, onActivityToggle = null,
       if (anyFailed) setActivityOpen(true);
     },
     count: () => (pendingLazyEntries ? pendingLazyEntries.size : items.size),
+    /** The merged tool entries (rows not built yet included), for a summary across several groups. */
+    entries: () => allEntries(),
     hasFailed: () => hasFailedEntry,
     hasContent: () => (pendingLazyEntries ? pendingLazyEntries.size : items.size) > 0 || Boolean(thinkingText),
     hasOpenRows: () => openIds.size > 0,

@@ -1,13 +1,16 @@
 // Renders an assistant turn as its chronological segments: markdown text, collapsed Thinking rows and collapsed
 // tool rows ("Ran 3 commands"), in arrival order (DOM only; the segment list comes from segments.js).
 //
+// Two or more Thinking / tool rows in a row (no text between them) fold into one step group ("Thought, ran 9
+// commands"), closed until the user opens it, so a long run of work does not push the reply down the page.
+//
 // Live: `sync(items, { live })` is called on every store update and only touches what changed (the markdown of the
 // segment that received text, new tool events). The current thinking/tools segment may be open; once a later segment
 // starts, it collapses. History: `setHistorical(items)` renders everything collapsed, tool rows built on first open.
 
 import { el } from "../../core/dom.js";
 import { renderMarkdown } from "../../components/markdown.js";
-import { formatToolGroupSummary } from "./tool-event.js";
+import { formatStepGroupSummary, formatToolGroupSummary, isEntryFailed } from "./tool-event.js";
 import { buildToolTimeline } from "./tool-timeline.js";
 import { SEGMENT_TYPE } from "./segments.js";
 
@@ -57,12 +60,62 @@ function syncThinking(view, streaming) {
   setThinkingLabel(view, streaming ? THINKING_LABEL.streaming : THINKING_LABEL.idle);
 }
 
+const isStepView = (view) => Boolean(view.timeline || view.summary);
+
+function createStepGroup(onToggle) {
+  const summary = el("summary", { class: "chat-steps-summary" }, "Activity");
+  const body = el("div", { class: "chat-steps-body" });
+  const node = el("details", { class: "chat-steps chat-segment chat-segment--steps" }, summary, body);
+  if (typeof onToggle === "function") node.addEventListener("toggle", () => onToggle(node.open));
+  return { node, summary, body, members: [], label: null };
+}
+
+function refreshStepGroup(group) {
+  const thinking = group.members.filter((view) => view.summary).length;
+  const entries = group.members.flatMap((view) => (view.timeline ? view.timeline.entries() : []));
+  const label = formatStepGroupSummary({ thinking, entries });
+  if (label !== group.label) {
+    group.label = label;
+    group.summary.textContent = label;
+  }
+  group.node.classList.toggle("is-error", entries.some(isEntryFailed));
+}
+
 /** @param {{ computeDiff?: Function|null, onToggle?: ((isOpen: boolean) => void)|null }} [options] `onToggle` runs when a Thinking or tool group is opened or closed. */
 export function buildSegmentView({ computeDiff = null, onToggle = null } = {}) {
   const viewOptions = { computeDiff, onToggle };
   const node = el("div", { class: "chat-segments" });
   let views = [];
+  let groups = [];
   let agents = null;
+
+  /** Add a segment's view at the end, folding it into a step group with the Thinking / tool rows just before it. */
+  function addView(segment) {
+    const view = VIEW_FACTORIES[segment.type](segment, viewOptions);
+    const previous = views[views.length - 1];
+    views.push(view);
+    if (!isStepView(view) || !previous || !isStepView(previous)) {
+      node.append(view.node);
+      return view;
+    }
+    let group = previous.group;
+    if (!group) {
+      group = createStepGroup(onToggle);
+      groups.push(group);
+      previous.node.replaceWith(group.node);
+      group.body.append(previous.node);
+      group.members.push(previous);
+      previous.group = group;
+    }
+    group.body.append(view.node);
+    group.members.push(view);
+    view.group = group;
+    return view;
+  }
+
+  function refreshGroups() {
+    for (const group of groups) refreshStepGroup(group);
+  }
 
   function toolsViews() {
     return views.filter((view) => view.timeline);
@@ -97,11 +150,7 @@ export function buildSegmentView({ computeDiff = null, onToggle = null } = {}) {
     node,
     /** Bring the view in line with the live segment list. */
     sync(items, { live = false } = {}) {
-      for (let index = views.length; index < items.length; index += 1) {
-        const view = VIEW_FACTORIES[items[index].type](items[index], viewOptions);
-        views.push(view);
-        node.append(view.node);
-      }
+      for (let index = views.length; index < items.length; index += 1) addView(items[index]);
       const lastIndex = views.length - 1;
       views.forEach((view, index) => {
         const isCurrent = live && index === lastIndex;
@@ -110,6 +159,7 @@ export function buildSegmentView({ computeDiff = null, onToggle = null } = {}) {
         else if (view.summary) syncThinking(view, isCurrent);
         else syncText(view);
       });
+      refreshGroups();
     },
     /** The turn ended: close every group with the turn status (running tools become stopped on a stop or failure). */
     finalize(turnStatus) {
@@ -121,15 +171,15 @@ export function buildSegmentView({ computeDiff = null, onToggle = null } = {}) {
         view.settled = false;
         settle(view);
       }
+      refreshGroups();
     },
     /** Render a finished turn from its segments (rows are built when a group is opened). */
     setHistorical(items, { turnStatus = null } = {}) {
       views = [];
+      groups = [];
       node.replaceChildren();
       for (const segment of items) {
-        const view = VIEW_FACTORIES[segment.type](segment, viewOptions);
-        views.push(view);
-        node.append(view.node);
+        const view = addView(segment);
         if (view.timeline) {
           view.timeline.setHistorical(segment.events, { lazy: true, turnStatus });
           view.settled = true;
@@ -138,11 +188,13 @@ export function buildSegmentView({ computeDiff = null, onToggle = null } = {}) {
         } else if (view.summary) syncThinking(view, false);
         else syncText(view);
       }
+      refreshGroups();
     },
     syncAgents(nextAgents) {
       agents = Array.isArray(nextAgents) ? nextAgents : null;
       let changed = false;
       for (const view of toolsViews()) changed = view.timeline.syncAgents(agents) || changed;
+      if (changed) refreshGroups();
       return changed;
     },
     isEmpty: () => views.length === 0,
@@ -150,11 +202,12 @@ export function buildSegmentView({ computeDiff = null, onToggle = null } = {}) {
     activityCount: () => toolsViews().reduce((sum, view) => sum + view.timeline.count(), 0),
     /** Any tools or thinking segment (something an Activity toggle could open). */
     hasActivity: () => views.some((view) => view.timeline || view.summary),
-    isAnyOpen: () => views.some((view) => {
+    isAnyOpen: () => groups.some((group) => group.node.open) || views.some((view) => {
       if (view.timeline) return view.timeline.isActivityOpen();
       return Boolean(view.summary) && Boolean(view.node.open);
     }),
     setAllOpen(isOpen) {
+      for (const group of groups) group.node.open = Boolean(isOpen);
       for (const view of views) {
         if (view.timeline) view.timeline.open(isOpen);
         else if (view.summary) view.node.open = Boolean(isOpen);

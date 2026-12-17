@@ -295,7 +295,9 @@ test("thinking streams in non-mono div without duplicated placeholder", async ()
   assert.equal(thinking.querySelector("summary").textContent, "Thinking…");
 
   const tail = main.all("div").find((d) => d.className.includes("chat-msg-tail"));
-  assert.equal(tail.textContent, "", "The tail must not duplicate Thinking… while the Thinking block is shown");
+  const live = tail.all("div").find((d) => d.className.includes("chat-live"));
+  assert.ok(live, "a running turn shows the moving progress line");
+  assert.ok(live.textContent.startsWith("Thinking"), "it says the agent is thinking");
 
   ssePush(`id: 1\ndata: ${JSON.stringify({ choices: [{ delta: { content: "Answer" } }] })}\n\n`);
   ssePush("id: 2\ndata: [DONE]\n\n");
@@ -646,7 +648,9 @@ test("a live turn renders text, tools and thinking as chronological segments in 
   await chat.submitMessage();
   await flush();
   const assistant = main.all("article").find((a) => a.className.includes("chat-msg--assistant"));
-  assert.equal(assistant.all("span").find((s) => s.textContent === "Thinking…") !== undefined, true, "placeholder before the first event");
+  const liveLine = () => assistant.all("div").find((d) => d.className.includes("chat-live"));
+  assert.ok(liveLine(), "the progress line shows before the first event");
+  assert.equal(liveLine().all("span").find((s) => s.className.includes("chat-live-label")).textContent, "Thinking");
 
   handles.push(sseFrame(0, { choices: [{ delta: { content: "Let me check." } }] }));
   handles.push(sseFrame(1, kotoyose({ kind: "tool_call", id: "c1", name: "Bash", tool_kind: "execute", status: "in_progress", input: { command: "ls" } })));
@@ -666,7 +670,7 @@ test("a live turn renders text, tools and thinking as chronological segments in 
   assert.equal(segments.children[0].textContent, "Let me check.");
   assert.equal(segments.children[1].all("details").find((d) => d.className.includes("chat-activity")).querySelector("summary").textContent, "Ran 2 commands");
   assert.equal(segments.children[2].textContent, "Both worked.");
-  assert.equal(assistant.all("span").some((s) => s.textContent === "Thinking…"), false, "the placeholder is gone");
+  assert.equal(liveLine(), undefined, "the progress line is gone once the turn ends");
   assert.equal(assistant.all("div").some((d) => d.className.includes("chat-msg-bubble")), false, "the assistant reply has no bubble");
   chat.streamCleanup();
   turnStore._resetForTest();
