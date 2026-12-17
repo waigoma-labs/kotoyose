@@ -243,7 +243,7 @@ test("buildToolTimeline keeps Activity open on completion when a row is expanded
   turnStore._resetForTest();
 });
 
-test("thinking streams in non-mono div without duplicated placeholder in empty bubble", async () => {
+test("thinking streams in non-mono div without duplicated placeholder", async () => {
   installFakeDom();
   const main = document.createElement("main");
   document.body.append(main);
@@ -294,8 +294,8 @@ test("thinking streams in non-mono div without duplicated placeholder in empty b
   assert.ok(!thinkingBody.className.includes("mono"));
   assert.equal(thinking.querySelector("summary").textContent, "Thinking…");
 
-  const bubble = main.all("div").find((d) => d.className.includes("chat-msg-bubble") && d.parent?.className.includes("chat-msg--assistant"));
-  assert.equal(bubble.textContent, "", "Empty bubble must not duplicate Thinking… while Thinking block is shown");
+  const tail = main.all("div").find((d) => d.className.includes("chat-msg-tail"));
+  assert.equal(tail.textContent, "", "The tail must not duplicate Thinking… while the Thinking block is shown");
 
   ssePush(`id: 1\ndata: ${JSON.stringify({ choices: [{ delta: { content: "Answer" } }] })}\n\n`);
   ssePush("id: 2\ndata: [DONE]\n\n");
@@ -365,7 +365,7 @@ test("renderHistoricalTurn shows upfront one-line summary, lazy rows on expand, 
   const activity = assistant.all("details").find((d) => d.className.includes("chat-activity"));
   assert.equal(activity.hidden, false, "Historical activity summary must be visible up front once events are cached");
   assert.equal(activity.open, false, "Successful historical activity starts collapsed");
-  assert.ok(activity.querySelector("summary").textContent.includes("2 steps · Read, Bash"));
+  assert.equal(activity.querySelector("summary").textContent, "Ran 1 command, used 1 tool");
   assert.equal(activity.all("li").length, 0, "Row bodies must be materialized lazily on expand");
 
   // Reconstructed text splits First part. and Second part. into two paragraphs when block changes
@@ -438,7 +438,7 @@ test("renderHistoricalTurn shows upfront one-line summary, lazy rows on expand, 
     },
   );
   const stoppedActivity = stoppedOpenNodes[1].all("details").find((d) => d.className.includes("chat-activity"));
-  assert.ok(!stoppedActivity.querySelector("summary").textContent.includes("running"), "Stopped historical turn must not show '1 running'");
+  assert.ok(!/running/i.test(stoppedActivity.querySelector("summary").textContent), "Stopped historical turn must not show running");
   assert.ok(stoppedActivity.querySelector("summary").textContent.includes("1 stopped"));
   stoppedActivity.open = true;
   await stoppedActivity.fire("toggle");
@@ -493,13 +493,13 @@ test("F2 live: stopping or failing a turn with an open tool call transitions row
   await flush();
 
   const activity = main.all("details").find((d) => d.className.includes("chat-activity"));
-  assert.ok(activity.querySelector("summary").textContent.includes("1 running"));
+  assert.equal(activity.querySelector("summary").textContent, "Running 1 command");
 
   ssePush(`id: 1\ndata: ${JSON.stringify({ error: { code: "cancelled", message: "turn cancelled" } })}\n\n`);
   sseClose();
   await flush();
 
-  assert.ok(!activity.querySelector("summary").textContent.includes("running"), "Live stopped turn must clear '1 running'");
+  assert.ok(!/running/i.test(activity.querySelector("summary").textContent), "Live stopped turn must clear the running label");
   assert.ok(activity.querySelector("summary").textContent.includes("1 stopped"));
   const rowSummary = activity.querySelector("ul").querySelector("summary");
   assert.ok(rowSummary.textContent.includes("stopped"));
@@ -589,12 +589,174 @@ test("renderHistoricalTurn hides agent-notification blocks, shows notice divider
   );
   const assistant = asyncTurnNodes[asyncTurnNodes.length - 1];
   const activity = assistant.all("details").find((d) => d.className.includes("chat-activity"));
-  assert.ok(activity.querySelector("summary").textContent.includes("1 running"));
+  assert.equal(activity.querySelector("summary").textContent, "Running 1 tool");
 
   assistant.syncAgents([{ conversation_id: "bg-1", status: "completed", error: null }]);
-  assert.ok(!activity.querySelector("summary").textContent.includes("running"));
+  assert.ok(!/running/i.test(activity.querySelector("summary").textContent));
   activity.open = true;
   await activity.fire("toggle");
   const rowText = activity.querySelector("ul").querySelector("li").textContent;
   assert.ok(rowText.includes("completed"));
+});
+
+function liveChatHarness(key, { text = "Go", attachments = [] } = {}) {
+  installFakeDom();
+  const main = document.createElement("main");
+  document.body.append(main);
+  turnStore._resetForTest();
+  const handles = {};
+  api.chatStream = async () => {
+    const encoder = new TextEncoder();
+    return new Response(new ReadableStream({
+      start(controller) {
+        handles.push = (chunk) => controller.enqueue(encoder.encode(chunk));
+        handles.close = () => controller.close();
+      },
+    }), { status: 200, headers: { "x-kotoyose-turn-id": `t-${key}` } });
+  };
+  api.sessions = async () => ({ items: [], total: 0 });
+  const chat = {
+    conversationKey: `chat:${key}`,
+    sessionTitle: key,
+    turns: [],
+    attachments,
+    textarea: Object.assign(document.createElement("textarea"), { value: text, style: {} }),
+    selection: { mode: "alias", alias: "local-claude" },
+    catalog: { aliases: [{ name: "local-claude" }] },
+    requestModel: () => "local-claude",
+    errorArea: document.createElement("div"),
+    messagesEl: main,
+    isAlive: () => true,
+    syncSendButton() {},
+    updateHeader() {},
+    renderAttachments() {},
+    shouldForkOnSend: () => false,
+    scrollToBottom() {},
+    loadSessions: async () => {},
+  };
+  mountStream(chat);
+  return { chat, main, handles };
+}
+
+const sseFrame = (id, payload) => `id: ${id}\ndata: ${typeof payload === "string" ? payload : JSON.stringify(payload)}\n\n`;
+const kotoyose = (payload) => ({ object: "kotoyose.event", ...payload });
+
+test("a live turn renders text, tools and thinking as chronological segments in one article", async () => {
+  const { chat, main, handles } = liveChatHarness("segments");
+  await chat.submitMessage();
+  await flush();
+  const assistant = main.all("article").find((a) => a.className.includes("chat-msg--assistant"));
+  assert.equal(assistant.all("span").find((s) => s.textContent === "Thinking…") !== undefined, true, "placeholder before the first event");
+
+  handles.push(sseFrame(0, { choices: [{ delta: { content: "Let me check." } }] }));
+  handles.push(sseFrame(1, kotoyose({ kind: "tool_call", id: "c1", name: "Bash", tool_kind: "execute", status: "in_progress", input: { command: "ls" } })));
+  handles.push(sseFrame(2, kotoyose({ kind: "tool_call", id: "c2", name: "Bash", tool_kind: "execute", status: "in_progress", input: { command: "pwd" } })));
+  handles.push(sseFrame(3, kotoyose({ kind: "tool_result", id: "c1", ok: true, output: { text: "a", exit_code: 0 } })));
+  handles.push(sseFrame(4, kotoyose({ kind: "tool_result", id: "c2", ok: true, output: { text: "/srv", exit_code: 0 } })));
+  handles.push(sseFrame(5, { choices: [{ delta: { content: "Both worked." } }] }));
+  handles.push(sseFrame(6, "[DONE]"));
+  handles.close();
+  await flush();
+
+  const segments = assistant.all("div").find((d) => d.className.includes("chat-segments"));
+  assert.deepEqual(
+    segments.children.map((child) => child.className.split(" ").find((name) => name.startsWith("chat-segment--"))),
+    ["chat-segment--text", "chat-segment--tools", "chat-segment--text"],
+  );
+  assert.equal(segments.children[0].textContent, "Let me check.");
+  assert.equal(segments.children[1].all("details").find((d) => d.className.includes("chat-activity")).querySelector("summary").textContent, "Ran 2 commands");
+  assert.equal(segments.children[2].textContent, "Both worked.");
+  assert.equal(assistant.all("span").some((s) => s.textContent === "Thinking…"), false, "the placeholder is gone");
+  assert.equal(assistant.all("div").some((d) => d.className.includes("chat-msg-bubble")), false, "the assistant reply has no bubble");
+  chat.streamCleanup();
+  turnStore._resetForTest();
+});
+
+test("a live user message shows image attachments as thumbnails and text files as chips", async () => {
+  const dataUrl = "data:image/png;base64,AAAA";
+  const { chat, main, handles } = liveChatHarness("thumbs", {
+    text: "Look",
+    attachments: [
+      { kind: "image", name: "shot.png", size: 4, mime: "image/png", dataUrl },
+      { kind: "text", name: "notes.txt", size: 3, text: "abc" },
+    ],
+  });
+  await chat.submitMessage();
+  await flush();
+  const user = main.all("article").find((a) => a.className.includes("chat-msg--user"));
+  assert.equal(user.all("img")[0].getAttribute("src"), dataUrl);
+  assert.ok(user.all("span").some((s) => s.className.includes("chip") && s.textContent === "notes.txt"));
+  assert.equal(user.textContent.includes("shot.png"), false);
+  assert.ok(user.textContent.includes("Look"));
+  handles.push(sseFrame(0, "[DONE]"));
+  handles.close();
+  await flush();
+  chat.streamCleanup();
+  turnStore._resetForTest();
+});
+
+test("a stored user turn restores its image thumbnails and file chips after a reload", () => {
+  installFakeDom();
+  const dataUrl = "data:image/png;base64,AAAA";
+  const prompt = '<attached_file name="notes.txt">\nabc\n</attached_file>\n\nSummarise';
+  const nodes = renderHistoricalTurn({
+    id: 77,
+    prompt,
+    response: "Done",
+    model: "local",
+    status: "completed",
+    metadata: { messages: [{ role: "user", content: [{ type: "text", text: prompt }, { type: "image_url", image_url: { url: dataUrl } }] }] },
+  });
+  const user = nodes.find((n) => n.className.includes("chat-msg--user"));
+  assert.equal(user.all("img").length, 1);
+  assert.equal(user.all("img")[0].getAttribute("src"), dataUrl);
+  assert.ok(user.all("span").some((s) => s.className.includes("chip") && s.textContent === "notes.txt"));
+  assert.equal(user.textContent.includes("attached_file"), false);
+  assert.equal(user.textContent.includes("abc"), false);
+  assert.ok(user.textContent.includes("Summarise"));
+});
+
+test("a stored turn with events renders segments in order and keeps the Activity toggle", async () => {
+  installFakeDom();
+  const nodes = renderHistoricalTurn(
+    { id: 78, prompt: "Go", response: "Before.After.", model: "local", status: "completed" },
+    {
+      loadEvents: async () => [
+        { seq: 0, kind: "text_delta", payload: { type: "text_delta", text: "Before." } },
+        { seq: 1, kind: "tool_call", payload: { type: "tool_call", id: "x", name: "Read", input: { file_path: "a" } } },
+        { seq: 2, kind: "text_delta", payload: { type: "text_delta", text: "After." } },
+      ],
+    },
+  );
+  const assistant = nodes[1];
+  const segments = assistant.all("div").find((d) => d.className.includes("chat-segments"));
+  assert.equal(segments.children.length, 1, "without events the final text is one text segment");
+  const toggle = assistant.all("button").find((b) => b.className.includes("chat-events-toggle"));
+  await toggle.fire("click");
+  await flush();
+  assert.deepEqual(
+    segments.children.map((child) => child.className.split(" ").find((name) => name.startsWith("chat-segment--"))),
+    ["chat-segment--text", "chat-segment--tools", "chat-segment--text"],
+  );
+  assert.equal(toggle.textContent, "Activity (1)");
+  assert.equal(toggle.getAttribute("aria-expanded"), "true");
+  await toggle.fire("click");
+  assert.equal(toggle.getAttribute("aria-expanded"), "false");
+});
+
+test("a finished live turn with only thinking keeps its Thinking row on re-render", () => {
+  installFakeDom();
+  const nodes = renderHistoricalTurn({
+    id: null,
+    prompt: "Hm",
+    response: "Ok",
+    model: "local",
+    status: "completed",
+    _turnRecord: { events: [], segments: { items: [
+      { type: "thinking", text: "Pondering" },
+      { type: "text", text: "Ok" },
+    ] } },
+  });
+  const assistant = nodes[nodes.length - 1];
+  assert.ok(assistant.all("details").some((d) => d.className.includes("chat-thinking") && d.textContent.includes("Pondering")));
 });

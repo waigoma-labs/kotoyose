@@ -79,7 +79,7 @@ function assistantBubbleTexts(root) {
   return root
     .all("article")
     .filter((a) => a.className.includes("chat-msg--assistant"))
-    .map((a) => a.all("div").find((d) => d.className.includes("chat-msg-bubble"))?.textContent ?? "");
+    .map((a) => a.all("div").find((d) => d.className.includes("chat-segments"))?.textContent ?? "");
 }
 
 function userBubbleTexts(root) {

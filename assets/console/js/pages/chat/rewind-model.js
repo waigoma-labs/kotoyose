@@ -1,4 +1,5 @@
 import { stripNotices } from "./agent-notice.js";
+import { storedUserImages } from "./message-attachments.js";
 import { isInProgressInteraction } from "./turn-status.js";
 
 export const REWIND_CONFIRM_TITLE = "Rewind to before this message?";
@@ -44,16 +45,9 @@ export function rewindDraft({ source, provider, runtime, turns, inherited = [] }
   const index = turns.findIndex(({ id }) => id === turn.id);
   if (index < 0) return null;
   const text = stripNotices(turn.prompt ?? "");
-  const storedContent = Array.isArray(turn.metadata?.messages)
-    ? turn.metadata.messages.findLast((message) => message?.role === "user")?.content : null;
-  const images = Array.isArray(storedContent) ? storedContent.filter((part) => part?.type === "image_url") : [];
-  const restoredImages = images.flatMap((part, index) => {
-    const dataUrl = part.image_url?.url;
-    if (typeof dataUrl !== "string" || !/^data:image\/(png|jpeg|gif|webp);base64,/i.test(dataUrl)) return [];
-    return [{ kind: "image", name: `Image ${index + 1}`, dataUrl }];
-  });
-  const attachments = turn.attachments ?? restoredImages;
-  const attachmentsMissing = !turn.attachments && (images.length !== restoredImages.length || text.includes("<attached_file name="));
+  const { images, total } = storedUserImages(turn);
+  const attachments = turn.attachments ?? images;
+  const attachmentsMissing = !turn.attachments && (total !== images.length || text.includes("<attached_file name="));
   const kept = [...inherited, ...turns.slice(0, index)];
   return {
     request: {
