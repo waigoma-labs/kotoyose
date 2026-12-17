@@ -49,7 +49,7 @@
 }
 
 /* The native radio/checkbox stays for keyboard and screen readers; it is drawn as a mark that shows ✓ when picked. */
-.chat-question-option input {
+.chat-question-option :is(input[type="radio"], input[type="checkbox"]) {
   appearance: none;
   display: grid;
   place-content: center;
@@ -65,7 +65,7 @@
 
 .chat-question-option input[type="checkbox"] { border-radius: 5px; }
 
-.chat-question-option input::before {
+.chat-question-option :is(input[type="radio"], input[type="checkbox"])::before {
   content: "\2713";
   font-size: 12px;
   font-weight: 700;
@@ -75,19 +75,19 @@
   transition: transform 120ms ease;
 }
 
-.chat-question-option input:checked {
+.chat-question-option :is(input[type="radio"], input[type="checkbox"]):checked {
   border-color: var(--accent);
   background: var(--accent);
 }
 
-.chat-question-option input:checked::before { transform: scale(1); }
+.chat-question-option :is(input[type="radio"], input[type="checkbox"]):checked::before { transform: scale(1); }
 
-.chat-question-option input:focus-visible {
+.chat-question-option :is(input[type="radio"], input[type="checkbox"]):focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
 
-.chat-question-option input:disabled,
+.chat-question-option :is(input[type="radio"], input[type="checkbox"]):disabled,
 .chat-question-option:has(input:disabled) { cursor: default; }
 
 .chat-question-option:has(input:disabled):hover { background: transparent; }
@@ -96,7 +96,7 @@
 
 @media (prefers-reduced-motion: reduce) {
   .chat-question-option,
-  .chat-question-option input::before { transition: none; }
+  .chat-question-option :is(input[type="radio"], input[type="checkbox"])::before { transition: none; }
 }
 
 .chat-question-option-text {
@@ -113,6 +113,26 @@
 .chat-question-text-input {
   width: 100%;
   max-width: 100%;
+}
+
+/* Other: the label on top and its answer box under it, both inside the row's frame. */
+.chat-question-option--other {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+  cursor: default;
+}
+
+.chat-question-other-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  cursor: pointer;
+}
+
+.chat-question-option--other .chat-question-text-input {
+  width: calc(100% - 28px);
+  margin-inline-start: 28px;
 }
 
 .chat-question-summary {
