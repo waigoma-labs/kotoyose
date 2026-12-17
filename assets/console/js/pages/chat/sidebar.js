@@ -29,6 +29,7 @@ import { writeClipboard } from "../../core/clipboard.js";
 import { openMoveProjectDialog, openProjectDialog } from "./project-dialog.js";
 
 import { createSidebarDrawer } from "./sidebar-drawer.js";
+import { draftKey, setActiveDraftKey } from "./draft-store.js";
 
 const SESSION_LIMIT = 50;
 const SESSION_PAGE_MAX = 200;
@@ -513,6 +514,8 @@ export function mountSidebar(chat) {
   function startNewChat() {
     drawer.close();
     const baseHash = chatHash();
+    // 画面を作り直す経路でも、無印の下書きへ戻る。
+    setActiveDraftKey(draftKey(null));
     if (location.hash === baseHash) {
       chat.resetToNewChat();
     } else {

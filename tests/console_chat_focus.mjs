@@ -27,6 +27,7 @@ const { api } = await load("core/api.js");
 const { el } = await load("core/dom.js");
 const { renderChat } = await load("pages/chat/index.js");
 const { turnStore } = await load("pages/chat/turn-store.js");
+const { _resetForTest: resetDrafts } = await load("pages/chat/draft-store.js");
 const { FOCUS_MODE_KEY, readFocusMode, clearFocusUnlessChat } = await load("pages/chat/focus-mode.js");
 const { DEFAULT_ALIAS_KEY, HISTORY_RULES_KEY, loadDefaultAlias, saveDefaultAlias } = await load("pages/chat/chat-preferences.js");
 const { _resetForTest: resetSidebar } = await load("pages/chat/sidebar.js");
@@ -293,6 +294,7 @@ function richTest(name, run) {
   nodeTest(name, async () => {
     reset("1");
     resetSidebar();
+    resetDrafts();
     api.componentsCatalog = async () => aliasCatalog();
     api.tags = async () => ({ tags: {} });
     api.projects = async () => ({ projects: [] });

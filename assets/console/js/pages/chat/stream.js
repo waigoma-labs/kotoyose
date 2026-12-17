@@ -89,6 +89,7 @@ async function runForkTurn(chat, rawText) {
     chat.trainingHandoffConsent = false;
 
     chat.conversationKey = key;
+    chat.clearDraft?.();
     chat.handoff = null;
     chat.rewindContext = [];
     chat.pendingHandoff = key;
@@ -447,6 +448,7 @@ export function mountStream(chat) {
       chat.resetSettingsBaseline();
       savePreferredModel(chat.lastRunTarget.name);
       chat.sessionTitle = derivePromptTitle(rawText) || chat.conversationKey;
+      chat.clearDraft?.();
       replaceChatHash(chat.conversationKey);
     }
     turnStore.setOpenConversation(chat.conversationKey);
