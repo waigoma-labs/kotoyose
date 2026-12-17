@@ -6,16 +6,18 @@ import { buildUserMessage } from "./user-message.js";
 
 const PNG = "data:image/png;base64,AAAA";
 
-test("image attachments render as thumbnails above the text and file attachments as chips", () => {
+test("image thumbnails sit above the bubble; file chips and the text stay inside it", () => {
   installFakeDom();
   const node = buildUserMessage({
     text: "What is this?",
     images: [{ name: "shot.png", dataUrl: PNG }, { name: "two.png", dataUrl: PNG }],
     files: ["notes.txt"],
   });
-  const bubble = node.children[0];
-  const [thumbs, chips, text] = bubble.children;
+  const [thumbs, bubble] = node.children;
   assert.ok(thumbs.className.includes("chat-msg-thumbs"));
+  assert.ok(bubble.className.includes("chat-msg-bubble"));
+  assert.equal(bubble.all("img").length, 0, "no image inside the bubble");
+  const [chips, text] = bubble.children;
   const images = thumbs.all("img");
   assert.equal(images.length, 2);
   assert.equal(images[0].getAttribute("src"), PNG);
