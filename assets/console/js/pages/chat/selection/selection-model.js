@@ -198,9 +198,13 @@ export function savedGroups(catalog, tagsResponse) {
 }
 
 export function validateSelection(sel, catalog) {
-  if (sel?.mode === SELECTION_MODE.ALIAS) return byName(catalog?.aliases, sel.alias) ? [] : ["Choose a model"];
+  if (sel?.mode === SELECTION_MODE.ALIAS) {
+    if (!byName(catalog?.aliases, sel.alias)) return ["Choose a model"];
+    return sel.approval === AUTO_PRESET && !autoSupported(sel, catalog) ? [`Auto approval: ${AUTO_UNSUPPORTED.toLowerCase()}`] : [];
+  }
   if (!known(catalog, sel?.model)) return ["Choose a model"];
   if (!sel.place) return ["Choose a place"];
+  if (sel.approval === AUTO_PRESET && !autoSupported(sel, catalog)) return [`Auto approval: ${AUTO_UNSUPPORTED.toLowerCase()}`];
   const model = findModel(catalog, sel.model);
   if (model && !usable(model, sel.place)) return [model.places?.[sel.place]?.error ?? "Choose a model"];
   return [];
@@ -290,13 +294,13 @@ export function runTargetForModel(model, catalog) {
 
 export const APPROVAL_NAMES = {
   "read-only": "Read only", "ask-all": "Ask all", "edit-auto": "Auto edit",
-  "edit-auto-ask": "Auto edit, ask", full: "Full",
+  "edit-auto-ask": "Auto edit, ask", auto: "Auto", full: "Full",
 };
 
 // Short chip labels for narrow screens, chosen by the approval value, not by the width.
 // Each value gets its own label (5 characters at most), taken from the words of its full label.
 export const APPROVAL_SHORT = Object.freeze({
-  "read-only": "Read", "ask-all": "Ask", ask: "Ask", "edit-auto": "Edit", "edit-auto-ask": "Auto", full: "Full",
+  "read-only": "Read", "ask-all": "Ask", ask: "Ask", "edit-auto": "Edit", "edit-auto-ask": "Auto", auto: "AI", full: "Full",
 });
 
 /** The short approval label: the mapped name, else the first word of the label. */
@@ -343,8 +347,34 @@ export function settingsPatch(sel) {
 }
 
 export function allowedPresets(catalog) {
-  return (catalog.presets ?? []).filter(({ id, ceiling }) => (id !== "full" && ceiling !== "full") || catalog.allow_full === true)
+  return (catalog.presets ?? []).filter(({ id, ceiling }) => (id !== "full" && id !== "auto" && ceiling !== "full") || catalog.allow_full === true)
     .map((preset) => ({ ...preset, label: APPROVAL_NAMES[preset.id] ?? preset.label }));
+}
+
+export const AUTO_PRESET = "auto";
+export const AUTO_HINT = "The provider reviews risky actions";
+export const AUTO_UNSUPPORTED = "Not supported by this connection";
+
+/**
+ * Whether the run target of `sel` has the provider's own auto mode (`auto_mode: "native"` on the alias or on the
+ * connection that runs the model). A target without that information (a combo, no connection) does not count.
+ */
+export function autoSupported(sel, catalog) {
+  if (sel?.mode === SELECTION_MODE.ALIAS) return byName(catalog?.aliases, sel.alias)?.auto_mode === "native";
+  const connection = effectiveConnection(sel, catalog);
+  const mode = connection ? catalog?.auto_mode?.[connection.name] ?? connection.auto_mode : null;
+  return mode === "native";
+}
+
+/**
+ * `next` after a change of run target: Auto does not survive a target that cannot run it. It falls back to the
+ * approval the selection had before (when that was not Auto), else the default preset.
+ * @returns {{ selection: object, fellBack: boolean }}
+ */
+export function settleAutoApproval(previous, next, catalog) {
+  if (next?.approval !== AUTO_PRESET || autoSupported(next, catalog)) return { selection: next, fellBack: false };
+  const before = previous?.approval && previous.approval !== AUTO_PRESET ? previous.approval : catalog?.default_preset ?? null;
+  return { selection: { ...next, approval: before }, fellBack: true };
 }
 
 /**

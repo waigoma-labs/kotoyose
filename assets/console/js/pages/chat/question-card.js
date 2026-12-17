@@ -1,0 +1,145 @@
+// The question card: renders a permission request that carries `questions` (Claude AskUserQuestion, Codex
+// requestUserInput) where an approval card would be. Pure view; it reports the decision through `onDecide` and never
+// calls the API itself. The answer rules live in question-card-model.js.
+
+import { dot } from "../../components/badge.js";
+import { el } from "../../core/dom.js";
+import {
+  ANSWER_TEXT_MAX, QUESTION_DECISION, allAnswered, answerBody, decidedSummary, emptyAnswerState, questionsOf,
+  setOtherText, toggleOption, toggleOther,
+} from "./question-card-model.js";
+
+let cardSeq = 0;
+
+function optionRow(question, groupName, option, onToggle) {
+  const input = el("input", { type: question.multi ? "checkbox" : "radio", name: groupName, value: option.label });
+  input.addEventListener("change", () => onToggle(option.label, input));
+  const row = el("label", { class: "chat-question-option" }, input,
+    el("span", { class: "chat-question-option-text" },
+      el("span", { class: "chat-question-option-label" }, option.label),
+      option.description ? el("span", { class: "chat-question-option-desc small muted" }, option.description) : null));
+  return { row, input };
+}
+
+function questionBlock(question, groupName, getState, setState, onChange) {
+  const text = el("input", {
+    class: "input chat-question-text-input", type: question.secret ? "password" : "text", maxlength: ANSWER_TEXT_MAX,
+    autocomplete: question.secret ? "off" : null,
+    "aria-label": question.options.length ? `Other answer: ${question.question}` : question.question,
+  });
+  const inputs = new Map();
+  let otherInput = null;
+
+  const syncInputs = () => {
+    const state = getState();
+    for (const [label, input] of inputs) input.checked = state.picked.includes(label);
+    if (otherInput) otherInput.checked = state.other;
+  };
+  const rows = question.options.map((option) => {
+    const { row, input } = optionRow(question, groupName, option, (label) => {
+      setState(toggleOption(question, getState(), label));
+      syncInputs();
+      onChange();
+    });
+    inputs.set(option.label, input);
+    return row;
+  });
+  if (question.options.length && question.allowOther) {
+    const other = el("input", { type: question.multi ? "checkbox" : "radio", name: groupName, value: "" });
+    other.addEventListener("change", () => {
+      setState(toggleOther(question, getState()));
+      syncInputs();
+      onChange();
+    });
+    otherInput = other;
+    rows.push(el("label", { class: "chat-question-option" }, other,
+      el("span", { class: "chat-question-option-text" }, el("span", { class: "chat-question-option-label" }, "Other"))));
+  }
+  text.addEventListener("input", () => {
+    // Typing an answer chooses Other, so the text counts without a second click.
+    let next = setOtherText(getState(), text.value);
+    if (!next.other && otherInput) next = toggleOther(question, next);
+    setState(next);
+    syncInputs();
+    onChange();
+  });
+
+  return el("div", { class: "chat-question-item" },
+    question.header ? el("span", { class: "chat-question-header small muted" }, question.header) : null,
+    el("p", { class: "chat-question-prompt" }, question.question),
+    rows.length ? el("div", { class: "chat-question-options", role: question.multi ? "group" : "radiogroup", "aria-label": question.question }, rows) : null,
+    rows.length && !otherInput ? null : text);
+}
+
+/**
+ * @param {object} ev the permission request (`request_id`, `questions`, optional `decision` and `answers`)
+ * @param {(requestId: string, decision: string, answers?: object) => Promise<unknown>} onDecide
+ */
+export function buildQuestionCard(ev, onDecide) {
+  const questions = questionsOf(ev);
+  const states = emptyAnswerState(questions);
+  const seq = ++cardSeq;
+
+  const status = el("span", { class: "small muted", "aria-live": "polite" });
+  const submit = el("button", { type: "button", class: "btn btn-sm btn-primary", disabled: true }, "Submit");
+  const skip = el("button", { type: "button", class: "btn btn-sm btn-quiet-danger" }, "Skip");
+  const buttons = [submit, skip];
+  const headChip = el("span", { class: "chip chip-state" }, dot("warning"), "Question");
+  const blocks = questions.map((question) => questionBlock(
+    question, `chat-question-${seq}-${question.id}`,
+    () => states[question.id], (next) => { states[question.id] = next; }, syncSubmit));
+  const list = el("fieldset", { class: "chat-question-list" }, blocks);
+  const actions = el("div", { class: "chat-approval-actions" }, buttons, status);
+  const card = el("div", { class: "chat-approval chat-question", role: "region", "aria-label": "Question from the agent" },
+    el("div", { class: "chat-approval-head" }, headChip),
+    list,
+    actions);
+
+  let submitting = false;
+  function syncSubmit() {
+    submit.disabled = submitting || !allAnswered(questions, states);
+  }
+
+  let decided = false;
+  function applyDecision(decision, answers) {
+    if (!decision || decided) return;
+    decided = true;
+    const answered = decision === QUESTION_DECISION.ANSWER;
+    card.classList.remove("is-allowed", "is-rejected", "is-decided");
+    card.classList.add(answered ? "is-allowed" : "is-decided");
+    const headline = answered ? "Answered" : decision === QUESTION_DECISION.SKIP ? "Skipped" : "Decided";
+    headChip.replaceChildren(dot(answered ? "positive" : ""), headline);
+    status.className = "small muted";
+    status.textContent = decidedSummary(questions, decision, answers);
+    card.replaceChildren(el("div", { class: "chat-approval-head" }, headChip), el("p", { class: "chat-question-summary small" }, status.textContent));
+  }
+
+  async function decide(decision, answers) {
+    submitting = true;
+    list.disabled = true;
+    for (const button of buttons) button.disabled = true;
+    status.className = "small muted";
+    status.textContent = "Submitting…";
+    try {
+      await onDecide(ev.request_id, decision, answers);
+      applyDecision(decision, answers);
+    } catch (err) {
+      submitting = false;
+      list.disabled = false;
+      skip.disabled = false;
+      syncSubmit();
+      status.className = "error";
+      status.textContent = err.message;
+    }
+  }
+
+  submit.addEventListener("click", () => {
+    const body = answerBody(questions, states);
+    return decide(body.decision, body.answers);
+  });
+  skip.addEventListener("click", () => decide(QUESTION_DECISION.SKIP));
+
+  if (ev.decision) applyDecision(ev.decision, ev.answers);
+  card.syncDecision = applyDecision;
+  return card;
+}
