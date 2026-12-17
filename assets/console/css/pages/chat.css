@@ -285,7 +285,8 @@
 .chat-segments:empty,
 .chat-msg-tail:empty { display: none; }
 
-.chat-segment--text { overflow-wrap: anywhere; }
+/* Reply text stops a little short of the right edge instead of filling the whole width. */
+.chat-segment--text { overflow-wrap: anywhere; padding-right: clamp(16px, 6%, 48px); }
 
 /* Two or more Thinking / tool rows in a row, folded into one quiet line ("Thought, ran 9 commands"). */
 .chat-steps { font-size: 12px; }

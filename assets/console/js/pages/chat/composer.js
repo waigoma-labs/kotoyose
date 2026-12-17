@@ -74,7 +74,7 @@ function buildAttachments(chat) {
 function buildMessageInput(chat, addFiles) {
   chat.textarea = el("textarea", {
     class: "input chat-input",
-    rows: 2,
+    rows: 1,
     placeholder: "Message…",
     title: sendKeyHint(loadSendKey()),
     "aria-label": "Message",
