@@ -10,7 +10,7 @@ import { sendKeyHint, shouldSubmitOnEnter, softKeyboardVisible } from "./enter-p
 import { loadSendKey } from "./chat-preferences.js";
 import { selectionInfo, savePreferredModel } from "./helpers.js";
 import { formatBytes, readAttachments } from "./attachments.js";
-import { settingsPatch, validateSelection } from "./selection/selection-model.js";
+import { AUTO_UNSUPPORTED, settingsPatch, settleAutoApproval, validateSelection } from "./selection/selection-model.js";
 import { folderFlagStore } from "./selection/workspace-model.js";
 
 function attachmentChip(chat, item, idx) {
@@ -112,7 +112,7 @@ function buildMessageInput(chat, addFiles) {
     for (const action of chat.messagesEl?.querySelectorAll(".chat-rewind-action") ?? []) {
       action.hidden = chat.isStreaming();
     }
-    const reason = chat.defaultAliasProblem || (validateSelection(chat.selection, chat.catalog)[0] ?? "");
+    const reason = chat.defaultAliasProblem || (validateSelection(chat.selection, chat.catalog)[0] ?? chat.approvalNote ?? "");
     reasonLine.textContent = reason;
     // An open picker is where the reason gets fixed, so the tab steps aside meanwhile.
     reasonLine.hidden = Boolean(chat.loadingSelection || !reason || chat.selectionPopupOpen);
@@ -245,9 +245,12 @@ export function mountComposer(chat) {
   const attachments = buildAttachments(chat);
   const { sendBtn, reasonLine } = buildMessageInput(chat, attachments.addFiles);
   // Any choice in a picker is the owner choosing again, which ends a blocked default alias.
-  const choose = (selection) => {
+  const choose = (picked) => {
     const blocked = Boolean(chat.defaultAliasProblem);
     chat.defaultAliasProblem = null;
+    // A target that cannot run Auto puts the approval back; the reason line says so instead of Send failing with 422.
+    const { selection, fellBack } = settleAutoApproval(chat.selection, picked, chat.catalog);
+    chat.approvalNote = fellBack ? `Auto approval is off: ${AUTO_UNSUPPORTED.toLowerCase()}` : null;
     const saved = applySelection(selection);
     if (blocked) {
       chat.syncSelectionRow();

@@ -10,7 +10,7 @@ import { durationLabel, tokenPair } from "../../core/format.js";
 import { runTargetLabel, derivePromptTitle, handoffBlockedReason, newConversationKey, replaceChatHash, savePreferredModel } from "./helpers.js";
 import { composeOutgoingContent } from "./attachments.js";
 import { watchSentDraft } from "./draft.js";
-import { buildApprovalCard, buildNoticeDivider } from "./timeline.js";
+import { buildNoticeDivider, buildPendingCard } from "./timeline.js";
 import { closeImageLightbox } from "../../components/image-lightbox.js";
 import { buildSegmentView } from "./segment-view.js";
 import { userMessageParts } from "./message-attachments.js";
@@ -181,12 +181,12 @@ function createTurnView(chat, conversationKey, record) {
         if (!approval?.request_id) continue;
         const existingCard = this.renderedApprovals.get(approval.request_id);
         if (existingCard) {
-          if (approval.decision) existingCard.syncDecision?.(approval.decision);
+          if (approval.decision) existingCard.syncDecision?.(approval.decision, approval.answers);
           continue;
         }
         // Live Console turns are started and restored through the admin-only turn routes.
-        const card = buildApprovalCard(approval,
-          (id, decision) => turnStore.decideApproval(conversationKey, id, decision));
+        const card = buildPendingCard(approval,
+          (id, decision, answers) => turnStore.decideApproval(conversationKey, id, decision, answers));
         this.renderedApprovals.set(approval.request_id, card);
         approvalsWrap.append(card);
       }

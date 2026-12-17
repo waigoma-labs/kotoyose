@@ -1,0 +1,90 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { installFakeDom } from "../../../../../tests/support/fake-dom.mjs";
+import { buildQuestionCard } from "./question-card.js";
+import { buildPendingCard } from "./timeline.js";
+
+installFakeDom();
+
+const request = (extra = {}) => ({
+  request_id: "req-1", options: ["answer", "reject_once"],
+  questions: [
+    { id: "stack", header: "Stack", question: "Which stack?", options: [{ label: "Rust", description: "Fast" }, { label: "Go" }], allow_other: true },
+    { id: "token", header: "Token", question: "Paste the token", is_secret: true },
+  ],
+  ...extra,
+});
+const button = (card, label) => card.all("button").find((node) => node.textContent === label);
+const choose = async (input) => { input.checked = true; await input.fire("change"); };
+const type = async (input, value) => { input.value = value; await input.fire("input"); };
+
+test("the card shows header, question, options with descriptions, Other and a password input for a secret", () => {
+  const card = buildQuestionCard(request(), async () => {});
+  const text = card.textContent;
+  for (const part of ["Stack", "Which stack?", "Rust", "Fast", "Go", "Other", "Paste the token"]) assert.ok(text.includes(part), part);
+  const inputs = card.all("input");
+  assert.deepEqual(inputs.map((node) => node.getAttribute("type")), ["radio", "radio", "radio", "text", "password"]);
+  assert.equal(inputs.at(-1).getAttribute("maxlength"), "2000");
+  assert.equal(button(card, "Submit").disabled, true);
+});
+
+test("Submit enables when every question is answered and posts the answers", async () => {
+  const calls = [];
+  const card = buildQuestionCard(request(), async (...args) => { calls.push(args); });
+  const [rust, , , , token] = card.all("input");
+  await choose(rust);
+  assert.equal(button(card, "Submit").disabled, true);
+  await type(token, "abc");
+  assert.equal(button(card, "Submit").disabled, false);
+  await button(card, "Submit").fire("click");
+  assert.deepEqual(calls, [["req-1", "answer", { stack: ["Rust"], token: ["abc"] }]]);
+  assert.equal(card.textContent.includes("Answered: Stack: Rust; Token: ••••"), true);
+  assert.equal(button(card, "Submit"), undefined, "a decided card is read-only");
+});
+
+test("a 422 message is shown on the card and the answers stay editable", async () => {
+  let fail = true;
+  const card = buildQuestionCard(request(), async () => { if (fail) throw new Error("question stack takes exactly one answer"); });
+  const inputs = card.all("input");
+  await choose(inputs[1]);
+  await type(inputs[4], "abc");
+  await button(card, "Submit").fire("click");
+  assert.ok(card.textContent.includes("question stack takes exactly one answer"));
+  assert.equal(button(card, "Submit").disabled, false);
+  assert.equal(button(card, "Skip").disabled, false);
+  fail = false;
+  await button(card, "Submit").fire("click");
+  assert.ok(card.textContent.includes("Answered: Stack: Go"));
+});
+
+test("typing in Other chooses it, and Skip posts reject_once", async () => {
+  const calls = [];
+  const card = buildQuestionCard(request(), async (...args) => { calls.push(args); });
+  const inputs = card.all("input");
+  await type(inputs[3], "Zig");
+  assert.equal(inputs[2].checked, true, "the Other choice is on");
+  await type(inputs[4], "t");
+  await button(card, "Submit").fire("click");
+  assert.deepEqual(calls[0], ["req-1", "answer", { stack: ["Zig"], token: ["t"] }]);
+
+  const skipCalls = [];
+  const skipped = buildQuestionCard(request({ request_id: "req-2" }), async (...args) => { skipCalls.push(args); });
+  await button(skipped, "Skip").fire("click");
+  assert.deepEqual(skipCalls, [["req-2", "reject_once", undefined]]);
+  assert.ok(skipped.textContent.includes("Skipped"));
+});
+
+test("a decision synced from the store collapses the card", () => {
+  const card = buildQuestionCard(request(), async () => {});
+  card.syncDecision("answer", { stack: ["Go"], token: ["x"] });
+  assert.ok(card.textContent.includes("Answered: Stack: Go; Token: ••••"));
+  assert.equal(card.all("button").length, 0);
+});
+
+test("buildPendingCard keeps the approval card for requests without questions", () => {
+  const approval = buildPendingCard({ request_id: "r", title: "Run build" }, async () => {});
+  assert.deepEqual(approval.all("button").map((node) => node.textContent), ["Allow once", "Allow for this session", "Reject once"]);
+  assert.ok(!approval.className.includes("chat-question"));
+  const question = buildPendingCard(request(), async () => {});
+  assert.ok(question.className.includes("chat-question"));
+});

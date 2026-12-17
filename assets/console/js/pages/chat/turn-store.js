@@ -154,8 +154,10 @@ function executeEffects(entry, effects) {
     } else if (effect.type === "notify_approval") {
       maybeNotifyBackground(
         record,
-        "Approval required",
-        effect.title || notificationSubject(record, "Tool approval needed"),
+        effect.question ? `Question from ${record.resolvedModel || record.model || "the agent"}` : "Approval required",
+        effect.question
+          ? notificationSubject(record, "The agent has a question")
+          : effect.title || notificationSubject(record, "Tool approval needed"),
         `approval:${effect.requestId}`,
       );
     } else if (effect.type === "notify_failed") {
@@ -526,13 +528,16 @@ export const turnStore = {
     }
   },
 
-  async decideApproval(conversationKey, requestId, decision) {
-    await api.decideChatApproval(requestId, decision);
+  async decideApproval(conversationKey, requestId, decision, answers) {
+    await (answers ? api.decideChatApproval(requestId, decision, answers) : api.decideChatApproval(requestId, decision));
     const entry = entries.get(conversationKey);
     if (!entry) return;
     entry.unseenPendingIds?.delete(requestId);
     const item = entry.record.approvals.find((a) => a.request_id === requestId);
-    if (item) item.decision = decision;
+    if (item) {
+      item.decision = decision;
+      if (answers) item.answers = answers;
+    }
     if (
       entry.record.status === TURN_STATUS.AWAITING_APPROVAL
       && entry.record.approvals.every((a) => Boolean(a.decision))

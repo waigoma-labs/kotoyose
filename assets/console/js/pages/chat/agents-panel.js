@@ -6,7 +6,7 @@ import { dot, statusChip } from "../../components/badge.js";
 import { el, preservingFocus } from "../../core/dom.js";
 import { chatHref } from "../executions/routes.js";
 import { agentRows, launcherSummary, panelBadge, shouldAutoOpen, summaryFromPayload, wakeNotice } from "./agents-model.js";
-import { buildApprovalCard } from "./timeline.js";
+import { buildPendingCard } from "./timeline.js";
 
 const STATE_META = Object.freeze({
   running: Object.freeze({ tone: "ring-positive", label: "Running" }),
@@ -78,7 +78,7 @@ export function mountAgentsPanel({ onCancelAgent, onDecideApproval, onApprovalNe
       .map((approval) => {
         let card = approvalCards.get(approval.request_id);
         if (!card) {
-          card = buildApprovalCard(approval, (requestId, decision) => onDecideApproval?.(requestId, decision));
+          card = buildPendingCard(approval, (requestId, decision, answers) => onDecideApproval?.(requestId, decision, answers));
           approvalCards.set(approval.request_id, card);
         }
         return card;
