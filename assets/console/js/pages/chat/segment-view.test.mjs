@@ -12,7 +12,7 @@ import {
 
 const bash = (id, extra = {}) => ({ kind: "tool_call", id, name: "Bash", tool_kind: "execute", title: `run ${id}`, status: "in_progress", input: { command: id }, ...extra });
 const kinds = (view) => view.node.children.map((child) => child.className.split(" ").find((name) => name.startsWith("chat-segment--")));
-const toolGroups = (view) => view.node.children.filter((child) => child.className.includes("chat-segment--tools"));
+const toolGroups = (view) => view.node.all("div").filter((child) => child.className.includes("chat-segment--tools"));
 const activityOf = (group) => group.all("details").find((d) => d.className.includes("chat-activity"));
 
 test("live segments render in arrival order and only the current group stays open", () => {
@@ -104,7 +104,12 @@ test("history renders every group collapsed with rows built on first open", asyn
     { seq: 4, kind: "text_delta", payload: { type: "text_delta", text: "Done." } },
   ]), { turnStatus: "completed" });
 
-  assert.deepEqual(kinds(view), ["chat-segment--text", "chat-segment--tools", "chat-segment--thinking", "chat-segment--text"]);
+  assert.deepEqual(kinds(view), ["chat-segment--text", "chat-segment--steps", "chat-segment--text"]);
+  const steps = view.node.children[1];
+  assert.equal(steps.open, false, "the step group starts closed");
+  assert.equal(steps.querySelector("summary").textContent, "Thought, ran 1 command");
+  assert.deepEqual(steps.children[1].children.map((child) => child.className.split(" ").find((name) => name.startsWith("chat-segment--"))),
+    ["chat-segment--tools", "chat-segment--thinking"]);
   const group = activityOf(toolGroups(view)[0]);
   assert.equal(group.open, false);
   assert.equal(group.querySelector("summary").textContent, "Ran 1 command");
@@ -114,8 +119,39 @@ test("history renders every group collapsed with rows built on first open", asyn
   assert.equal(view.isAnyOpen(), false);
 
   view.setAllOpen(true);
+  assert.equal(steps.open, true, "Activity opens the step group too");
   assert.equal(group.all("li").length, 1, "opening builds the rows");
   assert.equal(view.isAnyOpen(), true);
   view.setAllOpen(false);
   assert.equal(view.isAnyOpen(), false);
+});
+
+test("a single Thinking or tool row between texts stays on its own, without a step group", () => {
+  installFakeDom();
+  const view = buildSegmentView();
+  view.setHistorical(buildSegments([
+    { seq: 0, kind: "text_delta", payload: { type: "text_delta", text: "Start." } },
+    { seq: 1, kind: "thinking_delta", payload: { type: "thinking_delta", text: "Reflect." } },
+    { seq: 2, kind: "text_delta", payload: { type: "text_delta", text: "Done." } },
+  ]), { turnStatus: "completed" });
+  assert.deepEqual(kinds(view), ["chat-segment--text", "chat-segment--thinking", "chat-segment--text"]);
+});
+
+test("live rows fold into a step group once a second one arrives, and a failure marks the group", () => {
+  installFakeDom();
+  const view = buildSegmentView();
+  const builder = createSegmentBuilder();
+  applySegmentEvent(builder, { object: "kotoyose.event", kind: "thinking_delta", text: "Plan." });
+  view.sync(builder.items, { live: true });
+  assert.deepEqual(kinds(view), ["chat-segment--thinking"]);
+  applySegmentEvent(builder, { object: "kotoyose.event", kind: "tool_call", id: "c1", name: "Bash", tool_kind: "execute", status: "in_progress", input: { command: "ls" } });
+  view.sync(builder.items, { live: true });
+  assert.deepEqual(kinds(view), ["chat-segment--steps"]);
+  const steps = view.node.children[0];
+  assert.equal(steps.open, false);
+  assert.equal(steps.querySelector("summary").textContent, "Thought, running 1 command");
+  applySegmentEvent(builder, { object: "kotoyose.event", kind: "tool_result", id: "c1", ok: false, output: { text: "boom", exit_code: 1 } });
+  view.sync(builder.items, { live: true });
+  assert.ok(steps.classList.contains("is-error"));
+  assert.match(steps.querySelector("summary").textContent, /1 failed/);
 });

@@ -602,3 +602,14 @@ export function formatToolGroupSummary(entries) {
   if (stopped > 0) tail.push(`${stopped} stopped`);
   return [label, ...tail].join(" · ");
 }
+
+/**
+ * Summary for a run of Thinking and tool groups folded into one row: "Thought, ran 3 commands, used 1 tool · 1 failed".
+ * @param {{ thinking?: number, entries?: object[] }} parts thinking = how many Thinking blocks, entries = tool rows
+ */
+export function formatStepGroupSummary({ thinking = 0, entries = [] } = {}) {
+  const tools = Array.isArray(entries) && entries.length ? formatToolGroupSummary(entries) : "";
+  if (!thinking) return tools || "Activity";
+  if (!tools) return "Thought";
+  return `Thought, ${tools.charAt(0).toLowerCase()}${tools.slice(1)}`;
+}
