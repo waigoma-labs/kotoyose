@@ -18,6 +18,9 @@ const button = (card, label) => card.all("button").find((node) => node.textConte
 const pageButton = (card, label) => card.all("button").find((node) => node.getAttribute("aria-label") === label);
 const choose = async (input) => { input.checked = true; await input.fire("change"); };
 const type = async (input, value) => { input.value = value; await input.fire("input"); };
+const lastPage = async (card) => {
+  for (let next = pageButton(card, "Next question"); next && !next.hidden; next = pageButton(card, "Next question")) await next.fire("click");
+};
 
 test("the card shows header, question, options with descriptions, Other and a password input for a secret", () => {
   const card = buildQuestionCard(request(), async () => {});
@@ -26,14 +29,19 @@ test("the card shows header, question, options with descriptions, Other and a pa
   const inputs = card.all("input");
   assert.deepEqual(inputs.map((node) => node.getAttribute("type")), ["radio", "radio", "radio", "text", "password"]);
   assert.equal(inputs.at(-1).getAttribute("maxlength"), "2000");
-  assert.equal(button(card, "Submit").disabled, true);
+  assert.equal(button(card, "Next").disabled, true);
 });
 
 test("Submit enables when every question is answered and posts the answers", async () => {
   const calls = [];
   const card = buildQuestionCard(request(), async (...args) => { calls.push(args); });
   const [rust, , , , token] = card.all("input");
+  assert.equal(button(card, "Submit"), undefined, "Submit waits for the last question");
+  assert.equal(button(card, "Next").disabled, true, "Next waits for the shown question");
   await choose(rust);
+  assert.equal(button(card, "Next").disabled, false);
+  await button(card, "Next").fire("click");
+  assert.equal(button(card, "Next"), undefined);
   assert.equal(button(card, "Submit").disabled, true);
   await type(token, "abc");
   assert.equal(button(card, "Submit").disabled, false);
@@ -49,6 +57,7 @@ test("a 422 message is shown on the card and the answers stay editable", async (
   const inputs = card.all("input");
   await choose(inputs[1]);
   await type(inputs[4], "abc");
+  await lastPage(card);
   await button(card, "Submit").fire("click");
   assert.ok(card.textContent.includes("question stack takes exactly one answer"));
   assert.equal(button(card, "Submit").disabled, false);
@@ -65,6 +74,7 @@ test("typing in Other chooses it, and Skip posts reject_once", async () => {
   await type(inputs[3], "Zig");
   assert.equal(inputs[2].checked, true, "the Other choice is on");
   await type(inputs[4], "t");
+  await lastPage(card);
   await button(card, "Submit").fire("click");
   assert.deepEqual(calls[0], ["req-1", "answer", { stack: ["Zig"], token: ["t"] }]);
 
@@ -96,6 +106,7 @@ test("while an answer is in flight Submit stays disabled even when inputs change
   const inputs = card.all("input");
   await choose(inputs[0]);
   await type(inputs[4], "abc");
+  await lastPage(card);
   const pending = button(card, "Submit").fire("click");
   await type(inputs[4], "abcd");
   assert.equal(button(card, "Submit").disabled, true);
@@ -134,6 +145,8 @@ test("several questions show one at a time with steps and ‹ / › buttons, and
   await steps[0].fire("click");
   assert.deepEqual(items.map((node) => node.hidden), [false, true], "a step jumps to its question");
   assert.equal(rust.checked, true, "answers stay while moving");
+  assert.equal(button(card, "Submit"), undefined, "Submit shows only on the last question");
+  await steps[1].fire("click");
   await button(card, "Submit").fire("click");
   assert.deepEqual(calls, [["req-1", "answer", { stack: ["Rust"], token: ["abc"] }]]);
 });

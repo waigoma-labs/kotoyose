@@ -77,9 +77,10 @@ function questionBlock(question, groupName, getState, setState, onChange) {
 
 /**
  * Several questions show one at a time: a step per question (✓ once answered) and ‹ / › buttons, so the card does not
- * grow down the page. Every answer is kept while moving between steps; Submit still needs all of them.
+ * grow down the page. Every answer is kept while moving between steps. The main button reads Next until the last
+ * question (it needs the shown question answered), then Submit (it needs all of them).
  */
-function buildPager(questions, blocks, getStates) {
+function buildPager(questions, blocks, getStates, onPage) {
   let current = 0;
   let busy = false;
   const back = el("button", { type: "button", class: "btn btn-sm chat-question-page", "aria-label": "Previous question", title: "Previous question" }, icon("chevron-left", { size: 16 }));
@@ -113,6 +114,7 @@ function buildPager(questions, blocks, getStates) {
   function show(index) {
     current = Math.max(0, Math.min(questions.length - 1, index));
     sync();
+    onPage();
   }
   back.addEventListener("click", () => show(current - 1));
   next.addEventListener("click", () => show(current + 1));
@@ -121,6 +123,9 @@ function buildPager(questions, blocks, getStates) {
     steps: el("div", { class: "chat-question-steps", role: "tablist", "aria-label": "Questions" }, steps.map((s) => s.step)),
     nav: el("div", { class: "chat-question-nav" }, back, count, next),
     sync,
+    show,
+    get current() { return current; },
+    get isLast() { return current === questions.length - 1; },
     setBusy(value) { busy = value; sync(); },
   };
 }
@@ -143,7 +148,7 @@ export function buildQuestionCard(ev, onDecide) {
     question, `chat-question-${seq}-${question.id}`,
     () => states[question.id], (next) => { states[question.id] = next; }, syncSubmit));
   const list = el("fieldset", { class: "chat-question-list" }, blocks);
-  const pager = questions.length > 1 ? buildPager(questions, blocks, () => states) : null;
+  const pager = questions.length > 1 ? buildPager(questions, blocks, () => states, () => syncSubmit()) : null;
   const actions = el("div", { class: "chat-approval-actions" }, pager?.nav, buttons, status);
   const card = el("div", { class: "chat-approval chat-question", role: "region", "aria-label": "Question from the agent" },
     el("div", { class: "chat-approval-head" }, headChip, pager?.steps),
@@ -152,7 +157,12 @@ export function buildQuestionCard(ev, onDecide) {
 
   let submitting = false;
   function syncSubmit() {
-    submit.disabled = submitting || !allAnswered(questions, states);
+    const paging = pager && !pager.isLast;
+    submit.textContent = paging ? "Next" : "Submit";
+    const ready = paging
+      ? isAnswered(questions[pager.current], states[questions[pager.current].id])
+      : allAnswered(questions, states);
+    submit.disabled = submitting || !ready;
     pager?.sync();
   }
 
@@ -192,10 +202,12 @@ export function buildQuestionCard(ev, onDecide) {
   }
 
   submit.addEventListener("click", () => {
+    if (pager && !pager.isLast) return pager.show(pager.current + 1);
     const body = answerBody(questions, states);
     return decide(body.decision, body.answers);
   });
   skip.addEventListener("click", () => decide(QUESTION_DECISION.SKIP));
+  syncSubmit();
 
   if (ev.decision) applyDecision(ev.decision, ev.answers);
   card.syncDecision = applyDecision;
