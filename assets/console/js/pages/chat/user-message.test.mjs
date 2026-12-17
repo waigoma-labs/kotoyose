@@ -62,3 +62,17 @@ test("clicking a thumbnail opens the lightbox; Esc, the backdrop and Close dismi
   closeImageLightbox();
   assert.equal(body.children.some((child) => child.className.includes("image-lightbox")), false);
 });
+
+test("Tab stays on the Close button while the lightbox is open", async () => {
+  const { document, body } = installFakeDom();
+  const node = buildUserMessage({ text: "", images: [{ name: "shot.png", dataUrl: PNG }], files: [] });
+  body.append(node);
+  await node.all("button")[0].fire("click");
+  const close = body.children.find((c) => c.className.includes("image-lightbox")).all("button")[0];
+  document.activeElement = null;
+  let prevented = false;
+  await document.fire("keydown", { key: "Tab", preventDefault() { prevented = true; } });
+  assert.equal(prevented, true);
+  assert.equal(document.activeElement, close);
+  closeImageLightbox();
+});

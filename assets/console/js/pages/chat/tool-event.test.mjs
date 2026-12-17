@@ -23,7 +23,6 @@ import {
   mergeToolEntry,
   normalizeToolEvent,
   overlayAgentEntry,
-  reconstructTextFromEvents,
   resolveToolKind,
   shouldShowKindBadge,
   splitPreviewLines,
@@ -189,7 +188,7 @@ test("splitPreviewLines caps output at OUTPUT_PREVIEW_LINES", () => {
   assert.equal(split.preview.split("\n").length, 20);
 });
 
-test("F1: text block helpers and reconstructTextFromEvents agree across live text_block_start and history block changes", () => {
+test("F1: text block helpers join blocks only on explicit boundaries", () => {
   assert.equal("TEXT_BREAK_EVENT_KINDS" in toolEventExports, false, "TEXT_BREAK_EVENT_KINDS must be removed");
 
   // Live path via markTextBlockStart + appendTextDelta
@@ -205,33 +204,6 @@ test("F1: text block helpers and reconstructTextFromEvents agree across live tex
   nlState = markTextBlockStart(nlState);
   nlState = appendTextDelta(nlState, "Both failed.");
   assert.equal(nlState.text, "in order.\nBoth failed.");
-
-  // History path: block change from one non-null value to another starts a new paragraph
-  const withBlocks = reconstructTextFromEvents([
-    { kind: "text_delta", payload: { type: "text_delta", text: "Checking ", block: "b1" } },
-    { kind: "text_delta", payload: { type: "text_delta", text: "files.", block: "b1" } },
-    { kind: "tool_call", payload: { type: "tool_call", id: "c1", name: "Bash" } },
-    { kind: "tool_result", payload: { type: "tool_result", id: "c1", ok: false } },
-    { kind: "text_delta", payload: { type: "text_delta", text: "Both failed.", block: "b2" } },
-  ]);
-  assert.equal(withBlocks, live.text, "History block boundary must match live text_block_start output");
-
-  // History path: same block across a tool event does NOT split mid-sentence
-  const sameBlock = reconstructTextFromEvents([
-    { kind: "text_delta", payload: { type: "text_delta", text: "No such file ", block: "b1" } },
-    { kind: "tool_call", payload: { type: "tool_call", id: "c1", name: "commandExecution" } },
-    { kind: "text_delta", payload: { type: "text_delta", text: "or directory.", block: "b1" } },
-  ]);
-  assert.equal(sameBlock, "No such file or directory.");
-
-  // History path: a tool call separates implicit text blocks.
-  const legacyNoBlock = reconstructTextFromEvents([
-    { kind: "text_delta", payload: { type: "text_delta", text: "First." } },
-    { kind: "tool_call", payload: { type: "tool_call", id: "c1", name: "Bash" } },
-    { kind: "tool_result", payload: { type: "tool_result", id: "c1", ok: true } },
-    { kind: "text_delta", payload: { type: "text_delta", text: "Second." } },
-  ]);
-  assert.equal(legacyNoBlock, "First.\n\nSecond.");
 });
 
 test("F2: finalizeToolEntryForTurnStatus marks still-open tools as stopped on stopped/failed turns", () => {
