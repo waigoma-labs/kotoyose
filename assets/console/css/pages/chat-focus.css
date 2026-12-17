@@ -40,6 +40,7 @@
   /* One reading column: header, messages and desk share these side gutters. */
   --focus-gutter: max(16px, calc((100% - 800px) / 2));
   --focus-sbw: 0px; /* the message list's scrollbar gutter, measured in focus-mode.js */
+  --focus-inset: 12px; /* the messages sit this much inside the desk's edges on both sides */
   background: var(--page);
 }
 
@@ -171,8 +172,9 @@
 
 /* ── reading column ─────────────────────────────── */
 [data-chat-focus] .chat-messages {
-  /* The scrollbar sits inside the right padding, so the column's right edge lines up with the desk. */
-  padding: 28px max(0px, calc(var(--focus-gutter) - var(--focus-sbw))) 28px var(--focus-gutter);
+  /* The scrollbar sits inside the right padding. The column stays a little inside the desk's edges. */
+  padding: 28px max(0px, calc(var(--focus-gutter) + var(--focus-inset) - var(--focus-sbw))) 28px
+    calc(var(--focus-gutter) + var(--focus-inset));
   gap: 28px;
   font-size: 16px;
   line-height: 1.7;
