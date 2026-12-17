@@ -32,11 +32,13 @@ async function open(t, rest = []) {
   document.body.append(main);
   const cleanup = await renderChat(main, { config: {}, rest });
   await flush();
-  const close = () => { cleanup(); main.remove(); };
+  let closed = false;
+  const close = () => { if (!closed) { closed = true; cleanup(); main.remove(); } };
   t.after(close);
   return { main, close };
 }
 
+const chip = (main, name) => main.all("button").find((b) => (b.getAttribute("aria-label") ?? "").startsWith(`${name}:`));
 const textarea = (main) => main.querySelector("textarea");
 async function type(main, value) {
   textarea(main).value = value;
@@ -81,7 +83,7 @@ test("project_draft_and_plain_draft_are_separate", async (t) => {
   // Coming back lands on the draft that was being written last: the project's.
   const back = await open(t);
   assert.equal(textarea(back.main).value, "project text");
-  assert.match(back.main.textContent, /Work/);
+  assert.match(chip(back.main, "Folder").getAttribute("aria-label"), /\/work/);
   // The sidebar's New chat returns to the plain draft.
   button(back.main, "New chat").click();
   await flush();
@@ -98,10 +100,51 @@ test("an_empty_new_chat_leaves_no_draft", async (t) => {
   assert.equal(loadDraft("new:"), null);
 });
 
-test("sending_clears_the_draft", async (t) => {
+test("an_image_attachment_round_trips_with_its_data_url", async (t) => {
   _resetForTest();
   mockApi();
-  api.chatStream = async () => { throw new Error("offline"); };
+  globalThis.FileReader = class {
+    readAsDataURL() { this.result = "data:image/png;base64,AAAA"; this.onload(); }
+  };
+  const first = await open(t);
+  const file = { name: "pic.png", size: 4, type: "image/png" };
+  await textarea(first.main).fire("paste", { clipboardData: { files: [file] }, preventDefault() {} });
+  await flush();
+  assert.equal(loadDraft("new:").attachments[0].dataUrl, "data:image/png;base64,AAAA");
+  first.close();
+  const back = await open(t);
+  assert.match(back.main.textContent, /pic\.png/);
+  assert.ok(back.main.all("img").some((img) => img.getAttribute("src") === "data:image/png;base64,AAAA"));
+});
+
+test("typing_before_the_catalog_loads_is_not_overwritten_by_the_draft", async (t) => {
+  _resetForTest();
+  mockApi();
+  const first = await open(t);
+  await type(first.main, "saved");
+  first.close();
+  let release;
+  api.componentsCatalog = () => new Promise((resolve) => { release = resolve; });
+  const main = el("main");
+  document.body.append(main);
+  const rendering = renderChat(main, { config: {}, rest: [] });
+  await flush();
+  await type(main, "typed early");
+  mockApi();
+  release(await api.componentsCatalog());
+  const cleanup = await rendering;
+  await flush();
+  t.after(() => { cleanup(); main.remove(); });
+  assert.equal(textarea(main).value, "typed early");
+});
+
+test("an_accepted_send_clears_the_draft", async (t) => {
+  _resetForTest();
+  mockApi();
+  api.chatStream = async () => ({
+    headers: new Map([["x-kotoyose-turn-id", "t-1"]]),
+    body: { getReader: () => ({ read: () => new Promise(() => {}) }) },
+  });
   const first = await open(t);
   await type(first.main, "send me");
   assert.equal(loadDraft("new:").text, "send me");
@@ -110,4 +153,18 @@ test("sending_clears_the_draft", async (t) => {
   assert.equal(loadDraft("new:"), null);
   first.close();
   assert.equal(loadDraft("new:"), null);
+});
+
+test("a_failed_send_keeps_the_draft", async (t) => {
+  _resetForTest();
+  mockApi();
+  api.chatStream = async () => { throw new Error("offline"); };
+  const first = await open(t);
+  await type(first.main, "send me");
+  await first.main.all("form").at(-1).fire("submit", { preventDefault() {} });
+  await flush();
+  first.close();
+  assert.equal(loadDraft("new:")?.text, "send me");
+  const back = await open(t);
+  assert.equal(textarea(back.main).value, "send me");
 });

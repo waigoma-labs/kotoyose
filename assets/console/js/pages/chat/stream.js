@@ -11,6 +11,7 @@ import { durationLabel, tokenPair } from "../../core/format.js";
 import { renderMarkdown } from "../../components/markdown.js";
 import { runTargetLabel, derivePromptTitle, handoffBlockedReason, newConversationKey, replaceChatHash, savePreferredModel } from "./helpers.js";
 import { composeOutgoingContent } from "./attachments.js";
+import { watchSentDraft } from "./draft.js";
 import { buildApprovalCard, buildNoticeDivider, buildToolTimeline } from "./timeline.js";
 import { requestFields, runTarget, validateSelection } from "./selection/selection-model.js";
 import { turnStore, TURN_STATUS, isLiveTurnStatus } from "./turn-store.js";
@@ -89,7 +90,6 @@ async function runForkTurn(chat, rawText) {
     chat.trainingHandoffConsent = false;
 
     chat.conversationKey = key;
-    chat.clearDraft?.();
     chat.handoff = null;
     chat.rewindContext = [];
     chat.pendingHandoff = key;
@@ -434,6 +434,8 @@ export function mountStream(chat) {
     const rawText = chat.textarea.value.trim();
     if (!rawText && !chat.attachments.length) return;
     if (!chat.requestModel() || validateSelection(chat.selection, chat.catalog).length) return;
+    const wasNewChat = !chat.conversationKey && !chat.rewindDraft;
+    const draftSnapshot = wasNewChat ? chat.snapshotDraft?.() : null;
     if (chat.shouldForkOnSend()) {
       await runForkTurn(chat, rawText);
       return;
@@ -448,7 +450,6 @@ export function mountStream(chat) {
       chat.resetSettingsBaseline();
       savePreferredModel(chat.lastRunTarget.name);
       chat.sessionTitle = derivePromptTitle(rawText) || chat.conversationKey;
-      chat.clearDraft?.();
       replaceChatHash(chat.conversationKey);
     }
     turnStore.setOpenConversation(chat.conversationKey);
@@ -470,6 +471,8 @@ export function mountStream(chat) {
     }
     startTurn(chat.conversationKey, fields, content, rawText,
       currentAttachments, chat.sessionTitle);
+    // 送信が受理されるまで下書きは消さない。失敗したら戻す。
+    if (draftSnapshot) watchSentDraft(draftSnapshot, chat.conversationKey);
     chat.renderSessionList?.();
     chat.scrollToBottom(true);
     chat.syncSendButton();
