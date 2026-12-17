@@ -237,7 +237,12 @@ impl ApprovalPolicy {
     /// どの分類のルールも上限と同じかより厳しい (Allow < Ask < Deny) ときだけ真。
     pub fn within(self, limit: Self) -> bool {
         self.ceiling <= limit.ceiling
-            && (!self.provider_auto || limit.provider_auto)
+            && (!self.provider_auto
+                || limit.provider_auto
+                // 上限がすべて Allow なら、provider の自動レビューは上限を広げない。
+                || ToolClass::ALL
+                    .into_iter()
+                    .all(|class| limit.rule(class) == Rule::Allow))
             && ToolClass::ALL
                 .into_iter()
                 .all(|class| self.rule(class) >= limit.rule(class))

@@ -25,6 +25,24 @@ use tower::ServiceExt;
 #[derive(Default)]
 struct Questioner {
     answers: Arc<Mutex<Vec<Option<kotoyose_domain::QuestionAnswers>>>>,
+    notify: Arc<tokio::sync::Notify>,
+}
+
+impl Questioner {
+    /// ドライバーが回答を受け取るまで待つ。
+    async fn received(&self) -> Vec<Option<kotoyose_domain::QuestionAnswers>> {
+        tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                let notified = self.notify.notified();
+                if !self.answers.lock().unwrap().is_empty() {
+                    return self.answers.lock().unwrap().clone();
+                }
+                notified.await;
+            }
+        })
+        .await
+        .expect("driver received the answer")
+    }
 }
 
 fn option(label: &str) -> QuestionOption {
@@ -38,6 +56,7 @@ fn option(label: &str) -> QuestionOption {
 impl AgentDriver for Questioner {
     async fn run_turn(&self, req: TurnRequest) -> Result<TurnStream, RuntimeError> {
         let sink = self.answers.clone();
+        let notify = self.notify.clone();
         let approvals = req.approvals.clone();
         Ok(Box::pin(async_stream::stream! {
             if let Some(approvals) = approvals {
@@ -61,6 +80,7 @@ impl AgentDriver for Questioner {
                 yield event;
                 let answer = pending.wait_answer().await.unwrap();
                 sink.lock().unwrap().push(answer.answers);
+                notify.notify_waiters();
             }
             yield TurnEvent::Done { runtime_session_id: None, finish_reason: "stop".into() };
         }))
@@ -240,13 +260,7 @@ async fn a_question_is_listed_and_validated_before_it_is_answered() {
     let ok =
         json!({"decision": "answer", "answers": {"pick": ["B"], "many": ["X", "something else"]}});
     assert_eq!(decide(&app, &id, ok).await, StatusCode::OK);
-    for _ in 0..100 {
-        if !driver.answers.lock().unwrap().is_empty() {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
-    let seen = driver.answers.lock().unwrap().clone();
+    let seen = driver.received().await;
     let answers = seen[0].clone().expect("answers reach the driver");
     assert_eq!(answers["pick"], ["B"]);
     assert_eq!(answers["many"], ["X", "something else"]);
@@ -267,13 +281,7 @@ async fn declining_a_question_resolves_it_without_answers() {
         decide(&app, &id, json!({"decision": "reject_once"})).await,
         StatusCode::OK
     );
-    for _ in 0..100 {
-        if !driver.answers.lock().unwrap().is_empty() {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
-    assert_eq!(driver.answers.lock().unwrap().clone(), vec![None]);
+    assert_eq!(driver.received().await, vec![None]);
 }
 
 #[tokio::test]

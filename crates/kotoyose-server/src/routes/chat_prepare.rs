@@ -207,9 +207,15 @@ pub(super) async fn prepare_candidate(
         );
         // 保存済みのセッション許可は分類方式の turn だけが受け取る。
         // 旧 alias は従来の種別単位の判定で、許可が上書きなしに承認を省く経路を作らない。
-        Arc::new(match approval {
+        let turn = match approval {
             TurnApproval::Legacy { .. } => turn.without_session_grants(),
             TurnApproval::Policy(_) => turn.with_grants(session_grants.clone()),
+        };
+        // 非ストリーミングの turn は回答を受け取れないため、質問は即座に断る。
+        Arc::new(if body.stream {
+            turn
+        } else {
+            turn.without_questions()
         })
     });
     if matches!(delivery, Delivery::Attached) && !body.stream && approval.has_ask() {

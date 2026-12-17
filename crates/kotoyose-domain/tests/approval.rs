@@ -307,7 +307,12 @@ fn auto_preset_is_gated_like_full_and_never_loosens_restricted_turns() {
     assert_eq!(consented.rule(ToolClass::Execute), Rule::Deny);
     assert_eq!(consented.rule(ToolClass::Other), Rule::Deny);
     // provider の自動レビューは、持たない上限より寛容として扱う。
-    assert!(!ApprovalPolicy::preset(PresetId::Auto).within(ApprovalPolicy::preset(PresetId::Full)));
+    // 上限が full (すべて Allow) なら auto を受け入れる。auto を持たない ask 系の上限は受け入れない。
+    assert!(ApprovalPolicy::preset(PresetId::Auto).within(ApprovalPolicy::preset(PresetId::Full)));
+    assert!(
+        !ApprovalPolicy::preset(PresetId::Auto)
+            .within(ApprovalPolicy::preset(PresetId::EditAutoAsk))
+    );
     assert!(
         ApprovalPolicy::preset(PresetId::AskAll).within(ApprovalPolicy::preset(PresetId::Auto))
     );
@@ -374,6 +379,22 @@ fn answers_are_validated_against_the_questions() {
     ] {
         assert!(validate_answers(&questions, &bad).is_err(), "{bad:?}");
     }
+    // 複数選択は選択肢数 (+ 自由記述 1 件) まで、重複は不可。
+    assert!(
+        validate_answers(
+            &questions,
+            &answers(&[("a", &["x"]), ("b", &["p", "q", "z"])])
+        )
+        .is_ok()
+    );
+    assert!(
+        validate_answers(
+            &questions,
+            &answers(&[("a", &["x"]), ("b", &["p", "q", "z", "w"])])
+        )
+        .is_err()
+    );
+    assert!(validate_answers(&questions, &answers(&[("a", &["x"]), ("b", &["p", "p"])])).is_err());
     let long = "x".repeat(ANSWER_TEXT_MAX_CHARS + 1);
     assert!(
         validate_answers(

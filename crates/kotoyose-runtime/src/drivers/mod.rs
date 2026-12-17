@@ -106,24 +106,33 @@ async fn ask(
     Ok(Some(pending.wait().await?))
 }
 
-/// 質問をユーザーへ出し、回答を返す。承認チャネルがない・拒否・期限切れは None。
-/// 質問は preset の許可・拒否の対象外で、自動では回答しない。
+/// 質問への結果。
+pub(crate) enum QuestionOutcome {
+    Answered(kotoyose_domain::QuestionAnswers),
+    Declined,
+    TimedOut,
+    /// 承認チャネルがない、または質問を出せない turn。
+    Unavailable,
+}
+
+/// 質問をユーザーへ出し、結果を返す。質問は preset の許可・拒否の対象外で、自動では回答しない。
 async fn ask_questions(
     req: &TurnRequest,
     tx: &mpsc::Sender<TurnEvent>,
     id: &str,
     title: &str,
     questions: Vec<kotoyose_domain::ApprovalQuestion>,
-) -> Result<Option<kotoyose_domain::QuestionAnswers>, RuntimeError> {
-    let Some(approvals) = &req.approvals else {
-        return Ok(None);
+) -> Result<QuestionOutcome, RuntimeError> {
+    let Some(approvals) = req.approvals.as_ref().filter(|a| a.accepts_questions()) else {
+        return Ok(QuestionOutcome::Unavailable);
     };
     let (event, pending) = approvals.request_questions(id, title, questions)?;
     tx.send(event).await.map_err(|_| RuntimeError::Cancelled)?;
-    let answer = pending.wait_answer().await?;
-    Ok(match answer.decision {
-        ApprovalDecision::RejectOnce => None,
-        _ => answer.answers,
+    let (answer, timed_out) = pending.wait_outcome().await?;
+    Ok(match (answer.decision, answer.answers) {
+        _ if timed_out => QuestionOutcome::TimedOut,
+        (ApprovalDecision::RejectOnce, _) | (_, None) => QuestionOutcome::Declined,
+        (_, Some(answers)) => QuestionOutcome::Answered(answers),
     })
 }
 

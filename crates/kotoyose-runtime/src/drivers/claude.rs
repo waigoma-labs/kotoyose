@@ -698,8 +698,10 @@ fn claude_questions(input: &Value) -> Vec<kotoyose_domain::ApprovalQuestion> {
         .as_array()
         .into_iter()
         .flatten()
-        .map(|q| kotoyose_domain::ApprovalQuestion {
-            id: text(q, "question"),
+        .enumerate()
+        .map(|(index, q)| kotoyose_domain::ApprovalQuestion {
+            // 質問文は重複しうるため、位置で識別する。回答は送るときに質問文へ戻す。
+            id: format!("q{index}"),
             header: text(q, "header"),
             question: text(q, "question"),
             options: q["options"]
@@ -726,27 +728,41 @@ async fn ask_user_question(
     request: &Value,
 ) -> Result<Value, RuntimeError> {
     let questions = claude_questions(&request["input"]);
-    if req.approvals.is_none() {
+    if !req
+        .approvals
+        .as_ref()
+        .is_some_and(|a| a.accepts_questions())
+    {
         return Ok(json!({"behavior":"deny","message":"No user is available to answer questions"}));
     }
     if questions.is_empty() {
         return Ok(json!({"behavior":"deny","message":"No questions were provided"}));
     }
     let id = text(request, "tool_use_id");
-    Ok(
-        match super::ask_questions(req, tx, &id, "AskUserQuestion", questions).await? {
-            Some(answers) => {
-                let mut input = request["input"].clone();
-                let joined: serde_json::Map<String, Value> = answers
-                    .into_iter()
-                    .map(|(question, values)| (question, Value::String(values.join(", "))))
-                    .collect();
-                input["answers"] = Value::Object(joined);
-                json!({"behavior":"allow","updatedInput":input})
-            }
-            None => json!({"behavior":"deny","message":"The user declined to answer"}),
-        },
-    )
+    let outcome = super::ask_questions(req, tx, &id, "AskUserQuestion", questions.clone()).await?;
+    Ok(match outcome {
+        super::QuestionOutcome::Answered(answers) => {
+            let mut input = request["input"].clone();
+            let joined: serde_json::Map<String, Value> = answers
+                .into_iter()
+                .filter_map(|(qid, values)| {
+                    let question = questions.iter().find(|q| q.id == qid)?;
+                    Some((question.question.clone(), Value::String(values.join(", "))))
+                })
+                .collect();
+            input["answers"] = Value::Object(joined);
+            json!({"behavior":"allow","updatedInput":input})
+        }
+        super::QuestionOutcome::TimedOut => {
+            json!({"behavior":"deny","message":"The question timed out without an answer"})
+        }
+        super::QuestionOutcome::Declined => {
+            json!({"behavior":"deny","message":"The user declined to answer"})
+        }
+        super::QuestionOutcome::Unavailable => {
+            json!({"behavior":"deny","message":"No user is available to answer questions"})
+        }
+    })
 }
 
 fn assistant_auth_error(value: &serde_json::Value) -> Option<RuntimeError> {

@@ -186,11 +186,18 @@ impl PendingApproval {
     }
 
     /// 回答 (質問への回答を含む) を待つ。期限切れは RejectOnce。
-    pub async fn wait_answer(mut self) -> Result<ApprovalAnswer, RuntimeError> {
+    pub async fn wait_answer(self) -> Result<ApprovalAnswer, RuntimeError> {
+        Ok(self.wait_outcome().await?.0)
+    }
+
+    /// 回答と、期限切れで拒否扱いになったかを返す。
+    pub async fn wait_outcome(mut self) -> Result<(ApprovalAnswer, bool), RuntimeError> {
         let _waiting = self.clock.enter();
         match tokio::time::timeout(self.timeout, self.rx.take().expect("receiver")).await {
-            Ok(result) => result.map_err(|_| RuntimeError::Cancelled),
-            Err(_) => Ok(ApprovalDecision::RejectOnce.into()),
+            Ok(result) => result
+                .map(|answer| (answer, false))
+                .map_err(|_| RuntimeError::Cancelled),
+            Err(_) => Ok((ApprovalDecision::RejectOnce.into(), true)),
         }
     }
 }
@@ -208,6 +215,8 @@ pub struct TurnApprovals {
     principal: String,
     grants: Arc<Mutex<BTreeSet<ToolClass>>>,
     session_grants: bool,
+    /// 質問を利用者へ出せるか。非ストリーミングの turn は回答を待てないため false。
+    questions: bool,
 }
 impl TurnApprovals {
     /// 認証済み principal を束縛する。
@@ -229,7 +238,19 @@ impl TurnApprovals {
             timeout,
             grants: Arc::default(),
             session_grants: true,
+            questions: true,
         }
+    }
+
+    /// この turn では質問を出さない (回答を受け取れない turn 用)。
+    pub fn without_questions(mut self) -> Self {
+        self.questions = false;
+        self
+    }
+
+    /// 質問を利用者へ出せるか。
+    pub fn accepts_questions(&self) -> bool {
+        self.questions
     }
 
     /// この turn の要求でセッション許可を受け付けない。旧 alias は 1 回限りの承認だけにする。
