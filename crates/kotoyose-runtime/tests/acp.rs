@@ -510,3 +510,68 @@ v=read();assert v['method']=='session/prompt';reply(v,{'stopReason':'end_turn'})
         Some("saved"),
     );
 }
+
+fn image_agent(image_capability: &str) -> String {
+    format!(
+        r#"
+v=read();reply(v,{{'protocolVersion':1,'agentCapabilities':{{'promptCapabilities':{{'image':{image_capability}}}}}}})
+v=read();assert v['method']=='session/new';reply(v,{{'sessionId':'acp-session','models':{{'availableModels':[{{'modelId':'actual','name':'Test-Model'}}]}}}})
+v=read();assert v['method']=='session/set_model';reply(v,{{}})
+v=read();assert v['method']=='session/prompt';b=v['params']['prompt']
+assert b[0]['type']=='text'
+assert b[1]=={{'type':'image','mimeType':'image/png','data':'A'*(2*1024*1024)}}
+emit({{'jsonrpc':'2.0','id':v['id'],'result':{{'stopReason':'end_turn'}}}})
+"#
+    )
+}
+
+#[tokio::test]
+async fn image_blocks_are_sent_when_the_agent_advertises_image_support() {
+    let dir = tempfile::tempdir().unwrap();
+    let binary = script(dir.path(), &image_agent("True"));
+    let mut req = request();
+    with_image(&mut req, &big_png_data_url());
+    let events = collect(
+        AcpDriver::new(vec![binary]).run_turn(req).await.unwrap(),
+        None,
+    )
+    .await;
+    success(&events, Some("acp-session"));
+}
+
+#[tokio::test]
+async fn images_fail_clearly_without_image_capability_or_with_a_url() {
+    let dir = tempfile::tempdir().unwrap();
+    let binary = script(
+        dir.path(),
+        r#"
+v=read();reply(v,{'protocolVersion':1,'agentCapabilities':{'promptCapabilities':{}}})
+"#,
+    );
+    let mut req = request();
+    with_image(&mut req, "data:image/png;base64,AAAA");
+    let events = collect(
+        AcpDriver::new(vec![binary]).run_turn(req).await.unwrap(),
+        None,
+    )
+    .await;
+    assert!(
+        events.iter().any(|e| matches!(e, TurnEvent::Error { message, .. } if message.contains("does not accept images"))),
+        "{events:?}"
+    );
+
+    let binary = script(dir.path(), &image_agent("True"));
+    let mut req = request();
+    with_image(&mut req, "https://example.test/a.png");
+    let events = collect(
+        AcpDriver::new(vec![binary]).run_turn(req).await.unwrap(),
+        None,
+    )
+    .await;
+    assert!(
+        events.iter().any(
+            |e| matches!(e, TurnEvent::Error { message, .. } if message.contains("image URLs"))
+        ),
+        "{events:?}"
+    );
+}

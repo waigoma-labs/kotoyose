@@ -422,6 +422,11 @@ pub fn parse_host_text(body: &str) -> Result<Frame> {
     })
 }
 
+/// Host から受け取る 1 メッセージの上限。画像付きの turn が最大。
+fn host_message_limit() -> usize {
+    kotoyose_protocol::handoff::MAX_WRITE_RECORD.max(kotoyose_protocol::MAX_TURN_RECORD)
+}
+
 pub async fn connect(
     address_text: &str,
     pin: &str,
@@ -474,8 +479,8 @@ pub async fn connect(
             .read_buffer_size(4096)
             .write_buffer_size(4096)
             .max_write_buffer_size(kotoyose_protocol::handoff::MAX_WRITE_RECORD + 32768)
-            .max_message_size(Some(kotoyose_protocol::handoff::MAX_WRITE_RECORD))
-            .max_frame_size(Some(kotoyose_protocol::handoff::MAX_WRITE_RECORD));
+            .max_message_size(Some(host_message_limit()))
+            .max_frame_size(Some(host_message_limit()));
         let (ws, _) = client_async_with_config(
             format!("wss://{}/", address_text.trim()),
             tls,

@@ -1,8 +1,9 @@
 use kotoyose_domain::TurnEvent;
 use kotoyose_protocol::{
-    ChildHello, Frame, MAX_RECORD, MAX_SKILL_TURN_RECORD, MAX_STREAM, ProviderOffer, QuotaRequest,
-    SessionCollectDone, SessionCollectRequest, StatusRequest, StatusResult, TurnCancelPayload,
-    TurnDonePayload, TurnEventPayload, TurnStartRequest, decode_frame, encode_frame,
+    ChildHello, Frame, MAX_RECORD, MAX_SKILL_TURN_RECORD, MAX_STREAM, MAX_TURN_RECORD,
+    ProviderOffer, QuotaRequest, SessionCollectDone, SessionCollectRequest, StatusRequest,
+    StatusResult, TurnCancelPayload, TurnDonePayload, TurnEventPayload, TurnStartRequest,
+    decode_frame, decode_host_frame, encode_frame,
 };
 use serde_json::json;
 
@@ -39,17 +40,31 @@ fn rejects_oversized_frames_and_non_skill_turns_over_one_mebibyte() {
     prefix.extend_from_slice(b"{}");
     assert!(decode_frame(&prefix).is_err());
 
+    // turn 以外は 1 MiB を超える本文を受けない。
     let body = serde_json::to_vec(&json!({
         "stream": 1,
-        "kind": "turn",
+        "kind": "delta",
         "payload": {"text": "x".repeat(MAX_RECORD)}
     }))
     .unwrap();
     assert!(body.len() > MAX_RECORD);
-    assert!(body.len() < MAX_SKILL_TURN_RECORD);
     let mut record = (body.len() as u32).to_be_bytes().to_vec();
     record.extend_from_slice(&body);
     assert!(decode_frame(&record).is_err());
+    assert!(decode_host_frame(&record).is_err());
+}
+
+#[test]
+fn image_sized_turn_round_trips_up_to_the_turn_limit() {
+    let payload = json!({"text": "x".repeat(8 * MAX_RECORD)});
+    let encoded = encode_frame(1, "turn", &payload).unwrap();
+    assert!(encoded.len() > MAX_SKILL_TURN_RECORD + 4);
+    let frame = decode_host_frame(&encoded).unwrap();
+    assert_eq!(frame.kind, "turn");
+    assert_eq!(frame.payload, payload);
+
+    let too_big = json!({"text": "x".repeat(MAX_TURN_RECORD)});
+    assert!(encode_frame(1, "turn", &too_big).is_err());
 }
 
 #[test]
@@ -513,7 +528,7 @@ fn handoff_file_frame_round_trips_at_the_transcript_limit() {
     let decoded = decode_host_frame(&frame).unwrap();
     let received: handoff::WriteRequest = serde_json::from_value(decoded.payload).unwrap();
     assert_eq!(received.transcript, request.transcript);
-    assert!(encode_frame(42, "turn", &value).is_err());
+    assert!(encode_frame(42, "delta", &value).is_err());
 
     let result = handoff::WriteResult {
         file: Some(".kotoyose/handoff/new.md".into()),

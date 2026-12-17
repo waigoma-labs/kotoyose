@@ -1,6 +1,7 @@
 use super::{
-    cap_tool_input, cap_tool_output, claude_mcp_tool, is_reserved_delegation_tool, mounts,
-    permission, prompt, text, tool_kind, transport::JsonProcess, usage,
+    PromptImage, PromptInput, cap_tool_input, cap_tool_output, claude_mcp_tool,
+    is_reserved_delegation_tool, mounts, permission, prompt_input, text, tool_kind,
+    transport::JsonProcess, usage,
 };
 use crate::{AgentDriver, RuntimeError, TurnRequest, TurnStream, isolation};
 use async_trait::async_trait;
@@ -167,7 +168,7 @@ impl ClaudeDriver {
 #[async_trait]
 impl AgentDriver for ClaudeDriver {
     async fn run_turn(&self, req: TurnRequest) -> Result<TurnStream, RuntimeError> {
-        let input = prompt(&req)?;
+        let input = claude_user_content(prompt_input(&req))?;
         let mcp = if req.mcps.is_empty() {
             None
         } else {
@@ -231,6 +232,23 @@ impl AgentDriver for ClaudeDriver {
     }
 }
 
+/// user メッセージの content。画像がなければ従来どおりの文字列、あれば text と image のブロック列。
+fn claude_user_content(input: PromptInput) -> Result<Value, RuntimeError> {
+    if input.images.is_empty() {
+        return Ok(Value::String(input.text));
+    }
+    let mut blocks = vec![json!({"type":"text","text":input.text})];
+    for image in input.images {
+        blocks.push(match image {
+            PromptImage::Base64 { media_type, data } => {
+                json!({"type":"image","source":{"type":"base64","media_type":media_type,"data":data}})
+            }
+            PromptImage::Url(url) => json!({"type":"image","source":{"type":"url","url":url}}),
+        });
+    }
+    Ok(Value::Array(blocks))
+}
+
 /// 起動直後の失敗の見分けに使う、1 回の実行で見えたことの記録。
 #[derive(Default)]
 struct StartupProbe {
@@ -263,7 +281,7 @@ async fn converse(
     process: &mut JsonProcess,
     req: &TurnRequest,
     tx: &tokio::sync::mpsc::Sender<TurnEvent>,
-    input: &str,
+    input: &Value,
     resume: Option<&str>,
     probe: &mut StartupProbe,
 ) -> Result<(), RuntimeError> {
