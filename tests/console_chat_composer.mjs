@@ -218,6 +218,46 @@ composerTest("selection_row_renders_five_chips_and_send", async () => {
   assert.equal(button("Full"), undefined);
 });
 
+const autoCatalog = {
+  ...catalog,
+  allow_full: true,
+  presets: ["read-only", "ask-all", "edit-auto", "edit-auto-ask", "auto", "full"].map((id) => ({ id, label: id })),
+  auto_mode: { c: "native", w: "unsupported" },
+  models: catalog.models.map((model) => model.model_ref === "codex/sol"
+    ? { ...model, connections: [{ name: "c", places: ["host"] }] }
+    : model.model_ref === "codex/fast" ? { ...model, connections: [{ name: "w", places: ["host"] }] } : model),
+};
+const reasonLine = () => main.all("p").find((node) => node.getAttribute("role") === "status" && node.className.includes("chat-composer-tab"));
+
+composerTest("auto_is_listed_with_a_hint_and_chosen_where_the_connection_supports_it", async () => {
+  await chip("approval").fire("click");
+  const auto = row("Auto");
+  assert.ok(auto, "Auto is in the approval picker");
+  assert.equal(auto.disabled, false);
+  assert.match(auto.textContent, /The provider reviews risky actions/);
+  await auto.fire("click");
+  assert.equal(chip("approval").getAttribute("aria-label"), "Approval: Auto");
+}, { model: "codex/sol", place: "host", cwd: "/custom" }, null, autoCatalog);
+
+composerTest("auto_is_disabled_for_an_unsupported_connection_and_a_target_change_falls_back", async () => {
+  await chip("approval").fire("click");
+  await row("Auto").fire("click");
+  assert.equal(chip("approval").getAttribute("aria-label"), "Approval: Auto");
+  await chip("model").fire("click");
+  await row("fast").fire("click");
+  assert.equal(chip("approval").getAttribute("aria-label"), "Approval: Ask all", "falls back to the default preset");
+  assert.match(reasonLine().textContent, /not supported by this connection/);
+  const ta = main.all("textarea")[0];
+  ta.value = "Go";
+  await ta.fire("input");
+  assert.equal(send().disabled, false, "the fallback note does not block Send");
+  await chip("approval").fire("click");
+  const auto = row("Auto");
+  assert.ok(auto, "Auto stays listed");
+  assert.equal(auto.disabled, true);
+  assert.match(auto.textContent, /Not supported by this connection/);
+}, { model: "codex/sol", place: "host", cwd: "/custom" }, null, autoCatalog);
+
 composerTest("model popover groups by provider and opens a model's effort beside its row", async () => {
   await chip("model").fire("click");
   assert.equal(popup().all("strong").length, 0, "the popover has no title row");
@@ -1785,7 +1825,7 @@ test("every approval value has its own short label of at most five characters", 
   const shorts = Object.keys(APPROVAL_NAMES).map((id) => APPROVAL_SHORT[id]);
   assert.equal(new Set(shorts).size, shorts.length, "no two canonical values share a label");
   assert.ok(shorts.every((label) => label && label.length <= 5));
-  assert.deepEqual(shorts, ["Read", "Ask", "Edit", "Auto", "Full"]);
+  assert.deepEqual(shorts, ["Read", "Ask", "Edit", "Auto", "AI", "Full"]);
 });
 
 for (const [target, forks] of [["work", false], ["win", true]]) {

@@ -6,7 +6,7 @@ import {
   chooseToolset, choosePlace, chooseFolder, chooseAlias, modelGroups, savedGroups,
   effortStepsFor, validateSelection, requestFields, chipLabels, settingsPatch, runTargetForModel,
   chooseModelConnection, connectionsAt, effectiveConnection, runTarget, storedConnection, unavailableDefaultSelection,
-  placeChangeKeepsConversation,
+  placeChangeKeepsConversation, autoSupported, settleAutoApproval,
 } from "./selection-model.js";
 
 const opus = "claude/claude-opus-5-5";
@@ -276,4 +276,45 @@ test("a place change keeps the conversation only for a folderless model that sta
   assert.equal(placeChangeKeepsConversation(prev(opus, "host"), sel(opus, "work"), cat), false);
   // Aliases and unknown models keep today's rule.
   assert.equal(placeChangeKeepsConversation({ mode: "alias", name: "lead", place: "host" }, { mode: "alias", alias: "lead", place: "work" }, cat), false);
+});
+
+const autoCatalog = {
+  ...catalog,
+  allow_full: true,
+  presets: ["read-only", "edit-auto-ask", "auto", "full"].map((id) => ({ id })),
+  auto_mode: { local: "native", remote: "unsupported" },
+  models: catalog.models.map((model) => model.model_ref === opus
+    ? { ...model, connections: [{ name: "local", places: ["host"] }] }
+    : { ...model, connections: [{ name: "remote", places: ["win"] }] }),
+  aliases: [{ name: "auto-claude", auto_mode: "native", compose: { model: opus, place: "host" } },
+    { name: "auto-local", auto_mode: "unsupported", compose: { model: opus, place: "host" } }],
+};
+
+test("Auto is listed like Full and supported only on a native target", () => {
+  assert.deepEqual(allowedPresets(autoCatalog).map(({ id }) => id), ["read-only", "edit-auto-ask", "auto", "full"]);
+  assert.equal(allowedPresets({ ...autoCatalog, allow_full: false }).some(({ id }) => id === "auto"), false);
+  assert.equal(allowedPresets(autoCatalog).find(({ id }) => id === "auto").label, "Auto");
+  assert.equal(autoSupported(initialSelection({ catalog: autoCatalog }), autoCatalog), true);
+  assert.equal(autoSupported({ mode: "compose", model: other, place: "win" }, autoCatalog), false);
+  assert.equal(autoSupported({ mode: "compose", model: "fallback", place: "host" }, autoCatalog), false, "a combo has no connection");
+  assert.equal(autoSupported({ mode: "alias", alias: "auto-claude" }, autoCatalog), true);
+  assert.equal(autoSupported({ mode: "alias", alias: "auto-local" }, autoCatalog), false);
+});
+
+test("a target that cannot run Auto puts the previous approval back, else the default", () => {
+  const auto = { ...initialSelection({ catalog: autoCatalog }), approval: "auto" };
+  const unsupported = { ...auto, mode: "compose", model: other, place: "win" };
+  const settled = settleAutoApproval({ ...auto, approval: "edit-auto-ask" }, unsupported, autoCatalog);
+  assert.equal(settled.fellBack, true);
+  assert.equal(settled.selection.approval, "edit-auto-ask");
+  assert.equal(settleAutoApproval(auto, unsupported, autoCatalog).selection.approval, "ask-all");
+  assert.equal(settleAutoApproval(auto, auto, autoCatalog).fellBack, false);
+  assert.equal(settleAutoApproval(auto, { ...unsupported, approval: "full" }, autoCatalog).fellBack, false);
+});
+
+test("Auto on an unsupported target is a validation problem, never a 422 at send", () => {
+  const auto = { ...initialSelection({ catalog: autoCatalog }), approval: "auto" };
+  assert.deepEqual(validateSelection(auto, autoCatalog), []);
+  assert.match(validateSelection({ ...auto, model: other, place: "win" }, autoCatalog)[0], /not supported by this connection/);
+  assert.match(validateSelection({ mode: "alias", alias: "auto-local", approval: "auto" }, autoCatalog)[0], /not supported/);
 });

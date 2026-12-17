@@ -11,6 +11,8 @@ import { buildSegments, hasTextSegment, textOnlySegments } from "./segments.js";
 import { buildSegmentView } from "./segment-view.js";
 import { userMessageParts } from "./message-attachments.js";
 import { buildUserMessage } from "./user-message.js";
+import { buildQuestionCard } from "./question-card.js";
+import { isQuestionApproval } from "./question-card-model.js";
 import { buildTurnTail } from "./turn-tail.js";
 import { resolveHistoricalTurnStatus } from "./turn-status.js";
 
@@ -69,6 +71,11 @@ export function buildApprovalCard(ev, onDecide) {
   if (ev.decision) applyDecision(ev.decision);
   card.syncDecision = applyDecision;
   return card;
+}
+
+/** The card for a pending permission request: the question card when it asks questions, else the approval card. */
+export function buildPendingCard(ev, onDecide) {
+  return isQuestionApproval(ev) ? buildQuestionCard(ev, onDecide) : buildApprovalCard(ev, onDecide);
 }
 
 export function buildNoticeDivider(model) {

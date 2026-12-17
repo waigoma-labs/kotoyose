@@ -201,6 +201,7 @@ function applyPermissionRequest(entry, parsed, frameSeq, effects) {
         type: "notify_approval",
         requestId: parsed.request_id,
         title: parsed.title || parsed.tool_kind || "",
+        ...(Array.isArray(parsed.questions) && parsed.questions.length > 0 ? { question: true } : {}),
       });
     }
   }

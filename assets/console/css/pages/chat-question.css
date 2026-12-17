@@ -1,0 +1,72 @@
+/* Question card: a permission request that asks questions (the card shares .chat-approval for its frame). */
+.chat-question-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.chat-question-item {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.chat-question-header {
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.chat-question-prompt {
+  margin: 0;
+  font-size: 13px;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.chat-question-options {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.chat-question-option {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  cursor: pointer;
+}
+
+.chat-question-option input {
+  margin-top: 3px;
+  flex-shrink: 0;
+}
+
+.chat-question-option-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.chat-question-option-label,
+.chat-question-option-desc {
+  overflow-wrap: anywhere;
+}
+
+.chat-question-text-input {
+  width: 100%;
+  max-width: 100%;
+}
+
+.chat-question-summary {
+  margin: 0;
+  color: var(--text-2);
+  overflow-wrap: anywhere;
+}
+
+fieldset.chat-question-list {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+}
