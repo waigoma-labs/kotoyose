@@ -1,3 +1,4 @@
+import { mountDraft } from "./draft.js";
 import { mountSendNotice } from "./send-notice.js";
 import { api } from "../../core/api.js";
 import { icon } from "../../components/icons.js";
@@ -20,6 +21,7 @@ function attachmentChip(chat, item, idx) {
     chat.attachments.splice(idx, 1);
     chat.renderAttachments();
     chat.syncSendButton();
+    chat.saveDraft?.();
   });
   return el("span", { class: "chip chat-attach-chip" },
     item.kind === "image" ? el("img", { class: "chat-attach-thumb", src: item.dataUrl, alt: "" }) : null,
@@ -58,6 +60,7 @@ function buildAttachments(chat) {
     await readAttachments(fileList, () => chat.attachments, (message) => chat.errorArea.replaceChildren(errorLine(message)));
     chat.renderAttachments();
     chat.syncSendButton();
+    chat.saveDraft?.();
   }
 
   fileInput.addEventListener("change", async () => {
@@ -137,6 +140,7 @@ function buildMessageInput(chat, addFiles) {
   chat.textarea.addEventListener("input", () => {
     chat.syncSendButton();
     chat.fitTextarea();
+    chat.saveDraft?.();
   });
 
   chat.textarea.addEventListener("paste", (event) => {
@@ -203,6 +207,7 @@ export function mountComposer(chat) {
     chat.renderAttachments();
     void chat.syncHandoffBanner();
     chat.syncSendButton();
+    chat.saveDraft?.();
 
     if (!key) return;
     const revision = ++saveRevision;
@@ -273,4 +278,5 @@ export function mountComposer(chat) {
       chat.textarea,
       row));
   wireComposerForm(chat, attachments.addFiles, sendBtn);
+  mountDraft(chat);
 }

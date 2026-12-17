@@ -15,6 +15,7 @@ import { buildWakeStatusDivider, renderHistoricalTurn } from "./timeline.js";
 import { isCancelledTurn, partitionHistoryTurns } from "./turn-status.js";
 import { turnStore } from "./turn-store.js";
 import { loadDefaultAlias } from "./chat-preferences.js";
+import { draftKey } from "./draft-store.js";
 
 import {
   chipLabels, chooseAlias, placeChangeKeepsConversation, requestFields, runTarget, runTargetForModel, SELECTION_MODE, unavailableDefaultSelection,
@@ -389,6 +390,7 @@ export function mountConversation(chat) {
       selection = unavailableDefaultSelection(chat.initialSelection(), chat.catalog);
     }
     if (!settings) chat.newChatBaseline = selection;
+    chat.draftBaseline = selection;
     return selection;
   };
 
@@ -606,6 +608,9 @@ export function mountConversation(chat) {
   };
 
   chat.resetToNewChat = function(settings) {
+    // 今の新規チャットの下書きを残してから、行き先の鍵へ切り替える。
+    chat.saveDraft?.();
+    const wasNewChat = !chat.conversationKey;
     chat.conversationKey = null;
     chat.handoff = null;
     chat.rewindContext = [];
@@ -626,6 +631,10 @@ export function mountConversation(chat) {
     chat.turns = [];
     chat.attachments = [];
     chat.selection = chat.newChatSelection(settings);
+    // 別の新規チャットの文字を持ち越さない。会話から来たときは従来どおり。
+    if (wasNewChat) chat.textarea.value = "";
+    chat.restoreDraft?.(draftKey(settings?.project));
+    chat.fitTextarea?.();
     chat.resetSettingsBaseline();
     turnStore.setOpenConversation(null);
     chat.bindLiveTurn?.(null);
