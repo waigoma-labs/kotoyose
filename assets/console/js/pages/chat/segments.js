@@ -1,0 +1,113 @@
+// Pure builder that arranges one assistant turn into chronological segments (no DOM).
+//
+// A segment is `{ type: "text", text }`, `{ type: "thinking", text }` or `{ type: "tools", ids, events }`, kept in
+// arrival order. Consecutive items of one type coalesce; any other type closes the current segment. The live reducer
+// feeds the builder frame by frame, and history replays persisted `TurnEvent` rows through `buildSegments`, so both
+// produce the same list. `record.text` / `record.events` stay the flat views the metrics and Trajectory read.
+
+import {
+  appendTextDelta,
+  createTextBlockState,
+  isIgnoredTimelineEvent,
+  isThinkingEvent,
+  markTextBlockStart,
+  normalizeToolEvent,
+} from "./tool-event.js";
+
+export const SEGMENT_TYPE = Object.freeze({
+  TEXT: "text",
+  THINKING: "thinking",
+  TOOLS: "tools",
+});
+
+/** Empty builder: `items` is the ordered segment list, `owners` maps a tool id to the tools segment holding it. */
+export function createSegmentBuilder() {
+  return { items: [], owners: new Map() };
+}
+
+function lastSegment(builder) {
+  return builder.items[builder.items.length - 1] ?? null;
+}
+
+/** The last segment when it has `type`, otherwise a fresh one of that type (which closes the previous). */
+function openSegment(builder, type, create) {
+  const last = lastSegment(builder);
+  if (last?.type === type) return last;
+  const next = create();
+  builder.items.push(next);
+  return next;
+}
+
+/** Append assistant text. A new text block joins the current text segment with a paragraph break (same rules as the flat text). */
+export function appendSegmentText(builder, delta, block = null) {
+  if (typeof delta !== "string" || !delta) return;
+  const segment = openSegment(builder, SEGMENT_TYPE.TEXT, () => ({
+    type: SEGMENT_TYPE.TEXT,
+    text: "",
+    state: createTextBlockState(),
+  }));
+  segment.state = appendTextDelta(segment.state, delta, block);
+  segment.text = segment.state.text;
+}
+
+/** An explicit text block boundary: only matters when the current segment is text (otherwise a new segment starts anyway). */
+export function markSegmentTextBlock(builder) {
+  const last = lastSegment(builder);
+  if (last?.type === SEGMENT_TYPE.TEXT) last.state = markTextBlockStart(last.state);
+}
+
+export function appendSegmentThinking(builder, text) {
+  if (typeof text !== "string" || !text) return;
+  const segment = openSegment(builder, SEGMENT_TYPE.THINKING, () => ({ type: SEGMENT_TYPE.THINKING, text: "" }));
+  segment.text += text;
+}
+
+/** Route a tool event to the segment owning its id; an unknown id joins (or opens) the current tools segment. */
+function appendSegmentToolEvent(builder, raw, id) {
+  const owner = id ? builder.owners.get(id) : null;
+  if (owner) {
+    owner.events.push(raw);
+    return;
+  }
+  const segment = openSegment(builder, SEGMENT_TYPE.TOOLS, () => ({ type: SEGMENT_TYPE.TOOLS, ids: [], events: [] }));
+  if (id) {
+    segment.ids.push(id);
+    builder.owners.set(id, segment);
+  }
+  segment.events.push(raw);
+}
+
+/**
+ * Feed one non-text-chunk event (live kotoyose event or persisted row): thinking, text block boundary, text delta
+ * (persisted only) or a tool event. Controls such as usage / permission_request / run_target are skipped.
+ */
+export function applySegmentEvent(builder, raw) {
+  const ev = normalizeToolEvent(raw);
+  if (ev.eventKind === "text_block_start") {
+    markSegmentTextBlock(builder);
+  } else if (ev.eventKind === "text_delta") {
+    appendSegmentText(builder, ev.text, ev.block);
+  } else if (isThinkingEvent(ev.eventKind)) {
+    appendSegmentThinking(builder, ev.text);
+  } else if (!isIgnoredTimelineEvent(ev.eventKind)) {
+    appendSegmentToolEvent(builder, raw, ev.id);
+  }
+}
+
+/** Build the segment list for persisted turn events (rows in `seq` order). */
+export function buildSegments(events) {
+  const builder = createSegmentBuilder();
+  for (const raw of Array.isArray(events) ? events : []) applySegmentEvent(builder, raw);
+  return builder.items;
+}
+
+/** A turn that only has a final text (no events): one text segment, or none when the text is empty. */
+export function textOnlySegments(text) {
+  const builder = createSegmentBuilder();
+  appendSegmentText(builder, text);
+  return builder.items;
+}
+
+export function hasTextSegment(items) {
+  return Array.isArray(items) && items.some((segment) => segment.type === SEGMENT_TYPE.TEXT && segment.text);
+}

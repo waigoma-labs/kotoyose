@@ -9,6 +9,7 @@ import {
   appendConversationText,
   trajectoryRowCategory,
 } from "./tool-event.js";
+import { appendSegmentText, applySegmentEvent, createSegmentBuilder } from "./segments.js";
 
 /** Precedence for deriving `resolvedModel`: header > first differing chunk > turns list. */
 const RESOLVED_MODEL_PRIORITY = Object.freeze({
@@ -59,6 +60,8 @@ export function createTurnRecord({
     project,
     thinking: "",
     events: [],
+    // 到着順の text / thinking / tools 区間。text・events・eventLog は集計用の平坦な写しとして残す。
+    segments: createSegmentBuilder(),
     eventLog: [],
     approvals: approvals.map((item) => ({ ...item, decision: item.decision ?? null })),
     usage: null,
@@ -259,11 +262,13 @@ function applyKotoyoseEvent(entry, parsed, frameSeq, effects) {
     case "text_block_start":
       record.hasExplicitTextBlocks = true;
       record.textBlock = markTextBlockStart(record.textBlock);
+      applySegmentEvent(record.segments, parsed);
       return;
     case "thinking_delta":
       if (typeof parsed.text === "string" && parsed.text) {
         record.firstTokenAt ??= Date.now();
         record.thinking += parsed.text;
+        applySegmentEvent(record.segments, parsed);
         recordEventLog(entry, parsed, frameSeq);
         record.insightsVersion += 1;
         if (record.status === TURN_STATUS.AWAITING_APPROVAL && !isReplayedFrame(entry, frameSeq)) {
@@ -285,6 +290,7 @@ function applyKotoyoseEvent(entry, parsed, frameSeq, effects) {
       if (kind === "tool_call") record.firstTokenAt ??= Date.now();
       if (kind === "tool_call" || kind === "tool_call_update") record.afterToolCall = true;
       record.events.push(parsed);
+      applySegmentEvent(record.segments, parsed);
       recordEventLog(entry, parsed, frameSeq);
       record.insightsVersion += 1;
       return;
@@ -364,6 +370,7 @@ export function applyTurnFrame(entry, frame) {
     record.textBlock = appendConversationText(record.textBlock, delta, block, record);
     record.afterToolCall = false;
     record.text = record.textBlock.text;
+    appendSegmentText(record.segments, delta, block);
     if (record.status === TURN_STATUS.AWAITING_APPROVAL && !isReplayedFrame(entry, frame.id)) {
       record.status = TURN_STATUS.RUNNING;
     }

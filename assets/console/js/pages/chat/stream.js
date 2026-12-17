@@ -1,5 +1,4 @@
 import { noticeDividerModel, stripNotices } from "./agent-notice.js";
-import { describeTurnError } from "./turn-status.js";
 import { rewindButton } from "./rewind.js";
 import { rewindFields } from "./rewind-model.js";
 import { forkFields, withHandoffConsent } from "./handoff-divider-model.js";
@@ -8,13 +7,17 @@ import { el } from "../../core/dom.js";
 import { errorLine } from "../../components/states.js";
 import { rowMeta } from "../../components/list.js";
 import { durationLabel, tokenPair } from "../../core/format.js";
-import { renderMarkdown } from "../../components/markdown.js";
 import { runTargetLabel, derivePromptTitle, handoffBlockedReason, newConversationKey, replaceChatHash, savePreferredModel } from "./helpers.js";
 import { composeOutgoingContent } from "./attachments.js";
 import { watchSentDraft } from "./draft.js";
-import { buildApprovalCard, buildNoticeDivider, buildToolTimeline } from "./timeline.js";
+import { buildApprovalCard, buildNoticeDivider } from "./timeline.js";
+import { closeImageLightbox } from "../../components/image-lightbox.js";
+import { buildSegmentView } from "./segment-view.js";
+import { userMessageParts } from "./message-attachments.js";
+import { buildUserMessage } from "./user-message.js";
+import { buildTurnTail } from "./turn-tail.js";
 import { requestFields, runTarget, validateSelection } from "./selection/selection-model.js";
-import { turnStore, TURN_STATUS, isLiveTurnStatus } from "./turn-store.js";
+import { turnStore, isLiveTurnStatus } from "./turn-store.js";
 
 /** Clear the composer after a message is taken from it. */
 function clearComposer(chat) {
@@ -22,16 +25,6 @@ function clearComposer(chat) {
   chat.textarea.value = "";
   chat.fitTextarea?.();
   chat.renderAttachments();
-}
-
-function userMessage(rawText, attachments = []) {
-  return el("article", { class: "chat-msg chat-msg--user" },
-    el("div", { class: "chat-msg-bubble" },
-      attachments.length
-        ? el("div", { class: "chips chat-msg-attachments" }, attachments.map((item) =>
-          el("span", { class: "chip" }, item.name)))
-        : null,
-      rawText ? el("div", { class: "chat-msg-text" }, rawText) : null));
 }
 
 function turnMetaRow({ model, resolvedModel, usage, elapsed, sessionEvent }) {
@@ -125,42 +118,40 @@ async function runForkTurn(chat, rawText) {
 }
 
 function createTurnView(chat, conversationKey, record) {
-  const timeline = buildToolTimeline();
+  const segmentView = buildSegmentView();
   const approvalsWrap = el("div", { class: "chat-approvals-wrap" });
-  const bodyWrap = el("div", { class: "chat-msg-bubble" });
+  // 区間の下: 最初のイベント前の "Thinking…"、失敗・停止・空応答の注記。
+  const tailWrap = el("div", { class: "chat-msg-tail" });
   const metaWrap = el("div", { class: "chat-msg-meta" });
   const target = el("div", { class: "chat-run-target small muted", hidden: true });
   const assistantNode = el("article", { class: "chat-msg chat-msg--assistant" },
-    target, timeline.node, approvalsWrap, bodyWrap, metaWrap);
+    target, segmentView.node, approvalsWrap, tailWrap, metaWrap);
   const cleanPrompt = stripNotices(record.prompt || "");
   const userNode = cleanPrompt || record.attachments?.length
-    ? userMessage(cleanPrompt, record.attachments || [])
+    ? buildUserMessage(userMessageParts(record, cleanPrompt))
     : null;
   const initialDivider = noticeDividerModel(record);
   const initialNoticeNode = initialDivider ? buildNoticeDivider(initialDivider) : null;
   let renderedNoticeKey = initialDivider ? `${initialDivider.tone}:${initialDivider.text}` : null;
   let latestAgents = Array.isArray(chat.conversationAgents) ? chat.conversationAgents : null;
+  segmentView.syncAgents(latestAgents);
 
   return {
     record,
     noticeNode: initialNoticeNode,
     userNode,
     assistantNode,
-    timeline,
+    segmentView,
     approvalsWrap,
-    bodyWrap,
+    tailWrap,
     metaWrap,
-    renderedEventCount: 0,
     renderedApprovals: new Map(),
-    renderedText: null,
-    renderedThinking: "",
     showingThinkingPlaceholder: false,
-    autoOpenedActivity: false,
     wasLive: isLiveTurnStatus(record.status),
     finalized: false,
     syncAgents(nextAgents) {
       latestAgents = Array.isArray(nextAgents) ? nextAgents : null;
-      timeline.syncAgents(latestAgents);
+      segmentView.syncAgents(latestAgents);
     },
     sync(nextRecord) {
       const nextDivider = noticeDividerModel(nextRecord);
@@ -183,19 +174,8 @@ function createTurnView(chat, conversationKey, record) {
       const label = runTargetLabel(nextRecord.runTarget, chat.catalog);
       target.textContent = label ?? "";
       target.hidden = !label;
-      if ((nextRecord.thinking || "") !== this.renderedThinking) {
-        this.renderedThinking = nextRecord.thinking || "";
-        timeline.setThinking(this.renderedThinking);
-      }
-
-      while (this.renderedEventCount < nextRecord.events.length) {
-        const addedRow = timeline.addEvent(nextRecord.events[this.renderedEventCount++]);
-        if (addedRow && !this.autoOpenedActivity) {
-          this.autoOpenedActivity = true;
-          timeline.autoOpen();
-        }
-      }
-      if (latestAgents) timeline.syncAgents(latestAgents);
+      const live = isLiveTurnStatus(nextRecord.status);
+      segmentView.sync(nextRecord.segments.items, { live });
 
       for (const approval of nextRecord.approvals) {
         if (!approval?.request_id) continue;
@@ -211,45 +191,24 @@ function createTurnView(chat, conversationKey, record) {
         approvalsWrap.append(card);
       }
 
-      const live = isLiveTurnStatus(nextRecord.status);
       if (live) this.wasLive = true;
 
-      const isThinkingStreaming = live && Boolean(this.renderedThinking) && !nextRecord.text && timeline.count() === 0;
-      timeline.setThinkingState(isThinkingStreaming ? "streaming" : "idle");
-
-      if (nextRecord.text && nextRecord.text !== this.renderedText) {
-        this.renderedText = nextRecord.text;
-        this.showingThinkingPlaceholder = false;
-        bodyWrap.replaceChildren(renderMarkdown(nextRecord.text));
-      } else if (live && !nextRecord.text) {
-        if (this.renderedThinking || timeline.count() > 0) {
-          if (this.showingThinkingPlaceholder) {
-            this.showingThinkingPlaceholder = false;
-            bodyWrap.replaceChildren();
-          }
-        } else if (!this.showingThinkingPlaceholder) {
-          this.showingThinkingPlaceholder = true;
-          bodyWrap.replaceChildren(el("span", { class: "muted small" }, "Thinking…"));
-        }
+      // Before the first event the turn shows a "Thinking…" placeholder; the first segment replaces it.
+      const showPlaceholder = live && segmentView.isEmpty();
+      if (showPlaceholder !== this.showingThinkingPlaceholder) {
+        this.showingThinkingPlaceholder = showPlaceholder;
+        tailWrap.replaceChildren(...(showPlaceholder ? [el("span", { class: "muted small" }, "Thinking…")] : []));
       }
 
       if (!live && !this.finalized) {
         this.finalized = true;
         this.showingThinkingPlaceholder = false;
-        timeline.setThinkingState("idle");
-        if (nextRecord.status === TURN_STATUS.FAILED) {
-          const line = errorLine(describeTurnError(nextRecord.error) || "Turn failed");
-          if (nextRecord.text) bodyWrap.append(line);
-          else bodyWrap.replaceChildren(line);
-        } else if (nextRecord.status === TURN_STATUS.STOPPED) {
-          if (nextRecord.text) bodyWrap.append(el("p", { class: "muted small chat-stopped-note" }, "Stopped"));
-          else bodyWrap.replaceChildren(el("span", { class: "muted small" }, "Stopped"));
-        } else if (!nextRecord.text) {
-          bodyWrap.replaceChildren(el("span", { class: "muted small" }, "(empty response)"));
-        }
-        timeline.finalizeTurn(nextRecord.status);
-        if (latestAgents) timeline.syncAgents(latestAgents);
-        if (timeline.count() > 0) timeline.autoCollapse();
+        tailWrap.replaceChildren(...buildTurnTail({
+          status: nextRecord.status,
+          hasText: Boolean(nextRecord.text),
+          errorMessage: nextRecord.error,
+        }));
+        segmentView.finalize(nextRecord.status);
         if (nextRecord.model) chat.sessionLastModel = nextRecord.model;
         const startMs = typeof nextRecord.startedAt === "number" ? nextRecord.startedAt : Date.now();
         const endMs = typeof nextRecord.finishedAt === "number" ? nextRecord.finishedAt : Date.now();
@@ -418,6 +377,7 @@ export function mountStream(chat) {
   };
 
   chat.streamCleanup = function() {
+    closeImageLightbox();
     renderCancelError(null);
     if (unsubscribe) {
       unsubscribe();

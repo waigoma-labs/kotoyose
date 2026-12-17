@@ -267,10 +267,25 @@
   align-self: flex-end;
 }
 
+/* The reply uses the whole message list (capped so lines stay readable on very wide screens) and has no bubble. */
 .chat-msg--assistant {
   align-self: flex-start;
-  width: min(86ch, 100%);
+  width: 100%;
+  max-width: min(120ch, 100%);
 }
+
+/* An assistant turn: text, Thinking and tool rows in arrival order. */
+.chat-segments {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.chat-segments:empty,
+.chat-msg-tail:empty { display: none; }
+
+.chat-segment--text { overflow-wrap: anywhere; }
 
 .chat-msg-bubble {
   padding: 10px 14px;
@@ -294,6 +309,30 @@
 
 .chat-msg-attachments {
   margin-bottom: 6px;
+}
+
+.chat-msg-thumbs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+
+.chat-msg-thumb {
+  padding: 0;
+  border: 0;
+  background: none;
+  border-radius: 8px;
+  line-height: 0;
+  cursor: zoom-in;
+}
+
+.chat-msg-thumb-img {
+  display: block;
+  max-width: 100%;
+  max-height: 160px;
+  border-radius: 8px;
+  object-fit: cover;
 }
 
 .chat-msg-meta {

@@ -242,6 +242,7 @@ fn router(web: Web) -> Router {
                         include_str!("../../assets/console/css/tokens.css"),
                         include_str!("../../assets/console/css/base.css"),
                         include_str!("../../assets/console/css/components.css"),
+                        include_str!("../../assets/console/css/components/image-lightbox.css"),
                         include_str!("../../assets/console/css/pages/login.css"),
                         include_str!("../../assets/console/css/pages/dashboard.css"),
                         include_str!("../../assets/console/css/pages/providers.css"),
