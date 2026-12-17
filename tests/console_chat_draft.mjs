@@ -1,4 +1,5 @@
-// A new chat's draft (text, attachments, project) survives leaving the page and coming back.
+// A chat draft survives leaving the page and coming back: a new chat keeps text, attachments and project; a
+// conversation keeps its own text and attachments.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { installFakeDom, flush } from "./support/fake-dom.mjs";
@@ -167,4 +168,32 @@ test("a_failed_send_keeps_the_draft", async (t) => {
   assert.equal(loadDraft("new:")?.text, "send me");
   const back = await open(t);
   assert.equal(textarea(back.main).value, "send me");
+});
+
+test("a_conversation_keeps_its_own_draft_across_screens", async (t) => {
+  _resetForTest();
+  mockApi();
+  const first = await open(t, ["session"]);
+  await type(first.main, "reply in progress");
+  await attach(first.main, "notes.txt");
+  first.close();
+
+  // Another screen in between: a new chat does not pick up the conversation's text.
+  const other = await open(t);
+  assert.equal(textarea(other.main).value, "");
+  other.close();
+
+  const back = await open(t, ["session"]);
+  assert.equal(textarea(back.main).value, "reply in progress");
+  assert.match(back.main.textContent, /notes\.txt/);
+});
+
+test("emptying_a_conversation_draft_forgets_it", async (t) => {
+  _resetForTest();
+  mockApi();
+  const first = await open(t, ["session"]);
+  await type(first.main, "x");
+  assert.equal(loadDraft("conv:session").text, "x");
+  await type(first.main, "");
+  assert.equal(loadDraft("conv:session"), null);
 });

@@ -1,5 +1,6 @@
 import {
-  activeDraftKey, clearDraft, isEmptyDraft, loadDraft, sameSelection, saveDraft, setActiveDraftKey,
+  activeDraftKey, clearDraft, conversationDraftKey, isEmptyDraft, loadDraft, sameSelection, saveDraft,
+  setActiveDraftKey,
 } from "./draft-store.js";
 import { TURN_STATUS, isLiveTurnStatus, turnStore } from "./turn-store.js";
 import { connectionsAt, validateSelection } from "./selection/selection-model.js";
@@ -13,14 +14,24 @@ export function validDraftSelection(saved, fallback, catalog) {
 }
 
 /**
- * 新規チャットの下書き (文字・添付・選択) を保存し、開き直したときに戻す。
- * 既存の会話と rewind 下書きは対象外。
+ * チャットの下書きを保存し、開き直したときに戻す。新規チャットは文字・添付・選択、既存の会話は文字と添付
+ * (選択は会話の側にある)。rewind 下書きは対象外。
  */
 export function mountDraft(chat) {
   chat.draftKey = activeDraftKey();
   const isNewChat = () => !chat.conversationKey && !chat.rewindDraft && !chat.loadingSelection;
 
+  const saveConversationDraft = () => {
+    const key = conversationDraftKey(chat.conversationKey);
+    if (!chat.textarea.value && !chat.attachments.length) clearDraft(key);
+    else saveDraft(key, { text: chat.textarea.value, attachments: chat.attachments });
+  };
+
   chat.saveDraft = () => {
+    if (chat.conversationKey && !chat.rewindDraft) {
+      saveConversationDraft();
+      return;
+    }
     if (!isNewChat()) return;
     const draft = { text: chat.textarea.value, attachments: chat.attachments, selection: chat.selection };
     if (isEmptyDraft(draft, chat.draftBaseline)) clearDraft(chat.draftKey);
@@ -28,6 +39,20 @@ export function mountDraft(chat) {
   };
 
   chat.clearDraft = () => clearDraft(chat.draftKey);
+  // 既存の会話から送ったら、その会話の下書きは役目を終える。
+  chat.clearConversationDraft = () => {
+    if (chat.conversationKey) clearDraft(conversationDraftKey(chat.conversationKey));
+  };
+
+  // 開いた会話の下書きを戻す。読み込み中に打った文字や添付は上書きしない。戻したら true。
+  chat.restoreConversationDraft = () => {
+    if (!chat.conversationKey) return false;
+    const draft = loadDraft(conversationDraftKey(chat.conversationKey));
+    if (!draft) return false;
+    if (!chat.attachments.length) chat.attachments = draft.attachments;
+    if (!chat.textarea.value) chat.textarea.value = draft.text;
+    return true;
+  };
   // 送信直前の下書き。新規チャットでなければ null。
   chat.snapshotDraft = () => (isNewChat() ? {
     key: chat.draftKey, text: chat.textarea.value, attachments: chat.attachments.slice(), selection: chat.selection,

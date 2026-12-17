@@ -275,6 +275,10 @@ export async function renderChat(main, { config, rest, query = null }) {
   tabs.restore(chat.conversationKey);
   placeTabs();
   sidePane.bindLayout(layout, stage);
+  if (chat.restoreConversationDraft?.()) {
+    chat.fitTextarea();
+    chat.renderAttachments();
+  }
   chat.syncSelectionRow();
   chat.updateHeader();
   chat.syncSendButton();

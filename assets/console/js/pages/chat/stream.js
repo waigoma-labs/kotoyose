@@ -402,6 +402,7 @@ export function mountStream(chat) {
     if (!chat.requestModel() || validateSelection(chat.selection, chat.catalog).length) return;
     const wasNewChat = !chat.conversationKey && !chat.rewindDraft;
     const draftSnapshot = wasNewChat ? chat.snapshotDraft?.() : null;
+    if (!wasNewChat) chat.clearConversationDraft?.();
     if (chat.shouldForkOnSend()) {
       await runForkTurn(chat, rawText);
       return;
