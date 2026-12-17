@@ -53,8 +53,11 @@ function questionBlock(question, groupName, getState, setState, onChange) {
       onChange();
     });
     otherInput = other;
-    rows.push(el("label", { class: "chat-question-option" }, other,
-      el("span", { class: "chat-question-option-text" }, el("span", { class: "chat-question-option-label" }, "Other"))));
+    // The answer box sits inside the Other row, under its label.
+    rows.push(el("div", { class: "chat-question-option chat-question-option--other" },
+      el("label", { class: "chat-question-other-head" }, other,
+        el("span", { class: "chat-question-option-text" }, el("span", { class: "chat-question-option-label" }, "Other"))),
+      text));
   }
   text.addEventListener("input", () => {
     // Typing an answer chooses Other, so the text counts without a second click.
@@ -69,7 +72,7 @@ function questionBlock(question, groupName, getState, setState, onChange) {
     question.header ? el("span", { class: "chat-question-header small muted" }, question.header) : null,
     el("p", { class: "chat-question-prompt" }, question.question),
     rows.length ? el("div", { class: "chat-question-options", role: question.multi ? "group" : "radiogroup", "aria-label": question.question }, rows) : null,
-    rows.length && !otherInput ? null : text);
+    rows.length ? null : text);
 }
 
 /**
