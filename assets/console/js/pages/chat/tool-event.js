@@ -599,3 +599,32 @@ export function formatActivitySummary(entries) {
   if (stopped > 0) parts.push(`${stopped} stopped`);
   return parts.join(" · ");
 }
+
+/** Plural-aware count label ("1 command", "3 commands"). */
+function countLabel(count, noun) {
+  return `${count} ${noun}${count === 1 ? "" : "s"}`;
+}
+
+/**
+ * One-line summary of a tools segment the way a chat transcript reads it ("Ran 3 commands",
+ * "Used 2 tools", "Ran 2 commands, used 1 tool"). Running, failed and stopped counts are appended.
+ */
+export function formatToolGroupSummary(entries) {
+  const list = Array.isArray(entries) ? entries : [];
+  if (!list.length) return "Activity";
+  const commands = list.filter((entry) => resolveToolKind(entry) === "execute").length;
+  const others = list.length - commands;
+  const active = list.filter(isEntryActive).length;
+  const failed = list.filter(isEntryFailed).length;
+  const stopped = list.filter(isEntryStopped).length;
+
+  const parts = [];
+  if (commands) parts.push(`${active ? "running" : "ran"} ${countLabel(commands, "command")}`);
+  if (others) parts.push(`${active ? "running" : "used"} ${countLabel(others, "tool")}`);
+  const head = parts.join(", ");
+  const label = head.charAt(0).toUpperCase() + head.slice(1);
+  const tail = [];
+  if (failed > 0) tail.push(`${failed} failed`);
+  if (stopped > 0) tail.push(`${stopped} stopped`);
+  return [label, ...tail].join(" · ");
+}

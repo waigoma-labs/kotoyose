@@ -261,7 +261,7 @@ await check("Chat: detached turn survives navigation, Stop shows Stopped, Delete
 
     await page.locator("article.chat-msg--assistant .chat-msg-meta").first().waitFor({ timeout: chatTimeoutMs });
     await page.locator("button.chat-send-btn[aria-label=\"Send\"]").waitFor({ timeout: chatTimeoutMs });
-    const firstBubble = page.locator("article.chat-msg--assistant .chat-msg-bubble").first();
+    const firstBubble = page.locator("article.chat-msg--assistant .chat-segments").first();
     assert.equal(await firstBubble.locator(".error").count(), 0, "navigating away and back did not fail the turn");
     const firstText = (await firstBubble.textContent() || "").trim();
     assert.ok(firstText && firstText !== "Stopped" && firstText !== "(empty response)", `expected completed reply, got ${JSON.stringify(firstText.slice(0, 120))}`);
@@ -281,7 +281,7 @@ await check("Chat: detached turn survives navigation, Stop shows Stopped, Delete
     await stopBtn.click();
 
     await page.locator("button.chat-send-btn[aria-label=\"Send\"]").waitFor({ timeout: chatTimeoutMs });
-    const secondBubble = page.locator("article.chat-msg--assistant").nth(1).locator(".chat-msg-bubble");
+    const secondBubble = page.locator("article.chat-msg--assistant").nth(1).locator(".chat-msg-tail");
     await secondBubble.waitFor();
     assert.match(await secondBubble.textContent() || "", /Stopped/, "stopped turn displays Stopped");
     assert.equal(await secondBubble.locator(".error").count(), 0, "stopped turn does not render an error");

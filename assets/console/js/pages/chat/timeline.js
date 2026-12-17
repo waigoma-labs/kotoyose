@@ -5,311 +5,16 @@ import { hasUserMessage } from "./rewind-model.js";
 import { runTargetLabel } from "./helpers.js";
 import { dot } from "../../components/badge.js";
 import { el } from "../../core/dom.js";
-import { errorLine } from "../../components/states.js";
 import { rowMeta } from "../../components/list.js";
 import { durationLabel, timeLabel, tokenPair } from "../../core/format.js";
-import { renderMarkdown } from "../../components/markdown.js";
-import {
-  finalizeToolEntryForTurnStatus,
-  formatActivitySummary,
-  overlayAgentEntry,
-  reconstructTextFromEvents,
-} from "./tool-event.js";
-import { TURN_STATUS, describeTurnError, resolveHistoricalTurnStatus } from "./turn-status.js";
-import {
-  buildToolRow,
-  isEntryFailed,
-  isIgnoredTimelineEvent,
-  isThinkingEvent,
-  mergeToolEntry,
-  normalizeToolEvent,
-  patchToolRow,
-} from "./tool-row.js";
+import { buildSegments, hasTextSegment, textOnlySegments } from "./segments.js";
+import { buildSegmentView } from "./segment-view.js";
+import { userMessageParts } from "./message-attachments.js";
+import { buildUserMessage } from "./user-message.js";
+import { buildTurnTail } from "./turn-tail.js";
+import { resolveHistoricalTurnStatus } from "./turn-status.js";
 
-const THINKING_SUMMARY_LABEL = Object.freeze({
-  streaming: "Thinking…",
-  idle: "Thinking",
-});
-
-export function buildToolTimeline({ computeDiff = null, onActivityToggle = null } = {}) {
-  const items = new Map();
-  const openIds = new Set();
-  let pendingLazyEntries = null;
-  let thinkingText = "";
-  let thinkingState = "idle";
-  let userToggledActivity = false;
-  let expectedActivityOpen = false;
-  let hasFailedEntry = false;
-
-  const thinkingBody = el("div", { class: "chat-thinking-body" });
-  const thinkingSummary = el("summary", { class: "chat-thinking-summary" }, THINKING_SUMMARY_LABEL.idle);
-  const thinkingDetails = el("details", { class: "chat-thinking", hidden: true }, thinkingSummary, thinkingBody);
-
-  const list = el("ul", { class: "chat-activity-list" });
-  const summary = el("summary", { class: "chat-activity-summary" }, "Activity");
-  const activityDetails = el("details", { class: "chat-activity", hidden: true }, summary, list);
-
-  const wrapper = el("div", { class: "chat-timeline", hidden: true }, thinkingDetails, activityDetails);
-
-  function materializeLazyRows() {
-    if (!pendingLazyEntries) return;
-    const entries = pendingLazyEntries;
-    pendingLazyEntries = null;
-    for (const [key, entry] of entries) {
-      const node = buildToolRow(entry, {
-        isOpen: false,
-        onToggle: handleRowToggle,
-        computeDiff,
-      });
-      items.set(key, { entry, node });
-      list.append(node);
-    }
-  }
-
-  summary.addEventListener("click", () => {
-    userToggledActivity = true;
-  });
-  activityDetails.addEventListener("toggle", () => {
-    if (activityDetails.open !== expectedActivityOpen) {
-      userToggledActivity = true;
-    }
-    expectedActivityOpen = activityDetails.open;
-    if (activityDetails.open) materializeLazyRows();
-    if (typeof onActivityToggle === "function") onActivityToggle(activityDetails.open);
-  });
-
-  function setActivityOpen(nextOpen) {
-    const open = Boolean(nextOpen);
-    expectedActivityOpen = open;
-    if (open) materializeLazyRows();
-    activityDetails.open = open;
-  }
-
-  function syncVisibility() {
-    wrapper.hidden = thinkingDetails.hidden && activityDetails.hidden;
-  }
-
-  function renderThinking() {
-    thinkingDetails.hidden = !thinkingText;
-    thinkingSummary.textContent = THINKING_SUMMARY_LABEL[thinkingState] || THINKING_SUMMARY_LABEL.idle;
-    thinkingBody.textContent = thinkingText || "";
-    syncVisibility();
-  }
-
-  function handleRowToggle(id, isOpen) {
-    if (!id) return;
-    if (isOpen) openIds.add(id);
-    else openIds.delete(id);
-  }
-
-  function allEntries() {
-    if (pendingLazyEntries) return [...pendingLazyEntries.values()];
-    return [...items.values()].map((item) => item.entry);
-  }
-
-  function updateActivitySummary() {
-    const all = allEntries();
-    activityDetails.hidden = all.length === 0;
-    syncVisibility();
-    if (!all.length) {
-      hasFailedEntry = false;
-      activityDetails.className = "chat-activity";
-      return;
-    }
-
-    hasFailedEntry = all.some(isEntryFailed);
-    activityDetails.className = hasFailedEntry ? "chat-activity is-error" : "chat-activity";
-    summary.textContent = formatActivitySummary(all);
-  }
-
-  function upsertRow(key, ev) {
-    materializeLazyRows();
-    const existing = items.get(key);
-    const prevEntry = existing?.entry;
-    const nextEntry = mergeToolEntry(prevEntry || {}, { ...ev, id: key });
-    if (existing) {
-      patchToolRow(existing.node, prevEntry, nextEntry, {
-        isOpen: openIds.has(key),
-        onToggle: handleRowToggle,
-        computeDiff,
-      });
-      existing.entry = nextEntry;
-    } else {
-      const node = buildToolRow(nextEntry, {
-        isOpen: openIds.has(key),
-        onToggle: handleRowToggle,
-        computeDiff,
-      });
-      items.set(key, { entry: nextEntry, node });
-      list.append(node);
-    }
-  }
-
-  function ingestEvent(raw, fallbackPrefix) {
-    const ev = normalizeToolEvent(raw);
-    if (isThinkingEvent(ev.eventKind)) {
-      if (typeof ev.text === "string" && ev.text) {
-        thinkingText += ev.text;
-        renderThinking();
-      }
-      return false;
-    }
-    if (isIgnoredTimelineEvent(ev.eventKind)) return false;
-
-    const key = ev.id || `${fallbackPrefix}-${items.size + 1}`;
-    upsertRow(key, ev);
-    return true;
-  }
-
-  return {
-    node: wrapper,
-    open(isOpen = true) { setActivityOpen(isOpen); },
-    autoOpen() { if (!userToggledActivity) setActivityOpen(true); },
-    autoCollapse() {
-      if (userToggledActivity || openIds.size > 0) return;
-      // Keep Activity open when any tool failed so failures are never hidden silently.
-      if (hasFailedEntry) {
-        setActivityOpen(true);
-        return;
-      }
-      setActivityOpen(false);
-    },
-    openThinking() { thinkingDetails.open = true; },
-    setThinking(text) {
-      const next = typeof text === "string" ? text : "";
-      if (next === thinkingText) return;
-      thinkingText = next;
-      renderThinking();
-    },
-    setThinkingState(state) {
-      const next = state === "streaming" ? "streaming" : "idle";
-      if (next === thinkingState) return;
-      thinkingState = next;
-      thinkingSummary.textContent = THINKING_SUMMARY_LABEL[thinkingState];
-    },
-    addEvent(ev) {
-      if (!ingestEvent(ev, "ev")) return false;
-      updateActivitySummary();
-      return true;
-    },
-    finalizeTurn(turnStatus) {
-      let changed = false;
-      if (pendingLazyEntries) {
-        for (const [key, entry] of pendingLazyEntries) {
-          const next = finalizeToolEntryForTurnStatus(entry, turnStatus);
-          if (next !== entry) {
-            pendingLazyEntries.set(key, next);
-            changed = true;
-          }
-        }
-      } else {
-        for (const [key, item] of items) {
-          const next = finalizeToolEntryForTurnStatus(item.entry, turnStatus);
-          if (next !== item.entry) {
-            patchToolRow(item.node, item.entry, next, {
-              isOpen: openIds.has(key),
-              onToggle: handleRowToggle,
-              computeDiff,
-            });
-            item.entry = next;
-            changed = true;
-          }
-        }
-      }
-      if (changed) updateActivitySummary();
-    },
-    syncAgents(agents) {
-      if (!Array.isArray(agents) || !agents.length) return false;
-      const byConv = new Map();
-      for (const agent of agents) {
-        if (agent?.conversation_id) byConv.set(agent.conversation_id, agent);
-      }
-      if (!byConv.size) return false;
-      let changed = false;
-      if (pendingLazyEntries) {
-        for (const [key, entry] of pendingLazyEntries) {
-          const agent = entry.conversationKey ? byConv.get(entry.conversationKey) : null;
-          if (!agent) continue;
-          const next = overlayAgentEntry(entry, agent);
-          if (next !== entry) {
-            pendingLazyEntries.set(key, next);
-            changed = true;
-          }
-        }
-      } else {
-        for (const [key, item] of items) {
-          const agent = item.entry.conversationKey ? byConv.get(item.entry.conversationKey) : null;
-          if (!agent) continue;
-          const next = overlayAgentEntry(item.entry, agent);
-          if (next !== item.entry) {
-            patchToolRow(item.node, item.entry, next, {
-              isOpen: openIds.has(key),
-              onToggle: handleRowToggle,
-              computeDiff,
-            });
-            item.entry = next;
-            changed = true;
-          }
-        }
-      }
-      if (changed) updateActivitySummary();
-      return changed;
-    },
-    setHistorical(events, { lazy = false, turnStatus = null } = {}) {
-      items.clear();
-      openIds.clear();
-      pendingLazyEntries = null;
-      list.replaceChildren();
-      thinkingText = "";
-      thinkingState = "idle";
-      thinkingDetails.open = false;
-      userToggledActivity = false;
-      setActivityOpen(false);
-
-      const mergedEntries = new Map();
-      for (const raw of events || []) {
-        const ev = normalizeToolEvent(raw);
-        if (isThinkingEvent(ev.eventKind)) {
-          if (typeof ev.text === "string" && ev.text) thinkingText += ev.text;
-          continue;
-        }
-        if (isIgnoredTimelineEvent(ev.eventKind)) continue;
-        const key = ev.id || `hist-${raw?.seq ?? mergedEntries.size + 1}`;
-        mergedEntries.set(key, mergeToolEntry(mergedEntries.get(key) || {}, { ...ev, id: key }));
-      }
-      if (turnStatus) {
-        for (const [key, entry] of mergedEntries) {
-          const finalized = finalizeToolEntryForTurnStatus(entry, turnStatus);
-          if (finalized !== entry) mergedEntries.set(key, finalized);
-        }
-      }
-
-      renderThinking();
-      const anyFailed = [...mergedEntries.values()].some(isEntryFailed);
-      if (lazy && !anyFailed) {
-        pendingLazyEntries = mergedEntries;
-      } else {
-        for (const [key, entry] of mergedEntries) {
-          const node = buildToolRow(entry, {
-            isOpen: false,
-            onToggle: handleRowToggle,
-            computeDiff,
-          });
-          items.set(key, { entry, node });
-          list.append(node);
-        }
-      }
-      updateActivitySummary();
-      if (anyFailed) setActivityOpen(true);
-    },
-    count: () => (pendingLazyEntries ? pendingLazyEntries.size : items.size),
-    hasFailed: () => hasFailedEntry,
-    hasContent: () => (pendingLazyEntries ? pendingLazyEntries.size : items.size) > 0 || Boolean(thinkingText),
-    hasOpenRows: () => openIds.size > 0,
-    isUserToggled: () => userToggledActivity,
-    isActivityOpen: () => Boolean(activityDetails.open),
-  };
-}
+export { buildToolTimeline } from "./tool-timeline.js";
 
 const APPROVAL_DECISION_META = Object.freeze({
   allow_once: Object.freeze({ className: "is-allowed", label: "Allowed", tone: "positive" }),
@@ -366,27 +71,6 @@ export function buildApprovalCard(ev, onDecide) {
   return card;
 }
 
-function renderBubbleContent(turn, events) {
-  const status = resolveHistoricalTurnStatus(turn, events);
-  const reconstructed = Array.isArray(events) ? reconstructTextFromEvents(events) : null;
-  const responseText = reconstructed !== null ? reconstructed : (turn.response || "");
-
-  if (status === TURN_STATUS.FAILED) {
-    const err = errorLine(describeTurnError(turn.error_message) || "Turn failed");
-    return responseText ? [renderMarkdown(responseText), err] : [err];
-  }
-  if (status === TURN_STATUS.STOPPED) {
-    const note = responseText
-      ? el("p", { class: "muted small chat-stopped-note" }, "Stopped")
-      : el("span", { class: "muted small" }, "Stopped");
-    return responseText ? [renderMarkdown(responseText), note] : [note];
-  }
-  if (!responseText) {
-    return [el("span", { class: "muted small" }, "(empty response)")];
-  }
-  return [renderMarkdown(responseText)];
-}
-
 export function buildNoticeDivider(model) {
   if (!model) return null;
   const toneClass = model.tone === "negative" ? " is-error" : "";
@@ -419,39 +103,27 @@ export function renderHistoricalTurn(turn, { initialEvents = null, loadEvents = 
     nodes.push(buildNoticeDivider(divider));
   }
   if (hasUserMessage(turn)) {
-    const cleanPrompt = stripNotices(turn.prompt || "");
-    nodes.push(el("article", { class: "chat-msg chat-msg--user" },
-      el("div", { class: "chat-msg-bubble" },
-        el("div", { class: "chat-msg-text" }, cleanPrompt || "Attachment"))));
+    nodes.push(buildUserMessage(userMessageParts(turn, stripNotices(turn.prompt || "")), { fallbackText: "Attachment" }));
   }
 
   let latestAgents = Array.isArray(agents) ? agents : null;
   let loadedEvents = false;
   let eventsBtn = null;
-  const bubble = el("div", { class: "chat-msg-bubble" });
-
-  const timeline = buildToolTimeline({
-    onActivityToggle(isOpen) {
-      if (eventsBtn) eventsBtn.setAttribute("aria-expanded", String(Boolean(isOpen)));
-    },
-  });
-  const timelineId = turn.id != null ? `chat-timeline-${turn.id}` : null;
-  if (timelineId) timeline.node.setAttribute("id", timelineId);
+  const tailWrap = el("div", { class: "chat-msg-tail" });
+  const segmentView = buildSegmentView({ onToggle: () => syncToggleLabel() });
+  const segmentsId = turn.id != null ? `chat-segments-${turn.id}` : null;
+  if (segmentsId) segmentView.node.setAttribute("id", segmentsId);
 
   function syncToggleLabel() {
     if (!eventsBtn) return;
-    if (!timeline.hasContent()) {
+    if (!segmentView.hasActivity()) {
       eventsBtn.textContent = "No activity";
       eventsBtn.setAttribute("aria-expanded", "false");
       return;
     }
-    if (timeline.count() > 0) {
-      eventsBtn.textContent = `Activity (${timeline.count()})`;
-      eventsBtn.setAttribute("aria-expanded", String(timeline.isActivityOpen()));
-    } else {
-      eventsBtn.textContent = "Thinking";
-      eventsBtn.setAttribute("aria-expanded", String(!timeline.node.hidden));
-    }
+    const rows = segmentView.activityCount();
+    eventsBtn.textContent = rows > 0 ? `Activity (${rows})` : "Thinking";
+    eventsBtn.setAttribute("aria-expanded", String(segmentView.isAnyOpen()));
   }
 
   const target = el("div", { class: "chat-run-target small muted", hidden: true });
@@ -461,21 +133,26 @@ export function renderHistoricalTurn(turn, { initialEvents = null, loadEvents = 
     target.hidden = !label;
     if (modelMeta) modelMeta.hidden = Boolean(label);
   }
+
+  /** Segments + the closing note for a turn. Without stored events the final text is the one text segment. */
+  function renderTurnBody({ items, events }) {
+    const status = resolveHistoricalTurnStatus(turn, events);
+    const segments = hasTextSegment(items) ? items : [...items, ...textOnlySegments(turn.response || "")];
+    segmentView.setHistorical(segments, { turnStatus: events?.length ? status : null });
+    if (latestAgents) segmentView.syncAgents(latestAgents);
+    tailWrap.replaceChildren(...buildTurnTail({
+      status,
+      hasText: hasTextSegment(segments),
+      errorMessage: turn.error_message,
+    }));
+  }
+
   function applyLoadedEvents(list, { expand = false } = {}) {
     const event = (list ?? []).findLast((item) => (item.kind ?? item.payload?.type) === "run_target");
-    const label = runTargetLabel(event?.payload ?? event ?? turn._turnRecord?.runTarget, catalog);
-    showTarget(label);
+    showTarget(runTargetLabel(event?.payload ?? event ?? turn._turnRecord?.runTarget, catalog));
     loadedEvents = true;
-    bubble.replaceChildren(...renderBubbleContent(turn, list));
-    if (list.length) {
-      const turnStatus = resolveHistoricalTurnStatus(turn, list);
-      timeline.setHistorical(list, { lazy: !expand, turnStatus });
-      if (latestAgents) timeline.syncAgents(latestAgents);
-      if (expand && timeline.hasContent()) {
-        if (timeline.count() > 0) timeline.open(true);
-        else timeline.openThinking();
-      }
-    }
+    renderTurnBody({ items: buildSegments(list), events: list });
+    if (expand && segmentView.hasActivity()) segmentView.setAllOpen(true);
     syncToggleLabel();
   }
 
@@ -484,22 +161,13 @@ export function renderHistoricalTurn(turn, { initialEvents = null, loadEvents = 
       type: "button",
       class: "btn btn-sm chat-events-toggle",
       "aria-expanded": "false",
-      "aria-controls": timelineId,
+      "aria-controls": segmentsId,
     }, "Activity");
     eventsBtn.addEventListener("click", async () => {
       if (loadedEvents) {
-        if (!timeline.hasContent()) return;
-        if (timeline.count() > 0) {
-          const nextOpen = !timeline.isActivityOpen();
-          timeline.node.hidden = false;
-          timeline.open(nextOpen);
-          eventsBtn.setAttribute("aria-expanded", String(nextOpen));
-        } else {
-          timeline.node.hidden = !timeline.node.hidden;
-          const expanded = !timeline.node.hidden;
-          eventsBtn.setAttribute("aria-expanded", String(expanded));
-          if (expanded) timeline.openThinking();
-        }
+        if (!segmentView.hasActivity()) return;
+        segmentView.setAllOpen(!segmentView.isAnyOpen());
+        syncToggleLabel();
         return;
       }
       eventsBtn.disabled = true;
@@ -522,13 +190,17 @@ export function renderHistoricalTurn(turn, { initialEvents = null, loadEvents = 
     });
   }
 
-  const liveTarget = runTargetLabel(turn._turnRecord?.runTarget, catalog);
-  showTarget(liveTarget);
-  bubble.replaceChildren(...renderBubbleContent(turn, initialEvents));
+  showTarget(runTargetLabel(turn._turnRecord?.runTarget, catalog));
+  const liveRecord = turn._turnRecord;
   if (Array.isArray(initialEvents)) {
     applyLoadedEvents(initialEvents, { expand: false });
-  } else if (Array.isArray(turn._turnRecord?.events) && turn._turnRecord.events.length > 0) {
-    applyLoadedEvents(turn._turnRecord.events, { expand: false });
+  } else if (Array.isArray(liveRecord?.events) && liveRecord.events.length > 0) {
+    // A turn that just finished in this page keeps its segments; the flat events only feed the status.
+    loadedEvents = true;
+    renderTurnBody({ items: liveRecord.segments?.items ?? [], events: liveRecord.events });
+    syncToggleLabel();
+  } else {
+    renderTurnBody({ items: [], events: null });
   }
 
   const metaParts = [
@@ -539,8 +211,7 @@ export function renderHistoricalTurn(turn, { initialEvents = null, loadEvents = 
   ];
 
   const assistantNode = el("article", { class: "chat-msg chat-msg--assistant" },
-    target, timeline.node,
-    bubble,
+    target, segmentView.node, tailWrap,
     el("div", { class: "chat-msg-meta" }, rowMeta(metaParts), eventsBtn));
 
   assistantNode.hydrateEvents = (items) => {
@@ -550,7 +221,7 @@ export function renderHistoricalTurn(turn, { initialEvents = null, loadEvents = 
   };
   assistantNode.syncAgents = (nextAgents) => {
     latestAgents = Array.isArray(nextAgents) ? nextAgents : null;
-    return timeline.syncAgents(latestAgents);
+    return segmentView.syncAgents(latestAgents);
   };
 
   nodes.push(assistantNode);

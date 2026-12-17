@@ -403,3 +403,17 @@ test("overlayAgentEntry restores the pre-overlay summary once the agent leaves r
   assert.equal(cancelled.status, "cancelled");
   assert.equal(cancelled.summary, "Starting");
 });
+
+test("formatToolGroupSummary reads like a transcript row", async () => {
+  const { formatToolGroupSummary } = await import("./tool-event.js");
+  const command = (status = "completed") => ({ toolKind: "execute", status });
+  const tool = (status = "completed") => ({ toolName: "Read", status });
+  assert.equal(formatToolGroupSummary([]), "Activity");
+  assert.equal(formatToolGroupSummary([command()]), "Ran 1 command");
+  assert.equal(formatToolGroupSummary([command(), command(), command()]), "Ran 3 commands");
+  assert.equal(formatToolGroupSummary([tool(), tool()]), "Used 2 tools");
+  assert.equal(formatToolGroupSummary([command(), command(), tool()]), "Ran 2 commands, used 1 tool");
+  assert.equal(formatToolGroupSummary([command("in_progress"), command()]), "Running 2 commands");
+  assert.equal(formatToolGroupSummary([command("failed"), command()]), "Ran 2 commands · 1 failed");
+  assert.equal(formatToolGroupSummary([command("stopped")]), "Ran 1 command · 1 stopped");
+});
