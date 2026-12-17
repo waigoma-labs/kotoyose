@@ -238,7 +238,8 @@
   flex: 1;
   min-height: 0;
   overflow: auto;
-  padding: 16px 18px;
+  /* The composer box's edge (14px) plus 12px: the messages sit a little inside the box on both sides. */
+  padding: 16px 26px;
   display: flex;
   flex-direction: column;
   gap: 14px;
@@ -885,7 +886,7 @@ details.chat-tool-row > .chat-tool-summary:hover {
   border: 1px solid var(--hairline);
   border-radius: 18px;
   background: var(--raised);
-  padding: 10px 12px 8px;
+  padding: 6px 12px 8px;
   display: flex;
   flex-direction: column;
   gap: 4px;
@@ -1492,7 +1493,8 @@ details.chat-tool-row > .chat-tool-summary:hover {
 .chat-attach-btn svg { display: block; }
 .chat-input {
   width: 100%;
-  min-height: 48px;
+  /* An empty box is one line tall; it grows with the text. */
+  min-height: calc(1.5em + 4px);
   max-height: 40vh;
   overflow-y: auto;
   resize: none;
