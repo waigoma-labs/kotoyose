@@ -5,6 +5,7 @@ import { buildSegmentView } from "./segment-view.js";
 import {
   appendSegmentText,
   appendSegmentThinking,
+  appendSegmentApproval,
   applySegmentEvent,
   buildSegments,
   createSegmentBuilder,
@@ -154,4 +155,20 @@ test("live rows fold into a step group once a second one arrives, and a failure 
   view.sync(builder.items, { live: true });
   assert.ok(steps.classList.contains("is-error"));
   assert.match(steps.querySelector("summary").textContent, /1 failed/);
+});
+
+test("an approval keeps its place in the flow: later output goes below it and does not fold across it", () => {
+  installFakeDom();
+  const view = buildSegmentView();
+  const builder = createSegmentBuilder();
+  applySegmentEvent(builder, { object: "kotoyose.event", kind: "tool_call", id: "c1", name: "Bash", tool_kind: "execute", status: "pending", input: { command: "rm x" } });
+  appendSegmentApproval(builder, "req-1");
+  appendSegmentApproval(builder, "req-1");
+  applySegmentEvent(builder, { object: "kotoyose.event", kind: "tool_call", id: "c2", name: "Bash", tool_kind: "execute", status: "in_progress", input: { command: "ls" } });
+  appendSegmentText(builder, "Done.");
+  view.sync(builder.items, { live: true });
+  assert.deepEqual(kinds(view), ["chat-segment--tools", "chat-segment--approval", "chat-segment--tools", "chat-segment--text"]);
+  const slot = view.approvalSlot("req-1");
+  assert.equal(slot, view.node.children[1]);
+  assert.equal(view.approvalSlot("missing"), null);
 });

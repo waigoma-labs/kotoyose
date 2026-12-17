@@ -34,7 +34,13 @@ function createToolsView(segment, { computeDiff, onToggle }) {
   return { segment, node: timeline.node, timeline, eventCount: 0, settled: false };
 }
 
+/** An empty place in the flow where the page puts the approval or question card for `segment.requestId`. */
+function createApprovalSlotView(segment) {
+  return { segment, node: el("div", { class: "chat-segment chat-segment--approval" }), slot: true };
+}
+
 const VIEW_FACTORIES = Object.freeze({
+  [SEGMENT_TYPE.APPROVAL]: (segment) => createApprovalSlotView(segment),
   [SEGMENT_TYPE.TEXT]: (segment) => createTextView(segment),
   [SEGMENT_TYPE.THINKING]: (segment, options) => createThinkingView(segment, options.onToggle),
   [SEGMENT_TYPE.TOOLS]: (segment, options) => createToolsView(segment, options),
@@ -157,7 +163,7 @@ export function buildSegmentView({ computeDiff = null, onToggle = null } = {}) {
         if (!isCurrent) settle(view);
         if (view.timeline) ingestTools(view, live, isCurrent);
         else if (view.summary) syncThinking(view, isCurrent);
-        else syncText(view);
+        else if (!view.slot) syncText(view);
       });
       refreshGroups();
     },
@@ -186,7 +192,7 @@ export function buildSegmentView({ computeDiff = null, onToggle = null } = {}) {
           view.eventCount = segment.events.length;
           if (agents) view.timeline.syncAgents(agents);
         } else if (view.summary) syncThinking(view, false);
-        else syncText(view);
+        else if (!view.slot) syncText(view);
       }
       refreshGroups();
     },
@@ -198,6 +204,8 @@ export function buildSegmentView({ computeDiff = null, onToggle = null } = {}) {
       return changed;
     },
     isEmpty: () => views.length === 0,
+    /** Where the card for this approval request belongs in the flow (null when the request has no place yet). */
+    approvalSlot: (requestId) => views.find((view) => view.slot && view.segment.requestId === requestId)?.node ?? null,
     /** Tool rows across all groups. */
     activityCount: () => toolsViews().reduce((sum, view) => sum + view.timeline.count(), 0),
     /** Any tools or thinking segment (something an Activity toggle could open). */
