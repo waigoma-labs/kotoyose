@@ -1,4 +1,6 @@
 use kotoyose_domain::TurnEvent;
+use regex::Regex;
+use std::sync::LazyLock;
 use thiserror::Error;
 
 const EXECUTION_LIMIT_PREFIX: &str = "turn execution limit exceeded: ";
@@ -60,23 +62,32 @@ const CREDITS_MARKERS: [&str; 4] = [
     "payment required",
 ];
 
-/// 残高切れか。文字列の欄 (`error` / `message` / `result`) と数値の `code: 402` だけを見る。
-fn credits_exhausted(value: &serde_json::Value) -> bool {
-    let status =
-        regex::Regex::new(r#"\b(?:http|status|error|code)[\s:"']+402\b"#).expect("status pattern");
-    let fields = [value, &value["error"], &value["result"], &value["message"]]
+static STATUS_402: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r#"\b(?:http|status|error|code)[\s:"']+402\b"#).expect("status pattern")
+});
+static STATUS_429: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r#"(?:\b(?:http|status|error|code)[\s:\"']+429\b|\"429\")"#).expect("status pattern")
+});
+
+fn provider_messages(value: &serde_json::Value) -> impl Iterator<Item = &str> {
+    [value, &value["error"], &value["result"], &value["message"]]
         .into_iter()
         .flat_map(|entry| ["result", "error", "message"].map(|key| &entry[key]))
         .chain([value])
         .filter_map(serde_json::Value::as_str)
-        .map(str::to_ascii_lowercase);
+}
+
+/// 残高切れか。文字列の欄 (`error` / `message` / `result`) と数値の `code: 402` だけを見る。
+fn credits_exhausted(value: &serde_json::Value) -> bool {
     let coded = [value, &value["error"]]
         .into_iter()
         .any(|entry| entry["code"].as_u64() == Some(402) || entry["code"].as_str() == Some("402"));
     coded
-        || fields
-            .into_iter()
-            .any(|text| CREDITS_MARKERS.iter().any(|m| text.contains(m)) || status.is_match(&text))
+        || provider_messages(value)
+            .map(str::to_ascii_lowercase)
+            .any(|text| {
+                CREDITS_MARKERS.iter().any(|m| text.contains(m)) || STATUS_402.is_match(&text)
+            })
 }
 
 impl RuntimeError {
@@ -87,7 +98,8 @@ impl RuntimeError {
                 retry_after_secs: value["retry_after_secs"].as_u64(),
             };
         }
-        let text = value.to_string().to_ascii_lowercase();
+        let mut text = value.to_string();
+        text.make_ascii_lowercase();
         if [
             "rate_limit",
             "rate-limit",
@@ -102,21 +114,13 @@ impl RuntimeError {
         ]
         .iter()
         .any(|marker| text.contains(marker))
-            || regex::Regex::new(r#"(?:\b(?:http|status|error|code)[\s:\"']+429\b|\"429\")"#)
-                .expect("status pattern")
-                .is_match(&text)
+            || STATUS_429.is_match(&text)
         {
             Self::RateLimited {
                 message: "provider usage limit reached".into(),
                 retry_after_secs: value["retry_after_secs"].as_u64(),
             }
-        } else if [value, &value["error"], &value["result"], &value["message"]]
-            .into_iter()
-            .flat_map(|entry| ["result", "error", "message"].map(|key| &entry[key]))
-            .filter_map(serde_json::Value::as_str)
-            .any(crate::quota::login_required)
-            || value.as_str().is_some_and(crate::quota::login_required)
-        {
+        } else if provider_messages(value).any(crate::quota::login_required) {
             Self::AuthenticationFailed
         } else {
             Self::ProviderError("provider request failed".into())
@@ -335,6 +339,7 @@ mod authentication_tests {
     fn provider_login_markers_are_scoped_to_error_strings() {
         let expired = "Failed to authenticate. API Error: 401 OAuth access token has expired. Re-authenticate to continue.";
         for error in [
+            json!(expired),
             json!({"result":expired}),
             json!({"message":expired}),
             json!({"error":{"message":expired}}),

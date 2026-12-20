@@ -8,7 +8,7 @@ pub use status::{
 
 use regex::Regex;
 use serde::{Deserialize, Serialize};
-use std::{io, path::Path, process::ExitStatus};
+use std::{io, path::Path, process::ExitStatus, sync::LazyLock};
 
 /// ブラウザー操作後に CLI が期待する入力形式。
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -193,16 +193,21 @@ pub fn validate_login_code(code: &str) -> Result<String, String> {
 
 /// サーバー内の秘密保存専用。返り値をフレームや HTTP 応答へ含めない。
 pub fn extract_claude_setup_token(text: &str) -> Option<String> {
-    let re = Regex::new(r"sk-ant-oat[0-9A-Za-z_-]{20,}").expect("static token regex");
-    re.find(&strip_ansi(text)).map(|m| m.as_str().to_owned())
+    static SETUP_TOKEN: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"sk-ant-oat[0-9A-Za-z_-]{20,}").expect("static token regex"));
+    SETUP_TOKEN
+        .find(&strip_ansi(text))
+        .map(|m| m.as_str().to_owned())
 }
 
 /// 診断から ANSI・既知トークン・URL を除去し、最大 200 文字へ制限する。
 pub fn sanitize_login_error(text: &str, fallback: &str) -> String {
     let text = strip_ansi(text);
     let text = crate::redact::redact(&text, &[]);
-    let urls = Regex::new(r"(?i)[a-z][a-z0-9+.-]*://[^\s]+\b").expect("static URL regex");
-    let text = urls.replace_all(&text, "[REDACTED]");
+    static URLS: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?i)[a-z][a-z0-9+.-]*://[^\s]+\b").expect("static URL regex")
+    });
+    let text = URLS.replace_all(&text, "[REDACTED]");
     let text = if text.trim().is_empty() {
         fallback
     } else {
