@@ -82,31 +82,67 @@ fn open_regular(path: &Path) -> std::io::Result<File> {
     File::open(path)
 }
 
-/// 2 つの metadata が同じファイル (dev と ino が一致) か。unix 以外では判定できないので true。
-#[cfg(unix)]
-fn same_file(a: &std::fs::Metadata, b: &std::fs::Metadata) -> bool {
-    use std::os::unix::fs::MetadataExt;
-    a.dev() == b.dev() && a.ino() == b.ino()
+/// 開いた fd が指す実際のパス。canonicalize から open までの間にパスが差し替えられても、
+/// パスをたどり直さずに fd そのものから取る。取れない環境では None (呼び出し側で断る)。
+#[cfg(target_os = "linux")]
+fn opened_path(file: &File) -> Option<PathBuf> {
+    use std::os::fd::AsRawFd;
+    std::fs::read_link(format!("/proc/self/fd/{}", file.as_raw_fd())).ok()
 }
 
-#[cfg(not(unix))]
-fn same_file(_: &std::fs::Metadata, _: &std::fs::Metadata) -> bool {
-    true
-}
-
-/// canonicalize から open までの間にパスが差し替えられていないかを、開いた fd で確かめる。
-/// Linux では fd の実パスが今も root の内側かを見る。/proc が使えないときは、fd と canonical パスの
-/// (dev, ino) が一致するかで代える。
-fn opened_inside(file: &File, meta: &std::fs::Metadata, actual: &Path, roots: &[PathBuf]) -> bool {
-    #[cfg(target_os = "linux")]
-    {
-        use std::os::fd::AsRawFd;
-        if let Ok(resolved) = std::fs::read_link(format!("/proc/self/fd/{}", file.as_raw_fd())) {
-            return inside(&resolved, roots);
-        }
+#[cfg(target_os = "macos")]
+fn opened_path(file: &File) -> Option<PathBuf> {
+    use std::os::fd::AsRawFd;
+    use std::os::unix::ffi::OsStrExt;
+    let mut buf = vec![0u8; libc::PATH_MAX as usize];
+    // SAFETY: F_GETPATH は PATH_MAX 以上の領域へ NUL 終端のパスを書く。
+    let rc = unsafe { libc::fcntl(file.as_raw_fd(), libc::F_GETPATH, buf.as_mut_ptr()) };
+    if rc == -1 {
+        return None;
     }
-    let _ = file;
-    std::fs::metadata(actual).is_ok_and(|now| same_file(meta, &now))
+    let len = buf.iter().position(|b| *b == 0)?;
+    Some(PathBuf::from(std::ffi::OsStr::from_bytes(&buf[..len])))
+}
+
+#[cfg(windows)]
+fn opened_path(file: &File) -> Option<PathBuf> {
+    use std::os::windows::ffi::OsStringExt;
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_NAME_NORMALIZED, GetFinalPathNameByHandleW, VOLUME_NAME_DOS,
+    };
+    let handle = file.as_raw_handle();
+    let mut buf = vec![0u16; 1024];
+    loop {
+        // SAFETY: handle は開いている File のもので、buf の長さを渡している。
+        let len = unsafe {
+            GetFinalPathNameByHandleW(
+                handle,
+                buf.as_mut_ptr(),
+                buf.len() as u32,
+                FILE_NAME_NORMALIZED | VOLUME_NAME_DOS,
+            )
+        } as usize;
+        if len == 0 {
+            return None;
+        }
+        if len < buf.len() {
+            // `\\?\` 付きで返る。std の canonicalize (roots 側) も同じ形なので、そのまま比べられる。
+            return Some(PathBuf::from(std::ffi::OsString::from_wide(&buf[..len])));
+        }
+        buf.resize(len + 1, 0);
+    }
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
+fn opened_path(_: &File) -> Option<PathBuf> {
+    None
+}
+
+/// canonicalize から open までの間にパスが差し替えられていないかを、開いた fd の実パスで確かめる。
+/// 実パスが取れない環境では読ませない。
+fn opened_inside(file: &File, roots: &[PathBuf]) -> bool {
+    opened_path(file).is_some_and(|resolved| inside(&resolved, roots))
 }
 
 /// `path` の通常ファイルを先頭 `max_bytes` (上限 `FILE_READ_LIMIT`) まで読む。読み取り専用。
@@ -129,7 +165,7 @@ pub fn read_file(
     if !meta.is_file() {
         return Err(FileError::NotFound);
     }
-    if !opened_inside(&file, &meta, &actual, &roots) {
+    if !opened_inside(&file, &roots) {
         return Err(FileError::OutsideRoots);
     }
     let max = max_bytes.min(FILE_READ_LIMIT);
@@ -258,16 +294,22 @@ mod tests {
         );
     }
 
-    #[cfg(unix)]
     #[test]
-    fn same_file_compares_device_and_inode() {
-        let tmp = tempfile::tempdir().unwrap();
-        let (a, b) = (tmp.path().join("a"), tmp.path().join("b"));
-        fs::write(&a, "x").unwrap();
-        fs::write(&b, "x").unwrap();
-        let meta = |p: &Path| fs::metadata(p).unwrap();
-        assert!(same_file(&meta(&a), &meta(&a)));
-        assert!(!same_file(&meta(&a), &meta(&b)));
+    fn the_opened_path_comes_from_the_file_itself() {
+        let dir = tempfile::tempdir().unwrap();
+        let inside_dir = dir.path().join("in");
+        let other = dir.path().join("other");
+        std::fs::create_dir_all(&inside_dir).unwrap();
+        std::fs::create_dir_all(&other).unwrap();
+        std::fs::write(inside_dir.join("a.txt"), "x").unwrap();
+        let file = File::open(inside_dir.join("a.txt")).unwrap();
+        let resolved = opened_path(&file).expect("the platform can resolve an open file");
+        assert_eq!(resolved, inside_dir.join("a.txt").canonicalize().unwrap());
+        assert!(opened_inside(
+            &file,
+            &canonical_roots(std::slice::from_ref(&inside_dir))
+        ));
+        assert!(!opened_inside(&file, &canonical_roots(&[other])));
     }
 
     #[test]
