@@ -50,6 +50,11 @@ impl ClaudeDriver {
             "stdio".into(),
             "--model".into(),
             req.model.clone(),
+            // 端末に入っている hook / plugin / 設定由来の MCP を読ませず、Kotoyose が渡すものだけで動かす。
+            // 認証 (CLAUDE_CONFIG_DIR / token / API キー) は設定の読み込み元ではないので影響しない。
+            "--setting-sources".into(),
+            String::new(),
+            "--strict-mcp-config".into(),
         ];
         if resume && let Some(fork) = &req.fork_from {
             args.extend(["--resume".into(), fork.session_id.clone()]);

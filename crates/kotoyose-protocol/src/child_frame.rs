@@ -239,6 +239,9 @@ pub struct TurnStartRequest {
     pub capability: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub declaration_sha256: Option<String>,
+    /// Claude Code で使えなくする道具 (`--disallowedTools`)。旧 Child は読み飛ばす。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub claude_disallowed_tools: Vec<String>,
     #[serde(default, flatten)]
     pub extra: Map<String, Value>,
 }

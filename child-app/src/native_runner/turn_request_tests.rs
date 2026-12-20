@@ -85,3 +85,34 @@ fn turn_request_keeps_timeouts_up_to_a_day() {
         );
     }
 }
+
+fn disallowed_tools(payload_extra: Value) -> Vec<String> {
+    let home = tempfile::tempdir().unwrap();
+    let policy = Policy::parse(
+        &json!({"workspace_roots":[],"adapters":[],"mcp":{},"local_llm":{"local":{"url":"http://127.0.0.1:11434/v1","models":["m"]}}})
+            .to_string(),
+    )
+    .unwrap();
+    let mut payload = json!({
+        "route":{"driver":"openai.chat","model":"m"},
+        "connection":{"local_llm":"local"},
+        "prompt":{"text":"hello"},
+        "preset":{},
+    });
+    payload
+        .as_object_mut()
+        .unwrap()
+        .extend(payload_extra.as_object().unwrap().clone());
+    resolve_turn(home.path(), "host", &policy, &payload)
+        .map(|(_, request)| request.claude_disallowed_tools)
+        .unwrap()
+}
+
+#[test]
+fn request_carries_the_disallowed_claude_tools_the_host_sent() {
+    assert_eq!(
+        disallowed_tools(json!({"claude_disallowed_tools":["Agent","Bash"]})),
+        vec!["Agent".to_string(), "Bash".to_string()]
+    );
+    assert!(disallowed_tools(json!({})).is_empty());
+}

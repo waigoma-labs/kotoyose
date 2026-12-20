@@ -255,6 +255,10 @@ pub async fn list_claude(
         "--input-format",
         "stream-json",
         "--verbose",
+        // 端末の hook / plugin / MCP を読ませない。認証は設定の読み込み元ではないので影響しない。
+        "--setting-sources",
+        "",
+        "--strict-mcp-config",
     ]
     .map(String::from)
     .into();
@@ -445,7 +449,7 @@ mod tests {
         let bin = script(
             dir.path(),
             "claude",
-            "[ -n \"$CLAUDE_CONFIG_DIR\" ] || exit 3\nread l\necho '{\"type\":\"system\"}'\necho '{\"type\":\"control_response\",\"response\":{\"subtype\":\"success\",\"request_id\":\"init\",\"response\":{\"models\":[{\"value\":\"default\",\"resolvedModel\":\"claude-opus-5-5\"},{\"value\":\"opus\",\"resolvedModel\":\"claude-opus-5-5\",\"displayName\":\"Opus 5.5\"}]}}}'\nsleep 1",
+            "[ -n \"$CLAUDE_CONFIG_DIR\" ] || exit 3\n[ \"$*\" = \"--output-format stream-json --input-format stream-json --verbose --setting-sources  --strict-mcp-config\" ] || exit 4\nread l\necho '{\"type\":\"system\"}'\necho '{\"type\":\"control_response\",\"response\":{\"subtype\":\"success\",\"request_id\":\"init\",\"response\":{\"models\":[{\"value\":\"default\",\"resolvedModel\":\"claude-opus-5-5\"},{\"value\":\"opus\",\"resolvedModel\":\"claude-opus-5-5\",\"displayName\":\"Opus 5.5\"}]}}}'\nsleep 1",
         );
         let models = list_claude(&bin, &subscription(dir.path()), false)
             .await

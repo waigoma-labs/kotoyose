@@ -310,7 +310,14 @@ pub(super) fn resolve_turn(
             read_only_mounts: Vec::new(),
             rate_limits: None,
             claude_tools: None,
-            claude_disallowed_tools: Vec::new(),
+            claude_disallowed_tools: payload["claude_disallowed_tools"]
+                .as_array()
+                .map(|list| {
+                    list.iter()
+                        .filter_map(|tool| tool.as_str().map(str::to_owned))
+                        .collect()
+                })
+                .unwrap_or_default(),
             claude_config_dir: None,
             session_restarted: Default::default(),
         },
