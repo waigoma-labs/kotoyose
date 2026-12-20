@@ -815,7 +815,7 @@ async fn response_headers_land_in_the_key_state_without_adding_events() {
         plain.matches("data:").count()
     );
     assert!(
-        !body.contains("ratelimit") && !body.contains("750"),
+        !body.contains("ratelimit") && !leaks_header_value(&body, "750"),
         "{body}"
     );
     let usage = h.state.key_usage.read().await;
@@ -835,7 +835,24 @@ async fn response_headers_land_in_the_key_state_without_adding_events() {
         .await
         .unwrap()
         .unwrap();
-    assert!(!detail.interactions[0].metadata.to_string().contains("750"));
+    assert!(!leaks_header_value(
+        &detail.interactions[0].metadata.to_string(),
+        "750"
+    ));
+}
+
+/// ヘッダー由来の値が JSON の値として出ているかを見る。
+/// `created` の unix 時刻や id の UUID に同じ数字列が偶然含まれても誤検知しないよう、
+/// 単純な部分一致ではなく値の区切りと合わせて判定する。
+fn leaks_header_value(text: &str, value: &str) -> bool {
+    [
+        format!(":{value}"),
+        format!(": {value}"),
+        format!("\"{value}\""),
+        format!("{value}.0"),
+    ]
+    .iter()
+    .any(|needle| text.contains(needle.as_str()))
 }
 
 #[tokio::test]
