@@ -8,7 +8,14 @@ pub use cursor::parse_cursor;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::{borrow::Cow, io::Read, path::Path, sync::LazyLock};
+use std::{
+    borrow::Cow,
+    collections::HashMap,
+    io::{BufRead, BufReader, Read},
+    path::{Path, PathBuf},
+    sync::{Arc, LazyLock, Mutex},
+    time::SystemTime,
+};
 pub const MAX_DECOMPRESSED_BYTES: u64 = 256 * 1024 * 1024;
 static REDACTIONS: LazyLock<[Regex; 3]> = LazyLock::new(|| {
     [
@@ -95,20 +102,129 @@ fn timestamp(v: &Value) -> Option<DateTime<Utc>> {
         .and_then(|s| DateTime::parse_from_rfc3339(s).ok())
         .map(|t| t.with_timezone(&Utc))
 }
-fn lines(path: &Path) -> Result<Vec<Value>> {
+struct JsonlLines {
+    reader: BufReader<Box<dyn Read>>,
+    buf: Vec<u8>,
+    read_bytes: u64,
+    limit: u64,
+    done: bool,
+}
+
+impl Iterator for JsonlLines {
+    type Item = Result<Value>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        if self.done {
+            return None;
+        }
+        loop {
+            self.buf.clear();
+            let n = match self.reader.read_until(b'\n', &mut self.buf) {
+                Ok(n) => n,
+                Err(err) => {
+                    self.done = true;
+                    return Some(Err(err.into()));
+                }
+            };
+            if n == 0 {
+                self.done = true;
+                return None;
+            }
+            self.read_bytes = self.read_bytes.saturating_add(n as u64);
+            if self.read_bytes > self.limit {
+                self.done = true;
+                return Some(Err(StorageError::Invalid(
+                    "decompressed input exceeds limit",
+                )));
+            }
+            let mut slice = self.buf.as_slice();
+            if slice.ends_with(b"\n") {
+                slice = &slice[..slice.len() - 1];
+            }
+            if slice.ends_with(b"\r") {
+                slice = &slice[..slice.len() - 1];
+            }
+            let Ok(line) = std::str::from_utf8(slice) else {
+                self.done = true;
+                return Some(Err(StorageError::Invalid("transcript encoding")));
+            };
+            if line.trim().is_empty() {
+                continue;
+            }
+            return match serde_json::from_str(line) {
+                Ok(value) => Some(Ok(value)),
+                Err(err) => {
+                    self.done = true;
+                    Some(Err(err.into()))
+                }
+            };
+        }
+    }
+}
+
+fn lines(path: &Path) -> Result<JsonlLines> {
+    lines_with_limit(path, MAX_DECOMPRESSED_BYTES)
+}
+
+fn lines_with_limit(path: &Path, limit: u64) -> Result<JsonlLines> {
     let file = std::fs::File::open(path)?;
-    let bytes = if path.extension().is_some_and(|e| e == "zst") {
-        read_zstd(file)?
+    let source: Box<dyn Read> = if path.extension().is_some_and(|e| e == "zst") {
+        Box::new(zstd::stream::read::Decoder::new(file)?)
     } else {
-        read_bounded(file, MAX_DECOMPRESSED_BYTES)?
+        Box::new(file)
     };
-    let input =
-        std::str::from_utf8(&bytes).map_err(|_| StorageError::Invalid("transcript encoding"))?;
-    input
-        .lines()
-        .filter(|s| !s.trim().is_empty())
-        .map(|line| serde_json::from_str(line).map_err(Into::into))
-        .collect()
+    Ok(JsonlLines {
+        reader: BufReader::new(Box::new(source.take(limit.saturating_add(1)))),
+        buf: Vec::new(),
+        read_bytes: 0,
+        limit,
+        done: false,
+    })
+}
+
+struct CodexIndexCache {
+    path: PathBuf,
+    modified: Option<SystemTime>,
+    len: u64,
+    titles: Arc<HashMap<String, Option<String>>>,
+}
+
+static CODEX_INDEX_CACHE: LazyLock<Mutex<Option<CodexIndexCache>>> =
+    LazyLock::new(|| Mutex::new(None));
+
+fn codex_session_title(index: &Path, id: &str) -> Result<Option<String>> {
+    let meta = std::fs::metadata(index)?;
+    let modified = meta.modified().ok();
+    let len = meta.len();
+    if let Ok(guard) = CODEX_INDEX_CACHE.lock()
+        && let Some(cached) = guard.as_ref()
+        && cached.path == index
+        && cached.modified == modified
+        && cached.len == len
+    {
+        return Ok(cached.titles.get(id).cloned().flatten());
+    }
+    let mut titles = HashMap::new();
+    for row in lines(index)? {
+        let row = row?;
+        if let Some(row_id) = row["id"].as_str() {
+            titles.insert(
+                row_id.to_owned(),
+                normalized_title(row["thread_name"].as_str()),
+            );
+        }
+    }
+    let found = titles.get(id).cloned().flatten();
+    let titles = Arc::new(titles);
+    if let Ok(mut guard) = CODEX_INDEX_CACHE.lock() {
+        *guard = Some(CodexIndexCache {
+            path: index.to_path_buf(),
+            modified,
+            len,
+            titles,
+        });
+    }
+    Ok(found)
 }
 fn normalized_title(s: Option<&str>) -> Option<String> {
     s.map(|s| {
@@ -181,6 +297,7 @@ pub fn parse_claude(path: &Path) -> Result<Vec<ImportedTurn>> {
         .and_then(|s| s.to_str())
         .unwrap_or("unknown");
     for line in lines(path)? {
+        let line = line?;
         let kind = line["type"].as_str().unwrap_or("");
         let (rank, field) = match kind {
             "custom-title" => (3, "customTitle"),
@@ -248,6 +365,7 @@ pub fn parse_codex(path: &Path) -> Result<Vec<ImportedTurn>> {
     let mut draft = None;
     let mut model = "unknown".to_owned();
     for line in lines(path)? {
+        let line = line?;
         let p = &line["payload"];
         let kind = line["type"].as_str().unwrap_or("");
         let stamp = timestamp(&line["timestamp"]);
@@ -331,11 +449,7 @@ pub fn parse_codex(path: &Path) -> Result<Vec<ImportedTurn>> {
     for parent in path.ancestors().skip(1).take(6) {
         let index = parent.join("session_index.jsonl");
         if index.is_file() {
-            for row in lines(&index)? {
-                if row["id"] == id {
-                    title = normalized_title(row["thread_name"].as_str());
-                }
-            }
+            title = codex_session_title(&index, &id)?;
             break;
         }
     }
@@ -364,6 +478,7 @@ pub fn parse_grok(path: &Path) -> Result<Vec<ImportedTurn>> {
     let mut turns = vec![];
     let mut draft = None;
     for line in lines(path)? {
+        let line = line?;
         let kind = line["type"].as_str().unwrap_or("");
         let content = text(&line["content"]);
         let stamp = timestamp(&line["timestamp"]);
@@ -391,4 +506,76 @@ pub fn parse_grok(path: &Path) -> Result<Vec<ImportedTurn>> {
         t.session_title = title.clone();
     }
     Ok(turns)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn streaming_lines_enforce_limit_and_handle_crlf_and_index_updates() {
+        let dir = tempfile::tempdir().unwrap();
+        let sessions = dir.path().join("sessions");
+        std::fs::create_dir(&sessions).unwrap();
+
+        let plain = sessions.join("crlf.jsonl");
+        let raw = format!(
+            "{}\r\n  \r\n{}",
+            serde_json::json!({"type":"session_meta","payload":{"id":"t1"}}),
+            serde_json::json!({"type":"event_msg","payload":{"type":"user_message","message":"こんにちは"}}),
+        );
+        std::fs::write(&plain, raw.as_bytes()).unwrap();
+        let limit = raw.len() as u64;
+        assert_eq!(
+            lines_with_limit(&plain, limit)
+                .unwrap()
+                .collect::<Result<Vec<_>>>()
+                .unwrap()
+                .len(),
+            2
+        );
+        assert!(
+            lines_with_limit(&plain, limit - 1)
+                .unwrap()
+                .collect::<Result<Vec<_>>>()
+                .is_err()
+        );
+
+        let bad_utf8 = sessions.join("bad.jsonl");
+        std::fs::write(&bad_utf8, b"{\"a\":1}\n\xff\xfe").unwrap();
+        assert!(
+            lines(&bad_utf8)
+                .unwrap()
+                .collect::<Result<Vec<_>>>()
+                .is_err()
+        );
+
+        let index = dir.path().join("session_index.jsonl");
+        std::fs::write(
+            &index,
+            format!(
+                "{}\n{}",
+                serde_json::json!({"id":"t1","thread_name":"first"}),
+                serde_json::json!({"id":"t1","thread_name":"second"}),
+            ),
+        )
+        .unwrap();
+        assert_eq!(
+            parse_codex(&plain).unwrap()[0].session_title.as_deref(),
+            Some("second")
+        );
+
+        // thread_name が空になった行で上書きされ、index の長さが変わったらキャッシュも更新される。
+        std::fs::write(
+            &index,
+            format!(
+                "{}\n{}\n{}",
+                serde_json::json!({"id":"t1","thread_name":"first"}),
+                serde_json::json!({"id":"t1","thread_name":"second"}),
+                serde_json::json!({"id":"t1","thread_name":"   "}),
+            ),
+        )
+        .unwrap();
+        assert_eq!(parse_codex(&plain).unwrap()[0].session_title, None);
+    }
 }
