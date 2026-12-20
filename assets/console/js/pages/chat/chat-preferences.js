@@ -148,3 +148,26 @@ export function saveDefaultAlias(name, storage) {
     return false;
   }
 }
+
+export const COLLAPSED_PROJECTS_KEY = "kotoyose.chat.collapsedProjects";
+
+/** Projects folded in the sidebar (their names, plus the reserved token for "No project"). Broken storage reads as none. */
+export function loadCollapsedProjects(storage) {
+  const target = storage === undefined ? readGlobalStorage() : storage;
+  try {
+    const parsed = JSON.parse(target?.getItem(COLLAPSED_PROJECTS_KEY) ?? "null");
+    return new Set(stringList(parsed, []));
+  } catch {
+    return new Set();
+  }
+}
+
+export function saveCollapsedProjects(collapsed, storage) {
+  const target = storage === undefined ? readGlobalStorage() : storage;
+  try {
+    target.setItem(COLLAPSED_PROJECTS_KEY, JSON.stringify([...collapsed]));
+    return true;
+  } catch {
+    return false;
+  }
+}

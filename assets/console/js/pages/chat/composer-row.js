@@ -91,6 +91,28 @@ function modelPicker(chat, ui) {
     return row.node;
   }
 
+  // Per provider, what the person chose by hand while this menu is open (it is gone when the menu closes).
+  const olderChoice = new Map();
+  const olderOpen = (provider, older, query) => query !== ""
+    || (olderChoice.get(provider) ?? older.some(({ name }) => selection.mode !== "alias" && selection.model === name));
+  function olderToggle(provider, open) {
+    return el("button", {
+      type: "button", class: "chat-menu-divider chat-menu-older", "data-menu-item": "", "data-older": provider,
+      "aria-expanded": String(open),
+      onclick: () => {
+        const query = search.input.value.trim().toLowerCase();
+        // 検索中は一致が見えるよう常に開いている。そのときの操作は選択として覚えない。
+        if (query === "") olderChoice.set(provider, !olderOpen(provider, olderRows(provider), query));
+        render();
+        // The rows are rebuilt: keep the keyboard on the toggle that was used.
+        Array.from(list.querySelectorAll("button")).find((node) => node.getAttribute("data-older") === provider)?.focus();
+      },
+    }, el("span", { class: "chat-menu-older-label" }, "Older"), icon("chevron-right", { size: 12 }));
+  }
+  // The older models of a provider that match nothing in particular: only their selection matters for the default.
+  const olderRows = (provider) => (modelGroups(catalog, selection.place).find((group) => group.provider === provider)?.models ?? [])
+    .filter((item) => item.older);
+
   function render() {
     const query = search.input.value.trim().toLowerCase();
     const matches = (...values) => values.some((value) => value?.toLowerCase().includes(query));
@@ -98,11 +120,14 @@ function modelPicker(chat, ui) {
       const shown = items.filter(({ name, label }) => matches(name, label, provider));
       const latest = shown.filter((item) => !item.older);
       const older = shown.filter((item) => item.older);
-      // Older models of a family follow the current ones under a small divider.
+      // Older models of a family sit behind a small toggle under the current ones (closed unless a search, or the
+      // chosen model, needs them). A family with only older models shows them plainly.
+      if (!latest.length) return menuGroup(providerLabel(provider), older.map(modelRow));
+      const open = olderOpen(provider, older, query);
       return menuGroup(providerLabel(provider), [
         ...latest.map(modelRow),
-        latest.length && older.length ? el("div", { class: "chat-menu-divider", role: "separator" }, "Older") : null,
-        ...older.map(modelRow),
+        older.length ? olderToggle(provider, open) : null,
+        ...(open ? older.map(modelRow) : []),
       ]);
     });
     const tagged = savedGroups(catalog, tags);

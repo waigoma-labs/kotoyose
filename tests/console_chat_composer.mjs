@@ -1206,9 +1206,12 @@ connectionTest("a conversation reopens on the connection it ran with, sends it a
   assert.equal(chip("model").getAttribute("aria-label"), "Model: sol · API");
 
   await chip("model").fire("click");
-  const items = popup().all("div").find((node) => node.className === "chat-menu-items" && node.textContent.includes("sol old"));
-  assert.deepEqual(items.children.map((node) => node.className === "chat-menu-divider" ? `-${node.textContent}-` : node.all("button")[0].children[0].textContent),
-    ["sol", "fast", "mini", "-Older-", "sol old"], "older models follow a divider");
+  const items = () => popup().all("div").find((node) => node.className === "chat-menu-items" && node.textContent.includes("Older"));
+  const labels = () => items().children.map((node) => node.className.includes("chat-menu-older") ? `-${node.textContent}-` : node.all("button")[0].children[0].textContent);
+  assert.deepEqual(labels(), ["sol", "fast", "mini", "-Older-"], "older models stay behind the Older toggle");
+  assert.equal(items().children[3].getAttribute("aria-expanded"), "false");
+  await items().children[3].fire("click");
+  assert.deepEqual(labels(), ["sol", "fast", "mini", "-Older-", "sol old"], "a click on Older lists them in place");
   await more("sol settings").fire("click");
   assert.deepEqual(groupTitles(), ["Effort", "Connection"]);
   assert.equal(button("API key · claude-apikey").getAttribute("aria-checked"), "true");
@@ -2104,3 +2107,80 @@ composerTest("the handoff consent is unchecked when the run target changes", asy
   assert.equal(previews.at(-1).selection.allow_training_handoff, undefined);
   assert.equal(consentBox().checked, false);
 }, previousCompose, "adhoc:codex/sol/-/host");
+
+const olderCatalog = (selectedOld = false) => ({
+  ...catalog,
+  models: [
+    { ...catalog.models[0], latest_in_family: true },
+    { ...catalog.models[1], latest_in_family: true },
+    { model_ref: "codex/sol-old", label: "sol old", provider: "Codex", latest_in_family: false, places: { host: { connection: "c" } } },
+    { model_ref: "legacy/a", label: "legacy a", provider: "Legacy", latest_in_family: false, places: { host: { connection: "c" } } },
+    { model_ref: "legacy/b", label: "legacy b", provider: "Legacy", latest_in_family: false, places: { host: { connection: "c" } } },
+  ],
+});
+const olderToggle = (provider = "Codex") => popup().all("button").find((b) => b.getAttribute("data-older") === provider);
+
+composerTest("Older models are closed by default, open on a click and close again without closing the menu", async () => {
+  await chip("model").fire("click");
+  assert.equal(row("sol old"), undefined);
+  assert.equal(olderToggle().getAttribute("aria-expanded"), "false");
+  assert.equal(olderToggle().getAttribute("data-menu-item"), "", "the toggle is part of the arrow-key navigation");
+  await olderToggle().fire("click");
+  assert.ok(row("sol old"));
+  assert.equal(olderToggle().getAttribute("aria-expanded"), "true");
+  assert.equal(document.activeElement, olderToggle(), "focus stays on the toggle");
+  assert.ok(popup(), "the menu stays open");
+  await olderToggle().fire("click");
+  assert.equal(row("sol old"), undefined);
+  await olderToggle().fire("click");
+  assert.ok(row("sol old"));
+  await chip("model").fire("click");
+  await chip("model").fire("click");
+  assert.equal(row("sol old"), undefined, "closed again every time the menu opens");
+}, { model: "codex/sol", place: "host", cwd: "/custom" }, null, olderCatalog());
+
+composerTest("Older models open by themselves for a search, and a manual open survives typing", async () => {
+  await chip("model").fire("click");
+  const search = popup().all("input")[0];
+  search.value = "sol";
+  await search.fire("input");
+  assert.ok(row("sol old"), "an older match is findable");
+  assert.equal(olderToggle("Codex").getAttribute("aria-expanded"), "true");
+  search.value = "sol old";
+  await search.fire("input");
+  assert.ok(row("sol old"), "a family whose only match is older lists it without a toggle");
+  assert.equal(olderToggle("Codex"), undefined);
+  search.value = "";
+  await search.fire("input");
+  assert.equal(row("sol old"), undefined);
+  await olderToggle("Legacy")?.fire("click");
+  assert.equal(olderToggle("Codex").getAttribute("aria-expanded"), "false");
+  await olderToggle("Codex").fire("click");
+  search.value = "sol";
+  await search.fire("input");
+  search.value = "";
+  await search.fire("input");
+  assert.ok(row("sol old"), "the manual open is kept");
+}, { model: "codex/sol", place: "host", cwd: "/custom" }, null, olderCatalog());
+
+composerTest("Older models open when the selected model is one of them; older-only groups have no toggle", async () => {
+  await chip("model").fire("click");
+  assert.ok(row("sol old"), "the chosen model is visible");
+  assert.equal(olderToggle().getAttribute("aria-expanded"), "true");
+  assert.equal(olderToggle("Legacy"), undefined, "a group of only older models lists them without a toggle");
+  assert.ok(row("legacy a") && row("legacy b"));
+}, { model: "codex/sol-old", place: "host", cwd: "/custom" }, null, olderCatalog());
+
+composerTest("Clicking Older while searching is not remembered as a choice", async () => {
+  await chip("model").fire("click");
+  const search = popup().all("input")[0];
+  search.value = "sol";
+  await search.fire("input");
+  assert.equal(olderToggle("Codex").getAttribute("aria-expanded"), "true");
+  await olderToggle("Codex").fire("click");
+  assert.ok(row("sol old"), "a search keeps the matches open");
+  search.value = "";
+  await search.fire("input");
+  assert.equal(row("sol old"), undefined, "the click during the search did not become the person's choice");
+  assert.equal(olderToggle("Codex").getAttribute("aria-expanded"), "false");
+}, { model: "codex/sol", place: "host", cwd: "/custom" }, null, olderCatalog());

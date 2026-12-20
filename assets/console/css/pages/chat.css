@@ -1621,7 +1621,25 @@ details.chat-tool-row > .chat-tool-summary:hover {
   min-width: 0;
 }
 .chat-project-title .icon { flex: none; color: var(--text-3); }
-.chat-project-title span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chat-project-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* The whole title (chevron, folder, name) is the fold toggle. */
+.chat-project-toggle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.chat-project-chevron,
+.chat-project-folder { display: inline-flex; flex: none; }
+.chat-project-toggle[aria-expanded="true"] .chat-project-chevron .icon { transform: rotate(90deg); }
 .chat-project-hint {
   grid-column: 1;
   margin: 0;
@@ -1632,8 +1650,9 @@ details.chat-tool-row > .chat-tool-summary:hover {
   white-space: nowrap;
 }
 .chat-project-title:only-child { grid-row: 1; }
-/* Line the hint up with the name, past the folder icon. */
-.chat-project-title:has(.icon) + .chat-project-hint { padding-left: 20px; }
+/* Line the hint up with the name, past the chevron and the folder icon. */
+.chat-project-title + .chat-project-hint { padding-left: 20px; }
+.chat-project-title:has(.chat-project-folder) + .chat-project-hint { padding-left: 40px; }
 .chat-project-tools { grid-column: 2; grid-row: 1; display: flex; align-items: center; }
 .chat-project-add,
 .chat-project-menu summary {
@@ -1659,10 +1678,15 @@ details.chat-tool-row > .chat-tool-summary:hover {
 .chat-project-group:not(:first-child) { margin-top: 16px; }
 .chat-project-pinned + .chat-project-group { margin-top: 0; }
 /* The gap separates the projects, so the last row needs no rule of its own. */
-.chat-project-group > .chat-session-item:last-child { border-bottom: 0; }
+.chat-project-sessions > .chat-session-item:last-child { border-bottom: 0; }
 /* Rows sit under their project's name so the nesting reads at a glance. */
-.chat-project-group > .chat-session-item { padding-left: 32px; }
-.chat-project-group > .chat-session-item[aria-current="true"] { padding-left: 30px; }
+.chat-project-sessions > .chat-session-item { padding-left: 32px; }
+.chat-project-sessions > .chat-session-item[aria-current="true"] { padding-left: 30px; }
+/* Dragging a project: the original dims, a line marks where it lands. */
+.chat-project-group[data-dragging] { opacity: 0.45; }
+.chat-sidebar-list[data-project-dragging] { cursor: grabbing; user-select: none; -webkit-user-select: none; }
+.chat-project-group[data-drop="before"] > .chat-project-head { box-shadow: inset 0 2px 0 var(--accent); }
+.chat-project-group[data-drop="after"] { box-shadow: 0 2px 0 var(--accent); }
 .chat-project-menu { position: relative; }
 .chat-project-menu summary { list-style: none; }
 .chat-project-menu-items {
@@ -1736,6 +1760,11 @@ details.chat-tool-row > .chat-tool-summary:hover {
 /* Model picker: a family's older models follow its current ones under a small divider; the chip notes API billing. */
 .chat-menu-divider { display: flex; align-items: center; gap: 8px; padding: 6px 8px 2px; color: var(--text-3); font-size: 11px; }
 .chat-menu-divider::after { content: ""; flex: 1; border-top: 1px solid var(--hairline-soft); }
+/* The Older divider as a toggle: the same quiet line, with a chevron that points down while it is open. */
+.chat-menu-older { width: 100%; border: 0; background: transparent; font: inherit; font-size: 11px; text-align: left; cursor: pointer; }
+.chat-menu-older .icon { order: 1; flex: none; }
+.chat-menu-older::after { order: 2; }
+.chat-menu-older[aria-expanded="true"] .icon { transform: rotate(90deg); }
 .chat-chip-note { flex: none; color: var(--text-3); }
 
 /* The range text rides on the Show more row's title; the status element stays in the DOM but is never shown. */

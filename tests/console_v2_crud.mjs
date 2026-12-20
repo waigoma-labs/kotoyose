@@ -19,6 +19,22 @@ try {
   globalThis.fetch = originalFetch;
 }
 
+// The reorder endpoint is PUT /admin/project-order with { names } (the backend route lives in router.rs).
+{
+  const calls = [];
+  globalThis.fetch = async (path, init) => {
+    calls.push([init.method, path, init.body]);
+    return { ok: true, text: async () => JSON.stringify({ projects: [] }) };
+  };
+  try {
+    await api.reorderProjects(["b", "a"]);
+    assert.deepEqual(calls.map(([method, path]) => [method, path]), [["PUT", "/admin/project-order"]]);
+    assert.deepEqual(JSON.parse(calls[0][2]), { names: ["b", "a"] });
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+}
+
 const { el } = await load("core/dom.js");
 const main = el("main");
 document.body.append(main);
