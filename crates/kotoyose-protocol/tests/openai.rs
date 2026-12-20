@@ -1,7 +1,7 @@
 use kotoyose_domain::TurnEvent;
 use kotoyose_protocol::{
     ChatCompletionRequest, ChatMessage, ContentPart, MessageContent, sse_data_line,
-    turn_event_to_sse,
+    turn_event_to_sse, validate_image_url,
 };
 use serde_json::{Value, json};
 
@@ -72,6 +72,29 @@ fn rejects_invalid_image_mime_bad_base64_and_too_many_images() {
     let too_many = json!({"role": "user", "content": parts});
     let err = serde_json::from_value::<ChatMessage>(too_many).unwrap_err();
     assert!(err.to_string().contains("20"), "{err}");
+}
+
+#[test]
+fn image_validation_keeps_padding_and_size_rules_across_blocks() {
+    for mime in ["jpeg", "png", "gif", "webp"] {
+        let prefix = format!("data:image/{mime};base64,");
+        let block = "AAAA".repeat(1024);
+        for tail in ["", "Zg==", "Zm8=", "Zm9v"] {
+            validate_image_url(&format!("{prefix}{block}{tail}")).unwrap();
+        }
+        for tail in ["AA", "A===", "A!AA", "AAAA\n", "Zh==", "Zm9="] {
+            assert!(validate_image_url(&format!("{prefix}{block}{tail}")).is_err());
+        }
+        let padded_middle = format!("{prefix}{}Zg==AAAA", &block[..4092]);
+        assert!(validate_image_url(&padded_middle).is_err());
+        assert!(validate_image_url(&prefix).is_err());
+    }
+    let chars = 4 * (20 * 1024 * 1024_usize).div_ceil(3);
+    let mut url = format!("data:image/png;base64,{}=", "A".repeat(chars - 1));
+    validate_image_url(&url).unwrap();
+    url.pop();
+    url.push('A');
+    assert!(validate_image_url(&url).unwrap_err().contains("20 MiB"));
 }
 
 #[test]

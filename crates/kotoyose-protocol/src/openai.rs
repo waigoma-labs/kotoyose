@@ -1,21 +1,13 @@
 //! OpenAI Chat Completions のワイヤ型と、`TurnEvent` の SSE 投影。
 
-use std::sync::LazyLock;
-
 use base64::{Engine, engine::general_purpose::STANDARD};
 use kotoyose_domain::{TurnEvent, approval::PresetId};
-use regex::Regex;
 use serde::de::Error as _;
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Value, json};
 
 const MAX_IMAGE_DATA_BYTES: usize = 20 * 1024 * 1024;
 const MAX_IMAGES_PER_MESSAGE: usize = 20;
-
-static IMAGE_DATA_URL: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"^data:(image/(?:jpeg|png|gif|webp));base64,([A-Za-z0-9+/]+={0,2})$")
-        .expect("image data url pattern")
-});
 
 fn default_chunk_object() -> String {
     "chat.completion.chunk".to_owned()
@@ -76,20 +68,40 @@ pub fn validate_image_url(url: &str) -> Result<(), String> {
     if url.starts_with("https://") || url.starts_with("http://") {
         return Ok(());
     }
-    let Some(captures) = IMAGE_DATA_URL.captures(url) else {
+    let Some((
+        "data:image/jpeg;base64"
+        | "data:image/png;base64"
+        | "data:image/gif;base64"
+        | "data:image/webp;base64",
+        encoded,
+    )) = url
+        .split_once(',')
+        .filter(|(_, encoded)| !encoded.is_empty())
+    else {
         return Err(
             "image_url.url must be an http(s) URL or a base64 JPEG/PNG/GIF/WebP data URL"
                 .to_owned(),
         );
     };
-    let encoded = captures.get(2).expect("base64 group").as_str();
     if encoded.len() > 4 * MAX_IMAGE_DATA_BYTES.div_ceil(3) {
         return Err("image_url.url exceeds the 20 MiB image limit".to_owned());
     }
-    let decoded = STANDARD
-        .decode(encoded)
-        .map_err(|_| "image_url.url contains invalid base64 data".to_owned())?;
-    if decoded.len() > MAX_IMAGE_DATA_BYTES {
+    // 検証だけなので画像全体を保持しない。4 文字単位で区切り、末尾以外の padding は拒否する。
+    const BLOCK: usize = 4096;
+    const INVALID: &str = "image_url.url contains invalid base64 data";
+    let mut buffer = [0; BLOCK / 4 * 3];
+    let mut chunks = encoded.as_bytes().chunks(BLOCK).peekable();
+    let mut size = 0;
+    while let Some(chunk) = chunks.next() {
+        let written = STANDARD
+            .decode_slice(chunk, &mut buffer)
+            .map_err(|_| INVALID.to_owned())?;
+        if chunks.peek().is_some() && written != buffer.len() {
+            return Err(INVALID.to_owned());
+        }
+        size += written;
+    }
+    if size > MAX_IMAGE_DATA_BYTES {
         return Err("image_url.url exceeds the 20 MiB image limit".to_owned());
     }
     Ok(())
@@ -117,17 +129,15 @@ pub enum MessageContent {
 
 impl<'de> Deserialize<'de> for MessageContent {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let value = Value::deserialize(deserializer)?;
-        if let Some(text) = value.as_str() {
-            return Ok(Self::Text(text.to_owned()));
+        match Value::deserialize(deserializer)? {
+            Value::String(text) => Ok(Self::Text(text)),
+            value @ Value::Array(_) => Vec::<ContentPart>::deserialize(value)
+                .map(Self::Parts)
+                .map_err(D::Error::custom),
+            _ => Err(D::Error::custom(
+                "content must be a string or a list of content parts",
+            )),
         }
-        if value.is_array() {
-            let parts = Vec::<ContentPart>::deserialize(value).map_err(D::Error::custom)?;
-            return Ok(Self::Parts(parts));
-        }
-        Err(D::Error::custom(
-            "content must be a string or a list of content parts",
-        ))
     }
 }
 

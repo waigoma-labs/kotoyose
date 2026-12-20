@@ -1,6 +1,11 @@
 //! 外部へ返す診断・出力の秘密値を除去する。
 use regex::Regex;
-use std::{collections::VecDeque, ops::Range, sync::LazyLock};
+use std::{
+    borrow::Cow,
+    collections::VecDeque,
+    ops::Range,
+    sync::{Arc, LazyLock},
+};
 
 static TOKENS: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?i)(?-u:\b)(?:sk-(?:ant-|proj-)?[a-z0-9_-]+|xai-[a-z0-9_-]+|kys_[a-z0-9_-]{8,}|kyd_[a-z0-9_-]{8,}|kyb_[a-z0-9_-]{8,}|gh[pos]_[a-z0-9_]+|github_pat_[a-z0-9_]+|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{35}|glpat-[0-9A-Za-z_-]{20,}|eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}|Bearer\s+[a-z0-9._~+/=-]{8,})")
@@ -18,11 +23,18 @@ static BEARER_FRAGMENT: LazyLock<Regex> = LazyLock::new(|| {
 
 const REDACTED: &str = "[REDACTED]";
 
-fn ordered_secrets(secrets: &[String]) -> Vec<&str> {
+const MIN_SECRET_CHARS: usize = 8;
+const MIN_CHECK_CHARS: usize = 3;
+
+fn long_enough(value: &str, minimum: usize) -> bool {
+    value.chars().take(minimum).count() == minimum
+}
+
+fn ordered_secrets(secrets: &[String], minimum: usize) -> Vec<&str> {
     let mut values: Vec<_> = secrets
         .iter()
         .map(String::as_str)
-        .filter(|value| value.chars().count() >= 8)
+        .filter(|value| long_enough(value, minimum))
         .collect();
     values.sort_by_key(|value| std::cmp::Reverse(value.len()));
     values
@@ -32,16 +44,89 @@ fn token_patterns() -> [&'static Regex; 2] {
     [&PRIVATE_KEYS, &TOKENS]
 }
 
+/// 一致しないときは元の文字列を借りる。秘密値は長いものから処理する。
+fn masked<'a, 's>(text: &'a str, ordered: impl IntoIterator<Item = &'s str>) -> Cow<'a, str> {
+    let mut text = Cow::Borrowed(text);
+    for secret in ordered {
+        if text.contains(secret) {
+            text = Cow::Owned(text.replace(secret, REDACTED));
+        }
+    }
+    for pattern in token_patterns() {
+        if let Cow::Owned(replaced) = pattern.replace_all(&text, REDACTED) {
+            text = Cow::Owned(replaced);
+        }
+    }
+    text
+}
+
 /// 8 文字以上の明示秘密値と既知形式の token を伏せる。短い一般語は置換しない。
 pub fn redact(text: &str, secrets: &[String]) -> String {
-    let text = ordered_secrets(secrets)
-        .into_iter()
-        .fold(text.to_owned(), |text, secret| {
-            text.replace(secret, REDACTED)
-        });
-    let [private_keys, tokens] = token_patterns();
-    let text = private_keys.replace_all(&text, REDACTED);
-    tokens.replace_all(&text, REDACTED).into_owned()
+    masked(text, ordered_secrets(secrets, MIN_SECRET_CHARS)).into_owned()
+}
+
+fn visit_strings(value: &mut serde_json::Value, apply: &impl Fn(&mut String)) {
+    use serde_json::Value;
+    match value {
+        Value::String(text) => apply(text),
+        Value::Array(values) => values.iter_mut().for_each(|v| visit_strings(v, apply)),
+        Value::Object(values) => values.values_mut().for_each(|v| visit_strings(v, apply)),
+        _ => {}
+    }
+}
+
+/// 値に含まれる文字列を再帰的に秘匿化する。構造・数値は保持する。
+pub fn redact_value(value: &mut serde_json::Value, secrets: &[String]) {
+    let ordered = ordered_secrets(secrets, MIN_SECRET_CHARS);
+    visit_strings(value, &|text| {
+        if let Cow::Owned(replaced) = masked(text, ordered.iter().copied()) {
+            *text = replaced;
+        }
+    });
+}
+
+/// 1 ターン内の複数のストリームが、同じ秘密値と照合順を共有する。
+#[derive(Clone, Default)]
+pub struct Redactor {
+    secrets: Arc<[String]>,
+}
+
+impl Redactor {
+    pub fn new(mut secrets: Vec<String>) -> Self {
+        secrets.retain(|s| long_enough(s, MIN_SECRET_CHARS));
+        secrets.sort_by_key(|s| std::cmp::Reverse(s.len()));
+        Self {
+            secrets: secrets.into(),
+        }
+    }
+
+    pub fn redact_string(&self, text: &mut String) {
+        if let Cow::Owned(replaced) = masked(text, self.secrets.iter().map(String::as_str)) {
+            *text = replaced;
+        }
+    }
+
+    pub fn redact_value(&self, value: &mut serde_json::Value) {
+        visit_strings(value, &|text| self.redact_string(text));
+    }
+
+    pub fn redact_truncated_suffix(&self, text: &str) -> String {
+        mask_suffix(text, self.secrets.iter().map(String::as_str))
+    }
+
+    pub fn output_guard(&self) -> OutputGuard {
+        OutputGuard {
+            pending: String::new(),
+            redactor: self.clone(),
+        }
+    }
+
+    pub fn block_output_guard(&self) -> BlockOutputGuard {
+        BlockOutputGuard {
+            guard: self.output_guard(),
+            spans: VecDeque::new(),
+        }
+    }
 }
 
 /// 切断位置の直前に秘密値が収まりうる範囲 (既知形式の token 長の上限)。
@@ -84,8 +169,12 @@ fn truncated_token_start(text: &str) -> Option<usize> {
 
 /// 途中で切られた文字列の末尾に残った秘密値の接頭部を伏せる。
 pub fn redact_truncated_suffix(text: &str, secrets: &[String]) -> String {
+    mask_suffix(text, ordered_secrets(secrets, MIN_SECRET_CHARS))
+}
+
+fn mask_suffix<'s>(text: &str, ordered: impl IntoIterator<Item = &'s str>) -> String {
     let mut cut = text.len();
-    for secret in ordered_secrets(secrets) {
+    for secret in ordered {
         for (len, _) in secret.char_indices().rev() {
             if len > 0 && text.ends_with(&secret[..len]) {
                 cut = cut.min(text.len() - len);
@@ -104,48 +193,63 @@ pub fn redact_truncated_suffix(text: &str, secrets: &[String]) -> String {
 /// Check の文字列フィールドを秘匿化する。1–2 文字の秘密値はフィールド全体の一致時だけ伏せる。
 /// 通常の turn ストリームの閾値には影響しない。
 pub fn redact_check(text: &str, secrets: &[String]) -> String {
-    if secrets.iter().any(|s| !s.is_empty() && s == text) {
-        return "[REDACTED]".into();
+    let ordered = ordered_secrets(secrets, MIN_CHECK_CHARS);
+    check_masked(text, secrets, &ordered).into_owned()
+}
+
+fn check_masked<'a>(text: &'a str, secrets: &[String], ordered: &[&str]) -> Cow<'a, str> {
+    if !text.is_empty() && secrets.iter().any(|s| s == text) {
+        return Cow::Owned(REDACTED.into());
     }
-    let mut secrets: Vec<_> = secrets.iter().filter(|s| s.chars().count() >= 3).collect();
-    secrets.sort_by_key(|s| std::cmp::Reverse(s.len()));
-    let text = secrets.into_iter().fold(text.to_owned(), |text, secret| {
-        text.replace(secret.as_str(), "[REDACTED]")
-    });
-    redact(&text, &[])
+    masked(text, ordered.iter().copied())
 }
 
 /// Check 応答の文字列フィールドを再帰的に伏せる。
 pub fn redact_check_value(value: &mut serde_json::Value, secrets: &[String]) {
-    match value {
-        serde_json::Value::String(text) => *text = redact_check(text, secrets),
-        serde_json::Value::Array(values) => values
-            .iter_mut()
-            .for_each(|v| redact_check_value(v, secrets)),
-        serde_json::Value::Object(values) => values
-            .values_mut()
-            .for_each(|v| redact_check_value(v, secrets)),
-        _ => {}
-    }
-}
-
-/// 値に含まれる文字列を再帰的に秘匿化する。構造・数値は保持する。
-pub fn redact_value(value: &mut serde_json::Value, secrets: &[String]) {
-    match value {
-        serde_json::Value::String(text) => *text = redact(text, secrets),
-        serde_json::Value::Array(values) => {
-            values.iter_mut().for_each(|v| redact_value(v, secrets))
+    let ordered = ordered_secrets(secrets, MIN_CHECK_CHARS);
+    visit_strings(value, &|text| {
+        if let Cow::Owned(replaced) = check_masked(text, secrets, &ordered) {
+            *text = replaced;
         }
-        serde_json::Value::Object(values) => {
-            values.values_mut().for_each(|v| redact_value(v, secrets))
-        }
-        _ => {}
-    }
+    });
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn shared_and_standalone_redaction_preserve_nested_fields_and_character_thresholds() {
+        let secrets = vec![
+            "例示用文字列一".into(),
+            "例示用文字列一二".into(),
+            "sample-alpha".into(),
+            "sample-alpha-beta".into(),
+        ];
+        let mut value = serde_json::json!({
+            "text": ["例示用文字列一", "例示用文字列一二", null, 10],
+            "nested": {"sample-alpha": "before sample-alpha-beta after"}
+        });
+        let mut shared = value.clone();
+        Redactor::new(secrets.clone()).redact_value(&mut shared);
+        redact_value(&mut value, &secrets);
+        assert_eq!(value, shared);
+        assert_eq!(
+            value,
+            serde_json::json!({
+                "text": ["例示用文字列一", "[REDACTED]", null, 10],
+                "nested": {"sample-alpha": "before [REDACTED] after"}
+            })
+        );
+    }
+
+    #[test]
+    fn ordinary_text_is_borrowed_when_unmodified() {
+        assert!(matches!(
+            masked("plain message", ["example-value"]),
+            Cow::Borrowed(_)
+        ));
+    }
+
     #[test]
     fn kyb_tokens_are_redacted() {
         let out = redact("token kyb_0123456789abcdef end", &[]);
@@ -193,34 +297,28 @@ mod tests {
 #[derive(Default)]
 pub struct OutputGuard {
     pending: String,
-    secrets: Vec<String>,
+    redactor: Redactor,
 }
 impl OutputGuard {
     /// 同じ出力ストリームに適用する秘密値を設定する。
     pub fn new(secrets: Vec<String>) -> Self {
-        Self {
-            pending: String::new(),
-            secrets,
-        }
+        Redactor::new(secrets).output_guard()
     }
     /// 完結した安全な接頭部分を返す。未完の token と明示秘密値の最大長は保留する。
     pub fn push(&mut self, delta: &str) -> String {
-        let ready = self.take_ready(delta);
-        redact(&ready, &self.secrets)
+        let mut ready = self.take_ready(delta);
+        self.redactor.redact_string(&mut ready);
+        ready
     }
 
     fn take_ready(&mut self, delta: &str) -> String {
         self.pending.push_str(delta);
-        let reserve = self
-            .secrets
-            .iter()
-            .filter(|s| s.chars().count() >= 8)
-            .map(String::len)
-            .max()
-            .unwrap_or(0)
-            .max(16);
+        let reserve = self.redactor.secrets.first().map_or(0, String::len).max(16);
         let limit = self.pending.len().saturating_sub(reserve);
         let mut cut = self.pending.floor_char_boundary(limit);
+        if cut == 0 {
+            return String::new();
+        }
         // token の途中は伏せ字の判定が確定しない。通常文は空白がなくても配信する。
         for matched in TOKENS
             .find_iter(&self.pending)
@@ -230,7 +328,7 @@ impl OutputGuard {
                 cut = matched.start();
             }
         }
-        for secret in ordered_secrets(&self.secrets) {
+        for secret in self.redactor.secrets.iter() {
             for (start, _) in self.pending.match_indices(secret) {
                 if start < cut && start + secret.len() > cut {
                     cut = start;
@@ -261,12 +359,17 @@ impl OutputGuard {
                 }
             }
         }
+        if cut == 0 {
+            return String::new();
+        }
         let tail = self.pending.split_off(cut);
         std::mem::replace(&mut self.pending, tail)
     }
     /// 終端で保留部分を秘匿化して返す。
     pub fn finish(&mut self) -> String {
-        redact(&std::mem::take(&mut self.pending), &self.secrets)
+        let mut ready = std::mem::take(&mut self.pending);
+        self.redactor.redact_string(&mut ready);
+        ready
     }
 }
 
@@ -278,10 +381,7 @@ pub struct BlockOutputGuard {
 
 impl BlockOutputGuard {
     pub fn new(secrets: Vec<String>) -> Self {
-        Self {
-            guard: OutputGuard::new(secrets),
-            spans: VecDeque::new(),
-        }
+        Redactor::new(secrets).block_output_guard()
     }
 
     /// 末尾を保留し、確定したブロック別のテキストを返す。
@@ -297,16 +397,32 @@ impl BlockOutputGuard {
             }
         }
         let ready = self.guard.take_ready(delta);
-        self.redact_ready(&ready)
+        self.redact_ready(ready)
     }
 
     /// 終端で保留部分を秘匿化し、ブロック別に返す。
     pub fn finish(&mut self) -> Vec<(Option<String>, String)> {
         let ready = std::mem::take(&mut self.guard.pending);
-        self.redact_ready(&ready)
+        self.redact_ready(ready)
     }
 
-    fn redact_ready(&mut self, mut ready: &str) -> Vec<(Option<String>, String)> {
+    fn redact_ready(&mut self, mut ready: String) -> Vec<(Option<String>, String)> {
+        if ready.is_empty() {
+            return Vec::new();
+        }
+        if let Some((block, len)) = self.spans.front_mut()
+            && ready.len() <= *len
+        {
+            *len -= ready.len();
+            let block = if *len == 0 {
+                self.spans.pop_front().expect("pending text span").0
+            } else {
+                block.clone()
+            };
+            self.guard.redactor.redact_string(&mut ready);
+            return vec![(block, ready)];
+        }
+        let mut ready = ready.as_str();
         let mut parts = Vec::new();
         while !ready.is_empty() {
             let (block, len) = self.spans.front_mut().expect("pending text span");
@@ -319,20 +435,15 @@ impl BlockOutputGuard {
                 self.spans.pop_front();
             }
         }
-        let secrets = &self.guard.secrets;
         let mut text: Vec<_> = parts.iter_mut().map(|(_, text)| text).collect();
-        if let [single] = &mut text[..] {
-            **single = redact(single, secrets);
-        } else if !text.is_empty() {
-            redact_blocks(&mut text, secrets);
-        }
+        redact_blocks(&mut text, &self.guard.redactor.secrets);
         parts.retain(|(_, text)| !text.is_empty());
         parts
     }
 }
 
 fn redact_blocks(parts: &mut [&mut String], secrets: &[String]) {
-    for secret in ordered_secrets(secrets) {
+    for secret in secrets {
         replace_block_matches(parts, |text| {
             text.match_indices(secret)
                 .map(|(start, found)| start..start + found.len())
