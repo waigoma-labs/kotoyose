@@ -103,7 +103,7 @@ export function buildWakeStatusDivider(model) {
         model.text)));
 }
 
-export function renderHistoricalTurn(turn, { initialEvents = null, loadEvents = null, catalog = null, agents = null } = {}) {
+export function renderHistoricalTurn(turn, { initialEvents = null, loadEvents = null, catalog = null, agents = null, onFileLink = null } = {}) {
   const nodes = [];
   const divider = noticeDividerModel(turn);
   if (divider) {
@@ -117,7 +117,7 @@ export function renderHistoricalTurn(turn, { initialEvents = null, loadEvents = 
   let loadedEvents = false;
   let eventsBtn = null;
   const tailWrap = el("div", { class: "chat-msg-tail" });
-  const segmentView = buildSegmentView({ onToggle: () => syncToggleLabel() });
+  const segmentView = buildSegmentView({ onToggle: () => syncToggleLabel(), onFileLink });
   const segmentsId = turn.id != null ? `chat-segments-${turn.id}` : null;
   if (segmentsId) segmentView.node.setAttribute("id", segmentsId);
 

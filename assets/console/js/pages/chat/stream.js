@@ -119,7 +119,7 @@ async function runForkTurn(chat, rawText) {
 }
 
 function createTurnView(chat, conversationKey, record) {
-  const segmentView = buildSegmentView();
+  const segmentView = buildSegmentView({ onFileLink: (ref, event) => chat.openFileLink?.(ref, event, chat.placeForTurn?.(record.model)) });
   const approvalsWrap = el("div", { class: "chat-approvals-wrap" });
   // 区間の下: 動いている間は進み具合の行、終わったら失敗・停止・空応答の注記。
   const tailWrap = el("div", { class: "chat-msg-tail" });

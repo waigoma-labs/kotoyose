@@ -7,6 +7,7 @@ import { el } from "../../core/dom.js";
 import { mountHeaderMenu } from "./header-menu.js";
 import { confirmDialog } from "../../components/confirm.js";
 import { errorLine } from "../../components/states.js";
+import { resolveFilePlace } from "./file-panel-model.js";
 import { runTargetLabel, executionsHref, handoffBlockedReason, handoffConsentOffered, replaceChatHash } from "./helpers.js";
 import { nativeImportBanner, withHandoffConsent } from "./handoff-divider-model.js";
 import { formatBytes } from "./attachments.js";
@@ -62,6 +63,17 @@ export function mountConversation(chat) {
     return { ...target, connection: chat.sessionConnection };
   };
   const selectedTarget = () => effectiveTarget(runTarget(chat.selection));
+  /** The place a `file:` link in this chat is read from: the open conversation's, else the one selected for a new chat. */
+  chat.currentPlace = () => resolveFilePlace({
+    conversationPlace: chat.conversationKey ? previousTarget()?.place : null,
+    selectedPlace: selectedTarget()?.place ?? chat.selection?.place ?? null,
+  });
+  /** The place for a link inside the turn that ran `model`: that turn's own place first, else `currentPlace()`. */
+  chat.placeForTurn = (model) => resolveFilePlace({
+    turnPlace: runTargetForModel(model, chat.catalog)?.place ?? null,
+    conversationPlace: chat.conversationKey ? previousTarget()?.place : null,
+    selectedPlace: selectedTarget()?.place ?? chat.selection?.place ?? null,
+  });
   // The connection asked for is part of the CLI session's resume key (a session cannot continue under another
   // account), so another one counts like another model. Null is the server's default; undefined is not known
   // (an alias brings its own).
@@ -587,6 +599,7 @@ export function mountConversation(chat) {
         loadEvents,
         catalog: chat.catalog,
         agents: chat.conversationAgents,
+        onFileLink: (ref, event) => chat.openFileLink?.(ref, event, chat.placeForTurn?.(turn.model)),
       });
       const action = rewindButton(chat, turn);
       const userNode = rendered.find((node) => node.className?.includes("chat-msg--user"));
