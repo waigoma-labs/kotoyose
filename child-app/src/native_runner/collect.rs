@@ -67,17 +67,26 @@ fn is_known(known: &Value, hash: &str, nanos: u64, size: u64) -> bool {
     known[hash] == want || known[short] == want
 }
 
+fn contains_redacted_marker(value: &Value) -> bool {
+    match value {
+        Value::String(text) => text.contains("[REDACTED]"),
+        Value::Array(items) => items.iter().any(contains_redacted_marker),
+        Value::Object(map) => map.values().any(contains_redacted_marker),
+        _ => false,
+    }
+}
+
 /// 1 つの turn を batch の半分に収める。収まらない分は response を切り詰めて `truncated` を立てる。
-/// prompt などで収まらなければ false。
-fn fit_turn(value: &mut Value) -> Result<bool> {
+/// 収まったときは JSON バイト長を返し、prompt などで収まらなければ None。
+fn fit_turn(value: &mut Value) -> Result<Option<usize>> {
     // 後から足す `redacted` の分の余裕を残す。
     let limit = MAX_BATCH / 2 - 256;
     let size = serde_json::to_vec(value)?.len();
     if size < limit {
-        return Ok(true);
+        return Ok(Some(size));
     }
     let Some(response) = value["response"].as_str().map(str::to_owned) else {
-        return Ok(false);
+        return Ok(None);
     };
     // JSON の文字列は元より短くならないので、超過分を切れば収まる。念のため繰り返す。
     let mut keep = response.len().saturating_sub(size - limit + 1);
@@ -88,11 +97,12 @@ fn fit_turn(value: &mut Value) -> Result<bool> {
         }
         value["response"] = json!(response[..cut]);
         value["truncated"] = json!(true);
-        if serde_json::to_vec(value)?.len() < limit {
-            return Ok(true);
+        let fitted = serde_json::to_vec(value)?.len();
+        if fitted < limit {
+            return Ok(Some(fitted));
         }
         if cut == 0 {
-            return Ok(false);
+            return Ok(None);
         }
         keep = cut / 2;
     }
@@ -273,6 +283,8 @@ pub(super) async fn run(
             let base = json!({"source_kind":source,"source_path_hash":hash,"file_mtime_ns":nanos,"file_size":size,"last_turn_index":last,"file_skipped_since":file_skipped,"windowed":windowed,"complete":true});
             let mut batch = base.clone();
             batch["turns"] = json!([]);
+            let empty_batch_bytes = serde_json::to_vec(&batch)?.len();
+            let mut batch_bytes = empty_batch_bytes;
             while turns_emitted < max_turns {
                 let Some(turn) = selected.next() else {
                     break;
@@ -281,24 +293,25 @@ pub(super) async fn run(
                 redact_value(&mut value);
                 value["truncated"] = json!(false);
                 // 1 つの大きな turn で収集全体を止めない。response を切り詰め、prompt でも収まらなければ飛ばす。
-                if !fit_turn(&mut value)? {
+                let Some(fit_bytes) = fit_turn(&mut value)? else {
                     errors.push(format!("{source}:{hash}: turn too large"));
                     continue;
-                }
+                };
                 truncations += usize::from(value["truncated"] == true);
-                let redacted = serde_json::to_string(&value)?.contains("[REDACTED]");
+                let redacted = contains_redacted_marker(&value);
                 redactions += usize::from(redacted);
                 value["redacted"] = json!(redacted);
-                if serde_json::to_vec(&batch)?.len() + serde_json::to_vec(&value)?.len() > MAX_BATCH
-                {
+                // オブジェクトに `,"redacted":true` (16B) または `,"redacted":false` (17B) が加わる。
+                let value_bytes = fit_bytes + if redacted { 16 } else { 17 };
+                if batch_bytes + value_bytes > MAX_BATCH {
                     emit(sender, Frame::try_new(id, "session_collect_batch", batch)?).await?;
                     batch = base.clone();
                     batch["turns"] = json!([]);
+                    batch_bytes = empty_batch_bytes;
                 }
-                batch["turns"]
-                    .as_array_mut()
-                    .expect("batch turns")
-                    .push(value);
+                let turns_arr = batch["turns"].as_array_mut().expect("batch turns");
+                batch_bytes += value_bytes + usize::from(!turns_arr.is_empty());
+                turns_arr.push(value);
                 turns_emitted += 1;
             }
             if selected.next().is_some() {
@@ -347,5 +360,77 @@ mod audit_tests {
         )
         .unwrap();
         assert_eq!(selected, vec![root.join("z.jsonl"), root.join("m.jsonl")]);
+    }
+
+    #[test]
+    fn incremental_batch_size_matches_serialized_bytes_and_boundaries() {
+        let base = json!({
+            "source_kind": "claude",
+            "source_path_hash": "sha256:0123456789abcdef",
+            "file_mtime_ns": 1_u64,
+            "file_size": 100_u64,
+            "last_turn_index": 5_usize,
+            "file_skipped_since": 0_usize,
+            "windowed": false,
+            "complete": true,
+        });
+        let mut empty = base.clone();
+        empty["turns"] = json!([]);
+        let empty_bytes = serde_json::to_vec(&empty).unwrap().len();
+
+        let samples = vec![
+            json!({"prompt": "こんにちは\n世界", "response": "返答です\r\n改行あり"}),
+            json!({"prompt": "key [REDACTED]", "response": "日本語".repeat(20_000)}),
+            json!({"prompt": "large", "response": "あ\n".repeat(120_000)}),
+            json!({"prompt": "p", "response": "x".repeat(40_000)}),
+            json!({"prompt": "p2", "response": "y".repeat(90_000)}),
+        ];
+
+        let mut inc_batches = Vec::new();
+        let mut ref_batches = Vec::new();
+
+        let mut inc_batch = empty.clone();
+        let mut inc_bytes = empty_bytes;
+        let mut ref_batch = empty.clone();
+
+        for mut sample in samples {
+            sample["truncated"] = json!(false);
+            let mut ref_sample = sample.clone();
+
+            let fit_len = fit_turn(&mut sample).unwrap().unwrap();
+            let redacted = contains_redacted_marker(&sample);
+            sample["redacted"] = json!(redacted);
+            let value_bytes = fit_len + if redacted { 16 } else { 17 };
+            assert_eq!(value_bytes, serde_json::to_vec(&sample).unwrap().len());
+
+            let _ = fit_turn(&mut ref_sample).unwrap().unwrap();
+            let ref_redacted = serde_json::to_string(&ref_sample)
+                .unwrap()
+                .contains("[REDACTED]");
+            assert_eq!(redacted, ref_redacted);
+            ref_sample["redacted"] = json!(ref_redacted);
+
+            if inc_bytes + value_bytes > MAX_BATCH {
+                inc_batches.push(inc_batch);
+                inc_batch = empty.clone();
+                inc_bytes = empty_bytes;
+            }
+            let arr = inc_batch["turns"].as_array_mut().unwrap();
+            inc_bytes += value_bytes + usize::from(!arr.is_empty());
+            arr.push(sample);
+            assert_eq!(inc_bytes, serde_json::to_vec(&inc_batch).unwrap().len());
+
+            if serde_json::to_vec(&ref_batch).unwrap().len()
+                + serde_json::to_vec(&ref_sample).unwrap().len()
+                > MAX_BATCH
+            {
+                ref_batches.push(ref_batch);
+                ref_batch = empty.clone();
+            }
+            ref_batch["turns"].as_array_mut().unwrap().push(ref_sample);
+        }
+        inc_batches.push(inc_batch);
+        ref_batches.push(ref_batch);
+        assert_eq!(inc_batches, ref_batches);
     }
 }
