@@ -38,7 +38,7 @@ impl FolderError {
 }
 
 /// 解決できる root だけを実パスにして返す。
-fn canonical_roots(roots: &[PathBuf]) -> Vec<PathBuf> {
+pub(crate) fn canonical_roots(roots: &[PathBuf]) -> Vec<PathBuf> {
     roots
         .iter()
         .filter_map(|r| r.canonicalize().ok())
@@ -46,7 +46,7 @@ fn canonical_roots(roots: &[PathBuf]) -> Vec<PathBuf> {
         .collect()
 }
 
-fn inside(path: &Path, roots: &[PathBuf]) -> bool {
+pub(crate) fn inside(path: &Path, roots: &[PathBuf]) -> bool {
     roots.iter().any(|r| path.starts_with(r))
 }
 
@@ -72,7 +72,7 @@ pub fn contains(path: &Path, roots: &[PathBuf]) -> bool {
 }
 
 /// `..` は文字列段階で拒否し、相対パスも受け付けない。FS には触れない。
-fn check_lexical(path: &Path) -> Result<(), FolderError> {
+pub(crate) fn check_lexical(path: &Path) -> Result<(), FolderError> {
     if path.components().any(|c| matches!(c, Component::ParentDir)) {
         return Err(FolderError::ParentSegment);
     }

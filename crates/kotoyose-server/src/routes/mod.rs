@@ -19,6 +19,7 @@ pub(crate) mod admin_sources_settings;
 pub(crate) mod admin_turn_limit;
 pub(crate) mod chat;
 pub(crate) mod children;
+pub(crate) mod files;
 pub(crate) mod folders;
 pub(crate) mod host_import;
 pub(crate) mod projects;
