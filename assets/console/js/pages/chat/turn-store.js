@@ -29,7 +29,7 @@ const conversationListeners = new Map();
 const statusListeners = new Set();
 const completedTurnListeners = new Set();
 let openConversationKey = null;
-let lastStatusSnapshot = new Map();
+const publishedStatuses = new Map();
 let unwatchVisibility = null;
 let completionSeq = 0;
 
@@ -70,57 +70,43 @@ function maybeNotifyBackground(record, title, body, tag) {
   });
 }
 
-function notifyConversation(conversationKey) {
+function notifyConversation(conversationKey, isDelta) {
   const entry = entries.get(conversationKey);
   const listeners = conversationListeners.get(conversationKey);
   if (!entry || !listeners || !listeners.size) return;
   for (const listener of [...listeners]) {
-    listener(entry.record);
+    listener(entry.record, isDelta);
   }
 }
 
-function computeStatuses() {
-  const next = new Map();
-  for (const [key, entry] of entries) {
-    const { status } = entry.record;
-    if (isLiveTurnStatus(status)) {
-      next.set(key, status);
-    } else if (entry.unread && TURN_STATUS_META[status]?.badge) {
-      next.set(key, status);
-    }
-  }
-  return next;
+function badgeStatus(entry) {
+  if (!entry) return undefined;
+  const { status } = entry.record;
+  return isLiveTurnStatus(status) || (entry.unread && TURN_STATUS_META[status]?.badge)
+    ? status
+    : undefined;
 }
 
-function statusesEqual(a, b) {
-  if (a.size !== b.size) return false;
-  for (const [key, val] of a) {
-    if (b.get(key) !== val) return false;
-  }
-  return true;
-}
-
-function emitStatusIfChanged() {
-  const next = computeStatuses();
-  if (statusesEqual(lastStatusSnapshot, next)) return;
-  lastStatusSnapshot = next;
-  for (const listener of [...statusListeners]) {
-    listener(new Map(next));
-  }
+function emitStatusIfChanged(key) {
+  const status = badgeStatus(entries.get(key));
+  if (publishedStatuses.get(key) === status) return;
+  if (status === undefined) publishedStatuses.delete(key);
+  else publishedStatuses.set(key, status);
+  if (!statusListeners.size) return;
+  const snapshot = turnStore.statuses();
+  for (const listener of [...statusListeners]) listener(new Map(snapshot));
 }
 
 function syncCompletionSeq(entry) {
-  if (!entry) return;
-  if (!isLiveTurnStatus(entry.record.status)) entry.record.cancelError = null;
-  if (!isLiveTurnStatus(entry.record.status) && entry.completedSeq === null) {
-    entry.completedSeq = ++completionSeq;
-  }
+  if (!entry || isLiveTurnStatus(entry.record.status)) return;
+  entry.record.cancelError = null;
+  entry.completedSeq ??= ++completionSeq;
 }
 
-function emitAll(conversationKey) {
+function emitAll(conversationKey, isDelta = false) {
   syncCompletionSeq(entries.get(conversationKey));
-  notifyConversation(conversationKey);
-  emitStatusIfChanged();
+  notifyConversation(conversationKey, isDelta);
+  emitStatusIfChanged(conversationKey);
 }
 
 async function requestCancel(entry) {
@@ -189,10 +175,13 @@ function startStream(entry, openInitial) {
       emitAll(key);
     },
     onFrame: (frame) => {
+      const { record } = entry;
+      const { status, text, thinking } = record;
       const result = applyTurnFrame(entry, frame);
       if (result.control !== "duplicate") {
         executeEffects(entry, result.effects);
-        emitAll(key);
+        const isDelta = status === record.status && (text !== record.text || thinking !== record.thinking);
+        emitAll(key, isDelta);
       }
       return result;
     },
@@ -313,7 +302,7 @@ function seedEntryFromTurn(item) {
   const entry = createEntry(record, { unread });
   syncCompletionSeq(entry);
   entries.set(key, entry);
-  emitStatusIfChanged();
+  emitStatusIfChanged(key);
 }
 
 export const turnStore = {
@@ -404,7 +393,12 @@ export const turnStore = {
   },
 
   statuses() {
-    return computeStatuses();
+    const statuses = new Map();
+    for (const [key, entry] of entries) {
+      const status = badgeStatus(entry);
+      if (status !== undefined) statuses.set(key, status);
+    }
+    return statuses;
   },
 
   provisionalSessions() {
@@ -567,7 +561,7 @@ export const turnStore = {
     if (!entry) return;
     entry.controller.abort();
     entries.delete(conversationKey);
-    emitStatusIfChanged();
+    emitStatusIfChanged(conversationKey);
   },
 
   _resetForTest() {
@@ -579,7 +573,7 @@ export const turnStore = {
     statusListeners.clear();
     completedTurnListeners.clear();
     openConversationKey = null;
-    lastStatusSnapshot = new Map();
+    publishedStatuses.clear();
     completionSeq = 0;
     if (unwatchVisibility) {
       unwatchVisibility();

@@ -27,6 +27,7 @@ const load = (mod) => import(pathToFileURL(join(consoleDir, "js", mod)));
 const { api } = await load("core/api.js");
 const { el } = await load("core/dom.js");
 const { renderChat } = await load("pages/chat/index.js");
+const { mountStream } = await load("pages/chat/stream.js");
 const { turnStore } = await load("pages/chat/turn-store.js");
 
 const main = el("main");
@@ -88,6 +89,67 @@ function userBubbleTexts(root) {
     .filter((a) => a.className.includes("chat-msg--user"))
     .map((a) => a.all("div").find((d) => d.className.includes("chat-msg-bubble"))?.textContent ?? "");
 }
+
+test("live deltas share one paint, finish immediately and never repaint a detached conversation", async () => {
+  resetMocks();
+  const previous = { request: globalThis.requestAnimationFrame, cancel: globalThis.cancelAnimationFrame, stream: api.chatStream };
+  const frames = new Map();
+  let nextId = 0;
+  globalThis.requestAnimationFrame = (callback) => {
+    const id = nextId++;
+    frames.set(id, callback);
+    return id;
+  };
+  globalThis.cancelAnimationFrame = (id) => frames.delete(id);
+  const chat = {
+    conversationKey: "paint", messagesEl: el("div"), errorArea: el("div"), turns: [],
+    isAlive: () => true, syncSendButton() {}, scrollToBottom() {}, loadSessions() {},
+  };
+  const stream = createControlledStream("paint-1");
+  const delta = (content, seq) => stream.push({ choices: [{ delta: { content } }] }, seq);
+  api.chatStream = async () => stream.response;
+  mountStream(chat);
+  try {
+    chat.bindLiveTurn("paint");
+    turnStore.start({ conversationKey: "paint", body: {} });
+    delta("A", 1);
+    delta("B", 2);
+    delta("C", 3);
+    await flush();
+    assert.equal(turnStore.get("paint").text, "ABC");
+    assert.deepEqual(assistantBubbleTexts(chat.messagesEl), ["A"]);
+    assert.equal(frames.size, 1);
+    const paint = frames.get(0);
+    frames.clear();
+    paint();
+    assert.deepEqual(assistantBubbleTexts(chat.messagesEl), ["ABC"]);
+
+    delta("D", 4);
+    await flush();
+    const stale = frames.get(1);
+    chat.streamCleanup();
+    assert.equal(frames.size, 0);
+    stale();
+    assert.deepEqual(assistantBubbleTexts(chat.messagesEl), ["ABC"]);
+    chat.messagesEl.replaceChildren();
+    chat.bindLiveTurn("paint");
+    assert.deepEqual(assistantBubbleTexts(chat.messagesEl), ["ABCD"]);
+    delta("E", 5);
+    stream.push("[DONE]", 6);
+    await flush();
+    assert.equal(frames.size, 0);
+    assert.deepEqual(assistantBubbleTexts(chat.messagesEl), ["ABCDE"]);
+    assert.deepEqual(chat.turns.map((turn) => turn.response), ["ABCDE"]);
+  } finally {
+    chat.streamCleanup();
+    turnStore._resetForTest();
+    api.chatStream = previous.stream;
+    if (previous.request) globalThis.requestAnimationFrame = previous.request;
+    else delete globalThis.requestAnimationFrame;
+    if (previous.cancel) globalThis.cancelAnimationFrame = previous.cancel;
+    else delete globalThis.cancelAnimationFrame;
+  }
+});
 
 test("G7_remount_during_live_turn_renders_exactly_one_assistant_bubble_live_and_after_completion", async () => {
   resetMocks();

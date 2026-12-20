@@ -125,6 +125,7 @@ function createTurnView(chat, conversationKey, record) {
   const tailWrap = el("div", { class: "chat-msg-tail" });
   const metaWrap = el("div", { class: "chat-msg-meta" });
   const target = el("div", { class: "chat-run-target small muted", hidden: true });
+  let renderedTarget = null;
   const assistantNode = el("article", { class: "chat-msg chat-msg--assistant" },
     target, segmentView.node, approvalsWrap, tailWrap, metaWrap);
   const cleanPrompt = stripNotices(record.prompt || "");
@@ -147,6 +148,7 @@ function createTurnView(chat, conversationKey, record) {
     tailWrap,
     metaWrap,
     renderedApprovals: new Map(),
+    renderedSegments: 0,
     liveIndicator: null,
     wasLive: isLiveTurnStatus(record.status),
     finalized: false,
@@ -173,10 +175,14 @@ function createTurnView(chat, conversationKey, record) {
         }
       }
       const label = runTargetLabel(nextRecord.runTarget, chat.catalog);
-      target.textContent = label ?? "";
-      target.hidden = !label;
+      if (label !== renderedTarget) {
+        renderedTarget = label;
+        target.textContent = label ?? "";
+        target.hidden = !label;
+      }
       const live = isLiveTurnStatus(nextRecord.status);
       segmentView.sync(nextRecord.segments.items, { live });
+      this.renderedSegments = nextRecord.segments.items.length;
 
       for (const approval of nextRecord.approvals) {
         if (!approval?.request_id) continue;
@@ -276,6 +282,7 @@ export function mountStream(chat) {
   let unsubscribe = null;
   let boundConversationKey = null;
   let activeView = null;
+  let pendingRender = null;
   let lastInsightsRecord = null;
   let lastInsightsVersion = null;
 
@@ -307,6 +314,35 @@ export function mountStream(chat) {
 
   let cancelErrorLine = null;
 
+  function cancelRender() {
+    if (!pendingRender) return;
+    globalThis.cancelAnimationFrame?.(pendingRender.id);
+    pendingRender = null;
+  }
+
+  function dropView() {
+    cancelRender();
+    activeView?.liveIndicator?.stop();
+    activeView = null;
+  }
+
+  // Keep the first token and control events immediate. Subsequent deltas share a paint.
+  function onRecord(conversationKey, record, isDelta) {
+    if (!isDelta || activeView?.record !== record || activeView.renderedSegments !== record.segments.items.length
+      || typeof globalThis.requestAnimationFrame !== "function") {
+      renderRecord(conversationKey, record);
+      return;
+    }
+    if (pendingRender) return;
+    const render = {};
+    pendingRender = render;
+    render.id = globalThis.requestAnimationFrame(() => {
+      if (pendingRender !== render) return;
+      pendingRender = null;
+      renderRecord(conversationKey, record);
+    });
+  }
+
   function renderCancelError(message) {
     if (message && cancelErrorLine && chat.errorArea.contains(cancelErrorLine) && cancelErrorLine.textContent === message) return;
     cancelErrorLine?.remove();
@@ -315,6 +351,7 @@ export function mountStream(chat) {
   }
 
   function renderRecord(conversationKey, record) {
+    cancelRender();
     if (!chat.isAlive() || chat.conversationKey !== conversationKey || !record || record._unstreamed) return;
     if (chat.pendingHandoff === conversationKey && (!isLiveTurnStatus(record.status) || (record.turnId && chat.handoff?.kind !== "rewind"))) {
       chat.pendingHandoff = null;
@@ -338,6 +375,7 @@ export function mountStream(chat) {
     let created = false;
     if (!activeView || activeView.record !== record || !chat.messagesEl.contains(activeView.assistantNode)) {
       if (!chat.turns.length && !activeView && chat.handoff?.kind !== "rewind") chat.messagesEl.replaceChildren();
+      dropView();
       activeView = createTurnView(chat, conversationKey, record);
       chat.messagesEl.append(...[activeView.noticeNode, activeView.userNode, activeView.assistantNode].filter(Boolean));
       chat.ensureWakeFooter?.();
@@ -365,9 +403,7 @@ export function mountStream(chat) {
       unsubscribe = null;
       boundConversationKey = null;
     }
-    if (!keepView) {
-      activeView = null;
-    }
+    if (!keepView) dropView();
     if (!existing) renderCancelError(null);
     if (!conversationKey) {
       lastInsightsRecord = null;
@@ -378,7 +414,7 @@ export function mountStream(chat) {
     if (existing) renderRecord(conversationKey, existing);
     if (!sameSubscription) {
       boundConversationKey = conversationKey;
-      unsubscribe = turnStore.subscribe(conversationKey, (record) => renderRecord(conversationKey, record));
+      unsubscribe = turnStore.subscribe(conversationKey, (record, isDelta) => onRecord(conversationKey, record, isDelta));
     }
   };
 
@@ -390,7 +426,7 @@ export function mountStream(chat) {
       unsubscribe = null;
       boundConversationKey = null;
     }
-    activeView = null;
+    dropView();
     lastInsightsRecord = null;
     lastInsightsVersion = null;
   };

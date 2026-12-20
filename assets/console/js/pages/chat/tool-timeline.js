@@ -152,6 +152,15 @@ export function buildToolTimeline({ computeDiff = null, onActivityToggle = null,
     return true;
   }
 
+  function addEvents(events, start = 0) {
+    let changed = false;
+    for (let i = start; i < events.length; i += 1) {
+      if (ingestEvent(events[i], "ev")) changed = true;
+    }
+    if (changed) updateActivitySummary();
+    return changed;
+  }
+
   return {
     node: wrapper,
     open(isOpen = true) { setActivityOpen(isOpen); },
@@ -178,11 +187,8 @@ export function buildToolTimeline({ computeDiff = null, onActivityToggle = null,
       thinkingState = next;
       thinkingSummary.textContent = THINKING_SUMMARY_LABEL[thinkingState];
     },
-    addEvent(ev) {
-      if (!ingestEvent(ev, "ev")) return false;
-      updateActivitySummary();
-      return true;
-    },
+    addEvent: (ev) => addEvents([ev]),
+    addEvents,
     finalizeTurn(turnStatus) {
       let changed = false;
       if (pendingLazyEntries) {

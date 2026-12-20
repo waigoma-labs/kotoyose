@@ -75,6 +75,22 @@ test("sse: createSseParser handles split CRLF boundaries, flush, and early stop"
   assert.deepEqual(tailFrames, [{ id: 9, event: "", data: "trailing" }]);
 });
 
+test("sse: fragmented events preserve data for every split of CR, LF and CRLF delimiters", () => {
+  const source = "id: 1\r\ndata: first\rdata: second\r\n\r\n: ignored\n\nid: 2\rdata: last\r\rdata: tail";
+  const expected = [
+    { id: 1, event: "", data: "first\nsecond" },
+    { id: 2, event: "", data: "last" },
+    { id: null, event: "", data: "tail" },
+  ];
+  for (let width = 1; width <= source.length; width++) {
+    const frames = [];
+    const parser = createSseParser((frame) => frames.push(frame));
+    for (let i = 0; i < source.length; i += width) parser.feed(source.slice(i, i + width));
+    parser.flush();
+    assert.deepEqual(frames, expected, "chunk width " + width);
+  }
+});
+
 test("sse: readSseStream decodes split UTF-8 and cancels reader on early stop", async () => {
   const bytes = new TextEncoder().encode("id: 0\ndata: こんにちは\n\nid: 1\ndata: next\n\n");
   const split = 14;
@@ -126,6 +142,29 @@ test("api: new turn & session endpoints and X-Kotoyose-Detach header", async () 
     assert.deepEqual(JSON.parse(calls.at(-1).init.body), { conversation_key: "chat:1", cwd: "/ws", reasoning_effort: "high" });
   } finally {
     globalThis.fetch = prevFetch;
+  }
+});
+
+test("turnStore: badge snapshots are isolated and only change on badge transitions", async () => {
+  turnStore._resetForTest();
+  const previous = api.chatTurns;
+  api.chatTurns = async () => ({ turns: ["one", "two"].map((key) => ({
+    conversation_key: key, turn_id: key, status: "completed",
+  })) });
+  try {
+    const events = [];
+    turnStore.onStatusChange((snapshot) => snapshot.clear());
+    turnStore.onStatusChange((snapshot) => events.push([...snapshot.keys()]));
+    await turnStore.syncActiveTurns();
+    await turnStore.syncActiveTurns();
+    turnStore.statuses().clear();
+    turnStore.markRead("two");
+    turnStore.forget("one");
+    assert.deepEqual(events, [["one"], ["one", "two"], ["one"], []]);
+    assert.equal(turnStore.statuses().size, 0);
+  } finally {
+    api.chatTurns = previous;
+    turnStore._resetForTest();
   }
 });
 
