@@ -110,6 +110,7 @@ fn typed_child_payloads_round_trip() {
         skill_folders: None,
         capability: Some("read".into()),
         declaration_sha256: None,
+        claude_disallowed_tools: Vec::new(),
         extra: Default::default(),
     };
     assert_eq!(
@@ -126,6 +127,23 @@ fn typed_child_payloads_round_trip() {
         serde_json::from_value::<TurnStartRequest>(encoded).unwrap(),
         start
     );
+
+    // 新しい項目は空なら載せず、無い JSON (旧 Host) も読める。
+    assert!(
+        encoded_without(&start)
+            .get("claude_disallowed_tools")
+            .is_none()
+    );
+    start.claude_disallowed_tools = vec!["Agent".into()];
+    let encoded = serde_json::to_value(&start).unwrap();
+    assert_eq!(encoded["claude_disallowed_tools"], json!(["Agent"]));
+    assert_eq!(
+        serde_json::from_value::<TurnStartRequest>(encoded).unwrap(),
+        start
+    );
+    let old: TurnStartRequest =
+        serde_json::from_value(json!({"alias": "a", "prompt": {"text": "hi"}})).unwrap();
+    assert!(old.claude_disallowed_tools.is_empty());
 
     let event = TurnEventPayload(TurnEvent::TextDelta {
         text: "a".into(),
@@ -575,4 +593,8 @@ fn file_read_frames_roundtrip() {
         serde_json::from_value::<FileReadResult>(wire).unwrap(),
         result
     );
+}
+
+fn encoded_without(start: &TurnStartRequest) -> serde_json::Value {
+    serde_json::to_value(start).unwrap()
 }

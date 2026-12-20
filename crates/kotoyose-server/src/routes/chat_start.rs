@@ -133,6 +133,7 @@ pub(super) async fn start_candidate(
                 skill_folders,
                 capability,
                 declaration_sha256,
+                claude_disallowed_tools: req.claude_disallowed_tools.clone(),
                 extra,
             };
             state
