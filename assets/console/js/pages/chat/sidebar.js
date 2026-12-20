@@ -7,7 +7,7 @@ import { count, timeLabel } from "../../core/format.js";
 import { chatHash, enc, replaceChatHash } from "./helpers.js";
 import { mergeProvisionalSessions, sidebarLiveStatuses } from "./session-events.js";
 import {
-  CONSOLE_OWNER, displayTitle, filterSessions, historyRangeText, HISTORY_KIND, HISTORY_SOURCE, labelTitle, shortAge,
+  CONSOLE_OWNER, displayTitle, filterSessions, historyRangeText, HISTORY_KIND, HISTORY_SOURCE, shortAge,
   SOURCE_LABELS, sourceBadge,
 } from "./history-model.js";
 import {
@@ -20,7 +20,8 @@ import { panelBadge } from "./agents-model.js";
 import { isLiveTurnStatus, turnStore, TURN_STATUS_META } from "./turn-store.js";
 
 import {
-  applyOrder, collapseKey, groupSessions, projectSelection, reorderNames,
+  applyOrder, collapseKey, groupSessions, PROJECT_SESSIONS_SHOWN, PROJECT_SESSIONS_STEP, projectSelection, reorderNames,
+  shownSessionCount,
 } from "./projects-model.js";
 import { createProjectDrag } from "./project-drag.js";
 import { openSessionContextMenu } from "./session-context-menu.js";
@@ -56,6 +57,8 @@ let cachedSidebarScrollTop = 0;
 let cachedProjects = [];
 // Whether the projects ever loaded in this page session: New project then starts enabled instead of blinking from dim.
 let projectsLoaded = false;
+// How many extra chats each project shows after Show more (by collapse key); kept across redraws, not reloads.
+const projectExtraShown = new Map();
 // Test-only: the query and list cache survive remounts on purpose, so tests drop them between cases.
 export function _resetForTest() {
   sidebarQuery = "";
@@ -143,7 +146,7 @@ export function mountSidebar(chat) {
   let sectionIds = 0;
 
   function section(group, scope, renderSession) {
-    const { project, title, subtitle, hint } = group;
+    const { project, title, subtitle } = group;
     const { pinned, names, id: sectionId } = scope;
     const heading = [title, subtitle].filter(Boolean).join(" · ");
     const index = project ? names.indexOf(project.name) : -1;
@@ -186,8 +189,22 @@ export function mountSidebar(chat) {
     }
     const key = collapseKey(project);
     const listId = `chat-project-sessions-${++sectionIds}`;
+    // Five chats per project at first; Show more adds a step (the open chat is always in view). No project is not
+    // cut: it already pages with the list's own Show more, and two of them in a row would be confusing.
+    const extra = projectExtraShown.get(key) ?? 0;
+    const count = project
+      ? shownSessionCount(group.sessions.length, extra, group.sessions.findIndex((item) => isOpenRow(item)))
+      : group.sessions.length;
+    const hiddenCount = group.sessions.length - count;
+    const more = hiddenCount > 0 && el("button", {
+      type: "button", class: "chat-project-more",
+      onclick: () => {
+        projectExtraShown.set(key, count - PROJECT_SESSIONS_SHOWN + PROJECT_SESSIONS_STEP);
+        chat.renderSessionList();
+      },
+    }, `Show more (${hiddenCount})`);
     const sessionList = el("div", { class: "chat-project-sessions", id: listId, hidden: collapsed.has(key) },
-      group.sessions.map(renderSession));
+      group.sessions.slice(0, count).map(renderSession), more);
     const groupNode = el("section", {
       class: "chat-project-group", "aria-label": heading,
       "data-project-group": project?.name, "data-drag-section": project ? sectionId : null,
@@ -208,9 +225,9 @@ export function mountSidebar(chat) {
     project && el("span", { class: "chat-project-folder" }, icon("folder", { size: 14 })),
     el("span", { class: "chat-project-name" }, title));
     groupNode.append(
+      // One line: the place and folder are in the hover title, not a second line.
       el("div", { class: "chat-project-head", title: subtitle || null },
         el("h3", { class: "chat-project-title" }, toggle),
-        hint?.short && el("p", { class: "chat-project-hint" }, hint.short),
         el("div", { class: "chat-project-tools" },
           project && el("button", {
             class: "chat-project-add", type: "button", "aria-label": `New chat in ${title}`,
@@ -400,7 +417,7 @@ export function mountSidebar(chat) {
           class: "chat-session-item",
           href: chatHref(item),
           "aria-current": selected ? "true" : null,
-          // The focus view drops the meta line; the model and the full time stay one hover away.
+          // One line per chat: the model and the full time are one hover away.
           title: [title, item.model, item.last_seen_at && timeLabel(item.last_seen_at)].filter(Boolean).join(" · "),
         },
         el("div", { class: "chat-session-head" },
@@ -410,12 +427,7 @@ export function mountSidebar(chat) {
           agentCue,
           statusCue,
           srStatus,
-          age && el("span", { class: "chat-session-age" }, age)),
-        el("div", { class: "chat-session-meta small muted" },
-          item.model || "—",
-          // The registered label already carries the time.
-          item.last_seen_at && !(!item.custom_title && labelTitle(item, historyRules))
-            ? ` · ${timeLabel(item.last_seen_at)}` : ""));
+          age && el("span", { class: "chat-session-age" }, age)));
         if (item.conversation_key) {
           link.addEventListener("contextmenu", (event) => {
             event.preventDefault();

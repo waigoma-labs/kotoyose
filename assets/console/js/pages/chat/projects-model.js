@@ -21,21 +21,16 @@ function projectSubtitle(project) {
   return parts.length ? parts.join(" · ") : null;
 }
 
-/** フォルダパスの最後の区切り (/ と \\ の両方、末尾の区切りは無視) だけを返す。 */
-export function lastPathSegment(folder) {
-  const text = str(folder);
-  if (!text) return null;
-  const parts = text.split(/[\\/]+/).filter(Boolean);
-  return parts.length ? parts[parts.length - 1] : text;
-}
+/** 1 つのプロジェクトで最初に見せる会話の数と、Show more 1 回で増やす数。 */
+export const PROJECT_SESSIONS_SHOWN = 5;
+export const PROJECT_SESSIONS_STEP = 10;
 
-/** ヘッダ 2 行目の短いヒント (`place · フォルダ末尾`) と、ツールチップ用のフル表記。 */
-export function projectHint(project) {
-  const place = str(project?.place);
-  const folder = str(project?.folder);
-  const tail = lastPathSegment(folder);
-  const short = [place, tail].filter(Boolean).join(" · ");
-  return { short: short || null, full: projectSubtitle(project) };
+/**
+ * プロジェクト内で見せる会話の数。最初は PROJECT_SESSIONS_SHOWN 件、`extra` は Show more で足した分。
+ * 開いている会話 (`openIndex`) が範囲の外なら、それが見えるところまで広げる。
+ */
+export function shownSessionCount(total, extra = 0, openIndex = -1) {
+  return Math.min(total, Math.max(PROJECT_SESSIONS_SHOWN + Math.max(0, extra), openIndex + 1));
 }
 
 /** 会話行のコンテキストメニューの選択肢。現在のプロジェクトは current: true。 */
@@ -98,7 +93,6 @@ export function groupSessions(sessions = [], projects = []) {
     project,
     title: str(project.label) || project.name,
     subtitle: projectSubtitle(project),
-    hint: projectHint(project),
     sessions: list,
   });
   const unpinned = others.map(toGroup);

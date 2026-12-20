@@ -138,12 +138,6 @@
   .chat-session-head .dot.ring-positive { animation: none; }
 }
 
-.chat-session-meta {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 .chat-header {
   display: flex;
   align-items: center;
@@ -1596,7 +1590,7 @@ details.chat-tool-row > .chat-tool-summary:hover {
   .chat-composer-box { padding: 8px 10px 6px; }
 }
 
-/* Two lines: the title with the quiet tools on its right, then a short place · folder hint. */
+/* One line: the title with the quiet tools on its right (place and folder are in the hover title). */
 .chat-project-head {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
@@ -1640,19 +1634,7 @@ details.chat-tool-row > .chat-tool-summary:hover {
 .chat-project-chevron,
 .chat-project-folder { display: inline-flex; flex: none; }
 .chat-project-toggle[aria-expanded="true"] .chat-project-chevron .icon { transform: rotate(90deg); }
-.chat-project-hint {
-  grid-column: 1;
-  margin: 0;
-  overflow: hidden;
-  color: var(--text-3);
-  font-size: 11.5px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
 .chat-project-title:only-child { grid-row: 1; }
-/* Line the hint up with the name, past the chevron and the folder icon. */
-.chat-project-title + .chat-project-hint { padding-left: 20px; }
-.chat-project-title:has(.chat-project-folder) + .chat-project-hint { padding-left: 40px; }
 .chat-project-tools { grid-column: 2; grid-row: 1; display: flex; align-items: center; }
 .chat-project-add,
 .chat-project-menu summary {
@@ -1947,6 +1929,9 @@ details.chat-tool-row > .chat-tool-summary:hover {
 .chat-rules-row:focus-visible { outline: 1px solid var(--fx-ring); outline-offset: 0; }
 /* "Show more": a dim text row after the last conversation, the same in both views. */
 .chat-sidebar-more-row { padding: 4px 8px 8px; }
+/* A project's own Show more: a quiet text row in line with its chats. */
+.chat-project-more { display: block; width: 100%; padding: 4px 12px 6px 32px; border: 0; border-radius: 6px; background: transparent; color: var(--text-3); font: inherit; font-size: 12px; text-align: left; cursor: pointer; }
+.chat-project-more:hover { background: var(--fx-hover); color: var(--text-2); }
 .chat-sidebar-more {
   width: 100%;
   min-height: 36px;
