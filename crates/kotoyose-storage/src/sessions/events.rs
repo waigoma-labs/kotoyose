@@ -37,20 +37,22 @@ impl SessionRepository {
             return Ok(());
         }
         if let Some(pool) = self.pool.postgres() {
-            let mut query = sqlx::QueryBuilder::new(
-                "INSERT INTO kotoyose.interaction_events(interaction_id,seq,ts,kind,tool_name,summary,payload) ",
-            );
-            query.push_values(rows.iter(), |mut values, row| {
-                values
-                    .push_bind(id)
-                    .push_bind(row.seq)
-                    .push_bind(row.ts)
-                    .push_bind(&row.kind)
-                    .push_bind(&row.tool_name)
-                    .push_bind(&row.summary)
-                    .push_bind(&row.payload);
-            });
-            query.build().execute(pool).await?;
+            for chunk in rows.chunks(1000) {
+                let mut query = sqlx::QueryBuilder::new(
+                    "INSERT INTO kotoyose.interaction_events(interaction_id,seq,ts,kind,tool_name,summary,payload) ",
+                );
+                query.push_values(chunk.iter(), |mut values, row| {
+                    values
+                        .push_bind(id)
+                        .push_bind(row.seq)
+                        .push_bind(row.ts)
+                        .push_bind(&row.kind)
+                        .push_bind(&row.tool_name)
+                        .push_bind(&row.summary)
+                        .push_bind(&row.payload);
+                });
+                query.build().execute(pool).await?;
+            }
             rows.clear();
         } else {
             let mut memory = self.memory.lock().map_err(|_| StorageError::Lock)?;

@@ -39,6 +39,7 @@ struct Candidates {
     for_client: bool,
     fixed_conversation: Option<String>,
     admitted_interaction: Option<i64>,
+    cached_history: Option<Option<Arc<[InteractionRecord]>>>,
     /// デタッチ実行時のキャンセル通知。ガードが保留テキストを流してから終了するために渡す。
     cancel: Option<tokio::sync::watch::Receiver<bool>>,
 }
@@ -61,7 +62,7 @@ struct Candidate {
 struct CandidateSession {
     conversation: String,
     cache_key: String,
-    existing: Option<Vec<InteractionRecord>>,
+    existing: Option<Arc<[InteractionRecord]>>,
 }
 
 impl CandidateSession {
@@ -121,6 +122,7 @@ impl Candidates {
             for_client: execution.policy.is_some(),
             fixed_conversation: None,
             admitted_interaction: None,
+            cached_history: None,
             cancel: None,
         }
     }
@@ -278,6 +280,7 @@ async fn admit_reserving(
     prepend_notices(&mut execution.body.messages, &render_notices(notices));
     let session = execution.session(&conversation, first.as_ref()).await?;
     let session_event = session.event();
+    candidates.cached_history = Some(session.existing.clone());
     let pending = if let Some(candidate) = first {
         let prepared = candidate
             .prepare(&execution, &session, Strategy::PreferNative)
@@ -556,12 +559,38 @@ impl Candidates {
                         .fixed_conversation
                         .clone()
                         .unwrap_or_else(|| execution.conversation());
-                    let mut session = execution.session(&conversation, Some(&candidate)).await?;
-                    if let Some(id) = self.admitted_interaction
-                        && let Some(rows) = &mut session.existing
-                    {
-                        rows.retain(|row| row.id != id);
-                    }
+                    let existing = match &self.cached_history {
+                        Some(history) => history.clone(),
+                        None => {
+                            let mut rows = execution
+                                .state
+                                .sessions
+                                .session_history(
+                                    &conversation,
+                                    None,
+                                    None,
+                                    &[Some(&execution.owner)],
+                                )
+                                .await
+                                .map_err(AppError::from)?;
+                            if let Some(id) = self.admitted_interaction {
+                                rows.retain(|row| row.id != id);
+                            }
+                            let history =
+                                (!rows.is_empty()).then(|| Arc::<[InteractionRecord]>::from(rows));
+                            self.cached_history = Some(history.clone());
+                            history
+                        }
+                    };
+                    let session = CandidateSession {
+                        conversation: conversation.clone(),
+                        cache_key: kotoyose_storage::ResumeKey::encode(
+                            &execution.owner,
+                            &conversation,
+                            &candidate.name,
+                        ),
+                        existing,
+                    };
                     let prepared = candidate
                         .prepare(execution, &session, Strategy::PreferNative)
                         .await;
@@ -747,7 +776,7 @@ impl ExecutionContext {
         Ok(CandidateSession {
             conversation: conversation.into(),
             cache_key,
-            existing: (!existing.is_empty()).then_some(existing),
+            existing: (!existing.is_empty()).then(|| Arc::<[InteractionRecord]>::from(existing)),
         })
     }
 
