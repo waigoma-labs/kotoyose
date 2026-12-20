@@ -106,3 +106,12 @@ test("the place of the turn with the link wins, then the conversation's, then th
   const state = beginOpen(initialFileState(), { place: resolveFilePlace({}), path: "/a" });
   assert.equal(state.message, NO_PLACE_TEXT);
 });
+
+test("only a Markdown file has a preview, and it opens rendered unless a line was asked for", async () => {
+  const { FILE_MODE, hasPreview, initialMode } = await import("./file-panel-model.js");
+  assert.equal(hasPreview("/r/README.md"), true);
+  assert.equal(hasPreview("/r/a.rs"), false);
+  assert.equal(initialMode("/r/README.md", null), FILE_MODE.PREVIEW);
+  assert.equal(initialMode("/r/README.md", 4), FILE_MODE.CODE);
+  assert.equal(initialMode("/r/a.rs", null), FILE_MODE.CODE);
+});

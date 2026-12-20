@@ -1,16 +1,22 @@
-// File panel of the side pane: one file the owner opened from a `file:` link in a reply, read-only, with line numbers.
+// File panel of the side pane: one file the owner opened from a `file:` link in a reply, read-only, with line numbers,
+// light syntax colours and wrapped long lines. A Markdown file can switch between the rendered view and its text.
 // The data comes from the place's file endpoint (see core/api.js); the state rules are in file-panel-model.js.
 
 import { api } from "../../core/api.js";
 import { writeClipboard } from "../../core/clipboard.js";
 import { el } from "../../core/dom.js";
+import { segmentedControl } from "../../components/form.js";
+import { renderMarkdown } from "../../components/markdown.js";
+import { languageForPath, tokenize, tokensByLine } from "../../components/syntax-highlight.js";
 import {
-  EMPTY_TEXT, FILE_STATUS, applyFailed, applyLoaded, beginOpen, fileName, initialFileState, sizeLabel, splitLines, clipLine, targetLine,
-  truncatedNote, viewKind,
+  EMPTY_TEXT, FILE_MODE, FILE_STATUS, applyFailed, applyLoaded, beginOpen, fileName, hasPreview, initialFileState, initialMode, sizeLabel,
+  splitLines, clipLine, targetLine, truncatedNote, viewKind,
 } from "./file-panel-model.js";
 
-/** Height of one text line in px; the number column, the text and the marked line all use it (chat-side-pane.css). */
+/** Height of one unwrapped text line in px (chat-side-pane.css); a wrapped line is a multiple of it. */
 export const FILE_LINE_HEIGHT = 18;
+
+const MODE_OPTIONS = [{ value: FILE_MODE.PREVIEW, label: "Preview" }, { value: FILE_MODE.CODE, label: "Code" }];
 
 const BODY_NOTES = Object.freeze({
   loading: "Loading…",
@@ -25,6 +31,7 @@ const BODY_NOTES = Object.freeze({
 export function mountFilePanel({ load = (place, path) => api.placeFile(place, path), copy = writeClipboard } = {}) {
   const node = el("div", { class: "chat-file" });
   let state = initialFileState();
+  let mode = FILE_MODE.CODE;
   let scroller = null;
   let pendingReveal = null;
   let copyTimer = null;
@@ -41,29 +48,51 @@ export function mountFilePanel({ load = (place, path) => api.placeFile(place, pa
       copyTimer = globalThis.setTimeout?.(() => { copyButton.textContent = "Copy"; }, 1400);
     });
     const size = state.status === FILE_STATUS.LOADED ? sizeLabel(state.data) : "";
+    const toggle = viewKind(state) === "text" && hasPreview(state.path) ? segmentedControl({
+      label: "View", options: MODE_OPTIONS, value: mode, size: "sm",
+      onChange: (next) => { mode = next; render(); },
+    }) : null;
     return el("div", { class: "chat-file-head" },
       el("div", { class: "chat-file-names" },
         el("div", { class: "chat-file-name", title: path }, fileName(path)),
         el("div", { class: "chat-file-path mono", title: path }, path)),
       size ? el("span", { class: "chat-file-size mono" }, size) : null,
+      toggle,
       copyButton);
   }
 
-  /** The numbers and the text are two blocks of the same line height, so a marked line is one band across both. */
+  function scrollArea(className, ...children) {
+    return el("div", { class: className, tabindex: "0", role: "region", "aria-label": `Contents of ${fileName(state.path)}` }, ...children);
+  }
+
+  /** One row per line (number + coloured text), so a long line wraps under its own number and a marked line is its row. */
   function textView(lines) {
     const target = targetLine(state.line, lines.length);
-    const band = target ? el("div", {
-      class: "chat-file-mark", "aria-hidden": "true", style: `top:${(target - 1) * FILE_LINE_HEIGHT}px`,
-    }) : null;
-    const view = el("div", { class: "chat-file-scroll", tabindex: "0", role: "region", "aria-label": `Contents of ${fileName(state.path)}` },
-      el("div", { class: "chat-file-lines mono", style: `--file-line-h:${FILE_LINE_HEIGHT}px` },
-        band,
-        el("pre", { class: "chat-file-nos", "aria-hidden": "true" }, lines.map((_, index) => index + 1).join("\n")),
-        el("pre", { class: "chat-file-text" }, lines.map(clipLine).join("\n"))));
+    const tokenLines = tokensByLine(tokenize(lines.join("\n"), languageForPath(state.path)));
+    let marked = null;
+    const rows = lines.map((_, index) => {
+      const number = index + 1;
+      const row = el("div", { class: number === target ? "chat-file-row is-marked" : "chat-file-row", "data-line": String(number) },
+        el("span", { class: "chat-file-no", "aria-hidden": "true" }, String(number)),
+        el("span", { class: "chat-file-code" }, (tokenLines[index] ?? []).map(({ type, text }) => (type ? el("span", { class: `tok-${type}` }, text) : text))));
+      if (number === target) marked = row;
+      return row;
+    });
+    const digits = String(lines.length).length;
+    const view = scrollArea("chat-file-scroll",
+      el("div", { class: "chat-file-lines mono", style: `--file-line-h:${FILE_LINE_HEIGHT}px;--file-no-w:${Math.max(digits, 3)}ch` }, rows));
     scroller = view;
-    pendingReveal = target ? () => { view.scrollTop = Math.max(0, (target - 1) * FILE_LINE_HEIGHT - (view.clientHeight || 0) / 2); } : null;
+    pendingReveal = marked ? () => {
+      const top = Number(marked.offsetTop) || 0;
+      const height = Number(marked.offsetHeight) || FILE_LINE_HEIGHT;
+      view.scrollTop = Math.max(0, top - ((view.clientHeight || 0) - height) / 2);
+    } : null;
     tryReveal();
     return view;
+  }
+
+  function previewView(content) {
+    return scrollArea("chat-file-scroll chat-file-preview", renderMarkdown(content));
   }
 
   /** Scrolls to the target line once the panel is laid out; a hidden panel has no height, so it waits for `shown()`. */
@@ -88,7 +117,7 @@ export function mountFilePanel({ load = (place, path) => api.placeFile(place, pa
     } else if (kind === "text") {
       const note = truncatedNote(state.data);
       if (note) parts.push(el("p", { class: "hint chat-file-note" }, note));
-      parts.push(textView(splitLines(state.data.content)));
+      parts.push(mode === FILE_MODE.PREVIEW ? previewView(state.data.content) : textView(splitLines(state.data.content).map(clipLine)));
     } else {
       parts.push(el("p", { class: "hint chat-file-note", role: kind === "loading" ? "status" : null }, BODY_NOTES[kind]));
     }
@@ -105,6 +134,7 @@ export function mountFilePanel({ load = (place, path) => api.placeFile(place, pa
     /** Shows `{ place, path, line }`, replacing the file that was open. A late answer for an earlier file is dropped. */
     async open(ref) {
       state = beginOpen(state, ref);
+      mode = initialMode(state.path, state.line);
       render();
       if (state.status !== FILE_STATUS.LOADING) return;
       const { seq, place, path } = state;

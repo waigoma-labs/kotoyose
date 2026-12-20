@@ -3,6 +3,7 @@
 // function returns a new one. Each open takes a new `seq`, and a late answer for an older `seq` is dropped.
 
 import { bytesLabel } from "../../core/format.js";
+import { languageForPath } from "../../components/syntax-highlight.js";
 
 export const FILE_STATUS = Object.freeze({ EMPTY: "empty", LOADING: "loading", LOADED: "loaded", ERROR: "error" });
 
@@ -79,6 +80,18 @@ export function truncatedNote(data) {
   if (!data?.truncated) return null;
   const shown = new TextEncoder().encode(String(data.content ?? "")).length;
   return `Showing the first ${bytesLabel(shown)} of ${bytesLabel(data.size)}`;
+}
+
+/** How a text file can be shown: "code" (numbered lines), or "preview" (rendered) for a Markdown file. */
+export const FILE_MODE = Object.freeze({ CODE: "code", PREVIEW: "preview" });
+
+export function hasPreview(path) {
+  return languageForPath(path) === "markdown";
+}
+
+/** A Markdown file opens rendered; a link to one of its lines opens the numbered text so the line can be shown. */
+export function initialMode(path, line) {
+  return hasPreview(path) && !Number.isInteger(line) ? FILE_MODE.PREVIEW : FILE_MODE.CODE;
 }
 
 export function sizeLabel(data) {

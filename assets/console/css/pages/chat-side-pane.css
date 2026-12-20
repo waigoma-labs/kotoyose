@@ -234,7 +234,7 @@
 .chat-change-diffs .diff-view { min-width: 0; margin-bottom: 6px; }
 .chat-change-diffs .diff-head { display: none; }
 
-/* File panel: a header like the Changes rows, then the text with its line numbers (no wrapping; long lines scroll sideways). */
+/* File panel: a header like the Changes rows, then one row per line: its number and the text, wrapped at the pane edge. */
 .chat-file { display: flex; flex: 1; flex-direction: column; min-height: 0; padding: 4px 8px 12px; }
 .chat-file-empty, .chat-file-note, .chat-file-error { margin: 8px 10px; }
 .chat-file-note { color: var(--fx-3); font-size: 12px; }
@@ -243,14 +243,28 @@
 .chat-file-name { overflow: hidden; color: var(--fx-1); font-size: 13px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
 .chat-file-path { overflow: hidden; color: var(--fx-3); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
 .chat-file-size { flex: none; color: var(--fx-3); font-size: 12px; }
-.chat-file-scroll { flex: 1; min-height: 0; overflow: auto; border-radius: 8px; background: var(--fx-hover); }
+.chat-file-head .seg-group { flex: none; }
+/* Positioned so a row's offsetTop is measured from here (scroll-to-line). */
+.chat-file-scroll { position: relative; flex: 1; min-height: 0; overflow: auto; border-radius: 8px; background: var(--fx-hover); }
 .chat-file-scroll:focus-visible { outline: 1px solid var(--fx-ring); outline-offset: 0; }
-.chat-file-lines { position: relative; display: flex; min-width: max-content; font-size: 12px; line-height: var(--file-line-h, 18px); }
-.chat-file-nos, .chat-file-text { margin: 0; padding: 6px 0; font: inherit; line-height: inherit; white-space: pre; }
-/* The numbers stay at the left edge while a long line scrolls under them. */
-.chat-file-nos { position: sticky; left: 0; z-index: 1; flex: none; min-width: 3.5ch; padding: 6px 10px 6px 8px; background: var(--card); color: var(--fx-3); text-align: right; user-select: none; }
-.chat-file-text { flex: 1; padding: 6px 12px 6px 10px; color: var(--fx-1); }
-.chat-file-mark { position: absolute; left: 0; right: 0; height: var(--file-line-h, 18px); margin-top: 6px; background: var(--fx-active); z-index: 2; opacity: .55; pointer-events: none; }
+.chat-file-lines { padding: 6px 0; font-size: 12px; line-height: var(--file-line-h, 18px); }
+.chat-file-row { display: grid; grid-template-columns: calc(var(--file-no-w, 3ch) + 18px) minmax(0, 1fr); min-height: var(--file-line-h, 18px); }
+.chat-file-row.is-marked { background: var(--fx-active); box-shadow: inset 2px 0 var(--accent); }
+.chat-file-no { padding: 0 10px 0 8px; color: var(--fx-3); text-align: right; user-select: none; }
+.chat-file-code { padding: 0 12px 0 10px; color: var(--fx-1); white-space: pre-wrap; overflow-wrap: anywhere; }
+.chat-file-preview { padding: 4px 14px 12px; }
+
+/* Syntax colours (dark theme only), muted so the text stays the main thing. */
+.chat-file-code .tok-comment { color: #7d8799; font-style: italic; }
+.chat-file-code .tok-string { color: #a5d6a7; }
+.chat-file-code .tok-number, .chat-file-code .tok-literal { color: #f0c27f; }
+.chat-file-code .tok-keyword { color: #c4b5fd; }
+.chat-file-code .tok-type { color: #6fd3c3; }
+.chat-file-code .tok-meta { color: #e39b82; }
+.chat-file-code .tok-key, .chat-file-code .tok-tag { color: #93c5fd; }
+.chat-file-code .tok-heading { color: #93c5fd; font-weight: 600; }
+.chat-file-code .tok-added { color: var(--positive); }
+.chat-file-code .tok-removed { color: var(--negative-text); }
 
 /* Agents inside the pane: flat rows split by hairlines, and one quiet look for Open and Stop (no cards inside the card). */
 .chat-side-pane .chat-agents-body { padding: 4px 8px 12px; gap: 8px; }
