@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { groupSessions, lastPathSegment, moveChoices, projectHint, projectSelection } from "./projects-model.js";
+import { groupSessions, moveChoices, projectSelection, PROJECT_SESSIONS_SHOWN, shownSessionCount } from "./projects-model.js";
 
 test("groups_partition_pinned_and_unpinned_with_independent_sorting", () => {
   const projects = [
@@ -101,23 +101,14 @@ test("projectSelection returns Partial<Selection> from project defaults", () => 
   assert.deepEqual(projectSelection(null), {});
 });
 
-test("lastPathSegment_handles_posix_windows_and_trailing_separators", () => {
-  assert.equal(lastPathSegment("/srv/dev/programming/yoso-engine"), "yoso-engine");
-  assert.equal(lastPathSegment("/srv/dev/yoso-engine/"), "yoso-engine");
-  assert.equal(lastPathSegment("C:\\a\\b"), "b");
-  assert.equal(lastPathSegment("C:\\a\\b\\\\"), "b");
-  assert.equal(lastPathSegment("/"), "/");
-  assert.equal(lastPathSegment("  "), null);
-  assert.equal(lastPathSegment(null), null);
-});
-
-test("projectHint_shortens_the_folder_and_keeps_the_full_text", () => {
-  assert.deepEqual(projectHint({ place: "programming", folder: "/srv/dev/programming/yoso-engine" }),
-    { short: "programming · yoso-engine", full: "programming · /srv/dev/programming/yoso-engine" });
-  assert.deepEqual(projectHint({ place: "win", folder: "C:\\a\\b" }), { short: "win · b", full: "win · C:\\a\\b" });
-  assert.deepEqual(projectHint({ place: "host" }), { short: "host", full: "host" });
-  assert.deepEqual(projectHint({}), { short: null, full: null });
-  assert.deepEqual(projectHint(null), { short: null, full: null });
+test("a project shows five chats, more after Show more, and always the open one", () => {
+  assert.equal(PROJECT_SESSIONS_SHOWN, 5);
+  assert.equal(shownSessionCount(3), 3);
+  assert.equal(shownSessionCount(12), 5);
+  assert.equal(shownSessionCount(12, 10), 12);
+  assert.equal(shownSessionCount(30, 10), 15);
+  assert.equal(shownSessionCount(30, 0, 8), 9, "the open chat at index 8 stays in view");
+  assert.equal(shownSessionCount(30, 0, -1), 5);
 });
 
 test("moveChoices_lists_projects_then_no_project_and_marks_the_current_one", () => {

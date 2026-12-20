@@ -614,7 +614,7 @@ richTest("a session row is one line: title and short age, with the model and ful
   assert.equal(row.getAttribute("aria-current"), "true");
   assert.equal(row.all("span").find((s) => s.className === "chat-session-age").textContent, "3h");
   assert.match(row.getAttribute("title"), /^Reading notes · daily-chat · /);
-  assert.equal(row.children.length, 2, "head line plus the meta line that the focus CSS hides");
+  assert.equal(row.children.length, 1, "one line: the model and time are in the tooltip");
   cleanup();
 });
 

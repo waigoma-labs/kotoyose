@@ -16,7 +16,7 @@ const third = { ...project, name: "third", label: "Third", position: 2 };
 const other = { ...project, name: "other", label: "Other", position: 1 };
 const byClass = (root, tag, name) => root.all(tag).find((node) => node.className.split(" ").includes(name));
 const button = (root, text) => root.all("button").find((b) => b.textContent === text || b.getAttribute("aria-label") === text);
-async function setup(t, key = null, render = renderChat) {
+async function setup(t, key = null, render = renderChat, items = null) {
   const main = el("main");
   document.body.append(main);
   api.componentsCatalog = async () => ({ places: [{ name: "host", roots: ["/"] }],
@@ -24,7 +24,7 @@ async function setup(t, key = null, render = renderChat) {
     toolsets: [{ name: "coding" }], presets: [{ id: "ask", label: "Ask" }] });
   api.tags = async () => ({});
   api.projects = async () => ({ projects: [project, other, third, { ...other, name: "unpinned", label: "Unpinned", pinned: false, position: 3 }] });
-  api.sessions = async () => ({ items: [
+  api.sessions = async () => ({ items: items ?? [
     { conversation_key: "session", title: "Assigned", project: "work" },
     { conversation_key: "loose", title: "Loose" },
   ] });
@@ -41,7 +41,8 @@ test("sidebar_groups_by_project", async (t) => {
   const main = await setup(t);
   const pinned = main.all("section").find((node) => node.getAttribute("aria-label") === "Pinned");
   assert.ok(pinned);
-  assert.match(pinned.textContent, /Workhost · work.*Assigned/);
+  assert.match(pinned.textContent, /Work\+.*Assigned/, "one line: no place · folder under the name");
+  assert.equal(pinned.all("div").find((n) => n.className === "chat-project-head").getAttribute("title"), "host · /work");
   assert.doesNotMatch(pinned.textContent, /Unpinned|No project/);
   assert.match(main.querySelector("aside").textContent, /Unpinned.*No project.*Loose/);
 });
@@ -761,4 +762,29 @@ test("a failed reorder falls back to the saved order when the re-fetch fails too
   await dragMouse(main, "Work", 250);
   assert.match(main.textContent, /Order not saved/);
   assert.deepEqual(groupsOf(main, "Pinned").map((node) => node.getAttribute("data-project-group")), ["work", "other", "third"]);
+});
+
+
+// Runs before the Show more test: what Show more opened is kept for the page (module state).
+test("the open chat is listed even when it is past a project's first five", async (t) => {
+  const chats = Array.from({ length: 18 }, (_, i) => ({ conversation_key: `c${i}`, title: `Chat ${i}`, project: "work" }));
+  const main = await setup(t, "c12", renderChat, chats);
+  const work = main.all("section").find((n) => n.getAttribute("data-project-group") === "work");
+  assert.equal(work.all("a").length, 13);
+  assert.equal(work.all("a").at(-1).getAttribute("aria-current"), "true");
+});
+
+test("a project lists five chats and Show more adds ten", async (t) => {
+  const chats = Array.from({ length: 18 }, (_, i) => ({ conversation_key: `c${i}`, title: `Chat ${i}`, project: "work" }));
+  const main = await setup(t, null, renderChat, chats);
+  const work = () => main.all("section").find((n) => n.getAttribute("data-project-group") === "work");
+  const more = () => work().all("button").find((b) => b.className === "chat-project-more");
+  assert.equal(work().all("a").length, 5);
+  assert.equal(more().textContent, "Show more (13)");
+  await more().fire("click");
+  assert.equal(work().all("a").length, 15);
+  assert.equal(more().textContent, "Show more (3)");
+  await more().fire("click");
+  assert.equal(work().all("a").length, 18);
+  assert.equal(more(), undefined);
 });

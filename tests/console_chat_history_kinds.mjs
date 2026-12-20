@@ -289,10 +289,11 @@ test("Choose automated runs opens Preferences", async (t) => {
   document.body.all("dialog")[0].remove();
 });
 
-test("registered label rows drop the time from the meta line", async (t) => {
+test("a chat row is one line; its model and time are in the hover title", async (t) => {
   const { node } = await setup(t, { kind: "auto" });
-  const meta = rows(node)[0].all("div").find((d) => d.className.includes("chat-session-meta"));
-  assert.equal(meta.textContent, "secretary-briefing");
+  const row = rows(node)[0];
+  assert.equal(row.all("div").filter((d) => d.className.includes("chat-session-meta")).length, 0);
+  assert.equal(row.all("div").filter((d) => d.className === "chat-session-head").length, 1);
 });
 
 test("range line text is not rewritten when unchanged", async (t) => {
