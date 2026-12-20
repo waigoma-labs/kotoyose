@@ -537,3 +537,42 @@ fn handoff_file_frame_round_trips_at_the_transcript_limit() {
     let frame = encode_frame(42, handoff::RESULT, &serde_json::to_value(result).unwrap()).unwrap();
     assert_eq!(decode_frame(&frame).unwrap().kind, handoff::RESULT);
 }
+
+#[test]
+fn file_read_frames_roundtrip() {
+    use kotoyose_protocol::{FILES_FEATURE, FileReadRequest, FileReadResult, file_kinds};
+    assert_eq!(FILES_FEATURE, "files/1");
+    assert_eq!(file_kinds::READ, "file_read");
+    assert_eq!(file_kinds::READ_RESULT, "file_read_result");
+    assert_eq!(file_kinds::READ_ERROR, "file_read_error");
+    assert_eq!(file_kinds::READ_CANCEL, "file_read_cancel");
+
+    let request = FileReadRequest {
+        path: "/srv/work/a.txt".into(),
+        roots: vec!["/srv/work".into()],
+        max_bytes: 1_048_576,
+    };
+    let wire = serde_json::to_value(&request).unwrap();
+    assert_eq!(
+        wire,
+        json!({"path": "/srv/work/a.txt", "roots": ["/srv/work"], "max_bytes": 1_048_576})
+    );
+    assert_eq!(
+        serde_json::from_value::<FileReadRequest>(wire).unwrap(),
+        request
+    );
+
+    let result = FileReadResult {
+        path: "/srv/work/a.txt".into(),
+        size: 5,
+        truncated: false,
+        binary: false,
+        content: "hello".into(),
+    };
+    let wire = serde_json::to_value(&result).unwrap();
+    assert_eq!(wire["content"], "hello");
+    assert_eq!(
+        serde_json::from_value::<FileReadResult>(wire).unwrap(),
+        result
+    );
+}

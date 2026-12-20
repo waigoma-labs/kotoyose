@@ -19,7 +19,7 @@ use kotoyose_domain::{
 use kotoyose_storage::Project;
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::sync::Arc;
+use std::{collections::HashSet, sync::Arc};
 
 #[derive(Deserialize)]
 pub struct ProjectBody {
@@ -127,6 +127,36 @@ pub async fn put(
     Ok(Json(
         json!({"project": project, "created": created.created}),
     ))
+}
+
+#[derive(Deserialize)]
+pub struct OrderBody {
+    names: Vec<String>,
+}
+
+/// 一覧の並びを 1 回で保存する。`names[i]` の position を `i` にし、固定の有無など他の項目は変えない。
+pub async fn reorder(
+    _admin: RequireAdmin,
+    State(state): State<Arc<AppState>>,
+    parts: Parts,
+    Json(body): Json<OrderBody>,
+) -> Result<Json<Value>, AppError> {
+    require_admin_csrf(&parts)?;
+    let bad_request = |detail: &str| AppError::new(StatusCode::BAD_REQUEST, detail);
+    if body.names.is_empty() {
+        return Err(bad_request("names must not be empty"));
+    }
+    let mut seen = HashSet::new();
+    if !body.names.iter().all(|name| seen.insert(name.as_str())) {
+        return Err(bad_request("names must not contain duplicates"));
+    }
+    if !state.projects.reorder(&body.names).await? {
+        return Err(AppError::new(
+            StatusCode::NOT_FOUND,
+            "project not found; the order was not changed",
+        ));
+    }
+    Ok(Json(json!({"projects": state.projects.list().await?})))
 }
 
 pub async fn delete(

@@ -682,6 +682,8 @@ impl ChildHub {
                     | "folder_list_error"
                     | "folder_create_result"
                     | "folder_create_error"
+                    | kotoyose_protocol::file_kinds::READ_RESULT
+                    | kotoyose_protocol::file_kinds::READ_ERROR
                     | kotoyose_protocol::worktree_kinds::CREATE_RESULT
                     | kotoyose_protocol::worktree_kinds::CREATE_ERROR
                     | kotoyose_protocol::worktree_kinds::FINISH_RESULT

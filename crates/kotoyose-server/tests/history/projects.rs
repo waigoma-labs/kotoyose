@@ -892,3 +892,122 @@ async fn child_home_folder_route_times_out_without_reply() {
     assert_eq!(child.try_recv().unwrap().kind, "home_folder_list");
     assert_eq!(child.try_recv().unwrap().kind, "home_folder_list_cancel");
 }
+
+/// 名前を指定して項目を保存する (本文の folder は Place の roots の内側)。
+async fn put_named(app: &axum::Router, name: &str, pinned: bool, folder: &std::path::Path) {
+    let mut body = project_body("work", &folder.display().to_string());
+    body["pinned"] = json!(pinned);
+    let response = send(
+        app,
+        admin("PUT", &format!("/admin/projects/{name}"), Some(body)),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK, "{name}");
+}
+
+fn names_of(body: &Value) -> Vec<String> {
+    body["projects"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p["name"].as_str().unwrap().to_owned())
+        .collect()
+}
+
+#[tokio::test]
+async fn put_projects_order_saves_positions_and_returns_the_list() {
+    let root = tempfile::tempdir().unwrap();
+    let app = build_router(app_state(vec![("work", host_place(&[root.path()]))]));
+    for (name, pinned) in [("a", true), ("b", true), ("c", false), ("d", false)] {
+        put_named(&app, name, pinned, &root.path().join(name)).await;
+    }
+
+    let response = send(
+        &app,
+        admin(
+            "PUT",
+            "/admin/project-order",
+            Some(json!({"names": ["b", "a", "d", "c"]})),
+        ),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = body_json(response).await;
+    assert_eq!(names_of(&body), ["b", "a", "d", "c"]);
+    let rows = body["projects"].as_array().unwrap();
+    let positions: Vec<i64> = rows
+        .iter()
+        .map(|p| p["position"].as_i64().unwrap())
+        .collect();
+    assert_eq!(positions, [0, 1, 2, 3]);
+    assert_eq!(rows[0]["pinned"], true);
+    assert_eq!(rows[2]["pinned"], false);
+    assert_eq!(rows[0]["label"], "Alpha");
+
+    // GET と同じ形・同じ順。
+    let listed = body_json(send(&app, admin("GET", "/admin/projects", None)).await).await;
+    assert_eq!(listed, body);
+}
+
+#[tokio::test]
+async fn put_projects_order_rejects_empty_duplicates_and_unknown_names() {
+    let root = tempfile::tempdir().unwrap();
+    let app = build_router(app_state(vec![("work", host_place(&[root.path()]))]));
+    put_named(&app, "a", false, &root.path().join("a")).await;
+    put_named(&app, "b", false, &root.path().join("b")).await;
+
+    for (names, status) in [
+        (json!([]), StatusCode::BAD_REQUEST),
+        (json!(["a", "a"]), StatusCode::BAD_REQUEST),
+        (json!(["b", "ghost"]), StatusCode::NOT_FOUND),
+    ] {
+        let response = send(
+            &app,
+            admin("PUT", "/admin/project-order", Some(json!({"names": names}))),
+        )
+        .await;
+        assert_eq!(response.status(), status, "{names}");
+    }
+    // 404 のとき何も変わっていない。
+    let listed = body_json(send(&app, admin("GET", "/admin/projects", None)).await).await;
+    assert_eq!(names_of(&listed), ["a", "b"]);
+    assert_eq!(listed["projects"][1]["position"], 0);
+}
+
+#[tokio::test]
+async fn a_project_named_order_can_still_be_saved_and_deleted() {
+    let root = tempfile::tempdir().unwrap();
+    let app = build_router(app_state(vec![("work", host_place(&[root.path()]))]));
+    // 並びの保存は別のパスなので、"order" も普通の項目名として保存・削除できる。
+    let response = send(
+        &app,
+        admin(
+            "PUT",
+            "/admin/projects/order",
+            Some(project_body(
+                "work",
+                &root.path().join("o").display().to_string(),
+            )),
+        ),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(body_json(response).await["project"]["name"], "order");
+    let listed = body_json(send(&app, admin("GET", "/admin/projects", None)).await).await;
+    assert_eq!(names_of(&listed), ["order"]);
+
+    // 並びの保存でも "order" を名前として並べられる。
+    put_named(&app, "x", false, &root.path().join("x")).await;
+    let response = send(
+        &app,
+        admin(
+            "PUT",
+            "/admin/project-order",
+            Some(json!({"names": ["x", "order"]})),
+        ),
+    )
+    .await;
+    assert_eq!(names_of(&body_json(response).await), ["x", "order"]);
+    let response = send(&app, admin("DELETE", "/admin/projects/order", None)).await;
+    assert_eq!(response.status(), StatusCode::NO_CONTENT);
+}
