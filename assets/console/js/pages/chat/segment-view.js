@@ -115,12 +115,17 @@ export function buildSegmentView({ computeDiff = null, onToggle = null } = {}) {
     }
     group.body.append(view.node);
     group.members.push(view);
+    group.dirty = true;
     view.group = group;
     return view;
   }
 
-  function refreshGroups() {
-    for (const group of groups) refreshStepGroup(group);
+  function refreshGroups(force = false) {
+    for (const group of groups) {
+      if (!force && !group.dirty) continue;
+      refreshStepGroup(group);
+      group.dirty = false;
+    }
   }
 
   function toolsViews() {
@@ -141,12 +146,13 @@ export function buildSegmentView({ computeDiff = null, onToggle = null } = {}) {
 
   function ingestTools(view, live, isCurrent) {
     const events = view.segment.events;
-    let addedRow = false;
-    while (view.eventCount < events.length) {
-      if (view.timeline.addEvent(events[view.eventCount++])) addedRow = true;
-    }
+    // A late tool result can append to a settled segment. Leave every other timeline alone.
+    if (events.length === view.eventCount) return;
+    const addedRow = view.timeline.addEvents(events, view.eventCount);
+    view.eventCount = events.length;
     if (agents) view.timeline.syncAgents(agents);
     if (!addedRow) return;
+    if (view.group) view.group.dirty = true;
     if (live && isCurrent) view.timeline.autoOpen();
     // A late update (a failure) on a collapsed group must not stay hidden.
     else if (view.settled) view.timeline.autoCollapse();
@@ -177,7 +183,7 @@ export function buildSegmentView({ computeDiff = null, onToggle = null } = {}) {
         view.settled = false;
         settle(view);
       }
-      refreshGroups();
+      refreshGroups(true);
     },
     /** Render a finished turn from its segments (rows are built when a group is opened). */
     setHistorical(items, { turnStatus = null } = {}) {
@@ -200,7 +206,7 @@ export function buildSegmentView({ computeDiff = null, onToggle = null } = {}) {
       agents = Array.isArray(nextAgents) ? nextAgents : null;
       let changed = false;
       for (const view of toolsViews()) changed = view.timeline.syncAgents(agents) || changed;
-      if (changed) refreshGroups();
+      if (changed) refreshGroups(true);
       return changed;
     },
     isEmpty: () => views.length === 0,

@@ -26,41 +26,46 @@ export function parseSseBlock(block) {
 
 /** Create an incremental SSE parser that emits `{ id, event, data }` frames to `onFrame`. */
 export function createSseParser(onFrame) {
-  let buffer = "";
+  const parts = [];
+  let previousCR = false;
   let stopped = false;
 
-  function emitCompleteBlocks() {
-    let splitIdx;
-    while (!stopped && (splitIdx = buffer.indexOf("\n\n")) !== -1) {
-      const block = buffer.slice(0, splitIdx);
-      buffer = buffer.slice(splitIdx + 2);
-      const frame = parseSseBlock(block);
-      if (frame && onFrame(frame) === false) {
-        stopped = true;
-        return;
-      }
+  function emit(tail) {
+    if (parts.length) {
+      parts.push(tail);
+      tail = parts.join("");
+      parts.length = 0;
     }
+    const frame = parseSseBlock(tail);
+    if (frame && onFrame(frame) === false) stopped = true;
   }
 
   return {
     feed(chunkText) {
       if (stopped || !chunkText) return !stopped;
-      buffer += chunkText;
-      buffer = buffer.replace(/\r\n/g, "\n");
-      emitCompleteBlocks();
+      // A CR at the end of the preceding chunk was already consumed as a line break.
+      if (previousCR && chunkText.startsWith("\n")) chunkText = chunkText.slice(1);
+      previousCR = chunkText.endsWith("\r");
+      const chunk = chunkText.replace(/\r\n?/g, "\n");
+      let start = 0;
+      if (chunk.startsWith("\n") && parts.at(-1)?.endsWith("\n")) {
+        emit("");
+        start = 1;
+      }
+      // Look for delimiters only in the new chunk. Join a large, fragmented event once.
+      while (!stopped) {
+        const end = chunk.indexOf("\n\n", start);
+        if (end < 0) {
+          if (start < chunk.length) parts.push(chunk.slice(start));
+          break;
+        }
+        emit(chunk.slice(start, end));
+        start = end + 2;
+      }
       return !stopped;
     },
     flush() {
-      if (stopped) return false;
-      buffer = buffer.replace(/\r/g, "\n");
-      emitCompleteBlocks();
-      if (!stopped && buffer.trim()) {
-        const frame = parseSseBlock(buffer);
-        buffer = "";
-        if (frame && onFrame(frame) === false) {
-          stopped = true;
-        }
-      }
+      if (!stopped && parts.length) emit("");
       return !stopped;
     },
   };
