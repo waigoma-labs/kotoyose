@@ -16,6 +16,7 @@ assert 'ANTHROPIC_API_KEY' not in os.environ
 v=read();assert v['method']=='initialize';reply(v,{})
 v=read();assert v['method']=='initialized'
 v=read();assert v['method'] in ['thread/start','thread/resume'];p=v['params'];assert p['sandbox']=='workspace-write' and p['approvalPolicy']=='on-request'
+assert p['config']['features']=={'hooks':False}, p
 if v['method']=='thread/resume': assert p['threadId']=='thread-id'
 reply(v,{'thread':{'id':'thread-id'}})
 v=read();assert v['method']=='turn/start' and v['params']['effort']=='high';reply(v,{'turn':{'id':'turn-id'}})

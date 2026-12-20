@@ -118,6 +118,17 @@ fn codex_input(input: &PromptInput) -> Value {
     Value::Array(items)
 }
 
+/// スレッドに重ねる設定。端末の `~/.codex` に入っている hook (plugin 由来を含む) は Kotoyose の turn では
+/// 動かさない。起動引数の `--disable hooks` は hook を知らない古い Codex が起動エラーになるが、ここの
+/// 知らない項目は読み飛ばされる。MCP・plugin・skill まで切るには接続に専用の home (`CODEX_HOME`) を設定する。
+fn thread_config(mcps: serde_json::Map<String, Value>) -> Value {
+    let mut config = json!({"features":{"hooks":false}});
+    if !mcps.is_empty() {
+        config["mcp_servers"] = Value::Object(mcps);
+    }
+    config
+}
+
 #[async_trait]
 impl AgentDriver for CodexDriver {
     async fn run_turn(&self, req: TurnRequest) -> Result<TurnStream, RuntimeError> {
@@ -186,9 +197,7 @@ impl AgentDriver for CodexDriver {
                 } else {
                     "user"
                 });
-                if !mcps.is_empty() {
-                    params["config"] = json!({"mcp_servers":mcps});
-                }
+                params["config"] = thread_config(mcps);
                 let method = if let Some(fork) = &req.fork_from {
                     params["threadId"] = json!(fork.session_id);
                     if let Some(at) = &fork.at {
