@@ -190,6 +190,7 @@ impl<'a> Mux<'a> {
                 | "folder_list_cancel"
                 | kotoyose_protocol::home_folder_kinds::LIST_CANCEL
                 | "folder_create_cancel"
+                | kotoyose_protocol::file_kinds::READ_CANCEL
                 | "skill_have_cancel"
                 | "skill_put_cancel"
         ) {

@@ -241,3 +241,76 @@ async fn home_folder_request_times_out_and_cancels() {
     assert_eq!(cancel.kind, home_folder_kinds::LIST_CANCEL);
     assert_eq!(list.stream, cancel.stream);
 }
+
+#[tokio::test]
+async fn read_file_roundtrip_and_unsupported_child() {
+    use kotoyose_protocol::{FILES_FEATURE, FileReadRequest};
+
+    let hub = Arc::new(ChildHub::default());
+    let (tx, mut child) = mpsc::channel(16);
+    hub.register_child_with_info("desktop", tx, Some(info(&[FILES_FEATURE])));
+    let request = FileReadRequest {
+        path: "/srv/work/a.txt".into(),
+        roots: vec!["/srv/work".into()],
+        max_bytes: 1_048_576,
+    };
+    let call = {
+        let hub = hub.clone();
+        let request = request.clone();
+        tokio::spawn(async move { hub.read_file("desktop", request).await })
+    };
+    let sent = child.recv().await.unwrap();
+    assert_eq!(sent.kind, "file_read");
+    assert_eq!(sent.payload, serde_json::to_value(&request).unwrap());
+    hub.handle_incoming_frame(
+        "desktop",
+        Frame {
+            stream: sent.stream,
+            kind: "file_read_result".into(),
+            payload: json!({"path":"/srv/work/a.txt","size":2,"truncated":false,"binary":false,"content":"hi"}),
+        },
+    )
+    .await
+    .unwrap();
+    let result = call.await.unwrap().unwrap();
+    assert_eq!((result.content.as_str(), result.size), ("hi", 2));
+
+    // 構造化した理由つきの拒否。
+    let call = {
+        let hub = hub.clone();
+        let request = request.clone();
+        tokio::spawn(async move { hub.read_file("desktop", request).await })
+    };
+    let sent = child.recv().await.unwrap();
+    hub.handle_incoming_frame(
+        "desktop",
+        Frame {
+            stream: sent.stream,
+            kind: "file_read_error".into(),
+            payload: json!({"message":"outside","reason":"outside_roots"}),
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        call.await.unwrap().unwrap_err(),
+        ChildFolderError::Rejected {
+            reason: Some(FolderErrorReason::OutsideRoots),
+            message: "outside".into(),
+        }
+    );
+
+    // `files/1` を広告しない Child (folders/1 だけ) には何も送らない。
+    let hub = Arc::new(ChildHub::default());
+    let (tx, mut old) = mpsc::channel(16);
+    hub.register_child_with_info("legacy", tx, Some(info(&[FOLDERS_FEATURE])));
+    assert_eq!(
+        hub.read_file("legacy", request.clone()).await.unwrap_err(),
+        ChildFolderError::Unsupported
+    );
+    assert!(old.try_recv().is_err());
+    assert_eq!(
+        hub.read_file("ghost", request).await.unwrap_err(),
+        ChildFolderError::Offline
+    );
+}

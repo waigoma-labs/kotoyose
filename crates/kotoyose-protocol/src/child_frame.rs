@@ -30,6 +30,10 @@ pub const SKILL_FOLDERS_FEATURE: &str = "skill-folders/1";
 ///
 /// これを広告した Child にだけ folder 系フレームを送る。
 pub const FOLDERS_FEATURE: &str = "folders/1";
+/// 1 ファイルの読み取り (`file_read`) に応答できることを示す hello の機能名。
+///
+/// これを広告した Child にだけ file 系フレームを送る。
+pub const FILES_FEATURE: &str = "files/1";
 /// `permission_response` の `answers` (質問への回答) を受け取れることを示す hello の機能名。
 ///
 /// これを広告しない Child には、回答を載せず従来の `decision` だけを返す。
@@ -387,6 +391,32 @@ pub mod folder_kinds {
     pub const CREATE_RESULT: &str = "folder_create_result";
     pub const CREATE_ERROR: &str = "folder_create_error";
     pub const CREATE_CANCEL: &str = "folder_create_cancel";
+}
+
+/// file 系フレームの kind。
+pub mod file_kinds {
+    pub const READ: &str = "file_read";
+    pub const READ_RESULT: &str = "file_read_result";
+    pub const READ_ERROR: &str = "file_read_error";
+    pub const READ_CANCEL: &str = "file_read_cancel";
+}
+
+/// `file_read` の要求。`max_bytes` は Child 側の上限でさらに切り詰められる。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FileReadRequest {
+    pub path: String,
+    pub roots: Vec<String>,
+    pub max_bytes: u64,
+}
+
+/// `file_read_result`。`binary` のとき `content` は空。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FileReadResult {
+    pub path: String,
+    pub size: u64,
+    pub truncated: bool,
+    pub binary: bool,
+    pub content: String,
 }
 
 /// Child のホーム配下を一覧するフレームの種別。

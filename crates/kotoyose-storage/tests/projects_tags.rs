@@ -56,6 +56,57 @@ async fn exercise_projects_order_pinned_first(store: &ProjectStore, prefix: &str
     );
 }
 
+async fn exercise_reorder_projects(store: &ProjectStore, prefix: &str) {
+    let name = |suffix: &str| format!("{prefix}-{suffix}");
+    store.upsert(&project(&name("a"), true, 0)).await.unwrap();
+    store.upsert(&project(&name("b"), true, 1)).await.unwrap();
+    store.upsert(&project(&name("c"), false, 0)).await.unwrap();
+    store.upsert(&project(&name("d"), false, 1)).await.unwrap();
+
+    // 固定の中と固定外を別々に並べ替えられ、pinned は変わらない。
+    let order = vec![name("b"), name("a"), name("d"), name("c")];
+    assert!(store.reorder(&order).await.unwrap());
+    let listed: Vec<Project> = store
+        .list()
+        .await
+        .unwrap()
+        .into_iter()
+        .filter(|row| row.name.starts_with(prefix))
+        .collect();
+    assert_eq!(
+        listed
+            .iter()
+            .map(|row| row.name.clone())
+            .collect::<Vec<_>>(),
+        order
+    );
+    let positions: Vec<(bool, i32)> = listed
+        .iter()
+        .map(|row| (row.pinned, row.position))
+        .collect();
+    assert_eq!(positions, [(true, 0), (true, 1), (false, 2), (false, 3)]);
+    assert!(
+        listed
+            .iter()
+            .all(|row| row.label == format!("label {}", row.name))
+    );
+
+    // 未知の名前が 1 つでもあれば何も変えない。
+    let before = own_names(store.list().await.unwrap(), prefix);
+    let bad = vec![name("c"), format!("{prefix}-missing"), name("a")];
+    assert!(!store.reorder(&bad).await.unwrap());
+    assert_eq!(own_names(store.list().await.unwrap(), prefix), before);
+    let unchanged: Vec<i32> = store
+        .list()
+        .await
+        .unwrap()
+        .into_iter()
+        .filter(|row| row.name.starts_with(prefix))
+        .map(|row| row.position)
+        .collect();
+    assert_eq!(unchanged, [0, 1, 2, 3]);
+}
+
 async fn exercise_delete_project_unlinks_sessions(
     store: &ProjectStore,
     sessions: &SessionRepository,
@@ -250,6 +301,29 @@ async fn postgres_projects_order_pinned_first() {
     let prefix = format!("pg-{}", uuid::Uuid::new_v4());
     let store = ProjectStore::new(SessionRepository::new(pool.clone()));
     exercise_projects_order_pinned_first(&store, &prefix).await;
+    sqlx::query("DELETE FROM kotoyose.projects WHERE name LIKE $1")
+        .bind(format!("{prefix}%"))
+        .execute(&pool)
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn memory_reorder_projects() {
+    let store = ProjectStore::new(SessionRepository::new(StoragePool::memory()));
+    exercise_reorder_projects(&store, "mem").await;
+}
+
+#[tokio::test]
+async fn postgres_reorder_projects() {
+    let Ok(url) = std::env::var("KOTOYOSE_TEST_DATABASE_URL") else {
+        return;
+    };
+    let pool = sqlx::PgPool::connect(&url).await.unwrap();
+    init_schema(&pool).await.unwrap();
+    let prefix = format!("pg-{}", uuid::Uuid::new_v4());
+    let store = ProjectStore::new(SessionRepository::new(pool.clone()));
+    exercise_reorder_projects(&store, &prefix).await;
     sqlx::query("DELETE FROM kotoyose.projects WHERE name LIKE $1")
         .bind(format!("{prefix}%"))
         .execute(&pool)

@@ -1,0 +1,279 @@
+//! root 内の 1 ファイルの読み取り。実パス (symlink 解決後) で root 内にある通常ファイルだけを読む。
+use crate::folders::{canonical_roots, check_lexical, inside, shown};
+use kotoyose_protocol::{FileReadResult, FolderErrorReason};
+use std::{
+    fs::File,
+    io::Read,
+    path::{Path, PathBuf},
+};
+use thiserror::Error;
+
+/// 1 回に返す本文の上限 (1 MiB)。
+pub const FILE_READ_LIMIT: u64 = 1_048_576;
+
+/// ファイル読み取りの拒否理由。パスや OS のエラー本文は含めない。
+#[derive(Debug, Error, PartialEq, Eq)]
+pub enum FileError {
+    #[error("path must be absolute")]
+    NotAbsolute,
+    #[error("path must not contain '..'")]
+    ParentSegment,
+    #[error("path is outside the allowed roots")]
+    OutsideRoots,
+    #[error("file does not exist")]
+    NotFound,
+    #[error("file operation failed")]
+    Io,
+}
+
+impl FileError {
+    /// Child が送る構造化理由。`Io` は文面だけで足りるので理由を付けない。
+    pub fn reason(&self) -> Option<FolderErrorReason> {
+        match self {
+            Self::OutsideRoots => Some(FolderErrorReason::OutsideRoots),
+            Self::NotFound => Some(FolderErrorReason::NotFound),
+            Self::NotAbsolute | Self::ParentSegment => Some(FolderErrorReason::Invalid),
+            Self::Io => None,
+        }
+    }
+}
+
+/// 読んだバイト列を `(本文, 切り詰め済みか, バイナリか)` にする。
+/// `bytes` は最大 `max + 1` バイトまで読んだもので、`max` を超えた分があれば切り詰めとみなす
+/// (ディスク上のサイズには頼らない)。`max` へ切り、さらに UTF-8 の文字境界まで戻す。
+/// NUL バイトを含む、または UTF-8 として不正なら本文は空で `binary` を立てる。
+pub fn file_content(bytes: &[u8], max: usize) -> (String, bool, bool) {
+    let truncated = bytes.len() > max;
+    let cut = &bytes[..bytes.len().min(max)];
+    if cut.contains(&0) {
+        return (String::new(), truncated, true);
+    }
+    match std::str::from_utf8(cut) {
+        Ok(text) => (text.to_owned(), truncated, false),
+        // 切った末尾が文字の途中なら、その不完全な文字だけを落とす。
+        Err(error) if truncated && error.error_len().is_none() => {
+            let valid = &cut[..error.valid_up_to()];
+            (
+                std::str::from_utf8(valid).unwrap_or_default().to_owned(),
+                true,
+                false,
+            )
+        }
+        Err(_) => (String::new(), truncated, true),
+    }
+}
+
+/// FIFO などで open が塞がらないよう、非ブロッキング・symlink 非追従・制御端末なしで開く。
+#[cfg(unix)]
+fn open_regular(path: &Path) -> std::io::Result<File> {
+    use std::os::unix::fs::OpenOptionsExt;
+    std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW | libc::O_NOCTTY)
+        .open(path)
+}
+
+#[cfg(not(unix))]
+fn open_regular(path: &Path) -> std::io::Result<File> {
+    // open の前に種別を確かめる (特殊ファイルを開かない)。
+    if !std::fs::metadata(path)?.is_file() {
+        return Err(std::io::ErrorKind::NotFound.into());
+    }
+    File::open(path)
+}
+
+/// 2 つの metadata が同じファイル (dev と ino が一致) か。unix 以外では判定できないので true。
+#[cfg(unix)]
+fn same_file(a: &std::fs::Metadata, b: &std::fs::Metadata) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    a.dev() == b.dev() && a.ino() == b.ino()
+}
+
+#[cfg(not(unix))]
+fn same_file(_: &std::fs::Metadata, _: &std::fs::Metadata) -> bool {
+    true
+}
+
+/// canonicalize から open までの間にパスが差し替えられていないかを、開いた fd で確かめる。
+/// Linux では fd の実パスが今も root の内側かを見る。/proc が使えないときは、fd と canonical パスの
+/// (dev, ino) が一致するかで代える。
+fn opened_inside(file: &File, meta: &std::fs::Metadata, actual: &Path, roots: &[PathBuf]) -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::fd::AsRawFd;
+        if let Ok(resolved) = std::fs::read_link(format!("/proc/self/fd/{}", file.as_raw_fd())) {
+            return inside(&resolved, roots);
+        }
+    }
+    let _ = file;
+    std::fs::metadata(actual).is_ok_and(|now| same_file(meta, &now))
+}
+
+/// `path` の通常ファイルを先頭 `max_bytes` (上限 `FILE_READ_LIMIT`) まで読む。読み取り専用。
+pub fn read_file(
+    path: &Path,
+    roots: &[PathBuf],
+    max_bytes: u64,
+) -> Result<FileReadResult, FileError> {
+    check_lexical(path).map_err(|error| match error {
+        crate::folders::FolderError::ParentSegment => FileError::ParentSegment,
+        _ => FileError::NotAbsolute,
+    })?;
+    let roots = canonical_roots(roots);
+    let actual = path.canonicalize().map_err(|_| FileError::NotFound)?;
+    if !inside(&actual, &roots) {
+        return Err(FileError::OutsideRoots);
+    }
+    let file = open_regular(&actual).map_err(|_| FileError::NotFound)?;
+    let meta = file.metadata().map_err(|_| FileError::Io)?;
+    if !meta.is_file() {
+        return Err(FileError::NotFound);
+    }
+    if !opened_inside(&file, &meta, &actual, &roots) {
+        return Err(FileError::OutsideRoots);
+    }
+    let max = max_bytes.min(FILE_READ_LIMIT);
+    // 切り詰めの判定を fstat のサイズに頼らないよう、1 バイト多く読む。
+    let mut bytes = Vec::new();
+    file.take(max + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| FileError::Io)?;
+    let (content, truncated, binary) = file_content(&bytes, max as usize);
+    Ok(FileReadResult {
+        path: shown(&actual),
+        size: meta.len(),
+        truncated,
+        binary,
+        content,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    fn roots(dir: &Path) -> Vec<PathBuf> {
+        vec![dir.to_path_buf()]
+    }
+
+    #[test]
+    fn reads_a_file_inside_the_root() {
+        let tmp = tempfile::tempdir().unwrap();
+        fs::write(tmp.path().join("a.txt"), "héllo").unwrap();
+        let result = read_file(
+            &tmp.path().join("a.txt"),
+            &roots(tmp.path()),
+            FILE_READ_LIMIT,
+        )
+        .unwrap();
+        assert_eq!(result.content, "héllo");
+        assert_eq!(result.size, 6);
+        assert!(!result.truncated && !result.binary);
+        assert!(result.path.ends_with("a.txt"));
+    }
+
+    #[test]
+    fn rejects_outside_relative_dotdot_directory_and_missing() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("root");
+        fs::create_dir(&root).unwrap();
+        fs::write(tmp.path().join("out.txt"), "x").unwrap();
+        fs::create_dir(root.join("dir")).unwrap();
+        let read = |p: &Path| read_file(p, &roots(&root), FILE_READ_LIMIT);
+        assert_eq!(
+            read(&tmp.path().join("out.txt")),
+            Err(FileError::OutsideRoots)
+        );
+        assert_eq!(read(Path::new("a.txt")), Err(FileError::NotAbsolute));
+        assert_eq!(
+            read(&root.join("../out.txt")),
+            Err(FileError::ParentSegment)
+        );
+        assert_eq!(read(&root.join("dir")), Err(FileError::NotFound));
+        assert_eq!(read(&root.join("none.txt")), Err(FileError::NotFound));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn rejects_a_symlink_escaping_the_root() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("root");
+        fs::create_dir(&root).unwrap();
+        fs::write(tmp.path().join("secret.txt"), "x").unwrap();
+        std::os::unix::fs::symlink(tmp.path().join("secret.txt"), root.join("link.txt")).unwrap();
+        assert_eq!(
+            read_file(&root.join("link.txt"), &roots(&root), FILE_READ_LIMIT),
+            Err(FileError::OutsideRoots)
+        );
+    }
+
+    #[test]
+    fn truncates_at_a_char_boundary() {
+        // 「あ」は 3 バイト。4 バイトで切ると 2 文字目の途中になる。
+        // 4 バイト読んだ (max=3 + 1) 本文は、max=3 で切ると 1 文字だけ残る。
+        let (content, truncated, binary) = file_content(&"ああ".as_bytes()[..4], 3);
+        assert_eq!((content.as_str(), truncated, binary), ("あ", true, false));
+        // max=4 で 5 バイト読んだ場合は、2 文字目の途中で切れるので 1 文字に戻す。
+        let (content, truncated, _) = file_content(&"ああ".as_bytes()[..5], 4);
+        assert_eq!((content.as_str(), truncated), ("あ", true));
+        let (content, truncated, _) = file_content("ああ".as_bytes(), 6);
+        assert_eq!((content.as_str(), truncated), ("ああ", false));
+    }
+
+    #[test]
+    fn marks_nul_and_invalid_utf8_as_binary() {
+        assert_eq!(file_content(b"a\0b", 10), (String::new(), false, true));
+        assert_eq!(
+            file_content(&[0xff, 0xfe, b'a'], 10),
+            (String::new(), false, true)
+        );
+    }
+
+    #[test]
+    fn caps_max_bytes_at_the_limit_and_reports_truncation() {
+        let tmp = tempfile::tempdir().unwrap();
+        let big = "あ".repeat(400_000); // 1_200_000 バイト
+        fs::write(tmp.path().join("big.txt"), &big).unwrap();
+        let result = read_file(&tmp.path().join("big.txt"), &roots(tmp.path()), u64::MAX).unwrap();
+        assert!(result.truncated && !result.binary);
+        assert_eq!(result.size, 1_200_000);
+        assert!(result.content.len() <= FILE_READ_LIMIT as usize);
+        assert!(result.content.chars().all(|c| c == 'あ'));
+        let small = read_file(&tmp.path().join("big.txt"), &roots(tmp.path()), 3).unwrap();
+        assert_eq!(small.content, "あ");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_fifo_is_rejected_without_blocking() {
+        let tmp = tempfile::tempdir().unwrap();
+        let fifo = tmp.path().join("pipe");
+        let c = std::ffi::CString::new(fifo.to_str().unwrap()).unwrap();
+        assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o600) }, 0);
+        // 読み手も書き手もいない FIFO を open しても塞がらず、通常ファイルではないので拒否する。
+        assert_eq!(
+            read_file(&fifo, &roots(tmp.path()), FILE_READ_LIMIT),
+            Err(FileError::NotFound)
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn same_file_compares_device_and_inode() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (a, b) = (tmp.path().join("a"), tmp.path().join("b"));
+        fs::write(&a, "x").unwrap();
+        fs::write(&b, "x").unwrap();
+        let meta = |p: &Path| fs::metadata(p).unwrap();
+        assert!(same_file(&meta(&a), &meta(&a)));
+        assert!(!same_file(&meta(&a), &meta(&b)));
+    }
+
+    #[test]
+    fn truncation_does_not_depend_on_the_reported_size() {
+        // サイズが小さく見えても、max を超える本文があれば切り詰め、文字の途中は落とす。
+        let (content, truncated, binary) = file_content(&"あああ".as_bytes()[..5], 4);
+        assert_eq!((content.as_str(), truncated, binary), ("あ", true, false));
+    }
+}

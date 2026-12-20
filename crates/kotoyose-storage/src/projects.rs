@@ -93,6 +93,41 @@ impl ProjectStore {
         Ok(())
     }
 
+    /// 並び順を 1 回で保存する。`names[i]` の `position` を `i` にし、他の項目は変えない。
+    /// 未知の名前があれば何も変えず false を返す。PostgreSQL では 1 つの transaction で行う。
+    /// 名前の重複は呼び出し側で除いておく。
+    pub async fn reorder(&self, names: &[String]) -> Result<bool> {
+        if let Some(pool) = self.sessions.storage().postgres() {
+            let mut tx = pool.begin().await?;
+            let updated = sqlx::query(
+                "UPDATE kotoyose.projects AS p
+                 SET position = (o.ord - 1)::int, updated_at = NOW()
+                 FROM unnest($1::text[]) WITH ORDINALITY AS o(name, ord)
+                 WHERE p.name = o.name",
+            )
+            .bind(names)
+            .execute(&mut *tx)
+            .await?
+            .rows_affected();
+            if updated != names.len() as u64 {
+                tx.rollback().await?;
+                return Ok(false);
+            }
+            tx.commit().await?;
+            return Ok(true);
+        }
+        let mut memory = self.memory.lock().map_err(|_| StorageError::Lock)?;
+        if !names.iter().all(|name| memory.contains_key(name)) {
+            return Ok(false);
+        }
+        for (index, name) in names.iter().enumerate() {
+            if let Some(project) = memory.get_mut(name) {
+                project.position = i32::try_from(index).unwrap_or(i32::MAX);
+            }
+        }
+        Ok(true)
+    }
+
     /// 項目を消し、紐付いたセッションの project を外す。存在していたら true。
     pub async fn delete(&self, name: &str) -> Result<bool> {
         if let Some(pool) = self.sessions.storage().postgres() {
