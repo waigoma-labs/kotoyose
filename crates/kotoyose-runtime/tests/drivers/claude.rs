@@ -621,6 +621,10 @@ async fn claude_ignores_machine_settings_on_new_and_resume_turns() {
 i=sys.argv.index('--setting-sources')
 assert sys.argv[i+1]=='', sys.argv
 assert '--strict-mcp-config' in sys.argv
+import os
+d=sys.argv.index('--add-dir')
+assert sys.argv[d+1]==os.getcwd(), (sys.argv, os.getcwd())
+assert os.environ.get('CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD')=='1'
 v=read()
 emit({'type':'control_response','response':{'subtype':'success','request_id':v['request_id'],'response':{}}})
 assert read()['type']=='user'
@@ -637,11 +641,41 @@ emit({'type':'result','session_id':'s','is_error':False})
         };
         let mut req = request();
         req.resume_session_id = resume;
+        req.cwd = Some(dir.path().to_string_lossy().into_owned());
         success(
             &collect(driver.run_turn(req).await.unwrap(), None).await,
             Some("s"),
         );
     }
+}
+
+#[tokio::test]
+async fn claude_without_a_folder_adds_no_directory() {
+    let dir = tempfile::tempdir().unwrap();
+    let binary = script(
+        dir.path(),
+        r#"
+import os
+assert '--add-dir' not in sys.argv, sys.argv
+assert 'CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD' not in os.environ
+v=read()
+emit({'type':'control_response','response':{'subtype':'success','request_id':v['request_id'],'response':{}}})
+assert read()['type']=='user'
+emit({'type':'result','session_id':'s','is_error':False})
+"#,
+    );
+    let driver = ClaudeDriver {
+        binary,
+        env: Default::default(),
+        auth: AuthConfig::Subscription {
+            home: None,
+            config_dir: None,
+        },
+    };
+    success(
+        &collect(driver.run_turn(request()).await.unwrap(), None).await,
+        Some("s"),
+    );
 }
 
 fn session_request() -> kotoyose_runtime::TurnRequest {

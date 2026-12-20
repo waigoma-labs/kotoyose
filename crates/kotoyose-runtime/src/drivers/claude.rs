@@ -9,6 +9,9 @@ use kotoyose_domain::{AuthConfig, FileDiff, ToolOutput, TurnEvent};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashMap};
 
+/// `--add-dir` で渡したディレクトリの CLAUDE.md を読ませる Claude Code の環境変数。
+const PROJECT_CLAUDE_MD_ENV: &str = "CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD";
+
 /// Claude stream-json CLI。テスト時は binary を差し替えられる。
 #[derive(Clone)]
 pub struct ClaudeDriver {
@@ -74,6 +77,11 @@ impl ClaudeDriver {
         if let Some(system) = &req.system_prompt {
             args.extend(["--system-prompt".into(), system.clone()]);
         }
+        // 設定の読み込み元を空にすると作業先の CLAUDE.md も読まれないため、作業フォルダだけを
+        // 追加ディレクトリとして渡し、そこの CLAUDE.md を読ませる (下の環境変数とセット)。
+        if let Some(cwd) = &req.cwd {
+            args.extend(["--add-dir".into(), cwd.clone()]);
+        }
         // 組み込みツールの絞り込み (空なら指定しない)
         if let Some(tools) = req.claude_tools.as_ref().filter(|tools| !tools.is_empty()) {
             args.extend(["--tools".into(), tools.join(",")]);
@@ -121,6 +129,9 @@ impl ClaudeDriver {
         } else {
             isolation::command(&self.binary, &args, req.cwd.as_deref())
         };
+        if req.cwd.is_some() {
+            cmd.env(PROJECT_CLAUDE_MD_ENV, "1");
+        }
         match &self.auth {
             AuthConfig::Subscription { config_dir, .. } => {
                 if let Some(dir) = config_dir {
