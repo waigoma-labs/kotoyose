@@ -50,11 +50,10 @@ fn connection(provider: &str, base_url: &str) -> Connection {
     .unwrap()
 }
 
-fn app_with(connections: Vec<(&str, Connection)>, password: bool) -> (Arc<AppState>, Router) {
+fn app_with(connections: Vec<(&str, Connection)>, password: bool) -> (tempfile::TempDir, Router) {
     let dir = tempfile::tempdir().unwrap();
     let secrets = SecretStore::new(dir.path().join("secrets.json"), [7; 32]);
     secrets.set("key", KEY, None).unwrap();
-    std::mem::forget(dir);
     let mut config = ConfigV2::default();
     for (name, conn) in connections {
         config.connections.insert(name.into(), conn);
@@ -66,8 +65,7 @@ fn app_with(connections: Vec<(&str, Connection)>, password: bool) -> (Arc<AppSta
         AdminAuthConfig::new("admin", password.then(|| "pw".into())),
         Some(secrets),
     );
-    let app = build_router(state.clone());
-    (state, app)
+    (dir, build_router(state))
 }
 
 async fn serve(router: Router) -> String {
@@ -114,7 +112,7 @@ async fn anthropic_listing_follows_pages_and_refresh_reports_counts() {
         async move { anthropic_two_pages(counter, req).await }
     }))
     .await;
-    let (_state, app) = app_with(vec![("api", connection("claude", &base))], false);
+    let (_dir, app) = app_with(vec![("api", connection("claude", &base))], false);
 
     let (status, body) = request(&app, "POST", "/admin/models/refresh", true).await;
     assert_eq!(status, StatusCode::OK);
@@ -139,7 +137,7 @@ async fn catalog_fetches_in_background_without_blocking() {
         axum::Json(json!({"data":[{"id":"gpt-fake-1"}]}))
     }))
     .await;
-    let (_state, app) = app_with(
+    let (_dir, app) = app_with(
         vec![("api", connection("openai", &format!("{base}/v1")))],
         false,
     );
@@ -166,7 +164,7 @@ async fn rejected_key_gives_no_list_and_catalog_still_opens() {
         (StatusCode::UNAUTHORIZED, echoed)
     }))
     .await;
-    let (_state, app) = app_with(vec![("api", connection("claude", &base))], false);
+    let (_dir, app) = app_with(vec![("api", connection("claude", &base))], false);
     let (status, body) = request(&app, "POST", "/admin/models/refresh", true).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["providers"], json!({}));
@@ -181,25 +179,29 @@ async fn rejected_key_gives_no_list_and_catalog_still_opens() {
 #[tokio::test]
 async fn slow_endpoint_times_out_without_a_list() {
     let base = serve(Router::new().fallback(|| async {
-        tokio::time::sleep(Duration::from_secs(12)).await;
+        // 実際に要求が届いてからクライアントの 8 秒の期限を進める。
+        tokio::time::pause();
+        tokio::time::advance(Duration::from_secs(9)).await;
+        tokio::time::resume();
+        tokio::time::sleep(Duration::from_secs(3)).await;
         axum::Json(json!({"data":[{"id":"too-late"}]}))
     }))
     .await;
-    let (_state, app) = app_with(
+    let (_dir, app) = app_with(
         vec![("api", connection("openai", &format!("{base}/v1")))],
         false,
     );
-    let started = std::time::Instant::now();
+    let started = tokio::time::Instant::now();
     let (status, body) = request(&app, "POST", "/admin/models/refresh", true).await;
     assert_eq!(status, StatusCode::OK);
-    assert!(started.elapsed() < Duration::from_secs(11));
+    assert!((Duration::from_secs(8)..Duration::from_secs(11)).contains(&started.elapsed()));
     assert_eq!(body["providers"], json!({}));
     assert_eq!(body["errors"]["api"], "API endpoint unreachable");
 }
 
 #[tokio::test]
 async fn insecure_remote_base_url_is_not_fetched() {
-    let (_state, app) = app_with(
+    let (_dir, app) = app_with(
         vec![("api", connection("openai", "http://example.com/v1"))],
         false,
     );
@@ -228,7 +230,7 @@ async fn subscription_connections_are_skipped() {
         json!({"driver":"claude","provider":"claude","auth":{"kind":"subscription"}}),
     )
     .unwrap();
-    let (_state, app) = app_with(
+    let (_dir, app) = app_with(
         vec![
             ("cli", cli),
             ("api", connection("openai", &format!("{base}/v1"))),
@@ -242,10 +244,10 @@ async fn subscription_connections_are_skipped() {
 
 #[tokio::test]
 async fn refresh_requires_admin_login_and_csrf() {
-    let (_state, app) = app_with(vec![], true);
+    let (_dir, app) = app_with(vec![], true);
     let (status, _) = request(&app, "POST", "/admin/models/refresh", true).await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
-    let (_state, app) = app_with(vec![], false);
+    let (_dir, app) = app_with(vec![], false);
     let (status, _) = request(&app, "POST", "/admin/models/refresh", false).await;
     assert_eq!(status, StatusCode::FORBIDDEN);
 }
@@ -283,7 +285,7 @@ async fn key_never_reaches_logs() {
         )
     }))
     .await;
-    let (_state, app) = app_with(vec![("api", connection("claude", &base))], false);
+    let (_dir, app) = app_with(vec![("api", connection("claude", &base))], false);
     let _ = request(&app, "POST", "/admin/models/refresh", true).await;
     let _ = request(&app, "GET", "/admin/components/catalog", false).await;
     tokio::time::sleep(Duration::from_millis(300)).await;

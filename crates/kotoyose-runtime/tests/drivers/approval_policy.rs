@@ -1,7 +1,6 @@
 //! preset 方針による承認判断とセッション許可。
 #![cfg(unix)]
-mod common;
-use common::*;
+use super::common::*;
 use futures_util::StreamExt;
 use kotoyose_domain::{
     ApprovalMode, AuthConfig, Surface,

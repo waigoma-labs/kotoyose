@@ -1,12 +1,11 @@
 //! Skill のサイズ上限の設定 API と、上限・バイナリファイルが Sources / Library に及ぶことの検証。
-mod sources_common;
 
+use super::sources_common::*;
 use axum::http::StatusCode;
 use kotoyose_domain::{ConfigV2, SkillContent, SkillLimits};
 use kotoyose_server::{AdminAuthConfig, AppState, build_router};
 use kotoyose_storage::{LibraryKind, StoragePool};
 use serde_json::{Value, json};
-use sources_common::*;
 use std::sync::Arc;
 
 const MIB: usize = 1024 * 1024;

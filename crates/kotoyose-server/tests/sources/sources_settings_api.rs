@@ -1,12 +1,10 @@
 //! GitHub 取得の既定トークン (`settings.sources_github_token`) の管理 API。
+use super::sources_common::*;
 #[allow(dead_code, reason = "shared helpers; this binary uses only some")]
-mod sources_common;
-
 use axum::http::StatusCode;
 use kotoyose_domain::ConfigV2;
 use kotoyose_storage::SecretStore;
 use serde_json::json;
-use sources_common::*;
 
 const PATH: &str = "/admin/settings/sources-github-token";
 

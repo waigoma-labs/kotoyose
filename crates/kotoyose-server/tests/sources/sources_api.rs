@@ -1,7 +1,7 @@
 //! 取り込み元の管理 API (一覧・カタログ・プレビュー・エラー対応) の検証。
 //! ネットワークは使わず、ローカルの一時ディレクトリと 127.0.0.1 のフェイク上流だけを使う。
-mod sources_common;
 
+use super::sources_common::*;
 use axum::{
     Router,
     http::{HeaderMap, StatusCode},
@@ -16,7 +16,6 @@ use kotoyose_sources::{
 };
 use kotoyose_storage::{LibraryKind, SecretStore, StoragePool};
 use serde_json::{Value, json};
-use sources_common::*;
 use std::path::Path;
 
 #[tokio::test]

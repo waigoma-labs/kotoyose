@@ -1,6 +1,5 @@
 #![cfg(unix)]
-mod common;
-use common::*;
+use super::common::*;
 use kotoyose_domain::{AuthConfig, Surface};
 use kotoyose_runtime::{AcpDriver, AgentDriver, RuntimeDispatcher, isolation};
 use std::os::unix::fs::PermissionsExt;

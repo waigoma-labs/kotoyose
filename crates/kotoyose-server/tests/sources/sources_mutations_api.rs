@@ -1,14 +1,13 @@
 //! 取り込み元の変更系 API (インストール・更新・確認・忘却・下書き・宣言・改名追従) の検証。
 //! ネットワークは使わず、ローカルの一時ディレクトリと 127.0.0.1 のフェイク上流だけを使う。
-mod sources_common;
 
+use super::sources_common::*;
 use axum::{Router, http::StatusCode, routing::get};
 use kotoyose_domain::{ConfigV2, McpServer};
 use kotoyose_sources::model::{CheckResult, GithubSpec, SourceSpec, UpdateState};
 use kotoyose_sources::{SourceClient, policy::Endpoints};
 use kotoyose_storage::LibraryKind;
 use serde_json::{Value, json};
-use sources_common::*;
 use std::path::Path;
 
 fn sample_tree(root: &Path) {
