@@ -16,6 +16,51 @@ fn message(role: &str, text: &str) -> ChatMessage {
         content: MessageContent::Text(text.into()),
     }
 }
+
+#[test]
+fn openai_history_preserves_parts_and_legacy_rows_in_order() {
+    let current = message("user", "next");
+    let parts = json!({"role":"user", "content":[
+        {"type":"image_url", "image_url":{"url":"data:image/png;base64,AAAA"}},
+        {"type":"text", "text":"image"}
+    ]});
+    let inherited = [InteractionRecord {
+        status: "completed".into(),
+        metadata: json!({"messages": [parts]}),
+        prompt: "text only".into(),
+        response: Some("seen".into()),
+        ..Default::default()
+    }];
+    let existing = [
+        InteractionRecord {
+            status: "failed".into(),
+            prompt: "omit".into(),
+            ..Default::default()
+        },
+        InteractionRecord {
+            status: "completed".into(),
+            prompt: r#"  [{"role":"user","content":"legacy"}]"#.into(),
+            metadata: json!({"messages": false}),
+            ..Default::default()
+        },
+        InteractionRecord {
+            status: "completed".into(),
+            prompt: "[plain text]".into(),
+            ..Default::default()
+        },
+    ];
+    assert_eq!(
+        openai_messages(&inherited, &existing, &current),
+        [
+            serde_json::from_value(parts).unwrap(),
+            message("assistant", "seen"),
+            message("user", "legacy"),
+            message("user", "[plain text]"),
+            current,
+        ]
+    );
+}
+
 #[test]
 fn history_keys_are_stable_and_scoped() {
     let mut messages = vec![

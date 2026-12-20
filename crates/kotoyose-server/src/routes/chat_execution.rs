@@ -1,29 +1,29 @@
+mod attempt;
+use attempt::Attempt;
+pub(crate) use attempt::{cooldown, record_rejected};
+
 use super::{
-    chat_candidates::{Selection, preflight, preflight_deadline},
+    chat_candidates::Selection,
     chat_context::{ExecutionContext, extract_prompt_text, fallback_conversation},
-    chat_guard::guarded_cancellable_stream,
     chat_headers::{Delivery, EventFrames},
     chat_prepare::{CandidateRef, PreparedCandidate, policy_for_place, prepare_candidate},
     chat_selection::Composition,
-    chat_start::start_candidate,
     chat_turn::{StartFailure, TurnOrigin},
-    chat_window::fill_context_window,
     rewind::Strategy,
-    transcript::{RecordedRoute, record_stream},
+    transcript::{RecordedRoute, Recording, record_stream},
     turns::{Admission, Launched, Selected},
 };
 use crate::{
-    delegation::{Grant, prepend_notices, render_notices},
+    delegation::{prepend_notices, render_notices},
     error::AppError,
-    state::AppState,
 };
 use axum::{http::StatusCode, response::Response};
 use futures_util::StreamExt;
 use kotoyose_domain::{
-    ClientPolicy, TurnEvent, alias_model_ref, policy::authorize_alias, resolve::context_window_for,
+    AuthConfig, ClientPolicy, TurnEvent, alias_model_ref, policy::authorize_alias,
 };
-use kotoyose_runtime::{RuntimeError, TurnStream};
-use kotoyose_storage::{InteractionRecord, SessionDetail};
+use kotoyose_runtime::TurnStream;
+use kotoyose_storage::InteractionRecord;
 use serde_json::json;
 use std::sync::Arc;
 
@@ -55,48 +55,13 @@ struct Candidate {
     cooldown_key: Option<String>,
     /// 残高切れでキー全体を外す鍵。`cooldown_key` と同じときに持つ。
     credits_key: Option<String>,
-    policy: Option<ClientPolicy>,
+    policy: Option<Arc<ClientPolicy>>,
 }
-
-/// キーの上限による失敗。次のキーでやり直せる。
-#[derive(Clone, Copy)]
-enum Limit {
-    /// モデル別の上限 (429)。
-    Rate(Option<u64>),
-    /// 残高切れ (402)。キー全体。
-    Credits(Option<u64>),
-}
-
-impl Limit {
-    fn of_error(error: &RuntimeError) -> Option<Self> {
-        match error {
-            RuntimeError::RateLimited {
-                retry_after_secs, ..
-            } => Some(Self::Rate(*retry_after_secs)),
-            RuntimeError::CreditsExhausted { retry_after_secs } => {
-                Some(Self::Credits(*retry_after_secs))
-            }
-            _ => None,
-        }
-    }
-
-    /// 最初のイベントの Error は retry_after を持たない。
-    fn of_code(code: &str) -> Option<Self> {
-        match code {
-            "rate_limited" => Some(Self::Rate(None)),
-            "credits_exhausted" => Some(Self::Credits(None)),
-            _ => None,
-        }
-    }
-}
-
-/// 残高切れのキーを休ませる既定の秒数。
-const DEFAULT_CREDITS_REST_SECONDS: u64 = 3600;
 
 struct CandidateSession {
     conversation: String,
     cache_key: String,
-    existing: Option<SessionDetail>,
+    existing: Option<Vec<InteractionRecord>>,
 }
 
 impl CandidateSession {
@@ -196,13 +161,13 @@ pub(super) async fn run(
                 execution.handoff_attempt.cleanup().await;
             }
             let Selected {
-                record,
-                cache_key,
+                route,
+                conversation,
+                key,
                 session_event,
                 stream,
-                reference,
-                session_restarted,
             } = result.map_err(|failure| failure.http)?;
+            let record = execution.attached_record(&route, conversation, key, session_event);
             if let Err(error) = super::chat_settings::save_console_settings(
                 &execution.state,
                 execution.policy.as_ref(),
@@ -217,20 +182,11 @@ pub(super) async fn run(
             }
             let id = record.request_id.clone();
             let model = record.model.clone();
-            let route = RecordedRoute {
-                reference,
-                session_restarted,
-                cache_key,
-                provider: record.provider.clone(),
-                model: record.model.clone(),
-                target: record.metadata.get("rewind_target").cloned(),
-            };
             let stream = record_stream(
                 execution.state,
                 stream,
-                record,
-                String::new(),
-                Some(Arc::new(std::sync::OnceLock::from(route))),
+                Recording::Attached(Box::new(record)),
+                Arc::new(std::sync::OnceLock::from(route)),
                 None,
             );
             let stream = Box::pin(async_stream::stream! {
@@ -351,7 +307,7 @@ async fn admit_reserving(
     let alias = (candidates.selection == Selection::Alias).then(|| execution.body.model.clone());
     let mut record = execution.record(
         &execution.body.model,
-        alias.as_deref(),
+        alias.as_deref().map(|name| execution.provider(name)),
         conversation.clone(),
         session_event,
     );
@@ -481,61 +437,52 @@ impl Candidates {
                 let authorized = target.map_or(name.as_str(), |_| execution.body.model.as_str());
                 authorize_alias(policy, authorized, &execution.config)?;
             }
+            let policy = policy.map(Arc::new);
             let alias = &execution.config.aliases[&name];
-            let connection = &execution.config.connections[&alias.connection];
-            // `keys` を持つ接続は、指定されたキーの 1 本、なければ書かれた順の全部。1 本の接続は `None` の 1 件。
-            let keys: Vec<Option<String>> = if connection.auth.has_key_list() {
-                match pinned {
-                    Some(key) => vec![Some(key)],
-                    None => connection
-                        .auth
-                        .key_entries()
-                        .into_iter()
-                        .map(|entry| Some(entry.name))
-                        .collect(),
-                }
-            } else {
-                vec![None]
-            };
-            let (connection_name, model_ref) = match target {
-                Some(target) => (target.connection.clone(), target.canonical_ref.clone()),
-                None => (
-                    alias.connection.clone(),
-                    super::chat_combo::canonical_ref(
-                        &kotoyose_domain::alias_model_ref(&execution.config, alias)
-                            .unwrap_or_else(|| alias.model.clone()),
-                    ),
-                ),
-            };
             let label = target.map_or_else(
-                || {
-                    kotoyose_domain::alias_model_ref(&execution.config, alias)
-                        .unwrap_or_else(|| alias.model.clone())
-                },
+                || alias_model_ref(&execution.config, alias).unwrap_or_else(|| alias.model.clone()),
                 |target| target.model_ref.clone(),
             );
-            let mut ready = Vec::new();
-            for key in keys {
+            let (connection_name, model_ref) = match target {
+                Some(target) => (&target.connection, target.canonical_ref.clone()),
+                None => (&alias.connection, super::chat_combo::canonical_ref(&label)),
+            };
+            let connection = &execution.config.connections[connection_name];
+            // 設定の順で参照を借り、キーごとの設定リストの複製と再検索を避ける。
+            let entries = match &connection.auth {
+                AuthConfig::ApiKey {
+                    keys: Some(keys), ..
+                } => match pinned {
+                    Some(key) => {
+                        let Some(entry) = keys.iter().find(|entry| entry.name == key) else {
+                            self.skipped.push(format!("{label} (key {key}): no value"));
+                            continue;
+                        };
+                        vec![Some(entry)]
+                    }
+                    None => keys.iter().map(Some).collect(),
+                },
+                _ => vec![None],
+            };
+            for entry in entries {
+                let key = entry.map(|entry| entry.name.clone());
                 // combo の候補と複数キーの接続だけが cooldown の鍵を持つ。1 本の alias は今までどおり持たない。
                 let tracked = target.is_some() || key.is_some();
                 let cooldown_key = tracked.then(|| {
                     kotoyose_domain::resolve::key_cooldown_key(
                         &model_ref,
-                        &connection_name,
+                        connection_name,
                         key.as_deref(),
                     )
                 });
                 let credits_key = tracked.then(|| {
-                    kotoyose_domain::resolve::key_wide_cooldown_key(
-                        &connection_name,
-                        key.as_deref(),
-                    )
+                    kotoyose_domain::resolve::key_wide_cooldown_key(connection_name, key.as_deref())
                 });
                 let candidate = Candidate {
                     name: name.clone(),
                     key,
                     label: label.clone(),
-                    more_keys: false,
+                    more_keys: true,
                     cooldown_key,
                     credits_key,
                     policy: policy.clone(),
@@ -548,19 +495,23 @@ impl Candidates {
                     continue;
                 }
                 // 値を解決できないキーを、キーなしで送って 401 にしない。
-                if let Some(key) = &candidate.key
-                    && !key_has_value(execution, &connection_name, key).await
+                if let Some(entry) = entry
+                    && super::admin_provider_auth::resolve_secret(
+                        &execution.state,
+                        entry.secret.as_deref(),
+                        entry.env.as_deref(),
+                    )
+                    .await
+                    .is_none()
                 {
                     self.skipped.push(candidate.reason("no value"));
                     continue;
                 }
-                ready.push(candidate);
+                self.keys.push_back(candidate);
             }
-            let last = ready.len().saturating_sub(1);
-            for (index, candidate) in ready.iter_mut().enumerate() {
-                candidate.more_keys = index < last;
+            if let Some(last) = self.keys.back_mut() {
+                last.more_keys = false;
             }
-            self.keys.extend(ready);
         }
     }
 
@@ -571,6 +522,9 @@ impl Candidates {
         cooldown_key: &Option<String>,
         credits_key: &Option<String>,
     ) -> Option<chrono::DateTime<chrono::Utc>> {
+        if cooldown_key.is_none() && credits_key.is_none() {
+            return None;
+        }
         let states = execution.state.pool_state.read().await;
         let now = chrono::Utc::now();
         [cooldown_key, credits_key]
@@ -604,9 +558,9 @@ impl Candidates {
                         .unwrap_or_else(|| execution.conversation());
                     let mut session = execution.session(&conversation, Some(&candidate)).await?;
                     if let Some(id) = self.admitted_interaction
-                        && let Some(detail) = &mut session.existing
+                        && let Some(rows) = &mut session.existing
                     {
-                        detail.interactions.retain(|row| row.id != id);
+                        rows.retain(|row| row.id != id);
                     }
                     let prepared = candidate
                         .prepare(execution, &session, Strategy::PreferNative)
@@ -663,33 +617,19 @@ impl Candidates {
                     }
                     execution.handoff_attempt.commit();
                     let session_event = session.event();
-                    let mut record = execution.record(
-                        &candidate.name,
-                        Some(&candidate.name),
-                        session.conversation,
-                        session_event,
-                    );
                     let alias = &execution.config.aliases[&candidate.name];
-                    if let Some(key) = &candidate.key {
-                        record.metadata[kotoyose_storage::meta::KEY_NAME] = json!(key);
-                    }
-                    // どの接続で動いたか (引き継ぎの判定に使う)。承諾を使った引き継ぎには印を残す。
-                    let connection = &execution.config.connections[&alias.connection];
-                    record.metadata["run_connection"] = json!({
-                        "connection": alias.connection,
-                        "provider": kotoyose_domain::SourceRun::of(connection).provider,
-                        "data_policy": connection.data_policy,
-                    });
-                    if execution.body.handoff.is_some()
-                        && super::handoff::consent_of(execution.body.selection.as_ref())
-                    {
-                        record.metadata["training_handoff_consent"] = json!(true);
-                    }
-                    record.metadata["rewind_target"] = json!({
-                        "driver":execution.config.connections[&alias.connection].driver,
-                        "model":alias.model,
-                        "cwd":cwd,
-                    });
+                    let route = RecordedRoute {
+                        reference,
+                        session_restarted,
+                        cache_key: session.cache_key,
+                        provider: execution.provider(&candidate.name),
+                        model: candidate.name.clone(),
+                        target: json!({
+                            "driver": execution.config.connections[&alias.connection].driver,
+                            "model": alias.model,
+                            "cwd": cwd,
+                        }),
+                    };
                     // 実行する候補が決まった時点で 1 回だけ知らせる。以降の購読と付け直しでも同じ位置で再生される。
                     let stream: TurnStream = if execution.policy.is_none() {
                         Box::pin(
@@ -702,10 +642,9 @@ impl Candidates {
                         stream
                     };
                     return Ok(Selected {
-                        reference,
-                        session_restarted,
-                        record,
-                        cache_key: session.cache_key,
+                        route,
+                        conversation: session.conversation,
+                        key: candidate.key,
                         session_event,
                         stream,
                     });
@@ -746,33 +685,6 @@ impl Candidates {
     }
 }
 
-/// 候補が選ばれずに終わったとき、その候補向けの grant を失効させる。
-struct UnusedGrant(Option<(Arc<AppState>, Arc<Grant>)>);
-
-impl UnusedGrant {
-    fn keep(mut self) {
-        self.0 = None;
-    }
-}
-
-impl Drop for UnusedGrant {
-    fn drop(&mut self) {
-        if let Some((state, grant)) = self.0.take() {
-            state.delegation.revoke(&grant.token);
-        }
-    }
-}
-
-enum Attempt {
-    Carry,
-    /// 次の候補 (または同じ alias の次のキー) でやり直す。`by_key` はキーの上限が理由のとき。
-    Retry {
-        failure: CandidateFailure,
-        by_key: bool,
-    },
-    Selected(TurnStream),
-}
-
 impl Candidate {
     async fn prepare(
         &self,
@@ -788,218 +700,13 @@ impl Candidate {
             },
             &session.conversation,
             &session.cache_key,
-            session.existing.as_ref(),
-            self.policy.as_ref(),
+            session.existing.as_deref().unwrap_or_default(),
+            self.policy.as_deref(),
             strategy,
         )
         .await
     }
 
-    async fn try_start(
-        &self,
-        execution: &ExecutionContext,
-        mut prepared: PreparedCandidate,
-        selection: Selection,
-        cancel: Option<tokio::sync::watch::Receiver<bool>>,
-    ) -> Result<Attempt, CandidateFailure> {
-        let native_rewind = prepared.request.fork_from.is_some()
-            || (execution.body.rewind.is_some()
-                && prepared.rewind_history == super::chat_prepare::RewindHistory::Included);
-        let state = &execution.state;
-        let timeout = std::time::Duration::from_secs(prepared.request.timeout_seconds);
-        let secrets = std::mem::take(&mut prepared.output_secrets);
-        // 札は起動に失敗すれば drop で失効し、成功すれば出力ストリームと一緒に生きる。
-        let bridge_lease = prepared.bridge_lease.take();
-        // 起動に失敗した (または別の候補へ移る) 候補の grant は、親 turn を待たずに失効させる。
-        let unused_grant = UnusedGrant(prepared.grant.clone().map(|grant| (state.clone(), grant)));
-        let cooldown_seconds = execution
-            .combo
-            .as_ref()
-            .map_or(30, |run| run.cooldown_seconds);
-        let connection = execution.config.aliases[&self.name].connection.clone();
-        let mut stream = match start_candidate(execution, &self.name, prepared).await {
-            Ok(stream) => {
-                let alias = &execution.config.aliases[&self.name];
-                let window = context_window_for(&execution.config, &alias.connection, &alias.model);
-                let stream = fill_context_window(
-                    guarded_cancellable_stream(stream, secrets, cancel),
-                    window,
-                );
-                let state = state.clone();
-                let connection = connection.clone();
-                let key = self.key.clone();
-                Box::pin(stream.then(move |event| {
-                    let state = state.clone();
-                    let connection = connection.clone();
-                    let key = key.clone();
-                    async move {
-                        match (&event, &key) {
-                            (TurnEvent::Error { code, .. }, _)
-                                if code == "authentication_failed" =>
-                            {
-                                record_rejected(&state, &connection, key.as_deref()).await;
-                            }
-                            // 複数キーの接続は、成功したキーの拒否の印だけを消す。接続単位の状態には触れない。
-                            (TurnEvent::Done { .. }, Some(key)) => {
-                                crate::key_usage::set_status(
-                                    &state,
-                                    &connection,
-                                    key,
-                                    crate::key_usage::KeyStatus::Ok,
-                                )
-                                .await;
-                            }
-                            (TurnEvent::Done { .. }, None) => {
-                                let cleared = state
-                                    .auth_failures
-                                    .write()
-                                    .await
-                                    .remove(&connection)
-                                    .is_some();
-                                if cleared {
-                                    state.provider_cache.write().await.invalidate(&connection);
-                                }
-                            }
-                            _ => {}
-                        }
-                        event
-                    }
-                })) as TurnStream
-            }
-            Err(error) => {
-                if matches!(error, RuntimeError::AuthenticationFailed) {
-                    self.record_rejected(state, &connection).await;
-                }
-                // 404 / 410 は model 側の問題。選択肢から外すため記録する (次の候補への retry は従来どおり)。
-                if let RuntimeError::ModelUnavailable { status, reason } = &error
-                    && let Some(model_ref) = candidate_model_ref(execution, &self.name)
-                {
-                    state
-                        .model_listing
-                        .unavailable
-                        .mark(&model_ref, *status, reason.clone());
-                    crate::model_unavailable::apply(state).await;
-                }
-                let message = kotoyose_runtime::redact::redact(&error.to_string(), &secrets);
-                if native_rewind && !matches!(error, RuntimeError::Cancelled) {
-                    tracing::warn!(%message, "native rewind start failed; carrying kept turns");
-                    return Ok(Attempt::Carry);
-                }
-                let status = match error {
-                    RuntimeError::ChildUnavailable(_) => StatusCode::SERVICE_UNAVAILABLE,
-                    _ => StatusCode::BAD_GATEWAY,
-                };
-                let failure = CandidateFailure {
-                    http: AppError::new(status, &message),
-                    event: Some(Box::new(error.event_with_message(message.clone()))),
-                };
-                let limit = Limit::of_error(&error);
-                if let Some(limit) = limit {
-                    self.rest(state, limit, &message, cooldown_seconds).await;
-                }
-                // combo は、やり直せる失敗なら次の候補へ。キーが残っていれば、alias でも上限のときだけ次のキーへ。
-                let by_key = limit.is_some() && self.more_keys;
-                if (selection == Selection::Pool && retryable_start_error(&error)) || by_key {
-                    return Ok(Attempt::Retry { failure, by_key });
-                }
-                return Err(failure);
-            }
-        };
-        let (buffered, first) =
-            preflight(&mut stream, preflight_deadline(timeout), selection).await?;
-        if native_rewind
-            && buffered
-                .iter()
-                .all(|event| matches!(event, TurnEvent::Usage { .. }))
-            && match &first {
-                None => true,
-                Some(TurnEvent::Error { code, .. }) => code != crate::turns::CANCELLED_CODE,
-                _ => false,
-            }
-        {
-            let message = match &first {
-                Some(TurnEvent::Error { message, .. }) => message.as_str(),
-                _ => "stream ended before output",
-            };
-            tracing::warn!(%message, "native rewind start failed; carrying kept turns");
-            return Ok(Attempt::Carry);
-        }
-        if let Some(TurnEvent::Error {
-            message,
-            retryable: true,
-            code,
-        }) = &first
-            && !matches!(
-                code.as_str(),
-                "capacity_exhausted" | "child_unavailable" | "authentication_failed"
-            )
-        {
-            let limit = Limit::of_code(code);
-            if let Some(limit) = limit {
-                // 最初のイベントの Error は retry_after を持たないので、combo の cooldown_seconds を使う。
-                self.rest(state, limit, message, cooldown_seconds).await;
-            }
-            let by_key = limit.is_some() && self.more_keys;
-            if selection == Selection::Pool || by_key {
-                return Ok(Attempt::Retry {
-                    failure: CandidateFailure {
-                        http: AppError::new(StatusCode::SERVICE_UNAVAILABLE, message),
-                        event: first.map(Box::new),
-                    },
-                    by_key,
-                });
-            }
-        }
-        if first.is_none() || matches!(&first, Some(TurnEvent::Error { .. })) {
-            execution.handoff_attempt.cleanup().await;
-        }
-        if let Some(key) = &self.cooldown_key {
-            state
-                .pool_state
-                .write()
-                .await
-                .entry(key.clone())
-                .or_default()
-                .last_used = Some(chrono::Utc::now());
-        }
-        unused_grant.keep();
-        let selected = futures_util::stream::iter(buffered.into_iter().chain(first)).chain(stream);
-        Ok(Attempt::Selected(Box::pin(async_stream::stream! {
-            let _lease = bridge_lease;
-            futures_util::pin_mut!(selected);
-            while let Some(event) = selected.next().await {
-                yield event;
-            }
-        })))
-    }
-}
-
-/// キーの値 (Secret の中身か環境変数) が解決できるか。
-async fn key_has_value(execution: &ExecutionContext, connection: &str, key: &str) -> bool {
-    let Some(entry) = execution
-        .config
-        .connections
-        .get(connection)
-        .and_then(|connection| {
-            connection
-                .auth
-                .key_entries()
-                .into_iter()
-                .find(|entry| entry.name == key)
-        })
-    else {
-        return false;
-    };
-    super::admin_provider_auth::resolve_secret(
-        &execution.state,
-        entry.secret.as_deref(),
-        entry.env.as_deref(),
-    )
-    .await
-    .is_some()
-}
-
-impl Candidate {
     fn reason(&self, what: &str) -> String {
         let key = self
             .key
@@ -1011,47 +718,6 @@ impl Candidate {
 
     fn resting_reason(&self, until: chrono::DateTime<chrono::Utc>) -> String {
         self.reason(&format!("cooling down until {}", until.to_rfc3339()))
-    }
-
-    /// 認証の失敗を記録する。`keys` を持つ接続は、そのキーの状態だけを更新する。
-    async fn record_rejected(&self, state: &AppState, connection: &str) {
-        record_rejected(state, connection, self.key.as_deref()).await;
-    }
-
-    /// キーの上限に当たった候補を休ませる。429 はモデル別、402 はキー全体の鍵。
-    async fn rest(&self, state: &AppState, limit: Limit, message: &str, default_seconds: u64) {
-        let (key, seconds) = match limit {
-            Limit::Rate(after) => (&self.cooldown_key, after.unwrap_or(default_seconds)),
-            Limit::Credits(after) => (
-                &self.credits_key,
-                after.unwrap_or(DEFAULT_CREDITS_REST_SECONDS),
-            ),
-        };
-        if let Some(key) = key {
-            cooldown(state, key, message, seconds).await;
-        }
-    }
-}
-
-/// 認証の失敗の記録先。`keys` を持つ接続はキー単位、1 本の接続は接続単位 (`auth_failures`)。
-pub(crate) async fn record_rejected(state: &AppState, connection: &str, key: Option<&str>) {
-    match key {
-        Some(key) => {
-            crate::key_usage::set_status(
-                state,
-                connection,
-                key,
-                crate::key_usage::KeyStatus::Rejected,
-            )
-            .await;
-        }
-        None => {
-            state
-                .auth_failures
-                .write()
-                .await
-                .insert(connection.to_owned(), std::time::Instant::now());
-        }
     }
 }
 
@@ -1076,12 +742,12 @@ impl ExecutionContext {
         let existing = self
             .state
             .sessions
-            .get_session_detail(conversation, None, None, Some(&self.owner))
+            .session_history(conversation, None, None, &[Some(&self.owner)])
             .await?;
         Ok(CandidateSession {
             conversation: conversation.into(),
             cache_key,
-            existing,
+            existing: (!existing.is_empty()).then_some(existing),
         })
     }
 
@@ -1136,20 +802,52 @@ impl ExecutionContext {
         metadata
     }
 
+    fn provider(&self, alias: &str) -> String {
+        let connection = &self.config.connections[&self.config.aliases[alias].connection];
+        connection
+            .provider
+            .clone()
+            .unwrap_or_else(|| format!("{:?}", connection.driver).to_lowercase())
+    }
+
+    // detached は候補選択の前に保存済み。本文と添付を含む記録をここで作るのは attached だけ。
+    fn attached_record(
+        &self,
+        route: &RecordedRoute,
+        conversation: String,
+        key: Option<String>,
+        session_event: &str,
+    ) -> InteractionRecord {
+        let mut record = self.record(
+            &route.model,
+            Some(route.provider.clone()),
+            conversation,
+            session_event,
+        );
+        if let Some(key) = key {
+            record.metadata[kotoyose_storage::meta::KEY_NAME] = serde_json::Value::String(key);
+        }
+        let alias = &self.config.aliases[&route.model];
+        let connection = &self.config.connections[&alias.connection];
+        record.metadata["run_connection"] = json!({
+            "connection": alias.connection,
+            "provider": kotoyose_domain::SourceRun::of(connection).provider,
+            "data_policy": connection.data_policy,
+        });
+        if self.body.handoff.is_some() && super::handoff::consent_of(self.body.selection.as_ref()) {
+            record.metadata["training_handoff_consent"] = json!(true);
+        }
+        record.metadata["rewind_target"] = route.target.clone();
+        record
+    }
+
     fn record(
         &self,
         model: &str,
-        alias: Option<&str>,
+        provider: Option<String>,
         conversation: String,
         session_event: &str,
     ) -> InteractionRecord {
-        let provider = alias.map(|name| {
-            let connection = &self.config.connections[&self.config.aliases[name].connection];
-            connection
-                .provider
-                .clone()
-                .unwrap_or_else(|| format!("{:?}", connection.driver).to_lowercase())
-        });
         InteractionRecord {
             received_at: self.received_at,
             conversation_key: Some(conversation),
@@ -1174,39 +872,4 @@ fn candidate_model_ref(execution: &ExecutionContext, alias: &str) -> Option<Stri
             .canonical()
             .to_string(),
     )
-}
-
-fn retryable_start_error(error: &RuntimeError) -> bool {
-    !matches!(
-        error,
-        RuntimeError::AuthenticationFailed
-            | RuntimeError::CapacityExhausted
-            | RuntimeError::ChildUnavailable(_)
-            | RuntimeError::Cancelled
-    )
-}
-
-pub(crate) async fn cooldown(state: &AppState, key: &str, message: &str, seconds: u64) {
-    let mut states = state.pool_state.write().await;
-    // 期限切れの cooldown は外し、1 日以上使われていない候補の行は捨てる。
-    let now = chrono::Utc::now();
-    for entry in states.values_mut() {
-        if entry.cooldown_until.is_some_and(|until| until <= now) {
-            entry.cooldown_until = None;
-            entry.last_error = None;
-        }
-    }
-    states.retain(|_, entry| {
-        entry.cooldown_until.is_some()
-            || entry
-                .last_used
-                .is_some_and(|used| now - used < chrono::Duration::days(1))
-    });
-    let entry = states.entry(key.into()).or_default();
-    entry.cooldown_until = Some(
-        chrono::Duration::try_seconds(i64::try_from(seconds).unwrap_or(i64::MAX))
-            .and_then(|duration| chrono::Utc::now().checked_add_signed(duration))
-            .unwrap_or(chrono::DateTime::<chrono::Utc>::MAX_UTC),
-    );
-    entry.last_error = Some(message.into());
 }

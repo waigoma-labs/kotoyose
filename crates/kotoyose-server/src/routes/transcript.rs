@@ -33,18 +33,6 @@ enum Outcome {
     Failed(String, chrono::DateTime<chrono::Utc>),
 }
 
-async fn flush(
-    sessions: &SessionRepository,
-    id: i64,
-    events: &mut Vec<InteractionEventRow>,
-) -> Result<(), StorageError> {
-    for mut event in events.drain(..) {
-        event.interaction_id = id;
-        sessions.append_event(event).await?;
-    }
-    Ok(())
-}
-
 async fn write_events(
     sessions: &SessionRepository,
     id: i64,
@@ -61,15 +49,15 @@ async fn write_events(
                 }
                 events.push(event);
                 if events.len() == FLUSH_EVENT_COUNT {
-                    flush(sessions, id, &mut events).await?;
+                    sessions.append_events(id, &mut events).await?;
                 }
             }
             Some(Write::Finish(outcome)) => {
-                flush(sessions, id, &mut events).await?;
+                sessions.append_events(id, &mut events).await?;
                 return Ok(outcome);
             }
             None => {
-                flush(sessions, id, &mut events).await?;
+                sessions.append_events(id, &mut events).await?;
                 return Ok(Outcome::Failed(CANCELLED.into(), chrono::Utc::now()));
             }
         }
@@ -78,7 +66,7 @@ async fn write_events(
             tokio::select! {
                 biased;
                 _ = tokio::time::sleep_until(deadline) => {
-                    flush(sessions, id, &mut events).await?;
+                    sessions.append_events(id, &mut events).await?;
                 }
                 message = queue.recv() => {
                     next = message;
@@ -95,64 +83,73 @@ pub(super) struct RecordedRoute {
     /// 保存済みセッションを再開できず、再開なしでやり直した turn。
     pub session_restarted: kotoyose_runtime::SessionRestarted,
     pub cache_key: String,
-    pub provider: Option<String>,
+    pub provider: String,
     pub model: String,
-    pub target: Option<serde_json::Value>,
+    pub target: serde_json::Value,
+}
+
+impl RecordedRoute {
+    async fn save(&self, sessions: &SessionRepository, id: i64) -> Result<(), StorageError> {
+        sessions
+            .record_route_with_target(id, &self.provider, &self.model, Some(&self.target))
+            .await?;
+        Ok(())
+    }
+}
+
+/// attached は最初のイベントで保存する。detached の行は turn の開始時に確保済み。
+pub(super) enum Recording {
+    Attached(Box<InteractionRecord>),
+    Detached { id: i64, owner: Option<String> },
 }
 
 async fn persist(
     state: &AppState,
-    record: InteractionRecord,
-    cache_key: String,
-    resolved: Option<Arc<OnceLock<RecordedRoute>>>,
+    recording: Recording,
+    resolved: Arc<OnceLock<RecordedRoute>>,
     mut queue: mpsc::UnboundedReceiver<Write>,
 ) -> Result<Option<TurnMetrics>, StorageError> {
     let first = queue.recv().await;
-    let id = match record.id {
-        0 => state.sessions.record_received(record.clone()).await?,
-        id => id,
+    let (id, detached) = match recording {
+        Recording::Attached(record) => (state.sessions.record_received(*record).await?, false),
+        Recording::Detached { id, .. } => (id, true),
     };
     let result = async {
-        let route = resolved.as_deref().and_then(OnceLock::get);
-        let (cache_key, provider, model) = match route {
-            Some(route) => {
-                if let Some(provider) = &route.provider
-                    && (record.provider.as_ref() != Some(provider)
-                        || record.model != route.model
-                        || route.target.is_some())
-                {
-                    state
-                        .sessions
-                        .record_route_with_target(id, provider, &route.model, route.target.as_ref())
-                        .await?;
-                }
-                (
-                    route.cache_key.clone(),
-                    route.provider.clone(),
-                    route.model.clone(),
-                )
-            }
-            None => (cache_key, record.provider, record.model),
-        };
-        let metrics = match write_events(&state.sessions, id, queue, first).await? {
+        let initial = resolved.get();
+        if detached && let Some(route) = initial {
+            route.save(&state.sessions, id).await?;
+        }
+        let outcome = write_events(&state.sessions, id, queue, first).await?;
+        // 子からの進捗が候補の決定より先に届くことがある。
+        let route = resolved.get();
+        if detached
+            && initial.is_none()
+            && let Some(route) = route
+        {
+            route.save(&state.sessions, id).await?;
+        }
+        let metrics = match outcome {
             Outcome::Completed {
                 text,
                 tokens,
                 runtime_session_id,
             } => {
-                if let (Some(runtime), Some(provider)) = (&runtime_session_id, provider) {
+                if let (Some(runtime), Some(route)) = (&runtime_session_id, route) {
                     state
                         .sessions
                         .upsert_session(SessionRecord {
-                            conversation_key: cache_key.clone(),
+                            conversation_key: route.cache_key.clone(),
                             claude_session_id: runtime.clone(),
                             runtime_session_id: Some(runtime.clone()),
-                            provider,
-                            model,
+                            provider: route.provider.clone(),
+                            model: route.model.clone(),
                             metadata: json!({}),
                         })
                         .await?;
-                    state.runtime.sessions.insert(cache_key, runtime.clone());
+                    state
+                        .runtime
+                        .sessions
+                        .insert(route.cache_key.clone(), runtime.clone());
                 }
                 state
                     .sessions
@@ -222,12 +219,14 @@ impl Drop for ApprovalOwners {
 pub(super) fn record_stream(
     state: Arc<AppState>,
     stream: TurnStream,
-    record: InteractionRecord,
-    cache_key: String,
-    resolved: Option<Arc<OnceLock<RecordedRoute>>>,
+    recording: Recording,
+    resolved: Arc<OnceLock<RecordedRoute>>,
     live: Option<Arc<crate::turns::LiveTurn>>,
 ) -> TurnStream {
-    let owner = record.api_key_name.clone();
+    let owner = match &recording {
+        Recording::Attached(record) => record.api_key_name.clone(),
+        Recording::Detached { owner, .. } => owner.clone(),
+    };
     // 委譲の進捗など、実行系の外から注入されたイベント。同じ seq で保存して流す。
     // ストリームが最初に poll される前の注入も取りこぼさないよう、ここで結び付ける。
     let (inject, mut injected) = mpsc::unbounded_channel();
@@ -239,7 +238,7 @@ pub(super) fn record_stream(
     let writer_live = live.clone();
     // 受信側が順序と最終状態を管理する。body の破棄時は送信側が閉じ、残りを保存する。
     let mut writer = tokio::spawn(async move {
-        match persist(&writer_state, record, cache_key, resolved, queue).await {
+        match persist(&writer_state, recording, resolved, queue).await {
             Ok(metrics) => {
                 if let (Some(turn), Some(metrics)) = (writer_live, metrics) {
                     let _ = turn.metrics.set(metrics);
@@ -352,19 +351,16 @@ mod tests {
             crate::AdminAuthConfig::new("admin", None),
             None,
         );
-        let mut record = InteractionRecord::default();
-        record.id = state
+        let id = state
             .sessions
-            .record_received(record.clone())
+            .record_received(InteractionRecord::default())
             .await
             .unwrap();
-        let id = record.id;
         let mut stream = record_stream(
             state.clone(),
             Box::pin(futures_util::stream::empty()),
-            record,
-            String::new(),
-            None,
+            Recording::Detached { id, owner: None },
+            Arc::default(),
             None,
         );
         assert!(
@@ -373,6 +369,66 @@ mod tests {
         let row = state.sessions.find_by_id(id).await.unwrap().unwrap();
         assert_eq!(row.status, "failed");
         assert_eq!(row.error_message.as_deref(), Some(INCOMPLETE));
+    }
+
+    #[tokio::test]
+    async fn route_resolved_after_injected_progress_is_stored_on_completion() {
+        let state = AppState::new(
+            Default::default(),
+            None,
+            StoragePool::memory(),
+            crate::AdminAuthConfig::new("admin", None),
+            None,
+        );
+        let id = state
+            .sessions
+            .record_received(InteractionRecord::default())
+            .await
+            .unwrap();
+        let resolved = Arc::new(OnceLock::new());
+        let (send, queue) = mpsc::unbounded_channel();
+        let mut writer = Box::pin(persist(
+            &state,
+            Recording::Detached { id, owner: None },
+            resolved.clone(),
+            queue,
+        ));
+        send.send(Write::Event(InteractionEventRow {
+            id: 0,
+            interaction_id: id,
+            seq: 0,
+            ts: chrono::Utc::now(),
+            kind: "subagent_progress".into(),
+            tool_name: None,
+            summary: None,
+            payload: None,
+        }))
+        .unwrap();
+        assert!(futures_util::poll!(&mut writer).is_pending());
+        assert!(
+            resolved
+                .set(RecordedRoute {
+                    reference: Default::default(),
+                    session_restarted: Default::default(),
+                    cache_key: "parent".into(),
+                    provider: "codex".into(),
+                    model: "chosen".into(),
+                    target: json!({"driver": "codex"}),
+                })
+                .is_ok()
+        );
+        send.send(Write::Finish(Outcome::Completed {
+            text: "ok".into(),
+            tokens: (None, None),
+            runtime_session_id: Some("runtime".into()),
+        }))
+        .unwrap();
+        writer.await.unwrap();
+        let row = state.sessions.find_by_id(id).await.unwrap().unwrap();
+        assert_eq!(row.model, "chosen");
+        assert_eq!(row.metadata["rewind_target"]["driver"], "codex");
+        assert_eq!(row.runtime_session_id.as_deref(), Some("runtime"));
+        assert_eq!(state.sessions.list_events(id).await.unwrap().len(), 1);
     }
 
     #[tokio::test]
@@ -434,14 +490,15 @@ mod tests {
         Arc<crate::turns::LiveTurn>,
         mpsc::UnboundedSender<TurnEvent>,
     ) {
-        let mut record = InteractionRecord::default();
-        record.api_key_name = owner.map(str::to_owned);
-        record.id = state
-            .sessions
-            .record_received(record.clone())
-            .await
-            .unwrap();
-        let id = record.id;
+        let record = InteractionRecord {
+            api_key_name: owner.map(str::to_owned),
+            ..Default::default()
+        };
+        let id = state.sessions.record_received(record).await.unwrap();
+        let recording = Recording::Detached {
+            id,
+            owner: owner.map(str::to_owned),
+        };
         let (feed, source) = mpsc::unbounded_channel::<TurnEvent>();
         let lease = state.turns.reserve("admin", "parent").unwrap();
         let meta = crate::turns::TurnMeta {
@@ -465,7 +522,7 @@ mod tests {
                         yield event;
                     }
                 });
-                record_stream(state, stream, record, String::new(), None, Some(live))
+                record_stream(state, stream, recording, Arc::default(), Some(live))
             }
         });
         // build は生成した task で走るので、記録側の結び付けを待つ。

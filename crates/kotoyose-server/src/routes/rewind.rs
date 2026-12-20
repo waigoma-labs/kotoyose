@@ -4,7 +4,7 @@ use crate::error::AppError;
 use axum::http::StatusCode;
 use kotoyose_domain::{Driver, Placement};
 use kotoyose_protocol::rewind::ForkFrom;
-use kotoyose_storage::{ForkKind, ForkMode, HandoffRecord, InteractionRecord, SessionDetail};
+use kotoyose_storage::{ForkKind, ForkMode, HandoffRecord, InteractionRecord};
 
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum Plan {
@@ -197,7 +197,7 @@ pub(super) async fn prepare(
     name: &str,
     key: &str,
     cwd: Option<&str>,
-    existing: Option<&SessionDetail>,
+    existing: &[InteractionRecord],
     strategy: Strategy,
 ) -> Result<Prepared, AppError> {
     if execution.owner != crate::ADMIN_OWNER || execution.policy.is_some() {
@@ -241,8 +241,8 @@ pub(super) async fn prepare(
                 && record.place == alias.place.name();
             if compatible
                 && let Some(session_id) = existing
-                    .into_iter()
-                    .flat_map(|detail| detail.interactions.iter().rev())
+                    .iter()
+                    .rev()
                     .filter(|row| {
                         row.model == name
                             && row.status == "completed"
@@ -436,7 +436,7 @@ async fn fork_import(
     name: &str,
     key: &str,
     cwd: Option<&str>,
-    existing: Option<&SessionDetail>,
+    existing: &[InteractionRecord],
     stored: Option<&HandoffRecord>,
     request: &serde_json::Value,
 ) -> Result<Option<Prepared>, AppError> {

@@ -3,7 +3,7 @@ use crate::{error::AppError, state::AppState};
 use axum::http::StatusCode;
 use kotoyose_domain::{Alias, ConfigV2, Connection, DomainError, Driver, Placement, SourceRun};
 use kotoyose_protocol::handoff::{self, FILE_LIMIT};
-use kotoyose_storage::{ForkKind, ForkMode, HandoffRecord, InteractionRecord, SessionDetail};
+use kotoyose_storage::{ForkKind, ForkMode, HandoffRecord, InteractionRecord};
 use std::collections::HashSet;
 
 const TAIL_LIMIT: usize = 48 * 1024;
@@ -150,19 +150,18 @@ pub(super) async fn chain_from(
             break;
         }
         owner = record.source_owner;
-        let Some(detail) = state
+        let rows = state
             .sessions
-            .get_session_detail(
+            .session_history(
                 &key,
                 record.source_runtime_session_id.as_deref(),
                 record.source_provider.as_deref(),
-                owner.as_deref(),
+                &[owner.as_deref()],
             )
-            .await?
-        else {
+            .await?;
+        if rows.is_empty() {
             break;
-        };
-        let rows = detail.interactions;
+        }
         groups.push((rows, record.cut_before));
     }
     Ok(History {
@@ -536,7 +535,7 @@ pub(super) async fn prepare(
     name: &str,
     key: &str,
     cwd: Option<&str>,
-    existing: Option<&SessionDetail>,
+    existing: &[InteractionRecord],
     stored: Option<HandoffRecord>,
 ) -> Result<Option<String>, AppError> {
     let Some(request) = &execution.body.handoff else {
@@ -569,16 +568,14 @@ pub(super) async fn prepare(
 pub(super) fn check_new(
     execution: &ExecutionContext,
     key: &str,
-    existing: Option<&SessionDetail>,
+    existing: &[InteractionRecord],
     stored: Option<&HandoffRecord>,
     source: &str,
     kind: ForkKind,
 ) -> Result<(), AppError> {
     let generation = execution.handoff_attempt.generation();
     let retry = stored.is_some_and(|record| generation == Some(record.created_at));
-    if (!retry
-        && ((kind == ForkKind::Rewind && stored.is_some())
-            || existing.is_some_and(|detail| !detail.interactions.is_empty())))
+    if (!retry && ((kind == ForkKind::Rewind && stored.is_some()) || !existing.is_empty()))
         || key == source
     {
         return Err(AppError::new(

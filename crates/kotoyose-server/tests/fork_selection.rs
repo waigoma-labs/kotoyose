@@ -792,7 +792,14 @@ async fn attached_turn_metrics_include_wait_for_first_output() {
 async fn admin_stats_weights_hourly_durations_by_turn_count() {
     let (state, _, app) = setup();
     let now = chrono::Utc::now();
-    for (hours_ago, duration) in [(0, Some(100)), (2, Some(200)), (2, Some(600)), (2, None)] {
+    for (hours_ago, duration) in [
+        (0, Some(100)),
+        (2, Some(200)),
+        (2, Some(600)),
+        (2, None),
+        (30, Some(700)),
+        (180, Some(1000)),
+    ] {
         let id = state
             .sessions
             .record_received(kotoyose_storage::InteractionRecord {
@@ -813,7 +820,9 @@ async fn admin_stats_weights_hourly_durations_by_turn_count() {
     let (status, stats) = send(&app, request("GET", "/admin/stats", Value::Null, None)).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(stats["past_24h"]["avg_duration_ms"], 300);
-    assert_eq!(stats["past_7d"]["avg_duration_ms"], 300);
+    assert_eq!(stats["past_7d"]["avg_duration_ms"], 400);
+    assert_eq!(stats["past_24h"]["total_requests"], 4);
+    assert_eq!(stats["past_7d"]["total_requests"], 5);
 }
 
 #[tokio::test]

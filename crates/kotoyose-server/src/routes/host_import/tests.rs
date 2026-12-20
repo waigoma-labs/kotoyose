@@ -1262,3 +1262,95 @@ async fn a_composer_deferred_on_its_status_does_not_use_a_page_slot() {
             .is_some()
     );
 }
+
+#[tokio::test]
+async fn import_batches_preserve_duplicate_priority_and_backfill_within_the_batch() {
+    use kotoyose_storage::{ImportedTurn, SessionImport, StoragePool};
+    let mut pools = vec![StoragePool::memory()];
+    if let Ok(url) = std::env::var("KOTOYOSE_TEST_DATABASE_URL") {
+        pools.push(StoragePool::connect(Some(&url)).await.unwrap());
+    }
+    for pool in pools {
+        let state = AppState::new(
+            Default::default(),
+            None,
+            pool,
+            AdminAuthConfig::new("admin", None),
+            None,
+        );
+        let legacy = format!("import-test-{}", uuid::Uuid::new_v4());
+        let key = format!("host:codex:{legacy}");
+        let stamp = chrono::DateTime::from_timestamp(1_700_000_000, 0).unwrap();
+        let row = |index: usize, tool: bool| SessionImport {
+            key: key.clone(),
+            legacy: true,
+            turn: ImportedTurn {
+                session_id: legacy.clone(),
+                source_kind: "codex".into(),
+                launcher: tool.then(|| "codex_exec".to_owned()),
+                turn_index: index,
+                received_at: stamp + chrono::Duration::seconds(index as i64),
+                completed_at: stamp + chrono::Duration::seconds(index as i64 + 1),
+                prompt: format!("質問 {index}"),
+                response: "回答".into(),
+                model: "model".into(),
+                is_subagent: false,
+                session_title: None,
+                tokens_in: Some(3),
+                tokens_out: Some(5),
+            },
+        };
+        let mut old = row(2, false);
+        old.key.clone_from(&legacy);
+        state
+            .sessions
+            .record_imports("import", vec![old])
+            .await
+            .unwrap();
+        let mut writer = super::ImportWriter::new(&state, None);
+        writer.push(row(0, false), false).await.unwrap();
+        writer.push(row(0, true), false).await.unwrap();
+        for i in 1..70 {
+            writer.push(row(i, true), false).await.unwrap();
+        }
+        writer.push(row(0, true), false).await.unwrap();
+        writer.flush().await.unwrap();
+        assert_eq!(writer.counts.imported, 69);
+        assert_eq!(writer.counts.duplicates, 3);
+        let detail = state
+            .sessions
+            .get_session_detail(&key, None, None, None)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(detail.interactions.len(), 69);
+        let first = &detail.interactions[0];
+        assert_eq!(first.prompt, "質問 0");
+        assert_eq!(first.prompt_chars, 4);
+        assert_eq!(first.response_chars, Some(2));
+        assert_eq!(first.tokens_out, Some(5));
+        assert_eq!(first.status, "completed");
+        assert_eq!(first.metadata["import_by_tool"], true);
+        assert!(first.completed_at.is_some());
+        let probes = [row(2, false), row(0, false), row(100, false)];
+        assert_eq!(
+            state.sessions.import_matches(&probes).await.unwrap(),
+            [Some(legacy.clone()), Some(key.clone()), None]
+        );
+        state
+            .sessions
+            .record_imports("import", vec![row(2, true)])
+            .await
+            .unwrap();
+        assert_eq!(
+            state.sessions.import_matches(&probes).await.unwrap()[0].as_deref(),
+            Some(key.as_str())
+        );
+        state.sessions.delete_session(&key).await.unwrap();
+        state.sessions.delete_session(&legacy).await.unwrap();
+        assert_eq!(
+            state.sessions.import_matches(&probes).await.unwrap(),
+            [None, None, None]
+        );
+    }
+}

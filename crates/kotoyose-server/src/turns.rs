@@ -764,33 +764,63 @@ pub(crate) fn cancelled_event() -> TurnEvent {
 const ASCII_BYTES_PER_TOKEN: usize = 4;
 
 pub(crate) fn context_breakdown<'a>(
-    system: &[String],
+    system: impl Iterator<Item = &'a String>,
     skills: &[String],
     sandbox: Option<&str>,
     mcp_servers: impl Iterator<Item = &'a String>,
 ) -> ContextBreakdown {
     ContextBreakdown {
-        system_prompt_tokens: estimate_tokens(&system.join("\n\n")),
-        skills_tokens: estimate_tokens(&skills.join("\n\n")),
+        system_prompt_tokens: estimate_blocks(system.map(String::as_str)),
+        skills_tokens: estimate_blocks(skills.iter().map(String::as_str)),
         sandbox_tokens: sandbox.map_or(0, estimate_tokens),
         mcp_servers: mcp_servers.cloned().collect(),
     }
 }
 
 pub(crate) fn estimate_tokens(text: &str) -> usize {
-    let (ascii, non_ascii) = text.chars().fold((0usize, 0), |(ascii, non_ascii), ch| {
-        if ch.is_ascii() {
-            (ascii + 1, non_ascii)
-        } else {
-            (ascii, non_ascii + 1)
+    estimate_blocks(std::iter::once(text))
+}
+
+// 実際の prompt と同じく段落間の空行を含め、ASCII の端数は全体で 1 度だけ切り上げる。
+fn estimate_blocks<'a>(blocks: impl Iterator<Item = &'a str>) -> usize {
+    let (mut ascii, mut non_ascii) = (0usize, 0usize);
+    for (index, text) in blocks.enumerate() {
+        if index > 0 {
+            ascii += 2;
         }
-    });
+        if text.is_ascii() {
+            ascii += text.len();
+        } else {
+            for ch in text.chars() {
+                if ch.is_ascii() {
+                    ascii += 1;
+                } else {
+                    non_ascii += 1;
+                }
+            }
+        }
+    }
     ascii.div_ceil(ASCII_BYTES_PER_TOKEN) + non_ascii
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn prompt_estimate_matches_the_joined_text_including_empty_blocks() {
+        for blocks in [
+            vec![],
+            vec!["", ""],
+            vec!["a", "b", "日", "abc🙂"],
+            vec!["ab", "c"],
+        ] {
+            assert_eq!(
+                estimate_blocks(blocks.iter().copied()),
+                estimate_tokens(&blocks.join("\n\n"))
+            );
+        }
+    }
 
     fn start(registry: &TurnRegistry, meta: TurnMeta, mut stream: TurnStream) -> Arc<LiveTurn> {
         let lease = registry

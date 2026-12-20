@@ -11,7 +11,6 @@ use axum::{
 };
 use futures_util::{SinkExt, StreamExt};
 use kotoyose_protocol::{decode_frame, encode_frame};
-use kotoyose_storage::importer::launcher::{self, Origin};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{sync::Arc, time::Duration};
@@ -298,10 +297,7 @@ async fn ingest_batches(
     child: &str,
     response: &Value,
 ) -> Result<(usize, usize), AppError> {
-    let mut imported = 0;
-    let mut replaced = 0;
-    let mut swept: std::collections::HashSet<String> = Default::default();
-    let mut backfilled: std::collections::HashSet<String> = Default::default();
+    let mut writer = super::host_import::ImportWriter::new(state, Some(child));
     for batch in response["batches"].as_array().into_iter().flatten() {
         // An old child sends no flag: treat it as windowed, so nothing is replaced from a partial view.
         let windowed = batch["windowed"].as_bool().unwrap_or(true);
@@ -314,103 +310,24 @@ async fn ingest_batches(
             .into_iter()
             .flatten()
         {
-            let turn: kotoyose_storage::ImportedTurn = serde_json::from_value(item.clone())
+            let turn = kotoyose_storage::ImportedTurn::deserialize(item)
                 .map_err(|_| AppError::new(StatusCode::BAD_GATEWAY, "invalid collected turn"))?;
-            let origin = launcher::classify(
-                &turn.source_kind,
-                turn.launcher.as_deref(),
-                turn.is_subagent,
-            );
-            let fields =
-                launcher::metadata_fields(turn.launcher.as_deref(), origin, turn.is_subagent);
             let key_source = if editor {
                 kotoyose_storage::importer::cursor_editor::SOURCE
             } else {
                 turn.source_kind.as_str()
             };
-            let key = format!("child:{child}:{key_source}:{}", turn.session_id);
-            let child_source = format!("child:{child}");
-            // 子機の Kotoyose が始めたセッションは、子機側の会話として既にあるので取り込まない。
-            // 過去に取り込んだ写しは Mine から外す。
-            if origin == Origin::Own {
-                if let Some(fields) = &fields
-                    && backfilled.insert(key.clone())
-                {
-                    state
-                        .sessions
-                        .backfill_import_origin(&key, &child_source, fields)
-                        .await?;
-                }
-                continue;
-            }
-            // 旧 Cursor パーサの 1970 年の行は、新しい時刻で取り込み直すので先に消す。
-            if turn.source_kind == "cursor"
-                && !editor
-                && !windowed
-                && turn.received_at != chrono::DateTime::<chrono::Utc>::UNIX_EPOCH
-                && swept.insert(key.clone())
-            {
-                replaced += usize::try_from(
-                    state
-                        .sessions
-                        .delete_epoch_import_rows(&key, &child_source)
-                        .await?,
-                )
-                .unwrap_or(0);
-            }
-            let prompt = kotoyose_runtime::redact::redact(&turn.prompt, &[]);
-            if state
-                .sessions
-                .exists_duplicate(&key, turn.received_at, &prompt)
-                .await?
-            {
-                if let Some(fields) = &fields
-                    && backfilled.insert(key.clone())
-                {
-                    state
-                        .sessions
-                        .backfill_import_origin(&key, &child_source, fields)
-                        .await?;
-                }
-                continue;
-            }
-            let mut metadata = json!({"session_title":turn.session_title,"is_subagent":turn.is_subagent,"completed_at":turn.completed_at});
-            launcher::merge_fields(&mut metadata, fields.as_ref());
-            let id = state
-                .sessions
-                .record_received(kotoyose_storage::InteractionRecord {
-                    conversation_key: Some(key.clone()),
-                    runtime_session_id: Some(turn.session_id),
-                    provider: Some(turn.source_kind),
-                    model: turn.model,
-                    source: Some(child_source.clone()),
-                    prompt,
-                    received_at: turn.received_at,
-                    metadata,
-                    ..Default::default()
-                })
-                .await?;
-            state
-                .sessions
-                .record_completed(
-                    id,
-                    &kotoyose_runtime::redact::redact(&turn.response, &[]),
-                    turn.tokens_in.and_then(|n| n.try_into().ok()),
-                    turn.tokens_out.and_then(|n| n.try_into().ok()),
-                )
-                .await?;
-            if let Some(fields) = &fields
-                && backfilled.insert(key.clone())
-            {
-                state
-                    .sessions
-                    .backfill_import_origin(&key, &child_source, fields)
-                    .await?;
-            }
-            imported += 1;
+            let sweep_epoch = turn.source_kind == "cursor" && !editor && !windowed;
+            let row = kotoyose_storage::SessionImport {
+                key: format!("child:{child}:{key_source}:{}", turn.session_id),
+                legacy: false,
+                turn,
+            };
+            writer.push(row, sweep_epoch).await?;
         }
     }
-    Ok((imported, replaced))
+    writer.flush().await?;
+    Ok((writer.counts.imported, writer.counts.replaced))
 }
 
 #[cfg(test)]
@@ -425,7 +342,7 @@ mod tests {
             crate::AdminAuthConfig::new("admin", None),
             None,
         );
-        let turn = json!({"source_kind":"claude","session_id":"native","turn_index":0,"prompt":"hello","response":"sk-ant-secret","model":"claude","session_title":"title","received_at":"2026-01-01T00:00:00Z","completed_at":"2026-01-01T00:00:01Z","tokens_in":3,"tokens_out":5,"is_subagent":false});
+        let turn = json!({"source_kind":"claude","session_id":"native","turn_index":0,"prompt":"hello","response":"sk-ant-secret","model":"claude","session_title":"title sk-ant-secret","received_at":"2026-01-01T00:00:00Z","completed_at":"2026-01-01T00:00:01Z","tokens_in":3,"tokens_out":5,"is_subagent":false});
         let response =
             json!({"batches":[{"turns":[turn.clone(),turn.clone()]},{"sessions":[turn]}]});
         assert_eq!(
@@ -448,6 +365,10 @@ mod tests {
             Some("[REDACTED]")
         );
         assert_eq!(detail.interactions[0].tokens_in, Some(3));
+        assert_eq!(
+            detail.interactions[0].metadata["session_title"],
+            "title [REDACTED]"
+        );
         let mut same_prompt = response["batches"][0]["turns"][0].clone();
         same_prompt["received_at"] = json!("2026-01-01T00:01:00Z");
         let mut other_session = same_prompt.clone();
