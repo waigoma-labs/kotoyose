@@ -243,7 +243,11 @@
 .chat-file-name { overflow: hidden; color: var(--fx-1); font-size: 13px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
 .chat-file-path { overflow: hidden; color: var(--fx-3); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
 .chat-file-size { flex: none; color: var(--fx-3); font-size: 12px; }
-.chat-file-head .seg-group { flex: none; }
+.chat-file-modes { display: flex; flex: none; gap: 2px; }
+.chat-file-btn { flex: none; width: 28px; height: 28px; border-radius: 7px; }
+.chat-file-btn[aria-pressed="true"] { background: var(--raised); color: var(--text); }
+.chat-file-copy[data-copy="done"] { color: var(--positive); }
+.chat-file-copy[data-copy="failed"] { color: var(--negative-text); }
 /* Positioned so a row's offsetTop is measured from here (scroll-to-line). */
 .chat-file-scroll { position: relative; flex: 1; min-height: 0; overflow: auto; border-radius: 8px; background: var(--fx-hover); }
 .chat-file-scroll:focus-visible { outline: 1px solid var(--fx-ring); outline-offset: 0; }

@@ -112,7 +112,9 @@ test("the copy button copies the full path", async () => {
   const button = panel.node.all("button").find((node) => node.getAttribute("aria-label") === "Copy path");
   await button.fire("click");
   assert.equal(copied, "/srv/p/a.rs");
-  assert.equal(button.textContent, "Copied");
+  assert.equal(button.getAttribute("data-copy"), "done");
+  assert.equal(button.title, "Copied");
+  assert.ok(button.all("svg").length === 1, "an icon, not a word");
 });
 
 test("a hidden panel scrolls to the line once it is shown", async () => {
@@ -165,7 +167,7 @@ test("code is coloured by its file type and an unknown type stays plain", async 
 test("a Markdown file opens rendered and can switch to its numbered text and back", async () => {
   const panel = mountFilePanel({ load: async () => reply("# Title\n\nbody\n", { path: "/srv/p/README.md" }) });
   await panel.open({ place: "dev", path: "/srv/p/README.md" });
-  const button = (label) => panel.node.all("button").find((n) => n.textContent === label);
+  const button = (label) => panel.node.all("button").find((n) => n.getAttribute("aria-label") === label);
   assert.equal(button("Preview").getAttribute("aria-pressed"), "true");
   assert.ok(panel.node.all("div").some((n) => n.className === "md-body"));
   assert.equal(codeLines(panel).length, 0);
@@ -180,8 +182,8 @@ test("a link to a line of a Markdown file opens its text with the line marked; o
   const panel = mountFilePanel({ load: async () => reply("a\nb\n", { path: "/r.md" }) });
   await panel.open({ place: "dev", path: "/r.md", line: 2 });
   assert.deepEqual(marked(panel).map((row) => row.getAttribute("data-line")), ["2"]);
-  assert.ok(panel.node.all("button").some((n) => n.textContent === "Preview"));
+  assert.ok(panel.node.all("button").some((n) => n.getAttribute("aria-label") === "Preview"));
   const code = mountFilePanel({ load: async () => reply("x") });
   await code.open({ place: "dev", path: "/srv/p/a.rs" });
-  assert.ok(!code.node.all("button").some((n) => n.textContent === "Preview"));
+  assert.ok(!code.node.all("button").some((n) => n.getAttribute("aria-label") === "Preview"));
 });
