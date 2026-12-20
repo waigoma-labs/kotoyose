@@ -56,7 +56,7 @@ function modelPicker(chat, ui) {
     connection: ref === selection.model ? selection.connection : chat.modelConnections.get(ref),
   }, catalog)?.name ?? null;
   const search = searchField("Search models");
-  const list = el("div", { class: "chat-menu-list", role: "radiogroup", "aria-label": "Models" });
+  const list = el("div", { class: "chat-menu-list chat-model-list", role: "radiogroup", "aria-label": "Models" });
   // Picking a model (or a model's effort) here is what counts as using that effort.
   const pick = (choose) => ui.apply((sel, all) => {
     const next = choose(sel, all);
@@ -97,7 +97,7 @@ function modelPicker(chat, ui) {
     || (olderChoice.get(provider) ?? older.some(({ name }) => selection.mode !== "alias" && selection.model === name));
   function olderToggle(provider, open) {
     return el("button", {
-      type: "button", class: "chat-menu-divider chat-menu-older", "data-menu-item": "", "data-older": provider,
+      type: "button", class: "chat-menu-older", "data-menu-item": "", "data-older": provider,
       "aria-expanded": String(open),
       onclick: () => {
         const query = search.input.value.trim().toLowerCase();
@@ -127,7 +127,8 @@ function modelPicker(chat, ui) {
       return menuGroup(providerLabel(provider), [
         ...latest.map(modelRow),
         older.length ? olderToggle(provider, open) : null,
-        ...(open ? older.map(modelRow) : []),
+        // Indented under the toggle so they read as part of this provider, not a group of their own.
+        open && older.length ? el("div", { class: "chat-menu-older-rows" }, older.map(modelRow)) : null,
       ]);
     });
     const tagged = savedGroups(catalog, tags);
@@ -144,7 +145,15 @@ function modelPicker(chat, ui) {
   search.input.addEventListener("input", render);
   render();
   const flatAlias = selection.mode === "alias" && catalog.aliases?.some(({ name, form }) => name === selection.alias && form === "flat");
-  return { initialFocus: search.input, content: [
+  /** Brings the chosen model (or alias) to the middle of the list, so it is in sight without scrolling. */
+  const reveal = () => {
+    const row = Array.from(list.querySelectorAll("button")).find((node) => node.getAttribute("aria-checked") === "true");
+    if (!row?.getBoundingClientRect || !list.getBoundingClientRect) return;
+    const rowBox = row.getBoundingClientRect();
+    const listBox = list.getBoundingClientRect();
+    list.scrollTop += rowBox.top - listBox.top - (list.clientHeight - rowBox.height) / 2;
+  };
+  return { initialFocus: search.input, reveal, content: [
     search.node,
     flatAlias && el("p", { class: "chat-menu-note", title: FLAT_ALIAS_NOTE }, "Editing drops this alias's prompts and tools."),
     list,
@@ -488,7 +497,7 @@ export function mountSelectionRow(chat, onChange, { attach, send, meter, onPopup
     const main = el("div", { class: "chat-selection-main" });
     const panel = el("div", { class: `chat-selection-popup chat-selection-popup--${key}`, role: "dialog", "aria-label": TITLES[key], tabindex: "-1" }, main);
     const { attachSide, closeSide, syncSide } = sidePanels(panel, main);
-    const { initialFocus, placement, content } = PICKERS[key](chat, { apply, attachSide, closeSide, close }, folderCache);
+    const { initialFocus, placement, content, reveal } = PICKERS[key](chat, { apply, attachSide, closeSide, close }, folderCache);
     main.append(...[content].flat().filter(Boolean));
     panel.addEventListener("focusout", (event) => {
       if (active?.panel === panel && event.relatedTarget && !slot.contains(event.relatedTarget)) dismiss();
@@ -496,6 +505,7 @@ export function mountSelectionRow(chat, onChange, { attach, send, meter, onPopup
     slot.append(panel);
     active = { placement, chip, panel, slot, closeSide, syncSide };
     positionPopup();
+    reveal?.();
     document.addEventListener("pointerdown", onOutsidePointer, true);
     globalThis.addEventListener?.("resize", onResize);
     globalThis.addEventListener?.("scroll", onPageScroll);
