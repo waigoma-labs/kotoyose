@@ -1757,14 +1757,15 @@ details.chat-tool-row > .chat-tool-summary:hover {
 
 .chat-run-target { overflow-wrap: anywhere; }
 
-/* Model picker: a family's older models follow its current ones under a small divider; the chip notes API billing. */
-.chat-menu-divider { display: flex; align-items: center; gap: 8px; padding: 6px 8px 2px; color: var(--text-3); font-size: 11px; }
-.chat-menu-divider::after { content: ""; flex: 1; border-top: 1px solid var(--hairline-soft); }
-/* The Older divider as a toggle: the same quiet line, with a chevron that points down while it is open. */
-.chat-menu-older { width: 100%; border: 0; background: transparent; font: inherit; font-size: 11px; text-align: left; cursor: pointer; }
+/* Model picker: a family's older models follow its current ones behind a small toggle; the chip notes API billing. */
+/* The Older toggle: quiet small text with a chevron that points down while it is open (no line: lines split providers). */
+.chat-menu-older { display: flex; align-items: center; gap: 6px; width: 100%; padding: 6px 8px 2px; border: 0; background: transparent; color: var(--text-3); font: inherit; font-size: 11px; text-align: left; cursor: pointer; }
 .chat-menu-older .icon { order: 1; flex: none; }
-.chat-menu-older::after { order: 2; }
 .chat-menu-older[aria-expanded="true"] .icon { transform: rotate(90deg); }
+/* The older models sit one step in, under their toggle. */
+.chat-menu-older-rows { margin-inline-start: 14px; }
+/* A hairline between providers marks where one family ends; inside a family there is no line. */
+.chat-model-list > .chat-menu-group + .chat-menu-group { margin-top: 4px; padding-top: 2px; border-top: 1px solid var(--hairline-soft); }
 .chat-chip-note { flex: none; color: var(--text-3); }
 
 /* The range text rides on the Show more row's title; the status element stays in the DOM but is never shown. */

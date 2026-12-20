@@ -1207,11 +1207,14 @@ connectionTest("a conversation reopens on the connection it ran with, sends it a
 
   await chip("model").fire("click");
   const items = () => popup().all("div").find((node) => node.className === "chat-menu-items" && node.textContent.includes("Older"));
-  const labels = () => items().children.map((node) => node.className.includes("chat-menu-older") ? `-${node.textContent}-` : node.all("button")[0].children[0].textContent);
+  const rowLabel = (node) => node.all("button")[0].children[0].textContent;
+  // The older rows sit in an indented block under the toggle: shown as ">" in front of each.
+  const labels = () => items().children.flatMap((node) => (node.className === "chat-menu-older" ? [`-${node.textContent}-`]
+    : node.className === "chat-menu-older-rows" ? node.children.map((row) => `>${rowLabel(row)}`) : [rowLabel(node)]));
   assert.deepEqual(labels(), ["sol", "fast", "mini", "-Older-"], "older models stay behind the Older toggle");
   assert.equal(items().children[3].getAttribute("aria-expanded"), "false");
   await items().children[3].fire("click");
-  assert.deepEqual(labels(), ["sol", "fast", "mini", "-Older-", "sol old"], "a click on Older lists them in place");
+  assert.deepEqual(labels(), ["sol", "fast", "mini", "-Older-", ">sol old"], "a click on Older lists them in place, indented");
   await more("sol settings").fire("click");
   assert.deepEqual(groupTitles(), ["Effort", "Connection"]);
   assert.equal(button("API key · claude-apikey").getAttribute("aria-checked"), "true");
@@ -2138,6 +2141,24 @@ composerTest("Older models are closed by default, open on a click and close agai
   await chip("model").fire("click");
   assert.equal(row("sol old"), undefined, "closed again every time the menu opens");
 }, { model: "codex/sol", place: "host", cwd: "/custom" }, null, olderCatalog());
+
+composerTest("the menu opens scrolled so the chosen model is in the middle of the list", async () => {
+  // Rows stack 20 px apart from the list's top (100); the chosen one is far down.
+  const create = document.createElement.bind(document);
+  document.createElement = (tag) => {
+    const node = create(tag);
+    node.getBoundingClientRect = () => (node.getAttribute("aria-checked") === "true" ? { top: 500, height: 20 } : { top: 100, height: 20 });
+    return node;
+  };
+  try {
+    await chip("model").fire("click");
+  } finally {
+    document.createElement = create;
+  }
+  const list = popup().all("div").find((n) => n.className === "chat-menu-list chat-model-list");
+  assert.equal(list.scrollTop, 500 - 100 - (100 - 20) / 2);
+  assert.ok(row("legacy b"), "the chosen older model is shown");
+}, { model: "legacy/b", place: "host", cwd: "/custom" }, null, olderCatalog());
 
 composerTest("Older models open by themselves for a search, and a manual open survives typing", async () => {
   await chip("model").fire("click");
