@@ -11,15 +11,18 @@ import {
   SOURCE_LABELS, sourceBadge,
 } from "./history-model.js";
 import {
-  loadDefaultAlias, loadHistoryKind, loadHistoryRules, loadHistorySource, loadSendKey, saveDefaultAlias,
-  saveHistoryKind, saveHistoryRules, saveHistorySource, saveSendKey,
+  loadCollapsedProjects, loadDefaultAlias, loadHistoryKind, loadHistoryRules, loadHistorySource, loadSendKey, saveDefaultAlias,
+  saveCollapsedProjects, saveHistoryKind, saveHistoryRules, saveHistorySource, saveSendKey,
 } from "./chat-preferences.js";
 import { openChatPreferencesDialog } from "./chat-preferences-dialog.js";
 import { createFilterMenu } from "./filter-menu.js";
 import { panelBadge } from "./agents-model.js";
 import { isLiveTurnStatus, turnStore, TURN_STATUS_META } from "./turn-store.js";
 
-import { groupSessions, pinnedPositionChanges, projectSelection } from "./projects-model.js";
+import {
+  applyOrder, collapseKey, groupSessions, projectSelection, reorderNames,
+} from "./projects-model.js";
+import { createProjectDrag } from "./project-drag.js";
 import { openSessionContextMenu } from "./session-context-menu.js";
 import { absoluteChatUrl, sessionMenuGroups } from "./session-context-menu-model.js";
 import { forkConversation } from "./rewind.js";
@@ -87,7 +90,7 @@ export function mountSidebar(chat) {
   function editProject(project, trigger, onSaved) {
     closeDialog?.();
     closeDialog = openProjectDialog(chat.main, {
-      catalog: chat.catalog, project, trigger, onSave: (saved) => { updateProject(saved); onSaved?.(saved); },
+      catalog: chat.catalog, projects, project, trigger, onSave: (saved) => { updateProject(saved); onSaved?.(saved); },
     });
   }
 
@@ -97,24 +100,36 @@ export function mountSidebar(chat) {
     updateProject(result.project);
   }
 
-  async function reorder(pinned, index, direction) {
-    const applied = [];
+  // 並びを楽観反映して保存する。失敗したら元に戻して投げ直す。
+  async function saveOrder(names) {
+    const before = projects;
+    projects = cachedProjects = applyOrder(projects, names);
+    if (chat.isAlive()) chat.renderSessionList();
     try {
-      for (const { project, position } of pinnedPositionChanges(pinned, index, direction)) {
-        await putProject(project, { position });
-        applied.push(project);
-      }
+      const result = await api.reorderProjects(names);
+      if (result?.projects) projects = cachedProjects = result.projects;
     } catch (error) {
-      const rollbackErrors = [];
-      for (const project of applied.reverse()) {
-        try { await putProject(project, { position: project.position }); }
-        catch (rollbackError) { rollbackErrors.push(rollbackError.message); }
-      }
-      if (rollbackErrors.length) {
-        throw new Error(`${error.message}. Could not restore project order: ${rollbackErrors.join("; ")}`);
+      // 失敗時は、その間の他の変更を巻き戻さないようサーバーの現状を取り直す (取れなければ保存しておいた元の並び)。
+      try {
+        const fresh = await api.projects();
+        projects = cachedProjects = fresh?.projects ?? before;
+      } catch {
+        projects = cachedProjects = before;
       }
       throw error;
+    } finally {
+      if (chat.isAlive()) chat.renderSessionList();
     }
+  }
+
+  // ドラッグの結果。書き込み中の落とし込みは無視し、失敗は projectStatus に出す。
+  async function dropOrder(names) {
+    if (projectWritePending) return;
+    projectWritePending = true;
+    projectStatus.textContent = "";
+    try { await saveOrder(names); }
+    catch (err) { if (chat.isAlive()) projectStatus.textContent = err.message; }
+    finally { projectWritePending = false; }
   }
 
   function newProjectChat(project) {
@@ -123,10 +138,15 @@ export function mountSidebar(chat) {
     chat.resetToNewChat(projectSelection(project));
   }
 
-  function section(group, pinned, renderSession) {
+  // 折りたたみはブラウザごとに保存する (プロジェクト名、"No project" は予約トークン)。
+  const collapsed = loadCollapsedProjects();
+  let sectionIds = 0;
+
+  function section(group, scope, renderSession) {
     const { project, title, subtitle, hint } = group;
+    const { pinned, names, id: sectionId } = scope;
     const heading = [title, subtitle].filter(Boolean).join(" · ");
-    const index = pinned.indexOf(project);
+    const index = project ? names.indexOf(project.name) : -1;
     const actions = project && el("details", { class: "chat-project-menu" });
     const trigger = actions && el("summary", { "aria-label": `Actions for ${title}`, "data-project": project.name }, "⋯");
     if (actions) {
@@ -161,19 +181,43 @@ export function mountSidebar(chat) {
           pinned: !project.pinned,
           ...(!project.pinned && { position: Math.max(-1, ...pinned.map((p) => p.position ?? 0)) + 1 }),
         })),
-        action("Move up", () => reorder(pinned, index, -1), index <= 0),
-        action("Move down", () => reorder(pinned, index, 1), index < 0 || index >= pinned.length - 1)));
+        action("Move up", () => saveOrder(reorderNames(names, index, index - 1)), index <= 0),
+        action("Move down", () => saveOrder(reorderNames(names, index, index + 1)), index < 0 || index >= names.length - 1)));
     }
-    return el("section", { class: "chat-project-group", "aria-label": heading },
+    const key = collapseKey(project);
+    const listId = `chat-project-sessions-${++sectionIds}`;
+    const sessionList = el("div", { class: "chat-project-sessions", id: listId, hidden: collapsed.has(key) },
+      group.sessions.map(renderSession));
+    const groupNode = el("section", {
+      class: "chat-project-group", "aria-label": heading,
+      "data-project-group": project?.name, "data-drag-section": project ? sectionId : null,
+    });
+    // 開閉はその場で切り替える (一覧を作り直さない)。
+    const toggle = el("button", {
+      class: "chat-project-toggle", type: "button", "aria-expanded": String(!collapsed.has(key)), "aria-controls": listId,
+      onclick: () => {
+        const open = toggle.getAttribute("aria-expanded") !== "true";
+        if (open) collapsed.delete(key);
+        else collapsed.add(key);
+        saveCollapsedProjects(collapsed);
+        toggle.setAttribute("aria-expanded", String(open));
+        sessionList.hidden = !open;
+      },
+    },
+    el("span", { class: "chat-project-chevron" }, icon("chevron-right", { size: 14 })),
+    project && el("span", { class: "chat-project-folder" }, icon("folder", { size: 14 })),
+    el("span", { class: "chat-project-name" }, title));
+    groupNode.append(
       el("div", { class: "chat-project-head", title: subtitle || null },
-        el("h3", { class: "chat-project-title" }, project && icon("folder", { size: 14 }), el("span", {}, title)),
+        el("h3", { class: "chat-project-title" }, toggle),
         hint?.short && el("p", { class: "chat-project-hint" }, hint.short),
         el("div", { class: "chat-project-tools" },
           project && el("button", {
             class: "chat-project-add", type: "button", "aria-label": `New chat in ${title}`,
             onclick: () => newProjectChat(project),
           }, "+"), actions)),
-      group.sessions.map(renderSession));
+      sessionList);
+    return groupNode;
   }
 
   let loadingMore = false;
@@ -274,7 +318,23 @@ export function mountSidebar(chat) {
 
   listWrap.addEventListener("scroll", () => { cachedSidebarScrollTop = listWrap.scrollTop; });
 
+  // ドラッグ中に再描画すると持っているグループが消えるので、終わるまで待つ。
+  let renderDeferred = false;
+  const projectDrag = createProjectDrag(listWrap, {
+    canStart: () => !projectWritePending,
+    onReorder: (_section, names) => void dropOrder(names),
+    onEnd: () => {
+      if (!renderDeferred) return;
+      renderDeferred = false;
+      if (chat.isAlive()) chat.renderSessionList();
+    },
+  });
+
   chat.renderSessionList = function() {
+    if (projectDrag.active()) {
+      renderDeferred = true;
+      return;
+    }
     const scrollTop = listWrap.scrollTop;
     // Server rows are shown as returned (so total and Show more stay true); only unsaved ones need the local filter.
     const loaded = new Set(sessions);
@@ -375,11 +435,13 @@ export function mountSidebar(chat) {
       }
       const { pinned: pinnedGroups, unpinned } = groupSessions(displaySessions, projects);
       const pinned = pinnedGroups.map(({ project }) => project);
-      const renderGroup = (group) => section(group, pinned, renderSession);
+      // 並べ替えと Move up/down は同じセクションの中だけ。"No project" は含めない。
+      const pinnedScope = { id: "pinned", pinned, names: pinned.map(({ name }) => name) };
+      const othersScope = { id: "others", pinned, names: unpinned.flatMap(({ project }) => project ? [project.name] : []) };
       listWrap.replaceChildren(
         ...(pinned.length ? [el("section", { "aria-label": "Pinned" },
-          el("h3", { class: "chat-project-pinned" }, "Pinned"), pinnedGroups.map(renderGroup))] : []),
-        ...unpinned.map(renderGroup),
+          el("h3", { class: "chat-project-pinned" }, "Pinned"), pinnedGroups.map((g) => section(g, pinnedScope, renderSession)))] : []),
+        ...unpinned.map((g) => section(g, othersScope, renderSession)),
       );
     });
     if (focusedProject) {
@@ -616,6 +678,7 @@ export function mountSidebar(chat) {
     cachedSidebarScrollTop = listWrap.scrollTop;
     if (searchTimer) clearTimeout(searchTimer);
     unsubscribeStatuses();
+    projectDrag.destroy();
     filterMenu.close();
     drawer.cleanup();
     closeDialog?.();
