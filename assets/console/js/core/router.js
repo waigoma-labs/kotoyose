@@ -175,6 +175,8 @@ export function createRouter({
     const link = event.target?.closest?.("a[href]");
     const href = link?.getAttribute("href");
     if (!href || !href.startsWith("#") || link.getAttribute("target") || href === location.hash) return;
+    // A file link is an action button that only looks like a link (its href is a placeholder), not a route.
+    if (/(^|\s)md-file-link(\s|$)/.test(link.getAttribute("class") ?? "")) return;
     if (ask(href) !== true) event.preventDefault();
   }
 
