@@ -448,3 +448,35 @@ async fn session_projects_are_the_only_persistent_part_of_the_config_dir() {
         "kept"
     );
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn isolated_command_keeps_the_empty_setting_sources_argument() {
+    if !isolation::bwrap_available() {
+        return;
+    }
+    let args: Vec<String> = ["--setting-sources", "", "--strict-mcp-config"]
+        .map(String::from)
+        .into();
+    let cmd = isolation::isolated_command_with_session(
+        "/bin/sh",
+        &args,
+        None,
+        Surface::Read,
+        None,
+        &[],
+        None,
+    )
+    .unwrap();
+    let argv: Vec<_> = cmd
+        .as_std()
+        .get_args()
+        .map(|arg| arg.to_string_lossy().into_owned())
+        .collect();
+    let at = argv
+        .iter()
+        .position(|arg| arg == "--setting-sources")
+        .unwrap();
+    assert_eq!(argv[at + 1], "");
+    assert_eq!(argv[at + 2], "--strict-mcp-config");
+}

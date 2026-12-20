@@ -42,6 +42,7 @@ connections:
 aliases:
   glm: {connection: nv-claude, model: glm-5.4}
   glm-ro: {connection: nv-claude-safe, model: glm-5.4}
+  boss: {connection: nv-claude-safe, model: glm-5.4, delegates: [glm-ro]}
   glm-full: {connection: nv-claude, model: glm-5.4, surface: full, cwd: /tmp}
 ";
 
@@ -206,6 +207,22 @@ async fn execute_denied_bridge_turns_do_not_offer_bash() {
             driver.disallowed.lock().unwrap()[0],
             vec!["Bash".to_string()]
         );
+        driver.release.notify_one();
+    }
+}
+
+/// 委譲の grant がある orchestrator turn では Claude Code の `Agent` を隠し、普通の turn では隠さない。
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn orchestrator_turn_hides_the_agent_tool_and_plain_turn_does_not() {
+    for (model, expected) in [("boss", vec!["Agent".to_string()]), ("glm-ro", vec![])] {
+        let (_state, driver, app) = state(true);
+        let body = json!({"model": model, "stream": true, "messages": [{"role": "user", "content": "hi"}]});
+        let mut request = chat(&[("x-kotoyose-detach", "1"), ("x-kotoyose-events", "1")]);
+        *request.body_mut() = Body::from(body.to_string());
+        let response = app.clone().oneshot(request).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        wait_for_driver(&driver).await;
+        assert_eq!(driver.disallowed.lock().unwrap()[0], expected, "{model}");
         driver.release.notify_one();
     }
 }

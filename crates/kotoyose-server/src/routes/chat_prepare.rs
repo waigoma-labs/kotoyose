@@ -437,6 +437,7 @@ pub(super) async fn prepare_candidate(
     let (claude_tools, claude_disallowed_tools) = kotoyose_domain::approval::claude_tool_selection(
         connection.auth.bridge_tools(),
         gated || consented,
+        issued.is_some(),
     );
     let system_prompt = if on_child {
         None
