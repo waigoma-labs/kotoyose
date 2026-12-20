@@ -3,6 +3,7 @@ pub mod anthropic_bridge;
 pub mod approvals;
 pub mod drivers;
 pub mod error;
+pub mod files;
 pub mod folders;
 mod host_acp;
 pub mod installer;

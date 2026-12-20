@@ -1,6 +1,6 @@
 use anyhow::{Result, ensure};
 use kotoyose_protocol::handoff;
-use kotoyose_protocol::{home_folder_kinds, worktree_kinds};
+use kotoyose_protocol::{file_kinds, home_folder_kinds, worktree_kinds};
 use std::{ops::Range, time::Duration};
 
 use serde::{Deserialize, Deserializer};
@@ -146,6 +146,7 @@ pub enum Operation {
     HomeFolderList,
     HandoffFile,
     FolderCreate,
+    FileRead,
     WorktreeCreate,
     WorktreeFinish,
     SkillHave,
@@ -164,6 +165,7 @@ impl Operation {
             home_folder_kinds::LIST => Some(Self::HomeFolderList),
             "folder_list" => Some(Self::FolderList),
             "folder_create" => Some(Self::FolderCreate),
+            file_kinds::READ => Some(Self::FileRead),
             worktree_kinds::CREATE => Some(Self::WorktreeCreate),
             worktree_kinds::FINISH => Some(Self::WorktreeFinish),
             "skill_have" => Some(Self::SkillHave),
@@ -183,6 +185,7 @@ impl Operation {
             Self::HandoffFile => "handoff_file_write_cancel",
             Self::HomeFolderList => home_folder_kinds::LIST_CANCEL,
             Self::FolderCreate => "folder_create_cancel",
+            Self::FileRead => file_kinds::READ_CANCEL,
             Self::WorktreeCreate => worktree_kinds::CREATE_CANCEL,
             Self::WorktreeFinish => "worktree_finish_cancel",
             Self::SkillHave => "skill_have_cancel",
@@ -211,6 +214,7 @@ impl Operation {
             | (Self::HandoffFile, handoff::RESULT)
             | (Self::FolderList, "folder_list_result" | "folder_list_error")
             | (Self::FolderCreate, "folder_create_result" | "folder_create_error")
+            | (Self::FileRead, file_kinds::READ_RESULT | file_kinds::READ_ERROR)
             | (
                 Self::WorktreeCreate,
                 worktree_kinds::CREATE_RESULT | worktree_kinds::CREATE_ERROR,
@@ -254,6 +258,9 @@ impl Operation {
             Self::FolderList => Frame::new(stream, "folder_list_error", json!({"message":message})),
             Self::FolderCreate => {
                 Frame::new(stream, "folder_create_error", json!({"message":message}))
+            }
+            Self::FileRead => {
+                Frame::new(stream, file_kinds::READ_ERROR, json!({"message":message}))
             }
             Self::WorktreeCreate => Frame::new(
                 stream,
