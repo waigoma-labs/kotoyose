@@ -33,11 +33,27 @@ enum Outcome {
     Failed(String, chrono::DateTime<chrono::Utc>),
 }
 
+async fn flush_pending(
+    sessions: &SessionRepository,
+    id: i64,
+    events: &mut Vec<InteractionEventRow>,
+    resolved: Option<&OnceLock<RecordedRoute>>,
+    route_saved: &mut bool,
+) -> Result<(), StorageError> {
+    if !*route_saved && let Some(route) = resolved.and_then(OnceLock::get) {
+        route.save(sessions, id).await?;
+        *route_saved = true;
+    }
+    sessions.append_events(id, events).await
+}
+
 async fn write_events(
     sessions: &SessionRepository,
     id: i64,
     mut queue: mpsc::UnboundedReceiver<Write>,
     mut next: Option<Write>,
+    resolved: Option<&OnceLock<RecordedRoute>>,
+    route_saved: &mut bool,
 ) -> Result<Outcome, StorageError> {
     let mut events = Vec::with_capacity(FLUSH_EVENT_COUNT);
     let mut deadline = Instant::now();
@@ -49,15 +65,15 @@ async fn write_events(
                 }
                 events.push(event);
                 if events.len() == FLUSH_EVENT_COUNT {
-                    sessions.append_events(id, &mut events).await?;
+                    flush_pending(sessions, id, &mut events, resolved, route_saved).await?;
                 }
             }
             Some(Write::Finish(outcome)) => {
-                sessions.append_events(id, &mut events).await?;
+                flush_pending(sessions, id, &mut events, resolved, route_saved).await?;
                 return Ok(outcome);
             }
             None => {
-                sessions.append_events(id, &mut events).await?;
+                flush_pending(sessions, id, &mut events, resolved, route_saved).await?;
                 return Ok(Outcome::Failed(CANCELLED.into(), chrono::Utc::now()));
             }
         }
@@ -66,7 +82,7 @@ async fn write_events(
             tokio::select! {
                 biased;
                 _ = tokio::time::sleep_until(deadline) => {
-                    sessions.append_events(id, &mut events).await?;
+                    flush_pending(sessions, id, &mut events, resolved, route_saved).await?;
                 }
                 message = queue.recv() => {
                     next = message;
@@ -115,15 +131,24 @@ async fn persist(
         Recording::Detached { id, .. } => (id, true),
     };
     let result = async {
-        let initial = resolved.get();
-        if detached && let Some(route) = initial {
+        let mut route_saved = false;
+        if detached && let Some(route) = resolved.get() {
             route.save(&state.sessions, id).await?;
+            route_saved = true;
         }
-        let outcome = write_events(&state.sessions, id, queue, first).await?;
+        let outcome = write_events(
+            &state.sessions,
+            id,
+            queue,
+            first,
+            detached.then_some(resolved.as_ref()),
+            &mut route_saved,
+        )
+        .await?;
         // 子からの進捗が候補の決定より先に届くことがある。
         let route = resolved.get();
         if detached
-            && initial.is_none()
+            && !route_saved
             && let Some(route) = route
         {
             route.save(&state.sessions, id).await?;
@@ -372,7 +397,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn route_resolved_after_injected_progress_is_stored_on_completion() {
+    async fn route_resolved_after_injected_progress_is_stored_before_completion() {
         let state = AppState::new(
             Default::default(),
             None,
@@ -417,6 +442,24 @@ mod tests {
                 })
                 .is_ok()
         );
+        for seq in 1..FLUSH_EVENT_COUNT as i32 {
+            send.send(Write::Event(InteractionEventRow {
+                id: 0,
+                interaction_id: id,
+                seq,
+                ts: chrono::Utc::now(),
+                kind: "text_delta".into(),
+                tool_name: None,
+                summary: None,
+                payload: None,
+            }))
+            .unwrap();
+        }
+        assert!(futures_util::poll!(&mut writer).is_pending());
+        let mid_turn = state.sessions.find_by_id(id).await.unwrap().unwrap();
+        assert_eq!(mid_turn.model, "chosen");
+        assert_eq!(mid_turn.metadata["rewind_target"]["driver"], "codex");
+
         send.send(Write::Finish(Outcome::Completed {
             text: "ok".into(),
             tokens: (None, None),
@@ -428,7 +471,10 @@ mod tests {
         assert_eq!(row.model, "chosen");
         assert_eq!(row.metadata["rewind_target"]["driver"], "codex");
         assert_eq!(row.runtime_session_id.as_deref(), Some("runtime"));
-        assert_eq!(state.sessions.list_events(id).await.unwrap().len(), 1);
+        assert_eq!(
+            state.sessions.list_events(id).await.unwrap().len(),
+            FLUSH_EVENT_COUNT
+        );
     }
 
     #[tokio::test]
@@ -454,7 +500,10 @@ mod tests {
         }
         drop(send);
         let first = queue.recv().await;
-        let outcome = write_events(&sessions, id, queue, first).await.unwrap();
+        let mut route_saved = false;
+        let outcome = write_events(&sessions, id, queue, first, None, &mut route_saved)
+            .await
+            .unwrap();
         assert!(matches!(outcome, Outcome::Failed(reason, _) if reason == CANCELLED));
         let rows = sessions.list_events(id).await.unwrap();
         assert_eq!(rows.iter().map(|row| row.seq).collect::<Vec<_>>(), [0, 1]);

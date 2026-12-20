@@ -81,7 +81,6 @@ impl<'a> ImportWriter<'a> {
     ) -> Result<(), AppError> {
         if row.origin() == Origin::Own {
             self.counts.skipped_own += 1;
-            self.flush().await?;
             self.schedule_backfill(&row, None);
             return Ok(());
         }

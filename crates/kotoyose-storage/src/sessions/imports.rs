@@ -172,6 +172,7 @@ impl SessionRepository {
             .map(|item| item.into_record(source))
             .collect::<Result<Vec<_>>>()?;
         if let Some(pool) = self.pool.postgres() {
+            let mut tx = pool.begin().await?;
             for chunk in rows.chunks(100) {
                 let mut query = sqlx::QueryBuilder::new(
                     "INSERT INTO kotoyose.interactions
@@ -199,8 +200,9 @@ impl SessionRepository {
                         .push("false")
                         .push("'completed'");
                 });
-                query.build().execute(pool).await?;
+                query.build().execute(&mut *tx).await?;
             }
+            tx.commit().await?;
         } else {
             let mut memory = self.memory.lock().map_err(|_| StorageError::Lock)?;
             for row in rows {
