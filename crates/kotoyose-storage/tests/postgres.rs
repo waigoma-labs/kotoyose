@@ -121,9 +121,7 @@ async fn postgres_schema_preserves_v1_data_and_repository_lifecycle() {
         summary: None,
         payload: Some(json!({"x":1})),
     };
-    repo.append_event(event.clone()).await.unwrap();
-    assert!(repo.append_event(event).await.is_err());
-    assert_eq!(repo.list_events(id).await.unwrap().len(), 1);
+    event_checks::assert_event_writes(&repo, event).await;
     let exported = repo
         .export_interactions(None, 100, Some("scope-a"))
         .await
@@ -137,6 +135,7 @@ async fn postgres_schema_preserves_v1_data_and_repository_lifecycle() {
             .unwrap(),
         1
     );
+    assert!(repo.visible_events_after(id, -1).await.unwrap().is_none());
     assert!(
         repo.get_session_detail(&key, None, None, Some("scope-b"))
             .await
@@ -828,3 +827,5 @@ async fn postgres_epoch_cleanup_is_scoped_skips_soft_deleted_rows_and_cascades_e
         .await
         .unwrap();
 }
+
+mod event_checks;

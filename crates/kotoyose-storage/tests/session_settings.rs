@@ -109,6 +109,11 @@ async fn postgres_row_with_only_the_old_engine_column_has_no_model() {
     };
     let pool = sqlx::PgPool::connect(&url).await.unwrap();
     init_schema(&pool).await.unwrap();
+    // 新規 DB には廃止済みの engine 列がない。2.1 から引き継いだ DB の形をテスト内で作る。
+    sqlx::query("ALTER TABLE kotoyose.session_settings ADD COLUMN IF NOT EXISTS engine TEXT")
+        .execute(&pool)
+        .await
+        .unwrap();
     let key = format!("legacy-{}", uuid::Uuid::new_v4());
     sqlx::query(
         "INSERT INTO kotoyose.session_settings (conversation_key, engine) VALUES ($1, 'opus')",

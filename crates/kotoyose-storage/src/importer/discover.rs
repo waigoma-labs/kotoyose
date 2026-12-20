@@ -129,7 +129,7 @@ pub fn parse(source: &str, path: &Path) -> Result<Vec<ImportedTurn>> {
 /// JSON 内のすべての文字列から認証情報を伏せる。
 pub fn redact_value(value: &mut Value) {
     match value {
-        Value::String(text) => *text = super::redact(text),
+        Value::String(text) => super::redact_in_place(text),
         Value::Array(values) => values.iter_mut().for_each(redact_value),
         Value::Object(values) => values.values_mut().for_each(redact_value),
         _ => {}

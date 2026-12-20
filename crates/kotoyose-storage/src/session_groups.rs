@@ -1,7 +1,6 @@
 use super::{HandoffRecord, InteractionRecord, SessionDetail, SessionRepository};
 use crate::error::{Result, StorageError};
 use chrono::Utc;
-use serde_json::Value;
 use sqlx::types::Json;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -38,105 +37,169 @@ pub struct SessionSelection<'a> {
     pub subagents: SessionSubagents,
 }
 
-type RouteGroups = BTreeMap<(String, Option<String>, Option<String>), Vec<InteractionRecord>>;
+type RouteKey<'a> = (&'a str, Option<&'a str>, Option<&'a str>);
+pub(super) type RouteGroups<'a> = BTreeMap<RouteKey<'a>, Vec<&'a InteractionRecord>>;
 
-pub(super) fn group_sessions(rows: impl IntoIterator<Item = InteractionRecord>) -> RouteGroups {
-    let mut conversations: BTreeMap<_, Vec<InteractionRecord>> = BTreeMap::new();
+/// 本文は借用したまま、会話内の最後の provider・その provider の最後の runtime で欠損を補う。
+pub(super) fn group_sessions<'a>(
+    rows: impl IntoIterator<Item = &'a InteractionRecord>,
+) -> RouteGroups<'a> {
+    let mut conversations: BTreeMap<_, Vec<_>> = BTreeMap::new();
     for row in rows {
-        if let Some(key) = &row.conversation_key {
-            conversations.entry(key.clone()).or_default().push(row);
+        if let Some(key) = row.conversation_key.as_deref() {
+            conversations.entry(key).or_default().push(row);
         }
     }
-    let mut groups = BTreeMap::new();
+    let mut groups = RouteGroups::new();
     for (key, mut rows) in conversations {
-        rows.sort_by_key(|row| (row.received_at, row.id));
-        let latest_provider = rows.iter().rev().find_map(|row| row.provider.clone());
-        let mut by_provider: BTreeMap<_, Vec<_>> = BTreeMap::new();
-        for row in rows {
-            let provider = row.provider.clone().or_else(|| latest_provider.clone());
-            by_provider.entry(provider).or_default().push(row);
-        }
-        for (provider, rows) in by_provider {
-            let latest_runtime = rows
-                .iter()
-                .rev()
-                .find_map(InteractionRecord::runtime)
-                .map(str::to_owned);
-            // ID を持たない行だけを最新の fork に寄せる。
-            for row in rows {
-                let runtime = row
-                    .runtime()
-                    .map(str::to_owned)
-                    .or_else(|| latest_runtime.clone());
-                groups
-                    .entry((key.clone(), provider.clone(), runtime))
-                    .or_insert_with(Vec::new)
-                    .push(row);
+        rows.sort_unstable_by_key(|row| (row.received_at, row.id));
+        let latest_provider = rows.iter().rev().find_map(|row| row.provider.as_deref());
+        let mut latest_runtime = BTreeMap::new();
+        for row in &rows {
+            if let Some(runtime) = row.runtime() {
+                latest_runtime.insert(row.provider.as_deref().or(latest_provider), runtime);
             }
+        }
+        for row in rows {
+            let provider = row.provider.as_deref().or(latest_provider);
+            let runtime = row
+                .runtime()
+                .or_else(|| latest_runtime.get(&provider).copied());
+            groups
+                .entry((key, provider, runtime))
+                .or_default()
+                .push(row);
         }
     }
     groups
 }
 
-fn select_rows(
-    rows: impl IntoIterator<Item = InteractionRecord>,
+fn select_rows<T: std::borrow::Borrow<InteractionRecord>>(
+    rows: impl IntoIterator<Item = T>,
     key: &str,
     selection: &SessionSelection<'_>,
-) -> Vec<InteractionRecord> {
-    let mut rows: Vec<_> = group_sessions(rows.into_iter().filter(|row| {
-        row.conversation_key.as_deref() == Some(key)
-            && row.deleted_at.is_none()
-            && selection.subagents.includes(row)
-            && match selection.scope {
-                SessionScope::All => true,
-                SessionScope::Owner(owner) => row.api_key_name.as_deref() == owner,
-            }
-    }))
-    .into_iter()
-    .filter(|((_, provider, runtime), _)| {
-        selection
-            .provider
-            .is_none_or(|id| provider.as_deref() == Some(id))
-            && selection
-                .runtime
-                .is_none_or(|id| runtime.as_deref() == Some(id))
-    })
-    .flat_map(|(_, rows)| rows)
-    .collect();
-    rows.sort_by_key(|row| (row.received_at, row.id));
+) -> Vec<T> {
+    let mut rows: Vec<_> = rows
+        .into_iter()
+        .filter(|item| {
+            let row = item.borrow();
+            row.conversation_key.as_deref() == Some(key)
+                && row.deleted_at.is_none()
+                && selection.subagents.includes(row)
+                && match selection.scope {
+                    SessionScope::All => true,
+                    SessionScope::Owner(owner) => row.api_key_name.as_deref() == owner,
+                }
+        })
+        .collect();
+    if selection.provider.is_some() || selection.runtime.is_some() {
+        let ids: BTreeSet<_> = group_sessions(rows.iter().map(|row| row.borrow()))
+            .into_iter()
+            .filter(|((_, provider, runtime), _)| {
+                selection.provider.is_none_or(|id| *provider == Some(id))
+                    && selection.runtime.is_none_or(|id| *runtime == Some(id))
+            })
+            .flat_map(|(_, rows)| rows.into_iter().map(|row| row.id))
+            .collect();
+        rows.retain(|row| ids.contains(&row.borrow().id));
+    }
+    rows.sort_unstable_by_key(|item| {
+        let row = item.borrow();
+        (row.received_at, row.id)
+    });
     rows
 }
 
-const READ_ROWS: &str = "SELECT to_jsonb(i) FROM kotoyose.interactions i WHERE conversation_key=$1 AND deleted_at IS NULL";
-const LOCK_ROWS: &str = "SELECT to_jsonb(i) FROM kotoyose.interactions i WHERE conversation_key=$1 AND deleted_at IS NULL ORDER BY id FOR UPDATE";
+const READ_ROWS: &str =
+    "SELECT i.* FROM kotoyose.interactions i WHERE conversation_key=$1 AND deleted_at IS NULL";
+const LOCK_ROWS: &str = "SELECT i.* FROM kotoyose.interactions i WHERE conversation_key=$1 AND deleted_at IS NULL ORDER BY id FOR UPDATE";
 
 async fn read_rows(
     executor: impl sqlx::PgExecutor<'_>,
     query: &str,
     key: &str,
 ) -> Result<Vec<InteractionRecord>> {
-    sqlx::query_as::<_, (Value,)>(query)
-        .bind(key)
-        .fetch_all(executor)
-        .await?
-        .into_iter()
-        .map(|(value,)| super::decode_interaction(value))
-        .collect()
+    Ok(sqlx::query_as(query).bind(key).fetch_all(executor).await?)
 }
 
 impl SessionRepository {
+    /// 引き継ぎや再開に使う履歴。許可された owner の行だけをまとめて読み、
+    /// provider と runtime の補完は owner ごとに行う。None は匿名行だけを指す。
+    pub async fn session_history(
+        &self,
+        key: &str,
+        runtime: Option<&str>,
+        provider: Option<&str>,
+        owners: &[Option<&str>],
+    ) -> Result<Vec<InteractionRecord>> {
+        if owners.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut rows: Vec<InteractionRecord> = if let Some(pool) = self.pool.postgres() {
+            let names: Vec<_> = owners.iter().flatten().copied().collect();
+            sqlx::query_as(
+                "SELECT i.* FROM kotoyose.interactions i
+                 WHERE conversation_key=$1 AND deleted_at IS NULL
+                   AND (api_key_name=ANY($2) OR ($3 AND api_key_name IS NULL))",
+            )
+            .bind(key)
+            .bind(names)
+            .bind(owners.contains(&None))
+            .fetch_all(pool)
+            .await?
+        } else {
+            let memory = self.memory.lock().map_err(|_| StorageError::Lock)?;
+            memory
+                .interactions
+                .iter()
+                .filter(|row| {
+                    row.conversation_key.as_deref() == Some(key)
+                        && row.deleted_at.is_none()
+                        && owners.contains(&row.api_key_name.as_deref())
+                })
+                .cloned()
+                .collect()
+        };
+        if runtime.is_some() || provider.is_some() {
+            let mut by_owner: BTreeMap<_, Vec<_>> = BTreeMap::new();
+            for row in rows.drain(..) {
+                by_owner
+                    .entry(row.api_key_name.clone())
+                    .or_default()
+                    .push(row);
+            }
+            for (owner, group) in by_owner {
+                rows.extend(select_rows(
+                    group,
+                    key,
+                    &SessionSelection {
+                        runtime,
+                        provider,
+                        scope: SessionScope::Owner(owner.as_deref()),
+                        subagents: SessionSubagents::Include,
+                    },
+                ));
+            }
+        }
+        rows.sort_unstable_by_key(|row| (row.received_at, row.id));
+        Ok(rows)
+    }
+
     /// 一覧と同じグループ選択で、受信時刻順に interaction を取得する。
     pub async fn session_detail(
         &self,
         key: &str,
         selection: SessionSelection<'_>,
     ) -> Result<Option<SessionDetail>> {
-        let records = if let Some(pool) = self.pool.postgres() {
-            read_rows(pool, READ_ROWS, key).await?
+        let rows = if let Some(pool) = self.pool.postgres() {
+            select_rows(read_rows(pool, READ_ROWS, key).await?, key, &selection)
         } else {
-            self.records().await?
+            let memory = self.memory.lock().map_err(|_| StorageError::Lock)?;
+            select_rows(&memory.interactions, key, &selection)
+                .into_iter()
+                .cloned()
+                .collect()
         };
-        let rows = select_rows(records, key, &selection);
         if rows.is_empty() {
             return Ok(None);
         }
@@ -203,18 +266,10 @@ impl SessionRepository {
             ));
         }
         let mut memory = self.memory.lock().map_err(|_| StorageError::Lock)?;
-        let ids: BTreeSet<_> = select_rows(
-            memory
-                .interactions
-                .iter()
-                .filter(|row| row.conversation_key.as_deref() == Some(key))
-                .cloned(),
-            key,
-            &selection,
-        )
-        .into_iter()
-        .map(|row| row.id)
-        .collect();
+        let ids: BTreeSet<_> = select_rows(&memory.interactions, key, &selection)
+            .into_iter()
+            .map(|row| row.id)
+            .collect();
         let now = Utc::now();
         for row in memory
             .interactions
