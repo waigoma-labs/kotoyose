@@ -31,6 +31,10 @@ const SHAPES = {
   agents: [["circle", { cx: 12, cy: 6.5, r: 2.5 }], ["circle", { cx: 6, cy: 17.5, r: 2.5 }], ["circle", { cx: 18, cy: 17.5, r: 2.5 }],
     ["path", { d: "M12 9v3M12 12H6.5a.5.5 0 0 0-.5.5V15M12 12h5.5a.5.5 0 0 1 .5.5V15" }]],
   monitor: [["rect", { x: 3, y: 4.5, width: 18, height: 12, rx: 2 }], ["path", { d: "M8.5 20h7M12 16.5V20" }]],
+  eye: [["path", { d: "M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z" }], ["circle", { cx: 12, cy: 12, r: 3 }]],
+  code: [["path", { d: "M8 7.5L3.5 12 8 16.5M16 7.5l4.5 4.5-4.5 4.5M13.5 5l-3 14" }]],
+  copy: [["rect", { x: 8.5, y: 8.5, width: 12, height: 12, rx: 2 }], ["path", { d: "M15.5 8.5V5.5a2 2 0 0 0-2-2h-8a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h3" }]],
+  check: [["path", { d: "M5 12.5l4.5 4.5L19 7.5" }]],
 };
 
 export const ICON_NAMES = Object.freeze(Object.keys(SHAPES));
