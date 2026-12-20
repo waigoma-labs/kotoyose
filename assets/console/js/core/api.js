@@ -172,6 +172,8 @@ export const api = {
   placeFolders: (place, path = null) =>
     request("GET", path ? `/admin/places/${enc(place)}/folders?path=${enc(path)}` : `/admin/places/${enc(place)}/folders`),
   createPlaceFolder: (place, path) => request("POST", `/admin/places/${enc(place)}/folders`, { path }),
+  /** One file of a place (read-only; the server limits it to the place's folders and cuts it at 1 MiB). */
+  placeFile: (place, path) => request("GET", `/admin/places/${enc(place)}/file?path=${enc(path)}`),
   recentFolders: (place) => request("GET", `/admin/places/${enc(place)}/folders/recent`),
   pools: () => request("GET", "/admin/pools"),
   putPool: (name, body) => request("PUT", `/admin/pools/${enc(name)}`, body),

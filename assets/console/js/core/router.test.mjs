@@ -198,4 +198,7 @@ test("an in-app link is asked about before the hash changes, so a held link adds
   location.hash = "#/aliases/edit";
   assert.equal(click("#/dashboard").defaultPrevented, undefined, "nothing to lose: the link works as usual");
   assert.equal(click("https://example.com").defaultPrevented, undefined, "only in-app hash links are guarded");
+  location.hash = "#/aliases/edit";
+  dirty = true;
+  assert.equal(click("#", { class: "md-link md-file-link" }).defaultPrevented, undefined, "a file link is not navigation");
 });

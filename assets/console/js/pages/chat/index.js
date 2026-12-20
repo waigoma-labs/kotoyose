@@ -12,6 +12,7 @@ import { createAgentsSync } from "./agents-sync.js";
 import { mountAgentsToggle } from "./agents-toggle.js";
 import { mountChangesPanel } from "./changes-panel.js";
 import { mountContextPanel } from "./context-panel.js";
+import { mountFilePanel } from "./file-panel.js";
 import { applyStoredFocusMode, setFocusMode, trackScrollbarWidth } from "./focus-mode.js";
 import { parseRoute, preferredModel } from "./helpers.js";
 import { mountSidePane } from "./side-pane.js";
@@ -80,6 +81,7 @@ export async function renderChat(main, { config, rest, query = null }) {
   const contextPanel = mountContextPanel();
   const statusBar = mountStatusBar();
   const changesPanel = mountChangesPanel();
+  const filePanel = mountFilePanel();
   // The side pane needs the agents panel and is needed by it (its buttons), so refreshInsights reaches it through this.
   let sidePane = null;
   let agentsSync = null;
@@ -218,15 +220,22 @@ export async function renderChat(main, { config, rest, query = null }) {
     panels: [
       { id: "changes", label: "Changes", icon: "diff", node: changesPanel.node, summary: () => changesPanel.summary(), touchOnScroll: true },
       { id: "agents", label: "Agents", icon: "agents", node: agentsPanel.node, summary: () => agentsPanel.summary() },
+      { id: "file", label: "File", icon: "file", node: filePanel.node, summary: () => filePanel.summary() },
     ],
     getKey: () => chat.conversationKey,
     // One drawer at a time on a phone: the chat list makes way for the pane.
     beforeDrawer: () => sidebar.closeDrawer(),
     onChange: ({ open, panel }) => {
       agentsToggle.setShowing(open && panel === "agents");
+      if (open && panel === "file") filePanel.shown();
       chat.refreshInsights?.();
     },
   });
+  // A `file:` link in a reply: the File tab opens (as when the owner opens it) and loads that file from the chat's place.
+  chat.openFileLink = (ref, event, place = chat.currentPlace?.() ?? null) => {
+    void filePanel.open({ place, path: ref.path, line: ref.line });
+    sidePane.show("file", { opener: event?.currentTarget ?? null });
+  };
   headerRight.append(sidePane.toggle);
   agentsToggle.update(agentsPanel.badge());
   const header = el("header", { class: "card-head chat-header" },
