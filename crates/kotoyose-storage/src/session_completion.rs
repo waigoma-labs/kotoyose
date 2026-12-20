@@ -120,9 +120,7 @@ impl SessionRepository {
             Ok(sqlx::query("UPDATE kotoyose.interactions SET status='completed',response=$2,response_chars=$3,tokens_in=$4,tokens_out=$5,runtime_session_id=COALESCE($6,runtime_session_id),completed_at=$7,duration_ms=LEAST(2147483647,EXTRACT(EPOCH FROM ($7-received_at))*1000)::integer,ttft_ms=$8,gen_ms=$9,gen_tokens=$10,gen_tokens_estimated=$11,runtime_turn_ref=COALESCE($12,runtime_turn_ref) WHERE id=$1").bind(id).bind(response).bind(chars).bind(tokens_in).bind(tokens_out).bind(runtime_session_id).bind(finished_at).bind(metrics.and_then(|m| m.ttft_ms)).bind(metrics.and_then(|m| m.gen_ms)).bind(metrics.and_then(|m| m.tokens)).bind(metrics.and_then(|m| m.estimated)).bind(runtime_turn_ref).execute(pool).await?.rows_affected()>0)
         } else {
             let mut m = self.memory.lock().map_err(|_| StorageError::Lock)?;
-            Ok(m.interactions
-                .iter_mut()
-                .find(|r| r.id == id)
+            Ok(m.interaction_mut(id)
                 .map(|r| {
                     r.status = "completed".into();
                     r.response = Some(response.into());
@@ -210,12 +208,9 @@ impl SessionRepository {
                 > 0);
         }
         let mut memory = self.memory.lock().map_err(|_| StorageError::Lock)?;
-        let Some(row) = memory.interactions.iter_mut().find(|row| {
-            row.id == id
-                && match scope {
-                    FailureScope::ById => true,
-                    FailureScope::InProgress => row.status == "in_progress",
-                }
+        let Some(row) = memory.interaction_mut(id).filter(|row| match scope {
+            FailureScope::ById => true,
+            FailureScope::InProgress => row.status == "in_progress",
         }) else {
             return Ok(false);
         };

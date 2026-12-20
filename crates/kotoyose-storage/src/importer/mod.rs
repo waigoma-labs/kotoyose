@@ -8,21 +8,32 @@ pub use cursor::parse_cursor;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::{io::Read, path::Path, sync::LazyLock};
+use std::{borrow::Cow, io::Read, path::Path, sync::LazyLock};
 pub const MAX_DECOMPRESSED_BYTES: u64 = 256 * 1024 * 1024;
-static REDACTIONS: LazyLock<Vec<Regex>> = LazyLock::new(|| {
+static REDACTIONS: LazyLock<[Regex; 3]> = LazyLock::new(|| {
     [
-    r"(?is)-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----.*?(?:-----END (?:[A-Z0-9]+ )*PRIVATE KEY-----|\z)",
-    r"(?i)\bBearer\s+[A-Za-z0-9._~+/=-]+",
-    r"\b(?:sk-[A-Za-z0-9_-]+|kys_[A-Za-z0-9_-]+|ghp_[A-Za-z0-9]+|AKIA[A-Z0-9]{16})",
-].iter().map(|p|Regex::new(p).expect("static redaction regex")).collect()
+        r"(?is)-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----.*?(?:-----END (?:[A-Z0-9]+ )*PRIVATE KEY-----|\z)",
+        r"(?i)\bBearer\s+[A-Za-z0-9._~+/=-]+",
+        r"\b(?:sk-[A-Za-z0-9_-]+|kys_[A-Za-z0-9_-]+|ghp_[A-Za-z0-9]+|AKIA[A-Z0-9]{16})",
+    ].map(|pattern| Regex::new(pattern).expect("static redaction regex"))
 });
+
 /// 認証情報と秘密鍵を置換する。通常の文章は保持する。
 pub fn redact(text: &str) -> String {
-    REDACTIONS.iter().fold(text.to_owned(), |text, re| {
-        re.replace_all(&text, "[REDACTED]").into_owned()
-    })
+    let mut text = text.to_owned();
+    redact_in_place(&mut text);
+    text
 }
+
+/// 所有している本文は置換が必要なときだけ作り直す。
+pub fn redact_in_place(text: &mut String) {
+    for pattern in REDACTIONS.iter() {
+        if let Cow::Owned(replaced) = pattern.replace_all(text, "[REDACTED]") {
+            *text = replaced;
+        }
+    }
+}
+
 /// limit bytes を超える入力を拒否する。超過検出のため追加で 1 byte だけ読む。
 pub fn read_bounded(reader: impl Read, limit: u64) -> Result<Vec<u8>> {
     let mut bytes = Vec::new();
@@ -114,13 +125,19 @@ fn finish(turns: &mut Vec<ImportedTurn>, draft: &mut Option<ImportedTurn>) {
         turns.push(turn);
     }
 }
-fn new_turn(source: &str, id: &str, prompt: String, stamp: Option<DateTime<Utc>>) -> ImportedTurn {
+fn new_turn(
+    source: &str,
+    id: &str,
+    mut prompt: String,
+    stamp: Option<DateTime<Utc>>,
+) -> ImportedTurn {
+    redact_in_place(&mut prompt);
     let stamp = stamp.unwrap_or(DateTime::UNIX_EPOCH);
     ImportedTurn {
         source_kind: source.into(),
         session_id: id.into(),
         turn_index: 0,
-        prompt: redact(&prompt),
+        prompt,
         response: String::new(),
         model: "unknown".into(),
         session_title: None,
@@ -132,12 +149,21 @@ fn new_turn(source: &str, id: &str, prompt: String, stamp: Option<DateTime<Utc>>
         launcher: None,
     }
 }
-fn append_response(turn: &mut ImportedTurn, response: String, stamp: Option<DateTime<Utc>>) {
-    if !response.is_empty() {
-        if !turn.response.is_empty() {
-            turn.response.push_str("\n\n");
-        }
-        turn.response.push_str(&redact(&response));
+fn append_response(turn: &mut ImportedTurn, mut response: String, stamp: Option<DateTime<Utc>>) {
+    redact_in_place(&mut response);
+    append_redacted_response(turn, response, stamp);
+}
+
+fn append_redacted_response(
+    turn: &mut ImportedTurn,
+    response: String,
+    stamp: Option<DateTime<Utc>>,
+) {
+    if turn.response.is_empty() {
+        turn.response = response;
+    } else if !response.is_empty() {
+        turn.response.push_str("\n\n");
+        turn.response.push_str(&response);
     }
     if let Some(stamp) = stamp {
         turn.completed_at = stamp;
@@ -265,7 +291,7 @@ pub fn parse_codex(path: &Path) -> Result<Vec<ImportedTurn>> {
             .any(|prefix| content.trim_start().starts_with(prefix))
         {
             if draft.as_ref().is_some_and(|t: &ImportedTurn| {
-                t.prompt == redact(&content) && t.response.is_empty()
+                t.response.is_empty() && t.prompt == redact(&content)
             }) {
                 continue;
             }
@@ -277,9 +303,10 @@ pub fn parse_codex(path: &Path) -> Result<Vec<ImportedTurn>> {
         } else if role == "assistant"
             && let Some(t) = &mut draft
         {
-            let response = redact(&content);
+            let mut response = content;
+            redact_in_place(&mut response);
             if !t.response.ends_with(&response) {
-                append_response(t, content, stamp);
+                append_redacted_response(t, response, stamp);
             }
         }
         if kind == "token_usage_record"

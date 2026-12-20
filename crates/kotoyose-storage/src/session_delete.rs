@@ -1,7 +1,6 @@
 use super::{HandoffRecord, ResumeKey, SessionRepository};
-use crate::error::Result;
+use crate::error::{Result, StorageError};
 use sqlx::types::Json;
-use std::collections::HashSet;
 
 impl SessionRepository {
     pub async fn delete_session(&self, key: &str) -> Result<Vec<String>> {
@@ -50,18 +49,8 @@ impl SessionRepository {
             tx.commit().await?;
             return Ok((keys, handoffs.into_iter().map(|record| record.0).collect()));
         }
-        let mut memory = self.memory.lock().unwrap();
-        let mut deleted = HashSet::new();
-        memory.interactions.retain(|row| {
-            if row.conversation_key.as_deref() == Some(key) {
-                deleted.insert(row.id);
-                return false;
-            }
-            true
-        });
-        memory
-            .events
-            .retain(|event| !deleted.contains(&event.interaction_id));
+        let mut memory = self.memory.lock().map_err(|_| StorageError::Lock)?;
+        memory.delete_interactions(|row| row.conversation_key.as_deref() == Some(key));
         let keys: Vec<_> = memory
             .sessions
             .keys()

@@ -1,18 +1,25 @@
 #[path = "delegation_records.rs"]
 mod delegation_records;
 pub use delegation_records::meta;
+mod events;
+mod export;
+mod imports;
+pub use export::InteractionExportPage;
+pub use imports::SessionImport;
+mod stats;
+pub use stats::{HourlyBucket, StatsSummary};
 mod handoff;
 use crate::{
     StoragePool,
     error::{Result, StorageError},
 };
-use chrono::{DateTime, Timelike, Utc};
+use chrono::{DateTime, Utc};
 pub use handoff::{ForkKind, ForkMode, HandoffRecord, KeptTurn};
 use kotoyose_domain::turn_metrics::TurnMetrics;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet, HashSet},
     sync::{Arc, Mutex},
 };
 #[path = "session_completion.rs"]
@@ -29,7 +36,6 @@ pub use session_list::{
 #[path = "session_metrics.rs"]
 mod session_metrics;
 pub use session_groups::{SessionScope, SessionSelection, SessionSubagents};
-use session_metrics::decode_interaction;
 #[path = "resume_key.rs"]
 mod resume_key;
 pub use resume_key::ResumeKey;
@@ -162,23 +168,6 @@ pub struct InteractionEventRow {
     pub summary: Option<String>,
     pub payload: Option<Value>,
 }
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
-pub struct StatsSummary {
-    #[serde(default)]
-    pub duration_sum_ms: i64,
-    #[serde(default)]
-    pub duration_count: i64,
-    pub interactions: usize,
-    pub completed: usize,
-    pub failed: usize,
-    pub tokens_in: i64,
-    pub tokens_out: i64,
-}
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct HourlyBucket {
-    pub hour: DateTime<Utc>,
-    pub stats: StatsSummary,
-}
 #[derive(Clone, Debug, Serialize, Deserialize, sqlx::FromRow)]
 pub struct SessionRecord {
     pub conversation_key: String,
@@ -195,12 +184,67 @@ struct Memory {
     /// 会話ごとの cwd が最後に変わった時刻 (メモリ版の recent_folders 用)。PostgreSQL の cwd_used_at に相当し、設定行と同時に削除する。
     cwd_changed_at: BTreeMap<String, DateTime<Utc>>,
     interactions: Vec<InteractionRecord>,
+    request_ids: HashSet<String>,
+    /// 取り込みの比較対象は匿名行だけ。本文は索引に複製せず、候補行で照合する。
+    anonymous_by_time: BTreeSet<(DateTime<Utc>, i64)>,
     titles: BTreeMap<String, String>,
     sessions: BTreeMap<String, SessionRecord>,
-    events: Vec<InteractionEventRow>,
+    events: BTreeMap<(i64, i32), InteractionEventRow>,
     next_id: i64,
     next_event: i64,
 }
+
+impl Memory {
+    fn insert_interaction(&mut self, mut record: InteractionRecord) -> Result<i64> {
+        if !self.request_ids.insert(record.request_id.clone()) {
+            return Err(StorageError::Invalid("duplicate request"));
+        }
+        self.next_id += 1;
+        record.id = self.next_id;
+        if record.api_key_name.is_none() {
+            self.anonymous_by_time
+                .insert((record.received_at, record.id));
+        }
+        self.interactions.push(record);
+        Ok(self.next_id)
+    }
+
+    /// 行、索引、付随イベントを同じロックの中で取り除く。
+    fn delete_interactions(&mut self, matches: impl Fn(&InteractionRecord) -> bool) -> u64 {
+        let mut deleted = HashSet::new();
+        self.interactions.retain(|row| {
+            if !matches(row) {
+                return true;
+            }
+            self.request_ids.remove(&row.request_id);
+            self.anonymous_by_time.remove(&(row.received_at, row.id));
+            deleted.insert(row.id);
+            false
+        });
+        if !deleted.is_empty() {
+            self.events.retain(|(id, _), _| !deleted.contains(id));
+        }
+        deleted.len() as u64
+    }
+
+    // insert_interaction は採番順に末尾へ追加し、物理削除は retain で順序を保つ。
+    fn interaction_index(&self, id: i64) -> Option<usize> {
+        self.interactions
+            .binary_search_by_key(&id, |row| row.id)
+            .ok()
+    }
+
+    fn interaction(&self, id: i64) -> Option<&InteractionRecord> {
+        self.interaction_index(id)
+            .map(|index| &self.interactions[index])
+    }
+
+    fn interaction_mut(&mut self, id: i64) -> Option<&mut InteractionRecord> {
+        let index = self.interaction_index(id)?;
+        Some(&mut self.interactions[index])
+    }
+}
+
 /// 管理用一覧の絞り込み。owners は参照可能な API キー名で、匿名行も含む。
 #[derive(Default)]
 pub struct InteractionListFilter {
@@ -229,37 +273,22 @@ impl SessionRepository {
     pub(crate) fn storage(&self) -> &StoragePool {
         &self.pool
     }
-    async fn records(&self) -> Result<Vec<InteractionRecord>> {
-        if let Some(pool) = self.pool.postgres() {
-            let rows: Vec<(Value,)> = sqlx::query_as(
-                "SELECT to_jsonb(i) FROM kotoyose.interactions i ORDER BY received_at,id",
-            )
-            .fetch_all(pool)
-            .await?;
-            rows.into_iter().map(|(v,)| decode_interaction(v)).collect()
-        } else {
-            Ok(self
-                .memory
-                .lock()
-                .map_err(|_| StorageError::Lock)?
-                .interactions
-                .clone())
-        }
-    }
     /// 削除されていない interaction を ID で取得する。未存在・削除済みなら None。
     pub async fn find_by_id(&self, id: i64) -> Result<Option<InteractionRecord>> {
         if let Some(pool) = self.pool.postgres() {
-            let row: Option<(Value,)> = sqlx::query_as("SELECT to_jsonb(i) FROM kotoyose.interactions i WHERE id=$1 AND deleted_at IS NULL")
-                .bind(id).fetch_optional(pool).await?;
-            row.map(|(v,)| decode_interaction(v)).transpose()
+            Ok(sqlx::query_as(
+                "SELECT i.* FROM kotoyose.interactions i WHERE id=$1 AND deleted_at IS NULL",
+            )
+            .bind(id)
+            .fetch_optional(pool)
+            .await?)
         } else {
             Ok(self
                 .memory
                 .lock()
                 .map_err(|_| StorageError::Lock)?
-                .interactions
-                .iter()
-                .find(|r| r.id == id && r.deleted_at.is_none())
+                .interaction(id)
+                .filter(|r| r.deleted_at.is_none())
                 .cloned())
         }
     }
@@ -285,9 +314,9 @@ impl SessionRepository {
                 .fetch_one(pool)
                 .await?;
             let sql = format!(
-                "SELECT to_jsonb(i){CONDITION} ORDER BY received_at DESC,id DESC LIMIT $7 OFFSET $8"
+                "SELECT i.*{CONDITION} ORDER BY received_at DESC,id DESC LIMIT $7 OFFSET $8"
             );
-            let rows: Vec<(Value,)> = sqlx::query_as(&sql)
+            let rows = sqlx::query_as(&sql)
                 .bind(&filter.owners)
                 .bind(&filter.model)
                 .bind(&filter.source)
@@ -298,10 +327,6 @@ impl SessionRepository {
                 .bind(i64::try_from(offset).unwrap_or(i64::MAX))
                 .fetch_all(pool)
                 .await?;
-            let rows = rows
-                .into_iter()
-                .map(|(v,)| decode_interaction(v))
-                .collect::<Result<Vec<InteractionRecord>>>()?;
             return Ok((rows, total as usize));
         }
         let memory = self.memory.lock().map_err(|_| StorageError::Lock)?;
@@ -336,114 +361,6 @@ impl SessionRepository {
             total,
         ))
     }
-    /// collect の同一会話・時刻・prompt の再送だけを重複と判定する。失敗した行は取り込み済みとみなさない。
-    pub async fn exists_duplicate(
-        &self,
-        key: &str,
-        received_at: DateTime<Utc>,
-        prompt: &str,
-    ) -> Result<bool> {
-        if let Some(pool) = self.pool.postgres() {
-            Ok(sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM kotoyose.interactions WHERE conversation_key=$1 AND received_at=$2 AND prompt=$3 AND api_key_name IS NULL AND deleted_at IS NULL AND status<>'failed')")
-                .bind(key).bind(received_at).bind(prompt).fetch_one(pool).await?)
-        } else {
-            Ok(self
-                .memory
-                .lock()
-                .map_err(|_| StorageError::Lock)?
-                .interactions
-                .iter()
-                .any(|r| {
-                    r.conversation_key.as_deref() == Some(key)
-                        && r.received_at == received_at
-                        && r.prompt == prompt
-                        && r.api_key_name.is_none()
-                        && r.deleted_at.is_none()
-                        && r.status != "failed"
-                }))
-        }
-    }
-    /// 取り込み済みの行のうち、まだ `import_by_tool` を持たないものへ起動元の分類を書き足す。
-    /// 会話キーと source が一致する行だけが対象で、本文は変えない。何度呼んでも同じ結果になる。
-    pub async fn backfill_import_origin(
-        &self,
-        key: &str,
-        source: &str,
-        fields: &Value,
-    ) -> Result<u64> {
-        if let Some(pool) = self.pool.postgres() {
-            Ok(sqlx::query("UPDATE kotoyose.interactions SET metadata=COALESCE(metadata,'{}'::jsonb)||$3::jsonb WHERE conversation_key=$1 AND source=$2 AND api_key_name IS NULL AND deleted_at IS NULL AND NOT (COALESCE(metadata,'{}'::jsonb) ? 'import_by_tool')")
-                .bind(key).bind(source).bind(fields).execute(pool).await?.rows_affected())
-        } else {
-            let mut memory = self.memory.lock().map_err(|_| StorageError::Lock)?;
-            let mut changed = 0;
-            for row in memory.interactions.iter_mut().filter(|r| {
-                r.conversation_key.as_deref() == Some(key)
-                    && r.source.as_deref() == Some(source)
-                    && r.api_key_name.is_none()
-                    && r.deleted_at.is_none()
-                    && r.metadata.get("import_by_tool").is_none()
-            }) {
-                if !row.metadata.is_object() {
-                    row.metadata = json!({});
-                }
-                if let (Some(target), Some(add)) =
-                    (row.metadata.as_object_mut(), fields.as_object())
-                {
-                    target.extend(add.clone());
-                }
-                changed += 1;
-            }
-            Ok(changed)
-        }
-    }
-    /// 旧 Cursor パーサが 1970 年の時刻で作った取り込み行を消す。会話キーと source が一致し、
-    /// `received_at` が Unix epoch で削除済みでない行だけが対象で、新しい時刻で取り込み直す前に呼ぶ。
-    pub async fn delete_epoch_import_rows(&self, key: &str, source: &str) -> Result<u64> {
-        if let Some(pool) = self.pool.postgres() {
-            Ok(sqlx::query("DELETE FROM kotoyose.interactions WHERE conversation_key=$1 AND source=$2 AND api_key_name IS NULL AND deleted_at IS NULL AND received_at=to_timestamp(0)")
-                .bind(key).bind(source).execute(pool).await?.rows_affected())
-        } else {
-            let mut memory = self.memory.lock().map_err(|_| StorageError::Lock)?;
-            let mut deleted = std::collections::HashSet::new();
-            memory.interactions.retain(|r| {
-                let hit = r.conversation_key.as_deref() == Some(key)
-                    && r.source.as_deref() == Some(source)
-                    && r.api_key_name.is_none()
-                    && r.deleted_at.is_none()
-                    && r.received_at == DateTime::<Utc>::UNIX_EPOCH;
-                if hit {
-                    deleted.insert(r.id);
-                }
-                !hit
-            });
-            memory
-                .events
-                .retain(|event| !deleted.contains(&event.interaction_id));
-            Ok(deleted.len() as u64)
-        }
-    }
-    /// この runtime session id が、Kotoyose 自身が実行した会話 (import / child 収集以外) のものか。
-    /// Host の CLI が `~/.codex/sessions` などへ残した記録を、再度取り込まないために使う。
-    pub async fn is_own_runtime_session(&self, session_id: &str) -> Result<bool> {
-        if let Some(pool) = self.pool.postgres() {
-            Ok(sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM kotoyose.interactions WHERE runtime_session_id=$1 AND source IS DISTINCT FROM 'import' AND COALESCE(source,'') NOT LIKE 'child:%') OR EXISTS(SELECT 1 FROM kotoyose.interactions WHERE claude_session_id=$1 AND source IS DISTINCT FROM 'import' AND COALESCE(source,'') NOT LIKE 'child:%')")
-                .bind(session_id).fetch_one(pool).await?)
-        } else {
-            Ok(self
-                .memory
-                .lock()
-                .map_err(|_| StorageError::Lock)?
-                .interactions
-                .iter()
-                .any(|r| {
-                    (r.runtime_session_id.as_deref() == Some(session_id)
-                        || r.claude_session_id.as_deref() == Some(session_id))
-                        && r.source.as_deref() != Some("import")
-                        && !r.source.as_deref().unwrap_or("").starts_with("child:")
-                }))
-        }
-    }
     /// 新規リクエストを in_progress として記録する。request_id の重複はエラー。
     pub async fn record_received(&self, mut record: InteractionRecord) -> Result<i64> {
         record.status = "in_progress".into();
@@ -457,18 +374,10 @@ impl SessionRepository {
             Ok(sqlx::query_scalar("INSERT INTO kotoyose.interactions(request_id,conversation_key,claude_session_id,runtime_session_id,provider,model,source,api_key_name,received_at,prompt,prompt_chars,streamed,status,metadata,runtime_turn_ref) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,'in_progress',$13,$14) RETURNING id")
             .bind(&record.request_id).bind(&record.conversation_key).bind(&record.claude_session_id).bind(&record.runtime_session_id).bind(&record.provider).bind(&record.model).bind(&record.source).bind(&record.api_key_name).bind(record.received_at).bind(&record.prompt).bind(record.prompt_chars).bind(record.streamed).bind(&record.metadata).bind(&record.runtime_turn_ref).fetch_one(pool).await?)
         } else {
-            let mut m = self.memory.lock().map_err(|_| StorageError::Lock)?;
-            if m.interactions
-                .iter()
-                .any(|r| r.request_id == record.request_id)
-            {
-                return Err(StorageError::Invalid("duplicate request"));
-            }
-            m.next_id += 1;
-            record.id = m.next_id;
-            let id = record.id;
-            m.interactions.push(record);
-            Ok(id)
+            self.memory
+                .lock()
+                .map_err(|_| StorageError::Lock)?
+                .insert_interaction(record)
         }
     }
     /// 実行候補が確定した時点で interaction の経路を更新し、変更した場合だけ true を返す。
@@ -495,7 +404,7 @@ impl SessionRepository {
                 .await?.rows_affected() > 0)
         } else {
             let mut memory = self.memory.lock().map_err(|_| StorageError::Lock)?;
-            let Some(record) = memory.interactions.iter_mut().find(|row| row.id == id) else {
+            let Some(record) = memory.interaction_mut(id) else {
                 return Ok(false);
             };
             if record.provider.as_deref() == Some(provider)
@@ -513,48 +422,6 @@ impl SessionRepository {
         }
     }
 
-    pub async fn append_event(&self, event: InteractionEventRow) -> Result<i64> {
-        if let Some(pool) = self.pool.postgres() {
-            Ok(sqlx::query_scalar("INSERT INTO kotoyose.interaction_events(interaction_id,seq,ts,kind,tool_name,summary,payload) VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING id").bind(event.interaction_id).bind(event.seq).bind(event.ts).bind(event.kind).bind(event.tool_name).bind(event.summary).bind(event.payload).fetch_one(pool).await?)
-        } else {
-            let mut m = self.memory.lock().map_err(|_| StorageError::Lock)?;
-            if !m.interactions.iter().any(|r| r.id == event.interaction_id)
-                || m.events
-                    .iter()
-                    .any(|e| e.interaction_id == event.interaction_id && e.seq == event.seq)
-            {
-                return Err(StorageError::Invalid(
-                    "invalid event reference or duplicate sequence",
-                ));
-            }
-            m.next_event += 1;
-            let id = m.next_event;
-            m.events.push(InteractionEventRow { id, ..event });
-            Ok(id)
-        }
-    }
-    pub async fn list_events(&self, id: i64) -> Result<Vec<InteractionEventRow>> {
-        if let Some(pool) = self.pool.postgres() {
-            Ok(sqlx::query_as(
-                "SELECT * FROM kotoyose.interaction_events WHERE interaction_id=$1 ORDER BY seq",
-            )
-            .bind(id)
-            .fetch_all(pool)
-            .await?)
-        } else {
-            let mut rows: Vec<_> = self
-                .memory
-                .lock()
-                .map_err(|_| StorageError::Lock)?
-                .events
-                .iter()
-                .filter(|e| e.interaction_id == id)
-                .cloned()
-                .collect();
-            rows.sort_by_key(|e| e.seq);
-            Ok(rows)
-        }
-    }
     pub async fn set_session_title(
         &self,
         key: &str,
@@ -602,10 +469,28 @@ impl SessionRepository {
         }
     }
     async fn summarize(&self, rows: &[InteractionRecord]) -> Result<SessionSummary> {
-        let key = rows[0].conversation_key.clone().unwrap_or_default();
-        let custom = self.get_session_title(&key).await?;
-        let project = self.get_session_settings(&key).await?.project;
-        Ok(session_list::summarize_rows(rows, custom, project))
+        let key = rows[0].conversation_key.as_deref().unwrap_or_default();
+        let (custom, project) = if let Some(pool) = self.pool.postgres() {
+            sqlx::query_as(
+                "SELECT
+                (SELECT title FROM kotoyose.session_titles WHERE conversation_key=$1),
+                (SELECT project FROM kotoyose.session_settings WHERE conversation_key=$1)",
+            )
+            .bind(key)
+            .fetch_one(pool)
+            .await?
+        } else {
+            let memory = self.memory.lock().map_err(|_| StorageError::Lock)?;
+            (
+                memory.titles.get(key).cloned(),
+                memory.settings.get(key).and_then(|s| s.project.clone()),
+            )
+        };
+        Ok(session_list::summarize_rows(
+            &rows.iter().collect::<Vec<_>>(),
+            custom,
+            project,
+        ))
     }
     /// 既定の絞り込みで会話を新しい順に返す。None は管理用の全件一覧。
     pub async fn list_sessions(
@@ -716,82 +601,6 @@ impl SessionRepository {
         )
         .await
     }
-    /// 完了時刻と id の昇順で cursor を排他的に適用する。最大 100 行、scope=None は匿名行。
-    pub async fn export_interactions(
-        &self,
-        cursor: Option<(DateTime<Utc>, i64)>,
-        limit: usize,
-        scope: Option<&str>,
-    ) -> Result<Vec<InteractionRecord>> {
-        if let Some(pool) = self.pool.postgres() {
-            let (time, id) = cursor.map(|(t, i)| (Some(t), i)).unwrap_or((None, 0));
-            let rows: Vec<(Value,)> = sqlx::query_as("SELECT to_jsonb(i) FROM kotoyose.interactions i WHERE deleted_at IS NULL AND api_key_name IS NOT DISTINCT FROM $1 AND completed_at IS NOT NULL AND ($2::timestamptz IS NULL OR (completed_at,id)>($2,$3)) ORDER BY completed_at,id LIMIT $4")
-                .bind(scope).bind(time).bind(id).bind(limit.min(100) as i64).fetch_all(pool).await?;
-            return rows.into_iter().map(|(v,)| decode_interaction(v)).collect();
-        }
-        let mut rows: Vec<_> = self
-            .records()
-            .await?
-            .into_iter()
-            .filter(|r| {
-                r.deleted_at.is_none()
-                    && r.api_key_name.as_deref() == scope
-                    && r.completed_at
-                        .is_some_and(|t| cursor.is_none_or(|c| (t, r.id) > c))
-            })
-            .collect();
-        rows.sort_by_key(|r| (r.completed_at, r.id));
-        rows.truncate(limit.min(100));
-        Ok(rows)
-    }
-    /// soft-delete 済みの行を除外した全キーの管理用集計。
-    pub async fn compute_stats(&self) -> Result<StatsSummary> {
-        Ok(stats(
-            self.records()
-                .await?
-                .iter()
-                .filter(|r| r.deleted_at.is_none()),
-        ))
-    }
-    pub async fn compute_hourly_stats(&self, hours: u32) -> Result<Vec<HourlyBucket>> {
-        let now = Utc::now()
-            .with_minute(0)
-            .unwrap()
-            .with_second(0)
-            .unwrap()
-            .with_nanosecond(0)
-            .unwrap();
-        let rows = self.records().await?;
-        Ok((0..hours)
-            .rev()
-            .map(|i| {
-                let hour = now - chrono::Duration::hours(i.into());
-                HourlyBucket {
-                    hour,
-                    stats: stats(rows.iter().filter(|r| {
-                        r.deleted_at.is_none()
-                            && r.received_at >= hour
-                            && r.received_at < hour + chrono::Duration::hours(1)
-                    })),
-                }
-            })
-            .collect())
-    }
-}
-fn stats<'a>(rows: impl Iterator<Item = &'a InteractionRecord>) -> StatsSummary {
-    let mut s = StatsSummary::default();
-    for r in rows {
-        s.interactions += 1;
-        if let Some(duration) = r.duration_ms {
-            s.duration_sum_ms += i64::from(duration);
-            s.duration_count += 1;
-        }
-        s.completed += usize::from(r.status == "completed");
-        s.failed += usize::from(r.status == "failed");
-        s.tokens_in += i64::from(r.tokens_in.unwrap_or(0));
-        s.tokens_out += i64::from(r.tokens_out.unwrap_or(0));
-    }
-    s
 }
 
 #[cfg(test)]

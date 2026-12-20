@@ -2,29 +2,49 @@ use super::{InteractionRecord, SessionRepository};
 use crate::error::{Result, StorageError};
 use chrono::{DateTime, Utc};
 use kotoyose_domain::turn_metrics::{TurnMetrics, compute};
-use serde::Deserialize;
 use serde_json::Value;
+use sqlx::{Row, postgres::PgRow};
 
 const METRIC_EVENT_KINDS: &[&str] = &["text_delta", "thinking_delta", "tool_call", "usage"];
 
-#[derive(Deserialize)]
-struct MetricsColumns {
-    ttft_ms: Option<i32>,
-    gen_ms: Option<i32>,
-    gen_tokens: Option<i32>,
-    gen_tokens_estimated: Option<bool>,
-}
-
-pub(super) fn decode_interaction(value: Value) -> Result<InteractionRecord> {
-    let columns: MetricsColumns = MetricsColumns::deserialize(&value)?;
-    let mut record: InteractionRecord = serde_json::from_value(value)?;
-    record.metrics = available_metrics(TurnMetrics::new(
-        columns.ttft_ms,
-        columns.gen_ms,
-        columns.gen_tokens,
-        columns.gen_tokens_estimated,
-    ));
-    Ok(record)
+// SQL の各列を直接読む。履歴本文を JSON に変換してから再度解析する必要はない。
+impl sqlx::FromRow<'_, PgRow> for InteractionRecord {
+    fn from_row(row: &PgRow) -> std::result::Result<Self, sqlx::Error> {
+        Ok(Self {
+            id: row.try_get("id")?,
+            request_id: row.try_get("request_id")?,
+            conversation_key: row.try_get("conversation_key")?,
+            claude_session_id: row.try_get("claude_session_id")?,
+            runtime_session_id: row.try_get("runtime_session_id")?,
+            runtime_turn_ref: row.try_get("runtime_turn_ref")?,
+            provider: row.try_get("provider")?,
+            model: row.try_get("model")?,
+            source: row.try_get("source")?,
+            api_key_name: row.try_get("api_key_name")?,
+            received_at: row.try_get("received_at")?,
+            completed_at: row.try_get("completed_at")?,
+            deleted_at: row.try_get("deleted_at")?,
+            duration_ms: row.try_get("duration_ms")?,
+            metrics: available_metrics(TurnMetrics::new(
+                row.try_get("ttft_ms")?,
+                row.try_get("gen_ms")?,
+                row.try_get("gen_tokens")?,
+                row.try_get("gen_tokens_estimated")?,
+            )),
+            prompt: row.try_get("prompt")?,
+            response: row.try_get("response")?,
+            prompt_chars: row.try_get("prompt_chars")?,
+            response_chars: row.try_get("response_chars")?,
+            tokens_in: row.try_get("tokens_in")?,
+            tokens_out: row.try_get("tokens_out")?,
+            tokens_source: row.try_get("tokens_source")?,
+            streamed: row.try_get("streamed")?,
+            session_event: row.try_get("session_event")?,
+            status: row.try_get("status")?,
+            error_message: row.try_get("error_message")?,
+            metadata: row.try_get("metadata")?,
+        })
+    }
 }
 
 fn available_metrics(metrics: TurnMetrics) -> Option<TurnMetrics> {
@@ -60,19 +80,12 @@ impl SessionRepository {
             .await?
         } else {
             let memory = self.memory.lock().map_err(|_| StorageError::Lock)?;
-            let Some(record) = memory.interactions.iter().find(|row| row.id == id) else {
+            let Some(record) = memory.interaction(id) else {
                 return Ok(None);
             };
-            let mut events: Vec<_> = memory
-                .events
-                .iter()
-                .filter(|event| {
-                    event.interaction_id == id && METRIC_EVENT_KINDS.contains(&event.kind.as_str())
-                })
-                .collect();
-            events.sort_unstable_by_key(|event| event.seq);
-            events
-                .into_iter()
+            memory
+                .events_for(id)
+                .filter(|event| METRIC_EVENT_KINDS.contains(&event.kind.as_str()))
                 .map(|event| (record.received_at, event.ts, event.payload.clone()))
                 .collect()
         };

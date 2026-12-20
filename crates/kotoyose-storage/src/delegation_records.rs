@@ -1,6 +1,6 @@
 //! interaction のメタデータに残した委譲の記録を読み書きする。
 
-use super::{InteractionRecord, SessionRepository, decode_interaction};
+use super::{InteractionRecord, SessionRepository};
 use crate::error::{Result, StorageError};
 use chrono::{DateTime, Utc};
 use serde_json::{Value, json};
@@ -41,7 +41,7 @@ impl SessionRepository {
             .await?;
         } else {
             let mut memory = self.memory.lock().map_err(|_| StorageError::Lock)?;
-            if let Some(row) = memory.interactions.iter_mut().find(|row| row.id == id) {
+            if let Some(row) = memory.interaction_mut(id) {
                 let mut metadata = row
                     .metadata
                     .as_object_mut()
@@ -57,15 +57,14 @@ impl SessionRepository {
     /// task ID で未削除の記録を引く。呼び出し元で主体を確認する。
     pub async fn find_delegation(&self, task_id: &str) -> Result<Option<InteractionRecord>> {
         if let Some(pool) = self.storage().postgres() {
-            let row: Option<(Value,)> = sqlx::query_as(
-                "SELECT to_jsonb(i) FROM kotoyose.interactions i
+            Ok(sqlx::query_as(
+                "SELECT i.* FROM kotoyose.interactions i
                  WHERE deleted_at IS NULL AND metadata->>'delegation_task_id' = $1
                  ORDER BY received_at DESC, id DESC LIMIT 1",
             )
             .bind(task_id)
             .fetch_optional(pool)
-            .await?;
-            row.map(|(value,)| decode_interaction(value)).transpose()
+            .await?)
         } else {
             Ok(self
                 .memory
@@ -89,16 +88,15 @@ impl SessionRepository {
         key: &str,
     ) -> Result<Option<InteractionRecord>> {
         if let Some(pool) = self.storage().postgres() {
-            let row: Option<(Value,)> = sqlx::query_as(
-                "SELECT to_jsonb(i) FROM kotoyose.interactions i
+            Ok(sqlx::query_as(
+                "SELECT i.* FROM kotoyose.interactions i
                  WHERE api_key_name = $1 AND conversation_key = $2 AND deleted_at IS NULL
                  ORDER BY received_at, id LIMIT 1",
             )
             .bind(owner)
             .bind(key)
             .fetch_optional(pool)
-            .await?;
-            row.map(|(value,)| decode_interaction(value)).transpose()
+            .await?)
         } else {
             Ok(self
                 .memory
@@ -150,8 +148,8 @@ impl SessionRepository {
         since: DateTime<Utc>,
     ) -> Result<Vec<InteractionRecord>> {
         if let Some(pool) = self.storage().postgres() {
-            let rows: Vec<(Value,)> = sqlx::query_as(
-                "SELECT to_jsonb(i) FROM kotoyose.interactions i
+            Ok(sqlx::query_as(
+                "SELECT i.* FROM kotoyose.interactions i
                  WHERE api_key_name = $1 AND received_at >= $2 AND deleted_at IS NULL
                    AND metadata->>'delegation_scope' = 'grant' AND metadata->>'delegation_mode' = 'async'
                    AND jsonb_typeof(metadata->'delegation_task_id') = 'string'
@@ -161,10 +159,7 @@ impl SessionRepository {
             .bind(owner)
             .bind(since)
             .fetch_all(pool)
-            .await?;
-            rows.into_iter()
-                .map(|(value,)| decode_interaction(value))
-                .collect()
+            .await?)
         } else {
             let mut rows: Vec<_> = self
                 .memory
@@ -196,8 +191,8 @@ impl SessionRepository {
         conversation_key: &str,
     ) -> Result<Option<InteractionRecord>> {
         if let Some(pool) = self.storage().postgres() {
-            let row: Option<(Value,)> = sqlx::query_as(
-                "SELECT to_jsonb(i) FROM kotoyose.interactions i
+            Ok(sqlx::query_as(
+                "SELECT i.* FROM kotoyose.interactions i
                  WHERE api_key_name = $1 AND conversation_key = $2 AND deleted_at IS NULL
                    AND metadata->>'agent_origin' IS DISTINCT FROM 'subagent'
                  ORDER BY received_at DESC, id DESC LIMIT 1",
@@ -205,8 +200,7 @@ impl SessionRepository {
             .bind(owner)
             .bind(conversation_key)
             .fetch_optional(pool)
-            .await?;
-            row.map(|(value,)| decode_interaction(value)).transpose()
+            .await?)
         } else {
             Ok(self
                 .memory
@@ -264,8 +258,8 @@ impl SessionRepository {
             return Err(StorageError::Invalid("limit must be nonnegative"));
         }
         if let Some(pool) = self.storage().postgres() {
-            let rows: Vec<(Value,)> = sqlx::query_as(
-                "SELECT to_jsonb(i) FROM kotoyose.interactions i
+            Ok(sqlx::query_as(
+                "SELECT i.* FROM kotoyose.interactions i
                  WHERE api_key_name = $1 AND metadata->>'parent_conversation_key' = $2
                    AND metadata->>'delegation_scope' = 'grant' AND deleted_at IS NULL
                    AND jsonb_typeof(metadata->'delegation_task_id') = 'string'
@@ -275,10 +269,7 @@ impl SessionRepository {
             .bind(parent_conversation_key)
             .bind(limit)
             .fetch_all(pool)
-            .await?;
-            rows.into_iter()
-                .map(|(value,)| decode_interaction(value))
-                .collect()
+            .await?)
         } else {
             let memory = self.memory.lock().map_err(|_| StorageError::Lock)?;
             let mut rows: Vec<_> = memory

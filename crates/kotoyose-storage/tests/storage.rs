@@ -110,14 +110,18 @@ async fn memory_sessions_scope_titles_search_and_lifecycle() {
         summary: None,
         payload: Some(json!({"ok":true})),
     };
-    repo.append_event(event.clone()).await.unwrap();
-    assert!(repo.append_event(event).await.is_err());
-    assert_eq!(repo.list_events(ids[0]).await.unwrap().len(), 1);
+    event_checks::assert_event_writes(&repo, event).await;
     assert_eq!(
         repo.soft_delete_session("shared", None, None, Some("a"))
             .await
             .unwrap(),
         1
+    );
+    assert!(
+        repo.visible_events_after(ids[0], -1)
+            .await
+            .unwrap()
+            .is_none()
     );
     assert!(
         repo.get_session_detail("shared", None, None, Some("a"))
@@ -1352,4 +1356,47 @@ fn the_first_codex_launcher_wins_over_a_later_session_meta() {
     );
     let turns = kotoyose_storage::importer::parse_codex(&path).unwrap();
     assert_eq!(turns[0].launcher.as_deref(), Some("codex_exec"));
+}
+
+mod event_checks;
+
+#[tokio::test]
+async fn memory_indexes_track_request_ids_through_physical_and_soft_deletion() {
+    let repo = SessionRepository::default();
+    let record = InteractionRecord {
+        request_id: "one".into(),
+        conversation_key: Some("key".into()),
+        source: Some("import".into()),
+        received_at: chrono::DateTime::UNIX_EPOCH,
+        prompt: "hello".into(),
+        ..Default::default()
+    };
+    let first = repo.record_received(record.clone()).await.unwrap();
+    assert!(repo.record_received(record.clone()).await.is_err());
+    assert_eq!(
+        repo.delete_epoch_import_rows("key", "import")
+            .await
+            .unwrap(),
+        1
+    );
+    assert!(
+        !repo
+            .exists_duplicate("key", record.received_at, &record.prompt)
+            .await
+            .unwrap()
+    );
+    let second = repo.record_received(record.clone()).await.unwrap();
+    assert!(second > first);
+    repo.soft_delete_session("key", None, None, None)
+        .await
+        .unwrap();
+    assert!(repo.record_received(record.clone()).await.is_err());
+    assert!(
+        !repo
+            .exists_duplicate("key", record.received_at, &record.prompt)
+            .await
+            .unwrap()
+    );
+    repo.delete_session("key").await.unwrap();
+    assert!(repo.record_received(record).await.unwrap() > second);
 }

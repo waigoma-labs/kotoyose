@@ -1,7 +1,8 @@
 //! 会話一覧の絞り込み・検索・ページングを、メモリと PostgreSQL で同じ結果にする。
 use super::{
-    InteractionRecord, SessionDelegation, SessionRepository, SessionSubagents, SessionSummary,
-    session_groups::group_sessions,
+    InteractionRecord, Memory, SessionDelegation, SessionRepository, SessionSubagents,
+    SessionSummary,
+    session_groups::{RouteGroups, group_sessions},
 };
 use crate::error::{Result, StorageError};
 use serde::Serialize;
@@ -94,10 +95,12 @@ impl SessionListFilter {
             HistorySource::Kotoyose => !imported,
             HistorySource::Tool(tool) => imported && s.provider.as_deref() == Some(tool),
         };
-        let child = self
-            .child
-            .as_deref()
-            .is_none_or(|name| s.origin_source.as_deref() == Some(&format!("child:{name}")));
+        let child = self.child.as_deref().is_none_or(|name| {
+            s.origin_source
+                .as_deref()
+                .and_then(|s| s.strip_prefix("child:"))
+                == Some(name)
+        });
         kind && source && child
     }
 }
@@ -107,7 +110,7 @@ fn non_blank(text: &str) -> bool {
 }
 
 /// 行の中で最後にある、空白だけでない文字列の session_title。
-pub(super) fn native_title(rows: &[InteractionRecord]) -> Option<String> {
+fn native_title(rows: &[&InteractionRecord]) -> Option<String> {
     rows.iter().rev().find_map(|r| {
         r.metadata
             .get("session_title")
@@ -125,7 +128,7 @@ pub(super) fn title_from_prompt(prompt: &str) -> Option<String> {
         .map(|s| s.trim().chars().take(120).collect())
 }
 
-fn prompt_title(rows: &[InteractionRecord]) -> Option<String> {
+fn prompt_title(rows: &[&InteractionRecord]) -> Option<String> {
     rows.iter().find_map(|r| title_from_prompt(&r.prompt))
 }
 
@@ -150,36 +153,26 @@ fn delegation_of(row: &InteractionRecord) -> SessionDelegation {
 
 /// 1 グループ分の行 (received_at・id の昇順) から一覧用の要約を作る。
 pub(super) fn summarize_rows(
-    rows: &[InteractionRecord],
+    rows: &[&InteractionRecord],
     custom: Option<String>,
     project: Option<String>,
 ) -> SessionSummary {
-    let first = &rows[0];
-    let last = &rows[rows.len() - 1];
-    let native = native_title(rows);
-    let prompt = prompt_title(rows);
+    let first = rows[0];
+    let last = rows[rows.len() - 1];
     let delegation = rows
         .iter()
         .rev()
         .find(|row| !SessionSubagents::Exclude.includes(row))
-        .map(delegation_of);
-    // 行は received_at・id の昇順で渡るが、先頭は時刻と id で明示的に選ぶ。
-    let origin = rows
-        .iter()
-        .min_by_key(|row| (row.received_at, row.id))
-        .unwrap_or(first);
-    let mut owners: Vec<String> = rows
-        .iter()
-        .filter_map(|row| row.api_key_name.clone())
-        .collect();
-    owners.sort();
-    owners.dedup();
+        .map(|row| delegation_of(row));
     SessionSummary {
         conversation_key: first.conversation_key.clone().unwrap_or_default(),
         runtime_session_id: first.runtime().map(str::to_owned),
         provider: rows.iter().rev().find_map(|row| row.provider.clone()),
         model: last.model.clone(),
-        title: custom.clone().or(native).or(prompt),
+        title: custom
+            .clone()
+            .or_else(|| native_title(rows))
+            .or_else(|| prompt_title(rows)),
         custom_title: custom,
         turn_count: rows.len(),
         first_seen_at: first.received_at,
@@ -194,98 +187,82 @@ pub(super) fn summarize_rows(
             .sum(),
         project,
         delegation,
-        origin_owner: origin.api_key_name.clone(),
-        origin_source: origin.source.clone(),
-        origin_by_tool: origin.metadata["import_by_tool"].as_bool(),
-        owners,
+        origin_owner: first.api_key_name.clone(),
+        origin_source: first.source.clone(),
+        origin_by_tool: first.metadata["import_by_tool"].as_bool(),
+        owners: owners_of(rows).into_iter().map(str::to_owned).collect(),
     }
 }
 
-/// メモリ版の 1 会話グループ。検索は要約に出ない行の内容も見るので行を持つ。
-struct Item {
-    summary: SessionSummary,
-    rows: Vec<InteractionRecord>,
+fn owners_of<'a>(rows: &[&'a InteractionRecord]) -> Vec<&'a str> {
+    let mut owners: Vec<_> = rows
+        .iter()
+        .filter_map(|row| row.api_key_name.as_deref())
+        .collect();
+    owners.sort_unstable();
+    owners.dedup();
+    owners
 }
 
-impl Item {
-    fn matches_text(&self, needle: &str) -> bool {
-        let has = |s: &str| s.to_lowercase().contains(needle);
-        let opt = |s: &Option<String>| s.as_deref().is_some_and(has);
-        has(&self.summary.conversation_key)
-            || opt(&self.summary.custom_title)
-            || opt(&self.summary.project)
-            || self.rows.iter().any(|r| {
-                has(&r.prompt)
-                    || r.metadata
-                        .get("session_title")
-                        .and_then(Value::as_str)
-                        .is_some_and(has)
-                    || has(&r.model)
-                    || opt(&r.provider)
-                    || opt(&r.runtime_session_id)
-                    || opt(&r.claude_session_id)
-            })
-    }
+fn matches_text(summary: &SessionSummary, rows: &[&InteractionRecord], needle: &str) -> bool {
+    let has = |s: &str| s.to_lowercase().contains(needle);
+    let opt = |s: &Option<String>| s.as_deref().is_some_and(has);
+    has(&summary.conversation_key)
+        || opt(&summary.custom_title)
+        || opt(&summary.project)
+        || rows.iter().any(|r| {
+            has(&r.prompt)
+                || r.metadata
+                    .get("session_title")
+                    .and_then(Value::as_str)
+                    .is_some_and(has)
+                || has(&r.model)
+                || opt(&r.provider)
+                || opt(&r.runtime_session_id)
+                || opt(&r.claude_session_id)
+        })
 }
 
-type SortKey = (
-    std::cmp::Reverse<chrono::DateTime<chrono::Utc>>,
-    String,
-    Option<String>,
-    Option<String>,
-);
-
-fn sort_key(summary: &SessionSummary) -> SortKey {
-    (
-        std::cmp::Reverse(summary.last_seen_at),
-        summary.conversation_key.clone(),
-        summary.provider.clone(),
-        summary.runtime_session_id.clone(),
-    )
-}
-
-impl SessionRepository {
-    fn memory_items(&self, owner: Option<&str>, include_subagents: bool) -> Result<Vec<Item>> {
+impl Memory {
+    fn session_groups(&self, owner: Option<&str>, include_subagents: bool) -> RouteGroups<'_> {
         let subagents = if include_subagents {
             SessionSubagents::Include
         } else {
             SessionSubagents::Exclude
         };
-        let memory = self.memory.lock().map_err(|_| StorageError::Lock)?;
-        let rows = memory
-            .interactions
-            .iter()
-            .filter(|row| {
-                row.deleted_at.is_none()
-                    && owner.is_none_or(|owner| row.api_key_name.as_deref() == Some(owner))
-                    && subagents.includes(row)
-            })
-            .cloned();
-        Ok(group_sessions(rows)
-            .into_iter()
-            .map(|((key, provider, runtime), rows)| {
-                let mut summary = summarize_rows(
-                    &rows,
-                    memory.titles.get(&key).cloned(),
-                    memory.settings.get(&key).and_then(|s| s.project.clone()),
-                );
-                summary.runtime_session_id = runtime;
-                summary.provider = provider;
-                Item { summary, rows }
-            })
-            .collect())
+        group_sessions(self.interactions.iter().filter(|row| {
+            row.deleted_at.is_none()
+                && owner.is_none_or(|owner| row.api_key_name.as_deref() == Some(owner))
+                && subagents.includes(row)
+        }))
     }
+}
 
+impl SessionRepository {
     fn memory_page(&self, query: &SessionListQuery<'_>) -> Result<SessionPage> {
         let needle = query.q.map(str::to_lowercase);
-        let mut items: Vec<_> = self
-            .memory_items(query.owner, query.include_subagents)?
+        let memory = self.memory.lock().map_err(|_| StorageError::Lock)?;
+        let mut items: Vec<_> = memory
+            .session_groups(query.owner, query.include_subagents)
             .into_iter()
-            .filter(|item| query.filter.matches(&item.summary))
-            .filter(|item| needle.as_deref().is_none_or(|n| item.matches_text(n)))
-            .map(|item| item.summary)
+            .filter_map(|((key, provider, runtime), rows)| {
+                let mut summary = summarize_rows(
+                    &rows,
+                    memory.titles.get(key).cloned(),
+                    memory.settings.get(key).and_then(|s| s.project.clone()),
+                );
+                summary.runtime_session_id = runtime.map(str::to_owned);
+                summary.provider = provider.map(str::to_owned);
+                (query.filter.matches(&summary)
+                    && needle
+                        .as_deref()
+                        .is_none_or(|n| matches_text(&summary, &rows, n)))
+                .then_some(summary)
+            })
             .collect();
-        items.sort_by_key(sort_key);
+        drop(memory);
+        // BTreeMap のキー順 (会話・provider・runtime) を同時刻の並びとして保つ。
+        items.sort_by_key(|s| std::cmp::Reverse(s.last_seen_at));
         let total = items.len();
         Ok(SessionPage {
             items: items
@@ -298,19 +275,26 @@ impl SessionRepository {
     }
 
     fn memory_facets(&self, include_subagents: bool) -> Result<SessionFacets> {
-        let mut owners: BTreeMap<String, usize> = BTreeMap::new();
-        let mut models: BTreeMap<String, usize> = BTreeMap::new();
-        for item in self.memory_items(None, include_subagents)? {
-            for owner in item.summary.owners.iter().filter(|o| *o != "admin") {
-                *owners.entry(owner.clone()).or_default() += 1;
+        let memory = self.memory.lock().map_err(|_| StorageError::Lock)?;
+        let mut owners = BTreeMap::new();
+        let mut models = BTreeMap::new();
+        for rows in memory.session_groups(None, include_subagents).into_values() {
+            let names = owners_of(&rows);
+            if names.is_empty() {
+                *models
+                    .entry(rows[rows.len() - 1].model.as_str())
+                    .or_default() += 1;
             }
-            if item.summary.owners.is_empty() {
-                *models.entry(item.summary.model).or_default() += 1;
+            for owner in names.into_iter().filter(|owner| *owner != "admin") {
+                *owners.entry(owner).or_default() += 1;
             }
         }
-        let list = |map: BTreeMap<String, usize>| {
+        let list = |map: BTreeMap<&str, usize>| {
             map.into_iter()
-                .map(|(name, count)| FacetCount { name, count })
+                .map(|(name, count)| FacetCount {
+                    name: name.to_owned(),
+                    count,
+                })
                 .collect()
         };
         Ok(SessionFacets {

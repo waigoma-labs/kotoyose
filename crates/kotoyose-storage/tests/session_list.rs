@@ -859,3 +859,104 @@ async fn paging_and_facets() {
     })
     .await;
 }
+
+#[tokio::test]
+async fn export_filters_before_limiting_and_looks_past_the_maximum_page() {
+    each_backend(async |repo, p| {
+        let mut ids = Vec::new();
+        for n in 0..103 {
+            let metadata = match n {
+                0 => json!({"is_subagent":true}),
+                1 => json!({"agent_origin":"subagent"}),
+                _ => json!({}),
+            };
+            ids.push(
+                put(
+                    &repo,
+                    Row {
+                        key: &p,
+                        owner: Some(&p),
+                        metadata,
+                        ..Default::default()
+                    },
+                )
+                .await,
+            );
+        }
+        let page = repo
+            .export_page(None, 100, Some(&p), SessionSubagents::Exclude)
+            .await
+            .unwrap();
+        assert!(page.has_more);
+        assert_eq!(page.items.len(), 100);
+        assert_eq!(page.items[0].id, ids[2]);
+        let last = page.items.last().unwrap();
+        let cursor = Some((last.completed_at.unwrap(), last.id));
+        let next = repo
+            .export_page(cursor, 100, Some(&p), SessionSubagents::Exclude)
+            .await
+            .unwrap();
+        assert!(!next.has_more);
+        assert_eq!(next.items.len(), 1);
+        assert_eq!(next.items[0].id, ids[102]);
+        let all = repo.export_interactions(None, 500, Some(&p)).await.unwrap();
+        assert_eq!(all.len(), 100);
+        assert_eq!(all[0].id, ids[0]);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn history_resolves_missing_ids_within_each_selected_owner() {
+    each_backend(async |repo, p| {
+        let key = format!("{p}-history");
+        for (at, owner, provider, runtime) in [
+            (0, Some("one"), None, None),
+            (1, Some("two"), None, None),
+            (2, Some("one"), Some("claude"), Some("rt1")),
+            (3, Some("two"), Some("codex"), Some("rt2")),
+            (4, None, Some("claude"), Some("rt1")),
+            (5, Some("other"), Some("claude"), Some("rt1")),
+        ] {
+            put(
+                &repo,
+                Row {
+                    key: &key,
+                    at,
+                    owner,
+                    provider,
+                    runtime,
+                    ..Default::default()
+                },
+            )
+            .await;
+        }
+        let allowed = [None, Some("one"), Some("two"), Some("one")];
+        let rows = repo
+            .session_history(&key, Some("rt1"), Some("claude"), &allowed)
+            .await
+            .unwrap();
+        assert_eq!(
+            rows.iter()
+                .map(|r| r.api_key_name.as_deref())
+                .collect::<Vec<_>>(),
+            [Some("one"), Some("one"), None]
+        );
+        let rows = repo
+            .session_history(&key, None, None, &[Some("two")])
+            .await
+            .unwrap();
+        assert_eq!(rows.len(), 2);
+        assert!(
+            rows.iter()
+                .all(|row| row.api_key_name.as_deref() == Some("two"))
+        );
+        assert!(
+            repo.session_history(&key, None, None, &[])
+                .await
+                .unwrap()
+                .is_empty()
+        );
+    })
+    .await;
+}
