@@ -41,6 +41,7 @@ test("api_component_paths", async () => {
     await api.placeFolders("win", "C:\\work");
     await api.createPlaceFolder("win", "C:\\work\\new");
     await api.recentFolders("win");
+    await api.placeFile("my place", "/srv/a b/c#1.rs");
     await api.refreshModels();
 
     assert.deepEqual(
@@ -65,6 +66,7 @@ test("api_component_paths", async () => {
         ["GET", "/admin/places/win/folders?path=C%3A%5Cwork"],
         ["POST", "/admin/places/win/folders"],
         ["GET", "/admin/places/win/folders/recent"],
+        ["GET", "/admin/places/my%20place/file?path=%2Fsrv%2Fa%20b%2Fc%231.rs"],
         ["POST", "/admin/models/refresh"],
       ],
     );

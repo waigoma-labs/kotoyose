@@ -125,7 +125,7 @@ test("the opener is a Side panel button that opens and closes a pane, and names 
   assert.equal(opener().getAttribute("aria-expanded"), "true");
   assert.equal(layoutOf().getAttribute("data-side-open"), "");
   assert.equal(title(), "Panels", "with no panel chosen the pane is the launcher");
-  assert.deepEqual(pane().all("button").filter((b) => b.className.includes("chat-side-row")).map((b) => b.getAttribute("data-panel")), ["changes", "agents"]);
+  assert.deepEqual(pane().all("button").filter((b) => b.className.includes("chat-side-row")).map((b) => b.getAttribute("data-panel")), ["changes", "agents", "file"]);
   await opener().fire("click");
   assert.equal(pane().hidden, true);
   assert.equal(opener().getAttribute("aria-expanded"), "false");
@@ -243,7 +243,7 @@ test("the plus menu has menu semantics, shows counts, focuses an open panel inst
   await plus().fire("click");
   assert.equal(menuOf().hidden, false);
   assert.equal(plus().getAttribute("aria-expanded"), "true");
-  assert.equal(menuOf().all("button").length, 2);
+  assert.equal(menuOf().all("button").length, 3);
   assert.equal(menuOf().all("button")[0].getAttribute("role"), "menuitem");
   assert.equal(document.activeElement, menuItem("changes"), "the first item has the focus");
   assert.match(menuItem("changes").textContent, /\+3/);

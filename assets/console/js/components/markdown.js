@@ -1,7 +1,10 @@
 // Zero-dependency, DOM-only Markdown renderer for Chat messages.
 // Never uses innerHTML; every string enters as a text node and only http(s) links are clickable.
+// A `file:` link is never an href: with an `onFileLink` hook it becomes a button-like link that calls the hook,
+// without one only its label shows.
 
 import { el } from "../core/dom.js";
+import { parseFileUrl } from "./file-link.js";
 
 function safeUrl(raw) {
   const value = String(raw || "").trim();
@@ -14,7 +17,20 @@ function safeUrl(raw) {
   }
 }
 
-function renderInline(text) {
+/** The index of the `)` that closes a link target starting at `from`; parentheses inside the target must balance. */
+function findClosingParen(source, from) {
+  let depth = 0;
+  for (let i = from; i < source.length; i += 1) {
+    if (source[i] === "(") depth += 1;
+    else if (source[i] === ")") {
+      if (depth === 0) return i;
+      depth -= 1;
+    }
+  }
+  return -1;
+}
+
+function renderInline(text, options = {}) {
   const nodes = [];
   const source = String(text || "");
   let i = 0;
@@ -43,10 +59,17 @@ function renderInline(text) {
     if (source[i] === "[") {
       const closeBracket = source.indexOf("]", i + 1);
       if (closeBracket > i + 1 && source[closeBracket + 1] === "(") {
-        const closeParen = source.indexOf(")", closeBracket + 2);
+        const closeParen = findClosingParen(source, closeBracket + 2);
         if (closeParen > closeBracket + 2) {
           const label = source.slice(i + 1, closeBracket);
-          const href = safeUrl(source.slice(closeBracket + 2, closeParen));
+          const target = source.slice(closeBracket + 2, closeParen);
+          if (/^\s*file:/i.test(target)) {
+            flushPlain();
+            nodes.push(fileLink(parseFileUrl(target), renderInline(label, options), options.onFileLink));
+            i = closeParen + 1;
+            continue;
+          }
+          const href = safeUrl(target);
           if (href) {
             flushPlain();
             nodes.push(el("a", {
@@ -54,7 +77,7 @@ function renderInline(text) {
               href,
               target: "_blank",
               rel: "noopener noreferrer",
-            }, renderInline(label)));
+            }, renderInline(label, options)));
             i = closeParen + 1;
             continue;
           }
@@ -68,7 +91,7 @@ function renderInline(text) {
       const end = source.indexOf(delim, i + 2);
       if (end > i + 2) {
         flushPlain();
-        nodes.push(el("strong", {}, renderInline(source.slice(i + 2, end))));
+        nodes.push(el("strong", {}, renderInline(source.slice(i + 2, end), options)));
         i = end + 2;
         continue;
       }
@@ -79,7 +102,7 @@ function renderInline(text) {
       const end = source.indexOf("~~", i + 2);
       if (end > i + 2) {
         flushPlain();
-        nodes.push(el("del", {}, renderInline(source.slice(i + 2, end))));
+        nodes.push(el("del", {}, renderInline(source.slice(i + 2, end), options)));
         i = end + 2;
         continue;
       }
@@ -90,7 +113,7 @@ function renderInline(text) {
       const end = source.indexOf("*", i + 1);
       if (end > i + 1 && source[end - 1] !== " ") {
         flushPlain();
-        nodes.push(el("em", {}, renderInline(source.slice(i + 1, end))));
+        nodes.push(el("em", {}, renderInline(source.slice(i + 1, end), options)));
         i = end + 1;
         continue;
       }
@@ -102,6 +125,21 @@ function renderInline(text) {
 
   flushPlain();
   return nodes;
+}
+
+/** A `file:` link: a clickable link when the hook exists and the URL parsed, else just its label (path as the hover title). */
+function fileLink(ref, label, onFileLink) {
+  if (!ref) return el("span", { class: "md-file-text" }, label);
+  if (typeof onFileLink !== "function") return el("span", { class: "md-file-text", title: ref.path }, label);
+  return el("a", {
+    class: "md-link md-file-link",
+    href: "#",
+    title: ref.path,
+    onclick: (event) => {
+      event.preventDefault?.();
+      onFileLink(ref, event);
+    },
+  }, label);
 }
 
 function splitTableCells(line) {
@@ -150,7 +188,7 @@ function isBlockStart(lines, idx) {
   return false;
 }
 
-function parseBlocks(text) {
+function parseBlocks(text, options = {}) {
   const lines = String(text || "").replace(/\r\n?/g, "\n").split("\n");
   const blocks = [];
   let i = 0;
@@ -189,7 +227,7 @@ function parseBlocks(text) {
     const headingMatch = line.match(/^(#{1,6})\s+(.*)$/);
     if (headingMatch) {
       const level = Math.min(6, Math.max(3, headingMatch[1].length + 2));
-      blocks.push(el(`h${level}`, { class: `md-h md-h${headingMatch[1].length}` }, renderInline(headingMatch[2].trim())));
+      blocks.push(el(`h${level}`, { class: `md-h md-h${headingMatch[1].length}` }, renderInline(headingMatch[2].trim(), options)));
       i += 1;
       continue;
     }
@@ -208,7 +246,7 @@ function parseBlocks(text) {
         quoteLines.push(lines[i].replace(/^>\s?/, ""));
         i += 1;
       }
-      blocks.push(el("blockquote", { class: "md-quote" }, parseBlocks(quoteLines.join("\n"))));
+      blocks.push(el("blockquote", { class: "md-quote" }, parseBlocks(quoteLines.join("\n"), options)));
       continue;
     }
 
@@ -223,9 +261,9 @@ function parseBlocks(text) {
       }
       blocks.push(el("div", { class: "md-table-wrap" },
         el("table", { class: "md-table" },
-          el("thead", {}, el("tr", {}, headers.map((cell) => el("th", {}, renderInline(cell))))),
+          el("thead", {}, el("tr", {}, headers.map((cell) => el("th", {}, renderInline(cell, options))))),
           el("tbody", {}, bodyRows.map((row) =>
-            el("tr", {}, headers.map((_, col) => el("td", {}, renderInline(row[col] ?? "")))))))));
+            el("tr", {}, headers.map((_, col) => el("td", {}, renderInline(row[col] ?? "", options)))))))));
       continue;
     }
 
@@ -236,7 +274,7 @@ function parseBlocks(text) {
         items.push(lines[i].replace(/^\s*[-*+]\s+/, ""));
         i += 1;
       }
-      blocks.push(el("ul", { class: "md-list" }, items.map((item) => el("li", {}, renderInline(item)))));
+      blocks.push(el("ul", { class: "md-list" }, items.map((item) => el("li", {}, renderInline(item, options)))));
       continue;
     }
 
@@ -247,7 +285,7 @@ function parseBlocks(text) {
         items.push(lines[i].replace(/^\s*\d+\.\s+/, ""));
         i += 1;
       }
-      blocks.push(el("ol", { class: "md-list" }, items.map((item) => el("li", {}, renderInline(item)))));
+      blocks.push(el("ol", { class: "md-list" }, items.map((item) => el("li", {}, renderInline(item, options)))));
       continue;
     }
 
@@ -264,7 +302,7 @@ function parseBlocks(text) {
     const content = [];
     paraLines.forEach((pLine, idx) => {
       if (idx > 0) content.push(el("br"));
-      content.push(...renderInline(pLine));
+      content.push(...renderInline(pLine, options));
     });
     blocks.push(el("p", { class: "md-p" }, content));
   }
@@ -272,7 +310,10 @@ function parseBlocks(text) {
   return blocks;
 }
 
-/** Render markdown string into a container node without innerHTML. */
-export function renderMarkdown(text) {
-  return el("div", { class: "md-body" }, parseBlocks(text));
+/**
+ * Render markdown string into a container node without innerHTML.
+ * `options.onFileLink(ref, event)` runs when a `file:` link is clicked (`ref` is `{ path, line }`, see file-link.js).
+ */
+export function renderMarkdown(text, options = {}) {
+  return el("div", { class: "md-body" }, parseBlocks(text, options ?? {}));
 }
