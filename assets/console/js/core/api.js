@@ -164,6 +164,7 @@ export const api = {
   deletePlace: (name) => request("DELETE", `/admin/places/${enc(name)}`),
   projects: () => request("GET", "/admin/projects"),
   putProject: (name, body) => request("PUT", `/admin/projects/${enc(name)}`, body),
+  reorderProjects: (names) => request("PUT", "/admin/project-order", { names }),
   deleteProject: (name) => request("DELETE", `/admin/projects/${enc(name)}`),
   tags: () => request("GET", "/admin/tags"),
   putTags: (kind, name, tags) => request("PUT", `/admin/tags/${enc(kind)}/${enc(name)}`, { tags }),

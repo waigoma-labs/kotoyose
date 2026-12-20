@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { DEFAULT_ALIAS_KEY, loadDefaultAlias, saveDefaultAlias } from "./chat-preferences.js";
+import {
+  COLLAPSED_PROJECTS_KEY, DEFAULT_ALIAS_KEY, loadCollapsedProjects, loadDefaultAlias, saveCollapsedProjects, saveDefaultAlias,
+} from "./chat-preferences.js";
 
 const memory = () => {
   const map = new Map();
@@ -22,4 +24,21 @@ test("a storage that throws gives no default alias and does not crash", () => {
   assert.equal(loadDefaultAlias(broken), null);
   assert.equal(saveDefaultAlias("calm", broken), false);
   assert.equal(saveDefaultAlias(null, broken), false);
+});
+
+test("collapsed projects round-trip through storage and tolerate broken or missing storage", () => {
+  const data = new Map();
+  const storage = { getItem: (k) => data.get(k) ?? null, setItem: (k, v) => data.set(k, v) };
+  assert.deepEqual([...loadCollapsedProjects(storage)], []);
+  assert.equal(saveCollapsedProjects(new Set(["work", "\u0000no-project"]), storage), true);
+  assert.deepEqual(JSON.parse(data.get(COLLAPSED_PROJECTS_KEY)), ["work", "\u0000no-project"]);
+  assert.deepEqual([...loadCollapsedProjects(storage)], ["work", "\u0000no-project"]);
+  data.set(COLLAPSED_PROJECTS_KEY, "{not json");
+  assert.deepEqual([...loadCollapsedProjects(storage)], []);
+  data.set(COLLAPSED_PROJECTS_KEY, JSON.stringify(["a", 3, null, "b"]));
+  assert.deepEqual([...loadCollapsedProjects(storage)], ["a", "b"]);
+  const broken = { getItem() { throw new Error("denied"); }, setItem() { throw new Error("full"); } };
+  assert.deepEqual([...loadCollapsedProjects(broken)], []);
+  assert.equal(saveCollapsedProjects(new Set(["x"]), broken), false);
+  assert.deepEqual([...loadCollapsedProjects(null)], []);
 });

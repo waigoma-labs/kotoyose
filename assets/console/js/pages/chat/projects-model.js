@@ -56,7 +56,7 @@ const projectPosition = (project) => (
 
 /**
  * セッション一覧をプロジェクト単位にまとめる。
- * ピン留めは position 昇順、その他は最新セッション時刻の降順で、末尾に "No project" を置く。
+ * ピン留め・その他とも position 昇順 (同値は最新セッション時刻の降順) で、末尾に "No project" を置く。
  */
 export function groupSessions(sessions = [], projects = []) {
   const projectList = Array.isArray(projects) ? projects.filter((p) => p && str(p.name)) : [];
@@ -85,14 +85,14 @@ export function groupSessions(sessions = [], projects = []) {
     (bucket.project.pinned ? pinned : others).push(bucket);
   }
 
-  pinned.sort((a, b) => (
+  // 両セクションとも手動順 (position 昇順)。未ドラッグ (position 同値) は最新セッション時刻の降順、最後に名前。
+  const byManualOrder = (a, b) => (
     projectPosition(a.project) - projectPosition(b.project)
+    || (b.latest === a.latest ? 0 : (b.latest > a.latest ? 1 : -1))
     || compareText(a.project.name, b.project.name)
-  ));
-  others.sort((a, b) => (
-    (b.latest === a.latest ? 0 : (b.latest > a.latest ? 1 : -1))
-    || compareText(a.project.name, b.project.name)
-  ));
+  );
+  pinned.sort(byManualOrder);
+  others.sort(byManualOrder);
 
   const toGroup = ({ project, sessions: list }) => ({
     project,
@@ -133,19 +133,61 @@ export function projectSelection(project) {
   return selection;
 }
 
-export function pinnedPositionChanges(pinned, index, direction) {
-  const project = pinned[index];
-  const neighbor = pinned[index + direction];
-  if (!project || !neighbor) return [];
+/** 「折りたたみ」保存で "No project" グループを指す予約トークン (プロジェクト名と衝突しない制御文字入り)。 */
+export const NO_PROJECT_KEY = "\u0000no-project";
 
-  const position = (neighbor.position ?? 0) + direction;
-  const changes = [];
-  let next = position + direction;
-  for (let i = index + 2 * direction; pinned[i]; i += direction) {
-    const current = pinned[i].position ?? 0;
-    if (direction * current >= direction * next) break;
-    changes.push({ project: pinned[i], position: next });
-    next += direction;
+/** 折りたたみ状態のキー: プロジェクト名、または "No project" の予約トークン。 */
+export const collapseKey = (project) => (project?.name ? project.name : NO_PROJECT_KEY);
+
+/** `names` から `from` 番目を取り出して最終位置 `to` へ移した新しい配列。範囲外は元の並びのまま。 */
+export function reorderNames(names, from, to) {
+  const list = Array.isArray(names) ? [...names] : [];
+  if (!Number.isInteger(from) || !Number.isInteger(to)) return list;
+  if (from < 0 || from >= list.length || to < 0 || to >= list.length) return list;
+  const [moved] = list.splice(from, 1);
+  list.splice(to, 0, moved);
+  return list;
+}
+
+/**
+ * ポインタ Y から挿入スロット (0..rects.length) を求める。スロット i は i 番目のグループの手前。
+ * `rects` は同じセクションのグループの { top, bottom } (画面上の並び順)。
+ */
+export function dropSlot(rects, y) {
+  let slot = 0;
+  for (const rect of rects) {
+    if (y > (rect.top + rect.bottom) / 2) slot += 1;
+    else break;
   }
-  return [...changes.reverse(), { project, position }];
+  return slot;
+}
+
+/** 挿入スロットを、`from` を抜いた後の最終インデックスへ直す。 */
+export const slotToIndex = (from, slot) => (slot > from ? slot - 1 : slot);
+
+/** セクション (最初の top 〜 最後の bottom に `margin` を足した範囲) の中にポインタ Y があるか。 */
+export function withinSection(rects, y, margin = 24) {
+  if (!rects.length) return false;
+  return y >= rects[0].top - margin && y <= rects[rects.length - 1].bottom + margin;
+}
+
+/** リスト端に近いときの自動スクロール量 (px/フレーム)。上端は負、下端は正、それ以外は 0。 */
+export function edgeScrollDelta(y, { top, bottom }, zone = 36, max = 14) {
+  if (y < top + zone) return -Math.ceil(max * Math.min(1, (top + zone - y) / zone));
+  if (y > bottom - zone) return Math.ceil(max * Math.min(1, (y - (bottom - zone)) / zone));
+  return 0;
+}
+
+/** 新規プロジェクトの position: 未ピン留めの先頭 (最小 position の 1 つ前)。未ピン留めがなければ 0。 */
+export function newProjectPosition(projects = []) {
+  const positions = (Array.isArray(projects) ? projects : [])
+    .filter((p) => p && !p.pinned)
+    .map((p) => (typeof p.position === "number" && Number.isFinite(p.position) ? p.position : 0));
+  return positions.length ? Math.min(...positions) - 1 : 0;
+}
+
+/** 並べ替えを楽観反映する: `names` に含まれるプロジェクトの position を 0..n-1 にする。 */
+export function applyOrder(projects, names) {
+  const order = new Map(names.map((name, index) => [name, index]));
+  return projects.map((project) => (order.has(project.name) ? { ...project, position: order.get(project.name) } : project));
 }
