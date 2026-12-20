@@ -229,17 +229,16 @@ pub async fn export_sessions(
         }
         (Some(raw), id) => Some((parse_time(raw)?, id)),
     };
-    let fetch = limit.saturating_add(1).min(100);
-    let mut rows = state
+    let subagents = if query.include_subagents {
+        SessionSubagents::Include
+    } else {
+        SessionSubagents::Exclude
+    };
+    let page = state
         .sessions
-        .export_interactions(cursor, fetch, Some(principal.key.name.as_str()))
+        .export_page(cursor, limit, Some(&principal.key.name), subagents)
         .await?;
-    if !query.include_subagents {
-        rows.retain(|row| !is_subagent(row));
-    }
-    let has_more = rows.len() > limit;
-    rows.truncate(limit);
-    let items: Vec<Value> = rows.iter().map(export_item).collect();
+    let items: Vec<Value> = page.items.iter().map(export_item).collect();
     let next_cursor = items.last().map(|item| {
         json!({
             "completed_at": item["completed_at"],
@@ -250,7 +249,7 @@ pub async fn export_sessions(
         "schema_version": "1",
         "items": items,
         "next_cursor": next_cursor,
-        "has_more": has_more,
+        "has_more": page.has_more,
     })))
 }
 
@@ -461,12 +460,21 @@ pub async fn admin_session_detail(
     Query(query): Query<DetailQuery>,
 ) -> Result<Json<Value>, AppError> {
     let conversation_key = admin_conversation_key(key, uri);
-    let turns = state
+    let detail = state
         .sessions
         .session_detail(&conversation_key, query.selection(SessionScope::All))
-        .await?
-        .map(|detail| detail.interactions)
-        .unwrap_or_default();
+        .await?;
+    let (title, custom_title, turns) = if let Some(detail) = detail {
+        (
+            detail.summary.title,
+            detail.summary.custom_title,
+            detail.interactions,
+        )
+    } else {
+        // 空の会話でも管理画面には保存済みの名前を出す。
+        let title = state.sessions.get_session_title(&conversation_key).await?;
+        (title.clone(), title, Vec::new())
+    };
     let record = state
         .sessions
         .handoff(&conversation_key, ADMIN_OWNER)
@@ -485,11 +493,6 @@ pub async fn admin_session_detail(
         .sessions
         .get_session_settings(&conversation_key)
         .await?;
-    let custom_title = state.sessions.get_session_title(&conversation_key).await?;
-    let title = custom_title
-        .clone()
-        .or_else(|| native_title(&turns))
-        .or_else(|| prompt_title(&turns));
     Ok(Json(json!({
         "title": title,
         "custom_title": custom_title,
@@ -572,18 +575,13 @@ pub async fn interaction_events(
     Path(id): Path<i64>,
     Query(query): Query<EventQuery>,
 ) -> Result<Json<Value>, AppError> {
-    let events = state.sessions.list_events(id).await?;
-    let known = state.sessions.find_by_id(id).await?.is_some();
-    if !known {
-        return Err(AppError::new(
-            StatusCode::NOT_FOUND,
-            format!("interaction {id} not found"),
-        ));
-    }
-    let items: Vec<_> = events
-        .into_iter()
-        .filter(|event| i64::from(event.seq) > query.after_seq)
-        .collect();
+    let items = state
+        .sessions
+        .visible_events_after(id, query.after_seq)
+        .await?
+        .ok_or_else(|| {
+            AppError::new(StatusCode::NOT_FOUND, format!("interaction {id} not found"))
+        })?;
     Ok(Json(json!({ "events": items, "items": items })))
 }
 
@@ -591,10 +589,10 @@ pub async fn stats(
     _admin: RequireAdmin,
     State(state): State<Arc<AppState>>,
 ) -> Result<Json<Value>, AppError> {
-    let day = state.sessions.compute_hourly_stats(24).await?;
-    let week = state.sessions.compute_hourly_stats(168).await?;
+    let week = state.sessions.compute_hourly_stats(7 * 24).await?;
+    let day = &week[week.len() - 24..];
     Ok(Json(json!({
-        "past_24h": stats_bucket(&day),
+        "past_24h": stats_bucket(day),
         "past_7d": stats_bucket(&week),
     })))
 }
@@ -697,30 +695,6 @@ fn export_item(row: &InteractionRecord) -> Value {
         "response": row.response,
         "deleted": row.deleted_at.is_some(),
         "metadata": metadata,
-    })
-}
-
-fn is_subagent(row: &InteractionRecord) -> bool {
-    row.metadata.get("is_subagent") == Some(&Value::Bool(true))
-        || row.metadata.get("agent_origin").and_then(Value::as_str) == Some("subagent")
-}
-
-fn native_title(turns: &[InteractionRecord]) -> Option<String> {
-    turns.iter().rev().find_map(|turn| {
-        turn.metadata
-            .get("session_title")
-            .and_then(Value::as_str)
-            .filter(|title| !title.trim().is_empty())
-            .map(str::to_owned)
-    })
-}
-
-fn prompt_title(turns: &[InteractionRecord]) -> Option<String> {
-    turns.iter().find_map(|turn| {
-        turn.prompt
-            .lines()
-            .find(|line| !line.trim().is_empty())
-            .map(|line| line.trim().chars().take(120).collect())
     })
 }
 

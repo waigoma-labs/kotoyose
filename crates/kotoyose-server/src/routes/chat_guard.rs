@@ -1,7 +1,7 @@
 use crate::turns::cancelled_event;
 use futures_util::StreamExt;
 use kotoyose_domain::TurnEvent;
-use kotoyose_runtime::TurnStream;
+use kotoyose_runtime::{TurnStream, redact::Redactor};
 use tokio::sync::watch;
 
 #[cfg(test)]
@@ -27,14 +27,15 @@ pub(super) fn guarded_cancellable_stream(
 ) -> TurnStream {
     Box::pin(async_stream::stream! {
         let mut stream = stream;
-        let mut text = kotoyose_runtime::redact::BlockOutputGuard::new(secrets.clone());
-        let mut thinking = kotoyose_runtime::redact::OutputGuard::new(secrets.clone());
+        let redactor = Redactor::new(secrets);
+        let mut text = redactor.block_output_guard();
+        let mut thinking = redactor.output_guard();
         loop {
             let event = tokio::select! {
                 biased;
                 _ = cancelled(&mut cancel) => {
                     drop(stream);
-                    for flushed in flush(&mut text, &mut thinking, &secrets) { yield flushed; }
+                    for flushed in flush(&mut text, &mut thinking, &redactor) { yield flushed; }
                     yield cancelled_event();
                     return;
                 }
@@ -46,7 +47,7 @@ pub(super) fn guarded_cancellable_stream(
             match &event {
                 TurnEvent::TextDelta { text: delta, block } => {
                     for (block, text) in text.push(delta, block.as_deref()) {
-                        yield safe_text_delta(text, block, &secrets);
+                        yield safe_text_delta(text, block, &redactor);
                     }
                     continue;
                 }
@@ -58,69 +59,66 @@ pub(super) fn guarded_cancellable_stream(
                 // ツールなど別種のイベントの前に、保留中のテキストを順序どおり確定させる。
                 TurnEvent::ToolCall { .. } | TurnEvent::ToolResult { .. } | TurnEvent::PermissionRequest { .. }
                 | TurnEvent::Done { .. } | TurnEvent::Error { .. } => {
-                    for flushed in flush(&mut text, &mut thinking, &secrets) { yield flushed; }
+                    for flushed in flush(&mut text, &mut thinking, &redactor) { yield flushed; }
                 }
                 _ => {}
             }
             let mut event = event;
-            redact_truncated_tool_fields(&mut event, &secrets);
+            redact_truncated_tool_fields(&mut event, &redactor);
             let mut value = serde_json::to_value(&event).expect("turn event");
-            kotoyose_runtime::redact::redact_value(&mut value, &secrets);
+            redactor.redact_value(&mut value);
             let mut event = serde_json::from_value(value).expect("redacted turn event");
             kotoyose_runtime::drivers::cap_tool_event(&mut event);
             yield event;
         }
-        for flushed in flush(&mut text, &mut thinking, &secrets) { yield flushed; }
+        for flushed in flush(&mut text, &mut thinking, &redactor) { yield flushed; }
     })
 }
 
-fn redact_truncated_tool_fields(event: &mut TurnEvent, secrets: &[String]) {
-    use kotoyose_runtime::{
-        drivers::{TOOL_INPUT_TRUNCATION_MARKER, TOOL_STRING_MAX_BYTES},
-        redact::redact_truncated_suffix,
-    };
+fn redact_truncated_tool_fields(event: &mut TurnEvent, redactor: &Redactor) {
+    use kotoyose_runtime::drivers::{TOOL_INPUT_TRUNCATION_MARKER, TOOL_STRING_MAX_BYTES};
     use serde_json::Value;
 
-    fn input(value: &mut Value, secrets: &[String]) {
+    fn input(value: &mut Value, redactor: &Redactor) {
         match value {
             Value::String(text) => {
                 if let Some(prefix) = text.strip_suffix(TOOL_INPUT_TRUNCATION_MARKER) {
-                    *text = redact_truncated_suffix(prefix, secrets) + TOOL_INPUT_TRUNCATION_MARKER;
+                    *text = redactor.redact_truncated_suffix(prefix) + TOOL_INPUT_TRUNCATION_MARKER;
                 }
             }
-            Value::Array(items) => items.iter_mut().for_each(|value| input(value, secrets)),
-            Value::Object(items) => items.values_mut().for_each(|value| input(value, secrets)),
+            Value::Array(items) => items.iter_mut().for_each(|value| input(value, redactor)),
+            Value::Object(items) => items.values_mut().for_each(|value| input(value, redactor)),
             _ => {}
         }
     }
 
-    fn output(text: &mut String, secrets: &[String]) {
+    fn output(text: &mut String, redactor: &Redactor) {
         // UTF-8 の境界に合わせるため、上限から最大 3 バイト短い場合がある。
         if (TOOL_STRING_MAX_BYTES - 3..=TOOL_STRING_MAX_BYTES).contains(&text.len()) {
-            *text = redact_truncated_suffix(text, secrets);
+            *text = redactor.redact_truncated_suffix(text);
         }
     }
 
     match event {
         TurnEvent::ToolCall {
             input: Some(value), ..
-        } => input(value, secrets),
+        } => input(value, redactor),
         TurnEvent::ToolResult {
             summary,
             output: Some(details),
             ..
         } if details.truncated => {
-            output(summary, secrets);
+            output(summary, redactor);
             if let Some(text) = &mut details.text {
-                output(text, secrets);
+                output(text, redactor);
             }
             for diff in &mut details.diffs {
-                output(&mut diff.path, secrets);
+                output(&mut diff.path, redactor);
                 for text in [&mut diff.old_text, &mut diff.new_text, &mut diff.unified]
                     .into_iter()
                     .flatten()
                 {
-                    output(text, secrets);
+                    output(text, redactor);
                 }
             }
         }
@@ -131,7 +129,7 @@ fn redact_truncated_tool_fields(event: &mut TurnEvent, secrets: &[String]) {
 fn flush(
     text: &mut kotoyose_runtime::redact::BlockOutputGuard,
     thinking: &mut kotoyose_runtime::redact::OutputGuard,
-    secrets: &[String],
+    redactor: &Redactor,
 ) -> Vec<TurnEvent> {
     let mut events = Vec::new();
     let ready = thinking.finish();
@@ -141,16 +139,17 @@ fn flush(
     events.extend(
         text.finish()
             .into_iter()
-            .map(|(block, text)| safe_text_delta(text, block, secrets)),
+            .map(|(block, text)| safe_text_delta(text, block, redactor)),
     );
     events
 }
 
-fn safe_text_delta(text: String, block: Option<String>, secrets: &[String]) -> TurnEvent {
-    TurnEvent::TextDelta {
-        text,
-        block: block.map(|id| kotoyose_runtime::redact::redact(&id, secrets)),
+fn safe_text_delta(text: String, block: Option<String>, redactor: &Redactor) -> TurnEvent {
+    let mut block = block;
+    if let Some(id) = &mut block {
+        redactor.redact_string(id);
     }
+    TurnEvent::TextDelta { text, block }
 }
 
 #[cfg(test)]

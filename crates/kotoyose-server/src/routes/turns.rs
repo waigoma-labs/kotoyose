@@ -1,7 +1,7 @@
 //! Console のターン管理と再購読を HTTP に公開する。
 use super::chat_headers::EventFrames;
 use super::chat_response::{TEXT_BLOCK_START_FRAME, assistant_role, standard_event};
-use super::transcript::RecordedRoute;
+use super::transcript::{RecordedRoute, Recording};
 use crate::{
     ADMIN_OWNER,
     auth::RequireAdmin,
@@ -52,10 +52,9 @@ pub(super) struct Admission {
 }
 
 pub(super) struct Selected {
-    pub reference: kotoyose_runtime::TurnReference,
-    pub session_restarted: kotoyose_runtime::SessionRestarted,
-    pub record: InteractionRecord,
-    pub cache_key: String,
+    pub route: RecordedRoute,
+    pub conversation: String,
+    pub key: Option<String>,
     pub session_event: &'static str,
     pub stream: TurnStream,
 }
@@ -105,9 +104,7 @@ pub(super) async fn launch<F: Future<Output = Result<Selected, TurnEvent>> + Sen
     if let Some(context) = &context {
         record.metadata["context_breakdown"] = json!(context);
     }
-    record.id = state.sessions.record_received(record.clone()).await?;
     let meta = TurnMeta {
-        interaction_id: record.id,
         owner: record.api_key_name.clone().expect("detached turn owner"),
         conversation_key: record
             .conversation_key
@@ -129,12 +126,17 @@ pub(super) async fn launch<F: Future<Output = Result<Selected, TurnEvent>> + Sen
             .metadata
             .get(kotoyose_storage::meta::NOTICES)
             .cloned(),
+        interaction_id: state.sessions.record_received(record).await?,
+    };
+    let interaction_id = meta.interaction_id;
+    let recording = Recording::Detached {
+        id: interaction_id,
+        owner: Some(meta.owner.clone()),
     };
     let registry = state.turns.clone();
     let turn = registry.start_reserved(meta, lease, move |cancel, live| {
         // 親の turn が決まった直後 (CLI が起動する前) に、委譲の grant を親へ結び付ける。
         grants.bind(&live);
-        let interaction_id = record.id;
         let resolved = Arc::new(OnceLock::new());
         let selected_route = resolved.clone();
         let executing = live.clone();
@@ -150,9 +152,9 @@ pub(super) async fn launch<F: Future<Output = Result<Selected, TurnEvent>> + Sen
             match started {
                 None => yield crate::turns::cancelled_event(),
                 Some(Ok(selected)) => {
-                    let Selected {record, cache_key, mut stream, reference, session_restarted, ..} = selected;
-                    executing.set_resolved_model(record.model.clone());
-                    let _ = selected_route.set(RecordedRoute {reference, session_restarted, cache_key, provider: record.provider, model: record.model, target: record.metadata.get("rewind_target").cloned()});
+                    let Selected { route, mut stream, .. } = selected;
+                    executing.set_resolved_model(route.model.clone());
+                    let _ = selected_route.set(route);
                     while let Some(event) = stream.next().await {
                         yield event;
                     }
@@ -161,7 +163,7 @@ pub(super) async fn launch<F: Future<Output = Result<Selected, TurnEvent>> + Sen
             }
         };
         let stream: TurnStream = Box::pin(stream);
-        super::transcript::record_stream(state, stream, record, String::new(), Some(resolved), Some(live))
+        super::transcript::record_stream(state, stream, recording, resolved, Some(live))
     });
     Ok(Launched {
         turn,

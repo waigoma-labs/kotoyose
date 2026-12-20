@@ -35,47 +35,26 @@ pub(super) async fn source_rows(
     provider: Option<&str>,
     owner: Option<&str>,
 ) -> Result<Vec<kotoyose_storage::InteractionRecord>, AppError> {
-    let mut details = Vec::new();
-    if let Some(owner) = owner {
-        details.extend(
-            state
-                .sessions
-                .get_session_detail(key, runtime, provider, Some(owner))
-                .await?,
-        );
+    let keys;
+    let owners = if let Some(owner) = owner {
+        vec![Some(owner)]
     } else {
-        details.extend(
-            state
-                .sessions
-                .get_session_detail(key, runtime, provider, None)
-                .await?,
-        );
-        details.extend(
-            state
-                .sessions
-                .get_session_detail(key, runtime, provider, Some(crate::ADMIN_OWNER))
-                .await?,
-        );
-        for api_key in state.api_keys.list().await? {
-            details.extend(
-                state
-                    .sessions
-                    .get_session_detail(key, runtime, provider, Some(&api_key.name))
-                    .await?,
-            );
-        }
-    }
-    if details.is_empty() {
+        keys = state.api_keys.list().await?;
+        [None, Some(crate::ADMIN_OWNER)]
+            .into_iter()
+            .chain(keys.iter().map(|key| Some(key.name.as_str())))
+            .collect()
+    };
+    let rows = state
+        .sessions
+        .session_history(key, runtime, provider, &owners)
+        .await?;
+    if rows.is_empty() {
         return Err(AppError::new(
             StatusCode::NOT_FOUND,
             "source session not found",
         ));
     }
-    let mut rows: Vec<_> = details
-        .into_iter()
-        .flat_map(|detail| detail.interactions)
-        .collect();
-    rows.sort_by_key(|row| (row.received_at, row.id));
     Ok(rows)
 }
 

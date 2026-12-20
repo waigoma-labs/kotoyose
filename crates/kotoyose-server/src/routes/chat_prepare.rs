@@ -16,8 +16,10 @@ use kotoyose_domain::{
     },
     policy::{path_within, validate_cwd},
 };
+use kotoyose_protocol::{ChatMessage, MessageContent};
 use kotoyose_runtime::{TurnApprovals, TurnRequest, skills::SkillTree};
-use kotoyose_storage::SessionDetail;
+use kotoyose_storage::InteractionRecord;
+use serde::Deserialize;
 use std::sync::Arc;
 
 pub(super) struct PreparedCandidate {
@@ -55,7 +57,7 @@ pub(super) async fn prepare_candidate(
     candidate: CandidateRef<'_>,
     conversation: &str,
     cache_key: &str,
-    existing: Option<&SessionDetail>,
+    existing: &[InteractionRecord],
     policy: Option<&ClientPolicy>,
     strategy: super::rewind::Strategy,
 ) -> Result<PreparedCandidate, AppError> {
@@ -230,7 +232,7 @@ pub(super) async fn prepare_candidate(
     let isolated = alias.place == Placement::Isolated
         || connection.on == Placement::Isolated
         || (restricted && connection.driver != Driver::Openai);
-    let skill_trees = if restricted {
+    let mut skill_trees = if restricted {
         Vec::new()
     } else {
         crate::library::resolve_skill_trees(&state.library, config, alias).await?
@@ -241,7 +243,7 @@ pub(super) async fn prepare_candidate(
     } else {
         prepare_host_skills(
             state.skill_cache_dir.clone(),
-            skill_trees.clone(),
+            std::mem::take(&mut skill_trees),
             effective_skills_mode(connection.driver, alias.skills_mode),
             connection.driver != Driver::Openai,
             isolated,
@@ -249,7 +251,6 @@ pub(super) async fn prepare_candidate(
         )
         .await?
     };
-    let mut system_prompt: Vec<_> = system.iter().chain(&host_skills.blocks).cloned().collect();
     let sandbox =
         (cfg!(target_os = "linux") && isolated && !on_child && connection.driver != Driver::Openai)
             .then(|| {
@@ -259,7 +260,6 @@ pub(super) async fn prepare_candidate(
                     &host_skills.mounts,
                 )
             });
-    system_prompt.extend(sandbox.iter().cloned());
     let (mut resolved_secret, mut output_secrets) = super::admin_provider_auth::execution_secrets(
         state,
         config,
@@ -369,11 +369,8 @@ pub(super) async fn prepare_candidate(
         Input::Resume(session) => (None, Some(session), Vec::new(), RewindHistory::None),
         Input::History(rows) => (None, None, rows, RewindHistory::Included),
     };
-    system_prompt.extend(handoff.iter().cloned());
-    let mut context_system = system.clone();
-    context_system.extend(handoff.iter().cloned());
     let context = context_breakdown(
-        &context_system,
+        system.iter().chain(&handoff),
         if on_child {
             &child_skill_blocks
         } else {
@@ -441,50 +438,28 @@ pub(super) async fn prepare_candidate(
         connection.auth.bridge_tools(),
         gated || consented,
     );
-    let mut req = TurnRequest {
+    let system_prompt = if on_child {
+        None
+    } else {
+        let blocks: Vec<_> = system
+            .iter()
+            .chain(&host_skills.blocks)
+            .chain(&sandbox)
+            .chain(&handoff)
+            .map(String::as_str)
+            .collect();
+        (!blocks.is_empty()).then(|| blocks.join("\n\n"))
+    };
+    let messages = if connection.driver == Driver::Openai && body.messages.len() == 1 {
+        openai_messages(&inherited, existing, &body.messages[0])
+    } else {
+        body.messages.clone()
+    };
+    let req = TurnRequest {
         conversation_key: cache_key.to_owned(),
         alias_name: name.to_owned(),
         model: alias.model.clone(),
-        messages: if connection.driver == Driver::Openai && body.messages.len() == 1 {
-            let mut messages = Vec::new();
-            for row in inherited
-                .iter()
-                .chain(existing.into_iter().flat_map(|detail| &detail.interactions))
-            {
-                if row.status != "completed" {
-                    continue;
-                }
-                if let Some(previous) = row
-                    .metadata
-                    .get("messages")
-                    .and_then(|v| {
-                        serde_json::from_value::<Vec<kotoyose_protocol::ChatMessage>>(v.clone())
-                            .ok()
-                    })
-                    .or_else(|| {
-                        serde_json::from_str::<Vec<kotoyose_protocol::ChatMessage>>(&row.prompt)
-                            .ok()
-                    })
-                {
-                    messages.extend(previous);
-                } else if !row.prompt.is_empty() {
-                    messages.push(kotoyose_protocol::ChatMessage {
-                        role: "user".into(),
-                        content: kotoyose_protocol::MessageContent::Text(row.prompt.clone()),
-                    });
-                }
-                if let Some(response) = &row.response {
-                    messages.push(kotoyose_protocol::ChatMessage {
-                        role: "assistant".into(),
-                        content: kotoyose_protocol::MessageContent::Text(response.clone()),
-                    });
-                }
-            }
-            messages.extend(body.messages.clone());
-            messages
-        } else {
-            body.messages.clone()
-        },
+        messages,
         cwd,
         reasoning_effort: body
             .reasoning_effort
@@ -496,9 +471,8 @@ pub(super) async fn prepare_candidate(
             execution.default_timeout_seconds,
             turn_timeout_setting,
         ),
-        fork_from: fork_from.clone(),
         turn_reference: Default::default(),
-        resume_session_id: if fork_from.is_some() {
+        resume_session_id: if store_full || fork_from.is_some() {
             None
         } else if resume.is_some() {
             resume
@@ -509,13 +483,13 @@ pub(super) async fn prepare_candidate(
                 .await?
                 .or_else(|| {
                     existing
-                        .as_ref()
-                        .and_then(|detail| detail.interactions.last())
+                        .last()
                         .filter(|r| r.model == name)
                         .and_then(|r| r.runtime_session_id.clone())
                 })
         },
-        system_prompt: (!system_prompt.is_empty()).then(|| system_prompt.join("\n\n")),
+        fork_from,
+        system_prompt,
         mcps,
         resolved_secret,
         approvals,
@@ -530,9 +504,11 @@ pub(super) async fn prepare_candidate(
         claude_config_dir,
         session_restarted: Default::default(),
     };
-    if store_full {
-        req.resume_session_id = None;
-    }
+    let (system, handoff) = if on_child {
+        (system, handoff)
+    } else {
+        (Vec::new(), None)
+    };
     Ok(PreparedCandidate {
         request: req,
         rewind_history,
@@ -548,6 +524,50 @@ pub(super) async fn prepare_candidate(
         bridge_lease,
     })
 }
+
+/// OpenAI に最新の 1 通だけ届いたとき、完了済みの turn から引き継ぎ分と現在の会話を復元する。
+fn openai_messages(
+    inherited: &[InteractionRecord],
+    existing: &[InteractionRecord],
+    current: &ChatMessage,
+) -> Vec<ChatMessage> {
+    let mut messages = Vec::with_capacity((inherited.len() + existing.len()) * 2 + 1);
+    for row in inherited
+        .iter()
+        .chain(existing)
+        .filter(|row| row.status == "completed")
+    {
+        let previous = row
+            .metadata
+            .get("messages")
+            .and_then(|value| Vec::<ChatMessage>::deserialize(value).ok())
+            .or_else(|| {
+                // 旧形式は prompt 自体がメッセージの JSON 配列。
+                if row.prompt.trim_start().starts_with('[') {
+                    serde_json::from_str(&row.prompt).ok()
+                } else {
+                    None
+                }
+            });
+        if let Some(previous) = previous {
+            messages.extend(previous);
+        } else if !row.prompt.is_empty() {
+            messages.push(ChatMessage {
+                role: "user".into(),
+                content: MessageContent::Text(row.prompt.clone()),
+            });
+        }
+        if let Some(response) = &row.response {
+            messages.push(ChatMessage {
+                role: "assistant".into(),
+                content: MessageContent::Text(response.clone()),
+            });
+        }
+    }
+    messages.push(current.clone());
+    messages
+}
+
 /// ファイルを読めない driver (openai) は index の指定に関わらず inline にする。
 pub(super) fn effective_skills_mode(driver: Driver, mode: SkillsMode) -> SkillsMode {
     if driver == Driver::Openai {

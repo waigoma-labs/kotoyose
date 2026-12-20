@@ -1,5 +1,6 @@
 //! この Host 自身のセッションファイルの取り込み (`/admin/imports/*`)。
 //! 重複除外・秘匿・自分の実行の除外・変更検知をパス指定と一括収集で共有する。
+mod writer;
 use super::{admin_crud, chat::require_admin_csrf};
 use crate::{auth::RequireAdmin, error::AppError, state::AppState};
 use axum::{
@@ -10,10 +11,8 @@ use axum::{
 };
 use chrono::{DateTime, Utc};
 use kotoyose_storage::importer::{
-    self,
     cursor_editor::{self, ComposerUnit, Platform},
     discover::{HOST_VISITED_LIMIT, SOURCES, SessionFile, discover_files, parse, source_names},
-    launcher::{self, Origin},
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -23,6 +22,7 @@ use std::{
     sync::{Arc, Mutex, OnceLock, atomic::AtomicBool},
     time::{Duration, Instant},
 };
+pub(super) use writer::ImportWriter;
 
 const DEFAULT_MAX_FILES: usize = 100;
 const MAX_FILES_CAP: usize = 500;
@@ -230,13 +230,7 @@ impl Candidate {
 
 #[derive(Default)]
 struct Outcome {
-    imported: usize,
-    duplicates: usize,
-    skipped_own: usize,
-    /// 取り込んだターンのうち、ツールが始めたセッションのもの。
-    by_tool: usize,
-    /// 旧パーサが 1970 年の時刻で作った行のうち、取り込み直すために消した数。
-    replaced: usize,
+    counts: writer::Counts,
     files_processed: usize,
     /// 書き込み途中で読まず、記録もしなかった composer の数。
     deferred: usize,
@@ -265,28 +259,6 @@ async fn is_own(
     Ok(known)
 }
 
-/// 分類を持たない取り込み行へ起動元を書き足す。会話キーと source ごとに 1 回だけ行う。
-async fn backfill(
-    state: &AppState,
-    done: &mut std::collections::HashSet<(String, String)>,
-    keys: &[String],
-    source: &str,
-    fields: Option<&Value>,
-) -> Result<(), AppError> {
-    let Some(fields) = fields else {
-        return Ok(());
-    };
-    for key in keys {
-        if done.insert((key.clone(), source.to_owned())) {
-            state
-                .sessions
-                .backfill_import_origin(key, source, fields)
-                .await?;
-        }
-    }
-    Ok(())
-}
-
 /// 渡されたファイルを順に解析して保存する。ファイルは成否にかかわらず処理済みとして記録する。
 async fn ingest(
     state: &AppState,
@@ -296,8 +268,7 @@ async fn ingest(
     budget: usize,
 ) -> Result<Outcome, AppError> {
     let mut outcome = Outcome::default();
-    let mut own_page = HashMap::new();
-    let mut backfilled: std::collections::HashSet<(String, String)> = Default::default();
+    let mut writer = ImportWriter::new(state, None);
     for file in files {
         // 読んだ数が上限に達したら、残りは読まずに数える。生成中で飛ばした分は上限に数えない。
         if outcome.files_processed >= budget {
@@ -343,130 +314,35 @@ async fn ingest(
             && turns
                 .iter()
                 .all(|t| since.is_none_or(|s| t.completed_at >= s));
-        let mut swept = false;
-        for mut turn in turns {
+        for turn in turns {
             if since.is_some_and(|s| turn.completed_at < s) {
                 continue;
             }
-            turn.prompt = importer::redact(&turn.prompt);
-            turn.response = importer::redact(&turn.response);
-            turn.session_title = turn.session_title.as_deref().map(importer::redact);
-            // 方針の表はツール名 (turn.source_kind) で引く。収集のソース名 (cursor-editor) とは別。
-            let origin = launcher::classify(
-                &turn.source_kind,
-                turn.launcher.as_deref(),
-                turn.is_subagent,
-            );
-            // Kotoyose が始めたセッションは、実行した側の会話として既にあるので取り込まない。
-            let fields =
-                launcher::metadata_fields(turn.launcher.as_deref(), origin, turn.is_subagent);
-            let key = format!("host:{source}:{}", turn.session_id);
-            // この session id の取り込み行の会話キー (旧 run は session id そのものを使っていた)。
-            let mut keys = vec![key.clone()];
-            if matches!(source, "claude" | "codex") {
-                keys.push(turn.session_id.clone());
-            }
-            if origin == Origin::Own {
-                outcome.skipped_own += 1;
-                // 過去に取り込んだ自分の実行の写しも Mine から外す。
-                backfill(state, &mut backfilled, &keys, "import", fields.as_ref()).await?;
-                continue;
-            }
-            // 旧 Cursor パーサの 1970 年の行は、新しい時刻で取り込み直すので先に消す。
-            if sweep_epoch && !swept && turn.received_at != DateTime::<Utc>::UNIX_EPOCH {
-                swept = true;
-                outcome.replaced += usize::try_from(
-                    state
-                        .sessions
-                        .delete_epoch_import_rows(&key, "import")
-                        .await?,
-                )
-                .unwrap_or(0);
-            }
-            let mut matched = None;
-            if state
-                .sessions
-                .exists_duplicate(&key, turn.received_at, &turn.prompt)
-                .await?
-            {
-                matched = Some(key.clone());
-            // 旧 `/admin/imports/run` は session id そのものを会話キーにしていた。
-            } else if matches!(source, "claude" | "codex")
-                && state
-                    .sessions
-                    .exists_duplicate(&turn.session_id, turn.received_at, &turn.prompt)
-                    .await?
-            {
-                matched = Some(turn.session_id.clone());
-            }
-            if let Some(existing) = matched {
-                outcome.duplicates += 1;
-                // 分類を持たない過去の取り込み行へ、起動元を書き足す (セッションごとに 1 回)。
-                backfill(
-                    state,
-                    &mut backfilled,
-                    &[existing],
-                    "import",
-                    fields.as_ref(),
-                )
-                .await?;
-                continue;
-            }
-            // 索引のある重複確認を先に済ませ、取り込み済みのターンは自分の実行の確認へ進めない。
-            if is_own(state, &mut own_page, &turn.session_id).await? {
-                outcome.skipped_own += 1;
-                continue;
-            }
-            let mut metadata = json!({"session_title":turn.session_title,"is_subagent":turn.is_subagent,"completed_at":turn.completed_at});
-            launcher::merge_fields(&mut metadata, fields.as_ref());
-            let id = state
-                .sessions
-                .record_received(kotoyose_storage::InteractionRecord {
-                    conversation_key: Some(key.clone()),
-                    runtime_session_id: Some(turn.session_id),
-                    provider: Some(turn.source_kind),
-                    model: turn.model,
-                    source: Some("import".into()),
-                    prompt: turn.prompt,
-                    received_at: turn.received_at,
-                    metadata,
-                    ..Default::default()
-                })
-                .await?;
-            // 完了できなかった行を in_progress のまま残すと、重複確認が取り込み済みとみなしてしまう。
-            if let Err(error) = state
-                .sessions
-                .record_completed(
-                    id,
-                    &turn.response,
-                    turn.tokens_in.and_then(|n| i32::try_from(n).ok()),
-                    turn.tokens_out.and_then(|n| i32::try_from(n).ok()),
-                )
-                .await
-            {
-                let _ = state.sessions.record_failed(id, "import failed").await;
-                return Err(error.into());
-            }
-            outcome.imported += 1;
-            outcome.by_tool += usize::from(origin == Origin::Tool);
-            // 範囲外などで重複に当たらなかった過去の行にも分類を書き足す。
-            backfill(state, &mut backfilled, &keys, "import", fields.as_ref()).await?;
+            let row = kotoyose_storage::SessionImport {
+                key: format!("host:{source}:{}", turn.session_id),
+                legacy: matches!(source, "claude" | "codex"),
+                turn,
+            };
+            writer.push(row, sweep_epoch).await?;
         }
+        // 途中で失敗したファイルを処理済みにしない。
+        writer.flush().await?;
         state
             .host_imports
             .remember(source, &file.path, file.fingerprint, since);
     }
+    outcome.counts = writer.counts;
     Ok(outcome)
 }
 
 fn outcome_json(outcome: &Outcome) -> serde_json::Map<String, Value> {
     let Value::Object(map) = json!({
         "status": "ok",
-        "imported": outcome.imported,
-        "duplicates": outcome.duplicates,
-        "skipped_own": outcome.skipped_own,
-        "by_tool": outcome.by_tool,
-        "replaced": outcome.replaced,
+        "imported": outcome.counts.imported,
+        "duplicates": outcome.counts.duplicates,
+        "skipped_own": outcome.counts.skipped_own,
+        "by_tool": outcome.counts.by_tool,
+        "replaced": outcome.counts.replaced,
         "files_processed": outcome.files_processed,
         "errors": outcome.errors,
     }) else {
