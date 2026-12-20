@@ -93,6 +93,9 @@ export function mountFilePanel({ load = (place, path) => api.placeFile(place, pa
       parts.push(el("p", { class: "hint chat-file-note", role: kind === "loading" ? "status" : null }, BODY_NOTES[kind]));
     }
     node.replaceChildren(...parts);
+    // The text view gets its height only once it is in the page; a panel that is already showing gets no `shown()`.
+    tryReveal();
+    globalThis.requestAnimationFrame?.(tryReveal);
   }
 
   render();

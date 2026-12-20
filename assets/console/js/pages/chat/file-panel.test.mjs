@@ -119,6 +119,29 @@ test("a hidden panel scrolls to the line once it is shown", async () => {
   assert.equal(scroll.scrollTop, 29 * 18 - 90);
 });
 
+test("a panel that is already showing scrolls to the line once the text is in the page", async () => {
+  // The scroll area has a height only after it is attached under the panel node (as in a real page).
+  const create = document.createElement.bind(document);
+  let panelNode = null;
+  document.createElement = (tag) => {
+    const node = create(tag);
+    Object.defineProperty(node, "clientHeight", {
+      get: () => {
+        for (let up = node.parentNode; up; up = up.parentNode) if (up === panelNode) return 180;
+        return 0;
+      },
+      set: () => {}, configurable: true,
+    });
+    return node;
+  };
+  const panel = mountFilePanel({ load: async () => reply(Array.from({ length: 50 }, (_, i) => `l${i}`).join("\n")) });
+  panelNode = panel.node;
+  await panel.open({ place: "dev", path: "/a", line: 30 });
+  document.createElement = create;
+  const scroll = panel.node.all("div").find((n) => n.className === "chat-file-scroll");
+  assert.equal(scroll.scrollTop, 29 * 18 - 90, "no shown() call needed when the panel is visible");
+});
+
 test("a very long line is cut for display", async () => {
   const panel = mountFilePanel({ load: async () => reply(`${"x".repeat(10050)}\nshort`) });
   await panel.open({ place: "dev", path: "/a" });
