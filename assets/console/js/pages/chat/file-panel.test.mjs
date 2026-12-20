@@ -6,6 +6,21 @@ installFakeDom();
 const { mountFilePanel } = await import("./file-panel.js");
 
 const reply = (content, extra = {}) => ({ path: "/srv/p/a.rs", size: content.length, truncated: false, binary: false, content, ...extra });
+const codeLines = (panel) => panel.node.all("span").filter((n) => n.className === "chat-file-code").map((n) => n.textContent);
+const numbers = (panel) => panel.node.all("span").filter((n) => n.className === "chat-file-no").map((n) => n.textContent);
+const marked = (panel) => panel.node.all("div").filter((n) => n.className === "chat-file-row is-marked");
+/** Rows are 18 px tall and stacked from 0, as in a real page; the scroll area is `height` tall. */
+function measuredRows(height) {
+  const create = document.createElement.bind(document);
+  document.createElement = (tag) => {
+    const node = create(tag);
+    Object.defineProperty(node, "clientHeight", { get: () => height(node), set: () => {}, configurable: true });
+    Object.defineProperty(node, "offsetTop", { get: () => (Number(node.getAttribute("data-line")) - 1) * 18, configurable: true });
+    Object.defineProperty(node, "offsetHeight", { get: () => 18, configurable: true });
+    return node;
+  };
+  return () => { document.createElement = create; };
+}
 const deferred = () => {
   let resolve;
   let reject;
@@ -26,16 +41,15 @@ test("opening loads once from the given place and shows name, path, size and num
   assert.deepEqual(calls, [["dev", "/srv/p/a.rs"]]);
   const text = panel.node.textContent;
   assert.ok(text.includes("a.rs") && text.includes("/srv/p/a.rs") && text.includes("8 B"));
-  const [nos, body] = panel.node.all("pre");
-  assert.equal(nos.textContent, "1\n2");
-  assert.equal(body.textContent, "one\ntwo");
-  assert.equal(panel.node.all("div").filter((node) => node.className === "chat-file-mark").length, 1);
+  assert.deepEqual(numbers(panel), ["1", "2"]);
+  assert.deepEqual(codeLines(panel), ["one", "two"]);
+  assert.deepEqual(marked(panel).map((row) => row.getAttribute("data-line")), ["2"]);
 });
 
 test("a line past the end marks nothing", async () => {
   const panel = mountFilePanel({ load: async () => reply("one\n") });
   await panel.open({ place: "dev", path: "/a", line: 9 });
-  assert.equal(panel.node.all("div").filter((node) => node.className === "chat-file-mark").length, 0);
+  assert.equal(marked(panel).length, 0);
 });
 
 test("the server's message is shown on an error", async () => {
@@ -72,7 +86,7 @@ test("while loading it says so, and a late answer for the earlier file never rep
   await openB;
   first.resolve(reply("from a", { path: "/a" }));
   await openA;
-  assert.equal(panel.node.all("pre")[1].textContent, "from b");
+  assert.deepEqual(codeLines(panel), ["from b"]);
   assert.ok(panel.node.all("div").some((n) => n.className === "chat-file-path mono" && n.textContent === "/b"));
 });
 
@@ -87,7 +101,7 @@ test("a late failure of the earlier file does not replace the later file either"
   await openB;
   first.reject(new Error("late"));
   await openA;
-  assert.equal(panel.node.all("pre")[1].textContent, "from b");
+  assert.deepEqual(codeLines(panel), ["from b"]);
   assert.ok(!panel.node.textContent.includes("late"));
 });
 
@@ -103,49 +117,71 @@ test("the copy button copies the full path", async () => {
 
 test("a hidden panel scrolls to the line once it is shown", async () => {
   let height = 0;
-  const create = document.createElement.bind(document);
-  document.createElement = (tag) => {
-    const node = create(tag);
-    Object.defineProperty(node, "clientHeight", { get: () => height, set: () => {}, configurable: true });
-    return node;
-  };
+  const restore = measuredRows(() => height);
   const panel = mountFilePanel({ load: async () => reply(Array.from({ length: 50 }, (_, i) => `l${i}`).join("\n")) });
   await panel.open({ place: "dev", path: "/a", line: 30 });
-  document.createElement = create;
+  restore();
   const scroll = panel.node.all("div").find((n) => n.className === "chat-file-scroll");
   assert.equal(scroll.scrollTop, 0, "not applied while hidden (no height)");
   height = 180;
   panel.shown();
-  assert.equal(scroll.scrollTop, 29 * 18 - 90);
+  assert.equal(scroll.scrollTop, 29 * 18 - (180 - 18) / 2);
 });
 
 test("a panel that is already showing scrolls to the line once the text is in the page", async () => {
   // The scroll area has a height only after it is attached under the panel node (as in a real page).
-  const create = document.createElement.bind(document);
   let panelNode = null;
-  document.createElement = (tag) => {
-    const node = create(tag);
-    Object.defineProperty(node, "clientHeight", {
-      get: () => {
-        for (let up = node.parentNode; up; up = up.parentNode) if (up === panelNode) return 180;
-        return 0;
-      },
-      set: () => {}, configurable: true,
-    });
-    return node;
-  };
+  const restore = measuredRows((node) => {
+    for (let up = node.parentNode; up; up = up.parentNode) if (up === panelNode) return 180;
+    return 0;
+  });
   const panel = mountFilePanel({ load: async () => reply(Array.from({ length: 50 }, (_, i) => `l${i}`).join("\n")) });
   panelNode = panel.node;
   await panel.open({ place: "dev", path: "/a", line: 30 });
-  document.createElement = create;
+  restore();
   const scroll = panel.node.all("div").find((n) => n.className === "chat-file-scroll");
-  assert.equal(scroll.scrollTop, 29 * 18 - 90, "no shown() call needed when the panel is visible");
+  assert.equal(scroll.scrollTop, 29 * 18 - (180 - 18) / 2, "no shown() call needed when the panel is visible");
 });
 
 test("a very long line is cut for display", async () => {
   const panel = mountFilePanel({ load: async () => reply(`${"x".repeat(10050)}\nshort`) });
   await panel.open({ place: "dev", path: "/a" });
-  const body = panel.node.all("pre")[1].textContent.split("\n");
+  const body = codeLines(panel);
   assert.equal(body[0], `${"x".repeat(10000)}… (line truncated)`);
   assert.equal(body[1], "short");
+});
+
+test("code is coloured by its file type and an unknown type stays plain", async () => {
+  const panel = mountFilePanel({ load: async () => reply("// note\nlet x = \"hi\";\n", { path: "/srv/p/a.rs" }) });
+  await panel.open({ place: "dev", path: "/srv/p/a.rs" });
+  const classes = panel.node.all("span").map((n) => n.className);
+  assert.ok(["tok-comment", "tok-keyword", "tok-string"].every((name) => classes.includes(name)));
+  assert.deepEqual(codeLines(panel), ["// note", "let x = \"hi\";"]);
+  const plain = mountFilePanel({ load: async () => reply("let x = 1", { path: "/a.unknown" }) });
+  await plain.open({ place: "dev", path: "/a.unknown" });
+  assert.ok(!plain.node.all("span").some((n) => n.className.startsWith("tok-")));
+});
+
+test("a Markdown file opens rendered and can switch to its numbered text and back", async () => {
+  const panel = mountFilePanel({ load: async () => reply("# Title\n\nbody\n", { path: "/srv/p/README.md" }) });
+  await panel.open({ place: "dev", path: "/srv/p/README.md" });
+  const button = (label) => panel.node.all("button").find((n) => n.textContent === label);
+  assert.equal(button("Preview").getAttribute("aria-pressed"), "true");
+  assert.ok(panel.node.all("div").some((n) => n.className === "md-body"));
+  assert.equal(codeLines(panel).length, 0);
+  await button("Code").fire("click");
+  assert.deepEqual(codeLines(panel), ["# Title", "", "body"]);
+  assert.equal(button("Code").getAttribute("aria-pressed"), "true");
+  await button("Preview").fire("click");
+  assert.ok(panel.node.all("div").some((n) => n.className === "md-body"));
+});
+
+test("a link to a line of a Markdown file opens its text with the line marked; other files have no toggle", async () => {
+  const panel = mountFilePanel({ load: async () => reply("a\nb\n", { path: "/r.md" }) });
+  await panel.open({ place: "dev", path: "/r.md", line: 2 });
+  assert.deepEqual(marked(panel).map((row) => row.getAttribute("data-line")), ["2"]);
+  assert.ok(panel.node.all("button").some((n) => n.textContent === "Preview"));
+  const code = mountFilePanel({ load: async () => reply("x") });
+  await code.open({ place: "dev", path: "/srv/p/a.rs" });
+  assert.ok(!code.node.all("button").some((n) => n.textContent === "Preview"));
 });
