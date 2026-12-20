@@ -611,6 +611,39 @@ emit({'type':'result','session_id':'s','is_error':False})
     }
 }
 
+#[tokio::test]
+async fn claude_ignores_machine_settings_on_new_and_resume_turns() {
+    let dir = tempfile::tempdir().unwrap();
+    for resume in [None, Some("sid-1".to_string())] {
+        let binary = script(
+            dir.path(),
+            r#"
+i=sys.argv.index('--setting-sources')
+assert sys.argv[i+1]=='', sys.argv
+assert '--strict-mcp-config' in sys.argv
+v=read()
+emit({'type':'control_response','response':{'subtype':'success','request_id':v['request_id'],'response':{}}})
+assert read()['type']=='user'
+emit({'type':'result','session_id':'s','is_error':False})
+"#,
+        );
+        let driver = ClaudeDriver {
+            binary,
+            env: Default::default(),
+            auth: AuthConfig::Subscription {
+                home: None,
+                config_dir: None,
+            },
+        };
+        let mut req = request();
+        req.resume_session_id = resume;
+        success(
+            &collect(driver.run_turn(req).await.unwrap(), None).await,
+            Some("s"),
+        );
+    }
+}
+
 fn session_request() -> kotoyose_runtime::TurnRequest {
     let mut req = request();
     req.resolved_secret = Some("key".into());

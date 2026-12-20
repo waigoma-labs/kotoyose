@@ -352,15 +352,30 @@ impl TurnApproval {
 /// 結果が空になり、空の一覧は Claude Code の既定の道具 (Bash を含む) を意味するため、外すだけでは戻ってしまう。
 /// 許可方針そのものは変えない。
 /// 通常の読み取り専用 alias は読み取りのコマンド (`ls`、`git diff` など) を使えるので、対象にしない。
+/// `has_delegation` は Kotoyose の委譲道具 (`start_agent` など) を持つ turn で立てる。この turn では
+/// Claude Code 自身の `Agent` (サブエージェント) を隠し、委譲は Kotoyose の道具へ寄せる。
+/// 隠す道具は一覧から外し、使えない道具としても渡す (理由は Bash と同じ)。
 pub fn claude_tool_selection(
     tools: Option<Vec<String>>,
     hide_bash: bool,
+    has_delegation: bool,
 ) -> (Option<Vec<String>>, Vec<String>) {
-    if !hide_bash {
+    let mut hidden = Vec::new();
+    if hide_bash {
+        hidden.push("Bash");
+    }
+    if has_delegation {
+        hidden.push("Agent");
+    }
+    if hidden.is_empty() {
         return (tools, Vec::new());
     }
-    let tools = tools.map(|list| list.into_iter().filter(|tool| tool != "Bash").collect());
-    (tools, vec!["Bash".to_string()])
+    let tools = tools.map(|list| {
+        list.into_iter()
+            .filter(|tool| !hidden.contains(&tool.as_str()))
+            .collect()
+    });
+    (tools, hidden.into_iter().map(str::to_owned).collect())
 }
 
 /// alias が実行時に使う承認方式。preset がなければ旧経路のままにする。

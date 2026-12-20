@@ -193,23 +193,47 @@ fn tools(names: &[&str]) -> Option<Vec<String>> {
 #[test]
 fn hidden_bash_is_removed_from_the_list_or_disallowed() {
     // 明示の一覧からは Bash だけを外し、他の道具は残す。
-    let (list, disallowed) = claude_tool_selection(tools(&["Read", "Bash", "Edit"]), true);
+    let (list, disallowed) = claude_tool_selection(tools(&["Read", "Bash", "Edit"]), true, false);
     assert_eq!(list, tools(&["Read", "Edit"]));
     assert_eq!(disallowed, vec!["Bash".to_string()]);
     // Bash だけの一覧は空になる。空は既定の道具 (Bash を含む) の意味なので、Bash は使えない道具としても渡す。
-    let (list, disallowed) = claude_tool_selection(tools(&["Bash"]), true);
+    let (list, disallowed) = claude_tool_selection(tools(&["Bash"]), true, false);
     assert_eq!(list, tools(&[]));
     assert_eq!(disallowed, vec!["Bash".to_string()]);
     // 一覧がなければ Bash を使えない道具として渡す。
-    let (list, disallowed) = claude_tool_selection(None, true);
+    let (list, disallowed) = claude_tool_selection(None, true, false);
     assert_eq!(list, None);
     assert_eq!(disallowed, vec!["Bash".to_string()]);
 }
 
 #[test]
 fn bash_is_kept_when_not_hidden() {
-    let (list, disallowed) = claude_tool_selection(tools(&["Read", "Bash"]), false);
+    let (list, disallowed) = claude_tool_selection(tools(&["Read", "Bash"]), false, false);
     assert_eq!(list, tools(&["Read", "Bash"]));
     assert!(disallowed.is_empty());
-    assert_eq!(claude_tool_selection(None, false), (None, vec![]));
+    assert_eq!(claude_tool_selection(None, false, false), (None, vec![]));
+}
+
+#[test]
+fn agent_is_hidden_only_with_delegation() {
+    let (list, disallowed) = claude_tool_selection(None, false, true);
+    assert_eq!(list, None);
+    assert_eq!(disallowed, vec!["Agent".to_string()]);
+    let (list, disallowed) = claude_tool_selection(tools(&["Read", "Agent", "Bash"]), false, true);
+    assert_eq!(list, tools(&["Read", "Bash"]));
+    assert_eq!(disallowed, vec!["Agent".to_string()]);
+    // Agent だけの一覧は空になる。空は既定の道具の意味なので、Agent は使えない道具としても渡す。
+    let (list, disallowed) = claude_tool_selection(tools(&["Agent"]), false, true);
+    assert_eq!(list, tools(&[]));
+    assert_eq!(disallowed, vec!["Agent".to_string()]);
+    let (list, disallowed) = claude_tool_selection(tools(&["Read", "Agent"]), false, false);
+    assert_eq!(list, tools(&["Read", "Agent"]));
+    assert!(disallowed.is_empty());
+}
+
+#[test]
+fn bash_and_agent_are_both_hidden() {
+    let (list, disallowed) = claude_tool_selection(tools(&["Read", "Bash", "Agent"]), true, true);
+    assert_eq!(list, tools(&["Read"]));
+    assert_eq!(disallowed, vec!["Bash".to_string(), "Agent".to_string()]);
 }
