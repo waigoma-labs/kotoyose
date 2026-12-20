@@ -1,5 +1,6 @@
 import { selectInput } from "../../components/form.js";
 import { modelChoices, modelEffortInput } from "../../components/model-label.js";
+import { newProjectPosition } from "./projects-model.js";
 import { allowedPresets } from "./selection/selection-model.js";
 import { api } from "../../core/api.js";
 import { el } from "../../core/dom.js";
@@ -34,7 +35,7 @@ function projectSelect(label, entries, value, emptyLabel = "Default") {
   return select;
 }
 
-export function openProjectDialog(root, { catalog, project, trigger, onSave }) {
+export function openProjectDialog(root, { catalog, project, projects = [], trigger, onSave }) {
   const name = el("input", { class: "input", "aria-label": "Name", required: true, readOnly: !!project, value: project?.name });
   const label = el("input", { class: "input", "aria-label": "Label", value: project?.label });
   const place = projectSelect("Place", catalog.places ?? [], project?.place ?? catalog.places?.[0]?.name, "Choose a place");
@@ -92,7 +93,7 @@ export function openProjectDialog(root, { catalog, project, trigger, onSave }) {
       const result = await api.putProject(name.value.trim(), {
         label: label.value.trim() || name.value.trim(), place: place.value, folder: folder.value.trim(),
         model: model.value || null, effort: effort.value || null, toolset: toolset.value || null, approval: approval.value || null,
-        pinned: project?.pinned ?? false, position: project?.position ?? 0,
+        pinned: project?.pinned ?? false, position: project ? project.position ?? 0 : newProjectPosition(projects),
       });
       onSave(result.project);
       status.textContent = result.created ? `Folder created: ${result.project.folder}` : "Project saved";

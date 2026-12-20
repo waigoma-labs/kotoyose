@@ -51,8 +51,10 @@
 /* Section headings are small and dim. */
 [data-chat-focus] .chat-project-group:not(:first-child) { margin-top: 12px; }
 [data-chat-focus] .chat-project-pinned + .chat-project-group { margin-top: 0; }
-[data-chat-focus] .chat-project-group > .chat-session-item { margin-left: 20px; }
-[data-chat-focus] .chat-project-title:has(.icon) + .chat-project-hint { padding-left: 0; }
+[data-chat-focus] .chat-project-sessions > .chat-session-item { margin-left: 20px; }
+/* The folder icon is hidden here, so the hint lines up with the name right after the chevron. */
+[data-chat-focus] .chat-project-title + .chat-project-hint,
+[data-chat-focus] .chat-project-title:has(.chat-project-folder) + .chat-project-hint { padding-left: 20px; }
 [data-chat-focus] .chat-project-head { padding: 16px 8px 4px 18px; gap: 2px; }
 [data-chat-focus] .chat-project-title,
 [data-chat-focus] .chat-project-pinned {
@@ -62,7 +64,7 @@
   letter-spacing: 0;
   text-transform: none;
 }
-[data-chat-focus] .chat-project-title .icon { display: none; }
+[data-chat-focus] .chat-project-folder { display: none; }
 [data-chat-focus] .chat-project-hint { color: var(--fx-3); opacity: .75; font-size: 11px; }
 [data-chat-focus] .chat-project-pinned { border-bottom: 0; padding: 16px 8px 4px 18px; }
 [data-chat-focus] .chat-project-add {
