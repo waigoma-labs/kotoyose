@@ -1,5 +1,4 @@
-mod common;
-use common::*;
+use super::common::*;
 use kotoyose_domain::AuthConfig;
 use kotoyose_runtime::{
     AgentDriver, OpenAiDriver, RateLimitSink, RateLimitSnapshot, RuntimeError, TurnEvent,

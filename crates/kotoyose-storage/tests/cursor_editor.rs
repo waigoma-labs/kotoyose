@@ -22,6 +22,7 @@ fn at(db: &EditorDb, composer: &str, bubble: &str, kind: i64, text: &str, ms: i6
 /// 実物の形を縮めた DB。headers の順は key の順と違い、tool の副レコードと NULL キーを含む。
 fn scenario(dir: &Path, headers_table: bool) -> EditorDb {
     let db = EditorDb::new(dir, headers_table);
+    db.conn.execute_batch("BEGIN").unwrap();
     // ca: headers の順で並べる。key 順 (a1 a2 a3 u1 u2) とは違う。
     db.composer(
         "ca",
@@ -126,6 +127,7 @@ fn scenario(dir: &Path, headers_table: bool) -> EditorDb {
     // bubble の無い composer は単位にならない。
     db.composer("cz", json!({"createdAt":BASE+70_000}));
     db.header("cz", BASE + 70_000, None, false);
+    db.conn.execute_batch("COMMIT").unwrap();
     db
 }
 

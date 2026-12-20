@@ -1,13 +1,11 @@
 //! 実行時間の上限の設定 API (`/admin/settings/turn-timeout`)。
+use super::sources_common::*;
 #[allow(dead_code, reason = "shared helpers; this binary uses only some")]
-mod sources_common;
-
 use axum::http::StatusCode;
 use kotoyose_domain::ConfigV2;
 use kotoyose_server::{AdminAuthConfig, AppState, build_router};
 use kotoyose_storage::StoragePool;
 use serde_json::{Value, json};
-use sources_common::*;
 
 const PATH: &str = "/admin/settings/turn-timeout";
 

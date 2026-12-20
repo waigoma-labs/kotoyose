@@ -1,7 +1,6 @@
 //! 質問への回答 (AskUserQuestion / requestUserInput) と `auto` 承認プリセットの driver 側の挙動。
 #![cfg(unix)]
-mod common;
-use common::*;
+use super::common::*;
 use futures_util::StreamExt;
 use kotoyose_domain::{
     ApprovalAnswer, ApprovalDecision, AuthConfig, QuestionAnswers,

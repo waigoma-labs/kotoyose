@@ -1,6 +1,5 @@
 #![cfg(unix)]
-mod common;
-use common::*;
+use super::common::*;
 use futures_util::StreamExt;
 use kotoyose_runtime::{AcpDriver, AgentDriver, TurnEvent};
 #[tokio::test]

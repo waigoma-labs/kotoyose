@@ -766,29 +766,28 @@ async fn heartbeat_refreshes_and_withdraws_update_offer() {
     let host = TestHost::start(Some(json!({"children":[record(&child, false)],"codes":[]}))).await;
     let mut ws = host.connect(Some(&child)).await;
     update_hello(&mut ws, &"a".repeat(40)).await;
-    let offer = publish_update(&host, "2.0.0", &"b".repeat(40), b"installer");
+    // 最初の応答でサーバー側の定期タイマーが起動済みと確認する。
+    send(&mut ws, 0, "heartbeat", json!({})).await;
+    assert_eq!(recv(&mut ws).await.kind, "heartbeat");
+
     async fn next_offer(ws: &mut Socket) -> Frame {
-        timeout(Duration::from_secs(20), async {
-            loop {
-                let frame = recv(ws).await;
-                if frame.kind == "app_update_offer" {
-                    return frame;
-                }
-                assert_eq!(frame.kind, "heartbeat");
-                send(ws, 0, "heartbeat", json!({})).await;
-            }
-        })
-        .await
-        .unwrap()
+        // 実際のソケット通信とそのタイムアウトには実時間を使う。
+        tokio::time::pause();
+        tokio::time::advance(Duration::from_secs(15)).await;
+        tokio::time::resume();
+        assert_eq!(recv(ws).await.kind, "heartbeat");
+        let offer = recv(ws).await;
+        assert_eq!(offer.kind, "app_update_offer");
+        send(ws, 0, "heartbeat", json!({})).await;
+        assert_eq!(recv(ws).await.kind, "heartbeat");
+        offer
     }
-    // Each recv normally uses a shorter timeout; await the heartbeat before reading.
-    tokio::time::sleep(Duration::from_secs(15)).await;
+
+    let offer = publish_update(&host, "2.0.0", &"b".repeat(40), b"installer");
     assert_eq!(next_offer(&mut ws).await.payload, offer);
     let offer = publish_update(&host, "2.1.0", &"c".repeat(40), b"new installer");
-    tokio::time::sleep(Duration::from_secs(15)).await;
     assert_eq!(next_offer(&mut ws).await.payload, offer);
     std::fs::remove_file(host.state.update_dir.join("windows-x64/current")).unwrap();
-    tokio::time::sleep(Duration::from_secs(15)).await;
     assert_eq!(next_offer(&mut ws).await.payload, json!({}));
     host.finish().await;
 }

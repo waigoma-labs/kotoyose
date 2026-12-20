@@ -1,6 +1,5 @@
 #![cfg(unix)]
-mod common;
-use common::*;
+use super::common::*;
 use kotoyose_domain::{AuthConfig, Surface};
 use kotoyose_runtime::{AgentDriver, CodexDriver, RuntimeDispatcher, TurnEvent};
 use serde_json::json;
