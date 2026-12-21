@@ -948,7 +948,7 @@ impl ChildHub {
             Ok(Some(event))
         }
         .await;
-        let mut event = match parsed {
+        let event = match parsed {
             Ok(Some(event)) => event,
             Ok(None) => return Ok(()),
             Err(error) => TurnEvent::Error {
@@ -957,8 +957,9 @@ impl ChildHub {
                 retryable: false,
             },
         };
+        // 切り詰め (`cap_tool_event`) はここでは行わない。伏せ字の前に切ると、切り口をまたぐ秘密値が残る。
+        // 下流の `guarded_cancellable_stream` が、伏せてから切る。
         // 終了済み stream の送信失敗も接続全体へ伝播させない。
-        kotoyose_runtime::drivers::cap_tool_event(&mut event);
         let _ = tx.send(event).await;
 
         Ok(())

@@ -82,6 +82,11 @@ pub fn codex_approval_policy(approval: &TurnApproval) -> &'static str {
 }
 
 /// Codex の `mcp_servers` 設定。予約 MCP は承認モードを approve にし、確認を出させない。
+///
+/// そのままだと予約 MCP のコマンドの道具 (`BACKGROUND_TOOLS`) も承認なしで通るので、Codex には出さない
+/// (`disabled_tools`)。Codex は MCP の道具の承認を `mcpServer/elicitation/request` で尋ねるが、この driver は
+/// まだ答えを実装しておらず、`start_command` の承認を取れない。サーバー側も Codex の turn の grant にはコマンドを
+/// 許さない (`CommandAccess.gated`。二重の防御)。
 pub(super) fn codex_mcp_servers(
     req: &TurnRequest,
 ) -> Result<serde_json::Map<String, Value>, RuntimeError> {
@@ -99,7 +104,9 @@ pub(super) fn codex_mcp_servers(
             }
         };
         if name == kotoyose_domain::delegation::RESERVED_MCP {
+            // 予約 MCP に道具を足すと、codex では承認なしで通る。足すときは `disabled_tools` を見直すこと。
             value["default_tools_approval_mode"] = json!("approve");
+            value["disabled_tools"] = json!(kotoyose_domain::delegation::BACKGROUND_TOOLS);
         }
         mcps.insert(name.clone(), value);
     }

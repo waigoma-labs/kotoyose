@@ -1,6 +1,9 @@
 //! 委譲の権限。`kyd_` の grant は親 turn 1 件に結び付き、API キーは名前で呼べる範囲に限る。
 use super::tasks::Mode;
-use crate::{routes::chat_turn::DelegatedFrom, routes::chat_turn::TurnOrigin, turns::LiveTurn};
+use crate::{
+    commands::CommandAccess, routes::chat_turn::DelegatedFrom, routes::chat_turn::TurnOrigin,
+    turns::LiveTurn,
+};
 use kotoyose_domain::{ClientPolicy, delegation::ComposeRequest};
 use std::sync::{
     Arc, OnceLock,
@@ -30,6 +33,9 @@ pub struct Grant {
     /// `team` を現在の設定から引き直すのに使う。
     pub parent_compose: Option<ComposeRequest>,
     parent: OnceLock<Arc<LiveTurn>>,
+    /// コマンドを動かす権限 (作業フォルダ・場所・承認の方針)。親 turn の準備の最後に 1 度だけ足す。
+    /// 無ければ `start_command` は動かない。
+    commands: OnceLock<CommandAccess>,
     revoked: AtomicBool,
 }
 
@@ -60,12 +66,23 @@ impl Grant {
             approvals: spec.approvals,
             parent_compose: spec.parent_compose,
             parent: OnceLock::new(),
+            commands: OnceLock::new(),
             revoked: AtomicBool::new(false),
         }))
     }
 
     pub(super) fn bind(&self, parent: Arc<LiveTurn>) -> bool {
         self.parent.set(parent).is_ok()
+    }
+
+    /// コマンドを動かす権限を足す。足せるのは 1 度だけ (2 度目は何もせず偽)。
+    pub fn allow_commands(&self, access: CommandAccess) -> bool {
+        self.commands.set(access).is_ok()
+    }
+
+    /// 足されたコマンドの権限。
+    pub fn commands(&self) -> Option<&CommandAccess> {
+        self.commands.get()
     }
 
     pub(super) fn parent(&self) -> Option<&Arc<LiveTurn>> {

@@ -22,6 +22,26 @@ pub const DELEGATION_TOOLS: [&str; 5] = [
     "cancel_agent",
 ];
 
+/// 予約 MCP `kotoyose` が公開するバックグラウンドのコマンドの道具。
+/// **承認を省く一覧 (`DELEGATION_TOOLS`) には入れない**。`start_command` は任意のコマンドを動かすので、
+/// Bash と同じ `execute` として毎回の承認 (preset の規則) に従う。
+pub const BACKGROUND_TOOLS: [&str; 3] = ["start_command", "command_status", "cancel_command"];
+
+/// `BACKGROUND_TOOLS` の道具を承認の分類に当てるときの種類 (`TOOL_KIND_CLASSES` の名前)。
+///
+/// - `start_command` は `execute` (Bash と同じ。セッション許可も Bash と共有する)。
+/// - `command_status` / `cancel_command` は `read`。MCP の道具を既定の `other` にすると、`ask_all` や
+///   `edit_auto_ask` では毎回尋ね、`read_only` や `edit_auto` では断ってしまう。この 2 つは「自分の会話が
+///   始めたコマンドを見る・止める」だけで、始められない (= `start_command` が断られる) 場では何も起きない。
+///   どの preset も `read` は許可なので、承認を省く一覧に入れなくても確認なしで通る。
+pub fn background_tool_kind(tool: &str) -> Option<&'static str> {
+    match tool {
+        "start_command" => Some("execute"),
+        "command_status" | "cancel_command" => Some("read"),
+        _ => None,
+    }
+}
+
 /// チームの範囲内で実行する一時的な組み合わせ。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

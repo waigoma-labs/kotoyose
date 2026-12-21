@@ -75,6 +75,8 @@ pub struct AppState {
     pub turns: Arc<crate::turns::TurnRegistry>,
     /// 委譲の grant・子 turn・作業フォルダの排他。
     pub delegation: Arc<crate::delegation::Delegation>,
+    /// バックグラウンドのコマンド (予約 MCP の `start_command` ほか)。
+    pub commands: Arc<crate::commands::Commands>,
     /// 追加メッセージのキューが、turn の終わりと挿入の競合を見分けるための目印 (メモリだけ)。
     pub(crate) queue: crate::queue::QueueRuntime,
     /// 子 turn の CLI が自分へ届く `/v1/mcp` の URL。待ち受けが決まってから 1 度だけ設定する。
@@ -258,6 +260,7 @@ impl AppState {
             approval_timeout_seconds,
         )));
         let sessions = Arc::new(SessionRepository::new(pool.clone()));
+        let work = Arc::<crate::work_gauge::WorkGauge>::default();
         Arc::new(Self {
             host_update: Arc::new(crate::host_update::HostUpdate::new(
                 crate::host_update::executable(),
@@ -269,7 +272,11 @@ impl AppState {
                 std::env::var_os("INVOCATION_ID").is_some()
                     || std::env::var("KOTOYOSE_SUPERVISED").as_deref() == Ok("1"),
             )),
-            work: Arc::default(),
+            commands: Arc::new(crate::commands::Commands::new(
+                work.clone(),
+                crate::commands::default_dir(),
+            )),
+            work,
             login_sessions: Default::default(),
             mcp_status: Default::default(),
             mcp_check_slots: tokio::sync::Semaphore::new(4),

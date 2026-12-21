@@ -3,7 +3,7 @@ use kotoyose_domain::{
     ApprovalAnswer, ApprovalDecision, ApprovalQuestion, TurnEvent, approval::ToolClass,
 };
 use std::{
-    collections::{BTreeSet, HashMap, HashSet},
+    collections::{BTreeSet, HashMap, HashSet, VecDeque},
     sync::{Arc, Mutex},
     time::Duration,
 };
@@ -217,7 +217,41 @@ pub struct TurnApprovals {
     session_grants: bool,
     /// 質問を利用者へ出せるか。非ストリーミングの turn は回答を待てないため false。
     questions: bool,
+    /// 許可した `start_command` の札 (使い捨て)。サーバーは起動の前に照合して消費する。
+    tickets: Mutex<VecDeque<CommandTicket>>,
 }
+
+/// 札を持てる数。古いものから捨てる。
+const COMMAND_TICKETS_MAX: usize = 64;
+
+/// 許可した `start_command` 1 回ぶん。コマンドと cwd そのものではなく、その hash を持つ。
+struct CommandTicket {
+    tool_call_id: String,
+    hash: String,
+}
+
+/// 渡された cwd のうち、意味を持つもの。無い (または空白だけ) は turn の作業フォルダの意味で、札にも title にも載せない。
+pub(crate) fn explicit_cwd(cwd: Option<&str>) -> Option<&str> {
+    cwd.filter(|cwd| !cwd.trim().is_empty())
+}
+
+/// 命令と cwd (渡されたままの文字列) の hash。どちらかが違えば別の札になるよう、長さを前置きして区切る。
+fn command_hash(command: &str, cwd: Option<&str>) -> String {
+    use sha2::{Digest, Sha256};
+    let mut digest = Sha256::new();
+    digest.update((command.len() as u64).to_le_bytes());
+    digest.update(command.as_bytes());
+    match explicit_cwd(cwd) {
+        Some(cwd) => {
+            digest.update([1]);
+            digest.update((cwd.len() as u64).to_le_bytes());
+            digest.update(cwd.as_bytes());
+        }
+        None => digest.update([0]),
+    }
+    hex::encode(digest.finalize())
+}
+
 impl TurnApprovals {
     /// 認証済み principal を束縛する。
     pub fn new(registry: Arc<ApprovalRegistry>, principal: impl Into<String>) -> Self {
@@ -239,7 +273,29 @@ impl TurnApprovals {
             grants: Arc::default(),
             session_grants: true,
             questions: true,
+            tickets: Mutex::default(),
         }
+    }
+
+    /// `start_command` を許可したことを札に残す。`command` と `cwd` は道具に渡る文字列そのまま。
+    pub fn record_command(&self, tool_call_id: &str, command: &str, cwd: Option<&str>) {
+        let mut tickets = self.tickets.lock().expect("command tickets");
+        if tickets.len() >= COMMAND_TICKETS_MAX {
+            tickets.pop_front();
+        }
+        tickets.push_back(CommandTicket {
+            tool_call_id: tool_call_id.to_owned(),
+            hash: command_hash(command, cwd),
+        });
+    }
+
+    /// 同じコマンドと cwd の札を 1 枚だけ消費する。無ければ偽 (承認された形跡が無い)。
+    /// 戻り値の `Some(tool_call_id)` は、その札を記録したときの道具呼び出しの ID。
+    pub fn take_command(&self, command: &str, cwd: Option<&str>) -> Option<String> {
+        let hash = command_hash(command, cwd);
+        let mut tickets = self.tickets.lock().expect("command tickets");
+        let index = tickets.iter().position(|ticket| ticket.hash == hash)?;
+        tickets.remove(index).map(|ticket| ticket.tool_call_id)
     }
 
     /// この turn では質問を出さない (回答を受け取れない turn 用)。

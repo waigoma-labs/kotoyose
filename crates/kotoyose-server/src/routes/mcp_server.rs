@@ -115,7 +115,7 @@ pub(crate) async fn dispatch(state: &Arc<AppState>, caller: &Caller, body: &[u8]
     match method {
         "initialize" => rpc_result(id, initialize()),
         "ping" => rpc_result(id, json!({})),
-        "tools/list" => rpc_result(id, json!({ "tools": tools::definitions() })),
+        "tools/list" => rpc_result(id, json!({ "tools": tools::definitions(caller) })),
         "tools/call" => match ToolCall::parse(&params) {
             Ok(call) => rpc_result(id, tool_result(call.run(state, caller).await)),
             Err(message) => rpc_error(id, INVALID_PARAMS, &message, StatusCode::OK),

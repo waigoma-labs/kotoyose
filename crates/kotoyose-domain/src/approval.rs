@@ -336,6 +336,35 @@ impl TurnApproval {
         matches!(self, Self::Policy(policy) if policy.provider_auto)
     }
 
+    /// `execute` の道具 (コマンドの実行) を、承認を経ても動かせない方針ではないか。
+    /// preset は `execute` が `Deny` でないこと。旧 alias は、上限が `Full` か、個別承認 (`Client`) で尋ねる場合だけ。
+    /// driver の承認とは別に、サーバーが「そもそも動かしてはいけない turn」を断るための判定。
+    pub fn may_execute(self) -> bool {
+        match self {
+            Self::Legacy { surface, approval } => {
+                surface == Surface::Full || approval == ApprovalMode::Client
+            }
+            Self::Policy(policy) => policy.rule(ToolClass::Execute) != Rule::Deny,
+        }
+    }
+
+    /// `execute` の道具が、承認の確認 (callback で尋ねる経路) に進みうる方針か。`provider_auto` も含む
+    /// (provider の自動モードでも callback が来ることがある)。確認なしの許可 (`Allow`・旧 alias の `Auto`) は含めない。
+    /// 確認の画面に何を許すのか示せない呼び出し (コマンドが見えない `start_command`) を断るかの判定に使う。
+    pub fn execute_may_ask(self) -> bool {
+        match self {
+            Self::Legacy { approval, .. } => approval == ApprovalMode::Client,
+            Self::Policy(policy) => policy.rule(ToolClass::Execute) == Rule::Ask,
+        }
+    }
+
+    /// `execute` の道具が、利用者への確認 (承認の callback) を経て動く方針か。
+    /// `execute_may_ask` のうち、callback が来ないことがある provider 自身の自動モード (`provider_auto`) を除く。
+    /// サーバーが `start_command` に承認の札 (`TurnApprovals`) を求めるかの判定に使う。
+    pub fn execute_asks(self) -> bool {
+        self.execute_may_ask() && !self.provider_auto()
+    }
+
     /// 個別承認を要しうるかを返す。
     pub fn has_ask(self) -> bool {
         match self {

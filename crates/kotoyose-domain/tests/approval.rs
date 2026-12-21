@@ -407,3 +407,103 @@ fn answers_are_validated_against_the_questions() {
     let free = [question("t", &[], false, false)];
     assert!(validate_answers(&free, &answers(&[("t", &["anything"])])).is_ok());
 }
+
+#[test]
+fn background_commands_are_classified_without_joining_the_approval_free_list() {
+    use kotoyose_domain::delegation::{BACKGROUND_TOOLS, DELEGATION_TOOLS, background_tool_kind};
+    // 承認を省く一覧とは重ならない。
+    for tool in BACKGROUND_TOOLS {
+        assert!(!DELEGATION_TOOLS.contains(&tool), "{tool}");
+    }
+    assert_eq!(background_tool_kind("start_command"), Some("execute"));
+    assert_eq!(background_tool_kind("command_status"), Some("read"));
+    assert_eq!(background_tool_kind("cancel_command"), Some("read"));
+    // 委譲の道具や未知の名前は対象外。
+    for tool in DELEGATION_TOOLS
+        .into_iter()
+        .chain(["", "Start_Command", "x"])
+    {
+        assert_eq!(background_tool_kind(tool), None, "{tool}");
+    }
+    for tool in BACKGROUND_TOOLS {
+        assert!(background_tool_kind(tool).is_some(), "{tool}");
+    }
+    // start_command は Bash と同じ分類。status / cancel は、どの preset でも確認なしで通る分類。
+    assert_eq!(
+        ToolClass::of_kind(background_tool_kind("start_command").unwrap()),
+        ToolClass::Execute
+    );
+    for preset in PRESETS {
+        for tool in ["command_status", "cancel_command"] {
+            let class = ToolClass::of_kind(background_tool_kind(tool).unwrap());
+            assert_eq!(
+                preset.policy.rule(class),
+                Rule::Allow,
+                "{:?} / {tool}",
+                preset.id
+            );
+        }
+    }
+}
+
+#[test]
+fn may_execute_follows_the_execute_rule() {
+    use PresetId::*;
+    let policy = |id| TurnApproval::Policy(ApprovalPolicy::preset(id));
+    for (id, expected) in [
+        (ReadOnly, false),
+        (EditAuto, false),
+        (AskAll, true),
+        (EditAutoAsk, true),
+        (Auto, true),
+        (Full, true),
+    ] {
+        assert_eq!(policy(id).may_execute(), expected, "{id:?}");
+    }
+    let legacy = |surface, approval| TurnApproval::Legacy { surface, approval };
+    assert!(!legacy(Surface::Read, ApprovalMode::Auto).may_execute());
+    assert!(!legacy(Surface::Write, ApprovalMode::Auto).may_execute());
+    assert!(legacy(Surface::Full, ApprovalMode::Auto).may_execute());
+    assert!(legacy(Surface::Read, ApprovalMode::Client).may_execute());
+}
+
+#[test]
+fn execute_asks_only_when_a_callback_decides() {
+    use PresetId::*;
+    let policy = |id| TurnApproval::Policy(ApprovalPolicy::preset(id));
+    for (id, expected) in [
+        (ReadOnly, false),
+        (EditAuto, false),
+        (AskAll, true),
+        (EditAutoAsk, true),
+        // provider の自動モードは callback が来ないことがあるので、札を求めない。
+        (Auto, false),
+        (Full, false),
+    ] {
+        assert_eq!(policy(id).execute_asks(), expected, "{id:?}");
+    }
+    let legacy = |surface, approval| TurnApproval::Legacy { surface, approval };
+    assert!(legacy(Surface::Read, ApprovalMode::Client).execute_asks());
+    assert!(!legacy(Surface::Full, ApprovalMode::Auto).execute_asks());
+    assert!(!legacy(Surface::Write, ApprovalMode::Auto).execute_asks());
+}
+
+#[test]
+fn execute_may_ask_includes_the_provider_auto_mode() {
+    use PresetId::*;
+    let policy = |id| TurnApproval::Policy(ApprovalPolicy::preset(id));
+    for (id, expected) in [
+        (ReadOnly, false),
+        (EditAuto, false),
+        (AskAll, true),
+        (EditAutoAsk, true),
+        // provider の自動モードでも callback が来ることがある (札は求めないが、確認に進みうる)。
+        (Auto, true),
+        (Full, false),
+    ] {
+        assert_eq!(policy(id).execute_may_ask(), expected, "{id:?}");
+    }
+    let legacy = |surface, approval| TurnApproval::Legacy { surface, approval };
+    assert!(legacy(Surface::Read, ApprovalMode::Client).execute_may_ask());
+    assert!(!legacy(Surface::Full, ApprovalMode::Auto).execute_may_ask());
+}

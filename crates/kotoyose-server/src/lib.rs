@@ -19,6 +19,7 @@ mod child_update_fetch;
 mod claude_bridge;
 mod claude_sessions;
 mod cli_listing;
+pub mod commands;
 mod console;
 pub mod delegation;
 pub mod error;

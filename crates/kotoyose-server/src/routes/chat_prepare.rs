@@ -399,7 +399,22 @@ pub(super) async fn prepare_candidate(
             let (key, server) = super::chat_delegation::mcp_entry(url, &grant);
             mcps.insert(key, server);
         }
+        // 出力と命令から伏せる秘密には、grant のトークンも含める (コマンドが環境を表示しても残さない)。
         output_secrets.push(grant.token.clone());
+        // この turn が動かすコマンドの権限。作業フォルダ・場所・承認の方針は turn と同じ。
+        // 承認 (`execute` の規則) を呼ぶ前に取れるのは、MCP の道具の承認を扱う driver だけ。
+        grant.allow_commands(crate::commands::CommandAccess {
+            cwd: cwd.clone(),
+            place: match &alias.place {
+                Placement::Child(child) => crate::commands::Place::Child(child.clone()),
+                _ if isolated => crate::commands::Place::Isolated,
+                _ => crate::commands::Place::Local,
+            },
+            approval,
+            gated: matches!(connection.driver, Driver::Claude | Driver::Acp),
+            secrets: output_secrets.clone(),
+            approvals: approvals.clone(),
+        });
         issued = Some(grant);
     }
     // Child の skill は向こうで展開されるため、Host では展開せずに prompt の大きさだけ見積もる。

@@ -78,7 +78,7 @@ pub async fn cancel(
     parts: Parts,
 ) -> Result<StatusCode, AppError> {
     super::chat::require_admin_csrf(&parts)?;
-    if state.host_update.cancel_wait() {
+    if state.host_update.cancel_wait(&state.work) {
         Ok(StatusCode::NO_CONTENT)
     } else {
         Err(conflict(Busy))

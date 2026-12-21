@@ -138,12 +138,40 @@ pub fn isolated_command_with_session(
     extra_ro_files: &[(&Path, &Path)],
     session_projects: Option<&Path>,
 ) -> Result<Command, RuntimeError> {
+    isolated_command_in(
+        binary,
+        args,
+        cwd,
+        None,
+        surface,
+        home_dir,
+        extra_ro_files,
+        session_projects,
+    )
+}
+
+/// `isolated_command_with_session` に加え、sandbox 内の作業ディレクトリ `chdir` を `cwd` の中から選べる。
+/// bind するのは常に `cwd` (呼び出し側が信頼する作業フォルダ) で、`chdir` は sandbox の中で解決する。
+/// 呼び出し側が選んだサブフォルダを bind の元にしないので、検査のあとで symlink に差し替えられても、
+/// sandbox の外へは出られない (`chdir` が解決できなければ起動に失敗する)。
+#[allow(clippy::too_many_arguments)]
+pub fn isolated_command_in(
+    binary: &str,
+    args: &[String],
+    cwd: Option<&str>,
+    chdir: Option<&Path>,
+    surface: kotoyose_domain::Surface,
+    home_dir: Option<&str>,
+    extra_ro_files: &[(&Path, &Path)],
+    session_projects: Option<&Path>,
+) -> Result<Command, RuntimeError> {
     #[cfg(not(target_os = "linux"))]
     {
         let _ = (
             binary,
             args,
             cwd,
+            chdir,
             surface,
             home_dir,
             extra_ro_files,
@@ -269,7 +297,25 @@ pub fn isolated_command_with_session(
             })
             .arg(&cwd)
             .arg(&cwd);
-            cmd.arg("--chdir").arg(cwd);
+            let inside = match chdir {
+                // 字句の上で作業フォルダの内側の絶対パスだけ。`..` は認めない。
+                Some(path)
+                    if path.is_absolute()
+                        && path.starts_with(&cwd)
+                        && !path
+                            .components()
+                            .any(|part| matches!(part, std::path::Component::ParentDir)) =>
+                {
+                    path.to_owned()
+                }
+                Some(_) => {
+                    return Err(RuntimeError::IsolationError(
+                        "chdir outside the working folder".into(),
+                    ));
+                }
+                None => cwd,
+            };
+            cmd.arg("--chdir").arg(inside);
         } else {
             cmd.args(["--chdir", "/tmp"]);
         }
@@ -521,6 +567,60 @@ pub fn auth_directory(auth: &kotoyose_domain::AuthConfig) -> Option<&str> {
         _ => None,
     }
 }
+/// バックグラウンドのコマンド (`sh -c <script>`) を起動する `Command` を作る。
+///
+/// - stdin は無し (`/dev/null`)。stdout / stderr は呼び出し側が決める (1 本のパイプへ向ける)。
+/// - 環境は `safe_env` だけ (`env_clear` + 最小)。プロセスグループで起動するので `kill_tree` で止められる。
+/// - `isolated` が `Some(surface)` のときは turn と同じ bwrap の隔離で動かす。bind するのは作業フォルダ `root`
+///   だけで (`surface` が `Read` なら読み取り専用)、`cwd` (`root` の内側) へは sandbox の中で `chdir` する。
+///   隔離でないときは `cwd` で直接起動する。
+/// - `root` は信頼する作業フォルダの実パス、`cwd` はその内側の実パス (呼び出し側が検査済み)。
+///
+/// Unix の Host だけ。Child の実行器 (Windows を含む) は別に持つ。
+pub fn shell_command(
+    script: &str,
+    root: &Path,
+    cwd: &Path,
+    isolated: Option<kotoyose_domain::Surface>,
+) -> Result<Command, RuntimeError> {
+    #[cfg(not(unix))]
+    {
+        let _ = (script, root, cwd, isolated);
+        Err(RuntimeError::IsolationError(
+            "background commands need a Unix host".into(),
+        ))
+    }
+    #[cfg(unix)]
+    {
+        let text = |path: &Path| {
+            path.to_str().map(str::to_owned).ok_or_else(|| {
+                RuntimeError::IsolationError("the working folder is not valid UTF-8".into())
+            })
+        };
+        if !cwd.starts_with(root) {
+            return Err(RuntimeError::IsolationError(
+                "cwd outside the working folder".into(),
+            ));
+        }
+        let args = ["-c".to_owned(), script.to_owned()];
+        let mut cmd = match isolated {
+            Some(surface) => isolated_command_in(
+                "/bin/sh",
+                &args,
+                Some(&text(root)?),
+                Some(cwd),
+                surface,
+                None,
+                &[],
+                None,
+            )?,
+            None => command("/bin/sh", &args, Some(&text(cwd)?)),
+        };
+        cmd.stdin(Stdio::null());
+        Ok(cmd)
+    }
+}
+
 /// 所有する子プロセスとプロセスグループを回収する。
 pub async fn teardown(child: &mut Child) {
     kill_tree(child.id());

@@ -1,0 +1,965 @@
+//! `/v1/mcp` の `start_command` / `command_status` / `cancel_command`。権限と cwd の検査、入出力の形、
+//! 会話ごとの分離を、実プロセスで確かめる (Linux: `/proc` と bwrap)。承認そのもの (driver が `execute` として毎回尋ねる) は
+//! runtime の `reserved_tool_tests` が確かめる。
+#![cfg(target_os = "linux")]
+
+use axum::{
+    Router,
+    body::Body,
+    http::{Request, StatusCode},
+};
+use http_body_util::BodyExt;
+use kotoyose_domain::{
+    ApprovalMode, ConfigV2, Surface,
+    approval::{ApprovalPolicy, PresetId, TurnApproval},
+};
+use kotoyose_runtime::{ApprovalRegistry, TurnApprovals};
+use kotoyose_server::{
+    AdminAuthConfig, AppState, build_router,
+    commands::{CommandAccess, Commands, Place},
+    delegation::GrantSpec,
+    turn_start::TurnOrigin,
+};
+use kotoyose_storage::StoragePool;
+use serde_json::{Value, json};
+use std::{collections::HashMap, path::Path, sync::Arc, time::Duration};
+use tower::ServiceExt;
+
+const YAML: &str = "
+version: 2
+connections:
+  local: {driver: openai, auth: {kind: local_llm, base_url: 'http://localhost:9'}}
+aliases:
+  boss: {connection: local, model: m-boss, surface: write}
+clients:
+  caller: {aliases: [boss], max_surface: write}
+";
+
+struct Harness {
+    state: Arc<AppState>,
+    app: Router,
+    workspace: tempfile::TempDir,
+    /// コマンドの出力の置き場の親。稼働中の Host の `~/.local/share/kotoyose/commands` は使わない。
+    _commands_dir: tempfile::TempDir,
+}
+
+impl Drop for Harness {
+    fn drop(&mut self) {
+        self.state.commands.purge();
+    }
+}
+
+fn harness() -> Harness {
+    let mut state = AppState::with_drivers(
+        ConfigV2::from_yaml_str(YAML).unwrap(),
+        None,
+        StoragePool::memory(),
+        AdminAuthConfig::new("admin", None),
+        None,
+        HashMap::new(),
+    );
+    // 出力は、試験ごとの一時フォルダに置く (既定の置き場は、動いている Host と共有する本物)。
+    let commands_dir = tempfile::tempdir().unwrap();
+    let inner = Arc::get_mut(&mut state).expect("no other owner yet");
+    inner.commands = Arc::new(Commands::new(
+        inner.work.clone(),
+        commands_dir.path().join("commands"),
+    ));
+    state.set_self_url("0.0.0.0:7777".parse().unwrap());
+    Harness {
+        app: build_router(state.clone()),
+        state,
+        workspace: tempfile::tempdir().unwrap(),
+        _commands_dir: commands_dir,
+    }
+}
+
+fn preset(id: PresetId) -> TurnApproval {
+    TurnApproval::Policy(ApprovalPolicy::preset(id))
+}
+
+impl Harness {
+    fn access(&self, approval: TurnApproval) -> CommandAccess {
+        CommandAccess {
+            cwd: Some(
+                self.workspace
+                    .path()
+                    .canonicalize()
+                    .unwrap()
+                    .to_string_lossy()
+                    .into_owned(),
+            ),
+            place: Place::Local,
+            approval,
+            gated: true,
+            secrets: Vec::new(),
+            approvals: Some(Arc::new(TurnApprovals::new(
+                Arc::new(ApprovalRegistry::default()),
+                "admin",
+            ))),
+        }
+    }
+
+    /// driver が `command` を許したことにする (承認の札を残す)。
+    fn approve(&self, token: &str, command: &str, cwd: Option<&str>) {
+        let grant = self.state.delegation.caller_for_token(token).unwrap();
+        grant
+            .commands()
+            .unwrap()
+            .approvals
+            .as_ref()
+            .unwrap()
+            .record_command("call", command, cwd);
+    }
+
+    /// 会話 `key` の親 turn の grant のトークン。`access` が無ければコマンドの権限を足さない。
+    fn grant(&self, key: &str, access: Option<CommandAccess>) -> String {
+        let grant = self
+            .state
+            .delegation
+            .issue(GrantSpec {
+                owner: "admin".into(),
+                policy: None,
+                parent_alias: "boss".into(),
+                parent_conversation_key: key.into(),
+                approvals: true,
+                parent_compose: None,
+                origin: TurnOrigin::Direct,
+            })
+            .unwrap();
+        if let Some(access) = access {
+            assert!(grant.allow_commands(access));
+        }
+        grant.token.clone()
+    }
+
+    async fn rpc(&self, token: &str, body: Value) -> Value {
+        let request = Request::builder()
+            .method("POST")
+            .uri("http://127.0.0.1:7777/v1/mcp")
+            .header("content-type", "application/json")
+            .header("authorization", format!("Bearer {token}"))
+            .body(Body::from(body.to_string()))
+            .unwrap();
+        let response = self.app.clone().oneshot(request).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let bytes = response.into_body().collect().await.unwrap().to_bytes();
+        serde_json::from_slice(&bytes).unwrap()
+    }
+
+    /// `(isError, 結果の本文 (JSON なら JSON、そうでなければ文字列))`。
+    async fn call(&self, token: &str, name: &str, arguments: Value) -> (bool, Value) {
+        let body = self
+            .rpc(
+                token,
+                json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":name,"arguments":arguments}}),
+            )
+            .await;
+        let result = &body["result"];
+        let text = result["content"][0]["text"].as_str().expect("text content");
+        (
+            result["isError"].as_bool().expect("isError"),
+            serde_json::from_str(text).unwrap_or_else(|_| json!(text)),
+        )
+    }
+
+    async fn start(&self, token: &str, arguments: Value) -> Value {
+        let (is_error, value) = self.call(token, "start_command", arguments).await;
+        assert!(!is_error, "{value}");
+        value
+    }
+
+    /// 終わるまで待った状態。
+    async fn finished(&self, token: &str, id: &str) -> Value {
+        let (is_error, value) = self
+            .call(
+                token,
+                "command_status",
+                json!({"command_id": id, "wait_seconds": 20}),
+            )
+            .await;
+        assert!(!is_error, "{value}");
+        assert_ne!(value["status"], "running", "{value}");
+        value
+    }
+}
+
+fn bwrap() -> bool {
+    kotoyose_runtime::isolation::bwrap_available()
+}
+
+async fn alive_pid(file: &Path) -> u32 {
+    let until = std::time::Instant::now() + Duration::from_secs(10);
+    loop {
+        if let Ok(text) = std::fs::read_to_string(file)
+            && let Ok(pid) = text.trim().parse()
+        {
+            return pid;
+        }
+        assert!(std::time::Instant::now() < until, "no pid");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+fn is_alive(pid: u32) -> bool {
+    std::fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|stat| {
+        stat.rsplit_once(") ")
+            .is_some_and(|(_, rest)| !rest.starts_with('Z'))
+    })
+}
+
+#[tokio::test]
+async fn tools_list_publishes_the_three_command_tools_after_the_delegation_five() {
+    let h = harness();
+    let token = h.grant("c", Some(h.access(preset(PresetId::Full))));
+    let body = h
+        .rpc(
+            &token,
+            json!({"jsonrpc":"2.0","id":1,"method":"tools/list"}),
+        )
+        .await;
+    let names: Vec<&str> = body["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|tool| tool["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        names,
+        [
+            "list_agents",
+            "ask_agent",
+            "start_agent",
+            "agent_status",
+            "cancel_agent",
+            "start_command",
+            "command_status",
+            "cancel_command"
+        ]
+    );
+    for tool in body["result"]["tools"].as_array().unwrap() {
+        assert!(tool["inputSchema"].is_object());
+        assert!(!tool["description"].as_str().unwrap().is_empty());
+    }
+}
+
+#[tokio::test]
+async fn start_status_and_cancel_have_the_documented_shapes() {
+    let h = harness();
+    let token = h.grant("c", Some(h.access(preset(PresetId::Full))));
+    let cwd = h.workspace.path().canonicalize().unwrap();
+
+    let started = h
+        .start(
+            &token,
+            json!({"command": "echo building; echo warn >&2; exit 2", "label": "build"}),
+        )
+        .await;
+    assert_eq!(started["status"], "running");
+    assert_eq!(started["label"], "build");
+    assert_eq!(started["place"], "local");
+    assert_eq!(started["cwd"], cwd.to_string_lossy().as_ref());
+    assert_eq!(started["timeout_minutes"], 60);
+    assert!(started["command_id"].as_str().unwrap().starts_with("cmd_"));
+    assert!(started["started_at"].is_string());
+    assert_eq!(started["ended_at"], Value::Null);
+    let id = started["command_id"].as_str().unwrap();
+
+    let done = h.finished(&token, id).await;
+    assert_eq!(done["status"], "exited");
+    assert_eq!(done["exit_code"], 2);
+    assert_eq!(done["output_tail"], "building\nwarn\n");
+    assert_eq!(done["output_bytes"], 14);
+    assert_eq!(done["truncated"], false);
+    assert!(done["ended_at"].is_string());
+
+    // command_id を省くと一覧 (出力の末尾は付けない)。
+    let (is_error, list) = h.call(&token, "command_status", json!({})).await;
+    assert!(!is_error);
+    assert_eq!(list["commands"].as_array().unwrap().len(), 1);
+    assert_eq!(list["commands"][0]["command_id"], id);
+    assert!(list["commands"][0].get("output_tail").is_none());
+
+    // tail_bytes で末尾だけ。
+    let (_, tail) = h
+        .call(
+            &token,
+            "command_status",
+            json!({"command_id": id, "tail_bytes": 5}),
+        )
+        .await;
+    assert_eq!(tail["output_tail"], "warn\n");
+
+    // 取消。実行中のものは killed、終わったものは状態のまま。
+    let running = h
+        .start(&token, json!({"command": "sleep 55", "timeout_minutes": 1}))
+        .await;
+    assert_eq!(running["timeout_minutes"], 1);
+    let rid = running["command_id"].as_str().unwrap();
+    let (is_error, cancelled) = h
+        .call(&token, "cancel_command", json!({"command_id": rid}))
+        .await;
+    assert!(!is_error, "{cancelled}");
+    assert_eq!(cancelled["status"], "killed");
+    assert_eq!(cancelled["exit_code"], Value::Null);
+    let (_, again) = h
+        .call(&token, "cancel_command", json!({"command_id": id}))
+        .await;
+    assert_eq!(again["status"], "exited");
+}
+
+#[tokio::test]
+async fn read_only_and_edit_auto_never_run_commands() {
+    let h = harness();
+    for (id, approval) in [
+        ("read-only", preset(PresetId::ReadOnly)),
+        ("edit-auto", preset(PresetId::EditAuto)),
+        (
+            "legacy-write-auto",
+            TurnApproval::Legacy {
+                surface: Surface::Write,
+                approval: ApprovalMode::Auto,
+            },
+        ),
+    ] {
+        let token = h.grant(id, Some(h.access(approval)));
+        let (is_error, message) = h
+            .call(&token, "start_command", json!({"command": "touch ran"}))
+            .await;
+        assert!(is_error, "{id}");
+        assert_eq!(
+            message, "The approval policy of this conversation does not allow running commands",
+            "{id}"
+        );
+    }
+    assert_eq!(h.state.commands.running(), 0);
+    assert!(!h.workspace.path().join("ran").exists());
+    // 動かせる方針は、サーバーでは断らない。毎回尋ねる方針 (ask-all・edit-auto-ask) は承認の札が要る。
+    for (id, approval, asks) in [
+        ("ask-all", preset(PresetId::AskAll), true),
+        ("edit-auto-ask", preset(PresetId::EditAutoAsk), true),
+        ("auto", preset(PresetId::Auto), false),
+        ("full", preset(PresetId::Full), false),
+    ] {
+        let token = h.grant(id, Some(h.access(approval)));
+        if asks {
+            h.approve(&token, "echo ok", None);
+        }
+        let (is_error, started) = h
+            .call(
+                &token,
+                "start_command",
+                json!({"command": "echo ok", "label": id}),
+            )
+            .await;
+        if asks && !bwrap() {
+            assert!(
+                is_error && started.as_str().unwrap().contains("bwrap"),
+                "{id}: {started}"
+            );
+            continue;
+        }
+        assert!(!is_error, "{id}: {started}");
+        h.finished(&token, started["command_id"].as_str().unwrap())
+            .await;
+    }
+}
+
+/// 利用者の確認を経る方針では、driver が許したコマンドの札が無ければ起動しない。
+#[tokio::test]
+async fn an_asking_policy_needs_the_ticket_the_driver_leaves_when_it_approves() {
+    let h = harness();
+    let token = h.grant("c", Some(h.access(preset(PresetId::EditAutoAsk))));
+    // 承認の形跡が無い (driver を通っていない呼び出し) 。
+    let (is_error, message) = h
+        .call(&token, "start_command", json!({"command": "touch ran"}))
+        .await;
+    assert!(is_error);
+    assert!(
+        message.as_str().unwrap().contains("was not approved"),
+        "{message}"
+    );
+    // 別のコマンドの承認では動かない。
+    h.approve(&token, "echo approved", None);
+    let (is_error, message) = h
+        .call(&token, "start_command", json!({"command": "touch ran"}))
+        .await;
+    assert!(is_error);
+    assert!(message.as_str().unwrap().contains("was not approved"));
+    assert!(!h.workspace.path().join("ran").exists());
+    if !bwrap() {
+        return;
+    }
+    // 承認したコマンドは動き、札は 1 度で使い切る。
+    let started = h.start(&token, json!({"command": "echo approved"})).await;
+    h.finished(&token, started["command_id"].as_str().unwrap())
+        .await;
+    let (is_error, _) = h
+        .call(&token, "start_command", json!({"command": "echo approved"}))
+        .await;
+    assert!(is_error, "the ticket is one-time");
+    // 上限などで起動できなかったときは札を戻す (承認を取り直さずに再試行できる)。
+    h.approve(&token, "sleep 55", None);
+    // 持ち主の上限 (8) まで、別々の会話で埋める。
+    for key in ["busy0", "busy1", "busy2", "busy3"] {
+        let full = h.grant(key, Some(h.access(preset(PresetId::Full))));
+        for _ in 0..2 {
+            h.start(&full, json!({"command": "sleep 55"})).await;
+        }
+    }
+    let (is_error, message) = h
+        .call(&token, "start_command", json!({"command": "sleep 55"}))
+        .await;
+    assert!(
+        is_error && message.as_str().unwrap().contains("account"),
+        "{message}"
+    );
+    h.state.commands.stop_all();
+    let until = std::time::Instant::now() + Duration::from_secs(10);
+    while h.state.commands.running() > 0 {
+        assert!(std::time::Instant::now() < until);
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    h.start(&token, json!({"command": "sleep 55"})).await;
+}
+
+/// 札は命令と cwd (渡されたままの文字列) の組。別の cwd では使えず、起動できなかったときは戻る。
+#[tokio::test]
+async fn the_ticket_is_bound_to_the_cwd_and_given_back_when_the_start_is_refused() {
+    let h = harness();
+    std::fs::create_dir(h.workspace.path().join("sub")).unwrap();
+    std::fs::create_dir(h.workspace.path().join("other")).unwrap();
+    let token = h.grant("c", Some(h.access(preset(PresetId::AskAll))));
+    h.approve(&token, "echo hi", Some("sub"));
+    for arguments in [
+        json!({"command": "echo hi"}),
+        json!({"command": "echo hi", "cwd": "other"}),
+        json!({"command": "echo hi", "cwd": "./sub"}),
+    ] {
+        let (is_error, message) = h.call(&token, "start_command", arguments).await;
+        assert!(is_error);
+        assert!(
+            message.as_str().unwrap().contains("was not approved"),
+            "{message}"
+        );
+    }
+    // 通常の更新が作業の終わりを待っている間は、新しいコマンドを始めず、札も使わない。
+    h.state.work.set_update_waiting(true);
+    let (is_error, message) = h
+        .call(
+            &token,
+            "start_command",
+            json!({"command": "echo hi", "cwd": "sub"}),
+        )
+        .await;
+    assert!(is_error);
+    assert!(
+        message
+            .as_str()
+            .unwrap()
+            .contains("waiting to apply a Host update"),
+        "{message}"
+    );
+    h.state.work.set_update_waiting(false);
+    if !bwrap() {
+        return;
+    }
+    let started = h
+        .start(&token, json!({"command": "echo hi", "cwd": "sub"}))
+        .await;
+    h.finished(&token, started["command_id"].as_str().unwrap())
+        .await;
+}
+
+/// ticket が要らない方針 (Full・provider の自動モード・確認なしの許可) では、札を求めない。
+#[tokio::test]
+async fn full_access_needs_no_ticket_and_runs_on_the_host() {
+    let h = harness();
+    let token = h.grant("c", Some(h.access(preset(PresetId::Full))));
+    let started = h.start(&token, json!({"command": "echo free"})).await;
+    assert_eq!(started["place"], "local");
+    let done = h
+        .finished(&token, started["command_id"].as_str().unwrap())
+        .await;
+    assert_eq!(done["output_tail"], "free\n");
+}
+
+/// 上限が Full 未満の turn は、親が隔離でなくても sandbox の中で動かす。
+#[tokio::test]
+async fn below_full_access_commands_run_in_the_sandbox_even_on_a_local_turn() {
+    let h = harness();
+    let root = h.workspace.path().canonicalize().unwrap();
+    std::fs::create_dir(root.join("sub")).unwrap();
+    let token = h.grant("c", Some(h.access(preset(PresetId::AskAll))));
+    h.approve(
+        &token,
+        "pwd; ls -d \"$HOME\"/.ssh 2>/dev/null | wc -l; touch made",
+        Some("sub"),
+    );
+    let (is_error, started) = h
+        .call(
+            &token,
+            "start_command",
+            json!({"command": "pwd; ls -d \"$HOME\"/.ssh 2>/dev/null | wc -l; touch made", "cwd": "sub"}),
+        )
+        .await;
+    if !bwrap() {
+        // sandbox を使えない Host では、黙って Host で動かさずに分かる文で断る。
+        assert!(is_error);
+        assert!(started.as_str().unwrap().contains("sandbox"), "{started}");
+        assert!(started.as_str().unwrap().contains("bwrap is not available"));
+        return;
+    }
+    assert!(!is_error, "{started}");
+    assert_eq!(started["place"], "isolated");
+    let done = h
+        .finished(&token, started["command_id"].as_str().unwrap())
+        .await;
+    assert_eq!(
+        done["output_tail"],
+        format!("{}\n0\n", root.join("sub").display())
+    );
+    assert!(root.join("sub/made").exists());
+}
+
+#[tokio::test]
+async fn tools_list_hides_start_command_when_it_cannot_run() {
+    let h = harness();
+    let names = |body: &Value| -> Vec<String> {
+        body["result"]["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|tool| tool["name"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    let list = |token: String| {
+        let h = &h;
+        async move {
+            names(
+                &h.rpc(
+                    &token,
+                    json!({"jsonrpc":"2.0","id":1,"method":"tools/list"}),
+                )
+                .await,
+            )
+        }
+    };
+    // 動かせる: 8 つ。
+    let ok = list(h.grant("ok", Some(h.access(preset(PresetId::AskAll))))).await;
+    assert!(ok.contains(&"start_command".to_owned()));
+    // read-only / edit-auto・承認を取れない driver (Codex)・Child・権限なし: start_command だけ出さない。
+    let mut codex = h.access(preset(PresetId::Full));
+    codex.gated = false;
+    let mut child = h.access(preset(PresetId::Full));
+    child.place = Place::Child("laptop".into());
+    for (label, token) in [
+        (
+            "read-only",
+            h.grant("a", Some(h.access(preset(PresetId::ReadOnly)))),
+        ),
+        (
+            "edit-auto",
+            h.grant("b", Some(h.access(preset(PresetId::EditAuto)))),
+        ),
+        ("codex", h.grant("c", Some(codex))),
+        ("child", h.grant("d", Some(child))),
+        ("no access", h.grant("e", None)),
+    ] {
+        let names = list(token).await;
+        assert_eq!(names.len(), 7, "{label}: {names:?}");
+        assert!(!names.contains(&"start_command".to_owned()), "{label}");
+        assert!(names.contains(&"command_status".to_owned()), "{label}");
+        assert!(names.contains(&"cancel_command".to_owned()), "{label}");
+    }
+}
+
+#[tokio::test]
+async fn it_refuses_without_a_conversation_a_gate_a_folder_or_a_local_place() {
+    let h = harness();
+    // コマンドの権限が無い grant。
+    let bare = h.grant("bare", None);
+    let (is_error, message) = h
+        .call(&bare, "start_command", json!({"command": "echo"}))
+        .await;
+    assert!(is_error);
+    assert_eq!(message, "This conversation cannot run commands");
+    // 承認を呼ぶ前に取れない driver (Codex など)。
+    let mut access = h.access(preset(PresetId::Full));
+    access.gated = false;
+    let ungated = h.grant("ungated", Some(access));
+    let (is_error, message) = h
+        .call(&ungated, "start_command", json!({"command": "echo"}))
+        .await;
+    assert!(is_error);
+    assert!(
+        message
+            .as_str()
+            .unwrap()
+            .contains("cannot ask for approval")
+    );
+    // 作業フォルダが無い。
+    let mut access = h.access(preset(PresetId::Full));
+    access.cwd = None;
+    let no_folder = h.grant("no-folder", Some(access));
+    let (is_error, message) = h
+        .call(&no_folder, "start_command", json!({"command": "echo"}))
+        .await;
+    assert!(is_error);
+    assert!(message.as_str().unwrap().contains("no working folder"));
+    // Child は 3d-2。
+    let mut access = h.access(preset(PresetId::Full));
+    access.place = Place::Child("laptop".into());
+    let child = h.grant("child", Some(access));
+    let (is_error, message) = h
+        .call(&child, "start_command", json!({"command": "echo"}))
+        .await;
+    assert!(is_error);
+    assert_eq!(message, "Commands on a Child are not supported yet");
+    assert_eq!(h.state.commands.running(), 0);
+}
+
+#[tokio::test]
+async fn api_keys_cannot_run_commands() {
+    let h = harness();
+    let key = h
+        .state
+        .api_keys
+        .create("key", Some("caller"))
+        .await
+        .unwrap()
+        .1;
+    for (name, arguments) in [
+        ("start_command", json!({"command": "echo"})),
+        ("command_status", json!({})),
+        ("cancel_command", json!({"command_id": "cmd_x"})),
+    ] {
+        let request = Request::builder()
+            .method("POST")
+            .uri("http://127.0.0.1:7777/v1/mcp")
+            .header("content-type", "application/json")
+            .header("authorization", format!("Bearer {key}"))
+            .body(Body::from(
+                json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":name,"arguments":arguments}})
+                    .to_string(),
+            ))
+            .unwrap();
+        let response = h.app.clone().oneshot(request).await.unwrap();
+        let bytes = response.into_body().collect().await.unwrap().to_bytes();
+        let body: Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(body["result"]["isError"], true, "{name}");
+        assert_eq!(
+            body["result"]["content"][0]["text"],
+            "Commands run inside a conversation; an API key has none",
+            "{name}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn cwd_outside_the_working_folder_is_refused() {
+    let h = harness();
+    let root = h.workspace.path().canonicalize().unwrap();
+    std::fs::create_dir_all(root.join("sub")).unwrap();
+    let outside = tempfile::tempdir().unwrap();
+    std::os::unix::fs::symlink(outside.path(), root.join("link")).unwrap();
+    let token = h.grant("c", Some(h.access(preset(PresetId::Full))));
+
+    // 内側 (相対・絶対) は動く。
+    for (cwd, expected) in [
+        ("sub", root.join("sub")),
+        (root.join("sub").to_str().unwrap(), root.join("sub")),
+    ] {
+        let started = h.start(&token, json!({"command": "pwd", "cwd": cwd})).await;
+        let done = h
+            .finished(&token, started["command_id"].as_str().unwrap())
+            .await;
+        assert_eq!(
+            done["output_tail"],
+            format!("{}\n", expected.display()),
+            "{cwd}"
+        );
+    }
+    // 外へ出るものは断り、何も起動しない。
+    for cwd in [
+        "..",
+        "sub/../..",
+        "/",
+        "/tmp",
+        outside.path().to_str().unwrap(),
+        "link",
+        "missing",
+    ] {
+        let (is_error, message) = h
+            .call(
+                &token,
+                "start_command",
+                json!({"command": "touch escaped", "cwd": cwd}),
+            )
+            .await;
+        assert!(is_error, "{cwd}");
+        assert!(
+            message
+                .as_str()
+                .unwrap()
+                .contains("inside the conversation's working folder"),
+            "{cwd}: {message}"
+        );
+    }
+    assert!(!outside.path().join("escaped").exists());
+    assert!(!root.join("escaped").exists());
+    assert_eq!(h.state.commands.running(), 0);
+}
+
+#[tokio::test]
+async fn commands_are_visible_only_to_their_own_conversation() {
+    let h = harness();
+    let mine = h.grant("mine", Some(h.access(preset(PresetId::Full))));
+    let theirs = h.grant("theirs", Some(h.access(preset(PresetId::Full))));
+    let started = h.start(&mine, json!({"command": "echo secret-ish"})).await;
+    let id = started["command_id"].as_str().unwrap();
+    h.finished(&mine, id).await;
+    // 同じ会話の次の turn (別の grant) からは見える。
+    let next = h.grant("mine", Some(h.access(preset(PresetId::Full))));
+    let (_, seen) = h
+        .call(&next, "command_status", json!({"command_id": id}))
+        .await;
+    assert_eq!(seen["status"], "exited");
+    // 別の会話からは見えず、取り消せない。
+    for (name, arguments) in [
+        ("command_status", json!({"command_id": id})),
+        ("cancel_command", json!({"command_id": id})),
+    ] {
+        let (is_error, message) = h.call(&theirs, name, arguments).await;
+        assert!(is_error, "{name}");
+        assert!(
+            message.as_str().unwrap().starts_with("Unknown command_id"),
+            "{name}"
+        );
+    }
+    let (_, list) = h.call(&theirs, "command_status", json!({})).await;
+    assert_eq!(list["commands"], json!([]));
+}
+
+#[tokio::test]
+async fn limits_apply_through_the_tools() {
+    let h = harness();
+    let token = h.grant("c", Some(h.access(preset(PresetId::Full))));
+    // 実行時間の範囲。
+    for minutes in [0, 1441] {
+        let (is_error, message) = h
+            .call(
+                &token,
+                "start_command",
+                json!({"command": "echo", "timeout_minutes": minutes}),
+            )
+            .await;
+        assert!(is_error, "{minutes}");
+        assert!(
+            message.as_str().unwrap().contains("between 1 and 1440"),
+            "{message}"
+        );
+    }
+    // 1 会話 4 本。
+    let mut ids = Vec::new();
+    for _ in 0..4 {
+        ids.push(h.start(&token, json!({"command": "sleep 55"})).await["command_id"].clone());
+    }
+    let (is_error, message) = h
+        .call(&token, "start_command", json!({"command": "echo"}))
+        .await;
+    assert!(is_error);
+    assert!(
+        message
+            .as_str()
+            .unwrap()
+            .contains("already has 4 commands running")
+    );
+    // 取り消すと空く。
+    for id in ids {
+        let (_, cancelled) = h
+            .call(&token, "cancel_command", json!({"command_id": id}))
+            .await;
+        assert_eq!(cancelled["status"], "killed");
+    }
+    h.start(&token, json!({"command": "echo again"})).await;
+}
+
+#[tokio::test]
+async fn cancel_and_drain_leave_no_process_behind() {
+    let h = harness();
+    let token = h.grant("c", Some(h.access(preset(PresetId::Full))));
+    let root = h.workspace.path().canonicalize().unwrap();
+
+    // 取消。
+    let started = h
+        .start(
+            &token,
+            json!({"command": "sleep 55 & echo $! > one; sleep 55"}),
+        )
+        .await;
+    let one = alive_pid(&root.join("one")).await;
+    assert!(is_alive(one));
+    h.call(
+        &token,
+        "cancel_command",
+        json!({"command_id": started["command_id"]}),
+    )
+    .await;
+    wait_gone(one).await;
+
+    // drain (Host の更新)。
+    let started = h
+        .start(&token, json!({"command": "sleep 55 & echo $! > two; wait"}))
+        .await;
+    let two = alive_pid(&root.join("two")).await;
+    h.state.work.drain(true);
+    let done = h
+        .finished(&token, started["command_id"].as_str().unwrap())
+        .await;
+    assert_eq!(done["status"], "lost");
+    wait_gone(two).await;
+    // drain 中は新しく始めない。
+    let (is_error, message) = h
+        .call(&token, "start_command", json!({"command": "echo"}))
+        .await;
+    assert!(is_error);
+    assert!(message.as_str().unwrap().contains("restarting"));
+}
+
+async fn wait_gone(pid: u32) {
+    let until = std::time::Instant::now() + Duration::from_secs(10);
+    while is_alive(pid) {
+        assert!(
+            std::time::Instant::now() < until,
+            "process {pid} is still alive"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+/// 親 turn の準備が grant に足すコマンドの権限 (driver・作業フォルダ・場所・承認の方針)。
+mod turn_wiring {
+    use super::*;
+    use async_trait::async_trait;
+    use kotoyose_domain::{McpServer, TurnEvent};
+    use kotoyose_runtime::{AgentDriver, RuntimeError, TurnRequest, TurnStream};
+    use std::sync::Mutex;
+
+    /// 受け取った turn の依頼を記録して、すぐ終わる driver。
+    #[derive(Default)]
+    struct Recorder(Mutex<Vec<TurnRequest>>);
+
+    #[async_trait]
+    impl AgentDriver for Recorder {
+        async fn run_turn(&self, request: TurnRequest) -> Result<TurnStream, RuntimeError> {
+            self.0.lock().unwrap().push(request);
+            Ok(Box::pin(async_stream::stream! {
+                yield TurnEvent::TextDelta { text: "working".into(), block: None };
+                // turn を終わらせない (終わると grant が失効して、試験が確かめられなくなる)。
+                futures_util::future::pending::<()>().await;
+            }))
+        }
+    }
+
+    /// 接続 `cli` の driver を `driver` にして、alias `boss` (他へ委譲できる orchestrator) の turn を 1 回動かし、
+    /// その grant を返す。
+    async fn grant_of(
+        driver: &str,
+        on: &str,
+        cwd: &Path,
+    ) -> Arc<kotoyose_server::delegation::Grant> {
+        let yaml = format!(
+            "
+version: 2
+connections:
+  cli: {{driver: {driver}{on}, auth: {{kind: subscription}}}}
+aliases:
+  boss: {{connection: cli, model: m-boss, surface: write, cwd: '{cwd}', delegates: [worker]}}
+  worker: {{connection: cli, model: m-worker, surface: write}}
+",
+            cwd = cwd.display()
+        );
+        let recorder = Arc::new(Recorder::default());
+        let drivers: HashMap<String, Arc<dyn AgentDriver>> =
+            HashMap::from([("cli".into(), recorder.clone() as Arc<dyn AgentDriver>)]);
+        let state = AppState::with_drivers(
+            ConfigV2::from_yaml_str(&yaml).unwrap(),
+            None,
+            StoragePool::memory(),
+            AdminAuthConfig::new("admin", None),
+            None,
+            drivers,
+        );
+        state.set_self_url("0.0.0.0:7777".parse().unwrap());
+        let app = build_router(state.clone());
+        let request = Request::builder()
+            .method("POST")
+            .uri("http://localhost/admin/chat/completions")
+            .header("origin", "http://localhost")
+            .header("x-kotoyose-admin", "1")
+            .header("content-type", "application/json")
+            .header("x-kotoyose-detach", "1")
+            .header("x-conversation-key", "wired")
+            .body(Body::from(
+                json!({"model":"boss","stream":true,"messages":[{"role":"user","content":"hi"}]})
+                    .to_string(),
+            ))
+            .unwrap();
+        let response = app.oneshot(request).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let seen = tokio::time::timeout(Duration::from_secs(10), async {
+            loop {
+                if let Some(request) = recorder.0.lock().unwrap().pop() {
+                    return request;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("the driver was called");
+        let McpServer::Http { headers, .. } = &seen.mcps["kotoyose"] else {
+            panic!("http expected");
+        };
+        let token = headers["Authorization"].strip_prefix("Bearer ").unwrap();
+        state
+            .delegation
+            .caller_for_token(token)
+            .expect("a live grant")
+    }
+
+    #[tokio::test]
+    async fn a_claude_turn_gets_its_folder_place_and_approval_and_can_ask_first() {
+        let cwd = tempfile::tempdir().unwrap();
+        let grant = grant_of("claude", "", cwd.path()).await;
+        let access = grant.commands().expect("commands are wired");
+        assert_eq!(
+            access.cwd.as_deref(),
+            Some(cwd.path().canonicalize().unwrap().to_str().unwrap())
+        );
+        assert_eq!(access.place, Place::Local);
+        assert!(access.gated, "Claude asks before it calls the tool");
+        assert_eq!(access.approval.ceiling(), Surface::Write);
+        assert!(
+            access
+                .secrets
+                .iter()
+                .any(|secret| secret.starts_with("kyd_")),
+            "the grant token is redacted from command output too"
+        );
+    }
+
+    #[tokio::test]
+    async fn an_isolated_turn_runs_its_commands_isolated() {
+        let cwd = tempfile::tempdir().unwrap();
+        let grant = grant_of("claude", ", on: isolated", cwd.path()).await;
+        assert_eq!(grant.commands().unwrap().place, Place::Isolated);
+    }
+
+    #[tokio::test]
+    async fn a_codex_turn_cannot_run_commands_because_it_cannot_ask_first() {
+        let cwd = tempfile::tempdir().unwrap();
+        let grant = grant_of("codex", "", cwd.path()).await;
+        assert!(!grant.commands().expect("wired").gated);
+    }
+}
