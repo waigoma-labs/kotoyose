@@ -23,6 +23,7 @@ mod console;
 pub mod delegation;
 pub mod error;
 mod host_mcp_catalog;
+mod host_mcp_gateway;
 pub mod host_update;
 mod key_table;
 mod key_usage;

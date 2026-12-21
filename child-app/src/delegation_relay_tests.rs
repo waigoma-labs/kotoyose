@@ -112,6 +112,7 @@ async fn replaces_reserved_mcp_and_forwards_http_response() {
                     status: 201,
                     body: encode_body(b"reply"),
                     content_type: Some("application/json".into()),
+                    headers: Default::default(),
                 }),
             ))
             .unwrap();

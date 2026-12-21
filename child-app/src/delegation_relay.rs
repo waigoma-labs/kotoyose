@@ -314,11 +314,7 @@ async fn handle(
             };
         let id = local.next.fetch_add(1, Ordering::Relaxed);
         let (reply, response) = oneshot::channel();
-        let relay = RelayRequest {
-            id,
-            token,
-            body: encode_body(&body),
-        };
+        let relay = RelayRequest::new(id, token, encode_body(&body));
         if active.link.send(Command::Request(relay, reply)).is_err() {
             return StatusCode::BAD_GATEWAY.into_response();
         }

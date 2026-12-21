@@ -54,7 +54,12 @@ impl Bindings {
         }
     }
 
-    fn authorize(&self, token: &str, child: &str, generation: &str) -> Option<watch::Receiver<()>> {
+    pub(crate) fn authorize(
+        &self,
+        token: &str,
+        child: &str,
+        generation: &str,
+    ) -> Option<watch::Receiver<()>> {
         self.0
             .lock()
             .unwrap()
@@ -101,21 +106,37 @@ impl Connection {
                         && !self.abort.contains_key(&request.id),
                     "invalid relay request sequence"
                 );
-                let state = state.clone();
-                let authorization =
-                    state
-                        .child_hub
-                        .delegation_relays
-                        .authorize(&request.token, child, generation);
-                let (handle, registration) = AbortHandle::new_pair();
                 let id = request.id;
+                let state = state.clone();
+                // 判定は受け取った時点で同期的に行う。`mcp` を持つ要求だけが Host MCP の中継へ行く。
+                let call: BoxFuture<'static, RelayResult> = match request.mcp.as_deref() {
+                    Some(mcp) => {
+                        let authorization = state.child_hub.host_mcp_tokens.authorize(
+                            &request.token,
+                            child,
+                            generation,
+                            mcp,
+                        );
+                        Box::pin(crate::host_mcp_gateway::dispatch(
+                            state,
+                            request,
+                            authorization,
+                            Default::default(),
+                        ))
+                    }
+                    None => {
+                        let authorization = state.child_hub.delegation_relays.authorize(
+                            &request.token,
+                            child,
+                            generation,
+                        );
+                        Box::pin(async move { dispatch(&state, request, authorization).await })
+                    }
+                };
+                let (handle, registration) = AbortHandle::new_pair();
                 self.abort.insert(id, handle);
                 self.pending.push(Box::pin(async move {
-                    let result =
-                        Abortable::new(dispatch(&state, request, authorization), registration)
-                            .await
-                            .ok();
-                    (id, result)
+                    (id, Abortable::new(call, registration).await.ok())
                 }));
             }
             CANCEL => {
@@ -146,6 +167,10 @@ async fn dispatch(
     authorization: Option<watch::Receiver<()>>,
 ) -> RelayResult {
     let id = request.id;
+    // `kyh_` は Host MCP の中継だけに使う。`mcp` の無い要求では委譲へ入れない。
+    if request.token.starts_with(HOST_MCP_TOKEN_PREFIX) {
+        return status_only(id, StatusCode::FORBIDDEN);
+    }
     let response = match (
         state
             .delegation
@@ -185,6 +210,7 @@ async fn dispatch(
             .get(header::CONTENT_TYPE)
             .and_then(|value| value.to_str().ok())
             .map(str::to_owned),
+        headers: Default::default(),
     }
 }
 
@@ -194,6 +220,7 @@ fn status_only(id: u64, status: StatusCode) -> RelayResult {
         status: status.as_u16(),
         body: String::new(),
         content_type: None,
+        headers: Default::default(),
     }
 }
 

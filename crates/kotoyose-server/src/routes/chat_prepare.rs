@@ -37,6 +37,10 @@ pub(super) struct PreparedCandidate {
     pub grant: Option<std::sync::Arc<crate::delegation::Grant>>,
     /// bridge の接続で発行した turn ごとのトークン。候補の出力ストリームと寿命を揃える。
     pub bridge_lease: Option<crate::claude_bridge::BridgeLease>,
+    /// Child の place の turn で、Child へ `preset.mcp_refs` として送る名前 (Child のものだけ)。
+    pub child_mcp_refs: Option<Vec<String>>,
+    /// Host が中継する MCP と、その turn の `kyh_` トークン。トークンの結び付けは配送のときに行う。
+    pub host_mcps: Option<kotoyose_protocol::delegation_relay::TurnHostMcps>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -93,6 +97,19 @@ pub(super) async fn prepare_candidate(
             ));
         }
     }
+    // Child の場所では `alias.mcps` を Child のものと Host の中継に振り分ける。
+    // 不正な参照は skill の展開やトークンの発行より前に 422 で断る。
+    let child_mcps = match &alias.place {
+        Placement::Child(child) => Some(super::chat_host_mcp::plan(
+            state,
+            config,
+            name,
+            child,
+            &alias.mcps,
+            connection,
+        )?),
+        _ => None,
+    };
     // 利用者が会話ごとに明示した同意 (`selection.allow_training_workspace`) があるときだけ、
     // training_allowed の接続で workspace を使う driver に作業フォルダと、Write 上限・実行不可の承認を渡す。
     // 毎ターン送られた値だけを見る。/v1 では selection が使えないため外部 client は同意できない。
@@ -145,6 +162,11 @@ pub(super) async fn prepare_candidate(
         child_capability(state, child, alias, &config.connections[&alias.connection]).await?
     } else {
         (None, None)
+    };
+    // data_policy で中継分を外した結果、MCP が 1 つも残らない turn は write として送る (Child が実際の mcps から計算する)。
+    let capability = match (&child_mcps, capability.as_deref()) {
+        (Some(plan), Some("mcp")) if plan.is_empty() => Some("write".to_owned()),
+        _ => capability,
     };
     let verified_child_worktree = matches!(
         (&execution.origin, &alias.place),
@@ -321,6 +343,30 @@ pub(super) async fn prepare_candidate(
         .collect();
     if !on_child {
         output_secrets.extend(crate::mcp::resolve_all(state, &mut mcps).await?);
+    }
+    // Host が中継する MCP の秘密 (`secret:` の解決値・ヘッダーの直接値) と turn ごとのトークンを、
+    // Child の turn でも出力の伏せ字の対象にする。
+    let mut host_mcps = None;
+    if let Some(plan) = child_mcps.as_ref().filter(|plan| !plan.relayed.is_empty()) {
+        let mut relayed: std::collections::BTreeMap<_, _> = plan
+            .relayed
+            .iter()
+            .filter_map(|n| Some((n.clone(), config.mcps.get(n)?.clone())))
+            .collect();
+        output_secrets.extend(crate::mcp::resolve_all(state, &mut relayed).await?);
+        // ヘッダーの直接値も伏せる。公開の定型文のヘッダー (accept など) は除く。
+        // 既知の制限: これは turn の準備のときの値で、turn の途中で秘密を入れ替えた新しい値は伏せられない。
+        output_secrets.extend(
+            relayed
+                .values()
+                .flat_map(crate::host_mcp_gateway::header_secrets),
+        );
+        let token = crate::host_mcp_gateway::new_token();
+        output_secrets.push(token.clone());
+        host_mcps = Some(kotoyose_protocol::delegation_relay::TurnHostMcps {
+            token,
+            names: plan.relayed.clone(),
+        });
     }
     let mut issued = None;
     // orchestrator には、この turn 1 件に限る grant を持つ `kotoyose` MCP を渡す。
@@ -539,6 +585,8 @@ pub(super) async fn prepare_candidate(
         output_secrets,
         grant: issued,
         bridge_lease,
+        child_mcp_refs: child_mcps.map(|plan| plan.refs),
+        host_mcps,
     })
 }
 

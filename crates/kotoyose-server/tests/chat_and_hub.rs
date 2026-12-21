@@ -2449,6 +2449,8 @@ async fn child_turns_receive_resolved_library_and_mcp_names_only() {
             } else {
                 Vec::new()
             },
+            // Child の hello にある名前は、Host に同名があっても Child のもの。
+            mcp: vec!["remote".into()],
             ..Default::default()
         };
         state

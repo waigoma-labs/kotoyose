@@ -43,6 +43,7 @@ mod chat_delegation;
 mod chat_execution;
 mod chat_guard;
 mod chat_headers;
+mod chat_host_mcp;
 mod chat_prepare;
 pub(crate) use chat_execution::{cooldown, record_rejected};
 pub(crate) use chat_prepare::expand_home;

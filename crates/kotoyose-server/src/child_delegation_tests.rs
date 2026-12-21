@@ -22,11 +22,11 @@ fn request(token: &str, message: serde_json::Value) -> Frame {
     Frame {
         stream: 0,
         kind: REQUEST.into(),
-        payload: json!(RelayRequest {
-            id: 1,
-            token: token.into(),
-            body: encode_body(message.to_string().as_bytes())
-        }),
+        payload: json!(RelayRequest::new(
+            1,
+            token.into(),
+            encode_body(message.to_string().as_bytes())
+        )),
     }
 }
 

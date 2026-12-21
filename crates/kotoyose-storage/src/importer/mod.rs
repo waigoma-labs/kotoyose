@@ -21,7 +21,7 @@ static REDACTIONS: LazyLock<[Regex; 3]> = LazyLock::new(|| {
     [
         r"(?is)-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----.*?(?:-----END (?:[A-Z0-9]+ )*PRIVATE KEY-----|\z)",
         r"(?i)\bBearer\s+[A-Za-z0-9._~+/=-]+",
-        r"\b(?:sk-[A-Za-z0-9_-]+|kys_[A-Za-z0-9_-]+|ghp_[A-Za-z0-9]+|AKIA[A-Z0-9]{16})",
+        r"\b(?:sk-[A-Za-z0-9_-]+|kys_[A-Za-z0-9_-]+|kyh_[A-Za-z0-9_-]+|ghp_[A-Za-z0-9]+|AKIA[A-Z0-9]{16})",
     ].map(|pattern| Regex::new(pattern).expect("static redaction regex"))
 });
 
@@ -511,6 +511,14 @@ pub fn parse_grok(path: &Path) -> Result<Vec<ImportedTurn>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn host_mcp_relay_tokens_are_redacted() {
+        assert_eq!(
+            redact("token kyh_0123456789abcdef end"),
+            "token [REDACTED] end"
+        );
+    }
 
     #[test]
     fn streaming_lines_enforce_limit_and_handle_crlf_and_index_updates() {
