@@ -104,7 +104,7 @@ M1 は現行の素の JS と CSS で作る。M3 も最初は既存 ES modules �
 `POST /admin/chat/turns/{turn_id}/steer` に `{"text": "...", "request_id": "...", "settings": {...}}` を送る (管理者・CSRF はキューの API と同じ。本文は 1 MiB まで、超えると `413`。`settings` は省略可で、省くとその turn を始めたときの設定でキューへ積む)。応答は `{"handled": "steered" | "queued", ...}`。
 
 - `steered`: 実行中の driver へ直接渡した (claude の `priority: "next"`、codex の `turn/steer`)。`confirmed: true` は「受け付けた」と確認できた印、`false` は 3 秒の待ちを過ぎても未確認という意味。未確認のまま後で渡せなかったと分かったときは、サーバーが 1 回だけキューへ戻す (二重送信はしない)。
-- `queued`: 渡せない状態 (driver が非対応・承認待ち・開始直後・本文が 64 KiB 超・`/` で始まる文 (空白や見えない書式文字を除いて判定)・Child 配置の turn) か、その会話のキューに溜まっている分があるとき (順番を入れ替えない) なので、キューへ積んだ (`queue_id` と `flushed`)。以降はキューの API (`GET /admin/chat/queue/{key}`) と同じ。
+- `queued`: 渡せない状態 (driver が非対応・codex の承認待ち・開始直後・本文が 64 KiB 超・`/` で始まる文 (空白や見えない書式文字を除いて判定)・Child 配置の turn) か、その会話のキューに溜まっている分があるとき (順番を入れ替えない) なので、キューへ積んだ (`queue_id` と `flushed`)。以降はキューの API (`GET /admin/chat/queue/{key}`) と同じ。 claude は承認・質問の待ちの間も書けるが、モデルに届くのは承認と道具の後なので、多くは `steered` (`confirmed: false`) になる。
 - `queued` で `held: "steer_unconfirmed"` が付くとき: 書いたのに渡ったか確かめられなかった (codex は `turn/steer` を打った後で返事の前に終わった、claude は書いたのに `queued` も来なかった)。実際には渡っているかもしれないので、積むのと同時に保留にし、自動では流さない。利用者が Send now で流すか消す。保留の理由コードは `steer_unconfirmed` (他は `failed` `stopped` `timeout` `approval_denied` `host_restart` `start_failed`)。claude で書いて `queued` を受けたのに `started` が来ず、プロセスを閉じた場合は「渡っていない」として通常どおり戻す。
 - 戻した steer は、キューの件数・合計の大きさの上限を超えても積む (本文は 64 KiB 以下で画像も無く、失うよりよいため)。戻すのに失敗したら、turn が動いていれば本文の先頭 200 字を載せた `Warning` を出し、終わっていればログだけ残す。送る前に取った印を持ち回るので、その後に停止・失敗・承認拒否で終わった turn の後へ戻した分も、キューの保留に従う (勝手に流れない)。
 - 会話が空いている (turn が終わっている) ときは、キューの追加と同じ `409` (`error.code: "idle"`)。画面は通常の送信をする。
