@@ -17,6 +17,8 @@ const NON_ROW_EVENT_KINDS = new Set(["run_target",
   "turn_started",
   "error",
   "permission_request",
+  // A message handed to the running turn: its own segment (segments.js), never a tool row.
+  "user_steer",
 ]);
 const THINKING_EVENT_KINDS = new Set(["thinking_delta", "thinking"]);
 

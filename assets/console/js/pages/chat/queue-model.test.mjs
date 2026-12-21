@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  draftWithoutSent, enterQueues, holdBandText, holdReasonText, itemView, queueBlockedReason, queueErrorText, queueSettings, queueState, queueVisible,
-  queuedDividerModel, removeSent, sendAction, sendButtonFace,
+  draftWithoutSent, enterQueues, holdBandText, holdReasonText, itemView, queueBlockedReason, queueErrorText, queueSettings, queueState,
+  queueVisible, queuedDividerModel, removeSent, sendAction, sendButtonFace, steerOutcome,
 } from "./queue-model.js";
 
 test("sendAction: Queue only while running with something to send that can be queued", () => {
@@ -71,7 +71,7 @@ test("queueSettings keeps what a normal send carries and asks for approvals", ()
 });
 
 test("every hold reason reads as a short sentence; an unknown one stays generic", () => {
-  for (const reason of ["failed", "stopped", "timeout", "approval_denied", "host_restart", "start_failed"]) {
+  for (const reason of ["failed", "stopped", "timeout", "approval_denied", "host_restart", "start_failed", "steer_unconfirmed"]) {
     assert.match(holdBandText({ reason }), /^Queued messages are on hold \(.+\)$/);
     assert.doesNotMatch(holdReasonText(reason), /_/);
   }
@@ -113,4 +113,29 @@ test("queueErrorText names the refusals it knows", () => {
   assert.match(queueErrorText("queue_full"), /full/);
   assert.match(queueErrorText("queue_too_large"), /8 MiB/);
   assert.equal(queueErrorText("other"), null);
+});
+
+test("steer_unconfirmed holds the message and gives a short cause, like the other reasons", () => {
+  assert.equal(holdBandText({ reason: "steer_unconfirmed" }),
+    "Queued messages are on hold (a mid-turn message may not have reached the agent)");
+  assert.doesNotMatch(holdBandText({ reason: "steer_unconfirmed" }), /sending paused/, "a known reason gets its own sentence");
+});
+
+test("steerOutcome: steered says whether it is confirmed and quotes the start of the text; queued carries the hold and the flush", () => {
+  assert.deepEqual(steerOutcome({ handled: "steered", confirmed: true }, "change the plan"),
+    { handled: "steered", note: 'Steered: "change the plan" — applies after the current step' });
+  assert.deepEqual(steerOutcome({ handled: "steered", confirmed: false }, "change the plan"),
+    { handled: "steered", note: 'Steered (awaiting confirmation): "change the plan"' });
+  assert.equal(steerOutcome({ handled: "steered" }, "x").note, 'Steered (awaiting confirmation): "x"', "no proof is not confirmed");
+  const long = "y".repeat(200);
+  assert.equal(steerOutcome({ handled: "steered", confirmed: true }, long).note,
+    `Steered: "${"y".repeat(80)}…" — applies after the current step`, "the same cut as the list rows");
+  assert.equal(steerOutcome({ handled: "steered", confirmed: true }, "a\n  b").note,
+    'Steered: "a b" — applies after the current step', "line breaks become spaces");
+  assert.deepEqual(steerOutcome({ handled: "queued", queue_id: 4, flushed: false }, "x"), { handled: "queued", held: null, flushed: false });
+  assert.deepEqual(steerOutcome({ handled: "queued", queue_id: 4, flushed: true, held: "steer_unconfirmed" }, "x"),
+    { handled: "queued", held: "steer_unconfirmed", flushed: true });
+  assert.equal(steerOutcome({ handled: "queued", held: "" }, "x").held, null, "an empty reason is no hold");
+  assert.equal(steerOutcome({ handled: "other" }, "x"), null, "an unknown answer decides nothing");
+  assert.equal(steerOutcome(null, "x"), null);
 });

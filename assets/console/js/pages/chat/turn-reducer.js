@@ -302,6 +302,13 @@ function applyKotoyoseEvent(entry, parsed, frameSeq, effects) {
       appendSegmentApproval(record.segments, parsed.request_id);
       applyPermissionRequest(entry, parsed, frameSeq, effects);
       return;
+    case "user_steer":
+      // The message handed to the running turn: it stays in the turn's events (as history has it) and its segment, but
+      // it is not a tool and not a Trajectory row, and it changes no status.
+      record.events.push(parsed);
+      applySegmentEvent(record.segments, parsed);
+      record.insightsVersion += 1;
+      return;
     default:
       if (kind === "tool_call") record.firstTokenAt ??= Date.now();
       if (kind === "tool_call" || kind === "tool_call_update") record.afterToolCall = true;

@@ -39,8 +39,20 @@ function createApprovalSlotView(segment) {
   return { segment, node: el("div", { class: "chat-segment chat-segment--approval" }), slot: true };
 }
 
+/**
+ * A message the user handed to the running turn, at the place it arrived. The text is set as text (never as markdown
+ * or HTML), and the view is fixed, so a later sync leaves it alone.
+ */
+function createSteerView(segment) {
+  const node = el("div", { class: "chat-segment chat-segment--steer" },
+    el("span", { class: "small muted" }, "You (mid-turn): "),
+    el("span", { class: "chat-msg-text" }, segment.text));
+  return { segment, node, fixed: true };
+}
+
 const VIEW_FACTORIES = Object.freeze({
   [SEGMENT_TYPE.APPROVAL]: (segment) => createApprovalSlotView(segment),
+  [SEGMENT_TYPE.STEER]: (segment) => createSteerView(segment),
   [SEGMENT_TYPE.TEXT]: (segment, options) => createTextView(segment, options.onFileLink),
   [SEGMENT_TYPE.THINKING]: (segment, options) => createThinkingView(segment, options.onToggle),
   [SEGMENT_TYPE.TOOLS]: (segment, options) => createToolsView(segment, options),
@@ -177,7 +189,7 @@ export function buildSegmentView({ computeDiff = null, onToggle = null, onFileLi
         if (!isCurrent) settle(view);
         if (view.timeline) ingestTools(view, live, isCurrent);
         else if (view.summary) syncThinking(view, isCurrent);
-        else if (!view.slot) syncText(view);
+        else if (!view.slot && !view.fixed) syncText(view);
       });
       refreshGroups();
     },
@@ -206,7 +218,7 @@ export function buildSegmentView({ computeDiff = null, onToggle = null, onFileLi
           view.eventCount = segment.events.length;
           if (agents) view.timeline.syncAgents(agents);
         } else if (view.summary) syncThinking(view, false);
-        else if (!view.slot) syncText(view);
+        else if (!view.slot && !view.fixed) syncText(view);
       }
       refreshGroups();
     },
