@@ -1,8 +1,9 @@
 use super::SessionRepository;
 use crate::error::{Result, StorageError};
+use crate::nul::{reject_nul, reject_nul_opt, scrub_nul_string};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Deserializer, Serialize};
-use std::collections::BTreeMap;
+use std::{borrow::Cow, collections::BTreeMap};
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize, sqlx::FromRow)]
 #[serde(default)]
@@ -67,6 +68,51 @@ where
 }
 
 impl SessionSettingsPatch {
+    fn values_mut(&mut self) -> [&mut Option<Option<String>>; 9] {
+        [
+            &mut self.cwd,
+            &mut self.reasoning_effort,
+            &mut self.project,
+            &mut self.alias,
+            &mut self.model,
+            &mut self.toolset,
+            &mut self.place,
+            &mut self.approval,
+            &mut self.connection,
+        ]
+    }
+
+    /// PostgreSQL に書けない NUL を置き換えた差分。NUL が無ければ複製しない。
+    fn scrubbed(&self) -> Cow<'_, Self> {
+        let dirty = |value: &Option<Option<String>>| {
+            value
+                .as_ref()
+                .and_then(Option::as_deref)
+                .is_some_and(|text| text.contains('\0'))
+        };
+        let values = [
+            &self.cwd,
+            &self.reasoning_effort,
+            &self.project,
+            &self.alias,
+            &self.model,
+            &self.toolset,
+            &self.place,
+            &self.approval,
+            &self.connection,
+        ];
+        if !values.into_iter().any(dirty) {
+            return Cow::Borrowed(self);
+        }
+        let mut copy = self.clone();
+        for value in copy.values_mut() {
+            if let Some(Some(text)) = value {
+                scrub_nul_string(text);
+            }
+        }
+        Cow::Owned(copy)
+    }
+
     /// 現在の設定へ差分を適用する。承認値が変わったときだけグラントを消す。
     pub fn apply(&self, current: SessionSettings) -> SessionSettings {
         let approval_changed = self
@@ -136,6 +182,10 @@ impl SessionRepository {
         key: &str,
         patch: &SessionSettingsPatch,
     ) -> Result<SessionSettings> {
+        reject_nul(key)?;
+        // 引き当てに使う名前 (project) は置き換えずに拒否する。
+        reject_nul_opt(patch.project.as_ref().and_then(Option::as_deref))?;
+        let patch = &*patch.scrubbed();
         if let Some(pool) = self.pool.postgres() {
             let mut tx = pool.begin().await?;
             sqlx::query(
@@ -189,6 +239,8 @@ impl SessionRepository {
 
     /// 承認グラントを追加する。同じ class は一度だけ保持する。
     pub async fn add_approval_grant(&self, key: &str, class: &str) -> Result<()> {
+        reject_nul(key)?;
+        reject_nul(class)?;
         if let Some(pool) = self.pool.postgres() {
             sqlx::query(
                 "INSERT INTO kotoyose.session_settings(conversation_key, approval_grants)

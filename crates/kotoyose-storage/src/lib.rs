@@ -3,6 +3,7 @@ pub mod db;
 pub mod error;
 pub mod importer;
 pub mod library;
+pub mod nul;
 pub mod projects;
 pub mod secrets;
 pub mod sessions;

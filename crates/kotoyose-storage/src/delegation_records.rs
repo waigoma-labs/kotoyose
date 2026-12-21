@@ -2,6 +2,7 @@
 
 use super::{InteractionRecord, SessionRepository};
 use crate::error::{Result, StorageError};
+use crate::nul::scrub_nul_json;
 use chrono::{DateTime, Utc};
 use serde_json::{Value, json};
 use std::cmp::Reverse;
@@ -31,6 +32,7 @@ pub mod meta {
 impl SessionRepository {
     /// JSON オブジェクトのトップレベルのキーだけを上書きする。
     pub async fn merge_interaction_metadata(&self, id: i64, patch: &Value) -> Result<()> {
+        let patch = &*scrub_nul_json(patch);
         let fields = patch
             .as_object()
             .ok_or(StorageError::Invalid("metadata patch must be an object"))?;

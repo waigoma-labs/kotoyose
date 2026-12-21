@@ -6,6 +6,7 @@
 
 use super::{Memory, SessionRepository};
 use crate::error::{Result, StorageError};
+use crate::nul::{reject_nul, scrub_nul_json};
 use chrono::{DateTime, Utc};
 use serde::Serialize;
 use serde_json::Value;
@@ -249,6 +250,9 @@ impl SessionRepository {
         settings: &Value,
         limits: QueueLimits,
     ) -> Result<EnqueueOutcome> {
+        reject_nul(key)?;
+        let (content, settings) = (scrub_nul_json(content), scrub_nul_json(settings));
+        let (content, settings) = (&*content, &*settings);
         let size = size_of_item(content, settings)?;
         let images = image_count(content);
         if let Some(pool) = self.pool.postgres() {
@@ -335,6 +339,11 @@ impl SessionRepository {
         settings: Option<&Value>,
         max_bytes: i64,
     ) -> Result<UpdateOutcome> {
+        reject_nul(key)?;
+        let content = scrub_nul_json(content);
+        let content = &*content;
+        let settings = settings.map(scrub_nul_json);
+        let settings = settings.as_deref();
         if let Some(pool) = self.pool.postgres() {
             let mut tx = pool.begin().await?;
             lock_queue(&mut tx, key).await?;
@@ -526,6 +535,7 @@ impl SessionRepository {
         items: &[QueuedMessage],
         hold: Option<&str>,
     ) -> Result<bool> {
+        reject_nul(key)?;
         if let Some(reason) = hold {
             check_reason(reason)?;
         }
@@ -598,6 +608,7 @@ impl SessionRepository {
 
     /// 会話にキューが残っているときだけ保留にする (すでに保留なら理由を変えない)。保留にしたら true。
     pub async fn hold_queue(&self, key: &str, reason: &str) -> Result<bool> {
+        reject_nul(key)?;
         check_reason(reason)?;
         if let Some(pool) = self.pool.postgres() {
             let mut tx = pool.begin().await?;

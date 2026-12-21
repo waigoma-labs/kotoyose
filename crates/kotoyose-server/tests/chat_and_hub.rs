@@ -53,6 +53,36 @@ impl AgentDriver for Mock {
                 },
             ])));
         }
+        if req.model == "nul-output" {
+            // 道具の出力に生の NUL が混ざる turn (バイナリを tail したときなど)。
+            return Ok(Box::pin(futures_util::stream::iter([
+                TurnEvent::ToolCall {
+                    id: "nul".into(),
+                    name: "Bash".into(),
+                    kind: "execute".into(),
+                    title: "tail \0 file".into(),
+                    status: "completed".into(),
+                    input: Some(json!({"command": "tail \0", "k\0": "v\0"})),
+                },
+                TurnEvent::ToolResult {
+                    id: "nul".into(),
+                    is_error: false,
+                    summary: "out \0 put".into(),
+                    output: Some(kotoyose_domain::ToolOutput {
+                        text: Some("bin\0ary".into()),
+                        ..Default::default()
+                    }),
+                },
+                TurnEvent::TextDelta {
+                    text: "answer \0 text".into(),
+                    block: None,
+                },
+                TurnEvent::Done {
+                    runtime_session_id: None,
+                    finish_reason: "stop".into(),
+                },
+            ])));
+        }
         match req.model.as_str() {
             "setup-error" => return Err(RuntimeError::ProcessFailed("missing executable".into())),
             "typed-timeout" => return Err(RuntimeError::Timeout),
@@ -2613,6 +2643,9 @@ async fn offline_child_returns_503_and_preserves_pool_capacity_failover_policy()
 
 #[path = "chat_and_hub/incremental_events.rs"]
 mod incremental_events;
+
+#[path = "chat_and_hub/nul_output.rs"]
+mod nul_output;
 
 #[path = "chat_and_hub/legacy_child_route.rs"]
 mod legacy_child_route;

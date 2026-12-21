@@ -1,5 +1,6 @@
 //! Host / Child の履歴取り込みで使う、匿名行の重複判定と保存。
 use super::{InteractionRecord, Memory, Result, SessionRepository, StorageError};
+use crate::nul::{reject_nul, reject_nul_opt, scrub_nul, scrub_nul_json};
 use crate::{ImportedTurn, importer::launcher};
 use chrono::{DateTime, Utc};
 use serde_json::{Value, json};
@@ -119,6 +120,9 @@ impl SessionRepository {
         received_at: DateTime<Utc>,
         prompt: &str,
     ) -> Result<bool> {
+        reject_nul(key)?;
+        // 書くときに NUL を置き換えるので、照合する側も同じに揃える。
+        let prompt = &*scrub_nul(prompt);
         if let Some(pool) = self.pool.postgres() {
             return Ok(sqlx::query_scalar(
                 "SELECT EXISTS(SELECT 1 FROM kotoyose.interactions WHERE conversation_key=$1
@@ -136,6 +140,14 @@ impl SessionRepository {
         if rows.is_empty() {
             return Ok(Vec::new());
         }
+        for row in rows {
+            reject_nul(&row.key)?;
+            reject_nul_opt(row.legacy_key())?;
+        }
+        let keys: Vec<_> = rows.iter().map(|r| r.key.as_str()).collect();
+        let legacy_keys: Vec<_> = rows.iter().map(SessionImport::legacy_key).collect();
+        // 書くときに NUL を置き換えるので、prompt は照合する側も同じに揃える。
+        let prompts: Vec<_> = rows.iter().map(|r| scrub_nul(&r.turn.prompt)).collect();
         if let Some(pool) = self.pool.postgres() {
             return Ok(sqlx::query_scalar(
                 "SELECT (
@@ -147,17 +159,18 @@ impl SessionRepository {
                  FROM unnest($1::text[], $2::text[], $3::timestamptz[], $4::text[])
                  WITH ORDINALITY AS r(key,legacy,stamp,prompt,ord) ORDER BY r.ord"
             )
-            .bind(rows.iter().map(|r| r.key.as_str()).collect::<Vec<_>>())
-            .bind(rows.iter().map(SessionImport::legacy_key).collect::<Vec<_>>())
+            .bind(&keys)
+            .bind(&legacy_keys)
             .bind(rows.iter().map(|r| r.turn.received_at).collect::<Vec<_>>())
-            .bind(rows.iter().map(|r| r.turn.prompt.as_str()).collect::<Vec<_>>())
+            .bind(prompts.iter().map(|p| &**p).collect::<Vec<_>>())
             .fetch_all(pool).await?);
         }
         let memory = self.memory.lock().map_err(|_| StorageError::Lock)?;
         Ok(rows
             .iter()
-            .map(|r| {
-                memory.duplicate_key(&r.key, r.legacy_key(), r.turn.received_at, &r.turn.prompt)
+            .enumerate()
+            .map(|(i, r)| {
+                memory.duplicate_key(keys[i], legacy_keys[i], r.turn.received_at, &prompts[i])
             })
             .collect())
     }
@@ -167,10 +180,11 @@ impl SessionRepository {
         if batch.is_empty() {
             return Ok(());
         }
-        let rows = batch
+        let mut rows = batch
             .into_iter()
             .map(|item| item.into_record(source))
             .collect::<Result<Vec<_>>>()?;
+        rows.iter_mut().try_for_each(InteractionRecord::scrub_nul)?;
         if let Some(pool) = self.pool.postgres() {
             let mut tx = pool.begin().await?;
             for chunk in rows.chunks(100) {
@@ -220,6 +234,9 @@ impl SessionRepository {
         source: &str,
         fields: &Value,
     ) -> Result<u64> {
+        reject_nul(key)?;
+        reject_nul(source)?;
+        let fields = &*scrub_nul_json(fields);
         if let Some(pool) = self.pool.postgres() {
             Ok(sqlx::query("UPDATE kotoyose.interactions SET metadata=COALESCE(metadata,'{}'::jsonb)||$3::jsonb WHERE conversation_key=$1 AND source=$2 AND api_key_name IS NULL AND deleted_at IS NULL AND NOT (COALESCE(metadata,'{}'::jsonb) ? 'import_by_tool')")
                 .bind(key).bind(source).bind(fields).execute(pool).await?.rows_affected())
@@ -249,6 +266,8 @@ impl SessionRepository {
     /// 旧 Cursor パーサが 1970 年の時刻で作った取り込み行を消す。会話キーと source が一致し、
     /// `received_at` が Unix epoch で削除済みでない行だけが対象で、新しい時刻で取り込み直す前に呼ぶ。
     pub async fn delete_epoch_import_rows(&self, key: &str, source: &str) -> Result<u64> {
+        reject_nul(key)?;
+        reject_nul(source)?;
         if let Some(pool) = self.pool.postgres() {
             Ok(sqlx::query("DELETE FROM kotoyose.interactions WHERE conversation_key=$1 AND source=$2 AND api_key_name IS NULL AND deleted_at IS NULL AND received_at=to_timestamp(0)")
                 .bind(key).bind(source).execute(pool).await?.rows_affected())

@@ -1,5 +1,6 @@
 //! タグ (種類・項目名・タグ) の保存。規則の検査はドメインが行い、ここは受け取った値を保存する。
 //! 返す一覧は各項目内で文字列順に並べ、PostgreSQL と メモリで順序を揃える。
+use crate::nul::reject_nul;
 use crate::{
     StoragePool,
     error::{Result, StorageError},
@@ -79,6 +80,8 @@ impl TagStore {
 
     /// 項目のタグを丸ごと置き換える。空の一覧は項目を消すのと同じ。
     pub async fn replace(&self, kind: TagKind, name: &str, tags: &[String]) -> Result<()> {
+        reject_nul(name)?;
+        tags.iter().try_for_each(|tag| reject_nul(tag))?;
         if let Some(pool) = self.pool.postgres() {
             let mut tx = pool.begin().await?;
             sqlx::query("DELETE FROM kotoyose.tags WHERE kind = $1 AND name = $2")
@@ -116,6 +119,8 @@ impl TagStore {
     /// 項目にタグを 1 件足す。同じタグ (綴りだけ違うものを含む) があるか、上限 (16 件) に
     /// 達していれば何もしない。既存のタグは変えない。
     pub async fn add(&self, kind: TagKind, name: &str, tag: &str) -> Result<()> {
+        reject_nul(name)?;
+        reject_nul(tag)?;
         let fits = |existing: &[String]| {
             existing.len() < TAG_MAX_COUNT
                 && !existing
@@ -171,6 +176,8 @@ impl TagStore {
 
     /// 改名先が既にタグを持つときは統合する (同じタグは最初の綴りを残し、統合後は先頭 16 件まで)。同じ名前なら何もしない。
     pub async fn rename_entity(&self, kind: TagKind, from: &str, to: &str) -> Result<()> {
+        reject_nul(from)?;
+        reject_nul(to)?;
         if from == to {
             return Ok(());
         }

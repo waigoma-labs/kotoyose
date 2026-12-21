@@ -203,6 +203,8 @@ impl SecretStore {
         if name.trim().is_empty() {
             return Err(StorageError::Invalid("empty secret name"));
         }
+        crate::nul::reject_nul(name)?;
+        crate::nul::reject_nul_opt(purpose)?;
         let _guard = self.lock.lock().map_err(|_| StorageError::Lock)?;
         let _file_guard = self.file_lock()?;
         let mut secrets = self.read()?;
@@ -354,6 +356,8 @@ impl SecretStore {
         if name.trim().is_empty() {
             return Err(StorageError::Invalid("empty secret name"));
         }
+        crate::nul::reject_nul(name)?;
+        crate::nul::reject_nul_opt(purpose)?;
         let mut tx = pool.begin().await?;
         // 存在しない行への同時 INSERT も保護するため、行ロックではなく名前単位のロックを使う。
         sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
@@ -410,6 +414,8 @@ impl SecretStore {
         if name.trim().is_empty() {
             return Err(StorageError::Invalid("empty secret name"));
         }
+        crate::nul::reject_nul(name)?;
+        crate::nul::reject_nul_opt(purpose)?;
         let Backend::Postgres(pool) = &self.backend else {
             let _guard = self.lock.lock().map_err(|_| StorageError::Lock)?;
             let _file_guard = self.file_lock()?;

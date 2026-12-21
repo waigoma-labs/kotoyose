@@ -49,6 +49,8 @@ impl ApiKeyStore {
         if name.trim().is_empty() {
             return Err(StorageError::Invalid("empty key name"));
         }
+        crate::nul::reject_nul(name)?;
+        crate::nul::reject_nul_opt(client)?;
         let mut random = [0; 32];
         SystemRandom::new()
             .fill(&mut random)
