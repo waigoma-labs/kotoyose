@@ -31,6 +31,7 @@ export function startDraftConversation(chat, draft) {
   chat.sourceRuntimeSessionId = null;
   chat.sessionTitle = null;
   chat.sessionCustomTitle = null;
+  chat.sessionAutoTitle = null;
   chat.turns = [];
   chat.lastRunTarget = null;
   chat.sessionLastModel = null;

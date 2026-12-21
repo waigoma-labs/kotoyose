@@ -268,7 +268,8 @@ export function mountConversation(chat) {
         const saved = await api.setSessionTitle(chat.conversationKey, nextTitle);
         if (!chat.isAlive()) return;
         chat.sessionCustomTitle = saved.title;
-        chat.sessionTitle = saved.title || chat.conversationKey;
+        // Clearing the manual title falls back to the automatic one, not to the raw conversation key.
+        chat.sessionTitle = saved.title || chat.sessionAutoTitle || chat.conversationKey;
         chat.updateHeader();
         restore();
         void chat.loadSessions();
@@ -636,6 +637,7 @@ export function mountConversation(chat) {
     chat.showDelegatedFrom(null);
     chat.sessionTitle = null;
     chat.sessionCustomTitle = null;
+    chat.sessionAutoTitle = null;
     chat.sessionLastModel = null;
     chat.sessionConnection = undefined;
     chat.lastRunTarget = null;

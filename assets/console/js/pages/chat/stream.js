@@ -19,6 +19,7 @@ import { buildLiveIndicator } from "./live-indicator.js";
 import { buildTurnTail } from "./turn-tail.js";
 import { requestFields, runTarget, validateSelection } from "./selection/selection-model.js";
 import { turnStore, isLiveTurnStatus } from "./turn-store.js";
+import { isFirstTitleTurn, titleTurnOfRecord } from "./title-poll.js";
 
 /** Clear the composer after a message is taken from it. */
 function clearComposer(chat) {
@@ -95,6 +96,7 @@ async function runForkTurn(chat, rawText) {
     chat.resetSettingsBaseline(selection);
     chat.sessionTitle = title;
     chat.sessionCustomTitle = null;
+    chat.sessionAutoTitle = null;
     chat.turns = [];
     // The fork is a different conversation: the panels (Changes, Agents, the side pane) start over for it.
     chat.resetPanels?.();
@@ -264,6 +266,10 @@ function createTurnView(chat, conversationKey, record) {
           chat.sessionEvents?.pushTurn(completedTurn);
         }
         if (this.wasLive) void chat.loadSessions();
+        // The Host names a conversation after its first reply; that name is read back from the detail.
+        if (this.wasLive && isFirstTitleTurn(chat.turns, titleTurnOfRecord(nextRecord), chat.sessionCustomTitle)) {
+          chat.titlePoll?.start();
+        }
       }
       chat.scrollToBottom();
     },

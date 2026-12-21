@@ -102,6 +102,7 @@ export function labelTitle(item, rules) {
 // Automated runs carry a short label inside the (truncated) JSON title; show it with the time.
 export function displayTitle(item, rules, { formatTime = defaultFormatTime } = {}) {
   if (item.custom_title) return item.custom_title;
+  if (item.auto_title) return item.auto_title;
   const label = labelTitle(item, rules);
   if (label) {
     const time = formatTime(item.last_seen_at);

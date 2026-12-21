@@ -30,6 +30,7 @@ import { createViewSwitch } from "./view-switch.js";
 import { isInProgressInteraction, partitionHistoryTurns } from "./turn-status.js";
 import { initialSelection, requestFields, storedConnection } from "./selection/selection-model.js";
 import { turnStore } from "./turn-store.js";
+import { createTitlePoll } from "./title-poll.js";
 
 export async function renderChat(main, { config, rest, query = null }) {
   const chat = { main, config, rest };
@@ -52,10 +53,12 @@ export async function renderChat(main, { config, rest, query = null }) {
   chat.sourceRuntimeSessionId = initialRoute.runtimeSessionId;
   chat.sessionTitle = null;
   chat.sessionCustomTitle = null;
+  chat.sessionAutoTitle = null;
   chat.turns = [];
   chat.sessionLastModel = null;
   chat.attachments = [];
   chat.isAlive = () => !disposed && main.isConnected;
+  chat.titlePoll = createTitlePoll(chat);
   chat.sessionEvents = createSessionEventsStore();
 
   const selectionData = Promise.allSettled([api.componentsCatalog(), api.tags()]);
@@ -365,6 +368,8 @@ export async function renderChat(main, { config, rest, query = null }) {
       chat.sessionEvents.setTurns(chat.turns);
       chat.sessionTitle = detail?.title || null;
       chat.sessionCustomTitle = detail?.custom_title || null;
+      chat.sessionAutoTitle = detail?.auto_title || null;
+      if (detail?.auto_title_state === "pending") chat.titlePoll.start();
       chat.sessionLastModel = [...rawTurns].reverse().find((t) => t.model)?.model
         || liveRecord?.model
         || null;
@@ -490,6 +495,7 @@ export async function renderChat(main, { config, rest, query = null }) {
   return function cleanup() {
     disposed = true;
     reloadSeq += 1;
+    chat.titlePoll.stop();
     unsubscribeSessionEvents();
     unsubscribeCompletedTurns();
     agentsSync.cleanup();
