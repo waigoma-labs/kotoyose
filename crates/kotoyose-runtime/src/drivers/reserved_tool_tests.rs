@@ -41,6 +41,7 @@ fn bare(approval: TurnApproval, approvals: Option<Arc<TurnApprovals>>) -> TurnRe
         claude_disallowed_tools: Vec::new(),
         claude_config_dir: None,
         session_restarted: Default::default(),
+        oneshot: None,
     }
 }
 

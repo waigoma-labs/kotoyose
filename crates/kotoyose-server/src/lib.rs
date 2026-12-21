@@ -33,6 +33,9 @@ mod mcp;
 pub mod mcp_bridge;
 mod model_listing;
 mod model_unavailable;
+// タイトルの自動生成 (v2.6 の 2 番 T2b) と承認の判断役 (3 番) がこれから使う。それまでは呼び出し元が無い。
+#[allow(dead_code)]
+mod oneshot;
 mod openrouter_key;
 mod router;
 mod routes;

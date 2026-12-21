@@ -63,6 +63,8 @@ pub struct AppState {
     /// `keys` を持つ接続のキーごとの状態 (鍵は `{connection}#{key}`)。
     pub key_usage: Arc<RwLock<HashMap<String, crate::key_usage::KeyUsage>>>,
     pub drivers: HashMap<String, Arc<dyn AgentDriver>>,
+    /// 1 回呼び出し (`oneshot`) が 5 分外している接続。用途をまたいで共有する。
+    pub(crate) oneshot_cooldowns: crate::oneshot::Cooldowns,
     /// ブラウザー接続から独立したターンを保持する。
     pub turns: Arc<crate::turns::TurnRegistry>,
     /// 委譲の grant・子 turn・作業フォルダの排他。
@@ -280,6 +282,7 @@ impl AppState {
             pool_state: Arc::new(RwLock::new(HashMap::new())),
             key_usage: Default::default(),
             drivers,
+            oneshot_cooldowns: Default::default(),
             turns: Arc::new(crate::turns::TurnRegistry::with_approvals(approvals)),
             delegation: Arc::new(crate::delegation::Delegation::new(sessions.clone())),
             self_url: std::sync::OnceLock::new(),

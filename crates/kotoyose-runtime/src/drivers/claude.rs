@@ -77,14 +77,29 @@ impl ClaudeDriver {
         if let Some(system) = &req.system_prompt {
             args.extend(["--system-prompt".into(), system.clone()]);
         }
+        // 1 回呼び出し (`run_oneshot`) は常に道具ゼロで、作業フォルダの CLAUDE.md も読まず、
+        // セッションも残さない。
+        let oneshot = req.oneshot.is_some();
         // 設定の読み込み元を空にすると作業先の CLAUDE.md も読まれないため、作業フォルダだけを
         // 追加ディレクトリとして渡し、そこの CLAUDE.md を読ませる (下の環境変数とセット)。
-        if let Some(cwd) = &req.cwd {
+        let project_docs = req.cwd.as_ref().filter(|_| !oneshot);
+        if let Some(cwd) = project_docs {
             args.extend(["--add-dir".into(), cwd.clone()]);
         }
-        // 組み込みツールの絞り込み (空なら指定しない)
-        if let Some(tools) = req.claude_tools.as_ref().filter(|tools| !tools.is_empty()) {
+        if oneshot {
+            // `--tools ""` は道具なし。`claude_tools` の `Some(空)` (= 既定の道具) とは別の指定。
+            args.extend([
+                "--tools".into(),
+                String::new(),
+                "--disable-slash-commands".into(),
+            ]);
+        } else if let Some(tools) = req.claude_tools.as_ref().filter(|tools| !tools.is_empty()) {
+            // 組み込みツールの絞り込み (空なら指定しない)
             args.extend(["--tools".into(), tools.join(",")]);
+        }
+        if oneshot {
+            // 1 回呼び出しの会話を CLI のセッションとして残さない (Collect に取り込まれないように)。
+            args.push("--no-session-persistence".into());
         }
         if !req.claude_disallowed_tools.is_empty() {
             args.extend([
@@ -129,7 +144,7 @@ impl ClaudeDriver {
         } else {
             isolation::command(&self.binary, &args, req.cwd.as_deref())
         };
-        if req.cwd.is_some() {
+        if project_docs.is_some() {
             cmd.env(PROJECT_CLAUDE_MD_ENV, "1");
         }
         match &self.auth {
