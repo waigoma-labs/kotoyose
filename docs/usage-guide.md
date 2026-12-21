@@ -546,6 +546,20 @@ Console Chat は `POST /admin/chat/completions` に `X-Kotoyose-Detach: 1` を�
 - **Stop の動作**: 実行中は送信ボタンが `Stop` に変わります。`Stop` を押すと `POST /admin/chat/turns/{turn_id}/cancel` を送り、サーバー側のターンをキャンセルします（最初のイベント到着前に押した場合も、ターン ID を受け取り次第キャンセルを送ります）。停止したターンは `Failed` ではなく `Stopped` と表示されます。
 - **同時実行の制限**: 同じ会話でターンが実行中の間に次のターンを開始しようとすると `409` (`turn_in_progress`) になります。
 
+### 実行中の追加メッセージ (キュー, v2.6)
+
+実行中の会話で入力欄に文字があると、送信ボタンが `Queue` に変わります。**Enter** でも積めます。入力欄が空のときは、今までどおり `Stop` です。
+
+- **一覧と編集**: 積んだ文は入力欄の上に並びます。各行で **Edit** して書き換え、**Delete** で消せます。一覧は会話ごとに Host に保存されるので、別の端末で開いても同じものが見えます。
+- **まとめて送る**: turn が正常に終わると、溜まった分を 1 つの user メッセージにして自動で送ります。
+  - 本文は空行 (`\n\n`) でつなぎ、添付と画像は積んだ順に並べます。
+  - model と effort は最後に積んだ文の値を使います。承認 (プリセット)・作業フォルダ・toolset・place は、送る時点の会話の今の設定を使います。
+  - まとめて送った turn の先頭に `N queued messages` と出ます。
+- **保留**: 次の理由で終わったときは送らず、一覧の上に理由を出して保留します。`failed` (失敗)、`stopped` (停止)、`timeout` (時間切れ)、`approval_denied` (承認の拒否)、`host_restart` (Host の再起動)、`start_failed` (起動できなかった)。保留の間も文は積めます。
+  - **Send now** で溜まった分を今すぐまとめて送ります。**Discard all** で全部消します。通常の送信はキューに触れません。
+- **上限**: 1 会話に 20 件まで、件ごとの本文・添付・画像の合計は 8 MiB まで、画像は会話全体で 20 枚までです。超えると追加を断ります。
+- **既知の限界**: 溜まった文は送る前にキューから取り出します。取り出した直後に Host が落ちると、その文は失われます。
+
 ### ターン実行時間の上限 (`turn_timeout_seconds`)
 
 `config.yml` の `settings.turn_timeout_seconds` に正の整数（秒）を設定すると、1 ターンの実行時間の上限を変更できます（未指定時は `3600` 秒 = 60 分。2.5.5 までの既定値は `300` 秒でした）。優先順位は、alias の `timeout_seconds`、非同期の子の `background.timeout_minutes`、`settings.turn_timeout_seconds`、`3600` 秒の順です。承認待ちの時間は数えません。設定はターン開始時に読み取るため、設定の再読み込み後に始まるターンから反映されます。上限を超えたターンは `turn execution limit exceeded: <秒>` で失敗し、Console には上限の分数と設定名が表示されます。`1` から `86400` (24 時間) までの整数だけを受け付け、`null` や範囲外の値は設定検証で拒否されます。
@@ -580,7 +594,7 @@ TTFT はターンの受信から最初のテキスト・思考の差分、また
 | 下の行 | モデル + effort (例 `Opus 5.5 High ▾`) | 上に `Effort ›`、下に `Model ›`。effort はそのモデルが対応する段と `default` で、選択中が塗られます。effort が既定のときは表示名だけを出します。モデルは provider ごとに並び、最後に `Combos` と、たためる `Saved` (保存した alias。タグごと、タグ無しは `No tag`) が続きます。モデル名の横の薄い文字は、そのモデルで最後に使った effort です |
 | 下の行 | 承認 (盾のアイコン) | 短い名前 (Read only / Ask all / Auto edit / Auto edit, ask / Full)。並びは 読むだけ → すべて確認 → 編集まで自動 → 編集は自動・ほかは確認 → 全許可。`Full` のときだけ警告色です。スマホ幅では Read / Ask / Edit / Auto / Full と表示します |
 | 下の行 | コンテキストの円 | 使用率を扇形で示し、PC では `16%` のように数字も出します。80% で黄、95% で赤。押すと `Context` タブを開きます |
-| 下の行 | 送信 `↑` | 実行中は停止 `■` に替わります (`aria-label` と `title` は Send / Stop)。送信キーは Chat settings の `Send message with` で選べます |
+| 下の行 | 送信 `↑` | 実行中は、入力欄に文字があれば `Queue`、空なら停止 `■` に替わります (`aria-label` と `title` は Send / Queue / Stop)。送信キーは Chat settings の `Send message with` で選べます |
 
 - **alias を選んだとき**: チップに alias の中身 (モデル・ツールセット・場所) を出し、左下に alias 名の札が付きます。部品を変えると札は `lead (changed)` になり、その場の組み合わせとして送ります。札の × で alias を外します。
 - **選択できないモデルを消す**: 選んだ place の機械にログインのない provider のモデルは一覧に出さず、`N providers need a login on <machine>` と 1 行だけ表示します。
