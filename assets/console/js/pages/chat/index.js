@@ -13,7 +13,7 @@ import { mountChangesPanel } from "./changes-panel.js";
 import { mountContextPanel } from "./context-panel.js";
 import { mountFilePanel } from "./file-panel.js";
 import { applyStoredFocusMode, setFocusMode, trackScrollbarWidth } from "./focus-mode.js";
-import { parseRoute, preferredModel } from "./helpers.js";
+import { newestInteractionId, parseRoute, preferredModel } from "./helpers.js";
 import { mountSidePane } from "./side-pane.js";
 import { forkConversation } from "./rewind.js";
 import { mountSidebar } from "./sidebar.js";
@@ -372,6 +372,8 @@ export async function renderChat(main, { config, rest, query = null }) {
         }
       }
       chat.turns = historicalTurns;
+      // What the page now shows is read: tell the Host (in view; otherwise when the window comes back).
+      turnStore.noteHistory(key, newestInteractionId(rawTurns));
       // The turns and the server's totals change together: each turn says whether the totals hold it already.
       chat.sessionEvents.setTurns(chat.turns, { totals: detail?.totals ?? null });
       chat.sessionTitle = detail?.title || null;
