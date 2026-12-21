@@ -118,6 +118,13 @@ test("custom_title_wins_over_everything", () => {
   assert.equal(displayTitle(session, RULES, { formatTime: fixedTime }), "手動の名前");
 });
 
+test("auto_title_sits_between_the_manual_title_and_the_rules", () => {
+  const automated = item({ owners: ["briefing-bot"], title: '{"edition_label":"夕刊"}', auto_title: "夕刊の整理" });
+  assert.equal(displayTitle(automated, RULES, { formatTime: fixedTime }), "夕刊の整理");
+  assert.equal(displayTitle({ ...automated, custom_title: "手動の名前" }, RULES, { formatTime: fixedTime }), "手動の名前");
+  assert.equal(displayTitle(item({ title: "first words", auto_title: null }), EMPTY), "first words");
+});
+
 test("display_title_falls_back_to_conversation_key_then_dash", () => {
   assert.equal(displayTitle(item({ title: "", conversation_key: "chat:k" }), EMPTY), "chat:k");
   assert.equal(displayTitle(item({ title: "", conversation_key: "" }), EMPTY), "—");

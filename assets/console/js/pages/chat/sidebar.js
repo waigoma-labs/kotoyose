@@ -493,6 +493,7 @@ export function mountSidebar(chat) {
     return displayTitle({
       ...item, conversation_key: key,
       title: chat.sessionTitle || item?.title, custom_title: chat.sessionCustomTitle || item?.custom_title,
+      auto_title: chat.sessionAutoTitle || item?.auto_title,
     }, historyRules);
   };
 

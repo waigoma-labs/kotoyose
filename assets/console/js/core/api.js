@@ -141,6 +141,8 @@ export const api = {
   saveTurnTimeout: (body) => request("PUT", "/admin/settings/turn-timeout", body),
   childAutoSettings: () => request("GET", "/admin/settings/child-auto-connections"),
   saveChildAutoSettings: (body) => request("PUT", "/admin/settings/child-auto-connections", body),
+  titleGenerationSettings: () => request("GET", "/admin/settings/title-generation"),
+  saveTitleGenerationSettings: (body) => request("PUT", "/admin/settings/title-generation", body),
   saveProviderOrder: (providerOrder) => request("PUT", "/admin/settings/provider-order", { provider_order: providerOrder }),
   connections: ({ cached = false } = {}) =>
     request("GET", cached ? "/admin/connections?cached=1" : "/admin/connections"),
