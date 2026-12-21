@@ -403,6 +403,7 @@ fn enqueue(state: &AppState, key: &str, id: &str) {
         "admin",
         key,
         kotoyose_server::delegation::Notice {
+            kind: Default::default(),
             task_id: id.into(),
             label: "worker".into(),
             conversation_id: "child".into(),

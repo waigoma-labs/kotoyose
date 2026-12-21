@@ -91,6 +91,8 @@ async fn main() -> anyhow::Result<()> {
     kotoyose_server::hold_queues_on_startup(&state)
         .await
         .context("holding the queued messages after the restart failed")?;
+    // 前の実行で動いていたコマンドは再起動で止まっている。受け付ける前に `lost` にして、残りを止める。
+    kotoyose_server::commands::recover(&state).await;
     let router = build_router(state.clone());
     let http = tokio::spawn(async move {
         axum::serve(

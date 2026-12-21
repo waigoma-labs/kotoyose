@@ -16,7 +16,7 @@ use kotoyose_domain::{
 use kotoyose_runtime::{ApprovalRegistry, TurnApprovals};
 use kotoyose_server::{
     AdminAuthConfig, AppState, build_router,
-    commands::{CommandAccess, Commands, Place},
+    commands::{CommandAccess, Place},
     delegation::GrantSpec,
     turn_start::TurnOrigin,
 };
@@ -50,21 +50,17 @@ impl Drop for Harness {
 }
 
 fn harness() -> Harness {
-    let mut state = AppState::with_drivers(
+    // 出力は、試験ごとの一時フォルダに置く (既定の置き場は、動いている Host と共有する本物)。
+    let commands_dir = tempfile::tempdir().unwrap();
+    let state = AppState::with_commands_dir(
         ConfigV2::from_yaml_str(YAML).unwrap(),
         None,
         StoragePool::memory(),
         AdminAuthConfig::new("admin", None),
         None,
         HashMap::new(),
-    );
-    // 出力は、試験ごとの一時フォルダに置く (既定の置き場は、動いている Host と共有する本物)。
-    let commands_dir = tempfile::tempdir().unwrap();
-    let inner = Arc::get_mut(&mut state).expect("no other owner yet");
-    inner.commands = Arc::new(Commands::new(
-        inner.work.clone(),
         commands_dir.path().join("commands"),
-    ));
+    );
     state.set_self_url("0.0.0.0:7777".parse().unwrap());
     Harness {
         app: build_router(state.clone()),
@@ -469,6 +465,94 @@ async fn the_ticket_is_bound_to_the_cwd_and_given_back_when_the_start_is_refused
         .await;
     h.finished(&token, started["command_id"].as_str().unwrap())
         .await;
+}
+
+/// Host の再起動より前に終わった行 (台帳に無い) も、`command_status` で引ける。`Unknown command_id` にならない。
+#[tokio::test]
+async fn a_row_from_before_a_restart_is_still_read_through_the_tools() {
+    let h = harness();
+    let token = h.grant("c", Some(h.access(preset(PresetId::Full))));
+    let row = |id: &str, key: &str, status: &str| kotoyose_storage::BackgroundCommand {
+        id: id.into(),
+        owner: "admin".into(),
+        conversation_key: key.into(),
+        label: Some("old build".into()),
+        command: "make".into(),
+        place: "local".into(),
+        cwd: "/work".into(),
+        status: status.into(),
+        exit_code: (status == "exited").then_some(7),
+        signal: None,
+        started_at: chrono::Utc::now() - chrono::Duration::minutes(5),
+        ended_at: Some(chrono::Utc::now() - chrono::Duration::minutes(4)),
+        delivered_at: None,
+        output_tail: Some("line 1\nline 2\nthe end\n".into()),
+        output_bytes: 23,
+        truncated: false,
+        pgid: None,
+        proc_token: None,
+        host: None,
+    };
+    let sessions = &h.state.sessions;
+    sessions
+        .insert_command(&row("cmd_000000000000aa01", "c", "exited"))
+        .await
+        .unwrap();
+    sessions
+        .insert_command(&row("cmd_000000000000aa02", "c", "lost"))
+        .await
+        .unwrap();
+    sessions
+        .insert_command(&row("cmd_000000000000aa03", "other", "exited"))
+        .await
+        .unwrap();
+    // 1 本の状態: 終了コード・末尾 (要求した長さまで)・ラベル。
+    let (is_error, status) = h
+        .call(
+            &token,
+            "command_status",
+            json!({"command_id": "cmd_000000000000aa01", "tail_bytes": 8}),
+        )
+        .await;
+    assert!(!is_error, "{status}");
+    assert_eq!(status["status"], "exited");
+    assert_eq!(status["exit_code"], 7);
+    assert_eq!(status["label"], "old build");
+    assert_eq!(status["output_tail"], "the end\n");
+    // 一覧には、この会話の行だけが並ぶ。
+    let (_, list) = h.call(&token, "command_status", json!({})).await;
+    let ids: Vec<_> = list["commands"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c["command_id"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(ids, vec!["cmd_000000000000aa01", "cmd_000000000000aa02"]);
+    // 取消は、終わっているものの状態をそのまま返す。別の会話の行は引けない。
+    let (is_error, again) = h
+        .call(
+            &token,
+            "cancel_command",
+            json!({"command_id": "cmd_000000000000aa02"}),
+        )
+        .await;
+    assert!(!is_error, "{again}");
+    assert_eq!(again["status"], "lost");
+    let (is_error, message) = h
+        .call(
+            &token,
+            "command_status",
+            json!({"command_id": "cmd_000000000000aa03"}),
+        )
+        .await;
+    assert!(is_error && message.as_str().unwrap().contains("Unknown command_id"));
+    // 読んだ行は配送済みになる (親の turn が無い grant は、その場で既読にする)。
+    let read = sessions
+        .get_command("admin", "c", "cmd_000000000000aa01")
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(read.delivered_at.is_some());
 }
 
 /// ticket が要らない方針 (Full・provider の自動モード・確認なしの許可) では、札を求めない。
@@ -883,13 +967,15 @@ aliases:
         let recorder = Arc::new(Recorder::default());
         let drivers: HashMap<String, Arc<dyn AgentDriver>> =
             HashMap::from([("cli".into(), recorder.clone() as Arc<dyn AgentDriver>)]);
-        let state = AppState::with_drivers(
+        let commands_dir = tempfile::tempdir().unwrap();
+        let state = AppState::with_commands_dir(
             ConfigV2::from_yaml_str(&yaml).unwrap(),
             None,
             StoragePool::memory(),
             AdminAuthConfig::new("admin", None),
             None,
             drivers,
+            commands_dir.path().join("commands"),
         );
         state.set_self_url("0.0.0.0:7777".parse().unwrap());
         let app = build_router(state.clone());

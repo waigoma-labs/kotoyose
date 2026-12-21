@@ -453,6 +453,8 @@ async fn delete_reserved_session(
             .await?
             .1
     } else {
+        // その会話のコマンドを止めて、出力の置き場を消す (表の行は、下の削除の中で消える)。
+        state.commands.forget_conversation(conversation_key);
         state
             .delegation
             .forget_conversation(state, ADMIN_OWNER, conversation_key)

@@ -289,3 +289,34 @@ CREATE INDEX IF NOT EXISTS idx_interactions_session_list
     INCLUDE (provider, runtime_session_id, claude_session_id, model, api_key_name, source,
              tokens_in, tokens_out, is_subagent, import_by_tool)
     WHERE deleted_at IS NULL AND conversation_key IS NOT NULL;
+
+-- バックグラウンドのコマンド (予約 MCP の start_command)。command・label・output_tail は伏せ済みの文字列。
+-- Host の再起動でプロセスは止まるので、起動時に running の行を lost にする。pgid と proc_token は、
+-- 残ったプロセスを他人のものと取り違えずに止めるための手掛かり (起動時刻と boot id)。host は起動した Host の置き場の名前で、
+-- 同じ DB を使う別の Host の行を失われた扱いにしないために使う。
+CREATE TABLE IF NOT EXISTS kotoyose.background_commands (
+    id text PRIMARY KEY,
+    owner text NOT NULL,
+    conversation_key text NOT NULL,
+    label text,
+    command text NOT NULL,
+    place text NOT NULL,
+    cwd text NOT NULL,
+    status text NOT NULL,
+    exit_code integer,
+    signal integer,
+    started_at timestamptz NOT NULL,
+    ended_at timestamptz,
+    delivered_at timestamptz,
+    output_tail text,
+    output_bytes bigint NOT NULL DEFAULT 0,
+    truncated boolean NOT NULL DEFAULT false,
+    pgid integer,
+    proc_token text,
+    host text
+);
+ALTER TABLE kotoyose.background_commands ADD COLUMN IF NOT EXISTS host text;
+CREATE INDEX IF NOT EXISTS background_commands_conversation
+    ON kotoyose.background_commands (conversation_key, started_at);
+CREATE INDEX IF NOT EXISTS background_commands_running
+    ON kotoyose.background_commands (status) WHERE status = 'running';

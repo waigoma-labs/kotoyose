@@ -17,7 +17,10 @@ mod tasks;
 
 pub use grants::{Caller, GRANT_PREFIX, Grant, GrantSpec};
 pub(crate) use notices::Settlement;
-pub use notices::{Notice, TakenNotices, prepend_notices, render_notices};
+pub use notices::{
+    COMMAND_NOTICE_TAIL_CHARS, CommandNotice, Notice, NoticeKind, TakenNotices, prepend_notices,
+    render_notices,
+};
 pub use tasks::{CancelReason, TaskStatus};
 
 pub(crate) use grants::GrantChannel;
@@ -822,6 +825,7 @@ async fn follow(
             owner,
             key,
             Notice {
+                kind: Default::default(),
                 task_id: task.id.clone(),
                 label: mirror.label.clone(),
                 conversation_id: task.conversation_key.clone(),

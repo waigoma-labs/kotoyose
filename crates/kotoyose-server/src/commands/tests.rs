@@ -3,8 +3,8 @@
 use super::*;
 use std::time::Instant;
 
-const OWNER: &str = "admin";
-const KEY: &str = "conversation";
+pub(super) const OWNER: &str = "admin";
+pub(super) const KEY: &str = "conversation";
 
 struct Fixture {
     commands: Commands,
@@ -33,7 +33,7 @@ fn fixture(limits: Limits) -> Fixture {
 }
 
 /// 小さい上限 (試験を速く終わらせる)。
-fn small() -> Limits {
+pub(super) fn small() -> Limits {
     Limits {
         output_bytes: 64 * 1024,
         default_timeout: Duration::from_secs(30),

@@ -72,6 +72,11 @@ impl AgentDriver for Script {
                 tokio::time::sleep(Duration::from_secs(5)).await;
                 yield TurnEvent::TextDelta { text: "parent done".into(), block: None };
                 yield done();
+            } else if let Some(seconds) = task.strip_prefix("parent-later:") {
+                // `parent-later` と同じで、待つ秒数を指定できる。
+                tokio::time::sleep(Duration::from_secs(seconds.parse().unwrap())).await;
+                yield TurnEvent::TextDelta { text: "parent done".into(), block: None };
+                yield done();
             } else if task == "finish-later" {
                 tokio::time::sleep(Duration::from_secs(1)).await;
                 yield TurnEvent::TextDelta { text: format!("ok:{task}"), block: None };
@@ -155,6 +160,7 @@ struct Harness {
     state: Arc<AppState>,
     script: Arc<Script>,
     root: tempfile::TempDir,
+    _commands: tempfile::TempDir,
 }
 
 fn harness() -> Harness {
@@ -176,18 +182,22 @@ fn harness_with_auth(edit: impl FnOnce(&str) -> String, token: Option<String>) -
     let script = Arc::new(Script::default());
     let drivers: HashMap<String, Arc<dyn AgentDriver>> =
         HashMap::from([("local".into(), script.clone() as Arc<dyn AgentDriver>)]);
-    let state = AppState::with_drivers(
+    // バックグラウンドのコマンドの出力も一時フォルダへ置く (既定は、動いている Host と共有する本物の置き場)。
+    let commands = tempfile::tempdir().unwrap();
+    let state = AppState::with_commands_dir(
         config,
         None,
         StoragePool::memory(),
         AdminAuthConfig::new("admin", token),
         None,
         drivers,
+        commands.path().join("commands"),
     );
     Harness {
         state,
         script,
         root,
+        _commands: commands,
     }
 }
 
@@ -1197,7 +1207,7 @@ async fn a_child_that_stopped_after_a_refused_tool_hands_over_its_text_and_the_t
         .take_notices("admin", "refused-parent")
         .commit();
     assert_eq!(notices.len(), 1);
-    let rendered = kotoyose_server::delegation::render_notices(&notices);
+    let rendered = kotoyose_server::delegation::render_notices(&notices, true);
     assert!(rendered.contains("<status>failed</status>"), "{rendered}");
     assert!(rendered.contains("rm -rf build (execute)"), "{rendered}");
     assert!(
@@ -1419,3 +1429,6 @@ mod delegation_wake;
 
 #[path = "delegation_tail/chat_agents.rs"]
 mod chat_agents;
+
+#[path = "delegation_wake/commands.rs"]
+mod wake_commands;

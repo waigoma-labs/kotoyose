@@ -42,6 +42,9 @@ struct Candidates {
     cached_history: Option<Option<Arc<[InteractionRecord]>>>,
     /// デタッチ実行時のキャンセル通知。ガードが保留テキストを流してから終了するために渡す。
     cancel: Option<tokio::sync::watch::Receiver<bool>>,
+    /// どの候補の接続も、データポリシーが workspace の内容 (コマンドの出力) を渡せるか。
+    /// 起動後にどの候補へ落ちても渡してよいときだけ真にする (pool では 1 つでも制限があれば偽)。
+    command_output_allowed: bool,
 }
 
 struct Candidate {
@@ -110,7 +113,25 @@ impl Candidates {
                 .collect(),
             None => names.into_iter().map(|name| (name, None)).collect(),
         };
+        let command_output_allowed = names.iter().all(|(name, _)| {
+            let connection = execution
+                .combo
+                .as_ref()
+                .and_then(|run| run.targets.get(name))
+                .map(|target| &target.connection)
+                .or_else(|| {
+                    execution
+                        .config
+                        .aliases
+                        .get(name)
+                        .map(|alias| &alias.connection)
+                });
+            connection
+                .and_then(|connection| execution.config.connections.get(connection))
+                .is_some_and(|connection| connection.data_policy.allows_capabilities())
+        });
         Self {
+            command_output_allowed,
             names: names.into_iter(),
             keys: Default::default(),
             selection: Selection::for_model(&execution.config, &execution.body.model),
@@ -277,7 +298,12 @@ async fn admit_reserving(
     if is_wake && notices.is_empty() {
         return Err(StartFailure::NothingToDeliver);
     }
-    prepend_notices(&mut execution.body.messages, &render_notices(notices));
+    // 通知のコマンドの出力は、受け取る turn の接続のデータポリシーが許すときだけ入れる。
+    let output_allowed = candidates.command_output_allowed;
+    prepend_notices(
+        &mut execution.body.messages,
+        &render_notices(notices, output_allowed),
+    );
     let session = execution.session(&conversation, first.as_ref()).await?;
     let session_event = session.event();
     candidates.cached_history = Some(session.existing.clone());
@@ -315,9 +341,12 @@ async fn admit_reserving(
         session_event,
     );
     if !notices.is_empty() {
-        record.metadata[kotoyose_storage::meta::NOTICES] = json!(notices.iter().map(|notice| {
-            json!({"task_id": notice.task_id, "agent": notice.label, "status": notice.status})
-        }).collect::<Vec<_>>());
+        record.metadata[kotoyose_storage::meta::NOTICES] = json!(
+            notices
+                .iter()
+                .map(|notice| notice.meta())
+                .collect::<Vec<_>>()
+        );
     }
     // 起床と、溜めた文のまとめ送り (保存済みの設定から組むので、書き戻すと古い値が残る) は保存しない。
     if !is_wake && !matches!(execution.origin, TurnOrigin::Queued { .. }) {

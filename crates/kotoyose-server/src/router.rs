@@ -19,6 +19,8 @@ use crate::state::AppState;
 pub fn build_router(state: Arc<AppState>) -> Router {
     // 弱い参照を持つので、`Arc::get_mut` で状態を組み立て終えたあと (ここ) で付ける。
     crate::queue::install_release_hook(&state);
+    // コマンドの終わりを、表と親の会話の通知へ流す (同じく弱い参照。2 度目以降は何もしない)。
+    state.commands.attach(&state);
     Router::new()
         .route("/health", get(health::health))
         .route("/v1/models", get(health::list_models))

@@ -208,6 +208,7 @@ fn notice_from_record(row: &InteractionRecord, id: &str) -> Notice {
     };
     let error = snapshot["error"].as_str().map(str::to_owned);
     Notice {
+        kind: Default::default(),
         task_id: id.into(),
         label: super::console::recorded_label(row).to_owned(),
         conversation_id: row.conversation_key.clone().unwrap_or_default(),
@@ -392,7 +393,7 @@ aliases:
         let notice = notice_from_record(&row, "refused-task");
         assert_eq!(notice.status, TaskStatus::Failed);
         assert_eq!(notice.text, "half done");
-        let rendered = crate::delegation::render_notices(&[notice]);
+        let rendered = crate::delegation::render_notices(&[notice], true);
         assert!(
             rendered.contains("<partial-result>half done</partial-result>"),
             "{rendered}"

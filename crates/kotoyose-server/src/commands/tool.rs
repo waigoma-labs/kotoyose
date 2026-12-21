@@ -151,21 +151,74 @@ pub(crate) async fn status(
     let grant = grant(caller)?;
     let (owner, key) = (grant.owner.as_str(), grant.parent_conversation_key.as_str());
     let Some(id) = command_id else {
-        let commands: Vec<Value> = state
-            .commands
-            .list(owner, key)
-            .iter()
-            .map(super::Snapshot::json)
-            .collect();
-        return Ok(json!({"commands": commands}));
+        return Ok(json!({"commands": list(state, owner, key).await}));
     };
     let wait = wait_seconds.map(|seconds| Duration::from_secs(seconds).min(STATUS_WAIT_MAX));
-    state
-        .commands
-        .status(owner, key, &id, tail(tail_bytes), wait)
-        .await
-        .map(|snapshot| snapshot.json())
-        .ok_or_else(|| unknown(&id))
+    let waited = std::time::Instant::now();
+    let tail = tail(tail_bytes);
+    let snapshot = match state.commands.status(owner, key, &id, tail, wait).await {
+        Some(snapshot) => snapshot,
+        // 台帳に無いもの (Host の再起動より前に終わったもの) は、表から。
+        None => restored(state, owner, key, &id, tail)
+            .await
+            .ok_or_else(|| unknown(&id))?,
+    };
+    read(state, caller, &snapshot, waited.elapsed()).await;
+    Ok(snapshot.json())
+}
+
+/// 会話のコマンドの一覧 (始めた順)。台帳に無い行 (再起動より前のもの) は表から足す。
+async fn list(state: &Arc<AppState>, owner: &str, key: &str) -> Vec<Value> {
+    let mut snapshots = state.commands.list(owner, key);
+    match state.sessions.list_commands(owner, key).await {
+        Ok(rows) => {
+            let known: std::collections::HashSet<_> = snapshots
+                .iter()
+                .map(|snapshot| snapshot.id.clone())
+                .collect();
+            snapshots.extend(
+                rows.iter()
+                    .filter(|row| !known.contains(&row.id))
+                    .map(|row| super::Snapshot::from_row(row, None)),
+            );
+            snapshots.sort_by(|a, b| (a.started_at, &a.id).cmp(&(b.started_at, &b.id)));
+        }
+        Err(error) => tracing::warn!(%error, "listing stored commands failed"),
+    }
+    snapshots.iter().map(super::Snapshot::json).collect()
+}
+
+/// 表から引いた 1 本 (持ち主の会話のものだけ)。
+pub(super) async fn restored(
+    state: &Arc<AppState>,
+    owner: &str,
+    key: &str,
+    id: &str,
+    tail: usize,
+) -> Option<super::Snapshot> {
+    match state.sessions.get_command(owner, key, id).await {
+        Ok(row) => row.map(|row| super::Snapshot::from_row(&row, Some(tail))),
+        Err(error) => {
+            tracing::warn!(%error, "reading a stored command failed");
+            None
+        }
+    }
+}
+
+/// 終わった結果を返したので、親が読んだ印を付ける。親の turn が完了で終わったときに通知を配送済みにする
+/// (委譲の `agent_status` と同じ。応答が親に届かなければ通知は残る)。実行中のものには付けない。
+async fn read(
+    state: &Arc<AppState>,
+    caller: &Caller,
+    snapshot: &super::Snapshot,
+    waited: Duration,
+) {
+    if snapshot.status != super::Status::Running {
+        state
+            .delegation
+            .claim_in(caller, &snapshot.id, waited)
+            .await;
+    }
 }
 
 pub(crate) async fn cancel(
@@ -174,7 +227,8 @@ pub(crate) async fn cancel(
     command_id: String,
 ) -> Result<Value, ToolError> {
     let grant = grant(caller)?;
-    state
+    let waited = std::time::Instant::now();
+    let snapshot = match state
         .commands
         .cancel(
             &grant.owner,
@@ -184,8 +238,22 @@ pub(crate) async fn cancel(
             CANCEL_WAIT,
         )
         .await
-        .map(|snapshot| snapshot.json())
-        .ok_or_else(|| unknown(&command_id))
+    {
+        Some(snapshot) => snapshot,
+        // 終わって台帳から外れた (または再起動より前の) ものは、状態をそのまま返す。
+        None => restored(
+            state,
+            &grant.owner,
+            &grant.parent_conversation_key,
+            &command_id,
+            TAIL_DEFAULT,
+        )
+        .await
+        .ok_or_else(|| unknown(&command_id))?,
+    };
+    // 取り消した結果は、読んだものとして通知しない。
+    read(state, caller, &snapshot, waited.elapsed()).await;
+    Ok(snapshot.json())
 }
 
 fn tail(requested: Option<usize>) -> usize {

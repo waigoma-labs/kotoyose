@@ -42,6 +42,10 @@ impl SessionRepository {
                 .bind(key)
                 .execute(&mut *tx)
                 .await?;
+            sqlx::query("DELETE FROM kotoyose.background_commands WHERE conversation_key=$1")
+                .bind(key)
+                .execute(&mut *tx)
+                .await?;
             sqlx::query("DELETE FROM kotoyose.session_settings WHERE conversation_key=$1")
                 .bind(key)
                 .execute(&mut *tx)
@@ -78,6 +82,7 @@ impl SessionRepository {
         memory.auto_titles.remove(key);
         memory.settings.remove(key);
         memory.queue.remove(key);
+        memory.delete_commands_of(key);
         let mut handoffs = Vec::new();
         memory.handoffs.retain(|(conversation, _), record| {
             if conversation == key {

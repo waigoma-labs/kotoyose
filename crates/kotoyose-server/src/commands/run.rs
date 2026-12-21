@@ -36,6 +36,7 @@ impl Spawned {
 
 /// 起動する。`place` が隔離なら turn と同じ bwrap の中で動かす。tokio の実行中に呼ぶ。
 pub(super) fn spawn(
+    id: &str,
     command: &str,
     root: &Path,
     cwd: &Path,
@@ -50,7 +51,7 @@ pub(super) fn spawn(
         .into_blocking_fd()
         .map_err(|error| error.to_string())?;
     let err = out.try_clone().map_err(|error| error.to_string())?;
-    let mut cmd = isolation::shell_command(command, root, cwd, isolated)
+    let mut cmd = isolation::shell_command(command, root, cwd, isolated, id)
         .map_err(|error| error.to_string())?;
     // stdout と stderr は同じパイプの書き口。順序が保たれる。
     cmd.stdout(Stdio::from(out)).stderr(Stdio::from(err));
@@ -160,7 +161,7 @@ pub(super) async fn supervise(
         End::Stopped(Stop::Lost) => (Status::Lost, None, None),
         End::Timeout => (Status::Timeout, None, None),
     };
-    entry.finish(status, code, signal);
+    entry.finish(status, code, signal).await;
     // 終わりを確定してから `WorkGuard` を手放す (更新はそのあとに進める)。
     drop(work);
 }

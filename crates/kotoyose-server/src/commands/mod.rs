@@ -10,9 +10,11 @@
 //!   ロックを取れた (= もういない) Host の `cmd_<hex>` だけを消す。
 //! - 実行中は `WorkGuard` を持つので、通常の Host の更新はコマンドの終了を待つ。割り込みの更新 (`drain`) のときだけ
 //!   `lost` で止める。取消・時間切れ・drain のどれでもプロセスグループごと止める (`run.rs`)。
-//! - 管理はメモリ上だけ。永続 (`background_commands` の表)、完了の通知と起床、再起動後の `lost` は T-3d-3。
-//!   `Entry` が 1 行ぶんの値 (id・所有者・会話・ラベル・命令・場所・cwd・状態・終了コード・時刻・出力の置き場) を
-//!   すべて持つので、表を足すときはここから行を作る。
+//! - 台帳はメモリ (`Commands`) と表 `background_commands` の両方に持つ (`ledger.rs`)。開始と終わりを表へ書き、
+//!   終わりは `Entry::finish` の 1 か所から、親の会話へ通知 (`notify`) して起こす (`try_wake`)。再起動すると
+//!   実行中だった行は `lost` になり (`recover`)、残ったプロセスは起動時刻と印を確かめてから止める。
+//!   再起動後も、終わった行は表から引ける (`command_status`)。
+mod ledger;
 mod output;
 #[cfg(unix)]
 mod run;
@@ -33,7 +35,13 @@ mod run {
         }
     }
 
-    pub(super) fn spawn(_: &str, _: &Path, _: &Path, _: RunPlace) -> Result<Spawned, String> {
+    pub(super) fn spawn(
+        _: &str,
+        _: &str,
+        _: &Path,
+        _: &Path,
+        _: RunPlace,
+    ) -> Result<Spawned, String> {
         Err("background commands need a Unix host".into())
     }
 
@@ -48,7 +56,9 @@ mod run {
 }
 pub(crate) mod tool;
 
-use crate::work_gauge::WorkGauge;
+pub use ledger::recover;
+
+use crate::{state::AppState, work_gauge::WorkGauge};
 use chrono::{DateTime, Utc};
 use kotoyose_domain::{Surface, approval::TurnApproval};
 use kotoyose_runtime::redact::Redactor;
@@ -58,8 +68,8 @@ use std::{
     collections::HashMap,
     path::{Path, PathBuf},
     sync::{
-        Arc, Mutex,
-        atomic::{AtomicU32, Ordering},
+        Arc, Mutex, OnceLock, Weak,
+        atomic::{AtomicBool, AtomicU32, Ordering},
     },
     time::Duration,
 };
@@ -163,6 +173,17 @@ pub(crate) enum Status {
 }
 
 impl Status {
+    pub(crate) fn parse(text: &str) -> Option<Self> {
+        Some(match text {
+            "running" => Self::Running,
+            "exited" => Self::Exited,
+            "killed" => Self::Killed,
+            "timeout" => Self::Timeout,
+            "lost" => Self::Lost,
+            _ => return None,
+        })
+    }
+
     pub(crate) fn as_str(self) -> &'static str {
         match self {
             Self::Running => "running",
@@ -207,6 +228,18 @@ pub(crate) struct Entry {
     done: watch::Sender<bool>,
     /// プロセスグループの先頭 (0 は未起動)。
     pub(crate) pid: AtomicU32,
+    /// そのプロセスを見分ける印 (起動時刻など)。再起動後に残りを止めるとき、取り違えないために表へ残す。
+    proc_token: OnceLock<String>,
+    /// 表と通知の持ち主 (`AppState`) への弱い参照。単体の試験では結ばず、台帳はメモリだけになる。
+    sink: Arc<OnceLock<Weak<AppState>>>,
+    /// 会話の削除で外した。以後は表にも通知にも書かない (消した行を復活させない)。
+    removed: Arc<AtomicBool>,
+    /// 起動した Host の置き場の名前 (`host_<hex>`)。表へ残し、再起動後に別の Host の行へ触らないために使う。
+    host: Option<String>,
+    /// 開始の行の書き込み。終わりの書き込みはこれが済んでから行う (削除のあとに挿入が着かないように)。
+    started_write: Mutex<Option<tokio::task::JoinHandle<()>>>,
+    /// 終わりの処理に入ったか。1 度だけ処理するための印。
+    finishing: AtomicBool,
     /// 出力の置き場。行が消えるときに一緒に消える。
     _dir: OutputDir,
 }
@@ -217,20 +250,25 @@ impl Entry {
     }
 
     /// 終わりを確定して待っている側を起こす。2 回目以降は何もしない。
-    pub(crate) fn finish(&self, status: Status, code: Option<i32>, signal: Option<i32>) {
-        {
-            let mut progress = self.progress.lock().unwrap();
-            if progress.status != Status::Running {
-                return;
-            }
-            *progress = Progress {
-                status,
-                exit_code: code,
-                signal,
-                ended_at: Some(Utc::now()),
-            };
+    ///
+    /// 表へ書き終わってから台帳へ反映する (読む側が終わりを見たとき、表にも終わりがある)。呼び出し側は、これが返って
+    /// から `WorkGuard` を手放す (再起動の前に終わりの書き込みが済む)。
+    pub(crate) async fn finish(&self, status: Status, code: Option<i32>, signal: Option<i32>) {
+        if self.finishing.swap(true, Ordering::SeqCst) {
+            return;
         }
+        let ended = Progress {
+            status,
+            exit_code: code,
+            signal,
+            ended_at: Some(Utc::now()),
+        };
+        let wake = self.announce(&ended).await;
+        *self.progress.lock().unwrap() = ended;
         self.done.send_replace(true);
+        if wake {
+            self.wake_parent();
+        }
     }
 
     fn request_stop(&self, reason: Stop) {
@@ -459,6 +497,8 @@ pub struct Commands {
     book: Mutex<HashMap<String, Arc<Entry>>>,
     /// この Host の置き場 (`book` より後に落ちる: 行の出力を消してから置き場を片付ける)。
     store: Mutex<Option<Arc<Store>>>,
+    /// 表と通知の持ち主。`attach` で 1 度だけ結ぶ。
+    sink: Arc<OnceLock<Weak<AppState>>>,
 }
 
 impl Commands {
@@ -473,7 +513,14 @@ impl Commands {
             dir,
             book: Mutex::default(),
             store: Mutex::default(),
+            sink: Arc::default(),
         }
+    }
+
+    /// 表 (`sessions`) と親の会話への通知 (`delegation`) を持つ `AppState` に結ぶ。結ばなければメモリだけで動く。
+    /// 弱い参照を持つので、`Arc::get_mut` で状態を組み立て終えたあと (`build_router`) に呼ぶ。2 度目以降は何もしない。
+    pub fn attach(&self, state: &Arc<AppState>) {
+        let _ = self.sink.set(Arc::downgrade(state));
     }
 
     /// この Host の出力の置き場。最初に使うときに、親を確かめてロックを取る。使えない親は、使わずに断る
@@ -566,10 +613,19 @@ impl Commands {
             stop,
             done: watch::channel(false).0,
             pid: AtomicU32::new(0),
+            proc_token: OnceLock::new(),
+            sink: self.sink.clone(),
+            removed: Arc::default(),
+            host: store
+                .root()
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned()),
+            started_write: Mutex::new(None),
+            finishing: AtomicBool::new(false),
             _dir: dir,
         });
         // 数えてから起動する間も、この 1 本は実行中として数える (同時の起動で上限を超えない)。
-        let evicted = {
+        let (evicted, admitted) = {
             let mut book = self.book.lock().unwrap();
             let evicted = self.evict(&mut book, Utc::now());
             let (mut host, mut owner, mut conversation) = (0, 0, 0);
@@ -578,21 +634,29 @@ impl Commands {
                 owner += usize::from(running.owner == entry.owner);
                 conversation += usize::from(running.belongs_to(&entry.owner, &entry.key));
             }
-            if conversation >= self.limits.per_conversation {
-                return Err(StartError::ConversationLimit(self.limits.per_conversation));
-            }
-            if owner >= self.limits.per_owner {
-                return Err(StartError::OwnerLimit(self.limits.per_owner));
-            }
-            if host >= self.limits.per_host {
-                return Err(StartError::HostLimit(self.limits.per_host));
-            }
-            book.insert(entry.id.clone(), entry.clone());
-            evicted
+            let admitted = if conversation >= self.limits.per_conversation {
+                Err(StartError::ConversationLimit(self.limits.per_conversation))
+            } else if owner >= self.limits.per_owner {
+                Err(StartError::OwnerLimit(self.limits.per_owner))
+            } else if host >= self.limits.per_host {
+                Err(StartError::HostLimit(self.limits.per_host))
+            } else {
+                book.insert(entry.id.clone(), entry.clone());
+                Ok(())
+            };
+            (evicted, admitted)
         };
-        // 消す行の出力の置き場は、ロックの外で消す。
+        // 消す行の出力の置き場は、ロックの外で消す。表の行も同じ理由で消す (上限で断るときも、外した行は消す)。
+        self.drop_rows(evicted.iter().map(|entry| entry.id.clone()).collect());
         drop(evicted);
-        let spawned = match run::spawn(&command, &request.root, &request.cwd, request.place) {
+        admitted?;
+        let spawned = match run::spawn(
+            &entry.id,
+            &command,
+            &request.root,
+            &request.cwd,
+            request.place,
+        ) {
             Ok(spawned) => spawned,
             Err(message) => {
                 self.book.lock().unwrap().remove(&entry.id);
@@ -602,7 +666,11 @@ impl Commands {
         // task が動き出す前でも止められるよう、pid はここで記録する。
         if let Some(pid) = spawned.pid() {
             entry.pid.store(pid, Ordering::SeqCst);
+            if let Some(token) = ledger::process_token(pid) {
+                let _ = entry.proc_token.set(token);
+            }
         }
+        entry.persist_started();
         tokio::spawn(run::supervise(
             entry.clone(),
             work,
@@ -711,10 +779,57 @@ impl Commands {
     }
 
     /// 終わって保持の時間を過ぎたもの、保存量の上限を超えた分 (古いものから) を消す。消した数を返す。
+    /// 表の行は消さない (呼び出し側が `sweep_ids` の結果で消す)。試験が時刻を渡して使う。
+    #[cfg(test)]
     pub(crate) fn sweep(&self, now: DateTime<Utc>) -> usize {
+        self.sweep_ids(now).len()
+    }
+
+    /// `sweep` と同じで、外した行の ID を返す。
+    pub(crate) fn sweep_ids(&self, now: DateTime<Utc>) -> Vec<String> {
         let evicted = self.evict(&mut self.book.lock().unwrap(), now);
         // 出力の置き場の削除はロックの外で行う (ここで行の最後の持ち主が落ちる)。
-        evicted.len()
+        evicted.iter().map(|entry| entry.id.clone()).collect()
+    }
+
+    /// 台帳から外した行を、表からも消す。結んでいなければ何もしない。tokio の実行中に呼ぶ。
+    fn drop_rows(&self, ids: Vec<String>) {
+        if ids.is_empty() {
+            return;
+        }
+        let Some(state) = self.sink.get().and_then(Weak::upgrade) else {
+            return;
+        };
+        if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+            runtime.spawn(async move {
+                if let Err(error) = state.sessions.delete_commands(&ids).await {
+                    tracing::warn!(%error, "removing command rows failed");
+                }
+            });
+        }
+    }
+
+    /// 会話の削除。その会話のコマンドを止め (プロセスグループごと)、台帳と出力の置き場から外す。
+    /// 表の行は、会話の削除の中で消える (`delete_session`)。外した行は以後、表にも通知にも書かない。
+    pub fn forget_conversation(&self, key: &str) {
+        let entries: Vec<_> = {
+            let mut book = self.book.lock().unwrap();
+            let ids: Vec<_> = book
+                .values()
+                .filter(|entry| entry.is_stored_in(key))
+                .map(|entry| entry.id.clone())
+                .collect();
+            ids.iter().filter_map(|id| book.remove(id)).collect()
+        };
+        for entry in entries {
+            entry.removed.store(true, Ordering::SeqCst);
+            if entry.status() == Status::Running {
+                entry.request_stop(Stop::Lost);
+                kotoyose_runtime::isolation::kill_tree(
+                    Some(entry.pid.load(Ordering::SeqCst)).filter(|pid| *pid != 0),
+                );
+            }
+        }
     }
 
     /// 定期的な掃除を始める。`Commands` が落ちたら止まる。tokio の実行中に 1 度だけ呼ぶ。
@@ -727,7 +842,13 @@ impl Commands {
                 let Some(commands) = commands.upgrade() else {
                     break;
                 };
-                let _ = tokio::task::spawn_blocking(move || commands.sweep(Utc::now())).await;
+                let now = Utc::now();
+                let sweeper = commands.clone();
+                let ids = tokio::task::spawn_blocking(move || sweeper.sweep_ids(now))
+                    .await
+                    .unwrap_or_default();
+                commands.drop_rows(ids);
+                commands.purge_expired_rows(now).await;
             }
         });
     }
@@ -795,3 +916,6 @@ pub(crate) fn resolve_cwd(root: &Path, requested: Option<&str>) -> Option<PathBu
 
 #[cfg(all(test, target_os = "linux"))]
 mod tests;
+
+#[cfg(all(test, target_os = "linux"))]
+mod ledger_tests;
