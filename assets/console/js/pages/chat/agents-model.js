@@ -122,7 +122,7 @@ function commandDetail(status, exitCode) {
   if (status === "running" || status === "killed") return null;
   if (status === "exited") return Number.isInteger(exitCode) ? `exit ${exitCode}` : "exited";
   if (status === "timeout") return "timed out";
-  if (status === "lost") return "lost (Kotoyose restarted)";
+  if (status === "lost") return "lost (restarted or disconnected)";
   return null;
 }
 

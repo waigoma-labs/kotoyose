@@ -852,7 +852,7 @@ claude mcp add --transport http kotoyose http://<host>:<port>/v1/mcp --header "A
 | `cancel_command` | 動いているコマンドを止めます。`command_status` と `cancel_command` は、その会話で始めたコマンドだけを扱います |
 
 - 命令は `sh -c` で動きます (Windows の Child は PowerShell)。stdin は無く、端末もありません。標準出力と標準エラー出力は 1 本にまとめます。環境変数は最小限に絞り、Kotoyose の秘密の値は渡しません。出力に出た秘密の値は伏せます。
-- 道具は、承認の preset が実行を認めていて、確認を取れる driver の会話にだけ出ます。`Read only` と `Auto edit, no commands` では出ません。**codex の会話には出しません。** Child の会話は、その Child が今つながっていて、この機能に対応しているときだけ出ます。
+- `start_command` は、承認の preset が実行を認めていて、確認を取れる driver の会話にだけ出ます。`Read only` と `Auto edit, no commands` では出ません。Child の会話は、その Child が今つながっていて、この機能に対応し、許しているときだけ出ます。`command_status` と `cancel_command` は、前に始めたコマンドを確かめて止められるよう、これらの会話にも出ます。**codex の会話には 3 つとも出しません。**
 - 会話に結び付けた道具で、API キーで直接つないだ呼び出し (`/v1/mcp`) には出しません。
 
 **承認**
@@ -896,7 +896,7 @@ claude mcp add --transport http kotoyose http://<host>:<port>/v1/mcp --header "A
 **再起動と更新のとき**
 
 - Host の通常の更新は、動いているコマンドが終わるのを待ちます。待っている間、新しいコマンドは断ります。割り込みの更新 (すぐ止める更新) と再起動では、動いているコマンドは止まり、`lost` になります。
-- Host が起動すると、前の Host で `running` のままだった記録を `lost` に直します。**`lost` の通知には出力が付きません。** 通知は会話を起こさず、次の送信に添えます。リーダーが死んだプロセスグループは、再起動の後始末で止められません。残ったプロセスが無いか、必要に応じて確かめてください。
+- Host が起動すると、前の Host で `running` のままだった記録を `lost` に直します。**再起動で `lost` になった通知には出力が付きません** (Child が切れた場合や、割り込みの更新で止めた場合は、そこまでの出力と理由が付きます)。 通知は会話を起こさず、次の送信に添えます。リーダーが死んだプロセスグループは、再起動の後始末で止められません。残ったプロセスが無いか、必要に応じて確かめてください。
 - 会話を削除すると、その会話のコマンドを止め、記録と出力も消します。
 
 **出力の置き場所**
@@ -910,7 +910,7 @@ claude mcp add --transport http kotoyose http://<host>:<port>/v1/mcp --header "A
 - Windows の Child は PowerShell で動かします。命令はおよそ 11,000 文字までです (長いものは、スクリプトファイルに置いて呼び出してください)。OEM のコードページで出力するコマンドは、文字化けすることがあります。UNC のフォルダは cwd に使えません。
 - 設定は Child の `policy.json` の `background_commands` です (Child の設定画面の `Background commands (no sandbox)` でも変えられます)。指定が無いときは、Claude・Antigravity・Cursor・Grok のどれかを許しているときだけ on です。`false` にするとこの Child では動かしません。
 - 長いコマンドが動いている間に、Child の設定の反映や更新が来ると、30 秒待ってから、そのコマンドを止めます (理由付きの `lost`)。Child が切れたときも `lost` です。
-- 出力は、最初に 256 KiB まで、そのあとは Child 全体で 1 秒あたり 512 KiB まで送ります。送信待ちの上限を超えた分は捨て、`dropped_bytes` に数えます (turn を巻き添えにしないためです)。
+- 出力は、最初に 256 KiB まで、そのあとは Child 全体で 1 秒あたり 512 KiB まで送ります。送信待ちの上限を超えた分は捨てます (turn を巻き添えにしないためです)。捨てた分も出力の合計に数え、`truncated` にします。
 
 ### 2.1 へ戻すとき (ロールバック)
 
