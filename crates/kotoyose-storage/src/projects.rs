@@ -2,6 +2,7 @@
 //! 削除は紐付いたセッションの project を外す。PostgreSQL では同じ transaction で行う。
 use crate::{
     error::{Result, StorageError},
+    nul::{reject_nul, scrub_nul_opt, scrub_nul_string},
     sessions::SessionRepository,
 };
 use serde::{Deserialize, Serialize};
@@ -22,6 +23,34 @@ pub struct Project {
     pub approval: Option<String>,
     pub pinned: bool,
     pub position: i32,
+}
+
+impl Project {
+    /// PostgreSQL に書けない NUL を置き換えた写し。NUL が無ければ複製しない。
+    fn scrubbed(&self) -> std::borrow::Cow<'_, Self> {
+        let texts = [&self.label, &self.place, &self.folder];
+        let options = [&self.model, &self.effort, &self.toolset, &self.approval];
+        let dirty = texts.iter().any(|text| text.contains('\0'))
+            || options
+                .iter()
+                .any(|text| text.as_deref().is_some_and(|text| text.contains('\0')));
+        if !dirty {
+            return std::borrow::Cow::Borrowed(self);
+        }
+        let mut copy = self.clone();
+        for text in [&mut copy.label, &mut copy.place, &mut copy.folder] {
+            scrub_nul_string(text);
+        }
+        for text in [
+            &mut copy.model,
+            &mut copy.effort,
+            &mut copy.toolset,
+            &mut copy.approval,
+        ] {
+            scrub_nul_opt(text);
+        }
+        std::borrow::Cow::Owned(copy)
+    }
 }
 
 #[derive(Clone)]
@@ -63,6 +92,8 @@ impl ProjectStore {
 
     /// 同じ名前があれば置き換える。
     pub async fn upsert(&self, project: &Project) -> Result<()> {
+        reject_nul(&project.name)?;
+        let project = &*project.scrubbed();
         if let Some(pool) = self.sessions.storage().postgres() {
             sqlx::query(
                 "INSERT INTO kotoyose.projects

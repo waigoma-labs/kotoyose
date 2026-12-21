@@ -9,6 +9,9 @@ pub use imports::SessionImport;
 mod stats;
 pub use stats::{HourlyBucket, StatsSummary};
 mod handoff;
+use crate::nul::{
+    reject_nul, scrub_nul, scrub_nul_json, scrub_nul_json_mut, scrub_nul_opt, scrub_nul_string,
+};
 use crate::{
     StoragePool,
     error::{Result, StorageError},
@@ -135,6 +138,30 @@ impl Default for InteractionRecord {
     }
 }
 impl InteractionRecord {
+    /// 書く前に NUL を始末する (PostgreSQL は NUL を持てない)。
+    /// 識別子 (`request_id`・`conversation_key`・`api_key_name`) は拒否し、そのほかは置き換える。
+    pub(crate) fn scrub_nul(&mut self) -> Result<()> {
+        use crate::nul::{
+            reject_nul, reject_nul_opt, scrub_nul_json_mut, scrub_nul_opt, scrub_nul_string,
+        };
+        reject_nul(&self.request_id)?;
+        reject_nul_opt(self.conversation_key.as_deref())?;
+        reject_nul_opt(self.api_key_name.as_deref())?;
+        scrub_nul_opt(&mut self.claude_session_id);
+        scrub_nul_opt(&mut self.runtime_session_id);
+        scrub_nul_opt(&mut self.runtime_turn_ref);
+        scrub_nul_opt(&mut self.provider);
+        scrub_nul_string(&mut self.model);
+        scrub_nul_opt(&mut self.source);
+        scrub_nul_string(&mut self.prompt);
+        scrub_nul_opt(&mut self.response);
+        scrub_nul_opt(&mut self.tokens_source);
+        scrub_nul_opt(&mut self.session_event);
+        scrub_nul_opt(&mut self.error_message);
+        scrub_nul_json_mut(&mut self.metadata);
+        Ok(())
+    }
+
     pub fn runtime(&self) -> Option<&str> {
         self.runtime_session_id
             .as_deref()
@@ -398,6 +425,7 @@ impl SessionRepository {
     /// 新規リクエストを in_progress として記録する。request_id の重複はエラー。
     pub async fn record_received(&self, mut record: InteractionRecord) -> Result<i64> {
         record.status = "in_progress".into();
+        record.scrub_nul()?;
         record.prompt_chars = record
             .prompt
             .chars()
@@ -428,6 +456,10 @@ impl SessionRepository {
         model: &str,
         target: Option<&Value>,
     ) -> Result<bool> {
+        let provider = &*scrub_nul(provider);
+        let model = &*scrub_nul(model);
+        let target = target.map(scrub_nul_json);
+        let target = target.as_deref();
         if let Some(pool) = self.pool.postgres() {
             Ok(sqlx::query("UPDATE kotoyose.interactions SET provider=$2,model=$3,metadata=CASE WHEN $4::jsonb IS NULL THEN metadata ELSE jsonb_set(COALESCE(metadata,'{}'::jsonb),'{rewind_target}',$4) END WHERE id=$1 AND ((provider, model) IS DISTINCT FROM ($2, $3) OR ($4::jsonb IS NOT NULL AND metadata->'rewind_target' IS DISTINCT FROM $4))")
                 .bind(id)
@@ -461,8 +493,10 @@ impl SessionRepository {
         key: &str,
         title: Option<&str>,
     ) -> Result<Option<String>> {
+        reject_nul(key)?;
         let title = title
             .map(|s| s.split_whitespace().collect::<Vec<_>>().join(" "))
+            .map(|s| scrub_nul(&s).into_owned())
             .filter(|s| !s.is_empty())
             .map(|s| s.chars().take(160).collect::<String>());
         if let Some(pool) = self.pool.postgres() {
@@ -571,7 +605,13 @@ impl SessionRepository {
         )
         .await
     }
-    pub async fn upsert_session(&self, session: SessionRecord) -> Result<()> {
+    pub async fn upsert_session(&self, mut session: SessionRecord) -> Result<()> {
+        reject_nul(&session.conversation_key)?;
+        scrub_nul_string(&mut session.claude_session_id);
+        scrub_nul_opt(&mut session.runtime_session_id);
+        scrub_nul_string(&mut session.provider);
+        scrub_nul_string(&mut session.model);
+        scrub_nul_json_mut(&mut session.metadata);
         if let Some(pool) = self.pool.postgres() {
             sqlx::query("INSERT INTO kotoyose.sessions(conversation_key,claude_session_id,runtime_session_id,provider,model,metadata) VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT(conversation_key) DO UPDATE SET claude_session_id=EXCLUDED.claude_session_id,runtime_session_id=EXCLUDED.runtime_session_id,provider=EXCLUDED.provider,model=EXCLUDED.model,metadata=COALESCE(kotoyose.sessions.metadata,'{}'::jsonb)||EXCLUDED.metadata,last_used_at=now()").bind(&session.conversation_key).bind(&session.claude_session_id).bind(&session.runtime_session_id).bind(&session.provider).bind(&session.model).bind(&session.metadata).execute(pool).await?;
         } else {

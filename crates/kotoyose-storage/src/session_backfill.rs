@@ -4,6 +4,7 @@ use super::{
     session_metrics::{LIGHT_COLUMNS, light_from_row},
 };
 use crate::error::{Result, StorageError};
+use crate::nul::scrub_nul_json_mut;
 use kotoyose_domain::turn_summary::{SUMMARY_EVENT_KINDS, SUMMARY_VERSION, TurnSummary, summarize};
 use serde_json::{Value, json};
 use std::{
@@ -259,10 +260,11 @@ impl SessionRepository {
     /// 今の版の要約がある行は上書きしない (完了処理が先に保存した値を優先する)。
     async fn write_summaries(&self, computed: &[(i64, TurnSummary)]) -> Result<()> {
         if let Some(pool) = self.pool.postgres() {
-            let items: Vec<Value> = computed
+            let mut items: Vec<Value> = computed
                 .iter()
                 .map(|(id, summary)| Ok(json!({"id": id, "s": serde_json::to_value(summary)?})))
                 .collect::<Result<_>>()?;
+            items.iter_mut().for_each(scrub_nul_json_mut);
             let write = format!(
                 "UPDATE kotoyose.interactions i SET turn_summary = v.s
                  FROM jsonb_to_recordset($1::jsonb) AS v(id bigint, s jsonb)

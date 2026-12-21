@@ -1,5 +1,16 @@
 use super::{InteractionEventRow, Memory, Result, SessionRepository, StorageError};
+use crate::nul::{scrub_nul_json_opt, scrub_nul_opt, scrub_nul_string};
 use std::collections::HashSet;
+
+impl InteractionEventRow {
+    /// 書く前に NUL を置き換える。道具の出力 (`summary` と `payload`) に混ざりうる。
+    fn scrub_nul(&mut self) {
+        scrub_nul_string(&mut self.kind);
+        scrub_nul_opt(&mut self.tool_name);
+        scrub_nul_opt(&mut self.summary);
+        scrub_nul_json_opt(&mut self.payload);
+    }
+}
 
 impl Memory {
     pub(super) fn events_for(&self, id: i64) -> impl Iterator<Item = &InteractionEventRow> {
@@ -36,6 +47,7 @@ impl SessionRepository {
         if rows.is_empty() {
             return Ok(());
         }
+        rows.iter_mut().for_each(InteractionEventRow::scrub_nul);
         if let Some(pool) = self.pool.postgres() {
             for chunk in rows.chunks(1000) {
                 let mut query = sqlx::QueryBuilder::new(
@@ -67,7 +79,8 @@ impl SessionRepository {
         Ok(())
     }
 
-    pub async fn append_event(&self, event: InteractionEventRow) -> Result<i64> {
+    pub async fn append_event(&self, mut event: InteractionEventRow) -> Result<i64> {
+        event.scrub_nul();
         if let Some(pool) = self.pool.postgres() {
             Ok(sqlx::query_scalar("INSERT INTO kotoyose.interaction_events(interaction_id,seq,ts,kind,tool_name,summary,payload) VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING id").bind(event.interaction_id).bind(event.seq).bind(event.ts).bind(event.kind).bind(event.tool_name).bind(event.summary).bind(event.payload).fetch_one(pool).await?)
         } else {

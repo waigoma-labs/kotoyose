@@ -1,5 +1,6 @@
 use super::{InteractionRecord, SessionRepository};
 use crate::error::Result;
+use crate::nul::{reject_nul, scrub_nul_owned};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use sqlx::types::Json;
@@ -159,13 +160,16 @@ impl SessionRepository {
         owner: &str,
         record: HandoffRecord,
     ) -> Result<bool> {
+        reject_nul(key)?;
+        reject_nul(owner)?;
+        let record = scrub_nul_owned(record)?;
         if let Some(pool) = self.pool.postgres() {
             let result = sqlx::query(
                 "INSERT INTO kotoyose.handoffs VALUES ($1,$2,$3) ON CONFLICT DO NOTHING",
             )
             .bind(key)
             .bind(owner)
-            .bind(Json(record))
+            .bind(Json(&record))
             .execute(pool)
             .await?;
             return Ok(result.rows_affected() == 1);
@@ -188,9 +192,12 @@ impl SessionRepository {
         expected: DateTime<Utc>,
         record: HandoffRecord,
     ) -> Result<bool> {
+        reject_nul(key)?;
+        reject_nul(owner)?;
+        let record = scrub_nul_owned(record)?;
         if let Some(pool) = self.pool.postgres() {
             let result = sqlx::query("UPDATE kotoyose.handoffs SET record=$4 WHERE conversation_key=$1 AND owner=$2 AND record->'created_at'=$3")
-                .bind(key).bind(owner).bind(Json(expected)).bind(Json(record)).execute(pool).await?;
+                .bind(key).bind(owner).bind(Json(expected)).bind(Json(&record)).execute(pool).await?;
             return Ok(result.rows_affected() == 1);
         }
         let mut memory = self.memory.lock().unwrap();

@@ -2,6 +2,7 @@
 //!
 //! PostgreSQL があれば `kotoyose.library_sources` に、なければプロセス内メモリに保持する。
 //! レコードの中身は不透明な JSON として扱い、解釈は呼び出し側が行う。
+use crate::nul::scrub_nul_json;
 use crate::{
     StoragePool,
     error::{Result, StorageError},
@@ -86,6 +87,7 @@ impl SourceStore {
 
     /// 上書き保存する。直列化後 1 MiB を超えるレコードは拒否する。
     pub async fn put(&self, id: &str, record: &Value) -> Result<()> {
+        let record = &*scrub_nul_json(record);
         if serde_json::to_vec(record)?.len() > MAX_RECORD_BYTES {
             return Err(StorageError::Invalid("source record too large"));
         }

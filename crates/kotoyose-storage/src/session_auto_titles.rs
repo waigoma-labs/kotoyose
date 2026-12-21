@@ -5,6 +5,7 @@
 
 use super::{InteractionRecord, Memory, SessionRepository, meta, session_list};
 use crate::error::{Result, StorageError};
+use crate::nul::{reject_nul, scrub_nul_opt};
 use chrono::{DateTime, Utc};
 use serde::Serialize;
 
@@ -177,7 +178,12 @@ impl SessionRepository {
         .await
     }
 
-    async fn insert_auto_title(&self, key: &str, row: AutoTitle) -> Result<bool> {
+    async fn insert_auto_title(&self, key: &str, mut row: AutoTitle) -> Result<bool> {
+        reject_nul(key)?;
+        scrub_nul_opt(&mut row.title);
+        scrub_nul_opt(&mut row.error);
+        scrub_nul_opt(&mut row.connection);
+        scrub_nul_opt(&mut row.model);
         if let Some(pool) = self.pool.postgres() {
             // FOR SHARE で、会話の削除 (interactions の DELETE / UPDATE deleted_at) が
             // この挿入の完了まで待つ。削除は続けて session_auto_titles の行も消す。

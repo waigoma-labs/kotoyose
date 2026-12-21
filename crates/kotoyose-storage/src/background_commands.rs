@@ -6,6 +6,7 @@
 
 use super::{Memory, SessionRepository};
 use crate::error::{Result, StorageError};
+use crate::nul::{reject_nul, scrub_nul_opt, scrub_nul_string};
 use chrono::{DateTime, Utc};
 use serde::Serialize;
 
@@ -53,8 +54,22 @@ impl BackgroundCommand {
         self.status == "running"
     }
 
+    /// 道具の出力や命令に混ざった NUL を置き換える (PostgreSQL は NUL を持てない)。1 文字は 1 文字のまま。
+    fn scrub_nul(&mut self) {
+        scrub_nul_opt(&mut self.label);
+        scrub_nul_string(&mut self.command);
+        scrub_nul_string(&mut self.place);
+        scrub_nul_string(&mut self.cwd);
+        scrub_nul_string(&mut self.status);
+        scrub_nul_opt(&mut self.output_tail);
+        scrub_nul_opt(&mut self.proc_token);
+        scrub_nul_opt(&mut self.host);
+        scrub_nul_opt(&mut self.stopped_by);
+    }
+
     /// 長さの上限に収める (文字の途中では切らない)。
     fn bounded(mut self) -> Self {
+        self.scrub_nul();
         cap_chars(&mut self.command, COMMAND_MAX_CHARS);
         if let Some(label) = &mut self.label {
             cap_chars(label, LABEL_MAX_CHARS);
@@ -85,6 +100,10 @@ fn check(row: &BackgroundCommand) -> Result<()> {
             "a command needs an id, an owner and a conversation",
         ));
     }
+    // id・owner・会話キーは引き当てに使うので、置き換えずに拒否する。
+    reject_nul(&row.id)?;
+    reject_nul(&row.owner)?;
+    reject_nul(&row.conversation_key)?;
     if row.status != "running" && !is_finished(&row.status) {
         return Err(StorageError::Invalid("unknown command status"));
     }
