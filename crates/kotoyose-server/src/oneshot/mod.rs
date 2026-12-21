@@ -471,7 +471,9 @@ async fn call_model(
                         Ok(text)
                     };
                 }
+                // 受け口 (steer) を渡さないので UserSteer は来ない。来ても何もしない。
                 TurnEvent::ThinkingDelta { .. }
+                | TurnEvent::UserSteer { .. }
                 | TurnEvent::RunTarget { .. }
                 | TurnEvent::Warning { .. } => {}
             }

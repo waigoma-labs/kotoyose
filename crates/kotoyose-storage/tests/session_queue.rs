@@ -269,6 +269,57 @@ async fn hold_reasons_must_be_codes() {
 }
 
 #[tokio::test]
+async fn a_held_enqueue_holds_in_the_same_step_and_keeps_an_earlier_reason() {
+    each_backend(async |sessions, prefix| {
+        let key = format!("{prefix}-held");
+        // 空のキューへ積んでも、積むのと同時に保留になる (積んだ直後に自動の取り出しが割り込めない)。
+        let unbounded = QueueLimits {
+            max_items: usize::MAX,
+            max_bytes: i64::MAX,
+            max_images: usize::MAX,
+        };
+        let EnqueueOutcome::Added(first) = sessions
+            .enqueue_message_held(
+                &key,
+                &json!("one"),
+                &settings(),
+                unbounded,
+                "steer_unconfirmed",
+            )
+            .await
+            .unwrap()
+        else {
+            panic!("added");
+        };
+        let snapshot = sessions.queue_snapshot(&key).await.unwrap();
+        assert_eq!(texts(&snapshot), ["one"]);
+        assert_eq!(snapshot.hold.as_ref().unwrap().reason, "steer_unconfirmed");
+        assert_eq!(
+            sessions.take_queued_messages(&key, true).await.unwrap(),
+            TakeOutcome::Held
+        );
+        // すでに保留なら理由は変えない。上限 (`LIMITS` は 3 件) を超えても積める。
+        for text in ["two", "three", "four"] {
+            sessions
+                .enqueue_message_held(&key, &json!(text), &settings(), unbounded, "other")
+                .await
+                .unwrap();
+        }
+        let snapshot = sessions.queue_snapshot(&key).await.unwrap();
+        assert_eq!(snapshot.items.len(), 4);
+        assert_eq!(snapshot.items[0].id, first.id);
+        assert_eq!(snapshot.hold.unwrap().reason, "steer_unconfirmed");
+        assert!(
+            sessions
+                .enqueue_message_held(&key, &json!("x"), &settings(), unbounded, "Not A Code")
+                .await
+                .is_err()
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn taking_removes_the_messages_and_respects_the_hold() {
     each_backend(async |sessions, prefix| {
         let key = format!("{prefix}-take");

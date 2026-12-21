@@ -193,6 +193,10 @@ pub fn build_router(state: Arc<AppState>) -> Router {
             "/admin/chat/turns/{turn_id}/cancel",
             post(crate::routes::turns::cancel),
         )
+        .route(
+            "/admin/chat/turns/{turn_id}/steer",
+            post(crate::queue::steer).layer(DefaultBodyLimit::max(STEER_BODY_LIMIT)),
+        )
         .route("/v1/chat/approvals/{id}", post(chat::client_approval))
         .route("/admin/chat/approvals/{id}", post(chat::admin_approval))
         .route("/v1/sessions/continue", post(sessions_continue::client))
@@ -432,6 +436,8 @@ pub fn build_router(state: Arc<AppState>) -> Router {
 
 /// チャット API の本文上限。base64 の画像 (1 枚 20 MiB まで、最大 20 枚) を載せるため 64 MiB とする。
 const CHAT_BODY_LIMIT: usize = 64 * 1024 * 1024;
+/// 途中指示は本文だけ (driver が受けるのは 64 KiB まで。それを超える分はキューへ回すので少し余裕を持たせる)。
+const STEER_BODY_LIMIT: usize = 1024 * 1024;
 
 /// 上限を 1 バイト超えた本文もハンドラーまで通し、Anthropic 形式の 413 を返せるようにする。
 fn bridge_body_limit() -> DefaultBodyLimit {

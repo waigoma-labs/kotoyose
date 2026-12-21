@@ -58,7 +58,7 @@ pub(super) fn guarded_cancellable_stream(
                 }
                 // ツールなど別種のイベントの前に、保留中のテキストを順序どおり確定させる。
                 TurnEvent::ToolCall { .. } | TurnEvent::ToolResult { .. } | TurnEvent::PermissionRequest { .. }
-                | TurnEvent::Warning { .. } | TurnEvent::Done { .. } | TurnEvent::Error { .. } => {
+                | TurnEvent::Warning { .. } | TurnEvent::UserSteer { .. } | TurnEvent::Done { .. } | TurnEvent::Error { .. } => {
                     for flushed in flush(&mut text, &mut thinking, &redactor) { yield flushed; }
                 }
                 _ => {}
@@ -297,6 +297,45 @@ mod tests {
         };
         assert_eq!(format!("{a}{b}"), text);
         assert_eq!(block.as_deref(), Some("m:0"));
+    }
+
+    #[tokio::test]
+    async fn text_before_a_user_steer_is_flushed_in_order_and_the_steer_is_redacted() {
+        let events = [
+            TurnEvent::TextDelta {
+                text: "Here is the then report the result to you.".into(),
+                block: Some("m:0".into()),
+            },
+            TurnEvent::UserSteer {
+                text: "use token sk-secret-123 please".into(),
+            },
+            TurnEvent::TextDelta {
+                text: "second".into(),
+                block: Some("m:1".into()),
+            },
+        ];
+        let out: Vec<_> = guarded_stream(
+            Box::pin(futures_util::stream::iter(events)),
+            vec!["sk-secret-123".into()],
+        )
+        .collect()
+        .await;
+        let steer_at = out
+            .iter()
+            .position(|event| matches!(event, TurnEvent::UserSteer { .. }))
+            .expect("the steer passes through");
+        let before: String = out[..steer_at]
+            .iter()
+            .filter_map(|event| match event {
+                TurnEvent::TextDelta { text, .. } => Some(text.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(before, "Here is the then report the result to you.");
+        let TurnEvent::UserSteer { text } = &out[steer_at] else {
+            unreachable!()
+        };
+        assert!(!text.contains("sk-secret-123"), "{text}");
     }
 
     #[tokio::test]

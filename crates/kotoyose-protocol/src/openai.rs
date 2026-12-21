@@ -470,6 +470,11 @@ pub fn turn_event_to_sse(
             }
             frame
         }
+        TurnEvent::UserSteer { text } => json!({
+            "object": "kotoyose.event",
+            "kind": "user_steer",
+            "text": text,
+        }),
         TurnEvent::SubagentProgress {
             id,
             alias,

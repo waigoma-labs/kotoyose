@@ -48,6 +48,7 @@ pub(super) struct Admission {
     pub session_event: &'static str,
     pub resolved_alias: Option<String>,
     pub origin_child: bool,
+    pub turn_settings: Option<Value>,
     pub grants: Arc<super::chat_delegation::TurnGrants>,
 }
 
@@ -84,7 +85,7 @@ impl Launched {
 pub(super) async fn launch<F: Future<Output = Result<Selected, TurnEvent>> + Send>(
     state: Arc<AppState>,
     admission: Admission,
-    execute: impl FnOnce(i64, watch::Receiver<bool>) -> F + Send + 'static,
+    execute: impl FnOnce(i64, watch::Receiver<bool>, Arc<LiveTurn>) -> F + Send + 'static,
 ) -> Result<Launched, AppError> {
     let Admission {
         mut record,
@@ -93,6 +94,7 @@ pub(super) async fn launch<F: Future<Output = Result<Selected, TurnEvent>> + Sen
         session_event,
         resolved_alias,
         origin_child,
+        turn_settings,
         grants,
     } = admission;
     let resolved_header = resolved_alias
@@ -115,6 +117,7 @@ pub(super) async fn launch<F: Future<Output = Result<Selected, TurnEvent>> + Sen
         context_breakdown: context,
         requested_pool: resolved_alias.is_none().then(|| record.model.clone()),
         origin_child,
+        turn_settings,
         turn_origin: if origin_child {
             Some("delegated")
         } else if record.metadata[kotoyose_storage::meta::TURN_ORIGIN] == "wake" {
@@ -151,7 +154,7 @@ pub(super) async fn launch<F: Future<Output = Result<Selected, TurnEvent>> + Sen
             let started = tokio::select! {
                 biased;
                 _ = super::chat_guard::cancelled(&mut cancel) => None,
-                started = execute(interaction_id, guard_cancel) => Some(started),
+                started = execute(interaction_id, guard_cancel, executing.clone()) => Some(started),
             };
             match started {
                 None => yield crate::turns::cancelled_event(),

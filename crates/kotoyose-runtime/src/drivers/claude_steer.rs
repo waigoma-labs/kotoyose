@@ -31,6 +31,8 @@ const MAX_PENDING: usize = 16;
 /// 書いた steer 1 件。
 struct Pending {
     ack: SteerAck,
+    /// 渡ったときに `UserSteer` として流す本文。
+    text: String,
     written: Instant,
     /// `queued` (またはそれ以降) を受けた。CLI が `command_lifecycle` を出している証拠になる。
     queued: bool,
@@ -99,7 +101,8 @@ impl ClaudeSteer {
     /// 起動のやり直し (再開に失敗して別のプロセスで始め直すとき) の前に呼ぶ。前のプロセスへ書いた分は
     /// 渡らないので渡せなかったことにする。
     pub(super) fn restart(&mut self) {
-        self.fail_pending(SteerFailure::TurnEnded);
+        // 前のプロセスは始まる前に捨てるので、書いた分は確かに渡っていない。
+        self.settle_pending(SteerFailure::TurnEnded, false);
         self.closed = false;
         self.phase = Phase::Running;
         self.start_deadline = None;
@@ -135,9 +138,21 @@ impl ClaudeSteer {
         self.fail_pending(SteerFailure::TurnEnded);
     }
 
+    /// 書いたが `started` が来ていない分を、渡せなかったことにする。`queued` も届いていない分は、
+    /// CLI が読んで走らせたかどうかが分からないので `Unconfirmed` にする (`queued` を受けた分は、CLI が
+    /// まだ走らせていないと分かっているので `why` のまま)。
     pub(super) fn fail_pending(&mut self, why: SteerFailure) {
+        self.settle_pending(why, true);
+    }
+
+    fn settle_pending(&mut self, why: SteerFailure, unknown_if_unqueued: bool) {
         self.start_deadline = None;
         for (_, pending) in self.pending.drain() {
+            let why = if unknown_if_unqueued && !pending.queued {
+                SteerFailure::Unconfirmed
+            } else {
+                why
+            };
             pending.ack.undelivered(why);
         }
     }
@@ -198,6 +213,7 @@ impl ClaudeSteer {
                     uuid,
                     Pending {
                         ack,
+                        text,
                         written: Instant::now(),
                         queued: false,
                     },
@@ -213,10 +229,10 @@ impl ClaudeSteer {
 
     /// `command_lifecycle`。自分が書いた uuid だけを見る。
     /// `queued` = 受け取った、`started` / `completed` = モデルに渡った、`cancelled` = 断られた。
-    pub(super) fn lifecycle(&mut self, message: &Value) {
-        let Some(uuid) = message["command_uuid"].as_str() else {
-            return;
-        };
+    /// モデルに渡ったときは、その steer の本文を返す (呼び出し側が `UserSteer` として流す)。
+    pub(super) fn lifecycle(&mut self, message: &Value) -> Option<String> {
+        let uuid = message["command_uuid"].as_str()?;
+        let mut delivered = None;
         match message["state"].as_str() {
             Some("queued") => {
                 if let Some(pending) = self.pending.get_mut(uuid) {
@@ -227,6 +243,7 @@ impl ClaudeSteer {
             Some("started" | "completed") => {
                 if let Some(pending) = self.pending.remove(uuid) {
                     pending.ack.delivered();
+                    delivered = Some(pending.text);
                     // 次の turn が走り出した。残りの steer の有無に関係なく、空き時間の期限は外す
                     // (その turn が長くても切らない)。
                     if self.phase == Phase::AfterResult {
@@ -242,6 +259,7 @@ impl ClaudeSteer {
             }
             _ => {}
         }
+        delivered
     }
 
     /// 最初の `result` の後で、書いた steer がすべて断られ (`cancelled`)、走っている turn も無い。
@@ -299,7 +317,8 @@ impl ClaudeSteer {
         self.no_lifecycle = true;
         for uuid in missing {
             if let Some(pending) = self.pending.remove(&uuid) {
-                pending.ack.undelivered(SteerFailure::NeverStarted);
+                // 書いたのに `queued` が来ない。CLI が読んで走らせたかもしれないので、渡ったかは分からない。
+                pending.ack.undelivered(SteerFailure::Unconfirmed);
             }
         }
         self.close_with(NotSteerable::Unsupported);
