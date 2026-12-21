@@ -22,8 +22,10 @@ pub use approvals::{ApprovalRegistry, TurnApprovals};
 pub use drivers::{
     acp::AcpDriver,
     acp_discovery::{AgentCatalog, AgentChoice, DISCOVERY_TIMEOUT},
+    child_command_approval_title,
     claude::ClaudeDriver,
     codex::CodexDriver,
+    command_approval_title,
     openai::OpenAiDriver,
 };
 pub use error::RuntimeError;

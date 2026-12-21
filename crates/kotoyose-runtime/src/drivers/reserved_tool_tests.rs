@@ -515,6 +515,7 @@ fn command_titles_are_single_line_and_capped_after_redaction() {
         title: command_approval_title(Some(&long), None),
         tool_kind: "execute".into(),
         questions: None,
+        command: None,
     };
     cap_tool_event(&mut event);
     let TurnEvent::PermissionRequest { title, .. } = &event else {
@@ -541,6 +542,7 @@ fn command_titles_are_single_line_and_capped_after_redaction() {
             title: original.into(),
             tool_kind: "execute".into(),
             questions: None,
+            command: None,
         };
         cap_tool_event(&mut event);
         let TurnEvent::PermissionRequest { title, .. } = &event else {
@@ -619,6 +621,61 @@ async fn a_session_grant_still_leaves_a_ticket_and_full_needs_none() {
     assert_eq!(approvals.take_command("ls", None), Some("c".into()));
     // Full は確認なしで許可する。サーバーも札を求めない (`execute_asks` が偽)。
     assert!(!policy(PresetId::Full).execute_asks());
+}
+
+/// Child の turn。承認は Host が判断して札を残すので、Child は自動で許さず、命令と cwd を載せて求め、札は残さない。
+#[tokio::test]
+async fn a_child_turn_always_sends_the_raw_command_to_the_host_and_keeps_no_ticket() {
+    let registry = Arc::new(crate::ApprovalRegistry::default());
+    let approvals = Arc::new(TurnApprovals::new(registry.clone(), "owner").relaying_commands());
+    // Child 側のセッション許可があっても通さない (許可の判断は Host のもの)。
+    approvals.grant(kotoyose_domain::approval::ToolClass::Execute);
+    let req = request(policy(PresetId::AskAll), Some(approvals.clone()));
+    let (tx, mut rx) = mpsc::channel(4);
+    let input = serde_json::json!({"command": "make\ntest", "cwd": "sub"});
+    let run =
+        claude::claude_permission(&req, &tx, "call-1", "mcp__kotoyose__start_command", &input);
+    let answer = async {
+        let Some(TurnEvent::PermissionRequest {
+            request_id,
+            title,
+            tool_kind,
+            command,
+            ..
+        }) = rx.recv().await
+        else {
+            panic!("no permission request");
+        };
+        assert_eq!(tool_kind, "execute");
+        assert_eq!(title, "start_command: make⏎test  (in sub)");
+        assert_eq!(
+            command,
+            Some(kotoyose_domain::ApprovalCommand {
+                command: "make\ntest".into(),
+                cwd: Some("sub".into()),
+            })
+        );
+        assert!(registry.decide("owner", &request_id, ApprovalDecision::AllowOnce));
+    };
+    let (allowed, ()) = tokio::join!(run, answer);
+    assert!(allowed.unwrap());
+    assert_eq!(approvals.take_command("make\ntest", Some("sub")), None);
+    // 断られたら通らない。
+    let run =
+        claude::claude_permission(&req, &tx, "call-2", "mcp__kotoyose__start_command", &input);
+    let (allowed, _) = tokio::join!(
+        run,
+        answer_next(&registry, &mut rx, ApprovalDecision::RejectOnce)
+    );
+    assert!(!allowed.unwrap());
+    // Full は尋ねない (サーバーも札を求めない)。
+    let full = request(policy(PresetId::Full), Some(approvals));
+    assert!(
+        claude::claude_permission(&full, &tx, "call-3", "mcp__kotoyose__start_command", &input)
+            .await
+            .unwrap()
+    );
+    assert!(rx.try_recv().is_err());
 }
 
 #[tokio::test]
@@ -775,6 +832,7 @@ fn a_long_command_does_not_hide_the_cwd_in_the_title() {
         title: command_approval_title(Some(&long), Some("sub")),
         tool_kind: "execute".into(),
         questions: None,
+        command: None,
     };
     cap_tool_event(&mut event);
     let TurnEvent::PermissionRequest { title, .. } = &event else {
@@ -795,6 +853,7 @@ fn a_long_command_does_not_hide_the_cwd_in_the_title() {
         title: command_approval_title(Some("ls"), Some(&"d".repeat(COMMAND_TITLE_MAX_CHARS + 5))),
         tool_kind: "execute".into(),
         questions: None,
+        command: None,
     };
     cap_tool_event(&mut event);
     let TurnEvent::PermissionRequest { title, .. } = &event else {
@@ -844,4 +903,45 @@ async fn a_start_command_with_no_visible_command_is_refused_wherever_a_confirmat
     // 確認を経ない許可 (Full) は、これまでどおり。
     let req = request(policy(PresetId::Full), None);
     assert!(acp::acp_permission(&req, &tx, &acp_tool).await.unwrap());
+}
+
+#[test]
+fn a_child_command_title_says_it_runs_on_that_child_without_a_sandbox() {
+    assert_eq!(
+        child_command_approval_title(Some("ls"), None, "laptop"),
+        "start_command: ls  [on Child laptop, no sandbox]"
+    );
+    assert_eq!(
+        child_command_approval_title(Some("ls"), Some("sub"), "laptop"),
+        "start_command: ls  (in sub)  [on Child laptop, no sandbox]"
+    );
+    // 命令が見えないときは道具の名前だけ (印を足さない)。
+    assert_eq!(
+        child_command_approval_title(None, None, "laptop"),
+        "start_command"
+    );
+    // Child の名前の改行や制御文字は、別の行に見せかけられない。
+    assert_eq!(
+        child_command_approval_title(Some("ls"), None, "a\nb"),
+        "start_command: ls  [on Child a⏎b, no sandbox]"
+    );
+    // 長い命令を切っても、cwd と Child の印は残る。
+    let long = "x".repeat(COMMAND_TITLE_MAX_CHARS * 3);
+    let mut event = TurnEvent::PermissionRequest {
+        request_id: "r".into(),
+        tool_call_id: "t".into(),
+        title: child_command_approval_title(Some(&long), Some("sub"), "laptop"),
+        tool_kind: "execute".into(),
+        questions: None,
+        command: None,
+    };
+    cap_tool_event(&mut event);
+    let TurnEvent::PermissionRequest { title, .. } = &event else {
+        unreachable!()
+    };
+    assert!(
+        title.ends_with("  (in sub)  [on Child laptop, no sandbox]"),
+        "{title}"
+    );
+    assert!(title.contains("… (600 chars)"), "{title}");
 }

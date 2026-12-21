@@ -376,6 +376,8 @@ function renderPolicy(policy) {
   byId('local-llm').replaceChildren();
   for (const [name, entry] of Object.entries(policy.local_llm ?? {})) addLocalLlm(name, entry);
   byId('codex-sandbox').value = policy.codex_sandbox_max ?? 'workspace-write';
+  byId('background-commands').value =
+    policy.background_commands == null ? '' : policy.background_commands ? 'on' : 'off';
   renderSessionImportSources(policy.session_import_sources);
   byId('session-import-origin-hint').value = policy.session_import_origin_hint ?? '';
   policyEdits.markClean();
@@ -399,7 +401,7 @@ function readPolicy() {
     (box) => (box.checked ? box.value : null),
   ).filter(Boolean);
   const sessionImportOriginHint = byId('session-import-origin-hint').value || null;
-  return {
+  const next = {
     ...savedPolicy,
     workspace_roots: roots.read(),
     codex_sandbox_max: byId('codex-sandbox').value,
@@ -408,6 +410,11 @@ function readPolicy() {
     session_import_sources: sessionImportSources,
     session_import_origin_hint: sessionImportOriginHint,
   };
+  // 無指定は項目ごと外す (既定に任せる)。
+  const backgroundCommands = byId('background-commands').value;
+  if (backgroundCommands) next.background_commands = backgroundCommands === 'on';
+  else delete next.background_commands;
+  return next;
 }
 
 export async function savePolicy(policy) {

@@ -113,6 +113,42 @@ async fn a_command_is_stored_read_back_and_scoped_to_its_conversation() {
     .await;
 }
 
+/// Child の上のコマンドの行は、`place` に Child の名前まで持つ (`child:<名>`)。pgid・印は持たない。
+#[tokio::test]
+async fn a_child_command_keeps_its_place_through_the_end_and_the_lost_sweep() {
+    each_backend(async |repo, prefix| {
+        let id = format!("{prefix}_child");
+        let mut started = row(id.clone(), "conv");
+        started.place = "child:laptop".into();
+        started.pgid = None;
+        started.proc_token = None;
+        repo.insert_command(&started).await.unwrap();
+        let got = repo
+            .get_command("admin", "conv", &id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(got.place, "child:laptop");
+        assert_eq!((got.pgid, got.proc_token), (None, None));
+        let lost = repo
+            .lose_running_commands(Utc::now(), &["host_0000000000000001".to_owned()])
+            .await
+            .unwrap();
+        let mine = lost.iter().find(|row| row.id == id).expect("lost");
+        assert_eq!(mine.place, "child:laptop");
+        let got = repo
+            .get_command("admin", "conv", &id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            (got.status.as_str(), got.place.as_str()),
+            ("lost", "child:laptop")
+        );
+    })
+    .await;
+}
+
 #[tokio::test]
 async fn the_end_is_written_once_whichever_write_comes_first() {
     each_backend(async |repo, prefix| {

@@ -657,7 +657,7 @@ async fn tools_list_hides_start_command_when_it_cannot_run() {
     // 動かせる: 8 つ。
     let ok = list(h.grant("ok", Some(h.access(preset(PresetId::AskAll))))).await;
     assert!(ok.contains(&"start_command".to_owned()));
-    // read-only / edit-auto・承認を取れない driver (Codex)・Child・権限なし: start_command だけ出さない。
+    // read-only / edit-auto・承認を取れない driver (Codex)・つながっていない Child・権限なし: start_command だけ出さない。
     let mut codex = h.access(preset(PresetId::Full));
     codex.gated = false;
     let mut child = h.access(preset(PresetId::Full));
@@ -716,7 +716,7 @@ async fn it_refuses_without_a_conversation_a_gate_a_folder_or_a_local_place() {
         .await;
     assert!(is_error);
     assert!(message.as_str().unwrap().contains("no working folder"));
-    // Child は 3d-2。
+    // Child につながっていない。台帳に枠を残さずに断る (Child の試験は `background_commands_child.rs`)。
     let mut access = h.access(preset(PresetId::Full));
     access.place = Place::Child("laptop".into());
     let child = h.grant("child", Some(access));
@@ -724,7 +724,10 @@ async fn it_refuses_without_a_conversation_a_gate_a_folder_or_a_local_place() {
         .call(&child, "start_command", json!({"command": "echo"}))
         .await;
     assert!(is_error);
-    assert_eq!(message, "Commands on a Child are not supported yet");
+    assert_eq!(
+        message,
+        "Could not start the command: The Child 'laptop' is not connected"
+    );
     assert_eq!(h.state.commands.running(), 0);
 }
 

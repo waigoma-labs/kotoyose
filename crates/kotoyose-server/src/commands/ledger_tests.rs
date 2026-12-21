@@ -494,6 +494,12 @@ async fn a_leftover_process_is_stopped_only_when_every_check_agrees() {
         assert!(!ledger::stop_leftover(&system));
     }
 
+    // Child の上のコマンドの行は、pgid・起動時刻・環境の印がすべて合っても止めない (Host のプロセスではない)。
+    let mut remote = other.row(id);
+    remote.place = "child:laptop".into();
+    assert!(!ledger::stop_leftover(&remote));
+    assert!(alive(other.pid()));
+
     // 環境の印が無い (Kotoyose が起動したものではない) プロセス: 起動時刻が合っても止めない。
     let unmarked = Leftover::spawn(id, false);
     assert!(!ledger::stop_leftover(&unmarked.row(id)));
@@ -576,6 +582,46 @@ async fn startup_recovery_loses_running_rows_stops_leftovers_and_stages_notices_
     ledger::recover_with(&w.state, &w.commands).await;
     let again = w.state.delegation.take_notices(OWNER, KEY).commit();
     assert_eq!(statuses(&again), vec!["exited", "lost"]);
+}
+
+#[tokio::test]
+async fn recovery_loses_a_child_commands_row_without_touching_any_process() {
+    let w = world();
+    let id = "cmd_00000000000000d9";
+    // 最悪の場合: pgid・起動時刻・環境の印がすべて合うプロセスが Host の上にある。Child の行なので止めない。
+    let leftover = Leftover::spawn(id, true);
+    let mut row = leftover.row(id);
+    row.place = "child:laptop".into();
+    w.state.sessions.insert_command(&row).await.unwrap();
+    // 本物の Child のコマンドの行は pgid も印も持たない。
+    let own = "cmd_00000000000000da";
+    let mut plain = leftover.row(own);
+    plain.place = "child:laptop".into();
+    plain.pgid = None;
+    plain.proc_token = None;
+    w.state.sessions.insert_command(&plain).await.unwrap();
+
+    ledger::recover_with(&w.state, &w.commands).await;
+
+    for id in [id, own] {
+        let lost = w.row(KEY, id).await.unwrap();
+        assert_eq!(lost.status, "lost", "{id}");
+        assert_eq!(lost.place, "child:laptop");
+    }
+    assert!(
+        alive(leftover.pid()),
+        "recovery stopped a process of the Host"
+    );
+    // 通知は、起こさない形で戻る。
+    let notices = w.state.delegation.take_notices(OWNER, KEY).commit();
+    assert_eq!(notices.len(), 2);
+    assert!(notices.iter().all(|notice| !notice.wake));
+    // 表から引いた状態の `place` は Child の名前まで残る。
+    let restored = super::tool::restored(&w.state, OWNER, KEY, own, 0)
+        .await
+        .unwrap()
+        .json();
+    assert_eq!(restored["place"], "child:laptop");
 }
 
 #[tokio::test]

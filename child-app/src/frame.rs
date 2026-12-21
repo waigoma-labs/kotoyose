@@ -1,6 +1,6 @@
 use anyhow::{Result, ensure};
 use kotoyose_protocol::handoff;
-use kotoyose_protocol::{file_kinds, home_folder_kinds, model_list_kinds, worktree_kinds};
+use kotoyose_protocol::{command, file_kinds, home_folder_kinds, model_list_kinds, worktree_kinds};
 use std::{ops::Range, time::Duration};
 
 use serde::{Deserialize, Deserializer};
@@ -152,6 +152,8 @@ pub enum Operation {
     SkillHave,
     SkillPut,
     ModelList,
+    /// バックグラウンドのコマンド。動いている間ずっと stream を持つ (`command_start` から `command_exit` まで)。
+    Command,
 }
 
 impl Operation {
@@ -172,6 +174,7 @@ impl Operation {
             "skill_have" => Some(Self::SkillHave),
             "skill_put" => Some(Self::SkillPut),
             model_list_kinds::LIST => Some(Self::ModelList),
+            command::START => Some(Self::Command),
             _ => None,
         }
     }
@@ -193,6 +196,7 @@ impl Operation {
             Self::SkillHave => "skill_have_cancel",
             Self::SkillPut => "skill_put_cancel",
             Self::ModelList => model_list_kinds::LIST_CANCEL,
+            Self::Command => command::CANCEL,
         }
     }
 
@@ -200,7 +204,8 @@ impl Operation {
         match (self, kind) {
             (Self::Turn, "delta" | "event" | "turn_event" | "tool_call" | "permission_request")
             | (Self::Login, "login_output")
-            | (Self::SessionCollect, "session_collect_batch") => Some(false),
+            | (Self::SessionCollect, "session_collect_batch")
+            | (Self::Command, command::STATUS | command::OUTPUT) => Some(false),
             (Self::Turn, "result" | "done" | "error")
             | (Self::Login, "login_exit" | "login_error")
             | (Self::Status, "status_result" | "status_error")
@@ -224,9 +229,8 @@ impl Operation {
             )
             | (Self::SkillHave, "skill_have_result" | "skill_have_error")
             | (Self::SkillPut, "skill_put_result" | "skill_put_error")
-            | (Self::ModelList, model_list_kinds::LIST_RESULT | model_list_kinds::LIST_ERROR) => {
-                Some(true)
-            }
+            | (Self::ModelList, model_list_kinds::LIST_RESULT | model_list_kinds::LIST_ERROR)
+            | (Self::Command, command::EXIT | command::ERROR) => Some(true),
             _ => None,
         }
     }
@@ -282,6 +286,8 @@ impl Operation {
                 model_list_kinds::LIST_ERROR,
                 json!({"kind":"failed"}),
             ),
+            // 起動前なら起動の失敗、動いている間なら Host は「失われた」として扱う。
+            Self::Command => Frame::new(stream, command::ERROR, json!({"message":message})),
         }
     }
 }

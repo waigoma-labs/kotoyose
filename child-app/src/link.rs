@@ -557,6 +557,10 @@ pub(crate) async fn hello_frame(
     let catalog = state::catalog(home).await?;
     let platform = crate::declarations::platform_key();
     let mut features = crate::native_runner::features(&platform, crate::update::can_update());
+    // バックグラウンドのコマンドは、policy で許しているときだけ出す (許さない Child には道具が出ない)。
+    if catalog.background_commands {
+        features.push(kotoyose_protocol::command::FEATURE);
+    }
     // ループバックの口が立っているときだけ中継の feature を出す。口は共用なので、委譲の設定が
     // false でも Host MCP の中継は出す (トークンの種類で用途を分ける)。
     if matches!(relay, crate::delegation_relay::Availability::Available) {

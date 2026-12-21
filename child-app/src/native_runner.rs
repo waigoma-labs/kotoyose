@@ -1,6 +1,7 @@
 //! mTLS の既存 mux に接続する、プロセスを持たない Rust runner。
 pub(crate) mod auth_failures;
 mod collect;
+mod commands;
 pub(crate) mod declarations;
 mod events;
 mod files;
@@ -143,7 +144,7 @@ pub(crate) async fn serve(
                     }
                     continue;
                 }
-                if matches!(kind, "cancel" | "turn_cancel" | "release" | "status_cancel" | "session_collect_cancel" | "login_cancel" | "quota_cancel" | "folder_list_cancel" | kotoyose_protocol::home_folder_kinds::LIST_CANCEL | "folder_create_cancel" | kotoyose_protocol::file_kinds::READ_CANCEL | "skill_have_cancel" | "skill_put_cancel" | kotoyose_protocol::model_list_kinds::LIST_CANCEL) {
+                if matches!(kind, "cancel" | "turn_cancel" | "release" | "status_cancel" | "session_collect_cancel" | "login_cancel" | "quota_cancel" | "folder_list_cancel" | kotoyose_protocol::home_folder_kinds::LIST_CANCEL | "folder_create_cancel" | kotoyose_protocol::file_kinds::READ_CANCEL | "skill_have_cancel" | "skill_put_cancel" | kotoyose_protocol::model_list_kinds::LIST_CANCEL | kotoyose_protocol::command::CANCEL) {
                     if let Some(stop) = cancel.remove(&id) { let _ = stop.send(()); }
                     continue;
                 }
@@ -214,7 +215,8 @@ fn turn_approvals(
         ),
         None => registry.timeout(),
     };
-    Ok(TurnApprovals::with_timeout(registry, principal, timeout))
+    // Child の turn: `start_command` の札は Host が残す (承認の求めに命令と cwd を載せて送る)。
+    Ok(TurnApprovals::with_timeout(registry, principal, timeout).relaying_commands())
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -414,6 +416,7 @@ async fn execute(
             model_list::run(sender, id, home, fingerprint, &policy, &payload).await
         }
         Some(Operation::FileRead) => files::run(sender, id, &policy, &payload).await,
+        Some(Operation::Command) => commands::run(sender, id, &policy, &payload).await,
         Some(op @ (Operation::FolderList | Operation::FolderCreate)) => {
             folders::run(sender, id, &policy, op, &payload).await
         }

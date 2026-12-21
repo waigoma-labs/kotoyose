@@ -45,6 +45,8 @@ pub(super) fn spawn(
     let isolated = match place {
         RunPlace::Local => None,
         RunPlace::Isolated(surface) => Some(surface),
+        // Child の上のコマンドは `remote.rs` が動かす。ここへは来ない (`Commands::start` が先に断る)。
+        RunPlace::Child(_) => return Err("this command is for a Child".into()),
     };
     let (sender, reader) = tokio::net::unix::pipe::pipe().map_err(|error| error.to_string())?;
     let out = sender

@@ -1,4 +1,4 @@
-use crate::child_relay::RelayStep;
+use crate::child_relay::{CommandStep, RelayStep};
 use kotoyose_domain::{ApprovalDecision, TurnEvent};
 use kotoyose_domain::{ApprovalMode, Surface, approval::TurnApproval};
 use kotoyose_protocol::{
@@ -146,12 +146,14 @@ pub struct ChildHub {
     children: Mutex<HashMap<String, Child>>,
     turns: Mutex<HashMap<(String, u64), TurnMailbox>>,
     codes: Mutex<HashMap<String, (String, Instant)>>,
-    next: std::sync::atomic::AtomicU64,
+    pub(crate) next: std::sync::atomic::AtomicU64,
     pub(crate) delegation_relays: crate::child_delegation::Bindings,
     /// turn ごとの `kyh_` トークン (Host MCP の中継)。委譲の表とは別。
     pub(crate) host_mcp_tokens: crate::host_mcp_gateway::HostMcpTokens,
     controls: Mutex<HashMap<(String, u64), Control>>,
     logins: Mutex<HashMap<(String, u64), mpsc::Sender<Frame>>>,
+    /// Child の上のバックグラウンドのコマンドの窓口 (`child_hub_commands`)。Child が切れる・つなぎ直すと外す。
+    pub(crate) command_mailboxes: Mutex<HashMap<(String, u64), mpsc::Sender<Frame>>>,
     /// Child ごと・ダイジェストごとの skill 転送の直列化用。
     pub(crate) skill_transfers: Mutex<SkillLocks>,
 }
@@ -188,6 +190,10 @@ impl ChildHub {
         self.logins
             .lock()
             .expect("logins")
+            .retain(|(child, _), _| child != name);
+        self.command_mailboxes
+            .lock()
+            .expect("command mailboxes")
             .retain(|(child, _), _| child != name);
         drop(children);
         id
@@ -290,6 +296,10 @@ impl ChildHub {
                 .lock()
                 .expect("logins")
                 .retain(|(child, _), _| child != name);
+            self.command_mailboxes
+                .lock()
+                .expect("command mailboxes")
+                .retain(|(child, _), _| child != name);
         }
     }
     /// 管理者による削除。進行中の turn も終了させる。
@@ -307,6 +317,10 @@ impl ChildHub {
         self.logins
             .lock()
             .expect("logins")
+            .retain(|(child, _), _| child != name);
+        self.command_mailboxes
+            .lock()
+            .expect("command mailboxes")
             .retain(|(child, _), _| child != name);
     }
     /// 接続中の Child 名のスナップショットを返す。
@@ -682,7 +696,7 @@ impl ChildHub {
             let mut host_mcps = host_mcps;
             while let Some(event) = rx.recv().await {
                 let done = matches!(event, TurnEvent::Done {..} | TurnEvent::Error {..});
-                if let TurnEvent::PermissionRequest { request_id, tool_call_id, title, tool_kind, questions } = &event {
+                if let TurnEvent::PermissionRequest { request_id, tool_call_id, title, tool_kind, questions, command } = &event {
                     let mut answers = None;
                     let decision = match questions {
                         // 質問は preset で自動回答せず、常にユーザーへ出す。
@@ -699,6 +713,22 @@ impl ChildHub {
                             }
                             None => ApprovalDecision::RejectOnce,
                         },
+                        // `start_command` は Child の title を使わず、Host が命令と cwd から title を作り直す
+                        // (利用者が見たものと札の中身を一致させる)。許したら札は Host の `TurnApprovals` に残す。
+                        None if command.is_some() => {
+                            let command = command.as_ref().expect("checked");
+                            let decision = match crate::child_relay::plan_command(approval, approvals.as_deref(), tool_call_id, command, &guard.name) {
+                                CommandStep::Answer(decision) => decision,
+                                CommandStep::Surface(class, surfaced) => {
+                                    let (local_event, pending) = *surfaced;
+                                    yield local_event;
+                                    let decision = pending.wait().await.unwrap_or(ApprovalDecision::RejectOnce);
+                                    crate::child_relay::child_decision(class, approvals.as_deref(), decision)
+                                }
+                            };
+                            crate::child_relay::record_allowed(approvals.as_deref(), tool_call_id, command, decision);
+                            decision
+                        }
                         None => match crate::child_relay::plan(approval, approvals.as_deref(), tool_kind) {
                             RelayStep::Answer(decision) => decision,
                             RelayStep::Surface(class) => {
@@ -747,6 +777,16 @@ impl ChildHub {
                     logins.remove(&key);
                 }
             }
+            return Ok(());
+        }
+        if matches!(
+            frame.kind.as_str(),
+            kotoyose_protocol::command::STATUS
+                | kotoyose_protocol::command::OUTPUT
+                | kotoyose_protocol::command::EXIT
+                | kotoyose_protocol::command::ERROR
+        ) {
+            self.deliver_command_frame(name, frame).await;
             return Ok(());
         }
         {

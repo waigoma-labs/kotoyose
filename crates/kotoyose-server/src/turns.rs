@@ -376,6 +376,7 @@ impl LiveTurn {
                 title,
                 tool_kind,
                 questions,
+                ..
             } => {
                 progress.approvals.push(PendingApproval {
                     questions: questions.clone(),
@@ -1067,6 +1068,7 @@ mod tests {
             title: "Run".into(),
             tool_kind: "execute".into(),
             questions: None,
+            command: None,
         };
         assert!(turn.inject(request("child-request")));
         assert_eq!(turn.pending_approval_ids(), ["child-request"]);
