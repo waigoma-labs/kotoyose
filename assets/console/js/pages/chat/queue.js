@@ -1,5 +1,6 @@
 // 実行中に積んだ追加メッセージの一覧 (入力欄の上) と、積む操作、Host との同期。
 // 本体は Host の DB にあり、画面は見せて操作するだけ。
+// - 実行中の送信は、まず turn に途中で渡す (steer)。渡せない (委譲の子・turn の id が無い・画像あり) ときはキューに積む。
 // - 会話が切り替わったあとに古い応答が混ざらないよう、要求ごとに番号を振り、会話の鍵と番号が今のものと一致する応答だけを使う。
 // - 周期の同期で画面を壊さない: 変わった行だけを差し替え、編集中の行 (日本語入力の変換中かもしれない) は作り直さない。
 
@@ -14,12 +15,18 @@ import { requestFields } from "./selection/selection-model.js";
 import { turnStore } from "./turn-store.js";
 import {
   EMPTY_QUEUE, draftWithoutSent, holdBandText, itemView, queueErrorText, queueSettings, queueState, queueVisible,
-  removeSent,
+  STEER_NETWORK_TEXT, removeSent, steerOutcome,
 } from "./queue-model.js";
 
 const GONE_BEFORE_EDIT = "This message was sent or removed before your edit.";
 // 空のキューに残った知らせを消すまでの同期の回数 (エラーは次の同期、知らせは読む間を置く)。
 const CLEAR_AFTER = { error: 1, notice: 3 };
+// 途中指示が「委譲の子の turn」などで渡せず、キューへ回すことを表す (`submit` の内側だけで使う)。
+const NOT_STEERABLE = Symbol("not_steerable");
+
+function newRequestId() {
+  return globalThis.crypto?.randomUUID?.() ?? `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
+}
 
 function failureText(err) {
   return queueErrorText(err?.data?.error?.code) ?? err?.message ?? "Request failed";
@@ -40,7 +47,12 @@ export function mountQueue(chat) {
   let editing = null; // { id, node, field, text }
   let pending = false;
   let message = null; // { text, kind: "error" | "notice", age }
-  let submitting = false;
+  let steeredNote = null; // { text, age }: 途中指示が渡った印 (「Queued」の見出しと同じ場所に、少しの間だけ出す)
+  // 送信の待ち中の会話の鍵。会話ごとに持つので、前の会話の待ちが別の会話の送信を止めない。
+  const sending = new Set();
+  // 途中指示の再送に使う値。同じ turn へ同じ文を送り直すときだけ同じ値を使う (成功か、文や turn が変わったら捨てる)。
+  // 鍵は turn の id なので、会話が変われば別の値になる。
+  let steerRetry = null; // { turnId, text, requestId }
   const rows = new Map(); // id → { sig, node, edit, remove }
 
   const button = (label, className, onClick) => el("button", { type: "button", class: className, onclick: onClick }, label);
@@ -52,9 +64,11 @@ export function mountQueue(chat) {
   const hold = el("div", { class: "chat-queue-hold", hidden: true, "aria-live": "polite" },
     holdText, el("span", { class: "chat-queue-actions" }, sendNowButton, discardButton));
   const lead = el("div", { class: "chat-queue-lead", hidden: true }, "Queued");
+  // 送った文が turn に渡ったとき (または確かめ中のとき) の印。「Queued」と同じ場所と形で、一覧には入らない。
+  const steered = el("div", { class: "chat-queue-lead chat-queue-steered", role: "status", hidden: true });
   const list = el("ul", { class: "chat-queue-list", "aria-label": "Queued messages" });
   const notice = el("div", { class: "chat-queue-message" });
-  const node = el("div", { class: "chat-queue", hidden: true }, hold, lead, list, notice);
+  const node = el("div", { class: "chat-queue", hidden: true }, hold, steered, lead, list, notice);
 
   // ---- 行 ----
 
@@ -156,8 +170,12 @@ export function mountQueue(chat) {
     for (const id of [...rows.keys()]) if (!live.has(id)) rows.delete(id);
     reconcileRows(state.items.map((item) => (editing?.id === item.id ? editRow(item.id) : viewRow(item)).node));
     lead.hidden = !state.items.length;
+    // 同じ文は書き直さない (読み上げの繰り返しを避ける)。
+    const steeredText = steeredNote?.text ?? "";
+    if (steered.textContent !== steeredText) steered.textContent = steeredText;
+    steered.hidden = !steeredNote;
     notice.hidden = !message;
-    node.hidden = !(queueVisible(state) || message);
+    node.hidden = !(queueVisible(state) || message || steeredNote);
     syncControls();
   }
 
@@ -190,14 +208,27 @@ export function mountQueue(chat) {
     const sig = JSON.stringify([next.items, next.held, next.idle]);
     const changed = sig !== stateSig;
     stateSig = sig;
+    // キューの項目が増えた (渡せなかった文が戻った) なら、渡った印は要らない。
+    const grew = next.items.length > state.items.length;
     state = next;
     if (own && editing && !state.items.some((item) => item.id === editing.id)) {
       rows.delete(editing.id);
       editing = null;
     }
     let redraw = changed || own;
+    if (grew && steeredNote) {
+      steeredNote = null;
+      redraw = true;
+    }
     if (!own) {
       if (message) message.age += 1;
+      if (steeredNote) {
+        steeredNote.age += 1;
+        if (steeredNote.age >= CLEAR_AFTER.notice) {
+          steeredNote = null;
+          redraw = true;
+        }
+      }
       // 空のキューに残ったエラーや知らせは、次の同期で消す。
       if (message && !queueVisible(state) && message.age >= CLEAR_AFTER[message.kind]) {
         message = null;
@@ -304,6 +335,7 @@ export function mountQueue(chat) {
       editing = null;
       pending = false;
       message = null;
+      steeredNote = null;
       notice.replaceChildren();
       rows.clear();
       render();
@@ -325,32 +357,91 @@ export function mountQueue(chat) {
     else clearDraft(stored);
   }
 
-  /** 入力欄の中身 (composer が送る形) を、実行中の会話のキューに積む。積めたら、積んだ分を入力欄から除く。 */
-  async function submit() {
-    if (submitting || !chat.conversationKey) return false;
-    const rawText = chat.textarea.value.trim();
-    const attachments = chat.attachments.slice();
-    if (!rawText && !attachments.length) return false;
-    submitting = true;
-    const asked = chat.conversationKey;
-    const draft = chat.textarea.value;
-    const content = composeOutgoingContent(rawText, attachments);
-    const settings = queueSettings(requestFields(chat.selection, chat.catalog));
-    chat.errorArea.replaceChildren();
+  /** 送った分 (本文と添付) を入力欄から外す。待つ間に会話が移っていたら、その会話の保存済みの下書きから外す。 */
+  function clearSent(asked, draft, attachments) {
+    if (chat.conversationKey !== asked) {
+      trimStoredDraft(asked, draft, attachments);
+      return;
+    }
+    chat.attachments = chat.attachments.filter((item) => !attachments.includes(item));
+    // 待つ間に打ち足していたら、その分は残す。
+    chat.textarea.value = removeSent(chat.textarea.value, draft);
+    chat.fitTextarea?.();
+    chat.renderAttachments();
+    chat.saveDraft?.();
+  }
+
+  /** 会話はもう空いている (画面の更新が遅れていた)。積まずに通常の送信にする。 */
+  async function idleFallback(asked) {
+    await turnStore.syncActiveTurns();
+    if (!chat.isAlive() || chat.conversationKey !== asked) return;
+    if (chat.isStreaming?.()) {
+      chat.errorArea.replaceChildren(errorLine("The turn has just finished. Send again in a moment."));
+    } else {
+      void chat.submitMessage();
+    }
+  }
+
+  /** 同じ turn へ同じ文を送り直すときは同じ値を使う (Host は同じ値に同じ結果を返すので二重に渡らない)。 */
+  function steerRequestId(turnId, text) {
+    if (steerRetry?.turnId !== turnId || steerRetry.text !== text) {
+      steerRetry = { turnId, text, requestId: newRequestId() };
+    }
+    return steerRetry.requestId;
+  }
+
+  /**
+   * 実行中の turn へ途中指示を渡す。結果が `steered` / `queued` なら true。委譲の子などで渡せないときは `NOT_STEERABLE`
+   * (呼び出し側がキューへ回す)。それ以外の失敗は false で、入力欄はそのまま残す (同じ値で送り直せる)。
+   */
+  async function steer(asked, turnId, draft, attachments, content, settings) {
+    const requestId = steerRequestId(turnId, content);
+    let data;
+    try {
+      data = await api.steerChatTurn(turnId, { text: content, request_id: requestId, settings });
+    } catch (err) {
+      const code = err?.data?.error?.code;
+      // 渡せない turn (委譲の子) や、もう無い turn (404) は、キューへ回す (そこで空いていれば通常の送信になる)。
+      if (err?.status === 404 || (err?.status === 409 && code === "not_steerable")) {
+        steerRetry = null;
+        return NOT_STEERABLE;
+      }
+      if (err?.status === 409 && code === "idle") {
+        steerRetry = null;
+        await idleFallback(asked);
+        return false;
+      }
+      if (chat.isAlive() && chat.conversationKey === asked) {
+        chat.errorArea.replaceChildren(errorLine(err?.status === 0 ? STEER_NETWORK_TEXT : failureText(err)));
+      }
+      return false;
+    }
+    steerRetry = null;
+    if (!chat.isAlive()) return true;
+    clearSent(asked, draft, attachments);
+    if (chat.conversationKey !== asked) return true;
+    const outcome = steerOutcome(data, content);
+    if (outcome?.handled === "steered") {
+      setMessage("");
+      steeredNote = { text: outcome.note, age: 0 };
+      render();
+    } else {
+      // 渡せずキューへ積まれた。一覧が正なので引き直す (保留なら帯が出る)。
+      setMessage("");
+      void sync();
+      if (outcome?.flushed) void turnStore.syncActiveTurns();
+    }
+    chat.syncSendButton();
+    return true;
+  }
+
+  /** 入力欄の中身を、実行中の会話のキューに積む。積めたら、積んだ分を入力欄から除く。 */
+  async function enqueue(asked, draft, attachments, content, settings) {
     try {
       const data = await api.enqueueChatMessage(asked, content, settings);
       if (!chat.isAlive()) return true;
-      if (chat.conversationKey !== asked) {
-        // 待つ間に別の会話へ移った: 積んだ会話の下書きは、積んだ分を除いて残す。
-        trimStoredDraft(asked, draft, attachments);
-        return true;
-      }
-      chat.attachments = chat.attachments.filter((item) => !attachments.includes(item));
-      // 待つ間に打ち足していたら、その分は残す。
-      chat.textarea.value = removeSent(chat.textarea.value, draft);
-      chat.fitTextarea?.();
-      chat.renderAttachments();
-      chat.saveDraft?.();
+      clearSent(asked, draft, attachments);
+      if (chat.conversationKey !== asked) return true;
       seq += 1;
       setMessage("");
       apply(data.queue, true);
@@ -361,23 +452,44 @@ export function mountQueue(chat) {
     } catch (err) {
       if (!chat.isAlive() || chat.conversationKey !== asked) return false;
       if (err?.status === 409 && err?.data?.error?.code === "idle") {
-        // 会話はもう空いている (画面の更新が遅れていた)。積まずに通常の送信にする。
-        await turnStore.syncActiveTurns();
-        if (chat.isAlive() && chat.conversationKey === asked) {
-          if (chat.isStreaming?.()) {
-            chat.errorArea.replaceChildren(errorLine("The turn has just finished. Send again in a moment."));
-          } else {
-            void chat.submitMessage();
-          }
-        }
+        await idleFallback(asked);
         return false;
       }
       chat.errorArea.replaceChildren(errorLine(failureText(err)));
       return false;
-    } finally {
-      submitting = false;
     }
   }
 
-  return { node, follow, sync, submit };
+  /**
+   * 入力欄の中身 (composer が送る形) を送る。実行中なら、まず turn に途中で渡す (steer)。渡せなければキューに積む。
+   * 送れたら、送った分を入力欄から除く。
+   */
+  async function submit() {
+    const asked = chat.conversationKey;
+    if (!asked || sending.has(asked)) return false;
+    const rawText = chat.textarea.value.trim();
+    const attachments = chat.attachments.slice();
+    if (!rawText && !attachments.length) return false;
+    sending.add(asked);
+    // 待つ間は送信ボタンを止める (二重に押せないように)。
+    chat.syncSendButton?.();
+    const draft = chat.textarea.value;
+    const content = composeOutgoingContent(rawText, attachments);
+    const settings = queueSettings(requestFields(chat.selection, chat.catalog));
+    chat.errorArea.replaceChildren();
+    try {
+      // 途中指示は本文の文字だけを運ぶ。添付 (テキストの添付も含む) があるときは積む。turn の id が分からないときも積む。
+      const turnId = attachments.length === 0 && chat.isStreaming?.() ? turnStore.get(asked)?.turnId ?? null : null;
+      if (turnId) {
+        const result = await steer(asked, turnId, draft, attachments, content, settings);
+        if (result !== NOT_STEERABLE) return result;
+      }
+      return await enqueue(asked, draft, attachments, content, settings);
+    } finally {
+      sending.delete(asked);
+      if (chat.isAlive()) chat.syncSendButton?.();
+    }
+  }
+
+  return { node, follow, sync, submit, isSending: () => sending.has(chat.conversationKey) };
 }

@@ -1,7 +1,8 @@
 // Pure builder that arranges one assistant turn into chronological segments (no DOM).
 //
-// A segment is `{ type: "text", text }`, `{ type: "thinking", text }`, `{ type: "tools", ids, events }` or
-// `{ type: "approval", requestId }` (where a live approval or question card sits), kept in arrival order. Consecutive items of one type coalesce; any other type closes the current segment. The live reducer
+// A segment is `{ type: "text", text }`, `{ type: "thinking", text }`, `{ type: "tools", ids, events }`,
+// `{ type: "approval", requestId }` (where a live approval or question card sits) or `{ type: "steer", text }` (a
+// message the user handed to the running turn, `user_steer`), kept in arrival order. Consecutive items of one type coalesce; any other type closes the current segment. The live reducer
 // feeds the builder frame by frame, and history replays persisted `TurnEvent` rows through `buildSegments`, so both
 // produce the same list. `record.text` / `record.events` stay the flat views the metrics and Trajectory read.
 
@@ -20,6 +21,7 @@ export const SEGMENT_TYPE = Object.freeze({
   THINKING: "thinking",
   TOOLS: "tools",
   APPROVAL: "approval",
+  STEER: "steer",
 });
 
 /** A tools segment whose events are all warnings: it runs no tool, so it does not say what the turn is doing. */
@@ -66,6 +68,12 @@ export function markSegmentTextBlock(builder) {
   if (last?.type === SEGMENT_TYPE.TEXT) last.state = markTextBlockStart(last.state);
 }
 
+/** A message handed to the running turn: its own segment, so it sits between the text and tools around it. */
+export function appendSegmentSteer(builder, text) {
+  if (typeof text !== "string" || !text) return;
+  builder.items.push({ type: SEGMENT_TYPE.STEER, text });
+}
+
 export function appendSegmentThinking(builder, text) {
   if (typeof text !== "string" || !text) return;
   const segment = openSegment(builder, SEGMENT_TYPE.THINKING, () => ({ type: SEGMENT_TYPE.THINKING, text: "" }));
@@ -107,6 +115,8 @@ export function applySegmentEvent(builder, raw) {
     markSegmentTextBlock(builder);
   } else if (ev.eventKind === "text_delta") {
     appendSegmentText(builder, ev.text, ev.block);
+  } else if (ev.eventKind === "user_steer") {
+    appendSegmentSteer(builder, ev.text);
   } else if (isThinkingEvent(ev.eventKind)) {
     appendSegmentThinking(builder, ev.text);
   } else if (!isIgnoredTimelineEvent(ev.eventKind)) {

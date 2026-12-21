@@ -17,6 +17,8 @@ const SEGMENT_ACTIVITY = Object.freeze({
   [SEGMENT_TYPE.TEXT]: LIVE_ACTIVITY.WRITING,
   // Just after an approval is decided, the approved tool runs.
   [SEGMENT_TYPE.APPROVAL]: LIVE_ACTIVITY.TOOLS,
+  // A message handed to the running turn: the model goes on from it, so the turn is thinking.
+  [SEGMENT_TYPE.STEER]: LIVE_ACTIVITY.THINKING,
 });
 
 /** What the running turn is doing: waiting on an undecided approval or question, else its latest segment's kind. */

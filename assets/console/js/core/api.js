@@ -307,6 +307,7 @@ export const api = {
   deleteQueuedMessage: (key, id) => request("DELETE", `/admin/chat/queue/${enc(key)}/${Number(id)}`),
   clearChatQueue: (key) => request("DELETE", `/admin/chat/queue/${enc(key)}`),
   sendQueueNow: (key) => request("POST", `/admin/chat/queue/${enc(key)}/send-now`),
+  steerChatTurn: (turnId, body) => request("POST", `/admin/chat/turns/${enc(turnId)}/steer`, body),
   attachTurn: (turnId, afterSeq = -1, signal = null) => {
     const seq = Number.isFinite(Number(afterSeq)) ? Number(afterSeq) : -1;
     return streamRequest("GET", `/admin/chat/turns/${enc(turnId)}/events?after_seq=${seq}`, { signal });

@@ -8,7 +8,20 @@ const HOLD_REASON_TEXT = Object.freeze({
   approval_denied: "a tool approval was denied",
   host_restart: "the Host restarted",
   start_failed: "the messages could not be sent",
+  steer_unconfirmed: "a mid-turn message may not have reached the agent",
 });
+
+/**
+ * 途中指示 (steer) が渡ったときの印の文。`preview` は送った文の先頭 (一覧の行と同じ切り方)。
+ * 渡ったことを確認できたときと、まだ確認を待つときで文を分ける。
+ */
+export const STEER_NOTE = Object.freeze({
+  confirmed: (preview) => `Steered: "${preview}" — applies after the current step`,
+  unconfirmed: (preview) => `Steered (awaiting confirmation): "${preview}"`,
+});
+
+/** 途中指示が通信の失敗 (応答が来ない) のときの文。送り直せば、同じ値で二重には渡らない。 */
+export const STEER_NETWORK_TEXT = "Delivery not confirmed; send again to retry";
 
 const PREVIEW_LIMIT = 80;
 
@@ -163,6 +176,27 @@ export function queuedDividerModel(source) {
   const count = source?.metadata?.queued ?? source?.queued;
   if (!Number.isInteger(count) || count < 1) return null;
   return { text: plural(count, "queued message", "queued messages"), tone: "neutral" };
+}
+
+/**
+ * 途中指示 (`POST .../steer`) の応答を、画面の分岐にする。`text` は送った本文 (印に先頭を出す)。
+ * - `steered`: 渡した。`note` は印の文 (確認済みか待ちか)。入力欄は空にする。
+ * - `queued`: 渡せずキューへ積んだ。`held` があれば保留 (自動では流さない)。`flushed` は積んだ直後に流れたか。
+ * - `null`: 形の違う応答。何も決めず、キューを引き直すだけにする。
+ */
+export function steerOutcome(data, text) {
+  if (data?.handled === "steered") {
+    const preview = itemView({ text }).preview;
+    return { handled: "steered", note: data.confirmed === true ? STEER_NOTE.confirmed(preview) : STEER_NOTE.unconfirmed(preview) };
+  }
+  if (data?.handled === "queued") {
+    return {
+      handled: "queued",
+      held: typeof data.held === "string" && data.held ? data.held : null,
+      flushed: data.flushed === true,
+    };
+  }
+  return null;
 }
 
 /** 積めなかった理由 (API の `error.code`) を、画面に出す文にする。知らないものは null (サーバーの文をそのまま出す)。 */

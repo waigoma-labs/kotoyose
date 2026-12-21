@@ -14,6 +14,11 @@ test("the activity follows the latest segment, and an undecided approval means w
   assert.equal(liveActivityLabel(record(["tools"], [{ request_id: "r1", decision: "allow_once" }])), LIVE_ACTIVITY.TOOLS);
 });
 
+test("a message handed to the running turn reads as thinking: the model goes on from it", () => {
+  assert.equal(liveActivityLabel(record(["tools", "steer"])), LIVE_ACTIVITY.THINKING);
+  assert.equal(liveActivityLabel(record(["text", "steer"])), LIVE_ACTIVITY.THINKING);
+});
+
 test("elapsed time reads in whole seconds, minutes and hours", () => {
   assert.equal(elapsedLabel(0), "0s");
   assert.equal(elapsedLabel(8_900), "8s");

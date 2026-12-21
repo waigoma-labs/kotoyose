@@ -294,6 +294,7 @@
 
 /* Reply text stops a little short of the right edge instead of filling the whole width. */
 .chat-segment--text { overflow-wrap: anywhere; padding-right: clamp(16px, 6%, 48px); }
+.chat-segment--steer { overflow-wrap: anywhere; }
 
 /* Two or more Thinking / tool rows in a row, folded into one quiet line ("Thought, ran 9 commands"). */
 .chat-steps { font-size: 12px; }

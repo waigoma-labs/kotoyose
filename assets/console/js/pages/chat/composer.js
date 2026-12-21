@@ -127,7 +127,7 @@ function buildMessageInput(chat, addFiles) {
     const hasContent = Boolean(chat.textarea.value.trim() || chat.attachments.length);
     const info = selectionInfo(chat);
     const blockedByImage = !info.supportsImages && chat.attachments.some((item) => item.kind === "image");
-    // While a turn runs, text in the box turns Stop into Queue (queue.js), but only when it can be queued: a running
+    // While a turn runs, text in the box turns Stop into Queue (queue.js: it goes into the running turn, or else the queue), but only when it can be queued: a running
     // turn can always be stopped, and the title says why the text cannot wait in the queue.
     const forkOnSend = Boolean(chat.shouldForkOnSend?.());
     const queueBlocked = streaming ? queueBlockedReason({
@@ -136,7 +136,9 @@ function buildMessageInput(chat, addFiles) {
       imageUnsupported: blockedByImage,
     }) : "";
     const mode = sendAction({ streaming, stopping: Boolean(chat.isStopping?.()), hasContent, queueBlocked });
-    const cannotSend = Boolean(chat.deleting || chat.loadingSelection) || !chat.requestModel() || Boolean(reason) || blockedByImage || chat.forkBlockedReason != null;
+    // A send for this conversation that is still waiting (steer or queue) holds the button until it settles.
+    const sending = Boolean(chat.queue?.isSending?.());
+    const cannotSend = Boolean(chat.deleting || chat.loadingSelection) || !chat.requestModel() || Boolean(reason) || blockedByImage || chat.forkBlockedReason != null || sending;
     const face = sendButtonFace({
       action: mode,
       blocked: mode === "send" ? cannotSend || !hasContent : cannotSend,
@@ -145,6 +147,8 @@ function buildMessageInput(chat, addFiles) {
     chat.sendAction = { mode, disabled: face.disabled };
     sendBtn.setAttribute("aria-label", face.label);
     sendBtn.setAttribute("title", face.title);
+    if (sending) sendBtn.setAttribute("aria-busy", "true");
+    else sendBtn.removeAttribute("aria-busy");
     if (chat.forking) {
       setFace("↑", "btn btn-primary chat-send-btn", true);
     } else {

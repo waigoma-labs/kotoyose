@@ -165,3 +165,58 @@ test("the live reducer and persisted history build the same segments", () => {
   assert.equal(entry.record.events.length, 4);
   assert.equal(entry.record.thinking, "Plan.More.");
 });
+
+test("user_steer sits between the text and the tools around it, live and from history", () => {
+  const live = [
+    { kind: "text_delta", text: "Checking." },
+    { kind: "tool_call", id: "a", name: "Bash", tool_kind: "execute", title: "run a", status: "in_progress" },
+    { kind: "user_steer", text: "use the other file" },
+    { kind: "text_delta", text: "Done." },
+  ];
+  const builder = createSegmentBuilder();
+  for (const raw of live) applySegmentEvent(builder, raw);
+  assert.deepEqual(shape(builder.items), [
+    { type: SEGMENT_TYPE.TEXT, text: "Checking." },
+    { type: SEGMENT_TYPE.TOOLS, ids: ["a"] },
+    { type: SEGMENT_TYPE.STEER, text: "use the other file" },
+    { type: SEGMENT_TYPE.TEXT, text: "Done." },
+  ]);
+
+  // History stores the row as `{kind, payload}`: the same segments come out of it.
+  const stored = [
+    row(1, "text_delta", { text: "Checking." }),
+    row(2, "tool_call", { id: "a", name: "Bash", tool_kind: "execute", title: "run a", status: "in_progress" }),
+    { seq: 3, kind: "user_steer", payload: { type: "user_steer", text: "use the other file" } },
+    row(4, "text_delta", { text: "Done." }),
+  ];
+  assert.deepEqual(shape(buildSegments(stored)), shape(builder.items));
+});
+
+test("user_steer is never a tool row, a thinking part, or a segment that coalesces with another steer", () => {
+  const items = buildSegments([
+    { kind: "user_steer", text: "first" },
+    { kind: "user_steer", text: "second" },
+  ]);
+  assert.deepEqual(shape(items), [
+    { type: SEGMENT_TYPE.STEER, text: "first" },
+    { type: SEGMENT_TYPE.STEER, text: "second" },
+  ]);
+  assert.equal(items.some((segment) => segment.type === SEGMENT_TYPE.TOOLS), false);
+  assert.deepEqual(buildSegments([{ kind: "user_steer", text: "" }]), [], "an empty steer shows nothing");
+});
+
+test("a live user_steer frame changes the segments only: the status and the tool count stay", () => {
+  const record = createTurnRecord({ conversationKey: "chat:steer" });
+  const entry = { record, unread: false, cancelRequested: false, authoritativePendingIds: null, unseenPendingIds: null, snapshotSeq: null };
+  applyTurnFrame(entry, { id: 0, event: "kotoyose", data: JSON.stringify({ object: "kotoyose.event", kind: "tool_call", id: "a", name: "Bash" }) });
+  const status = record.status;
+  applyTurnFrame(entry, {
+    id: 1,
+    event: "kotoyose",
+    data: JSON.stringify({ object: "kotoyose.event", kind: "user_steer", text: "stop the build" }),
+  });
+  assert.equal(record.status, status);
+  assert.deepEqual(shape(record.segments.items).map((segment) => segment.type), [SEGMENT_TYPE.TOOLS, SEGMENT_TYPE.STEER]);
+  assert.equal(record.segments.items[1].text, "stop the build");
+  assert.equal(record.events.at(-1).kind, "user_steer", "the flat event list keeps it, as history does");
+});
