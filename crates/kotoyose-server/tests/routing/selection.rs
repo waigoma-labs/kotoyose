@@ -288,6 +288,56 @@ async fn unresolvable_selection_422_with_reason() {
     assert!(capture.is_empty());
 }
 
+/// Host の場所では `child:*` を引けない。組み合わせの展開で黙って捨てず 422 にし、Child の場所では通す。
+#[tokio::test]
+async fn a_host_place_selection_with_child_mcps_is_a_422() {
+    let mut config = config(&[]);
+    config.toolsets.insert(
+        "child-tools".into(),
+        Toolset {
+            mcps: vec!["child:docs".into()],
+            ..Toolset::default()
+        },
+    );
+    config.pools.insert(
+        "duo".into(),
+        kotoyose_domain::Pool {
+            candidates: vec![kotoyose_domain::ComboCandidate {
+                model: "claude/claude-opus-5-5".into(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        },
+    );
+    config
+        .validate()
+        .expect("child references are fine in a toolset");
+    for model in ["claude/claude-opus-5-5", "duo"] {
+        let (state, capture) = state(config.clone());
+        let app = build_router(state);
+        let response = send(
+            &app,
+            admin_turn(json!({
+                "model": "opus",
+                "messages": message(),
+                "selection": {"model": model, "toolset": "child-tools", "place": "host"}
+            })),
+        )
+        .await;
+        assert_eq!(
+            response.status(),
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "{model}"
+        );
+        let detail = detail_of(response).await;
+        assert!(
+            detail.contains("child MCP references require a child place"),
+            "{model}: {detail}"
+        );
+        assert!(capture.is_empty());
+    }
+}
+
 #[tokio::test]
 async fn v1_ignores_selection() {
     let (state, capture) = state(config(&[]));

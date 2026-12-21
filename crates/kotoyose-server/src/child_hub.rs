@@ -39,6 +39,25 @@ pub struct ChildHelloInfo {
     pub features: Vec<String>,
     pub providers: Vec<Value>,
     pub workspace_roots: Vec<String>,
+    /// hello の `mcp` に載せた、Child 自身の MCP の名前。裸の名前が Child のものか Host の中継かの振り分けに使う。
+    pub mcp: Vec<String>,
+}
+
+impl ChildHelloInfo {
+    /// hello の `mcp` (`{name, description?}` の配列。文字列の要素も許す) から名前だけを取り出す。
+    pub fn mcp_names(hello: &Value) -> Vec<String> {
+        hello
+            .get("mcp")
+            .and_then(Value::as_array)
+            .map(|items| {
+                items
+                    .iter()
+                    .filter_map(|item| item.as_str().or_else(|| item.get("name")?.as_str()))
+                    .map(str::to_owned)
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
 }
 /// Child の feature 宣言の状況。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -226,6 +245,21 @@ impl ChildHub {
             }
             Some(_) => ChildFeature::Unsupported,
         }
+    }
+
+    /// feature を宣言している接続中の Child の、接続の世代 ID と送信口。未接続・未宣言は `None`。
+    pub(crate) fn feature_target(
+        &self,
+        name: &str,
+        feature: &str,
+    ) -> Option<(String, mpsc::Sender<Frame>)> {
+        let children = self.children.lock().expect("children");
+        let child = children.get(name)?;
+        child
+            .info
+            .as_ref()
+            .is_some_and(|info| info.features.iter().any(|f| f == feature))
+            .then(|| (child.id.clone(), child.outbox.clone()))
     }
 
     /// 古い WebSocket から新しい接続の turn に書き込めないよう世代を確認する。
@@ -783,6 +817,9 @@ impl ChildHub {
                     match p["kind"].as_str() {
                         Some("thinking") => TurnEvent::ThinkingDelta {
                             text: text("summary"),
+                        },
+                        Some("warning") => TurnEvent::Warning {
+                            message: text("message"),
                         },
                         Some("tool_use") => TurnEvent::ToolCall {
                             id: tool_id(),

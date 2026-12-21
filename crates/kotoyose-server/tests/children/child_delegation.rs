@@ -68,6 +68,7 @@ async fn detached_child_chat_sends_a_grant_only_to_a_relay_child() {
                     features: vec![FEATURE.into()],
                     providers: vec![],
                     workspace_roots: vec![],
+                    mcp: vec![],
                 }),
             );
         } else {

@@ -396,6 +396,11 @@ pub fn turn_event_to_sse(
             "kind": "thinking_delta",
             "text": text,
         }),
+        TurnEvent::Warning { message } => json!({
+            "object": "kotoyose.event",
+            "kind": "warning",
+            "message": message,
+        }),
         TurnEvent::ToolCall {
             id,
             name,

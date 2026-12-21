@@ -123,6 +123,16 @@ pub(crate) fn expand(
     let Some(compose) = combo_compose(config, alias_name).cloned() else {
         return Ok(None);
     };
+    // Host の場所では `child:*` を引けない。候補ごとの展開で黙って捨てず、ここで 422 にする。
+    if let Some(place) = config.places.get(&compose.place) {
+        let mcps = compose
+            .toolset
+            .as_ref()
+            .and_then(|name| config.toolsets.get(name))
+            .map(|toolset| toolset.mcps.as_slice())
+            .unwrap_or_default();
+        kotoyose_domain::reject_child_mcps_on_host(&place.placement(), mcps)?;
+    }
     let carried = config.aliases[alias_name].clone();
     let mut run = ComboRun {
         cooldown_seconds: config

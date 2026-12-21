@@ -58,7 +58,7 @@ pub(super) fn guarded_cancellable_stream(
                 }
                 // ツールなど別種のイベントの前に、保留中のテキストを順序どおり確定させる。
                 TurnEvent::ToolCall { .. } | TurnEvent::ToolResult { .. } | TurnEvent::PermissionRequest { .. }
-                | TurnEvent::Done { .. } | TurnEvent::Error { .. } => {
+                | TurnEvent::Warning { .. } | TurnEvent::Done { .. } | TurnEvent::Error { .. } => {
                     for flushed in flush(&mut text, &mut thinking, &redactor) { yield flushed; }
                 }
                 _ => {}

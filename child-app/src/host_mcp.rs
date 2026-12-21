@@ -8,7 +8,8 @@ use crate::state::{self, Host};
 
 const CATALOG: &str = "host-mcp-catalog.json";
 const APPROVALS: &str = "host-mcp-approvals.json";
-const LIMIT: usize = 64;
+/// Host の `host_mcp_catalog` の件数の上限と共有する。
+const LIMIT: usize = kotoyose_protocol::MAX_HOST_MCP_OFFERS;
 
 #[derive(Default, Deserialize, Serialize)]
 pub struct Catalog {

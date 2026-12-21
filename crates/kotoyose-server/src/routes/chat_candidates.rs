@@ -72,9 +72,13 @@ pub(super) async fn preflight(
             }
         };
         match event {
-            Some(event @ (TurnEvent::ThinkingDelta { .. } | TurnEvent::Usage { .. })) => {
-                buffered.push(event)
-            }
+            // 警告 (許可されていない Host MCP を渡さなかった等) は出力ではない。先に届いても
+            // combo の次の候補への切り替えと Rewind の引き継ぎを妨げないよう、思考・使用量と同じく保留する。
+            Some(
+                event @ (TurnEvent::ThinkingDelta { .. }
+                | TurnEvent::Usage { .. }
+                | TurnEvent::Warning { .. }),
+            ) => buffered.push(event),
             other => break other,
         }
         if buffered.len() >= MAX_PREFIX_EVENTS {
@@ -115,6 +119,40 @@ mod tests {
             text: text.into(),
             block: None,
         }
+    }
+
+    fn warning() -> TurnEvent {
+        TurnEvent::Warning {
+            message: "w".into(),
+        }
+    }
+
+    #[tokio::test]
+    async fn preflight_holds_back_a_leading_warning_so_the_next_candidate_can_take_over() {
+        let mut stream: kotoyose_runtime::TurnStream = Box::pin(futures_util::stream::iter([
+            warning(),
+            thinking(),
+            TurnEvent::Error {
+                code: "rate_limited".into(),
+                message: "busy".into(),
+                retryable: true,
+            },
+        ]));
+        let (buffered, first) = preflight(
+            &mut stream,
+            preflight_deadline(Duration::from_secs(1)),
+            Selection::Pool,
+        )
+        .await
+        .unwrap();
+        assert_eq!(buffered, [warning(), thinking()]);
+        assert!(matches!(
+            first,
+            Some(TurnEvent::Error {
+                retryable: true,
+                ..
+            })
+        ));
     }
 
     #[tokio::test]

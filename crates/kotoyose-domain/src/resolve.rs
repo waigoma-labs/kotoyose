@@ -286,6 +286,8 @@ pub fn combination_alias(
             .ok_or_else(|| invalid("unknown toolset reference"))?,
         None => &empty,
     };
+    // Host の場所では Child の MCP を引けない。展開で黙って捨てずに断る。
+    crate::config::reject_child_mcps_on_host(&place.placement(), &toolset.mcps)?;
     let preset = effective_preset(selection.approval, toolset.approval);
     Ok(Alias {
         connection,

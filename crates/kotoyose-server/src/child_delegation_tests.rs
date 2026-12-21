@@ -248,6 +248,7 @@ async fn turn_payload_and_binding_require_the_feature() {
                 platform: None,
                 providers: vec![],
                 workspace_roots: vec![],
+                mcp: vec![],
             }),
         );
         let request: TurnStartRequest = serde_json::from_value(json!({
