@@ -287,7 +287,7 @@ test("commandRows maps how a command ended to the state and a small detail line"
     ["ok", "completed", "exit 0"],
   ]);
   assert.deepEqual(summarize([["gone", "lost", null], ["stopped", "killed", null]]), [
-    ["gone", "failed", "lost (Kotoyose restarted)"],
+    ["gone", "failed", "lost (restarted or disconnected)"],
     ["stopped", "cancelled", null],
   ]);
   const [row] = commandRows({ commands: [command({ status: "exited", exit_code: 0, ...ended })] }, now);
