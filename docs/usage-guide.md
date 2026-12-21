@@ -29,7 +29,7 @@
 | Monitor | Usage、Imports、Executions |
 | 左下の Host 名メニュー | Settings、更新がある場合は `Update to v<版>`、サインイン中は Sign out |
 
-Host 名メニューから Settings を開くと、General (Host 情報)、Updates、Endpoint、Secrets、Limits (skill のサイズ上限) を選べます。
+Host 名メニューから Settings を開くと、General (Host 情報)、Updates、Endpoint、Secrets、Limits (skill のサイズ上限、ターンの時間上限、自動起床の上限) を選べます。
 
 Executions は委譲したターンと記録済みの親会話・親ターンを既定で表示し、Show delegated のチェックを外すと委譲行を非表示にできます。
 
@@ -771,7 +771,7 @@ alias に `delegates` か `team` があると、デタッチ実行 (Console の 
 - 親には `<agent-notification>` の形で `task-id`、`agent`、`conversation-id`、`status`、結果 (`<result>`) または理由 (`<error>`) を渡します。結果は 8,000 文字で切り、続きは `agent_status` で読めると添えます。失敗・取り消しの通知には、それまでの本文があれば `<partial-result>` で添えます (8,000 文字まで。`agent_status` の `partial_text` も同じ長さで、続きは読めません)。ACP の子 (agy など) が、断られた道具の後で自分から止まったときは、完了ではなく失敗 (`tool_refused`) になり、`<error>` に断った道具の名前が入ります。
 - 自動で起こすのは、管理者 (Console) の会話だけです。API キーで直接つないだ呼び出しには起きる親がいないので、結果は `agent_status` で読みます。
 - オーナーが送信したときに渡していない通知があれば、別の turn は立てず、そのメッセージの前に通知を添えて 1 回の turn にします。パネルから止めた子は起こさず、通知を次の送信に添えます。
-- オーナーの発言なしに続けて起こす回数は、既定で 30 回です。上限に達すると起こさず、通知は次の送信に添えます。会話に出る区切りの行で返信を促します。
+- オーナーの発言なしに続けて起こす回数には上限があります。上限は、選んだ toolset の `background.auto_wake`、なければ alias の `background.auto_wake`、なければ全体の既定 (Settings › Limits の「Auto-wake limit」、既定 30) の順に決まり、`0` なら自動では起こしません。上限に達すると起こさず、通知は次の送信に添えます。会話に出る区切りの行で返信を促し、その turn の末尾には `Auto-wake paused after N wakes (limit M).` の注記が 1 行出ます (N は起こした回数、M は上限)。オーナーが送信すると、回数は 0 に戻ります。
 - 親の turn が失敗するなどで起こせなかったときも、通知は渡さないまま残し、次の送信に添えます。理由は区切りの行に出ます。
 
 `background` で、親の toolset (または flat な alias) ごとに調整できます。`compose` の子は toolset の値を引き継ぎます。flat な alias の `background` は YAML だけで編集します。toolset の `background` は Toolsets の編集画面に出ます。
@@ -781,9 +781,13 @@ toolsets:
   lead:
     delegates: [reviewer]
     background:
-      auto_wake: 30        # 連続で起こす回数。0 で自動では起こさない (0〜200)
+      auto_wake: 30        # 連続で起こす回数 (0〜200)。0 で自動では起こさない。省略すると全体の既定
       timeout_minutes: 60  # 非同期の子の実行時間の既定 (1〜1440)。alias の timeout_seconds が優先
 ```
+
+全体の既定は、Console の Settings › Limits の「Auto-wake limit」で変えられます。0〜200 の整数を入れて `Save limit` を押すと、次の起床から反映されます。`Use default` で既定の 30 に戻せます。`config.yml` の `settings.auto_wake_default` に書いても同じです。
+
+**既存の toolset の `auto_wake: 30`**: これまでに Console や YAML で保存した toolset には、`background.auto_wake: 30` が書かれていることがあります。書かれた値は全体の既定より優先されるので、その toolset は全体の既定を変えても 30 のまま動きます。全体の既定を継承させるには、Toolsets の編集画面で「Auto-wake turns」の欄を空にして保存するか、YAML の `auto_wake:` の行を消します。
 
 **Console での見え方**
 

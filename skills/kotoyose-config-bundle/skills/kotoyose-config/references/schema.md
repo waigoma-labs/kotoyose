@@ -188,11 +188,11 @@ compose の alias はメモリ上で平たい alias に展開され、保存時�
 driver ごとの effort の段階は、claude が `low` `medium` `high` `xhigh` `max`、codex が `none` `minimal` `low` `medium` `high` `xhigh`、openai が `none` `minimal` `low` `medium` `high` で、acp には段階がありません。
 
 `background` (toolset と flat の alias) のキーです。どちらも省略でき、未知のキーは拒否します。
-親の turn では、選んだ toolset の `background` を先に使い、なければ alias の `background`、どちらもなければ既定値です。
+親の turn では、選んだ toolset の `background` を先に使い、なければ alias の `background`、どちらもなければ既定値です。`auto_wake` だけは項目ごとに決まります。toolset が `auto_wake` を省略していれば alias の値、それもなければ `settings.auto_wake_default`、それもなければ `30` です。
 
 | キー | 型 | 既定 | 備考 |
 | --- | --- | --- | --- |
-| `auto_wake` | 整数 | `30` | 連続して自動で起こせる回数。`0` で無効。`0`〜`200` |
+| `auto_wake` | 整数 | 省略時は継承 (上の順) | 連続して自動で起こせる回数。`0` で無効。`0`〜`200`。明示した値は全体の既定より優先される (明示 `30` も同じ) |
 | `timeout_minutes` | 整数 | `60` | 非同期の子の実行時間の上限 (分)。子の alias に実行時間の指定がないときに使う。`1`〜`1440` |
 
 `team` (toolset と flat の alias) のキーです。`deny_unknown_fields` で、未知のキーは拒否します。
@@ -295,6 +295,7 @@ skill の `path` はファイルか、`SKILL.md` を含むディレクトリを�
 | `provider_order` | Console の provider の並び順 (文字列の一覧) |
 | `approval_timeout_seconds` | 承認待ちの上限秒数 (正の整数。未指定は `1800`) |
 | `turn_timeout_seconds` | turn の実行時間の上限秒数 (`1`〜`86400` の整数。未指定は `3600`。2.5.5 までは `300` だった)。alias の `timeout_seconds` が優先 |
+| `auto_wake_default` | 連続の自動起床の全体の既定 (整数 `0`〜`200`。`0` で自動では起こさない。未指定は `30`)。toolset と alias の `background.auto_wake` を省略したときに使う。Console の Settings › Limits の「Auto-wake limit」と同じ値 |
 | `skill_limits` | `{file_bytes, skill_bytes}` で skill のサイズ上限 (バイト)を指定する。`file_bytes` は 64 KiB〜64 MiB (既定 2 MiB)、`skill_bytes` は `file_bytes`〜256 MiB (既定 16 MiB)。片方だけでも書ける |
 | `migration_v1_subscription_secrets` | 移行ツールが予約する内部情報 |
 
