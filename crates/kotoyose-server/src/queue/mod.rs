@@ -10,11 +10,13 @@
 mod api;
 mod merge;
 mod runtime;
+mod steer;
 #[cfg(test)]
 mod tests;
 
 pub(crate) use api::{delete_all, delete_item, list, patch_item, post, send_now};
 pub(crate) use runtime::{Outcome, QueueRuntime, SettleGuard};
+pub(crate) use steer::post as steer;
 
 use crate::delegation::TurnSettings;
 use crate::{
@@ -49,6 +51,8 @@ pub(crate) mod reason {
     pub(crate) const HOST_RESTART: &str = "host_restart";
     /// まとめた文を送り始められなかった (モデルの設定が無いなど)。
     pub(crate) const START_FAILED: &str = "start_failed";
+    /// 渡ったか確かめられなかった途中指示を戻した。自動では流さず、利用者が流すか消すかを決める。
+    pub(crate) const STEER_UNCONFIRMED: &str = "steer_unconfirmed";
 }
 
 #[derive(Clone, Copy)]

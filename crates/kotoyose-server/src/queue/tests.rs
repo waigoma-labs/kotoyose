@@ -29,6 +29,8 @@ use std::{
 use tokio::sync::Notify;
 use tower::ServiceExt;
 
+mod steer;
+
 const YAML: &str = "
 version: 2
 connections:

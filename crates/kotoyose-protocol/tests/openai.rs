@@ -129,6 +129,9 @@ fn projects_every_turn_event_into_sse() {
             summary: "ok".into(),
             output: None,
         },
+        TurnEvent::UserSteer {
+            text: "use the cache".into(),
+        },
         TurnEvent::PermissionRequest {
             request_id: "req-1".into(),
             tool_call_id: "call-1".into(),
@@ -210,6 +213,11 @@ fn projects_every_turn_event_into_sse() {
             }
             TurnEvent::SubagentProgress { .. } => {
                 assert_eq!(data_json(&sse)["kind"], "subagent_progress");
+            }
+            TurnEvent::UserSteer { .. } => {
+                let body = data_json(&sse);
+                assert_eq!(body["kind"], "user_steer");
+                assert_eq!(body["text"], "use the cache");
             }
             TurnEvent::RunTarget { .. } => {
                 let body = data_json(&sse);

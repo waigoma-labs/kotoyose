@@ -31,6 +31,12 @@ pub(super) async fn start_candidate(
     match &alias.place {
         Placement::Child(child) => {
             use kotoyose_domain::{AuthConfig, DataPolicy};
+            // Child 経由では途中指示を届けられない。送り手はキューへ戻す。
+            if let Some(steer) = &req.steer {
+                steer.decide(kotoyose_runtime::Steerable::No(
+                    kotoyose_runtime::NotSteerable::Unsupported,
+                ));
+            }
             let mut preset = json!({
                 "route": alias.connection,
                 "on": format!("child:{child}"),

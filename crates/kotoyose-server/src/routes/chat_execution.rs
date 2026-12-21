@@ -42,6 +42,8 @@ struct Candidates {
     cached_history: Option<Option<Arc<[InteractionRecord]>>>,
     /// デタッチ実行時のキャンセル通知。ガードが保留テキストを流してから終了するために渡す。
     cancel: Option<tokio::sync::watch::Receiver<bool>>,
+    /// デタッチ実行中の turn。起動のたびに steer の受け口をここから作って driver へ渡す。
+    live: Option<Arc<crate::turns::LiveTurn>>,
     /// どの候補の接続も、データポリシーが workspace の内容 (コマンドの出力) を渡せるか。
     /// 起動後にどの候補へ落ちても渡してよいときだけ真にする (pool では 1 つでも制限があれば偽)。
     command_output_allowed: bool,
@@ -133,6 +135,7 @@ impl Candidates {
             admitted_interaction: None,
             cached_history: None,
             cancel: None,
+            live: None,
         }
     }
 }
@@ -362,6 +365,7 @@ async fn admit_reserving(
         session_event,
         resolved_alias: alias,
         origin_child: execution.origin.is_child(),
+        turn_settings: parent_settings.as_ref().map(|settings| json!(settings)),
         grants: execution.grants.clone(),
     };
     // 終了の決着 (`settle`) が済むまで、会話を「決着待ち」にする。予約を持っているうちに印を付け、
@@ -375,9 +379,10 @@ async fn admit_reserving(
     let launched = super::turns::launch(
         state.clone(),
         admission,
-        move |interaction_id, cancel| async move {
+        move |interaction_id, cancel, live| async move {
             candidates.admitted_interaction = Some(interaction_id);
             candidates.cancel = Some(cancel);
+            candidates.live = Some(live);
             let result = candidates.select(&execution, pending).await;
             if result.is_err() {
                 execution.handoff_attempt.cleanup().await;
@@ -654,6 +659,8 @@ impl Candidates {
                 let reference = prepared.request.turn_reference.clone();
                 let session_restarted = prepared.request.session_restarted.clone();
                 let cwd = prepared.request.cwd.clone();
+                // 受け口は起動 1 回ごとに 1 つ、dispatch の直前に作る (再準備のあとも同じ)。
+                prepared.request.steer = self.live.as_ref().map(|live| live.steer_inbox());
                 let attempt = candidate
                     .try_start(execution, prepared, self.selection, self.cancel.clone())
                     .await?;

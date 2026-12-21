@@ -250,6 +250,33 @@ impl SessionRepository {
         settings: &Value,
         limits: QueueLimits,
     ) -> Result<EnqueueOutcome> {
+        self.enqueue_inner(key, content, settings, limits, None)
+            .await
+    }
+
+    /// 積むのと同じ 1 回の操作で保留にする (すでに保留なら理由を変えない)。積んだ直後に別の送信が
+    /// 取り出す隙を作らないため。結果が確かめられない途中指示を戻すときに使う。
+    pub async fn enqueue_message_held(
+        &self,
+        key: &str,
+        content: &Value,
+        settings: &Value,
+        limits: QueueLimits,
+        reason: &str,
+    ) -> Result<EnqueueOutcome> {
+        check_reason(reason)?;
+        self.enqueue_inner(key, content, settings, limits, Some(reason))
+            .await
+    }
+
+    async fn enqueue_inner(
+        &self,
+        key: &str,
+        content: &Value,
+        settings: &Value,
+        limits: QueueLimits,
+        hold: Option<&str>,
+    ) -> Result<EnqueueOutcome> {
         reject_nul(key)?;
         let (content, settings) = (scrub_nul_json(content), scrub_nul_json(settings));
         let (content, settings) = (&*content, &*settings);
@@ -292,6 +319,16 @@ impl SessionRepository {
             .bind(size)
             .fetch_one(&mut *tx)
             .await?;
+            if let Some(reason) = hold {
+                sqlx::query(
+                    "INSERT INTO kotoyose.session_queue_state(conversation_key,held_reason)
+                     VALUES ($1,$2) ON CONFLICT (conversation_key) DO NOTHING",
+                )
+                .bind(key)
+                .bind(reason)
+                .execute(&mut *tx)
+                .await?;
+            }
             tx.commit().await?;
             return Ok(EnqueueOutcome::Added(row.into()));
         }
@@ -326,7 +363,16 @@ impl SessionRepository {
             created_at: Utc::now(),
             edited_at: None,
         };
-        memory.queue_mut(key).items.push(item.clone());
+        let queue = memory.queue_mut(key);
+        queue.items.push(item.clone());
+        if let Some(reason) = hold
+            && queue.hold.is_none()
+        {
+            queue.hold = Some(QueueHold {
+                reason: reason.to_owned(),
+                held_at: Utc::now(),
+            });
+        }
         Ok(EnqueueOutcome::Added(item))
     }
 

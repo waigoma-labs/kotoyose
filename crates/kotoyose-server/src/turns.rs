@@ -32,6 +32,8 @@ pub struct TurnMeta {
     pub requested_pool: Option<String>,
     /// 委譲された子ターンか。委譲 MCP は子へ注入しない (深さ 1)。
     pub origin_child: bool,
+    /// 送信時の設定 (`TurnSettings`)。途中指示がキューへ落ちるときの既定に使う。子の turn は持たない。
+    pub turn_settings: Option<serde_json::Value>,
     /// 自動起動 (`wake`) や委譲 (`delegated`) で始まったターンの種別。通常の送信は `None`。
     pub turn_origin: Option<&'static str>,
     /// 自動起動のターンが運んだ通知の要約。
@@ -944,6 +946,7 @@ mod tests {
             context_breakdown: None,
             requested_pool: None,
             origin_child: false,
+            turn_settings: None,
             turn_origin: None,
             wake_notices: None,
             queued: None,

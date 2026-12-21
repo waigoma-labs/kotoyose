@@ -229,6 +229,7 @@ impl Harness {
                 context_breakdown: None,
                 requested_pool: None,
                 origin_child: false,
+                turn_settings: None,
                 turn_origin: None,
                 wake_notices: None,
                 queued: None,

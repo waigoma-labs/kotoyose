@@ -50,6 +50,8 @@ struct Inner {
 #[derive(Default)]
 pub(crate) struct QueueRuntime {
     inner: Arc<Mutex<Inner>>,
+    /// 途中指示 (steer) の `request_id` の覚え。
+    pub(super) steers: super::steer::SteerRequests,
 }
 
 /// 追加の確認の前に取る印。

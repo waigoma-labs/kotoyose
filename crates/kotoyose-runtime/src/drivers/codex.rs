@@ -291,7 +291,7 @@ impl AgentDriver for CodexDriver {
             let mut turn_id = String::new();
             // 途中指示 (steer)。`turn/steer` は応答が来るまで `steers` に ack を持つ。
             let mut steer = req.steer.as_ref().and_then(|inbox| inbox.open());
-            let mut steers: HashMap<u64, SteerAck> = HashMap::new();
+            let mut steers = InFlight::default();
             let work = async {
                 process.request("initialize",json!({"clientInfo":{"name":"kotoyose","version":env!("CARGO_PKG_VERSION")},"capabilities":{"experimentalApi":true}})).await?;
                 process
@@ -358,9 +358,16 @@ impl AgentDriver for CodexDriver {
                     };
                     if v.get("method").is_none()
                         && let Some(id) = v["id"].as_u64()
-                        && let Some(ack) = steers.remove(&id)
+                        && let Some((ack, text)) = steers.remove(&id)
                     {
-                        pinned |= steer_response(steer.as_ref(), ack, &v);
+                        let (is_pinned, delivered) = steer_response(steer.as_ref(), ack, text, &v);
+                        pinned |= is_pinned;
+                        // 渡った指示は、自分のストリームに `UserSteer` として流す (出力ガードを通り、位置も決まる)。
+                        if let Some(text) = delivered {
+                            tx.send(TurnEvent::UserSteer { text })
+                                .await
+                                .map_err(|_| RuntimeError::Cancelled)?;
+                        }
                         continue;
                     }
                     if v["id"] == start_id && v.get("method").is_none() {
@@ -491,11 +498,11 @@ impl AgentDriver for CodexDriver {
                             {
                                 let _ = req.turn_reference.set(reference.into());
                             }
-                            // 応答の来ていない steer は渡せなかったことにして、以後は受けない。
+                            // 応答の来ていない steer は結果が分からない (`Unconfirmed`)。以後は受けない。
                             if let Some(steer) = steer.as_mut() {
                                 steer.close(NotSteerable::Ended);
                             }
-                            steers.clear();
+                            steers.fail();
                             tx.send(TurnEvent::Done {
                                 runtime_session_id: Some(thread_id.clone()),
                                 finish_reason: "stop".into(),
@@ -519,7 +526,7 @@ impl AgentDriver for CodexDriver {
                 }
                 // 応答待ちの steer があるときは、app-server がそれを受けて新しい turn を走らせる前に閉じる。
                 let in_flight = !steers.is_empty();
-                steers.clear();
+                steers.fail();
                 // 書き込みが詰まっても片付けが止まらないよう、`interrupt` の送信には時間の上限を付ける。
                 let interrupt = process.start(
                     "turn/interrupt",
@@ -575,7 +582,7 @@ const MAX_STEERS_IN_FLIGHT: usize = 16;
 /// `turn/steer` を打つ。`turn_id` が決まっていなければ打たずに「渡せなかった」で返す。
 async fn send_steer(
     process: &mut JsonProcess,
-    steers: &mut HashMap<u64, SteerAck>,
+    steers: &mut InFlight,
     thread_id: &str,
     turn_id: &str,
     request: SteerRequest,
@@ -594,7 +601,7 @@ async fn send_steer(
         return Ok(());
     }
     let input = codex_input(&PromptInput {
-        text,
+        text: text.clone(),
         images: Vec::new(),
     });
     let id = process
@@ -603,26 +610,67 @@ async fn send_steer(
             json!({"threadId":thread_id,"expectedTurnId":turn_id,"input":input}),
         )
         .await?;
-    steers.insert(id, ack);
+    steers.insert(id, ack, text);
     Ok(())
 }
 
-/// `turn/steer` の応答。成功は渡った。エラー (不一致・完了後・review / compact など) はすべて渡せなかった
-/// (送り手がキューへ戻す)。review / compact (`activeTurnNotSteerable`) は以後も steer しないので true を返す。
-fn steer_response(steer: Option<&SteerReceiver>, ack: SteerAck, response: &Value) -> bool {
+/// 応答を待っている `turn/steer` (id → ack と本文)。応答の前に終わった・捨てられた分は、渡ったか分からない
+/// (`Unconfirmed`)。`turn/steer` は打った後なので、app-server が受けて走らせたかもしれない。
+#[derive(Default)]
+struct InFlight(HashMap<u64, (SteerAck, String)>);
+
+impl InFlight {
+    fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    fn insert(&mut self, id: u64, ack: SteerAck, text: String) {
+        self.0.insert(id, (ack, text));
+    }
+
+    fn remove(&mut self, id: &u64) -> Option<(SteerAck, String)> {
+        self.0.remove(id)
+    }
+
+    fn fail(&mut self) {
+        for (_, (ack, _)) in self.0.drain() {
+            ack.undelivered(SteerFailure::Unconfirmed);
+        }
+    }
+}
+
+impl Drop for InFlight {
+    fn drop(&mut self) {
+        self.fail();
+    }
+}
+
+/// `turn/steer` の応答。成功は渡った (本文を返す)。エラー (不一致・完了後・review / compact など) はすべて
+/// 渡せなかった (送り手がキューへ戻す)。review / compact (`activeTurnNotSteerable`) は以後も steer しないので、
+/// 1 つ目の値を true にする。
+fn steer_response(
+    steer: Option<&SteerReceiver>,
+    ack: SteerAck,
+    text: String,
+    response: &Value,
+) -> (bool, Option<String>) {
     if response.get("error").is_none() {
         ack.delivered();
-        return false;
+        return (false, Some(text));
     }
     if !response["error"]["data"]["codexErrorInfo"]["activeTurnNotSteerable"].is_null() {
         if let Some(steer) = steer {
             steer.set(Steerable::No(NotSteerable::NotSteerableTurn));
         }
         ack.undelivered(SteerFailure::NotSteerable(NotSteerable::NotSteerableTurn));
-        true
+        (true, None)
     } else {
         ack.undelivered(SteerFailure::Rejected);
-        false
+        (false, None)
     }
 }
 

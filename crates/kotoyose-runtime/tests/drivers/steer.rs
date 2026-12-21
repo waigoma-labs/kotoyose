@@ -86,6 +86,16 @@ fn drain(mut stream: TurnStream) -> tokio::task::JoinHandle<Vec<TurnEvent>> {
     })
 }
 
+fn steers(events: &[TurnEvent]) -> Vec<&str> {
+    events
+        .iter()
+        .filter_map(|event| match event {
+            TurnEvent::UserSteer { text } => Some(text.as_str()),
+            _ => None,
+        })
+        .collect()
+}
+
 fn done_count(events: &[TurnEvent]) -> usize {
     events
         .iter()
@@ -135,6 +145,7 @@ emit({{'type':'command_lifecycle','command_uuid':v['uuid'],'state':'completed'}}
     let events = events.await.unwrap();
     success(&events, Some("s"));
     assert_eq!(done_count(&events), 1, "{events:?}");
+    assert_eq!(steers(&events), ["also say hi"], "{events:?}");
     assert!(
         events
             .iter()
@@ -190,6 +201,15 @@ emit({{'type':'command_lifecycle','command_uuid':v['uuid'],'state':'completed'}}
         })
         .collect();
     assert_eq!(text, "first answer\n\nsecond answer");
+    // `UserSteer` は渡った時点 (`started`) で 1 件だけ、1 つ目の本文のあと・区切りと 2 つ目の本文の前に出る。
+    assert_eq!(steers(&events), ["and a second thing"], "{events:?}");
+    let at = |want: &dyn Fn(&TurnEvent) -> bool| events.iter().position(want).unwrap();
+    let steer_at = at(&|e| matches!(e, TurnEvent::UserSteer { .. }));
+    assert!(
+        at(&|e| matches!(e, TurnEvent::TextDelta { text, .. } if text == "first answer"))
+            < steer_at
+    );
+    assert!(steer_at < at(&|e| matches!(e, TurnEvent::TextDelta { text, .. } if text == "\n\n")));
     // 使用量は turn ごとの値を足し、費用は最新 (累積) の値。最後の Usage が合計になる。
     let Some(TurnEvent::Usage {
         prompt_tokens,
@@ -491,7 +511,8 @@ emit({{'type':'assistant','uuid':'a2','message':{{'id':'m2','content':[{{'type':
     let events = drain(claude(binary).run_turn(req).await.unwrap());
     wait_for(&handle, Steerable::Yes).await;
     let mut ticket = handle.send("no lifecycle".into()).unwrap();
-    assert_eq!(ticket.settled().await, Err(SteerFailure::NeverStarted));
+    // 書いたのに `queued` も来ない。CLI が走らせたかもしれないので、渡ったかは分からない。
+    assert_eq!(ticket.settled().await, Err(SteerFailure::Unconfirmed));
     // この turn は、以後 steer を受けない。
     wait_for(&handle, Steerable::No(NotSteerable::Unsupported)).await;
     assert_eq!(
@@ -567,6 +588,7 @@ emit({{'jsonrpc':'2.0','method':'turn/completed','params':{{'turn':{{'id':'turn-
     let events = events.await.unwrap();
     success(&events, Some("thread-id"));
     assert_eq!(done_count(&events), 1);
+    assert_eq!(steers(&events), ["after the tool"], "{events:?}");
 }
 
 #[tokio::test]
@@ -622,6 +644,7 @@ emit({{'jsonrpc':'2.0','method':'turn/completed','params':{{'turn':{{'id':'turn-
         let events = events.await.unwrap();
         success(&events, Some("thread-id"));
         assert_eq!(done_count(&events), 1, "{name}");
+        assert!(steers(&events).is_empty(), "{name}: {events:?}");
     }
 }
 
@@ -711,7 +734,8 @@ open({marker:?},'w').write('ran')
     tokio::time::sleep(Duration::from_millis(300)).await;
     stop.send(()).unwrap();
     consumer.await.unwrap();
-    assert_eq!(ticket.settled().await, Err(SteerFailure::TurnEnded));
+    // `turn/steer` を打った後で返事が無いまま終わった。app-server が走らせたかは分からない。
+    assert_eq!(ticket.settled().await, Err(SteerFailure::Unconfirmed));
     tokio::time::sleep(Duration::from_millis(1200)).await;
     assert!(!marker.exists(), "the steer ran after the cancel");
 }
@@ -747,4 +771,58 @@ async fn acp_is_never_steerable() {
         Some(SteerFailure::NotSteerable(NotSteerable::Unsupported))
     );
     drop(stream);
+}
+
+/// 書いたのに `queued` が来ず、`started` の待ちも切れた。CLI が読んだかも分からないので `Unconfirmed`
+/// (`queued` を受けてから `started` が来なかった `NeverStarted` とは分ける)。
+#[tokio::test]
+async fn claude_an_unqueued_steer_is_unconfirmed_when_the_start_wait_expires() {
+    let dir = tempfile::tempdir().unwrap();
+    let binary = script(
+        dir.path(),
+        &format!(
+            r#"{CLAUDE_START}
+emit({{'type':'assistant','uuid':'a1','message':{{'id':'m1','content':[{{'type':'text','text':'answer'}}]}}}})
+v=read()
+{}
+import time
+time.sleep(30)
+"#,
+            result(2, 3, 0.1)
+        ),
+    );
+    let (req, handle) = with_steer(claude_request(), Some(policy(300, 5000)));
+    let events = drain(claude(binary).run_turn(req).await.unwrap());
+    wait_for(&handle, Steerable::Yes).await;
+    let mut ticket = handle.send("maybe ran".into()).unwrap();
+    assert_eq!(ticket.settled().await, Err(SteerFailure::Unconfirmed));
+    let events = events.await.unwrap();
+    success(&events, Some("s"));
+    assert_eq!(done_count(&events), 1, "{events:?}");
+    assert!(steers(&events).is_empty(), "{events:?}");
+}
+
+/// `turn/steer` を打ったのに返事が無いまま turn が終わった。app-server が受けたかは分からない。
+#[tokio::test]
+async fn codex_a_steer_without_a_reply_when_the_turn_completes_is_unconfirmed() {
+    let dir = tempfile::tempdir().unwrap();
+    let binary = script(
+        dir.path(),
+        &format!(
+            r#"{CODEX_START}
+v=read()
+assert v['method']=='turn/steer', v
+emit({{'jsonrpc':'2.0','method':'turn/completed','params':{{'turn':{{'id':'turn-id','status':'completed'}}}}}})
+"#
+        ),
+    );
+    let (req, handle) = with_steer(claude_request(), None);
+    let events = drain(codex(binary).run_turn(req).await.unwrap());
+    wait_for(&handle, Steerable::Yes).await;
+    let mut ticket = handle.send("no reply".into()).unwrap();
+    assert_eq!(ticket.settled().await, Err(SteerFailure::Unconfirmed));
+    let events = events.await.unwrap();
+    success(&events, Some("thread-id"));
+    assert_eq!(done_count(&events), 1);
+    assert!(steers(&events).is_empty(), "{events:?}");
 }

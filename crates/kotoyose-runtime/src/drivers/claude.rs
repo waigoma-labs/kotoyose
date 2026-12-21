@@ -409,7 +409,13 @@ async fn converse(
         }
         match v["type"].as_str() {
             Some("command_lifecycle") => {
-                steer.lifecycle(&v);
+                // モデルに渡った steer は、ここで自分のストリームに `UserSteer` として流す (出力ガードを通り、
+                // 位置も決まる)。
+                if let Some(text) = steer.lifecycle(&v) {
+                    tx.send(TurnEvent::UserSteer { text })
+                        .await
+                        .map_err(|_| RuntimeError::Cancelled)?;
+                }
                 // 書いた steer がすべて断られ、走っている turn も無い。待つものが無いので `Done` にする。
                 if steer.nothing_left_to_wait_for() {
                     break;

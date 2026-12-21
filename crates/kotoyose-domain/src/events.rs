@@ -46,6 +46,11 @@ pub enum TurnEvent {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         review: Vec<ApprovalNote>,
     },
+    /// 実行中の turn へ途中で渡した利用者の指示。モデルへ届いたことが確かめられたときだけ出る。
+    /// `interactions.prompt` (最初の依頼) は変えず、この列の位置で「いつ指示したか」を残す。
+    UserSteer {
+        text: String,
+    },
     SubagentProgress {
         id: String,
         alias: String,

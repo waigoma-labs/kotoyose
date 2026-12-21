@@ -80,7 +80,7 @@ pub enum Steerable {
     No(NotSteerable),
 }
 
-/// steer が渡らなかった理由。送り手はどれでもキューへ戻す。
+/// steer が渡らなかった理由。送り手はどれでもキューへ戻す (`Unconfirmed` だけは、戻したうえで保留にする)。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SteerFailure {
     /// 送る前に受けられない状態だった。
@@ -95,6 +95,9 @@ pub enum SteerFailure {
     NeverStarted,
     /// 渡る前に turn が終わった・取り消された・時間切れになった。
     TurnEnded,
+    /// 書いた (codex は `turn/steer` を打った) のに、渡ったかどうかの返事を受け取る前に終わった。
+    /// 実際には渡っているかもしれない。送り手は自動で流さず、保留にして利用者に任せる。
+    Unconfirmed,
 }
 
 impl SteerFailure {
@@ -106,6 +109,7 @@ impl SteerFailure {
             Self::Rejected => "rejected",
             Self::NeverStarted => "never_started",
             Self::TurnEnded => "turn_ended",
+            Self::Unconfirmed => "unconfirmed",
         }
     }
 }
@@ -129,7 +133,8 @@ impl SteerProgress {
     }
 }
 
-/// 送り手が持つ、1 件の steer の追跡。
+/// 送り手が持つ、1 件の steer の追跡。複製しても同じ 1 件を指す。
+#[derive(Clone)]
 pub struct SteerTicket {
     rx: watch::Receiver<SteerProgress>,
 }
