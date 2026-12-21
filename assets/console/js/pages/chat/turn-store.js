@@ -233,6 +233,7 @@ function seedEntryFromTurn(item) {
         approvals: [],
         turnOrigin: item.turn_origin ?? null,
         wakeNotices: item.wake_notices ?? null,
+    queued: item.queued ?? null,
       });
       applyTurnListItem(record, item);
       const entry = createEntry(record);
@@ -294,6 +295,7 @@ function seedEntryFromTurn(item) {
     startedAt: item.started_at ?? Date.now(),
     turnOrigin: item.turn_origin ?? null,
     wakeNotices: item.wake_notices ?? null,
+    queued: item.queued ?? null,
   });
   record._unstreamed = true;
   applyTurnListItem(record, item);

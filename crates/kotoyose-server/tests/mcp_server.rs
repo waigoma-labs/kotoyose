@@ -231,6 +231,7 @@ impl Harness {
                 origin_child: false,
                 turn_origin: None,
                 wake_notices: None,
+                queued: None,
             },
             lease,
             |mut cancel, _| {

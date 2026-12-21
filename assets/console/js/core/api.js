@@ -286,6 +286,13 @@ export const api = {
   agentsSummary: () => request("GET", "/admin/chat/agents"),
   cancelAgent: (taskId) => request("POST", `/admin/chat/agents/${enc(taskId)}/cancel`),
   chatTurns: () => request("GET", "/admin/chat/turns"),
+  // 実行中に積んだ追加メッセージ (Host に保存)。POST は会話が空いていれば 409 `idle` (積まない)。
+  chatQueue: (key) => request("GET", `/admin/chat/queue/${enc(key)}`),
+  enqueueChatMessage: (key, content, settings) => request("POST", `/admin/chat/queue/${enc(key)}`, { content, settings }),
+  editQueuedMessage: (key, id, text) => request("PATCH", `/admin/chat/queue/${enc(key)}/${Number(id)}`, { text }),
+  deleteQueuedMessage: (key, id) => request("DELETE", `/admin/chat/queue/${enc(key)}/${Number(id)}`),
+  clearChatQueue: (key) => request("DELETE", `/admin/chat/queue/${enc(key)}`),
+  sendQueueNow: (key) => request("POST", `/admin/chat/queue/${enc(key)}/send-now`),
   attachTurn: (turnId, afterSeq = -1, signal = null) => {
     const seq = Number.isFinite(Number(afterSeq)) ? Number(afterSeq) : -1;
     return streamRequest("GET", `/admin/chat/turns/${enc(turnId)}/events?after_seq=${seq}`, { signal });

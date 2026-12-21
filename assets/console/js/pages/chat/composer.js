@@ -1,5 +1,7 @@
 import { mountDraft } from "./draft.js";
 import { mountSendNotice } from "./send-notice.js";
+import { mountQueue } from "./queue.js";
+import { enterQueues, queueBlockedReason, sendAction, sendButtonFace } from "./queue-model.js";
 import { api } from "../../core/api.js";
 import { icon } from "../../components/icons.js";
 import { el, svgEl } from "../../core/dom.js";
@@ -121,23 +123,34 @@ function buildMessageInput(chat, addFiles) {
     reasonLine.hidden = Boolean(chat.loadingSelection || !shown || chat.selectionPopupOpen);
     chat.sendNotice.setReason(reasonLine.hidden ? "" : shown);
     reasonLine.title = shown;
-    const action = chat.isStreaming?.() ? (chat.isStopping?.() ? "Stopping" : "Stop")
-      : chat.shouldForkOnSend?.() ? "Fork & send" : "Send";
-    sendBtn.setAttribute("aria-label", action);
-    sendBtn.setAttribute("title", action);
-    if (chat.forking) {
-      setFace("↑", "btn btn-primary chat-send-btn", true);
-      return;
-    }
-    if (chat.isStreaming?.()) {
-      const stopping = Boolean(chat.isStopping?.());
-      setFace("■", "btn btn-danger chat-send-btn", stopping);
-      return;
-    }
+    const streaming = Boolean(chat.isStreaming?.());
+    const hasContent = Boolean(chat.textarea.value.trim() || chat.attachments.length);
     const info = selectionInfo(chat);
     const blockedByImage = !info.supportsImages && chat.attachments.some((item) => item.kind === "image");
-    const hasContent = Boolean(chat.textarea.value.trim() || chat.attachments.length);
-    setFace("↑", "btn btn-primary chat-send-btn", Boolean(chat.deleting || chat.loadingSelection) || !chat.requestModel() || Boolean(reason) || !hasContent || blockedByImage || chat.forkBlockedReason != null);
+    // While a turn runs, text in the box turns Stop into Queue (queue.js), but only when it can be queued: a running
+    // turn can always be stopped, and the title says why the text cannot wait in the queue.
+    const forkOnSend = Boolean(chat.shouldForkOnSend?.());
+    const queueBlocked = streaming ? queueBlockedReason({
+      forking: chat.forking, deleting: chat.deleting, loading: chat.loadingSelection, forkOnSend,
+      forkBlocked: chat.forkBlockedReason, selectionReason: reason, noModel: !chat.requestModel(),
+      imageUnsupported: blockedByImage,
+    }) : "";
+    const mode = sendAction({ streaming, stopping: Boolean(chat.isStopping?.()), hasContent, queueBlocked });
+    const cannotSend = Boolean(chat.deleting || chat.loadingSelection) || !chat.requestModel() || Boolean(reason) || blockedByImage || chat.forkBlockedReason != null;
+    const face = sendButtonFace({
+      action: mode,
+      blocked: mode === "send" ? cannotSend || !hasContent : cannotSend,
+      forkOnSend, hasContent, queueBlocked,
+    });
+    chat.sendAction = { mode, disabled: face.disabled };
+    sendBtn.setAttribute("aria-label", face.label);
+    sendBtn.setAttribute("title", face.title);
+    if (chat.forking) {
+      setFace("↑", "btn btn-primary chat-send-btn", true);
+    } else {
+      setFace(face.glyph, face.danger ? "btn btn-danger chat-send-btn" : "btn btn-primary chat-send-btn", face.disabled);
+    }
+    chat.queue?.follow();
   };
 
   chat.textarea.addEventListener("input", () => {
@@ -158,7 +171,8 @@ function buildMessageInput(chat, addFiles) {
     // Judged on every key press: the on-screen keyboard can open and close at any time.
     if (shouldSubmitOnEnter(event, { sendKey: loadSendKey(), softKeyboard: softKeyboardVisible(globalThis) })) {
       event.preventDefault();
-      if (!chat.isStreaming?.() && !sendBtn.disabled) void chat.submitMessage();
+      if (enterQueues({ action: chat.sendAction?.mode, disabled: sendBtn.disabled })) void chat.queue.submit();
+      else if (!chat.isStreaming?.() && !sendBtn.disabled) void chat.submitMessage();
     }
   });
   return { sendBtn, reasonLine };
@@ -173,7 +187,8 @@ function wireComposerForm(chat, addFiles, sendBtn) {
   chat.composerForm.addEventListener("submit", (event) => {
     event.preventDefault();
     if (chat.isStreaming?.()) {
-      if (!chat.isStopping?.() && !chat.forking) void chat.stopStream?.();
+      if (enterQueues({ action: chat.sendAction?.mode, disabled: sendBtn.disabled })) void chat.queue.submit();
+      else if (chat.sendAction?.mode === "stop" && !chat.isStopping?.() && !chat.forking) void chat.stopStream?.();
       return;
     }
     if (!sendBtn.disabled) void chat.submitMessage();
@@ -245,6 +260,7 @@ export function mountComposer(chat) {
   }
   chat.moveToProject = (project) => applySelection({ ...chat.selection, project }, "project");
   chat.sendNotice = mountSendNotice();
+  chat.queue = mountQueue(chat);
   const attachments = buildAttachments(chat);
   const { sendBtn, reasonLine } = buildMessageInput(chat, attachments.addFiles);
   // Any choice in a picker is the owner choosing again, which ends a blocked default alias.
@@ -276,6 +292,7 @@ export function mountComposer(chat) {
 
   chat.composerForm = el("form", { class: "chat-composer" },
     chat.sendNotice.node,
+    chat.queue.node,
     el("div", { class: "chat-composer-box" },
       reasonLine,
       attachments.list,

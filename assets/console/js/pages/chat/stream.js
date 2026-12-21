@@ -1,4 +1,4 @@
-import { noticeDividerModel, stripNotices } from "./agent-notice.js";
+import { stripNotices } from "./agent-notice.js";
 import { rewindButton } from "./rewind.js";
 import { rewindFields } from "./rewind-model.js";
 import { forkFields, withHandoffConsent } from "./handoff-divider-model.js";
@@ -10,7 +10,7 @@ import { durationLabel, tokenPair } from "../../core/format.js";
 import { runTargetLabel, derivePromptTitle, handoffBlockedReason, newConversationKey, replaceChatHash, savePreferredModel } from "./helpers.js";
 import { composeOutgoingContent } from "./attachments.js";
 import { watchSentDraft } from "./draft.js";
-import { buildNoticeDivider, buildPendingCard } from "./timeline.js";
+import { buildHeadDividers, buildPendingCard, headDividersKey } from "./timeline.js";
 import { closeImageLightbox } from "../../components/image-lightbox.js";
 import { buildSegmentView } from "./segment-view.js";
 import { userMessageParts } from "./message-attachments.js";
@@ -134,9 +134,8 @@ function createTurnView(chat, conversationKey, record) {
   const userNode = cleanPrompt || record.attachments?.length
     ? buildUserMessage(userMessageParts(record, cleanPrompt))
     : null;
-  const initialDivider = noticeDividerModel(record);
-  const initialNoticeNode = initialDivider ? buildNoticeDivider(initialDivider) : null;
-  let renderedNoticeKey = initialDivider ? `${initialDivider.tone}:${initialDivider.text}` : null;
+  const initialNoticeNode = buildHeadDividers(record);
+  let renderedNoticeKey = headDividersKey(record) || null;
   let latestAgents = Array.isArray(chat.conversationAgents) ? chat.conversationAgents : null;
   segmentView.syncAgents(latestAgents);
 
@@ -159,11 +158,10 @@ function createTurnView(chat, conversationKey, record) {
       segmentView.syncAgents(latestAgents);
     },
     sync(nextRecord) {
-      const nextDivider = noticeDividerModel(nextRecord);
-      const nextNoticeKey = nextDivider ? `${nextDivider.tone}:${nextDivider.text}` : null;
+      const nextNoticeKey = headDividersKey(nextRecord) || null;
       if (nextNoticeKey !== renderedNoticeKey) {
         renderedNoticeKey = nextNoticeKey;
-        const nextNode = nextDivider ? buildNoticeDivider(nextDivider) : null;
+        const nextNode = buildHeadDividers(nextRecord);
         if (this.noticeNode && nextNode) {
           this.noticeNode.replaceWith(nextNode);
           this.noticeNode = nextNode;
@@ -248,6 +246,7 @@ function createTurnView(chat, conversationKey, record) {
               ...(Array.isArray(nextRecord.wakeNotices) && nextRecord.wakeNotices.length
                 ? { wake_notices: nextRecord.wakeNotices }
                 : {}),
+              ...(Number.isInteger(nextRecord.queued) ? { queued: nextRecord.queued } : {}),
             },
             tokens_in: nextRecord.usage?.prompt_tokens ?? null,
             tokens_out: nextRecord.usage?.completion_tokens ?? null,

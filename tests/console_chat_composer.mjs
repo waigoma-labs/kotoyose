@@ -87,6 +87,7 @@ function resetChatMocks() {
   api.sessions = async () => ({ items: [], total: 0 });
   api.sessionDetail = async () => ({ title: "Chat", turns: [] });
   api.chatTurns = async () => ({ turns: [] });
+  api.chatQueue = async () => ({ items: [], held: null, idle: true });
   api.attachTurn = async () => createControlledSse().response;
   api.cancelTurn = async () => ({ cancelled: true });
   api.deleteSession = async () => null;

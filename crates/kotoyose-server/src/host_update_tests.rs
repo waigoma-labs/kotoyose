@@ -134,6 +134,7 @@ mod apply {
             origin_child: false,
             turn_origin: None,
             wake_notices: None,
+            queued: None,
         };
         let lease = registry
             .reserve(&meta.owner, &meta.conversation_key)

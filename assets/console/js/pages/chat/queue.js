@@ -1,0 +1,383 @@
+// 実行中に積んだ追加メッセージの一覧 (入力欄の上) と、積む操作、Host との同期。
+// 本体は Host の DB にあり、画面は見せて操作するだけ。
+// - 会話が切り替わったあとに古い応答が混ざらないよう、要求ごとに番号を振り、会話の鍵と番号が今のものと一致する応答だけを使う。
+// - 周期の同期で画面を壊さない: 変わった行だけを差し替え、編集中の行 (日本語入力の変換中かもしれない) は作り直さない。
+
+import { api } from "../../core/api.js";
+import { el } from "../../core/dom.js";
+import { errorLine } from "../../components/states.js";
+import { composeOutgoingContent } from "./attachments.js";
+import { loadSendKey } from "./chat-preferences.js";
+import { conversationDraftKey, clearDraft, loadDraft, saveDraft } from "./draft-store.js";
+import { shouldSubmitOnEnter, softKeyboardVisible } from "./enter-policy.js";
+import { requestFields } from "./selection/selection-model.js";
+import { turnStore } from "./turn-store.js";
+import {
+  EMPTY_QUEUE, draftWithoutSent, holdBandText, itemView, queueErrorText, queueSettings, queueState, queueVisible,
+  removeSent,
+} from "./queue-model.js";
+
+const GONE_BEFORE_EDIT = "This message was sent or removed before your edit.";
+// 空のキューに残った知らせを消すまでの同期の回数 (エラーは次の同期、知らせは読む間を置く)。
+const CLEAR_AFTER = { error: 1, notice: 3 };
+
+function failureText(err) {
+  return queueErrorText(err?.data?.error?.code) ?? err?.message ?? "Request failed";
+}
+
+/**
+ * @returns {{ node: HTMLElement, follow: Function, sync: Function, submit: Function }}
+ * `follow` は送信ボタンの更新のたびに呼ぶ (会話の切り替えと、turn の終わりを見つける)。
+ * `sync` は Host から引き直す。`submit` は入力欄の中身を積む (積めたら true)。
+ */
+export function mountQueue(chat) {
+  let key = null;
+  let state = EMPTY_QUEUE;
+  let stateSig = "";
+  let epoch = 0;
+  let seq = 0;
+  let wasStreaming = false;
+  let editing = null; // { id, node, field, text }
+  let pending = false;
+  let message = null; // { text, kind: "error" | "notice", age }
+  let submitting = false;
+  const rows = new Map(); // id → { sig, node, edit, remove }
+
+  const button = (label, className, onClick) => el("button", { type: "button", class: className, onclick: onClick }, label);
+
+  const holdText = el("span", { class: "chat-queue-hold-text" });
+  const sendNowButton = button("Send now", "btn btn-sm", () => void sendNow());
+  const discardButton = button("Discard all", "btn btn-sm btn-quiet-danger", () => void discardAll());
+  // 読み上げの対象は、保留の帯とエラーの行だけ。一覧の行は周期ごとに入れ替わらず、読み上げない。
+  const hold = el("div", { class: "chat-queue-hold", hidden: true, "aria-live": "polite" },
+    holdText, el("span", { class: "chat-queue-actions" }, sendNowButton, discardButton));
+  const lead = el("div", { class: "chat-queue-lead", hidden: true }, "Queued");
+  const list = el("ul", { class: "chat-queue-list", "aria-label": "Queued messages" });
+  const notice = el("div", { class: "chat-queue-message" });
+  const node = el("div", { class: "chat-queue", hidden: true }, hold, lead, list, notice);
+
+  // ---- 行 ----
+
+  function viewRow(item) {
+    const view = itemView(item);
+    const sig = JSON.stringify([view.preview, view.counts, view.full]);
+    const cached = rows.get(view.id);
+    if (cached && cached.sig === sig && !cached.editing) return cached;
+    const edit = button("Edit", "btn btn-sm btn-quiet", () => startEditing(item));
+    edit.setAttribute("aria-label", `Edit queued message: ${view.preview}`);
+    const remove = button("Delete", "btn btn-sm btn-quiet-danger", () => void run(() => api.deleteQueuedMessage(key, view.id)));
+    remove.setAttribute("aria-label", `Delete queued message: ${view.preview}`);
+    const entry = {
+      sig, edit, remove, editing: false,
+      node: el("li", { class: "chat-queue-row" },
+        el("span", { class: "chat-queue-text", title: view.full }, view.preview),
+        view.counts ? el("span", { class: "chat-queue-counts mono small muted" }, view.counts) : null,
+        el("span", { class: "chat-queue-actions" }, edit, remove)),
+    };
+    rows.set(view.id, entry);
+    return entry;
+  }
+
+  function editRow(id) {
+    const cached = rows.get(id);
+    if (cached?.editing) return cached;
+    const field = el("textarea", { class: "input chat-queue-edit", rows: 2, "aria-label": "Edit queued message" });
+    field.value = editing.text;
+    field.addEventListener("input", () => { editing.text = field.value; });
+    field.addEventListener("keydown", (event) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        stopEditing();
+      } else if (shouldSubmitOnEnter(event, { sendKey: loadSendKey(), softKeyboard: softKeyboardVisible(globalThis) })) {
+        // 入力欄の送信キーと同じキーで確定する。
+        event.preventDefault();
+        void saveEdit(id);
+      }
+    });
+    const save = button("Save", "btn btn-sm btn-primary", () => void saveEdit(id));
+    const cancel = button("Cancel", "btn btn-sm btn-quiet", stopEditing);
+    const entry = {
+      sig: "editing", editing: true, field, save, cancel,
+      node: el("li", { class: "chat-queue-row is-editing" }, field, el("span", { class: "chat-queue-actions" }, save, cancel)),
+    };
+    rows.set(id, entry);
+    return entry;
+  }
+
+  /** 並びが同じなら何も触らず、違う所だけ挿入・削除する (残る行は DOM から外れず、フォーカスと変換中の文字が切れない)。 */
+  function reconcileRows(desired) {
+    const keep = new Set(desired);
+    for (const child of [...list.children]) if (!keep.has(child)) child.remove();
+    desired.forEach((row, index) => {
+      if (list.children[index] === row) return;
+      const at = list.children[index];
+      if (at) at.before(row);
+      else list.append(row);
+    });
+  }
+
+  // ---- 表示 ----
+
+  function setMessage(text, kind = "error") {
+    if (!text) {
+      if (!message) return;
+      message = null;
+    } else if (message?.text === text && message.kind === kind) {
+      return;
+    } else {
+      message = { text, kind, age: 0 };
+    }
+    // エラーは role="alert" の行 (読み上げる)。知らせは静かな 1 行。
+    notice.replaceChildren(...(message
+      ? [message.kind === "error" ? errorLine(message.text) : el("p", { class: "chat-queue-note small muted", role: "status" }, message.text)]
+      : []));
+    notice.hidden = !message;
+    render();
+  }
+
+  function syncControls() {
+    const running = Boolean(chat.isStreaming?.());
+    // 実行中は流せない (Host も 409 を返す)。
+    sendNowButton.disabled = pending || !state.items.length || !state.idle || running;
+    discardButton.disabled = pending;
+    for (const row of rows.values()) {
+      if (row.edit) row.edit.disabled = pending;
+      if (row.remove) row.remove.disabled = pending;
+      if (row.save) row.save.disabled = pending;
+    }
+  }
+
+  function render() {
+    const band = holdBandText(state.held);
+    // 同じ文は書き直さない (読み上げの繰り返しを避ける)。
+    if (band !== null && holdText.textContent !== band) holdText.textContent = band;
+    hold.hidden = band === null;
+    const live = new Set(state.items.map((item) => item.id));
+    for (const id of [...rows.keys()]) if (!live.has(id)) rows.delete(id);
+    reconcileRows(state.items.map((item) => (editing?.id === item.id ? editRow(item.id) : viewRow(item)).node));
+    lead.hidden = !state.items.length;
+    notice.hidden = !message;
+    node.hidden = !(queueVisible(state) || message);
+    syncControls();
+  }
+
+  function focusEdit(id) {
+    rows.get(id)?.edit?.focus?.();
+  }
+
+  function startEditing(item) {
+    const previous = editing?.id;
+    editing = { id: item.id, text: String(item.text ?? "") };
+    setMessage("");
+    if (previous !== undefined) rows.delete(previous);
+    rows.delete(item.id);
+    render();
+    rows.get(item.id)?.field?.focus?.();
+  }
+
+  function stopEditing() {
+    if (!editing) return;
+    const { id } = editing;
+    editing = null;
+    rows.delete(id);
+    render();
+    focusEdit(id);
+  }
+
+  /** Host の状態を取り込む。`own` は自分の操作の結果。 */
+  function apply(data, own) {
+    const next = queueState(data);
+    const sig = JSON.stringify([next.items, next.held, next.idle]);
+    const changed = sig !== stateSig;
+    stateSig = sig;
+    state = next;
+    if (own && editing && !state.items.some((item) => item.id === editing.id)) {
+      rows.delete(editing.id);
+      editing = null;
+    }
+    let redraw = changed || own;
+    if (!own) {
+      if (message) message.age += 1;
+      // 空のキューに残ったエラーや知らせは、次の同期で消す。
+      if (message && !queueVisible(state) && message.age >= CLEAR_AFTER[message.kind]) {
+        message = null;
+        notice.replaceChildren();
+        redraw = true;
+      }
+      if (editing && !state.items.some((item) => item.id === editing.id)) {
+        // 編集の途中で、その文は流れた (消えた)。
+        rows.delete(editing.id);
+        editing = null;
+        setMessage(GONE_BEFORE_EDIT, "notice");
+      }
+      // 画面は実行中と思っていないのに Host は turn を動かしている (Host がキューを流した): 新しい turn を拾う。
+      if (!state.idle && !chat.isStreaming?.()) void turnStore.syncActiveTurns();
+    }
+    if (redraw) render();
+    else syncControls();
+  }
+
+  async function sync() {
+    const asked = chat.conversationKey;
+    if (!asked) return;
+    // 会話が移ったのに `follow` がまだなら、そちらが切り替えて引き直す。
+    if (key !== asked) {
+      follow();
+      return;
+    }
+    const mine = ++seq;
+    try {
+      const data = await api.chatQueue(asked);
+      if (mine !== seq || !chat.isAlive() || chat.conversationKey !== asked || key !== asked) return;
+      apply(data, false);
+    } catch {
+      // 一時的な失敗は次の周期まで今の表示を保つ。
+    }
+  }
+
+  /** 操作を 1 つずつ流す。応答の `queue` で表示を置き換える。 */
+  async function run(action) {
+    if (pending || !key) return null;
+    const asked = key;
+    const mine = epoch;
+    pending = true;
+    setMessage("");
+    syncControls();
+    try {
+      const data = await action();
+      if (mine !== epoch || !chat.isAlive()) return data;
+      // 取得中の古い GET の応答より、この結果を優先する。
+      seq += 1;
+      if (data?.queue) apply(data.queue, true);
+      return data;
+    } catch (err) {
+      if (mine === epoch && chat.isAlive()) {
+        setMessage(failureText(err));
+        // 引き直しの応答で消えないよう、数え始めを 1 つ遅らせる。
+        if (message) message.age = -1;
+        // 他の端末で変わっていたかもしれない。引き直す。
+        void sync();
+      }
+      return null;
+    } finally {
+      // 会話が移っていたら、`follow` がすでに戻している (新しい会話の操作中の印を消さない)。
+      if (mine === epoch) {
+        pending = false;
+        if (chat.isAlive() && chat.conversationKey === asked) syncControls();
+      }
+    }
+  }
+
+  async function saveEdit(id) {
+    if (!editing || editing.id !== id) return;
+    const text = editing.text;
+    const data = await run(() => api.editQueuedMessage(key, id, text));
+    if (data && editing?.id === id) stopEditing();
+  }
+
+  async function sendNow() {
+    const asked = key;
+    const data = await run(() => api.sendQueueNow(asked));
+    if (data?.started && chat.isAlive() && chat.conversationKey === asked) {
+      await turnStore.syncActiveTurns();
+      chat.syncSendButton?.();
+    }
+    // 帯が消えたら、押したボタンのフォーカスは入力欄へ。
+    if (hold.hidden) chat.textarea?.focus?.();
+  }
+
+  async function discardAll() {
+    await run(() => api.clearChatQueue(key));
+    if (hold.hidden) chat.textarea?.focus?.();
+  }
+
+  function follow() {
+    const next = chat.conversationKey ?? null;
+    const streaming = Boolean(chat.isStreaming?.());
+    if (next !== key) {
+      // 別の会話へ移った: 前の会話の行・編集・応答を捨てる。
+      key = next;
+      epoch += 1;
+      seq += 1;
+      state = EMPTY_QUEUE;
+      stateSig = "";
+      editing = null;
+      pending = false;
+      message = null;
+      notice.replaceChildren();
+      rows.clear();
+      render();
+      wasStreaming = streaming;
+      if (key) void sync();
+      return;
+    }
+    syncControls();
+    // turn が終わった: 保留や、流れた結果を引き直す。
+    if (wasStreaming && !streaming && key) void sync();
+    wasStreaming = streaming;
+  }
+
+  /** 積んだ会話を離れていたとき、その会話の保存済みの下書きから積んだ分だけを除く。 */
+  function trimStoredDraft(asked, sentText, sentAttachments) {
+    const stored = conversationDraftKey(asked);
+    const rest = draftWithoutSent(loadDraft(stored), sentText, sentAttachments);
+    if (rest) saveDraft(stored, rest);
+    else clearDraft(stored);
+  }
+
+  /** 入力欄の中身 (composer が送る形) を、実行中の会話のキューに積む。積めたら、積んだ分を入力欄から除く。 */
+  async function submit() {
+    if (submitting || !chat.conversationKey) return false;
+    const rawText = chat.textarea.value.trim();
+    const attachments = chat.attachments.slice();
+    if (!rawText && !attachments.length) return false;
+    submitting = true;
+    const asked = chat.conversationKey;
+    const draft = chat.textarea.value;
+    const content = composeOutgoingContent(rawText, attachments);
+    const settings = queueSettings(requestFields(chat.selection, chat.catalog));
+    chat.errorArea.replaceChildren();
+    try {
+      const data = await api.enqueueChatMessage(asked, content, settings);
+      if (!chat.isAlive()) return true;
+      if (chat.conversationKey !== asked) {
+        // 待つ間に別の会話へ移った: 積んだ会話の下書きは、積んだ分を除いて残す。
+        trimStoredDraft(asked, draft, attachments);
+        return true;
+      }
+      chat.attachments = chat.attachments.filter((item) => !attachments.includes(item));
+      // 待つ間に打ち足していたら、その分は残す。
+      chat.textarea.value = removeSent(chat.textarea.value, draft);
+      chat.fitTextarea?.();
+      chat.renderAttachments();
+      chat.saveDraft?.();
+      seq += 1;
+      setMessage("");
+      apply(data.queue, true);
+      chat.syncSendButton();
+      // 積んだ直後に Host が流していたなら、新しい turn を拾う。
+      if (data.flushed) void turnStore.syncActiveTurns();
+      return true;
+    } catch (err) {
+      if (!chat.isAlive() || chat.conversationKey !== asked) return false;
+      if (err?.status === 409 && err?.data?.error?.code === "idle") {
+        // 会話はもう空いている (画面の更新が遅れていた)。積まずに通常の送信にする。
+        await turnStore.syncActiveTurns();
+        if (chat.isAlive() && chat.conversationKey === asked) {
+          if (chat.isStreaming?.()) {
+            chat.errorArea.replaceChildren(errorLine("The turn has just finished. Send again in a moment."));
+          } else {
+            void chat.submitMessage();
+          }
+        }
+        return false;
+      }
+      chat.errorArea.replaceChildren(errorLine(failureText(err)));
+      return false;
+    } finally {
+      submitting = false;
+    }
+  }
+
+  return { node, follow, sync, submit };
+}

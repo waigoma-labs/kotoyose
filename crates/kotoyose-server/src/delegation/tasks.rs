@@ -660,6 +660,7 @@ pub(super) mod tests {
             origin_child: true,
             turn_origin: None,
             wake_notices: None,
+            queued: None,
         };
         let lease = turns.reserve(&meta.owner, &meta.conversation_key).unwrap();
         let turn = turns.start_reserved(meta, lease, |mut cancel, _| {

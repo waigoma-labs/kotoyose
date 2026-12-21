@@ -17,6 +17,7 @@ export function createAgentsSync({
   onSummary,
   onConversationAgents,
   onReloadConversation,
+  onQueue,
   isAlive,
   intervalMs = DEFAULT_INTERVAL_MS,
 }) {
@@ -127,6 +128,8 @@ export function createAgentsSync({
           if (detail) {
             onConversationAgents?.(key, detail);
           }
+          // 追加メッセージのキューも同じ周期で引く (別の端末で積んだ分や、Host が流した分を拾う)。
+          onQueue?.(key);
           const entry = buildSummaryEntry(conversations, key, detail);
           await syncWakeState(key, entry);
         }

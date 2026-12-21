@@ -370,6 +370,9 @@ export async function renderChat(main, { config, rest, query = null }) {
         if (Array.isArray(firstOwned?.metadata?.wake_notices) && !liveRecord.wakeNotices) {
           liveRecord.wakeNotices = firstOwned.metadata.wake_notices;
         }
+        if (Number.isInteger(firstOwned?.metadata?.queued) && !liveRecord.queued) {
+          liveRecord.queued = firstOwned.metadata.queued;
+        }
       }
       chat.turns = historicalTurns;
       // The turns and the server's totals change together: each turn says whether the totals hold it already.
@@ -473,6 +476,7 @@ export async function renderChat(main, { config, rest, query = null }) {
       if (ok) void chat.loadSessions();
       return ok;
     },
+    onQueue: () => chat.queue?.sync(),
     isAlive: chat.isAlive,
   });
 

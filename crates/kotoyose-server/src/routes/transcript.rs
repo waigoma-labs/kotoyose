@@ -684,6 +684,7 @@ mod tests {
             origin_child: false,
             turn_origin: None,
             wake_notices: None,
+            queued: None,
         };
         let turn = state.turns.start_reserved(meta, lease, {
             let state = state.clone();

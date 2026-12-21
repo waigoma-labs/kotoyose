@@ -33,6 +33,8 @@ pub struct TurnMeta {
     pub turn_origin: Option<&'static str>,
     /// 自動起動のターンが運んだ通知の要約。
     pub wake_notices: Option<serde_json::Value>,
+    /// キューからまとめて送ったターンの、まとめた件数。
+    pub queued: Option<u64>,
 }
 
 /// 入力テキストから見積もったトークン数と MCP サーバー名。
@@ -78,6 +80,9 @@ pub struct TurnSummary {
     pub turn_origin: Option<&'static str>,
     /// 自動起動のターンが運んだ通知の要約。
     pub wake_notices: Option<serde_json::Value>,
+    /// キューからまとめて送ったターンの、まとめた件数。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub queued: Option<u64>,
     pub turn_id: String,
     pub conversation_key: String,
     pub interaction_id: i64,
@@ -435,6 +440,7 @@ impl LiveTurn {
         TurnSummary {
             turn_origin: self.meta.turn_origin,
             wake_notices: self.meta.wake_notices.clone(),
+            queued: self.meta.queued,
             turn_id: self.turn_id.clone(),
             conversation_key: self.meta.conversation_key.clone(),
             interaction_id: self.meta.interaction_id,
@@ -893,6 +899,7 @@ mod tests {
             origin_child: false,
             turn_origin: None,
             wake_notices: None,
+            queued: None,
         }
     }
 

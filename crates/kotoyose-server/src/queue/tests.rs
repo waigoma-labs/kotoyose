@@ -935,6 +935,38 @@ async fn a_queued_turn_counts_as_a_normal_user_turn() {
     assert!(!TurnOrigin::Queued { count: 1 }.is_child());
 }
 
+#[tokio::test]
+async fn the_running_queued_turn_reports_how_many_messages_it_carries() {
+    // Console が流れた直後の turn に「N queued messages」を出すための値。履歴を読み直すのを待たない。
+    let world = World::new();
+    let turn = try_start_turn(
+        world.state.clone(),
+        world.turn_start("gate", TurnOrigin::Queued { count: 3 }),
+    )
+    .await
+    .map_err(|failure| matches!(failure, StartFailure::Busy))
+    .unwrap();
+    let listed = world.state.turns.list(ADMIN_OWNER);
+    assert_eq!(listed.len(), 1);
+    assert_eq!(serde_json::to_value(&listed[0]).unwrap()["queued"], 3);
+    world.script.gate.notify_one();
+    turn.wait_end().await;
+    world.quiet().await;
+    // 通常の送信の項目には `queued` が無い。
+    let plain = try_start_turn(
+        world.state.clone(),
+        world.turn_start("normal", TurnOrigin::Direct),
+    )
+    .await
+    .map_err(|failure| matches!(failure, StartFailure::Busy))
+    .unwrap();
+    let listed = world.state.turns.list(ADMIN_OWNER);
+    let last = serde_json::to_value(listed.last().unwrap()).unwrap();
+    assert!(last.get("queued").is_none());
+    plain.wait_end().await;
+    world.quiet().await;
+}
+
 #[test]
 fn the_runtime_forgets_a_guard_that_was_dropped_unfinished() {
     let runtime = QueueRuntime::default();
