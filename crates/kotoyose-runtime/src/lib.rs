@@ -1,4 +1,5 @@
 //! 外部 agent、承認、provider 配布物を扱う Rust runtime。
+pub mod advisor;
 pub mod anthropic_bridge;
 pub mod approvals;
 pub mod drivers;
@@ -18,6 +19,7 @@ pub mod secure_files;
 pub mod session_store;
 pub mod skills;
 pub mod types;
+pub use advisor::{Advice, AdviceRequest, Advisory, ApprovalAdvisor};
 pub use approvals::{ApprovalRegistry, TurnApprovals};
 pub use drivers::{
     acp::AcpDriver,

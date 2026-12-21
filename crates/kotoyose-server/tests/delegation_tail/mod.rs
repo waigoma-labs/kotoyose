@@ -96,6 +96,7 @@ async fn child_turn_gets_no_grant() {
         task_id: "task".into(),
         mode: "async",
         scope: "grant",
+        advice: None,
         parent_conversation_key: "p".into(),
         parent_turn_id: "t".into(),
         parent_alias: "boss".into(),

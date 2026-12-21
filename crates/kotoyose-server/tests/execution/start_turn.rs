@@ -124,6 +124,7 @@ fn parent() -> DelegatedFrom {
         task_id: "task".into(),
         mode: "async",
         scope: "grant",
+        advice: None,
         parent_conversation_key: "parent-key".into(),
         parent_turn_id: "parent-turn".into(),
         parent_alias: "boss".into(),

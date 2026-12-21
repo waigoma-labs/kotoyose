@@ -161,6 +161,7 @@ impl Caller {
                 task_id,
                 mode: mode.as_str(),
                 scope: "grant",
+                advice: None,
             },
             Self::ApiKey { name, .. } => DelegatedFrom {
                 parent_conversation_key: format!("api-key:{name}"),
@@ -169,6 +170,7 @@ impl Caller {
                 task_id,
                 mode: mode.as_str(),
                 scope: "api_key",
+                advice: None,
             },
         }
     }

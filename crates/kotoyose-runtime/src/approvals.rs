@@ -1,6 +1,13 @@
-use crate::RuntimeError;
+use crate::{
+    RuntimeError,
+    advisor::{
+        ADVICE_MARGIN, Advice, AdviceOutcome, AdviceRequest, AdviceStage, Advisory, Downgrade,
+        Skip, ToolInput, team_limit_denial, tidy_reason,
+    },
+};
 use kotoyose_domain::{
-    ApprovalAnswer, ApprovalDecision, ApprovalQuestion, TurnEvent, approval::ToolClass,
+    ApprovalAnswer, ApprovalDecision, ApprovalQuestion, TurnEvent,
+    approval::{ApprovalPolicy, Rule, ToolClass},
 };
 use std::{
     collections::{BTreeSet, HashMap, HashSet, VecDeque},
@@ -221,6 +228,31 @@ pub struct TurnApprovals {
     relays_commands: bool,
     /// 許可した `start_command` の札 (使い捨て)。サーバーは起動の前に照合して消費する。
     tickets: Mutex<VecDeque<CommandTicket>>,
+    /// 委譲の子の turn にだけ付く助言者。`Ask` の要求を利用者へ出す前に意見を聞く。
+    advisory: Option<Advisory>,
+    /// この turn で助言者を待った時間の合計 (取消で future を捨てた分も数える)。
+    advised: Mutex<Duration>,
+}
+
+/// 助言者を待った時間を、待つのをやめたとき (答え・時間切れ・future の drop) に合計へ足す。
+struct SpentGuard<'a> {
+    total: &'a Mutex<Duration>,
+    started: Instant,
+}
+
+impl<'a> SpentGuard<'a> {
+    fn start(total: &'a Mutex<Duration>) -> Self {
+        Self {
+            total,
+            started: Instant::now(),
+        }
+    }
+}
+
+impl Drop for SpentGuard<'_> {
+    fn drop(&mut self) {
+        *self.total.lock().expect("advice wait budget") += self.started.elapsed();
+    }
 }
 
 /// 札を持てる数。古いものから捨てる。
@@ -277,7 +309,137 @@ impl TurnApprovals {
             questions: true,
             relays_commands: false,
             tickets: Mutex::default(),
+            advisory: None,
+            advised: Mutex::default(),
         }
+    }
+
+    /// 助言者を付ける。`Ask` の要求は、利用者へ出す前に助言者へ聞く (`advise`)。委譲の子の turn だけが使う。
+    pub fn with_advisory(mut self, advisory: Advisory) -> Self {
+        self.advisory = Some(advisory);
+        self
+    }
+
+    /// 助言者が付いているか。
+    pub fn has_advisor(&self) -> bool {
+        self.advisory.is_some()
+    }
+
+    /// team limit の同じ分類が `Deny` か。助言者が無ければ偽。
+    pub fn over_team_limit(&self, class: ToolClass) -> bool {
+        self.advisory
+            .as_ref()
+            .is_some_and(|advisory| advisory.team_limit.rule(class) == Rule::Deny)
+    }
+
+    /// `Ask` の要求について助言者に聞き、runtime が直した後の最後の判定を返す。助言者が無ければ None。
+    ///
+    /// - team limit の同じ分類が `Deny` なら、助言者を呼ばずに断る (`AdviceStage::TeamLimit`)。
+    /// - `edit` / `execute` で道具の入力が取れないとき、この turn の助言の待ちの合計が上限のときは、呼ばずに `Pass`。
+    /// - 助言者の `Allow` は、team limit の同じ分類が `Allow` で、入力を切り詰めておらず、追加の権限を求めない
+    ///   ときだけ採る。それ以外は `Pass`。`Deny` はいつでも採る。
+    /// - 待つ間は承認待機と同じに数え、turn の時間の上限を消費しない。`max_wait` + 余白で切れたら `Pass`。
+    ///   助言者が panic しても `Pass`。
+    ///
+    /// 結果は `ApprovalAdvisor::record` へも渡す。許した答えは 1 回ごとで、セッション許可にはしない (呼び出し側の責務)。
+    pub async fn advise(
+        &self,
+        tool_call_id: &str,
+        title: &str,
+        kind: &str,
+        policy: ApprovalPolicy,
+        input: ToolInput<'_>,
+    ) -> Option<AdviceOutcome> {
+        let advisory = self.advisory.as_ref()?;
+        let class = ToolClass::of_kind(kind);
+        let (value, input_truncated) = match input.value.filter(|value| !value.is_null()) {
+            Some(value) => {
+                let capped = crate::drivers::cap_tool_input(value.clone());
+                let truncated = capped != *value;
+                (Some(capped), truncated)
+            }
+            None => (None, false),
+        };
+        let request = AdviceRequest {
+            tool_call_id: tool_call_id.to_owned(),
+            title: title.to_owned(),
+            kind: kind.to_owned(),
+            input: value,
+            input_truncated,
+            extra_authority: input.extra_authority,
+            class,
+            policy,
+            team_limit: advisory.team_limit,
+            first_request: advisory.first_request.clone(),
+        };
+        let outcome = self.judge(advisory, &request).await;
+        // 記録の失敗 (panic) で turn を止めない。
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            advisory.advisor.record(&request, &outcome);
+        }));
+        Some(outcome)
+    }
+
+    async fn judge(&self, advisory: &Advisory, request: &AdviceRequest) -> AdviceOutcome {
+        let class = request.class;
+        let settled = |stage, given, decision| AdviceOutcome {
+            stage,
+            given,
+            decision,
+        };
+        if advisory.team_limit.rule(class) == Rule::Deny {
+            return settled(
+                AdviceStage::TeamLimit,
+                None,
+                Advice::Deny(tidy_reason(&team_limit_denial(class))),
+            );
+        }
+        if matches!(class, ToolClass::Edit | ToolClass::Execute) && request.input.is_none() {
+            return settled(AdviceStage::Skipped(Skip::NoInput), None, Advice::Pass);
+        }
+        if *self.advised.lock().expect("advice wait budget") >= advisory.wait_budget {
+            return settled(AdviceStage::Skipped(Skip::WaitBudget), None, Advice::Pass);
+        }
+        let answer = {
+            let _waiting = self.clock.enter();
+            let _spent = SpentGuard::start(&self.advised);
+            let call =
+                std::panic::AssertUnwindSafe(async { advisory.advisor.advise(request).await });
+            tokio::time::timeout(
+                advisory.advisor.max_wait() + ADVICE_MARGIN,
+                futures_util::FutureExt::catch_unwind(call),
+            )
+            .await
+        };
+        let given = match answer {
+            Err(_) => return settled(AdviceStage::TimedOut, None, Advice::Pass),
+            Ok(Err(_)) => return settled(AdviceStage::Failed, None, Advice::Pass),
+            Ok(Ok(given)) => given,
+        };
+        let tidy = match &given {
+            Advice::Allow(reason) => {
+                let downgrade = if advisory.team_limit.rule(class) != Rule::Allow {
+                    Some(Downgrade::Limit)
+                } else if request.input_truncated {
+                    Some(Downgrade::IncompleteInput)
+                } else if request.extra_authority {
+                    Some(Downgrade::ExtraAuthority)
+                } else {
+                    None
+                };
+                if let Some(downgrade) = downgrade {
+                    return settled(
+                        AdviceStage::Downgraded(downgrade),
+                        Some(given),
+                        Advice::Pass,
+                    );
+                }
+                Advice::Allow(tidy_reason(reason))
+            }
+            Advice::Deny(reason) => Advice::Deny(tidy_reason(reason)),
+            Advice::Pass => Advice::Pass,
+        };
+        settled(AdviceStage::Advisor, Some(given), tidy)
     }
 
     /// `start_command` を許可したことを札に残す。`command` と `cwd` は道具に渡る文字列そのまま。

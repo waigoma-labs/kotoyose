@@ -1,9 +1,9 @@
 use super::{
-    PromptImage, acp_mcp_tool, cap_tool_input, cap_tool_output, command_permission,
-    is_reserved_delegation_tool, mounts, permission, prompt_input, reserved_background_kind, text,
-    transport::JsonProcess, usage,
+    PromptImage, ToolDecision, acp_mcp_tool, cap_tool_input, cap_tool_output, command_permission,
+    is_reserved_delegation_tool, mounts, permission_decision, prompt_input,
+    reserved_background_kind, text, transport::JsonProcess, usage,
 };
-use crate::{AgentDriver, RuntimeError, TurnRequest, TurnStream, isolation};
+use crate::{AgentDriver, RuntimeError, TurnRequest, TurnStream, advisor::ToolInput, isolation};
 use async_trait::async_trait;
 use kotoyose_domain::{AuthConfig, FileDiff, McpServer, ToolOutput, TurnEvent};
 use serde_json::{Value, json};
@@ -331,7 +331,8 @@ impl AgentDriver for AcpDriver {
                     if v.get("id").is_some() && v.get("method").is_some() {
                         if v["method"] == "session/request_permission" {
                             let tool = &p["toolCall"];
-                            let allow = matches && acp_permission(&req, &tx, tool).await?;
+                            // 別セッションの要求は断る。助言者の断りの理由を返す口は ACP に無い (`reject_once` だけ)。
+                            let allow = matches && acp_decision(&req, &tx, tool).await?.allowed();
                             if matches && !allow {
                                 note_refused(&mut refused, tool);
                             }
@@ -808,11 +809,11 @@ async fn set_config(
 }
 
 /// 予約 MCP のツールは preset を見ずに許可し、それ以外は共通の判定に任せる。
-pub(super) async fn acp_permission(
+pub(super) async fn acp_decision(
     req: &TurnRequest,
     tx: &tokio::sync::mpsc::Sender<TurnEvent>,
     tool: &Value,
-) -> Result<bool, RuntimeError> {
+) -> Result<ToolDecision, RuntimeError> {
     let title = text(tool, "title");
     let kind = text(tool, "kind");
     // ACP は MCP の出所を title でしか示さない。title は表示用なので、委譲の道具を承認なしにするのは、
@@ -821,7 +822,7 @@ pub(super) async fn acp_permission(
     if let Some((server, name)) = reserved {
         let plain = matches!(kind.as_str(), "" | "other");
         if plain && is_reserved_delegation_tool(req, server, name) {
-            return Ok(true);
+            return Ok(ToolDecision::Allow);
         }
         if let Some(background) = reserved_background_kind(req, server, name) {
             // `start_command` は、申告された kind (`read` など) にかかわらず `execute`。厳しいほうを採る。
@@ -837,11 +838,45 @@ pub(super) async fn acp_permission(
             }
             // 状態の確認と取消は、申告が `other` か空のときだけ `read` に読み替える (許す方向なので限る)。
             if plain {
-                return permission(req, tx, &text(tool, "toolCallId"), &title, background).await;
+                return permission_decision(
+                    req,
+                    tx,
+                    &text(tool, "toolCallId"),
+                    &title,
+                    background,
+                    acp_input(tool, background),
+                )
+                .await;
             }
         }
     }
-    permission(req, tx, &text(tool, "toolCallId"), &title, &kind).await
+    permission_decision(
+        req,
+        tx,
+        &text(tool, "toolCallId"),
+        &title,
+        &kind,
+        acp_input(tool, &kind),
+    )
+    .await
+}
+
+/// 道具の入力 (`rawInput`)。助言者へ渡す。`command` があるのに種類が `execute` でない道具は、申告より強い
+/// ことをしうるので、助言者の `Allow` を採らない (`extra_authority`)。
+fn acp_input<'a>(tool: &'a Value, kind: &str) -> ToolInput<'a> {
+    let raw = Some(&tool["rawInput"]).filter(|input| !input.is_null());
+    ToolInput::new(raw)
+        .with_extra_authority(kind != "execute" && tool["rawInput"]["command"].is_string())
+}
+
+/// `acp_decision` の真偽版。
+#[cfg(test)]
+pub(super) async fn acp_permission(
+    req: &TurnRequest,
+    tx: &tokio::sync::mpsc::Sender<TurnEvent>,
+    tool: &Value,
+) -> Result<bool, RuntimeError> {
+    Ok(acp_decision(req, tx, tool).await?.allowed())
 }
 
 #[cfg(test)]

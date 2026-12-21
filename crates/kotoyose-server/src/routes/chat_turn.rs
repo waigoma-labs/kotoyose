@@ -37,6 +37,25 @@ pub struct DelegatedFrom {
     pub task_id: String,
     pub mode: &'static str,
     pub scope: &'static str,
+    /// 承認の助言者を付けるための材料。team limit を確かめられた子 (compose) だけが持つ。
+    pub advice: Option<ChildAdvice>,
+}
+
+/// 子の turn に承認の助言者を付けるために、起動時に確定して運ぶもの。
+#[derive(Clone)]
+pub struct ChildAdvice {
+    /// 起動時に確かめた team limit (`TeamFrame.max_approval`)。実行中に設定が変わっても動かない。
+    pub team_limit: kotoyose_domain::approval::PresetId,
+    /// 子へ渡した依頼 (伏せていない。助言者へ渡すときに先頭を切る)。
+    pub first_request: String,
+}
+
+impl std::fmt::Debug for ChildAdvice {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ChildAdvice")
+            .field("team_limit", &self.team_limit)
+            .finish_non_exhaustive()
+    }
 }
 
 impl TurnOrigin {
@@ -201,6 +220,7 @@ mod delegation_tests {
             task_id: "task".into(),
             mode: "async",
             scope: "grant",
+            advice: None,
         });
         let metadata = origin.metadata().unwrap();
         assert_eq!(metadata["delegation_task_id"], "task");

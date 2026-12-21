@@ -1,8 +1,8 @@
 use super::{
-    PromptInput, cap_tool_input, cap_tool_output, mounts, permission, prompt_input, text,
-    tool_kind, transport::JsonProcess, usage,
+    PromptInput, ToolDecision, cap_tool_input, cap_tool_output, mounts, permission_decision,
+    prompt_input, text, tool_kind, transport::JsonProcess, usage,
 };
-use crate::{AgentDriver, RuntimeError, TurnRequest, TurnStream, isolation};
+use crate::{AgentDriver, RuntimeError, TurnRequest, TurnStream, advisor::ToolInput, isolation};
 use async_trait::async_trait;
 use kotoyose_domain::{
     ApprovalMode, AuthConfig, FileDiff, McpServer, Surface, ToolOutput, TurnEvent,
@@ -69,6 +69,106 @@ fn ask_scope(approval: &TurnApproval) -> AskScope {
         }
         TurnApproval::Policy(_) => AskScope::Nothing,
     }
+}
+
+/// `item/started` で届いた `fileChange` の変更の一覧 (`itemId` ごと)。v2 の `item/fileChange/requestApproval` は
+/// 変更の中身を持たないので、先に届いた一覧を助言者へ渡す。
+pub(super) type FileChanges = std::collections::HashMap<String, Value>;
+
+/// 変更の一覧を覚えておける `fileChange` の数。超えたものは覚えず、助言者を呼ばず利用者へ回る。
+const FILE_CHANGES_MAX: usize = 64;
+
+/// `item/started` の `fileChange` の変更の一覧を覚える。`item/completed` で忘れる。
+fn track_file_changes(file_changes: &mut FileChanges, method: &str, item: &Value) {
+    if item["type"] != "fileChange" {
+        return;
+    }
+    let id = text(item, "id");
+    match method {
+        "item/started" if file_changes.len() < FILE_CHANGES_MAX && item["changes"].is_array() => {
+            file_changes.insert(id, item["changes"].clone());
+        }
+        "item/completed" => {
+            file_changes.remove(&id);
+        }
+        _ => {}
+    }
+}
+
+/// Codex の承認の要求 (`method`) を判定する。承認の要求でないメソッドは None。
+/// 道具の入力 (コマンド・cwd・変更) は助言者へ渡す。承認の表示 (title) は変えない。
+pub(super) async fn codex_decision(
+    req: &TurnRequest,
+    tx: &tokio::sync::mpsc::Sender<TurnEvent>,
+    method: &str,
+    p: &Value,
+    file_changes: &FileChanges,
+) -> Result<Option<ToolDecision>, RuntimeError> {
+    let (id_key, kind) = match method {
+        "item/commandExecution/requestApproval" => ("itemId", "execute"),
+        "item/fileChange/requestApproval" => ("itemId", "edit"),
+        "execCommandApproval" => ("callId", "execute"),
+        "applyPatchApproval" => ("callId", "edit"),
+        _ => return Ok(None),
+    };
+    let (input, extra_authority) = codex_tool_input(method, p, file_changes);
+    permission_decision(
+        req,
+        tx,
+        &text(p, id_key),
+        &text(p, "reason"),
+        kind,
+        ToolInput::new(input.as_ref()).with_extra_authority(extra_authority),
+    )
+    .await
+    .map(Some)
+}
+
+/// 承認の要求のうち道具の入力にあたる欄 (コマンド・cwd・変更の一覧・追加の権限) と、追加の権限を求めるか。
+///
+/// 追加の権限は、`networkApprovalContext` (ネットワーク)・`additionalPermissions`・`approvalId` (sandbox の
+/// 再試行などの別の確認)・`grantRoot` (書き込み先の追加)・`kind` が `command` でないもの (端末への入力・人の確認)。
+/// v2 の `fileChange` は変更の中身を持たないので、`item/started` の一覧が無ければ入力なし (None) にする。
+fn codex_tool_input(method: &str, p: &Value, file_changes: &FileChanges) -> (Option<Value>, bool) {
+    const FIELDS: [&str; 11] = [
+        "command",
+        "cwd",
+        "commandActions",
+        "fileChanges",
+        "grantRoot",
+        "kind",
+        "approvalId",
+        "additionalPermissions",
+        "networkApprovalContext",
+        "proposedExecpolicyAmendment",
+        "proposedNetworkPolicyAmendments",
+    ];
+    let mut input: serde_json::Map<String, Value> = FIELDS
+        .into_iter()
+        .filter(|key| !p[*key].is_null())
+        .map(|key| (key.to_owned(), p[key].clone()))
+        .collect();
+    let extra_authority = [
+        "networkApprovalContext",
+        "additionalPermissions",
+        "approvalId",
+        "grantRoot",
+    ]
+    .iter()
+    .any(|key| !p[*key].is_null())
+        || p["kind"].as_str().is_some_and(|kind| kind != "command");
+    if method == "item/fileChange/requestApproval" {
+        match file_changes.get(&text(p, "itemId")) {
+            Some(changes) => {
+                input.insert("changes".to_owned(), changes.clone());
+            }
+            None => return (None, extra_authority),
+        }
+    }
+    (
+        (!input.is_empty()).then_some(Value::Object(input)),
+        extra_authority,
+    )
 }
 
 /// Codex app-server に渡す approvalPolicy。
@@ -234,6 +334,7 @@ impl AgentDriver for CodexDriver {
                 }
                 let start_id = process.start("turn/start", params).await?;
                 let mut streamed_items = HashSet::new();
+                let mut file_changes = FileChanges::new();
                 loop {
                     let v = process.read_rpc().await?;
                     if v["id"] == start_id && v.get("method").is_none() {
@@ -277,49 +378,27 @@ impl AgentDriver for CodexDriver {
                         continue;
                     }
                     if v.get("id").is_some() && !method.is_empty() {
-                        let kind = match method {
-                            "item/commandExecution/requestApproval" => "execute",
-                            "item/fileChange/requestApproval" => "edit",
-                            _ => "other",
+                        let Some(decision) =
+                            codex_decision(&req, &tx, method, p, &file_changes).await?
+                        else {
+                            process.send(json!({"jsonrpc":"2.0","id":v["id"],"error":{"code":-32601,"message":"Method not found"}})).await?;
+                            continue;
                         };
+                        // Codex の応答は拒否の理由を持てない。助言者の断りも `decline` / `denied` だけ。
+                        let allow = decision.allowed();
                         let result = match method {
                             "item/commandExecution/requestApproval"
                             | "item/fileChange/requestApproval" => {
-                                let allow = permission(
-                                    &req,
-                                    &tx,
-                                    &text(p, "itemId"),
-                                    &text(p, "reason"),
-                                    kind,
-                                )
-                                .await?;
                                 json!({"decision":if allow{"accept"}else{"decline"}})
                             }
-                            "execCommandApproval" | "applyPatchApproval" => {
-                                let allow = permission(
-                                    &req,
-                                    &tx,
-                                    &text(p, "callId"),
-                                    &text(p, "reason"),
-                                    if method == "execCommandApproval" {
-                                        "execute"
-                                    } else {
-                                        "edit"
-                                    },
-                                )
-                                .await?;
-                                json!({"decision":if allow{"approved"}else{"denied"}})
-                            }
-                            _ => {
-                                process.send(json!({"jsonrpc":"2.0","id":v["id"],"error":{"code":-32601,"message":"Method not found"}})).await?;
-                                continue;
-                            }
+                            _ => json!({"decision":if allow{"approved"}else{"denied"}}),
                         };
                         process
                             .send(json!({"jsonrpc":"2.0","id":v["id"],"result":result}))
                             .await?;
                         continue;
                     }
+                    track_file_changes(&mut file_changes, method, &p["item"]);
                     let event = match method {
                         "item/agentMessage/delta" => {
                             streamed_items.insert(text(p, "itemId"));

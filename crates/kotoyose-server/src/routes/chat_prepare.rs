@@ -251,6 +251,13 @@ pub(super) async fn prepare_candidate(
             TurnApproval::Legacy { .. } => turn.without_session_grants(),
             TurnApproval::Policy(_) => turn.with_grants(session_grants.clone()),
         };
+        // 委譲の子の turn にだけ、承認の助言者を付ける (利用者が直接動かす会話には付けない)。
+        let turn = match execution.origin.delegated_from() {
+            Some(from) => {
+                crate::delegation::advisory::attach(state, from, &approval, on_child, turn)
+            }
+            None => turn,
+        };
         // 非ストリーミングの turn は回答を受け取れないため、質問は即座に断る。
         Arc::new(if body.stream {
             turn
