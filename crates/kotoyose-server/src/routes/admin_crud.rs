@@ -409,10 +409,23 @@ pub async fn delete_connection(
     if !title_candidates_removed.is_empty() {
         next.set_title_generation(Some(&title_settings))?;
     }
+    // The approval judge's candidates are handled the same way.
+    let mut judge_settings = next.approval_judge()?;
+    let mut judge_candidates_removed = Vec::new();
+    judge_settings.candidates.retain(|candidate| {
+        let keep = candidate.connection != name;
+        if !keep {
+            judge_candidates_removed.push(candidate.model.clone());
+        }
+        keep
+    });
+    if !judge_candidates_removed.is_empty() {
+        next.set_approval_judge(Some(&judge_settings))?;
+    }
     *guard = state.commit_config(next).await?;
     state.provider_cache.write().await.clear();
     Ok(Json(
-        json!({"status":"ok","unpinned":unpinned,"unrestricted":unrestricted,"title_candidates_removed":title_candidates_removed}),
+        json!({"status":"ok","unpinned":unpinned,"unrestricted":unrestricted,"title_candidates_removed":title_candidates_removed,"judge_candidates_removed":judge_candidates_removed}),
     ))
 }
 

@@ -1,5 +1,6 @@
 mod alias_serde;
 pub mod approval;
+pub mod approval_judge;
 pub mod cli_models;
 pub mod components;
 pub mod config;
@@ -23,6 +24,10 @@ pub mod toolset_refs;
 pub mod turn_metrics;
 pub mod turn_summary;
 mod validation;
+pub use approval_judge::{
+    ApprovalJudge, JUDGE_DEFAULT_PER_HOUR, JUDGE_KEY, JUDGE_MAX_CANDIDATES,
+    JUDGE_MAX_PER_HOUR_RANGE, JUDGE_MODEL_MAX_CHARS, JudgeCandidate,
+};
 pub use cli_models::{CliListing, CliListings, CliModel, SeenModel};
 pub use components::*;
 pub use config::*;

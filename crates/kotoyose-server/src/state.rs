@@ -71,6 +71,12 @@ pub struct AppState {
     pub(crate) title_limits: crate::oneshot::Limits,
     /// タイトル生成のカウンタ (設定の画面に出す)。
     pub(crate) title_counters: crate::oneshot::Counters,
+    /// 委譲の子の承認の判断役の同時数と 1 時間あたりの上限。
+    pub(crate) judge_limits: crate::oneshot::Limits,
+    /// 判断役のカウンタ (設定の画面に出す)。
+    pub(crate) judge_counters: crate::oneshot::Counters,
+    /// 判断役が遅れ続けたときの遮断器 (Host 全体)。
+    pub(crate) judge_breaker: crate::delegation::judge::Breaker,
     /// ブラウザー接続から独立したターンを保持する。
     pub turns: Arc<crate::turns::TurnRegistry>,
     /// 委譲の grant・子 turn・作業フォルダの排他。
@@ -323,6 +329,12 @@ impl AppState {
                 crate::title::DEFAULT_PER_HOUR,
             ),
             title_counters: Default::default(),
+            judge_limits: crate::oneshot::Limits::new(
+                crate::delegation::judge::CONCURRENCY,
+                crate::delegation::judge::DEFAULT_PER_HOUR,
+            ),
+            judge_counters: Default::default(),
+            judge_breaker: Default::default(),
             turns: Arc::new(crate::turns::TurnRegistry::with_approvals(approvals)),
             delegation: Arc::new(crate::delegation::Delegation::new(sessions.clone())),
             queue: Default::default(),

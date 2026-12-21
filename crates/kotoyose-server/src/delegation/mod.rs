@@ -1,8 +1,10 @@
 //! 委譲サービス。grant の発行と失効、子 turn の起動・待機・取り消し、作業フォルダの排他、
 //! 進捗と承認の親への反映をまとめる。HTTP は知らず、`/v1/mcp` の入口から呼ばれる。
 pub(crate) mod advisory;
+pub(crate) mod decisions;
 mod grants;
 mod guidance;
+pub(crate) mod judge;
 mod worktrees;
 pub(crate) use target::add_parent_place;
 mod console;

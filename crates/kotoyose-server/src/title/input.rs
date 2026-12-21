@@ -5,13 +5,14 @@
 //! 2. 伏せる。`redact` (既知の秘密・token の形・PEM・Bearer) と、`KEY=値` / JSON の形の規則。
 //! 3. 先頭 1,000 文字 (Unicode のスカラー値) に切る。切ったら `…` を付ける。
 //! 4. 本文中の閉じタグを無効にする (タグの偽装を防ぐ)。
-use kotoyose_runtime::redact::redact;
+use crate::oneshot::text::{clip, redact_text};
 use regex::Regex;
 use std::sync::LazyLock;
 
 /// 依頼と返答のそれぞれの最大文字数。
 pub(crate) const SECTION_CHARS: usize = 1000;
-const REDACTED: &str = "[REDACTED]";
+#[cfg(test)]
+use crate::oneshot::text::REDACTED;
 
 /// モデルへ渡す入力と、言語の検査に使う印。
 #[derive(Debug, PartialEq, Eq)]
@@ -40,56 +41,16 @@ pub(crate) fn build_input(prompt: &str, reply: &str, secrets: &[String]) -> Opti
 
 /// 伏せて前後の空白を落とす。長さはまだ切らない (切る前に伏せるので、秘密が切れ目で漏れない)。
 fn shape(text: &str, secrets: &[String]) -> String {
-    redact_assignments(&redact(text, secrets)).trim().to_owned()
+    redact_text(text, secrets)
 }
 
 fn limit(text: &str) -> String {
-    match text.char_indices().nth(SECTION_CHARS) {
-        Some((end, _)) => format!("{}…", &text[..end]),
-        None => text.to_owned(),
-    }
+    clip(text, SECTION_CHARS).0
 }
 
 fn escape_closing_tags(text: &str) -> String {
     text.replace("</first_user_message>", "<\\/first_user_message>")
         .replace("</first_assistant_reply>", "<\\/first_assistant_reply>")
-}
-
-/// 秘密を示すキーの語。
-const KEYWORD: &str = r"(?:password|passwd|secret|token|api[_-]?key)";
-/// キーの語の前後に付く識別子の文字 (`DB_PASSWORD`・`client_secret`・`access_token` など)。
-/// 日本語などは含めない (隣の語を巻き込まない)。
-const AROUND: &str = r"[A-Za-z0-9_.-]*";
-/// 引用符付きの値。値の中のエスケープされた引用符 (`\"`) を越えて最後まで取る。
-const DOUBLE_QUOTED: &str = r#""(?:[^"\\\n]|\\.)*""#;
-const SINGLE_QUOTED: &str = r"'(?:[^'\\\n]|\\.)*'";
-
-static JSON_ASSIGNMENT: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(&format!(
-        r#"(?i)"[^"\n]*{KEYWORD}[^"\n]*"\s*:\s*(?:{DOUBLE_QUOTED}|[^\s,}}\]"]+)"#
-    ))
-    .expect("json assignment pattern")
-});
-static QUOTED_ASSIGNMENT: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(&format!(
-        r#"(?i){AROUND}{KEYWORD}{AROUND}\s*[:=]\s*(?:{DOUBLE_QUOTED}|{SINGLE_QUOTED})"#
-    ))
-    .expect("quoted assignment pattern")
-});
-static BARE_ASSIGNMENT: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(&format!(
-        r#"(?i){AROUND}{KEYWORD}{AROUND}\s*[:=]\s*[^\s"']+"#
-    ))
-    .expect("bare assignment pattern")
-});
-
-/// `password=…` などの代入の形を伏せる。キーの語の前後に識別子の文字があってもよい
-/// (`DB_PASSWORD=…`・`"access_token": "…"`)。引用符付きの値を先に処理し、
-/// `password: "a b c"` の `"a` だけを伏せて残りを漏らさない。
-fn redact_assignments(text: &str) -> String {
-    let text = JSON_ASSIGNMENT.replace_all(text, REDACTED);
-    let text = QUOTED_ASSIGNMENT.replace_all(&text, REDACTED);
-    BARE_ASSIGNMENT.replace_all(&text, REDACTED).into_owned()
 }
 
 /// 添付と委譲の通知を、行頭の開きタグから対応する閉じタグだけの行まで、深さを数えて外す。

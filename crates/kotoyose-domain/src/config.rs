@@ -712,6 +712,7 @@ impl ConfigV2 {
         config.auto_wake_default()?;
         config.child_auto_connections()?;
         config.title_generation()?;
+        config.approval_judge()?;
         config.try_skill_limits()?;
         config.try_sources_github_token_secret()?;
         if config

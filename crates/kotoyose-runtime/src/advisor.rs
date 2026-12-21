@@ -221,7 +221,7 @@ impl<'a> ToolInput<'a> {
 
 /// 理由を、子へ返す message と記録に使える短い 1 行にする。制御文字は空白にし、書式文字 (Cf・行/段落の区切り) は
 /// 除く。空は `no reason given`。`REASON_MAX_CHARS` 文字へ切る。
-pub(crate) fn tidy_reason(reason: &str) -> String {
+pub fn tidy_reason(reason: &str) -> String {
     let text: String = reason
         .chars()
         .filter(|c| !crate::drivers::is_format_char(*c))

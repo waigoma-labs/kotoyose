@@ -22,13 +22,13 @@ struct Body {
     candidates: Option<Vec<TitleCandidate>>,
 }
 
-fn unprocessable(message: &str) -> AppError {
+pub(super) fn unprocessable(message: &str) -> AppError {
     AppError::new(StatusCode::UNPROCESSABLE_ENTITY, message)
 }
 
 /// 候補に選べない理由コード。適格さ (`oneshot_eligibility`) の後に、隔離が要るのに使えないことを見る。
 /// `bwrap` の有無は隔離が要る接続があるときだけ調べる。
-fn ineligible_code(
+pub(super) fn ineligible_code(
     connection: &kotoyose_domain::Connection,
     isolation_available: &mut Option<bool>,
 ) -> Option<&'static str> {
@@ -93,7 +93,10 @@ pub async fn get(
 
 /// 候補の接続が存在し、1 回呼び出しに使える種類かを確かめる (実行時は飛ばすだけ。422 にするのは PUT だけ)。
 /// 隔離の可否は環境による一時的なもので、設定の正否にしないので見ない。
-fn check_candidates(config: &ConfigV2, candidates: &[TitleCandidate]) -> Result<(), AppError> {
+pub(super) fn check_candidates(
+    config: &ConfigV2,
+    candidates: &[TitleCandidate],
+) -> Result<(), AppError> {
     for (index, candidate) in candidates.iter().enumerate() {
         let connection = config
             .connections
