@@ -461,6 +461,16 @@ fn is_terminal(event: &TurnEvent) -> bool {
     matches!(event, TurnEvent::Done { .. } | TurnEvent::Error { .. })
 }
 
+/// 利用者の回答を待っている承認または質問 1 件。
+pub(crate) struct AwaitingRequest {
+    pub question: bool,
+    pub turn_id: String,
+    pub conversation_key: String,
+    pub interaction_id: i64,
+    pub request_id: String,
+    pub title: String,
+}
+
 /// 回答待ちの承認要求と、それを持つターンの会話。
 pub(crate) struct AwaitedApproval {
     pub conversation_key: String,
@@ -692,6 +702,32 @@ impl TurnRegistry {
         turns
     }
 
+    /// 利用者の回答を待っている承認・質問を、始まった順に返す (親のターンだけ。委譲の子の承認は親のターンに映る)。
+    /// 質問は `questions` を持つ要求で、それ以外は承認。
+    pub(crate) fn awaiting(&self, owner: &str) -> Vec<AwaitingRequest> {
+        self.list(owner)
+            .into_iter()
+            .filter(|turn| matches!(turn.status, Status::AwaitingApproval))
+            .flat_map(|turn| {
+                let (turn_id, conversation_key, interaction_id) =
+                    (turn.turn_id, turn.conversation_key, turn.interaction_id);
+                turn.pending_approvals
+                    .into_iter()
+                    .map(move |pending| AwaitingRequest {
+                        question: pending
+                            .questions
+                            .as_ref()
+                            .is_some_and(|questions| !questions.is_empty()),
+                        turn_id: turn_id.clone(),
+                        conversation_key: conversation_key.clone(),
+                        interaction_id,
+                        request_id: pending.request_id,
+                        title: pending.title,
+                    })
+            })
+            .collect()
+    }
+
     /// 指定の会話で実行中の親ターンを返す。
     pub(crate) fn live_parent(&self, owner: &str, key: &str) -> Option<Arc<LiveTurn>> {
         self.turns
@@ -792,7 +828,7 @@ pub(crate) const CANCELLED_CODE: &str = "cancelled";
 pub(crate) fn cancelled_event() -> TurnEvent {
     TurnEvent::Error {
         code: CANCELLED_CODE.into(),
-        message: "turn cancelled".into(),
+        message: kotoyose_storage::CANCELLED_REASON.into(),
         retryable: false,
     }
 }

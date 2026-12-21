@@ -24,7 +24,7 @@ use std::{
 };
 #[path = "session_completion.rs"]
 mod session_completion;
-pub use session_completion::{RESTART_REASON, RuntimeCompletion};
+pub use session_completion::{CANCELLED_REASON, RESTART_REASON, RuntimeCompletion};
 #[path = "session_groups.rs"]
 mod session_groups;
 #[path = "session_list.rs"]
@@ -52,10 +52,13 @@ pub use session_auto_titles::{AutoTitle, AutoTitleStatus};
 mod session_delete;
 #[path = "session_queue.rs"]
 mod session_queue;
+#[path = "session_reads.rs"]
+mod session_reads;
 pub use session_queue::{
     EnqueueOutcome, QueueHold, QueueLimits, QueueSnapshot, QueuedMessage, TakeOutcome,
     UpdateOutcome,
 };
+pub use session_reads::{UNREAD_RECENT_TURNS, UnreadConversation};
 #[path = "session_settings.rs"]
 mod session_settings;
 pub use session_settings::{RecentFolder, SessionSettings, SessionSettingsPatch};
@@ -215,6 +218,10 @@ struct Memory {
     /// 会話ごとの追加メッセージのキューと保留 (PostgreSQL の `session_queued_messages` / `session_queue_state`)。
     queue: BTreeMap<String, session_queue::MemoryQueue>,
     next_queue_id: i64,
+    /// 会話ごとの既読の位置 `(持ち主, 会話キー)` (PostgreSQL の `session_reads`)。
+    reads: BTreeMap<(String, String), i64>,
+    /// 持ち主ごとの未読の基準 (PostgreSQL の `session_read_baselines`)。
+    read_baselines: BTreeMap<String, i64>,
     sessions: BTreeMap<String, SessionRecord>,
     events: BTreeMap<(i64, i32), InteractionEventRow>,
     next_id: i64,

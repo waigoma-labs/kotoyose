@@ -6,6 +6,9 @@ use kotoyose_domain::{turn_metrics::TurnMetrics, turn_summary::TurnSummary};
 
 /// 再起動時に未終了の interaction へ記録する理由。
 pub const RESTART_REASON: &str = "server restarted during turn";
+/// 利用者が止めた turn の `error_message`。`status` は `failed` で残り、未読には数えない
+/// (再起動で打ち切られた `RESTART_REASON` は、対応が要るので数える)。
+pub const CANCELLED_REASON: &str = "turn cancelled";
 
 #[derive(Clone, Copy)]
 enum FailureScope {

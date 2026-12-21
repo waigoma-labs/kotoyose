@@ -289,3 +289,29 @@ CREATE INDEX IF NOT EXISTS idx_interactions_session_list
     INCLUDE (provider, runtime_session_id, claude_session_id, model, api_key_name, source,
              tokens_in, tokens_out, is_subagent, import_by_tool)
     WHERE deleted_at IS NULL AND conversation_key IS NOT NULL;
+
+-- 会話ごとの既読の位置。持ち主 (owner) ごとに、最後に見た interactions.id を持つ。位置は戻さない (GREATEST)。
+-- 位置より大きい id の完了・失敗した turn があれば、その会話は未読。
+CREATE TABLE IF NOT EXISTS kotoyose.session_reads (
+    owner text NOT NULL,
+    conversation_key text NOT NULL,
+    seen_interaction_id bigint NOT NULL,
+    seen_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (owner, conversation_key)
+);
+-- 未読の導入時の基準。持ち主ごとに 1 行で、これ以前の id の turn は既読として数える (導入前の履歴が全部未読になるのを避ける)。
+-- 管理者 (`admin`) の分は、この移行の時点の max(interactions.id) をここで固定する。
+-- ほかの持ち主は、最初に未読を数えるときか既読を付けるときに、その時点の max(id) で作る。
+CREATE TABLE IF NOT EXISTS kotoyose.session_read_baselines (
+    owner text PRIMARY KEY,
+    interaction_id bigint NOT NULL,
+    created_at timestamptz NOT NULL DEFAULT now()
+);
+INSERT INTO kotoyose.session_read_baselines (owner, interaction_id)
+SELECT 'admin', COALESCE(MAX(id), 0) FROM kotoyose.interactions
+ON CONFLICT (owner) DO NOTHING;
+-- 未読の数え上げ用。持ち主 (api_key_name) ごとに新しい id から読む。取り込みの行 (api_key_name が NULL) は入れない。
+CREATE INDEX IF NOT EXISTS idx_interactions_unread
+    ON kotoyose.interactions (api_key_name, id)
+    WHERE deleted_at IS NULL AND conversation_key IS NOT NULL AND api_key_name IS NOT NULL
+      AND status IN ('completed', 'failed') AND NOT is_subagent;
