@@ -846,6 +846,53 @@ Host の alias 設定だけで子機ポリシーは拡張できません。
 自動更新には `app-update/1` を使います。
 会話収集は子機の `session_import_sources` の明示許可が必要で、送信前に secret と思考内容を除去します。Cursor エディタの会話は、`cursor` とは別に `cursor-editor` (または `all`) を許可したときだけ収集します。
 
+### 接続の自動作成
+
+Child の Providers で `Run turns here` を入れると、Host がその CLI の接続を自動で作ります。Host の設定を手で書く必要はありません。
+作る接続は `on: child:<名前>` の subscription 接続で、名前は `<prefix>-child-<名前>` です (例: `claude-child-win`)。prefix は Claude が `claude`、Codex が `codex`、Antigravity が `agy`、Cursor が `cursor`、Grok が `grok` です。同じ名前があれば `-2` のように番号を付けます。
+
+- 作るのは、Child がその CLI を報告していて、同じ Child・同じ driver・同じ provider の接続がまだ無いときです。Host に同じ provider の subscription 接続があれば、`data_policy` と `show_quota` をそこから写します。無ければ既定の `no_training` になります。
+- Child の place がまだ無く、Child に workspace があれば、同じ名前の place も作ります。
+- 自動作成は Child が Host に接続したときに行います。ON / OFF は Settings › General の `Child connections` で切り替えます (既定は ON)。OFF の間は作りません。ON にすると、接続中の Child にすぐ適用されます。
+- 手で消した接続は、`Recreate` を押すまで作り直しません。手で編集した接続は、自動で書き換えも消しもしません。
+- Child から CLI が 2 回続けて報告されなかったときだけ、手で編集していない自動作成の接続を外します。alias や pool から参照されている接続は残し、理由を `Auto setup` に出します。
+- Machines › Children で Child を開くと、`Auto setup` に自動で作った接続と place、残した理由、手で消したものが出ます。`Recreate` は、手で消したものを戻すボタンです (自動作成が ON で、Child が失効していないときだけ出ます)。
+
+### モデル一覧 (Child アプリの更新が必要)
+
+Host は Child の CLI から、Host と同じ方法でモデル一覧を取ります。Child が接続したときに取得し、Providers の接続の詳細にある `Check now` で取り直せます。Child が切れても、取得済みの一覧は残ります。
+
+接続の `Model list` の行には、結果が次のように出ます。
+
+- 取得できたとき: `3 models, fetched …`
+- CLI を起動できなかったとき: `failed: CLI could not be started`
+- 時間切れ・失敗・空の一覧だったとき: `failed: CLI did not report its models`
+- Child のポリシーでその CLI が無効なとき: `not queried: disabled by the Child's policy`
+- Child が接続していないとき: `not queried: Child offline`
+- Child アプリが古く、一覧に対応していないとき: `not queried: Child app does not list models`
+
+失敗や未取得のときも、前回の一覧があれば件数と時刻を `last list` として後ろに付けます。
+
+### Host の MCP を Child の turn で使う (Child アプリの更新が必要)
+
+Host に登録した HTTP MCP は、Child に登録し直さなくても、その Child の turn で使えます。MCP は Host の機械で動き、秘密の値は Host から出ません。
+対象は HTTP MCP だけです。stdio と旧 SSE の MCP は中継できず、その alias を使う turn はエラーになります。
+
+- 使うには、Child の `MCP servers` 画面で MCP ごとに `Approve this version` を押します。承認した MCP には `Runs on the host` と表示されます。取り消すには `Revoke approval` を押します。
+- 承認をまとめて済ませるなら、Settings › Connection の `Approve host MCPs automatically` をオンにします。enroll 画面の `Approve host MCPs automatically` のチェックでも同じ設定を選べます。
+- 自動許可は、オンにしたときの Host にだけ効きます。別の Host に登録し直すと、表示は OFF に戻ります。
+- 承認の取り消しは、次の turn から効きます。
+- MCP の名前、接続先のスキーム・ホスト・ポート、ヘッダーの名前が変わると、承認し直しが要ります。パスやヘッダーの値だけの変更では要りません。
+- Child の機械の中で動く MCP (UE など) は、今までどおり `child:<名前>` で Child に登録します。同じ名前の MCP が Child にもあれば、Child のものを使い、Host のものは使いません (警告が出ます)。
+- turn の接続の `data_policy` が `no_training` のときだけ中継します。`training_allowed` と `unknown` の接続では、その MCP は使われません。
+- 読み取り専用の ACP の turn では、Host の MCP を外します (警告が出ます)。
+- 承認していない MCP は、警告を 1 行出して外し、turn は続きます。警告は Console の Chat の `Activity` に出ます。
+
+**注意**
+
+- MCP を承認すると、その MCP の全ツールが使えます (`All tools`)。
+- turn の間は、その Child の機械で動くプログラムが Child のループバックの中継の口に届けば、CLI の確認なしで承認した MCP を呼べます (委譲の中継と同じ前提です)。信頼できる機械だけで自動許可を使ってください。
+
 ### Child の更新を配る
 
 Host は起動後に裏で、自分と同じバージョンの Child パッケージを GitHub Release (既定は `waigoma/kotoyose`) から取り込み、Child へ配る場所 (`KOTOYOSE_CHILD_UPDATES_DIR`、既定は `~/.local/share/kotoyose/child-updates/<platform>/current`) に公開します。手で公開する手順は要りません。
