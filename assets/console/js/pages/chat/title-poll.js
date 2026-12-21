@@ -43,9 +43,11 @@ export function titleTurnOfRecord(record) {
 /**
  * True when `completedTurn` is the first eligible turn of the conversation and no manual title exists.
  * `turns` may or may not already contain `completedTurn`; it is never counted against itself.
+ * `olderNotLoaded`: turns before `turns` exist but are not loaded, so this cannot be told to be the first one
+ * (a title that is still due shows as `auto_title_state: "pending"` when the conversation is read).
  */
-export function isFirstTitleTurn(turns, completedTurn, customTitle) {
-  if (customTitle || !isTitleTurn(completedTurn)) return false;
+export function isFirstTitleTurn(turns, completedTurn, customTitle, { olderNotLoaded = false } = {}) {
+  if (customTitle || olderNotLoaded || !isTitleTurn(completedTurn)) return false;
   return !(turns ?? []).some((turn) => !isSameTurn(turn, completedTurn) && isTitleTurn(turn));
 }
 
@@ -95,8 +97,9 @@ export function createTitlePoll(chat, { fetchDetail = api.sessionDetail.bind(api
     const customAtRequest = chat.sessionCustomTitle;
     let detail = null;
     try {
+      // Only the title is read: one turn is enough.
       detail = await fetchDetail(run.key, {
-        provider: chat.sourceProvider, runtimeSessionId: chat.sourceRuntimeSessionId,
+        provider: chat.sourceProvider, runtimeSessionId: chat.sourceRuntimeSessionId, limit: 1,
       });
     } catch {
       detail = null;

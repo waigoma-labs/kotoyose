@@ -6,6 +6,7 @@ import { el } from "../../core/dom.js";
 import { count } from "../../core/format.js";
 import { changesSignature, collectChanges } from "./changes-model.js";
 import { splitDisplayPath } from "./tool-event.js";
+import { OLDER_NOT_LOADED } from "./history-paging.js";
 
 const EMPTY_TEXT = "No file changes in this chat yet.";
 
@@ -20,12 +21,15 @@ export function mountChangesPanel() {
   const totalStats = el("span", { class: "chat-change-stats mono" });
   const total = el("div", { class: "chat-changes-total" }, totalLabel, totalStats);
   const list = el("ul", { class: "chat-changes-list" });
+  // Changes are read from the turns loaded: older ones that are not leave this note.
+  const olderNote = el("p", { class: "hint chat-changes-older" }, OLDER_NOT_LOADED);
   // One entry per path, kept across updates: the rows and the diffs drawn under them are reused, so a live turn does not
   // redraw an open patch or take the focus off the row being read.
   const items = new Map();
   const expanded = new Set();
   let changes = { files: [], additions: 0, deletions: 0 };
   let signature = null;
+  let olderNotLoaded = false;
 
   const setStats = (target, totals) => target.replaceChildren(
     ...statParts(totals).map((part) => el("span", { class: `is-${part.tone}` }, part.text)));
@@ -80,7 +84,7 @@ export function mountChangesPanel() {
     const files = changes.files.length;
     if (files === 0) {
       items.clear();
-      node.replaceChildren(emptyNote);
+      node.replaceChildren(...(olderNotLoaded ? [olderNote] : []), emptyNote);
       return;
     }
     totalLabel.textContent = `${count(files)} ${files === 1 ? "file" : "files"} changed`;
@@ -95,7 +99,7 @@ export function mountChangesPanel() {
     // Moving a focused node drops its focus, so the row that had it is focused again by its path.
     const focused = [...items.values()].find((item) => item.row === document.activeElement);
     list.replaceChildren(...ordered);
-    node.replaceChildren(total, list);
+    node.replaceChildren(...(olderNotLoaded ? [olderNote] : []), total, list);
     focused?.row.focus({ preventScroll: true });
   }
 
@@ -103,11 +107,15 @@ export function mountChangesPanel() {
 
   return {
     node,
-    /** `turnSummaries` as the session metrics give them; redraws only when the file list actually changed. */
-    update(turnSummaries) {
+    /**
+     * `turnSummaries` as the session metrics give them; redraws only when the file list (or the older-turns note)
+     * actually changed.
+     */
+    update(turnSummaries, { olderNotLoaded: older = false } = {}) {
       const next = collectChanges(turnSummaries);
-      const nextSignature = changesSignature(next);
+      const nextSignature = `${older}|${changesSignature(next)}`;
       if (nextSignature === signature) return;
+      olderNotLoaded = older;
       changes = next;
       signature = nextSignature;
       for (const path of [...expanded]) if (!next.files.some((file) => file.path === path)) expanded.delete(path);
@@ -118,6 +126,7 @@ export function mountChangesPanel() {
       items.clear();
       changes = { files: [], additions: 0, deletions: 0 };
       signature = null;
+      olderNotLoaded = false;
       render();
     },
     summary() {

@@ -187,3 +187,27 @@ test("sidebar live status belongs to the newest row for each conversation", () =
   assert.equal(statuses.get(other), "awaiting_approval");
   assert.equal(statuses.get(older), undefined);
 });
+
+test("setTurns replaces the server totals with the turns; reset forgets them; a live turn is added once", () => {
+  const live = { interactionId: 11, status: "running", usage: { prompt_tokens: 4, completion_tokens: 1 }, eventLog: [] };
+  const store = createSessionEventsStore({ fetchEvents: async () => ({ items: [] }), getLiveTurn: () => live });
+  const stored = (id) => ({
+    id, status: "completed", in_totals: true,
+    turn_summary: { v: 1, steps: 1, usage: { prompt_tokens: 10, completion_tokens: 5 }, context_breakdown: null },
+  });
+  const totals = (turns) => ({ turns, steps: turns, total_tokens: 15 * turns, cache_prompt_sum: 0, cache_read_sum: null, cache_write_sum: 0 });
+  store.setTurns([stored(9), stored(10)], { totals: totals(10) });
+  let metrics = store.getMetrics("chat:c");
+  assert.equal(metrics.turnCount, 11, "10 from the server + the live turn");
+  assert.equal(metrics.totalTokens, 150 + 5);
+  // Read again: the totals are replaced whole, the live turn is still counted once.
+  store.setTurns([stored(9), stored(10)], { totals: totals(12) });
+  metrics = store.getMetrics("chat:c");
+  assert.equal(metrics.turnCount, 13);
+  // Turns set without totals keep the last ones.
+  store.setTurns([stored(10)]);
+  assert.equal(store.getMetrics("chat:c").turnCount, 13);
+  store.reset();
+  store.setTurns([stored(1)]);
+  assert.equal(store.getMetrics("chat:c").turnCount, 2, "no totals: every turn is counted");
+});

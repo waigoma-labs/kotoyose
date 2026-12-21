@@ -1,5 +1,6 @@
 import { confirmDialog } from "../../components/confirm.js";
 import { el } from "../../core/dom.js";
+import { errorLine } from "../../components/states.js";
 import { turnStore } from "./turn-store.js";
 import { replaceChatHash } from "./helpers.js";
 import { canRewind, forkBlocker, forkDraft, rewindDraft, REWIND_CONFIRM_FILES, REWIND_CONFIRM_FORK, REWIND_CONFIRM_TITLE, REWIND_LABEL } from "./rewind-model.js";
@@ -55,8 +56,50 @@ export function startDraftConversation(chat, draft) {
   chat.textarea.focus();
 }
 
-/** Forks the open conversation: a new conversation that keeps its finished turns. Returns false when it cannot be forked. */
-export function forkConversation(chat) {
+// The rewind buttons on screen. While the older turns are read for one of them, none can be pressed.
+const rewindButtons = new WeakMap();
+
+function setRewindButtonsDisabled(chat, disabled) {
+  for (const button of rewindButtons.get(chat) ?? []) {
+    if (!button.isConnected) rewindButtons.get(chat).delete(button);
+    else button.disabled = disabled;
+  }
+}
+
+/**
+ * Rewind and Fork keep every turn before their cut, so the turns not loaded yet are read first (the screen shows only
+ * the newest page). True when all are loaded; otherwise the reason is shown (unless the conversation is gone) and
+ * nothing is done. The rewind buttons wait (disabled) meanwhile.
+ */
+async function loadEveryTurn(chat) {
+  if (!chat.history?.hasOlder()) return true;
+  const source = chat.conversationKey;
+  chat.loadingEveryTurn = true;
+  setRewindButtonsDisabled(chat, true);
+  let result;
+  try {
+    result = await chat.history.loadAllOlder();
+  } finally {
+    chat.loadingEveryTurn = false;
+    setRewindButtonsDisabled(chat, false);
+  }
+  if (chat.isAlive() && chat.conversationKey !== source) return false;
+  if (!result.ok && chat.isAlive()) {
+    chat.errorArea.replaceChildren(errorLine(`Could not load the older turns, so nothing was changed: ${result.reason}.`));
+  }
+  return result.ok && chat.isAlive();
+}
+
+/**
+ * Forks the open conversation: a new conversation that keeps its finished turns.
+ * Resolves true once forked, false when it cannot be forked right now, null when reading the older turns failed (the
+ * reason is in the page's error area already), and undefined when a read for Fork or Rewind is under way (ignored).
+ */
+export async function forkConversation(chat) {
+  if (chat.loadingEveryTurn) return undefined;
+  if (forkBlocker({ turns: chat.turns, running: chat.isStreaming() })) return false;
+  const source = chat.conversationKey;
+  if (!await loadEveryTurn(chat)) return chat.isAlive() && chat.conversationKey === source ? null : undefined;
   if (forkBlocker({ turns: chat.turns, running: chat.isStreaming() })) return false;
   const draft = forkDraft({
     source: chat.conversationKey, provider: chat.sourceProvider, runtime: chat.sourceRuntimeSessionId,
@@ -79,13 +122,19 @@ export function rewindButton(chat, turn) {
     title: REWIND_LABEL,
   }, "↺");
   button.hidden = !canRewind(turn, options());
+  if (!rewindButtons.has(chat)) rewindButtons.set(chat, new Set());
+  rewindButtons.get(chat).add(button);
+  button.disabled = Boolean(chat.loadingEveryTurn);
   button.addEventListener("click", async () => {
-    if (!canRewind(turn, options())) return;
+    if (!canRewind(turn, options()) || chat.loadingEveryTurn) return;
+    if (!await loadEveryTurn(chat)) return;
+    if (!chat.isAlive() || chat.conversationKey !== source || !canRewind(turn, options())) return;
     const draft = rewindDraft({
       source, provider: chat.sourceProvider, runtime: chat.sourceRuntimeSessionId,
       turns: chat.turns, inherited: chat.rewindContext,
     }, turn);
     if (!draft) return;
+    // Cancelled: the turns read for it stay without their events; each bubble reads its own when it comes near.
     if (!await confirmDialog(rewindConfirmOptions(draft.attachmentsMissing))) return;
     if (!chat.isAlive() || chat.conversationKey !== source || !canRewind(turn, options())) return;
     startDraftConversation(chat, draft);

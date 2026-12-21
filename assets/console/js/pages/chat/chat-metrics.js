@@ -154,13 +154,32 @@ export function resolveTurnEvents(turn, eventsByTurnId = null) {
   return resolveTurnEventsEntry(turn, eventsByTurnId).events;
 }
 
-/** Extract normalized metrics, usage, context breakdown, and step count for a single turn. */
+/** The server's per-turn summary (`turn_summary`: steps, usage, context_breakdown) of a stored turn, or null. */
+function serverTurnSummary(turn) {
+  const summary = turn?.turn_summary;
+  return summary && typeof summary === "object" ? summary : null;
+}
+
+/**
+ * Extract normalized metrics, usage, context breakdown, and step count for a single turn.
+ * A stored turn carries the server's `turn_summary`, so its steps, usage and breakdown are known without its events;
+ * events, when present, are counted as before (they give the same numbers).
+ */
 export function extractTurnSummary(turn, rawEvents = null, { eventsKnown = true } = {}) {
   const rec = turn?._turnRecord || null;
   const events = Array.isArray(rawEvents) ? rawEvents : resolveTurnEvents(turn);
+  const serverSummary = serverTurnSummary(turn);
+  const serverSteps = finiteNumber(serverSummary?.steps);
 
-  let usage = usageFromTurnFields(turn);
-  let contextBreakdown = rec?.contextBreakdown
+  // The server's summary already merged row, metadata and events in its own order: its usage is taken as it is (a live
+  // update on the turn may still come on top), never overwritten by the row's token columns.
+  let usage = serverSummary?.usage
+    ? (turn.usage && typeof turn.usage === "object"
+      ? mergeUsage(mergeUsage(null, serverSummary.usage), turn.usage)
+      : mergeUsage(null, serverSummary.usage))
+    : usageFromTurnFields(turn);
+  let contextBreakdown = serverSummary?.context_breakdown
+    || rec?.contextBreakdown
     || turn?.context_breakdown
     || turn?.metadata?.context_breakdown
     || turn?.contextBreakdown
@@ -182,6 +201,8 @@ export function extractTurnSummary(turn, rawEvents = null, { eventsKnown = true 
   if (rec?.usage) {
     usage = mergeUsage(usage, rec.usage);
   }
+  // Without events to count, the server's number stands (a turn with neither stays unknown, never 0).
+  if (serverSteps !== null && events.length === 0) stepCount = serverSteps;
 
   const startedAt = toEpochMs(rec?.startedAt ?? turn?.startedAt ?? turn?.started_at ?? turn?.received_at);
   const firstTokenAt = toEpochMs(rec?.firstTokenAt ?? turn?.firstTokenAt ?? turn?.first_token_at);
@@ -203,7 +224,7 @@ export function extractTurnSummary(turn, rawEvents = null, { eventsKnown = true 
     usage,
     contextBreakdown,
     stepCount,
-    eventsKnown: Boolean(eventsKnown),
+    eventsKnown: Boolean(eventsKnown) || serverSteps !== null,
     events,
   };
 }
@@ -301,6 +322,7 @@ function getMemoizedTurnSummary(turn, eventsByTurnId, memo) {
       && cached.version === version
       && cached.usageRef === turn.usage
       && cached.breakdownRef === turn.context_breakdown
+      && cached.summaryRef === turn.turn_summary
     ) {
       return cached.summary;
     }
@@ -316,37 +338,62 @@ function getMemoizedTurnSummary(turn, eventsByTurnId, memo) {
       version,
       usageRef: turn.usage,
       breakdownRef: turn.context_breakdown,
+      summaryRef: turn.turn_summary,
       summary,
     });
   }
   return summary;
 }
 
+/** The server's `totals` as numbers, or null when the detail did not carry them (then every turn is counted here). */
+function normalizeServerTotals(totals) {
+  if (!totals || typeof totals !== "object") return null;
+  return {
+    turns: finiteNumber(totals.turns) ?? 0,
+    steps: finiteNumber(totals.steps),
+    totalTokens: finiteNumber(totals.total_tokens),
+    cachePromptSum: finiteNumber(totals.cache_prompt_sum) ?? 0,
+    cacheReadSum: finiteNumber(totals.cache_read_sum),
+    cacheWriteSum: finiteNumber(totals.cache_write_sum) ?? 0,
+  };
+}
+
 /**
  * Compute all session-level metrics (for the Status bar, Context tab, and Trajectory headers).
+ *
+ * `totals` is the server's sum over the finished turns of the conversation (loaded or not). Each turn that says
+ * `in_totals: true` is already inside it, so only the other turns (running, just finished, the live one) are added on
+ * top: a turn is never counted twice. Without `totals` every turn given is counted.
  */
-export function computeSessionMetrics(turns = [], eventsByTurnId = null, { memo = null } = {}) {
+export function computeSessionMetrics(turns = [], eventsByTurnId = null, { memo = null, totals = null } = {}) {
   const list = Array.isArray(turns) ? turns : [];
   const turnSummaries = list.map((turn) => getMemoizedTurnSummary(turn, eventsByTurnId, memo));
+  const base = normalizeServerTotals(totals);
 
-  let stepCountSum = 0;
-  let allStepsKnown = true;
-  let totalTokensSum = 0;
-  let hasAnyTokens = false;
-  let promptSum = 0;
-  let cacheReadSum = null;
-  let cacheWriteSum = 0;
+  let turnCountSum = base ? base.turns : 0;
+  let stepCountSum = base ? (base.steps ?? 0) : 0;
+  let allStepsKnown = base ? base.steps !== null : true;
+  let totalTokensSum = base?.totalTokens ?? 0;
+  let hasAnyTokens = base ? base.totalTokens !== null : false;
+  let promptSum = base ? base.cachePromptSum : 0;
+  let cacheReadSum = base ? base.cacheReadSum : null;
+  let cacheWriteSum = base ? base.cacheWriteSum : 0;
   let latestUsage = null;
   let latestBreakdown = null;
 
-  for (const summary of turnSummaries) {
-    if (!summary.eventsKnown) allStepsKnown = false;
-    stepCountSum += summary.stepCount;
+  turnSummaries.forEach((summary, index) => {
+    const counted = !(base && list[index]?.in_totals === true);
+    if (counted) {
+      turnCountSum += 1;
+      if (!summary.eventsKnown) allStepsKnown = false;
+      stepCountSum += summary.stepCount;
+    }
     if (summary.contextBreakdown) latestBreakdown = summary.contextBreakdown;
 
     const u = summary.usage;
-    if (!u) continue;
+    if (!u) return;
     latestUsage = u;
+    if (!counted) return;
 
     const prompt = finiteNumber(u.prompt_tokens);
     const c = finiteNumber(u.completion_tokens);
@@ -362,7 +409,7 @@ export function computeSessionMetrics(turns = [], eventsByTurnId = null, { memo 
       cacheWriteSum += cw ?? 0;
       cacheReadSum = (cacheReadSum ?? 0) + cr;
     }
-  }
+  });
 
   const lastTurn = turnSummaries.length > 0 ? turnSummaries[turnSummaries.length - 1] : null;
   const serverMetrics = lastTurn?.metrics;
@@ -384,7 +431,7 @@ export function computeSessionMetrics(turns = [], eventsByTurnId = null, { memo 
   const breakdown = computeContextBreakdown(context.tokens, latestBreakdown);
 
   return {
-    turnCount: turnSummaries.length,
+    turnCount: turnCountSum,
     stepsKnown: allStepsKnown,
     stepCount: allStepsKnown ? stepCountSum : null,
     totalTokens: hasAnyTokens ? totalTokensSum : null,
