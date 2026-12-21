@@ -193,6 +193,12 @@ async fn upstream_handler(
                 .to_string(),
             ))
             .unwrap(),
+        // 上限ちょうど (1024 バイト) の session id。要求側でも同じ長さまで通る。
+        "/session-1k" => Response::builder()
+            .header("content-type", "application/json")
+            .header("mcp-session-id", format!("eyJ{}", "a".repeat(MAX_RESULT_HEADER_VALUE - 3)))
+            .body(Body::from(json!({"jsonrpc":"2.0","id":id,"result":{}}).to_string()))
+            .unwrap(),
         "/long-session" => Response::builder()
             .header("content-type", "application/json")
             .header("mcp-session-id", "s".repeat(MAX_RESULT_HEADER_VALUE + 1))
@@ -945,7 +951,7 @@ async fn configured_headers_always_win_over_the_childs_and_long_values_are_dropp
         METHOD_POST,
         &headers(&[
             ("last-event-id", "7"),
-            ("mcp-session-id", &"s".repeat(MAX_REQUEST_HEADER_VALUE + 1)),
+            ("mcp-session-id", &"s".repeat(MAX_RESULT_HEADER_VALUE + 1)),
             (
                 "mcp-protocol-version",
                 &"v".repeat(MAX_REQUEST_HEADER_VALUE),
@@ -962,6 +968,28 @@ async fn configured_headers_always_win_over_the_childs_and_long_values_are_dropp
         seen.headers["mcp-protocol-version"].len(),
         MAX_REQUEST_HEADER_VALUE
     );
+    // mcp-session-id だけは 1024 バイトまで通し、ほかは 256 バイトを超えたら捨てる。
+    forward(
+        &target,
+        1,
+        METHOD_POST,
+        &headers(&[
+            ("mcp-session-id", &"s".repeat(MAX_RESULT_HEADER_VALUE)),
+            (
+                "mcp-protocol-version",
+                &"v".repeat(MAX_REQUEST_HEADER_VALUE + 1),
+            ),
+        ]),
+        call_body(list()),
+        Limits::default(),
+    )
+    .await;
+    let seen = upstream.seen.lock().unwrap()[2].clone();
+    assert_eq!(
+        seen.headers["mcp-session-id"].len(),
+        MAX_RESULT_HEADER_VALUE
+    );
+    assert!(!seen.headers.contains_key("mcp-protocol-version"));
     assert!(!REQUEST_HEADERS.contains(&"last-event-id"));
 }
 
@@ -1294,4 +1322,41 @@ async fn only_the_mcps_explicit_secrets_are_redacted_not_token_lookalikes() {
     assert_eq!(body["result"]["echo"], "[REDACTED]");
     // 上限までの長さの mcp-session-id (JWT 形式など) は落とさない。
     assert_eq!(result.headers["mcp-session-id"].len(), 603);
+}
+
+#[tokio::test]
+async fn a_session_id_of_the_maximum_length_makes_the_round_trip() {
+    let (base, upstream) = spawn_upstream().await;
+    let first = post(
+        &base,
+        "/session-1k",
+        &[],
+        json!({"jsonrpc":"2.0","id":1,"method":"initialize"}),
+    )
+    .await;
+    assert_eq!(first.status, 200, "{}", text(&first));
+    let session = first.headers["mcp-session-id"].clone();
+    assert_eq!(session.len(), MAX_RESULT_HEADER_VALUE);
+    // Child はこの session id を次の要求に付けて返す。Host は 256 バイトで切らず、上流へ渡す。
+    let second = post(
+        &base,
+        "/session-1k",
+        &[("mcp-session-id", session.as_str())],
+        json!({"jsonrpc":"2.0","id":2,"method":"tools/list"}),
+    )
+    .await;
+    assert_eq!(second.status, 200, "{}", text(&second));
+    let seen = upstream.seen.lock().unwrap();
+    assert!(!seen[0].headers.contains_key("mcp-session-id"));
+    assert_eq!(seen[1].headers["mcp-session-id"], session);
+}
+
+#[test]
+fn the_token_the_host_makes_fits_the_limit_the_child_enforces() {
+    let token = new_token();
+    assert!(token.starts_with(HOST_MCP_TOKEN_PREFIX));
+    assert!(token.len() <= MAX_HOST_MCP_TOKEN_BYTES, "{}", token.len());
+    // Child は `Authorization` に載せられる ASCII の可視文字だけを受け付ける。
+    assert!(token.bytes().all(|b| b.is_ascii_graphic()));
+    assert_ne!(token, new_token());
 }

@@ -7,10 +7,11 @@
 //! 一覧には URL のスキーム・ホスト (と既定でないポート) とヘッダーの名前だけを載せる。
 //! パス・クエリ・ユーザー情報・ヘッダーの値・秘密の参照は出さない。
 use crate::child_hub::ChildHub;
-use kotoyose_domain::{ConfigV2, McpServer};
+use kotoyose_domain::{ConfigV2, McpServer, delegation::RESERVED_MCP, valid_slug};
 use kotoyose_protocol::{
     Frame, HOST_MCP_CATALOG, HOST_MCP_RELAY_FEATURE, HostMcpCatalog, HostMcpOffer,
-    MAX_HOST_MCP_OFFERS,
+    MAX_HOST_MCP_HEADER_NAME_BYTES, MAX_HOST_MCP_HEADER_NAMES, MAX_HOST_MCP_NAME_BYTES,
+    MAX_HOST_MCP_OFFERS, MAX_HOST_MCP_ORIGIN_BYTES, encode_frame,
 };
 use sha2::{Digest, Sha256};
 use std::{
@@ -45,29 +46,58 @@ pub(crate) fn version(name: &str, origin: &str, header_names: &[String]) -> Stri
     hex::encode(Sha256::digest(body))
 }
 
-/// `config.mcps` の `McpServer::Http` だけを、名前順に `MAX_HOST_MCP_OFFERS` 件まで一覧にする。
+/// Child が受け付ける名前か。`/host-mcp/<name>` の経路に使える slug で、長さの上限内、予約名ではない。
+fn name_fits(name: &str) -> bool {
+    name.len() <= MAX_HOST_MCP_NAME_BYTES && valid_slug(name) && name != RESERVED_MCP
+}
+
+/// Child が受け付ける origin とヘッダー名か (件数と長さの上限、制御文字なし)。
+/// 超えるものを送ると Child がその 1 件を捨てるので、Host も最初から送らない。
+fn fields_fit(origin: &str, header_names: &[String]) -> bool {
+    origin.len() <= MAX_HOST_MCP_ORIGIN_BYTES
+        && !origin.chars().any(char::is_control)
+        && header_names.len() <= MAX_HOST_MCP_HEADER_NAMES
+        && header_names.iter().all(|name| {
+            !name.is_empty()
+                && name.len() <= MAX_HOST_MCP_HEADER_NAME_BYTES
+                && !name.chars().any(char::is_control)
+        })
+}
+
+/// 1 つの MCP を一覧の 1 件にする。HTTP MCP で、origin が取れ、名前・origin・ヘッダー名が Child の上限に
+/// 収まるときだけ `Some`。`None` の MCP は Child に offer されないので、中継もできない。
+pub(crate) fn offer(name: &str, server: &McpServer) -> Option<HostMcpOffer> {
+    let McpServer::Http { url, headers } = server else {
+        return None;
+    };
+    if !name_fits(name) {
+        return None;
+    }
+    let origin = origin(url)?;
+    // BTreeMap なので名前順。
+    let header_names: Vec<String> = headers.keys().cloned().collect();
+    if !fields_fit(&origin, &header_names) {
+        return None;
+    }
+    Some(HostMcpOffer {
+        version: version(name, &origin, &header_names),
+        name: name.to_owned(),
+        // MCP の定義に説明は無い。Child の画面は origin とヘッダー名で確かめる。
+        description: String::new(),
+        origin,
+        header_names,
+        tools: Vec::new(),
+        all_tools: true,
+    })
+}
+
+/// `config.mcps` の `McpServer::Http` のうち Child の上限に収まるものだけを、名前順に
+/// `MAX_HOST_MCP_OFFERS` 件まで一覧にする。
 pub(crate) fn offers(config: &ConfigV2) -> Vec<HostMcpOffer> {
     config
         .mcps
         .iter()
-        .filter_map(|(name, server)| {
-            let McpServer::Http { url, headers } = server else {
-                return None;
-            };
-            let origin = origin(url)?;
-            // BTreeMap なので名前順。
-            let header_names: Vec<String> = headers.keys().cloned().collect();
-            Some(HostMcpOffer {
-                version: version(name, &origin, &header_names),
-                name: name.clone(),
-                // MCP の定義に説明は無い。Child の画面は origin とヘッダー名で確かめる。
-                description: String::new(),
-                origin,
-                header_names,
-                tools: Vec::new(),
-                all_tools: true,
-            })
-        })
+        .filter_map(|(name, server)| offer(name, server))
         .take(MAX_HOST_MCP_OFFERS)
         .collect()
 }
@@ -76,6 +106,26 @@ pub(crate) fn offers(config: &ConfigV2) -> Vec<HostMcpOffer> {
 fn digest(fingerprint: &str, offers: &[HostMcpOffer]) -> String {
     let body = serde_json::to_vec(&(fingerprint, offers)).expect("catalog is json");
     hex::encode(Sha256::digest(body))
+}
+
+/// 一覧のフレーム。1 レコードの上限 (`MAX_RECORD`) に収まらないときは、同じ fingerprint の空の一覧にする。
+/// 空の一覧は Child の保存済みの一覧を置き換えるので、収まらない MCP は全部拒否側になる (古い一覧は残らない)。
+fn catalog_frame(fingerprint: &str, offers: Vec<HostMcpOffer>) -> Frame {
+    let frame = |offers| Frame {
+        stream: 0,
+        kind: HOST_MCP_CATALOG.into(),
+        payload: serde_json::to_value(HostMcpCatalog {
+            fingerprint: fingerprint.to_owned(),
+            offers,
+        })
+        .expect("catalog is json"),
+    };
+    let full = frame(offers);
+    if encode_frame(full.stream, &full.kind, &full.payload).is_ok() {
+        return full;
+    }
+    tracing::warn!("host MCP catalog is too large to send; sending an empty one");
+    frame(Vec::new())
 }
 
 /// Child ごとの送信済みの印 (接続の世代 ID, 送った digest)。送信はこの Child の分だけを直列にする。
@@ -164,16 +214,7 @@ impl HostMcpCatalogs {
         if sent.as_ref() == Some(&now) {
             return;
         }
-        let payload = serde_json::to_value(HostMcpCatalog {
-            fingerprint: fingerprint.to_owned(),
-            offers,
-        })
-        .expect("catalog is json");
-        let frame = Frame {
-            stream: 0,
-            kind: HOST_MCP_CATALOG.into(),
-            payload,
-        };
+        let frame = catalog_frame(fingerprint, offers);
         // 送れなかったときは印を付けない。次の hello・設定変更でもう一度送る。
         if matches!(
             tokio::time::timeout(SEND_TIMEOUT, outbox.send(frame)).await,
@@ -283,6 +324,58 @@ mod tests {
         );
     }
 
+    #[test]
+    fn version_matches_the_fixed_sha256_the_child_also_checks() {
+        // Child の `host_mcp_tests.rs` にも同じ値がある。式を変えたら両方が落ちる。
+        assert_eq!(
+            version("docs", "https://example.com", &["Authorization".to_owned()]),
+            "0b6593a31c3e308fdff3365da98de319eea7d68a67acf0ce271918295d9a934b"
+        );
+    }
+
+    #[test]
+    fn offers_leave_out_what_the_child_would_refuse() {
+        let long_header = "H".repeat(MAX_HOST_MCP_HEADER_NAME_BYTES + 1);
+        let many_headers: serde_json::Map<String, serde_json::Value> = (0
+            ..=MAX_HOST_MCP_HEADER_NAMES)
+            .map(|index| (format!("X-{index}"), json!("v")))
+            .collect();
+        let long_origin = format!(
+            "https://{}.example.com/mcp",
+            "a".repeat(MAX_HOST_MCP_ORIGIN_BYTES)
+        );
+        let exact_header = "H".repeat(MAX_HOST_MCP_HEADER_NAME_BYTES);
+        let exact_headers: serde_json::Map<String, serde_json::Value> = (0
+            ..MAX_HOST_MCP_HEADER_NAMES)
+            .map(|index| (format!("X-{index}"), json!("v")))
+            .collect();
+        let mcps = json!({
+            "ok": {"type": "http", "url": "https://ok.example.com/mcp"},
+            "exact-name": {"type": "http", "url": "https://ok.example.com/mcp"},
+            "headers-ok": {"type": "http", "url": "https://ok.example.com/mcp", "headers": exact_headers},
+            "header-ok": {"type": "http", "url": "https://ok.example.com/mcp", "headers": {exact_header: "v"}},
+            "long-header": {"type": "http", "url": "https://ok.example.com/mcp", "headers": {long_header: "v"}},
+            "many-headers": {"type": "http", "url": "https://ok.example.com/mcp", "headers": many_headers},
+            "long-origin": {"type": "http", "url": long_origin},
+            "bad name": {"type": "http", "url": "https://ok.example.com/mcp"},
+            "a..b": {"type": "http", "url": "https://ok.example.com/mcp"},
+            "..": {"type": "http", "url": "https://ok.example.com/mcp"},
+            "n".repeat(MAX_HOST_MCP_NAME_BYTES + 1): {"type": "http", "url": "https://ok.example.com/mcp"},
+            "m".repeat(MAX_HOST_MCP_NAME_BYTES): {"type": "http", "url": "https://ok.example.com/mcp"},
+        });
+        let names: Vec<String> = offers(&config(mcps)).into_iter().map(|o| o.name).collect();
+        assert_eq!(
+            names,
+            [
+                "exact-name".to_owned(),
+                "header-ok".to_owned(),
+                "headers-ok".to_owned(),
+                "m".repeat(MAX_HOST_MCP_NAME_BYTES),
+                "ok".to_owned(),
+            ]
+        );
+    }
+
     use crate::child_hub::ChildHelloInfo;
     use kotoyose_protocol::Frame as ProtocolFrame;
     use tokio::sync::mpsc;
@@ -325,6 +418,61 @@ mod tests {
         catalogs.deliver(&hub, "win", FINGERPRINT).await;
         assert_eq!(rx.try_recv().unwrap().kind, HOST_MCP_CATALOG);
         assert_eq!(catalogs.sends(), 2);
+    }
+
+    /// 64 件それぞれが、上限ちょうどの長さのヘッダー名を上限の数だけ持つ設定。
+    fn oversized() -> ConfigV2 {
+        let mcps: serde_json::Map<String, serde_json::Value> = (0..MAX_HOST_MCP_OFFERS)
+            .map(|index| {
+                let headers: serde_json::Map<String, serde_json::Value> = (0..MAX_HOST_MCP_HEADER_NAMES)
+                    .map(|header| {
+                        let name = format!("{header:03}-{}", "H".repeat(MAX_HOST_MCP_HEADER_NAME_BYTES - 4));
+                        (name, json!("v"))
+                    })
+                    .collect();
+                (
+                    format!("mcp-{index:03}"),
+                    json!({"type": "http", "url": format!("https://h{index}.example.com/mcp"), "headers": headers}),
+                )
+            })
+            .collect();
+        config(mcps.into())
+    }
+
+    #[test]
+    fn every_offer_fits_the_limits_yet_the_whole_catalog_can_exceed_one_record() {
+        let all = offers(&oversized());
+        assert_eq!(all.len(), MAX_HOST_MCP_OFFERS);
+        let payload = serde_json::to_value(HostMcpCatalog {
+            fingerprint: FINGERPRINT.into(),
+            offers: all,
+        })
+        .unwrap();
+        assert!(encode_frame(0, HOST_MCP_CATALOG, &payload).is_err());
+    }
+
+    #[tokio::test]
+    async fn a_catalog_over_one_record_is_sent_as_an_empty_one_and_marked_sent() {
+        let catalogs = HostMcpCatalogs::new(&oversized());
+        let hub = ChildHub::default();
+        let mut rx = connect(&hub, &[HOST_MCP_RELAY_FEATURE], 8);
+        catalogs.deliver(&hub, "win", FINGERPRINT).await;
+        let frame = rx.try_recv().unwrap();
+        assert_eq!(frame.kind, HOST_MCP_CATALOG);
+        // 同じ fingerprint の空の一覧 (Child の古い一覧を置き換える)。
+        assert_eq!(frame.payload["fingerprint"], FINGERPRINT);
+        assert_eq!(frame.payload["offers"], json!([]));
+        assert!(encode_frame(frame.stream, &frame.kind, &frame.payload).is_ok());
+        assert_eq!(catalogs.sends(), 1);
+        // 送ったと記録するので、同じ内容は毎回送り直さない。
+        catalogs.deliver(&hub, "win", FINGERPRINT).await;
+        assert!(rx.try_recv().is_err());
+        assert_eq!(catalogs.sends(), 1);
+        // 収まる設定に直すと、一覧が送られる。
+        let catalogs = HostMcpCatalogs::new(&with_remote());
+        catalogs.deliver(&hub, "win", FINGERPRINT).await;
+        let frame = rx.try_recv().unwrap();
+        assert_eq!(frame.payload["offers"][0]["name"], "remote");
     }
 
     #[tokio::test]

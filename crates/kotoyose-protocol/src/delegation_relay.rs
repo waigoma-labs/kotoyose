@@ -17,6 +17,9 @@ pub const MAX_IN_FLIGHT: usize = 16;
 
 /// 委譲の grant (`kyd_`) のトークン接頭辞。`mcp` を持たない要求だけに使える。
 pub const DELEGATION_TOKEN_PREFIX: &str = "kyd_";
+/// `kyh_` トークンの長さの上限 (バイト)。Host が発行するのは 68 バイトで、Child はこれを超えるトークンを
+/// 受け付けない。`MAX_RELAY_RECORD` の余白の計算も、この長さのトークンを前提にする。
+pub const MAX_HOST_MCP_TOKEN_BYTES: usize = 256;
 /// Host MCP の中継のトークン (`kyh_`) の接頭辞。`mcp` を持つ要求だけに使える。伏せ字の対象にもする。
 pub const HOST_MCP_TOKEN_PREFIX: &str = "kyh_";
 /// turn の payload で Host MCP の中継を渡す項目名。
@@ -36,6 +39,15 @@ pub const MAX_REQUEST_HEADER_VALUE: usize = 256;
 /// 上流 → Child の応答ヘッダー (`mcp-session-id` は JWT 形式のこともある) の値の長さの上限 (バイト)。超える値は返さない。
 /// 結果のフレームが `MAX_RELAY_RECORD` に収まる最悪値の計算に使う。
 pub const MAX_RESULT_HEADER_VALUE: usize = 1024;
+/// 要求ヘッダー `name` (小文字) の値の長さの上限。`mcp-session-id` だけは応答側と同じ長さまで許す
+/// (上流が JWT 形式の session id を発行することがあり、そのまま送り返す必要がある)。
+pub fn max_request_header_value(name: &str) -> usize {
+    if name.eq_ignore_ascii_case("mcp-session-id") {
+        MAX_RESULT_HEADER_VALUE
+    } else {
+        MAX_REQUEST_HEADER_VALUE
+    }
+}
 /// `RelayResult.headers` に載る名前 (小文字)。
 pub const RESULT_HEADERS: [&str; 2] = ["content-type", "mcp-session-id"];
 
@@ -147,6 +159,46 @@ mod tests {
         assert!(encode_frame(0, "unrelated", &payload).is_err());
         assert!(decode_body(&encode_body(&vec![0; MAX_BODY + 1])).is_none());
         assert!(decode_body("invalid base64").is_none());
+    }
+
+    #[test]
+    fn only_the_session_id_may_be_longer_than_the_other_request_headers() {
+        assert_eq!(
+            max_request_header_value("mcp-session-id"),
+            MAX_RESULT_HEADER_VALUE
+        );
+        assert_eq!(
+            max_request_header_value("Mcp-Session-Id"),
+            MAX_RESULT_HEADER_VALUE
+        );
+        for name in ["content-type", "accept", "mcp-protocol-version"] {
+            assert_eq!(max_request_header_value(name), MAX_REQUEST_HEADER_VALUE);
+        }
+        assert!(REQUEST_HEADERS.contains(&"mcp-session-id"));
+    }
+
+    #[test]
+    fn a_full_body_with_worst_case_request_headers_fits_the_record() {
+        // `"` is escaped to `\"` in JSON, so it doubles. The names and token are at their longest too.
+        let mut request = RelayRequest::new(
+            u64::MAX,
+            format!(
+                "{HOST_MCP_TOKEN_PREFIX}{}",
+                "\\".repeat(MAX_HOST_MCP_TOKEN_BYTES - HOST_MCP_TOKEN_PREFIX.len())
+            ),
+            encode_body(&vec![0xff; MAX_BODY]),
+        );
+        request.mcp = Some("m".repeat(128));
+        request.method = METHOD_DELETE.into();
+        for name in REQUEST_HEADERS {
+            request
+                .headers
+                .insert(name.into(), "\"".repeat(max_request_header_value(name)));
+        }
+        let payload = serde_json::json!(request);
+        let bytes = encode_frame(0, REQUEST, &payload).unwrap();
+        assert!(bytes.len() <= MAX_RELAY_RECORD, "{}", bytes.len());
+        assert!(decode_frame(&bytes).is_ok());
     }
 
     #[test]

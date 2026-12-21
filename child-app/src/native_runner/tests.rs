@@ -586,10 +586,15 @@ async fn known_units_do_not_use_up_max_files_so_repeated_collects_reach_older_hi
 }
 
 fn approved_cli(home: &Path, bytes: &[u8]) -> String {
+    approved_cli_at(home, bytes, "read", false)
+}
+
+/// `write` なら write 用の引数も宣言する (`mcp` / `write` の turn を試すため)。unix では `capability` を上限に承認する。
+fn approved_cli_at(home: &Path, bytes: &[u8], unix_capability: &str, write: bool) -> String {
     let capability = if cfg!(windows) {
         "unrestricted"
     } else {
-        "read"
+        unix_capability
     };
     let mut document = json!({
         "schema":"kotoyose.provider-data/1",
@@ -607,6 +612,19 @@ fn approved_cli(home: &Path, bytes: &[u8]) -> String {
     });
     if cfg!(windows) {
         document["acp"]["unrestricted_argv"] = document["acp"]["argv"].clone();
+    }
+    if write {
+        document["acp"]["write_argv"] = json!([
+            "--sandbox",
+            "strict",
+            "--no-subagents",
+            "--disable-web-search",
+            "agent",
+            "--no-leader",
+            "--model",
+            "{model}",
+            "stdio"
+        ]);
     }
     let document = document.to_string();
     let sha = hash(document.as_bytes());
@@ -693,7 +711,6 @@ async fn native_hello_and_runner_work_without_a_python_bundle() {
             let home = setup();
             let hello = crate::link::hello_frame(
                 home.path(),
-                &"ab".repeat(32),
                 crate::delegation_relay::Availability::Available,
             )
             .await
@@ -715,6 +732,7 @@ async fn native_hello_and_runner_work_without_a_python_bundle() {
                 "skill-cache/1",
                 "home-folders/1",
                 kotoyose_protocol::delegation_relay::FEATURE,
+                kotoyose_protocol::HOST_MCP_RELAY_FEATURE,
             ] {
                 assert!(
                     payload["features"]
@@ -726,19 +744,26 @@ async fn native_hello_and_runner_work_without_a_python_bundle() {
             assert_eq!(payload["session_import_sources"], json!(["claude"]));
             let unavailable = crate::link::hello_frame(
                 home.path(),
-                &"ab".repeat(32),
                 crate::delegation_relay::Availability::Unavailable,
             )
             .await
             .unwrap()
             .payload()
             .unwrap();
-            assert!(
-                !unavailable["features"]
-                    .as_array()
-                    .unwrap()
-                    .contains(&json!(kotoyose_protocol::delegation_relay::FEATURE))
-            );
+            // 口が立っていなければ、どちらの中継も出さない。
+            for feature in [
+                kotoyose_protocol::delegation_relay::FEATURE,
+                kotoyose_protocol::HOST_MCP_RELAY_FEATURE,
+            ] {
+                assert!(
+                    !unavailable["features"]
+                        .as_array()
+                        .unwrap()
+                        .contains(&json!(feature))
+                );
+            }
+            // 旧い承認の送信 (`mcp_approvals`) はもう出さない。
+            assert!(payload.get("mcp_approvals").is_none());
             std::fs::write(
                 home.path().join("app.json"),
                 r#"{"delegation_relay":false}"#,
@@ -746,18 +771,24 @@ async fn native_hello_and_runner_work_without_a_python_bundle() {
             .unwrap();
             let disabled = crate::link::hello_frame(
                 home.path(),
-                &"ab".repeat(32),
                 crate::delegation_relay::Availability::Available,
             )
             .await
             .unwrap()
             .payload()
             .unwrap();
+            // 委譲の設定が false でも、口が立っていれば Host MCP の中継は出す。
             assert!(
                 !disabled["features"]
                     .as_array()
                     .unwrap()
                     .contains(&json!(kotoyose_protocol::delegation_relay::FEATURE))
+            );
+            assert!(
+                disabled["features"]
+                    .as_array()
+                    .unwrap()
+                    .contains(&json!(kotoyose_protocol::HOST_MCP_RELAY_FEATURE))
             );
             let pipe = Outbox::default();
             let mut runner = crate::runner::Runner::start(
@@ -1044,7 +1075,6 @@ async fn approved_windows_providers_are_advertised_in_hello() {
     }
     let hello = crate::link::hello_frame(
         home.path(),
-        &"ab".repeat(32),
         crate::delegation_relay::Availability::Available,
     )
     .await
@@ -1094,7 +1124,6 @@ async fn declaration_store_preview_and_legacy_install_are_advertised() {
     );
     let hello = crate::link::hello_frame(
         home.path(),
-        &"ab".repeat(32),
         crate::delegation_relay::Availability::Available,
     )
     .await
@@ -1300,5 +1329,725 @@ sleep 30
         } else {
             assert!(mcps.is_empty());
         }
+    }
+}
+
+#[cfg(unix)]
+mod host_mcp_turns {
+    use super::*;
+    use crate::native_runner::turn_request::acp_capability;
+    use kotoyose_domain::Surface;
+
+    const FINGERPRINT_HEX: &str = "ab";
+
+    fn fingerprint() -> String {
+        FINGERPRINT_HEX.repeat(32)
+    }
+
+    fn offer(name: &str, origin: &str) -> Value {
+        json!({
+            "name": name,
+            "version": crate::host_mcp::version(name, origin, &[]),
+            "description": "",
+            "origin": origin,
+            "header_names": [],
+            "tools": [],
+            "all_tools": true,
+        })
+    }
+
+    fn publish(home: &Path, offers: &[(&str, &str)]) {
+        let offers: Vec<_> = offers
+            .iter()
+            .map(|(name, origin)| offer(name, origin))
+            .collect();
+        crate::host_mcp::store_catalog(home, &fingerprint(), &json!({ "offers": offers })).unwrap();
+    }
+
+    fn approve_versions(home: &Path, versions: &[(&str, &str)]) {
+        use std::os::unix::fs::PermissionsExt;
+        let versions: serde_json::Map<String, Value> = versions
+            .iter()
+            .map(|(name, origin)| {
+                (
+                    (*name).to_owned(),
+                    json!(crate::host_mcp::version(name, origin, &[])),
+                )
+            })
+            .collect();
+        let path = home.join("host-mcp-approvals.json");
+        std::fs::write(
+            &path,
+            json!({"fingerprint": fingerprint(), "versions": versions}).to_string(),
+        )
+        .unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+    }
+
+    fn host_turn(names: &[&str]) -> Value {
+        json!({"token": "kyh_fixture", "names": names})
+    }
+
+    fn plan(home: &Path, names: &[&str], relay: bool) -> Option<super::turn_request::HostMcps> {
+        let payload = json!({"host_mcps": host_turn(names)});
+        super::turn_request::plan_host_mcps(home, &fingerprint(), &payload, relay).unwrap()
+    }
+
+    fn names(items: &[&str]) -> Vec<String> {
+        items.iter().map(|item| (*item).to_owned()).collect()
+    }
+
+    /// `app.json` with auto-approve turned on for the Host with this fingerprint.
+    fn auto_approve_for(home: &Path, host: &str) {
+        std::fs::write(
+            home.join("app.json"),
+            json!({"host_mcp_auto_approve": true, "host_mcp_auto_approve_host": host}).to_string(),
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn auto_approve_allows_everything_in_the_catalog_including_later_additions() {
+        let home = setup();
+        auto_approve_for(home.path(), &fingerprint());
+        publish(home.path(), &[("docs", "https://docs.example.com")]);
+        let first = plan(home.path(), &["docs", "ghost"], true).unwrap();
+        assert_eq!(first.allowed, names(&["docs"]));
+        assert_eq!(first.warnings.len(), 1);
+        assert!(
+            first.warnings[0].contains("'ghost'")
+                && first.warnings[0].contains("the host hasn't offered it yet"),
+            "{:?}",
+            first.warnings
+        );
+        publish(
+            home.path(),
+            &[
+                ("docs", "https://docs.example.com"),
+                ("later", "https://later.example.com"),
+            ],
+        );
+        let later = plan(home.path(), &["docs", "later"], true).unwrap();
+        assert_eq!(later.allowed, names(&["docs", "later"]));
+        assert!(later.warnings.is_empty());
+        assert_eq!(later.token, "kyh_fixture");
+    }
+
+    #[test]
+    fn without_auto_approve_only_the_approved_name_and_version_is_allowed() {
+        let home = setup();
+        publish(
+            home.path(),
+            &[
+                ("docs", "https://docs.example.com"),
+                ("wiki", "https://wiki.example.com"),
+            ],
+        );
+        approve_versions(home.path(), &[("docs", "https://docs.example.com")]);
+        let plan_now = plan(home.path(), &["docs", "wiki"], true).unwrap();
+        assert_eq!(plan_now.allowed, names(&["docs"]));
+        assert_eq!(plan_now.warnings.len(), 1);
+        let warning = &plan_now.warnings[0];
+        assert!(
+            warning.contains("'wiki'") && !warning.contains("'docs'"),
+            "{warning}"
+        );
+        assert!(
+            warning.contains("isn't approved on this child"),
+            "{warning}"
+        );
+        // Host が docs の接続先を変えると version が変わり、古い承認では通らない。
+        publish(
+            home.path(),
+            &[
+                ("docs", "https://elsewhere.example.com"),
+                ("wiki", "https://wiki.example.com"),
+            ],
+        );
+        let changed = plan(home.path(), &["docs"], true).unwrap();
+        assert!(changed.allowed.is_empty());
+        assert_eq!(changed.warnings.len(), 1);
+        assert!(
+            changed.warnings[0].contains("'docs'")
+                && changed.warnings[0].contains("changed on the host after you approved it")
+                && changed.warnings[0].contains("approve it again"),
+            "{:?}",
+            changed.warnings
+        );
+        // 原因が違えば別の警告にする (docs は version が変わった、wiki は未承認)。
+        let two = plan(home.path(), &["docs", "wiki"], true).unwrap();
+        assert_eq!(two.warnings.len(), 2, "{:?}", two.warnings);
+        assert!(two.warnings[0].contains("isn't approved") && two.warnings[0].contains("'wiki'"));
+        assert!(
+            two.warnings[1].contains("changed on the host") && two.warnings[1].contains("'docs'")
+        );
+    }
+
+    #[test]
+    fn warnings_name_the_cause_and_group_names_with_the_same_cause() {
+        let home = setup();
+        publish(
+            home.path(),
+            &[
+                ("docs", "https://docs.example.com"),
+                ("wiki", "https://wiki.example.com"),
+            ],
+        );
+        let planned = plan(home.path(), &["docs", "wiki", "ghost", "phantom"], true).unwrap();
+        assert!(planned.allowed.is_empty());
+        assert_eq!(planned.warnings.len(), 2, "{:?}", planned.warnings);
+        // 未提供 (catalog に無い・未到着): 名前の確認か、Host の一覧の到着を待つ。
+        assert_eq!(
+            planned.warnings[0],
+            "Host MCPs 'ghost', 'phantom' weren't used: the host hasn't offered it yet. Check the name, or wait until the host sends its MCP list to this child."
+        );
+        // 承認が無い。
+        assert_eq!(
+            planned.warnings[1],
+            "Host MCPs 'docs', 'wiki' weren't used: it isn't approved on this child. Approve it in the child app or turn on auto-approve."
+        );
+        // catalog がまだ届いていない Child も「未提供」になる。
+        let empty = setup();
+        let waiting = plan(empty.path(), &["docs"], true).unwrap();
+        assert_eq!(waiting.warnings.len(), 1);
+        assert!(
+            waiting.warnings[0]
+                .starts_with("Host MCP 'docs' wasn't used: the host hasn't offered it yet"),
+            "{:?}",
+            waiting.warnings
+        );
+    }
+
+    #[test]
+    fn a_host_mcp_with_the_same_name_as_the_childs_own_is_not_relayed_and_warns() {
+        let home = setup();
+        write_policy(
+            home.path(),
+            json!({"mcp":{"docs":{"type":"stdio","command":"fixture","args":[]}}}),
+        );
+        let policy = policy(home.path()).unwrap();
+        publish(
+            home.path(),
+            &[
+                ("docs", "https://docs.example.com"),
+                ("wiki", "https://wiki.example.com"),
+            ],
+        );
+        auto_approve_for(home.path(), &fingerprint());
+        let mut payload = turn(home.path());
+        payload["preset"]["mcp_refs"] = json!(["child:docs"]);
+        payload["host_mcps"] = host_turn(&["docs", "wiki"]);
+        let mut host =
+            super::turn_request::plan_host_mcps(home.path(), &fingerprint(), &payload, true)
+                .unwrap();
+        assert_eq!(host.as_ref().unwrap().allowed, names(&["docs", "wiki"]));
+        let (_, request) = super::turn_request::resolve_turn_with(
+            home.path(),
+            &fingerprint(),
+            &policy,
+            &payload,
+            &mut host,
+        )
+        .unwrap();
+        // The child's own `docs` stays; only `wiki` is left to relay.
+        assert!(matches!(
+            request.mcps["docs"],
+            kotoyose_domain::McpServer::Stdio { .. }
+        ));
+        let host = host.unwrap();
+        assert_eq!(host.allowed, names(&["wiki"]));
+        assert_eq!(
+            host.warnings,
+            [
+                "Host MCP 'docs' wasn't used: this child has its own MCP with the same name, so the child's own is used."
+            ]
+        );
+    }
+
+    #[test]
+    fn host_mcps_are_not_allowed_without_the_local_relay_or_with_a_bad_payload() {
+        let home = setup();
+        auto_approve_for(home.path(), &fingerprint());
+        publish(home.path(), &[("docs", "https://docs.example.com")]);
+        let unavailable = plan(home.path(), &["docs"], false).unwrap();
+        assert!(unavailable.allowed.is_empty());
+        assert_eq!(unavailable.warnings.len(), 1);
+        assert!(plan_with(home.path(), json!({})).is_none());
+        for bad in [
+            json!({"token": "kyd_fixture", "names": ["docs"]}),
+            json!({"token": "kyh_fixture", "names": []}),
+            json!({"token": "kyh_fixture"}),
+            json!("docs"),
+        ] {
+            assert!(
+                super::turn_request::plan_host_mcps(
+                    home.path(),
+                    &fingerprint(),
+                    &json!({"host_mcps": bad}),
+                    true
+                )
+                .is_err(),
+                "{bad}"
+            );
+        }
+        // URL に載せられない名前は渡さず、警告にする。
+        let odd = plan(home.path(), &["docs", "a/b"], true).unwrap();
+        assert_eq!(odd.allowed, names(&["docs"]));
+        assert_eq!(odd.warnings.len(), 1);
+    }
+
+    fn plan_with(home: &Path, payload: Value) -> Option<super::turn_request::HostMcps> {
+        super::turn_request::plan_host_mcps(home, &fingerprint(), &payload, true).unwrap()
+    }
+
+    #[test]
+    fn capability_mcp_is_accepted_as_write_only_when_the_relayed_mcps_were_dropped() {
+        let write = |capability: Value, mcps: bool, host: bool| {
+            acp_capability(
+                &json!({"capability": capability}),
+                &json!({}),
+                Surface::Write,
+                mcps,
+                host,
+            )
+        };
+        assert_eq!(write(json!("mcp"), true, true).unwrap(), "mcp");
+        // 中継分が許可されず MCP が空: Host の `mcp` を write として受け付ける。
+        assert_eq!(write(json!("mcp"), false, true).unwrap(), "write");
+        // host_mcps が付いていない turn の `mcp` は従来どおり拒否する。
+        assert!(write(json!("mcp"), false, false).is_err());
+        assert_eq!(write(json!("write"), false, false).unwrap(), "write");
+        assert!(write(json!("write"), true, true).is_err());
+        assert!(write(json!("read"), false, true).is_err());
+        // Read では、渡す MCP (中継分を含む) があれば断る。無ければ read。
+        let read = |capability: Value, mcps: bool, host: bool| {
+            acp_capability(
+                &json!({"capability": capability}),
+                &json!({}),
+                Surface::Read,
+                mcps,
+                host,
+            )
+        };
+        assert!(read(json!("read"), true, true).is_err());
+        assert!(read(json!("read"), true, false).is_err());
+        assert_eq!(read(json!("read"), false, true).unwrap(), "read");
+        assert!(read(json!("mcp"), false, true).is_err());
+    }
+
+    fn fake_acp_script(marker: &Path) -> String {
+        format!(
+            r#"#!/bin/sh
+IFS= read -r init
+printf '%s\n' '{{"jsonrpc":"2.0","id":1,"result":{{"protocolVersion":1,"agentCapabilities":{{"mcpCapabilities":{{"http":true}}}}}}}}'
+IFS= read -r new
+printf '%s' "$new" > '{m}.tmp'
+mv '{m}.tmp' '{m}'
+printf '%s\n' '{{"jsonrpc":"2.0","id":2,"result":{{"sessionId":"s","models":{{"availableModels":[{{"modelId":"m"}}]}}}}}}'
+IFS= read -r model
+printf '%s\n' '{{"jsonrpc":"2.0","id":3,"result":{{}}}}'
+IFS= read -r prompt
+sleep 30
+"#,
+            m = marker.display()
+        )
+    }
+
+    /// 1 件の turn を始め、ACP が `session/new` を受け取るまで進める。
+    async fn start_turn(
+        listener: &crate::delegation_relay::Listener,
+        home: &tempfile::TempDir,
+        names: &[&str],
+    ) -> (
+        crate::delegation_relay::Connection,
+        mpsc::Receiver<Event>,
+        std::pin::Pin<Box<dyn std::future::Future<Output = Result<()>>>>,
+        Vec<Value>,
+    ) {
+        let marker = home.path().join("session-new");
+        let sha = approved_cli(home.path(), fake_acp_script(&marker).as_bytes());
+        let mut payload = turn(home.path());
+        payload["route"] = json!({"driver":"cli.acp","profile":"fake-cli","model":"m"});
+        payload["declaration_sha256"] = json!(sha);
+        // ACP の write は Linux では Grok の隔離が前提なので、read の turn で確かめる。
+        // Host は read の上限なら `read` を送る。
+        payload["capability"] = json!("read");
+        payload["host_mcps"] = host_turn(names);
+        let frame = Frame::new(2, "turn", payload);
+        let connection = listener.connect();
+        let link = connection.link.clone();
+        let (sender, events) = mpsc::channel(16);
+        let (_input, inputs) = mpsc::channel(4);
+        let home_path = home.path().to_path_buf();
+        let fingerprint = fingerprint();
+        let work = Box::pin(async move {
+            let auth_failures = AuthFailures::default();
+            execute(
+                &home_path,
+                &fingerprint,
+                &frame,
+                &sender,
+                Arc::new(ApprovalRegistry::default()),
+                Arc::new(RuntimeDispatcher::default()),
+                Arc::new(skill_cache::Transfers::default()),
+                inputs,
+                Some(&link),
+                &auth_failures,
+            )
+            .await
+        });
+        let mut work = work;
+        tokio::select! {
+            result = &mut work => panic!("turn stopped before launching ACP: {result:?}"),
+            _ = tokio::time::timeout(Duration::from_secs(5), async {
+                while !marker.exists() {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+            }) => assert!(marker.exists()),
+        }
+        let message: Value = serde_json::from_slice(&std::fs::read(&marker).unwrap()).unwrap();
+        let mcps = message["params"]["mcpServers"].as_array().unwrap().clone();
+        (connection, events, work, mcps)
+    }
+
+    async fn first_events(events: &mut mpsc::Receiver<Event>) -> Vec<Value> {
+        let mut seen = Vec::new();
+        while let Ok(Some(Event::Read(Ok(Some(frame))))) =
+            tokio::time::timeout(Duration::from_millis(200), events.recv()).await
+        {
+            seen.push(json!({"kind": frame.envelope.kind, "payload": frame.payload().unwrap()}));
+        }
+        seen
+    }
+
+    fn client() -> reqwest::Client {
+        reqwest::Client::builder()
+            .no_proxy()
+            .timeout(Duration::from_secs(5))
+            .build()
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn execute_emits_a_warning_for_unapproved_host_mcps_and_still_runs_without_a_token() {
+        let listener = crate::delegation_relay::Listener::start().await.unwrap();
+        let home = setup();
+        publish(home.path(), &[("docs", "https://docs.example.com")]);
+        let (_connection, mut events, work, mcps) = start_turn(&listener, &home, &["docs"]).await;
+        // 許可が無いので渡さない。ACP は MCP なしで起動し、turn は続く (終端は出ない)。
+        assert!(mcps.is_empty(), "{mcps:?}");
+        let seen = first_events(&mut events).await;
+        let warning = seen
+            .iter()
+            .find(|event| event["payload"]["type"] == "warning")
+            .unwrap_or_else(|| panic!("no warning in {seen:?}"));
+        assert_eq!(warning["kind"], "turn_event");
+        let message = warning["payload"]["message"].as_str().unwrap();
+        assert!(
+            message.contains("'docs'") && message.contains("isn't approved"),
+            "{message}"
+        );
+        assert!(
+            !seen
+                .iter()
+                .any(|event| matches!(event["kind"].as_str(), Some("error" | "result" | "done"))),
+            "{seen:?}"
+        );
+        // 許可が 0 件ならトークンは登録されない。
+        let url = format!("{}/docs", listener.host_mcp_url());
+        let response = client()
+            .post(&url)
+            .bearer_auth("kyh_fixture")
+            .body("{}")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), 401);
+        drop(work);
+    }
+
+    #[tokio::test]
+    async fn a_read_only_acp_turn_drops_relayed_host_mcps_with_a_warning_and_keeps_going() {
+        let listener = crate::delegation_relay::Listener::start().await.unwrap();
+        let home = setup();
+        publish(home.path(), &[("docs", "https://docs.example.com")]);
+        // The owner approved it, so the only reason to drop it is the read-only surface.
+        approve_versions(home.path(), &[("docs", "https://docs.example.com")]);
+        let (_connection, mut events, work, mcps) = start_turn(&listener, &home, &["docs"]).await;
+        assert!(mcps.is_empty(), "{mcps:?}");
+        let seen = first_events(&mut events).await;
+        let warnings: Vec<_> = seen
+            .iter()
+            .filter(|event| event["payload"]["type"] == "warning")
+            .map(|event| event["payload"]["message"].as_str().unwrap())
+            .collect();
+        assert_eq!(
+            warnings,
+            ["Host MCP 'docs' wasn't used: read-only turns can't use MCPs."]
+        );
+        // The turn is still running (no terminal frame), and no token was registered.
+        assert!(
+            !seen
+                .iter()
+                .any(|event| matches!(event["kind"].as_str(), Some("error" | "result" | "done"))),
+            "{seen:?}"
+        );
+        let response = client()
+            .post(format!("{}/docs", listener.host_mcp_url()))
+            .bearer_auth("kyh_fixture")
+            .body("{}")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), 401);
+        drop(work);
+    }
+
+    #[test]
+    fn a_read_only_acp_turn_still_refuses_the_childs_own_mcp() {
+        let home = setup();
+        write_policy(
+            home.path(),
+            json!({"mcp":{"own":{"type":"stdio","command":"fixture","args":[]}}}),
+        );
+        let policy = policy(home.path()).unwrap();
+        let marker = home.path().join("unused");
+        let sha = approved_cli(home.path(), fake_acp_script(&marker).as_bytes());
+        let mut payload = turn(home.path());
+        payload["route"] = json!({"driver":"cli.acp","profile":"fake-cli","model":"m"});
+        payload["declaration_sha256"] = json!(sha);
+        payload["capability"] = json!("read");
+        payload["preset"]["mcp_refs"] = json!(["child:own"]);
+        let mut host = None;
+        let error = super::turn_request::resolve_turn_with(
+            home.path(),
+            &fingerprint(),
+            &policy,
+            &payload,
+            &mut host,
+        )
+        .err()
+        .expect("own MCP on a read-only ACP turn is refused");
+        assert!(
+            error.to_string().contains("requires write surface"),
+            "{error}"
+        );
+    }
+
+    /// `--mcp-config` で渡された設定のファイルを `marker` に写して眠る、偽の claude。
+    fn fake_claude(home: &Path, marker: &Path) -> std::path::PathBuf {
+        use std::os::unix::fs::PermissionsExt;
+        let script = home.join("fake-claude");
+        std::fs::write(
+            &script,
+            format!(
+                r#"#!/bin/sh
+while [ $# -gt 0 ]; do
+  if [ "$1" = "--mcp-config" ]; then
+    cp "$2" '{m}.tmp'
+    mv '{m}.tmp' '{m}'
+  fi
+  shift
+done
+sleep 30
+"#,
+                m = marker.display()
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::write(
+            home.join("app.json"),
+            json!({"provider_installs": {"claude-cli": {
+                "source": "custom", "custom_path": script,
+            }}})
+            .to_string(),
+        )
+        .unwrap();
+        script
+    }
+
+    /// 許可済みの Host MCP が、`execute` の plan → resolve → attach の順で CLI の MCP 設定に入る。
+    /// claude / codex の driver は Read の turn でも MCP を渡すので、read のまま確かめられる。
+    #[tokio::test]
+    async fn execute_injects_only_the_approved_host_mcp_into_the_clis_mcp_config() {
+        let listener = crate::delegation_relay::Listener::start().await.unwrap();
+        let home = setup();
+        let marker = home.path().join("mcp-config");
+        fake_claude(home.path(), &marker);
+        publish(
+            home.path(),
+            &[
+                ("docs", "https://docs.example.com"),
+                ("wiki", "https://wiki.example.com"),
+            ],
+        );
+        approve_versions(home.path(), &[("docs", "https://docs.example.com")]);
+        let mut payload = turn(home.path());
+        payload["host_mcps"] = host_turn(&["docs", "wiki", "ghost"]);
+        let frame = Frame::new(2, "turn", payload);
+        let mut connection = listener.connect();
+        let link = connection.link.clone();
+        let (sender, mut events) = mpsc::channel(16);
+        let (_input, inputs) = mpsc::channel(4);
+        let home_path = home.path().to_path_buf();
+        let fingerprint = fingerprint();
+        let mut work = Box::pin(async move {
+            let auth_failures = AuthFailures::default();
+            execute(
+                &home_path,
+                &fingerprint,
+                &frame,
+                &sender,
+                Arc::new(ApprovalRegistry::default()),
+                Arc::new(RuntimeDispatcher::default()),
+                Arc::new(skill_cache::Transfers::default()),
+                inputs,
+                Some(&link),
+                &auth_failures,
+            )
+            .await
+        });
+        tokio::select! {
+            result = &mut work => panic!("turn stopped before launching the CLI: {result:?}"),
+            _ = tokio::time::timeout(Duration::from_secs(10), async {
+                while !marker.exists() {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+            }) => assert!(marker.exists(), "the CLI never got an MCP config"),
+        }
+        let config: Value = serde_json::from_slice(&std::fs::read(&marker).unwrap()).unwrap();
+        let servers = config["mcpServers"].as_object().unwrap();
+        // 渡るのは承認済みの docs だけ。ループバックの `/host-mcp/docs` で、Bearer は `kyh_`。
+        assert_eq!(servers.keys().collect::<Vec<_>>(), ["docs"], "{config}");
+        let docs = &servers["docs"];
+        let url = format!("{}/docs", listener.host_mcp_url());
+        assert_eq!(docs["url"], url.as_str());
+        assert_eq!(docs["headers"]["Authorization"], "Bearer kyh_fixture");
+        // 承認の無い wiki と、offer の無い ghost は警告になり、turn は続く。
+        let mut warnings = Vec::new();
+        while let Ok(Some(Event::Read(Ok(Some(frame))))) =
+            tokio::time::timeout(Duration::from_millis(200), events.recv()).await
+        {
+            let payload = frame.payload().unwrap();
+            assert!(
+                !matches!(frame.envelope.kind.as_str(), "error" | "result" | "done"),
+                "{payload}"
+            );
+            if payload["type"] == "warning" {
+                warnings.push(payload["message"].as_str().unwrap().to_owned());
+            }
+        }
+        assert_eq!(warnings.len(), 2, "{warnings:?}");
+        assert!(warnings[0].contains("'ghost'") && warnings[0].contains("hasn't offered"));
+        assert!(warnings[1].contains("'wiki'") && warnings[1].contains("isn't approved"));
+        // 渡した口は生きていて、Host へのフレームになる。承認の無い名前は Child が 403 で止める。
+        let response = client()
+            .post(format!("{}/wiki", listener.host_mcp_url()))
+            .bearer_auth("kyh_fixture")
+            .body("{}")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), 403);
+        let docs_call = client()
+            .post(&url)
+            .bearer_auth("kyh_fixture")
+            .body("{}")
+            .send();
+        let command = tokio::select! {
+            result = docs_call => panic!("approved request was answered locally: {:?}", result.unwrap().status()),
+            command = connection.next() => command.unwrap(),
+        };
+        assert!(matches!(
+            command,
+            crate::delegation_relay::Command::Request(..)
+        ));
+        // turn が終わるとトークンは無効になる。
+        drop(work);
+        let response = client()
+            .post(&url)
+            .bearer_auth("kyh_fixture")
+            .body("{}")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), 401);
+    }
+
+    #[tokio::test]
+    async fn approved_host_mcps_are_attached_through_the_loopback_and_the_rest_get_403() {
+        let listener = crate::delegation_relay::Listener::start().await.unwrap();
+        let home = setup();
+        publish(
+            home.path(),
+            &[
+                ("docs", "https://docs.example.com"),
+                ("wiki", "https://wiki.example.com"),
+            ],
+        );
+        approve_versions(home.path(), &[("docs", "https://docs.example.com")]);
+        let host = plan(home.path(), &["docs", "wiki"], true).unwrap();
+        let mut connection = listener.connect();
+        let link = connection.link.clone();
+        let mut mcps = BTreeMap::new();
+        let turn = super::attach_host_mcps(Some(&host), Some(&link), &mut mcps).unwrap();
+        // 渡すのは許可した docs だけ。ループバックの `/host-mcp/docs` へ向け、Bearer は `kyh_`。
+        assert_eq!(mcps.len(), 1);
+        let kotoyose_domain::McpServer::Http { url, headers } = &mcps["docs"] else {
+            panic!("expected an HTTP MCP")
+        };
+        assert_eq!(url, &format!("{}/docs", listener.host_mcp_url()));
+        assert_eq!(headers["Authorization"], "Bearer kyh_fixture");
+        // 許可していない名前は Child が 403 で止め、Host へは何も出ない。
+        let wiki = format!("{}/wiki", listener.host_mcp_url());
+        let response = client()
+            .post(&wiki)
+            .bearer_auth("kyh_fixture")
+            .body("{}")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), 403);
+        assert!(connection.try_next().is_none());
+        // 許可した名前は Host へのフレームになる。
+        let docs = client()
+            .post(url)
+            .bearer_auth("kyh_fixture")
+            .body("{}")
+            .send();
+        let command = tokio::select! {
+            result = docs => panic!("approved request was answered locally: {:?}", result.unwrap().status()),
+            command = connection.next() => command.unwrap(),
+        };
+        let crate::delegation_relay::Command::Request(request, _reply) = command else {
+            panic!("expected a relay request")
+        };
+        assert_eq!(request.mcp.as_deref(), Some("docs"));
+        assert_eq!(request.token, "kyh_fixture");
+        // turn が終わるとトークンは無効になる。
+        drop(turn);
+        let response = client()
+            .post(url)
+            .bearer_auth("kyh_fixture")
+            .body("{}")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), 401);
+        // 許可が 0 件なら何も登録せず、足しもしない。
+        let none = plan(home.path(), &["wiki"], true).unwrap();
+        let mut mcps = BTreeMap::new();
+        assert!(
+            super::attach_host_mcps(Some(&none), Some(&link), &mut mcps)
+                .unwrap()
+                .is_none()
+        );
+        assert!(mcps.is_empty());
+        assert!(
+            super::attach_host_mcps(Some(&host), None, &mut mcps)
+                .unwrap()
+                .is_none()
+        );
     }
 }

@@ -113,13 +113,9 @@ pub async fn recover(home: &Path) -> Result<Option<String>> {
     if !pending.accepted {
         let identity = Identity::parse(pending.cert.as_bytes(), pending.key.as_bytes())
             .map_err(link::invalid_state)?;
-        let hello = link::hello_frame(
-            home,
-            &pending.host.fingerprint,
-            crate::delegation_relay::Availability::Unavailable,
-        )
-        .await
-        .map_err(link::invalid_state)?;
+        let hello = link::hello_frame(home, crate::delegation_relay::Availability::Unavailable)
+            .await
+            .map_err(link::invalid_state)?;
         match link::hello(&pending.host, identity, hello).await {
             Ok(_) => {}
             Err(error)

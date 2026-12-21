@@ -323,6 +323,14 @@ pub struct Settings {
     pub delegation_relay: bool,
     #[serde(default = "default_home_folder_browse")]
     pub home_folder_browse: bool,
+    /// true なら Host の catalog にある MCP をすべて許可する (後から Host に足したものも)。
+    /// false なら名前 + version を個別に承認したものだけ。置き場は Child だけ。
+    /// `host_mcp_auto_approve_host` の Host に登録している間だけ効く (`auto_approves`)。
+    #[serde(default)]
+    pub host_mcp_auto_approve: bool,
+    /// 自動許可をオンにしたときの Host の fingerprint。別の Host に登録し直したら自動許可は効かない。
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub host_mcp_auto_approve_host: String,
     #[serde(default = "default_idle")]
     pub runner_idle_seconds: u32,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -349,6 +357,8 @@ impl Default for Settings {
         Self {
             delegation_relay: default_delegation_relay(),
             home_folder_browse: default_home_folder_browse(),
+            host_mcp_auto_approve: false,
+            host_mcp_auto_approve_host: String::new(),
             runner_idle_seconds: default_idle(),
             provider_installs: BTreeMap::new(),
             extra: Map::new(),
@@ -357,6 +367,23 @@ impl Default for Settings {
 }
 
 impl Settings {
+    /// 自動許可が `fingerprint` の Host で有効か。オンにした Host と一致したときだけ true。
+    pub fn auto_approves(&self, fingerprint: &str) -> bool {
+        self.host_mcp_auto_approve
+            && !fingerprint.is_empty()
+            && self.host_mcp_auto_approve_host == fingerprint
+    }
+
+    /// 自動許可を切り替える。オンにするときは、その Host の fingerprint を記録する。
+    pub fn set_auto_approve(&mut self, on: bool, fingerprint: &str) {
+        self.host_mcp_auto_approve = on;
+        self.host_mcp_auto_approve_host = if on {
+            fingerprint.to_owned()
+        } else {
+            String::new()
+        };
+    }
+
     pub fn load(home: &Path) -> Result<Self> {
         settings(home)
     }

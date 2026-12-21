@@ -48,6 +48,14 @@ pub const HOST_MCP_CATALOG: &str = "host_mcp_catalog";
 pub const MAX_HOST_MCP_OFFERS: usize = 64;
 /// `host_mcp_catalog` の `description` の長さの上限 (バイト)。child-app が超える一覧を拒否する。
 pub const MAX_HOST_MCP_DESCRIPTION_BYTES: usize = 2000;
+/// `host_mcp_catalog` の 1 件の名前の長さの上限 (バイト)。Host は超える MCP を送らず、child-app は超える offer を捨てる。
+pub const MAX_HOST_MCP_NAME_BYTES: usize = 128;
+/// `host_mcp_catalog` の 1 件の origin の長さの上限 (バイト)。
+pub const MAX_HOST_MCP_ORIGIN_BYTES: usize = 2048;
+/// `host_mcp_catalog` の 1 件のヘッダー名の数の上限。
+pub const MAX_HOST_MCP_HEADER_NAMES: usize = 64;
+/// `host_mcp_catalog` のヘッダー名 1 つの長さの上限 (バイト)。
+pub const MAX_HOST_MCP_HEADER_NAME_BYTES: usize = 256;
 
 /// `host_mcp_catalog` の 1 件。Host の HTTP MCP の名前と、Child の画面で確かめる項目だけを持つ。
 /// URL のパス・クエリ・ヘッダーの値は載せない。

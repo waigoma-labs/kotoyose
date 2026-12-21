@@ -32,6 +32,7 @@ use anyhow::{Context, Result, bail, ensure};
 use auth_failures::AuthFailures;
 use events::event_frame;
 use futures_util::StreamExt;
+use kotoyose_domain::TurnEvent;
 use kotoyose_protocol::{LoginState, ProviderDeclaration, StatusOperation, parse_declaration};
 use kotoyose_runtime::login::{builtin_status, supports_login_status};
 use kotoyose_runtime::{ApprovalRegistry, RuntimeDispatcher, TurnApprovals, installer, isolation};
@@ -46,7 +47,9 @@ use tokio::{
     sync::{mpsc, oneshot},
     task::JoinSet,
 };
+#[cfg(test)]
 use turn_request::resolve_turn;
+use turn_request::{plan_host_mcps, resolve_turn_with};
 
 pub(crate) fn is_default() -> bool {
     true
@@ -285,7 +288,9 @@ async fn execute(
                     )
                 });
             }
-            let (driver, mut request) = resolve_turn(home, fingerprint, &policy, &payload)?;
+            let mut host_mcps = plan_host_mcps(home, fingerprint, &payload, delegation.is_some())?;
+            let (driver, mut request) =
+                resolve_turn_with(home, fingerprint, &policy, &payload, &mut host_mcps)?;
             if payload["conversation_key"]
                 .as_str()
                 .is_none_or(str::is_empty)
@@ -307,6 +312,17 @@ async fn execute(
             };
             if let Some(relay) = &relay {
                 relay.inject(&mut request.mcps);
+            }
+            // 許可された Host MCP だけトークンを登録し、口へ向けて渡す。0 件ならトークンを作らない。
+            let _host_relay = attach_host_mcps(host_mcps.as_ref(), delegation, &mut request.mcps)?;
+            for message in host_mcps.iter().flat_map(|host| &host.warnings) {
+                let (kind, body) = event_frame(
+                    TurnEvent::Warning {
+                        message: message.clone(),
+                    },
+                    &mut String::new(),
+                )?;
+                emit(sender, events::bounded_frame(id, kind, body)?).await?;
             }
             let provider = auth_failures::turn_provider(&payload);
             let turn_reference = request.turn_reference.clone();
@@ -403,6 +419,23 @@ async fn execute(
         }
         _ => bail!("operation is unavailable in the native runner"),
     }
+}
+
+/// 許可された Host MCP だけ `kyh_` トークンを登録し、ループバックの口へ向けた HTTP MCP として足す。
+/// 許可が 0 件ならトークンを作らない。返した値が生きている間 (turn の間) だけトークンは有効。
+fn attach_host_mcps(
+    host: Option<&turn_request::HostMcps>,
+    link: Option<&crate::delegation_relay::Link>,
+    mcps: &mut BTreeMap<String, kotoyose_domain::McpServer>,
+) -> Result<Option<crate::delegation_relay::Turn>> {
+    let (Some(host), Some(link)) = (host, link) else {
+        return Ok(None);
+    };
+    let turn = link.register_host_mcps(&host.token, &host.allowed)?;
+    if let Some(turn) = &turn {
+        turn.inject_host_mcps(mcps);
+    }
+    Ok(turn)
 }
 
 fn string<'a>(value: &'a Value, name: &str) -> Result<&'a str> {

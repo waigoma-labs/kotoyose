@@ -26,7 +26,6 @@ const PARTIAL_LIMIT: usize = 16 * 1024;
 
 struct Work {
     operation: Operation,
-    relayed_mcp: bool,
     cancel_by: Option<Instant>,
     terminal: bool,
     partial: String,
@@ -34,10 +33,9 @@ struct Work {
 }
 
 impl Work {
-    fn new(operation: Operation, relayed_mcp: bool) -> Self {
+    fn new(operation: Operation) -> Self {
         Self {
             operation,
-            relayed_mcp,
             cancel_by: None,
             terminal: false,
             partial: String::new(),
@@ -161,12 +159,6 @@ impl<'a> Mux<'a> {
                     "",
                 ));
             }
-            let relayed_mcp = if operation == Operation::Turn {
-                let payload = frame.payload()?;
-                payload.get("host_mcps").is_some()
-            } else {
-                false
-            };
             if self.refreshing_components {
                 return self.host_priority(operation.error(
                     id,
@@ -178,7 +170,7 @@ impl<'a> Mux<'a> {
                 return self.host_priority(operation.error(id, "child queue is full", ""));
             }
             self.idle_at = None;
-            self.work.insert(id, Work::new(operation, relayed_mcp));
+            self.work.insert(id, Work::new(operation));
         } else if matches!(
             kind,
             "cancel"
@@ -214,10 +206,7 @@ impl<'a> Mux<'a> {
                 work.cancel_by.is_none()
                     && !work.terminal
                     && ((kind == "permission_response" && work.operation == Operation::Turn)
-                        || (kind == "login_input" && work.operation == Operation::Login)
-                        || (kind == "mcp_response"
-                            && work.relayed_mcp
-                            && !self.pipe.start_pending(id)))
+                        || (kind == "login_input" && work.operation == Operation::Login))
             });
             if forwards && !self.pipe.push(frame) {
                 self.overflow(id)?;
@@ -318,7 +307,7 @@ impl<'a> Mux<'a> {
             .operation
             .output(kind)
             .context("invalid runner output kind")?;
-        if work.cancel_by.is_some() || (kind == "mcp_request" && !work.relayed_mcp) {
+        if work.cancel_by.is_some() {
             return Ok(());
         }
         ensure!(!work.terminal, "runner output after stream terminal");
@@ -565,11 +554,7 @@ pub(crate) async fn run(
             }
             ensure!(now < receive_by, "host heartbeat timed out");
             if now >= send_at {
-                let mut beat = json!({});
-                if cfg!(target_os = "linux") {
-                    beat["mcp_approvals"] = json!(crate::host_mcp::approved(home, &fingerprint));
-                }
-                mux.host_priority(Frame::new(0, "heartbeat", beat))?;
+                mux.host_priority(Frame::new(0, "heartbeat", json!({})))?;
                 send_at = now + heartbeat;
             }
             mux.update(now)?;
@@ -668,18 +653,6 @@ pub(crate) async fn run(
     let uptime = started.elapsed();
     writer.abort();
     drop(source);
-    if mux.ready()
-        && mux
-            .work
-            .values()
-            .any(|work| work.relayed_mcp && !work.terminal)
-        && mux
-            .pipe_priority(Frame::new(0, "runner_link_lost", json!({})))
-            .is_ok()
-    {
-        // Let the runner return an unknown-result error before killing the CLI tree.
-        tokio::time::sleep(Duration::from_millis(800)).await;
-    }
     mux.close_runner("link_closed");
     if let Some(closing) = mux.closing
         && let Err(error) = closing.await
