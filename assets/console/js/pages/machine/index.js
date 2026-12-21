@@ -7,6 +7,7 @@ import { card } from "../../components/card.js";
 import { dataTable, listRow, pathText } from "../../components/list.js";
 import { pageHeader } from "../../components/page.js";
 import { emptyState, errorState, loadingState } from "../../components/states.js";
+import { childAutoCard } from "./child-auto.js";
 
 const ISOLATION = [
   { key: "bwrap", title: "Bubblewrap (bwrap)", sub: "Sandbox that runs the isolated place", yes: "Available", no: "Not installed" },
@@ -80,7 +81,7 @@ export async function renderMachine(main, { title = "Machine" } = {}) {
       subtitle: "What this host offers the agents. Reload config re-reads the configuration file from disk.",
       actions: [reloadStatus, reload],
     }),
-    body,
+    el("div", { class: "page-stack" }, body, childAutoCard()),
   );
 
   const load = async () => {
