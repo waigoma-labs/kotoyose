@@ -582,10 +582,11 @@ pub fn shell_command(
     root: &Path,
     cwd: &Path,
     isolated: Option<kotoyose_domain::Surface>,
+    command_id: &str,
 ) -> Result<Command, RuntimeError> {
     #[cfg(not(unix))]
     {
-        let _ = (script, root, cwd, isolated);
+        let _ = (script, root, cwd, isolated, command_id);
         Err(RuntimeError::IsolationError(
             "background commands need a Unix host".into(),
         ))
@@ -617,9 +618,14 @@ pub fn shell_command(
             None => command("/bin/sh", &args, Some(&text(cwd)?)),
         };
         cmd.stdin(Stdio::null());
+        // コマンドの印。Host の再起動の後に残ったプロセスを、他のプロセスと取り違えずに見分ける (`/proc/<pid>/environ`)。
+        cmd.env(COMMAND_ID_ENV, command_id);
         Ok(cmd)
     }
 }
+
+/// `shell_command` が環境に足す、コマンドの ID の変数名。
+pub const COMMAND_ID_ENV: &str = "KOTOYOSE_COMMAND_ID";
 
 /// 所有する子プロセスとプロセスグループを回収する。
 pub async fn teardown(child: &mut Child) {

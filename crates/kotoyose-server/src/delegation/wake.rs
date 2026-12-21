@@ -360,6 +360,7 @@ mod tests {
     fn an_idle_conversation_keeps_no_wake_entry() {
         let delegation = Delegation::default();
         let notice = |id: &str| crate::delegation::Notice {
+            kind: Default::default(),
             task_id: id.into(),
             label: "worker".into(),
             conversation_id: "child".into(),

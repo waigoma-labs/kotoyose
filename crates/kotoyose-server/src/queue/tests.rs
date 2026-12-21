@@ -548,6 +548,7 @@ async fn a_child_notice_is_prepended_to_the_queued_turn_and_no_wake_turn_runs() 
             ADMIN_OWNER,
             &world.key,
             Notice {
+                kind: Default::default(),
                 task_id: "task-1".into(),
                 label: "worker".into(),
                 conversation_id: "child".into(),
@@ -1360,6 +1361,7 @@ async fn a_wake_and_a_flush_racing_deliver_the_notice_and_the_queue_exactly_once
             ADMIN_OWNER,
             &world.key,
             Notice {
+                kind: Default::default(),
                 task_id: "race-task".into(),
                 label: "worker".into(),
                 conversation_id: "child".into(),

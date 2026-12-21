@@ -247,6 +247,28 @@ impl AppState {
         secrets: Option<SecretStore>,
         drivers: HashMap<String, Arc<dyn AgentDriver>>,
     ) -> Arc<Self> {
+        Self::with_commands_dir(
+            config,
+            config_path,
+            pool,
+            auth,
+            secrets,
+            drivers,
+            crate::commands::default_dir(),
+        )
+    }
+
+    /// `with_drivers` に加えて、バックグラウンドのコマンドの出力の置き場の親を指定する。
+    /// 試験は一時フォルダを渡す (既定は、動いている Host と共有する状態フォルダの下)。
+    pub fn with_commands_dir(
+        config: ConfigV2,
+        config_path: Option<PathBuf>,
+        pool: StoragePool,
+        auth: AdminAuthConfig,
+        secrets: Option<SecretStore>,
+        drivers: HashMap<String, Arc<dyn AgentDriver>>,
+        commands_dir: PathBuf,
+    ) -> Arc<Self> {
         let declarations_dir = host_declarations_dir();
         let approval_timeout_seconds = match config.approval_timeout_seconds() {
             Ok(seconds) => seconds.unwrap_or(DEFAULT_APPROVAL_TIMEOUT_SECONDS),
@@ -272,10 +294,7 @@ impl AppState {
                 std::env::var_os("INVOCATION_ID").is_some()
                     || std::env::var("KOTOYOSE_SUPERVISED").as_deref() == Ok("1"),
             )),
-            commands: Arc::new(crate::commands::Commands::new(
-                work.clone(),
-                crate::commands::default_dir(),
-            )),
+            commands: Arc::new(crate::commands::Commands::new(work.clone(), commands_dir)),
             work,
             login_sessions: Default::default(),
             mcp_status: Default::default(),

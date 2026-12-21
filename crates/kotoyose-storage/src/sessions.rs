@@ -48,6 +48,9 @@ pub use resume_key::ResumeKey;
 #[path = "session_auto_titles.rs"]
 mod session_auto_titles;
 pub use session_auto_titles::{AutoTitle, AutoTitleStatus};
+#[path = "background_commands.rs"]
+mod background_commands;
+pub use background_commands::{BackgroundCommand, TAIL_STORED_MAX_BYTES};
 #[path = "session_delete.rs"]
 mod session_delete;
 #[path = "session_queue.rs"]
@@ -215,6 +218,8 @@ struct Memory {
     /// 会話ごとの追加メッセージのキューと保留 (PostgreSQL の `session_queued_messages` / `session_queue_state`)。
     queue: BTreeMap<String, session_queue::MemoryQueue>,
     next_queue_id: i64,
+    /// バックグラウンドのコマンド (PostgreSQL の `background_commands`)。
+    commands: BTreeMap<String, BackgroundCommand>,
     sessions: BTreeMap<String, SessionRecord>,
     events: BTreeMap<(i64, i32), InteractionEventRow>,
     next_id: i64,

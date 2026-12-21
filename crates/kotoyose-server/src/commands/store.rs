@@ -94,6 +94,31 @@ impl Store {
     }
 }
 
+#[cfg(unix)]
+impl Store {
+    /// 表に残った行の持ち主 (`host_<hex>`) が、もういないと言い切れるか。言い切れるときだけ true を返す。
+    /// - 自分の置き場、決まった名前でないもの、本物のフォルダでないもの、ロックファイルが無いもの: false (触らない)。
+    /// - 置き場がない (掃除で消えた): true。
+    /// - `.lock` を取れた (flock を持つ Host がいない): true。取れない (生きている Host): false。
+    pub(super) fn host_is_gone(&self, name: &str) -> bool {
+        if !is_named(name, HOST_PREFIX) || self.root.file_name() == Some(std::ffi::OsStr::new(name))
+        {
+            return false;
+        }
+        let root = self.base.join(name);
+        match std::fs::symlink_metadata(&root) {
+            Err(error) => return error.kind() == std::io::ErrorKind::NotFound,
+            Ok(meta) if !meta.file_type().is_dir() => return false,
+            Ok(_) => {}
+        }
+        let lock_path = root.join(LOCK_FILE);
+        if !std::fs::symlink_metadata(&lock_path).is_ok_and(|meta| meta.file_type().is_file()) {
+            return false;
+        }
+        open_lock(&lock_path, false).is_ok_and(|lock| lock.try_lock().is_ok())
+    }
+}
+
 /// `symlink_metadata` で、symlink ではない本物のフォルダと分かるか。
 fn is_real_dir(path: &Path) -> bool {
     std::fs::symlink_metadata(path).is_ok_and(|meta| meta.file_type().is_dir())
@@ -195,6 +220,10 @@ impl Store {
 
     pub(super) fn sweep_dead_hosts(&self) -> usize {
         0
+    }
+
+    pub(super) fn host_is_gone(&self, _: &str) -> bool {
+        false
     }
 }
 
