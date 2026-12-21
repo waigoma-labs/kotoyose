@@ -205,7 +205,7 @@ impl Draft {
             self.notes.push(Note::new(
                 NoteKind::Rejected,
                 subject,
-                format!("{label}は設定の検証を通らないため、変更しませんでした。"),
+                format!("Skipped {label}: the settings would not pass validation, so nothing was changed."),
             ));
         }
     }
@@ -404,7 +404,7 @@ fn reconcile_with(
             NoteKind::InvalidChildName,
             child.to_owned(),
             format!(
-                "Child 名 '{child}' は設定の名前に使えないため、接続と place を自動では作りません。"
+                "Child name '{child}' can't be used as a settings name, so connections and the place are not created automatically."
             ),
         ));
         return draft.finish(config, record);
@@ -417,7 +417,7 @@ fn reconcile_with(
         for target in found.values() {
             let provider = target.provider;
             draft.stage(
-                &format!("{provider} の接続の自動作成"),
+                &format!("creating the {provider} connection"),
                 provider.to_owned(),
                 |draft| create_connection(draft, child, *target),
             );
@@ -431,7 +431,7 @@ fn reconcile_with(
         }
     }
     let place_name = free_name(child, |name| draft.config.places.contains_key(name));
-    draft.stage("place の自動作成", place_name, |draft| {
+    draft.stage("creating the place", place_name, |draft| {
         create_place(draft, child, workspace_roots);
     });
     draft.finish(config, record)
@@ -476,7 +476,7 @@ fn retire_absent(draft: &mut Draft, found: &BTreeMap<&'static str, Target>) {
             NoteKind::RemovalPending,
             name.clone(),
             format!(
-                "adapter が見つかりません。次の再接続でも見つからなければ、接続 '{name}' を削除します。"
+                "Adapter not found. Will remove connection '{name}' if the child still doesn't report it on the next reconnect."
             ),
         ));
     }
@@ -509,14 +509,14 @@ fn note_unknown(draft: &mut Draft, unknown: BTreeSet<String>) {
         draft.notes.push(Note::new(
             NoteKind::UnknownAdapter,
             adapter.clone(),
-            format!("adapter '{adapter}' は未対応のため、接続を作りません。"),
+            format!("Adapter '{adapter}' is unsupported; no connection created."),
         ));
     }
     if total > shown {
         draft.notes.push(Note::new(
             NoteKind::UnknownAdapter,
             None::<String>,
-            format!("ほかに未対応の adapter が {} 件あります。", total - shown),
+            format!("{} more unsupported adapters.", total - shown),
         ));
     }
 }
@@ -563,7 +563,7 @@ pub fn purge(config: &ConfigV2, record: &AutoRecord) -> Plan {
         .as_ref()
         .map(|place| place.name.clone())
         .unwrap_or_default();
-    draft.stage("place の削除", place_name, remove_place);
+    draft.stage("removing the place", place_name, remove_place);
     draft.finish(config, record)
 }
 
@@ -637,7 +637,9 @@ fn create_connection(draft: &mut Draft, child: &str, target: Target) {
         draft.notes.push(Note::new(
             NoteKind::Exists,
             name.to_owned(),
-            format!("接続 '{name}' が既にあるため、{provider} の接続は作りません。"),
+            format!(
+                "Connection '{name}' already exists, so the {provider} connection is not created."
+            ),
         ));
         return;
     }
@@ -646,7 +648,7 @@ fn create_connection(draft: &mut Draft, child: &str, target: Target) {
             NoteKind::Dismissed,
             provider.to_owned(),
             format!(
-                "{provider} の接続は手で削除されたため、作り直しません (Children の詳細の「作り直す」で戻せます)。"
+                "The {provider} connection was removed by hand, so it won't be recreated. Use Recreate to bring it back."
             ),
         ));
         return;
@@ -679,7 +681,7 @@ fn create_connection(draft: &mut Draft, child: &str, target: Target) {
     draft.notes.push(Note::new(
         NoteKind::Created,
         name.clone(),
-        format!("接続 '{name}' を作成しました (provider: {provider})。"),
+        format!("Created connection '{name}' (provider: {provider})."),
     ));
 }
 
@@ -727,13 +729,13 @@ fn remove_gone(draft: &mut Draft, gone: impl Fn(&str) -> bool) {
             draft.notes.push(Note::new(
                 NoteKind::KeptEdited,
                 name.clone(),
-                format!("接続 '{name}' は手で編集されているため、残しました。"),
+                format!("Kept connection '{name}' because it was edited by hand."),
             ));
         } else if let Some(who) = referenced_by(&draft.config, &name) {
             draft.notes.push(Note::new(
                 NoteKind::KeptReferenced,
                 name.clone(),
-                format!("接続 '{name}' は {who} が参照しているため、残しました。"),
+                format!("Kept connection '{name}' because {who} references it."),
             ));
         } else {
             removable.insert(name);
@@ -754,7 +756,7 @@ fn remove_gone(draft: &mut Draft, gone: impl Fn(&str) -> bool) {
                 NoteKind::KeptComposeAlias,
                 name.clone(),
                 format!(
-                    "接続 '{name}' は消すと alias '{alias}' (compose) の接続が無くなるため、残しました。"
+                    "Kept connection '{name}' because removing it would leave alias '{alias}' (compose) without a connection."
                 ),
             ));
         }
@@ -769,13 +771,15 @@ fn remove_gone(draft: &mut Draft, gone: impl Fn(&str) -> bool) {
             Note::new(
                 NoteKind::Removed,
                 name.clone(),
-                format!("adapter が無くなったため、接続 '{name}' を削除しました。"),
+                format!("Removed connection '{name}' because its adapter is gone."),
             )
         } else {
             Note::new(
                 NoteKind::Rejected,
                 name.clone(),
-                format!("接続 '{name}' は消すと設定の検証を通らないため、残しました。"),
+                format!(
+                    "Kept connection '{name}' because removing it would fail settings validation."
+                ),
             )
         };
         draft.notes.push(note);
@@ -870,7 +874,7 @@ fn create_place(draft: &mut Draft, child: &str, workspace_roots: &[String]) {
         draft.notes.push(Note::new(
             NoteKind::PlaceExists,
             name.clone(),
-            format!("place '{name}' が既にあるため、place は作りません。"),
+            format!("Place '{name}' already exists, so the place is not created."),
         ));
         return;
     }
@@ -878,7 +882,7 @@ fn create_place(draft: &mut Draft, child: &str, workspace_roots: &[String]) {
         draft.notes.push(Note::new(
             NoteKind::PlaceDismissed,
             None::<String>,
-            "place は手で削除されたため、作り直しません (Children の詳細の「作り直す」で戻せます)。"
+            "The place was removed by hand, so it won't be recreated. Use Recreate to bring it back."
                 .to_owned(),
         ));
         return;
@@ -887,7 +891,7 @@ fn create_place(draft: &mut Draft, child: &str, workspace_roots: &[String]) {
         draft.notes.push(Note::new(
             NoteKind::PlaceNoRoots,
             None::<String>,
-            "Child の workspace_roots が無いため、place は作りません。".to_owned(),
+            "The child has no workspace_roots, so the place is not created.".to_owned(),
         ));
         return;
     }
@@ -903,7 +907,8 @@ fn create_place(draft: &mut Draft, child: &str, workspace_roots: &[String]) {
         draft.notes.push(Note::new(
             NoteKind::PlaceInvalidRoots,
             None::<String>,
-            "Child の workspace_roots が絶対パスではないため、place は作りません。".to_owned(),
+            "The child's workspace_roots is not an absolute path, so the place is not created."
+                .to_owned(),
         ));
         return;
     };
@@ -923,7 +928,7 @@ fn create_place(draft: &mut Draft, child: &str, workspace_roots: &[String]) {
     draft.notes.push(Note::new(
         NoteKind::PlaceCreated,
         name.clone(),
-        format!("place '{name}' を作成しました。"),
+        format!("Created place '{name}'."),
     ));
 }
 
@@ -941,7 +946,7 @@ fn remove_place(draft: &mut Draft) {
         draft.notes.push(Note::new(
             NoteKind::PlaceKeptEdited,
             name.clone(),
-            format!("place '{name}' は手で編集されているため、残しました。"),
+            format!("Kept place '{name}' because it was edited by hand."),
         ));
         return;
     }
@@ -949,7 +954,7 @@ fn remove_place(draft: &mut Draft) {
         draft.notes.push(Note::new(
             NoteKind::PlaceKeptReferenced,
             name.clone(),
-            format!("place '{name}' は {who} が参照しているため、残しました。"),
+            format!("Kept place '{name}' because {who} references it."),
         ));
         return;
     }
@@ -958,7 +963,7 @@ fn remove_place(draft: &mut Draft) {
     draft.notes.push(Note::new(
         NoteKind::PlaceRemoved,
         name.clone(),
-        format!("place '{name}' を削除しました。"),
+        format!("Removed place '{name}'."),
     ));
 }
 
@@ -987,7 +992,7 @@ fn place_referenced_by(config: &ConfigV2, name: &str) -> Option<String> {
                 .aliases
                 .iter()
                 .find(|(_, alias)| alias.team.as_ref().is_some_and(|t| names(&t.places)))
-                .map(|(alias, _)| format!("alias '{alias}' の team"))
+                .map(|(alias, _)| format!("the team of alias '{alias}'"))
         })
 }
 
