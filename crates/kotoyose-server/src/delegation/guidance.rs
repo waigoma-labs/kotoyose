@@ -6,9 +6,21 @@ use kotoyose_domain::{
 };
 use serde_json::{Value, json};
 
+/// 長いコマンドは `start_command` へ誘う文。`start_command` を `tools/list` に出す会話にだけ添える
+/// (出さない会話に、使えない道具を勧めない)。Claude 自身の `run_in_background` は止めない (勧めるだけ)。
+pub(crate) const COMMAND_HINT: &str = "For long commands (builds, tests, servers), use start_command instead of your own run_in_background: it keeps running after your turn ends, and you are woken with a <command-notification> when it finishes. Do not sleep or poll to wait for it; read the result with command_status only when you need the output sooner.";
+
 pub(super) fn add(state: &AppState, config: &ConfigV2, caller: &Caller, value: &mut Value) {
+    let command_hint =
+        matches!(caller, Caller::Grant(grant) if crate::commands::tool::can_start(grant));
+    let hints = |team: String| {
+        let mut hints = vec![team];
+        hints.extend(command_hint.then(|| COMMAND_HINT.to_owned()));
+        json!(hints)
+    };
     let Some(frame) = target::team_of(config, caller) else {
-        value["hints"] = json!(["You have no team frame; delegate to the named agents above."]);
+        value["hints"] =
+            hints("You have no team frame; delegate to the named agents above.".into());
         return;
     };
     let parent = target::parent_place(config, caller).unwrap_or_default();
@@ -50,7 +62,7 @@ pub(super) fn add(state: &AppState, config: &ConfigV2, caller: &Caller, value: &
         .collect();
     let hint = hint(&places, &parent);
     value["team"] = json!(team_card(config, &frame, places));
-    value["hints"] = json!([hint]);
+    value["hints"] = hints(hint);
 }
 
 fn hint(places: &[TeamPlace], parent: &str) -> String {

@@ -12,7 +12,7 @@ use std::{path::Path, sync::Arc, time::Duration};
 use crate::delegation::STATUS_WAIT_MAX;
 
 /// `cancel_command` が終わりを待つ上限。
-const CANCEL_WAIT: Duration = Duration::from_secs(10);
+pub(super) const CANCEL_WAIT: Duration = Duration::from_secs(10);
 
 /// 呼び出し主体の grant。API キーには会話が無いので使えない。
 fn grant(caller: &Caller) -> Result<&Arc<Grant>, ToolError> {
@@ -169,6 +169,15 @@ pub(crate) async fn status(
 
 /// 会話のコマンドの一覧 (始めた順)。台帳に無い行 (再起動より前のもの) は表から足す。
 async fn list(state: &Arc<AppState>, owner: &str, key: &str) -> Vec<Value> {
+    snapshots(state, owner, key)
+        .await
+        .iter()
+        .map(super::Snapshot::json)
+        .collect()
+}
+
+/// `list` の中身 (出力の末尾は付けない)。Console の一覧も使う。
+pub(super) async fn snapshots(state: &AppState, owner: &str, key: &str) -> Vec<super::Snapshot> {
     let mut snapshots = state.commands.list(owner, key);
     match state.sessions.list_commands(owner, key).await {
         Ok(rows) => {
@@ -185,7 +194,7 @@ async fn list(state: &Arc<AppState>, owner: &str, key: &str) -> Vec<Value> {
         }
         Err(error) => tracing::warn!(%error, "listing stored commands failed"),
     }
-    snapshots.iter().map(super::Snapshot::json).collect()
+    snapshots
 }
 
 /// 表から引いた 1 本 (持ち主の会話のものだけ)。

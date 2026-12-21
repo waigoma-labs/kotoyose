@@ -44,6 +44,8 @@ pub struct BackgroundCommand {
     pub proc_token: Option<String>,
     /// 起動した Host の置き場の名前 (`host_<hex>`)。再起動後の回復で、別の Host の行に触らないために使う。
     pub host: Option<String>,
+    /// 取り消した主体 (`user` = 利用者が Console から止めた)。agent の `cancel_command` や自然な終わりでは `None`。
+    pub stopped_by: Option<String>,
 }
 
 impl BackgroundCommand {
@@ -96,7 +98,7 @@ impl Memory {
 }
 
 const COLUMNS: &str = "id,owner,conversation_key,label,command,place,cwd,status,exit_code,signal,\
-    started_at,ended_at,delivered_at,output_tail,output_bytes,truncated,pgid,proc_token,host";
+    started_at,ended_at,delivered_at,output_tail,output_bytes,truncated,pgid,proc_token,host,stopped_by";
 
 impl SessionRepository {
     /// 開始した行を入れる。すでにあれば (終わりの書き込みが先に着いたとき) 何もしない。
@@ -106,7 +108,7 @@ impl SessionRepository {
         if let Some(pool) = self.pool.postgres() {
             sqlx::query(&format!(
                 "INSERT INTO kotoyose.background_commands({COLUMNS})
-                 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19)
+                 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20)
                  ON CONFLICT (id) DO NOTHING"
             ))
             .bind(&row.id)
@@ -128,6 +130,7 @@ impl SessionRepository {
             .bind(row.pgid)
             .bind(&row.proc_token)
             .bind(&row.host)
+            .bind(&row.stopped_by)
             .execute(pool)
             .await?;
             return Ok(());
@@ -153,11 +156,12 @@ impl SessionRepository {
         if let Some(pool) = self.pool.postgres() {
             sqlx::query(&format!(
                 "INSERT INTO kotoyose.background_commands({COLUMNS})
-                 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19)
+                 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20)
                  ON CONFLICT (id) DO UPDATE SET
                     status=EXCLUDED.status, exit_code=EXCLUDED.exit_code, signal=EXCLUDED.signal,
                     ended_at=EXCLUDED.ended_at, output_tail=EXCLUDED.output_tail,
-                    output_bytes=EXCLUDED.output_bytes, truncated=EXCLUDED.truncated
+                    output_bytes=EXCLUDED.output_bytes, truncated=EXCLUDED.truncated,
+                    stopped_by=EXCLUDED.stopped_by
                  WHERE kotoyose.background_commands.status='running'"
             ))
             .bind(&row.id)
@@ -179,6 +183,7 @@ impl SessionRepository {
             .bind(row.pgid)
             .bind(&row.proc_token)
             .bind(&row.host)
+            .bind(&row.stopped_by)
             .execute(pool)
             .await?;
             return Ok(());
@@ -193,6 +198,7 @@ impl SessionRepository {
                 stored.output_tail = row.output_tail;
                 stored.output_bytes = row.output_bytes;
                 stored.truncated = row.truncated;
+                stored.stopped_by = row.stopped_by;
             }
             Some(_) => {}
             None => {
@@ -253,6 +259,44 @@ impl SessionRepository {
             .collect();
         rows.sort_by(|a, b| (a.started_at, &a.id).cmp(&(b.started_at, &b.id)));
         Ok(rows)
+    }
+
+    /// 会話の「今見せるべき」コマンドの数: 実行中のものと、`since` 以降に終わったもの。`known` の ID (呼び出し側が
+    /// すでに数えたもの) は数えない。行は読まず、数だけを返す。
+    pub async fn count_recent_commands(
+        &self,
+        owner: &str,
+        key: &str,
+        since: DateTime<Utc>,
+        known: &[String],
+    ) -> Result<usize> {
+        if let Some(pool) = self.pool.postgres() {
+            let count: i64 = sqlx::query_scalar(
+                "SELECT COUNT(*) FROM kotoyose.background_commands
+                 WHERE owner=$1 AND conversation_key=$2
+                   AND (status='running' OR ended_at >= $3) AND NOT (id = ANY($4))",
+            )
+            .bind(owner)
+            .bind(key)
+            .bind(since)
+            .bind(known)
+            .fetch_one(pool)
+            .await?;
+            return Ok(usize::try_from(count).unwrap_or(0));
+        }
+        Ok(self
+            .memory
+            .lock()
+            .map_err(|_| StorageError::Lock)?
+            .commands
+            .values()
+            .filter(|row| {
+                row.owner == owner
+                    && row.conversation_key == key
+                    && (row.is_running() || row.ended_at.is_some_and(|end| end >= since))
+                    && !known.contains(&row.id)
+            })
+            .count())
     }
 
     /// `running` の行がある Host の名前 (重複なし)。`host` が無い行は含めない。

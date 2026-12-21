@@ -2,6 +2,9 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   agentRows,
+  commandRows,
+  panelRows,
+  RECENT_FINISHED_COMMANDS,
   agentsButtonLabel,
   summaryFromPayload,
   panelBadge,
@@ -35,6 +38,7 @@ test("agentRows shows elapsed minutes and the current tool", () => {
     conversationId: "delegate-1",
     label: "researcher",
     elapsed: "12m",
+    startedMs: Date.parse("2026-12-07T12:00:00Z"),
     state: "running",
     tool: "Bash — running",
     approvals: [],
@@ -221,4 +225,88 @@ test("the Agents button's name carries its count and approval state", () => {
   assert.equal(agentsButtonLabel({ count: 0, tone: "neutral" }), "Agents");
   assert.equal(agentsButtonLabel({ count: 2, tone: "neutral" }), "Agents (2 running)");
   assert.equal(agentsButtonLabel({ count: 1, tone: "attention" }), "Agents (1 running, needs approval)");
+});
+
+const command = (over = {}) => ({
+  command_id: "cmd_1",
+  label: null,
+  status: "running",
+  exit_code: null,
+  started_at: "2026-12-21T12:00:00Z",
+  ended_at: null,
+  elapsed_seconds: 0,
+  command: "cargo test",
+  ...over,
+});
+
+test("commandRows names a command by its label, else by the start of its text, else by its id", () => {
+  const now = Date.parse("2026-12-21T12:12:00Z");
+  const long = `npm run ${"x".repeat(80)}`;
+  const rows = commandRows({
+    commands: [
+      command({ command_id: "a", label: " build " }),
+      command({ command_id: "b", started_at: "2026-12-21T12:01:00Z" }),
+      command({ command_id: "c", command: long, started_at: "2026-12-21T12:02:00Z" }),
+      command({ command_id: "d", command: null, started_at: "2026-12-21T12:03:00Z" }),
+    ],
+  }, now);
+  const byId = Object.fromEntries(rows.map((row) => [row.commandId, row]));
+  assert.deepEqual([byId.a.label, byId.a.hasLabel], ["build", true]);
+  assert.deepEqual([byId.b.label, byId.b.hasLabel], ["cargo test", false]);
+  assert.equal(byId.c.label, `${long.slice(0, 40)}…`);
+  assert.equal(byId.d.label, "d", "no text at all: the id");
+  assert.deepEqual([byId.a.state, byId.a.elapsed, byId.a.canStop, byId.a.command], ["running", "12m", true, "cargo test"]);
+});
+
+test("panelRows puts agents and commands in one list, the one started last first", () => {
+  const now = Date.parse("2026-12-21T12:30:00Z");
+  const agent = (task_id, started_at) => ({ task_id, label: task_id, status: "running", started_at, approvals: [], delivered: false });
+  const rows = panelRows(
+    { agents: [agent("old-agent", "2026-12-21T12:00:00Z"), agent("new-agent", "2026-12-21T12:20:00Z")] },
+    { commands: [
+      command({ command_id: "mid-cmd", label: "mid", started_at: "2026-12-21T12:10:00Z" }),
+      command({ command_id: "last-cmd", label: "last", started_at: "2026-12-21T12:25:00Z" }),
+      command({ command_id: "no-time", label: "none", started_at: null }),
+    ] },
+    now,
+  );
+  assert.deepEqual(rows.map((row) => [row.kind, row.label]), [
+    ["command", "last"], ["agent", "new-agent"], ["command", "mid"], ["agent", "old-agent"], ["command", "none"],
+  ]);
+});
+
+test("commandRows maps how a command ended to the state and a small detail line", () => {
+  const ended = { started_at: "2026-12-21T12:00:00Z", ended_at: "2026-12-21T12:00:42Z" };
+  const now = Date.parse("2026-12-21T13:00:00Z");
+  const summarize = (specs) => commandRows({
+    commands: specs.map(([command_id, status, exit_code]) => command({ command_id, status, exit_code, ...ended })),
+  }, now).map((row) => [row.commandId, row.state, row.detail]).sort();
+  assert.deepEqual(summarize([["ok", "exited", 0], ["bad", "exited", 3], ["late", "timeout", null]]), [
+    ["bad", "failed", "exit 3"],
+    ["late", "failed", "timed out"],
+    ["ok", "completed", "exit 0"],
+  ]);
+  assert.deepEqual(summarize([["gone", "lost", null], ["stopped", "killed", null]]), [
+    ["gone", "failed", "lost (Kotoyose restarted)"],
+    ["stopped", "cancelled", null],
+  ]);
+  const [row] = commandRows({ commands: [command({ status: "exited", exit_code: 0, ...ended })] }, now);
+  assert.equal(row.canStop, false);
+  // Elapsed time of a finished command stops at its end.
+  assert.equal(row.elapsed, "42s");
+});
+
+test("commandRows keeps every running command and only the newest few finished ones", () => {
+  const finished = Array.from({ length: RECENT_FINISHED_COMMANDS + 2 }, (_, i) => command({
+    command_id: `done_${i}`,
+    status: "exited",
+    exit_code: 0,
+    ended_at: `2026-12-21T12:0${i}:00Z`,
+  }));
+  const rows = commandRows({ commands: [...finished, command({ command_id: "live" })] }, Date.parse("2026-12-21T13:00:00Z"));
+  // The newest three that ended are kept (by their end), and the list is in the order they were started.
+  assert.deepEqual(rows.map((row) => row.commandId).sort(), ["done_2", "done_3", "done_4", "live"]);
+  assert.deepEqual(rows.map((row) => row.startedMs), rows.map((row) => row.startedMs).sort((a, b) => b - a));
+  assert.deepEqual(commandRows(null), []);
+  assert.deepEqual(commandRows({ commands: [null, {}, { command_id: 5 }] }), []);
 });

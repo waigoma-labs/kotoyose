@@ -96,6 +96,7 @@ export function agentRows(payload, now = Date.now()) {
       conversationId: row.conversation_id ?? null,
       label: formatLabel(row),
       elapsed: formatElapsed(row.started_at, row.ended_at, rawStatus, now),
+      startedMs: parseTimestamp(row.started_at),
       state,
       tool: formatTool(row.tool, rawStatus),
       approvals,
@@ -104,6 +105,85 @@ export function agentRows(payload, now = Date.now()) {
     });
   }
   return rows;
+}
+
+/** 終わったコマンドを、パネルに残す件数 (新しいものから)。 */
+export const RECENT_FINISHED_COMMANDS = 3;
+
+// コマンドの状態を、委譲の子の行と同じ見た目の状態 (STATE_META) に寄せる。
+function commandState(status, exitCode) {
+  if (status === "running") return "running";
+  if (status === "exited" && exitCode === 0) return "completed";
+  if (status === "killed") return "cancelled";
+  return "failed";
+}
+
+function commandDetail(status, exitCode) {
+  if (status === "running" || status === "killed") return null;
+  if (status === "exited") return Number.isInteger(exitCode) ? `exit ${exitCode}` : "exited";
+  if (status === "timeout") return "timed out";
+  if (status === "lost") return "lost (Kotoyose restarted)";
+  return null;
+}
+
+const COMMAND_NAME_CHARS = 40;
+
+// ラベルの無いコマンドは、命令の先頭を名前にする (無ければ ID)。
+function commandName(label, command, id) {
+  if (typeof label === "string" && label.trim()) return { name: label.trim(), hasLabel: true };
+  const text = typeof command === "string" ? command.trim().replace(/\s+/g, " ") : "";
+  if (!text) return { name: id, hasLabel: false };
+  const chars = Array.from(text);
+  return { name: chars.length > COMMAND_NAME_CHARS ? `${chars.slice(0, COMMAND_NAME_CHARS).join("")}…` : text, hasLabel: false };
+}
+
+/**
+ * 会話のコマンドの一覧 (`/admin/chat/commands/{key}`) をパネルの行にする。実行中はすべて、
+ * 終わったものは終了が新しい順に `RECENT_FINISHED_COMMANDS` 件まで。始めた時刻の新しい順に並べる。
+ */
+export function commandRows(payload, now = Date.now()) {
+  const commands = Array.isArray(payload?.commands) ? payload.commands : [];
+  const rows = [];
+  for (const row of commands) {
+    if (!row || typeof row.command_id !== "string") continue;
+    const status = typeof row.status === "string" ? row.status : "running";
+    const exitCode = Number.isInteger(row.exit_code) ? row.exit_code : null;
+    const command = typeof row.command === "string" && row.command ? row.command : null;
+    const { name, hasLabel } = commandName(row.label, command, row.command_id);
+    rows.push({
+      commandId: row.command_id,
+      label: name,
+      hasLabel,
+      state: commandState(status, exitCode),
+      elapsed: formatElapsed(row.started_at, row.ended_at, status, now),
+      startedMs: parseTimestamp(row.started_at),
+      command,
+      detail: commandDetail(status, exitCode),
+      canStop: status === "running",
+      endedAt: parseTimestamp(row.ended_at) ?? 0,
+    });
+  }
+  const running = rows.filter((row) => row.canStop);
+  const finished = rows
+    .filter((row) => !row.canStop)
+    .sort((a, b) => b.endedAt - a.endedAt)
+    .slice(0, RECENT_FINISHED_COMMANDS);
+  return newestFirst([...running, ...finished]).map(({ endedAt, ...row }) => row);
+}
+
+function newestFirst(rows) {
+  return rows
+    .map((row, index) => ({ row, index }))
+    .sort((a, b) => (b.row.startedMs ?? -Infinity) - (a.row.startedMs ?? -Infinity) || a.index - b.index)
+    .map(({ row }) => row);
+}
+
+/** 委譲の子とコマンドを 1 本の並びにする (パネル全体で、始めた時刻の新しい順)。`kind` は `agent` か `command`。 */
+export function panelRows(agentsPayload, commandsPayload, now = Date.now()) {
+  return newestFirst([
+    ...agentRows(agentsPayload, now).map((row) => ({ kind: "agent", ...row })),
+    ...commandRows(commandsPayload, now).map((row) => ({ kind: "command", ...row })),
+  ]);
 }
 
 /** ヘッダーボタンやサイドバーに出す実行中人数と強調トーンを返す。 */

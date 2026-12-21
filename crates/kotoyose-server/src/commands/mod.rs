@@ -54,6 +54,7 @@ mod run {
     ) {
     }
 }
+pub(crate) mod console;
 pub(crate) mod tool;
 
 pub use ledger::recover;
@@ -198,7 +199,10 @@ impl Status {
 /// 見張りの task への止める依頼。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Stop {
+    /// agent が `cancel_command` で取り消した。
     Cancelled,
+    /// 利用者が Console から止めた。`Cancelled` と同じく `killed` だが、誰が止めたかを通知と表に残す。
+    User,
     Lost,
 }
 
@@ -228,6 +232,8 @@ pub(crate) struct Entry {
     done: watch::Sender<bool>,
     /// プロセスグループの先頭 (0 は未起動)。
     pub(crate) pid: AtomicU32,
+    /// 利用者が Console から止めたら `"user"` (最初に止める依頼を勝ち取ったときだけ立つ)。
+    stopped_by: OnceLock<&'static str>,
     /// そのプロセスを見分ける印 (起動時刻など)。再起動後に残りを止めるとき、取り違えないために表へ残す。
     proc_token: OnceLock<String>,
     /// 表と通知の持ち主 (`AppState`) への弱い参照。単体の試験では結ばず、台帳はメモリだけになる。
@@ -275,6 +281,9 @@ impl Entry {
         self.stop.send_if_modified(|current| {
             current.is_none() && {
                 *current = Some(reason);
+                if reason == Stop::User {
+                    let _ = self.stopped_by.set("user");
+                }
                 true
             }
         });
@@ -302,6 +311,11 @@ impl Entry {
             output_bytes: self.output.total(),
             truncated: self.output.truncated(),
             tail: tail.map(|n| self.tail_text(n)),
+            stopped_by: progress
+                .status
+                .eq(&Status::Killed)
+                .then(|| self.stopped_by.get().map(|by| (*by).to_owned()))
+                .flatten(),
         }
     }
 
@@ -350,6 +364,8 @@ pub(crate) struct Snapshot {
     output_bytes: u64,
     truncated: bool,
     tail: Option<String>,
+    /// 利用者が Console から止めたら `user`。
+    stopped_by: Option<String>,
 }
 
 impl Snapshot {
@@ -369,6 +385,9 @@ impl Snapshot {
         });
         if let Some(signal) = self.signal {
             value["signal"] = json!(signal);
+        }
+        if let Some(by) = &self.stopped_by {
+            value["stopped_by"] = json!(by);
         }
         if let Some(tail) = &self.tail {
             value["output_tail"] = json!(tail);
@@ -613,6 +632,7 @@ impl Commands {
             stop,
             done: watch::channel(false).0,
             pid: AtomicU32::new(0),
+            stopped_by: OnceLock::new(),
             proc_token: OnceLock::new(),
             sink: self.sink.clone(),
             removed: Arc::default(),
@@ -722,9 +742,23 @@ impl Commands {
         tail: usize,
         wait: Duration,
     ) -> Option<Snapshot> {
+        self.cancel_as(owner, key, id, tail, wait, Stop::Cancelled)
+            .await
+    }
+
+    /// `cancel` で、止める理由を選ぶ (Console からは `Stop::User`)。
+    pub(crate) async fn cancel_as(
+        &self,
+        owner: &str,
+        key: &str,
+        id: &str,
+        tail: usize,
+        wait: Duration,
+        reason: Stop,
+    ) -> Option<Snapshot> {
         let entry = self.find(owner, key, id)?;
         if entry.status() == Status::Running {
-            entry.request_stop(Stop::Cancelled);
+            entry.request_stop(reason);
             entry.wait_done(wait).await;
         }
         Some(entry.view(Some(tail)))

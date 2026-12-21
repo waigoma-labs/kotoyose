@@ -157,7 +157,7 @@ pub(super) async fn supervise(
         End::Exited(Ok(status)) => (Status::Exited, status.code(), signal_of(status)),
         // 終了を確かめられなかった。生きているか分からないので「失われた」にする。
         End::Exited(Err(_)) => (Status::Lost, None, None),
-        End::Stopped(Stop::Cancelled) => (Status::Killed, None, None),
+        End::Stopped(Stop::Cancelled | Stop::User) => (Status::Killed, None, None),
         End::Stopped(Stop::Lost) => (Status::Lost, None, None),
         End::Timeout => (Status::Timeout, None, None),
     };

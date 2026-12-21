@@ -16,6 +16,8 @@ export function createAgentsSync({
   markTurnKnown,
   onSummary,
   onConversationAgents,
+  onCommands,
+  isCommandsWanted,
   onReloadConversation,
   onQueue,
   isAlive,
@@ -64,6 +66,24 @@ export function createAgentsSync({
       }
     }
     return live;
+  }
+
+  // 裏のコマンドの一覧。会話にコマンドがあり (detail.commands)、パネルが開いているときだけ取る。
+  // コマンドが無くなった会話は、残っている表示を空にする。
+  async function syncCommands(key, detail) {
+    if (!detail || typeof onCommands !== "function") return;
+    if (!(Number(detail.commands) > 0)) {
+      onCommands(key, null);
+      return;
+    }
+    if (!isCommandsWanted?.() || typeof api.chatCommands !== "function") return;
+    try {
+      const list = await api.chatCommands(key);
+      if (stopped || !isAlive() || getConversationKey() !== key) return;
+      onCommands(key, list);
+    } catch {
+      // 一覧が取れなくても、委譲の子の同期は続ける。次の周期でやり直す。
+    }
   }
 
   async function syncWakeState(key, summaryEntry) {
@@ -131,7 +151,8 @@ export function createAgentsSync({
           // 追加メッセージのキューも同じ周期で引く (別の端末で積んだ分や、Host が流した分を拾う)。
           onQueue?.(key);
           const entry = buildSummaryEntry(conversations, key, detail);
-          await syncWakeState(key, entry);
+          // The command list must not hold back the wake sync (a reload), nor the other way round.
+          await Promise.all([syncWakeState(key, entry), syncCommands(key, detail)]);
         }
       } catch {
         // 一時的な通信エラーは次の周期まで無視して維持する。

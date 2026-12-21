@@ -159,6 +159,30 @@ impl Harness {
         )
     }
 
+    /// 管理者の API。`csrf` なら、Console が付ける印 (origin と `x-kotoyose-admin`) を付ける。
+    async fn admin(&self, method: &str, path: &str, csrf: bool) -> (StatusCode, Value) {
+        let mut request = Request::builder()
+            .method(method)
+            .uri(format!("http://localhost{path}"));
+        if csrf {
+            request = request
+                .header("origin", "http://localhost")
+                .header("x-kotoyose-admin", "1");
+        }
+        let response = self
+            .app
+            .clone()
+            .oneshot(request.body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        let status = response.status();
+        let bytes = response.into_body().collect().await.unwrap().to_bytes();
+        (
+            status,
+            serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+        )
+    }
+
     async fn start(&self, token: &str, arguments: Value) -> Value {
         let (is_error, value) = self.call(token, "start_command", arguments).await;
         assert!(!is_error, "{value}");
@@ -492,6 +516,7 @@ async fn a_row_from_before_a_restart_is_still_read_through_the_tools() {
         pgid: None,
         proc_token: None,
         host: None,
+        stopped_by: None,
     };
     let sessions = &h.state.sessions;
     sessions
@@ -1048,4 +1073,272 @@ aliases:
         let grant = grant_of("codex", "", cwd.path()).await;
         assert!(!grant.commands().expect("wired").gated);
     }
+}
+
+/// 案内は、`start_command` を `tools/list` に出す会話にだけ添える (出さない会話に使えない道具を勧めない)。
+#[tokio::test]
+async fn guidance_recommends_start_command_only_where_it_is_offered() {
+    let h = harness();
+    let hints = |token: String| {
+        let h = &h;
+        async move {
+            let (is_error, list) = h.call(&token, "list_agents", json!({})).await;
+            assert!(!is_error, "{list}");
+            list["hints"].as_array().unwrap().clone()
+        }
+    };
+    let mut codex = h.access(preset(PresetId::Full));
+    codex.gated = false;
+    let offered = hints(h.grant("a", Some(h.access(preset(PresetId::Full))))).await;
+    let text = offered.last().unwrap().as_str().unwrap();
+    assert!(text.contains("start_command instead of your own run_in_background"));
+    assert!(text.contains("<command-notification>"));
+    assert!(text.contains("Do not sleep"));
+    // run_in_background を禁じる文ではない。
+    assert!(!text.to_lowercase().contains("never use"));
+    for (label, token) in [
+        (
+            "read-only",
+            h.grant("b", Some(h.access(preset(PresetId::ReadOnly)))),
+        ),
+        ("codex", h.grant("c", Some(codex))),
+        ("no access", h.grant("d", None)),
+    ] {
+        let hints = hints(token).await;
+        assert!(
+            hints
+                .iter()
+                .all(|hint| !hint.as_str().unwrap().contains("start_command")),
+            "{label}: {hints:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn the_console_lists_and_cancels_a_conversations_commands() {
+    let h = harness();
+    let token = h.grant("team:p/t", Some(h.access(preset(PresetId::Full))));
+    let finished = h
+        .start(
+            &token,
+            json!({"command": "echo out; exit 3", "label": "build"}),
+        )
+        .await;
+    let finished_id = finished["command_id"].as_str().unwrap();
+    h.finished(&token, finished_id).await;
+    let long = format!("sleep 55 # {}", "x".repeat(300));
+    let running = h
+        .start(&token, json!({"command": long, "timeout_minutes": 1}))
+        .await;
+    let running_id = running["command_id"].as_str().unwrap();
+    let other = h.grant("other", Some(h.access(preset(PresetId::Full))));
+    h.start(&other, json!({"command": "sleep 55", "timeout_minutes": 1}))
+        .await;
+
+    // 一覧 (キーの / は %2F)。ほかの会話のものは混ざらず、出力の末尾は付かない。
+    let list_path = "/admin/chat/commands/team%3Ap%2Ft";
+    let (status, body) = h.admin("GET", list_path, false).await;
+    assert_eq!(status, StatusCode::OK);
+    let commands = body["commands"].as_array().unwrap();
+    assert_eq!(commands.len(), 2);
+    let done = commands
+        .iter()
+        .find(|c| c["command_id"] == finished_id)
+        .unwrap();
+    assert_eq!(done["status"], "exited");
+    assert_eq!(done["exit_code"], 3);
+    assert_eq!(done["label"], "build");
+    assert!(done["started_at"].is_string() && done["ended_at"].is_string());
+    assert!(done.get("elapsed_seconds").is_none());
+    let live = commands
+        .iter()
+        .find(|c| c["command_id"] == running_id)
+        .unwrap();
+    assert_eq!(live["status"], "running");
+    assert_eq!(live["exit_code"], Value::Null);
+    assert_eq!(live["ended_at"], Value::Null);
+    assert_eq!(live["label"], Value::Null);
+    // 命令は短く切る (120 文字 + 省略記号)。
+    assert_eq!(live["command"].as_str().unwrap().chars().count(), 121);
+    assert!(live["command"].as_str().unwrap().ends_with('…'));
+    for command in commands {
+        assert!(command.get("output_tail").is_none());
+        assert!(command.get("cwd").is_none());
+    }
+
+    // Console が一覧を取りに行くかの目印: conversation-agents に、この会話のコマンドの数が載る。
+    let (_, agents) = h
+        .admin("GET", "/admin/chat/conversation-agents/team:p/t", false)
+        .await;
+    assert_eq!(agents["commands"], 2);
+    let (_, agents) = h
+        .admin("GET", "/admin/chat/conversation-agents/nothing", false)
+        .await;
+    assert_eq!(agents["commands"], 0);
+
+    // 取消は CSRF が要る。ほかの会話・知らない ID は 404。
+    let cancel = format!("{list_path}/{running_id}/cancel");
+    let (status, _) = h.admin("POST", &cancel, false).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let (status, _) = h.admin("GET", list_path, false).await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _) = h
+        .admin(
+            "POST",
+            &format!("/admin/chat/commands/other/{running_id}/cancel"),
+            true,
+        )
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, _) = h
+        .admin("POST", &format!("{list_path}/cmd_nope/cancel"), true)
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    let (status, cancelled) = h.admin("POST", &cancel, true).await;
+    assert_eq!(status, StatusCode::OK, "{cancelled}");
+    assert_eq!(cancelled["status"], "killed");
+    assert!(cancelled.get("output_tail").is_none());
+    // 終わったものを取り消しても、状態のまま。
+    let (status, again) = h
+        .admin("POST", &format!("{list_path}/{finished_id}/cancel"), true)
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(again["status"], "exited");
+    // ほかの会話の 1 本は止まらない。
+    let (_, body) = h.admin("GET", "/admin/chat/commands/other", false).await;
+    assert_eq!(body["commands"][0]["status"], "running");
+
+    // 取り消しは agent が読んだ扱いにならない: 通知は残り、killed は起こさない。
+    let notices = h
+        .state
+        .delegation
+        .take_notices("admin", "team:p/t")
+        .commit();
+    let killed = notices
+        .iter()
+        .find(|notice| notice.task_id == running_id)
+        .expect("the cancelled command's notice is kept");
+    assert!(!killed.wake);
+    // 誰が止めたかが、通知にも表にも、agent が読む状態にも残る。agent が自分で取り消したものには付かない。
+    let rendered = kotoyose_server::delegation::render_notices(&notices, true);
+    assert!(
+        rendered.contains("<stopped-by>user</stopped-by>"),
+        "{rendered}"
+    );
+    assert!(rendered.contains(
+        "The user stopped this command from the Console. Do not run it again unless asked."
+    ));
+    let stored = h
+        .state
+        .sessions
+        .get_command("admin", "team:p/t", running_id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        (stored.status.as_str(), stored.stopped_by.as_deref()),
+        ("killed", Some("user"))
+    );
+    let (_, status) = h
+        .call(&token, "command_status", json!({"command_id": running_id}))
+        .await;
+    assert_eq!(status["stopped_by"], "user");
+    let own = h
+        .start(&token, json!({"command": "sleep 55", "timeout_minutes": 1}))
+        .await;
+    let own_id = own["command_id"].as_str().unwrap();
+    let (_, own_cancel) = h
+        .call(&token, "cancel_command", json!({"command_id": own_id}))
+        .await;
+    assert_eq!(own_cancel["status"], "killed");
+    assert!(own_cancel.get("stopped_by").is_none());
+}
+
+/// 一覧と件数は、実行中と 10 分以内に終わったものだけ (24 時間 「No background agents」が出なくなるのを防ぐ)。
+/// 件数は表の行を読まずに数える。
+#[tokio::test]
+async fn the_list_and_count_keep_only_running_and_recently_ended_commands() {
+    let h = harness();
+    let row = |id: &str, ended_minutes_ago: Option<i64>| kotoyose_storage::BackgroundCommand {
+        id: id.into(),
+        owner: "admin".into(),
+        conversation_key: "c".into(),
+        label: None,
+        command: "make".into(),
+        place: "local".into(),
+        cwd: "/work".into(),
+        status: if ended_minutes_ago.is_some() {
+            "exited"
+        } else {
+            "running"
+        }
+        .into(),
+        exit_code: ended_minutes_ago.map(|_| 0),
+        signal: None,
+        started_at: chrono::Utc::now() - chrono::Duration::minutes(60),
+        ended_at: ended_minutes_ago.map(|m| chrono::Utc::now() - chrono::Duration::minutes(m)),
+        delivered_at: None,
+        output_tail: None,
+        output_bytes: 0,
+        truncated: false,
+        pgid: None,
+        proc_token: None,
+        host: None,
+        stopped_by: None,
+    };
+    for stored in [
+        row("cmd_000000000000bb01", Some(2)),
+        row("cmd_000000000000bb02", Some(30)),
+        row("cmd_000000000000bb03", Some(600)),
+    ] {
+        h.state.sessions.insert_command(&stored).await.unwrap();
+    }
+    let ids = |body: &Value| -> Vec<String> {
+        body["commands"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|c| c["command_id"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    let (_, body) = h.admin("GET", "/admin/chat/commands/c", false).await;
+    assert_eq!(ids(&body), ["cmd_000000000000bb01"]);
+    let (_, agents) = h
+        .admin("GET", "/admin/chat/conversation-agents/c", false)
+        .await;
+    assert_eq!(agents["commands"], 1);
+    // 台帳に載っている実行中の 1 本は、表にも行があっても 1 本と数える。
+    let token = h.grant("c", Some(h.access(preset(PresetId::Full))));
+    h.start(&token, json!({"command": "sleep 55", "timeout_minutes": 1}))
+        .await;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let (_, agents) = h
+        .admin("GET", "/admin/chat/conversation-agents/c", false)
+        .await;
+    assert_eq!(agents["commands"], 2);
+    let (_, body) = h.admin("GET", "/admin/chat/commands/c", false).await;
+    assert_eq!(body["commands"].as_array().unwrap().len(), 2);
+}
+
+/// 命令とラベルの秘密値は、一覧に伏せたまま出る。
+#[tokio::test]
+async fn a_secret_in_a_command_stays_masked_in_the_console_list() {
+    let h = harness();
+    let secret = "s3cr3t-token-value-xyz";
+    let mut access = h.access(preset(PresetId::Full));
+    access.secrets = vec![secret.to_owned()];
+    let token = h.grant("c", Some(access));
+    h.start(
+        &token,
+        json!({"command": format!("echo {secret}; sleep 55"), "label": format!("deploy {secret}"), "timeout_minutes": 1}),
+    )
+    .await;
+    let (status, body) = h.admin("GET", "/admin/chat/commands/c", false).await;
+    assert_eq!(status, StatusCode::OK);
+    let text = body.to_string();
+    assert!(!text.contains(secret), "{text}");
+    let command = &body["commands"][0];
+    assert!(command["command"].as_str().unwrap().starts_with("echo "));
+    assert!(command["label"].as_str().unwrap().starts_with("deploy "));
 }
