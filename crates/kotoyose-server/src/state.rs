@@ -65,6 +65,12 @@ pub struct AppState {
     pub drivers: HashMap<String, Arc<dyn AgentDriver>>,
     /// 1 回呼び出し (`oneshot`) が 5 分外している接続。用途をまたいで共有する。
     pub(crate) oneshot_cooldowns: crate::oneshot::Cooldowns,
+    /// 会話タイトルの自動生成の、実行中・失敗の記録 (メモリだけ)。
+    pub(crate) title_jobs: Arc<crate::title::TitleJobs>,
+    /// タイトル生成の同時数と 1 時間あたりの上限。
+    pub(crate) title_limits: crate::oneshot::Limits,
+    /// タイトル生成のカウンタ (設定の画面に出す)。
+    pub(crate) title_counters: crate::oneshot::Counters,
     /// ブラウザー接続から独立したターンを保持する。
     pub turns: Arc<crate::turns::TurnRegistry>,
     /// 委譲の grant・子 turn・作業フォルダの排他。
@@ -283,6 +289,12 @@ impl AppState {
             key_usage: Default::default(),
             drivers,
             oneshot_cooldowns: Default::default(),
+            title_jobs: Default::default(),
+            title_limits: crate::oneshot::Limits::new(
+                crate::title::CONCURRENCY,
+                crate::title::DEFAULT_PER_HOUR,
+            ),
+            title_counters: Default::default(),
             turns: Arc::new(crate::turns::TurnRegistry::with_approvals(approvals)),
             delegation: Arc::new(crate::delegation::Delegation::new(sessions.clone())),
             self_url: std::sync::OnceLock::new(),

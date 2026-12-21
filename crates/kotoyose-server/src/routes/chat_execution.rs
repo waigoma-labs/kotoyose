@@ -647,12 +647,16 @@ impl Candidates {
                     execution.handoff_attempt.commit();
                     let session_event = session.event();
                     let alias = &execution.config.aliases[&candidate.name];
+                    let (connection_name, data_policy) = ran_on(&execution.config, &candidate.name);
                     let route = RecordedRoute {
                         reference,
                         session_restarted,
                         cache_key: session.cache_key,
                         provider: execution.provider(&candidate.name),
                         model: candidate.name.clone(),
+                        // 一時 alias や combo の動いた候補も、実行時の設定から引ける。
+                        connection: connection_name,
+                        data_policy,
                         target: json!({
                             "driver": execution.config.connections[&alias.connection].driver,
                             "model": alias.model,
@@ -901,4 +905,84 @@ fn candidate_model_ref(execution: &ExecutionContext, alias: &str) -> Option<Stri
             .canonical()
             .to_string(),
     )
+}
+
+/// 動いた候補の alias が使う接続の名前と `data_policy`。
+///
+/// 保存設定ではなく実行時の設定 (`execution.config`) から引く。Console の一時 alias (`adhoc:…`) や
+/// combo の動いた候補、Child の接続 (`on: child:<x>`) も、ここに入っているので同じ引き方で取れる。
+fn ran_on(
+    config: &kotoyose_domain::ConfigV2,
+    alias_name: &str,
+) -> (String, kotoyose_domain::DataPolicy) {
+    let name = config.aliases[alias_name].connection.clone();
+    let data_policy = config.connections[&name].data_policy;
+    (name, data_policy)
+}
+
+#[cfg(test)]
+mod ran_on_tests {
+    use super::ran_on;
+    use kotoyose_domain::{Alias, AuthConfig, ConfigV2, Connection, DataPolicy, Driver, Placement};
+
+    fn connection(on: Placement, data_policy: DataPolicy) -> Connection {
+        Connection {
+            driver: Driver::Openai,
+            auth: AuthConfig::LocalLlm {
+                base_url: "http://localhost:9".into(),
+            },
+            on,
+            provider: None,
+            data_policy,
+            show_quota: false,
+            env: Default::default(),
+        }
+    }
+
+    fn alias(connection: &str) -> Alias {
+        Alias {
+            connection: connection.into(),
+            model: "m".into(),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn the_connection_and_policy_come_from_the_runtime_config_for_every_kind_of_alias() {
+        let mut config = ConfigV2::default();
+        config.connections.insert(
+            "strict".into(),
+            connection(Placement::Local, DataPolicy::NoTraining),
+        );
+        config.connections.insert(
+            "open".into(),
+            connection(Placement::Local, DataPolicy::TrainingAllowed),
+        );
+        config.connections.insert(
+            "kid".into(),
+            connection(Placement::Child("laptop".into()), DataPolicy::Unknown),
+        );
+        // 保存された alias、Console の一時 alias、combo の動いた候補 (これも一時 alias)、Child の alias。
+        for (name, connection, policy) in [
+            ("named", "strict", DataPolicy::NoTraining),
+            (
+                "adhoc:openai/m/coding/host",
+                "open",
+                DataPolicy::TrainingAllowed,
+            ),
+            (
+                "adhoc:openai/second/-/host",
+                "open",
+                DataPolicy::TrainingAllowed,
+            ),
+            ("child-alias", "kid", DataPolicy::Unknown),
+        ] {
+            config.aliases.insert(name.into(), alias(connection));
+            assert_eq!(
+                ran_on(&config, name),
+                (connection.to_owned(), policy),
+                "{name}"
+            );
+        }
+    }
 }

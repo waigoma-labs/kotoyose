@@ -699,11 +699,15 @@ fn the_hourly_budget_slides_and_the_slots_are_the_callers() {
 
 #[tokio::test]
 async fn an_output_that_changes_under_redaction_is_dropped_before_the_use_sees_it() {
-    for leaked in [
-        "sk-ant-api03-abcdefghijklmnop",
-        "Bearer abcdefghijklmnopqrstuvwx",
-        "-----BEGIN PRIVATE KEY-----\nMIIB\n-----END PRIVATE KEY-----",
-        "sk-test-key-value", // 接続の鍵そのもの
+    // (出力, 既知の値に当たるか)。形だけの一致は SecretShape、既知の値は Secret。
+    for (leaked, known) in [
+        ("sk-ant-api03-abcdefghijklmnop", false),
+        ("Bearer abcdefghijklmnopqrstuvwx", false),
+        (
+            "-----BEGIN PRIVATE KEY-----\nMIIB\n-----END PRIVATE KEY-----",
+            false,
+        ),
+        ("sk-test-key-value", true), // 接続の鍵そのもの
     ] {
         let fake = Fake::new([reply(&format!("token {leaked}"))]);
         let world = World::new(&[("a", "openai", "no_training", Some(fake))]);
@@ -715,9 +719,14 @@ async fn an_output_that_changes_under_redaction_is_dropped_before_the_use_sees_i
                 Verdict::Accept(output.to_owned())
             })
             .await;
-        assert_eq!(result, Err(OneShotError::Secret), "{leaked}");
+        let (error, code) = if known {
+            (OneShotError::Secret, "secret")
+        } else {
+            (OneShotError::SecretShape, "secret_shape")
+        };
+        assert_eq!(result, Err(error), "{leaked}");
         assert!(!seen.load(Ordering::SeqCst), "validate saw {leaked}");
-        assert_eq!(world.counters.snapshot().failures["secret"], 1);
+        assert_eq!(world.counters.snapshot().failures[code], 1);
     }
 }
 
@@ -1014,4 +1023,7 @@ fn error_codes_are_stable_and_skips_are_not_failures() {
     assert!(!OneShotError::Budget.counts_as_failure());
     assert!(OneShotError::ToolUse.counts_as_failure());
     assert!(OneShotError::Secret.counts_as_failure());
+    assert!(OneShotError::SecretShape.counts_as_failure());
+    assert_eq!(OneShotError::Secret.code(), "secret");
+    assert_eq!(OneShotError::SecretShape.code(), "secret_shape");
 }

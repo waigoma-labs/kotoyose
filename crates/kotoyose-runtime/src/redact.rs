@@ -65,6 +65,13 @@ pub fn redact(text: &str, secrets: &[String]) -> String {
     masked(text, ordered_secrets(secrets, MIN_SECRET_CHARS)).into_owned()
 }
 
+/// 明示した秘密値 (8 文字以上) のどれかが `text` に含まれるか。token の形・PEM・Bearer は見ない。
+pub fn contains_secret(text: &str, secrets: &[String]) -> bool {
+    ordered_secrets(secrets, MIN_SECRET_CHARS)
+        .into_iter()
+        .any(|secret| text.contains(secret))
+}
+
 fn visit_strings(value: &mut serde_json::Value, apply: &impl Fn(&mut String)) {
     use serde_json::Value;
     match value {
@@ -219,6 +226,17 @@ pub fn redact_check_value(value: &mut serde_json::Value, secrets: &[String]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn contains_secret_sees_known_values_but_not_shapes_or_short_values() {
+        let secrets = vec!["very-private-value".to_owned(), "short".to_owned()];
+        assert!(contains_secret("echo very-private-value here", &secrets));
+        // 8 文字未満の値は秘密として扱わない (`redact` と同じ)。
+        assert!(!contains_secret("a short word", &secrets));
+        // token の形だけでは既知の値ではない。
+        assert!(!contains_secret("sk-ant-api03-abcdefghijklmnop", &secrets));
+        assert!(!contains_secret("anything", &[]));
+    }
     #[test]
     fn shared_and_standalone_redaction_preserve_nested_fields_and_character_thresholds() {
         let secrets = vec![

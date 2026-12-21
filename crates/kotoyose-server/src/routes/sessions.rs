@@ -319,6 +319,7 @@ pub async fn list_admin_sessions(
             // 一覧は新しい順なので、会話の最初の行だけに実行状態を付ける。
             let live_status = live.remove(&summary.conversation_key);
             AdminSessionItem {
+                auto_title: summary.auto_title.clone(),
                 origin_owner: summary.origin_owner.clone(),
                 origin_source: summary.origin_source.clone(),
                 origin_by_tool: summary.origin_by_tool,
@@ -354,6 +355,9 @@ struct AdminSessionItem {
     owners: Vec<String>,
     #[serde(flatten)]
     summary: kotoyose_storage::SessionSummary,
+    /// 自動生成したタイトル。`summary` は client の JSON と共有するので、`auto_title` を持たない形で出す
+    /// (`SessionSummary.auto_title` は直列化しない)。admin にだけここで明示的に出す。
+    auto_title: Option<String>,
     is_active: bool,
     live_status: Option<Status>,
 }
@@ -423,6 +427,8 @@ async fn delete_reserved_session(
         crate::claude_sessions::forget(&state.claude_sessions_dir, conversation_key);
         // 削除した会話の保持中ターンを残すと、Console が存在しない interaction を取得しに行く。
         state.turns.forget_finished(ADMIN_OWNER, conversation_key);
+        // 実行中のタイトル生成の結果が、削除した会話へ反映されないようにする。
+        state.title_jobs.forget(conversation_key);
         handoffs
     };
     for record in handoffs {
@@ -464,6 +470,9 @@ pub async fn admin_session_detail(
         .sessions
         .session_detail(&conversation_key, query.selection(SessionScope::All))
         .await?;
+    // 自動タイトルは `title` の優先順位 (手動 > 自動 > …) に入る。空会話の分岐も同じ規則で出す。
+    let (auto_title, auto_title_state) =
+        crate::title::auto_title_view(&state, &conversation_key).await?;
     let (title, custom_title, turns) = if let Some(detail) = detail {
         (
             detail.summary.title,
@@ -472,8 +481,12 @@ pub async fn admin_session_detail(
         )
     } else {
         // 空の会話でも管理画面には保存済みの名前を出す。
-        let title = state.sessions.get_session_title(&conversation_key).await?;
-        (title.clone(), title, Vec::new())
+        let custom = state.sessions.get_session_title(&conversation_key).await?;
+        (
+            custom.clone().or_else(|| auto_title.clone()),
+            custom,
+            Vec::new(),
+        )
     };
     let record = state
         .sessions
@@ -496,6 +509,8 @@ pub async fn admin_session_detail(
     Ok(Json(json!({
         "title": title,
         "custom_title": custom_title,
+        "auto_title": auto_title,
+        "auto_title_state": auto_title_state,
         "conversation_key": conversation_key,
         "runtime_session_id": query.runtime_session_id,
         "provider": query.provider,

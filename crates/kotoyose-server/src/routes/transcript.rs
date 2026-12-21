@@ -101,6 +101,10 @@ pub(super) struct RecordedRoute {
     pub cache_key: String,
     pub provider: String,
     pub model: String,
+    /// 実際に動いた接続の名前と `data_policy`。メモリ上だけで保存しない
+    /// (タイトルの自動生成が、元の会話より学習されうる接続へ送らないために使う)。
+    pub connection: String,
+    pub data_policy: kotoyose_domain::DataPolicy,
     pub target: serde_json::Value,
 }
 
@@ -119,12 +123,22 @@ pub(super) enum Recording {
     Detached { id: i64, owner: Option<String> },
 }
 
+/// `persist` が保存し終えた turn の結果。
+struct Completion {
+    interaction_id: i64,
+    /// 応答の本文が空でない完了か (失敗・取消・空の応答は false)。
+    completed: bool,
+    metrics: Option<TurnMetrics>,
+    /// この turn を実際に動かした接続の名前と `data_policy` (記録に無ければ None)。
+    ran_on: Option<(String, kotoyose_domain::DataPolicy)>,
+}
+
 async fn persist(
     state: &AppState,
     recording: Recording,
     resolved: Arc<OnceLock<RecordedRoute>>,
     mut queue: mpsc::UnboundedReceiver<Write>,
-) -> Result<Option<TurnMetrics>, StorageError> {
+) -> Result<Completion, StorageError> {
     let first = queue.recv().await;
     let (id, detached) = match recording {
         Recording::Attached(record) => (state.sessions.record_received(*record).await?, false),
@@ -153,12 +167,14 @@ async fn persist(
         {
             route.save(&state.sessions, id).await?;
         }
+        let mut completed = false;
         let metrics = match outcome {
             Outcome::Completed {
                 text,
                 tokens,
                 runtime_session_id,
             } => {
+                completed = !text.trim().is_empty();
                 if let (Some(runtime), Some(route)) = (&runtime_session_id, route) {
                     state
                         .sessions
@@ -213,7 +229,12 @@ async fn persist(
                 tracing::warn!(%error, "could not mark the restarted session");
             }
         }
-        Ok(metrics)
+        Ok(Completion {
+            interaction_id: id,
+            completed,
+            metrics,
+            ran_on: route.map(|route| (route.connection.clone(), route.data_policy)),
+        })
     }
     .await;
     if result.is_err()
@@ -264,9 +285,22 @@ pub(super) fn record_stream(
     // 受信側が順序と最終状態を管理する。body の破棄時は送信側が閉じ、残りを保存する。
     let mut writer = tokio::spawn(async move {
         match persist(&writer_state, recording, resolved, queue).await {
-            Ok(metrics) => {
-                if let (Some(turn), Some(metrics)) = (writer_live, metrics) {
-                    let _ = turn.metrics.set(metrics);
+            Ok(done) => {
+                if let Some(turn) = &writer_live {
+                    if let Some(metrics) = done.metrics {
+                        let _ = turn.metrics.set(metrics);
+                    }
+                    // 終端イベントは writer の完了を待って流れる。ここでは条件の確認と claim だけを済ませ、
+                    // モデルの呼び出しは切り離される。
+                    if done.completed {
+                        crate::title::start_if_first(
+                            &writer_state,
+                            turn.clone(),
+                            done.interaction_id,
+                            done.ran_on,
+                        )
+                        .await;
+                    }
                 }
                 Ok(())
             }
@@ -438,6 +472,8 @@ mod tests {
                     cache_key: "parent".into(),
                     provider: "codex".into(),
                     model: "chosen".into(),
+                    connection: "codex".into(),
+                    data_policy: Default::default(),
                     target: json!({"driver": "codex"}),
                 })
                 .is_ok()
@@ -475,6 +511,93 @@ mod tests {
             state.sessions.list_events(id).await.unwrap().len(),
             FLUSH_EVENT_COUNT
         );
+    }
+
+    /// タイトル用の接続に差す偽の driver。呼ばれた回数だけを数える。
+    #[derive(Default)]
+    struct CountingTitler(std::sync::atomic::AtomicUsize);
+
+    #[async_trait::async_trait]
+    impl kotoyose_runtime::AgentDriver for CountingTitler {
+        async fn run_turn(
+            &self,
+            _req: kotoyose_runtime::TurnRequest,
+        ) -> Result<TurnStream, kotoyose_runtime::RuntimeError> {
+            self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Ok(Box::pin(futures_util::stream::iter([
+                TurnEvent::TextDelta {
+                    text: "Title".into(),
+                    block: None,
+                },
+                TurnEvent::Done {
+                    runtime_session_id: None,
+                    finish_reason: "stop".into(),
+                },
+            ])))
+        }
+    }
+
+    #[tokio::test]
+    async fn a_v1_attached_turn_never_starts_a_title() {
+        // admin 所有の完了した最初の turn でも、`live` が無い (attached) 経路では動かない。
+        let config = kotoyose_domain::ConfigV2::from_yaml_str(
+            "version: 2\nconnections:\n  titler: {driver: openai, on: local, data_policy: no_training, auth: {kind: local_llm, base_url: 'http://localhost:9'}}\nsettings:\n  title_generation:\n    candidates:\n      - {connection: titler, model: m}\n",
+        )
+        .unwrap();
+        let titler = Arc::new(CountingTitler::default());
+        let state = AppState::with_drivers(
+            config,
+            None,
+            StoragePool::memory(),
+            crate::AdminAuthConfig::new("admin", None),
+            None,
+            std::collections::HashMap::from([(
+                "titler".to_owned(),
+                titler.clone() as Arc<dyn kotoyose_runtime::AgentDriver>,
+            )]),
+        );
+        let record = InteractionRecord {
+            conversation_key: Some("attached".into()),
+            api_key_name: Some("admin".into()),
+            prompt: "hello".into(),
+            ..Default::default()
+        };
+        let stream: TurnStream = Box::pin(futures_util::stream::iter([
+            TurnEvent::TextDelta {
+                text: "hi".into(),
+                block: None,
+            },
+            TurnEvent::Done {
+                runtime_session_id: None,
+                finish_reason: "stop".into(),
+            },
+        ]));
+        let mut recorded = record_stream(
+            state.clone(),
+            stream,
+            Recording::Attached(Box::new(record)),
+            Arc::default(),
+            None,
+        );
+        while recorded.next().await.is_some() {}
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert_eq!(titler.0.load(std::sync::atomic::Ordering::SeqCst), 0);
+        assert!(!state.title_jobs.is_pending("attached"));
+        assert!(
+            state
+                .sessions
+                .get_auto_title("attached")
+                .await
+                .unwrap()
+                .is_none()
+        );
+        // 前提: この turn は保存され、完了している (対象外になった理由が失敗ではない)。
+        let row = state
+            .sessions
+            .first_eligible_turn("attached", "admin")
+            .await
+            .unwrap();
+        assert!(row.is_some());
     }
 
     #[tokio::test]
