@@ -136,6 +136,7 @@ fn projects_every_turn_event_into_sse() {
             tool_kind: "function".into(),
             questions: None,
             command: None,
+            review: Vec::new(),
         },
         TurnEvent::SubagentProgress {
             mode: None,
@@ -443,6 +444,7 @@ fn question_requests_carry_questions_and_answer_options() {
             is_secret: false,
         }]),
         command: None,
+        review: Vec::new(),
     };
     let sse = turn_event_to_sse("chatcmpl-1", 1_700_000_000, "m", &event).unwrap();
     let body = data_json(&sse);
@@ -459,6 +461,7 @@ fn question_requests_carry_questions_and_answer_options() {
         tool_kind: "execute".into(),
         questions: None,
         command: None,
+        review: Vec::new(),
     };
     let plain = data_json(&turn_event_to_sse("c", 1, "m", &plain).unwrap());
     assert!(plain.get("questions").is_none());

@@ -102,6 +102,67 @@ async fn put_saves_applies_the_hourly_limit_and_keeps_omitted_fields() {
 }
 
 #[tokio::test]
+async fn the_parent_window_defaults_to_ninety_seconds_is_saved_and_is_off_or_thirty_to_three_hundred()
+ {
+    let state = state();
+    let (_, body) = call(&state, "GET", SETTINGS, None).await;
+    assert_eq!(body["parent_window_seconds"], 90);
+    assert_eq!(body["default"]["parent_window_seconds"], 90);
+    assert_eq!(body["bounds"]["parent_window_seconds"]["min"], 30);
+    assert_eq!(body["bounds"]["parent_window_seconds"]["max"], 300);
+    let (status, body) = call(
+        &state,
+        "PUT",
+        SETTINGS,
+        Some(json!({"parent_window_seconds": 45})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["parent_window_seconds"], 45);
+    // 0 は親の段を使わない。ほかの項目を送っても、窓は今のまま。
+    let (_, body) = call(&state, "PUT", SETTINGS, Some(json!({"enabled": false}))).await;
+    assert_eq!(body["parent_window_seconds"], 45);
+    let (_, body) = call(
+        &state,
+        "PUT",
+        SETTINGS,
+        Some(json!({"parent_window_seconds": 0})),
+    )
+    .await;
+    assert_eq!(body["parent_window_seconds"], 0);
+    assert_eq!(
+        state
+            .config
+            .read()
+            .await
+            .approval_judge()
+            .unwrap()
+            .parent_window_seconds,
+        0
+    );
+    for bad in [
+        json!({"parent_window_seconds": 1}),
+        json!({"parent_window_seconds": 29}),
+        json!({"parent_window_seconds": 301}),
+        json!({"parent_window_seconds": -1}),
+        json!({"parent_window_seconds": "60"}),
+    ] {
+        let (status, _) = call(&state, "PUT", SETTINGS, Some(bad.clone())).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{bad}");
+    }
+    assert_eq!(
+        state
+            .config
+            .read()
+            .await
+            .approval_judge()
+            .unwrap()
+            .parent_window_seconds,
+        0
+    );
+}
+
+#[tokio::test]
 async fn put_refuses_bad_bodies_unknown_or_ineligible_connections_without_echoing_values() {
     let state = state();
     for body in [

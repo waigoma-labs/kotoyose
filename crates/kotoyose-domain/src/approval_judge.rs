@@ -13,6 +13,15 @@ pub const JUDGE_MAX_CANDIDATES: usize = 3;
 /// 1 時間あたりの呼び出し数の範囲と既定値 (やり直しも 1 件に数える)。
 pub const JUDGE_MAX_PER_HOUR_RANGE: std::ops::RangeInclusive<u32> = 1..=1200;
 pub const JUDGE_DEFAULT_PER_HOUR: u32 = 120;
+/// 親 agent の窓 (秒) の範囲と既定値。**0 (親 agent の段を使わない) か、この範囲**。親が答える時間を取るため、
+/// 短すぎる窓 (1〜29 秒) は認めない。
+pub const JUDGE_PARENT_WINDOW_RANGE: std::ops::RangeInclusive<u32> = 30..=300;
+pub const JUDGE_DEFAULT_PARENT_WINDOW: u32 = 90;
+
+/// 親 agent の窓として正しい値か (0 か `JUDGE_PARENT_WINDOW_RANGE`)。
+pub fn parent_window_valid(seconds: u32) -> bool {
+    seconds == 0 || JUDGE_PARENT_WINDOW_RANGE.contains(&seconds)
+}
 /// モデル名の最大文字数。
 pub const JUDGE_MODEL_MAX_CHARS: usize = 200;
 
@@ -26,6 +35,8 @@ pub struct ApprovalJudge {
     pub enabled: bool,
     pub max_per_hour: u32,
     pub candidates: Vec<JudgeCandidate>,
+    /// 判断役が決めなかった要求を親 agent の答えへ待つ秒数 (3e の段 ③)。0 で親の段を使わない。
+    pub parent_window_seconds: u32,
 }
 
 impl Default for ApprovalJudge {
@@ -34,6 +45,7 @@ impl Default for ApprovalJudge {
             enabled: true,
             max_per_hour: JUDGE_DEFAULT_PER_HOUR,
             candidates: Vec::new(),
+            parent_window_seconds: JUDGE_DEFAULT_PARENT_WINDOW,
         }
     }
 }
@@ -44,6 +56,7 @@ struct Raw {
     enabled: Option<bool>,
     max_per_hour: Option<u64>,
     candidates: Option<Vec<JudgeCandidate>>,
+    parent_window_seconds: Option<u64>,
 }
 
 fn invalid(what: &str) -> DomainError {
@@ -55,6 +68,11 @@ impl ApprovalJudge {
     pub fn validate(&self) -> Result<(), DomainError> {
         if !JUDGE_MAX_PER_HOUR_RANGE.contains(&self.max_per_hour) {
             return Err(invalid("max_per_hour must be an integer from 1 to 1200"));
+        }
+        if !parent_window_valid(self.parent_window_seconds) {
+            return Err(invalid(
+                "parent_window_seconds must be 0 (off) or an integer from 30 to 300",
+            ));
         }
         if self.candidates.len() > JUDGE_MAX_CANDIDATES {
             return Err(invalid("candidates must have at most 3 entries"));
@@ -80,6 +98,11 @@ impl ApprovalJudge {
     pub fn active(&self) -> bool {
         self.enabled && !self.candidates.is_empty()
     }
+
+    /// 親 agent の段 (3e の段 ③) を使うか。判断役が動き、窓が 0 でないとき。
+    pub fn parent_stage_on(&self) -> bool {
+        self.active() && self.parent_window_seconds > 0
+    }
 }
 
 impl ConfigV2 {
@@ -92,7 +115,9 @@ impl ConfigV2 {
             return Ok(ApprovalJudge::default());
         }
         let raw: Raw = serde_yaml_ng::from_value(value.clone()).map_err(|_| {
-            invalid("must be a mapping of enabled, max_per_hour and candidates (connection, model)")
+            invalid(
+                "must be a mapping of enabled, max_per_hour, parent_window_seconds and candidates (connection, model)",
+            )
         })?;
         let max_per_hour = match raw.max_per_hour {
             None => JUDGE_DEFAULT_PER_HOUR,
@@ -102,6 +127,10 @@ impl ConfigV2 {
             enabled: raw.enabled.unwrap_or(true),
             max_per_hour,
             candidates: raw.candidates.unwrap_or_default(),
+            parent_window_seconds: match raw.parent_window_seconds {
+                None => JUDGE_DEFAULT_PARENT_WINDOW,
+                Some(n) => u32::try_from(n).unwrap_or(u32::MAX),
+            },
         };
         parsed.validate()?;
         Ok(parsed)
@@ -181,6 +210,33 @@ mod tests {
     }
 
     #[test]
+    fn the_parent_window_defaults_to_ninety_seconds_and_is_off_or_thirty_to_three_hundred() {
+        assert_eq!(
+            ConfigV2::default()
+                .approval_judge()
+                .unwrap()
+                .parent_window_seconds,
+            90
+        );
+        for good in ["0", "30", "90", "300"] {
+            let c = config(&format!(
+                "  approval_judge:\n    parent_window_seconds: {good}\n"
+            ));
+            c.validate().unwrap();
+            assert_eq!(
+                c.approval_judge().unwrap().parent_window_seconds,
+                good.parse::<u32>().unwrap()
+            );
+        }
+        for bad in ["1", "29", "301", "-1", "1.5", "\"60\"", "99999999999999"] {
+            let c = config(&format!(
+                "  approval_judge:\n    parent_window_seconds: {bad}\n"
+            ));
+            assert!(c.validate().is_err(), "{bad}");
+        }
+    }
+
+    #[test]
     fn model_and_connection_shape_is_checked_without_echoing_values() {
         let with = |model: &str| ApprovalJudge {
             candidates: vec![candidate("c", model)],
@@ -222,6 +278,7 @@ mod tests {
             enabled: false,
             max_per_hour: 12,
             candidates: vec![candidate("a", "m1"), candidate("b", "m2")],
+            parent_window_seconds: 45,
         };
         config.set_approval_judge(Some(&value)).unwrap();
         assert_eq!(config.approval_judge().unwrap(), value);

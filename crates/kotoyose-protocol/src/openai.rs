@@ -449,6 +449,7 @@ pub fn turn_event_to_sse(
             questions,
             // Child と Host の間だけの中身。クライアントへは出さない。
             command: _,
+            review,
         } => {
             let mut frame = json!({
                 "object": "kotoyose.event",
@@ -462,6 +463,10 @@ pub fn turn_event_to_sse(
             if let Some(questions) = questions {
                 frame["questions"] = json!(questions);
                 frame["options"] = json!(["answer", "reject_once"]);
+            }
+            // 利用者へ出す前に通った段 (判断役・親 agent) の結果。答えの材料で、選べる答えは変えない。
+            if !review.is_empty() {
+                frame["review"] = json!(review);
             }
             frame
         }

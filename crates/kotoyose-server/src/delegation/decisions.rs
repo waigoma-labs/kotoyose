@@ -83,6 +83,11 @@ impl Draft {
 
 /// 別の task で書く。失敗は警告だけで、承認の経路へは何も返さない。呼び出し側が tokio の runtime の外なら何もしない。
 pub(crate) fn spawn_record(state: Arc<AppState>, draft: Draft) {
+    spawn_records(state, vec![draft]);
+}
+
+/// 複数の行を、**同じ task で順に**書く (判断役の行・親の行のように、決めた順に並べたい行のため)。
+pub(crate) fn spawn_records(state: Arc<AppState>, drafts: Vec<Draft>) {
     let Ok(runtime) = tokio::runtime::Handle::try_current() else {
         return;
     };
@@ -94,9 +99,11 @@ pub(crate) fn spawn_record(state: Arc<AppState>, draft: Draft) {
                 None
             }
         };
-        let row = draft.into_row(stored.as_deref());
-        if let Err(error) = state.sessions.insert_approval_decision(&row).await {
-            tracing::warn!(%error, "could not record an approval decision");
+        for draft in drafts {
+            let row = draft.into_row(stored.as_deref());
+            if let Err(error) = state.sessions.insert_approval_decision(&row).await {
+                tracing::warn!(%error, "could not record an approval decision");
+            }
         }
     });
 }

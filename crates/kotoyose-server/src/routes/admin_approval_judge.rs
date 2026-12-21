@@ -12,8 +12,9 @@ use axum::{
     http::request::Parts,
 };
 use kotoyose_domain::{
-    ApprovalJudge, ConfigV2, JUDGE_DEFAULT_PER_HOUR, JUDGE_KEY, JUDGE_MAX_CANDIDATES,
-    JUDGE_MAX_PER_HOUR_RANGE, JUDGE_MODEL_MAX_CHARS, JudgeCandidate,
+    ApprovalJudge, ConfigV2, JUDGE_DEFAULT_PARENT_WINDOW, JUDGE_DEFAULT_PER_HOUR, JUDGE_KEY,
+    JUDGE_MAX_CANDIDATES, JUDGE_MAX_PER_HOUR_RANGE, JUDGE_MODEL_MAX_CHARS,
+    JUDGE_PARENT_WINDOW_RANGE, JudgeCandidate,
 };
 use kotoyose_storage::{
     DECISION_LIST_MAX, DECISION_MAX_ROWS, DECISION_RETENTION_DAYS, DecisionFilter,
@@ -29,6 +30,7 @@ struct Body {
     enabled: Option<bool>,
     max_per_hour: Option<u64>,
     candidates: Option<Vec<JudgeCandidate>>,
+    parent_window_seconds: Option<u64>,
 }
 
 fn view(state: &AppState, config: &ConfigV2) -> Result<Value, AppError> {
@@ -53,9 +55,15 @@ fn view(state: &AppState, config: &ConfigV2) -> Result<Value, AppError> {
         "enabled": settings.enabled,
         "max_per_hour": settings.max_per_hour,
         "candidates": settings.candidates,
+        "parent_window_seconds": settings.parent_window_seconds,
         "active": settings.active(),
         "configured": config.settings.contains_key(JUDGE_KEY),
-        "default": {"enabled": true, "max_per_hour": JUDGE_DEFAULT_PER_HOUR, "candidates": []},
+        "default": {
+            "enabled": true,
+            "max_per_hour": JUDGE_DEFAULT_PER_HOUR,
+            "candidates": [],
+            "parent_window_seconds": JUDGE_DEFAULT_PARENT_WINDOW,
+        },
         "bounds": {
             "max_candidates": JUDGE_MAX_CANDIDATES,
             "max_per_hour": {
@@ -63,6 +71,10 @@ fn view(state: &AppState, config: &ConfigV2) -> Result<Value, AppError> {
                 "max": JUDGE_MAX_PER_HOUR_RANGE.end(),
             },
             "model_max_chars": JUDGE_MODEL_MAX_CHARS,
+            "parent_window_seconds": {
+                "min": JUDGE_PARENT_WINDOW_RANGE.start(),
+                "max": JUDGE_PARENT_WINDOW_RANGE.end(),
+            },
         },
         "connections": connections,
         "counters": state.judge_counters.snapshot(),
@@ -78,7 +90,7 @@ pub async fn get(
     Ok(Json(view(&state, &config)?))
 }
 
-/// `PUT /admin/settings/approval-judge` — `{enabled?, max_per_hour?, candidates?: [{connection, model}]}`。
+/// `PUT /admin/settings/approval-judge` — `{enabled?, max_per_hour?, parent_window_seconds?, candidates?: [{connection, model}]}`。
 /// 省略した項目は今の値のまま。候補の置き換えは全件を送る。
 pub async fn put(
     _admin: RequireAdmin,
@@ -90,7 +102,7 @@ pub async fn put(
     // serde の型エラーは値を含むので、固定の文に置き換える。
     let body: Body = serde_json::from_value(body).map_err(|_| {
         unprocessable(
-            "body must be an object of enabled (boolean), max_per_hour (integer) and candidates (connection, model)",
+            "body must be an object of enabled (boolean), max_per_hour (integer), parent_window_seconds (integer) and candidates (connection, model)",
         )
     })?;
     let mut guard = state.config.write().await;
@@ -102,6 +114,10 @@ pub async fn put(
             None => current.max_per_hour,
         },
         candidates: body.candidates.unwrap_or(current.candidates),
+        parent_window_seconds: match body.parent_window_seconds {
+            Some(n) => u32::try_from(n).unwrap_or(u32::MAX),
+            None => current.parent_window_seconds,
+        },
     };
     next_settings.validate()?;
     check_candidates(&guard, &next_settings.candidates)?;

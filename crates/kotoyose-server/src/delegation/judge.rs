@@ -14,8 +14,15 @@
 //! - **`data_policy`**: 子の turn の接続の `data_policy` を `source_policy` に渡す。学習されうる接続へは送らない。
 //! - **許せる範囲**: runtime が、team limit の同じ分類が `Allow` で、入力が完全で、追加の権限を求めないときだけ
 //!   `Allow` を採る。ここでも、不完全な入力・追加の権限の要求への `allow` は `Pass` にする (モデルの出力に頼らない)。
-//! - **記録**: `record` が、最後の判定を `approval_decisions` へ別 task で書く (`decisions`)。
-use super::decisions::{self, Draft};
+//! - **記録**: `record` が、最後の判定を `approval_decisions` へ別 task で書く (`decisions`)。親の段を通ったときは、
+//!   判断役の行 (`judge`・決めなかった) と親の行 (`parent`)、利用者へ回ったときは利用者の答え (`user`) も書く。
+//! - **段 ③ (親 agent)**: 判断役が決めなかった (`Pass` にした) 要求は、同じ `advise` の中で、親の会話へ通知して
+//!   窓の間だけ答えを待つ (`parent` サブモジュールと `delegation::parent_approvals`)。待ちの上限 (`max_wait`) は
+//!   `DEADLINE` + 窓。親の窓の間、runtime は利用者へ要求を出さない (助言者が `Pass` を返した後に出す)。
+use super::{
+    decisions::{self, Draft},
+    parent_approvals::ParentOutcome,
+};
 use crate::{
     oneshot::{
         Candidate, OneShotError, OneShotRequest, Verdict, run_oneshot,
@@ -25,10 +32,11 @@ use crate::{
     state::AppState,
 };
 use async_trait::async_trait;
+use kotoyose_domain::ApprovalNote;
 use kotoyose_domain::{ApprovalJudge, DataPolicy, approval::Rule};
 use kotoyose_runtime::{
     Advice, AdviceRequest, ApprovalAdvisor,
-    advisor::{AdviceOutcome, AdviceStage, Downgrade, Skip, tidy_reason},
+    advisor::{AdviceOutcome, AdviceStage, Downgrade, Skip, UserAnswer, tidy_reason},
     redact::redact_value,
 };
 use serde::Deserialize;
@@ -38,7 +46,7 @@ use std::{
     collections::VecDeque,
     sync::{
         Mutex, Weak,
-        atomic::{AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
     },
     time::{Duration, Instant},
 };
@@ -47,7 +55,8 @@ use std::{
 pub(crate) const CONCURRENCY: usize = 4;
 /// 設定が無いときの 1 時間あたりの呼び出し数。
 pub(crate) const DEFAULT_PER_HOUR: u32 = kotoyose_domain::JUDGE_DEFAULT_PER_HOUR;
-/// 判断 1 件の全体の締め切り。候補の移動ややり直しも含む。親の窓を足すとき (3e-3) は `max_wait` を伸ばす。
+/// 判断役の段 1 件の全体の締め切り。候補の移動ややり直しも含む。`max_wait` は、これに親の窓 (段 ③) を足した
+/// 値で、runtime はそれ + 余白で待ちを切る。1 回の呼び出しは `CALL_TIMEOUT` で、これより短い。
 pub(crate) const DEADLINE: Duration = Duration::from_secs(25);
 /// モデル 1 回の呼び出しの時間。全体の締め切りの半分ほどにして、後ろの候補の時間を残す。
 const CALL_TIMEOUT: Duration = Duration::from_secs(12);
@@ -202,6 +211,15 @@ struct Called {
     model: Option<String>,
     latency_ms: Option<i64>,
     note: Option<Note>,
+    /// 親 agent の段 (③) を通ったとき。判断役が決めなかった要求だけが通る。
+    parent: Option<ParentRun>,
+}
+
+/// 親 agent の段の結果と、待った時間。
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ParentRun {
+    outcome: ParentOutcome,
+    waited_ms: Option<i64>,
 }
 
 impl Called {
@@ -228,6 +246,14 @@ pub(crate) struct Judge {
     conversation_key: String,
     parent_conversation_key: String,
     task_id: String,
+    /// 親 agent の段 (③) の材料。親が Console の会話で、窓が 0 でないときだけ。
+    parent: Option<ParentStage>,
+    /// この turn で親へ聞いた回数 (`parent::QUERIES_PER_TURN` まで)。
+    parent_asked: AtomicUsize,
+    /// この turn で親が一度答えなかった (以降は聞かない)。
+    parent_silent: AtomicBool,
+    /// 親の答えを待った時間 (ミリ秒)。助言の待ちの予算に数えない。
+    parent_waited_ms: AtomicU64,
     /// 子の接続の鍵など、Secret store に無い秘密 (伏せる対象に足す)。
     extra_secrets: Vec<String>,
     /// この turn で判断した回数。
@@ -262,6 +288,14 @@ impl Judge {
             conversation_key: ids.conversation_key.to_owned(),
             parent_conversation_key: ids.parent_conversation_key.to_owned(),
             task_id: ids.task_id.to_owned(),
+            parent: (ids.via_grant && settings.parent_window_seconds > 0).then(|| ParentStage {
+                owner: ids.owner.to_owned(),
+                label: ids.label.to_owned(),
+                window: Duration::from_secs(u64::from(settings.parent_window_seconds)),
+            }),
+            parent_asked: AtomicUsize::new(0),
+            parent_silent: AtomicBool::new(false),
+            parent_waited_ms: AtomicU64::new(0),
             extra_secrets: ids.secrets.to_vec(),
             asked: AtomicUsize::new(0),
             called: Mutex::default(),
@@ -275,6 +309,35 @@ impl Judge {
             queue.pop_front();
         }
         queue.push_back((id.to_owned(), called));
+    }
+
+    fn peek(&self, id: &str) -> Option<Called> {
+        let queue = self.called.lock().expect("judge calls");
+        queue
+            .iter()
+            .find(|(stored, _)| stored == id)
+            .map(|(_, called)| called.clone())
+    }
+
+    /// 記録の行の土台。段・結果・理由は呼び出し側が決める。
+    fn draft(&self, req: &AdviceRequest) -> Draft {
+        Draft {
+            at: chrono::Utc::now(),
+            conversation_key: self.conversation_key.clone(),
+            parent_conversation_key: Some(self.parent_conversation_key.clone()),
+            task_id: Some(self.task_id.clone()),
+            tool_title: req.title.clone(),
+            kind: req.kind.clone(),
+            class: req.class,
+            stage: "judge",
+            decision: "pass",
+            judge_decision: None,
+            reason: String::new(),
+            connection: None,
+            model: None,
+            latency_ms: None,
+            extra_secrets: self.extra_secrets.clone(),
+        }
     }
 
     fn take(&self, id: &str) -> Option<Called> {
@@ -381,17 +444,28 @@ impl Judge {
 
 /// 判断役を付ける子の識別子と、伏せに足す秘密。
 pub(crate) struct ChildIds<'a> {
+    pub owner: &'a str,
     pub conversation_key: &'a str,
     pub parent_conversation_key: &'a str,
     pub task_id: &'a str,
+    /// 子の名前 (親 agent への求めに載せる)。
+    pub label: &'a str,
+    /// 親の turn (grant) が起こした子。API キーの呼び出しには親の会話が無く、段 ③ を通さない。
+    pub via_grant: bool,
     /// 子の接続の鍵など (`output_secrets`)。
     pub secrets: &'a [String],
 }
 
 #[async_trait]
 impl ApprovalAdvisor for Judge {
+    /// 判断役の締め切りと、親の窓 (段 ③ がある子だけ)。runtime はこれ + 余白で待ちを切る。
+    /// 親の窓の分は、助言の待ちの予算には数えない (`unbudgeted_wait`)。
     fn max_wait(&self) -> Duration {
         DEADLINE
+            + self
+                .parent
+                .as_ref()
+                .map_or(Duration::ZERO, |parent| parent.window)
     }
 
     async fn advise(&self, req: &AdviceRequest) -> Advice {
@@ -402,8 +476,24 @@ impl ApprovalAdvisor for Judge {
             Some(guard) => (Advice::Pass, Called::of(Note::Guard(guard))),
             None => self.judge_stage(&state, req).await,
         };
+        // 判断役が決めなかったもの (わからない・失敗・遅れ・枠なし) は、親 agent に聞く。ただし、判断役が回数の上限・
+        // 遮断器で動かなかった要求と、親が許せない要求・親が答えなかった後・回数の上限は、聞かずに利用者へ回す。
+        let (advice, called) = if advice == Advice::Pass {
+            self.parent_stage(&state, req, called).await
+        } else {
+            (advice, called)
+        };
         self.remember(&req.tool_call_id, called);
         advice
+    }
+
+    fn unbudgeted_wait(&self) -> Duration {
+        self.parent_waited()
+    }
+
+    fn review_notes(&self, req: &AdviceRequest, outcome: &AdviceOutcome) -> Vec<ApprovalNote> {
+        let called = self.peek(&req.tool_call_id).unwrap_or_default();
+        parent::notes(&called, outcome)
     }
 
     fn record(&self, req: &AdviceRequest, outcome: &AdviceOutcome) {
@@ -411,18 +501,15 @@ impl ApprovalAdvisor for Judge {
             return;
         };
         let called = self.take(&req.tool_call_id).unwrap_or_default();
+        if called.parent.is_some() {
+            self.record_parent_stage(state, req, outcome, called);
+            return;
+        }
         let (stage, decision, reason) = classify(outcome, called.note.as_ref());
         let judged = stage == "judge";
         decisions::spawn_record(
             state,
             Draft {
-                at: chrono::Utc::now(),
-                conversation_key: self.conversation_key.clone(),
-                parent_conversation_key: Some(self.parent_conversation_key.clone()),
-                task_id: Some(self.task_id.clone()),
-                tool_title: req.title.clone(),
-                kind: req.kind.clone(),
-                class: req.class,
                 stage,
                 decision,
                 judge_decision: called.note.as_ref().and_then(Note::judged),
@@ -430,7 +517,30 @@ impl ApprovalAdvisor for Judge {
                 connection: called.connection.filter(|_| judged),
                 model: called.model.filter(|_| judged),
                 latency_ms: called.latency_ms.filter(|_| judged),
-                extra_secrets: self.extra_secrets.clone(),
+                ..self.draft(req)
+            },
+        );
+    }
+
+    fn record_user(&self, req: &AdviceRequest, answer: UserAnswer) {
+        let Some(state) = self.state.upgrade() else {
+            return;
+        };
+        let (decision, reason) = match answer {
+            UserAnswer::Allow => ("allow", "the user allowed it"),
+            UserAnswer::AllowForSession => {
+                ("allow", "the user allowed it for the rest of the turn")
+            }
+            UserAnswer::Deny => ("deny", "the user denied it"),
+            UserAnswer::TimedOut => ("deny", "no answer from the user (timed out)"),
+        };
+        decisions::spawn_record(
+            state,
+            Draft {
+                stage: "user",
+                decision,
+                reason: reason.to_owned(),
+                ..self.draft(req)
             },
         );
     }
@@ -581,6 +691,9 @@ fn parse(output: &str) -> Verdict<Parsed> {
         reason: raw.reason.unwrap_or_default(),
     })
 }
+
+mod parent;
+use parent::ParentStage;
 
 #[cfg(test)]
 mod tests;

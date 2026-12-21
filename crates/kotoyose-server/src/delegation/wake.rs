@@ -57,6 +57,16 @@ pub(crate) fn effective_auto_wake(config: &Config, settings: &TurnSettings) -> u
     config.effective_auto_wake(settings.toolset(config), settings.alias(config))
 }
 
+/// 親の turn の接続が、道具の中身 (承認の求めの名前・入力・判断役の答え) を受け取れるか。受け取る turn が決める
+/// `command_output` と同じ判定 (接続の `data_policy.allows_capabilities()`) を、起こす前に見積もる。
+/// alias を引けない (combo など) ときは、確かめられないので偽にする。
+pub(crate) fn parent_details_allowed(config: &Config, settings: &TurnSettings) -> bool {
+    settings
+        .alias(config)
+        .and_then(|alias| config.connections.get(&alias.connection))
+        .is_some_and(|connection| connection.data_policy.allows_capabilities())
+}
+
 /// 選択した place または alias の実行先から Child 名を返す。
 pub(crate) fn parent_child_machine(config: &Config, settings: &TurnSettings) -> Option<String> {
     let alias = settings.alias(config);
@@ -345,6 +355,7 @@ pub(super) fn settings_from_record(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use kotoyose_domain::ConfigV2;
 
     fn settings() -> TurnSettings {
         TurnSettings {
@@ -412,5 +423,29 @@ mod tests {
             parent_child_machine(&config, &settings).as_deref(),
             Some("worker")
         );
+    }
+
+    /// 承認の求めの道具の中身を、親の接続が受け取れるか。受け取る turn の判定 (`data_policy.allows_capabilities()`)
+    /// と同じで、alias を引けないときは確かめられないので偽。
+    #[test]
+    fn the_parent_details_follow_the_data_policy_of_the_parents_connection() {
+        let config = |policy: &str| {
+            ConfigV2::from_yaml_str(&format!(
+                "version: 2\nconnections:\n  local: {{driver: openai, data_policy: {policy}, auth: {{kind: local_llm, base_url: 'http://localhost:9'}}}}\naliases:\n  boss: {{connection: local, model: m}}\n"
+            ))
+            .unwrap()
+        };
+        let settings = settings();
+        assert!(parent_details_allowed(&config("no_training"), &settings));
+        assert!(!parent_details_allowed(
+            &config("training_allowed"),
+            &settings
+        ));
+        // alias を引けない (combo など) ときは、確かめられない。
+        let unknown = TurnSettings {
+            model: "somewhere/else".into(),
+            ..settings
+        };
+        assert!(!parent_details_allowed(&config("no_training"), &unknown));
     }
 }

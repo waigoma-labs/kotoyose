@@ -68,6 +68,9 @@ struct PendingApproval {
     /// 質問への回答を求める要求の質問。再読み込みした console が描画する。
     #[serde(skip_serializing_if = "Option::is_none")]
     questions: Option<Vec<kotoyose_domain::ApprovalQuestion>>,
+    /// 利用者へ出す前に通った段 (判断役・親 agent) の結果。再読み込みした console が注記を描画する。
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    review: Vec<kotoyose_domain::ApprovalNote>,
     /// 子 turn の承認を映した項目。回答先の判定には使わない (持ち主は子の turn)。
     #[serde(skip)]
     mirrored: bool,
@@ -376,10 +379,12 @@ impl LiveTurn {
                 title,
                 tool_kind,
                 questions,
+                review,
                 ..
             } => {
                 progress.approvals.push(PendingApproval {
                     questions: questions.clone(),
+                    review: review.clone(),
                     request_id: request_id.clone(),
                     tool_call_id: tool_call_id.clone(),
                     title: title.clone(),
@@ -1069,6 +1074,7 @@ mod tests {
             tool_kind: "execute".into(),
             questions: None,
             command: None,
+            review: Vec::new(),
         };
         assert!(turn.inject(request("child-request")));
         assert_eq!(turn.pending_approval_ids(), ["child-request"]);

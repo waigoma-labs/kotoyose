@@ -424,6 +424,10 @@ async fn admit_reserving(
             .delegation
             .project_approvals(&owner, &conversation, &turn, &state.approvals);
         let taken = taken.commit();
+        // 承認の求めに答えられるのは、この turn だけ (通知と同じ判定で、道具の中身を含めたか)。
+        state
+            .delegation
+            .mark_approvals_taken(&taken, &turn.turn_id, output_allowed);
         // 通知が無ければ、終了イベントの公開時に通常どおり予約を解放する。
         let settlement_lease = settlement_lease.filter(|_| !taken.is_empty());
         let state = state.clone();

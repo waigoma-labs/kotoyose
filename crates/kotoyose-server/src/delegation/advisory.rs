@@ -7,7 +7,8 @@
 //! - 起動時に team limit を確かめた子 (`DelegatedFrom.advice`。compose の子)。取れなければ付けない。
 //!
 //! 付ける助言者は判断役 (`judge`)。設定 `settings.approval_judge` が有効 (`enabled` かつ候補あり) のときだけ付く。
-//! 候補が空・無効なら何も付けず、子の承認は今までどおり利用者へ届く。
+//! 候補が空・無効なら何も付けず、子の承認は今までどおり利用者へ届く。**親 agent の段 (③) も判断役が有効なときだけ
+//! 通る** (判断役が決めなかった要求を親に聞く)。判断役が無ければ、段 ② も ③ も飛ばして利用者 (④) へ出す。
 use crate::{
     delegation::judge::{ChildIds, Judge},
     routes::chat_turn::DelegatedFrom,
@@ -22,6 +23,8 @@ use std::sync::Arc;
 
 /// 子の turn の、助言者を作る材料。
 pub(crate) struct ChildTurn<'a> {
+    /// 子を起こした主体 (親の会話の持ち主)。親 agent の段 (③) が、起こす相手の会話を決める。
+    pub owner: &'a str,
     /// 子の turn を動かす接続の `data_policy`。判断役へ送る内容はこれより学習されうる接続へ出さない。
     pub source_policy: DataPolicy,
     /// 子の会話キー (記録に残す)。
@@ -54,9 +57,12 @@ pub(crate) fn attach(
                         &settings,
                         child.source_policy,
                         &ChildIds {
+                            owner: child.owner,
                             conversation_key: child.conversation_key,
                             parent_conversation_key: &from.parent_conversation_key,
                             task_id: &from.task_id,
+                            label: from.advice.as_ref().map_or("", |advice| &advice.label),
+                            via_grant: from.scope == "grant",
                             secrets: child.secrets,
                         },
                     )
@@ -124,6 +130,7 @@ mod tests {
             advice: limit.map(|team_limit| ChildAdvice {
                 team_limit,
                 first_request: "do it".into(),
+                label: "worker".into(),
             }),
         }
     }

@@ -41,6 +41,10 @@ pub enum TurnEvent {
         /// 許可したら Host 側に札を残す。Host が利用者へ配る事象には付かない。
         #[serde(default, skip_serializing_if = "Option::is_none")]
         command: Option<ApprovalCommand>,
+        /// 利用者へ出す前に通った段 (判断役・親 agent) の結果。利用者が答える材料で、答えは変えない。
+        /// 段を通らなかった要求には付かない。
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        review: Vec<ApprovalNote>,
     },
     SubagentProgress {
         id: String,
@@ -156,6 +160,35 @@ pub struct ApprovalCommand {
     pub command: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cwd: Option<String>,
+}
+
+/// 前の段の結果の種類。
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum NoteOutcome {
+    /// 判断役が「わからない」と答えた。
+    #[default]
+    Unsure,
+    /// 前の段が許す・断ると答えたが、上限などで採れなかった。
+    NotApplied,
+    /// 前の段を使えなかった (落ちた・遅れた・枠が無い・設定を読めない)。
+    Unavailable,
+    /// 前の段へ回さなかった (上限・回数・方針など)。
+    NotAsked,
+    /// 聞いたが答えが無かった (窓が切れた・親の turn が答えずに終わった)。
+    NoAnswer,
+}
+
+/// 承認の要求に添える、前の段 (判断役・親 agent) の結果 1 行。伏せ済みで、短い。
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
+pub struct ApprovalNote {
+    /// `judge` / `parent`。
+    pub stage: String,
+    /// 結果の種類。画面が文を読まずに分岐できるようにする。
+    #[serde(default)]
+    pub outcome: NoteOutcome,
+    /// 利用者に見せる 1 行 (例: `unsure — the command writes outside the repo`、`no answer`)。
+    pub text: String,
 }
 
 /// 承認の代わりにユーザーへ尋ねる 1 件の質問。

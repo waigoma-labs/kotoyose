@@ -309,6 +309,7 @@ pub(super) async fn prepare_candidate(
                 &approval,
                 on_child,
                 crate::delegation::advisory::ChildTurn {
+                    owner,
                     source_policy: connection.data_policy,
                     conversation_key: conversation,
                     secrets: &output_secrets,

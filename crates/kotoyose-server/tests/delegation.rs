@@ -30,6 +30,48 @@ const NOT_A_DELEGATE: &str = "Not a delegate of this agent";
 struct Script {
     seen: Mutex<Vec<TurnRequest>>,
     request_approval: Arc<tokio::sync::Notify>,
+    /// `later-` の台本が始まる合図。親が眠ってから (テストが開く)。
+    later: Arc<LaterGate>,
+    /// `after-` の台本が始まる合図 (`later-` より後に動かしたい子のため)。
+    after: Arc<LaterGate>,
+    /// 起こされた親 (`<approval-request>` で始まる turn) を、答えずに失敗させる。
+    fail_woken: Arc<std::sync::atomic::AtomicBool>,
+    /// 起こされた親を、答えずに普通に終わらせる。
+    finish_woken: Arc<std::sync::atomic::AtomicBool>,
+}
+
+/// `later-` の台本を待たせる門。固定の秒数ではなく、親が眠った (turn が終わり決着した) ことをテストが確かめて開く。
+#[derive(Default)]
+struct LaterGate {
+    open: std::sync::atomic::AtomicBool,
+    notify: tokio::sync::Notify,
+}
+
+impl LaterGate {
+    async fn wait(&self) {
+        loop {
+            let notified = self.notify.notified();
+            if self.open.load(std::sync::atomic::Ordering::SeqCst) {
+                return;
+            }
+            notified.await;
+        }
+    }
+
+    fn open(&self) {
+        self.open.store(true, std::sync::atomic::Ordering::SeqCst);
+        self.notify.notify_waiters();
+    }
+}
+
+/// 助言の結果を、試験が読む固定の文にする (`allow:<理由>` / `deny:<理由>` / `pass` / `none`)。
+fn decision_text(outcome: &Option<kotoyose_runtime::advisor::AdviceOutcome>) -> String {
+    match outcome.as_ref().map(|outcome| &outcome.decision) {
+        Some(kotoyose_runtime::Advice::Allow(reason)) => format!("allow:{reason}"),
+        Some(kotoyose_runtime::Advice::Deny(reason)) => format!("deny:{reason}"),
+        Some(kotoyose_runtime::Advice::Pass) => "pass".to_owned(),
+        None => "none".to_owned(),
+    }
 }
 
 fn task_of(request: &TurnRequest) -> String {
@@ -53,8 +95,26 @@ impl AgentDriver for Script {
         let approvals = request.approvals.clone();
         let timeout = Duration::from_secs(request.timeout_seconds);
         let request_approval = self.request_approval.clone();
+        let later = self.later.clone();
+        let after = self.after.clone();
+        let fail_woken = self.fail_woken.clone();
+        let finish_woken = self.finish_woken.clone();
         self.seen.lock().unwrap().push(request);
         Ok(Box::pin(async_stream::stream! {
+            // `later-` は、テストが門を開いてから (親が眠ってから) 同じ台本を始める。
+            let task = match task.strip_prefix("later-") {
+                Some(rest) => {
+                    later.wait().await;
+                    rest.to_owned()
+                }
+                None => match task.strip_prefix("after-") {
+                    Some(rest) => {
+                        after.wait().await;
+                        rest.to_owned()
+                    }
+                    None => task,
+                },
+            };
             if task == "deadline" {
                 // 秘匿処理の保留分を超える出力で preflight を完了させる。
                 yield TurnEvent::TextDelta { text: "working ".repeat(128), block: None };
@@ -119,10 +179,88 @@ impl AgentDriver for Script {
                     )
                     .await;
                 yield TurnEvent::TextDelta {
-                    text: format!("advised:{:?}", outcome.map(|outcome| outcome.decision)),
+                    text: format!("advised:{}", decision_text(&outcome)),
                     block: None,
                 };
                 yield done();
+            } else if let Some(kind) = task.strip_prefix("advise-ask:") {
+                // 助言者に聞き、決まらなければ利用者へ出す (runtime の `Ask` の枝と同じ順)。
+                // 利用者への表示に付いた注記と、利用者の答えを、本文に書く。
+                let approvals = approvals.expect("approvals are on");
+                let input = json!({"command": "ls /tmp"});
+                let outcome = approvals
+                    .advise(
+                        "call-1",
+                        "Bash: ls /tmp",
+                        kind,
+                        kotoyose_domain::approval::ApprovalPolicy::preset(
+                            kotoyose_domain::approval::PresetId::AskAll,
+                        ),
+                        kotoyose_runtime::advisor::ToolInput::new(Some(&input)),
+                    )
+                    .await
+                    .expect("an advisor is attached");
+                if outcome.decision != kotoyose_runtime::Advice::Pass {
+                    yield TurnEvent::TextDelta { text: format!("decided:{:?}", outcome.decision), block: None };
+                } else {
+                    let (event, pending) = approvals.request("call-1", "Bash: ls /tmp", kind).unwrap();
+                    let review = match &event {
+                        TurnEvent::PermissionRequest { review, .. } => serde_json::to_string(review).unwrap(),
+                        _ => unreachable!(),
+                    };
+                    yield event;
+                    let (answer, timed_out) = pending.wait_outcome().await.unwrap();
+                    approvals.finish_review(
+                        "call-1",
+                        match (answer.decision, timed_out) {
+                            (_, true) => kotoyose_runtime::advisor::UserAnswer::TimedOut,
+                            (ApprovalDecision::RejectOnce, _) => kotoyose_runtime::advisor::UserAnswer::Deny,
+                            _ => kotoyose_runtime::advisor::UserAnswer::Allow,
+                        },
+                    );
+                    yield TurnEvent::TextDelta {
+                        text: format!("asked-user:{review}:{:?}:{timed_out}", answer.decision),
+                        block: None,
+                    };
+                }
+                yield done();
+            } else if let Some(rest) = task.strip_prefix("advise-many:") {
+                // 同じ子の turn で、続けて何度も助言者に聞く (`<件数>:<種類>`)。入力は毎回違う。
+                let (count, kind) = rest.split_once(':').expect("count:kind");
+                let approvals = approvals.expect("approvals are on");
+                let mut decided = Vec::new();
+                for index in 0..count.parse::<usize>().unwrap() {
+                    let input = json!({"command": format!("ls /tmp/{index}")});
+                    let outcome = approvals
+                        .advise(
+                            &format!("call-{index}"),
+                            "Bash: ls /tmp",
+                            kind,
+                            kotoyose_domain::approval::ApprovalPolicy::preset(
+                                kotoyose_domain::approval::PresetId::AskAll,
+                            ),
+                            kotoyose_runtime::advisor::ToolInput::new(Some(&input)),
+                        )
+                        .await;
+                    decided.push(decision_text(&outcome));
+                }
+                yield TurnEvent::TextDelta { text: format!("many:{}", decided.join(",")), block: None };
+                yield done();
+            } else if task.starts_with("<approval-request>") {
+                // 親が起こされた。答えるまで (取り消されるまで) 動き続ける。失敗させる指定のときは、答えずに失敗する。
+                if fail_woken.load(std::sync::atomic::Ordering::SeqCst) {
+                    yield TurnEvent::Error {
+                        code: "boom".into(),
+                        message: "the woken parent failed".into(),
+                        retryable: false,
+                    };
+                } else if finish_woken.load(std::sync::atomic::Ordering::SeqCst) {
+                    yield TurnEvent::TextDelta { text: "woken and done".into(), block: None };
+                    yield done();
+                } else {
+                    yield TurnEvent::TextDelta { text: "woken".into(), block: None };
+                    futures_util::future::pending::<()>().await;
+                }
             } else if matches!(task.as_str(), "approve" | "approve-later") {
                 if task == "approve-later" {
                     yield TurnEvent::TextDelta { text: "working ".repeat(128), block: None };
@@ -1467,6 +1605,9 @@ mod chat_agents;
 #[path = "delegation_wake/commands.rs"]
 mod wake_commands;
 
+#[path = "delegation_tail/parent_approval.rs"]
+mod parent_approval;
+
 /// 承認の判断役の接続 (`judge`) の偽の driver。決めた答えを順に返し、受けた要求を残す。
 #[derive(Default)]
 struct JudgeScript {
@@ -1505,7 +1646,7 @@ fn judge_harness(answers: &[&'static str]) -> (Harness, Arc<JudgeScript>) {
             yaml.replace(
                 "connections:\n",
                 "connections:\n  zjudge: {driver: openai, data_policy: no_training, auth: {kind: local_llm, base_url: 'http://localhost:9'}}\n",
-            ) + "settings:\n  approval_judge:\n    candidates:\n      - {connection: zjudge, model: jm}\n"
+            ) + "settings:\n  approval_judge:\n    parent_window_seconds: 0\n    candidates:\n      - {connection: zjudge, model: jm}\n"
         },
         None,
         vec![("zjudge".into(), judge.clone() as Arc<dyn AgentDriver>)],
@@ -1564,19 +1705,16 @@ async fn a_composed_child_gets_the_judge_and_its_decisions_are_recorded() {
     };
     // edit: team limit (edit-auto-ask) の edit は Allow → 判断役の allow が採られる。
     let allowed = ask("advise:edit").await;
-    assert!(
-        allowed.contains("Allow(\"just edits a file\")"),
-        "{allowed}"
-    );
+    assert!(allowed == "advised:allow:just edits a file", "{allowed}");
     // execute: team limit は Ask なので、deny はそのまま採られる。
     let denied = ask("advise:execute").await;
-    assert!(denied.contains("Deny(\"deletes data\")"), "{denied}");
+    assert_eq!(denied, "advised:deny:deletes data");
     // 入力に秘密の形があると、伏せで入力が変わるので、allow は採られない。
     let redacted = ask("advise-secret:execute").await;
-    assert!(redacted.contains("Pass"), "{redacted}");
+    assert_eq!(redacted, "advised:pass");
     // allow は team limit が Ask の分類では採られない (runtime が Pass に落とす)。
     let downgraded = ask("advise:execute").await;
-    assert!(downgraded.contains("Pass"), "{downgraded}");
+    assert_eq!(downgraded, "advised:pass");
     assert_eq!(judge.seen.lock().unwrap().len(), 4);
 
     // 判断役へ送った内容: 道具の入力と子の依頼は input に入り、system は固定文、秘密の形は無い。
@@ -1655,7 +1793,7 @@ async fn named_children_and_a_missing_setting_get_no_judge() {
         named_child["text"]
             .as_str()
             .unwrap()
-            .contains("advised:None"),
+            .contains("advised:none"),
         "{named_child}"
     );
     assert!(judge.seen.lock().unwrap().is_empty());
@@ -1669,7 +1807,7 @@ async fn named_children_and_a_missing_setting_get_no_judge() {
     };
     let result = plain.ask(&parent.caller(), call).await.unwrap();
     assert!(
-        result["text"].as_str().unwrap().contains("advised:None"),
+        result["text"].as_str().unwrap().contains("advised:none"),
         "{result}"
     );
     assert!(
@@ -1698,7 +1836,7 @@ async fn a_disabled_or_empty_judge_is_not_attached() {
         };
         let result = h.ask(&parent.caller(), call).await.unwrap();
         assert!(
-            result["text"].as_str().unwrap().contains("advised:None"),
+            result["text"].as_str().unwrap().contains("advised:none"),
             "{result}"
         );
     }
