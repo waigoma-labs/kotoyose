@@ -126,6 +126,14 @@ struct ResolvedClaims {
     returned: bool,
 }
 
+/// 親 turn の決着 (`settle`) まで持ち続けるもの。
+pub(crate) struct Settlement {
+    /// 通知を持ち越すときだけ。決着まで会話の予約を保つ。
+    pub(crate) lease: Option<ConversationLease>,
+    /// 追加メッセージのキューへ結末を反映するまで、会話を「決着待ち」にする印。
+    pub(crate) queue: crate::queue::SettleGuard,
+}
+
 #[derive(Default)]
 pub(super) struct NoticeQueue {
     pub(super) pending: HashMap<Conversation, Vec<Notice>>,
@@ -467,8 +475,12 @@ impl Delegation {
         key: &str,
         turn: Arc<LiveTurn>,
         taken: Vec<Notice>,
-        lease: Option<ConversationLease>,
+        hold: Settlement,
     ) {
+        let Settlement {
+            lease,
+            queue: queue_guard,
+        } = hold;
         let (status, error) = turn.wait_terminal().await;
         // 確定は `try_wake` より前に済ませる。印が残ったままだと起床の対象から外れて見える。
         let completed = matches!(status, Status::Completed);
@@ -496,6 +508,11 @@ impl Delegation {
             } else {
                 drop(lease);
             }
+        }
+        // 溜めた追加メッセージが先。まとめて送れば、子の完了通知もその送信に前置されるので起床は要らない。
+        let outcome = crate::queue::outcome_of(status, &turn);
+        if crate::queue::settled(state, key, queue_guard, outcome).await {
+            return;
         }
         if self.should_wake(owner, key) {
             self.try_wake(state, owner, key);

@@ -19,6 +19,8 @@ pub mod meta {
     pub const WAKE_LIMIT_REACHED: &str = "wake_limit_reached";
     pub const TURN_SETTINGS: &str = "turn_settings";
     pub const NOTICES: &str = "wake_notices";
+    /// キューに積んだ追加メッセージをまとめて送った turn の、まとめた件数。
+    pub const QUEUED: &str = "queued";
     pub const CANCEL_REASON: &str = "cancel_reason";
     /// 失敗・取消で終わった子が、終わるまでに出した本文 (伏せ済み、上限つき)。
     pub const PARTIAL_TEXT: &str = "delegation_partial_text";

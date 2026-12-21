@@ -24,6 +24,8 @@ impl SessionRepository {
                 .into_iter()
                 .filter(|stored| ResumeKey::belongs_to(stored, key))
                 .collect();
+            // 取り出し・戻し・追加と同じ錠を取り、削除の途中に孤児の行を戻させない。
+            super::session_queue::lock_queue(&mut tx, key).await?;
             sqlx::query("DELETE FROM kotoyose.interactions WHERE conversation_key=$1")
                 .bind(key)
                 .execute(&mut *tx)
@@ -44,6 +46,14 @@ impl SessionRepository {
                 .bind(key)
                 .execute(&mut *tx)
                 .await?;
+            for table in ["session_queued_messages", "session_queue_state"] {
+                sqlx::query(&format!(
+                    "DELETE FROM kotoyose.{table} WHERE conversation_key=$1"
+                ))
+                .bind(key)
+                .execute(&mut *tx)
+                .await?;
+            }
             let handoffs: Vec<Json<HandoffRecord>> = sqlx::query_scalar(
                 "DELETE FROM kotoyose.handoffs WHERE conversation_key=$1 RETURNING record",
             )
@@ -67,6 +77,7 @@ impl SessionRepository {
         memory.titles.remove(key);
         memory.auto_titles.remove(key);
         memory.settings.remove(key);
+        memory.queue.remove(key);
         let mut handoffs = Vec::new();
         memory.handoffs.retain(|(conversation, _), record| {
             if conversation == key {

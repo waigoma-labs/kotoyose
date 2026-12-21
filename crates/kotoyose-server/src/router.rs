@@ -17,6 +17,8 @@ use crate::state::AppState;
 
 /// 管理 UI、管理 API、外部の読み取り API を一つのルータに束ねる。
 pub fn build_router(state: Arc<AppState>) -> Router {
+    // 弱い参照を持つので、`Arc::get_mut` で状態を組み立て終えたあと (ここ) で付ける。
+    crate::queue::install_release_hook(&state);
     Router::new()
         .route("/health", get(health::health))
         .route("/v1/models", get(health::list_models))
@@ -154,6 +156,23 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route(
             "/admin/chat/agents/{task_id}/cancel",
             post(crate::routes::chat_agents::cancel),
+        )
+        .route(
+            "/admin/chat/queue/{key}",
+            get(crate::queue::list)
+                .post(crate::queue::post)
+                .delete(crate::queue::delete_all)
+                .layer(DefaultBodyLimit::max(CHAT_BODY_LIMIT)),
+        )
+        .route(
+            "/admin/chat/queue/{key}/send-now",
+            post(crate::queue::send_now),
+        )
+        .route(
+            "/admin/chat/queue/{key}/{id}",
+            axum::routing::patch(crate::queue::patch_item)
+                .delete(crate::queue::delete_item)
+                .layer(DefaultBodyLimit::max(CHAT_BODY_LIMIT)),
         )
         .route("/admin/chat/turns", get(crate::routes::turns::list))
         .route(

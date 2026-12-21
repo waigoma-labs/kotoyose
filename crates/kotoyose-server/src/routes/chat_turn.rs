@@ -16,6 +16,10 @@ pub enum TurnOrigin {
         chain: u32,
     },
     Delegated(DelegatedFrom),
+    /// キューに溜めた追加メッセージを `count` 件まとめて送る。通常の管理者の送信と同じに扱う。
+    Queued {
+        count: usize,
+    },
     /// 作成済み worktree から始め、Child 上の場合は実パスを検証したマシンも保持する。
     DelegatedWorktree {
         from: DelegatedFrom,
@@ -42,7 +46,7 @@ impl TurnOrigin {
 
     pub(crate) fn delegated_from(&self) -> Option<&DelegatedFrom> {
         match self {
-            Self::Direct | Self::Wake { .. } => None,
+            Self::Direct | Self::Wake { .. } | Self::Queued { .. } => None,
             Self::Delegated(from) | Self::DelegatedWorktree { from, .. } => Some(from),
         }
     }
@@ -53,6 +57,9 @@ impl TurnOrigin {
 
         if let Self::Wake { chain } = self {
             return Some(json!({ (meta::TURN_ORIGIN): "wake", (meta::WAKE_CHAIN): chain }));
+        }
+        if let Self::Queued { count } = self {
+            return Some(json!({ (meta::QUEUED): count }));
         }
         self.delegated_from().map(|from| {
             let mut metadata = json!({

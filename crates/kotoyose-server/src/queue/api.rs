@@ -1,0 +1,394 @@
+//! `/admin/chat/queue/{key}` の API。管理者だけが使え、状態を変える呼び出しは CSRF を確かめる。
+use super::{Flush, LIMITS, MAX_BYTES, MAX_ITEMS, Mode, Outcome, flush, merge};
+use crate::{ADMIN_OWNER, auth::RequireAdmin, error::AppError, state::AppState};
+use axum::{
+    Json,
+    extract::{Path, State},
+    http::{StatusCode, request::Parts},
+    response::{IntoResponse, Response},
+};
+use kotoyose_storage::{EnqueueOutcome, QueueSnapshot, QueuedMessage, UpdateOutcome};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use std::{future::Future, sync::Arc};
+
+/// 失敗の応答。`Response` は大きいので箱に入れて運ぶ。
+#[derive(Debug)]
+pub(crate) struct Rejection(Box<Response>);
+
+impl IntoResponse for Rejection {
+    fn into_response(self) -> Response {
+        *self.0
+    }
+}
+
+impl From<Response> for Rejection {
+    fn from(response: Response) -> Self {
+        Self(Box::new(response))
+    }
+}
+
+/// 機械が読める `error.code` つきの応答。画面が理由ごとに出し分ける。
+fn coded(status: StatusCode, code: &str, message: &str) -> Rejection {
+    (
+        status,
+        Json(json!({"error": {"code": code, "message": message}})),
+    )
+        .into_response()
+        .into()
+}
+
+fn invalid(message: &'static str) -> Rejection {
+    AppError::new(StatusCode::UNPROCESSABLE_ENTITY, message)
+        .into_response()
+        .into()
+}
+
+fn check_key(key: &str) -> Result<(), Rejection> {
+    if key.trim().is_empty() {
+        return Err(invalid("conversation key must not be empty"));
+    }
+    Ok(())
+}
+
+fn csrf(parts: &Parts) -> Result<(), Rejection> {
+    crate::routes::chat::require_admin_csrf(parts).map_err(|error| error.into_response().into())
+}
+
+fn storage(error: kotoyose_storage::StorageError) -> Rejection {
+    AppError::from(error).into_response().into()
+}
+
+/// 一覧に出す 1 件。画像のデータ URL と添付テキストの本体は返さない (数だけ)。毎回の取得を軽くするため。
+/// `text` は利用者が打った本文だけ。
+fn item_view(item: &QueuedMessage) -> Value {
+    let described = merge::parse_content(&item.content)
+        .map(|content| merge::describe(&content))
+        .unwrap_or(merge::Described {
+            text: String::new(),
+            attachments: 0,
+            images: 0,
+        });
+    json!({
+        "id": item.id,
+        "text": described.text,
+        "attachments": described.attachments,
+        "images": described.images,
+        "size_bytes": item.size_bytes,
+        "settings": item.settings,
+        "created_at": item.created_at,
+        "edited_at": item.edited_at,
+    })
+}
+
+fn queue_view(state: &AppState, key: &str, snapshot: &QueueSnapshot) -> Value {
+    json!({
+        "items": snapshot.items.iter().map(item_view).collect::<Vec<_>>(),
+        "held": snapshot.hold.as_ref().map(|hold| json!({
+            "reason": hold.reason,
+            "held_at": hold.held_at,
+        })),
+        "total_bytes": snapshot.items.iter().map(|item| item.size_bytes).sum::<i64>(),
+        "limits": {"max_items": MAX_ITEMS, "max_bytes": MAX_BYTES},
+        "idle": !state.turns.is_reserved(ADMIN_OWNER, key),
+    })
+}
+
+async fn current(state: &AppState, key: &str) -> Result<Value, Rejection> {
+    let snapshot = state.sessions.queue_snapshot(key).await.map_err(storage)?;
+    Ok(queue_view(state, key, &snapshot))
+}
+
+fn internal() -> Rejection {
+    AppError::new(StatusCode::INTERNAL_SERVER_ERROR, "internal error")
+        .into_response()
+        .into()
+}
+
+/// 一覧と保留の状態。
+pub(crate) async fn list(
+    _admin: RequireAdmin,
+    State(state): State<Arc<AppState>>,
+    Path(key): Path<String>,
+) -> Result<Json<Value>, Rejection> {
+    check_key(&key)?;
+    Ok(Json(current(&state, &key).await?))
+}
+
+#[derive(Deserialize)]
+pub(crate) struct PostBody {
+    /// 文字列か content parts (`composeOutgoingContent` の結果)。
+    pub(super) content: Value,
+    /// 積んだ時点の `TurnSettings`。残るのは model・reasoning_effort・approvals と選んだモデルだけで、
+    /// そのほか (承認 preset・toolset・place・project・cwd) は送る時点の会話の保存値が使われる。
+    pub(super) settings: Value,
+}
+
+/// 追加。会話が空いているときは積まず 409 `idle` を返す (画面はそのまま通常の送信をする)。
+pub(crate) async fn post(
+    _admin: RequireAdmin,
+    State(state): State<Arc<AppState>>,
+    Path(key): Path<String>,
+    parts: Parts,
+    Json(body): Json<PostBody>,
+) -> Result<Response, Rejection> {
+    csrf(&parts)?;
+    add(&state, &key, body, std::future::ready(())).await
+}
+
+/// `post` の本体。`after_check` は「実行中」の確認の後、挿入の前に待つ。確認と挿入の間に turn が終わる競合を
+/// 試験で再現するための継ぎ目で、本番は何もしない。
+pub(super) async fn add(
+    state: &Arc<AppState>,
+    key: &str,
+    body: PostBody,
+    after_check: impl Future<Output = ()>,
+) -> Result<Response, Rejection> {
+    check_key(key)?;
+    let content = merge::parse_content(&body.content).map_err(invalid)?;
+    let settings = merge::normalize_settings(&body.settings).map_err(invalid)?;
+    if !merge::has_substance(&content) {
+        return Err(invalid(
+            "a queued message needs text, an attachment or an image",
+        ));
+    }
+    let stored = serde_json::to_value(&content).map_err(|_| invalid("content is not valid"))?;
+    // 実行中かの確認の前に印を取る。確認から挿入までの間に終わった turn の結末を、挿入の後で拾うため。
+    let epoch = state.queue.epoch();
+    if !state.turns.is_reserved(ADMIN_OWNER, key) {
+        return Err(coded(
+            StatusCode::CONFLICT,
+            "idle",
+            "No turn is running in this conversation. Send the message normally.",
+        ));
+    }
+    after_check.await;
+    // 挿入から再確認までは、接続が切れても最後まで進める (挿入だけ済んで流れないのを避ける)。
+    let (inner_state, inner_key) = (state.clone(), key.to_owned());
+    let (item, flushed) = tokio::spawn(async move {
+        insert_and_recheck(&inner_state, &inner_key, &stored, &settings, epoch).await
+    })
+    .await
+    .map_err(|_| internal())??;
+    Ok((
+        StatusCode::CREATED,
+        Json(json!({
+            "item": item_view(&item),
+            "flushed": flushed,
+            "queue": current(state, key).await?,
+        })),
+    )
+        .into_response())
+}
+
+async fn insert_and_recheck(
+    state: &Arc<AppState>,
+    key: &str,
+    content: &Value,
+    settings: &Value,
+    epoch: super::runtime::Epoch,
+) -> Result<(QueuedMessage, bool), Rejection> {
+    let item = match state
+        .sessions
+        .enqueue_message(key, content, settings, LIMITS)
+        .await
+        .map_err(storage)?
+    {
+        EnqueueOutcome::Added(item) => item,
+        EnqueueOutcome::TooMany => {
+            return Err(coded(
+                StatusCode::CONFLICT,
+                "queue_full",
+                "At most 20 messages can be queued in a conversation.",
+            ));
+        }
+        EnqueueOutcome::TooLarge => {
+            return Err(coded(
+                StatusCode::PAYLOAD_TOO_LARGE,
+                "queue_too_large",
+                "The queued messages would exceed 8 MiB in total.",
+            ));
+        }
+        EnqueueOutcome::TooManyImages => {
+            return Err(coded(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "too_many_images",
+                "The queued messages would contain more than 20 images.",
+            ));
+        }
+    };
+    Ok((item, recheck_after_insert(state, key, epoch).await))
+}
+
+/// 挿入の後に、この文を誰が流すかを決め直す。順番が大事:
+/// 1. 確認と挿入の間に終わった `settle` が保留を決めていたら、ここでも保留にする (その `settle` はこの文を見ていない)。
+/// 2. まだ決着待ちの `settle` があれば、その最後の見直しに任せる。
+/// 3. 正常に終わっていた、または会話が空いていれば、ここで流す。
+/// 4. 予約を別の持ち主が持っているときは、その解放で流し直す印を立てる。
+async fn recheck_after_insert(
+    state: &Arc<AppState>,
+    key: &str,
+    epoch: super::runtime::Epoch,
+) -> bool {
+    let settled = state.queue.settled_since(key, epoch);
+    if let Some(held @ Outcome::Held(_)) = &settled {
+        super::apply(state, key, held, 0).await;
+        return false;
+    }
+    if state.queue.is_settling(key) {
+        return false;
+    }
+    if matches!(settled, Some(Outcome::Completed)) || !state.turns.is_reserved(ADMIN_OWNER, key) {
+        return flush(state, key, Mode::Auto { settling: 0 }).done().await == Flush::Started;
+    }
+    super::recheck(state, key);
+    false
+}
+
+#[derive(Deserialize)]
+pub(crate) struct PatchBody {
+    /// 利用者が打った本文の差し替え。添付テキストと画像は残る。
+    text: Option<String>,
+    /// 設定の差し替え (`TurnSettings`)。積むときと同じ形に揃えて保存する。
+    settings: Option<Value>,
+}
+
+/// 1 件の編集。
+pub(crate) async fn patch_item(
+    _admin: RequireAdmin,
+    State(state): State<Arc<AppState>>,
+    Path((key, id)): Path<(String, i64)>,
+    parts: Parts,
+    Json(body): Json<PatchBody>,
+) -> Result<Json<Value>, Rejection> {
+    csrf(&parts)?;
+    check_key(&key)?;
+    let settings = body
+        .settings
+        .as_ref()
+        .map(merge::normalize_settings)
+        .transpose()
+        .map_err(invalid)?;
+    let not_found = || {
+        coded(
+            StatusCode::NOT_FOUND,
+            "not_found",
+            "No such queued message.",
+        )
+    };
+    let existing = state
+        .sessions
+        .get_queued_message(&key, id)
+        .await
+        .map_err(storage)?
+        .ok_or_else(not_found)?;
+    let content = merge::parse_content(&existing.content).map_err(invalid)?;
+    let content = match &body.text {
+        Some(text) => merge::with_text(&content, text),
+        None => content,
+    };
+    if !merge::has_substance(&content) {
+        return Err(invalid(
+            "a queued message needs text, an attachment or an image",
+        ));
+    }
+    let stored = serde_json::to_value(&content).map_err(|_| invalid("content is not valid"))?;
+    match state
+        .sessions
+        .update_queued_message(&key, id, &stored, settings.as_ref(), MAX_BYTES)
+        .await
+        .map_err(storage)?
+    {
+        UpdateOutcome::Updated(item) => Ok(Json(json!({
+            "item": item_view(&item),
+            "queue": current(&state, &key).await?,
+        }))),
+        UpdateOutcome::NotFound => Err(not_found()),
+        UpdateOutcome::TooLarge => Err(coded(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "queue_too_large",
+            "The queued messages would exceed 8 MiB in total.",
+        )),
+    }
+}
+
+/// 1 件の削除。
+pub(crate) async fn delete_item(
+    _admin: RequireAdmin,
+    State(state): State<Arc<AppState>>,
+    Path((key, id)): Path<(String, i64)>,
+    parts: Parts,
+) -> Result<Json<Value>, Rejection> {
+    csrf(&parts)?;
+    check_key(&key)?;
+    if !state
+        .sessions
+        .delete_queued_message(&key, id)
+        .await
+        .map_err(storage)?
+    {
+        return Err(coded(
+            StatusCode::NOT_FOUND,
+            "not_found",
+            "No such queued message.",
+        ));
+    }
+    Ok(Json(json!({"queue": current(&state, &key).await?})))
+}
+
+/// 全件の削除 (保留も解く)。
+pub(crate) async fn delete_all(
+    _admin: RequireAdmin,
+    State(state): State<Arc<AppState>>,
+    Path(key): Path<String>,
+    parts: Parts,
+) -> Result<Json<Value>, Rejection> {
+    csrf(&parts)?;
+    check_key(&key)?;
+    let deleted = state
+        .sessions
+        .clear_queued_messages(&key)
+        .await
+        .map_err(storage)?;
+    Ok(Json(json!({
+        "deleted": deleted,
+        "queue": current(&state, &key).await?,
+    })))
+}
+
+/// 保留を解いて、溜まった分を今すぐまとめて送る。実行中なら 409 `turn_in_progress`。
+pub(crate) async fn send_now(
+    _admin: RequireAdmin,
+    State(state): State<Arc<AppState>>,
+    Path(key): Path<String>,
+    parts: Parts,
+) -> Result<Json<Value>, Rejection> {
+    csrf(&parts)?;
+    check_key(&key)?;
+    match flush(&state, &key, Mode::Manual).done().await {
+        Flush::Started => Ok(Json(json!({
+            "started": true,
+            "queue": current(&state, &key).await?,
+        }))),
+        Flush::Busy => Err(coded(
+            StatusCode::CONFLICT,
+            "turn_in_progress",
+            "A turn is already running in this conversation.",
+        )),
+        Flush::Empty | Flush::Held => Err(coded(
+            StatusCode::CONFLICT,
+            "empty",
+            "There are no queued messages to send.",
+        )),
+        Flush::Draining => Err(coded(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "draining",
+            "The Host is restarting.",
+        )),
+        Flush::Failed(what) => Err(coded(
+            StatusCode::CONFLICT,
+            "start_failed",
+            &format!("The queued messages could not be sent ({what})."),
+        )),
+    }
+}

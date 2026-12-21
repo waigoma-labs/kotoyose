@@ -78,6 +78,10 @@ async fn main() -> anyhow::Result<()> {
     } else {
         None
     };
+    // 前回の実行で終わった turn が流してよい終わり方だったかは分からないので、溜まった追加メッセージは保留にする。
+    kotoyose_server::hold_queues_on_startup(&state)
+        .await
+        .context("holding the queued messages after the restart failed")?;
     let router = build_router(state.clone());
     let http = tokio::spawn(async move {
         axum::serve(
