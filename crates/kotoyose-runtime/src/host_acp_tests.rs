@@ -38,6 +38,22 @@ impl Fixture {
         }
         .resolve(provider, rows, model, surface)
     }
+    fn resolve_base(
+        &self,
+        provider: &str,
+        rows: &[&ProviderDeclaration],
+    ) -> Result<Vec<String>, RuntimeError> {
+        let env = |key: &str| match key {
+            "HOME" | "USERPROFILE" => Some(self.home.path().as_os_str().to_owned()),
+            "PATH" => Some(self.path.clone()),
+            _ => None,
+        };
+        HostAcp {
+            data_dir: Some(self.home.path().join(".local/share/kotoyose")),
+            env: &env,
+        }
+        .resolve_base(provider, rows)
+    }
 }
 fn declaration(id: &str) -> ProviderDeclaration {
     bundled_declarations()
@@ -75,6 +91,25 @@ fn cursor_uses_official_agent_and_never_the_ide_shim() {
         f.resolve("cursor", &[], "auto", Surface::Read).unwrap(),
         [alternate, "acp".into()]
     );
+}
+
+#[test]
+fn the_base_command_is_the_resolved_command_without_the_acp_arguments() {
+    let f = Fixture::new();
+    let official = f.file(".local/bin/agent");
+    let path_agent = f.file("bin/agent");
+    let row = declaration("cursor-cli");
+    // 宣言あり: 公式の場所。宣言なし: PATH。どちらも実行ファイルだけで、`acp` は付かない。
+    for (rows, binary) in [(vec![&row], &official), (vec![], &path_agent)] {
+        let full = f.resolve("cursor", &rows, "auto", Surface::Read).unwrap();
+        let base = f.resolve_base("cursor", &rows).unwrap();
+        assert_eq!(base, std::slice::from_ref(binary));
+        assert!(full.starts_with(&base) && full.len() > base.len());
+    }
+    // 実行ファイルが無ければ解決できない。
+    std::fs::remove_file(official).unwrap();
+    std::fs::remove_file(path_agent).unwrap();
+    assert!(f.resolve_base("cursor", &[&row]).is_err());
 }
 
 #[test]

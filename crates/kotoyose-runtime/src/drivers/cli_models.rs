@@ -65,11 +65,14 @@ pub fn lists_models(connection: &Connection) -> bool {
         && matches!(connection.auth, AuthConfig::Subscription { .. })
         && match connection.driver {
             Driver::Claude | Driver::Codex => true,
-            Driver::Acp => {
-                acp_list_args(connection.provider.as_deref().unwrap_or_default()).is_some()
-            }
+            Driver::Acp => acp_lists_models(connection.provider.as_deref().unwrap_or_default()),
             Driver::Openai => false,
         }
+}
+
+/// この ACP provider に一覧コマンドがあるか。
+pub fn acp_lists_models(provider: &str) -> bool {
+    acp_list_args(provider).is_some()
 }
 
 /// 一覧コマンドの引数と、出力の解釈。
@@ -86,28 +89,63 @@ fn acp_list_args(provider: &str) -> Option<ListCommand> {
     }
 }
 
+/// 一覧コマンドに足す環境変数 (名前, 値)。呼び出し側が親から引き継ぐものを選ぶ。
+pub type InheritedEnv = [(String, std::ffi::OsString)];
+
 /// ACP 系 (cursor / antigravity / grok) の一覧コマンドを走らせる。
-/// `command` は解決済みの実行ファイル (先頭) で、HOME などの隔離は ACP の turn と同じ組み立てを使う。
+/// `base` は `"acp"` などの引数を含まない実行ファイルの argv で、全要素のまま使い、末尾に一覧の引数を足す
+/// (Windows の `[node.exe, index.js]` のように複数要素のことがある)。
+/// HOME などの隔離は ACP の turn と同じ組み立てを使う。
+/// `inherited` は親から引き継ぐ環境で、`isolation::command` の標準の環境の上に足す。
+/// 接続の認証ディレクトリが決めた値 (`HOME` など) は上書きしない。Host は空を渡す。
 pub async fn list_acp(
-    command: Vec<String>,
+    base: Vec<String>,
     auth: AuthConfig,
     provider: &str,
     isolated: bool,
+    inherited: &InheritedEnv,
 ) -> Result<Vec<CliModel>, CliListFailure> {
     let (args, parse) = acp_list_args(provider).ok_or(CliListFailure::Unavailable)?;
-    let binary = command
-        .first()
-        .cloned()
-        .ok_or(CliListFailure::Unavailable)?;
-    let mut argv = vec![binary];
+    if base.is_empty() {
+        return Err(CliListFailure::Unavailable);
+    }
+    let mut argv = base;
     argv.extend(args.iter().map(|arg| (*arg).to_owned()));
     let dir = tempfile::tempdir().map_err(|_| CliListFailure::Unavailable)?;
     let cwd = dir.path().to_string_lossy().into_owned();
-    let cmd =
+    let owned_by_auth = isolation::auth_directory(&auth).is_some();
+    let mut cmd =
         AcpDriver::with_auth(argv, auth).build_command(Some(&cwd), isolated, Surface::Read, &[])?;
+    apply_inherited(&mut cmd, inherited, owned_by_auth);
     let output = run_to_end(cmd).await?;
     let text = String::from_utf8_lossy(&output[..output.len().min(MAX_OUTPUT_BYTES)]).into_owned();
     non_empty(parse(&text))
+}
+
+/// `AcpDriver::build_command` が認証ディレクトリから決める環境変数。
+const AUTH_OWNED_ENV: [&str; 5] = [
+    "HOME",
+    "XDG_CONFIG_HOME",
+    "XDG_DATA_HOME",
+    "GROK_HOME",
+    "CURSOR_CONFIG_DIR",
+];
+
+fn apply_inherited(
+    cmd: &mut tokio::process::Command,
+    inherited: &InheritedEnv,
+    owned_by_auth: bool,
+) {
+    for (key, value) in inherited {
+        if owned_by_auth
+            && AUTH_OWNED_ENV
+                .iter()
+                .any(|owned| key.eq_ignore_ascii_case(owned))
+        {
+            continue;
+        }
+        cmd.env(key, value);
+    }
 }
 
 /// 標準出力を `MAX_OUTPUT_BYTES` まで読み、終了コードが失敗なら一覧として扱わない。
@@ -376,7 +414,7 @@ mod tests {
             "agent",
             "[ \"$1\" = --list-models ] && [ \"$CURSOR_CONFIG_DIR\" = \"$HOME\" ] || exit 3\nprintf 'Available models\\n\\ncomposer-2.5 - Composer 2.5 (default)\\ngrok-4.7-low - Grok 4.7 Low\\342\\200\\213\\n\\nTip: use --model <id>\\n'",
         );
-        let models = list_acp(vec![bin], subscription(dir.path()), "cursor", false)
+        let models = list_acp(vec![bin], subscription(dir.path()), "cursor", false, &[])
             .await
             .unwrap();
         assert_eq!(
@@ -387,6 +425,94 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_multi_element_base_command_keeps_every_element() {
+        let dir = tempfile::tempdir().unwrap();
+        // Windows の `[node.exe, index.js]` 相当: 実行ファイルと、その第 1 引数のスクリプト。
+        // スクリプトには一覧の引数だけが、ちょうど 1 つ渡る。
+        let index = dir.path().join("index.js");
+        std::fs::write(
+            &index,
+            "[ \"$#\" = 1 ] && [ \"$1\" = --list-models ] || exit 3\nprintf 'composer-2.5 - Composer 2.5\\n'\n",
+        )
+        .unwrap();
+        let models = list_acp(
+            vec!["/bin/sh".into(), index.to_string_lossy().into_owned()],
+            subscription(dir.path()),
+            "cursor-cli",
+            false,
+            &[],
+        )
+        .await
+        .unwrap();
+        assert_eq!(models[0].id, "composer-2.5");
+        // 先頭だけを使う旧実装なら `sh --list-models` になって失敗する。
+        let empty = list_acp(vec![], subscription(dir.path()), "cursor", false, &[])
+            .await
+            .unwrap_err();
+        assert_eq!(empty, CliListFailure::Unavailable);
+    }
+
+    fn env_of(cmd: &tokio::process::Command, key: &str) -> Option<std::ffi::OsString> {
+        cmd.as_std()
+            .get_envs()
+            .find(|(name, _)| *name == key)
+            .and_then(|(_, value)| value.map(ToOwned::to_owned))
+    }
+
+    fn inherited(pairs: &[(&str, &str)]) -> Vec<(String, std::ffi::OsString)> {
+        pairs
+            .iter()
+            .map(|(key, value)| ((*key).to_owned(), (*value).into()))
+            .collect()
+    }
+
+    #[test]
+    fn inherited_env_is_added_but_never_overrides_what_the_auth_directory_set() {
+        let env = inherited(&[
+            ("HOME", "/profile"),
+            ("CODEX_HOME", "/codex"),
+            ("GROK_HOME", "/g"),
+        ]);
+        // 認証ディレクトリが無ければ、渡した値がそのまま入る (HOME も上書きされる)。
+        let mut cmd = tokio::process::Command::new("agent");
+        cmd.env("HOME", "/process");
+        apply_inherited(&mut cmd, &env, false);
+        assert_eq!(env_of(&cmd, "HOME").unwrap(), "/profile");
+        assert_eq!(env_of(&cmd, "CODEX_HOME").unwrap(), "/codex");
+        // 認証ディレクトリが決めた HOME / GROK_HOME は残り、それ以外は足される。
+        let mut cmd = tokio::process::Command::new("agent");
+        cmd.env("HOME", "/auth").env("GROK_HOME", "/auth");
+        apply_inherited(&mut cmd, &env, true);
+        assert_eq!(env_of(&cmd, "HOME").unwrap(), "/auth");
+        assert_eq!(env_of(&cmd, "GROK_HOME").unwrap(), "/auth");
+        assert_eq!(env_of(&cmd, "CODEX_HOME").unwrap(), "/codex");
+    }
+
+    #[tokio::test]
+    async fn inherited_env_reaches_the_listing_process() {
+        let dir = tempfile::tempdir().unwrap();
+        let bin = script(
+            dir.path(),
+            "agent",
+            "[ \"$CURSOR_CONFIG_DIR\" = /cursor ] && [ \"$HOME\" = /profile ] || exit 3\nprintf 'composer-2.5 - Composer 2.5\\n'",
+        );
+        let auth = AuthConfig::Subscription {
+            config_dir: None,
+            home: None,
+        };
+        let env = inherited(&[("CURSOR_CONFIG_DIR", "/cursor"), ("HOME", "/profile")]);
+        let models = list_acp(vec![bin.clone()], auth, "cursor", false, &env)
+            .await
+            .unwrap();
+        assert_eq!(models[0].id, "composer-2.5");
+        // 接続の認証ディレクトリがあれば、その HOME / CURSOR_CONFIG_DIR が優先される。
+        let error = list_acp(vec![bin], subscription(dir.path()), "cursor", false, &env)
+            .await
+            .unwrap_err();
+        assert_eq!(error, CliListFailure::Failed);
+    }
+
+    #[tokio::test]
     async fn antigravity_reads_tab_separated_lines() {
         let dir = tempfile::tempdir().unwrap();
         let bin = script(
@@ -394,7 +520,7 @@ mod tests {
             "agy",
             "[ \"$1\" = models ] || exit 3\nprintf 'Fetching available models...\\ngemini-4-hydrogen-high\\tGemini 4 Hydrogen (High)\\n'",
         );
-        let models = list_acp(vec![bin], subscription(dir.path()), "agy", false)
+        let models = list_acp(vec![bin], subscription(dir.path()), "agy", false, &[])
             .await
             .unwrap();
         assert_eq!(models[0].id, "gemini-4-hydrogen-high");
@@ -404,14 +530,20 @@ mod tests {
     async fn failures_are_classified_without_leaking_output() {
         let dir = tempfile::tempdir().unwrap();
         let failing = script(dir.path(), "bad", "echo secret-token >&2; exit 1");
-        let error = list_acp(vec![failing], subscription(dir.path()), "cursor", false)
-            .await
-            .unwrap_err();
+        let error = list_acp(
+            vec![failing],
+            subscription(dir.path()),
+            "cursor",
+            false,
+            &[],
+        )
+        .await
+        .unwrap_err();
         assert_eq!(error, CliListFailure::Failed);
         assert!(!error.message().contains("secret"));
         let empty = script(dir.path(), "empty", "echo 'Error: not logged in'");
         assert_eq!(
-            list_acp(vec![empty], subscription(dir.path()), "cursor", false)
+            list_acp(vec![empty], subscription(dir.path()), "cursor", false, &[])
                 .await
                 .unwrap_err(),
             CliListFailure::Failed
@@ -421,6 +553,7 @@ mod tests {
             subscription(dir.path()),
             "cursor",
             false,
+            &[],
         )
         .await
         .unwrap_err();

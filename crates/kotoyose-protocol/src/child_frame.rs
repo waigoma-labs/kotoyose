@@ -34,6 +34,10 @@ pub const FOLDERS_FEATURE: &str = "folders/1";
 ///
 /// これを広告した Child にだけ file 系フレームを送る。
 pub const FILES_FEATURE: &str = "files/1";
+/// Child の CLI にモデル一覧を尋ねる (`model_list`) に応答できることを示す hello の機能名。
+///
+/// これを広告した Child にだけ `model_list` を送る。
+pub const MODEL_LIST_FEATURE: &str = "model-list/1";
 /// `permission_response` の `answers` (質問への回答) を受け取れることを示す hello の機能名。
 ///
 /// これを広告しない Child には、回答を載せず従来の `decision` だけを返す。
@@ -394,6 +398,81 @@ pub mod folder_kinds {
     pub const CREATE_RESULT: &str = "folder_create_result";
     pub const CREATE_ERROR: &str = "folder_create_error";
     pub const CREATE_CANCEL: &str = "folder_create_cancel";
+}
+
+/// モデル一覧フレームの kind。
+pub mod model_list_kinds {
+    pub const LIST: &str = "model_list";
+    pub const LIST_RESULT: &str = "model_list_result";
+    pub const LIST_ERROR: &str = "model_list_error";
+    pub const LIST_CANCEL: &str = "model_list_cancel";
+}
+
+/// `model_list` の要求。`driver` は `claude` / `codex` / `acp` の系統名、
+/// `provider` は ACP のときの宣言 (provider id)。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ModelListRequest {
+    pub driver: String,
+    #[serde(default)]
+    pub provider: String,
+}
+
+/// `model_list_result` に載せる件数の上限。Child はこれを超える分を切り捨て、Host も同じ上限で受ける。
+pub const MAX_MODEL_LIST_ENTRIES: usize = 500;
+/// `model_list_result` の `id` / `label` の長さの上限 (文字数)。
+pub const MAX_MODEL_LIST_TEXT_CHARS: usize = 256;
+
+/// `model_list_result` の 1 件。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ModelListEntry {
+    pub id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+}
+
+/// `model_list_result`。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ModelListResult {
+    pub models: Vec<ModelListEntry>,
+}
+
+impl ModelListResult {
+    /// 件数と `id` / `label` の長さを上限に収める。`id` が空の件は捨てる。
+    pub fn bounded(models: impl IntoIterator<Item = ModelListEntry>) -> Self {
+        let cut = |text: String| match text.char_indices().nth(MAX_MODEL_LIST_TEXT_CHARS) {
+            Some((end, _)) => text[..end].to_owned(),
+            None => text,
+        };
+        Self {
+            models: models
+                .into_iter()
+                .filter(|model| !model.id.is_empty())
+                .take(MAX_MODEL_LIST_ENTRIES)
+                .map(|model| ModelListEntry {
+                    id: cut(model.id),
+                    label: model.label.map(cut),
+                })
+                .collect(),
+        }
+    }
+}
+
+/// `model_list_error` の種類。コマンドライン・環境・標準エラーは載せない。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ModelListErrorKind {
+    /// CLI が無い・起動できない・承認されていない。
+    Unavailable,
+    /// 時間内に答えない・終了コードが失敗・出力が空か解釈できない。
+    Failed,
+    /// Child のポリシーで無効な adapter、または一覧を取れない provider / driver。
+    Unsupported,
+}
+
+/// `model_list_error` の payload。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ModelListErrorPayload {
+    pub kind: ModelListErrorKind,
 }
 
 /// file 系フレームの kind。

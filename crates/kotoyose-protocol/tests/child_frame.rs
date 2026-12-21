@@ -598,3 +598,94 @@ fn file_read_frames_roundtrip() {
 fn encoded_without(start: &TurnStartRequest) -> serde_json::Value {
     serde_json::to_value(start).unwrap()
 }
+
+#[test]
+fn model_list_frames_roundtrip() {
+    use kotoyose_protocol::{
+        MODEL_LIST_FEATURE, ModelListEntry, ModelListErrorKind, ModelListErrorPayload,
+        ModelListRequest, ModelListResult, model_list_kinds as kinds,
+    };
+    assert_eq!(MODEL_LIST_FEATURE, "model-list/1");
+    for (kind, expected) in [
+        (kinds::LIST, "model_list"),
+        (kinds::LIST_RESULT, "model_list_result"),
+        (kinds::LIST_ERROR, "model_list_error"),
+        (kinds::LIST_CANCEL, "model_list_cancel"),
+    ] {
+        assert_eq!(kind, expected);
+    }
+    let request: ModelListRequest =
+        serde_json::from_value(json!({"driver":"acp","provider":"cursor-cli"})).unwrap();
+    assert_eq!(
+        (request.driver.as_str(), request.provider.as_str()),
+        ("acp", "cursor-cli")
+    );
+    // label は無ければ載せない。
+    let result = ModelListResult {
+        models: vec![
+            ModelListEntry {
+                id: "a".into(),
+                label: Some("A".into()),
+            },
+            ModelListEntry {
+                id: "b".into(),
+                label: None,
+            },
+        ],
+    };
+    assert_eq!(
+        serde_json::to_value(&result).unwrap(),
+        json!({"models":[{"id":"a","label":"A"},{"id":"b"}]})
+    );
+    for (kind, text) in [
+        (ModelListErrorKind::Unavailable, "unavailable"),
+        (ModelListErrorKind::Failed, "failed"),
+        (ModelListErrorKind::Unsupported, "unsupported"),
+    ] {
+        let payload = serde_json::to_value(ModelListErrorPayload { kind }).unwrap();
+        assert_eq!(payload, json!({"kind":text}));
+        assert_eq!(
+            serde_json::from_value::<ModelListErrorPayload>(payload)
+                .unwrap()
+                .kind,
+            kind
+        );
+    }
+}
+
+#[test]
+fn model_list_results_are_bounded_and_the_provider_may_be_omitted() {
+    use kotoyose_protocol::{
+        MAX_MODEL_LIST_ENTRIES, MAX_MODEL_LIST_TEXT_CHARS, ModelListEntry, ModelListRequest,
+        ModelListResult,
+    };
+    let request: ModelListRequest = serde_json::from_value(json!({"driver":"claude"})).unwrap();
+    assert_eq!(request.provider, "");
+    let long = "あ".repeat(MAX_MODEL_LIST_TEXT_CHARS + 10);
+    let mut models = vec![
+        ModelListEntry {
+            id: long.clone(),
+            label: Some(long),
+        },
+        ModelListEntry {
+            id: String::new(),
+            label: None,
+        },
+    ];
+    models.extend((0..MAX_MODEL_LIST_ENTRIES + 20).map(|n| ModelListEntry {
+        id: format!("m{n}"),
+        label: None,
+    }));
+    let bounded = ModelListResult::bounded(models);
+    assert_eq!(bounded.models.len(), MAX_MODEL_LIST_ENTRIES);
+    assert_eq!(
+        bounded.models[0].id.chars().count(),
+        MAX_MODEL_LIST_TEXT_CHARS
+    );
+    assert_eq!(
+        bounded.models[0].label.as_ref().unwrap().chars().count(),
+        MAX_MODEL_LIST_TEXT_CHARS
+    );
+    // 空の id は捨て、次の件が続く。
+    assert_eq!(bounded.models[1].id, "m0");
+}

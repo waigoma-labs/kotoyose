@@ -1,6 +1,6 @@
 use anyhow::{Result, ensure};
 use kotoyose_protocol::handoff;
-use kotoyose_protocol::{file_kinds, home_folder_kinds, worktree_kinds};
+use kotoyose_protocol::{file_kinds, home_folder_kinds, model_list_kinds, worktree_kinds};
 use std::{ops::Range, time::Duration};
 
 use serde::{Deserialize, Deserializer};
@@ -151,6 +151,7 @@ pub enum Operation {
     WorktreeFinish,
     SkillHave,
     SkillPut,
+    ModelList,
 }
 
 impl Operation {
@@ -170,6 +171,7 @@ impl Operation {
             worktree_kinds::FINISH => Some(Self::WorktreeFinish),
             "skill_have" => Some(Self::SkillHave),
             "skill_put" => Some(Self::SkillPut),
+            model_list_kinds::LIST => Some(Self::ModelList),
             _ => None,
         }
     }
@@ -190,6 +192,7 @@ impl Operation {
             Self::WorktreeFinish => "worktree_finish_cancel",
             Self::SkillHave => "skill_have_cancel",
             Self::SkillPut => "skill_put_cancel",
+            Self::ModelList => model_list_kinds::LIST_CANCEL,
         }
     }
 
@@ -224,7 +227,10 @@ impl Operation {
                 worktree_kinds::FINISH_RESULT | worktree_kinds::FINISH_ERROR,
             )
             | (Self::SkillHave, "skill_have_result" | "skill_have_error")
-            | (Self::SkillPut, "skill_put_result" | "skill_put_error") => Some(true),
+            | (Self::SkillPut, "skill_put_result" | "skill_put_error")
+            | (Self::ModelList, model_list_kinds::LIST_RESULT | model_list_kinds::LIST_ERROR) => {
+                Some(true)
+            }
             _ => None,
         }
     }
@@ -274,6 +280,12 @@ impl Operation {
             ),
             Self::SkillHave => Frame::new(stream, "skill_have_error", json!({"message":message})),
             Self::SkillPut => Frame::new(stream, "skill_put_error", json!({"message":message})),
+            // 失敗の理由は kind だけ。メッセージ (コマンドライン・環境を含みうる) は載せない。
+            Self::ModelList => Frame::new(
+                stream,
+                model_list_kinds::LIST_ERROR,
+                json!({"kind":"failed"}),
+            ),
         }
     }
 }
@@ -339,6 +351,19 @@ mod tests {
         let data = "A".repeat(kotoyose_protocol::SKILL_PUT_CHUNK_BYTES.div_ceil(3) * 4);
         let payload = json!({"digest":"0".repeat(32),"seq":0,"last":false,"data":data});
         assert!(Frame::try_new(3, "skill_put", payload).is_ok());
+    }
+
+    #[test]
+    fn model_list_is_an_operation_with_its_own_cancel_and_terminals() {
+        let op = Operation::ModelList;
+        assert_eq!(Operation::start("model_list"), Some(op));
+        assert_eq!(op.cancel(), "model_list_cancel");
+        assert_eq!(op.output("model_list_result"), Some(true));
+        assert_eq!(op.output("model_list_error"), Some(true));
+        assert_eq!(op.output("result"), None);
+        let frame = op.error(3, "secret command line", "");
+        assert_eq!(frame.envelope.kind, "model_list_error");
+        assert_eq!(frame.payload().unwrap(), json!({"kind":"failed"}));
     }
 
     #[derive(Deserialize)]

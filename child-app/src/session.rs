@@ -193,6 +193,7 @@ impl<'a> Mux<'a> {
                 | kotoyose_protocol::file_kinds::READ_CANCEL
                 | "skill_have_cancel"
                 | "skill_put_cancel"
+                | kotoyose_protocol::model_list_kinds::LIST_CANCEL
         ) {
             let release = kind == "release";
             if let Some(work) = self.work.get(&id) {
