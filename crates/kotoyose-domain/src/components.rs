@@ -60,6 +60,8 @@ pub struct Toolset {
 
 /// 連続して自動で起こす回数の既定値。
 pub const DEFAULT_AUTO_WAKE: u32 = 30;
+/// 連続して自動で起こす回数の上限 (`background.auto_wake` と `settings.auto_wake_default` が共有する)。
+pub const MAX_AUTO_WAKE: u32 = 200;
 /// 非同期の子の実行時間の既定値 (分)。
 pub const DEFAULT_CHILD_TIMEOUT_MINUTES: u32 = 60;
 
@@ -67,8 +69,10 @@ pub const DEFAULT_CHILD_TIMEOUT_MINUTES: u32 = 60;
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct BackgroundSettings {
-    /// 連続して自動で起こせる回数。0 で無効。
-    pub auto_wake: u32,
+    /// 連続して自動で起こせる回数。0 で無効。省略 (`None`) は上位の指定
+    /// (alias → `settings.auto_wake_default` → 30) を引き継ぐ。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub auto_wake: Option<u32>,
     /// 子の alias に実行時間の指定がない場合の上限 (分)。
     pub timeout_minutes: u32,
 }
@@ -76,7 +80,7 @@ pub struct BackgroundSettings {
 impl Default for BackgroundSettings {
     fn default() -> Self {
         Self {
-            auto_wake: DEFAULT_AUTO_WAKE,
+            auto_wake: None,
             timeout_minutes: DEFAULT_CHILD_TIMEOUT_MINUTES,
         }
     }

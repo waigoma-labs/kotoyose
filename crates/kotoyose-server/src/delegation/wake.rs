@@ -26,6 +26,11 @@ impl TurnSettings {
         self.selection.as_ref()?.get(field)?.as_str()
     }
 
+    fn toolset<'a>(&self, config: &'a Config) -> Option<&'a kotoyose_domain::Toolset> {
+        self.selected("toolset")
+            .and_then(|name| config.toolsets.get(name))
+    }
+
     fn alias<'a>(&self, config: &'a Config) -> Option<&'a kotoyose_domain::Alias> {
         self.selected("model")
             .and_then(|model| config.aliases.get(model))
@@ -45,6 +50,11 @@ pub(crate) fn parent_background(config: &Config, settings: &TurnSettings) -> Bac
                 .and_then(|alias| alias.background.clone())
         })
         .unwrap_or_default()
+}
+
+/// 連続の自動起床の上限。toolset → alias → 全体の既定 → 30 の順に、フィールド単位で引き継ぐ。
+pub(crate) fn effective_auto_wake(config: &Config, settings: &TurnSettings) -> u32 {
+    config.effective_auto_wake(settings.toolset(config), settings.alias(config))
 }
 
 /// 選択した place または alias の実行先から Child 名を返す。
@@ -202,7 +212,7 @@ impl Delegation {
         let (limit, child) = {
             let config = state.config.read().await;
             (
-                parent_background(&config, &settings).auto_wake,
+                effective_auto_wake(&config, &settings),
                 parent_child_machine(&config, &settings),
             )
         };
@@ -217,12 +227,19 @@ impl Delegation {
                 limit,
                 "parent wake skipped: consecutive wake limit reached"
             );
-            self.wakes
-                .lock()
-                .unwrap()
-                .entry(conversation)
-                .or_default()
-                .chain_stopped = true;
+            let first = !std::mem::replace(
+                &mut self
+                    .wakes
+                    .lock()
+                    .unwrap()
+                    .entry(conversation)
+                    .or_default()
+                    .chain_stopped,
+                true,
+            );
+            if first {
+                self.record_wake_limit(owner, key, limit, chain).await;
+            }
             return;
         }
         let body = serde_json::from_value(json!({
@@ -263,6 +280,26 @@ impl Delegation {
             Err(StartFailure::Busy) => tracing::info!(
                 conversation = %key,
                 "parent wake skipped: the conversation became busy"
+            ),
+        }
+    }
+
+    /// 上限で起こさなかった事実を、親の最後の turn の metadata に残す (Console が履歴に 1 行出す)。
+    async fn record_wake_limit(&self, owner: &str, key: &str, limit: u32, count: u32) {
+        match self.sessions.latest_parent_turn(owner, key).await {
+            Ok(Some(row)) => {
+                super::merge_child_metadata(
+                    &self.sessions,
+                    row.id,
+                    &json!({ (meta::WAKE_LIMIT_REACHED): {"limit": limit, "count": count} }),
+                )
+                .await;
+            }
+            Ok(None) => {}
+            Err(error) => tracing::error!(
+                conversation = %key,
+                %error,
+                "recording the wake limit failed"
             ),
         }
     }
@@ -352,7 +389,7 @@ mod tests {
             "manual".into(),
             kotoyose_domain::Toolset {
                 background: Some(BackgroundSettings {
-                    auto_wake: 0,
+                    auto_wake: Some(0),
                     ..Default::default()
                 }),
                 ..Default::default()
@@ -369,7 +406,7 @@ mod tests {
             cwd: None,
             approvals: false,
         };
-        assert_eq!(parent_background(&config, &settings).auto_wake, 0);
+        assert_eq!(effective_auto_wake(&config, &settings), 0);
         assert_eq!(
             parent_child_machine(&config, &settings).as_deref(),
             Some("worker")

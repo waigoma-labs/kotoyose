@@ -9,7 +9,10 @@ use std::collections::BTreeSet;
 
 /// 非同期委譲の設定値が許容範囲に収まることを確かめる。
 fn validate_background(background: &BackgroundSettings) -> Result<(), DomainError> {
-    if background.auto_wake > 200 {
+    if background
+        .auto_wake
+        .is_some_and(|auto_wake| auto_wake > MAX_AUTO_WAKE)
+    {
         return Err(invalid("background.auto_wake: must be between 0 and 200"));
     }
     if !(1..=1440).contains(&background.timeout_minutes) {

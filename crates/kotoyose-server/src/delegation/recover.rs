@@ -1,7 +1,7 @@
 //! 起動時に未配送の委譲結果を復元し、親の会話を起こす。
 use super::{
     CancelReason, Notice, TaskStatus, snapshot_from_record,
-    wake::{parent_background, parent_child_machine, settings_from_record},
+    wake::{effective_auto_wake, parent_child_machine, settings_from_record},
 };
 use crate::{ADMIN_OWNER, AppState, child_hub::ChildFeature};
 use chrono::Utc;
@@ -93,7 +93,7 @@ async fn recover_parent(
     let settings = settings_from_record(&parent);
     let child = if let Ok((settings, _)) = &settings {
         let config = state.config.read().await;
-        (parent_background(&config, settings).auto_wake != 0)
+        (effective_auto_wake(&config, settings) != 0)
             .then(|| parent_child_machine(&config, settings))
             .flatten()
     } else {
