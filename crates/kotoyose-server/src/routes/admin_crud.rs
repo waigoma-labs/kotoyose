@@ -294,6 +294,7 @@ pub async fn reload(
         .await
         .map_err(|_| AppError::new(StatusCode::INTERNAL_SERVER_ERROR, "config read failed"))?;
     *guard = kotoyose_domain::ConfigV2::from_yaml_str(&text)?;
+    state.publish_host_mcp_catalog(&guard);
     Ok(Json(json!({"status":"ok"})))
 }
 #[derive(Deserialize)]

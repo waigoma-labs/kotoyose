@@ -297,11 +297,22 @@ pub(super) async fn prepare_candidate(
     }
     // Host で実行する MCP だけ `secret:NAME` を解決する。子機は自身の policy の MCP を使い、
     // Host からは名前 (mcp_refs) しか送らない。
+    // Host の場所の turn では `child:*` も未知の名前も黙って捨てず、明示エラーにする (data_policy の制限より先)。
+    // Child の場所では名前をそのまま Child へ送り、Child が自分のポリシーから引く。
+    if !on_child {
+        kotoyose_domain::reject_child_mcps_on_host(&alias.place, &alias.mcps)?;
+        if alias.mcps.iter().any(|n| !config.mcps.contains_key(n)) {
+            return Err(AppError::new(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "unknown MCP reference",
+            ));
+        }
+    }
     let mut mcps: std::collections::BTreeMap<_, _> = alias
         .mcps
         .iter()
         .filter(|_| !restricted)
-        .map(|n| (n.clone(), config.mcps[n].clone()))
+        .filter_map(|n| Some((n.clone(), config.mcps.get(n)?.clone())))
         .collect();
     if !on_child {
         output_secrets.extend(crate::mcp::resolve_all(state, &mut mcps).await?);

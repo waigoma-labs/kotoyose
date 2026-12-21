@@ -160,7 +160,7 @@ impl Candidate {
         if native_rewind
             && buffered
                 .iter()
-                .all(|event| matches!(event, TurnEvent::Usage { .. }))
+                .all(|event| matches!(event, TurnEvent::Usage { .. } | TurnEvent::Warning { .. }))
             && match &first {
                 None => true,
                 Some(TurnEvent::Error { code, .. }) => code != crate::turns::CANCELLED_CODE,

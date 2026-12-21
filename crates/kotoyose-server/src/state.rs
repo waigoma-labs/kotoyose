@@ -51,6 +51,8 @@ pub struct AppState {
     /// GitHub Release から Child パッケージを取り込む。
     pub(crate) child_update_fetch: Arc<crate::child_update_fetch::ChildUpdateFetch>,
     pub child_hub: Arc<ChildHub>,
+    /// Host MCP の一覧 (`host_mcp_catalog`) と、Child ごとの送信済みの印。
+    pub(crate) host_mcp_catalogs: Arc<crate::host_mcp_catalog::HostMcpCatalogs>,
     /// TLS リスナーと管理 API が共有する v1 永続レジストリ。
     pub child_registry: std::sync::RwLock<Option<Arc<crate::child_registry::ChildRegistry>>>,
     /// Child ごとの、直近の接続・place の自動作成の結果 (Children の詳細に出す理由)。再起動で消えてよい。
@@ -185,7 +187,21 @@ impl AppState {
                 )
             })?;
         }
+        self.publish_host_mcp_catalog(&config);
         Ok(config)
+    }
+
+    /// 確定した設定から Host MCP の一覧を作り直し、接続中の Child へ (変わったときだけ) 送る。
+    /// 設定を書く経路は `commit_config` と reload だけで、どちらもここを通る。
+    pub(crate) fn publish_host_mcp_catalog(&self, config: &ConfigV2) {
+        let fingerprint = self
+            .child_registry
+            .read()
+            .expect("child registry slot")
+            .as_ref()
+            .map(|registry| registry.host_fingerprint.clone());
+        self.host_mcp_catalogs
+            .publish(&self.child_hub, fingerprint, config);
     }
     /// メモリまたは渡された pool の上に状態を組む。Host の保存済み宣言も読み込む。
     pub fn new(
@@ -245,6 +261,7 @@ impl AppState {
             update_dir: crate::child_update::directory(),
             child_update_fetch: Arc::new(crate::child_update_fetch::ChildUpdateFetch::from_env()),
             child_hub: Arc::new(ChildHub::default()),
+            host_mcp_catalogs: Arc::new(crate::host_mcp_catalog::HostMcpCatalogs::new(&config)),
             child_registry: std::sync::RwLock::new(None),
             child_auto_notes: Default::default(),
             child_auto_runs: Default::default(),

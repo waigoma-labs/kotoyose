@@ -54,11 +54,17 @@ impl AgentDriver for Capture {
         let rewind_failure = req.fork_from.is_some();
         self.0.lock().unwrap().push(req);
         if rewind_failure {
-            return Ok(Box::pin(futures_util::stream::iter([TurnEvent::Error {
-                code: "unknown_session".into(),
-                message: "fixture does not know the source session".into(),
-                retryable: false,
-            }])));
+            // 警告が先に届いても、引き継ぎへの切り替えは変わらない。
+            return Ok(Box::pin(futures_util::stream::iter([
+                TurnEvent::Warning {
+                    message: "fixture warning".into(),
+                },
+                TurnEvent::Error {
+                    code: "unknown_session".into(),
+                    message: "fixture does not know the source session".into(),
+                    retryable: false,
+                },
+            ])));
         }
         Ok(Box::pin(futures_util::stream::iter([
             TurnEvent::TextDelta {

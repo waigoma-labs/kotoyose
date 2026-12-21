@@ -60,6 +60,10 @@ pub enum TurnEvent {
         #[serde(default)]
         combo: Option<String>,
     },
+    /// turn を止めない警告 (例: 許可されていない Host MCP を渡さなかった)。終端ではない。
+    Warning {
+        message: String,
+    },
     Usage {
         prompt_tokens: u64,
         completion_tokens: u64,

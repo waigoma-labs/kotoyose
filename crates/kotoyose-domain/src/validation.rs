@@ -1,6 +1,6 @@
 use crate::{
     approval::alias_ceiling,
-    config::valid_slug,
+    config::{child_mcp_name, is_child_mcp_reference, reject_child_mcps_on_host, valid_slug},
     policy::{normalize_path, validate_placement},
     resolve::{effective_preset, is_combo_name, provider_key},
     *,
@@ -187,6 +187,19 @@ pub(crate) fn validate(config: &ConfigV2) -> Result<(), DomainError> {
                 .as_ref()
                 .filter(|compose| is_combo_name(&compose.model))
         {
+            if let Some(place) = config.places.get(&compose.place) {
+                let toolset_mcps = compose
+                    .toolset
+                    .as_ref()
+                    .and_then(|name| config.toolsets.get(name))
+                    .map(|toolset| toolset.mcps.as_slice())
+                    .unwrap_or_default();
+                // 候補ごとの展開は実行時だが、場所とツールセットは alias 自身のものなので Host の場所の `child:*` はここで断る。
+                reject_child_mcps_on_host(
+                    &place.placement(),
+                    toolset_mcps.iter().chain(&alias.mcps),
+                )?;
+            }
             if let Some(place) = config.places.get(&compose.place)
                 && matches!(place.placement(), Placement::Child(_))
             {
@@ -245,6 +258,7 @@ pub(crate) fn validate(config: &ConfigV2) -> Result<(), DomainError> {
                 }
             }
         }
+        reject_child_mcps_on_host(&alias.place, &alias.mcps)?;
         if alias.allow_cwd_override && alias.cwd_allowed_roots.is_empty() {
             return Err(invalid("cwd override requires allowed roots"));
         }
@@ -345,6 +359,13 @@ fn validate_tool_references(
     delegates: &[String],
 ) -> Result<(), DomainError> {
     for reference in mcps {
+        // `child:<slug>` は Child 自身の MCP。Host の `config.mcps` には無くてよい。
+        if is_child_mcp_reference(reference) {
+            if child_mcp_name(reference).is_none() {
+                return Err(invalid("child MCP reference must be child:<slug>"));
+            }
+            continue;
+        }
         if !config.mcps.contains_key(reference) {
             return Err(invalid("unknown MCP reference"));
         }

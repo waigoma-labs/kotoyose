@@ -38,6 +38,42 @@ pub const FILES_FEATURE: &str = "files/1";
 ///
 /// これを広告した Child にだけ `model_list` を送る。
 pub const MODEL_LIST_FEATURE: &str = "model-list/1";
+/// Host の HTTP MCP を Child の turn から使える (`host_mcp_catalog` を受け取り、ループバックの口から中継できる) ことを示す hello の機能名。
+///
+/// これを広告した Child にだけ `host_mcp_catalog` を送り、Host の MCP の中継を許す。
+pub const HOST_MCP_RELAY_FEATURE: &str = "host-mcp-relay/1";
+/// Host が Child へ送る Host MCP の一覧フレームの kind。
+pub const HOST_MCP_CATALOG: &str = "host_mcp_catalog";
+/// `host_mcp_catalog` の `offers` の件数の上限。Host はこれを超える分を切り、child-app も同じ上限で受ける。
+pub const MAX_HOST_MCP_OFFERS: usize = 64;
+/// `host_mcp_catalog` の `description` の長さの上限 (バイト)。child-app が超える一覧を拒否する。
+pub const MAX_HOST_MCP_DESCRIPTION_BYTES: usize = 2000;
+
+/// `host_mcp_catalog` の 1 件。Host の HTTP MCP の名前と、Child の画面で確かめる項目だけを持つ。
+/// URL のパス・クエリ・ヘッダーの値は載せない。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HostMcpOffer {
+    pub name: String,
+    /// (name, origin, header_names) の SHA-256 (小文字 16 進)。確かめる項目が変わると変わる。
+    pub version: String,
+    pub description: String,
+    /// URL のスキームとホスト (と既定でないポート) だけ。
+    pub origin: String,
+    /// ヘッダーの名前だけ (値は出さない)。名前順。
+    pub header_names: Vec<String>,
+    /// 道具の個別の許可は無い。常に空。
+    pub tools: Vec<String>,
+    /// 道具の全部を使う。常に true。
+    pub all_tools: bool,
+}
+
+/// `host_mcp_catalog` の payload。`fingerprint` は Host の証明書の fingerprint。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HostMcpCatalog {
+    pub fingerprint: String,
+    pub offers: Vec<HostMcpOffer>,
+}
+
 /// `permission_response` の `answers` (質問への回答) を受け取れることを示す hello の機能名。
 ///
 /// これを広告しない Child には、回答を載せず従来の `decision` だけを返す。

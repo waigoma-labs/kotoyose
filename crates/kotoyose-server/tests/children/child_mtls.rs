@@ -27,6 +27,14 @@ impl TestHost {
         Self::start_with(initial, ConfigV2::default()).await
     }
     pub(crate) async fn start_with(initial: Option<Value>, config: ConfigV2) -> Self {
+        Self::start_at(initial, config, None).await
+    }
+    /// 設定ファイルの場所を指定して起動する (reload を試すとき)。
+    pub(crate) async fn start_at(
+        initial: Option<Value>,
+        config: ConfigV2,
+        config_path: Option<std::path::PathBuf>,
+    ) -> Self {
         let home = tempfile::tempdir().unwrap();
         if let Some(initial) = initial {
             std::fs::write(
@@ -37,7 +45,7 @@ impl TestHost {
         }
         let mut state = AppState::new(
             config,
-            None,
+            config_path,
             StoragePool::memory(),
             AdminAuthConfig::new("admin", Some("test-secret".into())),
             None,
@@ -356,6 +364,11 @@ fn generated_secrets_have_private_permissions() {
             );
         }
     }
+}
+
+/// 他のテストファイルから管理 API を呼ぶ (本文なし)。
+pub(crate) async fn admin_for_tests(host: &TestHost, method: &str, path: &str) -> Value {
+    admin(host, method, path, json!({})).await
 }
 
 async fn admin(host: &TestHost, method: &str, path: &str, body: Value) -> Value {

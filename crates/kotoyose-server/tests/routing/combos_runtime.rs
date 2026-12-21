@@ -23,11 +23,31 @@ struct Mock;
 impl AgentDriver for Mock {
     async fn run_turn(&self, req: TurnRequest) -> Result<TurnStream, RuntimeError> {
         let events = if req.model == "limited" {
-            vec![TurnEvent::Error {
-                code: "rate_limited".into(),
-                message: "busy".into(),
-                retryable: true,
-            }]
+            // 警告が先に届いても、次の候補へ切り替えられる。
+            vec![
+                TurnEvent::Warning {
+                    message: "limited warning".into(),
+                },
+                TurnEvent::Error {
+                    code: "rate_limited".into(),
+                    message: "busy".into(),
+                    retryable: true,
+                },
+            ]
+        } else if req.model == "other" {
+            vec![
+                TurnEvent::Warning {
+                    message: "other warning".into(),
+                },
+                TurnEvent::TextDelta {
+                    text: "hello".into(),
+                    block: None,
+                },
+                TurnEvent::Done {
+                    runtime_session_id: None,
+                    finish_reason: "stop".into(),
+                },
+            ]
         } else {
             vec![
                 TurnEvent::TextDelta {
@@ -243,6 +263,8 @@ async fn combo_failover_shares_the_cooldown_across_combos() {
     let body = text(response).await;
     assert!(body.contains(r#""model_ref":"claude/ok""#) && body.contains(r#""combo":"duo-combo""#));
     assert!(!body.contains("rate_limited"));
+    // 切り替えた候補の前の警告は、その候補と一緒に捨てる。
+    assert!(!body.contains("limited warning"), "{body}");
     let states = json_of(send(&app, request("GET", "/admin/pools/state", json!({}))).await).await;
     assert!(states["pools"]["local|claude/limited"]["cooldown_until"].is_string());
     assert!(
@@ -258,6 +280,12 @@ async fn combo_failover_shares_the_cooldown_across_combos() {
     assert_eq!(
         second.headers()["x-resolved-model"],
         "adhoc:claude/other/-/host"
+    );
+    // 選ばれた候補の警告は、SSE の `kotoyose.event` として届く。
+    let body = text(second).await;
+    assert!(
+        body.contains(r#""kind":"warning""#) && body.contains("other warning"),
+        "{body}"
     );
 }
 

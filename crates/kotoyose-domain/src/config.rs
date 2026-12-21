@@ -460,6 +460,38 @@ pub fn valid_slug(name: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || b"-_.".contains(&c))
 }
 
+/// MCP の参照が Child 自身のもの (`child:<slug>`) であることを示す接頭辞。
+pub const CHILD_MCP_PREFIX: &str = "child:";
+
+/// `child:` で始まる MCP の参照か。後ろが slug かどうかは問わない (不正な形も Host の場所では拒否するため)。
+pub fn is_child_mcp_reference(reference: &str) -> bool {
+    reference.starts_with(CHILD_MCP_PREFIX)
+}
+
+/// `child:<slug>` の `<slug>`。`child:` で始まらない、または後ろが slug でなければ `None`。
+pub fn child_mcp_name(reference: &str) -> Option<&str> {
+    reference
+        .strip_prefix(CHILD_MCP_PREFIX)
+        .filter(|name| valid_slug(name))
+}
+
+/// Host の場所 (`local` / `isolated`) で動く alias が `child:*` を持てないことを確かめる。
+/// Child の MCP は Child の機械でしか引けないので、黙って捨てずに明示エラーにする。
+pub fn reject_child_mcps_on_host<'a>(
+    place: &Placement,
+    mcps: impl IntoIterator<Item = &'a String>,
+) -> Result<(), crate::DomainError> {
+    if matches!(place, Placement::Child(_)) {
+        return Ok(());
+    }
+    if mcps.into_iter().any(|name| is_child_mcp_reference(name)) {
+        return Err(crate::DomainError::Validation(
+            "child MCP references require a child place".into(),
+        ));
+    }
+    Ok(())
+}
+
 /// `settings.turn_timeout_seconds` を省略したときの turn 実行上限(秒)。2.5.5 までは 300 秒だった。
 pub const DEFAULT_TURN_TIMEOUT_SECONDS: u64 = 3600;
 /// `settings.turn_timeout_seconds` の上限 (24 時間)。Child も同じ値で切り詰める。

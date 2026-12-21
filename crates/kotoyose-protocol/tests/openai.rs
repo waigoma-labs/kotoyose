@@ -161,6 +161,9 @@ fn projects_every_turn_event_into_sse() {
             context_tokens: None,
             context_window: None,
         },
+        TurnEvent::Warning {
+            message: "MCP 'docs' is not approved on this child".into(),
+        },
         TurnEvent::Done {
             runtime_session_id: Some("sess".into()),
             finish_reason: "stop".into(),
@@ -217,6 +220,12 @@ fn projects_every_turn_event_into_sse() {
                 let body = data_json(&sse);
                 assert_eq!(body["kind"], "thinking_delta");
                 assert_eq!(body["text"], "hmm");
+            }
+            TurnEvent::Warning { .. } => {
+                let body = data_json(&sse);
+                assert_eq!(body["object"], "kotoyose.event");
+                assert_eq!(body["kind"], "warning");
+                assert_eq!(body["message"], "MCP 'docs' is not approved on this child");
             }
             TurnEvent::Usage { .. } => {
                 let body = data_json(&sse);

@@ -22,6 +22,7 @@ mod cli_listing;
 mod console;
 pub mod delegation;
 pub mod error;
+mod host_mcp_catalog;
 pub mod host_update;
 mod key_table;
 mod key_usage;

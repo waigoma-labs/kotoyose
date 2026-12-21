@@ -230,7 +230,7 @@ impl Isolation {
 }
 
 impl Place {
-    pub(crate) fn placement(&self) -> Placement {
+    pub fn placement(&self) -> Placement {
         match (&self.on, self.isolation) {
             (Machine::Host, Isolation::Local) => Placement::Local,
             (Machine::Host, Isolation::Isolated) => Placement::Isolated,

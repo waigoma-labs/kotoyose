@@ -300,6 +300,7 @@ async fn connection(
                     first.payload["workspace_policy"]["workspace_roots"].clone(),
                 )
                 .unwrap_or_default(),
+                mcp: crate::child_hub::ChildHelloInfo::mcp_names(&first.payload),
             }),
         ),
         name: name.clone(),
@@ -320,6 +321,10 @@ async fn connection(
     {
         crate::cli_listing::child_connected(&state, &name);
     }
+    // Host の HTTP MCP の一覧を送る (feature を持つ Child だけ。待たずに裏で)。
+    state
+        .host_mcp_catalogs
+        .hello(&state.child_hub, &name, &registry.host_fingerprint);
     // adapter から接続と place を自動で作る (裏で実行する。mTLS のループは止めない)。
     crate::child_auto_apply::spawn_hello(&state, &name, &registration.id, &first.payload);
     let update_platform = match first.payload.get("platform") {

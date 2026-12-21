@@ -2614,3 +2614,6 @@ mod incremental_events;
 
 #[path = "chat_and_hub/legacy_child_route.rs"]
 mod legacy_child_route;
+
+#[path = "chat_and_hub/child_mcp_refs.rs"]
+mod child_mcp_refs;
