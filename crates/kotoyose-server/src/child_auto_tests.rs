@@ -1455,7 +1455,7 @@ fn unknown_adapter_notes_are_capped_and_their_names_clipped() {
         .collect();
     assert_eq!(unknown.len(), 16);
     assert!(
-        unknown[15].message.contains("25 件"),
+        unknown[15].message.contains("25 more"),
         "{}",
         unknown[15].message
     );

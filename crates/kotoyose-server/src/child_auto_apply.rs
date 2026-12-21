@@ -96,7 +96,7 @@ async fn apply(
                     vec![Note {
                         kind: NoteKind::Rejected,
                         subject: Some(child.to_owned()),
-                        message: "設定を保存できなかったため、変更しませんでした。".into(),
+                        message: "Could not save the settings, so nothing was changed.".into(),
                     }],
                 );
                 return Err(error);
