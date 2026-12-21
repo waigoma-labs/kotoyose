@@ -91,11 +91,16 @@ export async function renderChat(main, { config, rest, query = null }) {
   // The side pane needs the agents panel and is needed by it (its buttons), so refreshInsights reaches it through this.
   let sidePane = null;
   let agentsSync = null;
+  let agentsWasShown = false;
   const agentsToggle = mountAgentsToggle({ onToggle: (opener) => sidePane.togglePanel("agents", opener) });
   const agentsPanel = mountAgentsPanel({
     onApprovalNeeded: () => sidePane.autoOpen("agents"),
     onCancelAgent: async (taskId) => {
       await api.cancelAgent(taskId);
+      agentsSync?.refreshNow();
+    },
+    onCancelCommand: async (commandId) => {
+      await api.cancelChatCommand(chat.conversationKey, commandId);
       agentsSync?.refreshNow();
     },
     onDecideApproval: async (requestId, decision, answers) => {
@@ -242,6 +247,10 @@ export async function renderChat(main, { config, rest, query = null }) {
     onChange: ({ open, panel }) => {
       agentsToggle.setShowing(open && panel === "agents");
       if (open && panel === "file") filePanel.shown();
+      // The command list is not read while the panel is closed: catch up at the moment it comes on screen.
+      const agentsShown = open && panel === "agents";
+      if (agentsShown && !agentsWasShown) agentsSync?.refreshNow();
+      agentsWasShown = agentsShown;
       if (open) chat.ensureInsightEvents?.();
       chat.refreshInsights?.();
     },
@@ -468,6 +477,11 @@ export async function renderChat(main, { config, rest, query = null }) {
         syncAgentsCue();
       }
     },
+    onCommands: (key, list) => {
+      if (chat.conversationKey === key) agentsPanel.updateCommands(key, list);
+    },
+    // The list is read only while the Agents panel is on screen.
+    isCommandsWanted: () => sidePane.current() === "agents",
     onReloadConversation: async (key) => {
       if (chat.conversationKey !== key) return false;
       if (initialLoadInFlight) await initialLoadInFlight;

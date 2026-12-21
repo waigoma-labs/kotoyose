@@ -5,7 +5,7 @@
 import { dot, statusChip } from "../../components/badge.js";
 import { el, preservingFocus } from "../../core/dom.js";
 import { chatHref } from "../executions/routes.js";
-import { agentRows, launcherSummary, panelBadge, shouldAutoOpen, summaryFromPayload, wakeNotice } from "./agents-model.js";
+import { launcherSummary, panelBadge, panelRows, shouldAutoOpen, summaryFromPayload, wakeNotice } from "./agents-model.js";
 import { buildPendingCard } from "./timeline.js";
 
 const STATE_META = Object.freeze({
@@ -16,15 +16,18 @@ const STATE_META = Object.freeze({
   cancelled: Object.freeze({ tone: "", label: "Cancelled" }),
 });
 
-export function mountAgentsPanel({ onCancelAgent, onDecideApproval, onApprovalNeeded } = {}) {
+export function mountAgentsPanel({ onCancelAgent, onCancelCommand, onDecideApproval, onApprovalNeeded } = {}) {
   let currentKey = null;
   let currentPayload = null;
+  let currentCommands = null;
   let currentSummary = null;
   let prevApprovals = 0;
   let lastRenderSignature = null;
   const approvalCards = new Map();
   const stoppingIds = new Set();
   const cancelErrors = new Map();
+  const stoppingCommands = new Set();
+  const commandErrors = new Map();
 
   const body = el("div", { class: "chat-agents-body" });
   // The summary poll and the conversation poll run in parallel, so the open conversation's
@@ -98,17 +101,68 @@ export function mountAgentsPanel({ onCancelAgent, onDecideApproval, onApprovalNe
       approvalNodes.length ? el("div", { class: "chat-approvals-wrap" }, approvalNodes) : null);
   }
 
+  // A background command (started by the agent with start_command) reuses the child row: label, elapsed, stop.
+  function buildCommandItem(row) {
+    const meta = STATE_META[row.state] || STATE_META.running;
+    const stopping = stoppingCommands.has(row.commandId);
+    const errMsg = commandErrors.get(row.commandId);
+    if (!row.canStop) {
+      stoppingCommands.delete(row.commandId);
+      commandErrors.delete(row.commandId);
+    }
+    const stopBtn = row.canStop ? el("button", {
+      type: "button",
+      class: "btn btn-sm btn-quiet-danger chat-agent-stop",
+      disabled: stopping,
+      onclick: async () => {
+        if (stoppingCommands.has(row.commandId)) return;
+        stoppingCommands.add(row.commandId);
+        commandErrors.delete(row.commandId);
+        stopBtn.disabled = true;
+        stopBtn.textContent = "Stopping…";
+        try {
+          await onCancelCommand?.(row.commandId);
+        } catch (err) {
+          stoppingCommands.delete(row.commandId);
+          commandErrors.set(row.commandId, err?.message || "Could not stop command");
+          lastRenderSignature = null;
+          renderBody();
+        }
+      },
+    }, stopping ? "Stopping…" : "Stop") : null;
+    // A running command shows its (shortened) text; a finished one shows how it ended.
+    // Without a label the name already is the start of the command, so a running row has no second line.
+    const line = row.canStop ? (row.hasLabel ? row.command : null) : row.detail;
+    return el("li", { class: `chat-agent-row is-${row.state}` },
+      el("div", { class: "chat-agent-head" },
+        el("span", { class: "chat-agent-name", title: row.command || "" }, dot(meta.tone), el("span", {}, row.label)),
+        el("span", { class: "chat-agent-elapsed mono small muted" }, row.elapsed),
+        el("span", { class: "chat-agent-actions" },
+          row.state !== "running" ? statusChip({ tone: meta.tone, label: meta.label }) : null,
+          stopBtn)),
+      line ? el("div", { class: "chat-agent-tool small muted mono" }, line) : null,
+      errMsg ? el("p", { class: "error chat-agent-error" }, errMsg) : null);
+  }
+
   function renderBody() {
     const noticeText = wakeNotice(currentPayload);
-    const rows = agentRows(currentPayload);
+    // Delegated agents and background commands share one list, newest first.
+    const all = panelRows(currentPayload, currentCommands);
+    const rows = all.filter((r) => r.kind === "agent");
     const signature = JSON.stringify({
       noticeText,
       isError: Boolean(currentPayload?.wake_error),
-      rows: rows.map((r) => ({
-        ...r,
-        stopping: r.taskId ? stoppingIds.has(r.taskId) : false,
-        cancelError: r.taskId ? cancelErrors.get(r.taskId) || null : null,
-      })),
+      rows: all.map((r) => (r.kind === "agent"
+        ? {
+          ...r,
+          stopping: r.taskId ? stoppingIds.has(r.taskId) : false,
+          cancelError: r.taskId ? cancelErrors.get(r.taskId) || null : null,
+        }
+        : {
+          ...r,
+          stopping: stoppingCommands.has(r.commandId),
+          cancelError: commandErrors.get(r.commandId) || null,
+        })),
     });
     if (signature === lastRenderSignature) return;
     lastRenderSignature = signature;
@@ -130,16 +184,29 @@ export function mountAgentsPanel({ onCancelAgent, onDecideApproval, onApprovalNe
         role: "status",
       }, noticeText));
     }
-    if (rows.length === 0) {
+    if (all.length === 0) {
       children.push(el("p", { class: "hint chat-agents-empty" }, "No background agents"));
     } else {
-      children.push(el("ul", { class: "chat-agents-list" }, rows.map(buildAgentItem)));
+      children.push(el("ul", { class: "chat-agents-list" }, all.map((r) => (r.kind === "agent" ? buildAgentItem(r) : buildCommandItem(r)))));
     }
     preservingFocus(body, () => body.replaceChildren(...children));
   }
 
   function updateSummary(summaryEntry) {
     currentSummary = summaryEntry || null;
+  }
+
+  /** The conversation's background commands (`null` clears them). Another conversation's list is ignored. */
+  function updateCommands(key, payload) {
+    if (key !== currentKey) return;
+    currentCommands = payload || null;
+    renderBody();
+  }
+
+  function clearCommands() {
+    currentCommands = null;
+    stoppingCommands.clear();
+    commandErrors.clear();
   }
 
   function updateConversation(key, payload) {
@@ -150,6 +217,7 @@ export function mountAgentsPanel({ onCancelAgent, onDecideApproval, onApprovalNe
       approvalCards.clear();
       stoppingIds.clear();
       cancelErrors.clear();
+      clearCommands();
     }
     currentPayload = payload || null;
     const nextApprovals = effectiveSummary().approvals;
@@ -167,6 +235,7 @@ export function mountAgentsPanel({ onCancelAgent, onDecideApproval, onApprovalNe
     approvalCards.clear();
     stoppingIds.clear();
     cancelErrors.clear();
+    clearCommands();
     renderBody();
   }
 
@@ -176,6 +245,7 @@ export function mountAgentsPanel({ onCancelAgent, onDecideApproval, onApprovalNe
     node: body,
     updateSummary,
     updateConversation,
+    updateCommands,
     reset,
     badge: () => panelBadge(effectiveSummary()),
     summary: () => launcherSummary(effectiveSummary()),

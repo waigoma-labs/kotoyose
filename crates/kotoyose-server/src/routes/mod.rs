@@ -55,6 +55,7 @@ mod chat_settings;
 pub(crate) mod chat_start;
 pub(crate) use chat_start::expand_host_auth_paths;
 pub(crate) mod chat_agents;
+pub(crate) mod chat_commands;
 pub(crate) mod chat_turn;
 mod chat_window;
 pub(crate) mod mcp_server;

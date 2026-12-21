@@ -28,6 +28,7 @@ const { el } = await load("core/dom.js");
 const { renderChat } = await load("pages/chat/index.js");
 const { turnStore } = await load("pages/chat/turn-store.js");
 const { createAgentsSync } = await load("pages/chat/agents-sync.js");
+const { mountAgentsPanel } = await load("pages/chat/agents-panel.js");
 
 const main = el("main");
 document.body.append(main);
@@ -311,6 +312,172 @@ test("a delegated agent's question renders the question card in the panel and po
   await flush();
   assert.deepEqual(decided, [["req-q-1", "answer", { stack: ["Rust"] }]]);
   cleanup();
+});
+
+test("background commands are listed only while the Agents panel is open and the conversation has some, and can be stopped", async () => {
+  resetMocks();
+  const listed = [];
+  const stopped = [];
+  let commandCount = 2;
+  api.conversationAgents = async () => ({
+    agents: [],
+    pending_notices: 0,
+    chain: { count: 0, limit: 30, stopped: false },
+    wake_error: null,
+    parent_turn_id: null,
+    commands: commandCount,
+  });
+  api.chatCommands = async (key) => {
+    listed.push(key);
+    return {
+      commands: [
+        { command_id: "cmd_run", label: "dev server", status: "running", exit_code: null, started_at: new Date(Date.now() - 5 * 60_000).toISOString(), ended_at: null, command: "npm run dev" },
+        { command_id: "cmd_done", label: null, status: "exited", exit_code: 3, started_at: new Date(Date.now() - 90_000).toISOString(), ended_at: new Date(Date.now() - 30_000).toISOString(), command: "make" },
+      ],
+    };
+  };
+  api.cancelChatCommand = async (key, id) => {
+    stopped.push([key, id]);
+    return { command_id: id, status: "killed" };
+  };
+
+  const cleanup = await renderChat(main, { config, rest: ["chat:cmds-1"] });
+  try {
+    await flush();
+    assert.deepEqual(listed, [], "the list is not read while the panel is closed");
+
+    await findAgentsToggle(main).fire("click");
+    await flush();
+    assert.deepEqual(listed.slice(0, 1), ["chat:cmds-1"], "it is read as soon as the panel opens");
+    const panel = findAgentsPanel(main);
+    assert.ok(panel.textContent.includes("dev server"));
+    assert.ok(panel.textContent.includes("5m"));
+    assert.ok(panel.textContent.includes("npm run dev"));
+    assert.ok(panel.textContent.includes("make"), "a command without a label is named by the start of its text");
+    assert.ok(!panel.textContent.includes("cmd_done"));
+    assert.ok(panel.textContent.includes("exit 3"));
+    assert.ok(!panel.textContent.includes("No background agents"));
+
+    const stopButtons = panel.all("button").filter((b) => b.className.includes("chat-agent-stop"));
+    assert.equal(stopButtons.length, 1, "only the running command has a stop button");
+    await stopButtons[0].fire("click");
+    await flush();
+    assert.deepEqual(stopped, [["chat:cmds-1", "cmd_run"]]);
+
+    // A conversation with no commands is not asked, and what was shown goes away.
+    commandCount = 0;
+    const before = listed.length;
+    await findAgentsToggle(main).fire("click");
+    await findAgentsToggle(main).fire("click");
+    await flush();
+    assert.equal(listed.length, before);
+    assert.ok(findAgentsPanel(main).textContent.includes("No background agents"));
+  } finally {
+    cleanup();
+  }
+});
+
+const commandsOf = (...rows) => ({
+  commands: rows.map(([command_id, label, command]) => ({
+    command_id, label, command, status: "running", exit_code: null, ended_at: null,
+    started_at: new Date(Date.now() - 60_000).toISOString(),
+  })),
+});
+
+test("a list of another conversation's commands never shows in this one, even when it arrives late", async () => {
+  // The panel: a list for a conversation that is not the open one is dropped, and a switch clears what was shown.
+  const panel = mountAgentsPanel();
+  panel.updateConversation("chat:a", { agents: [] });
+  panel.updateCommands("chat:a", commandsOf(["cmd_a", "build a", "make a"]));
+  assert.ok(panel.node.textContent.includes("build a"));
+  panel.updateConversation("chat:b", { agents: [] });
+  assert.ok(!panel.node.textContent.includes("build a"), "a switch clears the old list");
+  panel.updateCommands("chat:a", commandsOf(["cmd_a", "build a", "make a"]));
+  assert.ok(!panel.node.textContent.includes("build a"), "a late list for the old conversation is ignored");
+  panel.updateCommands("chat:b", commandsOf(["cmd_b", "build b", "make b"]));
+  assert.ok(panel.node.textContent.includes("build b"));
+
+  // The sync: the list read for the old conversation is not even handed on once the open one changed.
+  let key = "chat:a";
+  const delivered = [];
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  api.agentsSummary = async () => ({ conversations: {} });
+  api.conversationAgents = async () => ({ agents: [], commands: 1 });
+  api.chatCommands = async () => { await gate; return commandsOf(["cmd_a", "build a", "make a"]); };
+  const sync = createAgentsSync({
+    getConversationKey: () => key,
+    onCommands: (k, list) => delivered.push([k, list ? "list" : null]),
+    isCommandsWanted: () => true,
+    isAlive: () => true,
+    intervalMs: 60_000,
+  });
+  sync.start();
+  await flush();
+  key = "chat:b";
+  release();
+  await flush();
+  assert.deepEqual(delivered, [], "nothing is delivered for the conversation that was left");
+  sync.cleanup();
+});
+
+test("a stop that fails shows the error and gives the button back", async () => {
+  resetMocks();
+  const attempts = [];
+  api.conversationAgents = async () => ({
+    agents: [], pending_notices: 0, chain: { count: 0, limit: 30, stopped: false }, wake_error: null, parent_turn_id: null, commands: 1,
+  });
+  api.chatCommands = async () => commandsOf(["cmd_run", "dev server", "npm run dev"]);
+  api.cancelChatCommand = async (key, id) => {
+    attempts.push([key, id]);
+    throw new Error("The Host is busy");
+  };
+  const cleanup = await renderChat(main, { config, rest: ["chat:cmds-fail"] });
+  try {
+    await flush();
+    await findAgentsToggle(main).fire("click");
+    await flush();
+    const stopButton = () => findAgentsPanel(main).all("button").find((b) => b.className.includes("chat-agent-stop"));
+    await stopButton().fire("click");
+    await flush();
+    assert.deepEqual(attempts, [["chat:cmds-fail", "cmd_run"]]);
+    assert.ok(findAgentsPanel(main).textContent.includes("The Host is busy"), "the error is on the row");
+    assert.equal(stopButton().textContent, "Stop");
+    assert.equal(stopButton().disabled, false);
+    await stopButton().fire("click");
+    await flush();
+    assert.equal(attempts.length, 2, "the button works again");
+  } finally {
+    cleanup();
+  }
+});
+
+test("the command list is read once when the panel opens, not while it is closed, and again when it reopens", async () => {
+  resetMocks();
+  let reads = 0;
+  api.conversationAgents = async () => ({
+    agents: [], pending_notices: 0, chain: { count: 0, limit: 30, stopped: false }, wake_error: null, parent_turn_id: null, commands: 1,
+  });
+  api.chatCommands = async () => {
+    reads += 1;
+    return commandsOf(["cmd_run", "dev server", "npm run dev"]);
+  };
+  const cleanup = await renderChat(main, { config, rest: ["chat:cmds-reopen"] });
+  try {
+    await flush();
+    assert.equal(reads, 0, "closed: not read");
+    await findAgentsToggle(main).fire("click");
+    await flush();
+    assert.equal(reads, 1, "opening reads it once");
+    await findAgentsToggle(main).fire("click");
+    await flush();
+    assert.equal(reads, 1, "closing reads nothing");
+    await findAgentsToggle(main).fire("click");
+    await flush();
+    assert.equal(reads, 2, "reopening reads it once more");
+  } finally {
+    cleanup();
+  }
 });
 
 test("approval auto-open and badge do not lag one poll when the summary is stale", async () => {

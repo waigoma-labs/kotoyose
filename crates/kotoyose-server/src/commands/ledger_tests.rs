@@ -219,6 +219,7 @@ fn an_unlabeled_command_is_named_by_its_id_in_the_notice() {
         pgid: None,
         proc_token: None,
         host: None,
+        stopped_by: None,
     };
     assert_eq!(
         ledger::command_notice(&row, true).label,
@@ -387,6 +388,7 @@ async fn rows_leave_the_table_when_the_ledger_drops_them() {
         pgid: None,
         proc_token: None,
         host: None,
+        stopped_by: None,
     };
     w.state.sessions.insert_command(&stale).await.unwrap();
     w.commands.purge_expired_rows(Utc::now()).await;
@@ -440,6 +442,7 @@ impl Leftover {
             proc_token: ledger::process_token(self.pid()),
             // 置き場の無い Host (もういない)。
             host: Some(GONE_HOST.into()),
+            stopped_by: None,
         }
     }
 }
@@ -674,6 +677,7 @@ fn a_notice_carries_only_the_last_2000_characters_of_the_stored_tail() {
         pgid: None,
         proc_token: None,
         host: None,
+        stopped_by: None,
     };
     let NoticeKind::Command(command) = ledger::command_notice(&row, false).kind else {
         panic!("a command notice");

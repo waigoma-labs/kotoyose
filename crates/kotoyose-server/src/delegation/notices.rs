@@ -47,7 +47,7 @@ fn neutralize_tags(text: &str) -> String {
 fn neutralize_command_tags(text: &str) -> String {
     static CLOSING: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
         regex::Regex::new(
-            r"(?i)</(command-notification|command-id|label|status|exit-code|signal|output-tail|output-note)",
+            r"(?i)</(command-notification|command-id|label|status|exit-code|signal|stopped-by|stop-note|output-tail|output-note)",
         )
         .expect("command closing tag pattern")
     });
@@ -77,6 +77,8 @@ pub struct CommandNotice {
     pub output: String,
     /// 末尾より前に、まだ出力があるか。
     pub truncated: bool,
+    /// 取り消した主体。`user` は、利用者が Console から止めた (agent が頼んだのではない)。
+    pub stopped_by: Option<String>,
 }
 
 /// 通知に載せる出力の末尾の長さ (文字数)。全文は `command_status`。
@@ -124,6 +126,14 @@ fn render_command(notice: &Notice, command: &CommandNotice, with_output: bool) -
     }
     if let Some(signal) = command.signal {
         let _ = writeln!(output, "<signal>{signal}</signal>");
+    }
+    if command.stopped_by.as_deref() == Some("user") {
+        // 止めたのは利用者。agent が再び動かさないように、はっきり伝える。
+        let _ = writeln!(output, "<stopped-by>user</stopped-by>");
+        let _ = writeln!(
+            output,
+            "<stop-note>The user stopped this command from the Console. Do not run it again unless asked.</stop-note>"
+        );
     }
     if !with_output {
         // 出力は、この turn の接続のデータポリシーが許さないので入れない。状態だけを渡す。
@@ -842,6 +852,7 @@ mod tests {
                 signal: None,
                 output: output.into(),
                 truncated: false,
+                stopped_by: None,
             }),
             task_id: "cmd_0123456789abcdef".into(),
             label: "build".into(),
@@ -865,6 +876,27 @@ mod tests {
         let rendered = render_notices(&[command_notice("lost", None, "")], true);
         assert!(!rendered.contains("<output-tail>") && !rendered.contains("<exit-code>"));
         assert!(rendered.contains("<status>lost</status>"));
+    }
+
+    #[test]
+    fn a_command_the_user_stopped_says_so_and_tells_the_agent_not_to_rerun_it() {
+        let mut notice = command_notice("killed", None, "partial\n");
+        if let NoticeKind::Command(command) = &mut notice.kind {
+            command.stopped_by = Some("user".into());
+        }
+        for with_output in [true, false] {
+            let rendered = render_notices(std::slice::from_ref(&notice), with_output);
+            assert!(
+                rendered.contains("<stopped-by>user</stopped-by>"),
+                "{rendered}"
+            );
+            assert!(rendered.contains(
+                "<stop-note>The user stopped this command from the Console. Do not run it again unless asked.</stop-note>"
+            ));
+        }
+        // agent 自身の取消や自然な終わりには、書かない。
+        let rendered = render_notices(&[command_notice("killed", None, "")], true);
+        assert!(!rendered.contains("stopped-by") && !rendered.contains("stop-note"));
     }
 
     #[test]

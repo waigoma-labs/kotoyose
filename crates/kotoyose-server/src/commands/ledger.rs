@@ -69,6 +69,9 @@ impl Entry {
             pgid: (pid != 0).then(|| i32::try_from(pid).ok()).flatten(),
             proc_token: self.proc_token.get().cloned(),
             host: self.host.clone(),
+            stopped_by: (status == Status::Killed)
+                .then(|| self.stopped_by.get().map(|by| (*by).to_owned()))
+                .flatten(),
         }
     }
 
@@ -181,6 +184,7 @@ pub(crate) fn command_notice(row: &BackgroundCommand, wake: bool) -> Notice {
             signal: row.signal,
             output,
             truncated: row.truncated || start > 0,
+            stopped_by: row.stopped_by.clone(),
         }),
         task_id: row.id.clone(),
         label: row.label.clone().unwrap_or_else(|| row.id.clone()),
@@ -214,6 +218,7 @@ impl Snapshot {
             output_bytes: u64::try_from(row.output_bytes).unwrap_or(0),
             truncated: row.truncated,
             tail: tail.map(|n| last_bytes(row.output_tail.as_deref().unwrap_or_default(), n)),
+            stopped_by: row.stopped_by.clone(),
         }
     }
 }

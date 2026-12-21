@@ -57,6 +57,7 @@ fn row(id: String, key: &str) -> BackgroundCommand {
         pgid: Some(4242),
         proc_token: Some("boot:1234".into()),
         host: Some("host_0000000000000001".into()),
+        stopped_by: None,
     }
 }
 
@@ -406,6 +407,50 @@ async fn stored_text_is_bounded() {
         assert!(stored.len() <= TAIL_STORED_MAX_BYTES);
         // 末尾が残り、文字の途中では切れていない。
         assert!(stored.chars().all(|c| c == 'う'));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn who_stopped_a_command_is_stored_and_recent_ones_are_counted_without_reading_rows() {
+    each_backend(async |repo, prefix| {
+        let id = |suffix: &str| format!("{prefix}_{suffix}");
+        let now = Utc::now();
+        repo.insert_command(&row(id("run"), "conv")).await.unwrap();
+        // 2 分前に利用者が止めたもの、1 時間前に終わったもの、ほかの会話の実行中。
+        let mut stopped = ended(row(id("stopped"), "conv"), "killed", None, "");
+        stopped.ended_at = Some(now - Duration::minutes(2));
+        stopped.stopped_by = Some("user".into());
+        repo.insert_command(&row(id("stopped"), "conv"))
+            .await
+            .unwrap();
+        repo.finish_command(&stopped).await.unwrap();
+        let mut old = ended(row(id("old"), "conv"), "exited", Some(0), "");
+        old.ended_at = Some(now - Duration::minutes(60));
+        repo.finish_command(&old).await.unwrap();
+        repo.insert_command(&row(id("other"), "else"))
+            .await
+            .unwrap();
+        let got = repo
+            .get_command("admin", "conv", &id("stopped"))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(got.stopped_by.as_deref(), Some("user"));
+        let since = now - Duration::minutes(10);
+        let count = |known: Vec<String>| {
+            let repo = &repo;
+            async move {
+                repo.count_recent_commands("admin", "conv", since, &known)
+                    .await
+                    .unwrap()
+            }
+        };
+        // 実行中 + 10 分以内に終わったもの。1 時間前に終わったものと、別の会話のものは数えない。
+        assert_eq!(count(vec![]).await, 2);
+        // 呼び出し側がすでに数えたものは、重ねて数えない。
+        assert_eq!(count(vec![id("run")]).await, 1);
+        assert_eq!(count(vec![id("run"), id("stopped")]).await, 0);
     })
     .await;
 }

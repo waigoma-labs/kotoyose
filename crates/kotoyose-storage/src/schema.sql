@@ -313,9 +313,11 @@ CREATE TABLE IF NOT EXISTS kotoyose.background_commands (
     truncated boolean NOT NULL DEFAULT false,
     pgid integer,
     proc_token text,
-    host text
+    host text,
+    stopped_by text
 );
 ALTER TABLE kotoyose.background_commands ADD COLUMN IF NOT EXISTS host text;
+ALTER TABLE kotoyose.background_commands ADD COLUMN IF NOT EXISTS stopped_by text;
 CREATE INDEX IF NOT EXISTS background_commands_conversation
     ON kotoyose.background_commands (conversation_key, started_at);
 CREATE INDEX IF NOT EXISTS background_commands_running

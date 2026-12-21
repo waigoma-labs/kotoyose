@@ -96,6 +96,8 @@ impl Delegation {
             .map_or(0, Vec::len);
         Ok(json!({
             "agents": agents, "pending_notices": pending,
+            // バックグラウンドのコマンドの数。Console はこれが 0 でないときだけ、一覧 (`/admin/chat/commands`) を取る。
+            "commands": crate::commands::console::count(state, key).await,
             "chain": {"count": count, "limit": limit, "stopped": stopped},
             "wake_error": wake_error, "parent_turn_id": state.turns.live_parent(owner, key).map(|turn| turn.turn_id.clone()),
         }))

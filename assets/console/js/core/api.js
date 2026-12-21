@@ -285,6 +285,9 @@ export const api = {
   conversationAgents: (key) => request("GET", `/admin/chat/conversation-agents/${enc(key)}`),
   agentsSummary: () => request("GET", "/admin/chat/agents"),
   cancelAgent: (taskId) => request("POST", `/admin/chat/agents/${enc(taskId)}/cancel`),
+  // 会話のバックグラウンドのコマンド (agent が start_command で始めたもの)。一覧と取消だけ。
+  chatCommands: (key) => request("GET", `/admin/chat/commands/${enc(key)}`),
+  cancelChatCommand: (key, id) => request("POST", `/admin/chat/commands/${enc(key)}/${enc(id)}/cancel`),
   chatTurns: () => request("GET", "/admin/chat/turns"),
   // 実行中に積んだ追加メッセージ (Host に保存)。POST は会話が空いていれば 409 `idle` (積まない)。
   chatQueue: (key) => request("GET", `/admin/chat/queue/${enc(key)}`),

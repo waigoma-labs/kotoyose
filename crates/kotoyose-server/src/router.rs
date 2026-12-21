@@ -160,6 +160,14 @@ pub fn build_router(state: Arc<AppState>) -> Router {
             post(crate::routes::chat_agents::cancel),
         )
         .route(
+            "/admin/chat/commands/{key}",
+            get(crate::routes::chat_commands::list),
+        )
+        .route(
+            "/admin/chat/commands/{key}/{id}/cancel",
+            post(crate::routes::chat_commands::cancel),
+        )
+        .route(
             "/admin/chat/queue/{key}",
             get(crate::queue::list)
                 .post(crate::queue::post)
