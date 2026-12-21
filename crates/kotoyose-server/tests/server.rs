@@ -1403,3 +1403,105 @@ async fn deleting_a_pinned_connection_unpins_models_in_the_same_write() {
     assert_eq!(committed.models["openai/untouched"].connections, ["other"]);
     committed.validate().expect("committed config validates");
 }
+
+#[tokio::test]
+async fn deleting_a_connection_drops_it_from_the_title_candidates_without_refusing() {
+    let mut config = ConfigV2::default();
+    for name in ["demo", "other"] {
+        config.connections.insert(
+            name.into(),
+            Connection {
+                driver: Driver::Openai,
+                auth: AuthConfig::LocalLlm {
+                    base_url: "http://127.0.0.1:9".into(),
+                },
+                on: Placement::Local,
+                provider: None,
+                data_policy: DataPolicy::NoTraining,
+                show_quota: true,
+                env: Default::default(),
+            },
+        );
+    }
+    config.settings.insert(
+        "title_generation".into(),
+        serde_yaml_ng::from_str(
+            "enabled: false\nmax_per_hour: 9\ncandidates:\n  - {connection: demo, model: first}\n  - {connection: other, model: second}\n  - {connection: demo, model: third}\n",
+        )
+        .unwrap(),
+    );
+    config.validate().expect("seed config");
+    let state = app_state(config, None);
+    let app = router(state.clone());
+
+    let response = send(&app, admin("DELETE", "/admin/connections/demo", None, true)).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = body_json(response).await;
+    assert_eq!(body["status"], "ok");
+    assert_eq!(body["title_candidates_removed"], json!(["first", "third"]));
+
+    let committed = state.config.read().await.clone();
+    let title = committed.title_generation().unwrap();
+    assert_eq!(title.candidates.len(), 1);
+    assert_eq!(title.candidates[0].connection, "other");
+    assert!(!title.enabled, "other settings are kept");
+    assert_eq!(title.max_per_hour, 9);
+    committed.validate().expect("committed config validates");
+
+    // 候補に無い接続の削除は、title_generation を作らず、空の一覧を返す。
+    let response = send(
+        &app,
+        admin("DELETE", "/admin/connections/other", None, true),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        body_json(response).await["title_candidates_removed"],
+        json!(["second"])
+    );
+    assert!(
+        state
+            .config
+            .read()
+            .await
+            .title_generation()
+            .unwrap()
+            .candidates
+            .is_empty()
+    );
+}
+
+#[tokio::test]
+async fn deleting_a_connection_without_title_settings_leaves_them_unset() {
+    let mut config = ConfigV2::default();
+    config.connections.insert(
+        "demo".into(),
+        Connection {
+            driver: Driver::Openai,
+            auth: AuthConfig::LocalLlm {
+                base_url: "http://127.0.0.1:9".into(),
+            },
+            on: Placement::Local,
+            provider: None,
+            data_policy: DataPolicy::NoTraining,
+            show_quota: true,
+            env: Default::default(),
+        },
+    );
+    let state = app_state(config, None);
+    let app = router(state.clone());
+    let response = send(&app, admin("DELETE", "/admin/connections/demo", None, true)).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        body_json(response).await["title_candidates_removed"],
+        json!([])
+    );
+    assert!(
+        !state
+            .config
+            .read()
+            .await
+            .settings
+            .contains_key("title_generation")
+    );
+}
