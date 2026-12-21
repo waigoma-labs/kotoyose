@@ -1,0 +1,740 @@
+{
+ "notes": {
+  "usage_merge_cases": "inputs を先頭から順に mergeUsage(prev, next) へ渡した結果 (prev は最初 null)。JS: inputs.reduce((prev, next) => mergeUsage(prev, next), null)。Rust: merge_usage。",
+  "summary_cases": "ターン 1 件の要約。JS: extractTurnSummary({id: 1, tokens_in, tokens_out, metadata}, events) の stepCount / usage / contextBreakdown。events は {kind, payload} (保存された interaction_events の形)。合成の順は 行のトークン数 → metadata.usage → usage イベント。Rust: summarize。",
+  "totals_cases": "会話の合計。turns は 1 ターンごとの {usage: 合成済み usage | null, steps: 件数 | null (未知)}。JS: 各ターンを {id, usage, events: Array(steps) の tool_call} にし、steps が null のターンは events を持たせず computeSessionMetrics(turns, new Map()) に渡す。比較するのは turnCount / stepCount / totalTokens / cachedTokens (= cache_read_sum) / cacheHitPercent。cache_hit_percent は computeCacheHit({promptSum: cache_prompt_sum, cacheReadSum: cache_read_sum, cacheWriteSum: cache_write_sum}) の percent。server_only は JS が直接は出さない合計で、サーバーだけが検証する。Rust: compute_totals。"
+ },
+ "usage_merge_cases": [
+  {
+   "name": "新しい非 null を採る",
+   "inputs": [
+    {
+     "prompt_tokens": 10,
+     "completion_tokens": 5
+    },
+    {
+     "prompt_tokens": 20,
+     "cache_read_tokens": 3
+    }
+   ],
+   "expected": {
+    "prompt_tokens": 20,
+    "completion_tokens": 5,
+    "cache_read_tokens": 3
+   }
+  },
+  {
+   "name": "無い値を 0 にしない",
+   "inputs": [
+    {
+     "prompt_tokens": 7
+    }
+   ],
+   "expected": {
+    "prompt_tokens": 7
+   }
+  },
+  {
+   "name": "null は前の値を消さない",
+   "inputs": [
+    {
+     "prompt_tokens": 10,
+     "context_tokens": 100,
+     "context_window": 1000
+    },
+    {
+     "prompt_tokens": 12,
+     "context_tokens": null,
+     "cost_usd": null
+    }
+   ],
+   "expected": {
+    "prompt_tokens": 12,
+    "context_tokens": 100,
+    "context_window": 1000
+   }
+  },
+  {
+   "name": "0 は値として採る",
+   "inputs": [
+    {
+     "prompt_tokens": 10
+    },
+    {
+     "prompt_tokens": 0
+    }
+   ],
+   "expected": {
+    "prompt_tokens": 0
+   }
+  },
+  {
+   "name": "小数の cost_usd",
+   "inputs": [
+    {
+     "cost_usd": 0.25
+    },
+    {
+     "cost_usd": 0.5
+    }
+   ],
+   "expected": {
+    "cost_usd": 0.5
+   }
+  },
+  {
+   "name": "文字列の数値は無視する",
+   "inputs": [
+    {
+     "prompt_tokens": "12",
+     "completion_tokens": 3
+    }
+   ],
+   "expected": {
+    "completion_tokens": 3
+   }
+  },
+  {
+   "name": "input_includes_cache は一度 true になると残る",
+   "inputs": [
+    {
+     "prompt_tokens": 10,
+     "input_includes_cache": true
+    },
+    {
+     "prompt_tokens": 12
+    }
+   ],
+   "expected": {
+    "prompt_tokens": 12,
+    "input_includes_cache": true
+   }
+  },
+  {
+   "name": "input_includes_cache: false は出さない",
+   "inputs": [
+    {
+     "prompt_tokens": 10,
+     "input_includes_cache": false
+    }
+   ],
+   "expected": {
+    "prompt_tokens": 10
+   }
+  },
+  {
+   "name": "後続の明示的な false は true を打ち消す",
+   "inputs": [
+    {
+     "prompt_tokens": 10,
+     "input_includes_cache": true
+    },
+    {
+     "prompt_tokens": 12,
+     "input_includes_cache": false
+    }
+   ],
+   "expected": {
+    "prompt_tokens": 12
+   }
+  },
+  {
+   "name": "cache_read_unknown は cache_read_tokens を捨てる",
+   "inputs": [
+    {
+     "prompt_tokens": 10,
+     "cache_read_tokens": 0,
+     "cache_read_unknown": true
+    }
+   ],
+   "expected": {
+    "prompt_tokens": 10,
+    "cache_read_unknown": true
+   }
+  },
+  {
+   "name": "cache_read が無い後続は unknown を引き継ぐ",
+   "inputs": [
+    {
+     "prompt_tokens": 10,
+     "cache_read_unknown": true
+    },
+    {
+     "prompt_tokens": 15
+    }
+   ],
+   "expected": {
+    "prompt_tokens": 15,
+    "cache_read_unknown": true
+   }
+  },
+  {
+   "name": "cache_read が分かれば unknown は解ける",
+   "inputs": [
+    {
+     "prompt_tokens": 10,
+     "cache_read_unknown": true
+    },
+    {
+     "prompt_tokens": 15,
+     "cache_read_tokens": 4
+    }
+   ],
+   "expected": {
+    "prompt_tokens": 15,
+    "cache_read_tokens": 4
+   }
+  },
+  {
+   "name": "unknown の印だけでも usage になる",
+   "inputs": [
+    {
+     "cache_read_unknown": true
+    }
+   ],
+   "expected": {
+    "cache_read_unknown": true
+   }
+  },
+  {
+   "name": "数値が 1 つも無ければ null",
+   "inputs": [
+    {}
+   ],
+   "expected": null
+  },
+  {
+   "name": "input_includes_cache だけでは null",
+   "inputs": [
+    {
+     "input_includes_cache": true
+    }
+   ],
+   "expected": null
+  }
+ ],
+ "summary_cases": [
+  {
+   "name": "イベントなし。行のトークン数だけが usage になる",
+   "tokens_in": 12,
+   "tokens_out": 34,
+   "metadata": {},
+   "events": [],
+   "expected": {
+    "steps": 0,
+    "usage": {
+     "prompt_tokens": 12,
+     "completion_tokens": 34
+    },
+    "context_breakdown": null
+   }
+  },
+  {
+   "name": "tool_call だけ steps に数える",
+   "tokens_in": null,
+   "tokens_out": null,
+   "metadata": {},
+   "events": [
+    {
+     "kind": "tool_call",
+     "payload": {
+      "type": "tool_call",
+      "id": "a"
+     }
+    },
+    {
+     "kind": "tool_result",
+     "payload": {
+      "type": "tool_result",
+      "id": "a"
+     }
+    },
+    {
+     "kind": "text_delta",
+     "payload": {
+      "type": "text_delta",
+      "text": "x"
+     }
+    },
+    {
+     "kind": "tool_call",
+     "payload": {
+      "type": "tool_call",
+      "id": "b"
+     }
+    }
+   ],
+   "expected": {
+    "steps": 2,
+    "usage": null,
+    "context_breakdown": null
+   }
+  },
+  {
+   "name": "usage イベントは行のトークン数を上書きし、無い値は残す",
+   "tokens_in": 1,
+   "tokens_out": 2,
+   "metadata": {},
+   "events": [
+    {
+     "kind": "usage",
+     "payload": {
+      "type": "usage",
+      "prompt_tokens": 100,
+      "completion_tokens": 20,
+      "cache_read_tokens": 30,
+      "cache_write_tokens": 0,
+      "cost_usd": null,
+      "context_tokens": 5000,
+      "context_window": 200000
+     }
+    },
+    {
+     "kind": "usage",
+     "payload": {
+      "type": "usage",
+      "prompt_tokens": 110,
+      "completion_tokens": 25,
+      "cache_read_tokens": 35,
+      "cache_write_tokens": 4,
+      "cost_usd": 0.01
+     }
+    }
+   ],
+   "expected": {
+    "steps": 0,
+    "usage": {
+     "prompt_tokens": 110,
+     "completion_tokens": 25,
+     "cache_read_tokens": 35,
+     "cache_write_tokens": 4,
+     "context_tokens": 5000,
+     "context_window": 200000,
+     "cost_usd": 0.01
+    },
+    "context_breakdown": null
+   }
+  },
+  {
+   "name": "metadata.usage は行の値より新しく、イベントより古い",
+   "tokens_in": 1,
+   "tokens_out": 2,
+   "metadata": {
+    "usage": {
+     "prompt_tokens": 50,
+     "cache_read_tokens": 9
+    }
+   },
+   "events": [
+    {
+     "kind": "usage",
+     "payload": {
+      "type": "usage",
+      "prompt_tokens": 60,
+      "completion_tokens": 7,
+      "cache_read_tokens": 9,
+      "cache_write_tokens": 0
+     }
+    }
+   ],
+   "expected": {
+    "steps": 0,
+    "usage": {
+     "prompt_tokens": 60,
+     "completion_tokens": 7,
+     "cache_read_tokens": 9,
+     "cache_write_tokens": 0
+    },
+    "context_breakdown": null
+   }
+  },
+  {
+   "name": "cache_read_unknown と input_includes_cache を引き継ぐ",
+   "tokens_in": null,
+   "tokens_out": null,
+   "metadata": {},
+   "events": [
+    {
+     "kind": "usage",
+     "payload": {
+      "type": "usage",
+      "prompt_tokens": 10,
+      "completion_tokens": 1,
+      "cache_read_tokens": 0,
+      "cache_write_tokens": 0,
+      "input_includes_cache": true,
+      "cache_read_unknown": true
+     }
+    }
+   ],
+   "expected": {
+    "steps": 0,
+    "usage": {
+     "prompt_tokens": 10,
+     "completion_tokens": 1,
+     "cache_write_tokens": 0,
+     "input_includes_cache": true,
+     "cache_read_unknown": true
+    },
+    "context_breakdown": null
+   }
+  },
+  {
+   "name": "context_breakdown は turn_started を優先し、無ければ metadata",
+   "tokens_in": null,
+   "tokens_out": null,
+   "metadata": {
+    "context_breakdown": {
+     "system_prompt_tokens": 1,
+     "skills_tokens": 2,
+     "sandbox_tokens": 3,
+     "mcp_servers": []
+    }
+   },
+   "events": [
+    {
+     "kind": "turn_started",
+     "payload": {
+      "kind": "turn_started",
+      "context_breakdown": {
+       "system_prompt_tokens": 10,
+       "skills_tokens": 20,
+       "sandbox_tokens": 30,
+       "mcp_servers": [
+        "a"
+       ]
+      }
+     }
+    }
+   ],
+   "expected": {
+    "steps": 0,
+    "usage": null,
+    "context_breakdown": {
+     "system_prompt_tokens": 10,
+     "skills_tokens": 20,
+     "sandbox_tokens": 30,
+     "mcp_servers": [
+      "a"
+     ]
+    }
+   }
+  },
+  {
+   "name": "turn_started に context_breakdown が無ければ metadata のまま",
+   "tokens_in": null,
+   "tokens_out": null,
+   "metadata": {
+    "context_breakdown": {
+     "system_prompt_tokens": 1,
+     "skills_tokens": 2,
+     "sandbox_tokens": 3,
+     "mcp_servers": []
+    }
+   },
+   "events": [
+    {
+     "kind": "turn_started",
+     "payload": {
+      "kind": "turn_started"
+     }
+    }
+   ],
+   "expected": {
+    "steps": 0,
+    "usage": null,
+    "context_breakdown": {
+     "system_prompt_tokens": 1,
+     "skills_tokens": 2,
+     "sandbox_tokens": 3,
+     "mcp_servers": []
+    }
+   }
+  }
+ ],
+ "totals_cases": [
+  {
+   "name": "空",
+   "turns": [],
+   "expected": {
+    "turns": 0,
+    "steps": 0,
+    "total_tokens": null,
+    "cache_prompt_sum": 0,
+    "cache_read_sum": null,
+    "cache_write_sum": 0,
+    "cache_hit_percent": null
+   },
+   "server_only": {
+    "prompt_tokens": null,
+    "completion_tokens": null,
+    "cache_read_tokens": null,
+    "cache_write_tokens": null,
+    "uncached_input": null,
+    "cost_usd": null
+   }
+  },
+  {
+   "name": "2 ターン。cache が分かる",
+   "turns": [
+    {
+     "usage": {
+      "prompt_tokens": 100,
+      "completion_tokens": 20,
+      "cache_read_tokens": 50,
+      "cache_write_tokens": 10,
+      "cost_usd": 0.5
+     },
+     "steps": 2
+    },
+    {
+     "usage": {
+      "prompt_tokens": 200,
+      "completion_tokens": 30,
+      "cache_read_tokens": 0,
+      "cache_write_tokens": 0,
+      "cost_usd": 0.25
+     },
+     "steps": 1
+    }
+   ],
+   "expected": {
+    "turns": 2,
+    "steps": 3,
+    "total_tokens": 410,
+    "cache_prompt_sum": 300,
+    "cache_read_sum": 50,
+    "cache_write_sum": 10,
+    "cache_hit_percent": 14
+   },
+   "server_only": {
+    "prompt_tokens": 300,
+    "completion_tokens": 50,
+    "cache_read_tokens": 50,
+    "cache_write_tokens": 10,
+    "uncached_input": 300,
+    "cost_usd": 0.75
+   }
+  },
+  {
+   "name": "input_includes_cache は prompt から cache_read を引く",
+   "turns": [
+    {
+     "usage": {
+      "prompt_tokens": 100,
+      "completion_tokens": 10,
+      "cache_read_tokens": 60,
+      "input_includes_cache": true
+     },
+     "steps": 0
+    }
+   ],
+   "expected": {
+    "turns": 1,
+    "steps": 0,
+    "total_tokens": 110,
+    "cache_prompt_sum": 40,
+    "cache_read_sum": 60,
+    "cache_write_sum": 0,
+    "cache_hit_percent": 60
+   },
+   "server_only": {
+    "prompt_tokens": 100,
+    "completion_tokens": 10,
+    "cache_read_tokens": 60,
+    "cache_write_tokens": null,
+    "uncached_input": 40,
+    "cost_usd": null
+   }
+  },
+  {
+   "name": "input_includes_cache で cache_read が prompt より大きくても 0 で止める",
+   "turns": [
+    {
+     "usage": {
+      "prompt_tokens": 30,
+      "cache_read_tokens": 60,
+      "input_includes_cache": true
+     },
+     "steps": 1
+    }
+   ],
+   "expected": {
+    "turns": 1,
+    "steps": 1,
+    "total_tokens": 60,
+    "cache_prompt_sum": 0,
+    "cache_read_sum": 60,
+    "cache_write_sum": 0,
+    "cache_hit_percent": 100
+   },
+   "server_only": {
+    "prompt_tokens": 30,
+    "completion_tokens": null,
+    "cache_read_tokens": 60,
+    "cache_write_tokens": null,
+    "uncached_input": 0,
+    "cost_usd": null
+   }
+  },
+  {
+   "name": "cache_read が不明なターンは token 合計には入るが cache の合計には入らない",
+   "turns": [
+    {
+     "usage": {
+      "prompt_tokens": 100,
+      "completion_tokens": 10,
+      "cache_read_tokens": 20,
+      "cache_write_tokens": 5
+     },
+     "steps": 1
+    },
+    {
+     "usage": {
+      "prompt_tokens": 80,
+      "completion_tokens": 8,
+      "cache_write_tokens": 3
+     },
+     "steps": 0
+    }
+   ],
+   "expected": {
+    "turns": 2,
+    "steps": 1,
+    "total_tokens": 226,
+    "cache_prompt_sum": 100,
+    "cache_read_sum": 20,
+    "cache_write_sum": 5,
+    "cache_hit_percent": 16
+   },
+   "server_only": {
+    "prompt_tokens": 180,
+    "completion_tokens": 18,
+    "cache_read_tokens": 20,
+    "cache_write_tokens": 8,
+    "uncached_input": 180,
+    "cost_usd": null
+   }
+  },
+  {
+   "name": "どのターンも cache_read が不明なら cache_read_sum は null",
+   "turns": [
+    {
+     "usage": {
+      "prompt_tokens": 50,
+      "completion_tokens": 5,
+      "cache_read_unknown": true
+     },
+     "steps": 0
+    }
+   ],
+   "expected": {
+    "turns": 1,
+    "steps": 0,
+    "total_tokens": 55,
+    "cache_prompt_sum": 0,
+    "cache_read_sum": null,
+    "cache_write_sum": 0,
+    "cache_hit_percent": null
+   },
+   "server_only": {
+    "prompt_tokens": 50,
+    "completion_tokens": 5,
+    "cache_read_tokens": null,
+    "cache_write_tokens": null,
+    "uncached_input": 50,
+    "cost_usd": null
+   }
+  },
+  {
+   "name": "1 ターンでも steps が未知なら steps は null (ターン数と token は数える)",
+   "turns": [
+    {
+     "usage": {
+      "prompt_tokens": 10,
+      "completion_tokens": 1
+     },
+     "steps": 2
+    },
+    {
+     "usage": {
+      "prompt_tokens": 20,
+      "completion_tokens": 2
+     },
+     "steps": null
+    }
+   ],
+   "expected": {
+    "turns": 2,
+    "steps": null,
+    "total_tokens": 33,
+    "cache_prompt_sum": 0,
+    "cache_read_sum": null,
+    "cache_write_sum": 0,
+    "cache_hit_percent": null
+   },
+   "server_only": {
+    "prompt_tokens": 30,
+    "completion_tokens": 3,
+    "cache_read_tokens": null,
+    "cache_write_tokens": null,
+    "uncached_input": 30,
+    "cost_usd": null
+   }
+  },
+  {
+   "name": "usage が無いターンは token に入らない",
+   "turns": [
+    {
+     "usage": null,
+     "steps": 0
+    }
+   ],
+   "expected": {
+    "turns": 1,
+    "steps": 0,
+    "total_tokens": null,
+    "cache_prompt_sum": 0,
+    "cache_read_sum": null,
+    "cache_write_sum": 0,
+    "cache_hit_percent": null
+   },
+   "server_only": {
+    "prompt_tokens": null,
+    "completion_tokens": null,
+    "cache_read_tokens": null,
+    "cache_write_tokens": null,
+    "uncached_input": null,
+    "cost_usd": null
+   }
+  },
+  {
+   "name": "completion だけ分かるターン",
+   "turns": [
+    {
+     "usage": {
+      "completion_tokens": 7
+     },
+     "steps": 0
+    }
+   ],
+   "expected": {
+    "turns": 1,
+    "steps": 0,
+    "total_tokens": 7,
+    "cache_prompt_sum": 0,
+    "cache_read_sum": null,
+    "cache_write_sum": 0,
+    "cache_hit_percent": null
+   },
+   "server_only": {
+    "prompt_tokens": null,
+    "completion_tokens": 7,
+    "cache_read_tokens": null,
+    "cache_write_tokens": null,
+    "uncached_input": null,
+    "cost_usd": null
+   }
+  }
+ ]
+}

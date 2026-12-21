@@ -15,7 +15,7 @@ use crate::{
 };
 use chrono::{DateTime, Utc};
 pub use handoff::{ForkKind, ForkMode, HandoffRecord, KeptTurn};
-use kotoyose_domain::turn_metrics::TurnMetrics;
+use kotoyose_domain::{turn_metrics::TurnMetrics, turn_summary::TurnSummary};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
@@ -33,9 +33,15 @@ pub use session_list::{
     FacetCount, HistoryKind, HistorySource, SessionFacets, SessionListFilter, SessionListQuery,
     SessionPage,
 };
+#[path = "session_backfill.rs"]
+mod session_backfill;
 #[path = "session_metrics.rs"]
 mod session_metrics;
+pub use session_backfill::counts_in_totals;
+#[path = "session_summary.rs"]
+mod session_summary;
 pub use session_groups::{SessionScope, SessionSelection, SessionSubagents};
+pub use session_summary::{DetailPage, DetailPageRequest, SessionDetailPage};
 #[path = "resume_key.rs"]
 mod resume_key;
 pub use resume_key::ResumeKey;
@@ -69,6 +75,9 @@ pub struct InteractionRecord {
     pub deleted_at: Option<DateTime<Utc>>,
     pub duration_ms: Option<i32>,
     pub metrics: Option<TurnMetrics>,
+    /// 終了時に 1 回だけ計算した要約。未計算の行 (古い行・計算に失敗した行) は None で、読み出し時に埋め戻す。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub turn_summary: Option<TurnSummary>,
     pub prompt: String,
     pub response: Option<String>,
     pub prompt_chars: i32,
@@ -100,6 +109,7 @@ impl Default for InteractionRecord {
             deleted_at: None,
             duration_ms: None,
             metrics: None,
+            turn_summary: None,
             prompt: String::new(),
             response: None,
             prompt_chars: 0,
@@ -269,6 +279,8 @@ pub struct InteractionListFilter {
 pub struct SessionRepository {
     pool: StoragePool,
     memory: Arc<Mutex<Memory>>,
+    /// 要約の埋め戻しを会話ごとに 1 本へまとめる。clone 間で共有する。
+    backfill_gates: session_backfill::Gates,
 }
 impl SessionRepository {
     pub fn new(pool: impl Into<StoragePool>) -> Self {

@@ -24,7 +24,7 @@ subtle.workspace = true
 zstd.workspace = true
 rusqlite.workspace = true
 regex.workspace = true
+tokio.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true
-tokio.workspace = true

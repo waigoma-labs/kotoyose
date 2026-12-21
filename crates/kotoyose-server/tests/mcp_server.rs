@@ -776,7 +776,8 @@ async fn generation_metrics_are_in_admin_replay_and_history_but_absent_from_v1()
     assert!(!frames.contains("\"metrics\""));
 
     let request = Request::builder()
-        .uri("/v1/sessions/client-metrics-history")
+        // 管理用のページ指定は API キー側では読まない (不正な値でも 400 にならず、全件を返す)。
+        .uri("/v1/sessions/client-metrics-history?limit=0&before=abc")
         .header("authorization", format!("Bearer {key}"))
         .body(Body::empty())
         .unwrap();
@@ -786,4 +787,6 @@ async fn generation_metrics_are_in_admin_replay_and_history_but_absent_from_v1()
         serde_json::from_slice(&response.into_body().collect().await.unwrap().to_bytes()).unwrap();
     assert_eq!(history["turns"].as_array().unwrap().len(), 1);
     assert!(history["turns"][0].get("metrics").is_none());
+    // 管理画面向けの要約は API キー側へ出さない。
+    assert!(history["turns"][0].get("turn_summary").is_none());
 }
