@@ -121,7 +121,7 @@ Kotoyose の MCP サーバー `kotoyose` が使えるとき、自分とは別の
 
 - `ask_agent` の子は、自分の turn の中で待ちます。turn が取り消される、または呼び出しが切れると、待っていた子も止まります。
 - `start_agent` の子は、親の turn が終わっても動き続け、次の turn からも `agent_status` / `cancel_agent` で扱えます。親の会話が削除されると、取り消されます。
-- 非同期の子が終わると、Console の管理者の会話では、結果が `<agent-notification>` として次の turn に渡されます。中身は `task-id`・`agent`・`conversation-id`・`status`、`<result>` または `<error>`、作業コピーを使ったときは `<worktree>` です。結果は 8,000 文字で切れ、続きは `agent_status` で読めます。
+- 非同期の子が終わると、Console の管理者の会話では、結果が `<agent-notification>` として次の turn に渡されます。中身は `task-id`・`agent`・`conversation-id`・`status`、`<result>` または `<error>`、作業コピーを使ったときは `<worktree>` です。結果は 8,000 文字で切れ、続きは `agent_status` で読めます。失敗・取り消しで終わった子が途中まで書いた文は `<partial-result>` に入り、`agent_status` では `partial_text` で読めます。
 - 自動で起きる回数には上限があります。上限は親の toolset (なければ alias) の `background.auto_wake`、なければ全体の既定 (既定 30) で、`0` なら自動では起きません。上限に達した後や、Client API キーで直接つなぐ場合は自動では起きないので、結果は `agent_status` で読みます。通知を待って繰り返し呼ぶ必要はなく、通知の前に結果が要るときだけ `wait_seconds` を付けます。
 - 実行時間の上限があります。
   - `ask_agent` の子: 子の alias の `timeout_seconds`、なければ 300 秒です。

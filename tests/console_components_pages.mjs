@@ -1726,6 +1726,8 @@ test("alias uses says the auto-resume count is the Limits default when the tools
   assert.match(off.textContent, /Auto-resume off/);
   const unset = aliasUses({ toolset: { name: "dev" }, config: {} });
   assert.match(unset.textContent, /Auto-resume up to 30 times \(default from Limits\)/);
+  const globalOff = aliasUses({ toolset: { name: "dev" }, config: { settings: { auto_wake_default: 0 } } });
+  assert.match(globalOff.textContent, /Auto-resume off \(default from Limits\)/);
 });
 
 test("alias editor shows the saved notice and the description placeholder", async () => {

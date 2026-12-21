@@ -10,7 +10,9 @@ import { autoWakeDefault } from "../limits/auto-wake-model.js";
 function autoResumeText(background, config) {
   if (background?.auto_wake === 0) return "Auto-resume off";
   if (typeof background?.auto_wake === "number") return `Auto-resume up to ${background.auto_wake} times`;
-  return `Auto-resume up to ${autoWakeDefault(config)} times (default from Limits)`;
+  const limit = autoWakeDefault(config);
+  if (limit === 0) return "Auto-resume off (default from Limits)";
+  return `Auto-resume up to ${limit} times (default from Limits)`;
 }
 
 export const ALIAS_REFERENCES = [

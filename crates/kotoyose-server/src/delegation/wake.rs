@@ -270,7 +270,7 @@ impl Delegation {
         match try_start_reserved_turn(state, start, Some(lease.clone())).await {
             Ok(_) => {}
             Err(StartFailure::Http(error)) => {
-                tracing::debug!(?child, reason = %error.detail, "parent wake could not start");
+                tracing::warn!(?child, reason = %error.detail, "parent wake could not start");
                 self.record_wake_error(owner, key, error.detail);
             }
             Err(StartFailure::NothingToDeliver) => tracing::info!(
