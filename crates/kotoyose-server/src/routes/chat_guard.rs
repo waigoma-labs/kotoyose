@@ -185,6 +185,53 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_refused_tool_list_is_redacted_before_it_is_capped() {
+        let secret = "private-value";
+        let max = kotoyose_runtime::drivers::WARNING_MESSAGE_MAX_CHARS;
+        let prefix = "The agent cancelled the turn after a tool was refused: ";
+        let message = |pad: usize| {
+            format!(
+                "{prefix}{}{secret} (execute), {}",
+                "a".repeat(pad),
+                "あ".repeat(max)
+            )
+        };
+        let events = [
+            // 秘密値がちょうど上限の切り口をまたぐ位置。
+            TurnEvent::Error {
+                code: "tool_refused".into(),
+                message: message(max - prefix.chars().count() - 5),
+                retryable: false,
+            },
+            // 上限より手前に収まる位置。
+            TurnEvent::Error {
+                code: "tool_refused".into(),
+                message: format!("{prefix}run {secret} (execute)"),
+                retryable: false,
+            },
+        ];
+        let out: Vec<_> = guarded_stream(
+            Box::pin(futures_util::stream::iter(events)),
+            vec![secret.into()],
+        )
+        .collect()
+        .await;
+        let [
+            TurnEvent::Error { message: cut, .. },
+            TurnEvent::Error { message: short, .. },
+        ] = &out[..]
+        else {
+            panic!("unexpected events: {out:?}");
+        };
+        assert!(cut.chars().count() <= max, "{}", cut.chars().count());
+        for text in [cut, short] {
+            assert!(!text.contains("private-"), "{text}");
+            assert!(!text.contains(secret), "{text}");
+        }
+        assert!(short.contains("run [REDACTED] (execute)"), "{short}");
+    }
+
+    #[tokio::test]
     async fn a_warning_message_is_redacted_and_capped() {
         let secret = "private-value";
         let long = format!(

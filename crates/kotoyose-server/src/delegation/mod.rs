@@ -586,8 +586,16 @@ pub(crate) fn snapshot_from_record(record: &InteractionRecord) -> Value {
     });
     if status == TaskStatus::Completed {
         value["text"] = json!(record.response.as_deref().unwrap_or_default());
-    } else if let Some(error) = cancelled.or(record.error_message.as_deref()) {
-        value["error"] = json!(error);
+    } else {
+        if let Some(error) = cancelled.or(record.error_message.as_deref()) {
+            value["error"] = json!(error);
+        }
+        if let Some(partial) = record.metadata[meta::PARTIAL_TEXT]
+            .as_str()
+            .filter(|text| !text.is_empty())
+        {
+            value["partial_text"] = json!(partial);
+        }
     }
     if let Some(usage) = record.metadata.get("delegation_usage") {
         value["usage"] = usage.clone();
@@ -785,6 +793,7 @@ async fn follow(
         ended.worktree.as_ref(),
         ended.reason.as_ref(),
         ended.usage.as_ref(),
+        (ended.status != TaskStatus::Completed).then_some(ended.text.as_str()),
     )
     .await;
     let status = ended.status;
@@ -844,8 +853,16 @@ async fn persist_child_result(
     worktree: Option<&Value>,
     reason: Option<&CancelReason>,
     usage: Option<&crate::turns::TurnUsage>,
+    partial_text: Option<&str>,
 ) {
     let mut patch = serde_json::Map::new();
+    // 失敗の行には本文が残らないので、再起動後の `agent_status` が返せるようここへ残す。
+    if let Some(text) = partial_text.filter(|text| !text.trim().is_empty()) {
+        patch.insert(
+            meta::PARTIAL_TEXT.into(),
+            json!(notices::cap_chars(text, notices::PARTIAL_TRUNCATED_NOTE)),
+        );
+    }
     if let Some(worktree) = worktree {
         patch.insert(meta::WORKTREE.into(), worktree.clone());
     }
@@ -1051,7 +1068,15 @@ mod tests {
             .unwrap();
         drop(CancelOnDrop(Some(task.clone())));
         let ended = task.end_result(tasks::tests::outcome(crate::turns::Status::Failed), None);
-        persist_child_result(&service.sessions, id, None, ended.reason.as_ref(), None).await;
+        persist_child_result(
+            &service.sessions,
+            id,
+            None,
+            ended.reason.as_ref(),
+            None,
+            None,
+        )
+        .await;
         task.publish_end(ended);
         assert_eq!(task.snapshot()["status"], "cancelled");
         let status = service
@@ -1080,6 +1105,7 @@ mod tests {
             Some(&worktree),
             Some(&CancelReason::Tool),
             None,
+            None,
         )
         .await;
         let row = service.sessions.find_by_id(id).await.unwrap().unwrap();
@@ -1091,6 +1117,56 @@ mod tests {
         assert_eq!(status["worktree"], worktree);
         assert_eq!(status["status"], "cancelled");
         assert_eq!(status["error"], CancelReason::Tool.text());
+    }
+
+    #[tokio::test]
+    async fn a_failed_child_keeps_its_partial_text_for_status_after_a_restart() {
+        let service = recorded_child("grant", Some("tool_refused: rm (execute)")).await;
+        let id = service
+            .sessions
+            .find_delegation("recorded-task")
+            .await
+            .unwrap()
+            .unwrap()
+            .id;
+        let long = "あ".repeat(9000);
+        persist_child_result(&service.sessions, id, None, None, None, Some(&long)).await;
+        let parent = recorded_parent(&service, "alice");
+        let status = service
+            .status(&parent, "recorded-task", None)
+            .await
+            .unwrap();
+        assert_eq!(status["status"], "failed");
+        assert_eq!(status["error"], "tool_refused: rm (execute)");
+        assert_eq!(
+            status["partial_text"],
+            format!("{}\n[truncated]", "あ".repeat(8000))
+        );
+        assert!(status.get("text").is_none());
+    }
+
+    #[tokio::test]
+    async fn a_child_without_partial_text_or_a_completed_one_has_no_partial_field() {
+        let service = recorded_child("grant", Some("failed")).await;
+        let parent = recorded_parent(&service, "alice");
+        let status = service
+            .status(&parent, "recorded-task", None)
+            .await
+            .unwrap();
+        assert!(status.get("partial_text").is_none());
+        let id = service
+            .sessions
+            .find_delegation("recorded-task")
+            .await
+            .unwrap()
+            .unwrap()
+            .id;
+        persist_child_result(&service.sessions, id, None, None, None, Some("  \n")).await;
+        let status = service
+            .status(&parent, "recorded-task", None)
+            .await
+            .unwrap();
+        assert!(status.get("partial_text").is_none());
     }
 
     fn grant(service: &Delegation) -> Arc<Grant> {

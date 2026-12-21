@@ -368,6 +368,11 @@ impl Task {
         });
         if ended.status == TaskStatus::Completed {
             value["text"] = json!(ended.text);
+        } else if !ended.text.trim().is_empty() {
+            value["partial_text"] = json!(super::notices::cap_chars(
+                &ended.text,
+                super::notices::PARTIAL_TRUNCATED_NOTE
+            ));
         }
         if let Some(error) = ended
             .reason
@@ -592,6 +597,46 @@ pub(super) mod tests {
         task.finish(outcome, None);
         assert_eq!(task.snapshot()["status"], "failed");
         assert_eq!(task.snapshot()["error"], "turn timed out");
+    }
+
+    #[test]
+    fn a_refused_child_reports_its_partial_text_and_the_refused_tool() {
+        use kotoyose_domain::TurnEvent;
+        let task = Task::new(
+            Scope::Key("client".into()),
+            Mode::Async,
+            "child".into(),
+            Arc::new(TurnRegistry::default()),
+            None,
+        );
+        let refused = TurnOutcome::from_events([
+            TurnEvent::TextDelta {
+                text: "half done".into(),
+                block: None,
+            },
+            TurnEvent::Error {
+                code: "tool_refused".into(),
+                message: "The agent cancelled the turn after a tool was refused: rm (execute)"
+                    .into(),
+                retryable: false,
+            },
+        ]);
+        task.finish(refused, None);
+        let snapshot = task.snapshot();
+        assert_eq!(snapshot["status"], "failed");
+        assert_eq!(snapshot["partial_text"], "half done");
+        assert!(snapshot["error"].as_str().unwrap().contains("rm (execute)"));
+        assert!(snapshot.get("text").is_none());
+        // 本文が無ければ欄ごと出さない。
+        let empty = Task::new(
+            Scope::Key("client".into()),
+            Mode::Async,
+            "child".into(),
+            Arc::new(TurnRegistry::default()),
+            None,
+        );
+        empty.finish(outcome(Status::Failed), None);
+        assert!(empty.snapshot().get("partial_text").is_none());
     }
 
     #[tokio::test]
