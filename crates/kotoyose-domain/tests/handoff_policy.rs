@@ -92,3 +92,122 @@ fn a_combo_target_needs_every_runnable_candidate() {
     assert!(check_handoff_row(&config, "lead", None, Some(&nv), false).is_err());
     assert!(check_handoff_row(&config, "lead", None, Some(&nv), true).is_ok());
 }
+
+mod source_policy {
+    use DataPolicy::{NoTraining as N, TrainingAllowed as T, Unknown as U};
+    use kotoyose_domain::{DataPolicy, HandoffSources, effective_source_policy, policy_allows};
+
+    #[test]
+    fn policy_allows_is_the_three_by_three_table() {
+        // (source, target, expected)
+        let table = [
+            (N, N, true),
+            (N, T, false),
+            (N, U, false),
+            (T, N, true),
+            (T, T, true),
+            (T, U, false),
+            (U, N, true),
+            (U, T, true),
+            (U, U, true),
+        ];
+        for (source, target, expected) in table {
+            assert_eq!(
+                policy_allows(source, target),
+                expected,
+                "{source:?} -> {target:?}"
+            );
+        }
+    }
+
+    fn handoff(
+        turns_total: usize,
+        has_origins: bool,
+        runs: &[Option<DataPolicy>],
+    ) -> HandoffSources {
+        HandoffSources {
+            turns_total,
+            has_origins,
+            run_policies: runs.to_vec(),
+        }
+    }
+
+    #[test]
+    fn without_a_handoff_only_the_own_run_counts() {
+        assert_eq!(effective_source_policy(Some(N), None), N);
+        assert_eq!(effective_source_policy(Some(T), None), T);
+        assert_eq!(effective_source_policy(Some(U), None), U);
+    }
+
+    #[test]
+    fn a_missing_own_run_is_no_training() {
+        assert_eq!(effective_source_policy(None, None), N);
+        assert_eq!(
+            effective_source_policy(None, Some(&handoff(0, false, &[]))),
+            N
+        );
+        assert_eq!(
+            effective_source_policy(None, Some(&handoff(2, true, &[Some(U)]))),
+            N
+        );
+    }
+
+    #[test]
+    fn a_handoff_with_zero_turns_is_treated_as_no_handoff() {
+        // 先頭の turn の前で Rewind: turns_total == 0 で origins も source_runs も空。
+        assert_eq!(
+            effective_source_policy(Some(T), Some(&handoff(0, false, &[]))),
+            T
+        );
+        assert_eq!(
+            effective_source_policy(Some(U), Some(&handoff(0, false, &[]))),
+            U
+        );
+    }
+
+    #[test]
+    fn the_minimum_of_own_and_every_source_run_wins() {
+        assert_eq!(
+            effective_source_policy(Some(U), Some(&handoff(3, true, &[Some(T), Some(U)]))),
+            T
+        );
+        assert_eq!(
+            effective_source_policy(Some(T), Some(&handoff(3, true, &[Some(U), Some(U)]))),
+            T,
+            "own より緩い引き継ぎは効かない"
+        );
+        assert_eq!(
+            effective_source_policy(Some(U), Some(&handoff(3, true, &[Some(U), Some(N)]))),
+            N
+        );
+        assert_eq!(
+            effective_source_policy(Some(U), Some(&handoff(1, true, &[Some(U)]))),
+            U
+        );
+    }
+
+    #[test]
+    fn a_source_run_without_a_run_is_unknown_so_no_training() {
+        assert_eq!(
+            effective_source_policy(Some(U), Some(&handoff(2, true, &[Some(U), None]))),
+            N
+        );
+        assert_eq!(
+            effective_source_policy(Some(T), Some(&handoff(1, true, &[None]))),
+            N
+        );
+    }
+
+    #[test]
+    fn a_legacy_record_with_origins_but_no_source_runs_is_no_training() {
+        assert_eq!(
+            effective_source_policy(Some(U), Some(&handoff(2, true, &[]))),
+            N
+        );
+        // origins が空でも turn があるのに source_runs が空なら、安全側に倒す。
+        assert_eq!(
+            effective_source_policy(Some(U), Some(&handoff(2, false, &[]))),
+            N
+        );
+    }
+}

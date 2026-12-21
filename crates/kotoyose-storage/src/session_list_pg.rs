@@ -18,7 +18,7 @@ const ROW_MATCH: &str = r"(conversation_key ILIKE $11 ESCAPE '\'
              THEN metadata->>'session_title' END) ILIKE $11 ESCAPE '\')";
 
 /// Rust の `str::trim` が空白とみなす文字 (White_Space 属性) 以外を含むか。
-const NON_BLANK: &str =
+pub(in crate::sessions) const NON_BLANK: &str =
     r"'[^\t\n\v\f\r \u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]'";
 
 /// グループ化までの CTE。$1 は owner、$2 は include_subagents。
@@ -41,6 +41,8 @@ fn grouping_base(search: bool, extra: &str) -> String {
 ), cand AS (
   SELECT hkey AS conversation_key FROM row_hits
   UNION SELECT conversation_key FROM kotoyose.session_titles WHERE title ILIKE $11 ESCAPE '\'
+  UNION SELECT conversation_key FROM kotoyose.session_auto_titles
+        WHERE state = 'done' AND title ILIKE $11 ESCAPE '\'
   UNION SELECT conversation_key FROM kotoyose.session_settings WHERE project ILIKE $11 ESCAPE '\'
 ), "
         );
@@ -117,19 +119,22 @@ const ORDER: &str = r#"ORDER BY last_seen DESC, conversation_key COLLATE "C",
 pub(super) fn page_sql(search: bool) -> String {
     let search_filter = if search {
         r"
-    AND (hit OR custom_title ILIKE $11 ESCAPE '\' OR project ILIKE $11 ESCAPE '\')"
+    AND (hit OR custom_title ILIKE $11 ESCAPE '\' OR auto_title ILIKE $11 ESCAPE '\'
+         OR project ILIKE $11 ESCAPE '\')"
     } else {
         ""
     };
     format!(
         r"{ctes}, filtered AS (
   SELECT * FROM (
-    SELECT agg.*, t.title AS custom_title, s.project,
+    SELECT agg.*, t.title AS custom_title, a.title AS auto_title, s.project,
            (COALESCE(agg.origin_source, '') = 'import'
             OR left(COALESCE(agg.origin_source, ''), 6) = 'child:') AS imported
     FROM agg
     LEFT JOIN kotoyose.session_titles t USING (conversation_key)
     LEFT JOIN kotoyose.session_settings s USING (conversation_key)
+    LEFT JOIN kotoyose.session_auto_titles a
+           ON a.conversation_key = agg.conversation_key AND a.state = 'done'
   ) x{FILTER}{search_filter}
 )
 SELECT c.total, p.* FROM (SELECT count(*) AS total FROM filtered) c
@@ -205,6 +210,7 @@ struct PageRow {
     origin_by_tool: Option<bool>,
     owners: Option<Vec<String>>,
     custom_title: Option<String>,
+    auto_title: Option<String>,
     project: Option<String>,
 }
 
@@ -313,8 +319,14 @@ pub(super) async fn page(pool: &PgPool, query: &SessionListQuery<'_>) -> Result<
                 runtime_session_id: row.gr,
                 provider: row.gp,
                 model: row.model.unwrap_or_default(),
-                title: row.custom_title.clone().or(native).or(prompt),
+                title: row
+                    .custom_title
+                    .clone()
+                    .or_else(|| row.auto_title.clone())
+                    .or(native)
+                    .or(prompt),
                 custom_title: row.custom_title,
+                auto_title: row.auto_title,
                 turn_count: usize::try_from(row.turn_count?).unwrap_or(0),
                 first_seen_at: row.first_seen?,
                 last_seen_at: row.last_seen?,
@@ -372,6 +384,19 @@ mod tests {
         let sql = page_sql(false);
         assert!(!sql.contains("prompt") && !sql.contains("metadata") && !sql.contains("$11"));
         assert!(page_sql(true).contains("$11"));
+    }
+
+    /// 自動タイトルの検索は候補 (cand) と絞り込み (search_filter) の両方に入り、`done` だけを見る。
+    #[test]
+    fn search_sql_reads_done_auto_titles_in_both_candidates_and_filter() {
+        let sql = page_sql(true);
+        assert!(sql.contains("auto_title ILIKE $11"), "search_filter");
+        assert!(
+            sql.contains("FROM kotoyose.session_auto_titles\n        WHERE state = 'done' AND title ILIKE $11"),
+            "cand"
+        );
+        assert!(sql.contains("a.state = 'done'"), "JOIN");
+        assert!(!page_sql(false).contains("ILIKE"));
     }
 
     #[test]

@@ -187,6 +187,77 @@ impl SourceRun {
     }
 }
 
+/// `HandoffRecord` の中で元の会話の policy を決める項目だけを取り出したもの。
+/// domain は storage の型を知らないので、呼び出し側が写して渡す。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HandoffSources {
+    /// 引き継いだ turn の総数。
+    pub turns_total: usize,
+    /// `origins` が空でないか。
+    pub has_origins: bool,
+    /// `source_runs` の各行の `run.data_policy`。`None` は `run` が無い行 (不明)。
+    pub run_policies: Vec<Option<DataPolicy>>,
+}
+
+impl HandoffSources {
+    /// 引き継ぎが 1 件も無い記録 (先頭の turn の前で Rewind した場合など)。引き継ぎ無しとして扱う。
+    fn is_empty(&self) -> bool {
+        self.turns_total == 0 && !self.has_origins && self.run_policies.is_empty()
+    }
+}
+
+/// 元の会話の送信元として、`target` (1 回呼び出しの接続の `data_policy`) へ渡してよいか。
+/// 厳しさは NoTraining < TrainingAllowed < Unknown。`target` が `source` 以下のときだけ許す。
+/// `origin_hint` と同じ提供元の例外は使わない。
+///
+/// - NoTraining の会話 → NoTraining の接続だけ
+/// - TrainingAllowed の会話 → NoTraining か TrainingAllowed
+/// - Unknown の会話 → どれでも
+pub fn policy_allows(source: DataPolicy, target: DataPolicy) -> bool {
+    rank(target) <= rank(source)
+}
+
+/// 厳しさの順位 (小さいほど厳しい)。網羅 match なので、variant を足すとここでコンパイルエラーになる。
+fn rank(policy: DataPolicy) -> u8 {
+    match policy {
+        DataPolicy::NoTraining => 0,
+        DataPolicy::TrainingAllowed => 1,
+        DataPolicy::Unknown => 2,
+    }
+}
+
+/// 2 つの policy のうち厳しい方。
+fn stricter(a: DataPolicy, b: DataPolicy) -> DataPolicy {
+    if rank(b) < rank(a) { b } else { a }
+}
+
+/// 元の会話の policy = 自分の最初の対象 turn を実際に動かした接続 (`own`) と、引き継ぎの
+/// 各行の最小 (最も厳しいもの)。
+///
+/// - `own` が `None` (記録に値が無い・取得に失敗) は NoTraining
+/// - `handoff` が `None`、または引き継ぎ 0 件の記録は、`own` だけで決める。
+///   `handoff: None` は「記録なし」の意味だけ。記録の取得に失敗したときは、
+///   呼び出し側が `own = None` (= NoTraining) を渡すこと
+/// - 引き継ぎの行で `run` が無いもの (不明) は NoTraining
+/// - `source_runs` が空なのに引き継ぎがある旧レコードも NoTraining
+pub fn effective_source_policy(
+    own: Option<DataPolicy>,
+    handoff: Option<&HandoffSources>,
+) -> DataPolicy {
+    let own = own.unwrap_or(DataPolicy::NoTraining);
+    let Some(handoff) = handoff.filter(|handoff| !handoff.is_empty()) else {
+        return own;
+    };
+    if handoff.run_policies.is_empty() {
+        return DataPolicy::NoTraining;
+    }
+    handoff
+        .run_policies
+        .iter()
+        .map(|policy| policy.unwrap_or(DataPolicy::NoTraining))
+        .fold(own, stricter)
+}
+
 /// 対象 alias が動かしうる接続の名前。combo を指す alias は、その場所で動かせる全候補。
 pub fn handoff_connections(
     config: &ConfigV2,
