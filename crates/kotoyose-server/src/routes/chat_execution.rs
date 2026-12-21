@@ -113,23 +113,11 @@ impl Candidates {
                 .collect(),
             None => names.into_iter().map(|name| (name, None)).collect(),
         };
-        let command_output_allowed = names.iter().all(|(name, _)| {
-            let connection = execution
-                .combo
-                .as_ref()
-                .and_then(|run| run.targets.get(name))
-                .map(|target| &target.connection)
-                .or_else(|| {
-                    execution
-                        .config
-                        .aliases
-                        .get(name)
-                        .map(|alias| &alias.connection)
-                });
-            connection
-                .and_then(|connection| execution.config.connections.get(connection))
-                .is_some_and(|connection| connection.data_policy.allows_capabilities())
-        });
+        let command_output_allowed = super::chat_candidates::candidates_allow_capabilities(
+            &execution.config,
+            names.iter().map(|(name, _)| name.as_str()),
+            execution.combo.as_ref(),
+        );
         Self {
             command_output_allowed,
             names: names.into_iter(),

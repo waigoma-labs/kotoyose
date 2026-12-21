@@ -329,9 +329,14 @@ impl AppState {
                 crate::title::DEFAULT_PER_HOUR,
             ),
             title_counters: Default::default(),
+            // 起動時の設定の 1 時間あたりの上限で始める (設定が読めなければ既定)。
             judge_limits: crate::oneshot::Limits::new(
                 crate::delegation::judge::CONCURRENCY,
-                crate::delegation::judge::DEFAULT_PER_HOUR,
+                config
+                    .approval_judge()
+                    .map_or(crate::delegation::judge::DEFAULT_PER_HOUR, |judge| {
+                        judge.max_per_hour
+                    }),
             ),
             judge_counters: Default::default(),
             judge_breaker: Default::default(),

@@ -265,3 +265,23 @@ async fn the_settings_and_the_list_need_an_admin() {
         );
     }
 }
+
+/// 起動時に、保存された設定の 1 時間あたりの上限で始まる (判断役が最初に呼ばれる前の設定の画面も、実際の枠と合う)。
+#[tokio::test]
+async fn the_hourly_limit_starts_from_the_saved_settings() {
+    let config: ConfigV2 = serde_yaml_ng::from_str(
+        "version: 2\nconnections:\n  local: {driver: openai, on: local, auth: {kind: local_llm, base_url: 'http://localhost:9/v1'}}\nsettings:\n  approval_judge:\n    max_per_hour: 7\n    candidates:\n      - {connection: local, model: m}\n",
+    )
+    .unwrap();
+    let state = AppState::new(
+        config,
+        None,
+        StoragePool::memory(),
+        crate::auth::AdminAuthConfig::new("admin", None),
+        None,
+    );
+    assert_eq!(
+        state.judge_limits.remaining_at(std::time::Instant::now()),
+        7
+    );
+}

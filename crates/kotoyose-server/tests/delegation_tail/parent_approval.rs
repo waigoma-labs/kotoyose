@@ -315,6 +315,38 @@ async fn a_sleeping_parent_is_woken_and_its_allow_lets_the_tool_run() {
     end_woken(&h, key);
 }
 
+/// 親が Console で直接選んだモデル (`selection`)・combo でも、段 ③ は動く。保存した設定の `model` は保存された alias
+/// ではない (一時 alias の名前) ので、alias を引けなくても、通常の turn と同じ解決で接続を求める。
+#[tokio::test(start_paused = true)]
+async fn a_parent_chosen_in_the_console_or_running_a_combo_is_asked_too() {
+    for (key, selection) in [
+        (
+            "direct",
+            json!({"model":"adhoc:console","selection":{"model":"openai/m-fast","toolset":"coding","place":"host"}}),
+        ),
+        (
+            "combo",
+            json!({"model":"adhoc:console","selection":{"model":"grp","toolset":"coding","place":"host"}}),
+        ),
+    ] {
+        let (h, _) = parent_harness(90, |yaml| yaml);
+        let parent = start_parent(&h, key, selection).await;
+        let (_, task) = start_child(&h, &parent, key, "later-advise:edit").await;
+        wake_the_scripts(&h, &parent, key).await;
+        let text = approval_request(&h).await;
+        assert!(text.contains("<tool>Bash: ls /tmp</tool>"), "{key}: {text}");
+        answer(&h, key, &request_id_of(&text), "allow", "fine")
+            .await
+            .unwrap();
+        assert_eq!(
+            child_text(&h, key, &task).await,
+            "advised:allow:parent agent: fine",
+            "{key}"
+        );
+        end_woken(&h, key);
+    }
+}
+
 /// 断りはいつでも採れる。子へは親の理由が返る。
 #[tokio::test(start_paused = true)]
 async fn the_parents_deny_reaches_the_child_with_its_reason() {

@@ -72,7 +72,7 @@ impl Tool {
                 "List the permission requests from this conversation's agents that are waiting for your answer. You are normally told about each one when it arrives. Each has a request_id, the tool and its input, a reviewer's opinion, whether an allow can be given, and the seconds left."
             }
             Self::AnswerApproval => {
-                "Answer one waiting permission request from one of this conversation's agents: allow or deny that single tool call, with a short reason. Only the first answer counts. An allow is refused when the team limit or the request does not permit one; deny always works. Deny when you are unsure. If you do not answer in time, the user is asked."
+                "Answer one waiting permission request from one of this conversation's agents: allow or deny that single tool call, with a short reason. Only the first answer counts. An allow is refused when the team limit or the request does not permit one; deny always works. Deny only when you know it is wrong; if you are not sure, leave it unanswered and the user is asked when the window ends."
             }
             Self::StartCommand => {
                 "Run a shell command in the background and return a command_id at once, without waiting. Use this instead of your own run_in_background for builds, tests and other long commands: the command keeps running after your turn ends and your turn does not stay open. It runs with sh -c, with no stdin and no terminal, in the conversation's working folder (cwd, if given, must be inside it), and stdout and stderr are merged into one output. On a Child machine it runs there: with PowerShell on Windows (sh -c elsewhere) and without a sandbox. It needs the same approval as a shell command. When the command ends, its process group is stopped; a process that detaches itself is stopped only when the command runs in a sandbox, which it does unless this conversation has full access. The command is stopped when the run limit passes (timeout_minutes, 60 if unset, at most 1440), when you cancel it, or when Kotoyose restarts. When it ends, this conversation is woken with its status and the end of its output (the output is left out for a connection whose data policy restricts it), unless you already read the result with command_status or cancelled it. Read the state and the end of the output with command_status."
@@ -561,6 +561,28 @@ mod approval_free {
         // 承認への答えの道具は、委譲の道具と違い API キーには並べない (親の会話が無い)。
         assert!(Tool::ListPendingApprovals.is_approval() && Tool::AnswerApproval.is_approval());
         assert!(!Tool::ListAgents.is_approval());
+        // 説明は通知の文面と同じ方針 (迷うときは答えず、利用者に任せる)。矛盾する指示を残さない。
+        let description = Tool::AnswerApproval.description();
+        assert!(
+            description.contains("Deny only when you know it is wrong"),
+            "{description}"
+        );
+        assert!(description.contains("leave it unanswered"), "{description}");
+        assert!(
+            !description
+                .to_lowercase()
+                .contains("deny when you are unsure")
+        );
+        for tool in Tool::ALL {
+            assert!(
+                !tool
+                    .description()
+                    .to_lowercase()
+                    .contains("deny when you are unsure"),
+                "{}",
+                tool.name()
+            );
+        }
         for tool in BACKGROUND_TOOLS {
             assert!(!DELEGATION_TOOLS.contains(&tool), "{tool}");
             // 承認の種類は決まっていて (start_command = execute)、承認を省く道具の判定には使われない。
