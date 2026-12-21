@@ -392,6 +392,10 @@ export function computeSessionMetrics(turns = [], eventsByTurnId = null, { memo 
     tokensPerSecond,
     ttftMs: serverMetrics?.ttft_ms ?? null,
     estimated: serverMetrics?.estimated ?? null,
+    // cache % の分子・分母の素。サーバーの totals (cache_prompt_sum / cache_write_sum) と同じ定義で、
+    // cache_read が分かるターンだけを合計する。
+    cachePromptSum: promptSum,
+    cacheWriteSum,
     cacheHitRatio: cacheHit ? cacheHit.ratio : null,
     cacheHitPercent: cacheHit ? cacheHit.percent : null,
     context,

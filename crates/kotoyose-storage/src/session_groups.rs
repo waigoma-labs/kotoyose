@@ -1,4 +1,5 @@
-use super::{HandoffRecord, InteractionRecord, SessionDetail, SessionRepository};
+use super::session_metrics::{LIGHT_COLUMNS, light_from_row};
+use super::{HandoffRecord, InteractionRecord, SessionDetail, SessionRepository, SessionSummary};
 use crate::error::{Result, StorageError};
 use chrono::Utc;
 use sqlx::types::Json;
@@ -74,7 +75,7 @@ pub(super) fn group_sessions<'a>(
     groups
 }
 
-fn select_rows<T: std::borrow::Borrow<InteractionRecord>>(
+pub(super) fn select_rows<T: std::borrow::Borrow<InteractionRecord>>(
     rows: impl IntoIterator<Item = T>,
     key: &str,
     selection: &SessionSelection<'_>,
@@ -110,11 +111,28 @@ fn select_rows<T: std::borrow::Borrow<InteractionRecord>>(
     rows
 }
 
-const READ_ROWS: &str =
+pub(super) const READ_ROWS: &str =
     "SELECT i.* FROM kotoyose.interactions i WHERE conversation_key=$1 AND deleted_at IS NULL";
 const LOCK_ROWS: &str = "SELECT i.* FROM kotoyose.interactions i WHERE conversation_key=$1 AND deleted_at IS NULL ORDER BY id FOR UPDATE";
 
-async fn read_rows(
+/// 会話詳細の選択と合計に要る列だけを読む。選択 (`select_rows`) は全列の行と同じ関数を通す。
+pub(super) async fn read_light_rows(
+    executor: impl sqlx::PgExecutor<'_>,
+    key: &str,
+) -> Result<Vec<InteractionRecord>> {
+    let query = format!(
+        "SELECT {LIGHT_COLUMNS} FROM kotoyose.interactions WHERE conversation_key=$1 AND deleted_at IS NULL"
+    );
+    sqlx::query(&query)
+        .bind(key)
+        .fetch_all(executor)
+        .await?
+        .iter()
+        .map(|row| light_from_row(row).map_err(Into::into))
+        .collect()
+}
+
+pub(super) async fn read_rows(
     executor: impl sqlx::PgExecutor<'_>,
     query: &str,
     key: &str,
@@ -191,29 +209,48 @@ impl SessionRepository {
         key: &str,
         selection: SessionSelection<'_>,
     ) -> Result<Option<SessionDetail>> {
-        let rows = if let Some(pool) = self.pool.postgres() {
-            select_rows(read_rows(pool, READ_ROWS, key).await?, key, &selection)
-        } else {
-            let memory = self.memory.lock().map_err(|_| StorageError::Lock)?;
-            select_rows(&memory.interactions, key, &selection)
-                .into_iter()
-                .cloned()
-                .collect()
-        };
+        let rows = self.selected_rows(key, &selection).await?;
         if rows.is_empty() {
             return Ok(None);
         }
-        let mut summary = self.summarize(&rows).await?;
+        let summary = self.selection_summary(&rows, &selection).await?;
+        Ok(Some(SessionDetail {
+            summary,
+            interactions: rows,
+        }))
+    }
+
+    /// 選択条件に合う行を受信時刻順に読む。ページ・合計・全件取得が同じ関数を通る。
+    pub(super) async fn selected_rows(
+        &self,
+        key: &str,
+        selection: &SessionSelection<'_>,
+    ) -> Result<Vec<InteractionRecord>> {
+        Ok(if let Some(pool) = self.pool.postgres() {
+            select_rows(read_rows(pool, READ_ROWS, key).await?, key, selection)
+        } else {
+            let memory = self.memory.lock().map_err(|_| StorageError::Lock)?;
+            select_rows(&memory.interactions, key, selection)
+                .into_iter()
+                .cloned()
+                .collect()
+        })
+    }
+
+    /// `rows` は空でないこと。指定された provider・runtime を要約へ反映する。
+    pub(super) async fn selection_summary(
+        &self,
+        rows: &[InteractionRecord],
+        selection: &SessionSelection<'_>,
+    ) -> Result<SessionSummary> {
+        let mut summary = self.summarize(rows).await?;
         if let Some(provider) = selection.provider {
             summary.provider = Some(provider.into());
         }
         if let Some(runtime) = selection.runtime {
             summary.runtime_session_id = Some(runtime.into());
         }
-        Ok(Some(SessionDetail {
-            summary,
-            interactions: rows,
-        }))
+        Ok(summary)
     }
 
     /// 選択グループの interaction を論理削除し、削除した行数を返す。

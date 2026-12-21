@@ -21,6 +21,7 @@ pub mod tags;
 pub mod title_generation;
 pub mod toolset_refs;
 pub mod turn_metrics;
+pub mod turn_summary;
 mod validation;
 pub use cli_models::{CliListing, CliListings, CliModel, SeenModel};
 pub use components::*;

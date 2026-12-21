@@ -9,9 +9,11 @@ use axum::extract::{Path, Query, State};
 use axum::http::{StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
 use chrono::{DateTime, Utc};
+use kotoyose_domain::turn_summary::{TotalsRow, compute_totals};
 use kotoyose_storage::{
-    HistoryKind, HistorySource, HourlyBucket, InteractionRecord, SessionListFilter,
-    SessionListQuery as StorageQuery, SessionScope, SessionSelection, SessionSubagents,
+    DetailPage, DetailPageRequest, HistoryKind, HistorySource, HourlyBucket, InteractionRecord,
+    SessionListFilter, SessionListQuery as StorageQuery, SessionScope, SessionSelection,
+    SessionSubagents, counts_in_totals,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -97,6 +99,7 @@ fn csv(value: Option<&str>) -> Vec<String> {
         .collect()
 }
 
+/// 会話詳細の選択条件。`/v1/sessions/{key}` と削除が使い、知らない値は無視する。
 #[derive(Debug, Deserialize)]
 pub(crate) struct DetailQuery {
     runtime_session_id: Option<String>,
@@ -107,23 +110,60 @@ pub(crate) struct DetailQuery {
 
 impl DetailQuery {
     fn selection<'a>(&'a self, scope: SessionScope<'a>) -> SessionSelection<'a> {
-        let runtime = self
-            .runtime_session_id
-            .as_deref()
-            .or(self.claude_session_id.as_deref());
-        let provider = self.provider.as_deref();
-        let subagents = match self.include_subagents {
-            Some(true) => SessionSubagents::Include,
-            Some(false) => SessionSubagents::Exclude,
-            None if runtime.is_none() && provider.is_none() => SessionSubagents::Include,
-            None => SessionSubagents::Exclude,
-        };
-        SessionSelection {
-            runtime,
-            provider,
+        selection_of(
+            self.runtime_session_id.as_deref(),
+            self.claude_session_id.as_deref(),
+            self.provider.as_deref(),
+            self.include_subagents,
             scope,
-            subagents,
-        }
+        )
+    }
+}
+
+/// 管理用の詳細だけが読む。選択条件は `DetailQuery` と同じで、ページの指定が加わる。
+#[derive(Debug, Deserialize)]
+pub(crate) struct AdminDetailQuery {
+    runtime_session_id: Option<String>,
+    provider: Option<String>,
+    claude_session_id: Option<String>,
+    include_subagents: Option<bool>,
+    /// 1〜200 で最新側のページに絞る。なしは全件。
+    limit: Option<usize>,
+    /// このターンより古い側のページを返す。
+    before: Option<i64>,
+}
+
+impl AdminDetailQuery {
+    fn selection<'a>(&'a self, scope: SessionScope<'a>) -> SessionSelection<'a> {
+        selection_of(
+            self.runtime_session_id.as_deref(),
+            self.claude_session_id.as_deref(),
+            self.provider.as_deref(),
+            self.include_subagents,
+            scope,
+        )
+    }
+}
+
+fn selection_of<'a>(
+    runtime_session_id: Option<&'a str>,
+    claude_session_id: Option<&'a str>,
+    provider: Option<&'a str>,
+    include_subagents: Option<bool>,
+    scope: SessionScope<'a>,
+) -> SessionSelection<'a> {
+    let runtime = runtime_session_id.or(claude_session_id);
+    let subagents = match include_subagents {
+        Some(true) => SessionSubagents::Include,
+        Some(false) => SessionSubagents::Exclude,
+        None if runtime.is_none() && provider.is_none() => SessionSubagents::Include,
+        None => SessionSubagents::Exclude,
+    };
+    SessionSelection {
+        runtime,
+        provider,
+        scope,
+        subagents,
     }
 }
 
@@ -458,34 +498,84 @@ pub async fn put_session_title(
     })))
 }
 
+/// 管理用の詳細に付ける最大ページ長。
+const DETAIL_PAGE_MAX: usize = 200;
+
 pub async fn admin_session_detail(
     _admin: RequireAdmin,
     State(state): State<Arc<AppState>>,
     key: Option<Path<String>>,
     uri: Uri,
-    Query(query): Query<DetailQuery>,
+    Query(query): Query<AdminDetailQuery>,
 ) -> Result<Json<Value>, AppError> {
     let conversation_key = admin_conversation_key(key, uri);
-    let detail = state
+    if query
+        .limit
+        .is_some_and(|limit| !(1..=DETAIL_PAGE_MAX).contains(&limit))
+    {
+        return Err(AppError::new(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            format!("limit must be between 1 and {DETAIL_PAGE_MAX}"),
+        ));
+    }
+    let page = state
         .sessions
-        .session_detail(&conversation_key, query.selection(SessionScope::All))
+        .session_detail_page(
+            &conversation_key,
+            query.selection(SessionScope::All),
+            DetailPageRequest {
+                limit: query.limit,
+                before: query.before,
+            },
+        )
         .await?;
     // 自動タイトルは `title` の優先順位 (手動 > 自動 > …) に入る。空会話の分岐も同じ規則で出す。
     let (auto_title, auto_title_state) =
         crate::title::auto_title_view(&state, &conversation_key).await?;
-    let (title, custom_title, turns) = if let Some(detail) = detail {
-        (
-            detail.summary.title,
-            detail.summary.custom_title,
-            detail.interactions,
-        )
+    let page = match page {
+        DetailPage::UnknownCursor => {
+            return Err(AppError::new(
+                StatusCode::BAD_REQUEST,
+                "before is not a turn of this conversation",
+            ));
+        }
+        DetailPage::Page(page) => Some(*page),
+        DetailPage::Empty => None,
+    };
+    let turn_values = |rows: &[InteractionRecord]| -> Result<Vec<Value>, AppError> {
+        rows.iter()
+            .map(|row| {
+                let mut value = serde_json::to_value(row).map_err(encode_error)?;
+                value["in_totals"] = json!(counts_in_totals(row));
+                Ok(value)
+            })
+            .collect()
+    };
+    let (title, custom_title, paging) = if let Some(page) = page {
+        let paging = json!({
+            "turns": turn_values(&page.turns)?,
+            "has_older": page.has_older,
+            "older_cursor": page.older_cursor,
+            "turn_total": page.turn_total,
+            "totals": page.totals,
+            "first_turn": page.first_turn,
+        });
+        (page.summary.title, page.summary.custom_title, paging)
     } else {
         // 空の会話でも管理画面には保存済みの名前を出す。
         let custom = state.sessions.get_session_title(&conversation_key).await?;
+        let paging = json!({
+            "turns": [],
+            "has_older": false,
+            "older_cursor": null,
+            "turn_total": 0,
+            "totals": compute_totals(std::iter::empty::<TotalsRow>()),
+            "first_turn": null,
+        });
         (
             custom.clone().or_else(|| auto_title.clone()),
             custom,
-            Vec::new(),
+            paging,
         )
     };
     let record = state
@@ -515,7 +605,12 @@ pub async fn admin_session_detail(
         "runtime_session_id": query.runtime_session_id,
         "provider": query.provider,
         "claude_session_id": query.claude_session_id,
-        "turns": turns,
+        "turns": paging["turns"],
+        "has_older": paging["has_older"],
+        "older_cursor": paging["older_cursor"],
+        "turn_total": paging["turn_total"],
+        "totals": paging["totals"],
+        "first_turn": paging["first_turn"],
         "settings": settings,
         "handoff": handoff,
         "rewind_context": rewind_context,
@@ -686,6 +781,8 @@ fn client_session_turn(row: &InteractionRecord) -> Value {
     let mut turn = json!(row);
     if let Some(fields) = turn.as_object_mut() {
         fields.remove("metrics");
+        // 管理画面向けの要約。API キー側の JSON は変えない。
+        fields.remove("turn_summary");
     }
     turn
 }
