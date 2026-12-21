@@ -119,6 +119,36 @@ impl ChildRegistry {
             .clone()
     }
 
+    /// 名前で引いた Child の記録のコピー。
+    pub fn child(&self, name: &str) -> Option<Value> {
+        self.children().into_iter().find(|c| c["name"] == name)
+    }
+
+    /// Child の自動作成の記録 (`auto`)。無ければ `None`。
+    pub fn auto(&self, name: &str) -> Option<Value> {
+        self.child(name)?.get("auto").cloned()
+    }
+
+    /// Child の自動作成の記録 (`auto`) を保存する。`None` は記録を外す。未知の名前はエラー。
+    /// 失効済みの Child にも書ける (purge の直前に、消した接続の記録をそろえるため)。
+    pub fn set_auto(&self, name: &str, auto: Option<Value>) -> Result<()> {
+        self.change(|data| {
+            let child = data["children"]
+                .as_array_mut()
+                .expect("array")
+                .iter_mut()
+                .find(|c| c["name"] == name)
+                .context("unknown child")?;
+            match auto {
+                Some(auto) => child["auto"] = auto,
+                None => {
+                    child.as_object_mut().expect("child").remove("auto");
+                }
+            }
+            Ok(())
+        })
+    }
+
     /// v1 互換コードと RFC3339 有効期限を返す。名前はコードに任意で束縛する。
     pub fn issue(
         &self,

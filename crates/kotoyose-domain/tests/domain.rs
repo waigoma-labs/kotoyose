@@ -425,3 +425,20 @@ fn set_turn_timeout_seconds_round_trips_and_rejects_out_of_range() {
     config.set_turn_timeout_seconds(None).unwrap();
     assert_eq!(config.turn_timeout_seconds().unwrap(), None);
 }
+
+#[test]
+fn child_auto_connections_defaults_to_true_and_rejects_non_booleans() {
+    let mut config = ConfigV2::default();
+    assert!(config.child_auto_connections().unwrap());
+    config.set_child_auto_connections(Some(false));
+    assert!(!config.child_auto_connections().unwrap());
+    config.validate().unwrap();
+    let round_trip = ConfigV2::from_yaml_str(&config.to_yaml_string().unwrap()).unwrap();
+    assert!(!round_trip.child_auto_connections().unwrap());
+    config.set_child_auto_connections(None);
+    assert!(config.child_auto_connections().unwrap());
+    for invalid in ["\"no\"", "0", "null"] {
+        let yaml = format!("version: 2\nsettings:\n  child_auto_connections: {invalid}");
+        assert!(ConfigV2::from_yaml_str(&yaml).is_err(), "{yaml}");
+    }
+}

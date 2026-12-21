@@ -53,6 +53,10 @@ pub struct AppState {
     pub child_hub: Arc<ChildHub>,
     /// TLS リスナーと管理 API が共有する v1 永続レジストリ。
     pub child_registry: std::sync::RwLock<Option<Arc<crate::child_registry::ChildRegistry>>>,
+    /// Child ごとの、直近の接続・place の自動作成の結果 (Children の詳細に出す理由)。再起動で消えてよい。
+    pub(crate) child_auto_notes: std::sync::Mutex<HashMap<String, Vec<crate::child_auto::Note>>>,
+    /// hello の後の適用と、設定を on に戻したときの再同期が終わった回数 (何もしなかった場合も数える)。テストが完了を待つのに使う。
+    pub(crate) child_auto_runs: std::sync::atomic::AtomicU64,
     pub pool_state: Arc<RwLock<HashMap<String, PoolRuntimeState>>>,
     /// `keys` を持つ接続のキーごとの状態 (鍵は `{connection}#{key}`)。
     pub key_usage: Arc<RwLock<HashMap<String, crate::key_usage::KeyUsage>>>,
@@ -103,6 +107,13 @@ impl AppState {
             .as_ref()
             .map(|registry| registry.children())
             .unwrap_or_default()
+    }
+
+    /// 結合テスト用: hello の後の適用と、設定を on に戻したときの再同期が終わった回数。
+    #[doc(hidden)]
+    pub fn child_auto_runs(&self) -> u64 {
+        self.child_auto_runs
+            .load(std::sync::atomic::Ordering::SeqCst)
     }
 
     /// 待ち受けアドレスから、同じ機械の CLI が使う `/v1/mcp` の URL を決める。2 回目以降の設定は無視する。
@@ -235,6 +246,8 @@ impl AppState {
             child_update_fetch: Arc::new(crate::child_update_fetch::ChildUpdateFetch::from_env()),
             child_hub: Arc::new(ChildHub::default()),
             child_registry: std::sync::RwLock::new(None),
+            child_auto_notes: Default::default(),
+            child_auto_runs: Default::default(),
             pool_state: Arc::new(RwLock::new(HashMap::new())),
             key_usage: Default::default(),
             drivers,

@@ -7,10 +7,10 @@ use tower_http::trace::TraceLayer;
 
 use crate::console;
 use crate::routes::{
-    admin_api, admin_components, admin_crud, admin_library, admin_login, admin_mcp,
-    admin_providers, admin_skill_limits, admin_sources, admin_sources_settings, admin_turn_limit,
-    chat, children, declaration_bump, files, folders, health, host_import, mcp_server, projects,
-    session_settings, sessions, sessions_continue, tags,
+    admin_api, admin_child_auto, admin_components, admin_crud, admin_library, admin_login,
+    admin_mcp, admin_providers, admin_skill_limits, admin_sources, admin_sources_settings,
+    admin_turn_limit, chat, children, declaration_bump, files, folders, health, host_import,
+    mcp_server, projects, session_settings, sessions, sessions_continue, tags,
 };
 use crate::state::AppState;
 
@@ -187,6 +187,10 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         )
         .route("/admin/children/{name}", delete(children::delete))
         .route(
+            "/admin/children/{name}/auto/recreate",
+            post(children::recreate_auto),
+        )
+        .route(
             "/admin/children/{name}/home-folders",
             get(folders::list_child_home),
         )
@@ -235,6 +239,10 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route(
             "/admin/settings/skill-limits",
             get(admin_skill_limits::get).put(admin_skill_limits::put),
+        )
+        .route(
+            "/admin/settings/child-auto-connections",
+            get(admin_child_auto::get).put(admin_child_auto::put),
         )
         .route(
             "/admin/settings/turn-timeout",

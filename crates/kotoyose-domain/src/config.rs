@@ -465,6 +465,9 @@ pub const DEFAULT_TURN_TIMEOUT_SECONDS: u64 = 3600;
 /// `settings.turn_timeout_seconds` の上限 (24 時間)。Child も同じ値で切り詰める。
 pub const MAX_TURN_TIMEOUT_SECONDS: u64 = 86_400;
 
+/// Child の接続と place の自動作成の on/off (`settings` のキー)。
+pub const CHILD_AUTO_CONNECTIONS_KEY: &str = "child_auto_connections";
+
 const ENGINES_REPLACED: &str = "`engines` was replaced by `models` in 2.2: reference models as \"<provider>/<model>\" and put overrides under `models:`";
 
 impl ConfigV2 {
@@ -519,6 +522,29 @@ impl ConfigV2 {
             }
         }
         Ok(())
+    }
+
+    /// `settings.child_auto_connections`。Child の hello から接続と place を自動で作るか。省略時は true。
+    pub fn child_auto_connections(&self) -> Result<bool, DomainError> {
+        match self.settings.get(CHILD_AUTO_CONNECTIONS_KEY) {
+            None => Ok(true),
+            Some(value) => value.as_bool().ok_or_else(|| {
+                DomainError::Validation("child_auto_connections must be a boolean".into())
+            }),
+        }
+    }
+
+    /// `settings.child_auto_connections` を書く。`None` は設定を外して既定値 (true) に戻す。
+    pub fn set_child_auto_connections(&mut self, enabled: Option<bool>) {
+        match enabled {
+            None => {
+                self.settings.remove(CHILD_AUTO_CONNECTIONS_KEY);
+            }
+            Some(enabled) => {
+                self.settings
+                    .insert(CHILD_AUTO_CONNECTIONS_KEY.into(), enabled.into());
+            }
+        }
     }
 
     /// YAML を解析して不変条件も検証する。エラーには入力値を含めない。
@@ -591,6 +617,7 @@ impl ConfigV2 {
     fn validated_config(mut config: Cow<'_, Self>) -> Result<Cow<'_, Self>, DomainError> {
         config.approval_timeout_seconds()?;
         config.turn_timeout_seconds()?;
+        config.child_auto_connections()?;
         config.try_skill_limits()?;
         config.try_sources_github_token_secret()?;
         if config
