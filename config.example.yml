@@ -268,4 +268,12 @@ skills:
 #     sources_github_token: github-pat
 # turn の実行時間の上限 (秒、正の整数)。未指定は 3600。alias の timeout_seconds が優先:
 #     turn_timeout_seconds: 3600
+# 委譲の子の承認を、利用者に聞く前に安いモデルの判断役と親の agent に聞く (候補が空のうちは何もしない)。
+# 対象は compose の子だけ。parent_window_seconds は親が答える時間 (0 で親に聞かない、または 30〜300。既定 90):
+#     approval_judge:
+#       enabled: true
+#       max_per_hour: 120
+#       parent_window_seconds: 90
+#       candidates:
+#         - {connection: example-connection, model: example-model}
 settings: {}
