@@ -867,6 +867,7 @@ Host は Child の CLI から、Host と同じ方法でモデル一覧を取り�
 - 取得できたとき: `3 models, fetched …`
 - CLI を起動できなかったとき: `failed: CLI could not be started`
 - 時間切れ・失敗・空の一覧だったとき: `failed: CLI did not report its models`
+- Child からの応答が 25 秒以内に届かなかったとき: `failed: CLI timed out listing models`
 - Child のポリシーでその CLI が無効なとき: `not queried: disabled by the Child's policy`
 - Child が接続していないとき: `not queried: Child offline`
 - Child アプリが古く、一覧に対応していないとき: `not queried: Child app does not list models`
@@ -883,7 +884,7 @@ Host に登録した HTTP MCP は、Child に登録し直さなくても、そ�
 - 自動許可は、オンにしたときの Host にだけ効きます。別の Host に登録し直すと、表示は OFF に戻ります。
 - 承認の取り消しは、次の turn から効きます。
 - MCP の名前、接続先のスキーム・ホスト・ポート、ヘッダーの名前が変わると、承認し直しが要ります。パスやヘッダーの値だけの変更では要りません。
-- Child の機械の中で動く MCP (UE など) は、今までどおり `child:<名前>` で Child に登録します。同じ名前の MCP が Child にもあれば、Child のものを使い、Host のものは使いません (警告が出ます)。
+- Child の機械の中で動く MCP (UE など) は、今までどおり Child に `<名前>` で登録し、Host の toolset や alias では `child:<名前>` (または `<名前>`) で指定します。同じ名前の MCP が Child にもあれば、Child のものを使い、Host のものは使いません。
 - turn の接続の `data_policy` が `no_training` のときだけ中継します。`training_allowed` と `unknown` の接続では、その MCP は使われません。
 - 読み取り専用の ACP の turn では、Host の MCP を外します (警告が出ます)。
 - 承認していない MCP は、警告を 1 行出して外し、turn は続きます。警告は Console の Chat の `Activity` に出ます。
