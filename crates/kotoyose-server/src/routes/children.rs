@@ -21,6 +21,7 @@ pub struct Enrollment {
 }
 pub async fn list(_admin: RequireAdmin, State(state): State<Arc<AppState>>) -> Json<Value> {
     let online = state.child_hub.names();
+    let auto_enabled = crate::child_auto_apply::auto_enabled(&*state.config.read().await);
     let mut children = state.registered_children();
     for name in &online {
         if !children.iter().any(|child| child["name"] == *name) {
@@ -52,6 +53,8 @@ pub async fn list(_admin: RequireAdmin, State(state): State<Arc<AppState>>) -> J
         {
             child["info"] = json!({"platform": info.platform, "features": info.features, "providers": info.providers, "workspace_roots": info.workspace_roots});
         }
+        // 自動作成の状態。`children.json` の記録のうち、hash は出さない。
+        child["auto"] = crate::child_auto_apply::view_for(&state, child, auto_enabled);
         child.as_object_mut().expect("child").remove("cert_pem");
     }
     Json(json!({"children":children}))
@@ -155,9 +158,17 @@ pub async fn delete(
     parts: Parts,
 ) -> Result<Json<Value>, AppError> {
     require_admin_csrf(&parts)?;
+    let purging = matches!(query.purge.as_deref(), Some("1" | "true" | "yes"));
+    // 失効済みの Child を消す前に、自動で作った接続と place を片付ける (設定の保存に失敗したら消さない)。
+    // 失効 (revoke) では何も消さない。
+    let auto_notes = if purging {
+        crate::child_auto_apply::purge_child(&state, &name).await?
+    } else {
+        Vec::new()
+    };
     let status = {
         let registry = state.child_registry.read().expect("child registry slot");
-        if matches!(query.purge.as_deref(), Some("1" | "true" | "yes")) {
+        if purging {
             let outcome = registry
                 .as_ref()
                 .map_or(Ok(PurgeOutcome::NotFound), |registry| {
@@ -188,7 +199,25 @@ pub async fn delete(
         }
     };
     state.child_hub.remove(&name);
+    if purging {
+        crate::child_auto_apply::forget(&state, &name);
+        return Ok(Json(json!({"status":status,"auto_notes":auto_notes})));
+    }
     Ok(Json(json!({"status":status})))
+}
+
+/// `POST /admin/children/{name}/auto/recreate` — 手で消した接続・place の扱い (dismissed) を外し、
+/// `children.json` に保存済みの adapters / workspace_roots で、その場で自動作成をやり直す。
+/// Child が未接続でも動く。戻りは `{status, auto}` (`auto` は Children の一覧と同じ形)。
+pub async fn recreate_auto(
+    _admin: RequireAdmin,
+    State(state): State<Arc<AppState>>,
+    Path(name): Path<String>,
+    parts: Parts,
+) -> Result<Json<Value>, AppError> {
+    require_admin_csrf(&parts)?;
+    let auto = crate::child_auto_apply::recreate_child(&state, &name).await?;
+    Ok(Json(json!({"status":"ok","auto":auto})))
 }
 pub async fn command(
     _admin: RequireAdmin,

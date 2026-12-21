@@ -31,6 +31,10 @@ pub struct AutoRecord {
     /// 自動で作った place を手で消されたので作り直さない。
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub place_dismissed: bool,
+    /// 前回の hello で adapter が見つからなかった provider (正規化した名前、自動接続が残っているものだけ)。
+    /// 続けて 2 回の hello で欠けたときだけ接続を消す。CLI の更新中などの一時的な欠落で消さないため。
+    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
+    pub missing_providers: BTreeSet<String>,
 }
 
 /// 自動で作った接続 1 件の記録。
@@ -92,6 +96,8 @@ pub enum NoteKind {
     UnknownAdapter,
     /// Child 名が設定の名前に使えないので何もしなかった。
     InvalidChildName,
+    /// adapter が見つからなかったが、一時的な欠落かもしれないので、次の再接続でも見つからなければ消す。
+    RemovalPending,
     /// adapter が無くなったので接続を消した。
     Removed,
     /// 手で編集されているので残した。
@@ -193,12 +199,12 @@ impl Draft {
         true
     }
 
-    /// 段階ごと試す。通らなければ段階ごと捨てて理由を残す。
-    fn stage(&mut self, label: &str, apply: impl FnOnce(&mut Self)) {
+    /// 段階ごと試す。通らなければ段階ごと捨てて、`subject` (対象の名前) つきで理由を残す。
+    fn stage(&mut self, label: &str, subject: String, apply: impl FnOnce(&mut Self)) {
         if !self.try_apply(apply) {
             self.notes.push(Note::new(
                 NoteKind::Rejected,
-                None::<String>,
+                subject,
                 format!("{label}は設定の検証を通らないため、変更しませんでした。"),
             ));
         }
@@ -313,11 +319,35 @@ fn targets(adapters: &[String]) -> (BTreeMap<&'static str, Target>, BTreeSet<Str
     (found, unknown)
 }
 
+/// adapter が見つからない接続の扱い。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Absence {
+    /// hello として数える。続けて 2 回欠けたときだけ消す。
+    TwoHellos,
+    /// 消さず、数えもしない (「作り直す」と、設定を on に戻したときの、保存済みの hello での作成)。
+    /// 保存済みの hello に戻ってきた provider の欠けの印だけは外す。
+    Ignore,
+}
+
+/// 未対応 adapter の理由として出す最大件数 (超えた分は 1 件にまとめる)。
+const MAX_UNKNOWN_NOTES: usize = 16;
+/// 理由に出す adapter 名の最大文字数 (Child が送る値なので切り詰める)。
+const MAX_ADAPTER_NAME_CHARS: usize = 64;
+
+fn clipped(name: &str) -> String {
+    if name.chars().count() <= MAX_ADAPTER_NAME_CHARS {
+        return name.to_owned();
+    }
+    let head: String = name.chars().take(MAX_ADAPTER_NAME_CHARS).collect();
+    format!("{head}…")
+}
+
 /// 今の設定と Child の hello から、次の設定と記録を求める。
 ///
 /// 1. 記録にあるのに設定に無い接続・place は手で消されたとみなし、dismissed にする。
 /// 2. 使える adapter ごとに、同じ Child・driver・provider の接続が無く dismissed でなければ作る。
-/// 3. 記録にある接続の adapter が消えていれば、手で触られておらず参照もされていないものだけ消す。
+/// 3. 記録にある接続の adapter が **続けて 2 回の hello で** 見つからなければ、手で触られておらず参照もされていないものだけ消す。
+///    1 回目は記録 (`missing_providers`) と理由だけ。戻ってきたら記録から外す。`[]` も同じ規則。
 /// 4. その Child の place が無ければ、`workspace_roots` から作る (place は消さない)。
 pub fn reconcile(
     config: &ConfigV2,
@@ -325,6 +355,44 @@ pub fn reconcile(
     adapters: Adapters<'_>,
     workspace_roots: &[String],
     record: &AutoRecord,
+) -> Plan {
+    reconcile_with(
+        config,
+        child,
+        adapters,
+        workspace_roots,
+        record,
+        Absence::TwoHellos,
+    )
+}
+
+/// 設定を on に戻したときに、保存済みの hello で作成だけをやり直す。
+/// その hello は既に数えられているかもしれないので、消さず、欠けを新しく数えもしない
+/// (戻ってきた provider の欠けの印は外す)。
+pub fn resync(
+    config: &ConfigV2,
+    child: &str,
+    adapters: Adapters<'_>,
+    workspace_roots: &[String],
+    record: &AutoRecord,
+) -> Plan {
+    reconcile_with(
+        config,
+        child,
+        adapters,
+        workspace_roots,
+        record,
+        Absence::Ignore,
+    )
+}
+
+fn reconcile_with(
+    config: &ConfigV2,
+    child: &str,
+    adapters: Adapters<'_>,
+    workspace_roots: &[String],
+    record: &AutoRecord,
+    absence: Absence,
 ) -> Plan {
     let mut draft = Draft {
         config: config.clone(),
@@ -344,28 +412,117 @@ pub fn reconcile(
     detect_dismissed(&mut draft);
     if let Adapters::Reported(adapters) = adapters {
         let (found, unknown) = targets(adapters);
-        for adapter in unknown {
-            draft.notes.push(Note::new(
-                NoteKind::UnknownAdapter,
-                adapter.clone(),
-                format!("adapter '{adapter}' は未対応のため、接続を作りません。"),
-            ));
+        note_unknown(&mut draft, unknown);
+        // 作るのも 1 件ずつ試す。1 つの provider が検証を通らなくても、他の作成は捨てない。
+        for target in found.values() {
+            let provider = target.provider;
+            draft.stage(
+                &format!("{provider} の接続の自動作成"),
+                provider.to_owned(),
+                |draft| create_connection(draft, child, *target),
+            );
         }
-        draft.stage("接続の自動作成", |draft| {
-            for target in found.values() {
-                create_connection(draft, child, *target);
-            }
-        });
-        // 消すのは 1 件ずつ試すので、段階には包まない。
-        remove_gone(&mut draft, |provider| !found.contains_key(provider));
+        match absence {
+            Absence::TwoHellos => retire_absent(&mut draft, &found),
+            Absence::Ignore => draft
+                .record
+                .missing_providers
+                .retain(|provider| !found.contains_key(provider.as_str())),
+        }
     }
-    draft.stage("place の自動作成", |draft| {
+    let place_name = free_name(child, |name| draft.config.places.contains_key(name));
+    draft.stage("place の自動作成", place_name, |draft| {
         create_place(draft, child, workspace_roots);
     });
     draft.finish(config, record)
 }
 
-/// 「作り直す」。手で消した扱いをすべて外してから `reconcile` する。
+/// 記録にある接続のうち、adapter が見つからないものの扱いを決める。
+/// 続けて 2 回見つからなければ消す。1 回目は記録と理由だけ。戻ってきたら記録から外す。
+fn retire_absent(draft: &mut Draft, found: &BTreeMap<&'static str, Target>) {
+    let absent: BTreeSet<String> = draft
+        .record
+        .connections
+        .values()
+        .map(|entry| entry.provider.clone())
+        .filter(|provider| !found.contains_key(provider.as_str()))
+        .collect();
+    let confirmed: BTreeSet<String> = absent
+        .intersection(&draft.record.missing_providers)
+        .cloned()
+        .collect();
+    let unconfirmed: BTreeSet<String> = absent.difference(&confirmed).cloned().collect();
+    // 1 回目の接続のうち、2 回目に実際に消せるものだけに予告を出す (残す接続は 2 回目の理由に任せる)。
+    let mut probe = draft.clone();
+    probe.notes.clear();
+    remove_gone(&mut probe, |provider| unconfirmed.contains(provider));
+    let will_be_removed: BTreeSet<&str> = probe
+        .notes
+        .iter()
+        .filter(|note| note.kind == NoteKind::Removed)
+        .filter_map(|note| note.subject.as_deref())
+        .collect();
+    for name in draft
+        .record
+        .connections
+        .iter()
+        .filter(|(name, entry)| {
+            unconfirmed.contains(&entry.provider) && will_be_removed.contains(name.as_str())
+        })
+        .map(|(name, _)| name.clone())
+        .collect::<Vec<_>>()
+    {
+        draft.notes.push(Note::new(
+            NoteKind::RemovalPending,
+            name.clone(),
+            format!(
+                "adapter が見つかりません。次の再接続でも見つからなければ、接続 '{name}' を削除します。"
+            ),
+        ));
+    }
+    // 消すのは 1 件ずつ試すので、段階には包まない。
+    remove_gone(draft, |provider| confirmed.contains(provider));
+    // 残っている接続のうち、まだ見つからないものだけを「前回欠けた」として覚える。
+    let remaining: BTreeSet<&str> = draft
+        .record
+        .connections
+        .values()
+        .map(|entry| entry.provider.as_str())
+        .collect();
+    draft.record.missing_providers = absent
+        .iter()
+        .filter(|provider| remaining.contains(provider.as_str()))
+        .cloned()
+        .collect();
+}
+
+/// 未対応の adapter の理由。件数と名前の長さを抑える (Child が送る値なので)。
+fn note_unknown(draft: &mut Draft, unknown: BTreeSet<String>) {
+    let total = unknown.len();
+    let shown = if total > MAX_UNKNOWN_NOTES {
+        MAX_UNKNOWN_NOTES - 1
+    } else {
+        total
+    };
+    for adapter in unknown.iter().take(shown) {
+        let adapter = clipped(adapter);
+        draft.notes.push(Note::new(
+            NoteKind::UnknownAdapter,
+            adapter.clone(),
+            format!("adapter '{adapter}' は未対応のため、接続を作りません。"),
+        ));
+    }
+    if total > shown {
+        draft.notes.push(Note::new(
+            NoteKind::UnknownAdapter,
+            None::<String>,
+            format!("ほかに未対応の adapter が {} 件あります。", total - shown),
+        ));
+    }
+}
+
+/// 「作り直す」。手で消した扱いをすべて外してから、作るだけの `reconcile` をする (何も消さない)。
+/// 保存済みの hello は一時的に欠けた adapter を含むかもしれないので、消す側は次の実際の hello に任せる。
 /// Child は再接続しないので、`children.json` に保存済みの adapters と workspace_roots を渡す。
 pub fn recreate(
     config: &ConfigV2,
@@ -374,12 +531,13 @@ pub fn recreate(
     workspace_roots: &[String],
     record: &AutoRecord,
 ) -> Plan {
-    let mut plan = reconcile(
+    let mut plan = reconcile_with(
         config,
         child,
         adapters,
         workspace_roots,
         &record.forgiven(config),
+        Absence::Ignore,
     );
     plan.record_changed = plan.record != *record;
     plan
@@ -398,7 +556,14 @@ pub fn purge(config: &ConfigV2, record: &AutoRecord) -> Plan {
         config.connections.contains_key(name)
     });
     remove_gone(&mut draft, |_| true);
-    draft.stage("place の削除", remove_place);
+    draft.record.missing_providers.clear();
+    let place_name = draft
+        .record
+        .place
+        .as_ref()
+        .map(|place| place.name.clone())
+        .unwrap_or_default();
+    draft.stage("place の削除", place_name, remove_place);
     draft.finish(config, record)
 }
 

@@ -12,21 +12,21 @@ use tokio::{net::TcpStream, sync::oneshot, time::timeout};
 use tokio_rustls::TlsConnector;
 use tokio_tungstenite::{WebSocketStream, tungstenite::Message};
 
-type Socket = WebSocketStream<tokio_rustls::client::TlsStream<TcpStream>>;
-const WAIT: Duration = Duration::from_secs(5);
+pub(crate) type Socket = WebSocketStream<tokio_rustls::client::TlsStream<TcpStream>>;
+pub(crate) const WAIT: Duration = Duration::from_secs(5);
 
-struct TestHost {
-    home: tempfile::TempDir,
-    state: Arc<AppState>,
-    port: u16,
+pub(crate) struct TestHost {
+    pub(crate) home: tempfile::TempDir,
+    pub(crate) state: Arc<AppState>,
+    pub(crate) port: u16,
     stop: oneshot::Sender<()>,
     task: tokio::task::JoinHandle<anyhow::Result<()>>,
 }
 impl TestHost {
-    async fn start(initial: Option<Value>) -> Self {
+    pub(crate) async fn start(initial: Option<Value>) -> Self {
         Self::start_with(initial, ConfigV2::default()).await
     }
-    async fn start_with(initial: Option<Value>, config: ConfigV2) -> Self {
+    pub(crate) async fn start_with(initial: Option<Value>, config: ConfigV2) -> Self {
         let home = tempfile::tempdir().unwrap();
         if let Some(initial) = initial {
             std::fs::write(
@@ -65,7 +65,10 @@ impl TestHost {
             task,
         }
     }
-    async fn connect(&self, identity: Option<&rcgen::CertifiedKey<rcgen::KeyPair>>) -> Socket {
+    pub(crate) async fn connect(
+        &self,
+        identity: Option<&rcgen::CertifiedKey<rcgen::KeyPair>>,
+    ) -> Socket {
         let certs = CertificateDer::pem_file_iter(self.home.path().join("host-cert.pem"))
             .unwrap()
             .collect::<Result<Vec<_>, _>>()
@@ -115,7 +118,7 @@ impl TestHost {
         .unwrap()
         .0
     }
-    fn registry(&self) -> Arc<kotoyose_server::child_registry::ChildRegistry> {
+    pub(crate) fn registry(&self) -> Arc<kotoyose_server::child_registry::ChildRegistry> {
         self.state
             .child_registry
             .read()
@@ -124,19 +127,19 @@ impl TestHost {
             .unwrap()
             .clone()
     }
-    async fn finish(self) {
+    pub(crate) async fn finish(self) {
         self.stop.send(()).unwrap();
         timeout(WAIT, self.task).await.unwrap().unwrap().unwrap();
         assert!(self.state.child_hub.names().is_empty());
     }
 }
-fn identity() -> rcgen::CertifiedKey<rcgen::KeyPair> {
+pub(crate) fn identity() -> rcgen::CertifiedKey<rcgen::KeyPair> {
     rcgen::generate_simple_self_signed(vec!["child".into()]).unwrap()
 }
-fn record(identity: &rcgen::CertifiedKey<rcgen::KeyPair>, revoked: bool) -> Value {
+pub(crate) fn record(identity: &rcgen::CertifiedKey<rcgen::KeyPair>, revoked: bool) -> Value {
     json!({"name":"win","fingerprint":hex::encode(Sha256::digest(identity.cert.der())),"cert_pem":identity.cert.pem(),"generation":7,"revoked":revoked,"last_heartbeat":null,"custom_field":"preserved"})
 }
-async fn send(ws: &mut Socket, stream: u64, kind: &str, payload: Value) {
+pub(crate) async fn send(ws: &mut Socket, stream: u64, kind: &str, payload: Value) {
     let bytes = encode_frame(stream, kind, &payload).unwrap();
     let text = std::str::from_utf8(&bytes[4..]).unwrap().to_owned();
     timeout(WAIT, ws.send(Message::Text(text.into())))
@@ -144,7 +147,7 @@ async fn send(ws: &mut Socket, stream: u64, kind: &str, payload: Value) {
         .unwrap()
         .unwrap();
 }
-async fn recv(ws: &mut Socket) -> Frame {
+pub(crate) async fn recv(ws: &mut Socket) -> Frame {
     let message = timeout(WAIT, ws.next()).await.unwrap().unwrap().unwrap();
     let Message::Text(text) = message else {
         panic!("expected text frame");
@@ -153,7 +156,7 @@ async fn recv(ws: &mut Socket) -> Frame {
     bytes.extend_from_slice(text.as_bytes());
     decode_frame(&bytes).unwrap()
 }
-async fn hello(ws: &mut Socket) -> Frame {
+pub(crate) async fn hello(ws: &mut Socket) -> Frame {
     send(
         ws,
         0,
@@ -162,6 +165,25 @@ async fn hello(ws: &mut Socket) -> Frame {
     )
     .await;
     recv(ws).await
+}
+
+/// 任意の hello を送って、最初の応答を返す。
+pub(crate) async fn hello_raw(ws: &mut Socket, payload: Value) -> Frame {
+    send(ws, 0, "hello", payload).await;
+    recv(ws).await
+}
+/// adapters・workspace_roots・features を指定した hello。
+pub(crate) async fn hello_with(
+    ws: &mut Socket,
+    adapters: &[&str],
+    roots: &[&str],
+    features: &[&str],
+) -> Frame {
+    hello_raw(
+        ws,
+        json!({"protocol":2,"version":"1.5.1","features":features,"adapters":adapters,"mcp":[],"workspace_policy":{"workspace_roots":roots}}),
+    )
+    .await
 }
 
 #[tokio::test]

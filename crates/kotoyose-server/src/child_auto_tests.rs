@@ -38,6 +38,12 @@ fn run(config: &ConfigV2, adapters: &[&str], roots: &[&str], record: &AutoRecord
     )
 }
 
+/// adapter が欠けた hello を 2 回続けた結果 (2 回目の計画)。1 回では消さない。
+fn run_gone(config: &ConfigV2, adapters: &[&str], roots: &[&str], record: &AutoRecord) -> Plan {
+    let first = run(config, adapters, roots, record);
+    run(&first.config, adapters, roots, &first.record)
+}
+
 /// 計画を適用した設定と記録 (呼び出し側が commit_config と保存でやること)。
 fn applied(plan: &Plan) -> (ConfigV2, AutoRecord) {
     plan.config.validate().expect("planned config is valid");
@@ -283,7 +289,7 @@ fn pins_the_new_connection_into_explicit_model_connections() {
     let mut next = next;
     next.models.get_mut("claude/sonnet").unwrap().connections = vec!["claude-child-win".into()];
     next.models.get_mut("anthropic/haiku").unwrap().connections = vec!["claude-child-win".into()];
-    let plan = run(&next, &[], &[], &record);
+    let plan = run_gone(&next, &[], &[], &record);
     plan.config.validate().unwrap();
     assert!(!plan.config.connections.contains_key("claude-child-win"));
     assert!(!plan.config.models.contains_key("claude/sonnet"));
@@ -307,7 +313,7 @@ fn removal_drops_the_connection_from_pins_that_stay_non_empty() {
         &[],
     );
     assert_eq!(next.models["claude/sonnet"].connections.len(), 2);
-    let plan = run(&next, &[], &[], &record);
+    let plan = run_gone(&next, &[], &[], &record);
     assert_eq!(
         plan.config.models["claude/sonnet"].connections,
         ["claude-local"]
@@ -339,7 +345,7 @@ models:
 #[test]
 fn removes_an_unreferenced_unedited_connection_when_the_adapter_is_gone() {
     let (next, record) = created("", &["claude", "codex.app-server"], &[]);
-    let plan = run(&next, &["codex"], &[], &record);
+    let plan = run_gone(&next, &["codex"], &[], &record);
     plan.config.validate().unwrap();
     assert_eq!(win_connections(&plan.config), ["codex-child-win"]);
     assert_eq!(
@@ -359,7 +365,7 @@ fn keeps_an_edited_connection_and_says_why() {
         .get_mut("claude-child-win")
         .unwrap()
         .show_quota = false;
-    let plan = run(&next, &[], &[], &record);
+    let plan = run_gone(&next, &[], &[], &record);
     assert!(plan.config.connections.contains_key("claude-child-win"));
     assert_eq!(kinds(&plan), [NoteKind::KeptEdited, NoteKind::PlaceNoRoots]);
     // 記録は残るので、あとで編集を戻せば次の機会に消せる。
@@ -385,7 +391,7 @@ fn keeps_connections_referenced_by_aliases_and_combos() {
         .unwrap(),
     );
     next.validate().unwrap();
-    let plan = run(&next, &[], &[], &record);
+    let plan = run_gone(&next, &[], &[], &record);
     plan.config.validate().unwrap();
     assert!(plan.config.connections.contains_key("claude-child-win"));
     assert!(plan.config.connections.contains_key("codex-child-win"));
@@ -414,7 +420,7 @@ fn keeps_a_connection_that_a_compose_alias_needs() {
     next.materialize().unwrap();
     next.validate().unwrap();
     assert_eq!(next.aliases["agent"].connection, "claude-child-win");
-    let plan = run(&next, &["codex"], &["/home/me/work"], &record);
+    let plan = run_gone(&next, &["codex"], &["/home/me/work"], &record);
     plan.config.validate().unwrap();
     assert!(plan.config.connections.contains_key("claude-child-win"));
     assert!(
@@ -435,7 +441,7 @@ fn keeps_a_connection_that_a_compose_alias_needs() {
         )
         .unwrap(),
     );
-    let plan = run(&next, &["codex"], &["/home/me/work"], &record);
+    let plan = run_gone(&next, &["codex"], &["/home/me/work"], &record);
     plan.config.validate().unwrap();
     assert!(!plan.config.connections.contains_key("claude-child-win"));
     assert!(plan.config.connections.contains_key("claude-hand-win"));
@@ -575,7 +581,7 @@ fn place_is_skipped_without_usable_roots_and_after_a_manual_delete() {
 #[test]
 fn the_place_stays_when_adapters_are_gone() {
     let (next, record) = created("", &["claude"], &["/home/me/work"]);
-    let plan = run(&next, &[], &["/home/me/work"], &record);
+    let plan = run_gone(&next, &[], &["/home/me/work"], &record);
     assert!(plan.config.places.contains_key("win"));
     assert!(plan.record.place.is_some());
     assert!(!plan.config.connections.contains_key("claude-child-win"));
@@ -646,6 +652,36 @@ fn a_change_that_fails_validation_is_dropped() {
     assert!(kinds(&plan).contains(&NoteKind::Rejected));
     assert_eq!(plan.config, broken);
     assert!(plan.is_unchanged());
+}
+
+#[test]
+fn every_rejection_names_its_subject() {
+    // 段階 (place の作成) で落ちたものも、削除で落ちたものも、subject を持つ。
+    let mut broken = config("");
+    broken.places.insert(
+        "wsl-bad".into(),
+        Place {
+            on: Machine::Child("wsl".into()),
+            isolation: Isolation::Local,
+            cwd: Some("/elsewhere".into()),
+            roots: vec!["/work".into()],
+            description: None,
+        },
+    );
+    let plan = run(
+        &broken,
+        &["claude"],
+        &["/home/me/work"],
+        &AutoRecord::default(),
+    );
+    let subjects: Vec<_> = plan
+        .notes
+        .iter()
+        .filter(|n| n.kind == NoteKind::Rejected)
+        .map(|n| n.subject.as_deref())
+        .collect();
+    // 接続の作成 (provider ごと) と place の作成の両方が、対象の名前つきで残る。
+    assert_eq!(subjects, [Some("claude"), Some("win")]);
 }
 
 #[test]
@@ -891,7 +927,7 @@ fn records_keep_the_normalized_provider_while_connections_use_declaration_ids() 
     assert!(!plan.config.connections.contains_key("agy-child-win"));
     // adapter が消えれば、宣言 id で書いた接続も記録の正規化名で照合して消せる。
     let (next, record) = created("", &REAL_ADAPTERS, &[]);
-    let plan = run(&next, &["claude"], &[], &record);
+    let plan = run_gone(&next, &["claude"], &[], &record);
     assert_eq!(win_connections(&plan.config), ["claude-child-win"]);
 }
 
@@ -991,8 +1027,10 @@ fn a_removal_that_fails_validation_is_kept_without_losing_other_changes() {
     next.connections.remove("claude-local");
     next.connections.remove("claude-child-wsl");
     next.validate().unwrap();
-    // claude と codex が消え、grok が増える。
-    let plan = run(&next, &["grok-build"], &[], &record);
+    // claude と codex が消え、grok が増える (欠けは 2 回目の hello で消す)。
+    let first = run(&next, &["grok-build"], &[], &record);
+    assert!(kinds(&first).contains(&NoteKind::Created));
+    let plan = run(&first.config, &["grok-build"], &[], &first.record);
     plan.config.validate().unwrap();
     assert!(plan.config.connections.contains_key("claude-child-win"));
     assert!(!plan.config.connections.contains_key("codex-child-win"));
@@ -1004,7 +1042,6 @@ fn a_removal_that_fails_validation_is_kept_without_losing_other_changes() {
         .map(|n| n.subject.as_deref())
         .collect();
     assert_eq!(rejected, [Some("claude-child-win")]);
-    assert!(kinds(&plan).contains(&NoteKind::Created));
     assert!(kinds(&plan).contains(&NoteKind::Removed));
     // 残した接続の記録は消さない。
     assert!(plan.record.connections.contains_key("claude-child-win"));
@@ -1069,7 +1106,7 @@ fn the_compose_protection_repeats_until_every_alias_is_covered() {
             ("agent-codex", "codex/gpt-5"),
         ],
     );
-    let plan = run(&next, &[], &["/home/me/work"], &record);
+    let plan = run_gone(&next, &[], &["/home/me/work"], &record);
     plan.config.validate().unwrap();
     assert_eq!(
         win_connections(&plan.config),
@@ -1146,6 +1183,11 @@ fn the_hash_only_covers_managed_fields() {
             "env": {},
         }))
     );
+    // 16 進のリテラル (別実装で求めた値)。正規化 JSON の作り方が変わると、既存の記録がすべて「編集済み」になる。
+    assert_eq!(
+        connection_digest(&connection),
+        "519dad523d71b1a8f0401b768a68fef04226b0f05077d8f61130265060fbda68"
+    );
     // 認証ディレクトリを足すのも手での編集。
     let mut edited = connection.clone();
     edited.auth = AuthConfig::Subscription {
@@ -1170,5 +1212,270 @@ fn the_hash_only_covers_managed_fields() {
             "roots": ["/work"],
             "description": null,
         }))
+    );
+    assert_eq!(
+        place_digest(&place),
+        "5337fc978f79f1f6ac9fe8196fe031ae60d44dd51f90f9e8ccb859bb83661c34"
+    );
+}
+
+// 一時的な欠落の猶予 (続けて 2 回の hello で欠けたときだけ消す)
+
+/// 1 回の hello を適用して、次の設定と記録を返す。
+fn step(config: &ConfigV2, adapters: &[&str], record: &AutoRecord) -> (ConfigV2, AutoRecord, Plan) {
+    let plan = run(config, adapters, &[], record);
+    (plan.config.clone(), plan.record.clone(), plan)
+}
+
+#[test]
+fn one_missing_hello_keeps_the_connection_and_says_it_is_pending() {
+    let (config, record) = created("", &["claude", "agy-cli"], &[]);
+    let (config, record, plan) = step(&config, &["agy-cli"], &record);
+    assert!(config.connections.contains_key("claude-child-win"));
+    assert!(record.connections.contains_key("claude-child-win"));
+    assert_eq!(
+        record.missing_providers,
+        BTreeSet::from(["claude".to_owned()])
+    );
+    let pending: Vec<_> = plan
+        .notes
+        .iter()
+        .filter(|n| n.kind == NoteKind::RemovalPending)
+        .map(|n| n.subject.as_deref())
+        .collect();
+    assert_eq!(pending, [Some("claude-child-win")]);
+    assert!(!kinds(&plan).contains(&NoteKind::Removed));
+    assert!(plan.record_changed && !plan.config_changed);
+}
+
+#[test]
+fn two_missing_hellos_in_a_row_remove_it() {
+    let (config, record) = created("", &["claude", "agy-cli"], &[]);
+    let (config, record, _) = step(&config, &["agy-cli"], &record);
+    let (config, record, plan) = step(&config, &["agy-cli"], &record);
+    assert!(!config.connections.contains_key("claude-child-win"));
+    assert!(config.connections.contains_key("agy-child-win"));
+    assert!(kinds(&plan).contains(&NoteKind::Removed));
+    assert!(!kinds(&plan).contains(&NoteKind::RemovalPending));
+    assert!(!record.connections.contains_key("claude-child-win"));
+    // 消したので、欠けの記録も残さない。
+    assert!(record.missing_providers.is_empty());
+}
+
+#[test]
+fn a_missing_hello_followed_by_a_return_keeps_it_and_clears_the_mark() {
+    let (config, record) = created("", &["claude", "agy-cli"], &[]);
+    let (config, record, _) = step(&config, &["agy-cli"], &record);
+    assert!(!record.missing_providers.is_empty());
+    let (config, record, plan) = step(&config, &["claude", "agy-cli"], &record);
+    assert!(record.missing_providers.is_empty());
+    assert!(config.connections.contains_key("claude-child-win"));
+    assert!(!kinds(&plan).contains(&NoteKind::RemovalPending));
+    // 欠けが続けて起きたのではないので、もう 1 回欠けても 1 回目として数える。
+    let (config, record, _) = step(&config, &["agy-cli"], &record);
+    assert!(config.connections.contains_key("claude-child-win"));
+    assert!(record.missing_providers.contains("claude"));
+}
+
+#[test]
+fn an_empty_adapter_list_follows_the_same_rule() {
+    let (config, record) = created("", &["claude", "agy-cli"], &[]);
+    let (config, record, _) = step(&config, &[], &record);
+    assert_eq!(
+        win_connections(&config),
+        ["agy-child-win", "claude-child-win"]
+    );
+    assert_eq!(record.missing_providers.len(), 2);
+    let (config, record, _) = step(&config, &[], &record);
+    assert!(win_connections(&config).is_empty());
+    assert!(record.connections.is_empty() && record.missing_providers.is_empty());
+}
+
+#[test]
+fn a_hello_without_the_key_neither_counts_nor_clears() {
+    let (config, record) = created("", &["claude"], &[]);
+    // キー無しだけでは、何度来ても欠けに数えない。
+    let mut config = config;
+    let mut record = record;
+    for _ in 0..3 {
+        let plan = reconcile(&config, "win", Adapters::NotReported, &[], &record);
+        assert!(plan.is_unchanged());
+        (config, record) = (plan.config, plan.record);
+    }
+    assert!(record.missing_providers.is_empty());
+    // 1 回欠けた後のキー無しは、2 回目として数えない (消えない)。印も動かさない。
+    let (config, record, _) = step(&config, &[], &record);
+    let plan = reconcile(&config, "win", Adapters::NotReported, &[], &record);
+    assert!(plan.is_unchanged());
+    assert!(plan.config.connections.contains_key("claude-child-win"));
+    assert!(plan.record.missing_providers.contains("claude"));
+}
+
+#[test]
+fn a_connection_that_stays_because_it_was_edited_keeps_its_mark() {
+    let (mut config, record) = created("", &["claude"], &[]);
+    config
+        .connections
+        .get_mut("claude-child-win")
+        .unwrap()
+        .show_quota = false;
+    let (config, record, _) = step(&config, &[], &record);
+    let (config, record, plan) = step(&config, &[], &record);
+    assert!(config.connections.contains_key("claude-child-win"));
+    assert!(kinds(&plan).contains(&NoteKind::KeptEdited));
+    // 残った接続は、次の hello でも (編集が戻れば) すぐ片付けられるよう印を持ち続ける。
+    assert!(record.missing_providers.contains("claude"));
+}
+
+#[test]
+fn recreate_and_resync_never_remove_and_still_create() {
+    let (config, record) = created("", &["claude", "agy-cli"], &[]);
+    let adapters = strings(&["agy-cli"]);
+    // 最後の hello で一時的に欠けていた claude の接続は、「作り直す」でも消さない。
+    let plan = recreate(&config, "win", Adapters::Reported(&adapters), &[], &record);
+    assert!(plan.config.connections.contains_key("claude-child-win"));
+    assert!(!kinds(&plan).contains(&NoteKind::Removed));
+    assert!(plan.is_unchanged());
+    let plan = resync(&config, "win", Adapters::Reported(&adapters), &[], &record);
+    assert!(plan.config.connections.contains_key("claude-child-win"));
+    assert!(plan.is_unchanged());
+    // 作る方は reconcile と同じ。
+    let more = strings(&["claude", "agy-cli", "grok-build"]);
+    for plan in [
+        resync(&config, "win", Adapters::Reported(&more), &[], &record),
+        recreate(&config, "win", Adapters::Reported(&more), &[], &record),
+    ] {
+        assert!(plan.config.connections.contains_key("grok-child-win"));
+    }
+}
+
+#[test]
+fn a_provider_marked_missing_that_is_back_in_the_saved_hello_loses_its_mark() {
+    // 1 回欠けて印 → 設定 off の間に戻った hello (保存だけ) → on に戻して再同期。
+    let (config, record) = created("", &["claude", "agy-cli"], &[]);
+    let (config, record, _) = step(&config, &["agy-cli"], &record);
+    assert!(record.missing_providers.contains("claude"));
+    let back = strings(&["claude", "agy-cli"]);
+    let plan = resync(&config, "win", Adapters::Reported(&back), &[], &record);
+    assert!(plan.record.missing_providers.is_empty());
+    assert!(plan.record_changed && !plan.config_changed);
+    // 次に 1 回欠けても、1 回目として数えるので消えない。
+    let (config, record, _) = step(&plan.config, &["agy-cli"], &plan.record);
+    assert!(config.connections.contains_key("claude-child-win"));
+    assert!(record.missing_providers.contains("claude"));
+
+    // 「作り直す」でも同じ。まだ欠けている provider の印は動かさない。
+    let (config, record) = created("", &["claude", "agy-cli"], &[]);
+    let (config, record, _) = step(&config, &["agy-cli"], &record);
+    let gone = strings(&["agy-cli"]);
+    let plan = recreate(&config, "win", Adapters::Reported(&gone), &[], &record);
+    assert!(plan.record.missing_providers.contains("claude"));
+    let plan = recreate(&config, "win", Adapters::Reported(&back), &[], &record);
+    assert!(plan.record.missing_providers.is_empty());
+}
+
+fn with_flat_alias(config: &mut ConfigV2, name: &str, connection: &str) {
+    config.aliases.insert(
+        name.into(),
+        serde_yaml_ng::from_str(&format!(
+            "{{connection: {connection}, model: gpt-5, place: 'child:win'}}"
+        ))
+        .unwrap(),
+    );
+}
+
+#[test]
+fn the_pending_note_is_only_for_connections_that_will_really_be_removed() {
+    let (mut config, record) = created("", &["claude", "codex", "agy-cli"], &[]);
+    // claude は手で編集、codex は alias が参照。agy だけが 2 回目に消える。
+    config
+        .connections
+        .get_mut("claude-child-win")
+        .unwrap()
+        .show_quota = false;
+    with_flat_alias(&mut config, "uses-codex", "codex-child-win");
+    config.validate().unwrap();
+    let (config, record, plan) = step(&config, &[], &record);
+    let pending: Vec<_> = plan
+        .notes
+        .iter()
+        .filter(|n| n.kind == NoteKind::RemovalPending)
+        .map(|n| n.subject.as_deref().unwrap())
+        .collect();
+    assert_eq!(pending, ["agy-child-win"]);
+    // 印は 3 つとも付く (2 回目に、残す理由を出すため)。
+    assert_eq!(record.missing_providers.len(), 3);
+    // 2 回目: agy は消え、残す 2 つは残す理由が出る。予告は出ない。
+    let (config, _, plan) = step(&config, &[], &record);
+    assert!(!config.connections.contains_key("agy-child-win"));
+    assert!(kinds(&plan).contains(&NoteKind::KeptEdited));
+    assert!(kinds(&plan).contains(&NoteKind::KeptReferenced));
+    assert!(!kinds(&plan).contains(&NoteKind::RemovalPending));
+}
+
+#[test]
+fn purge_clears_the_mark() {
+    let (config, record) = created("", &["claude"], &[]);
+    let (config, record, _) = step(&config, &[], &record);
+    let plan = purge(&config, &record);
+    assert!(plan.record.missing_providers.is_empty());
+    assert!(!plan.config.connections.contains_key("claude-child-win"));
+}
+
+#[test]
+fn old_records_without_the_mark_still_load_and_the_mark_round_trips() {
+    let record: AutoRecord = serde_json::from_str(
+        r#"{"connections":{"claude-child-win":{"provider":"claude","hash":"h"}}}"#,
+    )
+    .unwrap();
+    assert!(record.missing_providers.is_empty());
+    let mut marked = record.clone();
+    marked.missing_providers.insert("claude".into());
+    let json = serde_json::to_value(&marked).unwrap();
+    assert_eq!(json["missing_providers"], serde_json::json!(["claude"]));
+    assert_eq!(serde_json::from_value::<AutoRecord>(json).unwrap(), marked);
+    // 空なら書かない (古い記録と同じ形)。
+    assert!(
+        serde_json::to_value(&record)
+            .unwrap()
+            .get("missing_providers")
+            .is_none()
+    );
+}
+
+#[test]
+fn unknown_adapter_notes_are_capped_and_their_names_clipped() {
+    let many: Vec<String> = (0..40).map(|n| format!("mystery-{n:02}")).collect();
+    let refs: Vec<&str> = many.iter().map(String::as_str).collect();
+    let plan = run(&config(""), &refs, &[], &AutoRecord::default());
+    let unknown: Vec<_> = plan
+        .notes
+        .iter()
+        .filter(|n| n.kind == NoteKind::UnknownAdapter)
+        .collect();
+    assert_eq!(unknown.len(), 16);
+    assert!(
+        unknown[15].message.contains("25 件"),
+        "{}",
+        unknown[15].message
+    );
+    assert_eq!(unknown[15].subject, None);
+
+    let long = "x".repeat(500);
+    let plan = run(&config(""), &[long.as_str()], &[], &AutoRecord::default());
+    let note = plan
+        .notes
+        .iter()
+        .find(|n| n.kind == NoteKind::UnknownAdapter)
+        .unwrap();
+    assert_eq!(note.subject.as_ref().unwrap().chars().count(), 65);
+    assert!(note.message.chars().count() < 120);
+    // 日本語など複数バイトの名前でも、文字の途中で切らない。
+    let wide = "あ".repeat(100);
+    let plan = run(&config(""), &[wide.as_str()], &[], &AutoRecord::default());
+    assert!(
+        plan.notes
+            .iter()
+            .any(|n| n.subject.as_deref().is_some_and(|s| s.starts_with("あ")))
     );
 }

@@ -320,6 +320,8 @@ async fn connection(
     {
         crate::cli_listing::child_connected(&state, &name);
     }
+    // adapter から接続と place を自動で作る (裏で実行する。mTLS のループは止めない)。
+    crate::child_auto_apply::spawn_hello(&state, &name, &registration.id, &first.payload);
     let update_platform = match first.payload.get("platform") {
         None => "windows-x64",
         Some(value) => value.as_str().unwrap_or(""),
