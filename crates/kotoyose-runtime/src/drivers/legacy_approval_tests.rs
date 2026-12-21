@@ -25,6 +25,7 @@ fn request(approval: TurnApproval, approvals: Option<Arc<TurnApprovals>>) -> Tur
         claude_disallowed_tools: Vec::new(),
         claude_config_dir: None,
         session_restarted: Default::default(),
+        oneshot: None,
     }
 }
 

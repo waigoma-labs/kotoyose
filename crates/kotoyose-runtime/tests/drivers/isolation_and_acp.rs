@@ -544,3 +544,54 @@ async fn host_listing_with_an_override_without_acp_uses_the_whole_command_as_the
     let models = dispatcher.list_cli_models(&connection, &[]).await.unwrap();
     assert_eq!(models[0].id, "composer-2.5");
 }
+
+/// 本物の `run_oneshot` は、同じ会話キーにキャッシュがあっても再開せず (`session/new`)、
+/// `Done` が返す session id でキャッシュを書き換えない。
+#[tokio::test]
+async fn run_oneshot_does_not_read_or_write_the_session_cache() {
+    let dir = tempfile::tempdir().unwrap();
+    let binary = script(
+        dir.path(),
+        r#"
+v=read();reply(v,{'protocolVersion':1})
+v=read()
+assert v['method']=='session/new', v
+reply(v,{'sessionId':'fresh-session','models':{'currentModelId':'test-model','availableModels':[{'modelId':'test-model'}]}})
+v=read();reply(v,{'stopReason':'end_turn'})
+"#,
+    );
+    let mut dispatcher = RuntimeDispatcher::default();
+    dispatcher.acp_commands.insert("fake".into(), vec![binary]);
+    let connection = kotoyose_domain::Connection {
+        driver: kotoyose_domain::Driver::Acp,
+        auth: AuthConfig::Subscription {
+            config_dir: None,
+            home: None,
+        },
+        on: kotoyose_domain::Placement::Local,
+        provider: Some("fake".into()),
+        data_policy: Default::default(),
+        show_quota: true,
+        env: Default::default(),
+    };
+    let mut req = request();
+    req.oneshot = Some(kotoyose_runtime::OneShotControl);
+    dispatcher
+        .sessions
+        .insert(req.conversation_key.clone(), "stale".into());
+    success(
+        &collect(
+            dispatcher
+                .run_oneshot(&connection, req.clone(), &[])
+                .await
+                .unwrap(),
+            None,
+        )
+        .await,
+        Some("fresh-session"),
+    );
+    assert_eq!(
+        dispatcher.sessions.get(&req.conversation_key).as_deref(),
+        Some("stale")
+    );
+}

@@ -36,6 +36,7 @@ pub fn request() -> TurnRequest {
         claude_disallowed_tools: Vec::new(),
         claude_config_dir: None,
         session_restarted: Default::default(),
+        oneshot: None,
     }
 }
 pub fn approvals(req: &mut TurnRequest) -> Arc<ApprovalRegistry> {

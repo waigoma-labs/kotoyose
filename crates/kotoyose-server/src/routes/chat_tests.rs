@@ -235,6 +235,7 @@ printf '%s' "$CLAUDE_CONFIG_DIR" > "$CLAUDE_CONFIG_DIR/observed"
         claude_disallowed_tools: Vec::new(),
         claude_config_dir: None,
         session_restarted: Default::default(),
+        oneshot: None,
     };
     let driver = ClaudeDriver {
         binary,

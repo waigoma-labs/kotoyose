@@ -480,6 +480,7 @@ pub(super) fn resolve_turn_with(
                 .unwrap_or_default(),
             claude_config_dir: None,
             session_restarted: Default::default(),
+            oneshot: None,
         },
     ))
 }

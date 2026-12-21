@@ -30,8 +30,8 @@ pub use error::RuntimeError;
 pub use kotoyose_domain::{ApprovalDecision, TurnEvent};
 pub use rate_limits::{RateLimitSink, RateLimitSnapshot, RateLimitWindow};
 pub use types::{
-    AgentDriver, RuntimeDispatcher, SessionRestarted, SessionStateCache, TurnReference,
-    TurnRequest, TurnStream,
+    AgentDriver, OneShotControl, RuntimeDispatcher, SessionRestarted, SessionStateCache,
+    TurnReference, TurnRequest, TurnStream,
 };
 
 pub mod handoff_file;

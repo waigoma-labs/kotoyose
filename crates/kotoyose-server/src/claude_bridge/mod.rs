@@ -1,7 +1,7 @@
 //! Claude Code を、Host の変換口 (`/v1/bridge/anthropic`) 経由で別の接続へ向ける。
 mod caller;
 mod grants;
-mod keys;
+pub(crate) mod keys;
 mod launch;
 mod route;
 mod sse;

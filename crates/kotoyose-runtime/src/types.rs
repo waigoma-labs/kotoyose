@@ -21,6 +21,13 @@ pub type TurnReference = Arc<std::sync::OnceLock<String>>;
 /// 再開できずにセッションを作り直したかの印。driver が書き、呼び出し側が turn の記録に残す。
 pub type SessionRestarted = Arc<std::sync::atomic::AtomicBool>;
 
+/// Host から 1 回だけモデルを呼ぶ実行 (`RuntimeDispatcher::run_oneshot`) の印。
+/// 1 回呼び出しは常に道具ゼロで、セッションを残さず、作業フォルダの文書も読ませない。
+/// claude driver は `--tools ""`・`--disable-slash-commands`・`--no-session-persistence` を渡し、
+/// `--add-dir` と `CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD` を付けない。道具ありの 1 回呼び出しは作れない。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct OneShotControl;
+
 /// 解決済みの turn 入力。秘密は Debug やイベントに出力しない。
 #[derive(Clone)]
 pub struct TurnRequest {
@@ -56,6 +63,9 @@ pub struct TurnRequest {
     pub claude_config_dir: Option<std::path::PathBuf>,
     /// 保存済みセッションの再開に失敗して、再開なしでやり直した turn で立つ (claude driver が書く)。
     pub session_restarted: SessionRestarted,
+    /// 1 回呼び出しのときだけ Some。claude driver はセッションを保存せず (`--no-session-persistence`)、
+    /// 道具と作業フォルダの文書を出さない。通常の turn は None で、引数は変わらない。
+    pub oneshot: Option<OneShotControl>,
 }
 /// 破棄すると実行中の turn を取り消すイベント列。
 pub type TurnStream = Pin<Box<dyn Stream<Item = TurnEvent> + Send>>;
@@ -139,6 +149,18 @@ impl RuntimeDispatcher {
         mut req: TurnRequest,
         declarations: &[ProviderDeclaration],
     ) -> Result<TurnStream, RuntimeError> {
+        let driver = self.build_driver(connection, &req, declarations)?;
+        req.isolated |= connection.on == kotoyose_domain::Placement::Isolated;
+        self.run_with_driver(driver.as_ref(), req).await
+    }
+
+    /// Host で動かす接続の driver を選ぶ。child など Host 外の接続は断る。
+    fn build_driver(
+        &self,
+        connection: &Connection,
+        req: &TurnRequest,
+        declarations: &[ProviderDeclaration],
+    ) -> Result<Box<dyn AgentDriver>, RuntimeError> {
         if !matches!(
             connection.on,
             kotoyose_domain::Placement::Local | kotoyose_domain::Placement::Isolated
@@ -147,8 +169,7 @@ impl RuntimeDispatcher {
                 "non-local placement requires an external executor".into(),
             ));
         }
-        req.isolated |= connection.on == kotoyose_domain::Placement::Isolated;
-        let driver: Box<dyn AgentDriver> = match connection.driver {
+        Ok(match connection.driver {
             Driver::Openai => Box::new(OpenAiDriver::new(connection.auth.clone())),
             Driver::Claude => Box::new(
                 ClaudeDriver::new(connection.auth.clone()).with_env(connection.env.clone()),
@@ -168,8 +189,31 @@ impl RuntimeDispatcher {
                 };
                 Box::new(AcpDriver::with_auth(command, connection.auth.clone()))
             }
-        };
-        self.run_with_driver(driver.as_ref(), req).await
+        })
+    }
+
+    /// Host から 1 回だけモデルを呼ぶ。`run_with_driver` を通らないので、会話キーのセッション
+    /// キャッシュを読まず書かない。常に新しいセッションで動く。
+    pub async fn run_oneshot(
+        &self,
+        connection: &Connection,
+        mut req: TurnRequest,
+        declarations: &[ProviderDeclaration],
+    ) -> Result<TurnStream, RuntimeError> {
+        check_oneshot(&req)?;
+        let driver = self.build_driver(connection, &req, declarations)?;
+        req.isolated |= connection.on == kotoyose_domain::Placement::Isolated;
+        driver.run_turn(req).await
+    }
+
+    /// 注入した driver で 1 回だけ動かす (試験用の差し替え口)。`run_oneshot` と同じ検査をし、
+    /// セッションのキャッシュを通さず `driver.run_turn` を直接呼ぶ。
+    pub async fn run_oneshot_with_driver(
+        driver: &dyn AgentDriver,
+        req: TurnRequest,
+    ) -> Result<TurnStream, RuntimeError> {
+        check_oneshot(&req)?;
+        driver.run_turn(req).await
     }
     /// ACP の Host 接続について、agent が報告する model と thought level を読む。
     /// 宣言の argv が `{model}` を含む agent のため、`model_hint` に起動できる model を渡す。
@@ -265,4 +309,19 @@ impl RuntimeDispatcher {
             }
         }))
     }
+}
+
+/// 1 回呼び出しの前提。制御があり、再開も分岐も指定していないこと。
+fn check_oneshot(req: &TurnRequest) -> Result<(), RuntimeError> {
+    if req.oneshot.is_none() {
+        return Err(RuntimeError::ProviderError(
+            "one-shot request needs its control".into(),
+        ));
+    }
+    if req.resume_session_id.is_some() || req.fork_from.is_some() {
+        return Err(RuntimeError::ProviderError(
+            "one-shot request cannot resume or fork a session".into(),
+        ));
+    }
+    Ok(())
 }

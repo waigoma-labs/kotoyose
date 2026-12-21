@@ -566,6 +566,7 @@ pub(super) async fn prepare_candidate(
         claude_disallowed_tools,
         claude_config_dir,
         session_restarted: Default::default(),
+        oneshot: None,
     };
     let (system, handoff) = if on_child {
         (system, handoff)

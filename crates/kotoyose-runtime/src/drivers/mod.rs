@@ -387,6 +387,9 @@ mod audit_tests {
 mod legacy_approval_tests;
 
 #[cfg(test)]
+mod oneshot_args_tests;
+
+#[cfg(test)]
 mod reserved_tool_tests;
 
 #[cfg(test)]

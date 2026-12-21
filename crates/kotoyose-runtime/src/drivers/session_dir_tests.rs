@@ -31,6 +31,7 @@ fn request(dir: Option<&std::path::Path>) -> TurnRequest {
         claude_disallowed_tools: Vec::new(),
         claude_config_dir: dir.map(Into::into),
         session_restarted: Default::default(),
+        oneshot: None,
     }
 }
 

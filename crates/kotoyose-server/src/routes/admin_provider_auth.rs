@@ -241,7 +241,7 @@ pub(super) async fn probe_key_list(
 
 // 実行用の認証値と出力マスク対象を同じスナップショットから解決する。
 // `keys` を持つ接続は、接続全体ではなく `key` で選んだ 1 本の値を返す。
-pub(super) async fn execution_secrets(
+pub(crate) async fn execution_secrets(
     state: &AppState,
     config: &kotoyose_domain::ConfigV2,
     connection: &kotoyose_domain::Connection,
@@ -303,28 +303,41 @@ pub(super) async fn execution_secrets(
     {
         output_secrets.push(value);
     }
+    output_secrets.extend(stored_secret_values(state).await?);
+    output_secrets.extend(ambient_secret_values());
+    Ok((resolved_secret, output_secrets))
+}
+
+/// Secret store の復号できる全値。出力に出さない対象 (`execution_secrets` と 1 回呼び出しが共通で使う)。
+pub(crate) async fn stored_secret_values(
+    state: &AppState,
+) -> Result<Vec<String>, crate::error::AppError> {
+    let mut values = Vec::new();
     if let Some(store) = state.secrets.read().await.as_ref() {
         for metadata in store.list_metadata_async().await? {
             if metadata.decryptable
                 && let Some(value) = store.get_async(&metadata.name).await.ok().flatten()
             {
-                output_secrets.push(value);
+                values.push(value);
             }
         }
     }
-    for key in [
+    Ok(values)
+}
+
+/// Host のプロセスの環境変数にある、既知の provider の鍵。
+fn ambient_secret_values() -> Vec<String> {
+    [
         "ANTHROPIC_API_KEY",
         "ANTHROPIC_AUTH_TOKEN",
         "CLAUDE_CODE_OAUTH_TOKEN",
         "OPENAI_API_KEY",
         "XAI_API_KEY",
         "GROK_API_KEY",
-    ] {
-        if let Ok(value) = std::env::var(key) {
-            output_secrets.push(value);
-        }
-    }
-    Ok((resolved_secret, output_secrets))
+    ]
+    .into_iter()
+    .filter_map(|key| std::env::var(key).ok())
+    .collect()
 }
 
 #[cfg(test)]
