@@ -310,3 +310,53 @@ test("commandRows keeps every running command and only the newest few finished o
   assert.deepEqual(commandRows(null), []);
   assert.deepEqual(commandRows({ commands: [null, {}, { command_id: 5 }] }), []);
 });
+
+test("decisionHistory groups the newest rows per child, three at most, in the order given", async () => {
+  const { decisionHistory, DECISIONS_PER_AGENT } = await import("./agents-model.js");
+  const row = (id, task_id, stage, decision, extra = {}) => ({ id, task_id, stage, decision, reason: "", tool_title: "Run ls", ...extra });
+  const map = decisionHistory({
+    decisions: [
+      row(9, "t1", "judge", "deny", { reason: "writes outside the repo" }),
+      row(8, "t1", "judge", "pass", { judge_decision: "unsure", reason: "cannot tell" }),
+      row(7, "t2", "user", "allow"),
+      row(6, "t1", "parent", "allow"),
+      row(5, "t1", "rule", "allow"),
+      row(4, null, "judge", "allow"),
+      row(3, "t1", "mystery", "allow"),
+    ],
+  });
+  assert.equal(DECISIONS_PER_AGENT, 3);
+  assert.deepEqual(map.get("t1").map((line) => line.text), [
+    "Judge: denied — writes outside the repo",
+    "Judge: unsure — cannot tell",
+    "Parent: allowed",
+  ]);
+  assert.deepEqual(map.get("t2").map((line) => line.text), ["You: allowed"]);
+  assert.equal(map.size, 2, "a row with no task or an unknown stage is dropped");
+  assert.equal(map.get("t1")[0].tool, "Run ls");
+});
+
+test("a judge answer that could not be applied says so instead of reading as a decision", async () => {
+  const { decisionHistory } = await import("./agents-model.js");
+  const map = decisionHistory({ decisions: [
+    { id: 1, task_id: "t1", stage: "judge", decision: "pass", judge_decision: "allow", reason: "limit" },
+    { id: 2, task_id: "t1", stage: "judge", decision: "pass", judge_decision: null, reason: "" },
+  ] });
+  assert.deepEqual(map.get("t1").map((line) => line.text), ["Judge: not applied — limit", "Judge: no decision"]);
+  assert.deepEqual(map.get("t1").map((line) => line.outcome), ["pass", "pass"]);
+});
+
+test("decisions are fetched when a child is there and changes, or every so often while one runs", async () => {
+  const { decisionsSignature, shouldFetchDecisions } = await import("./agents-model.js");
+  const running = { agents: [{ task_id: "t1", status: "running", approvals: [] }] };
+  const done = { agents: [{ task_id: "t1", status: "completed", approvals: [] }] };
+  assert.equal(decisionsSignature({ agents: [] }), "");
+  assert.equal(decisionsSignature({ agents: [{ task_id: "t1", status: "completed", delivered: true }] }), "");
+  assert.equal(shouldFetchDecisions({ agents: [] }, "", 0, 100_000, 9000), false, "no child: nothing to ask");
+  assert.equal(shouldFetchDecisions(running, "", 0, 0, 9000), true, "first time");
+  const seen = decisionsSignature(running);
+  assert.equal(shouldFetchDecisions(running, seen, 1000, 5000, 9000), false, "too soon");
+  assert.equal(shouldFetchDecisions(running, seen, 1000, 10_000, 9000), true, "a running child: again after the interval");
+  assert.equal(shouldFetchDecisions(done, decisionsSignature(done), 1000, 99_000, 9000), false, "finished and read: no more");
+  assert.equal(shouldFetchDecisions(done, seen, 1000, 1001, 9000), true, "its state changed");
+});

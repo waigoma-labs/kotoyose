@@ -504,6 +504,15 @@
   font-size: 12px;
   overflow-wrap: anywhere;
 }
+/* The last few approval decisions for a child (stage, result, reason). */
+.chat-agent-decisions {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.chat-agent-decision {
+  overflow-wrap: anywhere;
+}
 
 /* Inline agent-notification and wake-status dividers in the Chat timeline. */
 .chat-notice-divider .chat-handoff-label {

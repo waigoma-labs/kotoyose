@@ -1,10 +1,13 @@
 // ページ表示中に 3 秒ごとへ裏の子エージェント状態と自動起動ターンを同期する。
 
 import { api } from "../../core/api.js";
-import { wakeAction } from "./agents-model.js";
+import { decisionsSignature, shouldFetchDecisions, wakeAction } from "./agents-model.js";
 import { isLiveTurnStatus, turnStore } from "./turn-store.js";
 
 const DEFAULT_INTERVAL_MS = 3000;
+// 走っている子がいる間に、判断の履歴を取り直す間隔 (子の状態が変わらなくても、判断役が許した分が増える)。
+const DECISIONS_MIN_INTERVAL_MS = 9000;
+const DECISIONS_LIMIT = 100;
 
 function isPageHidden() {
   return globalThis.document?.hidden === true;
@@ -18,6 +21,9 @@ export function createAgentsSync({
   onConversationAgents,
   onCommands,
   isCommandsWanted,
+  onDecisions,
+  isDecisionsWanted,
+  now = Date.now,
   onReloadConversation,
   onQueue,
   isAlive,
@@ -28,6 +34,11 @@ export function createAgentsSync({
   let inFlight = null;
   let pollRequested = false;
   let listeningVisibility = false;
+  let decisionsKey = null;
+  let decisionsSignatureSeen = "";
+  let decisionsAt = 0;
+  // 会話を替えるたびに進める。進んだあとに届いた判断の履歴は、前の会話のものとして捨てる。
+  let decisionsEpoch = 0;
 
   function clearTimer() {
     if (timer !== null) {
@@ -83,6 +94,41 @@ export function createAgentsSync({
       onCommands(key, list);
     } catch {
       // 一覧が取れなくても、委譲の子の同期は続ける。次の周期でやり直す。
+    }
+  }
+
+  function resetDecisions() {
+    decisionsEpoch += 1;
+    decisionsKey = null;
+    decisionsSignatureSeen = "";
+    decisionsAt = 0;
+  }
+
+  // 子の承認の判断の履歴。パネルが開いていて、見える子がいる (= 記録がありうる) ときだけ、会話ごと 1 回の問い合わせで取る。
+  async function syncDecisions(key, detail) {
+    if (!detail || typeof onDecisions !== "function") return;
+    if (decisionsKey !== key) {
+      resetDecisions();
+      decisionsKey = key;
+    }
+    if (!decisionsSignature(detail)) {
+      if (decisionsSignatureSeen) onDecisions(key, null);
+      decisionsSignatureSeen = "";
+      return;
+    }
+    if (!isDecisionsWanted?.() || typeof api.approvalDecisions !== "function") return;
+    const at = now();
+    if (!shouldFetchDecisions(detail, decisionsSignatureSeen, decisionsAt, at, DECISIONS_MIN_INTERVAL_MS)) return;
+    const signature = decisionsSignature(detail);
+    const epoch = decisionsEpoch;
+    try {
+      const list = await api.approvalDecisions({ conversation: key, limit: DECISIONS_LIMIT });
+      if (stopped || !isAlive() || getConversationKey() !== key || epoch !== decisionsEpoch) return;
+      decisionsSignatureSeen = signature;
+      decisionsAt = at;
+      onDecisions(key, list);
+    } catch {
+      // 履歴が取れなくても子の一覧は出す。次の周期でやり直す。
     }
   }
 
@@ -152,7 +198,7 @@ export function createAgentsSync({
           onQueue?.(key);
           const entry = buildSummaryEntry(conversations, key, detail);
           // The command list must not hold back the wake sync (a reload), nor the other way round.
-          await Promise.all([syncWakeState(key, entry), syncCommands(key, detail)]);
+          await Promise.all([syncWakeState(key, entry), syncCommands(key, detail), syncDecisions(key, detail)]);
         }
       } catch {
         // 一時的な通信エラーは次の周期まで無視して維持する。
@@ -206,5 +252,5 @@ export function createAgentsSync({
     }
   }
 
-  return { start, refreshNow, cleanup };
+  return { start, refreshNow, cleanup, resetDecisions };
 }

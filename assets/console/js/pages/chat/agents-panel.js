@@ -5,7 +5,7 @@
 import { dot, statusChip } from "../../components/badge.js";
 import { el, preservingFocus } from "../../core/dom.js";
 import { chatHref } from "../executions/routes.js";
-import { launcherSummary, panelBadge, panelRows, shouldAutoOpen, summaryFromPayload, wakeNotice } from "./agents-model.js";
+import { decisionHistory, launcherSummary, panelBadge, panelRows, shouldAutoOpen, summaryFromPayload, wakeNotice } from "./agents-model.js";
 import { buildPendingCard } from "./timeline.js";
 
 const STATE_META = Object.freeze({
@@ -20,6 +20,7 @@ export function mountAgentsPanel({ onCancelAgent, onCancelCommand, onDecideAppro
   let currentKey = null;
   let currentPayload = null;
   let currentCommands = null;
+  let currentDecisions = new Map();
   let currentSummary = null;
   let prevApprovals = 0;
   let lastRenderSignature = null;
@@ -97,6 +98,11 @@ export function mountAgentsPanel({ onCancelAgent, onCancelCommand, onDecideAppro
           openLink,
           stopBtn)),
       row.tool ? el("div", { class: "chat-agent-tool small muted mono" }, row.tool) : null,
+      row.decisions?.length ? el("div", { class: "chat-agent-decisions", role: "group", "aria-label": "Recent approval decisions" },
+        row.decisions.map((line) => el("p", {
+          class: `hint chat-agent-decision is-${line.outcome}`,
+          title: line.tool || null,
+        }, line.text))) : null,
       errMsg ? el("p", { class: isCancelledOnly ? "hint chat-agent-error" : "error chat-agent-error" }, errMsg) : null,
       approvalNodes.length ? el("div", { class: "chat-approvals-wrap" }, approvalNodes) : null);
   }
@@ -147,7 +153,8 @@ export function mountAgentsPanel({ onCancelAgent, onCancelCommand, onDecideAppro
   function renderBody() {
     const noticeText = wakeNotice(currentPayload);
     // Delegated agents and background commands share one list, newest first.
-    const all = panelRows(currentPayload, currentCommands);
+    const all = panelRows(currentPayload, currentCommands)
+      .map((r) => (r.kind === "agent" ? { ...r, decisions: currentDecisions.get(r.taskId) ?? [] } : r));
     const rows = all.filter((r) => r.kind === "agent");
     const signature = JSON.stringify({
       noticeText,
@@ -203,6 +210,13 @@ export function mountAgentsPanel({ onCancelAgent, onCancelCommand, onDecideAppro
     renderBody();
   }
 
+  /** The child approval decisions of the open conversation (`null` clears them). Another conversation's list is ignored. */
+  function updateDecisions(key, payload) {
+    if (key !== currentKey) return;
+    currentDecisions = payload ? decisionHistory(payload) : new Map();
+    renderBody();
+  }
+
   function clearCommands() {
     currentCommands = null;
     stoppingCommands.clear();
@@ -217,6 +231,7 @@ export function mountAgentsPanel({ onCancelAgent, onCancelCommand, onDecideAppro
       approvalCards.clear();
       stoppingIds.clear();
       cancelErrors.clear();
+      currentDecisions = new Map();
       clearCommands();
     }
     currentPayload = payload || null;
@@ -235,6 +250,7 @@ export function mountAgentsPanel({ onCancelAgent, onCancelCommand, onDecideAppro
     approvalCards.clear();
     stoppingIds.clear();
     cancelErrors.clear();
+    currentDecisions = new Map();
     clearCommands();
     renderBody();
   }
@@ -246,6 +262,7 @@ export function mountAgentsPanel({ onCancelAgent, onCancelCommand, onDecideAppro
     updateSummary,
     updateConversation,
     updateCommands,
+    updateDecisions,
     reset,
     badge: () => panelBadge(effectiveSummary()),
     summary: () => launcherSummary(effectiveSummary()),

@@ -8,6 +8,7 @@ import { dataTable, listRow, pathText } from "../../components/list.js";
 import { pageHeader } from "../../components/page.js";
 import { emptyState, errorState, loadingState } from "../../components/states.js";
 import { childAutoCard } from "./child-auto.js";
+import { approvalJudgeCard } from "./approval-judge.js";
 import { titleGenerationCard } from "./title-generation.js";
 
 const ISOLATION = [
@@ -82,7 +83,7 @@ export async function renderMachine(main, { title = "Machine" } = {}) {
       subtitle: "What this host offers the agents. Reload config re-reads the configuration file from disk.",
       actions: [reloadStatus, reload],
     }),
-    el("div", { class: "page-stack" }, body, childAutoCard(), titleGenerationCard()),
+    el("div", { class: "page-stack" }, body, childAutoCard(), titleGenerationCard(), approvalJudgeCard()),
   );
 
   const load = async () => {

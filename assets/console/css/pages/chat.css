@@ -898,6 +898,20 @@ details.chat-tool-row > .chat-tool-summary:hover {
   overflow-wrap: anywhere;
 }
 
+/* "Judge: …" / "Parent: …" lines under the title: an earlier stage's opinion, not a decision. */
+.chat-approval-reviews {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.chat-approval-review {
+  overflow-wrap: anywhere;
+}
+.chat-approval-review.is-not_applied,
+.chat-approval-review.is-unavailable {
+  color: var(--warning);
+}
+
 .chat-composer {
   padding: 12px 14px;
   display: flex;

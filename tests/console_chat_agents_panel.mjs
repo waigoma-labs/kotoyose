@@ -695,3 +695,181 @@ test("chat hides notices from bubbles, attaches rewind to user bubble, shows liv
   assert.ok(dividersAfterTurn.some((d) => d.textContent.includes("reviewer")), "Live turn_started must insert notice divider");
   cleanup();
 });
+
+const agentPayload = (status = "running") => ({
+  agents: [{
+    task_id: "task-d1", conversation_id: "delegate-d1", label: "writer", status,
+    started_at: new Date(Date.now() - 60_000).toISOString(), ended_at: null, tool: null,
+    approvals: [], delivered: false, error: null,
+  }],
+  pending_notices: 0, chain: { count: 0, limit: 30, stopped: false }, wake_error: null, parent_turn_id: null,
+});
+
+test("a child's row lists its recent approval decisions as text, and only that child's", async () => {
+  const panel = mountAgentsPanel();
+  panel.updateConversation("chat:p", agentPayload());
+  assert.ok(!panel.node.textContent.includes("Judge:"), "nothing before a record arrives");
+  const evil = `<img src=x onerror="alert(1)"> done`;
+  panel.updateDecisions("chat:p", { decisions: [
+    { id: 3, task_id: "task-d1", stage: "judge", decision: "deny", reason: evil, tool_title: "Run rm" },
+    { id: 2, task_id: "task-d1", stage: "judge", decision: "pass", judge_decision: "unsure", reason: "cannot tell" },
+    { id: 1, task_id: "task-other", stage: "user", decision: "allow", reason: "" },
+  ] });
+  assert.ok(panel.node.textContent.includes(`Judge: denied — ${evil}`));
+  assert.ok(panel.node.textContent.includes("Judge: unsure — cannot tell"));
+  assert.ok(!panel.node.textContent.includes("You: allowed"), "another child's record does not show");
+  assert.equal(panel.node.all("img").length, 0, "a reason is never read as markup");
+
+  // Another conversation's list is dropped; a switch clears what was shown; null clears it too.
+  panel.updateDecisions("chat:elsewhere", { decisions: [{ id: 9, task_id: "task-d1", stage: "parent", decision: "allow", reason: "" }] });
+  assert.ok(!panel.node.textContent.includes("Parent:"));
+  panel.updateDecisions("chat:p", null);
+  assert.ok(!panel.node.textContent.includes("Judge:"));
+  panel.updateDecisions("chat:p", { decisions: [{ id: 3, task_id: "task-d1", stage: "judge", decision: "allow", reason: "" }] });
+  panel.updateConversation("chat:q", agentPayload());
+  assert.ok(!panel.node.textContent.includes("Judge:"), "a conversation switch drops the old history");
+});
+
+test("approval decisions are read only while the Agents panel is open and the conversation has a child", async () => {
+  resetMocks();
+  const asked = [];
+  let payload = agentPayload();
+  api.conversationAgents = async () => payload;
+  api.approvalDecisions = async (query) => {
+    asked.push(query);
+    return { decisions: [{ id: 1, task_id: "task-d1", stage: "judge", decision: "allow", reason: "reads only", tool_title: "Run ls" }] };
+  };
+  const cleanup = await renderChat(main, { config, rest: ["chat:dec-1"] });
+  try {
+    await flush();
+    assert.deepEqual(asked, [], "closed: not read");
+
+    await findAgentsToggle(main).fire("click");
+    await flush();
+    assert.deepEqual(asked.slice(0, 1), [{ conversation: "chat:dec-1", limit: 100 }]);
+    assert.ok(findAgentsPanel(main).textContent.includes("Judge: allowed — reads only"));
+
+    // No child: nothing to ask, and the old history goes away.
+    payload = { ...agentPayload(), agents: [] };
+    const before = asked.length;
+    await findAgentsToggle(main).fire("click");
+    await findAgentsToggle(main).fire("click");
+    await flush();
+    assert.equal(asked.length, before);
+    assert.ok(!findAgentsPanel(main).textContent.includes("Judge:"));
+  } finally {
+    cleanup();
+  }
+});
+
+// Drives the sync by hand: a clock we set, and polls we ask for.
+function decisionsSync({ key = "chat:a", wanted = () => true } = {}) {
+  const state = { key, time: 0, payload: agentPayload(), fetched: [], delivered: [] };
+  const sync = createAgentsSync({
+    getConversationKey: () => state.key,
+    onDecisions: (k, list) => state.delivered.push([k, list ? "list" : null]),
+    isDecisionsWanted: wanted,
+    isAlive: () => true,
+    now: () => state.time,
+    intervalMs: 60_000,
+  });
+  api.agentsSummary = async () => ({ conversations: {} });
+  api.conversationAgents = async () => state.payload;
+  const poll = async () => { sync.refreshNow(); await flush(); await flush(); };
+  return { state, sync, poll };
+}
+
+test("decisions are read again every 9 seconds while a child runs, at once when it changes, and not once it is done and read", async () => {
+  resetMocks();
+  const env = decisionsSync();
+  api.approvalDecisions = async (query) => { env.state.fetched.push(env.state.time); return { decisions: [] }; };
+  try {
+    await env.poll();
+    assert.deepEqual(env.state.fetched, [0], "the first poll reads");
+    env.state.time = 5000;
+    await env.poll();
+    assert.equal(env.state.fetched.length, 1, "too soon");
+    env.state.time = 9000;
+    await env.poll();
+    assert.deepEqual(env.state.fetched, [0, 9000], "9 seconds later, a running child is read again");
+    env.state.time = 9500;
+    env.state.payload = agentPayload("completed");
+    await env.poll();
+    assert.deepEqual(env.state.fetched, [0, 9000, 9500], "a change of state reads at once");
+    env.state.time = 500_000;
+    await env.poll();
+    assert.equal(env.state.fetched.length, 3, "nothing more for a finished child that was read");
+  } finally {
+    env.sync.cleanup();
+  }
+});
+
+test("a decision list that arrives after the conversation was left is dropped, and coming back reads it again", async () => {
+  resetMocks();
+  const env = decisionsSync();
+  let release;
+  let gate = new Promise((resolve) => { release = resolve; });
+  let reads = 0;
+  api.approvalDecisions = async () => { reads += 1; await gate; return { decisions: [] }; };
+  try {
+    env.sync.refreshNow();
+    await flush();
+    assert.equal(reads, 1);
+    // The page switched away (the panels are reset) while the answer was on its way.
+    env.sync.resetDecisions();
+    release();
+    await flush();
+    assert.deepEqual(env.state.delivered, [], "the late answer is not shown");
+
+    // Back to the first conversation: nothing was kept as "already read", so it is read and shown.
+    gate = Promise.resolve();
+    await env.poll();
+    assert.equal(reads, 2);
+    assert.deepEqual(env.state.delivered, [["chat:a", "list"]]);
+  } finally {
+    env.sync.cleanup();
+  }
+});
+
+test("a decision list for a conversation that is no longer open is dropped even without a reset", async () => {
+  resetMocks();
+  const env = decisionsSync();
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  api.approvalDecisions = async () => { await gate; return { decisions: [] }; };
+  try {
+    env.sync.refreshNow();
+    await flush();
+    env.state.key = "chat:b";
+    release();
+    await flush();
+    assert.deepEqual(env.state.delivered, []);
+  } finally {
+    env.sync.cleanup();
+  }
+});
+
+test("switching A to B to A with no poll in between still shows A's history again", async () => {
+  resetMocks();
+  const env = decisionsSync();
+  api.approvalDecisions = async () => ({ decisions: [{ id: 1, task_id: "task-d1", stage: "judge", decision: "allow", reason: "ok" }] });
+  const panel = mountAgentsPanel();
+  const deliver = (k, list) => panel.updateDecisions(k, list);
+  try {
+    panel.updateConversation("chat:a", agentPayload());
+    env.state.delivered.length = 0;
+    // The first read for A, shown in the panel.
+    const first = await api.approvalDecisions();
+    deliver("chat:a", first);
+    assert.ok(panel.node.textContent.includes("Judge: allowed — ok"));
+    // Away and back: the page resets the panel and tells the sync.
+    panel.reset(null);
+    env.sync.resetDecisions();
+    panel.updateConversation("chat:a", agentPayload());
+    assert.ok(!panel.node.textContent.includes("Judge:"), "the panel starts empty");
+    await env.poll();
+    assert.deepEqual(env.state.delivered, [["chat:a", "list"]], "the sync read it again");
+  } finally {
+    env.sync.cleanup();
+  }
+});

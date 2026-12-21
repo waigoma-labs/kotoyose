@@ -472,7 +472,7 @@ test("a turn sent from the queue starts with an N queued messages mark, before i
   assert.match(nodes[0].className, /chat-notice-divider/, "same strip as the other notice lines");
   assert.equal(nodes.filter((node) => /queued message/.test(node.textContent) && /chat-notice-divider/.test(node.className)).length, 1);
 
-  const both = { ...queuedOnly, prompt: "<agent-notification><task-id>t1</task-id><agent>writer</agent><status>completed</status></agent-notification>\n\nreal", metadata: { queued: 2 } };
+  const both = { ...queuedOnly, prompt: "<agent-notification>\n<task-id>t1</task-id>\n<agent>writer</agent>\n<status>completed</status>\n</agent-notification>\n\nreal", metadata: { queued: 2 } };
   const head = buildHeadDividers(both);
   assert.match(head.textContent, /2 queued messages/);
   assert.match(head.textContent, /Sent with result from writer/);

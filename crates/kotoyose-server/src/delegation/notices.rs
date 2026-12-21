@@ -124,7 +124,12 @@ impl Notice {
                 json!({"task_id": self.task_id, "agent": self.label, "status": self.status})
             }
             NoticeKind::Command(command) => {
-                json!({"task_id": self.task_id, "agent": self.label, "status": command.status, "kind": "command"})
+                let mut meta = json!({"task_id": self.task_id, "agent": self.label, "status": command.status, "kind": "command"});
+                // 終了コードは整数だけ (Console の区切り行が「exited 2」と出すため)。
+                if let Some(code) = command.exit_code {
+                    meta["exit_code"] = json!(code);
+                }
+                meta
             }
             NoticeKind::ApprovalRequest(_) => {
                 json!({"task_id": self.task_id, "agent": self.label, "status": "approval_request", "kind": "approval_request"})
@@ -767,6 +772,23 @@ mod tests {
             worktree: None,
             wake: true,
         }
+    }
+
+    #[test]
+    fn a_command_wake_meta_carries_its_exit_code_as_an_integer_and_nothing_of_its_output() {
+        let meta = command_notice("exited", Some(2), "secret tail").meta();
+        assert_eq!(meta["kind"], "command");
+        assert_eq!(meta["status"], "exited");
+        assert_eq!(meta["exit_code"], 2);
+        assert!(meta["exit_code"].is_i64());
+        assert!(!meta.to_string().contains("secret tail"));
+        // 終了コードが無いとき (シグナルで死んだなど) は欄ごと無い。
+        assert!(
+            command_notice("killed", None, "x")
+                .meta()
+                .get("exit_code")
+                .is_none()
+        );
     }
 
     #[test]
