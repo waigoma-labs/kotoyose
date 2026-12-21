@@ -652,6 +652,7 @@ impl ConfigV2 {
         config.approval_timeout_seconds()?;
         config.turn_timeout_seconds()?;
         config.child_auto_connections()?;
+        config.title_generation()?;
         config.try_skill_limits()?;
         config.try_sources_github_token_secret()?;
         if config

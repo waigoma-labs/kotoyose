@@ -13,6 +13,16 @@ SELECT pg_advisory_xact_lock(hashtextextended('kotoyose-schema', 0));
                 title TEXT NOT NULL,
                 updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
             );
+            CREATE TABLE IF NOT EXISTS kotoyose.session_auto_titles (
+                conversation_key TEXT PRIMARY KEY,
+                title TEXT,
+                state TEXT NOT NULL CHECK (state IN ('done', 'failed')),
+                error TEXT,
+                connection TEXT,
+                model TEXT,
+                updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                CHECK (state <> 'done' OR title IS NOT NULL)
+            );
             CREATE TABLE IF NOT EXISTS kotoyose.session_settings (
                 conversation_key TEXT PRIMARY KEY,
                 cwd TEXT,

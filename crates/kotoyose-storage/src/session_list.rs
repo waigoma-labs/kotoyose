@@ -11,6 +11,7 @@ use std::collections::BTreeMap;
 
 #[path = "session_list_pg.rs"]
 mod pg;
+pub(in crate::sessions) use pg::NON_BLANK;
 
 /// 履歴画面の「自分 / 自動」切り替え。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -105,7 +106,7 @@ impl SessionListFilter {
     }
 }
 
-fn non_blank(text: &str) -> bool {
+pub(super) fn non_blank(text: &str) -> bool {
     !text.trim().is_empty()
 }
 
@@ -152,9 +153,11 @@ fn delegation_of(row: &InteractionRecord) -> SessionDelegation {
 }
 
 /// 1 グループ分の行 (received_at・id の昇順) から一覧用の要約を作る。
+/// `title` は 手動 (`custom`) > 自動 (`auto`) > ネイティブ > 先頭の文。
 pub(super) fn summarize_rows(
     rows: &[&InteractionRecord],
     custom: Option<String>,
+    auto: Option<String>,
     project: Option<String>,
 ) -> SessionSummary {
     let first = rows[0];
@@ -171,9 +174,11 @@ pub(super) fn summarize_rows(
         model: last.model.clone(),
         title: custom
             .clone()
+            .or_else(|| auto.clone())
             .or_else(|| native_title(rows))
             .or_else(|| prompt_title(rows)),
         custom_title: custom,
+        auto_title: auto,
         turn_count: rows.len(),
         first_seen_at: first.received_at,
         last_seen_at: last.received_at,
@@ -209,6 +214,7 @@ fn matches_text(summary: &SessionSummary, rows: &[&InteractionRecord], needle: &
     let opt = |s: &Option<String>| s.as_deref().is_some_and(has);
     has(&summary.conversation_key)
         || opt(&summary.custom_title)
+        || opt(&summary.auto_title)
         || opt(&summary.project)
         || rows.iter().any(|r| {
             has(&r.prompt)
@@ -249,6 +255,7 @@ impl SessionRepository {
                 let mut summary = summarize_rows(
                     &rows,
                     memory.titles.get(key).cloned(),
+                    memory.done_auto_title(key),
                     memory.settings.get(key).and_then(|s| s.project.clone()),
                 );
                 summary.runtime_session_id = runtime.map(str::to_owned);

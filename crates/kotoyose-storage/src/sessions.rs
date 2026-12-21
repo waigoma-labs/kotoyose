@@ -39,6 +39,9 @@ pub use session_groups::{SessionScope, SessionSelection, SessionSubagents};
 #[path = "resume_key.rs"]
 mod resume_key;
 pub use resume_key::ResumeKey;
+#[path = "session_auto_titles.rs"]
+mod session_auto_titles;
+pub use session_auto_titles::{AutoTitle, AutoTitleStatus};
 #[path = "session_delete.rs"]
 mod session_delete;
 #[path = "session_settings.rs"]
@@ -132,6 +135,10 @@ pub struct SessionSummary {
     pub model: String,
     pub title: Option<String>,
     pub custom_title: Option<String>,
+    /// 自動生成したタイトル (`state = 'done'` だけ)。`title` の優先は 手動 > 自動 > ネイティブ > 先頭の文。
+    /// client の JSON を変えないため出力しない。admin は自前のフィールドで明示的に出す。
+    #[serde(default, skip_serializing)]
+    pub auto_title: Option<String>,
     pub turn_count: usize,
     pub first_seen_at: DateTime<Utc>,
     pub last_seen_at: DateTime<Utc>,
@@ -188,6 +195,7 @@ struct Memory {
     /// 取り込みの比較対象は匿名行だけ。本文は索引に複製せず、候補行で照合する。
     anonymous_by_time: BTreeSet<(DateTime<Utc>, i64)>,
     titles: BTreeMap<String, String>,
+    auto_titles: BTreeMap<String, AutoTitle>,
     sessions: BTreeMap<String, SessionRecord>,
     events: BTreeMap<(i64, i32), InteractionEventRow>,
     next_id: i64,
@@ -470,10 +478,12 @@ impl SessionRepository {
     }
     async fn summarize(&self, rows: &[InteractionRecord]) -> Result<SessionSummary> {
         let key = rows[0].conversation_key.as_deref().unwrap_or_default();
-        let (custom, project) = if let Some(pool) = self.pool.postgres() {
+        let (custom, auto, project) = if let Some(pool) = self.pool.postgres() {
             sqlx::query_as(
                 "SELECT
                 (SELECT title FROM kotoyose.session_titles WHERE conversation_key=$1),
+                (SELECT title FROM kotoyose.session_auto_titles
+                 WHERE conversation_key=$1 AND state='done'),
                 (SELECT project FROM kotoyose.session_settings WHERE conversation_key=$1)",
             )
             .bind(key)
@@ -483,12 +493,14 @@ impl SessionRepository {
             let memory = self.memory.lock().map_err(|_| StorageError::Lock)?;
             (
                 memory.titles.get(key).cloned(),
+                memory.done_auto_title(key),
                 memory.settings.get(key).and_then(|s| s.project.clone()),
             )
         };
         Ok(session_list::summarize_rows(
             &rows.iter().collect::<Vec<_>>(),
             custom,
+            auto,
             project,
         ))
     }
@@ -514,7 +526,7 @@ impl SessionRepository {
             .await?
             .items)
     }
-    /// scope=None は匿名キーの行だけを返す。タイトルは custom > native > 最初の prompt (120 文字)。
+    /// scope=None は匿名キーの行だけを返す。タイトルは custom > auto > native > 最初の prompt (120 文字)。
     pub async fn get_session_detail(
         &self,
         key: &str,

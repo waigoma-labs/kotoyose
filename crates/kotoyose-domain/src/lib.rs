@@ -7,6 +7,7 @@ pub mod delegation;
 pub mod error;
 pub mod events;
 pub mod models;
+pub mod oneshot;
 pub mod policy;
 pub mod presets;
 pub mod pricing;
@@ -17,6 +18,7 @@ pub mod sources_settings;
 pub mod strengths;
 pub mod suggest;
 pub mod tags;
+pub mod title_generation;
 pub mod toolset_refs;
 pub mod turn_metrics;
 mod validation;
@@ -30,9 +32,11 @@ pub use models::{
     UnavailableModel, alias_model_ref, available_models, bundled_catalog, display_label,
     normalize_provider,
 };
+pub use oneshot::{Ineligible, oneshot_eligibility};
 pub use policy::{
-    SourceRun, authorize_alias, check_handoff_data_policy, check_handoff_row,
-    handoff_connection_allows, handoff_connections, validate_cwd,
+    HandoffSources, SourceRun, authorize_alias, check_handoff_data_policy, check_handoff_row,
+    effective_source_policy, handoff_connection_allows, handoff_connections, policy_allows,
+    validate_cwd,
 };
 pub use presets::{ApiPreset, QuotaSource, api_presets, claude_env_allowlist};
 pub use pricing::{ModelPrice, PriceEntry, bundled_prices, family_and_version};
@@ -41,4 +45,8 @@ pub use sources_settings::{SOURCES_GITHUB_TOKEN_KEY, valid_secret_name};
 pub use strengths::ModelStrengths;
 pub use suggest::{Suggestion, suggest_components};
 pub use tags::{TAG_MAX_CHARS, TAG_MAX_COUNT, TagKind, normalize_tags};
+pub use title_generation::{
+    TITLE_DEFAULT_PER_HOUR, TITLE_GENERATION_KEY, TITLE_MAX_CANDIDATES, TITLE_MAX_PER_HOUR_RANGE,
+    TITLE_MODEL_MAX_CHARS, TitleCandidate, TitleGeneration,
+};
 pub use toolset_refs::{ToolsetRef, remove_toolset_refs, rewrite_toolset_refs};
