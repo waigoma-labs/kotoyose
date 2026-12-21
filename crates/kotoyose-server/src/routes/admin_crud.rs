@@ -395,10 +395,24 @@ pub async fn delete_connection(
     }
     next.models
         .retain(|key, over| !unrestricted.contains(key) || *over != ModelOverride::default());
+    // The title generator's candidates may name this connection; drop them rather than refuse the delete
+    // (a missing connection would only be skipped at run time). Report the models that lost a candidate.
+    let mut title_settings = next.title_generation()?;
+    let mut title_candidates_removed = Vec::new();
+    title_settings.candidates.retain(|candidate| {
+        let keep = candidate.connection != name;
+        if !keep {
+            title_candidates_removed.push(candidate.model.clone());
+        }
+        keep
+    });
+    if !title_candidates_removed.is_empty() {
+        next.set_title_generation(Some(&title_settings))?;
+    }
     *guard = state.commit_config(next).await?;
     state.provider_cache.write().await.clear();
     Ok(Json(
-        json!({"status":"ok","unpinned":unpinned,"unrestricted":unrestricted}),
+        json!({"status":"ok","unpinned":unpinned,"unrestricted":unrestricted,"title_candidates_removed":title_candidates_removed}),
     ))
 }
 

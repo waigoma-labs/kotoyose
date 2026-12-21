@@ -112,6 +112,7 @@ struct CounterData {
     calls: u64,
     successes: u64,
     failures: BTreeMap<String, u64>,
+    last_error: Option<String>,
     skipped: BTreeMap<String, u64>,
     cooled: BTreeMap<String, u64>,
     input_tokens: u64,
@@ -123,7 +124,6 @@ struct CounterData {
 pub(crate) struct Counters(Mutex<CounterData>);
 
 /// `Counters` の写し。設定の画面の API (v2.6 の 2 番 T4) が返す。
-#[allow(dead_code)]
 #[derive(Debug, Default, Clone, PartialEq, Eq, Serialize)]
 pub(crate) struct CountersSnapshot {
     /// モデルへ出した呼び出しの数 (やり直し・次の候補を含む)。
@@ -132,6 +132,8 @@ pub(crate) struct CountersSnapshot {
     pub successes: u64,
     /// 失敗した実行の理由コード別の数。
     pub failures: BTreeMap<String, u64>,
+    /// 最後に失敗した実行の理由コード (まだ無ければ None)。
+    pub last_error: Option<String>,
     /// 見送った理由コード別の数 (候補の不適格・予算切れなど。失敗には数えない)。
     pub skipped: BTreeMap<String, u64>,
     /// 接続を 5 分外した理由別の数。
@@ -154,7 +156,10 @@ impl Counters {
     }
 
     pub(crate) fn failure(&self, code: &str) {
-        self.with(|data| *data.failures.entry(code.to_owned()).or_default() += 1);
+        self.with(|data| {
+            *data.failures.entry(code.to_owned()).or_default() += 1;
+            data.last_error = Some(code.to_owned());
+        });
     }
 
     pub(crate) fn skipped(&self, code: &str) {
@@ -172,13 +177,13 @@ impl Counters {
         });
     }
 
-    #[allow(dead_code)] // T4 (設定の画面の API) が使う。
     pub(crate) fn snapshot(&self) -> CountersSnapshot {
         let data = self.0.lock().expect("one-shot counters");
         CountersSnapshot {
             calls: data.calls,
             successes: data.successes,
             failures: data.failures.clone(),
+            last_error: data.last_error.clone(),
             skipped: data.skipped.clone(),
             cooled: data.cooled.clone(),
             input_tokens: data.input_tokens,
