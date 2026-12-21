@@ -118,6 +118,18 @@ impl AppState {
             .load(std::sync::atomic::Ordering::SeqCst)
     }
 
+    /// 結合テスト用: Host MCP の一覧の配信の判定が終わった回数 (送らなかった場合も数える)。
+    #[doc(hidden)]
+    pub fn host_mcp_catalog_runs(&self) -> u64 {
+        self.host_mcp_catalogs.runs()
+    }
+
+    /// 結合テスト用: Host MCP の一覧を実際に送れた回数。
+    #[doc(hidden)]
+    pub fn host_mcp_catalog_sends(&self) -> u64 {
+        self.host_mcp_catalogs.sends()
+    }
+
     /// 待ち受けアドレスから、同じ機械の CLI が使う `/v1/mcp` の URL を決める。2 回目以降の設定は無視する。
     pub fn set_self_url(&self, bound: std::net::SocketAddr) {
         let _ = self.self_url.set(crate::routes::mcp_server::mcp_url(bound));

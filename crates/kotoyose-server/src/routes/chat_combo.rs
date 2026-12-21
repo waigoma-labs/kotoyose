@@ -131,7 +131,11 @@ pub(crate) fn expand(
             .and_then(|name| config.toolsets.get(name))
             .map(|toolset| toolset.mcps.as_slice())
             .unwrap_or_default();
-        kotoyose_domain::reject_child_mcps_on_host(&place.placement(), mcps)?;
+        let owner = match &compose.toolset {
+            Some(name) => format!("toolset '{name}'"),
+            None => format!("alias '{alias_name}'"),
+        };
+        kotoyose_domain::reject_child_mcps_on_host(&place.placement(), &owner, mcps)?;
     }
     let carried = config.aliases[alias_name].clone();
     let mut run = ComboRun {

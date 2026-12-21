@@ -185,6 +185,42 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_warning_message_is_redacted_and_capped() {
+        let secret = "private-value";
+        let long = format!(
+            "MCP failed with {secret} {}",
+            "あ".repeat(kotoyose_runtime::drivers::WARNING_MESSAGE_MAX_CHARS)
+        );
+        let out: Vec<_> = guarded_stream(
+            Box::pin(futures_util::stream::iter([
+                TurnEvent::Warning {
+                    message: format!("token {secret} leaked"),
+                },
+                TurnEvent::Warning { message: long },
+            ])),
+            vec![secret.into()],
+        )
+        .collect()
+        .await;
+        let [
+            TurnEvent::Warning { message: first },
+            TurnEvent::Warning { message: second },
+        ] = &out[..]
+        else {
+            panic!("unexpected events: {out:?}");
+        };
+        assert!(
+            !first.contains(secret) && first.starts_with("token "),
+            "{first}"
+        );
+        assert!(!second.contains(secret), "{second}");
+        assert_eq!(
+            second.chars().count(),
+            kotoyose_runtime::drivers::WARNING_MESSAGE_MAX_CHARS
+        );
+    }
+
+    #[tokio::test]
     async fn text_before_a_tool_is_flushed_in_order() {
         let text = "Here is the then report the result to you.";
         let events = [

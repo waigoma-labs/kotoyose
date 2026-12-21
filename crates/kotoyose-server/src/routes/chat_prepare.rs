@@ -77,6 +77,22 @@ pub(super) async fn prepare_candidate(
     let connection = &config.connections[&alias.connection];
     // Host の実行では、学習利用の恐れがある接続へ workspace・MCP・skill・書込権限を渡さない。
     let restricted = !on_child && !connection.data_policy.allows_capabilities();
+    // Host の場所の turn では `child:*` も未知の名前も黙って捨てず、明示エラーにする (data_policy の制限より先)。
+    // 重い準備 (skill の展開・bridge の札・秘密の解決) に入る前に断る。
+    // Child の場所では名前をそのまま Child へ送り、Child が自分のポリシーから引く。
+    if !on_child {
+        kotoyose_domain::reject_child_mcps_on_host(
+            &alias.place,
+            &format!("alias '{name}'"),
+            &alias.mcps,
+        )?;
+        if let Some(unknown) = alias.mcps.iter().find(|n| !config.mcps.contains_key(*n)) {
+            return Err(AppError::new(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                format!("alias '{name}' uses unknown MCP '{unknown}'"),
+            ));
+        }
+    }
     // 利用者が会話ごとに明示した同意 (`selection.allow_training_workspace`) があるときだけ、
     // training_allowed の接続で workspace を使う driver に作業フォルダと、Write 上限・実行不可の承認を渡す。
     // 毎ターン送られた値だけを見る。/v1 では selection が使えないため外部 client は同意できない。
@@ -297,17 +313,6 @@ pub(super) async fn prepare_candidate(
     }
     // Host で実行する MCP だけ `secret:NAME` を解決する。子機は自身の policy の MCP を使い、
     // Host からは名前 (mcp_refs) しか送らない。
-    // Host の場所の turn では `child:*` も未知の名前も黙って捨てず、明示エラーにする (data_policy の制限より先)。
-    // Child の場所では名前をそのまま Child へ送り、Child が自分のポリシーから引く。
-    if !on_child {
-        kotoyose_domain::reject_child_mcps_on_host(&alias.place, &alias.mcps)?;
-        if alias.mcps.iter().any(|n| !config.mcps.contains_key(n)) {
-            return Err(AppError::new(
-                StatusCode::UNPROCESSABLE_ENTITY,
-                "unknown MCP reference",
-            ));
-        }
-    }
     let mut mcps: std::collections::BTreeMap<_, _> = alias
         .mcps
         .iter()

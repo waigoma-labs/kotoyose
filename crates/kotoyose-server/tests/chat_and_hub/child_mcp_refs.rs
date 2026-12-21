@@ -113,8 +113,11 @@ async fn a_child_turn_with_a_name_the_host_does_not_know_does_not_panic() {
 #[tokio::test]
 async fn a_host_turn_with_child_or_unknown_references_is_a_422() {
     for (mcps, detail) in [
-        (["child:docs"], "child MCP references require a child place"),
-        (["ghost"], "unknown MCP reference"),
+        (
+            ["child:docs"],
+            "alias 'fast' uses child MCP 'child:docs', which requires a child place",
+        ),
+        (["ghost"], "alias 'fast' uses unknown MCP 'ghost'"),
     ] {
         // 検証を通らない設定 (手で組んだ状態) でも、Host の turn は panic せず断る。
         for restricted in [false, true] {
@@ -153,6 +156,11 @@ async fn a_warning_from_a_child_reaches_the_stream_and_the_transcript() {
             (
                 "event",
                 json!({"type":"warning","message":"MCP 'docs' is not approved on this child"}),
+            ),
+            // Child 由来の警告は長さを 2000 文字までに収める。
+            (
+                "event",
+                json!({"type":"warning","message":"あ".repeat(5000)}),
             ),
             ("result", json!({"text":"ok"})),
         ] {
@@ -215,14 +223,23 @@ async fn a_warning_from_a_child_reaches_the_stream_and_the_transcript() {
         .await,
     )
     .await;
-    let warning = stored["events"]
+    let warnings: Vec<_> = stored["events"]
         .as_array()
         .unwrap()
         .iter()
-        .find(|event| event["kind"] == "warning")
-        .unwrap_or_else(|| panic!("no warning event in {stored}"));
+        .filter(|event| event["kind"] == "warning")
+        .collect();
+    assert_eq!(warnings.len(), 2, "{stored}");
     assert_eq!(
-        warning["payload"]["message"],
+        warnings[0]["payload"]["message"],
         "MCP 'docs' is not approved on this child"
+    );
+    assert_eq!(
+        warnings[1]["payload"]["message"]
+            .as_str()
+            .unwrap()
+            .chars()
+            .count(),
+        2000
     );
 }

@@ -42,7 +42,9 @@ fn a_compose_alias_on_a_host_place_is_rejected() {
         parse("aliases:\n  a: {compose: {model: claude/claude-opus-5-5, toolset: child-tools, place: host}}\n")
             .unwrap_err();
     assert!(
-        error.contains("child MCP references require a child place"),
+        error.contains(
+            "toolset 'child-tools' uses child MCP 'child:docs', which requires a child place"
+        ),
         "{error}"
     );
 }
@@ -53,7 +55,7 @@ fn a_combo_compose_alias_follows_its_place() {
         parse("aliases:\n  a: {compose: {model: fast, toolset: child-tools, place: host}}\n")
             .unwrap_err();
     assert!(
-        on_host.contains("child MCP references require a child place"),
+        on_host.contains("alias 'a' uses child MCP 'child:docs', which requires a child place"),
         "{on_host}"
     );
     parse("aliases:\n  a: {compose: {model: fast, toolset: child-tools, place: win}}\n").unwrap();
@@ -64,7 +66,7 @@ fn a_flat_alias_follows_its_place() {
     let host = "aliases:\n  a: {connection: claude-local, model: claude-opus-5-5, place: local, mcps: [\"child:docs\"]}\n";
     let error = parse(host).unwrap_err();
     assert!(
-        error.contains("child MCP references require a child place"),
+        error.contains("alias 'a' uses child MCP 'child:docs', which requires a child place"),
         "{error}"
     );
     let child = "aliases:\n  a: {connection: claude-win, model: claude-opus-5-5, place: \"child:win\", mcps: [\"child:docs\", docs]}\n";
@@ -111,7 +113,9 @@ fn combination_alias_refuses_child_references_on_a_host_place() {
         .unwrap_err()
         .to_string();
     assert!(
-        error.contains("child MCP references require a child place"),
+        error.contains(
+            "toolset 'child-tools' uses child MCP 'child:docs', which requires a child place"
+        ),
         "{error}"
     );
     assert_eq!(

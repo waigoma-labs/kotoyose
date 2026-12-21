@@ -818,9 +818,6 @@ impl ChildHub {
                         Some("thinking") => TurnEvent::ThinkingDelta {
                             text: text("summary"),
                         },
-                        Some("warning") => TurnEvent::Warning {
-                            message: text("message"),
-                        },
                         Some("tool_use") => TurnEvent::ToolCall {
                             id: tool_id(),
                             name: text("tool_name"),

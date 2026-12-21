@@ -475,21 +475,23 @@ pub fn child_mcp_name(reference: &str) -> Option<&str> {
         .filter(|name| valid_slug(name))
 }
 
-/// Host の場所 (`local` / `isolated`) で動く alias が `child:*` を持てないことを確かめる。
+/// Host の場所 (`local` / `isolated`) で動くものが `child:*` を持てないことを確かめる。
 /// Child の MCP は Child の機械でしか引けないので、黙って捨てずに明示エラーにする。
+/// `owner` はエラー文に入れる持ち主 (`alias 'dev'`、`toolset 'tools'` など)。
 pub fn reject_child_mcps_on_host<'a>(
     place: &Placement,
+    owner: &str,
     mcps: impl IntoIterator<Item = &'a String>,
 ) -> Result<(), crate::DomainError> {
     if matches!(place, Placement::Child(_)) {
         return Ok(());
     }
-    if mcps.into_iter().any(|name| is_child_mcp_reference(name)) {
-        return Err(crate::DomainError::Validation(
-            "child MCP references require a child place".into(),
-        ));
+    match mcps.into_iter().find(|name| is_child_mcp_reference(name)) {
+        Some(reference) => Err(crate::DomainError::Validation(format!(
+            "{owner} uses child MCP '{reference}', which requires a child place"
+        ))),
+        None => Ok(()),
     }
-    Ok(())
 }
 
 /// `settings.turn_timeout_seconds` を省略したときの turn 実行上限(秒)。2.5.5 までは 300 秒だった。
