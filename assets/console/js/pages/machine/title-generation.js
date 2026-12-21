@@ -11,6 +11,7 @@ const LABEL = "Generate titles for new conversations";
 const EXPLAIN = [
   "The first request and reply of each new conversation (up to 1,000 characters each, attachments removed, secrets masked) are sent to the selected model.",
   "Models whose connection may use data for training are skipped for conversations on connections that do not.",
+  "Subscription connections count against your plan's usage.",
   "No title is generated until you add a model.",
 ];
 const REASONS = {
