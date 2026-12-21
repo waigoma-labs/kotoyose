@@ -188,6 +188,8 @@ impl AgentDriver for AcpDriver {
         let (tx, rx) = tokio::sync::mpsc::channel(64);
         tokio::spawn(async move {
             let mut session = String::new();
+            // `session/prompt` の応答を受けた後は、セッションが終わっているので `session/cancel` を送らない。
+            let mut answered = false;
             let work = async {
                 let init=process.request("initialize",json!({"protocolVersion":1,"clientCapabilities":{"fs":{"readTextFile":false,"writeTextFile":false},"terminal":false}})).await?;
                 if init["protocolVersion"] != 1 {
@@ -296,16 +298,28 @@ impl AgentDriver for AcpDriver {
                     )
                     .await?;
                 let mut context_usage = ContextUsage::default();
+                let mut refused = Vec::new();
                 loop {
                     let v = process.read_rpc().await?;
                     if v["id"] == prompt_id && v.get("method").is_none() {
+                        // 応答 (エラー応答も) を受けた時点で prompt は終わっている。
+                        answered = true;
                         let r = super::transport::response(&v)?;
                         if let Some(event) = token_usage(&r["usage"], context_usage) {
                             tx.send(event).await.map_err(|_| RuntimeError::Cancelled)?;
                         }
+                        let stop = text(&r, "stopReason");
+                        if let Some(error) = stop_reason_error(&stop, &refused) {
+                            return Err(error);
+                        }
+                        if let Some(note) = stop_reason_note(&stop) {
+                            tx.send(TurnEvent::Warning { message: note })
+                                .await
+                                .map_err(|_| RuntimeError::Cancelled)?;
+                        }
                         tx.send(TurnEvent::Done {
                             runtime_session_id: Some(session.clone()),
-                            finish_reason: text(&r, "stopReason"),
+                            finish_reason: stop,
                         })
                         .await
                         .map_err(|_| RuntimeError::Cancelled)?;
@@ -317,6 +331,9 @@ impl AgentDriver for AcpDriver {
                         if v["method"] == "session/request_permission" {
                             let tool = &p["toolCall"];
                             let allow = matches && acp_permission(&req, &tx, tool).await?;
+                            if matches && !allow {
+                                note_refused(&mut refused, tool);
+                            }
                             let kind = if allow { "allow_once" } else { "reject_once" };
                             let option = p["options"]
                                 .as_array()
@@ -343,7 +360,9 @@ impl AgentDriver for AcpDriver {
             };
             let result = tokio::select! {_=tx.closed()=>Err(RuntimeError::Cancelled),r=super::run_with_turn_deadline(work,std::time::Duration::from_secs(req.timeout_seconds),req.approvals.as_deref())=>r.flatten()};
             if let Err(e) = result {
-                let _=process.send(json!({"jsonrpc":"2.0","method":"session/cancel","params":{"sessionId":session}})).await;
+                if !answered {
+                    let _=process.send(json!({"jsonrpc":"2.0","method":"session/cancel","params":{"sessionId":session}})).await;
+                }
                 let _ = tokio::time::timeout(
                     std::time::Duration::from_millis(200),
                     process.guard.0.wait(),
@@ -356,6 +375,55 @@ impl AgentDriver for AcpDriver {
         Ok(Box::pin(tokio_stream::wrappers::ReceiverStream::new(rx)))
     }
 }
+/// 断った道具を覚える一覧の上限。
+const REFUSED_LIMIT: usize = 8;
+
+/// turn の中で `reject_once` を返した道具を `title (kind)` の形で積む。同じ表記は 1 回だけ。
+/// 伏せは server 側の経路で行い、長さもそこで伏せた後に切る。切り口が秘密値をまたぐと伏せられなくなるので、
+/// ここでは title を切らない (制御文字を空白にするだけ)。
+fn note_refused(refused: &mut Vec<String>, tool: &Value) {
+    let title: String = text(tool, "title")
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect();
+    let kind = text(tool, "kind");
+    let entry = match (title.trim(), kind.as_str()) {
+        ("", "") => "unknown tool".to_owned(),
+        ("", kind) => format!("({kind})"),
+        (title, "") => title.to_owned(),
+        (title, kind) => format!("{title} ({kind})"),
+    };
+    if refused.len() < REFUSED_LIMIT && !refused.contains(&entry) {
+        refused.push(entry);
+    }
+}
+
+/// `stopReason` が失敗にあたるときのエラー。失敗にするのは `cancelled` と `refusal` だけで、
+/// `end_turn` / `max_*` / 空 / 未知の値は従来どおり完了にする。
+/// Kotoyose 自身の取消 (`tx.closed`・時間切れ) は応答を待つ側で先に処理されるので、ここへは来ない。
+fn stop_reason_error(stop: &str, refused: &[String]) -> Option<RuntimeError> {
+    match stop {
+        "cancelled" if !refused.is_empty() => Some(RuntimeError::ToolRefused(refused.join(", "))),
+        // 断った道具が無いのにエージェントが自分で止めた。理由は分からないので `provider_error` にする。
+        "cancelled" => Some(RuntimeError::ProviderError(
+            "the agent cancelled the turn on its own (stopReason: cancelled)".into(),
+        )),
+        "refusal" => Some(RuntimeError::ProviderError(
+            "the agent refused to continue (stopReason: refusal)".into(),
+        )),
+        _ => None,
+    }
+}
+
+/// 途中で止まったが本文が有用な `stopReason` の注記。完了のまま利用者へ伝える。
+fn stop_reason_note(stop: &str) -> Option<String> {
+    matches!(stop, "max_tokens" | "max_turn_requests").then(|| {
+        format!(
+            "The agent stopped before finishing (stopReason: {stop}); the result may be incomplete."
+        )
+    })
+}
+
 fn update(u: &Value) -> Option<TurnEvent> {
     match u["sessionUpdate"].as_str()? {
         "agent_message_chunk" => Some(TurnEvent::TextDelta {
@@ -877,5 +945,35 @@ mod mcp_transport_tests {
         let sse =
             acp_mcp_server("feed", &server, &json!({"sse": true}), Some(&argv), false).unwrap();
         assert_eq!(sse["type"], "sse");
+    }
+
+    #[test]
+    fn refused_tools_are_listed_once_up_to_the_limit_with_control_characters_flattened() {
+        let tool = |title: &str, kind: &str| json!({"title": title, "kind": kind});
+        let mut refused = Vec::new();
+        note_refused(&mut refused, &tool("rm -rf build", "execute"));
+        note_refused(&mut refused, &tool("rm -rf build", "execute"));
+        note_refused(&mut refused, &tool("a\nb\tc\u{7}d", "edit"));
+        note_refused(&mut refused, &tool("", "other"));
+        note_refused(&mut refused, &tool("bare", ""));
+        note_refused(&mut refused, &tool("", ""));
+        assert_eq!(
+            refused,
+            [
+                "rm -rf build (execute)",
+                "a b c d (edit)",
+                "(other)",
+                "bare",
+                "unknown tool"
+            ]
+        );
+        for n in 0..20 {
+            note_refused(&mut refused, &tool(&format!("tool {n}"), "execute"));
+        }
+        assert_eq!(refused.len(), REFUSED_LIMIT);
+        // 長い title は切らずに持つ (伏せの後に server が切る)。
+        let mut long = Vec::new();
+        note_refused(&mut long, &tool(&"x".repeat(5000), "execute"));
+        assert_eq!(long[0].chars().count(), 5000 + " (execute)".len());
     }
 }

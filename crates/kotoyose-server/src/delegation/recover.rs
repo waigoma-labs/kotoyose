@@ -212,7 +212,12 @@ fn notice_from_record(row: &InteractionRecord, id: &str) -> Notice {
         label: super::console::recorded_label(row).to_owned(),
         conversation_id: row.conversation_key.clone().unwrap_or_default(),
         status,
-        text: snapshot["text"].as_str().unwrap_or_default().into(),
+        // 完了は `text`、失敗・取消は途中までの本文 `partial_text`。
+        text: snapshot["text"]
+            .as_str()
+            .or_else(|| snapshot["partial_text"].as_str())
+            .unwrap_or_default()
+            .into(),
         wake: ![CancelReason::Owner, CancelReason::HostUpdate]
             .iter()
             .any(|reason| row.metadata[meta::CANCEL_REASON].as_str() == Some(&reason.text())),
@@ -372,5 +377,34 @@ aliases:
         assert_eq!(notice.status, TaskStatus::Cancelled);
         assert_eq!(notice.error, Some(CancelReason::HostRestart.text()));
         assert!(notice.wake);
+    }
+
+    #[test]
+    fn a_recovered_failed_notice_keeps_the_partial_text() {
+        let row = InteractionRecord {
+            status: "failed".into(),
+            error_message: Some(
+                "The agent cancelled the turn after a tool was refused: rm (execute)".into(),
+            ),
+            metadata: serde_json::json!({(meta::PARTIAL_TEXT): "half done"}),
+            ..Default::default()
+        };
+        let notice = notice_from_record(&row, "refused-task");
+        assert_eq!(notice.status, TaskStatus::Failed);
+        assert_eq!(notice.text, "half done");
+        let rendered = crate::delegation::render_notices(&[notice]);
+        assert!(
+            rendered.contains("<partial-result>half done</partial-result>"),
+            "{rendered}"
+        );
+        assert!(rendered.contains("rm (execute)"));
+        let completed = InteractionRecord {
+            status: "completed".into(),
+            response: Some("final".into()),
+            metadata: serde_json::json!({(meta::PARTIAL_TEXT): "ignored"}),
+            ..Default::default()
+        };
+        let notice = notice_from_record(&completed, "done-task");
+        assert_eq!(notice.text, "final");
     }
 }

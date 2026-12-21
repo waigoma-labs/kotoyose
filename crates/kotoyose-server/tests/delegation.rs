@@ -62,6 +62,11 @@ impl AgentDriver for Script {
                     std::future::pending::<()>(), timeout, approvals.as_deref(),
                 ).await.unwrap_err();
                 yield error.event_with_message(error.to_string());
+            } else if task == "refused" {
+                // ACP の子が、断られた道具の後で自分から止まったときの事象列。
+                yield TurnEvent::TextDelta { text: "partial output".into(), block: None };
+                let error = RuntimeError::ToolRefused("rm -rf build (execute)".into());
+                yield error.event_with_message(error.to_string());
             } else if task == "finish-later" {
                 tokio::time::sleep(Duration::from_secs(1)).await;
                 yield TurnEvent::TextDelta { text: format!("ok:{task}"), block: None };
@@ -1169,6 +1174,54 @@ async fn a_finished_async_child_queues_its_result_for_the_parent() {
     assert_eq!(notices[0].task_id, child["task_id"]);
     assert_eq!(notices[0].label, "reader");
     assert_eq!(notices[0].text, "ok:finished");
+}
+
+#[tokio::test]
+async fn a_child_that_stopped_after_a_refused_tool_hands_over_its_text_and_the_tool() {
+    let h = harness();
+    let parent = h.parent("refused-parent", false);
+    let caller = parent.caller();
+    let child = h.start(&caller, named("reader", "refused")).await.unwrap();
+    h.until_running(0).await;
+    let task_id = child["task_id"].as_str().unwrap();
+    // `agent_status` で読むと既読になり通知が出なくなるので、通知を先に取る。
+    let notices = h
+        .state
+        .delegation
+        .take_notices("admin", "refused-parent")
+        .commit();
+    assert_eq!(notices.len(), 1);
+    let rendered = kotoyose_server::delegation::render_notices(&notices);
+    assert!(rendered.contains("<status>failed</status>"), "{rendered}");
+    assert!(rendered.contains("rm -rf build (execute)"), "{rendered}");
+    assert!(
+        rendered.contains("<partial-result>partial output</partial-result>"),
+        "{rendered}"
+    );
+    let status = h
+        .state
+        .delegation
+        .status(&caller, task_id, Some(WAIT))
+        .await
+        .unwrap();
+    assert_eq!(status["status"], "failed", "{status}");
+    assert_eq!(status["partial_text"], "partial output");
+    assert!(
+        status["error"]
+            .as_str()
+            .unwrap()
+            .contains("rm -rf build (execute)")
+    );
+    assert!(status.get("text").is_none());
+    // 再起動のあとも、記録から同じ本文を返せる。
+    let record = h
+        .state
+        .sessions
+        .find_delegation(task_id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(record.metadata["delegation_partial_text"], "partial output");
 }
 
 #[tokio::test]

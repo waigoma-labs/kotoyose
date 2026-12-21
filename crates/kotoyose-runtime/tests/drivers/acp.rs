@@ -574,3 +574,196 @@ v=read();reply(v,{'protocolVersion':1,'agentCapabilities':{'promptCapabilities':
         "{events:?}"
     );
 }
+
+/// 道具を断る (`execute` は読み取り専用の既定では許されない) 子を作り、その turn の事象と、
+/// 応答の後に `session/cancel` が届いたかを返す。
+async fn refusing_agent(
+    stop_result: serde_json::Value,
+    ask_for_tool: bool,
+) -> (Vec<TurnEvent>, bool) {
+    let dir = tempfile::tempdir().unwrap();
+    let marker = dir.path().join("cancel-marker");
+    let permission = if ask_for_tool {
+        r#"
+emit({'jsonrpc':'2.0','id':'permission','method':'session/request_permission','params':{'sessionId':'s','toolCall':{'toolCallId':'t','title':'rm -rf build','kind':'execute'},'options':[{'optionId':'yes','kind':'allow_once'},{'optionId':'no','kind':'reject_once'}]}})
+answer=read();assert answer['id']=='permission' and answer['result']=={'outcome':{'outcome':'selected','optionId':'no'}}
+"#
+    } else {
+        ""
+    };
+    let binary = script(
+        dir.path(),
+        &format!(
+            r#"
+v=read();reply(v,{{'protocolVersion':1}})
+v=read();reply(v,{{'sessionId':'s','models':{{'currentModelId':'test-model','availableModels':[{{'modelId':'test-model'}}]}}}})
+v=read();assert v['method']=='session/prompt'
+emit({{'jsonrpc':'2.0','method':'session/update','params':{{'sessionId':'s','update':{{'sessionUpdate':'agent_message_chunk','content':{{'type':'text','text':'partial'}}}}}}}})
+{permission}
+reply(v,json.loads({result:?}))
+line=sys.stdin.readline()
+if 'session/cancel' in line: open({marker:?},'w').write('cancelled')
+"#,
+            result = stop_result.to_string(),
+            marker = marker.to_str().unwrap(),
+        ),
+    );
+    let events = collect(
+        AcpDriver::new(vec![binary])
+            .run_turn(request())
+            .await
+            .unwrap(),
+        None,
+    )
+    .await;
+    // 終了処理の猶予を置いてから、終わったセッションへ cancel が届いていないことを確かめる。
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    (events, marker.exists())
+}
+
+fn error_of(events: &[TurnEvent]) -> (&str, &str, bool) {
+    match events.last() {
+        Some(TurnEvent::Error {
+            code,
+            message,
+            retryable,
+        }) => (code, message, *retryable),
+        other => panic!("expected an error, got {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn cancelled_after_a_refused_tool_is_a_tool_refused_failure_that_keeps_the_partial_text() {
+    let (events, cancel_sent) = refusing_agent(json!({"stopReason":"cancelled"}), true).await;
+    let (code, message, retryable) = error_of(&events);
+    assert_eq!(code, "tool_refused");
+    assert!(!retryable);
+    assert!(message.contains("rm -rf build (execute)"), "{message}");
+    assert!(
+        events
+            .iter()
+            .any(|e| matches!(e, TurnEvent::TextDelta { text, .. } if text == "partial"))
+    );
+    assert!(!events.iter().any(|e| matches!(e, TurnEvent::Done { .. })));
+    assert!(!cancel_sent, "the session had already ended");
+}
+
+#[tokio::test]
+async fn cancelled_without_a_refused_tool_and_refusal_fail_without_a_tool_name() {
+    for stop in ["cancelled", "refusal"] {
+        let (events, cancel_sent) = refusing_agent(json!({"stopReason":stop}), false).await;
+        let (code, message, retryable) = error_of(&events);
+        assert_eq!(code, "provider_error", "{stop}");
+        assert!(!retryable, "{stop}");
+        assert!(message.contains(stop), "{message}");
+        assert!(!events.iter().any(|e| matches!(e, TurnEvent::Done { .. })));
+        assert!(!cancel_sent, "{stop}");
+    }
+}
+
+#[tokio::test]
+async fn refusal_after_a_refused_tool_is_not_reported_as_a_tool_refusal() {
+    let (events, _) = refusing_agent(json!({"stopReason":"refusal"}), true).await;
+    assert_eq!(error_of(&events).0, "provider_error");
+}
+
+#[tokio::test]
+async fn other_stop_reasons_stay_done_and_max_ones_carry_a_note() {
+    for (result, note) in [
+        (json!({"stopReason":"end_turn"}), false),
+        (json!({}), false),
+        (json!({"stopReason":"something_new"}), false),
+        (json!({"stopReason":"max_tokens"}), true),
+        (json!({"stopReason":"max_turn_requests"}), true),
+    ] {
+        // 断った道具があっても、`cancelled` 以外の理由は完了のまま。
+        let (events, cancel_sent) = refusing_agent(result.clone(), true).await;
+        success(&events, Some("s"));
+        assert_eq!(
+            events.iter().any(
+                |e| matches!(e, TurnEvent::Warning { message } if message.contains("incomplete"))
+            ),
+            note,
+            "{result}"
+        );
+        assert!(!cancel_sent, "{result}");
+    }
+}
+
+#[tokio::test]
+async fn a_permission_request_for_another_session_is_not_counted_as_a_refused_tool() {
+    let dir = tempfile::tempdir().unwrap();
+    let binary = script(
+        dir.path(),
+        r#"
+v=read();reply(v,{'protocolVersion':1})
+v=read();reply(v,{'sessionId':'s','models':{'currentModelId':'test-model','availableModels':[{'modelId':'test-model'}]}})
+v=read();assert v['method']=='session/prompt'
+emit({'jsonrpc':'2.0','id':'permission','method':'session/request_permission','params':{'sessionId':'other','toolCall':{'toolCallId':'t','title':'rm -rf build','kind':'execute'},'options':[{'optionId':'no','kind':'reject_once'}]}})
+answer=read();assert answer['id']=='permission'
+reply(v,{'stopReason':'cancelled'})
+"#,
+    );
+    let events = collect(
+        AcpDriver::new(vec![binary])
+            .run_turn(request())
+            .await
+            .unwrap(),
+        None,
+    )
+    .await;
+    assert_eq!(error_of(&events).0, "provider_error", "{events:?}");
+}
+
+/// 道具を断った後に動かなくなった子を作る。Kotoyose 側が取り消すと `session/cancel` を送るはず。
+async fn stuck_after_refusal(drop_stream: bool) {
+    let dir = tempfile::tempdir().unwrap();
+    let marker = dir.path().join("cancel-marker");
+    let binary = script(
+        dir.path(),
+        &format!(
+            r#"
+v=read();reply(v,{{'protocolVersion':1}})
+v=read();reply(v,{{'sessionId':'s','models':{{'currentModelId':'test-model','availableModels':[{{'modelId':'test-model'}}]}}}})
+v=read();assert v['method']=='session/prompt'
+emit({{'jsonrpc':'2.0','id':'permission','method':'session/request_permission','params':{{'sessionId':'s','toolCall':{{'toolCallId':'t','title':'rm','kind':'execute'}},'options':[{{'optionId':'no','kind':'reject_once'}}]}}}})
+answer=read();assert answer['id']=='permission'
+emit({{'jsonrpc':'2.0','method':'session/update','params':{{'sessionId':'s','update':{{'sessionUpdate':'agent_message_chunk','content':{{'text':'ready'}}}}}}}})
+line=sys.stdin.readline()
+if 'session/cancel' in line: open({marker:?},'w').write('cancelled')
+"#,
+            marker = marker.to_str().unwrap()
+        ),
+    );
+    let mut req = request();
+    req.timeout_seconds = 2;
+    let mut stream = AcpDriver::new(vec![binary]).run_turn(req).await.unwrap();
+    if drop_stream {
+        use futures_util::StreamExt;
+        assert!(matches!(
+            stream.next().await,
+            Some(TurnEvent::TextDelta { .. })
+        ));
+        drop(stream);
+    } else {
+        let events = collect(stream, None).await;
+        assert_eq!(error_of(&events).0, "timeout", "{events:?}");
+    }
+    tokio::time::timeout(std::time::Duration::from_secs(3), async {
+        while !marker.exists() {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("session/cancel must still be sent for Kotoyose's own cancellation");
+}
+
+#[tokio::test]
+async fn kotoyose_timeout_after_a_refused_tool_still_sends_session_cancel() {
+    stuck_after_refusal(false).await;
+}
+
+#[tokio::test]
+async fn dropping_the_stream_after_a_refused_tool_still_sends_session_cancel() {
+    stuck_after_refusal(true).await;
+}

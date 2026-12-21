@@ -43,6 +43,10 @@ pub enum RuntimeError {
     IsolationError(String),
     #[error("provider error: {0}")]
     ProviderError(String),
+    /// エージェントが、断られた道具の後で turn を自分で取り消した。値は断った道具の一覧
+    /// (title と kind。生のままで、伏せは server 側の経路で行う)。再試行しても同じ道具で断られる。
+    #[error("The agent cancelled the turn after a tool was refused: {0}")]
+    ToolRefused(String),
 }
 impl From<std::io::Error> for RuntimeError {
     fn from(_: std::io::Error) -> Self {
@@ -155,6 +159,7 @@ impl RuntimeError {
                 Self::ProtocolError(_) => "protocol_error",
                 Self::IsolationError(_) => "isolation_error",
                 Self::ProviderError(_) => "provider_error",
+                Self::ToolRefused(_) => "tool_refused",
             }
             .into(),
             message,
@@ -183,6 +188,15 @@ mod tests {
         assert!(matches!(error.event_with_message("redacted".into()),
             TurnEvent::Error { code, message, retryable: true }
                 if code == "rate_limited" && message == "redacted"));
+    }
+
+    #[test]
+    fn a_refused_tool_has_its_own_wire_code_and_is_not_retryable() {
+        let event = RuntimeError::ToolRefused("Run ls (execute)".into()).event();
+        assert!(
+            matches!(event, TurnEvent::Error { code, message, retryable: false }
+            if code == "tool_refused" && message.ends_with("Run ls (execute)"))
+        );
     }
 
     #[test]
