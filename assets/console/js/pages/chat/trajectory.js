@@ -6,6 +6,7 @@ import { errorLine, notice } from "../../components/states.js";
 import { el } from "../../core/dom.js";
 import { clockLabel, count, durationLabel, timeLabel, tokenPair } from "../../core/format.js";
 import { toEpochMs } from "./chat-metrics.js";
+import { OLDER_NOT_LOADED } from "./history-paging.js";
 import {
   extractToolHeaderDetail,
   finalizeToolEntryForTurnStatus,
@@ -85,8 +86,9 @@ function summarizeEventTitle(kind, payload, toolEntry) {
  * - Coalesces adjacent thinking_delta events into one thinking row
  * - Merges tool_call / tool_call_update / tool_result sharing the same id into ONE row
  *   carrying merged metadata, status, and elapsed duration.
+ * `turnOffset` is the number of older turns not loaded: the turn numbers continue after them.
  */
-export function buildTurnTrajectoryRows(summary, turnIndex) {
+export function buildTurnTrajectoryRows(summary, turnIndex, turnOffset = 0) {
   const rows = [];
   const toolRowsById = new Map();
 
@@ -109,7 +111,7 @@ export function buildTurnTrajectoryRows(summary, turnIndex) {
         continue;
       }
       rows.push({
-        key: `t${turnIndex}-think-${rows.length}`,
+        key: `t${turnIndex + turnOffset}-think-${rows.length}`,
         kind: "thinking",
         displayKind: "thinking",
         title: summarizeThinking(text),
@@ -119,7 +121,7 @@ export function buildTurnTrajectoryRows(summary, turnIndex) {
         timestamp,
         toolEntry: null,
         raw: { kind: "thinking", text },
-        turnNumber: turnIndex + 1,
+        turnNumber: turnIndex + 1 + turnOffset,
         turnModel: summary.model,
         turnUsage: summary.usage,
       });
@@ -152,7 +154,7 @@ export function buildTurnTrajectoryRows(summary, turnIndex) {
       }
 
       const row = {
-        key: callKey ? `t${turnIndex}-tool-${callKey}` : `t${turnIndex}-e${rows.length}`,
+        key: callKey ? `t${turnIndex + turnOffset}-tool-${callKey}` : `t${turnIndex + turnOffset}-e${rows.length}`,
         kind: merged.kind || kind,
         displayKind,
         title,
@@ -163,7 +165,7 @@ export function buildTurnTrajectoryRows(summary, turnIndex) {
         timestamp,
         toolEntry: merged,
         raw: payload,
-        turnNumber: turnIndex + 1,
+        turnNumber: turnIndex + 1 + turnOffset,
         turnModel: summary.model,
         turnUsage: summary.usage,
       };
@@ -179,7 +181,7 @@ export function buildTurnTrajectoryRows(summary, turnIndex) {
     const isError = category === "error" && !isStopped;
 
     rows.push({
-      key: `t${turnIndex}-${rowKind}-${rows.length}`,
+      key: `t${turnIndex + turnOffset}-${rowKind}-${rows.length}`,
       kind: rowKind,
       displayKind: rowKind,
       title: summarizeEventTitle(rowKind, payload, null),
@@ -189,7 +191,7 @@ export function buildTurnTrajectoryRows(summary, turnIndex) {
       timestamp,
       toolEntry: null,
       raw: payload,
-      turnNumber: turnIndex + 1,
+      turnNumber: turnIndex + 1 + turnOffset,
       turnModel: summary.model,
       turnUsage: summary.usage,
     });
@@ -308,7 +310,7 @@ function rowSignature(row) {
   const outLen = typeof row.toolEntry?.output?.text === "string" ? row.toolEntry.output.text.length : 0;
   const diffLen = Array.isArray(row.toolEntry?.output?.diffs) ? row.toolEntry.output.diffs.length : 0;
   const textLen = typeof row.raw?.text === "string" ? row.raw.text.length : 0;
-  return `${row.displayKind}|${row.title}|${statusText}|${dur}|${row.isError}|${outLen}|${diffLen}|${textLen}`;
+  return `${row.turnNumber}|${row.displayKind}|${row.title}|${statusText}|${dur}|${row.isError}|${outLen}|${diffLen}|${textLen}`;
 }
 
 function buildRowChildren(row) {
@@ -344,6 +346,7 @@ export function mountTrajectory() {
   let rowsByKey = new Map();
   let buttonsByKey = new Map();
   const groupCache = [];
+  const olderNote = el("p", { class: "hint chat-traj-older" }, OLDER_NOT_LOADED);
 
   const columnsHead = el("div", { class: "chat-traj-cols small muted", "aria-hidden": "true" },
     el("span", { class: "chat-traj-col-kind" }, "Kind"),
@@ -388,14 +391,15 @@ export function mountTrajectory() {
   function ensureGroup(idx) {
     if (groupCache[idx]) return groupCache[idx];
     const headerMetaEl = el("span", { class: "chat-traj-turn-meta mono small muted" });
-    const header = el("div", { class: "chat-traj-turn-head" },
-      el("span", { class: "chat-traj-turn-num" }, `Turn ${idx + 1}`),
-      headerMetaEl);
+    const numEl = el("span", { class: "chat-traj-turn-num" });
+    const header = el("div", { class: "chat-traj-turn-head" }, numEl, headerMetaEl);
     const rowsWrap = el("div", { class: "chat-traj-rows" });
     const emptyEl = el("p", { class: "hint chat-traj-empty-turn", hidden: true }, "No recorded events for this turn.");
     const section = el("section", { class: "chat-traj-group" }, header, rowsWrap, emptyEl);
     const group = {
       section,
+      numEl,
+      lastNumber: null,
       headerMetaEl,
       lastHeaderMeta: null,
       rowsWrap,
@@ -407,7 +411,7 @@ export function mountTrajectory() {
     return group;
   }
 
-  function render(turnSummaries) {
+  function render(turnSummaries, { olderNotLoaded = false, turnOffset = 0 } = {}) {
     const summaries = Array.isArray(turnSummaries) ? turnSummaries : [];
     const scrollTop = listPane.scrollTop;
 
@@ -446,13 +450,17 @@ export function mountTrajectory() {
 
     summaries.forEach((summary, idx) => {
       const group = ensureGroup(idx);
+      if (group.lastNumber !== idx + 1 + turnOffset) {
+        group.lastNumber = idx + 1 + turnOffset;
+        group.numEl.textContent = `Turn ${group.lastNumber}`;
+      }
       const headerText = formatTurnHeaderMeta(summary);
       if (headerText !== group.lastHeaderMeta) {
         group.lastHeaderMeta = headerText;
         group.headerMetaEl.textContent = headerText;
       }
 
-      const rows = buildTurnTrajectoryRows(summary, idx);
+      const rows = buildTurnTrajectoryRows(summary, idx, turnOffset);
       const activeKeys = new Set();
 
       group.emptyEl.hidden = rows.length > 0;
@@ -495,6 +503,13 @@ export function mountTrajectory() {
         }
       }
     });
+
+    // The turns before the loaded ones have no rows here: say so above the first group.
+    if (olderNotLoaded) {
+      if (listPane.children[1] !== olderNote) groupCache[0].section.before(olderNote);
+    } else {
+      olderNote.remove();
+    }
 
     listPane.scrollTop = scrollTop;
     syncSelection(false);

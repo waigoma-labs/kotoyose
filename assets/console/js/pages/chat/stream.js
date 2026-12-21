@@ -267,7 +267,7 @@ function createTurnView(chat, conversationKey, record) {
         }
         if (this.wasLive) void chat.loadSessions();
         // The Host names a conversation after its first reply; that name is read back from the detail.
-        if (this.wasLive && isFirstTitleTurn(chat.turns, titleTurnOfRecord(nextRecord), chat.sessionCustomTitle)) {
+        if (this.wasLive && isFirstTitleTurn(chat.turns, titleTurnOfRecord(nextRecord), chat.sessionCustomTitle, { olderNotLoaded: chat.history?.hasOlder() })) {
           chat.titlePoll?.start();
         }
       }
@@ -361,7 +361,8 @@ export function mountStream(chat) {
     if (!chat.isAlive() || chat.conversationKey !== conversationKey || !record || record._unstreamed) return;
     if (chat.pendingHandoff === conversationKey && (!isLiveTurnStatus(record.status) || (record.turnId && chat.handoff?.kind !== "rewind"))) {
       chat.pendingHandoff = null;
-      void api.sessionDetail(conversationKey).then((detail) => {
+      // Only the handoff record is read, not the turns.
+      void api.sessionDetail(conversationKey, { limit: 1 }).then((detail) => {
         if (!chat.isAlive() || chat.conversationKey !== conversationKey) return;
         if (detail.handoff) {
           chat.handoff = detail.handoff;

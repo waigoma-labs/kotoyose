@@ -57,6 +57,7 @@
   display: inline-flex; align-items: center; gap: 8px; flex: none; white-space: nowrap;
 }
 .chat-traj-empty-turn { padding: 4px 8px; }
+.chat-traj-older { margin: 0; padding: 4px 8px; }
 
 .chat-traj-inspector {
   min-height: 0; min-width: 0; overflow: auto; padding: 12px 14px;

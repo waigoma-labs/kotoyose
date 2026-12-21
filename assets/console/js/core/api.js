@@ -260,8 +260,11 @@ export const api = {
   setSessionTitle: (conversationKey, title) => request("PUT", "/admin/sessions/title", { conversation_key: conversationKey, title }),
   putSessionSettings: (body) => request("PUT", "/admin/sessions/settings", body),
   deleteSession: (conversationKey) => request("DELETE", `/admin/sessions/${enc(conversationKey)}`),
-  sessionDetail(conversationKey, { runtimeSessionId = null, provider = null, includeSubagents = false } = {}) {
+  // `limit` (1-200) returns only the newest turns; `before` (a turn id) the page that lies before that turn.
+  sessionDetail(conversationKey, { runtimeSessionId = null, provider = null, includeSubagents = false, limit = null, before = null } = {}) {
     const params = new URLSearchParams();
+    if (limit != null) params.set("limit", String(limit));
+    if (before != null) params.set("before", String(before));
     if (runtimeSessionId) params.set("runtime_session_id", runtimeSessionId);
     if (provider) params.set("provider", provider);
     if (includeSubagents) params.set("include_subagents", "true");

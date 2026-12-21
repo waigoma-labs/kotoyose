@@ -762,13 +762,17 @@ export function mountSidebar(chat) {
   }
 
   // The open conversation forks in place; another one is opened with `?fork=1` and forks once its turns have loaded.
-  function forkListed(item) {
+  async function forkListed(item) {
     if (isOpenRow(item)) {
-      if (forkConversation(chat)) {
+      // Older turns not loaded yet are read first. `null`: that failed and the page's error area says why (the drawer
+      // closes so it is seen); `undefined`: a read for Fork or Rewind is under way already, so this press is ignored.
+      const forked = await forkConversation(chat);
+      if (forked) {
         drawer.close();
         chat.textarea.focus();
       }
-      else flash("This conversation cannot be forked right now.");
+      else if (forked === null) drawer.close();
+      else if (forked === false) flash("This conversation cannot be forked right now.");
       return;
     }
     drawer.close();
@@ -784,7 +788,7 @@ export function mountSidebar(chat) {
       case "rename": return renameListed(item);
       case "move": return moveListed(item, entry.project);
       case "new-project": return void editProject(null, link, (created) => void moveListed(item, created.name));
-      case "fork": return forkListed(item);
+      case "fork": return void forkListed(item);
       case "delete": return deleteListed(item);
       default: return undefined;
     }

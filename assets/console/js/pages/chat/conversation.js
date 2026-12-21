@@ -1,6 +1,8 @@
 import { stripNotices, wakeStatusDividerModel } from "./agent-notice.js";
 import { rewindButton, rewindContextView } from "./rewind.js";
 import { handoffDivider } from "./handoff-divider.js";
+import { createOlderRow } from "./older-row.js";
+import { createRootedObserver } from "./rooted-observer.js";
 import { chatHref } from "../executions/routes.js";
 import { api } from "../../core/api.js";
 import { el } from "../../core/dom.js";
@@ -383,8 +385,11 @@ export function mountConversation(chat) {
     headerMenu.close();
     cancelPendingScroll();
     globalThis.removeEventListener?.("scroll", onPageScroll);
+    globalThis.removeEventListener?.("resize", onWindowResize);
     resizeObserver?.disconnect();
     resizeObserver = null;
+    olderRow.dispose();
+    bubbleObserver.disconnect();
   };
 
   // The selection a new chat opens with. A project's own settings win; otherwise the saved default alias. If that
@@ -453,6 +458,50 @@ export function mountConversation(chat) {
   const historicalViewsById = new Map();
   const historicalEntries = [];
   chat.conversationAgents = [];
+
+  // The "Load older turns" row sits above the first loaded turn while older ones exist (chat.history knows).
+  // The list is the scroller when it scrolls; otherwise (a phone) the page is, and the viewport is the root.
+  const scrollRoot = () => (maxScrollTop() > 0 ? chat.messagesEl : null);
+  const olderRow = createOlderRow({ onLoad: () => void chat.history?.loadOlder(), getRoot: scrollRoot });
+
+  // Older turns that came in without their events (read for Rewind or Fork): each bubble reads its own turn's events
+  // when it comes near the screen, and the bubble is filled in then (see hydrateHistoricalTurns).
+  const bubbleTurnIds = new Map();
+  const bubbleObserver = createRootedObserver({
+    getRoot: scrollRoot,
+    rootMargin: "600px 0px 600px 0px",
+    onIntersect(node) {
+      const turnId = bubbleTurnIds.get(node);
+      bubbleObserver.unobserve(node);
+      bubbleTurnIds.delete(node);
+      if (turnId != null && chat.sessionEvents?.getTurnEventsState(turnId).status !== TURN_EVENTS_STATE.LOADED) {
+        void chat.sessionEvents.loadTurnEvents(turnId);
+      }
+    },
+  });
+  // The window changed size: the scroller (list or page) may be the other one now.
+  const onWindowResize = () => {
+    olderRow.reselect();
+    bubbleObserver.reselect();
+  };
+  globalThis.addEventListener?.("resize", onWindowResize);
+  chat.syncOlderRow = () => {
+    const info = chat.history?.info();
+    if (!info?.hasOlder) {
+      olderRow.unwatch();
+      olderRow.node.remove();
+      return;
+    }
+    olderRow.sync(info);
+    const anchor = historicalEntries[0]?.nodes[0];
+    if (anchor && chat.messagesEl.contains(anchor)) {
+      if (anchor.previousElementSibling !== olderRow.node) anchor.before(olderRow.node);
+    } else if (!chat.messagesEl.contains(olderRow.node)) {
+      chat.messagesEl.append(olderRow.node);
+    }
+    // A row that stays in view after a read must be looked at again: an observer reports only changes.
+    if (info.status === "idle") olderRow.watch();
+  };
 
   let wakeFooterNode = null;
   let wakeFooterSignature = null;
@@ -531,16 +580,34 @@ export function mountConversation(chat) {
     return true;
   };
 
+  // How far a node's top is above the top edge of what is on show (negative: it starts above, so its growth pushes the
+  // reader down), and its height. Null where the DOM cannot measure.
+  function measure(node) {
+    if (typeof node.getBoundingClientRect !== "function") return null;
+    const rect = node.getBoundingClientRect();
+    const edge = maxScrollTop() > 0 ? chat.messagesEl.getBoundingClientRect().top : 0;
+    return { above: rect.top - edge < 0, height: rect.height };
+  }
+
+  // What scrolls: the list, or (when the list does not scroll, a phone) the page.
+  const scroller = () => (maxScrollTop() > 0 ? chat.messagesEl : (globalThis.document?.scrollingElement ?? chat.messagesEl));
+
   chat.hydrateHistoricalTurns = function() {
     if (!chat.sessionEvents) return;
     // DOM 高さが伸びる前に末尾追従状態を確認する。
     const shouldKeepBottom = pinnedToBottom || isNearBottom();
+    const box = scroller();
+    const topBefore = box.scrollTop;
+    let growth = 0;
     let hydratedAny = false;
     for (const [turnId, node] of historicalViewsById) {
       const state = chat.sessionEvents.getTurnEventsState(turnId);
       if (state.status === TURN_EVENTS_STATE.LOADED && Array.isArray(state.items)) {
+        // Only a bubble not filled in yet can still grow; one that starts above the reader grows downward into them.
+        const before = shouldKeepBottom || node.isHydrated?.() ? null : measure(node);
         if (node.hydrateEvents?.(state.items)) {
           hydratedAny = true;
+          if (before?.above) growth += measure(node).height - before.height;
         }
         const turn = chat.turns.find((t) => t.id === turnId);
         if (turn && isCancelledTurn(turn, state.items) && chat.conversationKey) {
@@ -548,6 +615,8 @@ export function mountConversation(chat) {
         }
       }
     }
+    // An absolute position (where it was plus what grew), so a browser that anchors the scroll by itself adds no shift.
+    if (growth) box.scrollTop = topBefore + growth;
     if (hydratedAny && shouldKeepBottom) {
       pinnedToBottom = true;
       scheduleScrollToBottom();
@@ -580,7 +649,71 @@ export function mountConversation(chat) {
     }
   };
 
+  // One loaded turn as its nodes (message, assistant bubble, rewind action, limit line) and its entry for later updates.
+  function renderEntry(turn) {
+    const loadEvents = chat.sessionEvents
+      ? (turnId) => chat.sessionEvents.loadTurnEvents(turnId)
+      : null;
+    const cachedState = turn.id != null && chat.sessionEvents
+      ? chat.sessionEvents.getTurnEventsState(turn.id)
+      : null;
+    const initialEvents = cachedState?.status === TURN_EVENTS_STATE.LOADED ? cachedState.items : null;
+    if (isCancelledTurn(turn, initialEvents) && chat.conversationKey) {
+      turnStore.reconcileStopped(chat.conversationKey, turn.id);
+    }
+    const rendered = renderHistoricalTurn(turn, {
+      initialEvents,
+      loadEvents,
+      catalog: chat.catalog,
+      agents: chat.conversationAgents,
+      onFileLink: (ref, event) => chat.openFileLink?.(ref, event, chat.placeForTurn?.(turn.model)),
+    });
+    const action = rewindButton(chat, turn);
+    const userNode = rendered.find((node) => node.className?.includes("chat-msg--user"));
+    if (action) userNode?.append(action);
+    // The limit line, when present, comes after the assistant bubble, so find the bubble itself.
+    const assistantNode = rendered.find((node) => node.classList?.contains("chat-msg--assistant"));
+    const limitNode = rendered.find((node) => node.wakeLimitLine === true) ?? null;
+    if (turn.id != null && assistantNode?.hydrateEvents) {
+      historicalViewsById.set(turn.id, assistantNode);
+    }
+    return { turn, nodes: rendered, assistantNode, limitNode };
+  }
+
+  /**
+   * Older turns (just read) go in front of the loaded ones. The scroll position is kept: what the reader looks at
+   * stays where it is, however much was added above it.
+   */
+  chat.prependHistoricalTurns = function(olderTurns) {
+    const box = chat.messagesEl;
+    // Where the scrolling happens is known before the turns go in: in the list, or (a phone) in the page.
+    const page = maxScrollTop() === 0 ? globalThis.document?.scrollingElement : null;
+    const heightBefore = box.scrollHeight;
+    const topBefore = box.scrollTop;
+    const pageHeightBefore = page?.scrollHeight;
+    const pageTopBefore = page?.scrollTop;
+    const entries = olderTurns.map(renderEntry);
+    const nodes = entries.flatMap((entry) => entry.nodes);
+    const anchor = historicalEntries[0]?.nodes[0];
+    if (nodes.length && anchor && box.contains(anchor)) anchor.before(...nodes);
+    else if (nodes.length) box.append(...nodes);
+    historicalEntries.unshift(...entries);
+    chat.syncOlderRow();
+    // Read the new height only now, after the layout; then set the position (an absolute one, so a browser that
+    // anchors the scroll by itself does not add its own shift on top).
+    box.scrollTop = topBefore + (box.scrollHeight - heightBefore);
+    if (page) page.scrollTop = pageTopBefore + (page.scrollHeight - pageHeightBefore);
+    // Bubbles that came without their events read them when they come near the screen.
+    for (const { turn, assistantNode } of entries) {
+      if (turn.id == null || !assistantNode?.hydrateEvents || assistantNode.isHydrated?.()) continue;
+      bubbleTurnIds.set(assistantNode, turn.id);
+      bubbleObserver.observe(assistantNode);
+    }
+  };
+
   chat.renderTurns = function() {
+    bubbleObserver.disconnect();
+    bubbleTurnIds.clear();
     historicalViewsById.clear();
     historicalEntries.length = 0;
     if (!chat.turns.length && chat.handoff?.kind !== "rewind") {
@@ -593,40 +726,14 @@ export function mountConversation(chat) {
       chat.renderWelcome();
       return;
     }
-    const loadEvents = chat.sessionEvents
-      ? (turnId) => chat.sessionEvents.loadTurnEvents(turnId)
-      : null;
-    const nodes = chat.turns.flatMap((turn) => {
-      const cachedState = turn.id != null && chat.sessionEvents
-        ? chat.sessionEvents.getTurnEventsState(turn.id)
-        : null;
-      const initialEvents = cachedState?.status === TURN_EVENTS_STATE.LOADED ? cachedState.items : null;
-      if (isCancelledTurn(turn, initialEvents) && chat.conversationKey) {
-        turnStore.reconcileStopped(chat.conversationKey, turn.id);
-      }
-      const rendered = renderHistoricalTurn(turn, {
-        initialEvents,
-        loadEvents,
-        catalog: chat.catalog,
-        agents: chat.conversationAgents,
-        onFileLink: (ref, event) => chat.openFileLink?.(ref, event, chat.placeForTurn?.(turn.model)),
-      });
-      const action = rewindButton(chat, turn);
-      const userNode = rendered.find((node) => node.className?.includes("chat-msg--user"));
-      if (action) userNode?.append(action);
-      // The limit line, when present, comes after the assistant bubble, so find the bubble itself.
-      const assistantNode = rendered.find((node) => node.classList?.contains("chat-msg--assistant"));
-      const limitNode = rendered.find((node) => node.wakeLimitLine === true) ?? null;
-      historicalEntries.push({ turn, nodes: rendered, assistantNode, limitNode });
-      if (turn.id != null && assistantNode?.hydrateEvents) {
-        historicalViewsById.set(turn.id, assistantNode);
-      }
-      return rendered;
-    });
+    const entries = chat.turns.map(renderEntry);
+    const nodes = entries.flatMap((entry) => entry.nodes);
+    historicalEntries.push(...entries);
     pinnedToBottom = true;
     const context = chat.handoff?.kind === "rewind" ? rewindContextView(chat.rewindContext) : null;
     chat.messagesEl.replaceChildren(...(context ? [context] : []), ...nodes);
     chat.insertHandoffDivider();
+    chat.syncOlderRow();
     chat.ensureWakeFooter();
     syncWakeLimitLine();
     scheduleScrollToBottom();

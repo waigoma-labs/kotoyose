@@ -212,3 +212,24 @@ test("stop_clears_the_timer", () => {
   assert.equal(timers[0].cleared, true);
   assert.equal(poll.isRunning(), false);
 });
+
+test("isFirstTitleTurn_is_false_while_older_turns_are_not_loaded", () => {
+  const first = turn();
+  assert.equal(isFirstTitleTurn([], first, null, { olderNotLoaded: true }), false);
+  assert.equal(isFirstTitleTurn([], first, null, { olderNotLoaded: false }), true);
+});
+
+test("the title poll reads one turn of the detail", async () => {
+  const calls = [];
+  const chat = { conversationKey: "chat:t", sourceProvider: null, sourceRuntimeSessionId: null, isAlive: () => true, loadSessions() {}, syncTitle() {} };
+  const timers = [];
+  const poll = createTitlePoll(chat, {
+    fetchDetail: async (key, options) => { calls.push([key, options]); return { auto_title_state: "pending" }; },
+    setTimer: (fn) => { timers.push(fn); return timers.length; },
+    clearTimer() {},
+  });
+  poll.start();
+  await timers.shift()();
+  assert.deepEqual(calls, [["chat:t", { provider: null, runtimeSessionId: null, limit: 1 }]]);
+  poll.stop();
+});

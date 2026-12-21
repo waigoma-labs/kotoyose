@@ -2,7 +2,6 @@
 // Session turn assembly, bounded event caching, and metric aggregation live in ./session-events.js.
 
 import { stripNotices } from "./agent-notice.js";
-import { legacyHandoff } from "./handoff-divider-model.js";
 import { api } from "../../core/api.js";
 import { icon } from "../../components/icons.js";
 import { el } from "../../core/dom.js";
@@ -21,6 +20,8 @@ import { mountSidebar } from "./sidebar.js";
 import { mountComposer } from "./composer.js";
 import { mountConversation } from "./conversation.js";
 import { activeDraftKey, draftKey, loadDraft } from "./draft-store.js";
+import { HISTORY_PAGE_SIZE } from "./history-paging.js";
+import { createHistoryLoader } from "./history-loader.js";
 import { createSessionEventsStore } from "./session-events.js";
 import { mountStatusBar } from "./status-bar.js";
 import { mountStream } from "./stream.js";
@@ -60,6 +61,8 @@ export async function renderChat(main, { config, rest, query = null }) {
   chat.isAlive = () => !disposed && main.isConnected;
   chat.titlePoll = createTitlePoll(chat);
   chat.sessionEvents = createSessionEventsStore();
+  // Only the newest turns are on the screen; the older ones are read by the "Load older turns" row, Rewind and Fork.
+  chat.history = createHistoryLoader(chat, { onCursorLost: () => reloadConversation({ fresh: true }) });
 
   const selectionData = Promise.allSettled([api.componentsCatalog(), api.tags()]);
   // カタログの取得中も既存の会話とサイドバーを表示する。
@@ -107,11 +110,12 @@ export async function renderChat(main, { config, rest, query = null }) {
     const metrics = chat.sessionEvents.getMetrics(chat.conversationKey);
     statusBar.update(metrics);
     chat.updateContextMeter?.(metrics.context);
-    if (tabs?.activeTab() === "trajectory") trajectory.update(metrics.turnSummaries);
+    const older = { olderNotLoaded: chat.history.hasOlder(), turnOffset: chat.history.olderCount() };
+    if (tabs?.activeTab() === "trajectory") trajectory.update(metrics.turnSummaries, older);
     if (tabs?.activeTab() === "context") contextPanel.update(metrics);
     // Changes is worked out only while the pane is open: its tab and the counts of the "+" menu show the result.
     if (sidePane?.isOpen()) {
-      changesPanel.update(metrics.turnSummaries);
+      changesPanel.update(metrics.turnSummaries, older);
       sidePane.refresh();
     }
     if (metrics.eventsError !== lastEventsError) {
@@ -122,6 +126,12 @@ export async function renderChat(main, { config, rest, query = null }) {
         chat.errorArea.replaceChildren();
       }
     }
+  };
+
+  // The events of the turns loaded (never of older pages not read yet) give each past turn its steps, Thinking rows,
+  // Activity label and run target, and feed the Trajectory and Changes. Read at open, with each older page, and by the tabs.
+  chat.ensureInsightEvents = () => {
+    if (chat.isAlive()) void chat.sessionEvents.ensureAllEvents();
   };
 
   const unsubscribeSessionEvents = chat.sessionEvents.subscribe(() => {
@@ -141,7 +151,7 @@ export async function renderChat(main, { config, rest, query = null }) {
       if (tabId === "chat") {
         chat.scrollToBottomIfPinned?.();
       } else if (tabId === "trajectory" || tabId === "context") {
-        void chat.sessionEvents.ensureAllEvents();
+        chat.ensureInsightEvents();
       }
     },
   });
@@ -151,6 +161,7 @@ export async function renderChat(main, { config, rest, query = null }) {
     reloadSeq += 1;
     knownTurnIds.clear();
     chat.sessionEvents.reset();
+    chat.history.reset();
     trajectory.reset();
     tabs.reset();
     agentsPanel.reset(null);
@@ -231,6 +242,7 @@ export async function renderChat(main, { config, rest, query = null }) {
     onChange: ({ open, panel }) => {
       agentsToggle.setShowing(open && panel === "agents");
       if (open && panel === "file") filePanel.shown();
+      if (open) chat.ensureInsightEvents?.();
       chat.refreshInsights?.();
     },
   });
@@ -316,7 +328,9 @@ export async function renderChat(main, { config, rest, query = null }) {
     chat.syncSendButton();
   });
 
-  async function reloadConversation({ initial = false } = {}) {
+  // `fresh` reads the conversation again from its newest page and drops the older turns loaded before (the server
+  // no longer knew the cursor); otherwise the newest page is joined onto what is loaded.
+  async function reloadConversation({ initial = false, fresh = false } = {}) {
     const key = chat.conversationKey;
     if (!key || !chat.isAlive()) return false;
     const seq = ++reloadSeq;
@@ -326,29 +340,22 @@ export async function renderChat(main, { config, rest, query = null }) {
     try {
       const [detail] = await Promise.all([
         api.sessionDetail(key, {
-          provider: chat.sourceProvider, runtimeSessionId: chat.sourceRuntimeSessionId,
+          provider: chat.sourceProvider, runtimeSessionId: chat.sourceRuntimeSessionId, limit: HISTORY_PAGE_SIZE,
         }),
         catalogReady,
       ]);
       if (!chat.isAlive() || chat.conversationKey !== key || seq !== reloadSeq) return false;
-      const rawTurns = (detail && detail.turns) || [];
-      chat.handoff = detail?.handoff;
-      chat.rewindContext = detail?.rewind_context ?? [];
-      if (!chat.handoff && rawTurns.length) {
-        const first = rawTurns[0];
-        const legacy = legacyHandoff(first.prompt, first.model);
-        if (legacy) {
-          chat.handoff = legacy.record;
-          rawTurns[0] = { ...first, prompt: legacy.prompt };
-        }
-      }
-      chat.showDelegatedFrom(rawTurns.map((turn) => turn.metadata?.parent_conversation_key)
-        .find((parentKey) => typeof parentKey === "string" && parentKey));
       // リロード直後など turnStore がまだ空で進行中ターンを含む場合、syncActiveTurns 完了を待ってから照合する。
-      if (initial && !turnStore.get(key) && rawTurns.some(isInProgressInteraction)) {
+      if (initial && !turnStore.get(key) && (detail?.turns ?? []).some(isInProgressInteraction)) {
         await activeTurnsPromise;
         if (!chat.isAlive() || chat.conversationKey !== key || seq !== reloadSeq) return false;
       }
+      const latest = chat.history.applyLatest(detail, { fresh: initial || fresh });
+      const rawTurns = latest.turns;
+      chat.handoff = detail?.handoff;
+      chat.rewindContext = detail?.rewind_context ?? [];
+      if (!chat.handoff && latest.legacyHandoff) chat.handoff = latest.legacyHandoff;
+      chat.showDelegatedFrom(latest.delegatedFrom);
       const liveRecord = turnStore.get(key);
       const { historicalTurns, ownedTurns } = partitionHistoryTurns(rawTurns, liveRecord);
       const ownedPrompt = ownedTurns.map((t) => stripNotices(t.prompt)).find(Boolean);
@@ -365,7 +372,8 @@ export async function renderChat(main, { config, rest, query = null }) {
         }
       }
       chat.turns = historicalTurns;
-      chat.sessionEvents.setTurns(chat.turns);
+      // The turns and the server's totals change together: each turn says whether the totals hold it already.
+      chat.sessionEvents.setTurns(chat.turns, { totals: detail?.totals ?? null });
       chat.sessionTitle = detail?.title || null;
       chat.sessionCustomTitle = detail?.custom_title || null;
       chat.sessionAutoTitle = detail?.auto_title || null;
@@ -392,7 +400,7 @@ export async function renderChat(main, { config, rest, query = null }) {
       chat.renderTurns();
       chat.bindLiveTurn(key);
       chat.refreshInsights();
-      void chat.sessionEvents.ensureAllEvents();
+      chat.ensureInsightEvents();
       await chat.syncHandoffBanner();
       chat.renderSessionList();
       chat.syncSendButton();
@@ -475,9 +483,11 @@ export async function renderChat(main, { config, rest, query = null }) {
     activeTurnsPromise,
   ];
   if (chat.conversationKey) {
-    initialLoadInFlight = reloadConversation({ initial: true }).then((ok) => {
+    initialLoadInFlight = reloadConversation({ initial: true }).then(async (ok) => {
       // "Fork" chosen on a row that was not open: now that its turns are here, branch into the new conversation.
-      if (forkRequested && !(ok && forkConversation(chat))) {
+      // (`null`: the older turns could not be read; that failure is on the screen already.)
+      const forked = forkRequested ? ok && await forkConversation(chat) : true;
+      if (forked === false) {
         chat.errorArea.replaceChildren(errorLine("This conversation cannot be forked right now."));
       }
     }).finally(() => {

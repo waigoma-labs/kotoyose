@@ -245,6 +245,18 @@
   max-width: 44ch;
 }
 
+/* "Load older turns" above the first loaded turn: centred, never shrunk by the column's flex. */
+.chat-older-row {
+  flex: none;
+  align-self: center;
+  max-width: 100%;
+  text-align: center;
+}
+/* Focused by script to keep the keyboard's place while the button gives way to the loading line: no frame of its own. */
+.chat-older-row:focus { outline: none; }
+.chat-older-row .empty-line,
+.chat-older-row .error-state { padding: 0; }
+
 .chat-empty-title {
   margin: 0 0 6px;
   font-size: 16px;

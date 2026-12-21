@@ -193,6 +193,7 @@
 /* Changes panel. */
 .chat-changes { flex: 1; min-height: 0; padding: 4px 8px 12px; overflow: auto; }
 .chat-changes-empty { margin: 16px 10px; }
+.chat-changes-older { margin: 8px 10px 0; }
 .chat-changes-total {
   display: flex;
   align-items: center;

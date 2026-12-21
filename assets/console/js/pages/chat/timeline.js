@@ -222,6 +222,7 @@ export function renderHistoricalTurn(turn, { initialEvents = null, loadEvents = 
     target, segmentView.node, tailWrap,
     el("div", { class: "chat-msg-meta" }, rowMeta(metaParts), eventsBtn));
 
+  assistantNode.isHydrated = () => loadedEvents;
   assistantNode.hydrateEvents = (items) => {
     if (!Array.isArray(items) || loadedEvents) return false;
     applyLoadedEvents(items, { expand: false });

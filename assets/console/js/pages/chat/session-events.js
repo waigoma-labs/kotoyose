@@ -49,6 +49,8 @@ export function createSessionEventsStore({
   getLiveTurn = (key) => (key ? turnStore.get(key) : null),
 } = {}) {
   let turns = [];
+  // The server's sum over the finished turns of the conversation, replaced whole each time the detail is read again.
+  let totals = null;
   let generation = 0;
   const cache = new Map();
   const inflight = new Map();
@@ -61,8 +63,10 @@ export function createSessionEventsStore({
     }
   }
 
-  function setTurns(nextTurns) {
+  /** `options.totals` (when given, even as null) replaces the server totals together with the turns, in one update. */
+  function setTurns(nextTurns, options = {}) {
     turns = Array.isArray(nextTurns) ? nextTurns.slice() : [];
+    if ("totals" in options) totals = options.totals ?? null;
     notify();
   }
 
@@ -79,6 +83,7 @@ export function createSessionEventsStore({
   function reset() {
     generation += 1;
     turns = [];
+    totals = null;
     cache.clear();
     inflight.clear();
     notify();
@@ -138,6 +143,7 @@ export function createSessionEventsStore({
     return promise;
   }
 
+  /** Reads the events of the loaded turns (or of `turnIds`): the tabs that show events call it when they open. */
   async function ensureAllEvents(turnIds = null) {
     const candidates = Array.isArray(turnIds)
       ? turnIds
@@ -212,7 +218,7 @@ export function createSessionEventsStore({
 
   function getMetrics(conversationKey) {
     const sessionTurns = getSessionTurns(conversationKey);
-    const metrics = computeSessionMetrics(sessionTurns, cache, { memo: summaryMemo });
+    const metrics = computeSessionMetrics(sessionTurns, cache, { memo: summaryMemo, totals });
     return {
       ...metrics,
       eventsError: getLoadError(),
