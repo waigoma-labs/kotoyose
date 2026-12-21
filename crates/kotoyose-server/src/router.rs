@@ -174,6 +174,8 @@ pub fn build_router(state: Arc<AppState>) -> Router {
                 .delete(crate::queue::delete_item)
                 .layer(DefaultBodyLimit::max(CHAT_BODY_LIMIT)),
         )
+        .route("/admin/chat/attention", get(crate::routes::attention::list))
+        .route("/admin/chat/seen", post(crate::routes::attention::seen))
         .route("/admin/chat/turns", get(crate::routes::turns::list))
         .route(
             "/admin/chat/turns/{turn_id}/events",
