@@ -8,6 +8,7 @@ publish.workspace = true
 
 [dependencies]
 tempfile.workspace = true
+regex.workspace = true
 kotoyose-sources = { path = "../kotoyose-sources" }
 kotoyose-runtime = { path = "../kotoyose-runtime" }
 async-stream.workspace = true

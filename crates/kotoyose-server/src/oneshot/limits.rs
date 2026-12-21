@@ -122,7 +122,8 @@ struct CounterData {
 #[derive(Default)]
 pub(crate) struct Counters(Mutex<CounterData>);
 
-/// `Counters` の写し。
+/// `Counters` の写し。設定の画面の API (v2.6 の 2 番 T4) が返す。
+#[allow(dead_code)]
 #[derive(Debug, Default, Clone, PartialEq, Eq, Serialize)]
 pub(crate) struct CountersSnapshot {
     /// モデルへ出した呼び出しの数 (やり直し・次の候補を含む)。
@@ -171,6 +172,7 @@ impl Counters {
         });
     }
 
+    #[allow(dead_code)] // T4 (設定の画面の API) が使う。
     pub(crate) fn snapshot(&self) -> CountersSnapshot {
         let data = self.0.lock().expect("one-shot counters");
         CountersSnapshot {

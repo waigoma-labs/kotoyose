@@ -31,7 +31,8 @@ use kotoyose_domain::{
 };
 use kotoyose_protocol::{ChatMessage, MessageContent};
 use kotoyose_runtime::{
-    OneShotControl, RuntimeDispatcher, RuntimeError, TurnRequest, redact::redact,
+    OneShotControl, RuntimeDispatcher, RuntimeError, TurnRequest,
+    redact::{contains_secret, redact},
 };
 use std::time::Duration;
 use tokio::sync::OwnedSemaphorePermit;
@@ -96,8 +97,12 @@ pub(crate) enum OneShotError {
     ToolUse,
     /// 出力が `max_output_chars` を超えた。
     TooLong,
-    /// 出力に秘密 (既知の値・token の形・PEM・Bearer) が含まれていた。
+    /// 出力に既知の秘密の値 (Secret store・接続の鍵・入力に含まれていた値) が含まれていた。
+    /// 同じ入力ではまた出うるので、呼び出し側は 1 回で最終の失敗にしてよい。
     Secret,
+    /// 出力が token の形・PEM・Bearer に一致した (既知の値ではない)。英語の題の `sk-learn` のように
+    /// 無害な語でも当たるので、通常の失敗として数える。
+    SecretShape,
     /// 用途の `validate` が落とした。
     Rejected(&'static str),
     /// 最後に試した候補の失敗 (`timeout` / `http` / `auth` / `empty` / `io`)。
@@ -112,6 +117,7 @@ impl OneShotError {
             Self::ToolUse => "tool_use",
             Self::TooLong => "too_long",
             Self::Secret => "secret",
+            Self::SecretShape => "secret_shape",
             Self::Rejected(code) | Self::Failed(code) => code,
         }
     }
@@ -262,6 +268,37 @@ async fn run_candidates<T>(
     Err(last.unwrap_or(OneShotError::NoCandidate))
 }
 
+/// 接続が存在し、適格で、`source_policy` が許し、5 分外し中でないか。モデルへは何も送らない。
+fn screen<'a>(
+    state: &AppState,
+    config: &'a ConfigV2,
+    name: &str,
+    source_policy: DataPolicy,
+) -> Result<&'a Connection, Skip> {
+    let connection = config.connections.get(name).ok_or(Skip::Missing)?;
+    oneshot_eligibility(connection).map_err(|reason| Skip::Ineligible(reason.code()))?;
+    if !policy_allows(source_policy, connection.data_policy) {
+        return Err(Skip::Policy);
+    }
+    if state.oneshot_cooldowns.is_cooling(name) {
+        return Err(Skip::Cooling);
+    }
+    Ok(connection)
+}
+
+/// 呼び出しの前に、使えそうな候補が 1 つでもあるか (存在・適格・policy・5 分外しだけを見る。
+/// key の状態と隔離の可否は、実際に呼ぶときに見る)。何も数えない。
+pub(crate) fn has_candidate(
+    state: &AppState,
+    config: &ConfigV2,
+    candidates: &[Candidate],
+    source_policy: DataPolicy,
+) -> bool {
+    candidates
+        .iter()
+        .any(|candidate| screen(state, config, &candidate.connection, source_policy).is_ok())
+}
+
 /// 候補を、使えるかの判定と認証の解決まで済ませる。ここまでモデルへは何も送らない。
 async fn prepare(
     state: &AppState,
@@ -270,14 +307,7 @@ async fn prepare(
     candidate: &Candidate,
 ) -> Result<Prepared, Skip> {
     let name = &candidate.connection;
-    let connection = config.connections.get(name).ok_or(Skip::Missing)?;
-    oneshot_eligibility(connection).map_err(|reason| Skip::Ineligible(reason.code()))?;
-    if !policy_allows(req.source_policy, connection.data_policy) {
-        return Err(Skip::Policy);
-    }
-    if state.oneshot_cooldowns.is_cooling(name) {
-        return Err(Skip::Cooling);
-    }
+    let connection = screen(state, config, name, req.source_policy)?;
     let isolated = needs_isolation(connection);
     // 差し替えた driver (試験) は CLI を起動しないので、隔離の可否を見ない。
     if isolated
@@ -341,8 +371,12 @@ async fn attempt<T>(
         }
         let text = call_model(state, req, prepared, &message).await?;
         // 出力が伏せで変わるなら、秘密を echo した可能性がある。用途へは渡さない。
-        if redact(&text, &prepared.secrets) != text {
+        // 既知の値に当たったときと、形だけの一致とで区別する。
+        if contains_secret(&text, &prepared.secrets) {
             return Err(CallError::Fatal(OneShotError::Secret));
+        }
+        if redact(&text, &prepared.secrets) != text {
+            return Err(CallError::Fatal(OneShotError::SecretShape));
         }
         match validate(&text) {
             Verdict::Accept(value) => return Ok(value),

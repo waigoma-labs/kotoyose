@@ -1523,6 +1523,7 @@ dependencies = [
  "mime_guess",
  "pem",
  "rcgen",
+ "regex",
  "reqwest",
  "ring",
  "rust-embed",
