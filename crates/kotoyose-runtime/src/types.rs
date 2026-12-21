@@ -103,6 +103,8 @@ impl SessionStateCache {
 pub struct RuntimeDispatcher {
     pub sessions: Arc<SessionStateCache>,
     /// provider ID ごとの明示的なコマンド上書き。宣言による解決より優先する。
+    /// 形は `[binary, "acp", ...]` を前提とする。モデル一覧は、最初の `"acp"` より前を実行ファイルの
+    /// argv として使い (`"acp"` を含まない上書きは全体を使う)、その後ろに一覧の引数を足す。
     pub acp_commands: BTreeMap<String, Vec<String>>,
     /// Host ACP の tools を含むデータディレクトリ。None は HOME 配下の既定値。
     pub host_acp_data_dir: Option<std::path::PathBuf>,
@@ -223,18 +225,21 @@ impl RuntimeDispatcher {
             Driver::Codex => list_codex("codex", &connection.auth, isolated).await,
             Driver::Acp => {
                 let provider = connection.provider.as_deref().unwrap_or_default();
-                let command = match self.acp_commands.get(provider) {
-                    Some(command) => command.clone(),
-                    None => crate::host_acp::resolve_command(
+                let base = match self.acp_commands.get(provider) {
+                    // 上書きは `[binary, "acp", ...]` の形。`"acp"` より前が実行ファイルの argv。
+                    Some(command) => command
+                        .iter()
+                        .take_while(|arg| arg.as_str() != "acp")
+                        .cloned()
+                        .collect(),
+                    None => crate::host_acp::resolve_base_command(
                         provider,
                         declarations,
-                        "",
-                        kotoyose_domain::Surface::Read,
                         self.host_acp_data_dir.as_deref(),
                     )
                     .map_err(CliListFailure::from)?,
                 };
-                list_acp(command, connection.auth.clone(), provider, isolated).await
+                list_acp(base, connection.auth.clone(), provider, isolated, &[]).await
             }
             Driver::Openai => Err(CliListFailure::Unavailable),
         }

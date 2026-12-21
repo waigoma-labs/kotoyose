@@ -480,3 +480,67 @@ fn isolated_command_keeps_the_empty_setting_sources_argument() {
     assert_eq!(argv[at + 1], "");
     assert_eq!(argv[at + 2], "--strict-mcp-config");
 }
+
+#[tokio::test]
+async fn host_listing_with_an_acp_override_drops_the_acp_argument_and_adds_the_list_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let binary = dir.path().join("agent");
+    // 引数は一覧の引数だけがちょうど 1 つ。`acp` が残っていれば失敗する。
+    std::fs::write(
+        &binary,
+        "#!/bin/sh\n[ \"$#\" = 1 ] && [ \"$1\" = --list-models ] || exit 3\nprintf 'composer-2.5 - Composer 2.5\\n'\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let mut dispatcher = RuntimeDispatcher::default();
+    dispatcher.acp_commands.insert(
+        "cursor".into(),
+        vec![binary.to_string_lossy().into_owned(), "acp".into()],
+    );
+    let connection = kotoyose_domain::Connection {
+        driver: kotoyose_domain::Driver::Acp,
+        auth: AuthConfig::Subscription {
+            config_dir: None,
+            home: None,
+        },
+        on: kotoyose_domain::Placement::Local,
+        provider: Some("cursor".into()),
+        data_policy: Default::default(),
+        show_quota: true,
+        env: Default::default(),
+    };
+    let models = dispatcher.list_cli_models(&connection, &[]).await.unwrap();
+    assert_eq!(models[0].id, "composer-2.5");
+}
+
+#[tokio::test]
+async fn host_listing_with_an_override_without_acp_uses_the_whole_command_as_the_base() {
+    let dir = tempfile::tempdir().unwrap();
+    let binary = dir.path().join("agent");
+    // `acp` の無い上書きは全体がベース。一覧の引数がその後ろに付く。
+    std::fs::write(
+        &binary,
+        "#!/bin/sh\n[ \"$#\" = 2 ] && [ \"$1\" = --flag ] && [ \"$2\" = --list-models ] || exit 3\nprintf 'composer-2.5 - Composer 2.5\\n'\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let mut dispatcher = RuntimeDispatcher::default();
+    dispatcher.acp_commands.insert(
+        "cursor".into(),
+        vec![binary.to_string_lossy().into_owned(), "--flag".into()],
+    );
+    let connection = kotoyose_domain::Connection {
+        driver: kotoyose_domain::Driver::Acp,
+        auth: AuthConfig::Subscription {
+            config_dir: None,
+            home: None,
+        },
+        on: kotoyose_domain::Placement::Local,
+        provider: Some("cursor".into()),
+        data_policy: Default::default(),
+        show_quota: true,
+        env: Default::default(),
+    };
+    let models = dispatcher.list_cli_models(&connection, &[]).await.unwrap();
+    assert_eq!(models[0].id, "composer-2.5");
+}

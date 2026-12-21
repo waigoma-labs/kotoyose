@@ -8,6 +8,7 @@ mod folders;
 mod handoff_file;
 mod instructions;
 pub(crate) mod login;
+mod model_list;
 pub(crate) mod official;
 mod skill_cache;
 mod status_probe;
@@ -72,6 +73,7 @@ pub(crate) fn features(platform: &str, app_update: bool) -> Vec<&'static str> {
         kotoyose_protocol::handoff::FEATURE,
         kotoyose_protocol::rewind::FEATURE,
         kotoyose_protocol::QUESTION_ANSWERS_FEATURE,
+        kotoyose_protocol::MODEL_LIST_FEATURE,
     ];
     if platform == "windows-x64" {
         features.push("provider-data-unrestricted/1");
@@ -138,7 +140,7 @@ pub(crate) async fn serve(
                     }
                     continue;
                 }
-                if matches!(kind, "cancel" | "turn_cancel" | "release" | "status_cancel" | "session_collect_cancel" | "login_cancel" | "quota_cancel" | "folder_list_cancel" | kotoyose_protocol::home_folder_kinds::LIST_CANCEL | "folder_create_cancel" | kotoyose_protocol::file_kinds::READ_CANCEL | "skill_have_cancel" | "skill_put_cancel") {
+                if matches!(kind, "cancel" | "turn_cancel" | "release" | "status_cancel" | "session_collect_cancel" | "login_cancel" | "quota_cancel" | "folder_list_cancel" | kotoyose_protocol::home_folder_kinds::LIST_CANCEL | "folder_create_cancel" | kotoyose_protocol::file_kinds::READ_CANCEL | "skill_have_cancel" | "skill_put_cancel" | kotoyose_protocol::model_list_kinds::LIST_CANCEL) {
                     if let Some(stop) = cancel.remove(&id) { let _ = stop.send(()); }
                     continue;
                 }
@@ -391,6 +393,9 @@ async fn execute(
         }
         Some(op @ (Operation::WorktreeCreate | Operation::WorktreeFinish)) => {
             emit(sender, worktrees::run(id, &policy, op, payload).await?).await
+        }
+        Some(Operation::ModelList) => {
+            model_list::run(sender, id, home, fingerprint, &policy, &payload).await
         }
         Some(Operation::FileRead) => files::run(sender, id, &policy, &payload).await,
         Some(op @ (Operation::FolderList | Operation::FolderCreate)) => {

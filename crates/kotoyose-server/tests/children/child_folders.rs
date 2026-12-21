@@ -314,3 +314,57 @@ async fn read_file_roundtrip_and_unsupported_child() {
         ChildFolderError::Offline
     );
 }
+
+/// Host は `model_list` の応答 (成功・失敗) を終端として受け取る。呼び出し側は次の版で足す。
+#[tokio::test]
+async fn model_list_replies_are_terminal_control_frames() {
+    use kotoyose_protocol::{MODEL_LIST_FEATURE, ModelListRequest, model_list_kinds};
+    use std::time::Duration;
+
+    let hub = Arc::new(ChildHub::default());
+    let (tx, mut child) = mpsc::channel(16);
+    hub.register_child_with_info("desktop", tx, Some(info(&[MODEL_LIST_FEATURE])));
+    let request = ModelListRequest {
+        driver: "acp".into(),
+        provider: "cursor-cli".into(),
+    };
+    for (kind, payload) in [
+        (
+            model_list_kinds::LIST_RESULT,
+            json!({"models":[{"id":"composer-2.5","label":"Composer 2.5"},{"id":"plain"}]}),
+        ),
+        (model_list_kinds::LIST_ERROR, json!({"kind":"unsupported"})),
+    ] {
+        let call = {
+            let hub = hub.clone();
+            let payload = serde_json::to_value(&request).unwrap();
+            tokio::spawn(async move {
+                hub.request_control_typed(
+                    "desktop",
+                    model_list_kinds::LIST,
+                    payload,
+                    Duration::from_secs(5),
+                    Some(model_list_kinds::LIST_CANCEL),
+                )
+                .await
+            })
+        };
+        let sent = child.recv().await.unwrap();
+        assert_eq!(sent.kind, "model_list");
+        assert_eq!(
+            sent.payload,
+            json!({"driver":"acp","provider":"cursor-cli"})
+        );
+        hub.handle_incoming_frame(
+            "desktop",
+            Frame {
+                stream: sent.stream,
+                kind: kind.into(),
+                payload: payload.clone(),
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(call.await.unwrap().unwrap(), (kind.to_owned(), payload));
+    }
+}

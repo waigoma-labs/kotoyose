@@ -692,6 +692,8 @@ impl ChildHub {
                     | "skill_have_error"
                     | "skill_put_result"
                     | "skill_put_error"
+                    | kotoyose_protocol::model_list_kinds::LIST_RESULT
+                    | kotoyose_protocol::model_list_kinds::LIST_ERROR
                     | "result"
                     | "done"
                     | "error" => {

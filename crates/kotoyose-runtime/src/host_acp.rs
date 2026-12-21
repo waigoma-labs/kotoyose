@@ -13,17 +13,41 @@ pub(crate) fn resolve_command(
     surface: Surface,
     data_dir: Option<&Path>,
 ) -> Result<Vec<String>, RuntimeError> {
+    with_host_acp(offered, data_dir, |host, rows| {
+        host.resolve(provider, rows, model, surface)
+    })
+}
+
+/// 実行ファイルだけの argv (`"acp"` などの引数を含まない)。複数要素のこともある
+/// (Windows の `[node.exe, index.js]` など)。一覧コマンドが自分の引数を足すために使う。
+pub(crate) fn resolve_base_command(
+    provider: &str,
+    offered: &[ProviderDeclaration],
+    data_dir: Option<&Path>,
+) -> Result<Vec<String>, RuntimeError> {
+    with_host_acp(offered, data_dir, |host, rows| {
+        host.resolve_base(provider, rows)
+    })
+}
+
+fn with_host_acp<T>(
+    offered: &[ProviderDeclaration],
+    data_dir: Option<&Path>,
+    f: impl FnOnce(&HostAcp<'_>, &[&ProviderDeclaration]) -> T,
+) -> T {
     let bundled = bundled_declarations();
     let rows: Vec<_> = offered.iter().chain(&bundled).collect();
     let env = |key: &str| std::env::var_os(key);
     let data_dir = data_dir
         .map(Path::to_path_buf)
         .or_else(|| env("HOME").map(|home| PathBuf::from(home).join(".local/share/kotoyose")));
-    HostAcp {
-        data_dir,
-        env: &env,
-    }
-    .resolve(provider, &rows, model, surface)
+    f(
+        &HostAcp {
+            data_dir,
+            env: &env,
+        },
+        &rows,
+    )
 }
 
 struct HostAcp<'a> {
@@ -52,6 +76,41 @@ fn candidates(provider: &str) -> &[&str] {
 }
 
 impl HostAcp<'_> {
+    fn declaration<'r>(
+        provider: &str,
+        rows: &[&'r ProviderDeclaration],
+    ) -> Option<&'r ProviderDeclaration> {
+        rows.iter().copied().find(|row| {
+            [&row.id, &row.profile_id]
+                .into_iter()
+                .chain(&row.aliases)
+                .any(|id| id == provider || family(id) == family(provider))
+        })
+    }
+
+    fn resolve_base(
+        &self,
+        provider: &str,
+        rows: &[&ProviderDeclaration],
+    ) -> Result<Vec<String>, RuntimeError> {
+        self.base(provider, Self::declaration(provider, rows))
+    }
+
+    fn base(
+        &self,
+        provider: &str,
+        declaration: Option<&ProviderDeclaration>,
+    ) -> Result<Vec<String>, RuntimeError> {
+        declaration
+            .and_then(|row| self.declared_binary(row))
+            .or_else(|| self.fallback(provider, declaration))
+            .ok_or_else(|| {
+                RuntimeError::ProviderError(format!(
+                    "ACP executable not found for provider {provider:?}"
+                ))
+            })
+    }
+
     fn resolve(
         &self,
         provider: &str,
@@ -59,12 +118,7 @@ impl HostAcp<'_> {
         model: &str,
         surface: Surface,
     ) -> Result<Vec<String>, RuntimeError> {
-        let declaration = rows.iter().copied().find(|row| {
-            [&row.id, &row.profile_id]
-                .into_iter()
-                .chain(&row.aliases)
-                .any(|id| id == provider || family(id) == family(provider))
-        });
+        let declaration = Self::declaration(provider, rows);
         let args = if let Some(row) = declaration {
             let acp = row.acp.as_ref();
             acp.and_then(|acp| match surface {
@@ -83,14 +137,7 @@ impl HostAcp<'_> {
         } else {
             vec!["acp".into()]
         };
-        let mut command = declaration
-            .and_then(|row| self.declared_binary(row))
-            .or_else(|| self.fallback(provider, declaration))
-            .ok_or_else(|| {
-                RuntimeError::ProviderError(format!(
-                    "ACP executable not found for provider {provider:?}"
-                ))
-            })?;
+        let mut command = self.base(provider, declaration)?;
         command.extend(args);
         Ok(command)
     }
