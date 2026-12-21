@@ -25,8 +25,9 @@ pub mod turn_metrics;
 pub mod turn_summary;
 mod validation;
 pub use approval_judge::{
-    ApprovalJudge, JUDGE_DEFAULT_PER_HOUR, JUDGE_KEY, JUDGE_MAX_CANDIDATES,
-    JUDGE_MAX_PER_HOUR_RANGE, JUDGE_MODEL_MAX_CHARS, JudgeCandidate,
+    ApprovalJudge, JUDGE_DEFAULT_PARENT_WINDOW, JUDGE_DEFAULT_PER_HOUR, JUDGE_KEY,
+    JUDGE_MAX_CANDIDATES, JUDGE_MAX_PER_HOUR_RANGE, JUDGE_MODEL_MAX_CHARS,
+    JUDGE_PARENT_WINDOW_RANGE, JudgeCandidate, parent_window_valid,
 };
 pub use cli_models::{CliListing, CliListings, CliModel, SeenModel};
 pub use components::*;

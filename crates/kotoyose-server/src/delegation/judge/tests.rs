@@ -151,8 +151,20 @@ impl World {
         self.judge_with(names, source, &[])
     }
 
-    /// 子の接続の秘密 (`output_secrets`) つきの判断役。
+    /// 子の接続の秘密 (`output_secrets`) つきの判断役。親 agent の段は付けない (窓 0)。
     fn judge_with(&self, names: &[&str], source: DataPolicy, secrets: &[String]) -> Judge {
+        self.judge_full(names, source, secrets, 0, true)
+    }
+
+    /// 親 agent の窓 (秒) と、親の turn (grant) が起こした子かどうかも選べる判断役。
+    fn judge_full(
+        &self,
+        names: &[&str],
+        source: DataPolicy,
+        secrets: &[String],
+        window: u32,
+        via_grant: bool,
+    ) -> Judge {
         let settings = ApprovalJudge {
             enabled: true,
             max_per_hour: 100,
@@ -163,15 +175,19 @@ impl World {
                     model: "m".into(),
                 })
                 .collect(),
+            parent_window_seconds: window,
         };
         Judge::new(
             &self.state,
             &settings,
             source,
             &ChildIds {
+                owner: "admin",
                 conversation_key: "child",
                 parent_conversation_key: "parent",
                 task_id: "task",
+                label: "worker",
+                via_grant,
                 secrets,
             },
         )
@@ -196,6 +212,45 @@ fn request(input: Option<Value>) -> AdviceRequest {
 
 fn ls() -> AdviceRequest {
     request(Some(json!({"command": "ls /tmp"})))
+}
+
+/// 待ちの上限 (`max_wait`) は、判断役の締め切りに親の窓を足した値。親の段が無い子 (窓 0・API キーの呼び出し) は
+/// 判断役の締め切りだけで、runtime が窓の分まで待たない。
+#[test]
+fn max_wait_is_the_deadline_plus_the_parent_window_only_when_the_parent_stage_exists() {
+    let world = World::new(&[("j", "no_training", Fake::new([]))], false);
+    let wait = |window, via_grant| {
+        world
+            .judge_full(&["j"], DataPolicy::NoTraining, &[], window, via_grant)
+            .max_wait()
+    };
+    assert_eq!(wait(0, true), DEADLINE);
+    assert_eq!(wait(180, false), DEADLINE);
+    assert_eq!(wait(180, true), DEADLINE + Duration::from_secs(180));
+    assert_eq!(wait(300, true), DEADLINE + Duration::from_secs(300));
+    // 1 回の呼び出し < 判断役の締め切り < 待ちの上限。
+    assert!(CALL_TIMEOUT < DEADLINE && DEADLINE < wait(1, true));
+}
+
+/// 判断役が決めたもの (許す・断る) は、親へ聞かない。親の段が無い子 (API キー) も、決めなければ利用者へ。
+#[tokio::test]
+async fn only_what_the_judge_did_not_decide_goes_to_the_parent_and_only_with_a_parent_stage() {
+    let fake = Fake::new([ALLOW, DENY, UNSURE]);
+    let world = World::new(&[("j", "no_training", fake.clone())], false);
+    // 窓があっても、決めた答え (許す・断る) は親へ回さない。親の会話も要らない (Host を止めずに通る)。
+    let with_parent = world.judge_full(&["j"], DataPolicy::NoTraining, &[], 180, true);
+    assert_eq!(
+        with_parent.advise(&ls()).await,
+        Advice::Allow("read only listing".into())
+    );
+    assert_eq!(
+        with_parent.advise(&ls()).await,
+        Advice::Deny("deletes the build".into())
+    );
+    // 親の段が無い子 (API キーの呼び出し) は、わからないなら Pass のまま。
+    let without = world.judge_full(&["j"], DataPolicy::NoTraining, &[], 180, false);
+    assert_eq!(without.advise(&ls()).await, Advice::Pass);
+    assert!(without.peek("call-1").unwrap().parent.is_none());
 }
 
 #[tokio::test]
@@ -1024,4 +1079,151 @@ async fn a_failed_call_keeps_its_latency_in_the_record() {
     );
     assert!(rows[0].latency_ms.is_some());
     assert_eq!(rows[0].judge_decision, None);
+}
+
+/// 親へ聞かない条件。判断役が動かなかった・親が許せない・親が一度答えなかった・この turn の回数に達した。
+/// どれも利用者へ回る (`Pass`) うえ、親の通知を積まず、理由は記録と注記に出る。
+#[tokio::test]
+async fn the_parent_is_not_asked_when_it_cannot_help_or_has_been_asked_enough() {
+    use crate::delegation::parent_approvals::{ParentOutcome, ParentSkip};
+    let parent_run = |judge: &Judge| judge.peek("call-1").unwrap().parent.unwrap().outcome;
+    let world = World::new(
+        &[(
+            "j",
+            "no_training",
+            Fake::new([UNSURE, UNSURE, UNSURE, UNSURE]),
+        )],
+        false,
+    );
+    let judge = |world: &World| world.judge_full(&["j"], DataPolicy::NoTraining, &[], 90, true);
+
+    // この turn の判断の回数が上限 (判断役が動かなかった)。
+    let limited = judge(&world);
+    limited.asked.store(TURN_LIMIT, Ordering::SeqCst);
+    assert_eq!(limited.advise(&ls()).await, Advice::Pass);
+    assert_eq!(
+        parent_run(&limited),
+        ParentOutcome::Skipped(ParentSkip::JudgeNotRun)
+    );
+
+    // 一度答えなかった親。
+    let silent = judge(&world);
+    silent.parent_silent.store(true, Ordering::SeqCst);
+    assert_eq!(silent.advise(&ls()).await, Advice::Pass);
+    assert_eq!(
+        parent_run(&silent),
+        ParentOutcome::Skipped(ParentSkip::Silent)
+    );
+
+    // この turn で聞ける回数。
+    let capped = judge(&world);
+    capped
+        .parent_asked
+        .store(parent::QUERIES_PER_TURN, Ordering::SeqCst);
+    assert_eq!(capped.advise(&ls()).await, Advice::Pass);
+    assert_eq!(
+        parent_run(&capped),
+        ParentOutcome::Skipped(ParentSkip::QueryCap)
+    );
+
+    // 親が許せない要求 (team limit の同じ分類が Allow ではない) は、断りだけを求めて起こすことはしない。
+    let blocked = judge(&world);
+    let mut req = ls();
+    req.team_limit = ApprovalPolicy::preset(PresetId::AskAll);
+    assert_eq!(blocked.advise(&req).await, Advice::Pass);
+    assert_eq!(
+        parent_run(&blocked),
+        ParentOutcome::Skipped(ParentSkip::Blocked)
+    );
+    // 注記は「聞かなかった」で、理由が分かる。
+    let notes = blocked.review_notes(
+        &req,
+        &outcome(AdviceStage::Advisor, Some(Advice::Pass), Advice::Pass),
+    );
+    assert_eq!(notes[1].outcome, kotoyose_domain::NoteOutcome::NotAsked);
+    assert!(
+        notes[1].text.contains("could not have allowed"),
+        "{notes:?}"
+    );
+}
+
+/// 親へ見せる道具の名前・入力は、判断役と同じ長さ (300・3000 文字)。親へ見せるのに切ったなら、親は許せない。
+#[tokio::test]
+async fn the_parent_sees_what_the_judge_sees_and_a_cut_request_cannot_be_allowed() {
+    let world = World::new(&[("j", "no_training", Fake::new([]))], false);
+    let judge = world.judge_full(&["j"], DataPolicy::NoTraining, &[], 90, true);
+    let summarize = |req: AdviceRequest| {
+        let (judge, state) = (&judge, &world.state);
+        async move { judge.summarize(state, &req, None).await.unwrap().0 }
+    };
+    // 判断役と同じ長さまでは、切らずに見せる (許せる)。
+    let mut req = request(Some(json!({"command": "x".repeat(2_900)})));
+    req.title = "t".repeat(300);
+    let summary = summarize(req).await;
+    assert_eq!(summary.tool.chars().count(), 300);
+    assert!(summary.input.chars().count() > 2_900 && summary.input.chars().count() <= 3_000);
+    assert_eq!(summary.allow_blocked, None);
+    // 入力が長すぎて切った。
+    let summary = summarize(request(Some(json!({"command": "x".repeat(3_100)})))).await;
+    // 切ったしるし (`…`) を含めて 3000 文字 + 1。
+    assert_eq!(summary.input.chars().count(), 3_001);
+    assert!(
+        summary.allow_blocked.is_some_and(|why| why.contains("cut")),
+        "a cut input cannot be allowed"
+    );
+    // 名前が長すぎて切った。
+    let mut req = ls();
+    req.title = "t".repeat(301);
+    assert!(summarize(req).await.allow_blocked.is_some());
+}
+
+/// 利用者へ回す注記は、種類 (`outcome`) を持つ。判断役が何も返さなかったときも 1 行出す。
+#[test]
+fn the_notes_for_the_user_have_an_outcome_even_when_the_advisor_returned_nothing() {
+    use kotoyose_domain::NoteOutcome;
+    let none = Called::default();
+    let notes = |stage| parent::notes(&none, &outcome(stage, None, Advice::Pass));
+    for (stage, expected, text) in [
+        (
+            AdviceStage::Skipped(Skip::WaitBudget),
+            NoteOutcome::NotAsked,
+            "wait budget",
+        ),
+        (
+            AdviceStage::Skipped(Skip::NoInput),
+            NoteOutcome::NotAsked,
+            "no tool input",
+        ),
+        (AdviceStage::TimedOut, NoteOutcome::Unavailable, "timed out"),
+        (AdviceStage::Failed, NoteOutcome::Unavailable, "failed"),
+    ] {
+        let notes = notes(stage);
+        assert_eq!(notes.len(), 1, "{stage:?}");
+        assert_eq!(notes[0].stage, "judge");
+        assert_eq!(notes[0].outcome, expected, "{stage:?}");
+        assert!(notes[0].text.contains(text), "{stage:?}: {}", notes[0].text);
+    }
+    // 判断役が答えた・動かなかった。
+    let called = |note| Called::of(note);
+    let kind = |note| {
+        parent::notes(
+            &called(note),
+            &outcome(AdviceStage::Advisor, Some(Advice::Pass), Advice::Pass),
+        )[0]
+        .outcome
+    };
+    let answered = |decision| Note::Answered {
+        decision,
+        reason: "r".into(),
+        ignored: false,
+    };
+    assert_eq!(kind(answered(Decision::Unsure)), NoteOutcome::Unsure);
+    assert_eq!(kind(Note::Guard(Guard::Breaker)), NoteOutcome::NotAsked);
+    assert_eq!(kind(Note::Guard(Guard::TurnLimit)), NoteOutcome::NotAsked);
+    assert_eq!(kind(Note::Guard(Guard::Busy)), NoteOutcome::Unavailable);
+    assert_eq!(kind(Note::Deadline), NoteOutcome::Unavailable);
+    assert_eq!(
+        kind(Note::Unavailable("timeout".into())),
+        NoteOutcome::Unavailable
+    );
 }

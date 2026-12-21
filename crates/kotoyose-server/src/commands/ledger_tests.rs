@@ -564,7 +564,7 @@ async fn startup_recovery_loses_running_rows_stops_leftovers_and_stages_notices_
             .iter()
             .filter_map(|notice| match &notice.kind {
                 NoticeKind::Command(command) => Some(command.status.clone()),
-                NoticeKind::Agent => None,
+                NoticeKind::Agent | NoticeKind::ApprovalRequest(_) => None,
             })
             .collect();
         statuses.sort();

@@ -48,6 +48,8 @@ pub struct ChildAdvice {
     pub team_limit: kotoyose_domain::approval::PresetId,
     /// 子へ渡した依頼 (伏せていない。助言者へ渡すときに先頭を切る)。
     pub first_request: String,
+    /// 子の名前 (親 agent への承認の求めに載せる)。
+    pub label: String,
 }
 
 impl std::fmt::Debug for ChildAdvice {

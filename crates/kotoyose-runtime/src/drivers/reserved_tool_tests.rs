@@ -252,6 +252,11 @@ fn codex_approves_only_the_reserved_server_config() {
         servers["kotoyose"]["disabled_tools"],
         serde_json::json!(kotoyose_domain::delegation::BACKGROUND_TOOLS)
     );
+    // 承認を省く 7 つ (委譲の 5 つと承認への答えの 2 つ) は、Codex でも出す: `disabled_tools` に入れない。
+    let disabled = servers["kotoyose"]["disabled_tools"].as_array().unwrap();
+    for tool in kotoyose_domain::delegation::DELEGATION_TOOLS {
+        assert!(!disabled.iter().any(|name| name == tool), "{tool}");
+    }
     assert!(servers["kotoyose"].get("tools").is_none());
     assert!(
         servers["other"]
@@ -519,6 +524,7 @@ fn command_titles_are_single_line_and_capped_after_redaction() {
         tool_kind: "execute".into(),
         questions: None,
         command: None,
+        review: Vec::new(),
     };
     cap_tool_event(&mut event);
     let TurnEvent::PermissionRequest { title, .. } = &event else {
@@ -546,6 +552,7 @@ fn command_titles_are_single_line_and_capped_after_redaction() {
             tool_kind: "execute".into(),
             questions: None,
             command: None,
+            review: Vec::new(),
         };
         cap_tool_event(&mut event);
         let TurnEvent::PermissionRequest { title, .. } = &event else {
@@ -836,6 +843,7 @@ fn a_long_command_does_not_hide_the_cwd_in_the_title() {
         tool_kind: "execute".into(),
         questions: None,
         command: None,
+        review: Vec::new(),
     };
     cap_tool_event(&mut event);
     let TurnEvent::PermissionRequest { title, .. } = &event else {
@@ -857,6 +865,7 @@ fn a_long_command_does_not_hide_the_cwd_in_the_title() {
         tool_kind: "execute".into(),
         questions: None,
         command: None,
+        review: Vec::new(),
     };
     cap_tool_event(&mut event);
     let TurnEvent::PermissionRequest { title, .. } = &event else {
@@ -937,6 +946,7 @@ fn a_child_command_title_says_it_runs_on_that_child_without_a_sandbox() {
         tool_kind: "execute".into(),
         questions: None,
         command: None,
+        review: Vec::new(),
     };
     cap_tool_event(&mut event);
     let TurnEvent::PermissionRequest { title, .. } = &event else {

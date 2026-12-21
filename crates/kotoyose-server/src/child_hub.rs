@@ -696,7 +696,7 @@ impl ChildHub {
             let mut host_mcps = host_mcps;
             while let Some(event) = rx.recv().await {
                 let done = matches!(event, TurnEvent::Done {..} | TurnEvent::Error {..});
-                if let TurnEvent::PermissionRequest { request_id, tool_call_id, title, tool_kind, questions, command } = &event {
+                if let TurnEvent::PermissionRequest { request_id, tool_call_id, title, tool_kind, questions, command, .. } = &event {
                     let mut answers = None;
                     let decision = match questions {
                         // 質問は preset で自動回答せず、常にユーザーへ出す。

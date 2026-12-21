@@ -1,4 +1,5 @@
-//! `/v1/mcp` が公開するツール。委譲の 5 つ (承認を省く) と、バックグラウンドのコマンドの 3 つ (承認を省かない)。
+//! `/v1/mcp` が公開するツール。委譲の 5 つと承認への答えの 2 つ (承認を省く)、バックグラウンドのコマンドの 3 つ
+//! (承認を省かない)。
 //! スキーマと説明は表で持ち、入力は型付きで読む。
 use crate::{
     commands::tool as commands,
@@ -17,19 +18,23 @@ enum Tool {
     StartAgent,
     AgentStatus,
     CancelAgent,
+    ListPendingApprovals,
+    AnswerApproval,
     StartCommand,
     CommandStatus,
     CancelCommand,
 }
 
 impl Tool {
-    /// `tools/list` に並べる順。先頭の 5 つが `DELEGATION_TOOLS`、残りが `BACKGROUND_TOOLS`。
-    const ALL: [Self; 8] = [
+    /// `tools/list` に並べる順。先頭の 7 つが `DELEGATION_TOOLS`、残りが `BACKGROUND_TOOLS`。
+    const ALL: [Self; 10] = [
         Self::ListAgents,
         Self::AskAgent,
         Self::StartAgent,
         Self::AgentStatus,
         Self::CancelAgent,
+        Self::ListPendingApprovals,
+        Self::AnswerApproval,
         Self::StartCommand,
         Self::CommandStatus,
         Self::CancelCommand,
@@ -42,6 +47,8 @@ impl Tool {
             Self::StartAgent => "start_agent",
             Self::AgentStatus => "agent_status",
             Self::CancelAgent => "cancel_agent",
+            Self::ListPendingApprovals => "list_pending_approvals",
+            Self::AnswerApproval => "answer_approval",
             Self::StartCommand => "start_command",
             Self::CommandStatus => "command_status",
             Self::CancelCommand => "cancel_command",
@@ -61,6 +68,12 @@ impl Tool {
             }
             Self::AgentStatus => "Read the state and result of an agent started with start_agent.",
             Self::CancelAgent => "Cancel a running agent and return its final state.",
+            Self::ListPendingApprovals => {
+                "List the permission requests from this conversation's agents that are waiting for your answer. You are normally told about each one when it arrives. Each has a request_id, the tool and its input, a reviewer's opinion, whether an allow can be given, and the seconds left."
+            }
+            Self::AnswerApproval => {
+                "Answer one waiting permission request from one of this conversation's agents: allow or deny that single tool call, with a short reason. Only the first answer counts. An allow is refused when the team limit or the request does not permit one; deny always works. Deny when you are unsure. If you do not answer in time, the user is asked."
+            }
             Self::StartCommand => {
                 "Run a shell command in the background and return a command_id at once, without waiting. Use this instead of your own run_in_background for builds, tests and other long commands: the command keeps running after your turn ends and your turn does not stay open. It runs with sh -c, with no stdin and no terminal, in the conversation's working folder (cwd, if given, must be inside it), and stdout and stderr are merged into one output. On a Child machine it runs there: with PowerShell on Windows (sh -c elsewhere) and without a sandbox. It needs the same approval as a shell command. When the command ends, its process group is stopped; a process that detaches itself is stopped only when the command runs in a sandbox, which it does unless this conversation has full access. The command is stopped when the run limit passes (timeout_minutes, 60 if unset, at most 1440), when you cancel it, or when Kotoyose restarts. When it ends, this conversation is woken with its status and the end of its output (the output is left out for a connection whose data policy restricts it), unless you already read the result with command_status or cancelled it. Read the state and the end of the output with command_status."
             }
@@ -90,6 +103,16 @@ impl Tool {
                 "properties": {"task_id": {"type": "string", "description": "The task_id returned by start_agent."}},
                 "required": ["task_id"],
             }),
+            Self::ListPendingApprovals => json!({"type": "object", "properties": {}}),
+            Self::AnswerApproval => json!({
+                "type": "object",
+                "properties": {
+                    "request_id": {"type": "string", "description": "The request_id of the waiting request."},
+                    "decision": {"type": "string", "enum": ["allow", "deny"], "description": "allow or deny this one tool call."},
+                    "reason": {"type": "string", "description": "A short reason (at most 600 characters). It is shown to the user and the agent."},
+                },
+                "required": ["request_id", "decision"],
+            }),
             Self::StartCommand => json!({
                 "type": "object",
                 "properties": {
@@ -114,6 +137,11 @@ impl Tool {
                 "required": ["command_id"],
             }),
         }
+    }
+
+    /// 親の会話の承認への答えの道具か。API キーには親の会話が無い。
+    fn is_approval(self) -> bool {
+        matches!(self, Self::ListPendingApprovals | Self::AnswerApproval)
     }
 
     /// バックグラウンドのコマンドの道具か (`BACKGROUND_TOOLS`)。
@@ -161,11 +189,15 @@ fn agent_schema() -> Value {
 /// `start_command` は、その会話で実際に動かせるときだけ並べる (承認の方針が `execute` を断る turn、
 /// 承認を取れない driver、コマンドの実行を広告しない (古い・つながっていない) Child では並べない。
 /// 使えない道具を見せて失敗させないため)。
-pub(super) fn definitions(state: &crate::state::AppState, caller: &Caller) -> Vec<Value> {
+/// 承認への答えの道具 (`list_pending_approvals`・`answer_approval`) は、判断役が動き、親 agent の窓が 0 でない
+/// ときだけ並べる。そうでなければ答えを求められることが無い。
+pub(super) async fn definitions(state: &crate::state::AppState, caller: &Caller) -> Vec<Value> {
+    let approvals_on = approvals_on(state).await;
     Tool::ALL
         .into_iter()
         .filter(|tool| match (caller, tool) {
-            (Caller::ApiKey { .. }, tool) => !tool.is_command(),
+            (Caller::ApiKey { .. }, tool) => !tool.is_command() && !tool.is_approval(),
+            (Caller::Grant(_), tool) if tool.is_approval() => approvals_on,
             (Caller::Grant(grant), Tool::StartCommand) => {
                 crate::commands::tool::can_start(state, grant)
             }
@@ -179,6 +211,16 @@ pub(super) fn definitions(state: &crate::state::AppState, caller: &Caller) -> Ve
             })
         })
         .collect()
+}
+
+/// 親 agent の段が使われる設定か (判断役が動き、窓が 0 でない)。読めない設定は偽。
+async fn approvals_on(state: &crate::state::AppState) -> bool {
+    state
+        .config
+        .read()
+        .await
+        .approval_judge()
+        .is_ok_and(|judge| judge.parent_stage_on())
 }
 
 #[derive(Deserialize)]
@@ -217,6 +259,16 @@ struct CommandStatusArgs {
 #[derive(Deserialize)]
 struct CommandIdArgs {
     command_id: String,
+}
+
+#[derive(Deserialize)]
+struct AnswerArgs {
+    #[serde(default)]
+    request_id: String,
+    #[serde(default)]
+    decision: String,
+    #[serde(default)]
+    reason: String,
 }
 
 #[derive(Deserialize)]
@@ -286,6 +338,12 @@ impl ToolCall {
         caller: &Caller,
     ) -> Result<Value, ToolError> {
         let service = &state.delegation;
+        if self.tool.is_approval() && !approvals_on(state).await {
+            return Err(ToolError(
+                "Approval requests are not available: the approval judge or its parent window is off."
+                    .into(),
+            ));
+        }
         match self.tool {
             Tool::ListAgents => service.list(state, caller).await,
             Tool::AskAgent => {
@@ -310,6 +368,16 @@ impl ToolCall {
                 service
                     .cancel(caller, &arguments::<TaskArgs>(self.arguments)?.task_id)
                     .await
+            }
+            Tool::ListPendingApprovals => service.list_pending_approvals(caller),
+            Tool::AnswerApproval => {
+                let args = arguments::<AnswerArgs>(self.arguments)?;
+                let allow = match args.decision.as_str() {
+                    "allow" => true,
+                    "deny" => false,
+                    _ => return Err(ToolError("decision must be \"allow\" or \"deny\"".into())),
+                };
+                service.answer_approval(caller, &args.request_id, allow, &args.reason)
             }
             Tool::StartCommand => {
                 let args = arguments::<StartCommandArgs>(self.arguments)?;
@@ -346,8 +414,8 @@ impl ToolCall {
 mod tests {
     use super::*;
 
-    #[test]
-    fn every_tool_is_listed_once_with_a_schema_and_resolves_by_name() {
+    #[tokio::test]
+    async fn every_tool_is_listed_once_with_a_schema_and_resolves_by_name() {
         let grant = crate::delegation::Delegation::default()
             .issue(crate::delegation::GrantSpec {
                 owner: "admin".into(),
@@ -359,7 +427,7 @@ mod tests {
                 origin: crate::routes::chat_turn::TurnOrigin::Direct,
             })
             .unwrap();
-        // コマンドを動かせる grant には、8 つすべてを並べる。
+        // コマンドを動かせる grant には、10 個すべてを並べる。
         assert!(grant.allow_commands(crate::commands::CommandAccess {
             cwd: Some("/tmp".into()),
             place: crate::commands::Place::Local,
@@ -372,15 +440,71 @@ mod tests {
             secrets: Vec::new(),
             approvals: None,
         }));
-        let state = crate::state::AppState::new(
-            kotoyose_domain::ConfigV2::default(),
-            None,
-            kotoyose_storage::StoragePool::memory(),
-            crate::AdminAuthConfig::new("admin", None),
-            None,
+        let state_with = |config: kotoyose_domain::ConfigV2| {
+            crate::state::AppState::new(
+                config,
+                None,
+                kotoyose_storage::StoragePool::memory(),
+                crate::AdminAuthConfig::new("admin", None),
+                None,
+            )
+        };
+        // 判断役が無い設定では、承認への答えの 2 つは並べず、呼んでも断る。
+        let state = state_with(kotoyose_domain::ConfigV2::default());
+        let caller = Caller::Grant(grant);
+        let names = |definitions: Vec<Value>| -> Vec<String> {
+            definitions
+                .iter()
+                .map(|tool| tool["name"].as_str().unwrap().to_owned())
+                .collect()
+        };
+        let without = names(definitions(&state, &caller).await);
+        assert_eq!(without.len(), Tool::ALL.len() - 2);
+        assert!(!without.contains(&"answer_approval".to_owned()));
+        let refused = ToolCall::parse(&json!({"name": "answer_approval", "arguments": {
+            "request_id": "apr_1", "decision": "deny", "reason": ""}}))
+        .unwrap()
+        .run(&state, &caller)
+        .await
+        .unwrap_err();
+        assert!(refused.to_string().contains("not available"), "{refused}");
+        // 判断役が動き、窓が 0 でなければ並ぶ。窓が 0 なら並べない。
+        let judge = |window: u32| kotoyose_domain::ApprovalJudge {
+            enabled: true,
+            max_per_hour: 120,
+            candidates: vec![kotoyose_domain::JudgeCandidate {
+                connection: "c".into(),
+                model: "m".into(),
+            }],
+            parent_window_seconds: window,
+        };
+        let state_for = |window: u32| {
+            let mut config = kotoyose_domain::ConfigV2::default();
+            config.set_approval_judge(Some(&judge(window))).unwrap();
+            state_with(config)
+        };
+        let with = names(definitions(&state_for(90), &caller).await);
+        assert_eq!(with.len(), Tool::ALL.len());
+        assert!(with.contains(&"list_pending_approvals".to_owned()));
+        let window_off = names(definitions(&state_for(0), &caller).await);
+        assert_eq!(window_off.len(), Tool::ALL.len() - 2);
+        let state = state_for(90);
+        // API キーには、親の会話の承認への答えも、コマンドの道具も並べない。
+        let key = Caller::ApiKey {
+            name: "k".into(),
+            policy: kotoyose_domain::ClientPolicy::default(),
+        };
+        let listed = names(super::definitions(&state, &key).await);
+        assert_eq!(
+            listed,
+            [
+                "list_agents",
+                "ask_agent",
+                "start_agent",
+                "agent_status",
+                "cancel_agent"
+            ]
         );
-        let definitions = definitions(&state, &Caller::Grant(grant));
-        assert_eq!(definitions.len(), Tool::ALL.len());
         for tool in Tool::ALL {
             assert_eq!(Tool::from_name(tool.name()), Some(tool));
         }
@@ -423,13 +547,20 @@ mod approval_free {
     use super::Tool;
     use kotoyose_domain::delegation::{BACKGROUND_TOOLS, DELEGATION_TOOLS, background_tool_kind};
 
-    /// 承認を省く一覧は委譲の 5 つだけ。コマンドの道具は別の一覧で、省く一覧には入らない。
+    /// 承認を省く一覧は、委譲の 5 つと承認への答えの 2 つだけ。コマンドの道具は別の一覧で、省く一覧には入らない。
     #[test]
-    fn published_tools_are_the_approval_free_five_plus_the_background_three() {
+    fn published_tools_are_the_approval_free_seven_plus_the_background_three() {
         let names: Vec<&str> = Tool::ALL.iter().map(|tool| tool.name()).collect();
         assert_eq!(names[..DELEGATION_TOOLS.len()], DELEGATION_TOOLS);
         assert_eq!(names[DELEGATION_TOOLS.len()..], BACKGROUND_TOOLS);
-        assert_eq!(DELEGATION_TOOLS.len(), 5);
+        assert_eq!(DELEGATION_TOOLS.len(), 7);
+        assert_eq!(
+            DELEGATION_TOOLS[5..],
+            ["list_pending_approvals", "answer_approval"]
+        );
+        // 承認への答えの道具は、委譲の道具と違い API キーには並べない (親の会話が無い)。
+        assert!(Tool::ListPendingApprovals.is_approval() && Tool::AnswerApproval.is_approval());
+        assert!(!Tool::ListAgents.is_approval());
         for tool in BACKGROUND_TOOLS {
             assert!(!DELEGATION_TOOLS.contains(&tool), "{tool}");
             // 承認の種類は決まっていて (start_command = execute)、承認を省く道具の判定には使われない。

@@ -1,12 +1,12 @@
 use crate::{
     RuntimeError,
     advisor::{
-        ADVICE_MARGIN, Advice, AdviceOutcome, AdviceRequest, AdviceStage, Advisory, Downgrade,
-        Skip, ToolInput, team_limit_denial, tidy_reason,
+        ADVICE_MARGIN, Advice, AdviceOutcome, AdviceRequest, AdviceStage, Advisory,
+        ApprovalAdvisor, Downgrade, Skip, ToolInput, UserAnswer, team_limit_denial, tidy_reason,
     },
 };
 use kotoyose_domain::{
-    ApprovalAnswer, ApprovalDecision, ApprovalQuestion, TurnEvent,
+    ApprovalAnswer, ApprovalDecision, ApprovalNote, ApprovalQuestion, TurnEvent,
     approval::{ApprovalPolicy, Rule, ToolClass},
 };
 use std::{
@@ -232,26 +232,46 @@ pub struct TurnApprovals {
     advisory: Option<Advisory>,
     /// この turn で助言者を待った時間の合計 (取消で future を捨てた分も数える)。
     advised: Mutex<Duration>,
+    /// 助言者が決めず、利用者へ回した要求 (`tool_call_id` が鍵)。利用者の答えまで、表示の注記と記録に使う。
+    reviews: Mutex<HashMap<String, Reviewed>>,
+}
+
+/// 利用者へ回した要求と、前の段の注記。
+struct Reviewed {
+    request: AdviceRequest,
+    notes: Vec<ApprovalNote>,
 }
 
 /// 助言者を待った時間を、待つのをやめたとき (答え・時間切れ・future の drop) に合計へ足す。
+/// 助言者が「予算に数えない」と知らせた待ち (`unbudgeted_wait`。親 agent の窓) は引く。
 struct SpentGuard<'a> {
     total: &'a Mutex<Duration>,
     started: Instant,
+    advisor: &'a dyn ApprovalAdvisor,
+    unbudgeted_before: Duration,
 }
 
 impl<'a> SpentGuard<'a> {
-    fn start(total: &'a Mutex<Duration>) -> Self {
+    fn start(total: &'a Mutex<Duration>, advisor: &'a dyn ApprovalAdvisor) -> Self {
         Self {
             total,
             started: Instant::now(),
+            advisor,
+            unbudgeted_before: advisor.unbudgeted_wait(),
         }
     }
 }
 
 impl Drop for SpentGuard<'_> {
     fn drop(&mut self) {
-        *self.total.lock().expect("advice wait budget") += self.started.elapsed();
+        // 助言者が panic しても、drop の中で広げない。
+        let unbudgeted = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            self.advisor.unbudgeted_wait()
+        }))
+        .unwrap_or(self.unbudgeted_before)
+        .saturating_sub(self.unbudgeted_before);
+        *self.total.lock().expect("advice wait budget") +=
+            self.started.elapsed().saturating_sub(unbudgeted);
     }
 }
 
@@ -311,6 +331,7 @@ impl TurnApprovals {
             tickets: Mutex::default(),
             advisory: None,
             advised: Mutex::default(),
+            reviews: Mutex::default(),
         }
     }
 
@@ -373,11 +394,45 @@ impl TurnApprovals {
             first_request: advisory.first_request.clone(),
         };
         let outcome = self.judge(advisory, &request).await;
-        // 記録の失敗 (panic) で turn を止めない。
+        // 注記と記録の失敗 (panic) で turn を止めない。注記は `record` が控えを取り出す前に読む。
+        let notes = if outcome.decision == Advice::Pass {
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                advisory.advisor.review_notes(&request, &outcome)
+            }))
+            .unwrap_or_default()
+        } else {
+            Vec::new()
+        };
         let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             advisory.advisor.record(&request, &outcome);
         }));
+        if outcome.decision == Advice::Pass {
+            self.reviews
+                .lock()
+                .expect("advice reviews")
+                .insert(tool_call_id.to_owned(), Reviewed { request, notes });
+        }
         Some(outcome)
+    }
+
+    /// 利用者へ回した要求に、利用者が答えた。助言者へ知らせて控えを捨てる。回した要求でなければ何もしない。
+    ///
+    /// **turn が取り消されたときは呼ばない (設計どおり)**: 利用者が答えていないので、利用者の行は残さない。
+    /// 控えは `TurnApprovals` と一緒に捨てる。
+    pub fn finish_review(&self, tool_call_id: &str, answer: UserAnswer) {
+        let Some(advisory) = &self.advisory else {
+            return;
+        };
+        let reviewed = self
+            .reviews
+            .lock()
+            .expect("advice reviews")
+            .remove(tool_call_id);
+        if let Some(reviewed) = reviewed {
+            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                advisory.advisor.record_user(&reviewed.request, answer);
+            }));
+        }
     }
 
     async fn judge(&self, advisory: &Advisory, request: &AdviceRequest) -> AdviceOutcome {
@@ -402,7 +457,7 @@ impl TurnApprovals {
         }
         let answer = {
             let _waiting = self.clock.enter();
-            let _spent = SpentGuard::start(&self.advised);
+            let _spent = SpentGuard::start(&self.advised, advisory.advisor.as_ref());
             let call =
                 std::panic::AssertUnwindSafe(async { advisory.advisor.advise(request).await });
             tokio::time::timeout(
@@ -587,6 +642,16 @@ impl TurnApprovals {
         once: bool,
     ) -> Result<(TurnEvent, PendingApproval), RuntimeError> {
         let asks = questions.is_some();
+        let review = if asks {
+            Vec::new()
+        } else {
+            self.reviews
+                .lock()
+                .expect("advice reviews")
+                .get(tool_call_id)
+                .map(|reviewed| reviewed.notes.clone())
+                .unwrap_or_default()
+        };
         let pending = self.registry.register(
             &self.principal,
             self.clock.clone(),
@@ -602,6 +667,7 @@ impl TurnApprovals {
                 tool_kind: kind.into(),
                 questions,
                 command,
+                review,
             },
             pending,
         ))

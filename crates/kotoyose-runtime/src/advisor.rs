@@ -4,6 +4,7 @@
 //! `ApprovalPolicy`) の範囲でしか採らない。助言者が落ちる・遅い・panic するときは `Pass` (次の段 = 利用者へ) で、
 //! 承認を止めず、断りも許しもしない。入力を切り詰めた・追加の権限を求める要求では、`Allow` を採らない。
 use async_trait::async_trait;
+pub use kotoyose_domain::ApprovalNote;
 use kotoyose_domain::approval::{ApprovalPolicy, ToolClass};
 use serde_json::Value;
 use std::{fmt, sync::Arc, time::Duration};
@@ -133,6 +134,16 @@ impl AdviceOutcome {
     }
 }
 
+/// 利用者の答え (段 ④)。助言者が付いた turn で、利用者へ出した要求だけに付く。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UserAnswer {
+    Allow,
+    AllowForSession,
+    Deny,
+    /// 待つ時間が切れて、拒否として扱った。
+    TimedOut,
+}
+
 /// team limit が `Deny` の分類を断る理由。断りの文面はここだけで作る。
 pub(crate) fn team_limit_denial(class: ToolClass) -> String {
     format!("the team limit does not allow {} tools", class.name())
@@ -147,6 +158,8 @@ pub(crate) fn team_limit_denial(class: ToolClass) -> String {
 ///   drop で片付く作りにする。`advise` が panic しても `Pass` になる。
 /// - **秘密**: `AdviceRequest` のすべての欄と、返す理由は、秘密を含みうる。**外へ送る・記録する・ログに出す前に、
 ///   すべて伏せる。** 切ってから伏せると切り口の秘密が残るので、伏せてから切る。
+/// - **予算**: 1 turn の助言の待ちは `ADVICE_WAIT_BUDGET` まで。`max_wait` の一部が予算に数えない待ち (親の窓) なら、
+///   `unbudgeted_wait` でその分を知らせる。
 /// - **`record`**: runtime が最後に決めた結果 (`AdviceOutcome`) を受け取る。同期で呼ばれるので、重い処理は
 ///   別の task に任せる。panic しても turn は止まらない。
 #[async_trait]
@@ -160,6 +173,22 @@ pub trait ApprovalAdvisor: Send + Sync {
     /// runtime が上限・入力の検査で直した後の、最後の判定を受け取る (記録用)。
     /// 助言者を呼ばなかった判定 (上限の断り・入力が取れない・待ちの合計が上限) も届く。
     fn record(&self, _req: &AdviceRequest, _outcome: &AdviceOutcome) {}
+
+    /// 最後の判定が `Pass` で、利用者へ出すとき、承認の表示に添える前の段の結果 (例: 「Judge: unsure — …」)。
+    /// `record` の直前に 1 回呼ぶ。伏せた短い文にする (利用者の画面へ出る)。panic しても turn は止まらない。
+    fn review_notes(&self, _req: &AdviceRequest, _outcome: &AdviceOutcome) -> Vec<ApprovalNote> {
+        Vec::new()
+    }
+
+    /// 利用者へ出した要求に、利用者が答えた (段 ④ の記録用)。`Pass` で利用者へ回った要求だけ。同期で呼ばれる。
+    fn record_user(&self, _req: &AdviceRequest, _answer: UserAnswer) {}
+
+    /// この助言者がこれまでに `advise` の中で待った時間のうち、**1 turn の待ちの予算 (`ADVICE_WAIT_BUDGET`) に
+    /// 数えない分**の合計 (例: 親 agent の答えの窓。判断役の待ちだけが予算を使う)。runtime は `advise` の前後の差を、
+    /// 待った時間から引く。単調に増える値を返す。
+    fn unbudgeted_wait(&self) -> Duration {
+        Duration::ZERO
+    }
 }
 
 /// 助言者と、その答えを採る範囲を決める材料。子の turn の `TurnApprovals` が持つ。

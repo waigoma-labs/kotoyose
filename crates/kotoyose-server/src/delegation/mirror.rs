@@ -57,6 +57,7 @@ impl MirroredApproval {
             title,
             tool_kind,
             questions,
+            review,
             ..
         } = &self.event
         else {
@@ -66,6 +67,10 @@ impl MirroredApproval {
             let mut row = json!({"request_id": request_id, "title": title, "tool_kind": tool_kind});
             if let Some(questions) = questions {
                 row["questions"] = json!(questions);
+            }
+            // 判断役・親 agent を通った要求の注記 (Agents パネルが描画する)。
+            if !review.is_empty() {
+                row["review"] = json!(review);
             }
             row
         })

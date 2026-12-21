@@ -14,12 +14,18 @@ use std::collections::{BTreeMap, BTreeSet};
 pub const RESERVED_MCP: &str = "kotoyose";
 
 /// 予約 MCP `kotoyose` が公開する道具の名前。承認を省いてよいのはこの名前だけ。
-pub const DELEGATION_TOOLS: [&str; 5] = [
+///
+/// 先頭の 5 つは委譲の道具。末尾の 2 つ (`list_pending_approvals`・`answer_approval`) は、委譲の子の承認の要求に
+/// 親が答える道具 (3e の段 ③)。どちらも自分の会話の子の要求だけを扱い、許せる範囲は team limit が決める
+/// (答えが許せる範囲を超えたら断る) ので、承認は要らない。Codex でも `disabled_tools` に入れず、承認を省く。
+pub const DELEGATION_TOOLS: [&str; 7] = [
     "list_agents",
     "ask_agent",
     "start_agent",
     "agent_status",
     "cancel_agent",
+    "list_pending_approvals",
+    "answer_approval",
 ];
 
 /// 予約 MCP `kotoyose` が公開するバックグラウンドのコマンドの道具。

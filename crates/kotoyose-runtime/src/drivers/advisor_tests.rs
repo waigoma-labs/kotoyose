@@ -3,9 +3,11 @@ use super::reserved_tool_tests::{bare, request};
 use super::*;
 use crate::advisor::{
     Advice, AdviceOutcome, AdviceRequest, AdviceStage, Advisory, ApprovalAdvisor, Downgrade, Skip,
+    UserAnswer,
 };
 use async_trait::async_trait;
 use kotoyose_domain::approval::{ApprovalPolicy, PresetId, ToolRules};
+use kotoyose_domain::{ApprovalNote, NoteOutcome};
 use std::sync::{
     Arc, Mutex,
     atomic::{AtomicUsize, Ordering},
@@ -591,6 +593,51 @@ async fn the_wait_budget_per_turn_stops_calling_the_advisor() {
     assert_eq!(approvals.waiting_total(), Duration::from_secs(45));
 }
 
+/// 助言者が「予算に数えない」と知らせた待ち (親 agent の窓) は、1 turn の助言の待ちの予算を使わない。
+struct Windowed {
+    calls: Mutex<usize>,
+    unbudgeted: Mutex<Duration>,
+}
+
+#[async_trait]
+impl ApprovalAdvisor for Windowed {
+    fn max_wait(&self) -> Duration {
+        Duration::from_secs(200)
+    }
+
+    async fn advise(&self, _req: &AdviceRequest) -> Advice {
+        *self.calls.lock().unwrap() += 1;
+        // 90 秒の窓と、10 秒の判断。窓の分だけを、予算に数えない。
+        *self.unbudgeted.lock().unwrap() += Duration::from_secs(90);
+        tokio::time::sleep(Duration::from_secs(100)).await;
+        Advice::Allow("fine".into())
+    }
+
+    fn unbudgeted_wait(&self) -> Duration {
+        *self.unbudgeted.lock().unwrap()
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_wait_the_advisor_says_is_unbudgeted_does_not_use_the_budget() {
+    let advisor = Arc::new(Windowed {
+        calls: Mutex::default(),
+        unbudgeted: Mutex::default(),
+    });
+    let advisory = Advisory::new(advisor.clone(), limit(Rule::Allow), "x")
+        .with_wait_budget(Duration::from_secs(25));
+    let (req, _approvals, tx, mut rx) = child_turn_with(advisory);
+    // 1 回 10 秒だけが予算に入る。3 回で 30 秒 ≥ 25 秒になり、4 回目は呼ばれない。
+    for _ in 0..3 {
+        assert_eq!(
+            decide(&req, &tx, &mut rx, "execute").await,
+            Outcome::Allowed
+        );
+    }
+    assert_eq!(decide(&req, &tx, &mut rx, "execute").await, Outcome::Asked);
+    assert_eq!(*advisor.calls.lock().unwrap(), 3);
+}
+
 /// 取消 (future の drop) の途中までの助言の待ちも、turn の時間の外で、待ちの合計に入る。
 #[tokio::test(start_paused = true)]
 async fn dropping_a_waiting_advice_gives_the_clock_back_and_counts_the_wait() {
@@ -895,4 +942,193 @@ async fn waiting_for_the_advisor_does_not_spend_the_turn_time_limit() {
         Ok(TurnEvent::PermissionRequest { .. })
     ));
     assert_eq!(approvals.waiting_total(), Duration::from_secs(40));
+}
+
+/// 注記と利用者の答えを覚える助言者。決めずに利用者へ回す (`Pass`)。
+struct Noting {
+    advice: Advice,
+    notes: Mutex<Vec<(String, UserAnswer)>>,
+}
+
+impl Noting {
+    fn new(advice: Advice) -> Arc<Self> {
+        Arc::new(Self {
+            advice,
+            notes: Mutex::default(),
+        })
+    }
+
+    fn answers(&self) -> Vec<(String, UserAnswer)> {
+        self.notes.lock().unwrap().clone()
+    }
+}
+
+#[async_trait]
+impl ApprovalAdvisor for Noting {
+    fn max_wait(&self) -> Duration {
+        Duration::from_secs(1)
+    }
+
+    async fn advise(&self, _req: &AdviceRequest) -> Advice {
+        self.advice.clone()
+    }
+
+    fn review_notes(&self, req: &AdviceRequest, _outcome: &AdviceOutcome) -> Vec<ApprovalNote> {
+        vec![
+            ApprovalNote {
+                stage: "judge".into(),
+                outcome: NoteOutcome::Unsure,
+                text: format!("unsure about {}", req.title),
+            },
+            ApprovalNote {
+                stage: "parent".into(),
+                outcome: NoteOutcome::NoAnswer,
+                text: "no answer".into(),
+            },
+        ]
+    }
+
+    fn record_user(&self, req: &AdviceRequest, answer: UserAnswer) {
+        self.notes
+            .lock()
+            .unwrap()
+            .push((req.tool_call_id.clone(), answer));
+    }
+}
+
+/// `noting_turn` と同じで、答える側が使う登録簿も返す。
+fn noting_turn_with_registry(advisor: &Arc<Noting>) -> (Turn, Arc<crate::ApprovalRegistry>) {
+    let registry = Arc::new(crate::ApprovalRegistry::default());
+    let approvals = Arc::new(
+        TurnApprovals::with_timeout(registry.clone(), "owner", Duration::from_secs(5))
+            .with_advisory(Advisory::new(
+                advisor.clone(),
+                limit(Rule::Allow),
+                "build the thing",
+            )),
+    );
+    let req = request(
+        TurnApproval::Policy(ApprovalPolicy::preset(PresetId::AskAll)),
+        Some(approvals.clone()),
+    );
+    let (tx, rx) = mpsc::channel(8);
+    ((req, approvals, tx, rx), registry)
+}
+
+fn noting_turn(advisor: &Arc<Noting>) -> Turn {
+    noting_turn_with_registry(advisor).0
+}
+
+/// 決めずに利用者へ回した要求の表示に、前の段の注記が付く。利用者の答えは助言者へ知らされる。
+#[tokio::test(start_paused = true)]
+async fn a_request_sent_to_the_user_carries_the_notes_and_the_users_answer_is_recorded() {
+    for (decision, expected) in [
+        (Some(ApprovalDecision::AllowOnce), UserAnswer::Allow),
+        (
+            Some(ApprovalDecision::AllowForSession),
+            UserAnswer::AllowForSession,
+        ),
+        (Some(ApprovalDecision::RejectOnce), UserAnswer::Deny),
+        // 答えが来ない (承認の待機が切れる) と、拒否になる。
+        (None, UserAnswer::TimedOut),
+    ] {
+        let advisor = Noting::new(Advice::Pass);
+        let ((req, _, tx, mut rx), registry) = noting_turn_with_registry(&advisor);
+        let input = some_input();
+        let ask = permission_decision(
+            &req,
+            &tx,
+            "id",
+            "Bash: make",
+            "execute",
+            ToolInput::new(Some(&input)),
+        );
+        let answering = async {
+            let Some(TurnEvent::PermissionRequest {
+                request_id, review, ..
+            }) = rx.recv().await
+            else {
+                panic!("the request went to the user");
+            };
+            let notes: Vec<_> = review
+                .iter()
+                .map(|note| (note.stage.as_str(), note.text.as_str()))
+                .collect();
+            assert_eq!(
+                notes,
+                [
+                    ("judge", "unsure about Bash: make"),
+                    ("parent", "no answer")
+                ]
+            );
+            if let Some(decision) = decision {
+                assert!(registry.decide("owner", &request_id, decision));
+            }
+        };
+        let (decided, ()) = tokio::join!(ask, answering);
+        assert_eq!(
+            decided.unwrap().allowed(),
+            matches!(
+                decision,
+                Some(ApprovalDecision::AllowOnce | ApprovalDecision::AllowForSession)
+            )
+        );
+        assert_eq!(
+            advisor.answers(),
+            [("id".to_owned(), expected)],
+            "{decision:?}"
+        );
+    }
+}
+
+/// 助言者が許す・断ると決めた要求は、利用者へ出ない。注記も、利用者の答えの記録も無い。
+#[tokio::test(start_paused = true)]
+async fn a_decided_request_has_no_notes_and_no_user_answer() {
+    for advice in [Advice::Allow("ok".into()), Advice::Deny("no".into())] {
+        let advisor = Noting::new(advice);
+        let (req, _, tx, mut rx) = noting_turn(&advisor);
+        let decision = permission_decision(
+            &req,
+            &tx,
+            "id",
+            "tool",
+            "edit",
+            ToolInput::new(Some(&some_input())),
+        )
+        .await
+        .unwrap();
+        assert!(rx.try_recv().is_err());
+        let _ = decision;
+        assert!(advisor.answers().is_empty());
+    }
+}
+
+/// 助言者が付いていない turn の承認は、これまでどおり (注記なし)。
+#[tokio::test(start_paused = true)]
+async fn a_turn_without_an_advisor_asks_without_notes() {
+    let approvals = Arc::new(TurnApprovals::with_timeout(
+        Arc::new(crate::ApprovalRegistry::default()),
+        "owner",
+        Duration::from_secs(5),
+    ));
+    let req = request(
+        TurnApproval::Policy(ApprovalPolicy::preset(PresetId::AskAll)),
+        Some(approvals),
+    );
+    let (tx, mut rx) = mpsc::channel(8);
+    let decision = permission_decision(
+        &req,
+        &tx,
+        "id",
+        "tool",
+        "execute",
+        ToolInput::new(Some(&some_input())),
+    )
+    .await
+    .unwrap();
+    assert!(!decision.allowed());
+    let Some(TurnEvent::PermissionRequest { review, .. }) = rx.recv().await else {
+        panic!("the request went to the user");
+    };
+    assert!(review.is_empty());
 }

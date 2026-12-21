@@ -11,6 +11,7 @@ mod console;
 mod locks;
 mod mirror;
 mod notices;
+pub(crate) mod parent_approvals;
 mod recover;
 pub use recover::recover;
 mod wake;
@@ -21,8 +22,8 @@ mod tasks;
 pub use grants::{Caller, GRANT_PREFIX, Grant, GrantSpec};
 pub(crate) use notices::Settlement;
 pub use notices::{
-    COMMAND_NOTICE_TAIL_CHARS, CommandNotice, Notice, NoticeKind, TakenNotices, prepend_notices,
-    render_notices,
+    ApprovalNotice, COMMAND_NOTICE_TAIL_CHARS, CommandNotice, Notice, NoticeKind, TakenNotices,
+    prepend_notices, render_notices,
 };
 pub use tasks::{CancelReason, TaskStatus};
 
@@ -111,6 +112,8 @@ pub struct Delegation {
     // 配送済みの確認・子の登録と、削除時の配送抑止を直列化する。
     delivery_barrier: tokio::sync::Mutex<()>,
     wakes: Mutex<HashMap<(String, String), wake::WakeState>>,
+    /// 判断役が決めなかった子の承認の要求で、親 agent の答えを待っているもの (3e の段 ③)。
+    parent_approvals: parent_approvals::ParentApprovals,
 }
 
 impl Default for Delegation {
@@ -129,6 +132,7 @@ impl Delegation {
             notices: Mutex::default(),
             delivery_barrier: tokio::sync::Mutex::default(),
             wakes: Mutex::default(),
+            parent_approvals: parent_approvals::ParentApprovals::default(),
         }
     }
 
@@ -151,6 +155,8 @@ impl Delegation {
         };
         let mut book = self.book.lock().unwrap();
         self.notices.lock().unwrap().forget(conversation.clone());
+        // 親の答えを待っていた子は、窓を待たず利用者へ回る。
+        self.parent_approvals.release_conversation(owner, key);
         self.wakes.lock().unwrap().remove(&conversation);
         for task in book
             .tasks_in(&scope)
@@ -191,6 +197,17 @@ impl Delegation {
             .unwrap()
             .insert(grant.token.clone(), grant.clone());
         Some(grant)
+    }
+
+    /// 親の turn に結び付いた grant。テストが「起こされた親」の立場で答えるために使う。
+    #[doc(hidden)]
+    pub fn grant_of_turn(&self, turn_id: &str) -> Option<Arc<Grant>> {
+        self.grants
+            .lock()
+            .unwrap()
+            .values()
+            .find(|grant| !turn_id.is_empty() && grant.parent_turn_id() == turn_id)
+            .cloned()
     }
 
     /// grant を親の `LiveTurn` に結び付け、親が終わったら失効させる。
@@ -464,6 +481,7 @@ impl Delegation {
             .map(|team_limit| crate::routes::chat_turn::ChildAdvice {
                 team_limit,
                 first_request: call.task.clone(),
+                label: resolved.label.clone(),
             });
         let start = TurnStart {
             policy: caller.policy().cloned(),

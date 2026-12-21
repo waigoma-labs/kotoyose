@@ -239,6 +239,7 @@ fn event_serialization_roundtrip() {
             tool_kind: "write".into(),
             questions: None,
             command: None,
+            review: Vec::new(),
         },
         TurnEvent::SubagentProgress {
             mode: None,

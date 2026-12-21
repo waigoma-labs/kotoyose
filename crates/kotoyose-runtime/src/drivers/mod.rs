@@ -9,7 +9,7 @@ mod transport;
 
 use crate::{
     RuntimeError, TurnApprovals, TurnRequest,
-    advisor::{Advice, ToolInput},
+    advisor::{Advice, ToolInput, UserAnswer},
 };
 use kotoyose_domain::{
     ApprovalDecision, ApprovalMode, Surface, ToolOutput, TurnEvent,
@@ -141,7 +141,18 @@ async fn ask(
     };
     let (event, pending) = approvals.request(id, title, kind)?;
     tx.send(event).await.map_err(|_| RuntimeError::Cancelled)?;
-    Ok(Some(pending.wait().await?))
+    let (answer, timed_out) = pending.wait_outcome().await?;
+    // 助言者を通った要求なら、利用者の答えを助言者へ知らせる (記録用)。
+    approvals.finish_review(
+        id,
+        match (answer.decision, timed_out) {
+            (_, true) => UserAnswer::TimedOut,
+            (ApprovalDecision::AllowOnce, _) => UserAnswer::Allow,
+            (ApprovalDecision::AllowForSession, _) => UserAnswer::AllowForSession,
+            (ApprovalDecision::RejectOnce, _) => UserAnswer::Deny,
+        },
+    );
+    Ok(Some(answer.decision))
 }
 
 /// 質問への結果。
@@ -193,7 +204,7 @@ fn legacy_auto_allows(surface: Surface, kind: &str) -> bool {
 pub(crate) fn is_reserved_delegation_tool(req: &TurnRequest, server: &str, tool: &str) -> bool {
     use kotoyose_domain::delegation::{DELEGATION_TOOLS, RESERVED_MCP};
     // 利用者は予約名の MCP を定義できないので、この名前の MCP があればサーバーが足したもの。
-    // 道具名は公開している 5 つに完全一致したときだけ許可する。
+    // 道具名は `DELEGATION_TOOLS` (委譲の 5 つと承認への答えの 2 つ) に完全一致したときだけ許可する。
     server == RESERVED_MCP
         && req.mcps.contains_key(RESERVED_MCP)
         && DELEGATION_TOOLS.contains(&tool)

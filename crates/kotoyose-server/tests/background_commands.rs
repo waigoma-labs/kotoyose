@@ -229,7 +229,7 @@ fn is_alive(pid: u32) -> bool {
 }
 
 #[tokio::test]
-async fn tools_list_publishes_the_three_command_tools_after_the_delegation_five() {
+async fn tools_list_publishes_the_three_command_tools_after_the_delegation_tools() {
     let h = harness();
     let token = h.grant("c", Some(h.access(preset(PresetId::Full))));
     let body = h
@@ -654,7 +654,7 @@ async fn tools_list_hides_start_command_when_it_cannot_run() {
             )
         }
     };
-    // 動かせる: 8 つ。
+    // 動かせる: 8 個 (判断役が無い設定では、承認への答えの 2 つは並べない)。
     let ok = list(h.grant("ok", Some(h.access(preset(PresetId::AskAll))))).await;
     assert!(ok.contains(&"start_command".to_owned()));
     // read-only / edit-auto・承認を取れない driver (Codex)・つながっていない Child・権限なし: start_command だけ出さない。
