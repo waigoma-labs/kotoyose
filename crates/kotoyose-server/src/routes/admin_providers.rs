@@ -564,6 +564,14 @@ async fn row(
         result["state"]["quota"] = json!([]);
     }
     result["state"]["checking"] = json!(checking);
+    // Child 上の接続は、モデル一覧の取得状態 (取っていない理由を含む) を付ける。
+    if let Some(listing) = state
+        .model_listing
+        .cli
+        .child_status(&state.child_hub, id, conn)
+    {
+        result["model_list"] = listing;
+    }
     // API キー接続は、キーごとの表を付ける。CLI の残量がなければ、次に使われるキーの窓を残量として出す。
     if let Some(keys) = crate::key_table::rows(state, source_id, source).await {
         if conn.show_quota

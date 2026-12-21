@@ -12,6 +12,7 @@ import { renderQuotaRows } from "../../components/provider-quota.js";
 import { connectionForm } from "./connection-form.js";
 import { connectionAuthSection } from "./connection-auth.js";
 import { keysSection } from "./key-table.js";
+import { childListText } from "../models/model-support.js";
 
 function probeConnectionControl(id, refresh, statusEl) {
   const button = el("button", { class: "btn btn-sm", type: "button" }, "Check now");
@@ -58,6 +59,8 @@ function statusDetails(conn, setSecretNames) {
       el("dd", {}, cliVersionLabel(state.cli_version) || "—"),
       el("dt", {}, "Quota source"),
       el("dd", { class: "mono" }, quotaVia ? `${state.quota_source || "—"} (via ${quotaVia})` : (state.quota_source || "—")),
+      // A Child's model list is asked of the Child itself; say why it was not.
+      conn.model_list ? [el("dt", {}, "Model list"), el("dd", { class: "small" }, childListText(conn.model_list))] : null,
       el("dt", {}, "Last checked"),
       el("dd", { class: "mono" }, state.checked_at ? timeLabel(state.checked_at) : state.checking ? "Checking…" : "Never"),
       state.last_error
