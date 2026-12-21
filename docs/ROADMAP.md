@@ -8,10 +8,10 @@
 
 今は install → enroll の後に、Host で `on: child:<名前>` の接続と models を手で設定する。Child の「Run turns here」は Host に動かせることを伝えるだけで、モデル一覧の自動取得も `on: child:*` を対象外にしている。
 
-- [ ] Child で Run turns here を入れたら、Host が `on: child:<名前>` の接続を 1 つ自動で作る (名前は `codex@<child>` のような形)。外したときは、手で編集していない自動作成の接続だけを止める。
-- [ ] Child にモデル一覧を尋ねる通信を足し、Host と同じ方法で Child の CLI から取る。接続ができたときと Check now で取り直す。
-- [ ] Host の MCP を Child の turn で使えるようにする (二度登録をなくす)。MCP は Host で動かし、委譲の `kotoyose-child-app mcp-bridge` と同じ経路で中継する。秘密の値は Host から出さない。Python 版にあった中継 (#285) は Rust 移行で Host 側が抜けており、Child 側の一覧・承認の画面 (`child-app/src/host_mcp.rs`、Linux のみ) だけが残っているので、これを使い直す。
-  - Child での許可は「要る / 要らない」を Child 側の設定で切り替える (既定は要る)。Host 側には置かない (Host が乗っ取られたときに Child の許可を外せないように)。要らないにすると、後から Host に足した MCP も使える。Child の追加時にも選べるようにする。
+- [x] Child で Run turns here を入れたら、Host が `on: child:<名前>` の接続を 1 つ自動で作る (名前は `<prefix>-child-<child>` の形。例: `claude-child-win`)。外したときは、手で編集していない自動作成の接続だけを消す。 ✅ 2026-12-21 (feature/v260)
+- [x] Child にモデル一覧を尋ねる通信を足し、Host と同じ方法で Child の CLI から取る。接続ができたときと Check now で取り直す。 ✅ 2026-12-21 (feature/v260)
+- [x] Host の MCP を Child の turn で使えるようにする (二度登録をなくす)。MCP は Host で動かし、Child のループバックの口 (`/host-mcp/<名前>`) から turn ごとの `kyh_` トークンで Host へ中継する。秘密の値は Host から出さない。対象は HTTP MCP。Python 版の中継 (#285) で残っていた Child 側の一覧・承認の画面を使い直し、Linux 限定を外した。 ✅ 2026-12-21 (feature/v260)
+  - Child での許可は、MCP ごとの承認 (既定) と自動許可の 2 通り。自動許可は Settings › Connection と enroll の `Approve host MCPs automatically` で切り替え、オンにしたときの Host の fingerprint に結び付く (別の Host に登録し直すと効かない)。自動許可にすると、後から Host に足した MCP も使える。Host 側には置かない (Host が乗っ取られたときに Child の許可を外せないように)。
   - Child の機械の中を触る MCP (UE など) は今の `child:` のまま Child に登録する。中継した MCP は Host の機械で動くことを登録画面に明示する。
   - 後で: 定義を Child へ配って Child で動かす形 (Playwright など)。OS ごとのコマンドと秘密の値の受け渡しを決めてから。
 
