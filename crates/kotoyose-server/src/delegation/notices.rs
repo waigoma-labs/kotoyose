@@ -1,5 +1,8 @@
 //! 終了した子から親の会話へ渡す通知と、会話単位の待ち行列。
-use super::{Delegation, TaskStatus, grants::Scope};
+use super::{
+    Delegation, TaskStatus,
+    grants::{Caller, Scope},
+};
 use crate::{
     state::AppState,
     turns::{ConversationLease, LiveTurn, Status},
@@ -10,7 +13,7 @@ use std::{
     collections::{HashMap, HashSet},
     fmt::Write as _,
     sync::Arc,
-    time::Instant,
+    time::{Duration, Instant},
 };
 
 const RESULT_LIMIT: usize = 8_000;
@@ -107,12 +110,30 @@ pub fn prepend_notices(messages: &mut Vec<ChatMessage>, text: &str) {
     }
 }
 
+/// `agent_status` / `cancel_agent` の結果を親 turn が見た、という印。親 turn が完了で終わるまでは
+/// 通知を配送済みにしない。応答が親に届く保証はなく、届かなければ通知を残すため。
+struct Claim {
+    turn_id: String,
+    conversation: Conversation,
+}
+
+/// `resolve_claims` の結果。
+#[derive(Default)]
+struct ResolvedClaims {
+    /// 親が完了したので配送済みにする task_id。
+    delivered: Vec<String>,
+    /// 親が失敗して印を外し、通知が `pending` に残った。
+    returned: bool,
+}
+
 #[derive(Default)]
 pub(super) struct NoticeQueue {
     pub(super) pending: HashMap<Conversation, Vec<Notice>>,
     suppressed: HashMap<String, (Instant, Option<Scope>)>,
     forgotten: HashSet<Conversation>,
     held: HashSet<Conversation>,
+    /// task_id → 見た親 turn。メモリだけに置き、再起動で消える (DB は配送済みにしていない)。
+    claimed: HashMap<String, Claim>,
 }
 
 impl NoticeQueue {
@@ -125,6 +146,8 @@ impl NoticeQueue {
         self.forgotten.insert(conversation.clone());
         self.pending.remove(&conversation);
         self.held.remove(&conversation);
+        self.claimed
+            .retain(|_, claim| claim.conversation != conversation);
         self.suppressed.retain(|_, (_, scope)| {
             !matches!(scope, Some(Scope::Conversation { owner, key })
                 if owner == &conversation.0 && key == &conversation.1)
@@ -229,6 +252,107 @@ impl Delegation {
         self.mark_delivered(&[task_id.into()]).await;
     }
 
+    /// `agent_status` / `cancel_agent` が結果を返したので、親 turn が見た印を付ける。
+    /// 通知は `pending` に残し、親 turn が完了で終わったとき (`settle`) に初めて配送済みにする。
+    /// 親 turn がすでに終わっていれば、応答の受け手がいないので印を付けない。
+    pub(super) async fn claim_in(&self, caller: &Caller, task_id: &str, waited: Duration) {
+        let Caller::Grant(grant) = caller else {
+            return self.suppress_in(Some(caller.scope()), task_id).await;
+        };
+        let Some(parent) = grant.parent().filter(|_| grant.owner == crate::ADMIN_OWNER) else {
+            return self.suppress_in(Some(caller.scope()), task_id).await;
+        };
+        let conversation = (grant.owner.clone(), grant.parent_conversation_key.clone());
+        let (claimed, parent_alive) = {
+            let mut queue = self.notices.lock().unwrap();
+            // 終端の確認と印の登録を同じ錠の中で行い、`settle` の回収と入れ違わないようにする。
+            let alive = !parent.is_terminal();
+            let claimed = alive && !queue.forgotten.contains(&conversation);
+            if claimed {
+                queue.claimed.insert(
+                    task_id.into(),
+                    Claim {
+                        turn_id: parent.turn_id.clone(),
+                        conversation,
+                    },
+                );
+            }
+            (claimed, alive)
+        };
+        tracing::info!(
+            task_id,
+            parent_turn = %parent.turn_id,
+            waited_ms = u64::try_from(waited.as_millis()).unwrap_or(u64::MAX),
+            parent_alive,
+            claimed,
+            "agent result returned to the parent; delivery is confirmed when the parent turn completes"
+        );
+    }
+
+    /// 親 turn が見た印を回収し、同じ錠の中で結末まで反映する。回収と確定の間に錠を空けると、
+    /// 別の送信や起床が入って二重に配送したり、失敗した親を起こしたりするため。
+    /// 完了なら通知を `pending` から外して `suppressed` に入れ、失敗なら通知を残して自動起床を保留する。
+    /// 配送済みにすべき task_id と、失敗で通知が戻ったか (`returned`) を返す。DB への記録は呼び出し側。
+    fn resolve_claims(&self, turn_id: &str, completed: bool) -> ResolvedClaims {
+        let mut queue = self.notices.lock().unwrap();
+        let queue = &mut *queue;
+        queue.prune_suppressed();
+        let ids: Vec<_> = queue
+            .claimed
+            .iter()
+            .filter(|(_, claim)| claim.turn_id == turn_id)
+            .map(|(id, _)| id.clone())
+            .collect();
+        let mut resolved = ResolvedClaims::default();
+        for task_id in ids {
+            let Some(claim) = queue.claimed.remove(&task_id) else {
+                continue;
+            };
+            let conversation = claim.conversation;
+            if completed {
+                if let Some(pending) = queue.pending.get_mut(&conversation) {
+                    pending.retain(|notice| notice.task_id != task_id);
+                    if pending.is_empty() {
+                        queue.pending.remove(&conversation);
+                    }
+                }
+                queue.suppressed.insert(
+                    task_id.clone(),
+                    (
+                        Instant::now(),
+                        Some(Scope::Conversation {
+                            owner: conversation.0.clone(),
+                            key: conversation.1.clone(),
+                        }),
+                    ),
+                );
+                resolved.delivered.push(task_id);
+            } else if !queue.forgotten.contains(&conversation)
+                && queue
+                    .pending
+                    .get(&conversation)
+                    .is_some_and(|pending| pending.iter().any(|notice| notice.task_id == task_id))
+            {
+                queue.held.insert(conversation);
+                resolved.returned = true;
+            }
+        }
+        resolved
+    }
+
+    /// 親 turn が完了したので、印の付いた通知と親が受け取った通知を配送済みにする。
+    async fn confirm_delivered(&self, claimed: Vec<String>, taken: Vec<String>) {
+        let mut seen = HashSet::new();
+        let ids: Vec<String> = claimed
+            .into_iter()
+            .chain(taken)
+            .filter(|id| seen.insert(id.clone()))
+            .collect();
+        if !ids.is_empty() {
+            self.mark_delivered(&ids).await;
+        }
+    }
+
     /// 会話予約の保持中に通知を取り出す。
     pub fn take_notices(&self, owner: &str, key: &str) -> TakenNotices<'_> {
         self.take_matching_notices(owner, key, |_| true)
@@ -247,8 +371,14 @@ impl Delegation {
     ) -> TakenNotices<'_> {
         let conversation = (owner.into(), key.into());
         let mut queue = self.notices.lock().unwrap();
+        let queue = &mut *queue;
         let pending = queue.pending.remove(&conversation).unwrap_or_default();
-        let (notices, remaining): (Vec<_>, Vec<_>) = pending.into_iter().partition(matches);
+        // 親 turn が見た印の付いた通知は、その turn の結末が決まるまで配送待ちに数えない。
+        let claimed = &queue.claimed;
+        let mut matches = matches;
+        let (notices, remaining): (Vec<_>, Vec<_>) = pending
+            .into_iter()
+            .partition(|notice| !claimed.contains_key(&notice.task_id) && matches(notice));
         if !remaining.is_empty() {
             queue.pending.insert(conversation.clone(), remaining);
         }
@@ -301,10 +431,11 @@ impl Delegation {
         let queue = self.notices.lock().unwrap();
         !queue.forgotten.contains(&conversation)
             && !queue.held.contains(&conversation)
-            && queue
-                .pending
-                .get(&conversation)
-                .is_some_and(|pending| pending.iter().any(|notice| notice.wake))
+            && queue.pending.get(&conversation).is_some_and(|pending| {
+                pending
+                    .iter()
+                    .any(|notice| notice.wake && !queue.claimed.contains_key(&notice.task_id))
+            })
     }
 
     /// 管理者の送信が始まったので、自動起床の保留を解除する。
@@ -339,21 +470,19 @@ impl Delegation {
         lease: Option<ConversationLease>,
     ) {
         let (status, error) = turn.wait_terminal().await;
-        if matches!(status, Status::Completed) {
-            if !taken.is_empty() {
-                self.mark_delivered(
-                    &taken
-                        .into_iter()
-                        .map(|notice| notice.task_id)
-                        .collect::<Vec<_>>(),
-                )
-                .await;
-            }
+        // 確定は `try_wake` より前に済ませる。印が残ったままだと起床の対象から外れて見える。
+        let completed = matches!(status, Status::Completed);
+        let resolved = self.resolve_claims(&turn.turn_id, completed);
+        if completed {
+            let taken_ids: Vec<_> = taken.into_iter().map(|notice| notice.task_id).collect();
+            self.confirm_delivered(resolved.delivered, taken_ids).await;
             drop(lease);
         } else {
+            // 失敗・停止・時間切れ: 親が結果を受け取れたとは限らない。印を外して通知を残す。
+            let conversation = (owner.into(), key.into());
             // オーナーが止めたターンは失敗ではない。通知は次の送信まで保留に戻す。
             let owner_stopped = turn.stopped_at.get().is_some();
-            let restored = self.restore_notices(&(owner.into(), key.into()), taken, true);
+            let restored = self.restore_notices(&conversation, taken, true) || resolved.returned;
             if restored && !owner_stopped {
                 let reason = error.as_deref().unwrap_or("Parent turn failed.");
                 self.record_wake_error(owner, key, reason.into());

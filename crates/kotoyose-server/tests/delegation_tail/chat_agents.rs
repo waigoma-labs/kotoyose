@@ -52,6 +52,19 @@ async fn conversation_agents_lists_this_conversations_children_with_a_delivered_
         .await
         .unwrap();
     assert_eq!(read["status"], "completed");
+    // 結果を返しただけでは配送済みにならない。親 turn が完了で終わって初めて確定する。
+    assert!(
+        !h.state
+            .sessions
+            .find_delegation(done_id)
+            .await
+            .unwrap()
+            .unwrap()
+            .metadata
+            .get("delivered_at")
+            .is_some()
+    );
+    h.state.delegation.suppress(done_id).await;
     let other = h.parent("team:other", false);
     h.start(&other.caller(), named("reader", "hang"))
         .await

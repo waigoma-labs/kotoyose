@@ -19,7 +19,7 @@ Kotoyose の MCP サーバー `kotoyose` が使えるとき、自分とは別の
 - `list_agents()`: `agents` と `hints` を返します。`team` は、自分にチームの枠があるときだけ付きます。
 - `ask_agent(alias | compose, task, conversation_id?, cwd?, effort?, worktree?)`: 1 回頼み、終わるまで待ちます。
 - `start_agent(同じ引数)`: 待たずに始め、すぐ `task_id` と `conversation_id` を返します。
-- `agent_status(task_id, wait_seconds?)`: `running` / `completed` / `failed` / `cancelled` を返します。`wait_seconds` は最大 300 です。
+- `agent_status(task_id, wait_seconds?)`: `running` / `completed` / `failed` / `cancelled` を返します。`wait_seconds` は最大 45 で、超えて指定しても 45 秒で返ります。子が走っていれば `running` が返るので、もう一度呼びます。結果を受け取った turn が完了で終わるまで、通知は配送済みになりません。
 - `cancel_agent(task_id)`: 実行中の依頼を止め、最大 10 秒待って状態を返します。
 
 `alias` と `compose` はどちらか一方だけを渡します。両方、または両方なしは `Give either alias or compose` で断られます。

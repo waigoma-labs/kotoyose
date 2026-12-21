@@ -67,6 +67,11 @@ impl AgentDriver for Script {
                 yield TurnEvent::TextDelta { text: "partial output".into(), block: None };
                 let error = RuntimeError::ToolRefused("rm -rf build (execute)".into());
                 yield error.event_with_message(error.to_string());
+            } else if task == "parent-later" {
+                // 子より長く動いてから、正常に終わる親。
+                tokio::time::sleep(Duration::from_secs(5)).await;
+                yield TurnEvent::TextDelta { text: "parent done".into(), block: None };
+                yield done();
             } else if task == "finish-later" {
                 tokio::time::sleep(Duration::from_secs(1)).await;
                 yield TurnEvent::TextDelta { text: format!("ok:{task}"), block: None };

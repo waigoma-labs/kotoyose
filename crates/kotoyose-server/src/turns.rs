@@ -233,6 +233,11 @@ pub struct LiveTurn {
 }
 
 impl LiveTurn {
+    /// 終端イベントを受け取った後か。
+    pub(crate) fn is_terminal(&self) -> bool {
+        self.progress.lock().unwrap().terminal.is_some()
+    }
+
     pub(crate) fn cancelled_for_update(&self) -> bool {
         self.progress.lock().unwrap().cancel_origin == Some(CancelOrigin::HostUpdate)
     }

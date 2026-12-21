@@ -61,7 +61,7 @@ impl Tool {
                 "type": "object",
                 "properties": {
                     "task_id": {"type": "string", "description": "The task_id returned by start_agent."},
-                    "wait_seconds": {"type": "integer", "description": "Wait up to this many seconds (max 300) for the agent to finish before answering."},
+                    "wait_seconds": {"type": "integer", "description": "Wait up to this many seconds for the agent to finish before answering. A longer value is capped at 45; if the agent is still running the status is `running`, so call again. The result counts as delivered only once the turn that received it completes."},
                 },
                 "required": ["task_id"],
             }),
