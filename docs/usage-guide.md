@@ -631,6 +631,25 @@ Claude Code から取り込んだ会話 (`host:claude:<session id>`) は、次�
 
 プロジェクト、タグ、最近使ったフォルダ、セッションごとの選択は PostgreSQL に保存します (未構成のインメモリでは再起動で消えます)。`models` / `toolsets` / `places` / `pools` は `config.yml` の設定です。
 
+### 会話のタイトルの自動生成 (v2.6)
+
+最初の返答が終わった会話に、安いモデルで短い題を付けます。既定では動きません。Settings › General の「Conversation titles」で `Generate titles for new conversations` を入れ、モデルを 1 つ以上追加して `Save` すると動き始めます。カードには `Calls`、`Successes`、`Last error` の数と理由が出ます。
+
+- **候補の選び方**: `Models, tried in order` の欄に、接続を選ぶ欄とモデル名を入れた行を最大 3 件まで並べます (`Add model` で追加、`Remove` で削除)。上から順に試し、使えない候補は飛ばします。`Titles per hour` で 1 時間あたりの呼び出し数を 1〜600 の範囲で決めます (既定は 60 件)。
+- **使えない接続と理由**: 次の接続は選べません。理由は接続名の後ろに表示されます。
+  - `runs on a child`: Child で動く接続
+  - `bridge connection`: bridge の接続
+  - `codex / ACP not supported`: Codex と ACP の接続
+  - `unsupported auth for this driver`: その driver で対応していない認証 (Claude は subscription と API key、OpenAI 互換は API key と local LLM だけ)
+  - `isolation unavailable on this host`: 隔離実行が必要な接続 (`on: isolated`、または `data_policy` が `NoTraining` 以外の Claude の接続) を、隔離実行のできない Host で使おうとしている場合
+- **送る内容**: 最初の依頼と返答の先頭 1,000 文字ずつを送ります。添付と委譲の通知は外し、秘密の値は伏せます。
+- **data_policy**: 元の会話を実際に動かした接続より学習されうる接続には送りません。元の会話が `NoTraining` の接続で動いたなら、`NoTraining` の接続だけを候補にします。元の会話が `Unknown` の接続で動いたなら、それより緩いものはないので、どの接続にも送ります。Fork で引き継いだ会話は、元の会話も含めて最も厳しい `data_policy` に合わせます。どの候補も使えなければ、タイトルは付きません。
+- **手動タイトルが優先**: 表示名は 手動 → 自動 → 表示ルール → 先頭の文 の順です。手動の名前を消すと、自動タイトルに戻ります。
+- **失敗**: 失敗は 3 回まで数えます。失敗のたびに、次に完了した turn の後で再試行し、3 回目で打ち切ります。秘密の値が出力に出た場合は 1 回で止めます。429、認証エラー、残高不足、404/410 を返した接続は 5 分間候補から外します。
+- **対象外**: この機能より前の会話と、取り込んだ会話には付けません。Child の turn や、委譲・子の完了で自動に始まった turn も対象外です。同時実行や 1 時間の上限で見送った会話には、後から付けません。
+- **Claude の CLI**: タイトル用に呼ぶときは、道具を使わせず、会話の記録を残さず、OS の一時フォルダで動かします。作業フォルダの CLAUDE.md も追加では読みません。
+- **表示**: 最初の返答の後、Console は会話の詳細を 3・8・15・30・60 秒後に読み直し、題が付いたら見出しとサイドバーの題を替えます。印は付けません。
+
 ### 部品のページ (Models / Combos / Toolsets / Places) とタグ
 
 Console の `Models` グループに `Models`・`Combos`、`Agents` に `Toolsets`、`Machines` に `Places` のページがあります。それぞれ `config.yml` の `models`・`pools`・`toolsets`・`places` を編集します。保存はファイル全体を書き直し、コメントは残りません。
