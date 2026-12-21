@@ -16,6 +16,7 @@ const NON_ROW_EVENT_KINDS = new Set(["run_target",
   "done",
   "turn_started",
   "error",
+  "warning",
   "permission_request",
 ]);
 const THINKING_EVENT_KINDS = new Set(["thinking_delta", "thinking"]);
@@ -34,6 +35,7 @@ export const TRAJECTORY_ROW_KINDS = Object.freeze({
   permission_request: "event",
   usage: "event",
   error: "error",
+  warning: "warning",
 });
 const ACTIVE_STATUSES = new Set(["in_progress", "pending", "running"]);
 const FAILED_STATUSES = new Set(["failed", "error"]);

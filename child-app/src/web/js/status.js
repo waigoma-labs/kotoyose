@@ -52,6 +52,7 @@ function renderStatus({ link, enrolled, name, version, runner_bytes: bytes, upda
   byId('refresh-status').hidden = needsEnrollment;
 
   byId('settings-connection-card').hidden = !enrolled;
+  byId('host-mcp-auto-card').hidden = !enrolled;
   byId('settings-enrollment-hint').hidden = !needsEnrollment;
   const summary = text.connectionSummary(state, link.host);
   const versions = text.versionLine(version, link.host_version);

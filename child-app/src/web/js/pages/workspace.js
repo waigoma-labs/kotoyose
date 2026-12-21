@@ -84,12 +84,17 @@ function listRow(container, fields, className = 'input-row') {
 // Local entries are editor fieldsets in the policy form; hidden ones still read. Host offers are read-only and
 // approved from their own editor. The list selects one entry at a time: a local editor or a host offer's name.
 let mcpEditors = [];
-let hostMcp = { enabled: false, catalog: null, approved: {} };
+let hostMcp = { enabled: false, catalog: null, approved: {}, autoApprove: false };
 let selectedMcp = null;
 
 const mcpLabel = (name) => name || text.mcp;
 const hostOffers = () => (hostMcp.enabled ? hostMcp.catalog.offers : []);
 const hostApproved = (offer) => Object.hasOwn(hostMcp.approved, offer.name) && hostMcp.approved[offer.name] === offer.version;
+// Automatic approval covers every offer on this host, so its label wins over a per-version record.
+const hostStatus = (offer) => {
+  if (hostMcp.autoApprove) return text.hostMcpAutoApprovedStatus;
+  return hostApproved(offer) ? text.hostMcpApprovedStatus : text.hostMcpNeedsApproval;
+};
 
 function mcpListButton(label, key, aside = null) {
   const node = el('button', {
@@ -127,7 +132,7 @@ function renderMcpList() {
   if (hostMcp.enabled) {
     const offers = hostOffers().filter((offer) => shown(offer.name)).map((offer) => row(
       offer.name, offer.name,
-      el('span', { class: 'hint' }, hostApproved(offer) ? text.hostMcpApprovedStatus : text.hostMcpNeedsApproval),
+      el('span', { class: 'hint' }, hostStatus(offer)),
     ));
     groups.push(mcpGroup(text.mcpFromHost, offers, hostOffers().length ? null : text.hostMcpEmpty));
   }
@@ -166,7 +171,9 @@ function renderHostOffer(offer) {
   if (!offer) return;
   const { fingerprint } = hostMcp.catalog;
   const approved = hostApproved(offer);
-  const versionChanged = Object.hasOwn(hostMcp.approved, offer.name) && !approved;
+  // With automatic approval on, each MCP is managed from Settings, so no per-offer control or version note is shown.
+  const auto = hostMcp.autoApprove;
+  const versionChanged = !auto && Object.hasOwn(hostMcp.approved, offer.name) && !approved;
   const runLines = [
     offer.command ? text.hostMcpCommand(offer.command) : '',
     offer.args?.length ? text.hostMcpArgs(offer.args) : '',
@@ -184,10 +191,12 @@ function renderHostOffer(offer) {
     await loadHostMcp();
     message('host-mcp-message', approved ? text.hostMcpRevoked : text.hostMcpApproved);
   }));
+  action.disabled = auto;
   const status = el('div', { class: 'host-mcp-status' },
-    el('span', {}, approved ? text.hostMcpApprovedStatus : text.hostMcpNeedsApproval),
+    el('span', {}, hostStatus(offer)),
     versionChanged ? el('span', { class: 'hint' }, text.hostMcpVersionChanged) : null,
-    action);
+    action,
+    approved && !auto ? el('span', { class: 'hint' }, text.hostMcpRevokeNextTurn) : null);
   const rows = propertyRows([
     { label: text.hostMcpOfferedBy, control: el('span', { class: 'mono' }, fingerprint) },
     { label: text.version, control: el('span', { class: 'mono' }, offer.version) },
@@ -201,8 +210,10 @@ function renderHostOffer(offer) {
   // Native append() would render a null child as the text "null".
   panel.append(
     el('h2', { class: 'card-title' }, offer.name),
+    el('p', { class: 'hint' }, text.hostMcpRunsOnHost),
     el('p', { class: 'hint' }, text.hostMcpScope),
     ...(offer.description ? [el('p', { class: 'hint' }, offer.description)] : []),
+    ...(auto ? [el('p', { class: 'hint' }, text.hostMcpAutoApproveManage)] : []),
     rows,
   );
 }
@@ -403,9 +414,9 @@ export async function savePolicy(policy) {
 }
 
 export async function loadHostMcp() {
-  const { enabled, catalog, approved } = await api('host-mcp');
+  const { enabled, catalog, approved, auto_approve: autoApprove } = await api('host-mcp');
   if (closed) return;
-  hostMcp = { enabled, catalog, approved: approved ?? {} };
+  hostMcp = { enabled, catalog, approved: approved ?? {}, autoApprove: autoApprove === true };
   ensureMcpSelection();
 }
 

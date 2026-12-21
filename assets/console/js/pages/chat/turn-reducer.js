@@ -277,6 +277,11 @@ function applyKotoyoseEvent(entry, parsed, frameSeq, effects) {
         }
       }
       return;
+    case "warning":
+      // Activity only: the turn keeps its status and the warning is not a tool segment or a tool event.
+      recordEventLog(entry, parsed, frameSeq);
+      record.insightsVersion += 1;
+      return;
     case "usage":
       record.usage = mergeUsage(record.usage, parsed);
       recordEventLog(entry, parsed, frameSeq);

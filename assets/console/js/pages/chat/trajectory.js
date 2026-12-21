@@ -2,7 +2,7 @@
 // Reuses Task 10's tool-event.js and tool-row.js (renderToolDetail -> diff-view.js) with incremental DOM updates.
 
 import { dot, statusTone } from "../../components/badge.js";
-import { errorLine } from "../../components/states.js";
+import { errorLine, notice } from "../../components/states.js";
 import { el } from "../../core/dom.js";
 import { clockLabel, count, durationLabel, timeLabel, tokenPair } from "../../core/format.js";
 import { toEpochMs } from "./chat-metrics.js";
@@ -42,6 +42,13 @@ function summarizeThinking(text) {
   return trimmed.length > 96 ? `${trimmed.slice(0, 95)}…` : trimmed;
 }
 
+// A warning keeps the turn going, so its row is one line of its message, not an error.
+function summarizeWarning(message) {
+  const trimmed = String(message || "").trim().replace(/\s+/g, " ");
+  if (!trimmed) return "Warning";
+  return trimmed.length > 120 ? `${trimmed.slice(0, 119)}…` : trimmed;
+}
+
 function summarizeUsage(u) {
   if (!u) return "Usage";
   const parts = [];
@@ -74,6 +81,7 @@ function summarizeEventTitle(kind, payload, toolEntry) {
   if (kind === "usage") return summarizeUsage(payload);
   if (kind === TURN_STATUS.STOPPED) return TURN_STATUS_META[TURN_STATUS.STOPPED].label;
   if (kind === "error") return payload?.message || payload?.error || "Error";
+  if (kind === "warning") return summarizeWarning(payload?.message);
   return payload?.title || payload?.summary || kind || "event";
 }
 
@@ -236,7 +244,15 @@ const INSPECTOR_BODY_RENDERERS = Object.freeze({
     el("pre", { class: "chat-tool-pre mono" }, JSON.stringify(row.raw || {}, null, 2))),
   [TURN_STATUS.STOPPED]: () => el("p", { class: "muted small" }, TURN_STATUS_META[TURN_STATUS.STOPPED].label),
   error: (row) => errorLine(row.raw?.message || row.title || "Turn error"),
+  warning: (row) => notice(row.raw?.message || row.title || "Warning"),
 });
+
+/** The inspector body for one row: the tool detail, or the renderer for its kind. Exported for tests. */
+export function inspectorBody(row) {
+  return row.toolEntry
+    ? renderToolDetail(row.toolEntry)
+    : (INSPECTOR_BODY_RENDERERS[row.kind]?.(row) || null);
+}
 
 function formatTurnUsageSummary(usage) {
   if (!usage) return "—";
@@ -277,9 +293,7 @@ function buildInspectorContent(row, onClose) {
     row.kind !== "usage" ? ["Turn usage", formatTurnUsageSummary(row.turnUsage)] : null,
   ].filter(Boolean);
 
-  const detailBody = row.toolEntry
-    ? renderToolDetail(row.toolEntry)
-    : (INSPECTOR_BODY_RENDERERS[row.kind]?.(row) || null);
+  const detailBody = inspectorBody(row);
 
   return [
     el("div", { class: "chat-traj-inspector-head" },
@@ -303,7 +317,7 @@ function rowSignature(row) {
 }
 
 function buildRowChildren(row) {
-  const tone = row.isError ? "negative" : (statusTone(row.status) || "");
+  const tone = row.isError ? "negative" : (row.kind === "warning" ? "warning" : (statusTone(row.status) || ""));
   const statusText = formatToolStatus(row.status);
   const metaParts = [
     statusText ? el("span", { class: "mono small muted" }, statusText) : null,

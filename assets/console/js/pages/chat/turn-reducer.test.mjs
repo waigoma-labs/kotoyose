@@ -353,3 +353,53 @@ test("turnOrigin and wakeNotices propagate from list items and turn_started fram
   assert.equal(fromFrame.record.turnOrigin, "wake");
   assert.deepEqual(fromFrame.record.wakeNotices, notices);
 });
+
+test("warning frames go to Activity only: status and tool segments are unchanged, and the row matches after reload", async () => {
+  const { buildTurnTrajectoryRows } = await import("./trajectory.js");
+  const { extractTurnSummary } = await import("./chat-metrics.js");
+  const { buildSegments } = await import("./segments.js");
+  const { isIgnoredTimelineEvent, trajectoryRowCategory } = await import("./tool-event.js");
+
+  const warning = "Host MCP \"search\" was not passed to this turn.\nApprove it in Settings.";
+  const liveEntry = makeEntry({ model: "harness-oneshot" });
+  liveEntry.record.status = TURN_STATUS.RUNNING;
+  applyTurnFrame(liveEntry, {
+    id: 0,
+    event: "kotoyose",
+    data: JSON.stringify({ object: "kotoyose.event", kind: "warning", message: warning }),
+  });
+
+  assert.equal(liveEntry.record.status, TURN_STATUS.RUNNING, "a warning must not change the turn status");
+  assert.equal(liveEntry.record.eventLog.at(-1)?.kind, "warning");
+  assert.deepEqual(buildSegments([{ kind: "warning", message: warning }]), [], "a warning is not a tool segment");
+
+  const project = (rows) => rows.map((r) => ({
+    kind: r.kind,
+    displayKind: r.displayKind,
+    title: r.title,
+    status: r.status,
+    isError: r.isError,
+  }));
+  const live = project(buildTurnTrajectoryRows(
+    extractTurnSummary({ _turnRecord: liveEntry.record, model: "harness-oneshot" }),
+    0,
+  ));
+  const reloaded = project(buildTurnTrajectoryRows(
+    extractTurnSummary(
+      { id: 5, model: "harness-oneshot", status: "running" },
+      [{ seq: 0, kind: "warning", payload: { type: "warning", message: warning } }],
+    ),
+    0,
+  ));
+
+  assert.deepEqual(live, reloaded, "the warning row must look the same live and after reload");
+  assert.deepEqual(live, [{
+    kind: "warning",
+    displayKind: "warning",
+    title: "Host MCP \"search\" was not passed to this turn. Approve it in Settings.",
+    status: null,
+    isError: false,
+  }]);
+  assert.equal(trajectoryRowCategory("warning"), "warning");
+  assert.equal(isIgnoredTimelineEvent("warning"), true);
+});
