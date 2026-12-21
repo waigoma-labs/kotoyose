@@ -13,6 +13,7 @@ import { buildSegmentView } from "./segment-view.js";
 import { userMessageParts } from "./message-attachments.js";
 import { buildUserMessage } from "./user-message.js";
 import { buildQuestionCard } from "./question-card.js";
+import { buildReviewNotes } from "./approval-review.js";
 import { isQuestionApproval } from "./question-card-model.js";
 import { buildTurnTail } from "./turn-tail.js";
 import { resolveHistoricalTurnStatus } from "./turn-status.js";
@@ -39,6 +40,7 @@ export function buildApprovalCard(ev, onDecide) {
       headChip,
       ev.tool_kind ? el("span", { class: "place-tag" }, ev.tool_kind) : null),
     el("p", { class: "chat-approval-title mono" }, ev.title || ev.tool_call_id || "Tool call"),
+    buildReviewNotes(ev.review),
     actions);
 
   function applyDecision(decision) {

@@ -261,3 +261,66 @@ export function wakeNotice(entry) {
   }
   return null;
 }
+
+/** 子ごとに出す判断の履歴の件数 (新しいものから)。 */
+export const DECISIONS_PER_AGENT = 3;
+
+const DECISION_STAGES = Object.freeze({ rule: "Rule", judge: "Judge", parent: "Parent", user: "You" });
+
+// 結果の言葉。段が最後に決めた結果 (`decision`) と、判断役が答えた元の結果 (`judge_decision`) から作る。
+function decisionResult(row) {
+  if (row.decision === "allow") return "allowed";
+  if (row.decision === "deny") return "denied";
+  // The reason says what the judge answered; the result only says it was not taken.
+  if (row.judge_decision === "allow") return "not applied";
+  if (row.judge_decision === "deny") return "would deny, not applied";
+  if (row.judge_decision === "unsure") return "unsure";
+  return "no decision";
+}
+
+/**
+ * `GET /admin/approval-decisions` の応答を、子 (task_id) ごとの履歴の行にする。応答は新しい順で、
+ * 子ごとに `DECISIONS_PER_AGENT` 件まで。task_id の無い行は子に結べないので捨てる。
+ * 理由は伏せ済みだが、子が判断役に言わせた文でありうるので、描画側は textContent で出す。
+ */
+export function decisionHistory(payload) {
+  const rows = Array.isArray(payload?.decisions) ? payload.decisions : [];
+  const byTask = new Map();
+  for (const row of rows) {
+    const taskId = typeof row?.task_id === "string" ? row.task_id : "";
+    const stage = typeof row?.stage === "string" ? DECISION_STAGES[row.stage] : null;
+    if (!taskId || !stage) continue;
+    const list = byTask.get(taskId) ?? [];
+    if (list.length >= DECISIONS_PER_AGENT) continue;
+    const result = decisionResult(row);
+    const reason = typeof row.reason === "string" ? row.reason.trim() : "";
+    list.push({
+      id: row.id ?? null,
+      stage: row.stage,
+      result,
+      outcome: row.decision === "allow" || row.decision === "deny" ? row.decision : "pass",
+      text: `${stage}: ${result}${reason ? ` — ${reason}` : ""}`,
+      tool: typeof row.tool_title === "string" && row.tool_title ? row.tool_title : null,
+    });
+    byTask.set(taskId, list);
+  }
+  return byTask;
+}
+
+/** 判断の履歴を取り直すかを決める印。子の増減・状態の変化・承認の数の変化で変わる。 */
+export function decisionsSignature(payload) {
+  const agents = Array.isArray(payload?.agents) ? payload.agents : [];
+  return agents
+    .filter((row) => row && row.delivered !== true && row.task_id)
+    .map((row) => `${row.task_id}:${row.status}:${Array.isArray(row.approvals) ? row.approvals.length : 0}`)
+    .join("|");
+}
+
+/** 取り直す必要があるか。子がいて、印が変わったか、まだ走っている子がいて前回から `minMs` 経ったとき。 */
+export function shouldFetchDecisions(payload, lastSignature, lastAt, now, minMs) {
+  const signature = decisionsSignature(payload);
+  if (!signature) return false;
+  if (signature !== lastSignature) return true;
+  const running = (payload.agents ?? []).some((row) => row && row.delivered !== true && row.status === "running");
+  return running && now - lastAt >= minMs;
+}

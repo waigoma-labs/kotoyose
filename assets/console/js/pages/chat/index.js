@@ -170,6 +170,8 @@ export async function renderChat(main, { config, rest, query = null }) {
     trajectory.reset();
     tabs.reset();
     agentsPanel.reset(null);
+    // The panel dropped its decision history with the conversation, so the sync must read it again when one is shown.
+    agentsSync?.resetDecisions();
     changesPanel.reset();
     sidePane?.resetForConversation();
     chat.updateConversationAgents?.(null);
@@ -482,6 +484,10 @@ export async function renderChat(main, { config, rest, query = null }) {
     },
     // The list is read only while the Agents panel is on screen.
     isCommandsWanted: () => sidePane.current() === "agents",
+    onDecisions: (key, list) => {
+      if (chat.conversationKey === key) agentsPanel.updateDecisions(key, list);
+    },
+    isDecisionsWanted: () => sidePane.current() === "agents",
     onReloadConversation: async (key) => {
       if (chat.conversationKey !== key) return false;
       if (initialLoadInFlight) await initialLoadInFlight;

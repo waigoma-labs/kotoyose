@@ -154,6 +154,7 @@ async fn an_idle_parent_is_woken_with_the_end_of_the_output_when_a_command_ends(
     assert_eq!(row.metadata["turn_origin"], "wake");
     assert_eq!(row.metadata["wake_notices"][0]["kind"], "command");
     assert_eq!(row.metadata["wake_notices"][0]["status"], "exited");
+    assert_eq!(row.metadata["wake_notices"][0]["exit_code"], 2);
     // 起こされた turn が受け取ったので、配送済みの印が付く。
     assert!(delivered(&h, key, &id).await);
 }

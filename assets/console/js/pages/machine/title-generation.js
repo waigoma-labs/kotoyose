@@ -34,7 +34,7 @@ function connectionOptions(connections, current) {
   });
 }
 
-function candidateRow(candidate, connections, bounds, onRemove) {
+export function candidateRow(candidate, connections, bounds, onRemove) {
   const select = el("select", { class: "input", "aria-label": "Connection" },
     connectionOptions(connections, candidate.connection));
   select.value = candidate.connection ?? "";

@@ -145,6 +145,8 @@ export const api = {
   saveChildAutoSettings: (body) => request("PUT", "/admin/settings/child-auto-connections", body),
   titleGenerationSettings: () => request("GET", "/admin/settings/title-generation"),
   saveTitleGenerationSettings: (body) => request("PUT", "/admin/settings/title-generation", body),
+  approvalJudgeSettings: () => request("GET", "/admin/settings/approval-judge"),
+  saveApprovalJudgeSettings: (body) => request("PUT", "/admin/settings/approval-judge", body),
   saveProviderOrder: (providerOrder) => request("PUT", "/admin/settings/provider-order", { provider_order: providerOrder }),
   connections: ({ cached = false } = {}) =>
     request("GET", cached ? "/admin/connections?cached=1" : "/admin/connections"),
@@ -288,6 +290,15 @@ export const api = {
   // 会話のバックグラウンドのコマンド (agent が start_command で始めたもの)。一覧と取消だけ。
   chatCommands: (key) => request("GET", `/admin/chat/commands/${enc(key)}`),
   cancelChatCommand: (key, id) => request("POST", `/admin/chat/commands/${enc(key)}/${enc(id)}/cancel`),
+  // 委譲の子の承認を、判断役・親 agent・利用者のどの段が決めたかの記録 (新しい順)。`conversation` は子・親どちらのキーにも当たる。
+  approvalDecisions: ({ conversation, task, limit } = {}) => {
+    const query = new URLSearchParams();
+    if (conversation) query.set("conversation", conversation);
+    if (task) query.set("task", task);
+    if (limit) query.set("limit", String(limit));
+    const text = query.toString();
+    return request("GET", `/admin/approval-decisions${text ? `?${text}` : ""}`);
+  },
   chatTurns: () => request("GET", "/admin/chat/turns"),
   // 実行中に積んだ追加メッセージ (Host に保存)。POST は会話が空いていれば 409 `idle` (積まない)。
   chatQueue: (key) => request("GET", `/admin/chat/queue/${enc(key)}`),
