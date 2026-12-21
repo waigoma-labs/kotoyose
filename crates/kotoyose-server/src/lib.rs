@@ -35,6 +35,7 @@ mod model_listing;
 mod model_unavailable;
 mod oneshot;
 mod openrouter_key;
+mod queue;
 mod router;
 mod routes;
 mod sources;
@@ -73,6 +74,7 @@ pub fn spawn_child_update_fetch(state: &std::sync::Arc<AppState>) {
     );
 }
 pub use key_usage::{KeyStatus, KeyUsage};
+pub use queue::hold_on_startup as hold_queues_on_startup;
 pub use state::{AppState, PoolRuntimeState};
 
 pub(crate) const ADMIN_OWNER: &str = "admin";

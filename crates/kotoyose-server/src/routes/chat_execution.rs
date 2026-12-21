@@ -319,7 +319,8 @@ async fn admit_reserving(
             json!({"task_id": notice.task_id, "agent": notice.label, "status": notice.status})
         }).collect::<Vec<_>>());
     }
-    if !is_wake {
+    // 起床と、溜めた文のまとめ送り (保存済みの設定から組むので、書き戻すと古い値が残る) は保存しない。
+    if !is_wake && !matches!(execution.origin, TurnOrigin::Queued { .. }) {
         super::chat_settings::save_console_settings(
             &state,
             execution.policy.as_ref(),
@@ -346,6 +347,9 @@ async fn admit_reserving(
         origin_child: execution.origin.is_child(),
         grants: execution.grants.clone(),
     };
+    // 終了の決着 (`settle`) が済むまで、会話を「決着待ち」にする。予約を持っているうちに印を付け、
+    // turn が起動直後に終わっても、追加メッセージの挿入が結末を見逃さないようにする。
+    let queue_guard = is_parent.then(|| state.queue.begin(&owner, &conversation));
     let previous_parent = parent_settings.map(|settings| {
         state
             .delegation
@@ -394,10 +398,21 @@ async fn admit_reserving(
         // 通知が無ければ、終了イベントの公開時に通常どおり予約を解放する。
         let settlement_lease = settlement_lease.filter(|_| !taken.is_empty());
         let state = state.clone();
+        let queue_guard = queue_guard.expect("a parent turn has a settle guard");
         tokio::spawn(async move {
             state
                 .delegation
-                .settle(&state, &owner, &conversation, turn, taken, settlement_lease)
+                .settle(
+                    &state,
+                    &owner,
+                    &conversation,
+                    turn,
+                    taken,
+                    crate::delegation::Settlement {
+                        lease: settlement_lease,
+                        queue: queue_guard,
+                    },
+                )
                 .await;
         });
     }

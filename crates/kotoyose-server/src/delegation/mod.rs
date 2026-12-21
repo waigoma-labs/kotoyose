@@ -16,6 +16,7 @@ mod target;
 mod tasks;
 
 pub use grants::{Caller, GRANT_PREFIX, Grant, GrantSpec};
+pub(crate) use notices::Settlement;
 pub use notices::{Notice, TakenNotices, prepend_notices, render_notices};
 pub use tasks::{CancelReason, TaskStatus};
 

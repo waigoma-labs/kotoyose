@@ -50,6 +50,12 @@ mod session_auto_titles;
 pub use session_auto_titles::{AutoTitle, AutoTitleStatus};
 #[path = "session_delete.rs"]
 mod session_delete;
+#[path = "session_queue.rs"]
+mod session_queue;
+pub use session_queue::{
+    EnqueueOutcome, QueueHold, QueueLimits, QueueSnapshot, QueuedMessage, TakeOutcome,
+    UpdateOutcome,
+};
 #[path = "session_settings.rs"]
 mod session_settings;
 pub use session_settings::{RecentFolder, SessionSettings, SessionSettingsPatch};
@@ -206,6 +212,9 @@ struct Memory {
     anonymous_by_time: BTreeSet<(DateTime<Utc>, i64)>,
     titles: BTreeMap<String, String>,
     auto_titles: BTreeMap<String, AutoTitle>,
+    /// 会話ごとの追加メッセージのキューと保留 (PostgreSQL の `session_queued_messages` / `session_queue_state`)。
+    queue: BTreeMap<String, session_queue::MemoryQueue>,
+    next_queue_id: i64,
     sessions: BTreeMap<String, SessionRecord>,
     events: BTreeMap<(i64, i32), InteractionEventRow>,
     next_id: i64,

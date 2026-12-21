@@ -75,6 +75,8 @@ pub struct AppState {
     pub turns: Arc<crate::turns::TurnRegistry>,
     /// 委譲の grant・子 turn・作業フォルダの排他。
     pub delegation: Arc<crate::delegation::Delegation>,
+    /// 追加メッセージのキューが、turn の終わりと挿入の競合を見分けるための目印 (メモリだけ)。
+    pub(crate) queue: crate::queue::QueueRuntime,
     /// 子 turn の CLI が自分へ届く `/v1/mcp` の URL。待ち受けが決まってから 1 度だけ設定する。
     /// 未設定なら orchestrator の turn に `kotoyose` MCP を渡さない。
     self_url: std::sync::OnceLock<String>,
@@ -297,6 +299,7 @@ impl AppState {
             title_counters: Default::default(),
             turns: Arc::new(crate::turns::TurnRegistry::with_approvals(approvals)),
             delegation: Arc::new(crate::delegation::Delegation::new(sessions.clone())),
+            queue: Default::default(),
             self_url: std::sync::OnceLock::new(),
             bound: std::sync::OnceLock::new(),
             bridge_grants: Arc::default(),

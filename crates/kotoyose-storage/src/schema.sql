@@ -251,6 +251,24 @@ CREATE TABLE IF NOT EXISTS kotoyose.tags (
 
 CREATE INDEX IF NOT EXISTS session_settings_place ON kotoyose.session_settings (place);
 
+-- 実行中に積んだ追加メッセージ。turn が完了したあとに 1 つにまとめて送る。
+CREATE TABLE IF NOT EXISTS kotoyose.session_queued_messages (
+    conversation_key text NOT NULL,
+    id bigserial,
+    content jsonb NOT NULL,
+    settings jsonb NOT NULL,
+    size_bytes bigint NOT NULL,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    edited_at timestamptz,
+    PRIMARY KEY (conversation_key, id)
+);
+-- キューを自動で流さず保留にしている会話。行があれば保留。
+CREATE TABLE IF NOT EXISTS kotoyose.session_queue_state (
+    conversation_key text PRIMARY KEY,
+    held_reason text NOT NULL,
+    held_at timestamptz NOT NULL DEFAULT now()
+);
+
 CREATE TABLE IF NOT EXISTS kotoyose.library_sources (
     id text PRIMARY KEY,
     record jsonb NOT NULL,

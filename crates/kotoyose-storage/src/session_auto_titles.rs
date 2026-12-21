@@ -81,7 +81,7 @@ impl Memory {
     }
 
     /// 削除されていない interaction が 1 件でもあるか。
-    fn has_live_interaction(&self, key: &str) -> bool {
+    pub(super) fn has_live_interaction(&self, key: &str) -> bool {
         self.interactions
             .iter()
             .any(|row| row.conversation_key.as_deref() == Some(key) && row.deleted_at.is_none())

@@ -238,6 +238,11 @@ impl LiveTurn {
         self.progress.lock().unwrap().terminal.is_some()
     }
 
+    /// 失敗で終わったときの終端イベントのコード (`cancelled` / `timeout` など)。
+    pub(crate) fn terminal_error_code(&self) -> Option<String> {
+        self.progress.lock().unwrap().error_code.clone()
+    }
+
     pub(crate) fn cancelled_for_update(&self) -> bool {
         self.progress.lock().unwrap().cancel_origin == Some(CancelOrigin::HostUpdate)
     }
@@ -471,7 +476,11 @@ pub struct TurnRegistry {
     active: Arc<Mutex<HashSet<ConversationKey>>>,
     turns: Arc<Mutex<HashMap<String, Arc<LiveTurn>>>>,
     last_wakes: Mutex<HashMap<ConversationKey, LastWake>>,
+    release_hook: Arc<OnceLock<ReleaseHook>>,
 }
+
+/// 管理者の会話の予約が解放されたときに、会話キーを渡して呼ぶ。
+type ReleaseHook = Box<dyn Fn(&str) + Send + Sync>;
 
 #[derive(Clone, serde::Serialize)]
 pub(crate) struct LastWake {
@@ -494,11 +503,19 @@ pub struct ConversationLease {
 struct ReservedConversation {
     active: Arc<Mutex<HashSet<ConversationKey>>>,
     key: ConversationKey,
+    release_hook: Arc<OnceLock<ReleaseHook>>,
 }
 
 impl Drop for ReservedConversation {
     fn drop(&mut self) {
         self.active.lock().unwrap().remove(&self.key);
+        // 予約の持ち主が誰であっても (起動前の失敗・削除・見送りを含む)、解放を知らせる。
+        // 知らせる前に `active` の錠は外してある。
+        if self.key.0 == crate::ADMIN_OWNER
+            && let Some(hook) = self.release_hook.get()
+        {
+            hook(&self.key.1);
+        }
     }
 }
 
@@ -520,8 +537,22 @@ impl TurnRegistry {
             _reservation: Arc::new(ReservedConversation {
                 active: self.active.clone(),
                 key,
+                release_hook: self.release_hook.clone(),
             }),
         })
+    }
+
+    /// 管理者の会話の予約が解放されるたびに呼ぶ関数を 1 度だけ設定する。
+    pub(crate) fn set_release_hook(&self, hook: impl Fn(&str) + Send + Sync + 'static) {
+        let _ = self.release_hook.set(Box::new(hook));
+    }
+
+    /// 会話の実行枠が埋まっているか (確保はしない)。
+    pub(crate) fn is_reserved(&self, owner: &str, key: &str) -> bool {
+        self.active
+            .lock()
+            .unwrap()
+            .contains(&(owner.to_owned(), key.to_owned()))
     }
 
     /// 同じ所有者・会話の予約を引き継ぎ、購読の有無にかかわらず実行する。
