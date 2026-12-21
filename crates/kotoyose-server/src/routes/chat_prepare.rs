@@ -601,6 +601,7 @@ pub(super) async fn prepare_candidate(
         claude_config_dir,
         session_restarted: Default::default(),
         oneshot: None,
+        steer: None,
     };
     let (system, handoff) = if on_child {
         (system, handoff)

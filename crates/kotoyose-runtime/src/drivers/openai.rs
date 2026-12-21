@@ -22,6 +22,10 @@ impl OpenAiDriver {
 #[async_trait]
 impl AgentDriver for OpenAiDriver {
     async fn run_turn(&self, req: TurnRequest) -> Result<TurnStream, RuntimeError> {
+        // 途中指示 (steer) には対応しない。送り手はキューへ戻す。
+        if let Some(steer) = &req.steer {
+            steer.decide(crate::Steerable::No(crate::NotSteerable::Unsupported));
+        }
         let (base, key) = match &self.auth {
             AuthConfig::ApiKey { base_url, env, .. } => (
                 base_url.as_deref().unwrap_or("https://api.openai.com/v1"),

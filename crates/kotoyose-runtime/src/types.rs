@@ -66,6 +66,8 @@ pub struct TurnRequest {
     /// 1 回呼び出しのときだけ Some。claude driver はセッションを保存せず (`--no-session-persistence`)、
     /// 道具と作業フォルダの文書を出さない。通常の turn は None で、引数は変わらない。
     pub oneshot: Option<OneShotControl>,
+    /// 実行中の途中指示の受け口。None なら steer を受けない (従来どおり)。claude / codex driver だけが開く。
+    pub steer: Option<crate::steer::SteerInbox>,
 }
 /// 破棄すると実行中の turn を取り消すイベント列。
 pub type TurnStream = Pin<Box<dyn Stream<Item = TurnEvent> + Send>>;

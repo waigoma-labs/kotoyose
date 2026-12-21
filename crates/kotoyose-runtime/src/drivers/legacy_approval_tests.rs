@@ -26,6 +26,7 @@ fn request(approval: TurnApproval, approvals: Option<Arc<TurnApprovals>>) -> Tur
         claude_config_dir: None,
         session_restarted: Default::default(),
         oneshot: None,
+        steer: None,
     }
 }
 

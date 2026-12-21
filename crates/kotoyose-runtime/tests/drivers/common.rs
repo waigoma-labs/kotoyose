@@ -37,6 +37,7 @@ pub fn request() -> TurnRequest {
         claude_config_dir: None,
         session_restarted: Default::default(),
         oneshot: None,
+        steer: None,
     }
 }
 pub fn approvals(req: &mut TurnRequest) -> Arc<ApprovalRegistry> {

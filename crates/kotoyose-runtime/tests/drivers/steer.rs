@@ -1,0 +1,750 @@
+//! 途中指示 (steer) の試験。fake の claude / codex / ACP で、渡る・渡らない・キューへ戻るを確かめる。
+#![cfg(unix)]
+use super::common::*;
+use futures_util::StreamExt;
+use kotoyose_domain::{AuthConfig, Surface};
+use kotoyose_runtime::{
+    AcpDriver, AgentDriver, ApprovalDecision, ClaudeDriver, CodexDriver, NotSteerable,
+    SteerFailure, SteerHandle, SteerProgress, Steerable, TurnEvent, TurnRequest, TurnStream,
+    steer::{self, SteerPolicy},
+};
+use std::time::Duration;
+
+fn claude(binary: String) -> ClaudeDriver {
+    ClaudeDriver {
+        binary,
+        auth: AuthConfig::ApiKey {
+            secret: None,
+            env: None,
+            base_url: None,
+            keys: None,
+        },
+        env: Default::default(),
+    }
+}
+
+fn codex(binary: String) -> CodexDriver {
+    CodexDriver {
+        binary,
+        auth: AuthConfig::ApiKey {
+            secret: None,
+            env: None,
+            base_url: None,
+            keys: None,
+        },
+    }
+}
+
+/// API キーを解決済みにした request (claude / codex の fake に共通)。
+/// 待ち時間を短くした方針 (ミリ秒)。
+fn policy(start_grace_ms: u64, queued_wait_ms: u64) -> SteerPolicy {
+    SteerPolicy {
+        start_grace: Duration::from_millis(start_grace_ms),
+        queued_wait: Duration::from_millis(queued_wait_ms),
+        ..SteerPolicy::default()
+    }
+}
+
+fn claude_request() -> TurnRequest {
+    let mut req = request();
+    req.resolved_secret = Some("key".into());
+    req
+}
+
+/// `steer` の受け口を付けた request と、その送り口。
+fn with_steer(mut req: TurnRequest, policy: Option<SteerPolicy>) -> (TurnRequest, SteerHandle) {
+    let (handle, inbox) = match policy {
+        Some(policy) => steer::channel_with(policy),
+        None => steer::channel(),
+    };
+    req.steer = Some(inbox);
+    (req, handle)
+}
+
+async fn wait_for(handle: &SteerHandle, want: Steerable) {
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while handle.steerable() != want {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("never became {want:?}: {:?}", handle.steerable()));
+}
+
+/// ストリームを最後まで集める task。
+fn drain(mut stream: TurnStream) -> tokio::task::JoinHandle<Vec<TurnEvent>> {
+    tokio::spawn(async move {
+        tokio::time::timeout(Duration::from_secs(10), async {
+            let mut events = Vec::new();
+            while let Some(event) = stream.next().await {
+                events.push(event);
+            }
+            events
+        })
+        .await
+        .expect("bounded test")
+    })
+}
+
+fn done_count(events: &[TurnEvent]) -> usize {
+    events
+        .iter()
+        .filter(|event| matches!(event, TurnEvent::Done { .. }))
+        .count()
+}
+
+const CLAUDE_START: &str = r#"
+v=read();emit({'type':'control_response','response':{'subtype':'success','request_id':v['request_id']}})
+v=read();assert v['type']=='user'
+emit({'type':'system','subtype':'init','session_id':'s'})
+"#;
+
+fn result(input: u32, output: u32, cost: f64) -> String {
+    format!(
+        "emit({{'type':'result','is_error':False,'session_id':'s','usage':{{'input_tokens':{input},'output_tokens':{output},'cache_read_input_tokens':{}}},'total_cost_usd':{cost}}})",
+        input * 10
+    )
+}
+
+#[tokio::test]
+async fn claude_steer_after_a_tool_is_delivered_in_the_same_turn() {
+    let dir = tempfile::tempdir().unwrap();
+    let binary = script(
+        dir.path(),
+        &format!(
+            r#"{CLAUDE_START}
+emit({{'type':'assistant','uuid':'a1','message':{{'id':'m1','content':[{{'type':'tool_use','id':'t1','name':'Bash','input':{{'command':'sleep 1'}}}}]}}}})
+v=read()
+assert v['type']=='user' and v['priority']=='next' and v['message']['content']=='also say hi' and v['uuid']
+assert 'origin' not in v and v['parent_tool_use_id'] is None
+emit({{'type':'command_lifecycle','command_uuid':v['uuid'],'state':'queued'}})
+emit({{'type':'user','message':{{'content':[{{'type':'tool_result','tool_use_id':'t1','content':'done'}}]}}}})
+emit({{'type':'command_lifecycle','command_uuid':v['uuid'],'state':'started'}})
+emit({{'type':'assistant','uuid':'a2','message':{{'id':'m2','content':[{{'type':'text','text':'hi'}}]}}}})
+emit({{'type':'command_lifecycle','command_uuid':v['uuid'],'state':'completed'}})
+{}
+"#,
+            result(2, 3, 0.01)
+        ),
+    );
+    let (req, handle) = with_steer(claude_request(), None);
+    let events = drain(claude(binary).run_turn(req).await.unwrap());
+    wait_for(&handle, Steerable::Yes).await;
+    let mut ticket = handle.send("also say hi".into()).unwrap();
+    assert_eq!(ticket.settled().await, Ok(()));
+    let events = events.await.unwrap();
+    success(&events, Some("s"));
+    assert_eq!(done_count(&events), 1, "{events:?}");
+    assert!(
+        events
+            .iter()
+            .any(|event| matches!(event, TurnEvent::TextDelta { text, .. } if text == "hi")),
+        "{events:?}"
+    );
+    assert_eq!(handle.steerable(), Steerable::No(NotSteerable::Ended));
+    assert_eq!(
+        handle.send("late".into()).err(),
+        Some(SteerFailure::NotSteerable(NotSteerable::Ended))
+    );
+}
+
+#[tokio::test]
+async fn claude_second_result_does_not_end_the_turn_and_both_answers_remain() {
+    let dir = tempfile::tempdir().unwrap();
+    let binary = script(
+        dir.path(),
+        &format!(
+            r#"{CLAUDE_START}
+emit({{'type':'assistant','uuid':'a1','message':{{'id':'m1','content':[{{'type':'text','text':'first answer'}}]}}}})
+v=read()
+emit({{'type':'command_lifecycle','command_uuid':v['uuid'],'state':'queued'}})
+{}
+emit({{'type':'command_lifecycle','command_uuid':v['uuid'],'state':'started'}})
+emit({{'type':'assistant','uuid':'a2','message':{{'id':'m2','content':[{{'type':'text','text':'second answer'}}]}}}})
+{}
+emit({{'type':'command_lifecycle','command_uuid':v['uuid'],'state':'completed'}})
+"#,
+            result(2, 3, 0.1),
+            result(4, 5, 0.25)
+        ),
+    );
+    let (req, handle) = with_steer(claude_request(), None);
+    let turn_reference = req.turn_reference.clone();
+    let events = drain(claude(binary).run_turn(req).await.unwrap());
+    wait_for(&handle, Steerable::Yes).await;
+    let mut ticket = handle.send("and a second thing".into()).unwrap();
+    assert_eq!(ticket.settled().await, Ok(()));
+    let events = events.await.unwrap();
+    success(&events, Some("s"));
+    assert_eq!(done_count(&events), 1, "{events:?}");
+    assert!(
+        matches!(events.last(), Some(TurnEvent::Done { .. })),
+        "Done is the last event: {events:?}"
+    );
+    // 2 つの turn の本文が、空行 1 つを挟んで両方残る。
+    let text: String = events
+        .iter()
+        .filter_map(|event| match event {
+            TurnEvent::TextDelta { text, .. } => Some(text.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(text, "first answer\n\nsecond answer");
+    // 使用量は turn ごとの値を足し、費用は最新 (累積) の値。最後の Usage が合計になる。
+    let Some(TurnEvent::Usage {
+        prompt_tokens,
+        completion_tokens,
+        cache_read_tokens,
+        cost_usd,
+        ..
+    }) = events
+        .iter()
+        .rev()
+        .find(|event| matches!(event, TurnEvent::Usage { .. }))
+    else {
+        panic!("missing usage: {events:?}");
+    };
+    assert_eq!(
+        (*prompt_tokens, *completion_tokens, *cache_read_tokens),
+        (6, 8, 60)
+    );
+    assert_eq!(*cost_usd, Some(0.25));
+    let _ = turn_reference;
+}
+
+#[tokio::test]
+async fn claude_steer_that_never_starts_is_undelivered_and_the_turn_still_ends_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let binary = script(
+        dir.path(),
+        &format!(
+            r#"{CLAUDE_START}
+emit({{'type':'assistant','uuid':'a1','message':{{'id':'m1','content':[{{'type':'text','text':'answer'}}]}}}})
+v=read()
+emit({{'type':'command_lifecycle','command_uuid':v['uuid'],'state':'queued'}})
+{}
+import time
+time.sleep(30)
+"#,
+            result(2, 3, 0.1)
+        ),
+    );
+    let (req, handle) = with_steer(claude_request(), Some(policy(300, 5000)));
+    let events = drain(claude(binary).run_turn(req).await.unwrap());
+    wait_for(&handle, Steerable::Yes).await;
+    let mut ticket = handle.send("never runs".into()).unwrap();
+    assert_eq!(ticket.settled().await, Err(SteerFailure::NeverStarted));
+    let events = events.await.unwrap();
+    success(&events, Some("s"));
+    assert_eq!(done_count(&events), 1, "{events:?}");
+}
+
+/// 承認待ちの最中に steer を書く。`hold` の間は承認を返さない。
+async fn approval_case(steer_policy: Option<SteerPolicy>, hold: Duration) {
+    let dir = tempfile::tempdir().unwrap();
+    let got = dir.path().join("got-steer");
+    let binary = script(
+        dir.path(),
+        &format!(
+            r#"{CLAUDE_START}
+emit({{'type':'control_request','request_id':'p1','request':{{'subtype':'can_use_tool','tool_name':'Read','tool_use_id':'t1','input':{{'file_path':'x'}}}}}})
+seen=[]
+while True:
+    v=read()
+    if v['type']=='control_response': break
+    seen.append(v)
+    open({got:?},'w').write('x')
+assert len(seen)==1 and seen[0]['type']=='user' and seen[0]['priority']=='next', seen
+assert v['response']['response']['behavior']=='allow'
+import time
+time.sleep(0.1)
+emit({{'type':'command_lifecycle','command_uuid':seen[0]['uuid'],'state':'queued'}})
+emit({{'type':'user','message':{{'content':[{{'type':'tool_result','tool_use_id':'t1','content':'x'}}]}}}})
+emit({{'type':'command_lifecycle','command_uuid':seen[0]['uuid'],'state':'started'}})
+emit({{'type':'assistant','uuid':'a2','message':{{'id':'m2','content':[{{'type':'text','text':'ok'}}]}}}})
+{}
+"#,
+            result(1, 1, 0.01)
+        ),
+    );
+    let (mut req, handle) = with_steer(claude_request(), steer_policy);
+    let registry = approvals(&mut req);
+    let mut stream = claude(binary).run_turn(req).await.unwrap();
+    let mut events = Vec::new();
+    let mut ticket = None;
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while let Some(event) = stream.next().await {
+            if let TurnEvent::PermissionRequest { request_id, .. } = &event {
+                // 承認を待っている間に steer を送り、fake が受け取ったのを見てから承認を返す。
+                ticket = Some(handle.send("while you wait".into()).unwrap());
+                while !got.exists() {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+                tokio::time::sleep(hold).await;
+                assert!(registry.decide("owner", request_id, ApprovalDecision::AllowOnce));
+            }
+            events.push(event);
+        }
+    })
+    .await
+    .expect("bounded test");
+    success(&events, Some("s"));
+    assert_eq!(ticket.unwrap().settled().await, Ok(()));
+}
+
+#[tokio::test]
+async fn claude_steer_is_written_while_waiting_for_an_approval() {
+    approval_case(None, Duration::ZERO).await;
+}
+
+/// 承認の返事を待つ間は `queued` を読めないので、その間は `queued` の待ちを止める。
+#[tokio::test]
+async fn claude_queued_wait_pauses_while_an_approval_is_pending() {
+    approval_case(Some(policy(15_000, 300)), Duration::from_millis(900)).await;
+}
+
+#[tokio::test]
+async fn claude_cancel_closes_the_process_so_a_queued_steer_never_runs() {
+    let dir = tempfile::tempdir().unwrap();
+    let marker = dir.path().join("steer-ran");
+    let seen = dir.path().join("interrupt-seen");
+    let binary = script(
+        dir.path(),
+        &format!(
+            r#"{CLAUDE_START}
+emit({{'type':'assistant','uuid':'a1','message':{{'id':'m1','content':[{{'type':'tool_use','id':'t1','name':'Bash','input':{{'command':'sleep 20'}}}}]}}}})
+v=read()
+emit({{'type':'command_lifecycle','command_uuid':v['uuid'],'state':'queued'}})
+# interrupt を受けても、積まれた steer は後で走り出す (実機は約 0.5 秒後)。受けたかどうかも記録する
+line=sys.stdin.readline()
+open({seen:?},'w').write(line)
+import time
+time.sleep(0.6)
+open({marker:?},'w').write('ran')
+"#
+        ),
+    );
+    let (req, handle) = with_steer(claude_request(), None);
+    let stream = claude(binary).run_turn(req).await.unwrap();
+    // 先に購読を始め、steer が渡る手前まで進めてから止める。
+    let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+    let consumer = tokio::spawn(async move {
+        let mut stream = stream;
+        tokio::select! {
+            _ = async { while stream.next().await.is_some() {} } => {}
+            _ = stopped => {}
+        }
+        // ストリームを捨てる = 取消。
+    });
+    wait_for(&handle, Steerable::Yes).await;
+    let mut ticket = handle.send("do not run me".into()).unwrap();
+    assert_eq!(ticket.accepted().await, SteerProgress::Accepted);
+    stop.send(()).unwrap();
+    consumer.await.unwrap();
+    assert_eq!(ticket.settled().await, Err(SteerFailure::TurnEnded));
+    tokio::time::sleep(Duration::from_millis(1200)).await;
+    assert!(!marker.exists(), "the queued steer ran after the cancel");
+    // 書いたのに `started` が来ていない steer があるときは、`interrupt` も送らずに閉じる。
+    assert!(!seen.exists(), "an interrupt was sent");
+}
+
+#[tokio::test]
+async fn claude_deadline_returns_the_steer_before_the_error_event() {
+    let dir = tempfile::tempdir().unwrap();
+    let binary = script(
+        dir.path(),
+        &format!(
+            r#"{CLAUDE_START}
+emit({{'type':'assistant','uuid':'a1','message':{{'id':'m1','content':[{{'type':'tool_use','id':'t1','name':'Bash','input':{{'command':'sleep 20'}}}}]}}}})
+v=read()
+emit({{'type':'command_lifecycle','command_uuid':v['uuid'],'state':'queued'}})
+import time
+time.sleep(30)
+"#
+        ),
+    );
+    let mut req = claude_request();
+    // 起動が遅れても steer を送れる長さ。送れたら、期限が来るまで待つ。
+    req.timeout_seconds = 3;
+    let (req, handle) = with_steer(req, None);
+    let mut stream = claude(binary).run_turn(req).await.unwrap();
+    let ticket = std::sync::Arc::new(std::sync::Mutex::new(None));
+    let sender = {
+        let ticket = ticket.clone();
+        tokio::spawn(async move {
+            wait_for(&handle, Steerable::Yes).await;
+            *ticket.lock().unwrap() = Some(
+                handle
+                    .send("too late".into())
+                    .expect("the steer is sent well before the deadline"),
+            );
+        })
+    };
+    let mut last = None;
+    while let Some(event) = tokio::time::timeout(Duration::from_secs(10), stream.next())
+        .await
+        .expect("bounded test")
+    {
+        last = Some(event);
+    }
+    sender.await.unwrap();
+    assert!(matches!(last, Some(TurnEvent::Error { .. })), "{last:?}");
+    let ticket = ticket.lock().unwrap().take().unwrap();
+    // 終端のイベントが届いた時点で、steer はもう「渡せなかった」になっている (送り手はキューへ戻せる)。
+    assert_eq!(
+        ticket.progress(),
+        SteerProgress::Undelivered(SteerFailure::TurnEnded)
+    );
+}
+
+#[tokio::test]
+async fn claude_cancelled_steer_with_no_running_turn_ends_with_done_at_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let binary = script(
+        dir.path(),
+        &format!(
+            r#"{CLAUDE_START}
+emit({{'type':'assistant','uuid':'a1','message':{{'id':'m1','content':[{{'type':'text','text':'answer'}}]}}}})
+v=read()
+emit({{'type':'command_lifecycle','command_uuid':v['uuid'],'state':'queued'}})
+{}
+emit({{'type':'command_lifecycle','command_uuid':v['uuid'],'state':'cancelled'}})
+import time
+time.sleep(30)
+"#,
+            result(2, 3, 0.1)
+        ),
+    );
+    // 待ちの上限 (既定 15 秒) より前、`drain` の 10 秒の枠の中で終わること。
+    let (req, handle) = with_steer(claude_request(), None);
+    let events = drain(claude(binary).run_turn(req).await.unwrap());
+    wait_for(&handle, Steerable::Yes).await;
+    let mut ticket = handle.send("cancelled".into()).unwrap();
+    assert_eq!(ticket.settled().await, Err(SteerFailure::Rejected));
+    let events = events.await.unwrap();
+    success(&events, Some("s"));
+    assert_eq!(done_count(&events), 1, "{events:?}");
+}
+
+#[tokio::test]
+async fn claude_a_long_second_turn_is_not_cut_by_the_start_wait() {
+    let dir = tempfile::tempdir().unwrap();
+    let binary = script(
+        dir.path(),
+        &format!(
+            r#"{CLAUDE_START}
+emit({{'type':'assistant','uuid':'a1','message':{{'id':'m1','content':[{{'type':'text','text':'first'}}]}}}})
+a=read()
+b=read()
+emit({{'type':'command_lifecycle','command_uuid':a['uuid'],'state':'queued'}})
+emit({{'type':'command_lifecycle','command_uuid':b['uuid'],'state':'queued'}})
+{}
+emit({{'type':'command_lifecycle','command_uuid':a['uuid'],'state':'started'}})
+import time
+# 2 つ目の turn が、待ちの上限 (0.3 秒) を超えて続く。b はまだ `started` に達しない
+time.sleep(1.0)
+emit({{'type':'command_lifecycle','command_uuid':b['uuid'],'state':'started'}})
+emit({{'type':'assistant','uuid':'a2','message':{{'id':'m2','content':[{{'type':'text','text':'second'}}]}}}})
+{}
+"#,
+            result(1, 1, 0.1),
+            result(1, 1, 0.2)
+        ),
+    );
+    let (req, handle) = with_steer(claude_request(), Some(policy(300, 5000)));
+    let events = drain(claude(binary).run_turn(req).await.unwrap());
+    wait_for(&handle, Steerable::Yes).await;
+    let mut a = handle.send("a".into()).unwrap();
+    let mut b = handle.send("b".into()).unwrap();
+    assert_eq!(a.settled().await, Ok(()));
+    assert_eq!(b.settled().await, Ok(()));
+    let events = events.await.unwrap();
+    success(&events, Some("s"));
+    assert_eq!(done_count(&events), 1, "{events:?}");
+    assert!(
+        events
+            .iter()
+            .any(|e| matches!(e, TurnEvent::TextDelta { text, .. } if text == "second")),
+        "{events:?}"
+    );
+}
+
+#[tokio::test]
+async fn claude_cli_without_lifecycle_events_turns_steering_off() {
+    let dir = tempfile::tempdir().unwrap();
+    let binary = script(
+        dir.path(),
+        &format!(
+            r#"{CLAUDE_START}
+emit({{'type':'assistant','uuid':'a1','message':{{'id':'m1','content':[{{'type':'tool_use','id':'t1','name':'Bash','input':{{'command':'sleep 1'}}}}]}}}})
+v=read()
+import time
+time.sleep(1.5)
+emit({{'type':'user','message':{{'content':[{{'type':'tool_result','tool_use_id':'t1','content':'done'}}]}}}})
+emit({{'type':'assistant','uuid':'a2','message':{{'id':'m2','content':[{{'type':'text','text':'ok'}}]}}}})
+{}
+"#,
+            result(1, 1, 0.01)
+        ),
+    );
+    let (req, handle) = with_steer(claude_request(), Some(policy(15_000, 300)));
+    let events = drain(claude(binary).run_turn(req).await.unwrap());
+    wait_for(&handle, Steerable::Yes).await;
+    let mut ticket = handle.send("no lifecycle".into()).unwrap();
+    assert_eq!(ticket.settled().await, Err(SteerFailure::NeverStarted));
+    // この turn は、以後 steer を受けない。
+    wait_for(&handle, Steerable::No(NotSteerable::Unsupported)).await;
+    assert_eq!(
+        handle.send("again".into()).err(),
+        Some(SteerFailure::NotSteerable(NotSteerable::Unsupported))
+    );
+    let events = events.await.unwrap();
+    success(&events, Some("s"));
+    assert_eq!(done_count(&events), 1, "{events:?}");
+}
+
+#[tokio::test]
+async fn claude_a_steer_that_fails_before_writing_does_not_fail_the_turn() {
+    let dir = tempfile::tempdir().unwrap();
+    let binary = script(
+        dir.path(),
+        &format!(
+            r#"{CLAUDE_START}
+emit({{'type':'assistant','uuid':'a1','message':{{'id':'m1','content':[{{'type':'text','text':'answer'}}]}}}})
+import time
+time.sleep(0.8)
+{}
+"#,
+            result(1, 1, 0.01)
+        ),
+    );
+    // 送り口の上限を広げて、driver 側の上限 (`TEXT_MAX_BYTES`) で断らせる。
+    let (req, handle) = with_steer(
+        claude_request(),
+        Some(SteerPolicy {
+            text_max: usize::MAX,
+            ..SteerPolicy::default()
+        }),
+    );
+    let events = drain(claude(binary).run_turn(req).await.unwrap());
+    wait_for(&handle, Steerable::Yes).await;
+    let mut ticket = handle.send("x".repeat(steer::TEXT_MAX_BYTES + 1)).unwrap();
+    assert_eq!(ticket.settled().await, Err(SteerFailure::TooLarge));
+    let events = events.await.unwrap();
+    success(&events, Some("s"));
+    assert_eq!(done_count(&events), 1, "{events:?}");
+}
+
+const CODEX_START: &str = r#"
+v=read();reply(v,{})
+v=read()
+v=read();reply(v,{'thread':{'id':'thread-id'}})
+v=read();assert v['method']=='turn/start';reply(v,{'turn':{'id':'turn-id'}})
+"#;
+
+#[tokio::test]
+async fn codex_steer_after_the_turn_id_is_delivered() {
+    let dir = tempfile::tempdir().unwrap();
+    let binary = script(
+        dir.path(),
+        &format!(
+            r#"{CODEX_START}
+emit({{'jsonrpc':'2.0','method':'item/started','params':{{'item':{{'type':'commandExecution','id':'tool','command':'sleep 1'}}}}}})
+v=read()
+assert v['method']=='turn/steer' and v['params']['threadId']=='thread-id' and v['params']['expectedTurnId']=='turn-id', v
+assert v['params']['input'][0]['text']=='after the tool'
+reply(v,{{'turnId':'turn-id'}})
+emit({{'jsonrpc':'2.0','method':'item/completed','params':{{'item':{{'type':'commandExecution','id':'tool','status':'completed','aggregatedOutput':'ok'}}}}}})
+emit({{'jsonrpc':'2.0','method':'turn/completed','params':{{'turn':{{'id':'turn-id','status':'completed'}}}}}})
+"#
+        ),
+    );
+    let (req, handle) = with_steer(claude_request(), None);
+    let events = drain(codex(binary).run_turn(req).await.unwrap());
+    wait_for(&handle, Steerable::Yes).await;
+    let mut ticket = handle.send("after the tool".into()).unwrap();
+    assert_eq!(ticket.settled().await, Ok(()));
+    let events = events.await.unwrap();
+    success(&events, Some("thread-id"));
+    assert_eq!(done_count(&events), 1);
+}
+
+#[tokio::test]
+async fn codex_errors_return_the_steer_to_the_queue() {
+    let cases = [
+        (
+            "mismatch",
+            "{'code':-32600,'message':'expected active turn id `x` but found `turn-id`'}",
+            SteerFailure::Rejected,
+            Steerable::Yes,
+        ),
+        (
+            "finished",
+            "{'code':-32600,'message':'no active turn to steer'}",
+            SteerFailure::Rejected,
+            Steerable::Yes,
+        ),
+        (
+            "review",
+            "{'code':-32600,'message':'cannot steer a review turn','data':{'codexErrorInfo':{'activeTurnNotSteerable':{'turnKind':'review'}}}}",
+            SteerFailure::NotSteerable(NotSteerable::NotSteerableTurn),
+            Steerable::No(NotSteerable::NotSteerableTurn),
+        ),
+        (
+            "compact",
+            "{'code':-32600,'message':'cannot steer a compact turn','data':{'codexErrorInfo':{'activeTurnNotSteerable':{'turnKind':'compact'}}}}",
+            SteerFailure::NotSteerable(NotSteerable::NotSteerableTurn),
+            Steerable::No(NotSteerable::NotSteerableTurn),
+        ),
+    ];
+    for (name, error, want, state_after) in cases {
+        let dir = tempfile::tempdir().unwrap();
+        let binary = script(
+            dir.path(),
+            &format!(
+                r#"{CODEX_START}
+v=read()
+assert v['method']=='turn/steer'
+emit({{'jsonrpc':'2.0','id':v['id'],'error':{error}}})
+import time
+time.sleep(0.4)
+emit({{'jsonrpc':'2.0','method':'turn/completed','params':{{'turn':{{'id':'turn-id','status':'completed'}}}}}})
+"#
+            ),
+        );
+        let (req, handle) = with_steer(claude_request(), None);
+        let events = drain(codex(binary).run_turn(req).await.unwrap());
+        wait_for(&handle, Steerable::Yes).await;
+        let mut ticket = handle.send("x".into()).unwrap();
+        assert_eq!(ticket.settled().await, Err(want), "{name}");
+        assert_eq!(handle.steerable(), state_after, "{name}");
+        // エラーでも turn は壊れず、最後まで 1 回の Done で終わる。
+        let events = events.await.unwrap();
+        success(&events, Some("thread-id"));
+        assert_eq!(done_count(&events), 1, "{name}");
+    }
+}
+
+#[tokio::test]
+async fn codex_does_not_steer_while_an_approval_is_pending() {
+    let dir = tempfile::tempdir().unwrap();
+    let binary = script(
+        dir.path(),
+        &format!(
+            r#"{CODEX_START}
+emit({{'jsonrpc':'2.0','method':'item/started','params':{{'item':{{'type':'commandExecution','id':'tool','command':'ls'}}}}}})
+emit({{'jsonrpc':'2.0','id':900,'method':'item/commandExecution/requestApproval','params':{{'threadId':'thread-id','turnId':'turn-id','itemId':'tool','reason':'list'}}}})
+v=read();assert v['id']==900 and v['result']['decision']=='accept', v
+emit({{'jsonrpc':'2.0','method':'item/completed','params':{{'item':{{'type':'commandExecution','id':'tool','status':'completed','aggregatedOutput':'ok'}}}}}})
+v=read()
+assert v['method']=='turn/steer', v
+reply(v,{{'turnId':'turn-id'}})
+emit({{'jsonrpc':'2.0','method':'turn/completed','params':{{'turn':{{'id':'turn-id','status':'completed'}}}}}})
+"#
+        ),
+    );
+    let mut req = claude_request();
+    req.approval = legacy(Surface::Write, kotoyose_domain::ApprovalMode::Auto);
+    let (mut req, handle) = with_steer(req, None);
+    let registry = approvals(&mut req);
+    let mut stream = codex(binary).run_turn(req).await.unwrap();
+    let mut events = Vec::new();
+    let mut ticket = None;
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while let Some(event) = stream.next().await {
+            if let TurnEvent::PermissionRequest { request_id, .. } = &event {
+                // 承認待ちの最中は受けない (呼び出し側はキューへ戻す)。
+                assert_eq!(
+                    handle.steerable(),
+                    Steerable::No(NotSteerable::ApprovalPending)
+                );
+                assert_eq!(
+                    handle.send("during approval".into()).err(),
+                    Some(SteerFailure::NotSteerable(NotSteerable::ApprovalPending))
+                );
+                assert!(registry.decide("owner", request_id, ApprovalDecision::AllowOnce));
+                // 承認が済めば、また受ける。
+                wait_for(&handle, Steerable::Yes).await;
+                ticket = Some(handle.send("after approval".into()).unwrap());
+            }
+            events.push(event);
+        }
+    })
+    .await
+    .expect("bounded test");
+    success(&events, Some("thread-id"));
+    assert_eq!(ticket.unwrap().settled().await, Ok(()));
+}
+
+#[tokio::test]
+async fn codex_cancel_with_a_steer_awaiting_its_reply_returns_it_and_closes() {
+    let dir = tempfile::tempdir().unwrap();
+    let marker = dir.path().join("steer-ran");
+    let binary = script(
+        dir.path(),
+        &format!(
+            r#"{CODEX_START}
+emit({{'jsonrpc':'2.0','method':'item/started','params':{{'item':{{'type':'commandExecution','id':'tool','command':'sleep 20'}}}}}})
+v=read()
+assert v['method']=='turn/steer'
+# 応答しない。interrupt を受けても、steer は後で走り出す
+sys.stdin.readline()
+import time
+time.sleep(0.6)
+open({marker:?},'w').write('ran')
+"#
+        ),
+    );
+    let (req, handle) = with_steer(claude_request(), None);
+    let stream = codex(binary).run_turn(req).await.unwrap();
+    let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+    let consumer = tokio::spawn(async move {
+        let mut stream = stream;
+        tokio::select! {
+            _ = async { while stream.next().await.is_some() {} } => {}
+            _ = stopped => {}
+        }
+    });
+    wait_for(&handle, Steerable::Yes).await;
+    let mut ticket = handle.send("awaiting reply".into()).unwrap();
+    // 応答待ちの steer が `steers` に載るまで少し待つ。
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    stop.send(()).unwrap();
+    consumer.await.unwrap();
+    assert_eq!(ticket.settled().await, Err(SteerFailure::TurnEnded));
+    tokio::time::sleep(Duration::from_millis(1200)).await;
+    assert!(!marker.exists(), "the steer ran after the cancel");
+}
+
+#[tokio::test]
+async fn codex_without_an_inbox_behaves_as_before() {
+    let dir = tempfile::tempdir().unwrap();
+    let binary = script(
+        dir.path(),
+        &format!(
+            r#"{CODEX_START}
+emit({{'jsonrpc':'2.0','method':'turn/completed','params':{{'turn':{{'id':'turn-id','status':'completed'}}}}}})
+"#
+        ),
+    );
+    let events = collect(
+        codex(binary).run_turn(claude_request()).await.unwrap(),
+        None,
+    )
+    .await;
+    success(&events, Some("thread-id"));
+}
+
+#[tokio::test]
+async fn acp_is_never_steerable() {
+    let dir = tempfile::tempdir().unwrap();
+    let binary = script(dir.path(), "import time\ntime.sleep(5)");
+    let (req, handle) = with_steer(request(), None);
+    let stream = AcpDriver::new(vec![binary]).run_turn(req).await.unwrap();
+    assert_eq!(handle.steerable(), Steerable::No(NotSteerable::Unsupported));
+    assert_eq!(
+        handle.send("x".into()).err(),
+        Some(SteerFailure::NotSteerable(NotSteerable::Unsupported))
+    );
+    drop(stream);
+}

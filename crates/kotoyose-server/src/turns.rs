@@ -8,7 +8,10 @@ use std::{
 
 use futures_util::{FutureExt, Stream, StreamExt};
 use kotoyose_domain::TurnEvent;
-use kotoyose_runtime::{ApprovalRegistry, TurnStream};
+use kotoyose_runtime::{
+    ApprovalRegistry, NotSteerable, SteerFailure, SteerHandle, SteerInbox, SteerTicket, Steerable,
+    TurnStream,
+};
 use serde::Serialize;
 use tokio::sync::{mpsc, watch};
 
@@ -238,9 +241,44 @@ pub struct LiveTurn {
     recorder: OnceLock<mpsc::UnboundedSender<TurnEvent>>,
     pub(crate) metrics: OnceLock<kotoyose_domain::turn_metrics::TurnMetrics>,
     pub(crate) stopped_at: OnceLock<chrono::DateTime<chrono::Utc>>,
+    /// 実行中の driver へ途中指示 (steer) を送る口。driver に受け口を渡したときだけ Some。
+    steer: Mutex<Option<SteerHandle>>,
 }
 
 impl LiveTurn {
+    /// driver に渡す途中指示の受け口を作り、この turn の送り口として結び付ける。`TurnRequest.steer` に載せる。
+    /// 候補を作り直すたびに呼んでよい。前の受け口の steer は渡せなかったことになる (キューへ戻る)。
+    pub fn steer_inbox(&self) -> SteerInbox {
+        let (handle, inbox) = kotoyose_runtime::steer::channel();
+        *self.steer.lock().unwrap() = Some(handle);
+        inbox
+    }
+
+    /// 今この turn が途中指示を受けられるか。終わった turn・受け口を渡していない turn は受けない。
+    /// driver が決める (claude / codex の一部の状態だけ `Yes`)。
+    pub fn steerable(&self) -> Steerable {
+        // 取消を要求した後は、driver がまだ片付けている最中でも受けない。
+        if self.is_terminal() || self.stopped_at.get().is_some() {
+            return Steerable::No(NotSteerable::Ended);
+        }
+        self.steer.lock().unwrap().as_ref().map_or(
+            Steerable::No(NotSteerable::Unsupported),
+            SteerHandle::steerable,
+        )
+    }
+
+    /// 途中指示を 1 件送る。`Err` と、返った `SteerTicket` が `Undelivered` になったときは、
+    /// 呼び出し側が 3b のキューへ戻す。
+    pub fn steer(&self, text: String) -> Result<SteerTicket, SteerFailure> {
+        if let Steerable::No(reason) = self.steerable() {
+            return Err(SteerFailure::NotSteerable(reason));
+        }
+        let handle = self.steer.lock().unwrap().clone();
+        handle
+            .ok_or(SteerFailure::NotSteerable(NotSteerable::Unsupported))?
+            .send(text)
+    }
+
     /// 終端イベントを受け取った後か。
     pub(crate) fn is_terminal(&self) -> bool {
         self.progress.lock().unwrap().terminal.is_some()
@@ -290,6 +328,8 @@ impl LiveTurn {
             progress.approvals.clear();
             // 終了イベントを公開する時点で、次のターンを開始可能にする。
             lease.take();
+            // 以後は途中指示を送れない (`steerable` は終端で `Ended` を返す)。
+            self.steer.lock().unwrap().take();
         }
         self.append(&mut progress, event);
     }
@@ -587,6 +627,7 @@ impl TurnRegistry {
             recorder: OnceLock::new(),
             stopped_at: OnceLock::new(),
             metrics: OnceLock::new(),
+            steer: Mutex::new(None),
         });
         self.turns
             .lock()
@@ -907,6 +948,42 @@ mod tests {
             wake_notices: None,
             queued: None,
         }
+    }
+
+    #[tokio::test]
+    async fn steer_reaches_the_driver_only_while_the_turn_runs() {
+        let registry = TurnRegistry::default();
+        let live = start(
+            &registry,
+            meta("admin"),
+            Box::pin(futures_util::stream::pending()),
+        );
+        // driver に受け口を渡していない turn は、途中指示を受けない。
+        assert_eq!(live.steerable(), Steerable::No(NotSteerable::Unsupported));
+        assert_eq!(
+            live.steer("x".into()).err(),
+            Some(SteerFailure::NotSteerable(NotSteerable::Unsupported))
+        );
+        let inbox = live.steer_inbox();
+        assert_eq!(live.steerable(), Steerable::No(NotSteerable::Starting));
+        let mut receiver = inbox.open().unwrap();
+        receiver.set(Steerable::Yes);
+        assert_eq!(live.steerable(), Steerable::Yes);
+        let mut ticket = live.steer("mid-turn".into()).unwrap();
+        let request = receiver.recv().await.unwrap();
+        assert_eq!(request.text, "mid-turn");
+        request.ack.delivered();
+        assert_eq!(ticket.settled().await, Ok(()));
+
+        // 取消を要求した後は、終端のイベントを待たずに受けない。
+        assert!(registry.cancel(&live.turn_id));
+        assert_eq!(live.steerable(), Steerable::No(NotSteerable::Ended));
+        live.subscribe(-1).collect::<Vec<_>>().await;
+        assert_eq!(live.steerable(), Steerable::No(NotSteerable::Ended));
+        assert_eq!(
+            live.steer("late".into()).err(),
+            Some(SteerFailure::NotSteerable(NotSteerable::Ended))
+        );
     }
 
     #[test]
