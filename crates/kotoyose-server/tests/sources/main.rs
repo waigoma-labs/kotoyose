@@ -1,3 +1,4 @@
+mod auto_wake_api;
 mod skill_limits_api;
 mod sources_api;
 mod sources_common;

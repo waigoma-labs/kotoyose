@@ -1,14 +1,13 @@
 //! Console 用に会話の子・承認・配送状況を集約する。
 use super::{
     CANCEL_WAIT, CancelReason, Delegation, grants::Scope, record_matches, snapshot_from_record,
-    tasks::Mode, wake::parent_background,
+    tasks::Mode, wake::effective_auto_wake,
 };
 use crate::{
     ADMIN_OWNER,
     state::AppState,
     turns::{LastWake, LiveTurn},
 };
-use kotoyose_domain::BackgroundSettings;
 use kotoyose_runtime::ApprovalRegistry;
 use kotoyose_storage::{InteractionRecord, StorageError, meta};
 use serde::Serialize;
@@ -81,13 +80,11 @@ impl Delegation {
             .unwrap_or_default();
         let limit = {
             let config = state.config.read().await;
-            // 親の設定が分からないときは既定の連続回数 (30) を返す。
-            settings
-                .as_ref()
-                .map_or(BackgroundSettings::default(), |settings| {
-                    parent_background(&config, settings)
-                })
-                .auto_wake
+            // 親の設定が分からないときは、全体の既定 (未設定なら 30) を返す。
+            settings.as_ref().map_or_else(
+                || config.effective_auto_wake(None, None),
+                |settings| effective_auto_wake(&config, settings),
+            )
         };
         let (stopped, wake_error) = self.wake_status(owner, key);
         let pending = self

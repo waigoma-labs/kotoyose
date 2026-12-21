@@ -1,7 +1,10 @@
 use crate::{
     DomainError,
     approval::PresetId,
-    components::{BackgroundSettings, Compose, ModelOverride, Place, TeamFrame, Toolset},
+    components::{
+        BackgroundSettings, Compose, DEFAULT_AUTO_WAKE, MAX_AUTO_WAKE, ModelOverride, Place,
+        TeamFrame, Toolset,
+    },
 };
 use serde::{Deserialize, Serialize};
 use std::{borrow::Cow, collections::BTreeMap};
@@ -499,6 +502,9 @@ pub const DEFAULT_TURN_TIMEOUT_SECONDS: u64 = 3600;
 /// `settings.turn_timeout_seconds` の上限 (24 時間)。Child も同じ値で切り詰める。
 pub const MAX_TURN_TIMEOUT_SECONDS: u64 = 86_400;
 
+/// 連続の自動起床の全体の既定値 (`settings` のキー)。
+pub const AUTO_WAKE_DEFAULT_KEY: &str = "auto_wake_default";
+
 /// Child の接続と place の自動作成の on/off (`settings` のキー)。
 pub const CHILD_AUTO_CONNECTIONS_KEY: &str = "child_auto_connections";
 
@@ -556,6 +562,58 @@ impl ConfigV2 {
             }
         }
         Ok(())
+    }
+
+    /// `settings.auto_wake_default` (0〜200)。連続の自動起床の全体の既定値。省略時は None を返す。
+    pub fn auto_wake_default(&self) -> Result<Option<u32>, DomainError> {
+        self.settings
+            .get(AUTO_WAKE_DEFAULT_KEY)
+            .map(|value| {
+                value
+                    .as_u64()
+                    .and_then(|count| u32::try_from(count).ok())
+                    .filter(|&count| count <= MAX_AUTO_WAKE)
+                    .ok_or_else(|| {
+                        DomainError::Validation(
+                            "auto_wake_default must be an integer from 0 to 200".into(),
+                        )
+                    })
+            })
+            .transpose()
+    }
+
+    /// `settings.auto_wake_default` を書く。`None` は設定を外して既定値 (30) に戻す。範囲外は拒否する。
+    pub fn set_auto_wake_default(&mut self, count: Option<u32>) -> Result<(), DomainError> {
+        match count {
+            None => {
+                self.settings.remove(AUTO_WAKE_DEFAULT_KEY);
+            }
+            Some(count) if count <= MAX_AUTO_WAKE => {
+                self.settings
+                    .insert(AUTO_WAKE_DEFAULT_KEY.into(), count.into());
+            }
+            Some(_) => {
+                return Err(DomainError::Validation(
+                    "auto_wake_default must be an integer from 0 to 200".into(),
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    /// toolset → alias → `settings.auto_wake_default` → 30 の順に、フィールド単位で連続の自動起床の上限を決める。
+    /// 設定値が不正なときは 30 を使う (保存時の検証で弾くので通常は起きない)。
+    pub fn effective_auto_wake(&self, toolset: Option<&Toolset>, alias: Option<&Alias>) -> u32 {
+        let auto_wake = |background: &Option<BackgroundSettings>| {
+            background
+                .as_ref()
+                .and_then(|background| background.auto_wake)
+        };
+        toolset
+            .and_then(|toolset| auto_wake(&toolset.background))
+            .or_else(|| alias.and_then(|alias| auto_wake(&alias.background)))
+            .or_else(|| self.auto_wake_default().ok().flatten())
+            .unwrap_or(DEFAULT_AUTO_WAKE)
     }
 
     /// `settings.child_auto_connections`。Child の hello から接続と place を自動で作るか。省略時は true。
@@ -651,6 +709,7 @@ impl ConfigV2 {
     fn validated_config(mut config: Cow<'_, Self>) -> Result<Cow<'_, Self>, DomainError> {
         config.approval_timeout_seconds()?;
         config.turn_timeout_seconds()?;
+        config.auto_wake_default()?;
         config.child_auto_connections()?;
         config.title_generation()?;
         config.try_skill_limits()?;

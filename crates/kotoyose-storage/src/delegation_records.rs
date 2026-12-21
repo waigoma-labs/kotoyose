@@ -15,6 +15,8 @@ pub mod meta {
     pub const WORKTREE: &str = "worktree";
     pub const TURN_ORIGIN: &str = "turn_origin";
     pub const WAKE_CHAIN: &str = "wake_chain";
+    /// 連続の自動起床が上限に達して起こさなかった印。`{limit, count}`。親の最後の turn に残す。
+    pub const WAKE_LIMIT_REACHED: &str = "wake_limit_reached";
     pub const TURN_SETTINGS: &str = "turn_settings";
     pub const NOTICES: &str = "wake_notices";
     pub const CANCEL_REASON: &str = "cancel_reason";

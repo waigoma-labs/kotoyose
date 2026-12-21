@@ -9,6 +9,7 @@ mod rewind;
 pub(crate) mod session_settings;
 pub(crate) mod sessions;
 
+pub(crate) mod admin_auto_wake;
 pub(crate) mod admin_child_auto;
 pub(crate) mod admin_components;
 pub(crate) mod admin_crud;

@@ -932,7 +932,7 @@ async fn the_chain_stops_at_the_limit() {
         .get_mut("fast")
         .unwrap()
         .background = Some(kotoyose_domain::BackgroundSettings {
-        auto_wake: 2,
+        auto_wake: Some(2),
         ..Default::default()
     });
     send(&state, key).await;
@@ -944,6 +944,17 @@ async fn the_chain_stops_at_the_limit() {
     enqueue(&state, key, "third");
     state.delegation.try_wake(&state, "admin", key);
     eventually(|| async { state.delegation.wake_status("admin", key).0 }).await;
+    eventually(|| async {
+        latest_metadata(&state, key)
+            .await
+            .get("wake_limit_reached")
+            .is_some()
+    })
+    .await;
+    assert_eq!(
+        latest_metadata(&state, key).await["wake_limit_reached"],
+        json!({"limit": 2, "count": 2})
+    );
     send(&state, key).await;
     assert_eq!(state.delegation.wake_status("admin", key), (false, None));
     assert_eq!(
@@ -967,7 +978,7 @@ async fn auto_wake_zero_never_wakes() {
         .get_mut("fast")
         .unwrap()
         .background = Some(kotoyose_domain::BackgroundSettings {
-        auto_wake: 0,
+        auto_wake: Some(0),
         ..Default::default()
     });
     send(&state, key).await;
@@ -989,6 +1000,46 @@ async fn auto_wake_zero_never_wakes() {
         latest_metadata(&state, key).await["wake_notices"][0]["task_id"],
         "disabled-task"
     );
+}
+
+#[tokio::test]
+async fn the_global_default_limit_applies_when_no_toolset_or_alias_sets_one() {
+    let state = state();
+    let key = "global-default";
+    state
+        .config
+        .write()
+        .await
+        .set_auto_wake_default(Some(0))
+        .unwrap();
+    send(&state, key).await;
+    enqueue(&state, key, "global-task");
+    state
+        .delegation
+        .try_wake(&state, "admin", key)
+        .unwrap()
+        .await
+        .unwrap();
+    assert!(
+        latest_metadata(&state, key)
+            .await
+            .get("turn_origin")
+            .is_none()
+    );
+    // alias の指定は全体の既定より優先する。
+    state
+        .config
+        .write()
+        .await
+        .aliases
+        .get_mut("fast")
+        .unwrap()
+        .background = Some(kotoyose_domain::BackgroundSettings {
+        auto_wake: Some(3),
+        ..Default::default()
+    });
+    state.delegation.try_wake(&state, "admin", key);
+    wait_for_chain(&state, key, 1).await;
 }
 
 #[tokio::test]
