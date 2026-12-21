@@ -197,6 +197,7 @@ pub(crate) fn validate(config: &ConfigV2) -> Result<(), DomainError> {
                 // 候補ごとの展開は実行時だが、場所とツールセットは alias 自身のものなので Host の場所の `child:*` はここで断る。
                 reject_child_mcps_on_host(
                     &place.placement(),
+                    &format!("alias '{name}'"),
                     toolset_mcps.iter().chain(&alias.mcps),
                 )?;
             }
@@ -258,7 +259,7 @@ pub(crate) fn validate(config: &ConfigV2) -> Result<(), DomainError> {
                 }
             }
         }
-        reject_child_mcps_on_host(&alias.place, &alias.mcps)?;
+        reject_child_mcps_on_host(&alias.place, &format!("alias '{name}'"), &alias.mcps)?;
         if alias.allow_cwd_override && alias.cwd_allowed_roots.is_empty() {
             return Err(invalid("cwd override requires allowed roots"));
         }

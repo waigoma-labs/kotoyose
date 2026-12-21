@@ -354,9 +354,17 @@ fn cap_tool_string(text: &mut String) -> bool {
     true
 }
 
-/// ツール詳細を配信上限に収める。
+/// 警告の `message` の長さの上限 (文字数)。Child など外から届く文を、配信と保存の前に収める。
+pub const WARNING_MESSAGE_MAX_CHARS: usize = 2000;
+
+/// ツール詳細と警告の文を配信上限に収める。
 pub fn cap_tool_event(event: &mut TurnEvent) {
     match event {
+        TurnEvent::Warning { message } => {
+            if let Some((end, _)) = message.char_indices().nth(WARNING_MESSAGE_MAX_CHARS) {
+                message.truncate(end);
+            }
+        }
         TurnEvent::ToolCall { input, .. } => *input = input.take().map(cap_tool_input),
         TurnEvent::ToolResult { output, .. } => *output = output.take().map(cap_tool_output),
         _ => {}

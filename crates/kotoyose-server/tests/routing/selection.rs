@@ -331,7 +331,9 @@ async fn a_host_place_selection_with_child_mcps_is_a_422() {
         );
         let detail = detail_of(response).await;
         assert!(
-            detail.contains("child MCP references require a child place"),
+            detail.contains(
+                "toolset 'child-tools' uses child MCP 'child:docs', which requires a child place"
+            ),
             "{model}: {detail}"
         );
         assert!(capture.is_empty());

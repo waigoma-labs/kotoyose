@@ -72,7 +72,7 @@ pub fn store_catalog(home: &Path, fingerprint: &str, payload: &Value) -> Result<
             name(&offer.name)
                 && names.insert(&offer.name)
                 && digest(&offer.version)
-                && offer.description.len() <= 2000
+                && offer.description.len() <= kotoyose_protocol::MAX_HOST_MCP_DESCRIPTION_BYTES
                 // Kotoyose carries complete alias names in the catalog frame.
                 && (offer.name == "kotoyose"
                     || (offer.tools.len() <= LIMIT
