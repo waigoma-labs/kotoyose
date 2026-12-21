@@ -10,7 +10,7 @@
 
 import { el } from "../../core/dom.js";
 import { renderMarkdown } from "../../components/markdown.js";
-import { formatStepGroupSummary, formatToolGroupSummary, isEntryFailed } from "./tool-event.js";
+import { formatStepGroupSummary, formatToolGroupSummary, isEntryFailed, warningCountLabel } from "./tool-event.js";
 import { buildToolTimeline } from "./tool-timeline.js";
 import { SEGMENT_TYPE } from "./segments.js";
 
@@ -73,16 +73,19 @@ function createStepGroup(onToggle) {
   const body = el("div", { class: "chat-steps-body" });
   const node = el("details", { class: "chat-steps chat-segment chat-segment--steps" }, summary, body);
   if (typeof onToggle === "function") node.addEventListener("toggle", () => onToggle(node.open));
-  return { node, summary, body, members: [], label: null };
+  return { node, summary, body, members: [], label: null, warnings: 0 };
 }
 
 function refreshStepGroup(group) {
   const thinking = group.members.filter((view) => view.summary).length;
   const entries = group.members.flatMap((view) => (view.timeline ? view.timeline.entries() : []));
   const label = formatStepGroupSummary({ thinking, entries });
-  if (label !== group.label) {
+  const warnings = group.members.reduce((count, view) => count + (view.timeline ? view.timeline.warningCount() : 0), 0);
+  if (label !== group.label || warnings !== group.warnings) {
     group.label = label;
-    group.summary.textContent = label;
+    group.warnings = warnings;
+    if (warnings) group.summary.replaceChildren(label, el("span", { class: "chat-warning-count" }, warningCountLabel(warnings)));
+    else group.summary.textContent = label;
   }
   group.node.classList.toggle("is-error", entries.some(isEntryFailed));
 }
@@ -151,11 +154,13 @@ export function buildSegmentView({ computeDiff = null, onToggle = null, onFileLi
     const events = view.segment.events;
     // A late tool result can append to a settled segment. Leave every other timeline alone.
     if (events.length === view.eventCount) return;
-    const addedRow = view.timeline.addEvents(events, view.eventCount);
+    const { rows, notes } = view.timeline.addEvents(events, view.eventCount);
     view.eventCount = events.length;
     if (agents) view.timeline.syncAgents(agents);
-    if (!addedRow) return;
+    if (!rows && !notes) return;
     if (view.group) view.group.dirty = true;
+    // A warning alone does not open or collapse Activity; only tool rows do.
+    if (!rows) return;
     if (live && isCurrent) view.timeline.autoOpen();
     // A late update (a failure) on a collapsed group must not stay hidden.
     else if (view.settled) view.timeline.autoCollapse();
@@ -219,6 +224,8 @@ export function buildSegmentView({ computeDiff = null, onToggle = null, onFileLi
     activityCount: () => toolsViews().reduce((sum, view) => sum + view.timeline.count(), 0),
     /** Any tools or thinking segment (something an Activity toggle could open). */
     hasActivity: () => views.some((view) => view.timeline || view.summary),
+    /** A warning line sits in one of the tools segments (so Activity has something to show with no tool rows). */
+    hasWarnings: () => views.some((view) => Boolean(view.timeline?.hasNotes())),
     isAnyOpen: () => groups.some((group) => group.node.open) || views.some((view) => {
       if (view.timeline) return view.timeline.isActivityOpen();
       return Boolean(view.summary) && Boolean(view.node.open);

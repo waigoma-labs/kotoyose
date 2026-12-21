@@ -2,7 +2,7 @@
 // so a long silent step (a slow command, a long think) does not look like a stalled turn.
 
 import { el } from "../../core/dom.js";
-import { SEGMENT_TYPE } from "./segments.js";
+import { SEGMENT_TYPE, isWarningOnlySegment } from "./segments.js";
 
 export const LIVE_ACTIVITY = Object.freeze({
   THINKING: "Thinking",
@@ -23,9 +23,11 @@ const SEGMENT_ACTIVITY = Object.freeze({
 export function liveActivityLabel(record) {
   const approvals = Array.isArray(record?.approvals) ? record.approvals : [];
   if (approvals.some((approval) => approval?.request_id && !approval.decision)) return LIVE_ACTIVITY.WAITING;
-  const items = record?.segments?.items;
-  const last = Array.isArray(items) ? items[items.length - 1] : null;
-  return SEGMENT_ACTIVITY[last?.type] ?? LIVE_ACTIVITY.THINKING;
+  const items = Array.isArray(record?.segments?.items) ? record.segments.items : [];
+  // A tools segment holding only warnings runs no tool (a warning can arrive before the CLI starts one), so the
+  // label comes from the latest segment that is not one.
+  const latest = items.filter((segment) => !isWarningOnlySegment(segment)).at(-1);
+  return SEGMENT_ACTIVITY[latest?.type] ?? LIVE_ACTIVITY.THINKING;
 }
 
 /** Whole seconds, as "8s", "1m 05s" or "1h 02m". */

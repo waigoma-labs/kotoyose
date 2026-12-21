@@ -129,7 +129,8 @@ export function renderHistoricalTurn(turn, { initialEvents = null, loadEvents = 
       return;
     }
     const rows = segmentView.activityCount();
-    eventsBtn.textContent = rows > 0 ? `Activity (${rows})` : "Thinking";
+    // Warnings are shown under Activity but are not tool rows, so they do not add to the count.
+    eventsBtn.textContent = rows > 0 ? `Activity (${rows})` : (segmentView.hasWarnings() ? "Activity" : "Thinking");
     eventsBtn.setAttribute("aria-expanded", String(segmentView.isAnyOpen()));
   }
 

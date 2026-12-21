@@ -16,10 +16,32 @@ const NON_ROW_EVENT_KINDS = new Set(["run_target",
   "done",
   "turn_started",
   "error",
-  "warning",
   "permission_request",
 ]);
 const THINKING_EVENT_KINDS = new Set(["thinking_delta", "thinking"]);
+
+/** A warning is kept in the turn's Activity list as one line. It is not a tool and is not counted as one. */
+export function isWarningEvent(eventKind) {
+  return eventKind === "warning";
+}
+
+/** The message of a warning: a live event carries it at the top level, a stored row under `payload`. */
+export function warningMessage(raw) {
+  const payload = raw?.payload && typeof raw.payload === "object" ? raw.payload : raw;
+  return typeof payload?.message === "string" ? payload.message : "";
+}
+
+/** The count after an Activity or group heading that holds warnings: " · 1 warning", " · 2 warnings". */
+export function warningCountLabel(count) {
+  return count === 1 ? " · 1 warning" : ` · ${count} warnings`;
+}
+
+/** One line for a warning: whitespace collapsed and capped. The full text stays in the Trajectory inspector. */
+export function warningLine(message) {
+  const trimmed = String(message || "").trim().replace(/\s+/g, " ");
+  if (!trimmed) return "Warning";
+  return trimmed.length > 120 ? `${trimmed.slice(0, 119)}…` : trimmed;
+}
 
 /**
  * ライブ (eventLog) と履歴 (interaction_events) で共有する Trajectory 行種別テーブル。

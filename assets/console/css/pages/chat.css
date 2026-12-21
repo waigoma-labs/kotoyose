@@ -528,6 +528,26 @@ details.chat-tool-row[open] > .chat-tool-summary::before {
   display: block;
 }
 
+.chat-activity-note {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  color: var(--text-2);
+}
+
+.chat-activity-note-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chat-warning-count {
+  color: var(--warning);
+  font-weight: 400;
+}
+
 .chat-tool-row {
   border: 1px solid var(--hairline-soft);
   border-radius: 6px;

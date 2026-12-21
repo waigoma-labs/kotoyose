@@ -15,6 +15,7 @@ import {
   mergeToolEntry,
   normalizeToolEvent,
   trajectoryRowCategory,
+  warningLine,
 } from "./tool-event.js";
 import { renderToolDetail } from "./tool-row.js";
 import { TURN_STATUS, TURN_STATUS_META, isCancelledError } from "./turn-status.js";
@@ -40,13 +41,6 @@ function summarizeThinking(text) {
   const trimmed = String(text || "").trim().replace(/\s+/g, " ");
   if (!trimmed) return "Thinking";
   return trimmed.length > 96 ? `${trimmed.slice(0, 95)}…` : trimmed;
-}
-
-// A warning keeps the turn going, so its row is one line of its message, not an error.
-function summarizeWarning(message) {
-  const trimmed = String(message || "").trim().replace(/\s+/g, " ");
-  if (!trimmed) return "Warning";
-  return trimmed.length > 120 ? `${trimmed.slice(0, 119)}…` : trimmed;
 }
 
 function summarizeUsage(u) {
@@ -81,7 +75,8 @@ function summarizeEventTitle(kind, payload, toolEntry) {
   if (kind === "usage") return summarizeUsage(payload);
   if (kind === TURN_STATUS.STOPPED) return TURN_STATUS_META[TURN_STATUS.STOPPED].label;
   if (kind === "error") return payload?.message || payload?.error || "Error";
-  if (kind === "warning") return summarizeWarning(payload?.message);
+  // A warning keeps the turn going, so its row is one line of its message, not an error.
+  if (kind === "warning") return warningLine(payload?.message);
   return payload?.title || payload?.summary || kind || "event";
 }
 
