@@ -313,6 +313,13 @@ async fn connection(
         };
         send(&mut ws, 0, "provider_catalog", &payload).await?;
     }
+    // 接続した Child の接続のモデル一覧を、裏で取り直す (待たない)。
+    if features
+        .iter()
+        .any(|f| f == kotoyose_protocol::MODEL_LIST_FEATURE)
+    {
+        crate::cli_listing::child_connected(&state, &name);
+    }
     let update_platform = match first.payload.get("platform") {
         None => "windows-x64",
         Some(value) => value.as_str().unwrap_or(""),

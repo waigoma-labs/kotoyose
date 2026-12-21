@@ -23,6 +23,7 @@ pub async fn catalog(_admin: RequireAdmin, State(state): State<Arc<AppState>>) -
         &state.child_hub,
         &api_models,
         &state.model_listing.agents,
+        &state.model_listing.cli,
     ))
 }
 
@@ -32,6 +33,7 @@ fn catalog_view(
     hub: &ChildHub,
     api_models: &BTreeMap<String, Vec<String>>,
     agents: &crate::agent_listing::AgentListing,
+    cli: &crate::cli_listing::CliListingCache,
 ) -> Value {
     let presets = PRESETS.map(|preset| {
         json!({
@@ -172,7 +174,7 @@ fn catalog_view(
         }).collect::<BTreeMap<_, _>>(),
         "models": models,
         "unsupported_models": unsupported_models,
-        "model_sources": model_sources(config),
+        "model_sources": model_sources(config, hub, cli),
         "toolsets": toolsets,
         "places": places,
         "aliases": aliases,
@@ -203,10 +205,16 @@ fn browse_status(place: &Place, hub: &ChildHub) -> &'static str {
 }
 
 /// provider ごとのモデル一覧の出どころ。subscription の CLI で一覧を取れる provider だけを載せる。
-/// `host` が false なら、その provider の接続は全て Child にあり、Host からは取りに行かない。
-fn model_sources(config: &ConfigV2) -> BTreeMap<String, Value> {
-    let mut sources: BTreeMap<String, bool> = BTreeMap::new();
-    for connection in config.connections.values() {
+/// `host` が false なら、その provider の接続は全て Child にある。
+/// `children` は Child 上の接続ごとの取得状態 (`cli_listing::CliListingCache::child_status`)。
+/// 未接続・未対応の Child は取りに行かず、取得済みの結果があればそれが使われる。
+fn model_sources(
+    config: &ConfigV2,
+    hub: &ChildHub,
+    cli: &crate::cli_listing::CliListingCache,
+) -> BTreeMap<String, Value> {
+    let mut sources: BTreeMap<String, (bool, Vec<Value>)> = BTreeMap::new();
+    for (name, connection) in &config.connections {
         let mut on_host = connection.clone();
         on_host.on = kotoyose_domain::Placement::Local;
         if kotoyose_runtime::drivers::cli_models::lists_models(&on_host) {
@@ -214,20 +222,24 @@ fn model_sources(config: &ConfigV2) -> BTreeMap<String, Value> {
                 connection.on,
                 kotoyose_domain::Placement::Local | kotoyose_domain::Placement::Isolated
             );
-            *sources
+            let entry = sources
                 .entry(kotoyose_domain::resolve::provider_key(connection).to_owned())
-                .or_default() |= host;
+                .or_default();
+            entry.0 |= host;
+            if let Some(status) = cli.child_status(hub, name, connection) {
+                entry.1.push(status);
+            }
         }
     }
     sources
         .into_iter()
-        .map(|(provider, host)| {
+        .map(|(provider, (host, children))| {
             let listing = config.cli_models.get(&provider);
             let source = kotoyose_domain::cli_models::listing_source(listing);
             (
                 provider,
                 json!({
-                    "source": source, "host": host,
+                    "source": source, "host": host, "children": children,
                     "fetched_at": listing.and_then(|l| l.fetched_at.clone()),
                     "error": listing.and_then(|l| l.error.clone()),
                     "count": listing.map_or(0, |l| l.current.len()),

@@ -54,6 +54,8 @@ pub(crate) enum ListError {
     CliTimedOut,
     /// subscription CLI の一覧が失敗・空・解釈不能だった。
     CliFailed,
+    /// Child のポリシーで、この CLI が無効になっている。
+    CliUnsupported,
 }
 
 impl ListError {
@@ -72,6 +74,7 @@ impl ListError {
             Self::CliUnavailable => "CLI could not be started",
             Self::CliTimedOut => "CLI timed out listing models",
             Self::CliFailed => "CLI did not report its models",
+            Self::CliUnsupported => "CLI is disabled by the Child's policy",
         }
     }
 }

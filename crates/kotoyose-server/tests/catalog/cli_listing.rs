@@ -201,14 +201,19 @@ async fn a_model_that_disappears_stays_listed_as_unsupported_with_its_last_seen_
 }
 
 #[tokio::test]
-async fn child_connections_are_not_listed() {
+async fn a_child_connection_is_not_fetched_while_its_child_is_offline() {
     let f = fixture("child:win", astra_and_sol());
     let (_, body) = call(&f.app, "POST", "/admin/models/refresh").await;
     assert_eq!(body["providers"], json!({}));
     call(&f.app, "GET", "/admin/components/catalog").await;
+    // Host の driver は Child の接続には使わない。
     assert_eq!(f.calls.load(Ordering::SeqCst), 0);
     let (_, catalog) = call(&f.app, "GET", "/admin/components/catalog").await;
-    assert_eq!(catalog["model_sources"]["codex"]["host"], false);
+    let source = &catalog["model_sources"]["codex"];
+    assert_eq!(source["host"], false);
+    assert_eq!(source["source"], "bundled");
+    assert_eq!(source["children"][0]["child"], "win");
+    assert_eq!(source["children"][0]["status"], "offline");
     assert_eq!(catalog["unsupported_models"], json!([]));
 }
 

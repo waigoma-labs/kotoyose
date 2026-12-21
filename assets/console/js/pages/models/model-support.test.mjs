@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { isUnsupported, pageModels, sourceLines, unsupportedTitle } from "./model-support.js";
+import { childListText, isUnsupported, pageModels, sourceLines, unsupportedTitle } from "./model-support.js";
 
 test("the page lists the selectable models, then the unsupported ones", () => {
   const catalog = { models: [{ model_ref: "a/x" }], unsupported_models: [{ model_ref: "a/old", supported: false }] };
@@ -34,7 +34,10 @@ test("source lines report CLI, bundled, unreachable Children and failures", () =
     cursor: { source: "cli", host: true, count: 1, fetched_at: "T2", error: "CLI timed out listing models" },
     claude: { source: "bundled", host: true, count: 0, fetched_at: null, error: null },
     antigravity: { source: "bundled", host: true, count: 0, fetched_at: null, error: "CLI could not be started" },
-    grok: { source: "bundled", host: false, count: 0, fetched_at: null, error: null },
+    grok: { source: "bundled", host: false, count: 0, fetched_at: null, error: null, children: [
+      { child: "win", status: "offline", count: 0, fetched_at: null, error: null },
+      { child: "mac", status: "unsupported", count: 0, fetched_at: null, error: null },
+    ] },
   }, format);
   assert.deepEqual(lines.map((line) => line.provider), ["antigravity", "claude", "codex", "cursor", "grok"]);
   const by = Object.fromEntries(lines.map((line) => [line.provider, line]));
@@ -44,6 +47,27 @@ test("source lines report CLI, bundled, unreachable Children and failures", () =
   assert.equal(by.cursor.tone, "warning");
   assert.equal(by.claude.text, "Bundled list · CLI list not fetched yet");
   assert.equal(by.antigravity.text, "Bundled list · CLI list unavailable · Last refresh failed: CLI could not be started");
-  assert.equal(by.grok.text, "Bundled list · Children are not queried");
+  assert.equal(by.grok.text, "Bundled list · CLI list not fetched yet · Children: win: not queried: Child offline; mac: not queried: Child app does not list models");
   assert.deepEqual(sourceLines(undefined), []);
+});
+
+test("a Child's list state says why it was not queried and keeps the last list", () => {
+  const format = (iso) => `@${iso}`;
+  assert.equal(childListText({ status: "fetched", count: 3, fetched_at: "T" }, format), "3 models, fetched @T");
+  assert.equal(childListText({ status: "pending", count: 0, fetched_at: null }, format), "fetching");
+  assert.equal(childListText({ status: "failed", count: 0, fetched_at: null, error: "CLI timed out listing models" }, format),
+    "failed: CLI timed out listing models");
+  assert.equal(childListText({ status: "offline", count: 1, fetched_at: "T" }, format),
+    "not queried: Child offline (last list 1 model, fetched @T)");
+  assert.equal(childListText({ status: "unsupported", count: 0, fetched_at: null }, format),
+    "not queried: Child app does not list models");
+  assert.equal(childListText({ status: "policy_off", count: 0, fetched_at: null }, format),
+    "not queried: disabled by the Child's policy");
+  // Switched off by the Child's policy is not a failure: no warning tone.
+  const [quiet] = sourceLines({ cursor: { source: "bundled", host: false, count: 0, fetched_at: null, error: null,
+    children: [{ child: "win", status: "policy_off", count: 0, fetched_at: null, error: null }] } }, format);
+  assert.equal(quiet.tone, "");
+  const [line] = sourceLines({ codex: { source: "cli", host: true, count: 2, fetched_at: "T1", error: null,
+    children: [{ child: "win", status: "fetched", count: 1, fetched_at: "T2", error: null }] } }, format);
+  assert.equal(line.text, "CLI list · 2 models · fetched @T1 · Children: win: 1 model, fetched @T2");
 });

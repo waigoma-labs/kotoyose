@@ -24,6 +24,9 @@ struct TestHost {
 }
 impl TestHost {
     async fn start(initial: Option<Value>) -> Self {
+        Self::start_with(initial, ConfigV2::default()).await
+    }
+    async fn start_with(initial: Option<Value>, config: ConfigV2) -> Self {
         let home = tempfile::tempdir().unwrap();
         if let Some(initial) = initial {
             std::fs::write(
@@ -33,7 +36,7 @@ impl TestHost {
             .unwrap();
         }
         let mut state = AppState::new(
-            ConfigV2::default(),
+            config,
             None,
             StoragePool::memory(),
             AdminAuthConfig::new("admin", Some("test-secret".into())),
@@ -853,4 +856,112 @@ async fn enrollment_defaults_report_the_address_enroll_would_use() {
     )
     .await;
     assert_eq!(issued["address"], defaults["default_address"]);
+}
+
+fn win_config() -> ConfigV2 {
+    ConfigV2::from_yaml_str("version: 2\nconnections:\n  codex-win: {driver: codex, provider: codex, on: 'child:win', auth: {kind: subscription}}\n").unwrap()
+}
+
+async fn win_hello(ws: &mut Socket, features: Value) {
+    send(ws, 0, "hello", json!({"protocol":2,"features":features})).await;
+    assert_eq!(recv(ws).await.kind, "hello_ok");
+}
+
+async fn win_status(host: &TestHost, want: &str, model: Option<&str>) -> Value {
+    for _ in 0..200 {
+        let catalog = admin(host, "GET", "/admin/components/catalog", json!({})).await;
+        let child = &catalog["model_sources"]["codex"]["children"][0];
+        let listed = model.is_none_or(|id| {
+            catalog["models"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|m| m["model_ref"] == format!("codex/{id}"))
+        });
+        if child["status"] == want && listed {
+            return catalog;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    panic!("the child never reached status {want}");
+}
+
+/// Child が接続すると、その Child の接続の一覧を裏で取り直す。直近 1 分以内に成功していれば、再接続では尋ねない。
+#[tokio::test]
+async fn child_connection_fetches_its_model_list_and_a_quick_reconnect_does_not_repeat_it() {
+    let child = identity();
+    let host = TestHost::start_with(
+        Some(json!({"children":[record(&child, false)],"codes":[]})),
+        win_config(),
+    )
+    .await;
+    let mut ws = host.connect(Some(&child)).await;
+    win_hello(&mut ws, json!(["model-list/1"])).await;
+    let request = recv(&mut ws).await;
+    assert_eq!(request.kind, "model_list");
+    assert_eq!(
+        request.payload,
+        json!({"driver":"codex","provider":"codex"})
+    );
+    send(
+        &mut ws,
+        request.stream,
+        "model_list_result",
+        json!({"models":[{"id":"m0","label":"M"}]}),
+    )
+    .await;
+    let catalog = win_status(&host, "fetched", Some("m0")).await;
+    assert_eq!(catalog["model_sources"]["codex"]["source"], "cli");
+    drop(ws);
+
+    // すぐ繋ぎ直しても (2 回続けても) 尋ねない。切れている間も一覧は残る。
+    for _ in 0..2 {
+        let mut ws = host.connect(Some(&child)).await;
+        win_hello(&mut ws, json!(["model-list/1"])).await;
+        assert!(
+            timeout(Duration::from_millis(300), ws.next())
+                .await
+                .is_err(),
+            "a reconnect right after a success must not ask again"
+        );
+        drop(ws);
+    }
+    win_status(&host, "offline", Some("m0")).await;
+    host.stop.send(()).unwrap();
+}
+
+/// Child アプリが未対応のうちは何も送らず、対応した版で繋ぎ直すと取得に戻る。
+#[tokio::test]
+async fn a_child_recovers_when_it_reconnects_with_model_list_support() {
+    let child = identity();
+    let host = TestHost::start_with(
+        Some(json!({"children":[record(&child, false)],"codes":[]})),
+        win_config(),
+    )
+    .await;
+    let mut old = host.connect(Some(&child)).await;
+    win_hello(&mut old, json!([])).await;
+    assert!(
+        timeout(Duration::from_millis(300), old.next())
+            .await
+            .is_err(),
+        "a child without model-list/1 must not be asked"
+    );
+    win_status(&host, "unsupported", None).await;
+    drop(old);
+
+    let mut updated = host.connect(Some(&child)).await;
+    win_hello(&mut updated, json!(["model-list/1"])).await;
+    let request = recv(&mut updated).await;
+    assert_eq!(request.kind, "model_list");
+    send(
+        &mut updated,
+        request.stream,
+        "model_list_result",
+        json!({"models":[{"id":"back"}]}),
+    )
+    .await;
+    win_status(&host, "fetched", Some("back")).await;
+    drop(updated);
+    host.stop.send(()).unwrap();
 }
