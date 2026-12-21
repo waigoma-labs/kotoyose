@@ -1,0 +1,40 @@
+[package]
+name = "kotoyose-desktop"
+version.workspace = true
+edition = "2024"
+rust-version = "1.100"
+license.workspace = true
+publish = false
+description = "Kotoyose Child の任意部品。Console の Chat を専用の窓で開く Windows アプリ"
+
+[lib]
+name = "kotoyose_desktop"
+
+[[bin]]
+name = "kotoyose-desktop"
+path = "src/main.rs"
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+url.workspace = true
+
+# 窓と WebView は Windows だけ。Linux では純粋な部分 (検証・設定・ipc・バッジ) の試験だけが動き、
+# webkit2gtk などのシステムライブラリを要求しない。
+[target.'cfg(windows)'.dependencies]
+wry = "0.58"
+tao = "0.38"
+# 読み込みの失敗 (NavigationCompleted) を受けるために WebView2 の型を直接使う。wry と同じ版にそろえる。
+webview2-com = "0.39"
+windows-core = "0.62"
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation", "Win32_Security", "Win32_System_Threading",
+    "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging",
+] }
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[build-dependencies]
+winresource = "0.1.34"

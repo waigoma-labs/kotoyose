@@ -39,6 +39,7 @@ jobs:
           cargo clippy --workspace --all-targets -- -D warnings
           RUST_TEST_THREADS=1 cargo test --workspace
           cargo check --target x86_64-pc-windows-gnu -p kotoyose-child-app
+          cargo clippy --target x86_64-pc-windows-gnu -p kotoyose-desktop --all-targets -- -D warnings
           node --test tests/*.mjs 'assets/console/js/**/*.test.mjs'
       - name: Public tree and leak check
         run: |

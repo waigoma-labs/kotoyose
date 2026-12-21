@@ -9,6 +9,7 @@ members = [
     "crates/kotoyose-server",
     "crates/kotoyose-cli",
     "child-app",
+    "desktop-app",
 ]
 
 [workspace.package]
