@@ -139,6 +139,8 @@ export const api = {
   saveSkillLimits: (limits) => request("PUT", "/admin/settings/skill-limits", limits),
   turnTimeout: () => request("GET", "/admin/settings/turn-timeout"),
   saveTurnTimeout: (body) => request("PUT", "/admin/settings/turn-timeout", body),
+  childAutoSettings: () => request("GET", "/admin/settings/child-auto-connections"),
+  saveChildAutoSettings: (body) => request("PUT", "/admin/settings/child-auto-connections", body),
   saveProviderOrder: (providerOrder) => request("PUT", "/admin/settings/provider-order", { provider_order: providerOrder }),
   connections: ({ cached = false } = {}) =>
     request("GET", cached ? "/admin/connections?cached=1" : "/admin/connections"),
@@ -218,6 +220,7 @@ export const api = {
   revokeApiKey: (name) => request("POST", `/admin/api-keys/${enc(name)}/revoke`, {}),
   childStatus: (name) => request("POST", `/admin/children/${enc(name)}/status`, {}),
   pushChildDeclarations: (name) => request("POST", `/admin/children/${enc(name)}/push-declarations`, {}),
+  recreateChildAuto: (name) => request("POST", `/admin/children/${enc(name)}/auto/recreate`, {}),
   childEnrollmentDefaults: () => request("GET", "/admin/children/enrollment"),
   enrollChild: (name, address) => request("POST", "/admin/children/enroll", { name, ...(address ? { address } : {}) }),
   deleteChild: (name, { purge = false } = {}) => request("DELETE", `/admin/children/${enc(name)}${purge ? "?purge=1" : ""}`),
