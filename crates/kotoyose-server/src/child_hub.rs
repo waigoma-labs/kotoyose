@@ -148,6 +148,8 @@ pub struct ChildHub {
     codes: Mutex<HashMap<String, (String, Instant)>>,
     next: std::sync::atomic::AtomicU64,
     pub(crate) delegation_relays: crate::child_delegation::Bindings,
+    /// turn ごとの `kyh_` トークン (Host MCP の中継)。委譲の表とは別。
+    pub(crate) host_mcp_tokens: crate::host_mcp_gateway::HostMcpTokens,
     controls: Mutex<HashMap<(String, u64), Control>>,
     logins: Mutex<HashMap<(String, u64), mpsc::Sender<Frame>>>,
     /// Child ごと・ダイジェストごとの skill 転送の直列化用。
@@ -556,7 +558,7 @@ impl ChildHub {
             name: name.into(),
             stream,
         };
-        let (outbox, relay, large_turns, answers_ok) = {
+        let (outbox, relay, host_mcps, large_turns, answers_ok) = {
             let children = self.children.lock().expect("children");
             let child = children
                 .get(name)
@@ -571,6 +573,51 @@ impl ChildHub {
                 return Err(RuntimeError::ProtocolError(
                     "Child does not advertise rewind/1".into(),
                 ));
+            }
+            let has_feature = |feature: &str| {
+                child
+                    .info
+                    .as_ref()
+                    .is_some_and(|info| info.features.iter().any(|f| f == feature))
+            };
+            // Host MCP の中継は feature を持つ Child にだけ送る。無ければ turn ごと断る (呼び出し側が先に断る)。
+            let host_mcps = match request
+                .extra
+                .remove(kotoyose_protocol::delegation_relay::HOST_MCPS_KEY)
+            {
+                None => None,
+                Some(value) => {
+                    let turn: kotoyose_protocol::delegation_relay::TurnHostMcps =
+                        serde_json::from_value(value)
+                            .map_err(|_| RuntimeError::ProtocolError("invalid host_mcps".into()))?;
+                    if !turn
+                        .token
+                        .starts_with(kotoyose_protocol::delegation_relay::HOST_MCP_TOKEN_PREFIX)
+                        || turn.names.is_empty()
+                    {
+                        return Err(RuntimeError::ProtocolError("invalid host_mcps".into()));
+                    }
+                    if !has_feature(kotoyose_protocol::HOST_MCP_RELAY_FEATURE) {
+                        return Err(RuntimeError::ProtocolError(
+                            "Child does not advertise host-mcp-relay/1".into(),
+                        ));
+                    }
+                    Some(turn)
+                }
+            };
+            let host_binding = host_mcps.as_ref().map(|turn| {
+                self.host_mcp_tokens.bind(
+                    &turn.token,
+                    name,
+                    &child.id,
+                    turn.names.iter().cloned().collect(),
+                )
+            });
+            if let Some(turn) = host_mcps {
+                request.extra.insert(
+                    kotoyose_protocol::delegation_relay::HOST_MCPS_KEY.into(),
+                    serde_json::to_value(turn)?,
+                );
             }
             let relay = request.extra.remove("delegation").and_then(|value| {
                 child
@@ -596,15 +643,15 @@ impl ChildHub {
                     .extra
                     .insert("delegation".into(), serde_json::to_value(relay)?);
             }
-            let has_feature = |feature: &str| {
-                child
-                    .info
-                    .as_ref()
-                    .is_some_and(|info| info.features.iter().any(|f| f == feature))
-            };
             let large_turns = has_feature(kotoyose_protocol::TURN_LARGE_FEATURE);
             let answers_ok = has_feature(kotoyose_protocol::QUESTION_ANSWERS_FEATURE);
-            (child.outbox.clone(), binding, large_turns, answers_ok)
+            (
+                child.outbox.clone(),
+                binding,
+                host_binding,
+                large_turns,
+                answers_ok,
+            )
         };
         let payload = serde_json::to_value(request)?;
         if !large_turns {
@@ -630,7 +677,9 @@ impl ChildHub {
             .map_err(|_| RuntimeError::Cancelled)?;
         Ok(Box::pin(async_stream::stream! {
             let guard = guard;
-            let _relay = relay;
+            // 終端の事象を渡す前に束縛を外し、turn が終わった時点でトークンを無効にする。
+            let mut relay = relay;
+            let mut host_mcps = host_mcps;
             while let Some(event) = rx.recv().await {
                 let done = matches!(event, TurnEvent::Done {..} | TurnEvent::Error {..});
                 if let TurnEvent::PermissionRequest { request_id, tool_call_id, title, tool_kind, questions } = &event {
@@ -667,7 +716,13 @@ impl ChildHub {
                     let mut payload = serde_json::json!({"request_id":request_id,"decision":decision});
                     if let Some(answers) = answers { payload["answers"] = serde_json::json!(answers); }
                     if guard.hub.send(&guard.name, Frame { stream, kind: "permission_response".into(), payload }).await.is_err() { break; }
-                } else { yield event; }
+                } else {
+                    if done {
+                        drop(relay.take());
+                        drop(host_mcps.take());
+                    }
+                    yield event;
+                }
                 if done { break; }
             }
         }))

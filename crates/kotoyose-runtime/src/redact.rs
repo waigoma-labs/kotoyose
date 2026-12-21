@@ -8,7 +8,7 @@ use std::{
 };
 
 static TOKENS: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i)(?-u:\b)(?:sk-(?:ant-|proj-)?[a-z0-9_-]+|xai-[a-z0-9_-]+|kys_[a-z0-9_-]{8,}|kyd_[a-z0-9_-]{8,}|kyb_[a-z0-9_-]{8,}|gh[pos]_[a-z0-9_]+|github_pat_[a-z0-9_]+|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{35}|glpat-[0-9A-Za-z_-]{20,}|eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}|Bearer\s+[a-z0-9._~+/=-]{8,})")
+    Regex::new(r"(?i)(?-u:\b)(?:sk-(?:ant-|proj-)?[a-z0-9_-]+|xai-[a-z0-9_-]+|kys_[a-z0-9_-]{8,}|kyd_[a-z0-9_-]{8,}|kyb_[a-z0-9_-]{8,}|kyh_[a-z0-9_-]{8,}|gh[pos]_[a-z0-9_]+|github_pat_[a-z0-9_]+|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{35}|glpat-[0-9A-Za-z_-]{20,}|eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}|Bearer\s+[a-z0-9._~+/=-]{8,})")
         .expect("static token pattern")
 });
 
@@ -132,7 +132,9 @@ impl Redactor {
 /// 切断位置の直前に秘密値が収まりうる範囲 (既知形式の token 長の上限)。
 const TOKEN_TAIL_WINDOW: usize = 2048;
 
-const TOKEN_PREFIXES: [&str; 7] = ["akia", "aiza", "eyj", "glpat-", "kys_", "kyd_", "kyb_"];
+const TOKEN_PREFIXES: [&str; 8] = [
+    "akia", "aiza", "eyj", "glpat-", "kys_", "kyd_", "kyb_", "kyh_",
+];
 
 fn is_token_char(c: char) -> bool {
     c.is_ascii_alphanumeric() || "._~+/=-".contains(c)
@@ -251,6 +253,13 @@ mod tests {
     }
 
     #[test]
+    fn kyh_tokens_are_redacted() {
+        let out = redact("token kyh_0123456789abcdef end", &[]);
+        assert!(!out.contains("kyh_0123"), "{out}");
+        assert!(out.contains("[REDACTED]"), "{out}");
+    }
+
+    #[test]
     fn kyb_tokens_are_redacted() {
         let out = redact("token kyb_0123456789abcdef end", &[]);
         assert!(!out.contains("kyb_0123"), "{out}");
@@ -344,6 +353,7 @@ impl OutputGuard {
             "glpat-",
             "kys_",
             "kyd_",
+            "kyh_",
             "-----BEGIN ",
         ] {
             for (start, _) in self.pending.match_indices(prefix) {
@@ -593,6 +603,7 @@ mod audit_tests {
             "eyJabcdefgh",
             "kys_abc",
             "kyd_abc",
+            "kyh_abc",
             "BEARER   abcdef",
             "bearer\tabc",
             "AKIAAB",

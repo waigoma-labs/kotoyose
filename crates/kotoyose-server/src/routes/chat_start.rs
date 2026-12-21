@@ -24,6 +24,8 @@ pub(super) async fn start_candidate(
         capability,
         declaration_sha256,
         grant,
+        child_mcp_refs,
+        host_mcps,
         ..
     } = prepared;
     match &alias.place {
@@ -34,7 +36,7 @@ pub(super) async fn start_candidate(
                 "on": format!("child:{child}"),
                 "approval_timeout_seconds": approval_timeout_seconds,
                 "bare": alias.bare, "allow_cwd_override": alias.allow_cwd_override,
-                "cwd_allowed_roots": alias.cwd_allowed_roots, "mcp_refs": alias.mcps,
+                "cwd_allowed_roots": alias.cwd_allowed_roots, "mcp_refs": child_mcp_refs.unwrap_or_else(|| alias.mcps.clone()),
             });
             // preset の alias は規則を Child へ渡す。Child は Deny を自身でも拒否し、Ask は Host へ中継する。
             if let TurnApproval::Policy(policy) = req.approval {
@@ -101,6 +103,12 @@ pub(super) async fn start_candidate(
                     json!(kotoyose_protocol::delegation_relay::TurnDelegation {
                         token: grant.token.clone(),
                     }),
+                );
+            }
+            if let Some(host_mcps) = host_mcps {
+                extra.insert(
+                    kotoyose_protocol::delegation_relay::HOST_MCPS_KEY.into(),
+                    json!(host_mcps),
                 );
             }
             if let Some(block) = handoff {
