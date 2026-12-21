@@ -1,6 +1,7 @@
 use super::{
-    PromptImage, acp_mcp_tool, cap_tool_input, cap_tool_output, is_reserved_delegation_tool,
-    mounts, permission, prompt_input, text, transport::JsonProcess, usage,
+    PromptImage, acp_mcp_tool, cap_tool_input, cap_tool_output, command_permission,
+    is_reserved_delegation_tool, mounts, permission, prompt_input, reserved_background_kind, text,
+    transport::JsonProcess, usage,
 };
 use crate::{AgentDriver, RuntimeError, TurnRequest, TurnStream, isolation};
 use async_trait::async_trait;
@@ -814,13 +815,31 @@ pub(super) async fn acp_permission(
 ) -> Result<bool, RuntimeError> {
     let title = text(tool, "title");
     let kind = text(tool, "kind");
-    // ACP は MCP の出所を title でしか示さない。title は表示用なので、名前の完全一致に加え、
-    // 実行・編集などの分類を持つ道具は対象にしない (偽の title で承認を省かせない)。
-    if matches!(kind.as_str(), "" | "other")
-        && acp_mcp_tool(&title)
-            .is_some_and(|(server, name)| is_reserved_delegation_tool(req, server, name))
-    {
-        return Ok(true);
+    // ACP は MCP の出所を title でしか示さない。title は表示用なので、委譲の道具を承認なしにするのは、
+    // 名前の完全一致に加え、実行・編集などの分類を持つ道具は対象にしない (偽の title で承認を省かせない)。
+    let reserved = acp_mcp_tool(&title);
+    if let Some((server, name)) = reserved {
+        let plain = matches!(kind.as_str(), "" | "other");
+        if plain && is_reserved_delegation_tool(req, server, name) {
+            return Ok(true);
+        }
+        if let Some(background) = reserved_background_kind(req, server, name) {
+            // `start_command` は、申告された kind (`read` など) にかかわらず `execute`。厳しいほうを採る。
+            if name == "start_command" {
+                return command_permission(
+                    req,
+                    tx,
+                    &text(tool, "toolCallId"),
+                    tool["rawInput"]["command"].as_str(),
+                    tool["rawInput"]["cwd"].as_str(),
+                )
+                .await;
+            }
+            // 状態の確認と取消は、申告が `other` か空のときだけ `read` に読み替える (許す方向なので限る)。
+            if plain {
+                return permission(req, tx, &text(tool, "toolCallId"), &title, background).await;
+            }
+        }
     }
     permission(req, tx, &text(tool, "toolCallId"), &title, &kind).await
 }

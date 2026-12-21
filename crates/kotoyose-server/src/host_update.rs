@@ -335,6 +335,7 @@ impl HostUpdate {
         });
         state.wait = Some(wait.clone());
         state.phase = Phase::Waiting;
+        work.set_update_waiting(true);
         let update = self.clone();
         tokio::spawn(async move {
             update.apply(turns, work, wait).await;
@@ -363,6 +364,7 @@ impl HostUpdate {
                     || deadline.is_some_and(|until| Instant::now() >= until)
                 {
                     work.drain(true);
+                    work.set_update_waiting(false);
                     state.wait = None;
                     state.phase = Phase::Installing;
                     break;
@@ -414,7 +416,7 @@ impl HostUpdate {
     }
 
     /// 待機中の適用を取り消し、ステージ済みの状態に戻す。
-    pub fn cancel_wait(&self) -> bool {
+    pub fn cancel_wait(&self, work: &WorkGauge) -> bool {
         let mut state = self.state.lock().unwrap();
         if !state
             .wait
@@ -425,6 +427,7 @@ impl HostUpdate {
         }
         state.wait = None;
         state.phase = Phase::Ready;
+        work.set_update_waiting(false);
         true
     }
 

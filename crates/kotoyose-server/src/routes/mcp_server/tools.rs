@@ -1,5 +1,7 @@
-//! `/v1/mcp` が公開する 5 つのツール。スキーマと説明は表で持ち、入力は型付きで読む。
+//! `/v1/mcp` が公開するツール。委譲の 5 つ (承認を省く) と、バックグラウンドのコマンドの 3 つ (承認を省かない)。
+//! スキーマと説明は表で持ち、入力は型付きで読む。
 use crate::{
+    commands::tool as commands,
     delegation::{AgentCall, Caller, ToolError, Workspace},
     state::AppState,
 };
@@ -15,16 +17,22 @@ enum Tool {
     StartAgent,
     AgentStatus,
     CancelAgent,
+    StartCommand,
+    CommandStatus,
+    CancelCommand,
 }
 
 impl Tool {
-    /// `tools/list` に並べる順。
-    const ALL: [Self; 5] = [
+    /// `tools/list` に並べる順。先頭の 5 つが `DELEGATION_TOOLS`、残りが `BACKGROUND_TOOLS`。
+    const ALL: [Self; 8] = [
         Self::ListAgents,
         Self::AskAgent,
         Self::StartAgent,
         Self::AgentStatus,
         Self::CancelAgent,
+        Self::StartCommand,
+        Self::CommandStatus,
+        Self::CancelCommand,
     ];
 
     fn name(self) -> &'static str {
@@ -34,6 +42,9 @@ impl Tool {
             Self::StartAgent => "start_agent",
             Self::AgentStatus => "agent_status",
             Self::CancelAgent => "cancel_agent",
+            Self::StartCommand => "start_command",
+            Self::CommandStatus => "command_status",
+            Self::CancelCommand => "cancel_command",
         }
     }
 
@@ -50,6 +61,15 @@ impl Tool {
             }
             Self::AgentStatus => "Read the state and result of an agent started with start_agent.",
             Self::CancelAgent => "Cancel a running agent and return its final state.",
+            Self::StartCommand => {
+                "Run a shell command in the background and return a command_id at once, without waiting. Use this instead of your own run_in_background for builds, tests and other long commands: the command keeps running after your turn ends and your turn does not stay open. It runs with sh -c, with no stdin and no terminal, in the conversation's working folder (cwd, if given, must be inside it), and stdout and stderr are merged into one output. It needs the same approval as a shell command. When the command ends, its process group is stopped; a process that detaches itself is stopped only when the command runs in a sandbox, which it does unless this conversation has full access. The command is stopped when the run limit passes (timeout_minutes, 60 if unset, at most 1440), when you cancel it, or when Kotoyose restarts. Read the state and the end of the output with command_status."
+            }
+            Self::CommandStatus => {
+                "Read the state of a command started with start_command: status (running, exited, killed, timeout or lost), exit_code, the end of the output (output_tail) and its total size. Without command_id, list this conversation's commands. Commands are kept for 24 hours after they end."
+            }
+            Self::CancelCommand => {
+                "Stop a command started with start_command (its whole process group) and return its final state."
+            }
         }
     }
 
@@ -70,7 +90,38 @@ impl Tool {
                 "properties": {"task_id": {"type": "string", "description": "The task_id returned by start_agent."}},
                 "required": ["task_id"],
             }),
+            Self::StartCommand => json!({
+                "type": "object",
+                "properties": {
+                    "command": {"type": "string", "description": "The shell command line, run with sh -c."},
+                    "cwd": {"type": "string", "description": "A folder inside the working folder (relative to it, or absolute). Defaults to the working folder."},
+                    "label": {"type": "string", "description": "A short name to recognise the command by (at most 80 characters)."},
+                    "timeout_minutes": {"type": "integer", "description": "Stop the command after this many minutes. Defaults to 60; at most 1440."},
+                },
+                "required": ["command"],
+            }),
+            Self::CommandStatus => json!({
+                "type": "object",
+                "properties": {
+                    "command_id": {"type": "string", "description": "The command_id returned by start_command. Omit it to list this conversation's commands."},
+                    "tail_bytes": {"type": "integer", "description": "How much of the end of the output to return. Defaults to 8192; at most 32768."},
+                    "wait_seconds": {"type": "integer", "description": "Wait up to this many seconds for the command to end before answering. A longer value is capped at 45; if the command is still running the status is `running`."},
+                },
+            }),
+            Self::CancelCommand => json!({
+                "type": "object",
+                "properties": {"command_id": {"type": "string", "description": "The command_id returned by start_command."}},
+                "required": ["command_id"],
+            }),
         }
+    }
+
+    /// バックグラウンドのコマンドの道具か (`BACKGROUND_TOOLS`)。
+    fn is_command(self) -> bool {
+        matches!(
+            self,
+            Self::StartCommand | Self::CommandStatus | Self::CancelCommand
+        )
     }
 
     fn from_name(name: &str) -> Option<Self> {
@@ -106,10 +157,17 @@ fn agent_schema() -> Value {
     })
 }
 
-/// `tools/list` の本体。
-pub(super) fn definitions() -> Vec<Value> {
+/// `tools/list` の本体。コマンドの道具は会話 (grant) だけが使える。API キーには並べない。
+/// `start_command` は、その会話で実際に動かせるときだけ並べる (承認の方針が `execute` を断る turn、
+/// 承認を取れない driver、Child では並べない。使えない道具を見せて失敗させないため)。
+pub(super) fn definitions(caller: &Caller) -> Vec<Value> {
     Tool::ALL
         .into_iter()
+        .filter(|tool| match (caller, tool) {
+            (Caller::ApiKey { .. }, tool) => !tool.is_command(),
+            (Caller::Grant(grant), Tool::StartCommand) => crate::commands::tool::can_start(grant),
+            (Caller::Grant(_), _) => true,
+        })
         .map(|tool| {
             json!({
                 "name": tool.name(),
@@ -135,6 +193,27 @@ struct AgentArgs {
 #[derive(Deserialize)]
 struct TaskArgs {
     task_id: String,
+}
+
+#[derive(Deserialize)]
+struct StartCommandArgs {
+    #[serde(default)]
+    command: String,
+    cwd: Option<String>,
+    label: Option<String>,
+    timeout_minutes: Option<u64>,
+}
+
+#[derive(Deserialize)]
+struct CommandStatusArgs {
+    command_id: Option<String>,
+    tail_bytes: Option<usize>,
+    wait_seconds: Option<u64>,
+}
+
+#[derive(Deserialize)]
+struct CommandIdArgs {
+    command_id: String,
 }
 
 #[derive(Deserialize)]
@@ -229,6 +308,33 @@ impl ToolCall {
                     .cancel(caller, &arguments::<TaskArgs>(self.arguments)?.task_id)
                     .await
             }
+            Tool::StartCommand => {
+                let args = arguments::<StartCommandArgs>(self.arguments)?;
+                commands::start(
+                    state,
+                    caller,
+                    args.command,
+                    args.cwd,
+                    args.label,
+                    args.timeout_minutes,
+                )
+                .await
+            }
+            Tool::CommandStatus => {
+                let args = arguments::<CommandStatusArgs>(self.arguments)?;
+                commands::status(
+                    state,
+                    caller,
+                    args.command_id,
+                    args.tail_bytes,
+                    args.wait_seconds,
+                )
+                .await
+            }
+            Tool::CancelCommand => {
+                let args = arguments::<CommandIdArgs>(self.arguments)?;
+                commands::cancel(state, caller, args.command_id).await
+            }
         }
     }
 }
@@ -239,7 +345,31 @@ mod tests {
 
     #[test]
     fn every_tool_is_listed_once_with_a_schema_and_resolves_by_name() {
-        let definitions = definitions();
+        let grant = crate::delegation::Delegation::default()
+            .issue(crate::delegation::GrantSpec {
+                owner: "admin".into(),
+                policy: None,
+                parent_alias: "boss".into(),
+                parent_conversation_key: "key".into(),
+                approvals: false,
+                parent_compose: None,
+                origin: crate::routes::chat_turn::TurnOrigin::Direct,
+            })
+            .unwrap();
+        // コマンドを動かせる grant には、8 つすべてを並べる。
+        assert!(grant.allow_commands(crate::commands::CommandAccess {
+            cwd: Some("/tmp".into()),
+            place: crate::commands::Place::Local,
+            approval: kotoyose_domain::approval::TurnApproval::Policy(
+                kotoyose_domain::approval::ApprovalPolicy::preset(
+                    kotoyose_domain::approval::PresetId::Full
+                )
+            ),
+            gated: true,
+            secrets: Vec::new(),
+            approvals: None,
+        }));
+        let definitions = definitions(&Caller::Grant(grant));
         assert_eq!(definitions.len(), Tool::ALL.len());
         for tool in Tool::ALL {
             assert_eq!(Tool::from_name(tool.name()), Some(tool));
@@ -281,11 +411,22 @@ mod tests {
 #[cfg(test)]
 mod approval_free {
     use super::Tool;
+    use kotoyose_domain::delegation::{BACKGROUND_TOOLS, DELEGATION_TOOLS, background_tool_kind};
 
-    /// 承認を省く道具の一覧 (domain) と、公開する道具の名前が一致する。
+    /// 承認を省く一覧は委譲の 5 つだけ。コマンドの道具は別の一覧で、省く一覧には入らない。
     #[test]
-    fn published_tools_match_the_approval_free_list() {
+    fn published_tools_are_the_approval_free_five_plus_the_background_three() {
         let names: Vec<&str> = Tool::ALL.iter().map(|tool| tool.name()).collect();
-        assert_eq!(names, kotoyose_domain::delegation::DELEGATION_TOOLS);
+        assert_eq!(names[..DELEGATION_TOOLS.len()], DELEGATION_TOOLS);
+        assert_eq!(names[DELEGATION_TOOLS.len()..], BACKGROUND_TOOLS);
+        assert_eq!(DELEGATION_TOOLS.len(), 5);
+        for tool in BACKGROUND_TOOLS {
+            assert!(!DELEGATION_TOOLS.contains(&tool), "{tool}");
+            // 承認の種類は決まっていて (start_command = execute)、承認を省く道具の判定には使われない。
+            assert!(background_tool_kind(tool).is_some(), "{tool}");
+        }
+        for tool in DELEGATION_TOOLS {
+            assert_eq!(background_tool_kind(tool), None, "{tool}");
+        }
     }
 }

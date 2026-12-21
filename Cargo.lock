@@ -1519,6 +1519,7 @@ dependencies = [
  "kotoyose-runtime",
  "kotoyose-sources",
  "kotoyose-storage",
+ "libc",
  "mimalloc",
  "mime_guess",
  "pem",

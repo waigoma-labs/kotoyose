@@ -54,7 +54,7 @@ use std::{
 
 /// `agent_status` が子の終了を待つ上限。親の CLI が道具の応答を待つ時間より短くして、
 /// 応答の受け手がいないまま待ち続ける呼び出しを残さない。
-const STATUS_WAIT_MAX: Duration = Duration::from_secs(45);
+pub(crate) const STATUS_WAIT_MAX: Duration = Duration::from_secs(45);
 
 /// `cancel_agent` が子の終了を待つ上限。
 const CANCEL_WAIT: Duration = Duration::from_secs(10);

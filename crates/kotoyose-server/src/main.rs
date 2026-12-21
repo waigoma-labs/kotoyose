@@ -57,12 +57,21 @@ async fn main() -> anyhow::Result<()> {
     update.spawn_background_checks();
     // 待ち受け開始後に裏で取り込む。起動を待たせない。
     kotoyose_server::spawn_child_update_fetch(&state);
+    // 前の実行が残したコマンドの出力を消し、以後は定期的に古いものを消す。
+    let leftovers = state.commands.sweep_leftovers();
+    if leftovers > 0 {
+        tracing::info!(leftovers, "removed command output left by the previous run");
+    }
+    state.commands.spawn_sweeper();
     let restart = update.clone();
+    let commands = state.commands.clone();
     let shutdown = async move {
         tokio::select! {
             () = shutdown_signal() => {}
             () = restart.restart_requested() => {}
         }
+        // バックグラウンドのコマンドは再起動をまたいで生かさない。孤児を残さずに止める。
+        commands.stop_all();
     }
     .shared();
     let child = if let Ok(port) = std::env::var("KOTOYOSE_CHILD_PORT") {

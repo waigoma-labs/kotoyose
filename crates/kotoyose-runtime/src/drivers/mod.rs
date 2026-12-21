@@ -196,6 +196,100 @@ pub(crate) fn is_reserved_delegation_tool(req: &TurnRequest, server: &str, tool:
         && DELEGATION_TOOLS.contains(&tool)
 }
 
+/// server が注入した予約 MCP の、バックグラウンドのコマンドの道具か。そうなら承認の種類を返す。
+/// `start_command` は `execute` (Bash と同じ)、`command_status` / `cancel_command` は `read`。
+/// 承認を省く判定 (`is_reserved_delegation_tool`) とは別で、ここに入った道具も preset の規則に従う。
+pub(crate) fn reserved_background_kind(
+    req: &TurnRequest,
+    server: &str,
+    tool: &str,
+) -> Option<&'static str> {
+    use kotoyose_domain::delegation::{RESERVED_MCP, background_tool_kind};
+    (server == RESERVED_MCP && req.mcps.contains_key(RESERVED_MCP))
+        .then(|| background_tool_kind(tool))
+        .flatten()
+}
+
+/// 承認の表示に出す `start_command` の title の前置き。サーバーは伏せた後に、これに続く命令を
+/// `COMMAND_TITLE_MAX_CHARS` 文字へ切る (`cap_tool_event`)。
+pub const COMMAND_TITLE_PREFIX: &str = "start_command: ";
+
+/// 承認の表示に出す命令の長さの上限 (文字数)。
+pub const COMMAND_TITLE_MAX_CHARS: usize = 200;
+
+/// title に載せる命令の長さの上限 (文字数)。表示の上限より大きく取り、切るのは伏せた後にする
+/// (先に切ると切り口をまたいだ秘密値が伏せられない)。
+const COMMAND_TITLE_CARRY_CHARS: usize = 32 * 1024;
+
+/// 表示で見た目を偽れる書式文字 (Unicode の Cf と、行・段落の区切り)。双方向の制御 (U+202E など)・ゼロ幅の文字・
+/// BOM など。標準ライブラリに分類が無いので、範囲で持つ。
+fn is_format_char(c: char) -> bool {
+    matches!(c,
+        '\u{00AD}' | '\u{061C}' | '\u{180E}' | '\u{200B}'..='\u{200F}' | '\u{2028}'..='\u{202E}'
+        | '\u{2060}'..='\u{206F}' | '\u{FEFF}' | '\u{FFF9}'..='\u{FFFB}'
+        | '\u{E0001}' | '\u{E0020}'..='\u{E007F}')
+}
+
+/// 承認の title の cwd の前置き。`cap_tool_event` が、命令と cwd を別々に切るために見分ける。
+pub const COMMAND_TITLE_CWD_OPEN: &str = "  (in ";
+
+/// title に載せる cwd の長さの上限 (文字数。伏せた後に表示の上限へ切る)。
+const COMMAND_TITLE_CWD_CARRY_CHARS: usize = 4 * 1024;
+
+/// title に載せる文字列。改行は `⏎` で見せる (行が増えて、承認の表示の別の行に見せかけられないように)。
+/// ほかの制御文字 (Cc) と書式文字 (Cf) は空白にする。
+fn title_text(text: &str, max_chars: usize) -> String {
+    let mut shown = String::new();
+    let mut chars = text.trim().chars().take(max_chars).peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '\r' if chars.peek() == Some(&'\n') => {}
+            '\n' | '\r' | '\u{2028}' | '\u{2029}' => shown.push('⏎'),
+            c if c.is_control() || is_format_char(c) => shown.push(' '),
+            c => shown.push(c),
+        }
+    }
+    shown
+}
+
+/// `start_command` の承認の title。命令が分からないときは道具の名前だけ。`cwd` があれば `  (in <cwd>)` を添える
+/// (無いときは turn の作業フォルダの意味なので何も付けない)。
+pub(crate) fn command_approval_title(command: Option<&str>, cwd: Option<&str>) -> String {
+    let command = title_text(command.unwrap_or_default(), COMMAND_TITLE_CARRY_CHARS);
+    if command.trim().is_empty() {
+        return "start_command".to_owned();
+    }
+    let mut title = format!("{COMMAND_TITLE_PREFIX}{command}");
+    if let Some(cwd) = crate::approvals::explicit_cwd(cwd) {
+        let cwd = title_text(cwd, COMMAND_TITLE_CWD_CARRY_CHARS);
+        title.push_str(&format!("{COMMAND_TITLE_CWD_OPEN}{cwd})"));
+    }
+    title
+}
+
+/// `start_command` の承認。許可したら、サーバーが起動の前に照合する札 (`TurnApprovals`) を残す。
+/// 札は命令と cwd の hash を持つので、承認したものと違うコマンド・cwd は動かない。
+///
+/// 確認に進みうる方針 (`execute_may_ask`。provider の自動モードも含む) でコマンドが見えないとき (`command` が `None`) は、
+/// 確認しても何を許すのか利用者に示せないので許可しない。
+pub(crate) async fn command_permission(
+    req: &TurnRequest,
+    tx: &mpsc::Sender<TurnEvent>,
+    id: &str,
+    command: Option<&str>,
+    cwd: Option<&str>,
+) -> Result<bool, RuntimeError> {
+    if command.is_none() && req.approval.execute_may_ask() {
+        return Ok(false);
+    }
+    let title = command_approval_title(command, cwd);
+    let allowed = permission(req, tx, id, &title, "execute").await?;
+    if allowed && let (Some(command), Some(approvals)) = (command, &req.approvals) {
+        approvals.record_command(id, command, cwd);
+    }
+    Ok(allowed)
+}
+
 /// Claude のツール名 `mcp__<server>__<tool>` を分解する。
 fn claude_mcp_tool(name: &str) -> Option<(&str, &str)> {
     name.strip_prefix("mcp__")?.split_once("__")
@@ -357,6 +451,14 @@ fn cap_tool_string(text: &mut String) -> bool {
 /// 警告の `message` の長さの上限 (文字数)。Child など外から届く文を、配信と保存の前に収める。
 pub const WARNING_MESSAGE_MAX_CHARS: usize = 2000;
 
+/// title の 1 部分を表示の上限へ切る。切ったことが分かるよう、全体の長さを添える。
+fn cap_title_part(text: &str) -> String {
+    match text.char_indices().nth(COMMAND_TITLE_MAX_CHARS) {
+        Some((end, _)) => format!("{}… ({} chars)", &text[..end], text.chars().count()),
+        None => text.to_owned(),
+    }
+}
+
 /// ツール詳細・警告・断った道具の一覧を配信上限に収める。
 pub fn cap_tool_event(event: &mut TurnEvent) {
     match event {
@@ -369,6 +471,23 @@ pub fn cap_tool_event(event: &mut TurnEvent) {
         TurnEvent::Error { code, message, .. } if code == "tool_refused" => {
             if let Some((end, _)) = message.char_indices().nth(WARNING_MESSAGE_MAX_CHARS) {
                 message.truncate(end);
+            }
+        }
+        // `start_command` の承認の title は、伏せた後に命令と cwd を別々に表示の上限へ切る
+        // (長い命令で、後ろの cwd が見えなくならないようにする)。
+        TurnEvent::PermissionRequest { title, .. } => {
+            if let Some(rest) = title.strip_prefix(COMMAND_TITLE_PREFIX) {
+                let (command, cwd) = match rest.rsplit_once(COMMAND_TITLE_CWD_OPEN) {
+                    Some((command, cwd)) if cwd.ends_with(')') => {
+                        (command, Some(&cwd[..cwd.len() - 1]))
+                    }
+                    _ => (rest, None),
+                };
+                let mut capped = format!("{COMMAND_TITLE_PREFIX}{}", cap_title_part(command));
+                if let Some(cwd) = cwd {
+                    capped.push_str(&format!("{COMMAND_TITLE_CWD_OPEN}{})", cap_title_part(cwd)));
+                }
+                *title = capped;
             }
         }
         TurnEvent::ToolCall { input, .. } => *input = input.take().map(cap_tool_input),

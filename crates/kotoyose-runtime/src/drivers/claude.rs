@@ -1,7 +1,7 @@
 use super::{
-    PromptImage, PromptInput, cap_tool_input, cap_tool_output, claude_mcp_tool,
-    is_reserved_delegation_tool, mounts, permission, prompt_input, text, tool_kind,
-    transport::JsonProcess, usage,
+    PromptImage, PromptInput, cap_tool_input, cap_tool_output, claude_mcp_tool, command_permission,
+    is_reserved_delegation_tool, mounts, permission, prompt_input, reserved_background_kind, text,
+    tool_kind, transport::JsonProcess, usage,
 };
 use crate::{AgentDriver, RuntimeError, TurnRequest, TurnStream, isolation};
 use async_trait::async_trait;
@@ -359,7 +359,7 @@ async fn converse(
                 }
                 let allowed = if r["subtype"] == "can_use_tool" {
                     let name = text(r, "tool_name");
-                    claude_permission(req, tx, &text(r, "tool_use_id"), &name).await?
+                    claude_permission(req, tx, &text(r, "tool_use_id"), &name, &r["input"]).await?
                 } else {
                     false
                 };
@@ -726,17 +726,33 @@ fn edit_diff(path: &str, input: &Value) -> Option<FileDiff> {
     })
 }
 
-/// 予約 MCP のツールは preset を見ずに許可し、それ以外は共通の判定に任せる。
+/// 予約 MCP の委譲の道具は preset を見ずに許可する。バックグラウンドのコマンドの道具は、承認の種類を
+/// 読み替えて (`start_command` = `execute`、status / cancel = `read`) 共通の判定に任せる。
+/// それ以外も共通の判定に任せる。`input` は承認の表示にコマンドを載せるために使う。
 pub(super) async fn claude_permission(
     req: &TurnRequest,
     tx: &tokio::sync::mpsc::Sender<TurnEvent>,
     id: &str,
     name: &str,
+    input: &Value,
 ) -> Result<bool, RuntimeError> {
-    if claude_mcp_tool(name)
-        .is_some_and(|(server, tool)| is_reserved_delegation_tool(req, server, tool))
-    {
-        return Ok(true);
+    if let Some((server, tool)) = claude_mcp_tool(name) {
+        if is_reserved_delegation_tool(req, server, tool) {
+            return Ok(true);
+        }
+        if let Some(kind) = reserved_background_kind(req, server, tool) {
+            if tool == "start_command" {
+                return command_permission(
+                    req,
+                    tx,
+                    id,
+                    input["command"].as_str(),
+                    input["cwd"].as_str(),
+                )
+                .await;
+            }
+            return permission(req, tx, id, name, kind).await;
+        }
     }
     permission(req, tx, id, name, tool_kind(name)).await
 }

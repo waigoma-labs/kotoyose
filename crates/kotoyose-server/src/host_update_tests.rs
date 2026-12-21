@@ -247,7 +247,7 @@ mod apply {
                 .start_apply(turns.clone(), work.clone(), true)
                 .unwrap();
             assert!(work.enter().is_err());
-            assert!(!update.cancel_wait());
+            assert!(!update.cancel_wait(&work));
             assert!(update.start_apply(turns, work.clone(), true).is_err());
             let view = update.view(2).await;
             assert_eq!(view["phase"], "waiting");
@@ -268,14 +268,20 @@ mod apply {
     async fn cancel_wait_returns_to_ready() {
         let (_temp, update, turns, work) = ready(false);
         let attached = work.enter().unwrap();
+        assert!(!work.update_waiting());
         update
             .start_apply(turns.clone(), work.clone(), false)
             .unwrap();
-        assert!(update.cancel_wait());
+        // 待っている間は、新しい長い作業 (バックグラウンドのコマンド) を始めさせない印が立つ。
+        assert!(work.update_waiting());
+        assert!(update.cancel_wait(&work));
+        assert!(!work.update_waiting());
         phase(&update, "ready").await;
-        update.start_apply(turns, work, false).unwrap();
+        update.start_apply(turns, work.clone(), false).unwrap();
+        assert!(work.update_waiting());
         drop(attached);
         phase(&update, "installed").await;
+        assert!(!work.update_waiting());
     }
 
     #[tokio::test]
