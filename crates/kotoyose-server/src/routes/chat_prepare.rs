@@ -239,32 +239,6 @@ pub(super) async fn prepare_candidate(
     let turn_timeout_setting = config
         .turn_timeout_seconds()
         .map_err(|error| AppError::new(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?;
-    let approvals = (!gated && flag(headers, "x-kotoyose-approvals")).then(|| {
-        let turn = TurnApprovals::with_timeout(
-            state.approvals.clone(),
-            owner.to_owned(),
-            std::time::Duration::from_secs(approval_timeout),
-        );
-        // 保存済みのセッション許可は分類方式の turn だけが受け取る。
-        // 旧 alias は従来の種別単位の判定で、許可が上書きなしに承認を省く経路を作らない。
-        let turn = match approval {
-            TurnApproval::Legacy { .. } => turn.without_session_grants(),
-            TurnApproval::Policy(_) => turn.with_grants(session_grants.clone()),
-        };
-        // 委譲の子の turn にだけ、承認の助言者を付ける (利用者が直接動かす会話には付けない)。
-        let turn = match execution.origin.delegated_from() {
-            Some(from) => {
-                crate::delegation::advisory::attach(state, from, &approval, on_child, turn)
-            }
-            None => turn,
-        };
-        // 非ストリーミングの turn は回答を受け取れないため、質問は即座に断る。
-        Arc::new(if body.stream {
-            turn
-        } else {
-            turn.without_questions()
-        })
-    });
     if matches!(delivery, Delivery::Attached) && !body.stream && approval.has_ask() {
         return Err(AppError::new(
             StatusCode::BAD_REQUEST,
@@ -313,6 +287,43 @@ pub(super) async fn prepare_candidate(
         key,
     )
     .await?;
+    // 助言者の伏せに、子の接続の秘密 (鍵など) を使うので、`execution_secrets` の後で作る。
+    let approvals = (!gated && flag(headers, "x-kotoyose-approvals")).then(|| {
+        let turn = TurnApprovals::with_timeout(
+            state.approvals.clone(),
+            owner.to_owned(),
+            std::time::Duration::from_secs(approval_timeout),
+        );
+        // 保存済みのセッション許可は分類方式の turn だけが受け取る。
+        // 旧 alias は従来の種別単位の判定で、許可が上書きなしに承認を省く経路を作らない。
+        let turn = match approval {
+            TurnApproval::Legacy { .. } => turn.without_session_grants(),
+            TurnApproval::Policy(_) => turn.with_grants(session_grants.clone()),
+        };
+        // 委譲の子の turn にだけ、承認の助言者を付ける (利用者が直接動かす会話には付けない)。
+        let turn = match execution.origin.delegated_from() {
+            Some(from) => crate::delegation::advisory::attach(
+                state,
+                config,
+                from,
+                &approval,
+                on_child,
+                crate::delegation::advisory::ChildTurn {
+                    source_policy: connection.data_policy,
+                    conversation_key: conversation,
+                    secrets: &output_secrets,
+                },
+                turn,
+            ),
+            None => turn,
+        };
+        // 非ストリーミングの turn は回答を受け取れないため、質問は即座に断る。
+        Arc::new(if body.stream {
+            turn
+        } else {
+            turn.without_questions()
+        })
+    });
     // bridge の接続は鍵を持たず、turn ごとのトークンで Host の変換口へ入る。
     let mut bridge_lease = None;
     if !on_child

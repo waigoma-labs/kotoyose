@@ -54,6 +54,12 @@ pub use session_auto_titles::{AutoTitle, AutoTitleStatus};
 #[path = "background_commands.rs"]
 mod background_commands;
 pub use background_commands::{BackgroundCommand, TAIL_STORED_MAX_BYTES};
+#[path = "approval_decisions.rs"]
+mod approval_decisions;
+pub use approval_decisions::{
+    ApprovalDecision, DECISION_LIST_MAX, DECISION_MAX_ROWS, DECISION_RETENTION_DAYS,
+    DECISION_TEXT_MAX_CHARS, DecisionFilter,
+};
 #[path = "session_delete.rs"]
 mod session_delete;
 #[path = "session_queue.rs"]
@@ -247,6 +253,9 @@ struct Memory {
     next_queue_id: i64,
     /// バックグラウンドのコマンド (PostgreSQL の `background_commands`)。
     commands: BTreeMap<String, BackgroundCommand>,
+    /// 委譲の子の承認の判断の記録 (PostgreSQL の `approval_decisions`)。id の昇順 = 古い順。
+    decisions: BTreeMap<i64, ApprovalDecision>,
+    next_decision_id: i64,
     sessions: BTreeMap<String, SessionRecord>,
     events: BTreeMap<(i64, i32), InteractionEventRow>,
     next_id: i64,

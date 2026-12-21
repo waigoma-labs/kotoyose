@@ -322,3 +322,33 @@ CREATE INDEX IF NOT EXISTS background_commands_conversation
     ON kotoyose.background_commands (conversation_key, started_at);
 CREATE INDEX IF NOT EXISTS background_commands_running
     ON kotoyose.background_commands (status) WHERE status = 'running';
+
+-- 委譲の子の承認の判断の記録 (規則・判断役・親・利用者のどの段が何を決めたか)。tool_title と reason は伏せ済みの
+-- 200 文字までの文字列。judge_decision は判断役が答えた元の結果 (decision は上限などで直した後)。保持は 30 日・10,000 行で、
+-- 書き込みのたびに古い順に消す (id の昇順 = 古い順)。
+CREATE TABLE IF NOT EXISTS kotoyose.approval_decisions (
+    id bigserial PRIMARY KEY,
+    at timestamptz NOT NULL,
+    conversation_key text NOT NULL,
+    parent_conversation_key text,
+    task_id text,
+    tool_title text NOT NULL,
+    kind text NOT NULL,
+    class text NOT NULL,
+    stage text NOT NULL,
+    decision text NOT NULL,
+    judge_decision text,
+    reason text NOT NULL,
+    connection text,
+    model text,
+    latency_ms bigint
+);
+ALTER TABLE kotoyose.approval_decisions ADD COLUMN IF NOT EXISTS judge_decision text;
+CREATE INDEX IF NOT EXISTS approval_decisions_conversation
+    ON kotoyose.approval_decisions (conversation_key, id);
+CREATE INDEX IF NOT EXISTS approval_decisions_parent
+    ON kotoyose.approval_decisions (parent_conversation_key, id);
+CREATE INDEX IF NOT EXISTS approval_decisions_task
+    ON kotoyose.approval_decisions (task_id, id);
+CREATE INDEX IF NOT EXISTS approval_decisions_at
+    ON kotoyose.approval_decisions (at);

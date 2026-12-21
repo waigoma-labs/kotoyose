@@ -11,6 +11,7 @@
 //! 同時数の permit は呼び出し側が `Limits::try_acquire_slot` で取って渡す。時間あたりの予算は、
 //! モデルを呼ぶ直前 (最初の呼び出し・やり直し・次の候補) に 1 件ずつ消費する。
 pub(crate) mod limits;
+pub(crate) mod text;
 
 #[cfg(test)]
 mod tests;

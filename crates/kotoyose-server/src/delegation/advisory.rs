@@ -6,22 +6,63 @@
 //! - 分類方式 (`TurnApproval::Policy`) の turn。旧 alias (`Legacy`) には付けない。
 //! - 起動時に team limit を確かめた子 (`DelegatedFrom.advice`。compose の子)。取れなければ付けない。
 //!
-//! 判断役 (`judge`) は T-3e-2 でここに差す。今は助言者が無いので何も付けず、子の承認は今までどおり利用者へ届く。
-use crate::{routes::chat_turn::DelegatedFrom, state::AppState};
-use kotoyose_domain::approval::{ApprovalPolicy, TurnApproval};
+//! 付ける助言者は判断役 (`judge`)。設定 `settings.approval_judge` が有効 (`enabled` かつ候補あり) のときだけ付く。
+//! 候補が空・無効なら何も付けず、子の承認は今までどおり利用者へ届く。
+use crate::{
+    delegation::judge::{ChildIds, Judge},
+    routes::chat_turn::DelegatedFrom,
+    state::AppState,
+};
+use kotoyose_domain::{
+    ConfigV2, DataPolicy,
+    approval::{ApprovalPolicy, TurnApproval},
+};
 use kotoyose_runtime::{Advisory, ApprovalAdvisor, TurnApprovals};
 use std::sync::Arc;
 
+/// 子の turn の、助言者を作る材料。
+pub(crate) struct ChildTurn<'a> {
+    /// 子の turn を動かす接続の `data_policy`。判断役へ送る内容はこれより学習されうる接続へ出さない。
+    pub source_policy: DataPolicy,
+    /// 子の会話キー (記録に残す)。
+    pub conversation_key: &'a str,
+    /// 子の接続の鍵など (`output_secrets`)。判断役の入力と記録の伏せに足す。
+    pub secrets: &'a [String],
+}
+
 /// 委譲の子の turn の `TurnApprovals` に助言者を付けて返す (付ける条件は上の文書)。
+/// `config` はこの turn が始まった時点の設定の写し (判断役の候補と上限を読む)。
 pub(crate) fn attach(
-    _state: &AppState,
+    state: &Arc<AppState>,
+    config: &ConfigV2,
     from: &DelegatedFrom,
     approval: &TurnApproval,
     on_child: bool,
+    child: ChildTurn<'_>,
     turn: TurnApprovals,
 ) -> TurnApprovals {
-    // T-3e-2: 判断役の助言者を返す。
-    let advisor: Option<Arc<dyn ApprovalAdvisor>> = None;
+    let advisor: Option<Arc<dyn ApprovalAdvisor>> =
+        if on_child || !matches!(approval, TurnApproval::Policy(_)) || from.advice.is_none() {
+            None
+        } else {
+            config
+                .approval_judge()
+                .ok()
+                .and_then(|settings| {
+                    Judge::new(
+                        state,
+                        &settings,
+                        child.source_policy,
+                        &ChildIds {
+                            conversation_key: child.conversation_key,
+                            parent_conversation_key: &from.parent_conversation_key,
+                            task_id: &from.task_id,
+                            secrets: child.secrets,
+                        },
+                    )
+                })
+                .map(|judge| Arc::new(judge) as Arc<dyn ApprovalAdvisor>)
+        };
     attach_with(advisor, from, approval, on_child, turn)
 }
 

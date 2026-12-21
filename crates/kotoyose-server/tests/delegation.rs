@@ -99,6 +99,30 @@ impl AgentDriver for Script {
                 }
                 yield TurnEvent::TextDelta { text: "secret child text".into(), block: None };
                 yield done();
+            } else if let Some(kind) = task.strip_prefix("advise:").or(task.strip_prefix("advise-secret:")) {
+                // 承認の助言者へ聞く (runtime の `Ask` の枝と同じ入口)。付いていなければ None。
+                // `advise-secret:` は入力に秘密の形を含める (伏せで入力が変わるので、allow は採られない)。
+                let approvals = approvals.expect("approvals are on");
+                let mut input = json!({"command": "ls /tmp"});
+                if task.starts_with("advise-secret:") {
+                    input["note"] = json!("key sk-ant-api03-ABCDEFGHIJKLMNOP");
+                }
+                let outcome = approvals
+                    .advise(
+                        "call-1",
+                        "Bash: ls /tmp",
+                        kind,
+                        kotoyose_domain::approval::ApprovalPolicy::preset(
+                            kotoyose_domain::approval::PresetId::AskAll,
+                        ),
+                        kotoyose_runtime::advisor::ToolInput::new(Some(&input)),
+                    )
+                    .await;
+                yield TurnEvent::TextDelta {
+                    text: format!("advised:{:?}", outcome.map(|outcome| outcome.decision)),
+                    block: None,
+                };
+                yield done();
             } else if matches!(task.as_str(), "approve" | "approve-later") {
                 if task == "approve-later" {
                     yield TurnEvent::TextDelta { text: "working ".repeat(128), block: None };
@@ -173,6 +197,15 @@ fn harness_with(edit: impl FnOnce(&str) -> String) -> Harness {
 }
 
 fn harness_with_auth(edit: impl FnOnce(&str) -> String, token: Option<String>) -> Harness {
+    harness_full(edit, token, Vec::new())
+}
+
+/// `harness_with_auth` に、別の接続の driver (承認の判断役など) を足せる版。
+fn harness_full(
+    edit: impl FnOnce(&str) -> String,
+    token: Option<String>,
+    extra: Vec<(String, Arc<dyn AgentDriver>)>,
+) -> Harness {
     let root = tempfile::tempdir().unwrap();
     for dir in ["a", "b"] {
         std::fs::create_dir(root.path().join(dir)).unwrap();
@@ -180,8 +213,9 @@ fn harness_with_auth(edit: impl FnOnce(&str) -> String, token: Option<String>) -
     let yaml = edit(YAML).replace("ROOT", root.path().to_str().unwrap());
     let config = ConfigV2::from_yaml_str(&yaml).unwrap();
     let script = Arc::new(Script::default());
-    let drivers: HashMap<String, Arc<dyn AgentDriver>> =
+    let mut drivers: HashMap<String, Arc<dyn AgentDriver>> =
         HashMap::from([("local".into(), script.clone() as Arc<dyn AgentDriver>)]);
+    drivers.extend(extra);
     // バックグラウンドのコマンドの出力も一時フォルダへ置く (既定は、動いている Host と共有する本物の置き場)。
     let commands = tempfile::tempdir().unwrap();
     let state = AppState::with_commands_dir(
@@ -1432,3 +1466,240 @@ mod chat_agents;
 
 #[path = "delegation_wake/commands.rs"]
 mod wake_commands;
+
+/// 承認の判断役の接続 (`judge`) の偽の driver。決めた答えを順に返し、受けた要求を残す。
+#[derive(Default)]
+struct JudgeScript {
+    answers: Mutex<std::collections::VecDeque<&'static str>>,
+    seen: Mutex<Vec<TurnRequest>>,
+}
+
+#[async_trait]
+impl AgentDriver for JudgeScript {
+    async fn run_turn(&self, request: TurnRequest) -> Result<TurnStream, RuntimeError> {
+        self.seen.lock().unwrap().push(request);
+        let answer = self
+            .answers
+            .lock()
+            .unwrap()
+            .pop_front()
+            .expect("an answer for the judge");
+        Ok(Box::pin(futures_util::stream::iter(vec![
+            TurnEvent::TextDelta {
+                text: answer.into(),
+                block: None,
+            },
+            done(),
+        ])))
+    }
+}
+
+/// 判断役の設定と接続を足した harness。`answers` は判断役の答え。
+fn judge_harness(answers: &[&'static str]) -> (Harness, Arc<JudgeScript>) {
+    let judge = Arc::new(JudgeScript {
+        answers: Mutex::new(answers.iter().copied().collect()),
+        ..JudgeScript::default()
+    });
+    let h = harness_full(
+        |yaml| {
+            yaml.replace(
+                "connections:\n",
+                "connections:\n  zjudge: {driver: openai, data_policy: no_training, auth: {kind: local_llm, base_url: 'http://localhost:9'}}\n",
+            ) + "settings:\n  approval_judge:\n    candidates:\n      - {connection: zjudge, model: jm}\n"
+        },
+        None,
+        vec![("zjudge".into(), judge.clone() as Arc<dyn AgentDriver>)],
+    );
+    (h, judge)
+}
+
+async fn decisions_of(
+    h: &Harness,
+    parent: &str,
+    count: usize,
+) -> Vec<kotoyose_storage::ApprovalDecision> {
+    for _ in 0..300 {
+        let rows = h
+            .state
+            .sessions
+            .list_approval_decisions(&kotoyose_storage::DecisionFilter {
+                conversation: Some(parent.into()),
+                task: None,
+                limit: 50,
+            })
+            .await
+            .unwrap();
+        if rows.len() >= count {
+            return rows;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("the approval decisions were not recorded");
+}
+
+/// compose の子には判断役が付き、team limit の範囲でだけ許す。答えと理由は記録に伏せて残る。
+#[tokio::test]
+async fn a_composed_child_gets_the_judge_and_its_decisions_are_recorded() {
+    let (h, judge) = judge_harness(&[
+        r#"{"decision":"allow","reason":"just edits a file"}"#,
+        r#"{"decision":"deny","reason":"deletes data"}"#,
+        r#"{"decision":"allow","reason":"read only"}"#,
+        r#"{"decision":"allow","reason":"lists a folder"}"#,
+    ]);
+    let parent = h.parent("judge-parent", true);
+    let caller = parent.caller();
+    let (hr, caller_ref) = (&h, &caller);
+    let ask = |task: &'static str| {
+        let (h, caller) = (hr, caller_ref);
+        let call = AgentCall {
+            target: compose(Some("coding"), None),
+            ..named("", task)
+        };
+        async move {
+            h.ask(caller, call).await.unwrap()["text"]
+                .as_str()
+                .unwrap()
+                .to_owned()
+        }
+    };
+    // edit: team limit (edit-auto-ask) の edit は Allow → 判断役の allow が採られる。
+    let allowed = ask("advise:edit").await;
+    assert!(
+        allowed.contains("Allow(\"just edits a file\")"),
+        "{allowed}"
+    );
+    // execute: team limit は Ask なので、deny はそのまま採られる。
+    let denied = ask("advise:execute").await;
+    assert!(denied.contains("Deny(\"deletes data\")"), "{denied}");
+    // 入力に秘密の形があると、伏せで入力が変わるので、allow は採られない。
+    let redacted = ask("advise-secret:execute").await;
+    assert!(redacted.contains("Pass"), "{redacted}");
+    // allow は team limit が Ask の分類では採られない (runtime が Pass に落とす)。
+    let downgraded = ask("advise:execute").await;
+    assert!(downgraded.contains("Pass"), "{downgraded}");
+    assert_eq!(judge.seen.lock().unwrap().len(), 4);
+
+    // 判断役へ送った内容: 道具の入力と子の依頼は input に入り、system は固定文、秘密の形は無い。
+    let first = judge.seen.lock().unwrap()[0].clone();
+    let system = first.system_prompt.clone().unwrap();
+    assert!(!system.contains("ls /tmp") && !system.contains("advise:edit"));
+    let message = task_of(&first);
+    assert!(
+        message.contains("ls /tmp") && message.contains("advise:edit"),
+        "{message}"
+    );
+    assert!(message.contains("input_redacted: false"), "{message}");
+    let secret_message = task_of(&judge.seen.lock().unwrap()[2]);
+    assert!(
+        !secret_message.contains("sk-ant-api03-ABCDEFGHIJKLMNOP"),
+        "{secret_message}"
+    );
+    assert!(
+        secret_message.contains("input_redacted: true"),
+        "{secret_message}"
+    );
+
+    let rows = decisions_of(&h, "judge-parent", 4).await;
+    assert_eq!(rows.len(), 4);
+    let summary: Vec<_> = rows
+        .iter()
+        .rev()
+        .map(|row| {
+            (
+                row.stage.as_str(),
+                row.decision.as_str(),
+                row.judge_decision.as_deref(),
+                row.class.as_str(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        summary,
+        [
+            ("judge", "allow", Some("allow"), "edit"),
+            ("judge", "deny", Some("deny"), "execute"),
+            ("judge", "pass", Some("allow"), "execute"),
+            ("judge", "pass", Some("allow"), "execute"),
+        ]
+    );
+    for row in &rows {
+        assert_eq!(row.parent_conversation_key.as_deref(), Some("judge-parent"));
+        assert!(row.task_id.is_some() && row.conversation_key != "judge-parent");
+        assert_eq!(row.connection.as_deref(), Some("zjudge"));
+        assert_eq!(row.model.as_deref(), Some("jm"));
+        assert!(row.latency_ms.is_some());
+    }
+    assert!(
+        rows[0].reason.contains("allow not applied"),
+        "{}",
+        rows[0].reason
+    );
+    assert!(
+        rows[1].reason.contains("allow ignored"),
+        "{}",
+        rows[1].reason
+    );
+}
+
+/// 名前付きの委譲先 (team limit を確かめていない子) と、設定の無い状態では、判断役は付かない。
+#[tokio::test]
+async fn named_children_and_a_missing_setting_get_no_judge() {
+    let (h, judge) = judge_harness(&[]);
+    let parent = h.parent("named-parent", true);
+    // 名前付き (worker は旧 alias の surface 指定) には付かない。
+    let named_child = h
+        .ask(&parent.caller(), named("worker", "advise:edit"))
+        .await
+        .unwrap();
+    assert!(
+        named_child["text"]
+            .as_str()
+            .unwrap()
+            .contains("advised:None"),
+        "{named_child}"
+    );
+    assert!(judge.seen.lock().unwrap().is_empty());
+
+    // 設定の無い harness の compose の子にも付かない。
+    let plain = harness();
+    let parent = plain.parent("plain-parent", true);
+    let call = AgentCall {
+        target: compose(Some("coding"), None),
+        ..named("", "advise:edit")
+    };
+    let result = plain.ask(&parent.caller(), call).await.unwrap();
+    assert!(
+        result["text"].as_str().unwrap().contains("advised:None"),
+        "{result}"
+    );
+    assert!(
+        plain
+            .state
+            .sessions
+            .list_approval_decisions(&Default::default())
+            .await
+            .unwrap()
+            .is_empty()
+    );
+}
+
+/// 候補が空・無効のときも付かない (候補が空なら無効 = e1)。
+#[tokio::test]
+async fn a_disabled_or_empty_judge_is_not_attached() {
+    for settings in [
+        "settings:\n  approval_judge:\n    enabled: false\n    candidates:\n      - {connection: local, model: m}\n",
+        "settings:\n  approval_judge:\n    candidates: []\n",
+    ] {
+        let h = harness_with(|yaml| format!("{yaml}{settings}"));
+        let parent = h.parent("off-parent", true);
+        let call = AgentCall {
+            target: compose(Some("coding"), None),
+            ..named("", "advise:edit")
+        };
+        let result = h.ask(&parent.caller(), call).await.unwrap();
+        assert!(
+            result["text"].as_str().unwrap().contains("advised:None"),
+            "{result}"
+        );
+    }
+}
