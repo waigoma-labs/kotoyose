@@ -23,6 +23,54 @@ pub(crate) fn candidates(
     }
 }
 
+/// 候補 (alias 名) のどれもが、実行する接続のデータポリシーで workspace・道具の中身を渡せるか。
+/// combo の候補は展開した実行先 (`ComboRun::targets`) の接続、それ以外は alias の接続。接続を引けない候補があれば偽。
+/// 実行する turn (通知へ道具の中身を載せるか) と、起こす前の見積もり (`turn_allows_capabilities`) が共有する。
+pub(crate) fn candidates_allow_capabilities<'a>(
+    config: &kotoyose_domain::ConfigV2,
+    names: impl IntoIterator<Item = &'a str>,
+    combo: Option<&super::chat_combo::ComboRun>,
+) -> bool {
+    names.into_iter().all(|name| {
+        let connection = combo
+            .and_then(|run| run.targets.get(name))
+            .map(|target| &target.connection)
+            .or_else(|| config.aliases.get(name).map(|alias| &alias.connection));
+        connection
+            .and_then(|connection| config.connections.get(connection))
+            .is_some_and(|connection| connection.data_policy.allows_capabilities())
+    })
+}
+
+/// 親の turn が (保存した設定から) 次に使う接続の候補が、どれも道具の中身を渡せるか。通常の turn と同じ解決
+/// (selection の一時 alias・compose・単独の alias・combo の展開) で候補を求める。解決できない・候補が無いときは偽。
+/// 起床の設定 (`TurnSettings`) から使う。
+pub(crate) fn turn_allows_capabilities(
+    config: &kotoyose_domain::ConfigV2,
+    model: &str,
+    reasoning_effort: Option<&str>,
+    selection: Option<&kotoyose_protocol::TurnSelection>,
+) -> bool {
+    let mut config = config.clone();
+    let mut model = model.to_owned();
+    if let Some(selection) = selection {
+        match super::chat_selection::resolve(&mut config, &model, reasoning_effort, selection) {
+            Ok((name, _)) => model = name,
+            Err(_) => return false,
+        }
+    }
+    let (names, combo) = match super::chat_combo::expand(&mut config, &model) {
+        Ok(Some(run)) => (run.names(), Some(run)),
+        Ok(None) => match candidates(&config, &model) {
+            Ok(names) => (names, None),
+            Err(_) => return false,
+        },
+        Err(_) => return false,
+    };
+    !names.is_empty()
+        && candidates_allow_capabilities(&config, names.iter().map(String::as_str), combo.as_ref())
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Selection {
     Alias,

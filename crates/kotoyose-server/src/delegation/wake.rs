@@ -57,14 +57,20 @@ pub(crate) fn effective_auto_wake(config: &Config, settings: &TurnSettings) -> u
     config.effective_auto_wake(settings.toolset(config), settings.alias(config))
 }
 
-/// 親の turn の接続が、道具の中身 (承認の求めの名前・入力・判断役の答え) を受け取れるか。受け取る turn が決める
-/// `command_output` と同じ判定 (接続の `data_policy.allows_capabilities()`) を、起こす前に見積もる。
-/// alias を引けない (combo など) ときは、確かめられないので偽にする。
+/// 親の turn の接続が、道具の中身 (承認の求めの名前・入力・判断役の答え) を受け取れるか。起こす前に、次の起床 turn が
+/// 受け取る判定 (`command_output_allowed`) を見積もる。通常の turn と同じ解決 (selection・compose・単独の alias・
+/// combo の全候補) で接続を求め、どれも `data_policy.allows_capabilities()` のときだけ真。解決できないときは偽。
 pub(crate) fn parent_details_allowed(config: &Config, settings: &TurnSettings) -> bool {
-    settings
-        .alias(config)
-        .and_then(|alias| config.connections.get(&alias.connection))
-        .is_some_and(|connection| connection.data_policy.allows_capabilities())
+    let selection = settings
+        .selection
+        .as_ref()
+        .and_then(|value| serde_json::from_value(value.clone()).ok());
+    crate::routes::chat_candidates::turn_allows_capabilities(
+        config,
+        &settings.model,
+        settings.reasoning_effort.as_deref(),
+        selection.as_ref(),
+    )
 }
 
 /// 選択した place または alias の実行先から Child 名を返す。
@@ -425,27 +431,101 @@ mod tests {
         );
     }
 
-    /// 承認の求めの道具の中身を、親の接続が受け取れるか。受け取る turn の判定 (`data_policy.allows_capabilities()`)
-    /// と同じで、alias を引けないときは確かめられないので偽。
+    const YAML: &str = "version: 2
+connections:
+  local: {driver: openai, data_policy: POLICY, auth: {kind: local_llm, base_url: 'http://localhost:9'}}
+MORE
+models:
+  openai/m-fast: {cost: low}
+places:
+  host: {on: host, cwd: /tmp, roots: [/tmp]}
+toolsets:
+  coding: {approval: edit-auto-ask}
+aliases:
+  flat: {connection: local, model: m}
+  composed: {compose: {model: openai/m-fast, toolset: coding, place: host}}
+pools:
+  clean: {candidates: [{model: openai/m-fast}]}
+POOLS
+";
+
+    /// 接続 `local` のデータポリシーだけを選べる設定。
+    fn config(local: &str) -> ConfigV2 {
+        ConfigV2::from_yaml_str(
+            &YAML
+                .replace("POLICY", local)
+                .replace("MORE\n", "")
+                .replace("POOLS\n", ""),
+        )
+        .unwrap_or_else(|error| panic!("{error}"))
+    }
+
+    /// 学習されうる接続 `other` を足し、`mixed` の combo (候補に `other` を含む) を持つ設定。
+    fn mixed_config() -> ConfigV2 {
+        ConfigV2::from_yaml_str(
+            &YAML
+                .replace("POLICY", "no_training")
+                .replace(
+                    "MORE\n",
+                    "  other: {driver: openai, data_policy: training_allowed, auth: {kind: local_llm, base_url: 'http://localhost:9'}}\n",
+                )
+                .replace(
+                    "POOLS\n",
+                    "  mixed: {candidates: [{model: openai/m-fast, connection: local}, {model: openai/m-fast, connection: other}]}\n  safe: {candidates: [{model: openai/m-fast, connection: local}]}\n",
+                ),
+        )
+        .unwrap_or_else(|error| panic!("{error}"))
+    }
+
+    fn parent(model: &str, selection: Option<Value>) -> TurnSettings {
+        TurnSettings {
+            model: model.into(),
+            selection,
+            ..settings()
+        }
+    }
+
+    /// 承認の求めの道具の中身を、親の接続が受け取れるか。通常の turn と同じ解決 (単独の alias・compose・直接選んだ
+    /// モデル・combo の全候補) で見て、どの候補も `allows_capabilities()` のときだけ真。解決できないときは偽。
     #[test]
-    fn the_parent_details_follow_the_data_policy_of_the_parents_connection() {
-        let config = |policy: &str| {
-            ConfigV2::from_yaml_str(&format!(
-                "version: 2\nconnections:\n  local: {{driver: openai, data_policy: {policy}, auth: {{kind: local_llm, base_url: 'http://localhost:9'}}}}\naliases:\n  boss: {{connection: local, model: m}}\n"
-            ))
-            .unwrap()
-        };
-        let settings = settings();
-        assert!(parent_details_allowed(&config("no_training"), &settings));
+    fn the_parent_details_follow_the_connections_the_parent_turn_really_uses() {
+        let chosen =
+            |model: &str| Some(json!({"model": model, "toolset": "coding", "place": "host"}));
+        let safe = config("no_training");
+        let open = config("training_allowed");
+        for (label, settings) in [
+            ("a flat alias", parent("flat", None)),
+            ("a compose alias", parent("composed", None)),
+            (
+                "a model chosen in the Console",
+                parent("adhoc", chosen("openai/m-fast")),
+            ),
+            (
+                "a combo chosen in the Console",
+                parent("adhoc", chosen("clean")),
+            ),
+        ] {
+            assert!(parent_details_allowed(&safe, &settings), "{label}");
+            assert!(!parent_details_allowed(&open, &settings), "{label}");
+        }
+        // combo の候補に、学習されうる接続が 1 つでも混ざれば偽。全部が渡せる combo なら真。
+        let mixed = mixed_config();
         assert!(!parent_details_allowed(
-            &config("training_allowed"),
-            &settings
+            &mixed,
+            &parent("adhoc", chosen("mixed"))
         ));
-        // alias を引けない (combo など) ときは、確かめられない。
-        let unknown = TurnSettings {
-            model: "somewhere/else".into(),
-            ..settings
-        };
-        assert!(!parent_details_allowed(&config("no_training"), &unknown));
+        assert!(parent_details_allowed(
+            &mixed,
+            &parent("adhoc", chosen("safe"))
+        ));
+        // 解決できない (未知の alias・場所) ときは、確かめられないので偽。
+        assert!(!parent_details_allowed(&safe, &parent("nowhere", None)));
+        assert!(!parent_details_allowed(
+            &safe,
+            &parent(
+                "adhoc",
+                Some(json!({"model": "openai/m-fast", "place": "nowhere"}))
+            )
+        ));
     }
 }

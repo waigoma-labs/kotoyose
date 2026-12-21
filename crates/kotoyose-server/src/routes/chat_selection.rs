@@ -49,7 +49,7 @@ pub(super) fn apply(
 
 /// 選択を実行設定へ反映し、実際に動かす alias 名 (一時 alias 名を含む) を返す。
 /// 引き継ぎ (fork) の転送先判定も同じ解決を使うため、リクエスト本体から切り離している。
-pub(super) fn resolve(
+pub(crate) fn resolve(
     config: &mut ConfigV2,
     model: &str,
     reasoning_effort: Option<&str>,
