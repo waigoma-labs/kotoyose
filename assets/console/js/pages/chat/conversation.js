@@ -463,12 +463,20 @@ export function mountConversation(chat) {
     chat.messagesEl.append(wakeFooterNode);
   };
 
+  // While the wake footer shows the same fact, the last turn's "Auto-wake paused …" line stays hidden (no duplicate).
+  // Once the footer goes (for example after a send), the line returns as the turn's record.
+  const syncWakeLimitLine = () => {
+    const last = historicalEntries.at(-1);
+    if (last?.limitNode) last.limitNode.hidden = Boolean(wakeFooterNode);
+  };
+
   chat.setWakeFooter = (detail) => {
     const model = detail ? wakeStatusDividerModel(detail) : null;
     if (!model) {
       wakeFooterNode?.remove();
       wakeFooterNode = null;
       wakeFooterSignature = null;
+      syncWakeLimitLine();
       return;
     }
     const sig = `${model.isError ? "err" : "paused"}:${model.text}`;
@@ -481,6 +489,7 @@ export function mountConversation(chat) {
       wakeFooterSignature = sig;
     }
     chat.ensureWakeFooter();
+    syncWakeLimitLine();
   };
 
   chat.updateConversationAgents = (detail) => {
@@ -605,8 +614,10 @@ export function mountConversation(chat) {
       const action = rewindButton(chat, turn);
       const userNode = rendered.find((node) => node.className?.includes("chat-msg--user"));
       if (action) userNode?.append(action);
-      const assistantNode = rendered[rendered.length - 1];
-      historicalEntries.push({ turn, nodes: rendered, assistantNode });
+      // The limit line, when present, comes after the assistant bubble, so find the bubble itself.
+      const assistantNode = rendered.find((node) => node.classList?.contains("chat-msg--assistant"));
+      const limitNode = rendered.find((node) => node.wakeLimitLine === true) ?? null;
+      historicalEntries.push({ turn, nodes: rendered, assistantNode, limitNode });
       if (turn.id != null && assistantNode?.hydrateEvents) {
         historicalViewsById.set(turn.id, assistantNode);
       }
@@ -617,6 +628,7 @@ export function mountConversation(chat) {
     chat.messagesEl.replaceChildren(...(context ? [context] : []), ...nodes);
     chat.insertHandoffDivider();
     chat.ensureWakeFooter();
+    syncWakeLimitLine();
     scheduleScrollToBottom();
     chat.refreshInsights?.();
   };

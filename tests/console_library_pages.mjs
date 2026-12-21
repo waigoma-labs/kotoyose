@@ -1122,7 +1122,9 @@ const aliasCatalog = { models: [
 const aliasConnections = { connections: {
   claude: { driver: "claude" }, another: { driver: "claude" }, codex: { driver: "codex" },
 } };
-const menuChoices = () => document.body.all("button").filter((node) => node.className === "btn search-option");
+// The picked option also carries is-selected, so match by class rather than the whole className.
+const menuChoices = () => document.body.all("button").filter((node) => node.classList.contains("btn")
+  && node.classList.contains("search-option") && !node.classList.contains("btn-quiet-danger"));
 const menuHeadings = () => document.body.all("div")
   .filter((node) => node.className === "search-menu-group").map((node) => node.textContent);
 const menuLabels = () => menuChoices().map((node) => node.all("span")[0].textContent);

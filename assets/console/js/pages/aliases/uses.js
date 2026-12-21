@@ -4,6 +4,14 @@ import { el } from "../../core/dom.js";
 import { entityHash } from "../../components/entity-page.js";
 import { dot } from "../../components/badge.js";
 import { mcpState, toolCount } from "../mcps/status.js";
+import { autoWakeDefault } from "../limits/auto-wake-model.js";
+
+/** The toolset's own auto-resume count, or the Limits default when the toolset does not set one. */
+function autoResumeText(background, config) {
+  if (background?.auto_wake === 0) return "Auto-resume off";
+  if (typeof background?.auto_wake === "number") return `Auto-resume up to ${background.auto_wake} times`;
+  return `Auto-resume up to ${autoWakeDefault(config)} times (default from Limits)`;
+}
 
 export const ALIAS_REFERENCES = [
   { key: "prompts", kind: "prompt", title: "Prompts", unit: "prompt", ordered: true, note: "joined in this order" },
@@ -41,7 +49,7 @@ export function aliasUses({ toolset, config, mcpStatus }) {
       }),
       el("section", { class: "sub-section" }, el("h4", { class: "sub-title" }, "Background"),
         el("div", { class: "item-list" },
-          el("div", {}, toolset.background?.auto_wake === 0 ? "Auto-resume off" : `Auto-resume up to ${toolset.background?.auto_wake ?? 30} times`),
+          el("div", {}, autoResumeText(toolset.background, config)),
           el("div", {}, `Children stop after ${toolset.background?.timeout_minutes ?? 60} min`))),
       toolset.name ? el("a", { href: entityHash("toolsets", toolset.name) }, `Edit toolset ${toolset.name} →`) : null,
     ] : el("p", { class: "muted" }, "This alias brings no tools."));

@@ -846,3 +846,24 @@ test("a warning reports only notes, keeps Activity closed, and shows its full te
   const withTool = buildToolTimeline();
   assert.deepEqual(withTool.addEvents([{ kind: "tool_call", id: "t", name: "Bash", input: { command: "ls" } }]), { rows: true, notes: false });
 });
+
+test("renderHistoricalTurn shows the auto-wake limit as one line on the turn that reached it", () => {
+  installFakeDom();
+  const limited = renderHistoricalTurn({
+    id: 501,
+    prompt: "Keep going",
+    response: "Waiting for the children.",
+    model: "local",
+    status: "completed",
+    metadata: { wake_limit_reached: { limit: 30, count: 30 } },
+  });
+  const lines = limited.filter((node) => node.className.includes("chat-notice-divider") && node.textContent.includes("Auto-wake paused"));
+  assert.equal(lines.length, 1, "exactly one limit line per turn");
+  assert.match(lines[0].textContent, /Auto-wake paused after 30 wakes \(limit 30\)\./);
+  const last = limited[limited.length - 1];
+  assert.equal(last, lines[0], "the limit line comes after the response");
+  assert.ok(limited[limited.length - 2].className.includes("chat-msg--assistant"), "the response bubble sits right before it");
+
+  const plain = renderHistoricalTurn({ id: 502, prompt: "Hi", response: "Ok", model: "local", status: "completed" });
+  assert.equal(plain.filter((node) => node.className.includes("chat-notice-divider")).length, 0);
+});

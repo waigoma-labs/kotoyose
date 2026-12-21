@@ -25,11 +25,12 @@ const limits = {
   file_bytes: 2 * MIB, skill_bytes: 16 * MIB,
   defaults: { file_bytes: 2 * MIB, skill_bytes: 16 * MIB }, bounds,
 };
+const autoWake = { value: 30, configured: false, default: 30, bounds: { min: 0, max: 200 } };
 const original = { ...api };
 const flush = () => new Promise((resolve) => setImmediate(resolve));
 
 async function mount(overrides = {}) {
-  Object.assign(api, original, { skillLimits: async () => limits }, overrides);
+  Object.assign(api, original, { skillLimits: async () => limits, autoWakeSettings: async () => autoWake }, overrides);
   const main = el("main");
   document.body.replaceChildren(main);
   await renderLimits(main, { refresh: async () => {} });
@@ -119,4 +120,110 @@ test("a load failure is shown with a Retry button", async () => {
   const main = await mount({ skillLimits: async () => { throw new Error("boom"); } });
   assert.match(main.textContent, /Could not load the limits: boom/);
   button(main, "Retry");
+});
+
+// The Auto-wake limit card is the last form on the page.
+const submitAutoWake = (main) => main.all("form").at(-1).fire("submit", { preventDefault() {} });
+
+test("the auto-wake card shows the saved count, the Limits default and the range", async () => {
+  const main = await mount({
+    autoWakeSettings: async () => ({ value: 45, configured: true, default: 30, bounds: { min: 0, max: 200 } }),
+  });
+  await flush();
+  assert.equal(input(main, "Auto-wake limit").value, "45");
+  assert.match(main.textContent, /Default 30 · allowed 0 to 200/);
+});
+
+test("Save sends the count, 0 included, and reports success", async () => {
+  const sent = [];
+  const main = await mount({
+    saveAutoWakeSettings: async (body) => { sent.push(body); return { value: body.value, configured: true, default: 30, bounds: autoWake.bounds }; },
+  });
+  await flush();
+  input(main, "Auto-wake limit").value = "0";
+  await submitAutoWake(main);
+  await flush();
+  assert.deepEqual(sent, [{ value: 0 }]);
+  assert.match(main.textContent, /Saved\. The new limit applies from the next wake\./);
+});
+
+test("Use default sends null and shows the default", async () => {
+  const sent = [];
+  const main = await mount({
+    autoWakeSettings: async () => ({ value: 45, configured: true, default: 30, bounds: autoWake.bounds }),
+    saveAutoWakeSettings: async (body) => { sent.push(body); return { value: 30, configured: false, default: 30, bounds: autoWake.bounds }; },
+  });
+  await flush();
+  await button(main, "Use default").fire("click");
+  await flush();
+  assert.deepEqual(sent, [{ value: null }]);
+  assert.equal(input(main, "Auto-wake limit").value, "30");
+});
+
+test("an auto-wake count outside 0 to 200 is refused before the request", async () => {
+  let calls = 0;
+  const main = await mount({ saveAutoWakeSettings: async () => { calls += 1; return autoWake; } });
+  await flush();
+  input(main, "Auto-wake limit").value = "201";
+  await submitAutoWake(main);
+  assert.equal(calls, 0);
+  assert.match(main.textContent, /Enter a whole number from 0 to 200\./);
+});
+
+test("the server's error is shown inline and the auto-wake form stays editable", async () => {
+  const main = await mount({
+    saveAutoWakeSettings: async () => { throw new Error("value must be an integer from 0 to 200"); },
+  });
+  await flush();
+  await submitAutoWake(main);
+  await flush();
+  assert.match(main.textContent, /value must be an integer from 0 to 200/);
+  assert.equal(button(main, "Save limit").disabled, false);
+});
+
+test("an auto-wake load failure is shown with a Retry button", async () => {
+  const main = await mount({ autoWakeSettings: async () => { throw new Error("boom"); } });
+  await flush();
+  assert.match(main.textContent, /Could not load the auto-wake limit: boom/);
+  button(main, "Retry");
+});
+
+test("while a save is in flight, Save and Use default send nothing more", async () => {
+  const sent = [];
+  const finishers = [];
+  const main = await mount({
+    saveAutoWakeSettings: (body) => {
+      sent.push(body);
+      return new Promise((resolve) => { finishers.push(() => resolve({ value: body.value ?? 30, configured: body.value !== null, default: 30, bounds: autoWake.bounds })); });
+    },
+  });
+  await flush();
+  input(main, "Auto-wake limit").value = "10";
+  await submitAutoWake(main);
+  await submitAutoWake(main);
+  await button(main, "Use default").fire("click");
+  assert.deepEqual(sent, [{ value: 10 }], "one request only while the first is pending");
+  finishers[0]();
+  await flush();
+  assert.equal(button(main, "Save limit").disabled, false);
+});
+
+test("while Use default is in flight, Save sends nothing more", async () => {
+  const sent = [];
+  const finishers = [];
+  const main = await mount({
+    autoWakeSettings: async () => ({ value: 45, configured: true, default: 30, bounds: autoWake.bounds }),
+    saveAutoWakeSettings: (body) => {
+      sent.push(body);
+      return new Promise((resolve) => { finishers.push(() => resolve({ value: 30, configured: false, default: 30, bounds: autoWake.bounds })); });
+    },
+  });
+  await flush();
+  await button(main, "Use default").fire("click");
+  await submitAutoWake(main);
+  await button(main, "Use default").fire("click");
+  assert.deepEqual(sent, [{ value: null }], "one request only while the first is pending");
+  finishers[0]();
+  await flush();
+  assert.equal(input(main, "Auto-wake limit").value, "30");
 });

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { noticeDividerModel, stripNotices, wakeStatusDividerModel } from "./agent-notice.js";
+import { noticeDividerModel, stripNotices, wakeLimitDividerModel, wakeStatusDividerModel } from "./agent-notice.js";
 
 const noticeXml = (id, agent, status, body = "Done") => [
   "<agent-notification>",
@@ -125,4 +125,17 @@ test("leading whitespace before the notification blocks is allowed", () => {
   const leading = noticeXml("t1", "writer", "completed");
   assert.equal(stripNotices(`  \n${leading}\n\nHi`), "Hi");
   assert.equal(noticeDividerModel({ prompt: `\n\n${leading}\n\nHi` }).text, "Sent with result from writer");
+});
+
+test("the limit line names the wakes and the limit once, and nothing without the metadata", () => {
+  assert.equal(wakeLimitDividerModel({ metadata: {} }), null);
+  assert.equal(wakeLimitDividerModel({ metadata: { wake_limit_reached: "30" } }), null);
+  assert.equal(wakeLimitDividerModel({ metadata: { wake_limit_reached: { limit: 30 } } }), null);
+
+  const reached = wakeLimitDividerModel({ metadata: { wake_limit_reached: { limit: 30, count: 30 } } });
+  assert.equal(reached.text, "Auto-wake paused after 30 wakes (limit 30).");
+  assert.equal(reached.tone, "neutral");
+
+  const single = wakeLimitDividerModel({ metadata: { wake_limit_reached: { limit: 1, count: 1 } } });
+  assert.equal(single.text, "Auto-wake paused after 1 wake (limit 1).");
 });
