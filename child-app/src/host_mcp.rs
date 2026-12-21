@@ -2,9 +2,9 @@ use std::{collections::BTreeMap, fs, path::Path};
 
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Value, json};
 
-use crate::state::{self, Host};
+use crate::state::{self, Host, Settings};
 
 const CATALOG: &str = "host-mcp-catalog.json";
 const APPROVALS: &str = "host-mcp-approvals.json";
@@ -20,8 +20,17 @@ pub struct Catalog {
 #[derive(Deserialize, Serialize)]
 pub struct Offer {
     pub name: String,
+    /// SHA-256 of the JSON `[name, origin, header_names]`. Any change to what the owner reviews changes it.
     pub version: String,
+    #[serde(default)]
     pub description: String,
+    /// Scheme and host (and a non-default port) of the Host MCP. No path, query or credentials.
+    #[serde(default)]
+    pub origin: String,
+    /// Header names only. Values never leave the Host. Sorted by name.
+    #[serde(default)]
+    pub header_names: Vec<String>,
+    #[serde(default)]
     pub tools: Vec<String>,
     #[serde(default)]
     pub all_tools: bool,
@@ -39,6 +48,20 @@ pub struct Offer {
     pub env_names: Vec<String>,
 }
 
+/// The version the Host computes for an offer: SHA-256 of the JSON `[name, origin, header_names]`.
+pub fn version(name: &str, origin: &str, header_names: &[String]) -> String {
+    let body = serde_json::to_vec(&json!([name, origin, header_names])).expect("json");
+    crate::link::fingerprint(&body)
+}
+
+impl Offer {
+    /// True when `version` is the digest of the fields the owner reviews. Offers saved by an older
+    /// Host (another formula) never match, so they are never injected.
+    pub fn version_matches(&self) -> bool {
+        self.version == version(&self.name, &self.origin, &self.header_names)
+    }
+}
+
 #[derive(Default, Deserialize, Serialize)]
 struct Approvals {
     fingerprint: String,
@@ -52,65 +75,172 @@ pub fn digest(value: &str) -> bool {
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
+/// 承認の鍵や offer の名前に使える名前か。`/host-mcp/<name>` の経路に使える slug で、予約名ではない。
 fn name(value: &str) -> bool {
-    !value.is_empty()
-        && value.len() <= 128
-        && value.trim() == value
-        && !value.contains(':')
-        && !value.chars().any(char::is_control)
+    crate::delegation_relay::route_name(value)
 }
 
+/// offer 1 件の検証。落ちる offer だけを捨てるために、1 件ずつ判定する。
+fn offer_is_valid(offer: &Offer) -> bool {
+    use kotoyose_protocol::{
+        MAX_HOST_MCP_DESCRIPTION_BYTES, MAX_HOST_MCP_HEADER_NAME_BYTES, MAX_HOST_MCP_HEADER_NAMES,
+        MAX_HOST_MCP_ORIGIN_BYTES,
+    };
+    name(&offer.name)
+        && digest(&offer.version)
+        && offer.version_matches()
+        && offer.description.len() <= MAX_HOST_MCP_DESCRIPTION_BYTES
+        && offer.origin.len() <= MAX_HOST_MCP_ORIGIN_BYTES
+        && !offer.origin.chars().any(char::is_control)
+        && offer.header_names.len() <= MAX_HOST_MCP_HEADER_NAMES
+        && offer.header_names.iter().all(|name| {
+            !name.is_empty()
+                && name.len() <= MAX_HOST_MCP_HEADER_NAME_BYTES
+                && !name.chars().any(char::is_control)
+        })
+        && offer.tools.len() <= LIMIT
+        && offer.tools.iter().all(|tool| tool.len() <= 512)
+        && offer.command.len() <= 4096
+        && !offer.command.chars().any(char::is_control)
+        && offer.args.len() <= 64
+        && offer
+            .args
+            .iter()
+            .all(|arg| arg.len() <= 4096 && !arg.chars().any(char::is_control))
+        && offer.cwd.len() <= 4096
+        && !offer.cwd.chars().any(char::is_control)
+        && offer.env_names.len() <= 64
+        && offer.env_names.iter().all(|name| {
+            !name.is_empty()
+                && name.len() <= 256
+                && !name.contains('=')
+                && !name.chars().any(char::is_control)
+        })
+}
+
+/// 検証を通った offer だけを残す。形が読めない・検証に落ちる・名前が重なる offer は捨てる
+/// (捨てた名前は catalog から消え、拒否側になる)。
+///
+/// 名前の重なりは、検証の**前**に、読めた全エントリの名前で数える。`[docs (正常), docs (検証落ち)]` は
+/// どちらが正しいか決められないので、正常な方も捨てる。
+fn accepted_offers(values: &[Value]) -> Vec<Offer> {
+    let parsed: Vec<Offer> = values
+        .iter()
+        .filter_map(|value| serde_json::from_value::<Offer>(value.clone()).ok())
+        .collect();
+    let mut seen = std::collections::BTreeMap::<&str, usize>::new();
+    for offer in &parsed {
+        *seen.entry(offer.name.as_str()).or_default() += 1;
+    }
+    let unique: std::collections::BTreeSet<String> = seen
+        .into_iter()
+        .filter(|(_, count)| *count == 1)
+        .map(|(name, _)| name.to_owned())
+        .collect();
+    parsed
+        .into_iter()
+        .filter(|offer| unique.contains(&offer.name) && offer_is_valid(offer))
+        .collect()
+}
+
+/// Host が送った catalog を保存する。
+///
+/// 1 件の offer の検証落ちでは全体を弾かず、その offer だけを捨てて残りを保存する。
+/// fingerprint が不正・offers が配列でない・件数が上限を超える、など全体を弾くときも、
+/// 保存済みの catalog はこの fingerprint 用の空に書き換える (古い許可対象を残さない)。
 pub fn store_catalog(home: &Path, fingerprint: &str, payload: &Value) -> Result<()> {
-    let offers: Vec<Offer> = serde_json::from_value(payload["offers"].clone())?;
-    ensure!(
-        digest(fingerprint) && offers.len() <= LIMIT,
-        "invalid MCP catalog"
-    );
-    let mut names = std::collections::BTreeSet::new();
-    ensure!(
-        offers.iter().all(|offer| {
-            name(&offer.name)
-                && names.insert(&offer.name)
-                && digest(&offer.version)
-                && offer.description.len() <= kotoyose_protocol::MAX_HOST_MCP_DESCRIPTION_BYTES
-                // Kotoyose carries complete alias names in the catalog frame.
-                && (offer.name == "kotoyose"
-                    || (offer.tools.len() <= LIMIT
-                        && offer.tools.iter().all(|tool| tool.len() <= 512)))
-                && offer.command.len() <= 4096
-                && !offer.command.chars().any(char::is_control)
-                && offer.args.len() <= 64
-                && offer
-                    .args
-                    .iter()
-                    .all(|arg| arg.len() <= 4096 && !arg.chars().any(char::is_control))
-                && offer.cwd.len() <= 4096
-                && !offer.cwd.chars().any(char::is_control)
-                && offer.env_names.len() <= 64
-                && offer.env_names.iter().all(|name| {
-                    !name.is_empty()
-                        && name.len() <= 256
-                        && !name.contains('=')
-                        && !name.chars().any(char::is_control)
-                })
-        }),
-        "invalid MCP catalog"
-    );
+    let accepted = match payload["offers"].as_array() {
+        Some(values) if digest(fingerprint) && values.len() <= LIMIT => {
+            Some(accepted_offers(values))
+        }
+        _ => None,
+    };
+    let rejected = accepted.is_none();
     let catalog = Catalog {
         fingerprint: fingerprint.to_owned(),
-        offers,
+        offers: accepted.unwrap_or_default(),
     };
-    state::write_private(&home.join(CATALOG), &serde_json::to_vec(&catalog)?)
+    state::write_private(&home.join(CATALOG), &serde_json::to_vec(&catalog)?)?;
+    ensure!(!rejected, "invalid MCP catalog");
+    Ok(())
 }
 
 pub fn catalog(home: &Path) -> Catalog {
-    let Some(host) = Host::load(home).ok() else {
-        return Catalog::default();
-    };
+    match Host::load(home) {
+        Ok(host) => catalog_for(home, &host.fingerprint),
+        Err(_) => Catalog::default(),
+    }
+}
+
+/// The stored catalog, only when it was delivered by the Host with this fingerprint.
+pub fn catalog_for(home: &Path, fingerprint: &str) -> Catalog {
     state::read_json::<Catalog>(&home.join(CATALOG))
         .ok()
-        .filter(|catalog| catalog.fingerprint == host.fingerprint)
+        .filter(|catalog| catalog.fingerprint == fingerprint)
         .unwrap_or_default()
+}
+
+/// Why a requested Host MCP is not allowed. The turn warns by cause.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Refusal {
+    /// Not in the current catalog (or the catalog hasn't arrived, or the offer doesn't verify).
+    NotOffered,
+    /// Offered, but this child has no approval for it.
+    NotApproved,
+    /// Approved earlier, but the offer's version changed since.
+    Changed,
+}
+
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Decision {
+    pub allowed: Vec<String>,
+    pub refused: Vec<(String, Refusal)>,
+}
+
+/// Splits the Host MCP names a turn asks for into allowed and refused (with the cause).
+///
+/// A name is allowed only when the current catalog offers it with a version that checks out and
+/// either auto-approve is on for *this* Host (its fingerprint is the one recorded when the owner
+/// turned it on) or the owner approved exactly that name + version. The reserved name never passes.
+pub fn partition(
+    home: &Path,
+    fingerprint: &str,
+    settings: &Settings,
+    names: &[String],
+) -> Decision {
+    let auto_approve = settings.auto_approves(fingerprint);
+    let catalog = catalog_for(home, fingerprint);
+    let approvals = if auto_approve {
+        BTreeMap::new()
+    } else {
+        approved(home, fingerprint)
+    };
+    let mut decision = Decision::default();
+    for name in names {
+        if decision.allowed.contains(name) || decision.refused.iter().any(|(seen, _)| seen == name)
+        {
+            continue;
+        }
+        let offer = catalog
+            .offers
+            .iter()
+            .find(|offer| &offer.name == name && offer.version_matches())
+            .filter(|_| self::name(name));
+        let verdict = match offer {
+            None => Err(Refusal::NotOffered),
+            Some(_) if auto_approve => Ok(()),
+            Some(offer) => match approvals.get(name) {
+                Some(version) if version == &offer.version => Ok(()),
+                Some(_) => Err(Refusal::Changed),
+                None => Err(Refusal::NotApproved),
+            },
+        };
+        match verdict {
+            Ok(()) => decision.allowed.push(name.clone()),
+            Err(cause) => decision.refused.push((name.clone(), cause)),
+        }
+    }
+    decision
 }
 
 pub fn approved(home: &Path, fingerprint: &str) -> BTreeMap<String, String> {
@@ -156,10 +286,7 @@ pub struct Edit {
 }
 
 pub fn edit(home: &Path, edit: Edit) -> Result<()> {
-    ensure!(
-        cfg!(target_os = "linux") && digest(&edit.fingerprint),
-        "MCP relay is unavailable"
-    );
+    ensure!(digest(&edit.fingerprint), "MCP relay is unavailable");
     let host = Host::load(home).context("MCP relay requires an enrolled host")?;
     ensure!(
         edit.fingerprint == host.fingerprint,
@@ -170,10 +297,9 @@ pub fn edit(home: &Path, edit: Edit) -> Result<()> {
         let catalog = catalog(home);
         ensure!(
             catalog.fingerprint == host.fingerprint
-                && catalog
-                    .offers
-                    .iter()
-                    .any(|offer| offer.name == edit.name && offer.version == edit.version),
+                && catalog.offers.iter().any(|offer| offer.name == edit.name
+                    && offer.version == edit.version
+                    && offer.version_matches()),
             "MCP publication changed. Reload and review again."
         );
         versions.retain(|name, version| {
@@ -200,127 +326,5 @@ pub fn edit(home: &Path, edit: Edit) -> Result<()> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn tighten(_path: &std::path::Path) {
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            fs::set_permissions(_path, fs::Permissions::from_mode(0o600)).unwrap();
-        }
-    }
-
-    #[test]
-    fn one_bad_approval_keeps_the_rest_and_names_stop_at_128() {
-        let home = std::env::temp_dir().join(format!("kotoyose-host-mcp-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&home);
-        fs::create_dir_all(&home).unwrap();
-        let fingerprint = "ab".repeat(32);
-        let good = "cd".repeat(32);
-        let long_name = "n".repeat(129);
-        let path = home.join(APPROVALS);
-        fs::write(
-            &path,
-            format!(
-                r#"{{"fingerprint":"{fingerprint}","versions":{{"ok":"{good}","{long_name}":"{good}","bad":"zz"}}}}"#
-            ),
-        )
-        .unwrap();
-        tighten(&path);
-        let approved = approved(&home, &fingerprint);
-        assert_eq!(approved.get("ok").map(String::as_str), Some(good.as_str()));
-        assert_eq!(approved.len(), 1);
-        assert!(!name(&long_name));
-        assert!(name(&"n".repeat(128)));
-        let _ = fs::remove_dir_all(&home);
-    }
-
-    #[test]
-    fn delegation_offer_keeps_the_full_alias_list() {
-        let home = std::env::temp_dir().join(format!(
-            "kotoyose-host-mcp-delegation-{}",
-            std::process::id()
-        ));
-        let _ = fs::remove_dir_all(&home);
-        fs::create_dir_all(&home).unwrap();
-        let fingerprint = "ab".repeat(32);
-        let version = "cd".repeat(32);
-        let mut aliases: Vec<_> = (0..65).map(|index| format!("reader-{index}")).collect();
-        aliases.push("long-delegate-".repeat(50));
-        let mut payload = serde_json::json!({"offers": [{
-            "name": "kotoyose", "version": version, "description": "Kotoyose delegation",
-            "tools": aliases, "all_tools": false,
-        }]});
-        store_catalog(&home, &fingerprint, &payload).unwrap();
-        let saved = state::read_json::<Catalog>(&home.join(CATALOG)).unwrap();
-        assert_eq!(saved.offers[0].tools, aliases);
-        assert!(!saved.offers[0].all_tools);
-        payload["offers"][0]["name"] = serde_json::json!("files");
-        assert!(store_catalog(&home, &fingerprint, &payload).is_err());
-        let _ = fs::remove_dir_all(&home);
-    }
-
-    #[test]
-    fn stdio_command_is_stored_and_control_characters_are_rejected() {
-        let home =
-            std::env::temp_dir().join(format!("kotoyose-host-mcp-stdio-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&home);
-        fs::create_dir_all(&home).unwrap();
-        let fingerprint = "ab".repeat(32);
-        let version = "cd".repeat(32);
-        let command = "/opt/kotoyose/host-only-stdio";
-        let payload = serde_json::json!({"offers": [{
-            "name": "files", "version": version, "description": "Host files",
-            "tools": ["write"], "command": command,
-        }]});
-        store_catalog(&home, &fingerprint, &payload).unwrap();
-        let saved: serde_json::Value =
-            serde_json::from_slice(&fs::read(home.join(CATALOG)).unwrap()).unwrap();
-        assert_eq!(saved["offers"][0]["command"], command);
-        let mut broken = payload;
-        broken["offers"][0]["command"] = serde_json::json!("/tmp/bad\ncommand");
-        assert!(store_catalog(&home, &fingerprint, &broken).is_err());
-        let _ = fs::remove_dir_all(&home);
-    }
-
-    #[test]
-    fn stdio_offer_keeps_args_cwd_and_env_names_and_drops_secret_values() {
-        let home = std::env::temp_dir().join(format!(
-            "kotoyose-host-mcp-stdio-offer-{}",
-            std::process::id()
-        ));
-        let _ = fs::remove_dir_all(&home);
-        fs::create_dir_all(&home).unwrap();
-        let fingerprint = "ab".repeat(32);
-        let version = "cd".repeat(32);
-        let payload = serde_json::json!({"offers": [{
-            "name": "files",
-            "version": version,
-            "description": "Host files",
-            "tools": ["write"],
-            "command": "/opt/kotoyose/host-only-stdio",
-            "args": ["--serve", "--root", "/var/lib/kotoyose"],
-            "cwd": "/var/lib/kotoyose",
-            "env_names": ["TOKEN", "VISIBLE"],
-            "env": {"TOKEN": "secret-value-must-not-appear"},
-        }]});
-        store_catalog(&home, &fingerprint, &payload).unwrap();
-        let text = fs::read_to_string(home.join(CATALOG)).unwrap();
-        let saved: serde_json::Value = serde_json::from_str(&text).unwrap();
-        assert_eq!(
-            saved["offers"][0]["args"],
-            serde_json::json!(["--serve", "--root", "/var/lib/kotoyose"])
-        );
-        assert_eq!(saved["offers"][0]["cwd"], "/var/lib/kotoyose");
-        assert_eq!(
-            saved["offers"][0]["env_names"],
-            serde_json::json!(["TOKEN", "VISIBLE"])
-        );
-        assert!(!text.contains("secret-value-must-not-appear"));
-        let mut broken = payload;
-        broken["offers"][0]["args"] = serde_json::json!(["ok", "bad\narg"]);
-        assert!(store_catalog(&home, &fingerprint, &broken).is_err());
-        let _ = fs::remove_dir_all(&home);
-    }
-}
+#[path = "host_mcp_tests.rs"]
+mod tests;

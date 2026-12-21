@@ -198,11 +198,7 @@ impl Operation {
 
     pub fn output(self, kind: &str) -> Option<bool> {
         match (self, kind) {
-            (
-                Self::Turn,
-                "delta" | "event" | "mcp_request" | "turn_event" | "tool_call"
-                | "permission_request",
-            )
+            (Self::Turn, "delta" | "event" | "turn_event" | "tool_call" | "permission_request")
             | (Self::Login, "login_output")
             | (Self::SessionCollect, "session_collect_batch") => Some(false),
             (Self::Turn, "result" | "done" | "error")

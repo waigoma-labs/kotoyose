@@ -27,12 +27,14 @@ use tokio::{
     time::{Instant, sleep_until, timeout},
 };
 
+#[cfg(test)]
+use crate::state::Settings;
 use crate::{
     VERSION, components,
     control::Control,
     desktop::{Action, ActionError, Request as Command},
     local_log, messages, policy,
-    state::{self, InstallSource, Policy, SAVE_LOCK, Settings},
+    state::{self, InstallSource, Policy, SAVE_LOCK},
 };
 
 mod access;
@@ -438,6 +440,8 @@ async fn serve(
 struct ApiError {
     status: StatusCode,
     message: String,
+    /// 同じ状態コードの失敗を画面が見分けるための識別子 (本文の `code`)。
+    code: Option<&'static str>,
 }
 
 impl ApiError {
@@ -445,7 +449,13 @@ impl ApiError {
         Self {
             status,
             message: message.into(),
+            code: None,
         }
+    }
+
+    fn with_code(mut self, code: &'static str) -> Self {
+        self.code = Some(code);
+        self
     }
 
     fn internal(message: impl Into<String>) -> Self {
@@ -455,7 +465,11 @@ impl ApiError {
 
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
-        (self.status, Json(json!({ "error": self.message }))).into_response()
+        let mut body = json!({ "error": self.message });
+        if let Some(code) = self.code {
+            body["code"] = json!(code);
+        }
+        (self.status, Json(body)).into_response()
     }
 }
 
@@ -599,13 +613,30 @@ async fn save_policy(
     Ok(Json(json!({ "revision": revision, "warnings": warnings })))
 }
 
+/// 今登録している Host の fingerprint。未登録なら `None`。
+fn current_host(home: &std::path::Path) -> Option<String> {
+    state::Host::load(home).ok().map(|host| host.fingerprint)
+}
+
+/// 自動許可が今の Host で有効か。別の Host でオンにした設定は、ここでは false になる。
+fn auto_approves_here(home: &std::path::Path) -> bool {
+    let (Some(host), Ok(settings)) = (current_host(home), state::settings(home)) else {
+        return false;
+    };
+    settings.auto_approves(&host)
+}
+
 async fn host_mcps(State(web): State<Web>) -> Result<Json<serde_json::Value>, ApiError> {
     tokio::task::spawn_blocking(move || {
         let catalog = crate::host_mcp::catalog(&web.home);
         let approved = crate::host_mcp::approved(&web.home, &catalog.fingerprint);
-        Json(
-            json!({"enabled": cfg!(target_os = "linux"), "catalog": catalog, "approved": approved}),
-        )
+        let auto_approve = auto_approves_here(&web.home);
+        Json(json!({
+            "enabled": true,
+            "catalog": catalog,
+            "approved": approved,
+            "auto_approve": auto_approve,
+        }))
     })
     .await
     .map_err(|_| ApiError::internal("Could not load host MCP publications."))
@@ -639,6 +670,9 @@ async fn settings(State(web): State<Web>) -> Result<Json<serde_json::Value>, Api
         Json(json!({
             "revision": revision,
             "runner_idle_seconds": settings.as_ref().ok().map(|s| s.runner_idle_seconds),
+            "host_mcp_auto_approve": settings.as_ref().ok().map(|s| {
+                current_host(&web.home).is_some_and(|host| s.auto_approves(&host))
+            }),
             "settings_error": settings.err().map(|_| messages::SETTINGS_READ),
             "autostart": autostart,
             "autostart_error": autostart_error,
@@ -652,8 +686,12 @@ async fn settings(State(web): State<Web>) -> Result<Json<serde_json::Value>, Api
 #[derive(Deserialize)]
 struct SettingsEdit {
     revision: String,
-    #[serde(flatten)]
-    settings: Settings,
+    /// 省略したら今の値のまま (省略に既定値を当てて黙って書き換えない)。
+    #[serde(default)]
+    runner_idle_seconds: Option<u32>,
+    /// 省略したら今の値のまま。true にするときは今の Host の fingerprint を記録する。
+    #[serde(default)]
+    host_mcp_auto_approve: Option<bool>,
 }
 
 async fn save_settings(
@@ -665,17 +703,33 @@ async fn save_settings(
         let _lock = lock;
         let (current, previous) = state::settings_revision(&web.home);
         if current != edit.revision {
-            return Err(ApiError::new(
-                StatusCode::CONFLICT,
-                state::Conflict.to_string(),
-            ));
+            return Err(
+                ApiError::new(StatusCode::CONFLICT, state::Conflict.to_string())
+                    .with_code("revision_conflict"),
+            );
         }
-        let seconds = edit.settings.runner_idle_seconds;
         let mut settings = previous.map_err(|_| {
             ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, messages::SETTINGS_READ)
         })?;
+        let seconds = edit
+            .runner_idle_seconds
+            .unwrap_or(settings.runner_idle_seconds);
         let changed = settings.runner_idle_seconds != seconds;
         settings.runner_idle_seconds = seconds;
+        if let Some(auto_approve) = edit.host_mcp_auto_approve {
+            let host = if auto_approve {
+                current_host(&web.home).ok_or_else(|| {
+                    ApiError::new(
+                        StatusCode::CONFLICT,
+                        "Enroll this child with a host before turning on auto-approve.",
+                    )
+                    .with_code("host_not_enrolled")
+                })?
+            } else {
+                String::new()
+            };
+            settings.set_auto_approve(auto_approve, &host);
+        }
         let revision = settings.save(&web.home, &edit.revision).map_err(|error| {
             save_error(
                 error,
@@ -687,9 +741,12 @@ async fn save_settings(
             web.state.update_idle(Duration::from_secs(seconds.into()));
             local_log::record(&web.home, local_log::Event::IdleSaved);
         }
-        Ok(Json(
-            json!({ "revision": revision, "runner_idle_seconds": seconds }),
-        ))
+        Ok(Json(json!({
+            "revision": revision,
+            "runner_idle_seconds": seconds,
+            "host_mcp_auto_approve": current_host(&web.home)
+                .is_some_and(|host| settings.auto_approves(&host)),
+        })))
     })
     .await
     .map_err(|_| ApiError::internal(messages::SETTINGS_SAVE))?
@@ -771,13 +828,17 @@ struct Enrollment {
     name: String,
     #[serde(default)]
     interrupt: bool,
+    /// 指定したら、登録に成功したあとに `host_mcp_auto_approve` として保存する。省略は今の値のまま。
+    #[serde(default)]
+    host_mcp_auto_approve: Option<bool>,
 }
 
 async fn enroll(
     State(web): State<Web>,
     Input(edit): Input<Enrollment>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
-    request_action(
+    let auto_approve = edit.host_mcp_auto_approve;
+    let message = desktop_action(
         &web,
         Action::Enroll {
             name: edit.name.trim().to_owned(),
@@ -785,7 +846,41 @@ async fn enroll(
         },
         edit.interrupt,
     )
+    .await?;
+    let mut body = json!({ "message": message });
+    if let Some(auto_approve) = auto_approve {
+        // 登録に失敗したときは設定を変えない。保存に失敗しても登録は済んでいるので、成功のまま知らせる。
+        let saved = save_auto_approve(&web, auto_approve).await;
+        body["host_mcp_auto_approve"] = json!(auto_approve);
+        body["host_mcp_auto_approve_saved"] = json!(saved);
+    }
+    Ok(Json(body))
+}
+
+/// `host_mcp_auto_approve` だけを書き換えて保存する (ほかの設定は読み直した値のまま)。
+/// オンにするときは、登録を終えた今の Host の fingerprint を記録する (読めなければ保存しない)。
+async fn save_auto_approve(web: &Web, auto_approve: bool) -> bool {
+    let lock = SAVE_LOCK.lock().await;
+    let home = web.home.clone();
+    tokio::task::spawn_blocking(move || {
+        let _lock = lock;
+        let (revision, settings) = state::settings_revision(&home);
+        let Ok(mut settings) = settings else {
+            return false;
+        };
+        let host = if auto_approve {
+            match current_host(&home) {
+                Some(host) => host,
+                None => return false,
+            }
+        } else {
+            String::new()
+        };
+        settings.set_auto_approve(auto_approve, &host);
+        settings.save(&home, &revision).is_ok()
+    })
     .await
+    .unwrap_or(false)
 }
 
 #[derive(Deserialize)]

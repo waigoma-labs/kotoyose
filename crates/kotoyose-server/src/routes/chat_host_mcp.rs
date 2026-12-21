@@ -38,7 +38,17 @@ pub(super) fn split(
             continue;
         }
         match config.mcps.get(name) {
-            Some(McpServer::Http { .. }) => {
+            Some(server @ McpServer::Http { .. }) => {
+                // Child に offer されない MCP (名前・URL・ヘッダー名が上限外) は、Child が必ず断る。
+                // turn を始める前に Host で分かるので、警告で済ませず 422 にする。
+                if crate::host_mcp_catalog::offer(name, server).is_none() {
+                    return Err(AppError::new(
+                        StatusCode::UNPROCESSABLE_ENTITY,
+                        format!(
+                            "alias '{alias}' uses Host MCP '{name}', which can't be relayed to Child '{child}' (its name, URL or header names are outside the relay's limits)"
+                        ),
+                    ));
+                }
                 if !plan.relayed.contains(name) {
                     plan.relayed.push(name.clone());
                 }
@@ -107,6 +117,7 @@ pub(super) fn plan(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     fn config() -> ConfigV2 {
         serde_yaml_ng::from_str(
@@ -166,6 +177,61 @@ mcps:
             );
             assert!(message.contains(detail), "{message}");
         }
+    }
+
+    #[test]
+    fn an_http_mcp_the_child_would_not_be_offered_is_422_before_the_turn_starts() {
+        use kotoyose_protocol::{MAX_HOST_MCP_HEADER_NAME_BYTES, MAX_HOST_MCP_NAME_BYTES};
+        let long_name = "n".repeat(MAX_HOST_MCP_NAME_BYTES + 1);
+        let long_header = "H".repeat(MAX_HOST_MCP_HEADER_NAME_BYTES + 1);
+        let ok = json!({"type": "http", "url": "https://example.com/mcp"});
+        let config = ConfigV2 {
+            mcps: serde_json::from_value(json!({
+                "docs": ok,
+                "a..b": ok,
+                "kotoyose": ok,
+                long_name.clone(): ok,
+                "no-url": {"type": "http", "url": "${SOME_URL}"},
+                "long-header": {"type": "http", "url": "https://example.com/mcp", "headers": {long_header: "v"}},
+                "exact": {"type": "http", "url": "https://example.com/mcp", "headers": {"H".repeat(MAX_HOST_MCP_HEADER_NAME_BYTES): "v"}},
+            }))
+            .unwrap(),
+            ..ConfigV2::default()
+        };
+        // 同じ判定 (`offer`) を通る MCP だけが中継の対象になる。
+        for name in ["docs", "exact"] {
+            let plan = split(&config, "remote", "gpu", &[], &names(&[name])).unwrap();
+            assert_eq!(plan.relayed, names(&[name]));
+            assert!(crate::host_mcp_catalog::offer(name, &config.mcps[name]).is_some());
+        }
+        for name in [
+            "a..b",
+            "kotoyose",
+            long_name.as_str(),
+            "no-url",
+            "long-header",
+        ] {
+            assert!(crate::host_mcp_catalog::offer(name, &config.mcps[name]).is_none());
+            let error = split(&config, "remote", "gpu", &[], &names(&["docs", name])).unwrap_err();
+            assert_eq!(error.status, StatusCode::UNPROCESSABLE_ENTITY, "{name}");
+            let message = error.to_string();
+            assert!(
+                message.contains("alias 'remote'")
+                    && message.contains("can't be relayed")
+                    && message.contains(&format!("'{name}'")),
+                "{message}"
+            );
+        }
+        // Child 自身の MCP の名前は対象外 (Host の設定に同名があっても Child のものが優先)。
+        let plan = split(
+            &config,
+            "remote",
+            "gpu",
+            &names(&["a..b"]),
+            &names(&["a..b"]),
+        )
+        .unwrap();
+        assert_eq!(plan.refs, names(&["a..b"]));
     }
 
     fn state() -> std::sync::Arc<AppState> {

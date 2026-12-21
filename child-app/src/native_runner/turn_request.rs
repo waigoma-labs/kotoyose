@@ -58,11 +58,175 @@ fn turn_approval(preset: &Value, surface: Surface, approval: ApprovalMode) -> Re
     Ok(TurnApproval::Policy(policy))
 }
 
+/// turn の `host_mcps` に対する、この Child での判断。
+pub(super) struct HostMcps {
+    /// Host が発行した `kyh_` トークン。
+    pub token: String,
+    /// この Child で許可され、ループバックの口へ向けて CLI に渡す名前。
+    pub allowed: Vec<String>,
+    /// 渡さない名前についての警告 (turn は止めない)。
+    pub warnings: Vec<String>,
+}
+
+fn quoted(names: &[String]) -> String {
+    names
+        .iter()
+        .map(|name| format!("'{name}'"))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// 使わなかった Host MCP の警告 1 件 (原因ごとに文を変える)。`why` は主語を持たない理由。
+fn skipped(names: &[String], why: &str) -> String {
+    match names {
+        [_] => format!("Host MCP {} wasn't used: {why}", quoted(names)),
+        _ => format!("Host MCPs {} weren't used: {why}", quoted(names)),
+    }
+}
+
+/// payload の `host_mcps` を、この Child の許可 (設定と承認) で絞る。無ければ `None`。
+/// 許可されていない名前・口が使えないときの全部は `allowed` に入れず、原因別の警告にする。
+pub(super) fn plan_host_mcps(
+    home: &Path,
+    fingerprint: &str,
+    payload: &Value,
+    relay_available: bool,
+) -> Result<Option<HostMcps>> {
+    use crate::host_mcp::Refusal;
+    use kotoyose_protocol::delegation_relay::{HOST_MCPS_KEY, TurnHostMcps};
+    let Some(value) = payload.get(HOST_MCPS_KEY) else {
+        return Ok(None);
+    };
+    let turn: TurnHostMcps = serde_json::from_value(value.clone()).context("invalid host_mcps")?;
+    ensure!(
+        crate::delegation_relay::host_token(&turn.token)
+            && !turn.names.is_empty()
+            && turn.names.len() <= kotoyose_protocol::MAX_HOST_MCP_OFFERS,
+        "invalid host_mcps"
+    );
+    let (valid, unusable): (Vec<_>, Vec<_>) = turn
+        .names
+        .into_iter()
+        .partition(|name| crate::delegation_relay::route_name(name));
+    let mut warnings = Vec::new();
+    if !unusable.is_empty() {
+        warnings.push("Host MCPs with unusable names were skipped.".to_owned());
+    }
+    let allowed = if relay_available {
+        let settings = Settings::load(home).unwrap_or_default();
+        let decision = crate::host_mcp::partition(home, fingerprint, &settings, &valid);
+        for (cause, why) in [
+            (
+                Refusal::NotOffered,
+                "the host hasn't offered it yet. Check the name, or wait until the host sends its MCP list to this child.",
+            ),
+            (
+                Refusal::NotApproved,
+                "it isn't approved on this child. Approve it in the child app or turn on auto-approve.",
+            ),
+            (
+                Refusal::Changed,
+                "it changed on the host after you approved it. Review it in the child app and approve it again.",
+            ),
+        ] {
+            let names: Vec<String> = decision
+                .refused
+                .iter()
+                .filter(|(_, refusal)| *refusal == cause)
+                .map(|(name, _)| name.clone())
+                .collect();
+            if !names.is_empty() {
+                warnings.push(skipped(&names, why));
+            }
+        }
+        decision.allowed
+    } else {
+        warnings.push(
+            "Host MCPs can't be used because this child's local relay isn't running.".to_owned(),
+        );
+        Vec::new()
+    };
+    Ok(Some(HostMcps {
+        token: turn.token,
+        allowed,
+        warnings,
+    }))
+}
+
+impl HostMcps {
+    /// 中継しないことにした名前を外し、警告を足す。
+    fn drop_allowed(&mut self, names: &[String], why: &str) {
+        if names.is_empty() {
+            return;
+        }
+        self.allowed.retain(|name| !names.contains(name));
+        self.warnings.push(skipped(names, why));
+    }
+}
+
+/// `host_mcps` を中継できる前提 (口は使える) での `resolve_turn_with`。
+#[cfg(test)]
 pub(super) fn resolve_turn(
     home: &Path,
     fingerprint: &str,
     policy: &Policy,
     payload: &Value,
+) -> Result<(Box<dyn AgentDriver>, TurnRequest)> {
+    let mut host = plan_host_mcps(home, fingerprint, payload, true)?;
+    resolve_turn_with(home, fingerprint, policy, payload, &mut host)
+}
+
+/// ACP の turn の capability。Host が送った値 (`payload.capability`) と、Child が実際に渡す MCP から
+/// 計算した値が合うことを確かめる。`surface == Read` の ACP の turn は MCP を渡せないので、`mcps_present`
+/// (Child 自身の MCP と、残っている中継分) があれば拒否する。ただし中継分は、呼び出し側が Read の ACP の
+/// turn では先に外して警告にする (`resolve_turn_with`)。拒否になるのは Child 自身の MCP があるときだけ。
+/// claude / codex の driver にはこの制限はなく、Read の turn でも中継する。
+///
+/// Host は alias に MCP があれば `mcp` を送る。中継する Host MCP が許可されず Child 側の MCP が
+/// 空になったときだけ、`write` として受け付ける (`host_mcps` が付いた turn に限る)。
+pub(super) fn acp_capability(
+    payload: &Value,
+    preset: &Value,
+    surface: Surface,
+    mcps_present: bool,
+    has_host_mcps: bool,
+) -> Result<&'static str> {
+    ensure!(
+        surface != Surface::Read || !mcps_present,
+        "data provider MCP requires write surface"
+    );
+    let capability = if payload["capability"] == "unrestricted" || surface == Surface::Full {
+        ensure!(
+            preset["allow"]["full"] == true && matches!(surface, Surface::Write | Surface::Full),
+            "unrestricted requires explicit full approval and write surface"
+        );
+        ensure!(
+            preset.get("tools").is_none() && preset["deny"].as_array().is_none_or(Vec::is_empty),
+            "unrestricted cannot enforce tools or deny"
+        );
+        "unrestricted"
+    } else if mcps_present {
+        "mcp"
+    } else if surface == Surface::Write {
+        "write"
+    } else {
+        "read"
+    };
+    ensure!(
+        payload["capability"].as_str().is_none_or(
+            |c| c == capability || (c == "mcp" && capability == "write" && has_host_mcps)
+        ),
+        "capability does not match surface"
+    );
+    Ok(capability)
+}
+
+pub(super) fn resolve_turn_with(
+    home: &Path,
+    fingerprint: &str,
+    policy: &Policy,
+    payload: &Value,
+    host: &mut Option<HostMcps>,
 ) -> Result<(Box<dyn AgentDriver>, TurnRequest)> {
     let route = &payload["route"];
     let preset = &payload["preset"];
@@ -111,10 +275,20 @@ pub(super) fn resolve_turn(
             mcps.insert(key.to_owned(), serde_json::from_value(spec.clone())?);
         }
     }
-    ensure!(
-        payload.get("host_mcps").is_none(),
-        "host MCP relay is unavailable in native runner"
-    );
+    // 中継する Host MCP は、ループバックの口のトークンを登録してから足す (呼び出し側)。
+    // ここでは Child 自身の MCP との重なりを外し、渡す数を判断に使う。
+    if let Some(host) = host.as_mut() {
+        let own: Vec<String> = host
+            .allowed
+            .iter()
+            .filter(|name| mcps.contains_key(*name))
+            .cloned()
+            .collect();
+        host.drop_allowed(
+            &own,
+            "this child has its own MCP with the same name, so the child's own is used.",
+        );
+    }
     let auth = AuthConfig::Subscription {
         config_dir: None,
         home: None,
@@ -164,36 +338,22 @@ pub(super) fn resolve_turn(
                 .or(payload["connection"]["provider"].as_str())
                 .context("missing provider")?;
             let sha = string(payload, "declaration_sha256")?;
-            ensure!(
-                surface != Surface::Read || mcps.is_empty(),
-                "data provider MCP requires write surface"
-            );
-            let capability = if payload["capability"] == "unrestricted" || surface == Surface::Full
+            // 読み取り専用の turn は MCP を持てない。Child 自身の MCP は下で拒否するが、中継する
+            // Host MCP は turn を止めずに外す。
+            if surface == Surface::Read
+                && let Some(host) = host.as_mut()
             {
-                ensure!(
-                    preset["allow"]["full"] == true
-                        && matches!(surface, Surface::Write | Surface::Full),
-                    "unrestricted requires explicit full approval and write surface"
-                );
-                ensure!(
-                    preset.get("tools").is_none()
-                        && preset["deny"].as_array().is_none_or(Vec::is_empty),
-                    "unrestricted cannot enforce tools or deny"
-                );
-                "unrestricted"
-            } else if !mcps.is_empty() {
-                "mcp"
-            } else if surface == Surface::Write {
-                "write"
-            } else {
-                "read"
-            };
-            ensure!(
-                payload["capability"]
-                    .as_str()
-                    .is_none_or(|c| c == capability),
-                "capability does not match surface"
-            );
+                let relayed = host.allowed.clone();
+                host.drop_allowed(&relayed, "read-only turns can't use MCPs.");
+            }
+            let relayed = host.as_ref().is_some_and(|host| !host.allowed.is_empty());
+            let capability = acp_capability(
+                payload,
+                preset,
+                surface,
+                !mcps.is_empty() || relayed,
+                host.is_some(),
+            )?;
             let row = declaration(home, fingerprint, id, Some(sha), capability)?;
             let mut names = vec![row.id.as_str(), row.profile_id.as_str()];
             names.extend(row.aliases.iter().map(String::as_str));

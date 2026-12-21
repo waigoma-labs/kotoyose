@@ -874,3 +874,355 @@ async fn desktop_opens_loopback_lazily_and_closes_on_exit() {
 
 #[path = "login_tests.rs"]
 mod login_tests;
+
+fn write_host(home: &std::path::Path, fingerprint: &str) {
+    std::fs::write(
+        home.join("host.json"),
+        json!({"fingerprint": fingerprint, "address": "127.0.0.1:1", "name": "host", "host_cert_pem": ""}).to_string(),
+    )
+    .unwrap();
+}
+
+#[tokio::test]
+async fn host_mcp_auto_approve_is_read_and_written_through_settings_and_host_mcp() {
+    let home = tempfile::tempdir().unwrap();
+    let host_a = "aa".repeat(32);
+    write_host(home.path(), &host_a);
+    let (access, _, app) = test_router(home.path().into());
+    let now = Instant::now();
+    let code = access.issue(now).unwrap();
+    let token = access.exchange(&code, now).unwrap().unwrap();
+
+    // 既定は false。Host MCP の画面は Linux 以外でも使える。
+    let data = body_json(call_api(&app, &access, &token, "/api/settings", None).await).await;
+    assert_eq!(data["host_mcp_auto_approve"], false);
+    let mcp = body_json(call_api(&app, &access, &token, "/api/host-mcp", None).await).await;
+    assert_eq!(mcp["enabled"], true);
+    assert_eq!(mcp["auto_approve"], false);
+
+    let response = call_api(
+        &app,
+        &access,
+        &token,
+        "/api/settings",
+        Some(json!({"revision": data["revision"], "runner_idle_seconds": 90, "host_mcp_auto_approve": true})),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let saved = body_json(response).await;
+    assert_eq!(saved["host_mcp_auto_approve"], true);
+    // true にしたときの Host の fingerprint を記録する。
+    let settings = state::settings(home.path()).unwrap();
+    assert!(settings.host_mcp_auto_approve);
+    assert_eq!(settings.host_mcp_auto_approve_host, host_a);
+    let data = body_json(call_api(&app, &access, &token, "/api/settings", None).await).await;
+    assert_eq!(data["host_mcp_auto_approve"], true);
+    let mcp = body_json(call_api(&app, &access, &token, "/api/host-mcp", None).await).await;
+    assert_eq!(mcp["auto_approve"], true);
+
+    // 省略した保存は今の値のまま (idle だけを変える古い画面が自動許可を切らない)。
+    let response = call_api(
+        &app,
+        &access,
+        &token,
+        "/api/settings",
+        Some(json!({"revision": data["revision"], "runner_idle_seconds": 120})),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let settings = state::settings(home.path()).unwrap();
+    assert!(settings.auto_approves(&host_a));
+    assert_eq!(settings.runner_idle_seconds, 120);
+
+    let data = body_json(call_api(&app, &access, &token, "/api/settings", None).await).await;
+    let response = call_api(
+        &app,
+        &access,
+        &token,
+        "/api/settings",
+        Some(json!({"revision": data["revision"], "runner_idle_seconds": 120, "host_mcp_auto_approve": false})),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let settings = state::settings(home.path()).unwrap();
+    assert!(!settings.host_mcp_auto_approve && settings.host_mcp_auto_approve_host.is_empty());
+}
+
+#[tokio::test]
+async fn saving_settings_without_idle_keeps_the_idle_value() {
+    let home = tempfile::tempdir().unwrap();
+    write_host(home.path(), &"aa".repeat(32));
+    let (access, _, app) = test_router(home.path().into());
+    let now = Instant::now();
+    let code = access.issue(now).unwrap();
+    let token = access.exchange(&code, now).unwrap().unwrap();
+    let data = body_json(call_api(&app, &access, &token, "/api/settings", None).await).await;
+    let response = call_api(
+        &app,
+        &access,
+        &token,
+        "/api/settings",
+        Some(json!({"revision": data["revision"], "runner_idle_seconds": 45})),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let data = body_json(call_api(&app, &access, &token, "/api/settings", None).await).await;
+    assert_eq!(data["runner_idle_seconds"], 45);
+
+    // auto-approve だけを送る保存は、idle を既定値 (600) に戻さない。
+    let response = call_api(
+        &app,
+        &access,
+        &token,
+        "/api/settings",
+        Some(json!({"revision": data["revision"], "host_mcp_auto_approve": true})),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let saved = body_json(response).await;
+    assert_eq!(saved["runner_idle_seconds"], 45);
+    assert_eq!(saved["host_mcp_auto_approve"], true);
+    let settings = state::settings(home.path()).unwrap();
+    assert_eq!(settings.runner_idle_seconds, 45);
+    assert!(settings.host_mcp_auto_approve);
+
+    // 何も指定しない保存も、どちらの値も変えない。
+    let data = body_json(call_api(&app, &access, &token, "/api/settings", None).await).await;
+    let response = call_api(
+        &app,
+        &access,
+        &token,
+        "/api/settings",
+        Some(json!({"revision": data["revision"]})),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let settings = state::settings(home.path()).unwrap();
+    assert_eq!(settings.runner_idle_seconds, 45);
+    assert!(settings.host_mcp_auto_approve);
+}
+
+#[tokio::test]
+async fn auto_approve_turned_on_for_one_host_is_off_for_another_and_needs_an_enrolled_host() {
+    let home = tempfile::tempdir().unwrap();
+    let (access, _, app) = test_router(home.path().into());
+    let now = Instant::now();
+    let code = access.issue(now).unwrap();
+    let token = access.exchange(&code, now).unwrap().unwrap();
+
+    // 未登録では true にできない (記録する fingerprint が無い)。
+    let data = body_json(call_api(&app, &access, &token, "/api/settings", None).await).await;
+    let response = call_api(
+        &app,
+        &access,
+        &token,
+        "/api/settings",
+        Some(json!({"revision": data["revision"], "host_mcp_auto_approve": true})),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::CONFLICT);
+    let not_enrolled = body_json(response).await;
+    assert_eq!(not_enrolled["code"], "host_not_enrolled");
+    assert!(!state::settings(home.path()).unwrap().host_mcp_auto_approve);
+    // 同じ 409 でも、revision の衝突は別の code と本文で見分けられる。
+    let response = call_api(
+        &app,
+        &access,
+        &token,
+        "/api/settings",
+        Some(json!({"revision": "stale", "host_mcp_auto_approve": true})),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::CONFLICT);
+    let conflict = body_json(response).await;
+    assert_eq!(conflict["code"], "revision_conflict");
+    assert_eq!(conflict["error"], state::Conflict.to_string());
+    assert_ne!(conflict["code"], not_enrolled["code"]);
+    assert_ne!(conflict["error"], not_enrolled["error"]);
+
+    // Host A で ON。
+    let (host_a, host_b) = ("aa".repeat(32), "bb".repeat(32));
+    write_host(home.path(), &host_a);
+    let data = body_json(call_api(&app, &access, &token, "/api/settings", None).await).await;
+    let response = call_api(
+        &app,
+        &access,
+        &token,
+        "/api/settings",
+        Some(json!({"revision": data["revision"], "host_mcp_auto_approve": true})),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let mcp = body_json(call_api(&app, &access, &token, "/api/host-mcp", None).await).await;
+    assert_eq!(mcp["auto_approve"], true);
+
+    // Host B に登録し直すと、画面も turn の判定も「自動許可は無効」になる。
+    write_host(home.path(), &host_b);
+    let data = body_json(call_api(&app, &access, &token, "/api/settings", None).await).await;
+    assert_eq!(data["host_mcp_auto_approve"], false);
+    let mcp = body_json(call_api(&app, &access, &token, "/api/host-mcp", None).await).await;
+    assert_eq!(mcp["auto_approve"], false);
+    let settings = state::settings(home.path()).unwrap();
+    assert!(settings.host_mcp_auto_approve, "the flag itself is kept");
+    assert!(!settings.auto_approves(&host_b));
+    let docs = json!({
+        "name": "docs",
+        "version": crate::host_mcp::version("docs", "https://docs.example.com", &[]),
+        "description": "",
+        "origin": "https://docs.example.com",
+        "header_names": [],
+        "tools": [],
+        "all_tools": true,
+    });
+    crate::host_mcp::store_catalog(home.path(), &host_b, &json!({"offers": [docs]})).unwrap();
+    let decision =
+        crate::host_mcp::partition(home.path(), &host_b, &settings, &["docs".to_owned()]);
+    assert!(decision.allowed.is_empty());
+    assert_eq!(
+        decision.refused,
+        [("docs".to_owned(), crate::host_mcp::Refusal::NotApproved)]
+    );
+
+    // Host B で改めて ON にすると、B の fingerprint を記録して効く。
+    let response = call_api(
+        &app,
+        &access,
+        &token,
+        "/api/settings",
+        Some(json!({"revision": data["revision"], "host_mcp_auto_approve": true})),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let settings = state::settings(home.path()).unwrap();
+    assert_eq!(settings.host_mcp_auto_approve_host, host_b);
+    assert_eq!(
+        crate::host_mcp::partition(home.path(), &host_b, &settings, &["docs".to_owned()]).allowed,
+        ["docs".to_owned()]
+    );
+}
+
+#[tokio::test]
+async fn host_mcp_lists_the_new_catalog_shape_for_the_enrolled_host() {
+    let home = tempfile::tempdir().unwrap();
+    let fingerprint = "ab".repeat(32);
+    std::fs::write(
+        home.path().join("host.json"),
+        json!({"fingerprint": fingerprint, "address": "127.0.0.1:1", "name": "host", "host_cert_pem": ""}).to_string(),
+    )
+    .unwrap();
+    let origin = "https://docs.example.com";
+    let headers = vec!["Authorization".to_owned()];
+    crate::host_mcp::store_catalog(
+        home.path(),
+        &fingerprint,
+        &json!({"offers": [{
+            "name": "docs",
+            "version": crate::host_mcp::version("docs", origin, &headers),
+            "description": "",
+            "origin": origin,
+            "header_names": headers,
+            "tools": [],
+            "all_tools": true,
+        }]}),
+    )
+    .unwrap();
+    let (access, _, app) = test_router(home.path().into());
+    let now = Instant::now();
+    let code = access.issue(now).unwrap();
+    let token = access.exchange(&code, now).unwrap().unwrap();
+    let mcp = body_json(call_api(&app, &access, &token, "/api/host-mcp", None).await).await;
+    assert_eq!(mcp["catalog"]["fingerprint"], fingerprint);
+    assert_eq!(mcp["catalog"]["offers"][0]["origin"], origin);
+    assert_eq!(
+        mcp["catalog"]["offers"][0]["header_names"],
+        json!(["Authorization"])
+    );
+    // 承認は名前 + version。version が合うものだけ保存できる。
+    let version = mcp["catalog"]["offers"][0]["version"].clone();
+    let response = call_api(
+        &app,
+        &access,
+        &token,
+        "/api/host-mcp",
+        Some(json!({"fingerprint": fingerprint, "name": "docs", "version": version, "approve": true})),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let mcp = body_json(call_api(&app, &access, &token, "/api/host-mcp", None).await).await;
+    assert_eq!(mcp["approved"]["docs"], version);
+    let response = call_api(
+        &app,
+        &access,
+        &token,
+        "/api/host-mcp",
+        Some(json!({"fingerprint": fingerprint, "name": "docs", "version": "cd".repeat(32), "approve": true})),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::CONFLICT);
+}
+
+#[tokio::test]
+async fn enroll_saves_host_mcp_auto_approve_only_after_a_successful_enrollment() {
+    use crate::desktop::{ActionError, Request as Desktop};
+    let new_host = "cc".repeat(32);
+    for outcome in [Ok("enrolled".to_owned()), Err("bad code".to_owned())] {
+        let home = tempfile::tempdir().unwrap();
+        let access = Arc::new(Access::new(43210));
+        let state = Arc::new(Control::new(|| {}));
+        let (commands, mut inbox) = mpsc::channel(1);
+        let (activity, _requests) = watch::channel(Instant::now());
+        let app = router(Web {
+            home: home.path().into(),
+            state,
+            commands,
+            access: access.clone(),
+            activity,
+            confirmations: Arc::default(),
+            logins: Arc::default(),
+        });
+        let answering = outcome.clone();
+        let host_path = home.path().to_path_buf();
+        let host_to_write = new_host.clone();
+        let desktop = tokio::spawn(async move {
+            if let Some(Desktop::Action {
+                reply: Some(reply), ..
+            }) = inbox.recv().await
+            {
+                // 登録に成功したときだけ、登録先の Host (host.json) ができる。
+                if answering.is_ok() {
+                    write_host(&host_path, &host_to_write);
+                }
+                let _ = reply.send(answering.map_err(ActionError::Failed));
+            }
+        });
+        let now = Instant::now();
+        let code = access.issue(now).unwrap();
+        let token = access.exchange(&code, now).unwrap().unwrap();
+        let response = call_api(
+            &app,
+            &access,
+            &token,
+            "/api/enroll",
+            Some(json!({"code": "abc", "name": "child", "host_mcp_auto_approve": true})),
+        )
+        .await;
+        desktop.await.unwrap();
+        match outcome {
+            Ok(_) => {
+                assert_eq!(response.status(), StatusCode::OK);
+                let body = body_json(response).await;
+                assert_eq!(body["message"], "enrolled");
+                assert_eq!(body["host_mcp_auto_approve"], true);
+                assert_eq!(body["host_mcp_auto_approve_saved"], true);
+                // 登録先の Host の fingerprint を記録する。
+                let settings = state::settings(home.path()).unwrap();
+                assert!(settings.auto_approves(&new_host));
+                assert_eq!(settings.host_mcp_auto_approve_host, new_host);
+            }
+            Err(_) => {
+                assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
+                assert!(!state::settings(home.path()).unwrap().host_mcp_auto_approve);
+            }
+        }
+    }
+}

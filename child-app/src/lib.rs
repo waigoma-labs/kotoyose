@@ -155,7 +155,7 @@ async fn run(
             enrollment::recover(home).await?;
             let host = state::Host::load(home).map_err(link::invalid_state)?;
             let identity = Identity::load(home).map_err(link::invalid_state)?;
-            let hello = link::hello_frame(home, &host.fingerprint, relay.into())
+            let hello = link::hello_frame(home, relay.into())
                 .await
                 .map_err(link::invalid_state)?;
             let (ws, interval, host_version) = link::hello(&host, identity, hello).await?;

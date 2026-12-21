@@ -399,7 +399,9 @@ async fn relay(
     let mut headers = upstream.headers.clone();
     for (name, value) in request_headers {
         let name = name.to_ascii_lowercase();
-        if !REQUEST_HEADERS.contains(&name.as_str()) || value.len() > MAX_REQUEST_HEADER_VALUE {
+        if !REQUEST_HEADERS.contains(&name.as_str())
+            || value.len() > max_request_header_value(&name)
+        {
             continue;
         }
         // 設定 (Host) に同名があれば、Child の値は使わない。

@@ -552,25 +552,24 @@ fn workspace_policy_report(catalog: &state::Catalog) -> Option<serde_json::Value
 /// Build a hello from the current local policy, including its bounded workspace report.
 pub(crate) async fn hello_frame(
     home: &Path,
-    host_fingerprint: &str,
     relay: crate::delegation_relay::Availability,
 ) -> Result<Frame> {
     let catalog = state::catalog(home).await?;
     let platform = crate::declarations::platform_key();
     let mut features = crate::native_runner::features(&platform, crate::update::can_update());
-    if matches!(relay, crate::delegation_relay::Availability::Available)
-        && state::settings(home)?.delegation_relay
-    {
-        features.push(kotoyose_protocol::delegation_relay::FEATURE);
+    // ループバックの口が立っているときだけ中継の feature を出す。口は共用なので、委譲の設定が
+    // false でも Host MCP の中継は出す (トークンの種類で用途を分ける)。
+    if matches!(relay, crate::delegation_relay::Availability::Available) {
+        if state::settings(home)?.delegation_relay {
+            features.push(kotoyose_protocol::delegation_relay::FEATURE);
+        }
+        features.push(kotoyose_protocol::HOST_MCP_RELAY_FEATURE);
     }
     let mut body = json!({
         "protocol":2, "version":VERSION, "adapters":catalog.adapters, "mcp":catalog.mcp,
         "features":features, "platform":platform, "build_id":crate::update::build_id(),
         "quota_providers":catalog.quota_providers,
     });
-    if features.contains(&"host-http-mcp/1") {
-        body["mcp_approvals"] = json!(crate::host_mcp::approved(home, host_fingerprint));
-    }
     if !catalog.providers.is_empty() {
         body["providers"] = json!(catalog.providers);
     }
