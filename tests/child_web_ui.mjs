@@ -10,6 +10,7 @@ test('account_menu_lists_settings_and_stop', async () => {
     if (path === '/api/components') return [200, emptyComponents];
     if (path === '/api/policy') return [200, policyRead()];
     if (path === '/api/status') return [200, status];
+    if (path === '/api/settings') return [200, { revision: 'settings', host_mcp_auto_approve: false }];
     assert.equal(path, '/api/action');
     assert.deepEqual(body, { restart: false, interrupt: false });
     return [200, { message: 'Stopping Kotoyose Child.' }];
@@ -544,6 +545,7 @@ test('successful enrollment hides the enrollment form and updates the connection
   let enrolled = false;
   const ui = await browser(({ path, body }) => {
     if (path === '/api/session') return [200, { token: 'session-token' }];
+    if (path === '/api/settings') return [200, { revision: 'settings', host_mcp_auto_approve: false }];
     if (path === '/api/status') {
       return [200, enrolled ? status : { ...status, enrolled: false, link: { connection: 'unregistered' } }];
     }
@@ -1695,6 +1697,7 @@ const navReply = ({ path, method }) => {
   if (path === '/api/components') return [200, emptyComponents];
   if (path === '/api/status') return [200, status];
   if (path === '/api/policy') return [200, policyRead()];
+  if (path === '/api/settings') return [200, { revision: 'settings', host_mcp_auto_approve: false }];
   assert.equal(path, '/api/host-mcp');
   return [200, { enabled: false }];
 };
@@ -1931,4 +1934,162 @@ test("desktop Providers keeps its header and messages outside the pane scroll ar
   assert.match(desktop, /#providers\s*\{[^}]*display: flex;[^}]*flex-direction: column;/);
   assert.match(desktop, /\.providers-layout\s*\{[^}]*flex: 1;[^}]*min-height: 0;/);
   assert.match(desktop, /#provider-list,\s*#component-rows\s*\{[^}]*min-height: 0;[^}]*overflow-y: auto;/);
+});
+
+test('Host MCP auto-approve toggle saves the flag, rolls back, and says when no host is enrolled', async () => {
+  const posts = [];
+  let autoApprove = false;
+  let enrolled = true;
+  const ui = await browser(({ path, method, body }) => {
+    if (path === '/api/session') return [200, { token: 'session-token' }];
+    if (path === '/api/components') return [200, emptyComponents];
+    if (path === '/api/policy') return [200, policyRead()];
+    if (path === '/api/status') return [200, status];
+    if (path === '/api/logs') return [200, []];
+    if (path === '/api/settings' && method === 'GET') {
+      return [200, { revision: 'rev-1', autostart: null, host_mcp_auto_approve: autoApprove }];
+    }
+    assert.equal(path, '/api/settings');
+    posts.push(body);
+    if (!enrolled) {
+      return [409, { error: 'Enroll this child with a host before turning on auto-approve.', code: 'host_not_enrolled' }];
+    }
+    autoApprove = body.host_mcp_auto_approve;
+    return [200, { revision: 'rev-2', runner_idle_seconds: 600, host_mcp_auto_approve: autoApprove }];
+  });
+  await flush();
+  await ui.select('settings/connection');
+  await flush();
+  const box = ui.elements.get('host-mcp-auto');
+  assert.equal(box.checked, false);
+
+  box.checked = true;
+  await box.onchange({ currentTarget: box });
+  await flush();
+  assert.deepEqual(posts, [{ revision: 'rev-1', host_mcp_auto_approve: true }]);
+  assert.equal(box.checked, true);
+  assert.equal(ui.elements.get('host-mcp-auto-message').textContent, 'Saved.');
+
+  box.checked = false;
+  await box.onchange({ currentTarget: box });
+  await flush();
+  assert.deepEqual(posts.at(-1), { revision: 'rev-2', host_mcp_auto_approve: false });
+
+  enrolled = false;
+  box.checked = true;
+  await box.onchange({ currentTarget: box });
+  await flush();
+  assert.equal(box.checked, false, 'a refused change is rolled back');
+  assert.equal(ui.elements.get('host-mcp-auto-message').textContent, 'Enroll with a host first.');
+  assert.equal(ui.elements.get('host-mcp-auto-message').getAttribute('data-error') !== null, true);
+});
+
+test('enroll sends the Host MCP auto-approve choice, which is off by default', async () => {
+  const posts = [];
+  const ui = await browser(({ path, body }) => {
+    if (path === '/api/session') return [200, { token: 'session-token' }];
+    if (path === '/api/status') return [200, { ...status, enrolled: false, link: { connection: 'unregistered' } }];
+    if (path === '/api/policy') return [200, policyRead()];
+    if (path === '/api/components') return [200, emptyComponents];
+    if (path === '/api/settings') return [200, { revision: 'settings', host_mcp_auto_approve: false }];
+    assert.equal(path, '/api/enroll');
+    posts.push(body);
+    if (body.code === 'invalid') return [400, { error: 'Invalid code' }];
+    return [200, { message: 'Enrolled', host_mcp_auto_approve: body.host_mcp_auto_approve, host_mcp_auto_approve_saved: false }];
+  });
+  const get = (id) => ui.elements.get(id);
+  const submit = async (code) => {
+    get('enroll-code').value = code;
+    get('enroll-form').onsubmit({ preventDefault() {}, submitter: get('enroll-submit') });
+    await flush();
+  };
+  await flush();
+  assert.equal(get('enroll-host-mcp-auto').checked, false);
+  await submit('invalid');
+  assert.equal(posts[0].host_mcp_auto_approve, false);
+
+  get('enroll-host-mcp-auto').checked = true;
+  await submit('valid');
+  assert.equal(posts[1].host_mcp_auto_approve, true);
+  assert.equal(get('enroll-message').textContent,
+    'Enrolled The Host MCP setting could not be saved. Change it in Settings › Connection.');
+});
+
+test('enrolling again reads the Host MCP setting back from the API', async () => {
+  let autoApprove = false;
+  const ui = await browser(({ path, body }) => {
+    if (path === '/api/session') return [200, { token: 'session-token' }];
+    if (path === '/api/components') return [200, emptyComponents];
+    if (path === '/api/policy') return [200, policyRead()];
+    if (path === '/api/status') return [200, status];
+    if (path === '/api/settings') return [200, { revision: 'rev-1', autostart: null, host_mcp_auto_approve: autoApprove }];
+    assert.equal(path, '/api/enroll');
+    autoApprove = body.host_mcp_auto_approve;
+    return [200, { message: 'Enrolled', host_mcp_auto_approve: autoApprove, host_mcp_auto_approve_saved: true }];
+  });
+  const get = (id) => ui.elements.get(id);
+  await flush();
+  await ui.select('settings/connection');
+  await flush();
+  assert.equal(get('host-mcp-auto').checked, false);
+
+  get('enroll-code').value = 'valid';
+  get('enroll-host-mcp-auto').checked = true;
+  get('enroll-form').onsubmit({ preventDefault() {}, submitter: get('enroll-submit') });
+  await flush();
+  assert.equal(get('host-mcp-auto').checked, true, 'the toggle shows the value the API now reports');
+});
+
+test('the Host MCP setting card is hidden until a host is enrolled', async () => {
+  for (const [enrolled, hidden] of [[false, true], [true, false]]) {
+    const current = enrolled ? status : { ...status, enrolled: false, link: { connection: 'unregistered' } };
+    const ui = await browser(({ path }) => {
+      if (path === '/api/session') return [200, { token: 'session-token' }];
+      if (path === '/api/components') return [200, emptyComponents];
+      if (path === '/api/policy') return [200, policyRead()];
+      if (path === '/api/status') return [200, current];
+      if (path === '/api/settings') return [200, { revision: 'rev-1', autostart: null, host_mcp_auto_approve: false }];
+      assert.equal(path, '/api/host-mcp');
+      return [200, { enabled: true, catalog: { offers: [] }, approved: {} }];
+    });
+    await flush();
+    assert.equal(ui.elements.get('host-mcp-auto-card').hidden, hidden, `enrolled=${enrolled}`);
+  }
+});
+
+test('with automatic approval on, Host MCP offers have no per-offer controls and no version or revoke notes', async () => {
+  const fingerprint = 'a'.repeat(64);
+  const version = 'b'.repeat(64);
+  const ui = await mcpFixture({ host: {
+    enabled: true,
+    auto_approve: true,
+    approved: { search: 'c'.repeat(64) },
+    catalog: { fingerprint, offers: [{ name: 'search', description: 'Search docs', tools: [], all_tools: true, version }] },
+  } });
+  await mcpEntries(ui).at(-1).fire('click');
+  const panel = ui.elements.get('host-mcp-offers');
+  const action = panel.all('button')[0];
+  assert.equal(action.disabled, true);
+  assert.match(panel.textContent, /approved automatically/);
+  assert.match(panel.textContent, /Turn off automatic approval in Settings › Connection to manage MCPs one by one\. Your approvals here apply again when it is off\./);
+  assert.doesNotMatch(panel.textContent, /Version changed/);
+  assert.doesNotMatch(panel.textContent, /Revoking takes effect/);
+});
+
+test('with automatic approval off, an approved offer has working controls and the next-turn note', async () => {
+  const fingerprint = 'a'.repeat(64);
+  const version = 'b'.repeat(64);
+  const ui = await mcpFixture({ host: {
+    enabled: true,
+    auto_approve: false,
+    approved: { search: version },
+    catalog: { fingerprint, offers: [{ name: 'search', description: 'Search docs', tools: [], all_tools: true, version }] },
+  } });
+  await mcpEntries(ui).at(-1).fire('click');
+  const panel = ui.elements.get('host-mcp-offers');
+  const action = panel.all('button')[0];
+  assert.equal(action.disabled, false);
+  assert.equal(action.textContent, 'Revoke approval');
+  assert.match(panel.textContent, /Revoking takes effect from the next turn\./);
+  assert.doesNotMatch(panel.textContent, /Turn off automatic approval/);
 });

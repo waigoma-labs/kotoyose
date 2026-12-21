@@ -129,6 +129,8 @@
               <span class="field-label" data-text="childName"></span>
               <input id="child-name" class="input" type="text" required maxlength="64" spellcheck="false">
             </label>
+            <label class="check"><input id="enroll-host-mcp-auto" type="checkbox"><span data-text="enrollHostMcpAutoApprove"></span></label>
+            <p class="hint" data-text="enrollHostMcpAutoApproveHint"></p>
             <label class="field">
               <span class="field-label" data-text="enrollmentCode"></span>
               <input id="enroll-code" class="input input-mono" type="password" required spellcheck="false">
@@ -197,6 +199,17 @@
           <details id="re-enroll" class="card" hidden>
             <summary class="card-head card-title" data-text="enrollAgain"></summary>
             <div id="settings-enrollment" class="card-body"></div>
+          </details>
+          <details id="host-mcp-auto-card" class="card" open hidden>
+            <summary class="card-head card-title" data-text="hostMcpSettingsTitle"></summary>
+            <div class="card-body form">
+              <label class="check"><input id="host-mcp-auto" type="checkbox" disabled><span data-text="hostMcpAutoApprove"></span></label>
+              <p class="hint" data-text="hostMcpAutoApproveLead"></p>
+              <p class="hint" data-text="hostMcpAutoApproveRisk"></p>
+              <p class="hint" data-text="hostMcpAutoApproveOff"></p>
+              <p class="hint" data-text="hostMcpAutoApproveHost"></p>
+              <p id="host-mcp-auto-message" role="status"></p>
+            </div>
           </details>
         </section>
         <section data-section="settings/updates" class="form" hidden>

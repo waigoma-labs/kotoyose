@@ -35,6 +35,7 @@ bindNavigation((page, changed, previousPage) => {
   if (page === 'providers' && changed) enterProviders(refreshProviders);
   if (changed && page === 'settings/logs') enterLogs();
   if (changed && page === 'settings/startup') operate('idle-message', null, loadSettings);
+  if (changed && page === 'settings/connection') operate('host-mcp-auto-message', null, loadSettings);
 }, (page, nextPage) => isPolicyPage(page) && !isPolicyPage(nextPage) && isPolicyDirty() && discardPolicyEdits());
 bindProviders(refreshProviders);
 bindOverview(refreshProviders, restartToUpdate);

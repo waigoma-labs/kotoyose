@@ -73,7 +73,8 @@ export async function request(path, data, stream = false, method = data === unde
   if (response.ok && stream) return response;
   const result = await response.json().catch(() => ({}));
   if (!response.ok) {
-    throw Object.assign(new Error(result.error || text.httpError(response.status)), { status: response.status });
+    // `code` tells apart failures that share a status (for example two 409s), so a page can show the right message.
+    throw Object.assign(new Error(result.error || text.httpError(response.status)), { status: response.status, code: result.code });
   }
   return result;
 }

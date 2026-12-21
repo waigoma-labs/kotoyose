@@ -116,6 +116,8 @@ export async function loadSettings() {
     byId('autostart-form').hidden = settings.autostart === null && !settings.autostart_error;
     byId('autostart').disabled = settings.autostart === null;
     byId('autostart').checked = settings.autostart === true;
+    byId('host-mcp-auto').disabled = settings.host_mcp_auto_approve === null;
+    byId('host-mcp-auto').checked = settings.host_mcp_auto_approve === true;
     byId('open-logs').hidden = !settings.can_open_logs;
     byId('repair-log-hint').hidden = !settings.can_open_logs;
     message('autostart-message', settings.autostart_error, Boolean(settings.autostart_error));
@@ -167,6 +169,25 @@ byId('autostart').onchange = (event) => {
       message('autostart-message', (await api('autostart', { enabled })).message);
     } catch (error) {
       checkbox.checked = !enabled;
+      throw error;
+    }
+  });
+};
+
+byId('host-mcp-auto').onchange = (event) => {
+  const checkbox = event.currentTarget;
+  const enabled = checkbox.checked;
+  operate('host-mcp-auto-message', checkbox, async () => {
+    try {
+      const result = await api('settings', { revision: settingsRevision, host_mcp_auto_approve: enabled });
+      settingsRevision = result.revision;
+      checkbox.checked = result.host_mcp_auto_approve === true;
+      message('host-mcp-auto-message', text.hostMcpAutoApproveSaved);
+    } catch (error) {
+      checkbox.checked = !enabled;
+      if (error.code === 'host_not_enrolled') throw new Error(text.hostMcpAutoApproveNotEnrolled);
+      // Show the server's conflict message, then read the current revision so the next change can save.
+      if (error.code === 'revision_conflict') await loadSettings().catch(() => {});
       throw error;
     }
   });
