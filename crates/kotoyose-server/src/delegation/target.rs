@@ -29,6 +29,9 @@ pub(super) struct Resolved {
     pub workspaces: Vec<Workspace>,
     /// 選べる effort。選べない対象 (combo を含む) は空。
     pub efforts: Vec<String>,
+    /// 起動時に `check_compose` が確かめた team limit (`TeamFrame.max_approval`)。名前付きの対象は
+    /// team frame を通らないので無い (承認の助言者は付かない)。
+    pub team_limit: Option<kotoyose_domain::approval::PresetId>,
 }
 
 /// 実行しうる alias の作業場所と権限上限。
@@ -211,6 +214,7 @@ fn named(config: &Config, caller: &Caller, name: &str) -> Result<Resolved, ToolE
         place,
         workspaces,
         efforts,
+        team_limit: None,
     })
 }
 
@@ -286,6 +290,7 @@ fn compose(
         workspaces,
         efforts,
         compose: Some(effective),
+        team_limit: Some(frame.max_approval),
     })
 }
 

@@ -1,5 +1,6 @@
 //! 委譲サービス。grant の発行と失効、子 turn の起動・待機・取り消し、作業フォルダの排他、
 //! 進捗と承認の親への反映をまとめる。HTTP は知らず、`/v1/mcp` の入口から呼ばれる。
+pub(crate) mod advisory;
 mod grants;
 mod guidance;
 mod worktrees;
@@ -454,13 +455,21 @@ impl Delegation {
                 .set((resolved.label.clone(), resolved.compose.clone()));
             task
         };
+        let mut from = caller.delegated_from(task.id.clone(), mode);
+        // 承認の助言者を付ける材料。team limit を確かめた子 (compose) だけが持つ。起動のたびに確定する。
+        from.advice = resolved
+            .team_limit
+            .map(|team_limit| crate::routes::chat_turn::ChildAdvice {
+                team_limit,
+                first_request: call.task.clone(),
+            });
         let start = TurnStart {
             policy: caller.policy().cloned(),
             owner: caller.owner().to_owned(),
             conversation_key: conversation_key.clone(),
             body,
             approvals: caller.approvals(),
-            origin: TurnOrigin::Delegated(caller.delegated_from(task.id.clone(), mode)),
+            origin: TurnOrigin::Delegated(from),
             default_timeout_seconds,
         };
         let mirror = Mirror {

@@ -4,7 +4,10 @@ use kotoyose_domain::approval::{ApprovalPolicy, PresetId};
 use std::sync::Arc;
 
 /// サーバーが予約 MCP を足した turn。
-fn request(approval: TurnApproval, approvals: Option<Arc<TurnApprovals>>) -> TurnRequest {
+pub(super) fn request(
+    approval: TurnApproval,
+    approvals: Option<Arc<TurnApprovals>>,
+) -> TurnRequest {
     let mut req = bare(approval, approvals);
     req.mcps.insert(
         "kotoyose".into(),
@@ -17,7 +20,7 @@ fn request(approval: TurnApproval, approvals: Option<Arc<TurnApprovals>>) -> Tur
 }
 
 /// 予約 MCP の無い turn。
-fn bare(approval: TurnApproval, approvals: Option<Arc<TurnApprovals>>) -> TurnRequest {
+pub(super) fn bare(approval: TurnApproval, approvals: Option<Arc<TurnApprovals>>) -> TurnRequest {
     TurnRequest {
         conversation_key: String::new(),
         alias_name: String::new(),

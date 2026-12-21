@@ -7,7 +7,10 @@ pub mod openai;
 pub mod openai_http;
 mod transport;
 
-use crate::{RuntimeError, TurnApprovals, TurnRequest};
+use crate::{
+    RuntimeError, TurnApprovals, TurnRequest,
+    advisor::{Advice, ToolInput},
+};
 use kotoyose_domain::{
     ApprovalDecision, ApprovalMode, Surface, ToolOutput, TurnEvent,
     approval::{Rule, ToolClass, TurnApproval},
@@ -223,7 +226,7 @@ const COMMAND_TITLE_CARRY_CHARS: usize = 32 * 1024;
 
 /// 表示で見た目を偽れる書式文字 (Unicode の Cf と、行・段落の区切り)。双方向の制御 (U+202E など)・ゼロ幅の文字・
 /// BOM など。標準ライブラリに分類が無いので、範囲で持つ。
-fn is_format_char(c: char) -> bool {
+pub(crate) fn is_format_char(c: char) -> bool {
     matches!(c,
         '\u{00AD}' | '\u{061C}' | '\u{180E}' | '\u{200B}'..='\u{200F}' | '\u{2028}'..='\u{202E}'
         | '\u{2060}'..='\u{206F}' | '\u{FEFF}' | '\u{FFF9}'..='\u{FFFB}'
@@ -299,9 +302,9 @@ pub(crate) async fn command_permission(
     id: &str,
     command: Option<&str>,
     cwd: Option<&str>,
-) -> Result<bool, RuntimeError> {
+) -> Result<ToolDecision, RuntimeError> {
     if command.is_none() && req.approval.execute_may_ask() {
-        return Ok(false);
+        return Ok(ToolDecision::of(false));
     }
     let title = command_approval_title(command, cwd);
     // Child の turn: ask 方針の `start_command` は Child で自動許可せず、命令と cwd を載せて Host へ出す。
@@ -316,16 +319,24 @@ pub(crate) async fn command_permission(
         };
         let (event, pending) = approvals.request_command(id, &title, carried)?;
         tx.send(event).await.map_err(|_| RuntimeError::Cancelled)?;
-        return Ok(matches!(
+        return Ok(ToolDecision::of(matches!(
             pending.wait().await?,
             ApprovalDecision::AllowOnce | ApprovalDecision::AllowForSession
-        ));
+        )));
     }
-    let allowed = permission(req, tx, id, &title, "execute").await?;
-    if allowed && let (Some(command), Some(approvals)) = (command, &req.approvals) {
+    // 助言者 (委譲の子の turn だけ) には、Bash と同じ `execute` として、命令と cwd を入力に添えて聞く。
+    let mut input = serde_json::json!({"command": command});
+    if let Some(cwd) = crate::approvals::explicit_cwd(cwd) {
+        input["cwd"] = serde_json::json!(cwd);
+    }
+    let decision =
+        permission_decision(req, tx, id, &title, "execute", ToolInput::new(Some(&input))).await?;
+    if decision.allowed()
+        && let (Some(command), Some(approvals)) = (command, &req.approvals)
+    {
         approvals.record_command(id, command, cwd);
     }
-    Ok(allowed)
+    Ok(decision)
 }
 
 /// Claude のツール名 `mcp__<server>__<tool>` を分解する。
@@ -340,6 +351,122 @@ fn acp_mcp_tool(title: &str) -> Option<(&str, &str)> {
     Some((server, tool))
 }
 
+/// 道具の許可の判定。断りは、子へ返す message を持てる (助言者・team limit の断りだけ。それ以外は既定の文)。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum ToolDecision {
+    Allow,
+    Deny { message: Option<String> },
+}
+
+impl ToolDecision {
+    fn of(allowed: bool) -> Self {
+        if allowed {
+            Self::Allow
+        } else {
+            Self::Deny { message: None }
+        }
+    }
+
+    pub(crate) fn allowed(&self) -> bool {
+        matches!(self, Self::Allow)
+    }
+
+    /// 子へ返す断りの文。理由があれば添える。
+    pub(crate) fn deny_message(&self) -> String {
+        match self {
+            Self::Deny { message: Some(m) } => m.clone(),
+            _ => "Permission denied".to_owned(),
+        }
+    }
+}
+
+/// 助言者に聞く。許す・断るなら判定を返し、`Pass` (決めない) なら None (次の段 = 利用者へ)。
+/// 助言者の許可は 1 回ごとで、セッション許可にはしない。
+async fn consult(
+    approvals: &TurnApprovals,
+    id: &str,
+    title: &str,
+    kind: &str,
+    policy: kotoyose_domain::approval::ApprovalPolicy,
+    input: ToolInput<'_>,
+) -> Option<ToolDecision> {
+    let outcome = approvals.advise(id, title, kind, policy, input).await?;
+    match outcome.decision {
+        Advice::Allow(_) => Some(ToolDecision::Allow),
+        Advice::Deny(_) => Some(ToolDecision::Deny {
+            message: outcome.deny_message(),
+        }),
+        Advice::Pass => None,
+    }
+}
+
+/// 道具の許可を判定する。`Rule::Ask` は、セッション許可が無ければ、利用者へ出す前に助言者 (委譲の子の turn だけ) へ聞く。
+/// 助言者の許可は 1 回ごとで、セッション許可にはしない。`input` は道具の入力 (助言者へ渡す。利用者への表示は変えない)。
+async fn permission_decision(
+    req: &TurnRequest,
+    tx: &mpsc::Sender<TurnEvent>,
+    id: &str,
+    title: &str,
+    kind: &str,
+    input: ToolInput<'_>,
+) -> Result<ToolDecision, RuntimeError> {
+    match req.approval {
+        // 旧 alias は分類へ変換せず、従来の種別単位の判定を保つ。
+        TurnApproval::Legacy {
+            approval: ApprovalMode::Client,
+            ..
+        } => Ok(ToolDecision::of(matches!(
+            ask(req, tx, id, title, kind).await?,
+            Some(ApprovalDecision::AllowOnce | ApprovalDecision::AllowForSession)
+        ))),
+        TurnApproval::Legacy {
+            surface,
+            approval: ApprovalMode::Auto,
+        } => Ok(ToolDecision::of(legacy_auto_allows(surface, kind))),
+        TurnApproval::Policy(policy) => {
+            let class = ToolClass::of_kind(kind);
+            match policy.rule(class) {
+                Rule::Allow => Ok(ToolDecision::Allow),
+                Rule::Deny => Ok(ToolDecision::of(false)),
+                Rule::Ask => {
+                    let advised = req.approvals.as_deref().filter(|a| a.has_advisor());
+                    // team limit が `Deny` の分類は、セッション許可があっても断る (許可は上限を超えない)。
+                    if let Some(approvals) = advised
+                        && approvals.over_team_limit(class)
+                        && let Some(decision) =
+                            consult(approvals, id, title, kind, policy, input).await
+                    {
+                        return Ok(decision);
+                    }
+                    if req.approvals.as_ref().is_some_and(|a| a.granted(class)) {
+                        return Ok(ToolDecision::Allow);
+                    }
+                    if let Some(approvals) = advised
+                        && let Some(decision) =
+                            consult(approvals, id, title, kind, policy, input).await
+                    {
+                        return Ok(decision);
+                    }
+                    Ok(ToolDecision::of(
+                        match ask(req, tx, id, title, kind).await? {
+                            Some(ApprovalDecision::AllowOnce) => true,
+                            Some(ApprovalDecision::AllowForSession) => {
+                                if let Some(approvals) = &req.approvals {
+                                    approvals.grant(class);
+                                }
+                                true
+                            }
+                            Some(ApprovalDecision::RejectOnce) | None => false,
+                        },
+                    ))
+                }
+            }
+        }
+    }
+}
+
+/// `permission_decision` の真偽版 (入力なし)。
+#[cfg(test)]
 async fn permission(
     req: &TurnRequest,
     tx: &mpsc::Sender<TurnEvent>,
@@ -347,38 +474,11 @@ async fn permission(
     title: &str,
     kind: &str,
 ) -> Result<bool, RuntimeError> {
-    match req.approval {
-        // 旧 alias は分類へ変換せず、従来の種別単位の判定を保つ。
-        TurnApproval::Legacy {
-            approval: ApprovalMode::Client,
-            ..
-        } => Ok(matches!(
-            ask(req, tx, id, title, kind).await?,
-            Some(ApprovalDecision::AllowOnce | ApprovalDecision::AllowForSession)
-        )),
-        TurnApproval::Legacy {
-            surface,
-            approval: ApprovalMode::Auto,
-        } => Ok(legacy_auto_allows(surface, kind)),
-        TurnApproval::Policy(policy) => {
-            let class = ToolClass::of_kind(kind);
-            match policy.rule(class) {
-                Rule::Allow => Ok(true),
-                Rule::Deny => Ok(false),
-                Rule::Ask if req.approvals.as_ref().is_some_and(|a| a.granted(class)) => Ok(true),
-                Rule::Ask => Ok(match ask(req, tx, id, title, kind).await? {
-                    Some(ApprovalDecision::AllowOnce) => true,
-                    Some(ApprovalDecision::AllowForSession) => {
-                        if let Some(approvals) = &req.approvals {
-                            approvals.grant(class);
-                        }
-                        true
-                    }
-                    Some(ApprovalDecision::RejectOnce) | None => false,
-                }),
-            }
-        }
-    }
+    Ok(
+        permission_decision(req, tx, id, title, kind, ToolInput::default())
+            .await?
+            .allowed(),
+    )
 }
 fn tool_kind(name: &str) -> &'static str {
     match name.to_ascii_lowercase().as_str() {
@@ -553,6 +653,9 @@ mod audit_tests {
         assert_eq!(tool_kind("Grep"), "search");
     }
 }
+
+#[cfg(test)]
+mod advisor_tests;
 
 #[cfg(test)]
 mod legacy_approval_tests;

@@ -1,9 +1,9 @@
 use super::{
-    PromptImage, PromptInput, cap_tool_input, cap_tool_output, claude_mcp_tool, command_permission,
-    is_reserved_delegation_tool, mounts, permission, prompt_input, reserved_background_kind, text,
-    tool_kind, transport::JsonProcess, usage,
+    PromptImage, PromptInput, ToolDecision, cap_tool_input, cap_tool_output, claude_mcp_tool,
+    command_permission, is_reserved_delegation_tool, mounts, permission_decision, prompt_input,
+    reserved_background_kind, text, tool_kind, transport::JsonProcess, usage,
 };
-use crate::{AgentDriver, RuntimeError, TurnRequest, TurnStream, isolation};
+use crate::{AgentDriver, RuntimeError, TurnRequest, TurnStream, advisor::ToolInput, isolation};
 use async_trait::async_trait;
 use kotoyose_domain::{AuthConfig, FileDiff, ToolOutput, TurnEvent};
 use serde_json::{Value, json};
@@ -357,16 +357,16 @@ async fn converse(
                     process.send(json!({"type":"control_response","response":{"subtype":"success","request_id":v["request_id"],"response":result}})).await?;
                     continue;
                 }
-                let allowed = if r["subtype"] == "can_use_tool" {
+                let decision = if r["subtype"] == "can_use_tool" {
                     let name = text(r, "tool_name");
-                    claude_permission(req, tx, &text(r, "tool_use_id"), &name, &r["input"]).await?
+                    claude_decision(req, tx, &text(r, "tool_use_id"), &name, &r["input"]).await?
                 } else {
-                    false
+                    ToolDecision::Deny { message: None }
                 };
-                let result = if allowed {
+                let result = if decision.allowed() {
                     json!({"behavior":"allow","updatedInput":r["input"]})
                 } else {
-                    json!({"behavior":"deny","message":"Permission denied"})
+                    json!({"behavior":"deny","message":decision.deny_message()})
                 };
                 process.send(json!({"type":"control_response","response":{"subtype":"success","request_id":v["request_id"],"response":result}})).await?;
             }
@@ -729,16 +729,16 @@ fn edit_diff(path: &str, input: &Value) -> Option<FileDiff> {
 /// 予約 MCP の委譲の道具は preset を見ずに許可する。バックグラウンドのコマンドの道具は、承認の種類を
 /// 読み替えて (`start_command` = `execute`、status / cancel = `read`) 共通の判定に任せる。
 /// それ以外も共通の判定に任せる。`input` は承認の表示にコマンドを載せるために使う。
-pub(super) async fn claude_permission(
+pub(super) async fn claude_decision(
     req: &TurnRequest,
     tx: &tokio::sync::mpsc::Sender<TurnEvent>,
     id: &str,
     name: &str,
     input: &Value,
-) -> Result<bool, RuntimeError> {
+) -> Result<ToolDecision, RuntimeError> {
     if let Some((server, tool)) = claude_mcp_tool(name) {
         if is_reserved_delegation_tool(req, server, tool) {
-            return Ok(true);
+            return Ok(ToolDecision::Allow);
         }
         if let Some(kind) = reserved_background_kind(req, server, tool) {
             if tool == "start_command" {
@@ -751,10 +751,30 @@ pub(super) async fn claude_permission(
                 )
                 .await;
             }
-            return permission(req, tx, id, name, kind).await;
+            return permission_decision(req, tx, id, name, kind, ToolInput::new(Some(input))).await;
         }
     }
-    permission(req, tx, id, name, tool_kind(name)).await
+    permission_decision(
+        req,
+        tx,
+        id,
+        name,
+        tool_kind(name),
+        ToolInput::new(Some(input)),
+    )
+    .await
+}
+
+/// `claude_decision` の真偽版。
+#[cfg(test)]
+pub(super) async fn claude_permission(
+    req: &TurnRequest,
+    tx: &tokio::sync::mpsc::Sender<TurnEvent>,
+    id: &str,
+    name: &str,
+    input: &Value,
+) -> Result<bool, RuntimeError> {
+    Ok(claude_decision(req, tx, id, name, input).await?.allowed())
 }
 
 /// Claude の `AskUserQuestion` の入力を、提示する質問へ変換する。質問文を id にする (回答の鍵が質問文のため)。

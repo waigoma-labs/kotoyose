@@ -49,7 +49,7 @@ pub mod work_gauge;
 /// 委譲など、HTTP を介さない turn の開始口。
 pub mod turn_start {
     pub use crate::routes::chat_turn::{
-        DelegatedFrom, StartFailure, TurnOrigin, TurnStart, start_turn, try_start_turn,
+        ChildAdvice, DelegatedFrom, StartFailure, TurnOrigin, TurnStart, start_turn, try_start_turn,
     };
 }
 
