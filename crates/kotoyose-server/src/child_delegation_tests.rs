@@ -161,6 +161,7 @@ aliases:
                 origin_child: false,
                 turn_origin: None,
                 wake_notices: None,
+                queued: None,
             },
             state.turns.reserve("admin", "conversation").unwrap(),
             |_, _| Box::pin(futures_util::stream::pending()),

@@ -46,6 +46,7 @@ export function createTurnRecord({
   approvals = [],
   turnOrigin = null,
   wakeNotices = null,
+  queued = null,
 }) {
   return {
     conversationKey,
@@ -83,6 +84,7 @@ export function createTurnRecord({
     attachments,
     turnOrigin: turnOrigin ?? null,
     wakeNotices: Array.isArray(wakeNotices) ? wakeNotices : null,
+    queued: Number.isInteger(queued) ? queued : null,
     insightsVersion: 0,
   };
 }
@@ -118,6 +120,10 @@ export function applyTurnListItem(record, item) {
       record.turnOrigin = nextOrigin;
       changed = true;
     }
+  }
+  if (Number.isInteger(item.queued) && record.queued !== item.queued) {
+    record.queued = item.queued;
+    changed = true;
   }
   if (Array.isArray(item.wake_notices)) {
     const prevSig = record.wakeNotices ? JSON.stringify(record.wakeNotices) : null;

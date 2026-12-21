@@ -568,6 +568,9 @@ export function mountConversation(chat) {
     if (Array.isArray(firstOwned?.metadata?.wake_notices) && !record.wakeNotices) {
       record.wakeNotices = firstOwned.metadata.wake_notices;
     }
+    if (Number.isInteger(firstOwned?.metadata?.queued) && !record.queued) {
+      record.queued = firstOwned.metadata.queued;
+    }
     chat.turns = historicalTurns;
     for (let i = historicalEntries.length - 1; i >= 0; i -= 1) {
       const entry = historicalEntries[i];

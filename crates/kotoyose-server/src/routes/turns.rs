@@ -126,6 +126,10 @@ pub(super) async fn launch<F: Future<Output = Result<Selected, TurnEvent>> + Sen
             .metadata
             .get(kotoyose_storage::meta::NOTICES)
             .cloned(),
+        queued: record
+            .metadata
+            .get(kotoyose_storage::meta::QUEUED)
+            .and_then(serde_json::Value::as_u64),
         interaction_id: state.sessions.record_received(record).await?,
     };
     let interaction_id = meta.interaction_id;

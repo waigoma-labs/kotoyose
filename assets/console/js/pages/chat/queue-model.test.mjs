@@ -1,0 +1,116 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import {
+  draftWithoutSent, enterQueues, holdBandText, holdReasonText, itemView, queueBlockedReason, queueErrorText, queueSettings, queueState, queueVisible,
+  queuedDividerModel, removeSent, sendAction, sendButtonFace,
+} from "./queue-model.js";
+
+test("sendAction: Queue only while running with something to send that can be queued", () => {
+  assert.equal(sendAction({ streaming: false, hasContent: true }), "send");
+  assert.equal(sendAction({ streaming: false, hasContent: false }), "send");
+  assert.equal(sendAction({ streaming: true, hasContent: true }), "queue");
+  assert.equal(sendAction({ streaming: true, hasContent: false }), "stop");
+  assert.equal(sendAction({ streaming: true, stopping: true, hasContent: true }), "stopping");
+  assert.equal(sendAction({ streaming: true, hasContent: true, queueBlocked: "x" }), "stop", "a running turn can always be stopped");
+});
+
+test("queueBlockedReason names why the text cannot wait in the queue (empty: it can)", () => {
+  assert.equal(queueBlockedReason({}), "");
+  assert.match(queueBlockedReason({ forkOnSend: true }), /new conversation/);
+  assert.match(queueBlockedReason({ loading: true }), /still loading/);
+  assert.match(queueBlockedReason({ deleting: true }), /deleted/);
+  assert.match(queueBlockedReason({ forking: true }), /starting/);
+  assert.match(queueBlockedReason({ noModel: true }), /no model/);
+  assert.match(queueBlockedReason({ imageUnsupported: true }), /images/);
+  assert.equal(queueBlockedReason({ selectionReason: "Choose a place" }), "Choose a place");
+  assert.equal(queueBlockedReason({ forkBlocked: "Cannot hand off" }), "Cannot hand off");
+  assert.equal(queueBlockedReason({ forkBlocked: null }), "");
+});
+
+test("sendButtonFace: Stop is always enabled and says why Queue is off; Queue is the send face", () => {
+  assert.deepEqual(sendButtonFace({ action: "stop", blocked: true }), { glyph: "■", label: "Stop", danger: true, disabled: false, title: "Stop" });
+  assert.equal(sendButtonFace({ action: "stop", hasContent: true, queueBlocked: "no model is selected" }).title,
+    "Stop (cannot queue: no model is selected)");
+  assert.equal(sendButtonFace({ action: "stop", hasContent: false, queueBlocked: "x" }).title, "Stop", "nothing typed: nothing to explain");
+  assert.equal(sendButtonFace({ action: "stopping" }).disabled, true);
+  const queue = sendButtonFace({ action: "queue" });
+  assert.deepEqual([queue.glyph, queue.label, queue.danger, queue.disabled], ["↑", "Queue", false, false]);
+  assert.equal(sendButtonFace({ action: "send", forkOnSend: true }).label, "Fork & send");
+  assert.equal(sendButtonFace({ action: "send", blocked: true }).disabled, true);
+});
+
+test("removeSent takes out what was queued and keeps what was typed meanwhile", () => {
+  assert.equal(removeSent("hello", "hello"), "");
+  assert.equal(removeSent("hello more", "hello"), "more");
+  assert.equal(removeSent("hello\n\nmore", "hello"), "more");
+  assert.equal(removeSent("before hello after", "hello"), "before\nafter");
+  assert.equal(removeSent("changed", "hello"), "changed", "not found: left alone");
+  assert.equal(removeSent("", "hello"), "");
+});
+
+test("draftWithoutSent drops the queued text and attachments from a stored draft", () => {
+  const file = { kind: "text", name: "a.txt", size: 3, text: "abc" };
+  const other = { kind: "text", name: "b.txt", size: 1, text: "b" };
+  assert.equal(draftWithoutSent({ text: "hi", attachments: [{ ...file }] }, "hi", [file]), null, "all sent: no draft");
+  assert.deepEqual(draftWithoutSent({ text: "hi more", attachments: [{ ...file }, other] }, "hi", [file]),
+    { text: "more", attachments: [other] });
+  assert.equal(draftWithoutSent(null, "x", []), null);
+});
+
+test("enterQueues only when the button would queue", () => {
+  assert.equal(enterQueues({ action: "queue", disabled: false }), true);
+  assert.equal(enterQueues({ action: "queue", disabled: true }), false);
+  assert.equal(enterQueues({ action: "stop", disabled: false }), false);
+  assert.equal(enterQueues({ action: "send", disabled: false }), false);
+});
+
+test("queueSettings keeps what a normal send carries and asks for approvals", () => {
+  assert.deepEqual(queueSettings({ model: "boss", selection: { approval: "ask-all" }, cwd: "/w" }),
+    { model: "boss", selection: { approval: "ask-all" }, cwd: "/w", approvals: true });
+  assert.deepEqual(queueSettings({ model: "boss" }), { model: "boss", selection: null, cwd: null, approvals: true });
+});
+
+test("every hold reason reads as a short sentence; an unknown one stays generic", () => {
+  for (const reason of ["failed", "stopped", "timeout", "approval_denied", "host_restart", "start_failed"]) {
+    assert.match(holdBandText({ reason }), /^Queued messages are on hold \(.+\)$/);
+    assert.doesNotMatch(holdReasonText(reason), /_/);
+  }
+  assert.equal(holdBandText({ reason: "stopped" }), "Queued messages are on hold (the last turn was stopped)");
+  assert.equal(holdBandText({ reason: "from_the_future" }), "Queued messages are on hold (sending paused)");
+  assert.equal(holdBandText(null), null);
+});
+
+test("itemView: one line of the text, counts of files and images", () => {
+  assert.deepEqual(itemView({ id: 3, text: "a\n  b", attachments: 1, images: 0, edited_at: null }),
+    { id: 3, preview: "a b", full: "a\n  b", counts: "1 file", edited: false });
+  assert.equal(itemView({ id: 1, text: "x", attachments: 2, images: 1 }).counts, "2 files · 1 image");
+  assert.equal(itemView({ id: 1, text: "", images: 1 }).preview, "(attachments only)");
+  assert.equal(itemView({ id: 1, text: "" }).preview, "(empty)");
+  const long = itemView({ id: 1, text: "x".repeat(200) }).preview;
+  assert.equal(long.length, 81);
+  assert.ok(long.endsWith("…"));
+  assert.equal(itemView({ id: 1, text: "x", edited_at: "t" }).edited, true);
+});
+
+test("queueState tolerates a missing or odd answer; the strip shows when there is something", () => {
+  assert.deepEqual(queueState(null), { items: [], held: null, idle: true });
+  assert.equal(queueVisible(queueState(null)), false);
+  assert.equal(queueVisible(queueState({ items: [{ id: 1 }] })), true);
+  assert.equal(queueVisible(queueState({ items: [], held: { reason: "failed" } })), true);
+  assert.equal(queueState({ items: [], idle: false }).idle, false);
+});
+
+test("queuedDividerModel reads the turn's metadata (history) or the record (live)", () => {
+  assert.deepEqual(queuedDividerModel({ metadata: { queued: 3 } }), { text: "3 queued messages", tone: "neutral" });
+  assert.equal(queuedDividerModel({ metadata: { queued: 1 } }).text, "1 queued message");
+  assert.equal(queuedDividerModel({ queued: 2 }).text, "2 queued messages");
+  for (const source of [null, {}, { metadata: {} }, { metadata: { queued: 0 } }, { metadata: { queued: "2" } }]) {
+    assert.equal(queuedDividerModel(source), null);
+  }
+});
+
+test("queueErrorText names the refusals it knows", () => {
+  assert.match(queueErrorText("queue_full"), /full/);
+  assert.match(queueErrorText("queue_too_large"), /8 MiB/);
+  assert.equal(queueErrorText("other"), null);
+});

@@ -1,4 +1,5 @@
 import { noticeDividerModel, stripNotices, wakeLimitDividerModel } from "./agent-notice.js";
+import { queuedDividerModel } from "./queue-model.js";
 import { hasUserMessage } from "./rewind-model.js";
 // Tool timeline, approval card, and historical turn view components (pure view — never calls fetch directly).
 
@@ -89,6 +90,23 @@ export function buildNoticeDivider(model) {
         model.text)));
 }
 
+/** The marks at the head of a turn: "N queued messages" (sent together from the queue), then the notice / auto-resume line. */
+function headDividerModels(source) {
+  return [queuedDividerModel(source), noticeDividerModel(source)].filter(Boolean);
+}
+
+/** Changes when the head marks do, so a live turn rebuilds them only then. "" for none. */
+export function headDividersKey(source) {
+  return headDividerModels(source).map((model) => `${model.tone}:${model.text}`).join("|");
+}
+
+/** The head marks as one node (the mark itself when it is alone), or null. */
+export function buildHeadDividers(source) {
+  const nodes = headDividerModels(source).map(buildNoticeDivider);
+  if (nodes.length <= 1) return nodes[0] ?? null;
+  return el("div", { class: "chat-turn-head" }, nodes);
+}
+
 export function buildWakeStatusDivider(model) {
   if (!model) return null;
   const toneClass = model.isError ? " is-error" : " is-paused";
@@ -105,10 +123,8 @@ export function buildWakeStatusDivider(model) {
 
 export function renderHistoricalTurn(turn, { initialEvents = null, loadEvents = null, catalog = null, agents = null, onFileLink = null } = {}) {
   const nodes = [];
-  const divider = noticeDividerModel(turn);
-  if (divider) {
-    nodes.push(buildNoticeDivider(divider));
-  }
+  const head = buildHeadDividers(turn);
+  if (head) nodes.push(head);
   if (hasUserMessage(turn)) {
     nodes.push(buildUserMessage(userMessageParts(turn, stripNotices(turn.prompt || "")), { fallbackText: "Attachment" }));
   }

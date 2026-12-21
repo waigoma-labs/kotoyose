@@ -264,6 +264,7 @@ impl World {
                 origin_child: turn.origin_child,
                 turn_origin: turn.wake.then_some("wake"),
                 wake_notices: None,
+                queued: None,
             },
             lease,
             |_, _| Box::pin(futures_util::stream::empty()),
