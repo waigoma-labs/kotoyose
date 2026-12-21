@@ -55,7 +55,7 @@ impl Entry {
             conversation_key: self.key.clone(),
             label: self.label.clone(),
             command: self.command.clone(),
-            place: self.place.to_owned(),
+            place: self.place.clone(),
             cwd: self.cwd.clone(),
             status: status.as_str().to_owned(),
             exit_code,
@@ -209,10 +209,11 @@ impl Snapshot {
             signal: row.signal,
             started_at: row.started_at,
             ended_at: row.ended_at,
-            place: if row.place == "isolated" {
-                "isolated"
+            // 台帳の外の古い行でも、知っている名前だけを返す (`child:<名>` は Child の名前まで)。
+            place: if row.place == "isolated" || row.place.starts_with("child:") {
+                row.place.clone()
             } else {
-                "local"
+                "local".to_owned()
             },
             cwd: row.cwd.clone(),
             output_bytes: u64::try_from(row.output_bytes).unwrap_or(0),
@@ -278,13 +279,18 @@ fn has_marker(pid: u32, id: &str) -> bool {
 }
 
 /// Host の再起動の前に動いていた行のプロセスグループが、まだ生きていれば止める。止めたら真。
-/// 他人のプロセスを止めないよう、次の全部が合うときだけ止める。
+/// 他人のプロセスを止めないよう、次の全部が合うときだけ止める。Child の上のコマンドの行 (`place` が `child:`) は
+/// Host のプロセスではないので、常に止めない (Child は Host との接続が切れたときに自分で止める)。
 /// - 表に pgid と印がある (起動の直後に記録したもの)。pgid は 1 より大きい。
 /// - 今の `/proc/<pgid>` の印 (boot id と起動時刻) が、記録したものと同じ。
 /// - そのプロセスがプロセスグループの先頭 (`pgrp == pid`) である。
 /// - 環境に、この行の ID の印がある (`exec` しても残る)。
 #[cfg(target_os = "linux")]
 pub(crate) fn stop_leftover(row: &BackgroundCommand) -> bool {
+    // Child の上のコマンドは Host のプロセスではない。pgid や印が (たまたま) 合っても、止めない。
+    if row.place.starts_with("child:") {
+        return false;
+    }
     let (Some(pgid), Some(token)) = (row.pgid, row.proc_token.as_deref()) else {
         return false;
     };

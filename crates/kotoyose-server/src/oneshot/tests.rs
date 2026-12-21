@@ -490,6 +490,7 @@ async fn a_tool_call_or_an_approval_request_aborts_the_call() {
             title: "ls".into(),
             tool_kind: "execute".into(),
             questions: None,
+            command: None,
         },
         TurnEvent::ToolResult {
             id: "t".into(),

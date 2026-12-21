@@ -217,6 +217,8 @@ pub struct TurnApprovals {
     session_grants: bool,
     /// 質問を利用者へ出せるか。非ストリーミングの turn は回答を待てないため false。
     questions: bool,
+    /// Child の turn。`start_command` の承認は、生の命令と cwd を載せて Host へ出し、札は Host が残す。
+    relays_commands: bool,
     /// 許可した `start_command` の札 (使い捨て)。サーバーは起動の前に照合して消費する。
     tickets: Mutex<VecDeque<CommandTicket>>,
 }
@@ -273,6 +275,7 @@ impl TurnApprovals {
             grants: Arc::default(),
             session_grants: true,
             questions: true,
+            relays_commands: false,
             tickets: Mutex::default(),
         }
     }
@@ -296,6 +299,18 @@ impl TurnApprovals {
         let mut tickets = self.tickets.lock().expect("command tickets");
         let index = tickets.iter().position(|ticket| ticket.hash == hash)?;
         tickets.remove(index).map(|ticket| ticket.tool_call_id)
+    }
+
+    /// Child の turn にする。`start_command` の承認は Child 側で自動許可せず、常に Host へ命令と cwd を送り、
+    /// 札 (`record_command`) も Host が残す。Child には札を残さない。
+    pub fn relaying_commands(mut self) -> Self {
+        self.relays_commands = true;
+        self
+    }
+
+    /// Child の turn か (`relaying_commands`)。
+    pub fn relays_commands(&self) -> bool {
+        self.relays_commands
     }
 
     /// この turn では質問を出さない (回答を受け取れない turn 用)。
@@ -367,7 +382,27 @@ impl TurnApprovals {
         title: &str,
         kind: &str,
     ) -> Result<(TurnEvent, PendingApproval), RuntimeError> {
-        self.request_with(tool_call_id, title, kind, None)
+        self.request_with(tool_call_id, title, kind, None, None, false)
+    }
+
+    /// `start_command` の承認を登録する。`command` は Host が札と title を作るための生の命令と cwd。
+    pub fn request_command(
+        &self,
+        tool_call_id: &str,
+        title: &str,
+        command: kotoyose_domain::ApprovalCommand,
+    ) -> Result<(TurnEvent, PendingApproval), RuntimeError> {
+        self.request_with(tool_call_id, title, "execute", None, Some(command), false)
+    }
+
+    /// セッション許可を選べない (1 回限りの) 承認を登録する。
+    pub fn request_once(
+        &self,
+        tool_call_id: &str,
+        title: &str,
+        kind: &str,
+    ) -> Result<(TurnEvent, PendingApproval), RuntimeError> {
+        self.request_with(tool_call_id, title, kind, None, None, true)
     }
 
     /// 質問への回答を求める要求を登録する。セッション許可の対象にならない。
@@ -377,7 +412,7 @@ impl TurnApprovals {
         title: &str,
         questions: Vec<ApprovalQuestion>,
     ) -> Result<(TurnEvent, PendingApproval), RuntimeError> {
-        self.request_with(tool_call_id, title, "other", Some(questions))
+        self.request_with(tool_call_id, title, "other", Some(questions), None, false)
     }
 
     fn request_with(
@@ -386,13 +421,15 @@ impl TurnApprovals {
         title: &str,
         kind: &str,
         questions: Option<Vec<ApprovalQuestion>>,
+        command: Option<kotoyose_domain::ApprovalCommand>,
+        once: bool,
     ) -> Result<(TurnEvent, PendingApproval), RuntimeError> {
         let asks = questions.is_some();
         let pending = self.registry.register(
             &self.principal,
             self.clock.clone(),
             self.timeout,
-            self.session_grants && !asks,
+            self.session_grants && !asks && !once,
             questions.clone(),
         )?;
         Ok((
@@ -402,6 +439,7 @@ impl TurnApprovals {
                 title: title.into(),
                 tool_kind: kind.into(),
                 questions,
+                command,
             },
             pending,
         ))

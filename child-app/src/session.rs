@@ -21,6 +21,13 @@ use crate::{
 };
 
 const WORK_LIMIT: usize = 32;
+/// 1 つの Child で同時に動かすバックグラウンドのコマンドの数。turn と共有の `WORK_LIMIT` を埋めないための上限。
+const COMMAND_LIMIT: usize = 8;
+/// コマンドの出力 frame が、Host への送信待ちに占めてよい合計 (全コマンドで)。共有の送信待ち (8 MiB) の一部に留め、
+/// turn などの frame が必ず入るようにする。超える出力は捨て、終わりの `dropped_bytes` に数える。
+const COMMAND_OUTPUT_QUEUE_BYTES: usize = 1024 * 1024;
+/// policy の適用・provider の更新・app の更新が待つあいだ、動いているコマンドを待つ長さ。超えたら `lost` で止める。
+const COMMAND_CHANGE_GRACE: Duration = Duration::from_secs(30);
 const CANCEL_TIMEOUT: Duration = Duration::from_secs(5);
 const PARTIAL_LIMIT: usize = 16 * 1024;
 
@@ -28,6 +35,8 @@ struct Work {
     operation: Operation,
     cancel_by: Option<Instant>,
     terminal: bool,
+    /// 送信待ちが満ちて捨てた、コマンドの出力のバイト数 (終わりの frame に足す)。
+    lost_output: u64,
     partial: String,
     partial_full: bool,
 }
@@ -38,6 +47,7 @@ impl Work {
             operation,
             cancel_by: None,
             terminal: false,
+            lost_output: 0,
             partial: String::new(),
             partial_full: false,
         }
@@ -71,6 +81,8 @@ struct Mux<'a> {
     refreshing_components: bool,
     saving_policy: bool,
     draining_update: bool,
+    /// 適用や更新が長いコマンドを待ち始めた時刻から数えた、コマンドを止める時刻。
+    commands_stop_at: Option<Instant>,
     reload_idle: bool,
     monitor: bool,
     work: HashMap<u32, Work>,
@@ -95,6 +107,7 @@ impl<'a> Mux<'a> {
             refreshing_components: false,
             saving_policy: false,
             draining_update: false,
+            commands_stop_at: None,
             reload_idle: false,
             monitor: false,
             work: HashMap::new(),
@@ -166,6 +179,13 @@ impl<'a> Mux<'a> {
                     "",
                 ));
             }
+            if operation == Operation::Command && self.running_commands() >= COMMAND_LIMIT {
+                return self.host_priority(operation.error(
+                    id,
+                    &format!("This Child already runs {COMMAND_LIMIT} background commands"),
+                    "",
+                ));
+            }
             if self.work.len() == WORK_LIMIT || !self.pipe.push(frame) {
                 return self.host_priority(operation.error(id, "child queue is full", ""));
             }
@@ -186,6 +206,7 @@ impl<'a> Mux<'a> {
                 | "skill_have_cancel"
                 | "skill_put_cancel"
                 | kotoyose_protocol::model_list_kinds::LIST_CANCEL
+                | kotoyose_protocol::command::CANCEL
         ) {
             let release = kind == "release";
             if let Some(work) = self.work.get(&id) {
@@ -211,6 +232,62 @@ impl<'a> Mux<'a> {
             if forwards && !self.pipe.push(frame) {
                 self.overflow(id)?;
             }
+        }
+        Ok(())
+    }
+
+    /// 動いている (まだ止めていない) コマンドの数。
+    fn running_commands(&self) -> usize {
+        self.work
+            .values()
+            .filter(|work| work.operation == Operation::Command)
+            .count()
+    }
+
+    /// 長いコマンドを待たせずに、設定の適用や更新を進める。適用・更新が待ち始めて `COMMAND_CHANGE_GRACE` たっても
+    /// 終わらないコマンドは、`lost` と理由を Host へ返して止める (プロセスツリーごと)。
+    fn stop_commands_blocking_changes(&mut self, now: Instant) -> Result<()> {
+        let waiting = self.draining_update
+            || self.saving_policy
+            || self.applying_policy
+            || self.refreshing_components;
+        let blocking: Vec<u32> = self
+            .work
+            .iter()
+            .filter(|(_, work)| {
+                work.operation == Operation::Command && work.cancel_by.is_none() && !work.terminal
+            })
+            .map(|(id, _)| *id)
+            .collect();
+        if !waiting || blocking.is_empty() {
+            self.commands_stop_at = None;
+            return Ok(());
+        }
+        let at = *self
+            .commands_stop_at
+            .get_or_insert(now + COMMAND_CHANGE_GRACE);
+        if now < at {
+            return Ok(());
+        }
+        self.commands_stop_at = None;
+        let reason = if self.draining_update {
+            "The Child app is being updated"
+        } else if self.refreshing_components {
+            "The Child's providers are being refreshed"
+        } else {
+            "The Child's policy is being applied"
+        };
+        for id in blocking {
+            self.cancel(id, None)?;
+            self.host_priority(Frame::try_new(
+                id,
+                kotoyose_protocol::command::EXIT,
+                json!({
+                    "status": "lost",
+                    "dropped_bytes": 0,
+                    "reason": format!("{reason}; the command was stopped because it kept running for {} seconds after that began", COMMAND_CHANGE_GRACE.as_secs()),
+                }),
+            )?)?;
         }
         Ok(())
     }
@@ -299,6 +376,13 @@ impl<'a> Mux<'a> {
             !self.pipe.start_pending(id),
             "runner replied before dispatch"
         );
+        self.forward(frame)
+    }
+
+    /// runner の出力を Host への送信待ちへ入れる (stream の状態の検査のあと)。
+    fn forward(&mut self, frame: Frame) -> Result<()> {
+        let id = frame.envelope.stream;
+        let kind = frame.envelope.kind.as_str();
         let work = self
             .work
             .get_mut(&id)
@@ -314,6 +398,33 @@ impl<'a> Mux<'a> {
         if kind == "delta" {
             work.remember_delta(&frame);
         }
+        // コマンドの出力は、送信待ちに入らなければ捨てて数える (止めない。ほかの stream を巻き込まない)。
+        if kind == kotoyose_protocol::command::OUTPUT {
+            let size = frame
+                .payload()
+                .ok()
+                .and_then(|payload| {
+                    payload["data"]
+                        .as_str()
+                        .map(|data| data.len() as u64 / 4 * 3)
+                })
+                .unwrap_or(0);
+            if !self.host.push_capped(frame, COMMAND_OUTPUT_QUEUE_BYTES) {
+                work.lost_output = work.lost_output.saturating_add(size);
+            }
+            return Ok(());
+        }
+        let frame = if kind == kotoyose_protocol::command::EXIT && work.lost_output > 0 {
+            let mut payload = frame.payload()?;
+            let dropped = payload["dropped_bytes"]
+                .as_u64()
+                .unwrap_or(0)
+                .saturating_add(work.lost_output);
+            payload["dropped_bytes"] = json!(dropped);
+            Frame::try_new(id, kotoyose_protocol::command::EXIT, payload)?
+        } else {
+            frame
+        };
         if self.host.push(frame) {
             work.terminal = terminal;
         } else {
@@ -390,10 +501,12 @@ impl<'a> Mux<'a> {
             .into_iter()
             .chain(self.runner.as_ref().and_then(|r| r.deadline))
             .chain(self.work.values().filter_map(|work| work.cancel_by))
+            .chain(self.commands_stop_at)
             .min()
     }
 
     fn update(&mut self, now: Instant) -> Result<()> {
+        self.stop_commands_blocking_changes(now)?;
         if self
             .work
             .values()
@@ -816,5 +929,185 @@ mod tests {
             (1, "login_error")
         );
         assert_eq!(mux.host.next().await.envelope.kind, "quota_result");
+    }
+
+    fn command_start(id: u32) -> Frame {
+        Frame::new(id, kotoyose_protocol::command::START, json!({}))
+    }
+
+    #[tokio::test]
+    async fn a_command_cancel_reaches_the_runner_and_frees_a_command_not_yet_dispatched() {
+        let mut mux = Mux::new(Path::new("."), Duration::ZERO);
+        mux.pipe.enable_data(true);
+        mux.host_frame(command_start(1)).unwrap();
+        assert_eq!(
+            mux.pipe.next().await.envelope.kind,
+            kotoyose_protocol::command::START
+        );
+        // 動いている最中の取消は runner へ渡り、そのあとの出力は捨てる (取消を送った印が付く)。
+        let cancel = Frame::new(1, kotoyose_protocol::command::CANCEL, json!({}));
+        mux.host_frame(cancel).unwrap();
+        assert!(mux.work[&1].cancel_by.is_some());
+        let sent = mux.pipe.next().await;
+        assert_eq!(
+            (sent.envelope.stream, sent.envelope.kind.as_str()),
+            (1, kotoyose_protocol::command::CANCEL)
+        );
+        // 別の種類の取消 (turn の cancel) では止まらない。
+        mux.host_frame(command_start(2)).unwrap();
+        mux.host_frame(Frame::new(2, "cancel", json!({}))).unwrap();
+        assert!(mux.work[&2].cancel_by.is_none());
+    }
+
+    #[tokio::test]
+    async fn commands_are_capped_so_they_cannot_fill_the_work_shared_with_turns() {
+        let mut mux = Mux::new(Path::new("."), Duration::ZERO);
+        for id in 1..=COMMAND_LIMIT as u32 {
+            mux.host_frame(command_start(id)).unwrap();
+        }
+        assert_eq!(mux.running_commands(), COMMAND_LIMIT);
+        mux.host_frame(command_start(100)).unwrap();
+        let refused = mux.host.next().await;
+        assert_eq!(
+            (refused.envelope.stream, refused.envelope.kind.as_str()),
+            (100, kotoyose_protocol::command::ERROR)
+        );
+        assert!(
+            refused.payload().unwrap()["message"]
+                .as_str()
+                .unwrap()
+                .contains("already runs")
+        );
+        assert!(!mux.work.contains_key(&100));
+        // turn は、コマンドが上限まで動いていても残りの枠を使える。
+        for id in 200..200 + (WORK_LIMIT - COMMAND_LIMIT) as u32 {
+            mux.host_frame(Frame::new(id, "turn", json!({}))).unwrap();
+        }
+        assert_eq!(mux.work.len(), WORK_LIMIT);
+    }
+
+    /// 長いコマンドが、policy の適用・provider の更新・app の更新を止め続けない。
+    #[tokio::test]
+    async fn a_long_command_is_stopped_as_lost_when_a_change_has_waited_for_it_too_long() {
+        for change in ["policy", "components", "update", "saving"] {
+            let mut mux = Mux::new(Path::new("."), Duration::ZERO);
+            mux.pipe.enable_data(true);
+            mux.host_frame(command_start(1)).unwrap();
+            assert_eq!(
+                mux.pipe.next().await.envelope.kind,
+                kotoyose_protocol::command::START
+            );
+            let now = Instant::now();
+            // 変更が無いあいだは、いつまでも止めない。
+            mux.stop_commands_blocking_changes(now + Duration::from_secs(3600))
+                .unwrap();
+            assert!(mux.work[&1].cancel_by.is_none(), "{change}");
+            match change {
+                "policy" => mux.applying_policy = true,
+                "components" => mux.refreshing_components = true,
+                "update" => mux.draining_update = true,
+                _ => mux.saving_policy = true,
+            }
+            // 待ち始めてしばらくは、そのまま待つ。起こす時刻も出す。
+            mux.stop_commands_blocking_changes(now).unwrap();
+            assert!(mux.work[&1].cancel_by.is_none(), "{change}");
+            assert!(mux.deadline().is_some(), "{change}");
+            mux.stop_commands_blocking_changes(now + COMMAND_CHANGE_GRACE - Duration::from_secs(1))
+                .unwrap();
+            assert!(mux.work[&1].cancel_by.is_none(), "{change}");
+            // 猶予を過ぎたら、runner に取消を送り、Host へは理由つきの lost を返す。
+            mux.stop_commands_blocking_changes(now + COMMAND_CHANGE_GRACE + Duration::from_secs(1))
+                .unwrap();
+            assert!(mux.work[&1].cancel_by.is_some(), "{change}");
+            assert_eq!(
+                mux.pipe.next().await.envelope.kind,
+                kotoyose_protocol::command::CANCEL,
+                "{change}"
+            );
+            let exit = mux.host.next().await;
+            assert_eq!(exit.envelope.kind, kotoyose_protocol::command::EXIT);
+            let payload = exit.payload().unwrap();
+            assert_eq!(payload["status"], "lost", "{change}");
+            assert!(
+                payload["reason"]
+                    .as_str()
+                    .unwrap()
+                    .contains("the command was stopped"),
+                "{change}: {payload}"
+            );
+            // 2 度は止めない。
+            mux.stop_commands_blocking_changes(now + Duration::from_secs(600))
+                .unwrap();
+            assert!(mux.host.is_empty(), "{change}");
+        }
+    }
+
+    #[tokio::test]
+    async fn turns_are_not_stopped_by_the_command_grace() {
+        let mut mux = Mux::new(Path::new("."), Duration::ZERO);
+        mux.host_frame(Frame::new(1, "turn", json!({}))).unwrap();
+        mux.applying_policy = true;
+        let now = Instant::now();
+        mux.stop_commands_blocking_changes(now + Duration::from_secs(3600))
+            .unwrap();
+        assert!(mux.work[&1].cancel_by.is_none());
+        assert!(mux.commands_stop_at.is_none());
+    }
+
+    /// 騒がしいコマンドの出力が共有の送信待ちを埋めても、同じ Child の turn は巻き添えにならない。
+    #[tokio::test]
+    async fn a_noisy_command_cannot_fill_the_shared_queue_or_take_a_turn_down() {
+        let mut mux = Mux::new(Path::new("."), Duration::ZERO);
+        mux.host_frame(command_start(1)).unwrap();
+        mux.host_frame(Frame::new(2, "turn", json!({}))).unwrap();
+        let chunk = serde_json::to_value(kotoyose_protocol::command::Output::new(&vec![
+            b'x';
+            kotoyose_protocol::command::OUTPUT_CHUNK_BYTES
+        ]))
+        .unwrap();
+        let sent = 100usize;
+        for _ in 0..sent {
+            mux.forward(Frame::new(
+                1,
+                kotoyose_protocol::command::OUTPUT,
+                chunk.clone(),
+            ))
+            .unwrap();
+        }
+        // 出力は枠の分だけ入り、あとは捨てた。コマンドは止まらない (overflow にしない)。
+        assert!(mux.work[&1].cancel_by.is_none());
+        let lost = mux.work[&1].lost_output;
+        assert!(lost > 0);
+        let queued = (sent as u64 * 32 * 1024 - lost) as usize;
+        assert!(queued <= COMMAND_OUTPUT_QUEUE_BYTES, "{queued}");
+        // 共有の送信待ちには、turn の frame が必ず入る (8 MiB に近い量まで)。
+        let delta = json!({"text":"y".repeat(100 * 1024)});
+        for _ in 0..70 {
+            mux.forward(Frame::new(2, "delta", delta.clone())).unwrap();
+        }
+        assert!(mux.work[&2].cancel_by.is_none());
+        assert!(!mux.work[&2].terminal);
+        // 終わりの frame には、捨てた分が `dropped_bytes` に足される。
+        mux.forward(Frame::new(
+            1,
+            kotoyose_protocol::command::EXIT,
+            json!({"status":"exited","exit_code":0,"dropped_bytes":5}),
+        ))
+        .unwrap();
+        assert!(mux.work[&1].terminal);
+        let mut exit = None;
+        while let Some(frame) = {
+            mux.host.enable_data(true);
+            if mux.host.is_empty() {
+                None
+            } else {
+                Some(mux.host.next().await)
+            }
+        } {
+            if frame.envelope.kind == kotoyose_protocol::command::EXIT {
+                exit = Some(frame.payload().unwrap());
+            }
+        }
+        assert_eq!(exit.unwrap()["dropped_bytes"], 5 + lost);
     }
 }

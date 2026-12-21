@@ -9,6 +9,7 @@ pub mod child_auto;
 mod child_auto_apply;
 mod child_delegation;
 pub mod child_hub;
+mod child_hub_commands;
 mod child_hub_folders;
 mod child_hub_skills;
 pub mod child_mtls;

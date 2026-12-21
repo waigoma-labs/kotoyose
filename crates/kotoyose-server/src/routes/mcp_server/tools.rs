@@ -62,7 +62,7 @@ impl Tool {
             Self::AgentStatus => "Read the state and result of an agent started with start_agent.",
             Self::CancelAgent => "Cancel a running agent and return its final state.",
             Self::StartCommand => {
-                "Run a shell command in the background and return a command_id at once, without waiting. Use this instead of your own run_in_background for builds, tests and other long commands: the command keeps running after your turn ends and your turn does not stay open. It runs with sh -c, with no stdin and no terminal, in the conversation's working folder (cwd, if given, must be inside it), and stdout and stderr are merged into one output. It needs the same approval as a shell command. When the command ends, its process group is stopped; a process that detaches itself is stopped only when the command runs in a sandbox, which it does unless this conversation has full access. The command is stopped when the run limit passes (timeout_minutes, 60 if unset, at most 1440), when you cancel it, or when Kotoyose restarts. When it ends, this conversation is woken with its status and the end of its output (the output is left out for a connection whose data policy restricts it), unless you already read the result with command_status or cancelled it. Read the state and the end of the output with command_status."
+                "Run a shell command in the background and return a command_id at once, without waiting. Use this instead of your own run_in_background for builds, tests and other long commands: the command keeps running after your turn ends and your turn does not stay open. It runs with sh -c, with no stdin and no terminal, in the conversation's working folder (cwd, if given, must be inside it), and stdout and stderr are merged into one output. On a Child machine it runs there: with PowerShell on Windows (sh -c elsewhere) and without a sandbox. It needs the same approval as a shell command. When the command ends, its process group is stopped; a process that detaches itself is stopped only when the command runs in a sandbox, which it does unless this conversation has full access. The command is stopped when the run limit passes (timeout_minutes, 60 if unset, at most 1440), when you cancel it, or when Kotoyose restarts. When it ends, this conversation is woken with its status and the end of its output (the output is left out for a connection whose data policy restricts it), unless you already read the result with command_status or cancelled it. Read the state and the end of the output with command_status."
             }
             Self::CommandStatus => {
                 "Read the state of a command started with start_command: status (running, exited, killed, timeout or lost), exit_code, the end of the output (output_tail) and its total size. Without command_id, list this conversation's commands. Commands are kept for 24 hours after they end."
@@ -93,7 +93,7 @@ impl Tool {
             Self::StartCommand => json!({
                 "type": "object",
                 "properties": {
-                    "command": {"type": "string", "description": "The shell command line, run with sh -c."},
+                    "command": {"type": "string", "description": "The shell command line, run with sh -c (PowerShell on a Windows Child)."},
                     "cwd": {"type": "string", "description": "A folder inside the working folder (relative to it, or absolute). Defaults to the working folder."},
                     "label": {"type": "string", "description": "A short name to recognise the command by (at most 80 characters)."},
                     "timeout_minutes": {"type": "integer", "description": "Stop the command after this many minutes. Defaults to 60; at most 1440."},
@@ -159,13 +159,16 @@ fn agent_schema() -> Value {
 
 /// `tools/list` の本体。コマンドの道具は会話 (grant) だけが使える。API キーには並べない。
 /// `start_command` は、その会話で実際に動かせるときだけ並べる (承認の方針が `execute` を断る turn、
-/// 承認を取れない driver、Child では並べない。使えない道具を見せて失敗させないため)。
-pub(super) fn definitions(caller: &Caller) -> Vec<Value> {
+/// 承認を取れない driver、コマンドの実行を広告しない (古い・つながっていない) Child では並べない。
+/// 使えない道具を見せて失敗させないため)。
+pub(super) fn definitions(state: &crate::state::AppState, caller: &Caller) -> Vec<Value> {
     Tool::ALL
         .into_iter()
         .filter(|tool| match (caller, tool) {
             (Caller::ApiKey { .. }, tool) => !tool.is_command(),
-            (Caller::Grant(grant), Tool::StartCommand) => crate::commands::tool::can_start(grant),
+            (Caller::Grant(grant), Tool::StartCommand) => {
+                crate::commands::tool::can_start(state, grant)
+            }
             (Caller::Grant(_), _) => true,
         })
         .map(|tool| {
@@ -369,7 +372,14 @@ mod tests {
             secrets: Vec::new(),
             approvals: None,
         }));
-        let definitions = definitions(&Caller::Grant(grant));
+        let state = crate::state::AppState::new(
+            kotoyose_domain::ConfigV2::default(),
+            None,
+            kotoyose_storage::StoragePool::memory(),
+            crate::AdminAuthConfig::new("admin", None),
+            None,
+        );
+        let definitions = definitions(&state, &Caller::Grant(grant));
         assert_eq!(definitions.len(), Tool::ALL.len());
         for tool in Tool::ALL {
             assert_eq!(Tool::from_name(tool.name()), Some(tool));

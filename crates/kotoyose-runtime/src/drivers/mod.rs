@@ -233,6 +233,12 @@ fn is_format_char(c: char) -> bool {
 /// 承認の title の cwd の前置き。`cap_tool_event` が、命令と cwd を別々に切るために見分ける。
 pub const COMMAND_TITLE_CWD_OPEN: &str = "  (in ";
 
+/// 承認の title の、Child で動かす印の前置き。`cap_tool_event` が見分ける。
+pub const COMMAND_TITLE_PLACE_OPEN: &str = "  [on Child ";
+
+/// title に載せる Child の名前の長さの上限 (文字数)。
+const COMMAND_TITLE_PLACE_CHARS: usize = 64;
+
 /// title に載せる cwd の長さの上限 (文字数。伏せた後に表示の上限へ切る)。
 const COMMAND_TITLE_CWD_CARRY_CHARS: usize = 4 * 1024;
 
@@ -254,7 +260,7 @@ fn title_text(text: &str, max_chars: usize) -> String {
 
 /// `start_command` の承認の title。命令が分からないときは道具の名前だけ。`cwd` があれば `  (in <cwd>)` を添える
 /// (無いときは turn の作業フォルダの意味なので何も付けない)。
-pub(crate) fn command_approval_title(command: Option<&str>, cwd: Option<&str>) -> String {
+pub fn command_approval_title(command: Option<&str>, cwd: Option<&str>) -> String {
     let command = title_text(command.unwrap_or_default(), COMMAND_TITLE_CARRY_CHARS);
     if command.trim().is_empty() {
         return "start_command".to_owned();
@@ -263,6 +269,21 @@ pub(crate) fn command_approval_title(command: Option<&str>, cwd: Option<&str>) -
     if let Some(cwd) = crate::approvals::explicit_cwd(cwd) {
         let cwd = title_text(cwd, COMMAND_TITLE_CWD_CARRY_CHARS);
         title.push_str(&format!("{COMMAND_TITLE_CWD_OPEN}{cwd})"));
+    }
+    title
+}
+
+/// Child で動かす `start_command` の承認の title。`command_approval_title` に、sandbox の無い Child で動くことを添える
+/// (Host の上のコマンドは sandbox で動くことがあるが、Child の上は動かない。何が起きるかを、承認の画面で分かるようにする)。
+pub fn child_command_approval_title(
+    command: Option<&str>,
+    cwd: Option<&str>,
+    child: &str,
+) -> String {
+    let mut title = command_approval_title(command, cwd);
+    if title.starts_with(COMMAND_TITLE_PREFIX) {
+        let child = title_text(child, COMMAND_TITLE_PLACE_CHARS);
+        title.push_str(&format!("{COMMAND_TITLE_PLACE_OPEN}{child}, no sandbox]"));
     }
     title
 }
@@ -283,6 +304,23 @@ pub(crate) async fn command_permission(
         return Ok(false);
     }
     let title = command_approval_title(command, cwd);
+    // Child の turn: ask 方針の `start_command` は Child で自動許可せず、命令と cwd を載せて Host へ出す。
+    // 判断も札も Host のもの (Child のセッション許可では通さない)。
+    if let (Some(command), Some(approvals)) = (command, &req.approvals)
+        && approvals.relays_commands()
+        && req.approval.execute_asks()
+    {
+        let carried = kotoyose_domain::ApprovalCommand {
+            command: command.to_owned(),
+            cwd: crate::approvals::explicit_cwd(cwd).map(str::to_owned),
+        };
+        let (event, pending) = approvals.request_command(id, &title, carried)?;
+        tx.send(event).await.map_err(|_| RuntimeError::Cancelled)?;
+        return Ok(matches!(
+            pending.wait().await?,
+            ApprovalDecision::AllowOnce | ApprovalDecision::AllowForSession
+        ));
+    }
     let allowed = permission(req, tx, id, &title, "execute").await?;
     if allowed && let (Some(command), Some(approvals)) = (command, &req.approvals) {
         approvals.record_command(id, command, cwd);
@@ -477,6 +515,11 @@ pub fn cap_tool_event(event: &mut TurnEvent) {
         // (長い命令で、後ろの cwd が見えなくならないようにする)。
         TurnEvent::PermissionRequest { title, .. } => {
             if let Some(rest) = title.strip_prefix(COMMAND_TITLE_PREFIX) {
+                // 末尾の「Child で動かす」印は、命令・cwd と別に残す (長い命令で消えないようにする)。
+                let (rest, place) = match rest.rsplit_once(COMMAND_TITLE_PLACE_OPEN) {
+                    Some((head, place)) if place.ends_with(']') => (head, Some(place)),
+                    _ => (rest, None),
+                };
                 let (command, cwd) = match rest.rsplit_once(COMMAND_TITLE_CWD_OPEN) {
                     Some((command, cwd)) if cwd.ends_with(')') => {
                         (command, Some(&cwd[..cwd.len() - 1]))
@@ -486,6 +529,9 @@ pub fn cap_tool_event(event: &mut TurnEvent) {
                 let mut capped = format!("{COMMAND_TITLE_PREFIX}{}", cap_title_part(command));
                 if let Some(cwd) = cwd {
                     capped.push_str(&format!("{COMMAND_TITLE_CWD_OPEN}{})", cap_title_part(cwd)));
+                }
+                if let Some(place) = place {
+                    capped.push_str(&format!("{COMMAND_TITLE_PLACE_OPEN}{place}"));
                 }
                 *title = capped;
             }

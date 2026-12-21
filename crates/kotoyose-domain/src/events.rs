@@ -37,6 +37,10 @@ pub enum TurnEvent {
         /// 質問への回答を求める要求のとき、提示する質問。通常の承認では付かない。
         #[serde(default, skip_serializing_if = "Option::is_none")]
         questions: Option<Vec<ApprovalQuestion>>,
+        /// Child が Host へ中継する `start_command` の承認で、生の命令と cwd。Host は title を作り直し、
+        /// 許可したら Host 側に札を残す。Host が利用者へ配る事象には付かない。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        command: Option<ApprovalCommand>,
     },
     SubagentProgress {
         id: String,
@@ -144,6 +148,14 @@ pub struct QuestionOption {
     pub label: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub description: String,
+}
+
+/// Child が承認の求めに載せる `start_command` の中身。道具に渡る文字列そのまま。
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
+pub struct ApprovalCommand {
+    pub command: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cwd: Option<String>,
 }
 
 /// 承認の代わりにユーザーへ尋ねる 1 件の質問。

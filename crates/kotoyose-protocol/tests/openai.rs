@@ -135,6 +135,7 @@ fn projects_every_turn_event_into_sse() {
             title: "Allow read".into(),
             tool_kind: "function".into(),
             questions: None,
+            command: None,
         },
         TurnEvent::SubagentProgress {
             mode: None,
@@ -441,6 +442,7 @@ fn question_requests_carry_questions_and_answer_options() {
             allow_other: true,
             is_secret: false,
         }]),
+        command: None,
     };
     let sse = turn_event_to_sse("chatcmpl-1", 1_700_000_000, "m", &event).unwrap();
     let body = data_json(&sse);
@@ -456,6 +458,7 @@ fn question_requests_carry_questions_and_answer_options() {
         title: "t".into(),
         tool_kind: "execute".into(),
         questions: None,
+        command: None,
     };
     let plain = data_json(&turn_event_to_sse("c", 1, "m", &plain).unwrap());
     assert!(plain.get("questions").is_none());

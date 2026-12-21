@@ -447,6 +447,8 @@ pub fn turn_event_to_sse(
             title,
             tool_kind,
             questions,
+            // Child と Host の間だけの中身。クライアントへは出さない。
+            command: _,
         } => {
             let mut frame = json!({
                 "object": "kotoyose.event",

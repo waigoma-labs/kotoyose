@@ -238,6 +238,7 @@ fn event_serialization_roundtrip() {
             title: "approve".into(),
             tool_kind: "write".into(),
             questions: None,
+            command: None,
         },
         TurnEvent::SubagentProgress {
             mode: None,

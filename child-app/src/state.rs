@@ -497,6 +497,37 @@ pub struct Policy {
     pub session_import_sources: Vec<String>,
     #[serde(default)]
     pub session_import_origin_hint: Option<String>,
+    /// バックグラウンドのコマンド (Host の AI がこの Child で動かす `start_command`) を許すか。
+    /// 無指定は、`SHELL_ADAPTERS` の adapter (claude 系と、シェルを動かす ACP の provider) を許しているときだけ許す
+    /// (どれも素の Bash を既に動かせる)。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub background_commands: Option<bool>,
+}
+
+/// 無指定のとき `background_commands` を許す adapter の名前 (provider の別名を含む)。画面の文と同じ一覧。
+/// codex 系は sandbox が効くので含めない。
+const SHELL_ADAPTERS: [&str; 10] = [
+    "claude",
+    "claude.agent-sdk",
+    "claude-cli",
+    "antigravity",
+    "agy",
+    "agy-cli",
+    "cursor",
+    "cursor-cli",
+    "grok",
+    "grok-build",
+];
+
+impl Policy {
+    /// バックグラウンドのコマンドを許すか。明示の指定が先で、無ければ素の Bash を動かせる adapter があるかで決める。
+    pub fn allows_background_commands(&self) -> bool {
+        self.background_commands.unwrap_or_else(|| {
+            self.adapters
+                .iter()
+                .any(|name| SHELL_ADAPTERS.contains(&name.as_str()))
+        })
+    }
 }
 
 pub struct Catalog {
@@ -509,6 +540,7 @@ pub struct Catalog {
     pub local_llm: BTreeMap<String, Vec<String>>,
     pub session_import_sources: Vec<String>,
     pub session_import_origin_hint: Option<String>,
+    pub background_commands: bool,
 }
 
 pub const SETTINGS_PORT_FILE: &str = "settings.port";
@@ -517,6 +549,7 @@ pub async fn catalog(home: &Path) -> Result<Catalog> {
     let source = fs::read_to_string(home.join("policy.json")).context("cannot read policy.json")?;
     let policy = Policy::parse(&source)?;
     policy.validate(home)?;
+    let background_commands = policy.allows_background_commands();
     let mut available: Vec<String> = [
         "claude",
         "claude.agent-sdk",
@@ -571,6 +604,7 @@ pub async fn catalog(home: &Path) -> Result<Catalog> {
             .collect(),
         session_import_sources: policy.session_import_sources,
         session_import_origin_hint: policy.session_import_origin_hint,
+        background_commands,
     })
 }
 

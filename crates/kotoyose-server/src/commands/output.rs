@@ -67,7 +67,7 @@ impl Output {
             let take = usize::try_from(room).unwrap_or(usize::MAX).min(data.len());
             inner.current.write_all(&data[..take])?;
             inner.current_segment.len += take as u64;
-            inner.total += take as u64;
+            inner.total = inner.total.saturating_add(take as u64);
             data = &data[take..];
         }
         Ok(())
@@ -95,6 +95,15 @@ impl Output {
     /// これまでに出力された全バイト数 (捨てた分を含む)。
     pub(crate) fn total(&self) -> u64 {
         self.inner.lock().unwrap().total
+    }
+
+    /// 出力の一部が別の場所で捨てられた (Child が上限のために送らなかった)。全バイト数に数え、欠けたことを残す。
+    pub(crate) fn note_dropped(&self, bytes: u64) {
+        if bytes > 0 {
+            let mut inner = self.inner.lock().unwrap();
+            inner.total = inner.total.saturating_add(bytes);
+            inner.dropped = true;
+        }
     }
 
     /// 先頭を捨てたか。
@@ -178,5 +187,20 @@ mod tests {
             output.tail(1000).unwrap(),
             &data[100 - output.stored() as usize..]
         );
+    }
+
+    #[test]
+    fn an_absurd_dropped_count_saturates_instead_of_overflowing() {
+        let dir = tempfile::tempdir().unwrap();
+        let output = Output::create(dir.path(), 8).unwrap();
+        output.write(b"abc").unwrap();
+        output.note_dropped(u64::MAX);
+        output.note_dropped(u64::MAX);
+        assert_eq!(output.total(), u64::MAX);
+        assert!(output.truncated());
+        // そのあとの書き込みも、数えがあふれて止まらない。
+        output.write(b"defgh").unwrap();
+        assert_eq!(output.total(), u64::MAX);
+        assert_eq!(output.tail(100).unwrap(), b"abcdefgh");
     }
 }

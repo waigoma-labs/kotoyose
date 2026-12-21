@@ -12,7 +12,7 @@ pub(crate) const COMMAND_HINT: &str = "For long commands (builds, tests, servers
 
 pub(super) fn add(state: &AppState, config: &ConfigV2, caller: &Caller, value: &mut Value) {
     let command_hint =
-        matches!(caller, Caller::Grant(grant) if crate::commands::tool::can_start(grant));
+        matches!(caller, Caller::Grant(grant) if crate::commands::tool::can_start(state, grant));
     let hints = |team: String| {
         let mut hints = vec![team];
         hints.extend(command_hint.then(|| COMMAND_HINT.to_owned()));

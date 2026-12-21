@@ -2051,3 +2051,99 @@ sleep 30
         );
     }
 }
+
+#[cfg(unix)]
+fn command_start_payload(home: &Path, command: &str) -> Value {
+    json!({
+        "command_id": "cmd_0123456789abcdef", "command": command, "root": home,
+        "timeout_seconds": 60, "output_limit_bytes": 1_048_576,
+    })
+}
+
+/// Host の `command_cancel` が runner まで届くと、コマンドはプロセスツリーごと止まる (その後の frame は返らない)。
+#[cfg(unix)]
+#[tokio::test]
+async fn command_cancel_stops_the_whole_process_tree_through_the_runner() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let home = setup();
+            let (pipe, mut events, task) = start(home.path()).await;
+            let start_frame = Frame::new(
+                1,
+                kotoyose_protocol::command::START,
+                command_start_payload(home.path(), "sleep 300 & echo $!; wait"),
+            );
+            assert!(pipe.push(start_frame));
+            assert_eq!(
+                next(&mut events).await.envelope.kind,
+                kotoyose_protocol::command::STATUS
+            );
+            let mut seen = Vec::new();
+            let pid = loop {
+                let frame = next(&mut events).await;
+                assert_eq!(frame.envelope.kind, kotoyose_protocol::command::OUTPUT);
+                seen.extend(
+                    frame
+                        .payload_as::<kotoyose_protocol::command::Output>()
+                        .unwrap()
+                        .decode()
+                        .unwrap(),
+                );
+                if let Ok(pid) = String::from_utf8_lossy(&seen).trim().parse::<i32>() {
+                    break pid;
+                }
+            };
+            // SAFETY: シグナル 0 は存在の確認だけ。
+            assert_eq!(unsafe { libc::kill(pid, 0) }, 0);
+            assert!(pipe.priority(Frame::new(1, kotoyose_protocol::command::CANCEL, json!({}))));
+            // 取消のあとは command の終端を返さず、stream の終わりだけを知らせる。
+            let done = next(&mut events).await;
+            assert_eq!(
+                (done.envelope.stream, done.envelope.kind.as_str()),
+                (0, "runner_stream_done")
+            );
+            let mut gone = false;
+            for _ in 0..60 {
+                // SAFETY: シグナル 0 は存在の確認だけ。
+                if unsafe { libc::kill(pid, 0) } != 0 {
+                    gone = true;
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+            assert!(gone, "the command's process tree survived command_cancel");
+            stop(pipe, events, task).await;
+        })
+        .await;
+}
+
+/// policy が許さない Child は、Host が送ってきても動かさない。
+#[cfg(unix)]
+#[tokio::test]
+async fn a_command_is_refused_when_the_policy_turns_background_commands_off() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let home = setup();
+            write_policy(home.path(), json!({"background_commands": false}));
+            let (pipe, mut events, task) = start(home.path()).await;
+            let marker = home.path().join("ran");
+            let start_frame = Frame::new(
+                1,
+                kotoyose_protocol::command::START,
+                command_start_payload(home.path(), &format!("touch {}", marker.display())),
+            );
+            assert!(pipe.push(start_frame));
+            let error = next(&mut events).await;
+            assert_eq!(error.envelope.kind, kotoyose_protocol::command::ERROR);
+            assert!(
+                error.payload().unwrap()["message"]
+                    .as_str()
+                    .unwrap()
+                    .contains("turned off")
+            );
+            assert_eq!(next(&mut events).await.envelope.kind, "runner_stream_done");
+            assert!(!marker.exists());
+            stop(pipe, events, task).await;
+        })
+        .await;
+}

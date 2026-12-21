@@ -16,6 +16,7 @@
 //!   再起動後も、終わった行は表から引ける (`command_status`)。
 mod ledger;
 mod output;
+mod remote;
 #[cfg(unix)]
 mod run;
 mod store;
@@ -59,7 +60,7 @@ pub(crate) mod tool;
 
 pub use ledger::recover;
 
-use crate::{state::AppState, work_gauge::WorkGauge};
+use crate::{child_hub::ChildHub, state::AppState, work_gauge::WorkGauge};
 use chrono::{DateTime, Utc};
 use kotoyose_domain::{Surface, approval::TurnApproval};
 use kotoyose_runtime::redact::Redactor;
@@ -84,7 +85,7 @@ pub enum Place {
     Local,
     /// Host の上の bwrap の隔離 (turn と同じ仕組み)。
     Isolated,
-    /// 子機。3d-2 で対応する (今は断る)。
+    /// 子機 (Child)。実行は Child が行い、Host は台帳・出力・通知・取消を扱う (`remote.rs`)。
     Child(String),
 }
 
@@ -107,10 +108,31 @@ pub struct CommandAccess {
 }
 
 /// 見張りの task が実行する場所。隔離は作業フォルダの書き込みの可否 (`Surface`) を持つ。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum RunPlace {
     Local,
     Isolated(Surface),
+    /// Child の上で。Host の上のパスは検査できないので、cwd の検査は Child が行う。
+    Child(ChildTarget),
+}
+
+/// Child の上でコマンドを動かす依頼の宛先。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ChildTarget {
+    pub(crate) name: String,
+    /// agent が渡した cwd (そのまま)。省略なら turn の作業フォルダ。Child が作業フォルダの内側か確かめる。
+    pub(crate) cwd: Option<String>,
+}
+
+impl RunPlace {
+    /// 台帳と表に残す名前 (`local` / `isolated` / `child:<名>`)。
+    fn label(&self) -> String {
+        match self {
+            Self::Local => "local".into(),
+            Self::Isolated(_) => "isolated".into(),
+            Self::Child(target) => format!("child:{}", target.name),
+        }
+    }
 }
 
 /// 上限。既定は計画の決めたとおり。試験は小さい値へ差し替える。
@@ -221,7 +243,7 @@ pub(crate) struct Entry {
     label: Option<String>,
     /// 伏せ済みの命令。
     command: String,
-    place: &'static str,
+    place: String,
     cwd: String,
     started_at: DateTime<Utc>,
     pub(crate) timeout: Duration,
@@ -306,7 +328,7 @@ impl Entry {
             signal: progress.signal,
             started_at: self.started_at,
             ended_at: progress.ended_at,
-            place: self.place,
+            place: self.place.clone(),
             cwd: self.cwd.clone(),
             output_bytes: self.output.total(),
             truncated: self.output.truncated(),
@@ -359,7 +381,7 @@ pub(crate) struct Snapshot {
     signal: Option<i32>,
     started_at: DateTime<Utc>,
     ended_at: Option<DateTime<Utc>>,
-    place: &'static str,
+    place: String,
     cwd: String,
     output_bytes: u64,
     truncated: bool,
@@ -409,6 +431,17 @@ pub(crate) struct StartRequest {
     pub(crate) place: RunPlace,
     pub(crate) timeout: Option<Duration>,
     pub(crate) secrets: Vec<String>,
+}
+
+/// 枠を確保したあとの 1 本 (まだ動いていない)。
+struct Admitted {
+    entry: Arc<Entry>,
+    work: crate::work_gauge::WorkGuard,
+    stop: watch::Receiver<Option<Stop>>,
+    command: String,
+    root: PathBuf,
+    cwd: PathBuf,
+    place: RunPlace,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -568,8 +601,9 @@ impl Commands {
         self.store().unwrap().root().to_owned()
     }
 
-    /// 起動する。成功すると、実行中の 1 本として数えられ、終わるまで `WorkGuard` を持つ。tokio の実行中に呼ぶ。
-    pub(crate) fn start(&self, request: StartRequest) -> Result<Snapshot, StartError> {
+    /// 枠を確保する。命令・時間の検査、出力の置き場、台帳への登録 (同時数の上限) までで、まだ何も動かさない。
+    /// 起動できなかったら、呼び出し側が台帳から外す (`unregister`)。
+    fn admit(&self, request: StartRequest) -> Result<Admitted, StartError> {
         // 通常の更新が実行中の作業の終わりを待っているときは、新しく始めない (待ちが終わらなくなる)。
         if self.work.update_waiting() {
             return Err(StartError::UpdateWaiting);
@@ -614,10 +648,7 @@ impl Commands {
             key: request.key,
             label,
             command: shown_command,
-            place: match request.place {
-                RunPlace::Local => "local",
-                RunPlace::Isolated(_) => "isolated",
-            },
+            place: request.place.label(),
             cwd: request.cwd.to_string_lossy().into_owned(),
             started_at: Utc::now(),
             timeout,
@@ -670,16 +701,43 @@ impl Commands {
         self.drop_rows(evicted.iter().map(|entry| entry.id.clone()).collect());
         drop(evicted);
         admitted?;
-        let spawned = match run::spawn(
-            &entry.id,
-            &command,
-            &request.root,
-            &request.cwd,
-            request.place,
-        ) {
+        Ok(Admitted {
+            entry,
+            work,
+            stop: stop_receiver,
+            command,
+            root: request.root,
+            cwd: request.cwd,
+            place: request.place,
+        })
+    }
+
+    /// 起動できなかった 1 本を台帳から外す (出力の置き場も消える)。
+    fn unregister(&self, id: &str) {
+        self.book.lock().unwrap().remove(id);
+    }
+
+    /// Host の上で起動する (`Local` / `Isolated`)。成功すると、実行中の 1 本として数えられ、終わるまで `WorkGuard` を持つ。
+    /// tokio の実行中に呼ぶ。Child の上で動かすのは `start_on_child`。
+    pub(crate) fn start(&self, request: StartRequest) -> Result<Snapshot, StartError> {
+        if matches!(request.place, RunPlace::Child(_)) {
+            return Err(StartError::Spawn(
+                "commands on a Child start through the Child link".into(),
+            ));
+        }
+        let Admitted {
+            entry,
+            work,
+            stop: stop_receiver,
+            command,
+            root,
+            cwd,
+            place,
+        } = self.admit(request)?;
+        let spawned = match run::spawn(&entry.id, &command, &root, &cwd, place) {
             Ok(spawned) => spawned,
             Err(message) => {
-                self.book.lock().unwrap().remove(&entry.id);
+                self.unregister(&entry.id);
                 return Err(StartError::Spawn(message));
             }
         };
@@ -697,6 +755,57 @@ impl Commands {
             self.work.watch_draining(),
             spawned,
             stop_receiver,
+        ));
+        Ok(entry.view(None))
+    }
+
+    /// Child の上で起動する。Child が検査して起動した (`command_status`) か、断った (`command_error`) まで待つ。
+    /// 枠・上限・出力の置き場・台帳は Host の上のコマンドと同じ。tokio の実行中に呼ぶ。
+    pub(crate) async fn start_on_child(
+        &self,
+        hub: &Arc<ChildHub>,
+        request: StartRequest,
+    ) -> Result<Snapshot, StartError> {
+        let RunPlace::Child(target) = request.place.clone() else {
+            return Err(StartError::Spawn("the command is not for a Child".into()));
+        };
+        let Admitted {
+            entry,
+            work,
+            stop,
+            command,
+            root,
+            ..
+        } = self.admit(request)?;
+        let start = kotoyose_protocol::command::StartRequest {
+            command_id: entry.id.clone(),
+            command,
+            root: root.to_string_lossy().into_owned(),
+            cwd: target.cwd,
+            timeout_seconds: entry.timeout.as_secs(),
+            output_limit_bytes: self.limits.output_bytes,
+        };
+        let relay = match remote::open(hub, &target.name, &start).await {
+            Ok(relay) => relay,
+            Err(message) => {
+                self.unregister(&entry.id);
+                return Err(StartError::Spawn(message));
+            }
+        };
+        let relay = match remote::await_started(relay).await {
+            Ok(relay) => relay,
+            Err(message) => {
+                self.unregister(&entry.id);
+                return Err(StartError::Spawn(message));
+            }
+        };
+        entry.persist_started();
+        tokio::spawn(remote::supervise(
+            entry.clone(),
+            work,
+            self.work.watch_draining(),
+            relay,
+            stop,
         ));
         Ok(entry.view(None))
     }
