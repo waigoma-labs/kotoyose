@@ -18,6 +18,7 @@ import {
   wasPeekReused,
 } from "./components/peek.js";
 import { renderAliases } from "./pages/aliases/index.js";
+import { startDesktopAttention } from "./pages/chat/attention-link.js";
 import { renderChat } from "./pages/chat/index.js";
 import { clearFocusUnlessChat } from "./pages/chat/focus-mode.js";
 import { renderChildren } from "./pages/children/index.js";
@@ -174,3 +175,5 @@ document.addEventListener("keydown", (event) => {
 
 refreshHost();
 router.start();
+// Inside the desktop app's window only: pass the Host's count of what needs the owner to the app.
+startDesktopAttention();
