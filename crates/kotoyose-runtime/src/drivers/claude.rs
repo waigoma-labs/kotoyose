@@ -1,9 +1,14 @@
 use super::{
     PromptImage, PromptInput, ToolDecision, cap_tool_input, cap_tool_output, claude_mcp_tool,
+    claude_steer::{AfterResult, ClaudeSteer, Expiry, add_usage},
     command_permission, is_reserved_delegation_tool, mounts, permission_decision, prompt_input,
-    reserved_background_kind, text, tool_kind, transport::JsonProcess, usage,
+    reserved_background_kind, text, tool_kind,
+    transport::JsonProcess,
+    usage,
 };
-use crate::{AgentDriver, RuntimeError, TurnRequest, TurnStream, advisor::ToolInput, isolation};
+use crate::{
+    AgentDriver, RuntimeError, SteerFailure, TurnRequest, TurnStream, advisor::ToolInput, isolation,
+};
 use async_trait::async_trait;
 use kotoyose_domain::{AuthConfig, FileDiff, ToolOutput, TurnEvent};
 use serde_json::{Value, json};
@@ -219,6 +224,8 @@ impl AgentDriver for ClaudeDriver {
                 && req.fork_from.is_none()
                 && req.resume_session_id.is_some();
             let mut probe = StartupProbe::default();
+            // 途中指示の受け口。None なら steer を受けない (従来どおり)。
+            let mut steer = ClaudeSteer::new(req.steer.as_ref().and_then(|inbox| inbox.open()));
             let work = async {
                 let mut resume = req.resume_session_id.clone();
                 loop {
@@ -229,6 +236,7 @@ impl AgentDriver for ClaudeDriver {
                         &input,
                         resume.as_deref(),
                         &mut probe,
+                        &mut steer,
                     )
                     .await;
                     let Err(error) = outcome else {
@@ -252,14 +260,28 @@ impl AgentDriver for ClaudeDriver {
             };
             let result = tokio::select! {_=tx.closed()=>Err(RuntimeError::Cancelled),r=super::run_with_turn_deadline(work,std::time::Duration::from_secs(req.timeout_seconds),req.approvals.as_deref())=>r.flatten()};
             if let Err(e) = result {
-                let _=process.send(json!({"type":"control_request","request_id":"cancel","request":{"subtype":"interrupt"}})).await;
-                let _ = tokio::time::timeout(
-                    std::time::Duration::from_millis(200),
-                    process.guard.0.wait(),
-                )
-                .await;
+                // `started` が来ていない steer があるとき、`interrupt` は積まれた steer を捨てず、CLI は約 0.5 秒後に
+                // それを新しい turn として走らせる。そのときは `interrupt` も送らず、先に閉じる。
+                let unstarted = steer.has_pending();
+                // 渡っていない steer は、プロセスを閉じる前に、終端のイベントより先に「渡せなかった」で返す
+                // (送り手がキューへ戻す)。
+                steer.finish();
+                if unstarted {
+                    process.close().await;
+                } else {
+                    // 書き込みが詰まっても片付けが止まらないよう、`interrupt` の送信には時間の上限を付ける。
+                    let interrupt = process.send(json!({"type":"control_request","request_id":"cancel","request":{"subtype":"interrupt"}}));
+                    let _ =
+                        tokio::time::timeout(std::time::Duration::from_secs(1), interrupt).await;
+                    let _ = tokio::time::timeout(
+                        std::time::Duration::from_millis(200),
+                        process.guard.0.wait(),
+                    )
+                    .await;
+                }
                 let _ = tx.send(e.event()).await;
             }
+            steer.finish();
             process.close().await;
         });
         Ok(Box::pin(tokio_stream::wrappers::ReceiverStream::new(rx)))
@@ -318,7 +340,10 @@ async fn converse(
     input: &Value,
     resume: Option<&str>,
     probe: &mut StartupProbe,
+    steer: &mut ClaudeSteer,
 ) -> Result<(), RuntimeError> {
+    // やり直しの 2 回目以降は、前のプロセスへ書いた steer が渡らないので渡せなかったことにする。
+    steer.restart();
     process.send(json!({"type":"control_request","request_id":"init","request":{"subtype":"initialize","hooks":{}}})).await?;
     loop {
         let v = process.read().await?;
@@ -333,19 +358,63 @@ async fn converse(
         }
     }
     process.send(json!({"type":"user","message":{"role":"user","content":input},"parent_tool_use_id":null,"session_id":resume.unwrap_or_default()})).await?;
+    steer.ready();
     let mut session = resume.map(str::to_owned);
     let mut text_streams = ClaudeTextStreams::default();
     let mut thinking_streamed = false;
     let mut tools = HashMap::new();
     let mut latest_context_tokens = None;
     let mut turn_reference = None;
+    // `result` ごとの使用量の合計。`result` が 1 回なら、その値そのまま。
+    let mut usage_total = None;
+    // 2 つ目の turn の本文の前に、1 つ目の本文との区切り (空行) を 1 つ入れる印。1 つ目に本文があったときだけ立ち、
+    // 2 つ目が道具で始まるときは入れない (道具が区切りになる)。
+    let mut gap_pending = false;
+    let mut text_sent = false;
     loop {
-        let v = process.read().await?;
+        enum Next {
+            Line(Value),
+            Steer(crate::SteerRequest),
+            Timer,
+        }
+        // 読みは cancel safe (`JsonProcess::read` は読みかけの行を残す) なので、steer の到着と競わせてよい。
+        let deadline = steer.next_deadline();
+        let next = tokio::select! {
+            biased;
+            line = process.read() => Next::Line(line?),
+            request = steer.recv() => Next::Steer(request),
+            _ = tokio::time::sleep_until(deadline.unwrap_or_else(tokio::time::Instant::now)), if deadline.is_some() => Next::Timer,
+        };
+        let v = match next {
+            Next::Line(v) => v,
+            Next::Steer(request) => {
+                steer.write(process, request).await?;
+                continue;
+            }
+            Next::Timer => match steer.expire() {
+                // `started` が来ない。**先にプロセスを閉じて**から、キューへ戻す (閉じる前に返すと、
+                // 後から CLI が走らせて二重になる)。
+                Expiry::StartGrace => {
+                    process.close().await;
+                    steer.fail_pending(SteerFailure::NeverStarted);
+                    break;
+                }
+                Expiry::None if steer.nothing_left_to_wait_for() => break,
+                Expiry::None => continue,
+            },
+        };
         probe.note(&v);
         if let Some(id) = v["session_id"].as_str() {
             session = Some(id.into());
         }
         match v["type"].as_str() {
+            Some("command_lifecycle") => {
+                steer.lifecycle(&v);
+                // 書いた steer がすべて断られ、走っている turn も無い。待つものが無いので `Done` にする。
+                if steer.nothing_left_to_wait_for() {
+                    break;
+                }
+            }
             Some("control_request") => {
                 let r = &v["request"];
                 if r["subtype"] != "can_use_tool" {
@@ -353,13 +422,20 @@ async fn converse(
                     continue;
                 }
                 if r["tool_name"] == "AskUserQuestion" {
-                    let result = ask_user_question(req, tx, r).await?;
+                    let result = steer
+                        .during(process, ask_user_question(req, tx, r))
+                        .await??;
                     process.send(json!({"type":"control_response","response":{"subtype":"success","request_id":v["request_id"],"response":result}})).await?;
                     continue;
                 }
                 let decision = if r["subtype"] == "can_use_tool" {
                     let name = text(r, "tool_name");
-                    claude_decision(req, tx, &text(r, "tool_use_id"), &name, &r["input"]).await?
+                    steer
+                        .during(
+                            process,
+                            claude_decision(req, tx, &text(r, "tool_use_id"), &name, &r["input"]),
+                        )
+                        .await??
                 } else {
                     ToolDecision::Deny { message: None }
                 };
@@ -378,6 +454,9 @@ async fn converse(
                 } else if e["type"] == "message_stop" {
                     text_streams.stop(parent);
                 } else if e["type"] == "content_block_start" {
+                    if e["content_block"]["type"] == "tool_use" && parent.is_none() {
+                        gap_pending = false;
+                    }
                     text_streams.block_start(parent, e["index"].as_u64(), &e["content_block"]);
                 } else if e["type"] == "content_block_delta" {
                     let delta = &e["delta"];
@@ -395,6 +474,10 @@ async fn converse(
                         _ => None,
                     };
                     if let Some(e) = event {
+                        if matches!(e, TurnEvent::TextDelta { .. }) {
+                            send_gap(tx, &mut gap_pending).await?;
+                            text_sent = true;
+                        }
                         tx.send(e).await.map_err(|_| RuntimeError::Cancelled)?;
                     }
                 }
@@ -413,6 +496,7 @@ async fn converse(
                 }
                 if let Some(blocks) = v["message"]["content"].as_array() {
                     let is_assistant = v["type"] == "assistant";
+                    text_sent |= is_assistant && blocks.iter().any(|block| block["type"] == "text");
                     let message = is_assistant.then(|| v["message"]["id"].as_str()).flatten();
                     let parent = v["parent_tool_use_id"].as_str();
                     for (index, block) in blocks.iter().enumerate() {
@@ -431,6 +515,11 @@ async fn converse(
                         } else {
                             None
                         };
+                        match block["type"].as_str() {
+                            Some("text") => send_gap(tx, &mut gap_pending).await?,
+                            Some("tool_use") if parent.is_none() => gap_pending = false,
+                            _ => {}
+                        }
                         emit_block(tx, block, block_id, thinking_streamed, &mut tools).await?;
                     }
                 }
@@ -453,29 +542,55 @@ async fn converse(
                         *context_tokens = latest_context_tokens;
                         *context_window = result_context_window(&v, &req.model);
                     }
-                    let _ = tx.send(e).await;
+                    let total = add_usage(usage_total.take(), e);
+                    let _ = tx.send(total.clone()).await;
+                    usage_total = Some(total);
                 }
-                if let Some(fork) = &req.fork_from
-                    && session.as_ref().is_none_or(|id| id == &fork.session_id)
-                {
-                    return Err(RuntimeError::ProtocolError(
-                        "missing forked session id".into(),
-                    ));
+                // 書いた steer の `started` がまだ来ていない: CLI は次の turn としてそれを走らせる (最終回答の
+                // 生成中に書いたとき)。`Done` にせず、次の `result` まで読み続ける。待ちには上限がある。
+                if steer.on_result() == AfterResult::Wait {
+                    gap_pending = text_sent;
+                    continue;
                 }
-                if let Some(reference) = turn_reference {
-                    let _ = req.turn_reference.set(reference);
-                }
-                tx.send(TurnEvent::Done {
-                    runtime_session_id: session,
-                    finish_reason: "stop".into(),
-                })
-                .await
-                .map_err(|_| RuntimeError::Cancelled)?;
-                return Ok(());
+                break;
             }
             _ => {}
         }
     }
+    if let Some(fork) = &req.fork_from
+        && session.as_ref().is_none_or(|id| id == &fork.session_id)
+    {
+        return Err(RuntimeError::ProtocolError(
+            "missing forked session id".into(),
+        ));
+    }
+    if let Some(reference) = turn_reference {
+        let _ = req.turn_reference.set(reference);
+    }
+    // `Done` は最後の `result` で 1 回だけ。渡っていない steer は先に「渡せなかった」で返す。
+    steer.finish();
+    tx.send(TurnEvent::Done {
+        runtime_session_id: session,
+        finish_reason: "stop".into(),
+    })
+    .await
+    .map_err(|_| RuntimeError::Cancelled)?;
+    Ok(())
+}
+/// 2 つ目の turn の本文の前に、区切りの空行を 1 つ出す (立っているときだけ)。
+async fn send_gap(
+    tx: &tokio::sync::mpsc::Sender<TurnEvent>,
+    gap_pending: &mut bool,
+) -> Result<(), RuntimeError> {
+    if std::mem::take(gap_pending) {
+        tx.send(TurnEvent::TextDelta {
+            text: "\n\n".into(),
+            block: None,
+        })
+        .await
+        .map_err(|_| RuntimeError::Cancelled)?;
+    }
+    Ok(())
 }
 #[derive(Default)]
 struct ClaudeTextStreams(HashMap<Option<String>, MessageText>);

@@ -18,6 +18,7 @@ pub mod sandbox_prompt;
 pub mod secure_files;
 pub mod session_store;
 pub mod skills;
+pub mod steer;
 pub mod types;
 pub use advisor::{Advice, AdviceRequest, Advisory, ApprovalAdvisor};
 pub use approvals::{ApprovalRegistry, TurnApprovals};
@@ -33,6 +34,10 @@ pub use drivers::{
 pub use error::RuntimeError;
 pub use kotoyose_domain::{ApprovalDecision, TurnEvent};
 pub use rate_limits::{RateLimitSink, RateLimitSnapshot, RateLimitWindow};
+pub use steer::{
+    NotSteerable, SteerAck, SteerFailure, SteerHandle, SteerInbox, SteerProgress, SteerReceiver,
+    SteerRequest, SteerTicket, Steerable,
+};
 pub use types::{
     AgentDriver, OneShotControl, RuntimeDispatcher, SessionRestarted, SessionStateCache,
     TurnReference, TurnRequest, TurnStream,

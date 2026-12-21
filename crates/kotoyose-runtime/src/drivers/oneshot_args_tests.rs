@@ -35,6 +35,7 @@ fn request(cwd: Option<&str>, oneshot: Option<OneShotControl>) -> TurnRequest {
         claude_config_dir: None,
         session_restarted: Default::default(),
         oneshot,
+        steer: None,
     }
 }
 

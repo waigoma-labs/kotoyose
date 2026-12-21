@@ -12,6 +12,11 @@ pub(super) struct JsonProcess {
     pub guard: ProcessGuard,
     stdin: ChildStdin,
     stdout: BufReader<ChildStdout>,
+    /// 読みかけの行。`read` は `select!` で捨てられても (cancel されても) 途中の行を失わないよう、
+    /// 受け取った分をここに残す。
+    partial: Vec<u8>,
+    /// `close` を済ませた。2 回目以降は何もしない (閉じた後に同じ pid へ kill を送らない)。
+    closed: bool,
     next_id: u64,
     stderr: std::sync::Arc<std::sync::Mutex<Vec<u8>>>,
     stderr_task: tokio::task::JoinHandle<()>,
@@ -52,6 +57,8 @@ impl JsonProcess {
             secrets,
             stdin: child.stdin.take().expect("piped stdin"),
             stdout: BufReader::new(child.stdout.take().expect("piped stdout")),
+            partial: Vec::new(),
+            closed: false,
             guard: ProcessGuard(child, pid),
             next_id: 0,
         })
@@ -69,17 +76,26 @@ impl JsonProcess {
         String::from_utf8_lossy(&tail).contains("No conversation found with session ID")
     }
     pub async fn send(&mut self, value: Value) -> Result<(), RuntimeError> {
-        let mut bytes = serde_json::to_vec(&value)?;
+        let bytes = Self::encode(&value)?;
+        self.send_encoded(&bytes).await
+    }
+    /// 書く前に決まる失敗 (直列化できない・大きすぎる) を先に確かめる。書き込みの失敗とは別に扱える。
+    pub fn encode(value: &Value) -> Result<Vec<u8>, RuntimeError> {
+        let mut bytes = serde_json::to_vec(value)?;
         if bytes.len() > MAX_LINE_BYTES {
             return Err(RuntimeError::ProtocolError("message too large".into()));
         }
         bytes.push(b'\n');
-        self.stdin.write_all(&bytes).await?;
+        Ok(bytes)
+    }
+    pub async fn send_encoded(&mut self, bytes: &[u8]) -> Result<(), RuntimeError> {
+        self.stdin.write_all(bytes).await?;
         self.stdin.flush().await?;
         Ok(())
     }
+    /// 次の JSON 1 行を読む。**cancel safe**: `select!` で他の枝に負けて捨てられても、読みかけの行は
+    /// `partial` に残り、次の `read` が続きから読む (`fill_buf` と `consume` の間に `await` が無い)。
     pub async fn read(&mut self) -> Result<Value, RuntimeError> {
-        let mut bytes = Vec::new();
         loop {
             let buf = self.stdout.fill_buf().await?;
             if buf.is_empty() {
@@ -107,18 +123,19 @@ impl JsonProcess {
                 .iter()
                 .position(|b| *b == b'\n')
                 .map_or(buf.len(), |i| i + 1);
-            if bytes.len() + n > MAX_LINE_BYTES {
+            if self.partial.len() + n > MAX_LINE_BYTES {
                 return Err(RuntimeError::ProtocolError(
                     "the conversation history with attachments is too large to resume".into(),
                 ));
             }
             let complete = buf[n - 1] == b'\n';
-            bytes.extend_from_slice(&buf[..n]);
+            self.partial.extend_from_slice(&buf[..n]);
             self.stdout.consume(n);
             if complete {
                 break;
             }
         }
+        let bytes = std::mem::take(&mut self.partial);
         let value: Value = serde_json::from_slice(&bytes)?;
         if !value.is_object() {
             return Err(RuntimeError::ProtocolError("expected object".into()));
@@ -154,6 +171,9 @@ impl JsonProcess {
         }
     }
     pub async fn close(&mut self) {
+        if std::mem::replace(&mut self.closed, true) {
+            return;
+        }
         crate::isolation::teardown(&mut self.guard.0).await;
         self.stderr_task.abort();
     }
@@ -212,6 +232,78 @@ mod tests {
         assert!(message.contains("process exited unexpectedly"));
         assert!(!message.contains("secret-value"));
         assert!(process.stderr.lock().unwrap().len() <= 4096);
+        process.close().await;
+    }
+    /// `read` を途中で捨てても、読みかけの行は失われない。
+    #[tokio::test]
+    async fn a_cancelled_read_keeps_the_partial_line() {
+        let command = crate::isolation::command(
+            "sh",
+            &[
+                "-c".into(),
+                r#"printf '{"a":'; sleep 0.4; printf '1}\n{"b":2}\n'; sleep 5"#.into(),
+            ],
+            None,
+        );
+        let mut process = JsonProcess::spawn(command).unwrap();
+        for _ in 0..3 {
+            let lost =
+                tokio::time::timeout(std::time::Duration::from_millis(80), process.read()).await;
+            assert!(lost.is_err(), "the line is not complete yet");
+        }
+        let first = tokio::time::timeout(std::time::Duration::from_secs(3), process.read())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(first, json!({"a":1}));
+        let second = process.read().await.unwrap();
+        assert_eq!(second, json!({"b":2}));
+        process.close().await;
+    }
+    fn sh(script: &str) -> JsonProcess {
+        JsonProcess::spawn(crate::isolation::command(
+            "sh",
+            &["-c".into(), script.into()],
+            None,
+        ))
+        .unwrap()
+    }
+    /// 読みを途中で捨てても、UTF-8 の文字の途中で切れた行が壊れない。
+    #[tokio::test]
+    async fn a_cancelled_read_keeps_a_split_utf8_character() {
+        let mut process = sh(r#"printf '{"a":"\343'; sleep 0.4; printf '\201\202"}\n'; sleep 5"#);
+        for _ in 0..3 {
+            let lost =
+                tokio::time::timeout(std::time::Duration::from_millis(80), process.read()).await;
+            assert!(lost.is_err());
+        }
+        let value = tokio::time::timeout(std::time::Duration::from_secs(3), process.read())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(value, json!({"a":"あ"}));
+        process.close().await;
+    }
+    /// 改行の無い長すぎる行は、読みかけのまま積み上がらず、上限で失敗する。
+    #[tokio::test]
+    async fn a_line_over_the_limit_fails_instead_of_growing() {
+        let mut process = sh("head -c 70000000 /dev/zero | tr '\\000' a; sleep 5");
+        let error = tokio::time::timeout(std::time::Duration::from_secs(20), process.read())
+            .await
+            .unwrap()
+            .unwrap_err();
+        assert!(matches!(error, RuntimeError::ProtocolError(_)), "{error:?}");
+        process.close().await;
+    }
+    /// 読みかけの行を残したまま EOF になったら、壊れた行を返さず、終了として失敗する。
+    #[tokio::test]
+    async fn eof_in_the_middle_of_a_line_is_a_process_failure() {
+        let mut process = sh(r#"printf '{"a":'"#);
+        let error = tokio::time::timeout(std::time::Duration::from_secs(5), process.read())
+            .await
+            .unwrap()
+            .unwrap_err();
+        assert!(matches!(error, RuntimeError::ProcessFailed(_)), "{error:?}");
         process.close().await;
     }
     #[test]

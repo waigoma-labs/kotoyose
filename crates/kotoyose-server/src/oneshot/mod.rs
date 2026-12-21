@@ -427,6 +427,7 @@ async fn call_model(
         claude_config_dir: None,
         session_restarted: Default::default(),
         oneshot: Some(OneShotControl),
+        steer: None,
     };
     req.counters.call();
     let started = match state.drivers.get(&prepared.name) {

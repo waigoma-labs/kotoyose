@@ -2,14 +2,20 @@ use super::{
     PromptInput, ToolDecision, cap_tool_input, cap_tool_output, mounts, permission_decision,
     prompt_input, text, tool_kind, transport::JsonProcess, usage,
 };
-use crate::{AgentDriver, RuntimeError, TurnRequest, TurnStream, advisor::ToolInput, isolation};
+use crate::{
+    AgentDriver, NotSteerable, RuntimeError, SteerAck, SteerFailure, SteerReceiver, SteerRequest,
+    Steerable, TurnRequest, TurnStream, advisor::ToolInput, isolation,
+};
 use async_trait::async_trait;
 use kotoyose_domain::{
     ApprovalMode, AuthConfig, FileDiff, McpServer, Surface, ToolOutput, TurnEvent,
     approval::{Rule, ToolClass, TurnApproval},
 };
 use serde_json::{Value, json};
-use std::collections::HashSet;
+use std::{
+    collections::{HashMap, HashSet},
+    future::Future,
+};
 
 /// Codex app-server JSON-RPC 接続。
 pub struct CodexDriver {
@@ -283,6 +289,9 @@ impl AgentDriver for CodexDriver {
         tokio::spawn(async move {
             let mut thread_id = String::new();
             let mut turn_id = String::new();
+            // 途中指示 (steer)。`turn/steer` は応答が来るまで `steers` に ack を持つ。
+            let mut steer = req.steer.as_ref().and_then(|inbox| inbox.open());
+            let mut steers: HashMap<u64, SteerAck> = HashMap::new();
             let work = async {
                 process.request("initialize",json!({"clientInfo":{"name":"kotoyose","version":env!("CARGO_PKG_VERSION")},"capabilities":{"experimentalApi":true}})).await?;
                 process
@@ -335,11 +344,30 @@ impl AgentDriver for CodexDriver {
                 let start_id = process.start("turn/start", params).await?;
                 let mut streamed_items = HashSet::new();
                 let mut file_changes = FileChanges::new();
+                // review / compact の turn (`activeTurnNotSteerable`) と分かった。以後 `Yes` に戻さない。
+                let mut pinned = false;
                 loop {
-                    let v = process.read_rpc().await?;
+                    // 読みは cancel safe (`JsonProcess::read` は読みかけの行を残す) なので、steer の到着と競わせてよい。
+                    let v = tokio::select! {
+                        biased;
+                        line = process.read_rpc() => line?,
+                        request = recv_steer(&mut steer) => {
+                            send_steer(&mut process, &mut steers, &thread_id, &turn_id, request).await?;
+                            continue;
+                        }
+                    };
+                    if v.get("method").is_none()
+                        && let Some(id) = v["id"].as_u64()
+                        && let Some(ack) = steers.remove(&id)
+                    {
+                        pinned |= steer_response(steer.as_ref(), ack, &v);
+                        continue;
+                    }
                     if v["id"] == start_id && v.get("method").is_none() {
                         let r = super::transport::response(&v)?;
                         turn_id = text(&r["turn"], "id");
+                        // `turn_id` が決まれば、`turn/started` の前でも steer できる (実機で確認済み)。
+                        set_steer(steer.as_ref(), steer_state(&turn_id, pinned));
                         continue;
                     }
                     let p = &v["params"];
@@ -355,12 +383,16 @@ impl AgentDriver for CodexDriver {
                     }
                     if v.get("id").is_some() && method == "item/tool/requestUserInput" {
                         let questions = codex_questions(p);
-                        let answered = super::ask_questions(
-                            &req,
-                            &tx,
-                            &text(p, "itemId"),
-                            "Question",
-                            questions,
+                        let answered = refusing_steers(
+                            &mut steer,
+                            steer_state(&turn_id, pinned),
+                            super::ask_questions(
+                                &req,
+                                &tx,
+                                &text(p, "itemId"),
+                                "Question",
+                                questions,
+                            ),
                         )
                         .await?;
                         let answers: serde_json::Map<String, Value> = match answered {
@@ -378,8 +410,12 @@ impl AgentDriver for CodexDriver {
                         continue;
                     }
                     if v.get("id").is_some() && !method.is_empty() {
-                        let Some(decision) =
-                            codex_decision(&req, &tx, method, p, &file_changes).await?
+                        let Some(decision) = refusing_steers(
+                            &mut steer,
+                            steer_state(&turn_id, pinned),
+                            codex_decision(&req, &tx, method, p, &file_changes),
+                        )
+                        .await?
                         else {
                             process.send(json!({"jsonrpc":"2.0","id":v["id"],"error":{"code":-32601,"message":"Method not found"}})).await?;
                             continue;
@@ -417,6 +453,7 @@ impl AgentDriver for CodexDriver {
                         }
                         "turn/started" => {
                             turn_id = text(&p["turn"], "id");
+                            set_steer(steer.as_ref(), steer_state(&turn_id, pinned));
                             None
                         }
                         "item/completed" if p["item"]["type"] == "agentMessage" => {
@@ -454,6 +491,11 @@ impl AgentDriver for CodexDriver {
                             {
                                 let _ = req.turn_reference.set(reference.into());
                             }
+                            // 応答の来ていない steer は渡せなかったことにして、以後は受けない。
+                            if let Some(steer) = steer.as_mut() {
+                                steer.close(NotSteerable::Ended);
+                            }
+                            steers.clear();
                             tx.send(TurnEvent::Done {
                                 runtime_session_id: Some(thread_id.clone()),
                                 finish_reason: "stop".into(),
@@ -471,17 +513,28 @@ impl AgentDriver for CodexDriver {
             };
             let result = tokio::select! {_=tx.closed()=>Err(RuntimeError::Cancelled),r=super::run_with_turn_deadline(work,std::time::Duration::from_secs(req.timeout_seconds),req.approvals.as_deref())=>r.flatten()};
             if let Err(e) = result {
-                let _ = process
-                    .start(
-                        "turn/interrupt",
-                        json!({"threadId":thread_id,"turnId":turn_id}),
+                // 渡っていない steer は、終端のイベントより先に「渡せなかった」で返す (送り手がキューへ戻す)。
+                if let Some(steer) = steer.as_mut() {
+                    steer.close(NotSteerable::Ended);
+                }
+                // 応答待ちの steer があるときは、app-server がそれを受けて新しい turn を走らせる前に閉じる。
+                let in_flight = !steers.is_empty();
+                steers.clear();
+                // 書き込みが詰まっても片付けが止まらないよう、`interrupt` の送信には時間の上限を付ける。
+                let interrupt = process.start(
+                    "turn/interrupt",
+                    json!({"threadId":thread_id,"turnId":turn_id}),
+                );
+                let _ = tokio::time::timeout(std::time::Duration::from_secs(1), interrupt).await;
+                if in_flight {
+                    process.close().await;
+                } else {
+                    let _ = tokio::time::timeout(
+                        std::time::Duration::from_millis(200),
+                        process.guard.0.wait(),
                     )
                     .await;
-                let _ = tokio::time::timeout(
-                    std::time::Duration::from_millis(200),
-                    process.guard.0.wait(),
-                )
-                .await;
+                }
                 let _ = tx.send(e.event()).await;
             }
             process.close().await;
@@ -489,6 +542,114 @@ impl AgentDriver for CodexDriver {
         Ok(Box::pin(tokio_stream::wrappers::ReceiverStream::new(rx)))
     }
 }
+/// 次の steer。受け口が無い・送り口が全部無くなったときは返らない (`select!` の枝として使う)。
+async fn recv_steer(steer: &mut Option<SteerReceiver>) -> SteerRequest {
+    if let Some(inbox) = steer.as_mut()
+        && let Some(request) = inbox.recv().await
+    {
+        return request;
+    }
+    std::future::pending().await
+}
+
+/// `turn_id` が決まったら steer を受け、決まっていなければ受けない。review / compact と分かった turn は受けない。
+fn steer_state(turn_id: &str, pinned: bool) -> Steerable {
+    if pinned {
+        Steerable::No(NotSteerable::NotSteerableTurn)
+    } else if turn_id.is_empty() {
+        Steerable::No(NotSteerable::Starting)
+    } else {
+        Steerable::Yes
+    }
+}
+
+fn set_steer(steer: Option<&SteerReceiver>, state: Steerable) {
+    if let Some(steer) = steer {
+        steer.set(state);
+    }
+}
+
+/// 同時に応答を待つ `turn/steer` の上限。超えた分は `Busy` でキューへ戻す。
+const MAX_STEERS_IN_FLIGHT: usize = 16;
+
+/// `turn/steer` を打つ。`turn_id` が決まっていなければ打たずに「渡せなかった」で返す。
+async fn send_steer(
+    process: &mut JsonProcess,
+    steers: &mut HashMap<u64, SteerAck>,
+    thread_id: &str,
+    turn_id: &str,
+    request: SteerRequest,
+) -> Result<(), RuntimeError> {
+    let SteerRequest { text, ack } = request;
+    if turn_id.is_empty() {
+        ack.undelivered(SteerFailure::NotSteerable(NotSteerable::Starting));
+        return Ok(());
+    }
+    if text.len() > crate::steer::TEXT_MAX_BYTES {
+        ack.undelivered(SteerFailure::TooLarge);
+        return Ok(());
+    }
+    if steers.len() >= MAX_STEERS_IN_FLIGHT {
+        ack.undelivered(SteerFailure::Busy);
+        return Ok(());
+    }
+    let input = codex_input(&PromptInput {
+        text,
+        images: Vec::new(),
+    });
+    let id = process
+        .start(
+            "turn/steer",
+            json!({"threadId":thread_id,"expectedTurnId":turn_id,"input":input}),
+        )
+        .await?;
+    steers.insert(id, ack);
+    Ok(())
+}
+
+/// `turn/steer` の応答。成功は渡った。エラー (不一致・完了後・review / compact など) はすべて渡せなかった
+/// (送り手がキューへ戻す)。review / compact (`activeTurnNotSteerable`) は以後も steer しないので true を返す。
+fn steer_response(steer: Option<&SteerReceiver>, ack: SteerAck, response: &Value) -> bool {
+    if response.get("error").is_none() {
+        ack.delivered();
+        return false;
+    }
+    if !response["error"]["data"]["codexErrorInfo"]["activeTurnNotSteerable"].is_null() {
+        if let Some(steer) = steer {
+            steer.set(Steerable::No(NotSteerable::NotSteerableTurn));
+        }
+        ack.undelivered(SteerFailure::NotSteerable(NotSteerable::NotSteerableTurn));
+        true
+    } else {
+        ack.undelivered(SteerFailure::Rejected);
+        false
+    }
+}
+
+/// 承認・質問の返事を待つ間は steer を打たない (受けた分はキューへ戻す)。返事を待つ `work` が終わったら、
+/// `after` の状態に戻す。
+async fn refusing_steers<T>(
+    steer: &mut Option<SteerReceiver>,
+    after: Steerable,
+    work: impl Future<Output = T>,
+) -> T {
+    if let Some(steer) = steer.as_ref() {
+        steer.set(Steerable::No(NotSteerable::ApprovalPending));
+    }
+    tokio::pin!(work);
+    let output = loop {
+        tokio::select! {
+            biased;
+            output = &mut work => break output,
+            request = recv_steer(steer) => request
+                .ack
+                .undelivered(SteerFailure::NotSteerable(NotSteerable::ApprovalPending)),
+        }
+    };
+    set_steer(steer.as_ref(), after);
+    output
+}
+
 /// `item/tool/requestUserInput` の質問を提示用に変換する。
 fn codex_questions(params: &Value) -> Vec<kotoyose_domain::ApprovalQuestion> {
     params["questions"]

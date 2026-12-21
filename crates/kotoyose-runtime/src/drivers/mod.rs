@@ -1,6 +1,7 @@
 pub mod acp;
 pub mod acp_discovery;
 pub mod claude;
+mod claude_steer;
 pub mod cli_models;
 pub mod codex;
 pub mod openai;
