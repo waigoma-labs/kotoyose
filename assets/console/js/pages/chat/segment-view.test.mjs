@@ -172,3 +172,33 @@ test("an approval keeps its place in the flow: later output goes below it and do
   assert.equal(slot, view.node.children[1]);
   assert.equal(view.approvalSlot("missing"), null);
 });
+
+test("a warning adds a count to the Activity and group headings without opening Activity; a tool row opens it", () => {
+  installFakeDom();
+  const builder = createSegmentBuilder();
+  const view = buildSegmentView();
+  appendSegmentThinking(builder, "Plan.");
+  applySegmentEvent(builder, { object: "kotoyose.event", kind: "warning", message: "Host MCP skipped." });
+  view.sync(builder.items, { live: true });
+
+  const group = view.node.all("details").find((d) => d.className.includes("chat-steps"));
+  assert.equal(group.querySelector("summary").textContent, "Thought · 1 warning", "the group heading counts the warning");
+  const activity = activityOf(toolGroups(view)[0]);
+  assert.equal(activity.open, false, "a warning alone does not open Activity");
+  assert.equal(activity.querySelector("summary").textContent, "Activity · 1 warning");
+
+  applySegmentEvent(builder, bash("a"));
+  view.sync(builder.items, { live: true });
+  assert.equal(activityOf(toolGroups(view)[0]).open, true, "a tool row opens Activity while the turn runs");
+  assert.equal(activityOf(toolGroups(view)[0]).querySelector("summary").textContent, "Running 1 command · 1 warning");
+  assert.equal(group.querySelector("summary").textContent.includes("1 warning"), true);
+});
+
+test("a segment with no warning keeps its heading text", () => {
+  installFakeDom();
+  const builder = createSegmentBuilder();
+  const view = buildSegmentView();
+  applySegmentEvent(builder, bash("a"));
+  view.sync(builder.items, { live: true });
+  assert.equal(activityOf(toolGroups(view)[0]).querySelector("summary").textContent, "Running 1 command");
+});

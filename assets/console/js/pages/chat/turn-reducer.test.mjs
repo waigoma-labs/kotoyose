@@ -354,11 +354,11 @@ test("turnOrigin and wakeNotices propagate from list items and turn_started fram
   assert.deepEqual(fromFrame.record.wakeNotices, notices);
 });
 
-test("warning frames go to Activity only: status and tool segments are unchanged, and the row matches after reload", async () => {
+test("warning frames sit in the turn's Activity list without changing status or tool counts, and match after reload", async () => {
   const { buildTurnTrajectoryRows } = await import("./trajectory.js");
   const { extractTurnSummary } = await import("./chat-metrics.js");
   const { buildSegments } = await import("./segments.js");
-  const { isIgnoredTimelineEvent, trajectoryRowCategory } = await import("./tool-event.js");
+  const { isIgnoredTimelineEvent, isWarningEvent, trajectoryRowCategory, warningMessage } = await import("./tool-event.js");
 
   const warning = "Host MCP \"search\" was not passed to this turn.\nApprove it in Settings.";
   const liveEntry = makeEntry({ model: "harness-oneshot" });
@@ -370,8 +370,15 @@ test("warning frames go to Activity only: status and tool segments are unchanged
   });
 
   assert.equal(liveEntry.record.status, TURN_STATUS.RUNNING, "a warning must not change the turn status");
+  assert.equal(liveEntry.record.events.length, 0, "a warning is not a flat tool event");
   assert.equal(liveEntry.record.eventLog.at(-1)?.kind, "warning");
-  assert.deepEqual(buildSegments([{ kind: "warning", message: warning }]), [], "a warning is not a tool segment");
+  const liveSegments = liveEntry.record.segments.items;
+  assert.deepEqual(liveSegments.map((segment) => segment.type), ["tools"]);
+  assert.deepEqual(liveSegments[0].events.map((raw) => warningMessage(raw)), [warning]);
+
+  const reloaded = buildSegments([{ seq: 0, kind: "warning", payload: { type: "warning", message: warning } }]);
+  assert.deepEqual(reloaded.map((segment) => segment.type), ["tools"]);
+  assert.deepEqual(reloaded[0].events.map((raw) => warningMessage(raw)), [warning]);
 
   const project = (rows) => rows.map((r) => ({
     kind: r.kind,
@@ -384,15 +391,14 @@ test("warning frames go to Activity only: status and tool segments are unchanged
     extractTurnSummary({ _turnRecord: liveEntry.record, model: "harness-oneshot" }),
     0,
   ));
-  const reloaded = project(buildTurnTrajectoryRows(
+  const history = project(buildTurnTrajectoryRows(
     extractTurnSummary(
       { id: 5, model: "harness-oneshot", status: "running" },
       [{ seq: 0, kind: "warning", payload: { type: "warning", message: warning } }],
     ),
     0,
   ));
-
-  assert.deepEqual(live, reloaded, "the warning row must look the same live and after reload");
+  assert.deepEqual(live, history, "the Trajectory row must look the same live and after reload");
   assert.deepEqual(live, [{
     kind: "warning",
     displayKind: "warning",
@@ -401,5 +407,6 @@ test("warning frames go to Activity only: status and tool segments are unchanged
     isError: false,
   }]);
   assert.equal(trajectoryRowCategory("warning"), "warning");
-  assert.equal(isIgnoredTimelineEvent("warning"), true);
+  assert.equal(isWarningEvent("warning"), true);
+  assert.equal(isIgnoredTimelineEvent("warning"), false);
 });

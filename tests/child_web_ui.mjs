@@ -2093,3 +2093,32 @@ test('with automatic approval off, an approved offer has working controls and th
   assert.match(panel.textContent, /Revoking takes effect from the next turn\./);
   assert.doesNotMatch(panel.textContent, /Turn off automatic approval/);
 });
+
+test('HTTP Host MCP offers show the origin and header names before approval; stdio offers do not', async () => {
+  const fingerprint = 'a'.repeat(64);
+  const ui = await mcpFixture({ host: {
+    enabled: true,
+    approved: {},
+    catalog: { fingerprint, offers: [
+      { name: 'docs', description: '', origin: 'https://mcp.example.com', header_names: ['Authorization', 'X-Team'], tools: [], all_tools: true, version: 'b'.repeat(64) },
+      { name: 'plain', description: '', origin: 'https://other.example.com', header_names: [], tools: [], all_tools: true, version: 'c'.repeat(64) },
+      { name: 'local', description: '', origin: '', header_names: [], tools: [], all_tools: true, version: 'd'.repeat(64) },
+    ] },
+  } });
+  const panel = ui.elements.get('host-mcp-offers');
+  const cell = (label) => panel.all('div').find((node) => node.className === 'prop-label' && node.textContent === label);
+
+  await mcpEntries(ui)[0].fire('click');
+  assert.equal(cell('Origin').hidden, false);
+  assert.equal(cell('Header names').hidden, false);
+  assert.match(panel.textContent, /https:\/\/mcp\.example\.com/);
+  assert.match(panel.textContent, /Authorization, X-Team/);
+
+  await mcpEntries(ui)[1].fire('click');
+  assert.match(panel.textContent, /https:\/\/other\.example\.com/);
+  assert.ok(panel.all('span').some((node) => node.textContent === 'none'), 'an offer without header names says none');
+
+  await mcpEntries(ui)[2].fire('click');
+  assert.equal(cell('Origin').hidden, true);
+  assert.equal(cell('Header names').hidden, true);
+});

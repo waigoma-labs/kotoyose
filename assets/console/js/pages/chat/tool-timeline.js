@@ -1,11 +1,16 @@
 // Tool timeline view: one Thinking block plus one collapsible Activity list of tool rows (DOM only; no fetch).
 // The turn view builds one of these per tools segment (see segment-view.js).
 
+import { dot } from "../../components/badge.js";
 import { el } from "../../core/dom.js";
 import {
   finalizeToolEntryForTurnStatus,
   formatActivitySummary,
+  isWarningEvent,
   overlayAgentEntry,
+  warningCountLabel,
+  warningLine,
+  warningMessage,
 } from "./tool-event.js";
 import {
   buildToolRow,
@@ -31,6 +36,8 @@ export function buildToolTimeline({ computeDiff = null, onActivityToggle = null,
   let userToggledActivity = false;
   let expectedActivityOpen = false;
   let hasFailedEntry = false;
+  // Warning lines in the list. They are not in `items`, so count(), entries() and the summary leave them out.
+  let noteCount = 0;
 
   const thinkingBody = el("div", { class: "chat-thinking-body" });
   const thinkingSummary = el("summary", { class: "chat-thinking-summary" }, THINKING_SUMMARY_LABEL.idle);
@@ -80,6 +87,23 @@ export function buildToolTimeline({ computeDiff = null, onActivityToggle = null,
     wrapper.hidden = thinkingDetails.hidden && activityDetails.hidden;
   }
 
+  /** A warning as one line, appended in arrival order beside the tool rows. The full text is in the title. */
+  function appendNote(message) {
+    list.append(el("li", { class: "chat-activity-item chat-activity-note", title: message || null },
+      dot("warning"),
+      el("span", { class: "chat-activity-note-text" }, warningLine(message))));
+    noteCount += 1;
+  }
+
+  /** The Activity heading: the base text, plus a warning count when the list holds warnings. */
+  function renderHeading(base) {
+    if (!noteCount) {
+      summary.textContent = base;
+      return;
+    }
+    summary.replaceChildren(base, el("span", { class: "chat-warning-count" }, warningCountLabel(noteCount)));
+  }
+
   function renderThinking() {
     thinkingDetails.hidden = !thinkingText;
     thinkingSummary.textContent = THINKING_SUMMARY_LABEL[thinkingState] || THINKING_SUMMARY_LABEL.idle;
@@ -100,17 +124,18 @@ export function buildToolTimeline({ computeDiff = null, onActivityToggle = null,
 
   function updateActivitySummary() {
     const all = allEntries();
-    activityDetails.hidden = all.length === 0;
+    activityDetails.hidden = all.length === 0 && noteCount === 0;
     syncVisibility();
     if (!all.length) {
       hasFailedEntry = false;
       activityDetails.className = "chat-activity";
+      renderHeading("Activity");
       return;
     }
 
     hasFailedEntry = all.some(isEntryFailed);
     activityDetails.className = hasFailedEntry ? "chat-activity is-error" : "chat-activity";
-    summary.textContent = summarize(all);
+    renderHeading(summarize(all));
   }
 
   function upsertRow(key, ev) {
@@ -136,6 +161,7 @@ export function buildToolTimeline({ computeDiff = null, onActivityToggle = null,
     }
   }
 
+  /** Returns "row" for a tool row, "note" for a warning, or null when nothing shows in the list. */
   function ingestEvent(raw, fallbackPrefix) {
     const ev = normalizeToolEvent(raw);
     if (isThinkingEvent(ev.eventKind)) {
@@ -143,22 +169,30 @@ export function buildToolTimeline({ computeDiff = null, onActivityToggle = null,
         thinkingText += ev.text;
         renderThinking();
       }
-      return false;
+      return null;
     }
-    if (isIgnoredTimelineEvent(ev.eventKind)) return false;
+    if (isWarningEvent(ev.eventKind)) {
+      appendNote(warningMessage(raw));
+      return "note";
+    }
+    if (isIgnoredTimelineEvent(ev.eventKind)) return null;
 
     const key = ev.id || `${fallbackPrefix}-${items.size + 1}`;
     upsertRow(key, ev);
-    return true;
+    return "row";
   }
 
+  /** Reports whether tool rows and/or warnings were added, so the caller decides whether to open Activity. */
   function addEvents(events, start = 0) {
-    let changed = false;
+    let rows = false;
+    let notes = false;
     for (let i = start; i < events.length; i += 1) {
-      if (ingestEvent(events[i], "ev")) changed = true;
+      const kind = ingestEvent(events[i], "ev");
+      if (kind === "row") rows = true;
+      else if (kind === "note") notes = true;
     }
-    if (changed) updateActivitySummary();
-    return changed;
+    if (rows || notes) updateActivitySummary();
+    return { rows, notes };
   }
 
   return {
@@ -257,6 +291,7 @@ export function buildToolTimeline({ computeDiff = null, onActivityToggle = null,
       openIds.clear();
       pendingLazyEntries = null;
       list.replaceChildren();
+      noteCount = 0;
       thinkingText = "";
       thinkingState = "idle";
       thinkingDetails.open = false;
@@ -264,14 +299,21 @@ export function buildToolTimeline({ computeDiff = null, onActivityToggle = null,
       setActivityOpen(false);
 
       const mergedEntries = new Map();
+      // Rows (by first arrival) and warnings in arrival order, so a warning keeps its place among the rows.
+      const sequence = [];
       for (const raw of events || []) {
         const ev = normalizeToolEvent(raw);
         if (isThinkingEvent(ev.eventKind)) {
           if (typeof ev.text === "string" && ev.text) thinkingText += ev.text;
           continue;
         }
+        if (isWarningEvent(ev.eventKind)) {
+          sequence.push({ message: warningMessage(raw) });
+          continue;
+        }
         if (isIgnoredTimelineEvent(ev.eventKind)) continue;
         const key = ev.id || `hist-${raw?.seq ?? mergedEntries.size + 1}`;
+        if (!mergedEntries.has(key)) sequence.push({ key });
         mergedEntries.set(key, mergeToolEntry(mergedEntries.get(key) || {}, { ...ev, id: key }));
       }
       if (turnStatus) {
@@ -283,16 +325,23 @@ export function buildToolTimeline({ computeDiff = null, onActivityToggle = null,
 
       renderThinking();
       const anyFailed = [...mergedEntries.values()].some(isEntryFailed);
-      if (lazy && !anyFailed) {
+      // Lazy rows are appended only when opened, which would move a warning ahead of them; with warnings, build in order.
+      const hasNotes = sequence.some((step) => step.key === undefined);
+      if (lazy && !anyFailed && !hasNotes) {
         pendingLazyEntries = mergedEntries;
       } else {
-        for (const [key, entry] of mergedEntries) {
+        for (const step of sequence) {
+          if (step.key === undefined) {
+            appendNote(step.message);
+            continue;
+          }
+          const entry = mergedEntries.get(step.key);
           const node = buildToolRow(entry, {
             isOpen: false,
             onToggle: handleRowToggle,
             computeDiff,
           });
-          items.set(key, { entry, node });
+          items.set(step.key, { entry, node });
           list.append(node);
         }
       }
@@ -300,6 +349,9 @@ export function buildToolTimeline({ computeDiff = null, onActivityToggle = null,
       if (anyFailed) setActivityOpen(true);
     },
     count: () => (pendingLazyEntries ? pendingLazyEntries.size : items.size),
+    /** Warning lines in the list (not tool rows, so count() does not include them). */
+    warningCount: () => noteCount,
+    hasNotes: () => noteCount > 0,
     /** The merged tool entries (rows not built yet included), for a summary across several groups. */
     entries: () => allEntries(),
     hasFailed: () => hasFailedEntry,

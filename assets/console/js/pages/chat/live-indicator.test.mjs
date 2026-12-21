@@ -41,3 +41,18 @@ test("the indicator ticks from the turn start and stops its clock", () => {
   indicator.stop();
   assert.equal(cleared, 1);
 });
+
+test("a tools segment holding only warnings is not running a tool, so the label comes from the segment before it", () => {
+  const warning = { type: "tools", ids: [], events: [{ kind: "warning", message: "Host MCP skipped." }] };
+  const tool = { type: "tools", ids: ["a"], events: [{ kind: "tool_call", id: "a" }] };
+  const mixed = { type: "tools", ids: ["a"], events: [{ kind: "tool_call", id: "a" }, { kind: "warning", message: "x" }] };
+  const of = (items) => ({ approvals: [], segments: { items } });
+
+  // A warning before the CLI starts a tool: no tool runs yet.
+  assert.equal(liveActivityLabel(of([warning])), LIVE_ACTIVITY.THINKING);
+  assert.equal(liveActivityLabel(of([{ type: "text", text: "Checking." }, warning])), LIVE_ACTIVITY.WRITING);
+  assert.equal(liveActivityLabel(of([{ type: "thinking", text: "Plan." }, warning])), LIVE_ACTIVITY.THINKING);
+  assert.equal(liveActivityLabel(of([tool, warning])), LIVE_ACTIVITY.TOOLS);
+  // A segment with a real tool and a warning still runs a tool.
+  assert.equal(liveActivityLabel(of([mixed])), LIVE_ACTIVITY.TOOLS);
+});

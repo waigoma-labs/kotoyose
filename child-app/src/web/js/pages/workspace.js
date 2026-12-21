@@ -199,6 +199,13 @@ function renderHostOffer(offer) {
     approved && !auto ? el('span', { class: 'hint' }, text.hostMcpRevokeNextTurn) : null);
   const rows = propertyRows([
     { label: text.hostMcpOfferedBy, control: el('span', { class: 'mono' }, fingerprint) },
+    // The approval version is made from the name, the origin and the header names, so these show before approval.
+    { label: text.hostMcpOrigin, control: el('span', { class: 'mono' }, offer.origin), hidden: !offer.origin },
+    {
+      label: text.hostMcpHeaderNames,
+      control: el('span', { class: 'mono' }, offer.header_names?.length ? offer.header_names.join(', ') : text.hostMcpHeaderNone),
+      hidden: !offer.origin,
+    },
     { label: text.version, control: el('span', { class: 'mono' }, offer.version) },
     { label: text.runs, control: runs },
     { label: text.tools, control: el('span', {}, tools) },

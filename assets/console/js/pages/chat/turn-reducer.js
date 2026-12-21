@@ -278,7 +278,10 @@ function applyKotoyoseEvent(entry, parsed, frameSeq, effects) {
       }
       return;
     case "warning":
-      // Activity only: the turn keeps its status and the warning is not a tool segment or a tool event.
+      // The warning goes into the turn's tools segments (the Activity list, in arrival order, as a line that is not
+      // counted as a tool) and into the Trajectory event log. It is not a flat tool event (`record.events`), and the
+      // turn status is not changed.
+      applySegmentEvent(record.segments, parsed);
       recordEventLog(entry, parsed, frameSeq);
       record.insightsVersion += 1;
       return;

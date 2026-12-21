@@ -10,6 +10,7 @@ import {
   createTextBlockState,
   isIgnoredTimelineEvent,
   isThinkingEvent,
+  isWarningEvent,
   markTextBlockStart,
   normalizeToolEvent,
 } from "./tool-event.js";
@@ -20,6 +21,14 @@ export const SEGMENT_TYPE = Object.freeze({
   TOOLS: "tools",
   APPROVAL: "approval",
 });
+
+/** A tools segment whose events are all warnings: it runs no tool, so it does not say what the turn is doing. */
+export function isWarningOnlySegment(segment) {
+  const events = Array.isArray(segment?.events) ? segment.events : [];
+  return segment?.type === SEGMENT_TYPE.TOOLS
+    && events.length > 0
+    && events.every((raw) => isWarningEvent(normalizeToolEvent(raw).eventKind));
+}
 
 /** Empty builder: `items` is the ordered segment list, `owners` maps a tool id to the tools segment holding it. */
 export function createSegmentBuilder() {

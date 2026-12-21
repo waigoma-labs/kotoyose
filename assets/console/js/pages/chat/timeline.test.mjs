@@ -764,3 +764,85 @@ test("a finished live turn with only thinking keeps its Thinking row on re-rende
   const assistant = nodes[nodes.length - 1];
   assert.ok(assistant.all("details").some((d) => d.className.includes("chat-thinking") && d.textContent.includes("Pondering")));
 });
+
+test("a warning is one Activity line beside the tool rows: not a tool, not counted, and the same live and after reload", () => {
+  const { body } = installFakeDom();
+  const message = "Approve it.\nSoon";
+  const live = buildToolTimeline();
+  body.append(live.node);
+  live.addEvents([{ object: "kotoyose.event", kind: "warning", message }]);
+  const reloaded = buildToolTimeline();
+  body.append(reloaded.node);
+  reloaded.setHistorical([{ seq: 0, kind: "warning", payload: { type: "warning", message } }]);
+
+  for (const timeline of [live, reloaded]) {
+    assert.equal(timeline.count(), 0, "a warning is not a tool row");
+    assert.deepEqual(timeline.entries(), []);
+    assert.equal(timeline.hasNotes(), true);
+    assert.equal(timeline.node.hidden, false, "Activity is shown when it holds only a warning");
+    assert.match(timeline.node.textContent, /Approve it\. Soon/);
+  }
+  assert.equal(live.node.textContent, reloaded.node.textContent);
+});
+
+test("a warning keeps its place among tool rows in history and does not change the tool count", () => {
+  installFakeDom();
+  const timeline = buildToolTimeline();
+  timeline.setHistorical([
+    { seq: 0, kind: "tool_call", payload: { type: "tool_call", id: "tc-1", name: "Read", kind: "read", title: "Read", status: "in_progress" } },
+    { seq: 1, kind: "warning", payload: { type: "warning", message: "first warning" } },
+    { seq: 2, kind: "tool_result", payload: { type: "tool_result", id: "tc-1", ok: true, summary: "ok" } },
+  ], { lazy: true });
+  assert.equal(timeline.count(), 1);
+  assert.equal(timeline.hasNotes(), true);
+  const text = timeline.node.textContent;
+  assert.ok(text.indexOf("Read") < text.indexOf("first warning"), "the warning follows the tool row it came after");
+});
+
+test("historical turn: a warning alone labels Activity, and with a tool the count is the tool count only", async () => {
+  installFakeDom();
+  const message = "Host MCP \"search\" was not passed.\nApprove it.";
+  const warningOnly = async () => ({ items: [{ seq: 0, kind: "warning", payload: { type: "warning", message } }] });
+  const withTool = async () => ({
+    items: [
+      { seq: 0, kind: "tool_call", payload: { type: "tool_call", id: "tc-1", name: "Bash", input: { command: "ls" } } },
+      { seq: 1, kind: "warning", payload: { type: "warning", message } },
+      { seq: 2, kind: "tool_result", payload: { type: "tool_result", id: "tc-1", ok: true, output: { text: "ok", exit_code: 0 } } },
+    ],
+  });
+
+  const onlyNodes = renderHistoricalTurn({ id: 50, prompt: "Hi", response: "Done", model: "local" }, { loadEvents: warningOnly });
+  const onlyBtn = onlyNodes[1].all("button").find((b) => b.className.includes("chat-events-toggle"));
+  await onlyBtn.fire("click");
+  await flush();
+  assert.equal(onlyBtn.textContent, "Activity");
+  const notes = onlyNodes[1].all("li").filter((li) => li.className.includes("chat-activity-note"));
+  assert.equal(notes.length, 1);
+  assert.equal(notes[0].textContent, "Host MCP \"search\" was not passed. Approve it.");
+
+  const toolNodes = renderHistoricalTurn({ id: 51, prompt: "Hi", response: "Done", model: "local" }, { loadEvents: withTool });
+  const toolBtn = toolNodes[1].all("button").find((b) => b.className.includes("chat-events-toggle"));
+  await toolBtn.fire("click");
+  await flush();
+  assert.equal(toolBtn.textContent, "Activity (1)");
+});
+
+test("a warning reports only notes, keeps Activity closed, and shows its full text as a title and a count in the heading", () => {
+  const { body } = installFakeDom();
+  const message = "Host MCP \"search\" was not passed.\nApprove it in Settings.";
+  const timeline = buildToolTimeline();
+  body.append(timeline.node);
+
+  assert.deepEqual(timeline.addEvents([{ object: "kotoyose.event", kind: "warning", message }]), { rows: false, notes: true });
+  assert.equal(timeline.isActivityOpen(), false, "a warning does not open Activity");
+  const heading = timeline.node.all("summary").find((s) => s.className.includes("chat-activity-summary"));
+  assert.equal(heading.textContent, "Activity · 1 warning");
+  const note = timeline.node.all("li").find((li) => li.className.includes("chat-activity-note"));
+  assert.equal(note.getAttribute("title"), message, "the title is the full message");
+
+  timeline.addEvents([{ object: "kotoyose.event", kind: "warning", message: "Second." }]);
+  assert.equal(heading.textContent, "Activity · 2 warnings");
+
+  const withTool = buildToolTimeline();
+  assert.deepEqual(withTool.addEvents([{ kind: "tool_call", id: "t", name: "Bash", input: { command: "ls" } }]), { rows: true, notes: false });
+});
