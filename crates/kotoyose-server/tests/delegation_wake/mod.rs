@@ -3,9 +3,20 @@ use super::*;
 use kotoyose_server::turn_start::{TurnStart, start_turn};
 
 pub(super) async fn start_parent(h: &Harness, key: &str, settings: Value) -> Arc<LiveTurn> {
+    start_parent_task(h, key, "hang", None, settings).await
+}
+
+/// 親の台本 (`task`) と時間切れ (秒) を選んで起動する。
+pub(super) async fn start_parent_task(
+    h: &Harness,
+    key: &str,
+    task: &str,
+    timeout_seconds: Option<u64>,
+    settings: Value,
+) -> Arc<LiveTurn> {
     let mut body = json!({
         "model":"boss", "stream":true,
-        "messages":[{"role":"user", "content":"hang"}],
+        "messages":[{"role":"user", "content":task}],
     });
     body.as_object_mut()
         .unwrap()
@@ -19,7 +30,7 @@ pub(super) async fn start_parent(h: &Harness, key: &str, settings: Value) -> Arc
             body: serde_json::from_value(body).unwrap(),
             approvals: true,
             origin: TurnOrigin::Direct,
-            default_timeout_seconds: None,
+            default_timeout_seconds: timeout_seconds,
         },
     )
     .await
@@ -290,4 +301,316 @@ async fn a_deleted_key_can_delegate_again_after_its_last_child_ends() {
     let parent = start_parent(&h, key, json!({})).await;
     finish_after_parent(&h, &parent, key).await;
     assert!(task_of(&wake_request(&h).await).contains("ok:finish-later"));
+}
+
+/// 親 turn に結び付いた grant で呼ぶ主体を作る。
+fn caller_of(h: &Harness, parent: &Arc<LiveTurn>, key: &str) -> Caller {
+    let grant = h
+        .state
+        .delegation
+        .issue(GrantSpec {
+            owner: "admin".into(),
+            policy: None,
+            parent_alias: "boss".into(),
+            parent_conversation_key: key.into(),
+            approvals: true,
+            parent_compose: None,
+            origin: TurnOrigin::Direct,
+        })
+        .unwrap();
+    h.state.delegation.attach(&grant, parent.clone());
+    Caller::Grant(grant)
+}
+
+async fn start_child(h: &Harness, caller: &Caller, task: &str) -> String {
+    let child = h.start(caller, named("reader", task)).await.unwrap();
+    child["task_id"].as_str().unwrap().into()
+}
+
+async fn delivered(h: &Harness, task_id: &str) -> bool {
+    h.state
+        .sessions
+        .find_delegation(task_id)
+        .await
+        .unwrap()
+        .unwrap()
+        .metadata
+        .get("delivered_at")
+        .is_some()
+}
+
+fn wake_requests(h: &Harness) -> usize {
+    h.script
+        .requests()
+        .iter()
+        .filter(|req| task_of(req).starts_with("<agent-notification>"))
+        .count()
+}
+
+/// 親の次の送信 (通常の送信) を始め、その入力を返す。
+async fn send_next(h: &Harness, key: &str) -> String {
+    let before = h.script.requests().len();
+    let next = start_parent_task(h, key, "next", None, json!({})).await;
+    until(|| h.script.requests().len() > before).await;
+    let text = task_of(h.script.requests().last().unwrap());
+    next.wait_end().await;
+    text
+}
+
+/// R3 (中心): 親が先に終わり、孤児になった `agent_status(wait)` が子の終了で起きても、
+/// 通知を飲み込まず親を起こす。
+#[tokio::test(start_paused = true)]
+async fn an_orphaned_status_wait_does_not_swallow_the_wake() {
+    let h = harness();
+    let key = "orphaned-status";
+    let parent = start_parent(&h, key, json!({})).await;
+    let caller = caller_of(&h, &parent, key);
+    let task_id = start_child(&h, &caller, "finish-later").await;
+    let waiter = {
+        let (state, id) = (h.state.clone(), task_id.clone());
+        tokio::spawn(async move {
+            let _ = state
+                .delegation
+                .status(&caller, &id, Some(Duration::from_secs(300)))
+                .await;
+        })
+    };
+    // 待ちに入ってから、親を終わらせる。応答の受け手はいなくなる。
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    end_parent(&h, &parent).await;
+    // 実機では、起床の経路が待ち手より遅れて進むことがある。設定の書き込み中を模して起床を遅らせ、
+    // 待ち手が先に通知へ触れる順序を決まった形で作る。
+    let slowing = h.state.config.write().await;
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    waiter.await.unwrap();
+    // 受け手のいない応答は、通知を配送済みにしない。
+    assert!(!delivered(&h, &task_id).await);
+    drop(slowing);
+
+    let request = wake_request(&h).await;
+    assert!(task_of(&request).contains("ok:finish-later"));
+    until(|| h.state.delegation.running() == 0).await;
+    assert!(
+        h.state
+            .delegation
+            .take_notices("admin", key)
+            .commit()
+            .is_empty()
+    );
+}
+
+/// R3b: 結果を見た親が、完了以外 (停止・時間切れ) で終わったら、通知は戻って次の送信に添えられる。
+#[tokio::test(start_paused = true)]
+async fn a_result_seen_by_a_parent_that_did_not_complete_comes_back() {
+    for timed_out in [false, true] {
+        let h = harness();
+        let key = "unfinished-parent";
+        let parent = if timed_out {
+            start_parent_task(&h, key, "deadline", Some(60), json!({})).await
+        } else {
+            start_parent(&h, key, json!({})).await
+        };
+        let caller = caller_of(&h, &parent, key);
+        let task_id = start_child(&h, &caller, "finish-later").await;
+        let seen = h
+            .state
+            .delegation
+            .status(&caller, &task_id, Some(Duration::from_secs(30)))
+            .await
+            .unwrap();
+        assert_eq!(seen["status"], "completed", "timed_out={timed_out}");
+        // 親がまだ生きている間は、配送済みにしない。
+        assert!(!delivered(&h, &task_id).await);
+        assert_eq!(wake_requests(&h), 0);
+
+        if timed_out {
+            parent.wait_end().await;
+        } else {
+            end_parent(&h, &parent).await;
+        }
+        until(|| h.state.delegation.is_held("admin", key)).await;
+        assert!(!delivered(&h, &task_id).await);
+        assert_eq!(wake_requests(&h), 0, "a failed parent is not resumed");
+
+        let text = send_next(&h, key).await;
+        assert!(text.contains(&task_id), "timed_out={timed_out}: {text}");
+        assert!(text.contains("ok:finish-later"));
+    }
+}
+
+/// R3c: 結果を受けた親が完了で終わったら、通知は配送済みで、二重に渡さず起床もしない。
+#[tokio::test(start_paused = true)]
+async fn a_result_seen_by_a_completed_parent_is_delivered_once() {
+    let h = harness();
+    let key = "completed-parent";
+    let parent = start_parent_task(&h, key, "parent-later", None, json!({})).await;
+    let caller = caller_of(&h, &parent, key);
+    let task_id = start_child(&h, &caller, "finish-later").await;
+    let seen = h
+        .state
+        .delegation
+        .status(&caller, &task_id, Some(Duration::from_secs(30)))
+        .await
+        .unwrap();
+    assert_eq!(seen["status"], "completed");
+    assert!(!delivered(&h, &task_id).await);
+    // 子の完了で起きる自動起床は、親が生きている間は見送る。
+    assert_eq!(wake_requests(&h), 0);
+
+    parent.wait_end().await;
+    for _ in 0..100 {
+        if delivered(&h, &task_id).await {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert!(delivered(&h, &task_id).await);
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    assert_eq!(wake_requests(&h), 0);
+    assert!(
+        h.state
+            .delegation
+            .take_notices("admin", key)
+            .commit()
+            .is_empty()
+    );
+    assert!(!send_next(&h, key).await.contains("<agent-notification>"));
+}
+
+/// R3d: 待ちの上限は 45 秒。長く指定しても、子が走っていれば `running` で返る。
+#[tokio::test(start_paused = true)]
+async fn a_status_wait_is_capped_at_45_seconds() {
+    let h = harness();
+    let key = "capped-wait";
+    let parent = start_parent(&h, key, json!({})).await;
+    let caller = caller_of(&h, &parent, key);
+    let task_id = start_child(&h, &caller, "hang").await;
+    let started = tokio::time::Instant::now();
+    let status = h
+        .state
+        .delegation
+        .status(&caller, &task_id, Some(Duration::from_secs(300)))
+        .await
+        .unwrap();
+    assert_eq!(status["status"], "running");
+    assert_eq!(started.elapsed().as_secs(), 45);
+    end_parent(&h, &parent).await;
+}
+
+/// R1: 親が生きている間に子が完了し、そのあと親が終わると、起床して未配送が残らない。
+#[tokio::test(start_paused = true)]
+async fn a_child_finishing_under_a_live_parent_wakes_it_after_the_parent_ends() {
+    let h = harness();
+    let key = "finished-under-live-parent";
+    let parent = start_parent(&h, key, json!({})).await;
+    let caller = caller_of(&h, &parent, key);
+    let task_id = start_child(&h, &caller, "finish-later").await;
+    h.until_running(0).await;
+    assert_eq!(wake_requests(&h), 0);
+    end_parent(&h, &parent).await;
+    let request = wake_request(&h).await;
+    assert!(task_of(&request).contains(&task_id));
+    assert!(
+        h.state
+            .delegation
+            .take_notices("admin", key)
+            .commit()
+            .is_empty()
+    );
+    until(|| h.state.turns.reserve("admin", key).is_ok()).await;
+    assert!(delivered(&h, &task_id).await);
+}
+
+/// R4: 親が結果を見て印が付いている間は、起床も別の取り出しも通知を持ち去らない。
+/// 親が完了で終わらなければ、通知はちょうど 1 件で戻る。
+#[tokio::test(start_paused = true)]
+async fn a_claimed_notice_is_neither_woken_nor_taken_and_returns_once() {
+    let h = harness();
+    let key = "claim-race";
+    let parent = start_parent(&h, key, json!({})).await;
+    let caller = caller_of(&h, &parent, key);
+    let task_id = start_child(&h, &caller, "finish-later").await;
+    let seen = h
+        .state
+        .delegation
+        .status(&caller, &task_id, Some(Duration::from_secs(30)))
+        .await
+        .unwrap();
+    assert_eq!(seen["status"], "completed");
+
+    assert!(
+        h.state
+            .delegation
+            .try_wake(&h.state, "admin", key)
+            .is_none()
+    );
+    assert!(
+        h.state
+            .delegation
+            .take_notices("admin", key)
+            .commit()
+            .is_empty()
+    );
+    assert_eq!(wake_requests(&h), 0);
+
+    end_parent(&h, &parent).await;
+    until(|| h.state.delegation.is_held("admin", key)).await;
+    let back = h.state.delegation.take_notices("admin", key).commit();
+    assert_eq!(back.len(), 1);
+    assert_eq!(back[0].task_id, task_id);
+    assert!(
+        h.state
+            .delegation
+            .take_notices("admin", key)
+            .commit()
+            .is_empty()
+    );
+}
+
+/// `cancel_agent` の結果も同じ印になる。親が完了で終われば確定し、完了以外なら通知が戻る。
+#[tokio::test(start_paused = true)]
+async fn a_cancel_result_is_confirmed_by_a_completed_parent_and_returned_by_a_failed_one() {
+    for completes in [true, false] {
+        let h = harness();
+        let key = "cancel-claim";
+        let parent = if completes {
+            start_parent_task(&h, key, "parent-later", None, json!({})).await
+        } else {
+            start_parent(&h, key, json!({})).await
+        };
+        let caller = caller_of(&h, &parent, key);
+        let task_id = start_child(&h, &caller, "hang").await;
+        let cancelled = h.state.delegation.cancel(&caller, &task_id).await.unwrap();
+        assert_eq!(cancelled["status"], "cancelled");
+        assert!(!delivered(&h, &task_id).await, "completes={completes}");
+        assert_eq!(wake_requests(&h), 0);
+
+        if completes {
+            parent.wait_end().await;
+            for _ in 0..100 {
+                if delivered(&h, &task_id).await {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            assert!(delivered(&h, &task_id).await);
+            tokio::time::sleep(Duration::from_secs(5)).await;
+            assert_eq!(wake_requests(&h), 0);
+            assert!(
+                h.state
+                    .delegation
+                    .take_notices("admin", key)
+                    .commit()
+                    .is_empty()
+            );
+        } else {
+            end_parent(&h, &parent).await;
+            until(|| h.state.delegation.is_held("admin", key)).await;
+            assert!(!delivered(&h, &task_id).await);
+            assert_eq!(wake_requests(&h), 0, "a failed parent is not resumed");
+            let text = send_next(&h, key).await;
+            assert!(text.contains(&task_id), "{text}");
+            assert!(text.contains("<status>cancelled</status>"), "{text}");
+        }
+    }
 }

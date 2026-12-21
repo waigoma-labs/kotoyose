@@ -165,8 +165,13 @@ impl Delegation {
         );
         Some(tokio::spawn(async move {
             // 設定を読んでから起動するまで送信や削除を防ぐ。
-            if let Ok(lease) = state.turns.reserve(&owner, &key) {
-                delegation.wake_reserved(state, &owner, &key, lease).await;
+            match state.turns.reserve(&owner, &key) {
+                Ok(lease) => delegation.wake_reserved(state, &owner, &key, lease).await,
+                // 親の終端後に `settle` が確かめ直す。見送った事実だけを残す。
+                Err(_) => tracing::debug!(
+                    conversation = %key,
+                    "parent wake deferred: a turn is running in the conversation"
+                ),
             }
         }))
     }
@@ -179,6 +184,11 @@ impl Delegation {
         lease: ConversationLease,
     ) {
         if state.work.is_draining() || !self.should_wake(owner, key) {
+            tracing::info!(
+                conversation = %key,
+                draining = state.work.is_draining(),
+                "parent wake skipped: nothing eligible to deliver"
+            );
             return;
         }
         let conversation = (owner.to_owned(), key.to_owned());
@@ -197,9 +207,16 @@ impl Delegation {
             )
         };
         if limit == 0 {
+            tracing::info!(conversation = %key, "parent wake skipped: auto_wake limit is 0");
             return;
         }
         if chain >= limit {
+            tracing::info!(
+                conversation = %key,
+                chain,
+                limit,
+                "parent wake skipped: consecutive wake limit reached"
+            );
             self.wakes
                 .lock()
                 .unwrap()
@@ -233,11 +250,20 @@ impl Delegation {
             default_timeout_seconds: None,
         };
         // 起動前の失敗を書き込むまで、次の送信や削除を防ぐ。
-        if let Err(StartFailure::Http(error)) =
-            try_start_reserved_turn(state, start, Some(lease.clone())).await
-        {
-            tracing::debug!(?child, reason = %error.detail, "parent wake could not start");
-            self.record_wake_error(owner, key, error.detail);
+        match try_start_reserved_turn(state, start, Some(lease.clone())).await {
+            Ok(_) => {}
+            Err(StartFailure::Http(error)) => {
+                tracing::debug!(?child, reason = %error.detail, "parent wake could not start");
+                self.record_wake_error(owner, key, error.detail);
+            }
+            Err(StartFailure::NothingToDeliver) => tracing::info!(
+                conversation = %key,
+                "parent wake skipped: no notice was left to deliver"
+            ),
+            Err(StartFailure::Busy) => tracing::info!(
+                conversation = %key,
+                "parent wake skipped: the conversation became busy"
+            ),
         }
     }
 

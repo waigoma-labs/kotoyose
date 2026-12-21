@@ -51,8 +51,9 @@ use std::{
     time::Duration,
 };
 
-/// `agent_status` が子の終了を待つ上限。
-const STATUS_WAIT_MAX: Duration = Duration::from_secs(300);
+/// `agent_status` が子の終了を待つ上限。親の CLI が道具の応答を待つ時間より短くして、
+/// 応答の受け手がいないまま待ち続ける呼び出しを残さない。
+const STATUS_WAIT_MAX: Duration = Duration::from_secs(45);
 
 /// `cancel_agent` が子の終了を待つ上限。
 const CANCEL_WAIT: Duration = Duration::from_secs(10);
@@ -296,10 +297,11 @@ impl Delegation {
         task_id: &str,
         wait: Option<Duration>,
     ) -> Result<Value, ToolError> {
+        let started = tokio::time::Instant::now();
         let task = match self.find(caller, task_id).await? {
             FoundTask::Live(task) => task,
             FoundTask::Recorded(record) => {
-                self.suppress_in(Some(caller.scope()), task_id).await;
+                self.claim_in(caller, task_id, started.elapsed()).await;
                 return Ok(record);
             }
         };
@@ -308,17 +310,18 @@ impl Delegation {
         }
         let snapshot = task.snapshot();
         if snapshot["status"] != "running" {
-            self.suppress_in(Some(caller.scope()), task_id).await;
+            self.claim_in(caller, task_id, started.elapsed()).await;
         }
         Ok(snapshot)
     }
 
     /// 子を取り消し、終了を待ってから状態を返す。終了済みの子は状態をそのまま返す。
     pub async fn cancel(&self, caller: &Caller, task_id: &str) -> Result<Value, ToolError> {
+        let started = tokio::time::Instant::now();
         let task = match self.find(caller, task_id).await? {
             FoundTask::Live(task) => task,
             FoundTask::Recorded(record) => {
-                self.suppress_in(Some(caller.scope()), task_id).await;
+                self.claim_in(caller, task_id, started.elapsed()).await;
                 return Ok(record);
             }
         };
@@ -328,7 +331,7 @@ impl Delegation {
         }
         let snapshot = task.snapshot();
         if snapshot["status"] != "running" {
-            self.suppress_in(Some(caller.scope()), task_id).await;
+            self.claim_in(caller, task_id, started.elapsed()).await;
         }
         Ok(snapshot)
     }
