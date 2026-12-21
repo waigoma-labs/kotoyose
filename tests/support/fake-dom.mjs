@@ -28,15 +28,17 @@ function textNode(text) {
   return Object.assign(new FakeElement("#text"), { text: String(text) });
 }
 
-function classList() {
-  const names = new Set();
+// classList reads and writes className, as a browser does, so el({ class }) and classList agree.
+function classList(element) {
+  const names = () => String(element.className || "").split(/\s+/).filter(Boolean);
+  const write = (list) => { element.className = list.join(" "); };
   return {
-    add: (...items) => { for (const item of items) names.add(item); },
-    remove: (...items) => { for (const item of items) names.delete(item); },
-    contains: (item) => names.has(item),
+    add: (...items) => write([...new Set([...names(), ...items])]),
+    remove: (...items) => write(names().filter((name) => !items.includes(name))),
+    contains: (item) => names().includes(item),
     toggle: (item, force) => {
-      const on = force === undefined ? !names.has(item) : Boolean(force);
-      if (on) names.add(item); else names.delete(item);
+      const on = force === undefined ? !names().includes(item) : Boolean(force);
+      if (on) write([...new Set([...names(), item])]); else write(names().filter((name) => name !== item));
       return on;
     },
   };
@@ -74,7 +76,7 @@ export class FakeElement {
       setProperty(name, value) { this[name] = value; },
       removeProperty(name) { delete this[name]; },
     };
-    this.classList = classList();
+    this.classList = classList(this);
   }
 
   set innerHTML(_value) { throw new Error("innerHTML is forbidden in the console"); }

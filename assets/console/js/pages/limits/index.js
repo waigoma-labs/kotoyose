@@ -1,4 +1,4 @@
-// Limits: the size limits for skills (one file, and one skill in total) and the run-time limit of a turn.
+// Limits: the size limits for skills (one file, and one skill in total), the run-time limit of a turn, and the automatic-resume limit.
 // Both take effect on the next operation or turn without a restart.
 
 import { api } from "../../core/api.js";
@@ -7,6 +7,7 @@ import { card } from "../../components/card.js";
 import { field, textInput } from "../../components/form.js";
 import { pageHeader } from "../../components/page.js";
 import { errorLine, errorState, loadingState } from "../../components/states.js";
+import { autoWakeCard } from "./auto-wake.js";
 import { mibLabel, mibText, parseLimits } from "./model.js";
 import { turnLimitCard } from "./turn-limit.js";
 
@@ -79,7 +80,7 @@ export async function renderLimits(main, { refresh }) {
   const body = el("div", {}, loadingState());
   main.append(el("div", { class: "page-stack" }, card({
     title: "Skill size", ariaLabel: "Skill size limits", flush: true, body,
-  }), turnLimitCard({ refresh })));
+  }), turnLimitCard({ refresh }), autoWakeCard({ refresh })));
   try {
     const limits = await api.skillLimits();
     if (!main.isConnected) return;

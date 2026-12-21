@@ -1,4 +1,4 @@
-import { noticeDividerModel, stripNotices } from "./agent-notice.js";
+import { noticeDividerModel, stripNotices, wakeLimitDividerModel } from "./agent-notice.js";
 import { hasUserMessage } from "./rewind-model.js";
 // Tool timeline, approval card, and historical turn view components (pure view — never calls fetch directly).
 
@@ -233,5 +233,13 @@ export function renderHistoricalTurn(turn, { initialEvents = null, loadEvents = 
   };
 
   nodes.push(assistantNode);
+  // The limit stopped the chain after this turn's response, so the line follows it.
+  const limitDivider = wakeLimitDividerModel(turn);
+  if (limitDivider) {
+    // The conversation hides this line while its own wake footer shows the same fact.
+    const limitNode = buildNoticeDivider(limitDivider);
+    limitNode.wakeLimitLine = true;
+    nodes.push(limitNode);
+  }
   return nodes;
 }

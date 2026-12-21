@@ -116,6 +116,21 @@ export function noticeDividerModel(source) {
   };
 }
 
+/**
+ * 自動起床の連続上限で止まったことを示す行。親の turn の metadata `wake_limit_reached` ({limit, count}) から組み立てる。
+ * 無ければ null。1 つの turn に 1 行だけ出す (metadata のキーは 1 つ)。
+ */
+export function wakeLimitDividerModel(source) {
+  const reached = source?.metadata?.wake_limit_reached;
+  if (!reached || typeof reached !== "object") return null;
+  const { limit, count } = reached;
+  if (!Number.isInteger(limit) || !Number.isInteger(count) || count < 0) return null;
+  return {
+    text: `Auto-wake paused after ${count} ${count === 1 ? "wake" : "wakes"} (limit ${limit}).`,
+    tone: "neutral",
+  };
+}
+
 /** 連続上限到達や起動エラーで自動再開できなかったときの一時末尾行モデルを返す。 */
 export function wakeStatusDividerModel(detail) {
   const text = wakeNotice(detail);

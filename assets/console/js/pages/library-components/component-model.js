@@ -56,7 +56,6 @@ export function modelBody(form) {
   };
 }
 
-const DEFAULT_AUTO_WAKE = 30;
 const DEFAULT_CHILD_TIMEOUT_MINUTES = 60;
 
 function parseOptionalNumber(raw) {
@@ -78,8 +77,9 @@ function backgroundBody(form) {
   const autoWake = parseOptionalNumber(form.auto_wake);
   const timeoutMinutes = parseOptionalNumber(form.timeout_minutes);
   if (autoWake === null && timeoutMinutes === null) return null;
+  // A blank auto_wake is left out, so the toolset inherits the Limits default.
   return {
-    auto_wake: autoWake ?? DEFAULT_AUTO_WAKE,
+    ...(autoWake !== null ? { auto_wake: autoWake } : {}),
     timeout_minutes: timeoutMinutes ?? DEFAULT_CHILD_TIMEOUT_MINUTES,
   };
 }

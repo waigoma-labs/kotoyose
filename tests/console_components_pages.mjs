@@ -23,6 +23,7 @@ const { renderModels } = await load("pages/models/index.js");
 const { renderToolsets } = await load("pages/toolsets/index.js");
 const { renderPlaces } = await load("pages/places/index.js");
 const { renderAliases } = await load("pages/aliases/index.js");
+const { aliasUses } = await load("pages/aliases/uses.js");
 const { renderPrompts } = await load("pages/prompts/index.js");
 const { usageByRef } = await load("core/references.js");
 
@@ -1383,6 +1384,28 @@ test("toolset_editor_saves_background_settings", async () => {
   assert.equal(Object.hasOwn(puts[1][1], "background"), false);
 });
 
+test("toolset_editor_blank_auto_wake_is_left_out_so_the_limits_default_applies", async () => {
+  const puts = [];
+  api.putToolset = async (...args) => puts.push(args);
+  await mount(renderToolsets, {
+    toolsets: {
+      dev: { background: { auto_wake: 15, timeout_minutes: 90 } },
+    },
+  }, ["dev"]);
+  await type(control("Auto-wake turns"), "");
+  await submit();
+  assert.deepEqual(puts[0][1].background, { timeout_minutes: 90 }, "a blank auto_wake must not be sent as 30");
+});
+
+test("toolset_editor_placeholder_shows_the_configured_global_default", async () => {
+  await mount(renderToolsets, {
+    settings: { auto_wake_default: 45 },
+    toolsets: { dev: {} },
+  }, ["dev"]);
+  assert.equal(control("Auto-wake turns").getAttribute("placeholder"), "45");
+  assert.equal(control("Auto-wake turns").getAttribute("title"), "Empty uses the Limits default (45)");
+});
+
 test("toolset_editor_round_trip_keeps_a_legacy_toolset_without_background", async () => {
   const puts = [];
   api.putToolset = async (...args) => puts.push(args);
@@ -1690,6 +1713,19 @@ test("new toolset ignores tags under the reserved route name", async () => {
   api.tags = tagsAnswer({ toolset: { new: ["legacy"] } });
   await mount(renderToolsets, { toolsets: {} }, ["new"]);
   assert.equal(panel().all("div").find((node) => node.getAttribute("aria-label") === "Tags").textContent, "+ Tags");
+});
+
+test("alias uses says the auto-resume count is the Limits default when the toolset sets none", () => {
+  const config = { settings: { auto_wake_default: 45 } };
+  const inherited = aliasUses({ toolset: { name: "dev", background: { timeout_minutes: 90 } }, config });
+  assert.match(inherited.textContent, /Auto-resume up to 45 times \(default from Limits\)/);
+  const own = aliasUses({ toolset: { name: "dev", background: { auto_wake: 12 } }, config });
+  assert.match(own.textContent, /Auto-resume up to 12 times/);
+  assert.doesNotMatch(own.textContent, /default from Limits/);
+  const off = aliasUses({ toolset: { name: "dev", background: { auto_wake: 0 } }, config });
+  assert.match(off.textContent, /Auto-resume off/);
+  const unset = aliasUses({ toolset: { name: "dev" }, config: {} });
+  assert.match(unset.textContent, /Auto-resume up to 30 times \(default from Limits\)/);
 });
 
 test("alias editor shows the saved notice and the description placeholder", async () => {
