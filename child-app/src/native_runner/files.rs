@@ -1,5 +1,5 @@
 //! Child 上の 1 ファイル読み取り。許可 root は「要求の roots」と「policy の workspace_roots」の交差だけ。
-use super::{emit, folders::effective_roots, protected::Protected};
+use super::{emit, folders::intersect_roots, protected::Protected};
 use crate::{frame::Frame, runner::Event, state::Policy};
 use anyhow::{Context, Result};
 use kotoyose_protocol::{FileReadRequest, FolderErrorPayload, FolderErrorReason, file_kinds};
@@ -33,7 +33,10 @@ pub(super) async fn run(
 ) -> Result<()> {
     let request: FileReadRequest =
         serde_json::from_value(payload.clone()).context("invalid file_read request")?;
-    let roots = effective_roots(&request.roots, policy)?;
+    let (requested, allowed) = (request.roots, policy.workspace_roots.clone());
+    let roots = tokio::task::spawn_blocking(move || intersect_roots(&requested, &allowed))
+        .await
+        .context("file task failed")??;
     let path = PathBuf::from(request.path);
     let protected = std::sync::Arc::new(protected);
     let mut max_bytes = request.max_bytes.min(FILE_READ_LIMIT);
