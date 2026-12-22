@@ -2,7 +2,7 @@
 //! agent に見せるフォルダ。upload と置き場は `crate::files`。
 
 use super::{chat_combo::ComboRun, chat_turn::TurnOrigin};
-use crate::{ADMIN_OWNER, error::AppError, state::AppState};
+use crate::{ADMIN_OWNER, error::AppError, files::child_of, state::AppState};
 use axum::http::StatusCode;
 use kotoyose_domain::{ConfigV2, FileRefusal, Placement, files_allowed};
 use kotoyose_protocol::{ChatCompletionRequest, ChatMessage, ContentPart, MessageContent};
@@ -27,19 +27,22 @@ pub(crate) enum FileProblem {
     Gone,
     NotReady,
     OtherMachine,
+    /// Child の turn でファイルを見せる部分が入るまで。
+    ChildNotYet,
     MixedMachines,
     QueuedWithoutConsent,
     Refused(FileRefusal),
 }
 
 impl FileProblem {
-    const ALL: [Self; 11] = [
+    const ALL: [Self; 12] = [
         Self::Invalid,
         Self::TooMany,
         Self::TooManyQueued,
         Self::Gone,
         Self::NotReady,
         Self::OtherMachine,
+        Self::ChildNotYet,
         Self::MixedMachines,
         Self::QueuedWithoutConsent,
         Self::Refused(FileRefusal::NoFileTools),
@@ -58,6 +61,9 @@ impl FileProblem {
             }
             Self::OtherMachine => {
                 "An attached file is on a different machine than this model runs on. Attach it again."
+            }
+            Self::ChildNotYet => {
+                "Attached files cannot be used on a Child yet. Remove them, or choose a model that runs on the Host."
             }
             Self::MixedMachines => {
                 "This model runs on more than one machine, so files cannot be attached. Choose another model."
@@ -175,6 +181,9 @@ pub(crate) async fn check(
         }
         if record.machine != target {
             return Err(FileProblem::OtherMachine.into());
+        }
+        if child_of(&record.machine).is_some() {
+            return Err(FileProblem::ChildNotYet.into());
         }
         let path = state
             .files
@@ -375,7 +384,8 @@ pub(crate) async fn shown(
     }
     // この turn に付けたものは、結び付ける前でも先頭に入れる。
     let mut records: Vec<FileRecord> = attached.iter().map(|file| file.record.clone()).collect();
-    records.extend(state.sessions.conversation_files(conversation).await?);
+    // 積んだだけで送っていないファイルは見せない (同意していない文のファイルが、後の同意で渡るため)。
+    records.extend(state.sessions.sent_files(conversation).await?);
     // 子の会話を続けた turn がさらに委譲すると孫になるので、親の親も辿る。
     let mut seen = vec![conversation.to_owned()];
     let mut parent = origin
@@ -385,7 +395,7 @@ pub(crate) async fn shown(
         if seen.len() > MAX_LINEAGE || seen.contains(&key) {
             break;
         }
-        records.extend(state.sessions.conversation_files(&key).await?);
+        records.extend(state.sessions.sent_files(&key).await?);
         parent = state.sessions.delegation_parent(owner, &key).await?;
         seen.push(key);
     }
