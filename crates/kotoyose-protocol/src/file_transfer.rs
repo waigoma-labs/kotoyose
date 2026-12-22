@@ -3,13 +3,30 @@
 //! 要求は 1 件ずつ別の stream で送り、応答を待ってから次を送る。転送は再開しない: 切断・失敗・取り消しで
 //! Child は受け取り中の内容を消すので、送り直しは `offset` 0 から。転送全体をやめるときは `file_remove` を送る
 //! (chunk の間には取り消す stream が無い)。
+//!
+//! 送る側が守ること:
+//! - 1 つのファイルの chunk は、前の応答を受け取ってから送る。間が 120 秒空くと、Child は受け取りを捨てる。
+//! - `last` の chunk は、Child が全体の照合と書き出しを終えてから応答するので、長い timeout で待つ。
+//! - `last` の応答を失ったら、`offset` 0 から送り直す。`exists` が返ったら (受け取りは終わっていた)、
+//!   `file_remove` を送ってから `offset` 0 で送り直す。
+//! - 取り消しや失敗の直後は、Child が前の chunk をまだ書いていて `busy` を返すことがある。
+//!   間を置いて送り直す。
+//! - `file_put` の応答を待っている間に、同じ id の `file_remove` を送らない。先にその stream を取り消す
+//!   (`file_put_cancel`) か、応答を受け取る。
+//! - ファイルを送るのを全体としてやめるときは、`file_remove` を送る。
 
 use serde::{Deserialize, Serialize};
 
-/// `file_put` / `file_remove` に応答できることを示す hello の機能名。
+/// `file_put` を受け付けることを示す hello の機能名。
 ///
-/// これを広告した Child にだけ file 転送のフレームを送る。Child は利用者が受け取りを許しているときだけ広告する。
+/// これを広告した Child にだけ `file_put` を送る。Child は利用者が受け取りを許しているときだけ広告する。
 pub const FEATURE: &str = "file-receive/1";
+
+/// `file_remove` に応答できることを示す hello の機能名。
+///
+/// 受け取りを切った後も前に受け取ったファイルを片付けられるように、Child は常に広告する。
+/// これがあって [`FEATURE`] が無い Child は受け取りを切っていて、両方とも無い Child は古い版。
+pub const REMOVE_FEATURE: &str = "file-remove/1";
 
 pub const PUT: &str = "file_put";
 pub const PUT_RESULT: &str = "file_put_result";

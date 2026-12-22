@@ -44,6 +44,13 @@ struct Inbox {
     store: Arc<FileStore>,
 }
 
+/// 受け取ったフォルダは書き込み禁止なので、一時フォルダを消せるように戻す。
+impl Drop for Inbox {
+    fn drop(&mut self) {
+        make_removable(&self.root);
+    }
+}
+
 fn inbox(limits: Limits) -> Inbox {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path().canonicalize().unwrap().join("kotoyose-files");
@@ -70,6 +77,19 @@ fn part_of(id: &str) -> String {
     format!("{id}{PART_SUFFIX}")
 }
 
+/// ファイルの更新時刻を `time` にする (unix は読み取り専用でもできる)。
+fn age(path: &Path, time: SystemTime) {
+    let mut options = File::options();
+    #[cfg(unix)]
+    options.read(true);
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        options.access_mode(0x0100);
+    }
+    options.open(path).unwrap().set_modified(time).unwrap();
+}
+
 /// 掃除から見て、15 日後。
 fn later() -> SystemTime {
     SystemTime::now() + Duration::from_secs(15 * 86_400)
@@ -94,8 +114,8 @@ fn pieces_are_appended_in_order_and_published_under_a_new_folder() {
         use std::os::unix::fs::PermissionsExt;
         let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
         assert_eq!(mode(&inbox.root), 0o700);
-        assert_eq!(mode(&inbox.root.join(A)), 0o700);
-        assert_eq!(mode(&path), 0o600);
+        assert_eq!(mode(&inbox.root.join(A)), 0o500);
+        assert_eq!(mode(&path), 0o400);
     }
     // 空のファイルも受け取れる。
     let empty = send(&inbox.store, B, "empty", b"").unwrap();
@@ -426,18 +446,32 @@ fn files_expire_after_fourteen_days_without_use() {
     assert_eq!(entries(&inbox.root), [] as [&str; 0]);
 }
 
+/// 読み取り専用にされたファイルも、`file_remove` と掃除で消せる。
+#[test]
+fn read_only_files_are_deleted() {
+    let inbox = inbox(Limits::default());
+    for (id, swept) in [(A, false), (B, true)] {
+        send(&inbox.store, id, "a", b"x").unwrap();
+        let file = inbox.root.join(id).join("a");
+        let mut permissions = fs::metadata(&file).unwrap().permissions();
+        permissions.set_readonly(true);
+        fs::set_permissions(&file, permissions).unwrap();
+        if swept {
+            inbox.store.sweep(later());
+        } else {
+            inbox.store.remove(id).unwrap();
+        }
+        assert_eq!(entries(&inbox.root), [] as [&str; 0]);
+    }
+}
+
 #[test]
 fn a_lease_keeps_a_file_and_counts_the_retention_again() {
     let inbox = inbox(Limits::default());
     send(&inbox.store, A, "a", b"used").unwrap();
     let old = SystemTime::now() - Duration::from_secs(20 * 86_400);
     let file = inbox.root.join(A).join("a");
-    File::options()
-        .write(true)
-        .open(&file)
-        .unwrap()
-        .set_modified(old)
-        .unwrap();
+    age(&file, old);
     let first = inbox.store.lease(A).unwrap();
     let second = inbox.store.lease(A).unwrap();
     assert_eq!(first.dir(), inbox.root.join(A));
@@ -573,6 +607,7 @@ fn links_are_never_followed() {
     inbox.store.remove(A).unwrap();
     assert!(!inbox.root.join(A).exists());
     // 掃除も、フォルダの中の link の先には触れない。
+    fs::set_permissions(inbox.root.join(B), fs::Permissions::from_mode(0o700)).unwrap();
     symlink(outside.path(), inbox.root.join(B).join("in")).unwrap();
     symlink(outside.path(), inbox.root.join(C)).unwrap();
     inbox.store.sweep(later());
@@ -685,14 +720,14 @@ async fn hello_offers_receiving_only_while_the_policy_allows_it() {
         .unwrap()
         .payload()
         .unwrap();
+        let features = hello["features"].as_array().unwrap();
         assert_eq!(
-            hello["features"]
-                .as_array()
-                .unwrap()
-                .contains(&json!(wire::FEATURE)),
+            features.contains(&json!(wire::FEATURE)),
             offered,
             "{policy}"
         );
+        // 片付けは、受け取りを切っていても応じる。
+        assert!(features.contains(&json!(wire::REMOVE_FEATURE)), "{policy}");
     }
 }
 
@@ -819,6 +854,45 @@ async fn the_runner_answers_file_frames_and_keeps_transfers_across_restarts() {
         .await;
 }
 
+/// 遅い disk の代わりに `disk` を持つ。channel に送ると放し、thread は true を返す。runtime が固まっても試験は
+/// 固まらないように、10 秒で放して false を返す。
+fn hold_disk(
+    store: &Arc<FileStore>,
+) -> (std::sync::mpsc::Sender<()>, std::thread::JoinHandle<bool>) {
+    let (held, ready) = std::sync::mpsc::channel();
+    let (release, released) = std::sync::mpsc::channel();
+    let store = store.clone();
+    let holder = std::thread::spawn(move || {
+        let _disk = store.lock_disk();
+        held.send(()).unwrap();
+        released.recv_timeout(Duration::from_secs(10)).is_ok()
+    });
+    ready.recv().unwrap();
+    (release, holder)
+}
+
+/// 条件が成り立つまで待つ。
+async fn until(what: &str, mut done: impl FnMut() -> bool) {
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while !done() {
+            tokio::time::sleep(Duration::from_millis(2)).await;
+        }
+    })
+    .await
+    .expect(what);
+}
+
+/// `id` の chunk を書き終えて、名前を付ける前のロックを待っているか。
+fn publishing(inbox: &Inbox, id: &str, size: u64) -> bool {
+    let busy = inbox
+        .store
+        .lock()
+        .slots
+        .get(id)
+        .is_some_and(|slot| slot.transfer.is_none());
+    busy && fs::metadata(inbox.root.join(part_of(id))).is_ok_and(|meta| meta.len() == size)
+}
+
 /// 受け取り場の処理が待たされても、runner の thread (turn の event と heartbeat も回る) は止まらない。
 #[tokio::test(flavor = "current_thread")]
 async fn a_slow_chunk_does_not_stop_the_async_thread() {
@@ -829,23 +903,25 @@ async fn a_slow_chunk_does_not_stop_the_async_thread() {
             write_policy(home.path(), json!({"workspace_roots":[workspace.path()]}));
             let inbox = inbox(Limits::default());
             let mut runner = runner(home.path(), inbox.store.clone()).await;
-            let (held, ready) = std::sync::mpsc::channel();
-            let store = inbox.store.clone();
-            let holder = std::thread::spawn(move || {
-                let _disk = store.lock_disk();
-                held.send(()).unwrap();
-                std::thread::sleep(Duration::from_secs(1));
-            });
-            ready.recv().unwrap();
-            let started = Instant::now();
+            let value = |request: PutRequest| serde_json::to_value(request).unwrap();
+            runner
+                .request(2, wire::PUT, value(piece(A, "a", b"0123", 0, 2)))
+                .await;
+            let (release, holder) = hold_disk(&inbox.store);
             assert!(runner.pipe.push(Frame::new(
-                2,
+                3,
                 wire::PUT,
-                serde_json::to_value(piece(A, "a", b"x", 0, 1)).unwrap(),
+                value(piece(A, "a", b"0123", 2, 2))
             )));
-            tokio::time::sleep(Duration::from_millis(100)).await;
-            assert!(started.elapsed() < Duration::from_millis(700));
-            holder.join().unwrap();
+            until("the last piece is being written", || {
+                publishing(&inbox, A, 4)
+            })
+            .await;
+            // 待たせている間も、ほかの要求に応える。
+            let (kind, _) = runner.request(4, wire::PUT, json!({"id":B})).await;
+            assert_eq!(kind, wire::PUT_ERROR);
+            release.send(()).unwrap();
+            assert!(holder.join().unwrap(), "the async thread was blocked");
             assert_eq!(runner.next().await.envelope.kind, wire::PUT_RESULT);
         })
         .await;
@@ -861,44 +937,254 @@ async fn a_chunk_cancelled_while_it_is_written_leaves_nothing() {
             write_policy(home.path(), json!({"workspace_roots":[workspace.path()]}));
             let inbox = inbox(Limits::default());
             let mut runner = runner(home.path(), inbox.store.clone()).await;
-            let (held, ready) = std::sync::mpsc::channel();
-            let (release, released) = std::sync::mpsc::channel::<()>();
-            let store = inbox.store.clone();
-            let holder = std::thread::spawn(move || {
-                // 遅い disk の代わり。取り消しは、これを待たない。
-                let _disk = store.lock_disk();
-                held.send(()).unwrap();
-                // runtime が固まっても、試験は固まらないようにする。
-                let _ = released.recv_timeout(Duration::from_secs(10));
-            });
-            ready.recv().unwrap();
+            let value = |request: PutRequest| serde_json::to_value(request).unwrap();
+            runner
+                .request(2, wire::PUT, value(piece(A, "a", b"0123", 0, 2)))
+                .await;
+            let (release, holder) = hold_disk(&inbox.store);
             assert!(runner.pipe.push(Frame::new(
-                2,
+                3,
                 wire::PUT,
-                serde_json::to_value(piece(A, "a", b"0123", 0, 1)).unwrap(),
+                value(piece(A, "a", b"0123", 2, 2))
             )));
-            tokio::time::sleep(Duration::from_millis(200)).await;
+            until("the last piece is being written", || {
+                publishing(&inbox, A, 4)
+            })
+            .await;
             assert!(
                 runner
                     .pipe
-                    .priority(Frame::new(2, wire::PUT_CANCEL, json!({})))
+                    .priority(Frame::new(3, wire::PUT_CANCEL, json!({})))
             );
-            // runner が取り消しを受けるまで待ってから、書き込みを進める。片付けもロックを待つ。
-            tokio::time::sleep(Duration::from_millis(200)).await;
+            until("the cancel arrives", || {
+                inbox
+                    .store
+                    .lock()
+                    .slots
+                    .get(A)
+                    .is_some_and(|slot| slot.cancelled.load(Ordering::SeqCst))
+            })
+            .await;
             release.send(()).unwrap();
-            holder.join().unwrap();
+            assert!(holder.join().unwrap(), "the cancel waited for the disk");
             // 結果は返さない。
             assert_eq!(runner.next().await.envelope.kind, "runner_stream_done");
-            for _ in 0..100 {
-                if inbox.root.exists() && entries(&inbox.root).is_empty() {
-                    break;
-                }
-                tokio::time::sleep(Duration::from_millis(20)).await;
-            }
-            assert_eq!(entries(&inbox.root), [] as [&str; 0]);
-            assert!(inbox.store.lock().slots.is_empty());
+            until("nothing is left", || {
+                entries(&inbox.root).is_empty() && inbox.store.lock().slots.is_empty()
+            })
+            .await;
         })
         .await;
+}
+
+/// Host が何も言わずにやめた受け取りは、次の要求を待たずに消す。
+#[tokio::test(flavor = "current_thread")]
+async fn a_transfer_the_host_abandoned_is_deleted_without_another_request() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let workspace = tempfile::tempdir().unwrap();
+            let home = tempfile::tempdir().unwrap();
+            write_policy(home.path(), json!({"workspace_roots":[workspace.path()]}));
+            let inbox = inbox(Limits {
+                idle: Duration::from_millis(100),
+                reap: Duration::from_millis(5),
+                ..Limits::default()
+            });
+            let mut runner = runner(home.path(), inbox.store.clone()).await;
+            // 2 回目は、task が止まった後にもう一度回ることを確かめる。
+            for stream in [2, 3] {
+                let request = serde_json::to_value(piece(A, "a", b"0123", 0, 2)).unwrap();
+                let (_, reply) = runner.request(stream, wire::PUT, request).await;
+                assert_eq!(reply["received"], 2);
+                until("the part is deleted and the task stops", || {
+                    entries(&inbox.root).is_empty() && !inbox.store.lock().watching
+                })
+                .await;
+            }
+        })
+        .await;
+}
+
+/// 合計には、下の階層と消し残し (`.trash`) も入る。
+#[test]
+fn the_size_total_counts_every_level_and_the_trash() {
+    let inbox = inbox(Limits {
+        max_total: 10,
+        ..Limits::default()
+    });
+    send(&inbox.store, A, "a", b"").unwrap();
+    make_removable(&inbox.root);
+    let trash = format!("{C}{TRASH_SUFFIX}");
+    for place in [
+        inbox.root.join(A).join("sub").join("deeper"),
+        inbox.root.join(&trash).join("sub"),
+        inbox.root.join("something-else"),
+    ] {
+        fs::create_dir_all(&place).unwrap();
+        fs::write(place.join("x"), [0; 8]).unwrap();
+        assert_eq!(
+            send(&inbox.store, B, "b", &[0; 3]).unwrap_err(),
+            FailureReason::Quota,
+            "{}",
+            place.display()
+        );
+        fs::remove_file(place.join("x")).unwrap();
+    }
+    // link の先は数えない。
+    #[cfg(unix)]
+    let outside = tempfile::tempdir().unwrap();
+    #[cfg(unix)]
+    {
+        fs::write(outside.path().join("big"), [0; 100]).unwrap();
+        std::os::unix::fs::symlink(outside.path(), inbox.root.join(A).join("folder")).unwrap();
+        std::os::unix::fs::symlink(outside.path().join("big"), inbox.root.join(A).join("file"))
+            .unwrap();
+    }
+    send(&inbox.store, B, "b", &[0; 3]).unwrap();
+}
+
+#[test]
+fn nothing_is_received_while_the_folder_cannot_be_measured() {
+    let limits = Limits {
+        max_scanned: 6,
+        max_depth: 3,
+        ..Limits::default()
+    };
+    let refused = |inbox: &Inbox| {
+        let error = inbox
+            .store
+            .put(&piece(B, "b", b"x", 0, 1), &Arc::default())
+            .unwrap_err();
+        assert_eq!(error.reason, FailureReason::Storage);
+        assert!(
+            error.message.contains("could not be measured"),
+            "{}",
+            error.message
+        );
+    };
+    // 多すぎる。
+    let many = inbox(limits);
+    send(&many.store, A, "a", b"").unwrap();
+    for number in 0..4 {
+        fs::write(many.root.join(format!("{number}")), []).unwrap();
+    }
+    refused(&many);
+    fs::remove_file(many.root.join("0")).unwrap();
+    send(&many.store, B, "b", b"x").unwrap();
+    // 深すぎる。件数の上限で先に断らないようにする。
+    let deep = inbox(Limits {
+        max_scanned: 100,
+        ..limits
+    });
+    send(&deep.store, A, "a", b"").unwrap();
+    make_removable(&deep.root);
+    fs::create_dir_all(deep.root.join("1/2/3")).unwrap();
+    send(&deep.store, C, "c", b"").unwrap();
+    fs::create_dir(deep.root.join("1/2/3/4")).unwrap();
+    refused(&deep);
+    // 読めない。root は権限を無視するので、そのときは確かめられない。
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let closed = inbox(limits);
+        send(&closed.store, A, "a", b"").unwrap();
+        let folder = closed.root.join("closed");
+        fs::create_dir(&folder).unwrap();
+        fs::set_permissions(&folder, fs::Permissions::from_mode(0o000)).unwrap();
+        if fs::read_dir(&folder).is_err() {
+            refused(&closed);
+        }
+    }
+}
+
+/// 書き込めないフォルダが中にあっても消せる。権限を戻すときに、link の先は変えない。
+#[cfg(unix)]
+#[test]
+fn folders_without_write_permission_are_deleted_and_link_targets_are_not_changed() {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+    let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
+    let set = |path: &Path, mode| {
+        fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
+    };
+    let outside = tempfile::tempdir().unwrap();
+    let kept = outside.path().join("kept");
+    fs::create_dir(&kept).unwrap();
+    fs::write(kept.join("file"), b"mine").unwrap();
+    set(&kept, 0o500);
+
+    let inbox = inbox(Limits::default());
+    // `<id>` の下に、書き込めないフォルダ・開けないフォルダ・外への link を置く。
+    let lock_down = |folder: &Path| {
+        set(folder, 0o700);
+        for (name, permissions) in [("read-only", 0o500), ("closed", 0o000)] {
+            let inner = folder.join(name);
+            fs::create_dir_all(inner.join("deeper")).unwrap();
+            fs::write(inner.join("deeper").join("file"), b"x").unwrap();
+            set(&inner.join("deeper"), 0o500);
+            set(&inner, permissions);
+        }
+        symlink(outside.path(), folder.join("link")).unwrap();
+        set(folder, 0o500);
+    };
+    send(&inbox.store, A, "a", b"x").unwrap();
+    lock_down(&inbox.root.join(A));
+    inbox.store.remove(A).unwrap();
+    assert_eq!(entries(&inbox.root), [] as [&str; 0]);
+    send(&inbox.store, B, "b", b"x").unwrap();
+    lock_down(&inbox.root.join(B));
+    inbox.store.sweep(later());
+    assert_eq!(entries(&inbox.root), [] as [&str; 0]);
+    // 前の起動が消し残したもの。
+    let trash = inbox.root.join(format!("{C}{TRASH_SUFFIX}"));
+    fs::create_dir(&trash).unwrap();
+    lock_down(&trash);
+    inbox.store.sweep(SystemTime::now());
+    assert_eq!(entries(&inbox.root), [] as [&str; 0]);
+
+    assert_eq!(mode(&kept), 0o500);
+    assert_eq!(fs::read(kept.join("file")).unwrap(), b"mine");
+    // chmod そのものも、link は辿らない。
+    let link = outside.path().join("link");
+    symlink(&kept, &link).unwrap();
+    assert!(chmod_no_follow(&link, 0o700).is_err());
+    assert_eq!(mode(&kept), 0o500);
+    set(&kept, 0o700);
+}
+
+/// 掃除と `file_remove` が同じ `.trash` を消すとき、相手が先に消した分の NotFound は失敗にしない。
+#[test]
+fn what_the_other_removal_deleted_first_is_not_a_failure() {
+    let temp = tempfile::tempdir().unwrap();
+    let trash = temp.path().join("trash");
+    let not_found = || Err(io::Error::from(io::ErrorKind::NotFound));
+
+    // 全部を相手が消した。
+    fs::create_dir(&trash).unwrap();
+    remove_until_gone(&trash, |path| {
+        fs::remove_dir(path).unwrap();
+        not_found()
+    })
+    .unwrap();
+    remove_trash(&trash).unwrap();
+    // 途中の 1 つを相手が消して、残りがある。
+    fs::create_dir(&trash).unwrap();
+    let mut calls = 0;
+    remove_until_gone(&trash, |path| {
+        calls += 1;
+        if calls == 1 {
+            not_found()
+        } else {
+            fs::remove_dir(path)
+        }
+    })
+    .unwrap();
+    assert!(!trash.exists());
+    // 残っているのに消せないのは失敗。
+    fs::create_dir(&trash).unwrap();
+    for kind in [io::ErrorKind::NotFound, io::ErrorKind::PermissionDenied] {
+        let error = remove_until_gone(&trash, |_| Err(kind.into())).unwrap_err();
+        assert_eq!(error.kind(), kind);
+    }
 }
 
 #[test]

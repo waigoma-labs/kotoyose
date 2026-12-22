@@ -54,6 +54,12 @@ pub(crate) struct Limits {
     pub(crate) retention: Duration,
     /// 次の chunk がこれより長く来ない受け取りは、Host がやめたものとする。
     pub(crate) idle: Duration,
+    /// Host がやめた受け取りを探す間隔。
+    pub(crate) reap: Duration,
+    /// 合計を数えるときに見る項目の数の上限。受け取り場は 1 ファイルに 2 項目なので、普通は届かない。
+    pub(crate) max_scanned: usize,
+    /// 合計を数えるときに下りる階層の上限。
+    pub(crate) max_depth: usize,
 }
 
 impl Default for Limits {
@@ -64,6 +70,9 @@ impl Default for Limits {
             max_transfers: wire::MAX_TRANSFERS,
             retention: Duration::from_secs(14 * 86_400),
             idle: Duration::from_secs(120),
+            reap: Duration::from_secs(30),
+            max_scanned: 100_000,
+            max_depth: 64,
         }
     }
 }
@@ -111,6 +120,8 @@ struct State {
     slots: HashMap<String, Slot>,
     /// turn が使っている id。
     leases: HashMap<String, usize>,
+    /// Host がやめた受け取りを探す task が回っている。
+    watching: bool,
 }
 
 struct Slot {
@@ -412,14 +423,136 @@ fn move_to_trash(root: &Path, id: &str) -> io::Result<Option<PathBuf>> {
 }
 
 fn remove_trash(path: &Path) -> io::Result<()> {
-    match fs::symlink_metadata(path) {
-        Ok(meta) if is_link(&meta) => remove_link(path),
-        // `remove_dir_all` は中の symlink / junction を辿らず、それ自体を消す。
-        Ok(meta) if meta.is_dir() => fs::remove_dir_all(path),
-        Ok(_) => fs::remove_file(path),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
-        Err(error) => Err(error),
+    remove_until_gone(path, remove_entry)
+}
+
+/// `remove` で消す。掃除と `file_remove` が同じ `.trash` を同時に消すことがあるので、相手が先に消した分は
+/// 成功にする。
+fn remove_until_gone(
+    path: &Path,
+    mut remove: impl FnMut(&Path) -> io::Result<()>,
+) -> io::Result<()> {
+    let mut retries = 3;
+    loop {
+        let error = match remove(path) {
+            Ok(()) => return Ok(()),
+            Err(error) => error,
+        };
+        match fs::symlink_metadata(path) {
+            Err(gone) if gone.kind() == io::ErrorKind::NotFound => return Ok(()),
+            // 中の 1 つを相手が先に消して、残りがある。
+            _ if error.kind() == io::ErrorKind::NotFound && retries > 0 => retries -= 1,
+            _ => return Err(error),
+        }
     }
+}
+
+fn remove_entry(path: &Path) -> io::Result<()> {
+    let meta = fs::symlink_metadata(path)?;
+    if is_link(&meta) {
+        return remove_link(path);
+    }
+    make_removable(path);
+    if meta.is_dir() {
+        // `remove_dir_all` は中の symlink / junction を辿らず、それ自体を消す。
+        fs::remove_dir_all(path)
+    } else {
+        fs::remove_file(path)
+    }
+}
+
+/// 消せるように、下の階層まで書き込みを戻す (unix はフォルダの権限、Windows は読み取り専用属性)。
+/// link は辿らず、指している先も変えない。失敗は、この後の削除が伝える。
+fn make_removable(path: &Path) {
+    let mut paths = vec![path.to_owned()];
+    while let Some(path) = paths.pop() {
+        let Ok(meta) = fs::symlink_metadata(&path) else {
+            continue;
+        };
+        if is_link(&meta) {
+            continue;
+        }
+        allow_delete(&path, &meta);
+        if meta.is_dir()
+            && let Ok(entries) = fs::read_dir(&path)
+        {
+            paths.extend(entries.flatten().map(|entry| entry.path()));
+        }
+    }
+}
+
+#[cfg(unix)]
+fn allow_delete(path: &Path, meta: &fs::Metadata) {
+    use std::os::unix::fs::PermissionsExt;
+    if meta.is_dir() {
+        let _ = chmod_no_follow(path, meta.permissions().mode() & 0o7777 | 0o700);
+    }
+}
+
+#[cfg(not(unix))]
+fn allow_delete(path: &Path, meta: &fs::Metadata) {
+    let mut permissions = meta.permissions();
+    if permissions.readonly() {
+        #[allow(
+            clippy::permissions_set_readonly_false,
+            reason = "Windows では属性を 1 つ外すだけ"
+        )]
+        permissions.set_readonly(false);
+        let _ = fs::set_permissions(path, permissions);
+    }
+}
+
+/// 最後の要素が link なら、指す先を変えずに失敗する chmod。
+#[cfg(unix)]
+fn chmod_no_follow(path: &Path, mode: u32) -> io::Result<()> {
+    use std::os::unix::ffi::OsStrExt;
+    let path = std::ffi::CString::new(path.as_os_str().as_bytes())?;
+    // SAFETY: `path` は NUL で終わる文字列で、呼び出しの間生きている。
+    let result = unsafe {
+        libc::fchmodat(
+            libc::AT_FDCWD,
+            path.as_ptr(),
+            mode as libc::mode_t,
+            libc::AT_SYMLINK_NOFOLLOW,
+        )
+    };
+    if result == 0 {
+        Ok(())
+    } else {
+        Err(io::Error::last_os_error())
+    }
+}
+
+/// 受け取り終えたファイルを 0400、フォルダを 0500 にする (agent の編集が黙って通らないように)。
+/// 権限を持てないファイルシステムでは、そのまま受け取る。
+///
+/// Windows では読み取り専用属性を付けない。属性は agent が作る写しにも引き継がれ、フォルダの属性は中身を守らない。
+#[cfg(unix)]
+fn make_read_only(file: &File, folder: &Path) {
+    use std::os::unix::fs::PermissionsExt;
+    let done = file
+        .set_permissions(fs::Permissions::from_mode(0o400))
+        .and_then(|()| chmod_no_follow(folder, 0o500));
+    if let Err(error) = done {
+        tracing::warn!("a received file was left writable: {}", error.kind());
+    }
+}
+
+/// 更新時刻を今にする。読み取り専用のファイルでもできる開き方をする。
+fn touch(path: &Path) -> io::Result<()> {
+    let mut options = OpenOptions::new();
+    // unix は、持ち主なら読むために開いた handle で変えられる。
+    #[cfg(unix)]
+    options.read(true);
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        // FILE_WRITE_ATTRIBUTES (書き込みで開くと、読み取り専用のファイルは断られる)。
+        options.access_mode(0x0100);
+    }
+    no_follow(&mut options)
+        .open(path)?
+        .set_modified(SystemTime::now())
 }
 
 /// フォルダの直下の通常ファイル。
@@ -434,30 +567,54 @@ fn files_in(folder: &Path) -> impl Iterator<Item = (PathBuf, fs::Metadata)> {
         })
 }
 
-/// 受け取り終えたものの大きさと、ほかのプロセスが受け取り中の `.part` の大きさ (`receiving` のものは除く)。
-fn used_bytes(root: &Path, receiving: &[String]) -> u64 {
-    let Ok(entries) = fs::read_dir(root) else {
-        return 0;
-    };
-    entries
-        .flatten()
-        .filter_map(|entry| {
-            let name = entry.file_name().into_string().ok()?;
-            let meta = fs::symlink_metadata(entry.path()).ok()?;
-            if is_link(&meta) {
+/// 置き場にある通常ファイルの大きさの合計。下の階層と `.trash` も数え、link は辿らない (`receiving` の
+/// `.part` は、呼ぶ側が申告の大きさで数えるので除く)。読めない所があるか、多すぎる・深すぎて数えきれないときは
+/// `None`。
+fn used_bytes(root: &Path, receiving: &[String], limits: &Limits) -> Option<u64> {
+    let gone = |error: &io::Error| error.kind() == io::ErrorKind::NotFound;
+    let mut total = 0u64;
+    let mut scanned = 0usize;
+    let mut folders = vec![(root.to_owned(), 0)];
+    while let Some((folder, depth)) = folders.pop() {
+        let entries = match fs::read_dir(&folder) {
+            Ok(entries) => entries,
+            // `.trash` は、ロックの外で消している最中のことがある。
+            Err(error) if gone(&error) => continue,
+            Err(_) => return None,
+        };
+        for entry in entries {
+            let path = entry.ok()?.path();
+            scanned += 1;
+            if scanned > limits.max_scanned {
                 return None;
             }
-            if let Some(id) = name.strip_suffix(PART_SUFFIX) {
-                return (is_file_id(id) && !receiving.iter().any(|active| active == id))
-                    .then_some(meta.len());
+            let meta = match fs::symlink_metadata(&path) {
+                Ok(meta) => meta,
+                Err(error) if gone(&error) => continue,
+                Err(_) => return None,
+            };
+            if is_link(&meta) {
+                continue;
             }
-            (is_file_id(&name) && meta.is_dir()).then(|| {
-                files_in(&entry.path())
-                    .map(|(_, meta)| meta.len())
-                    .sum::<u64>()
-            })
-        })
-        .sum()
+            if meta.is_dir() {
+                if depth >= limits.max_depth {
+                    return None;
+                }
+                folders.push((path, depth + 1));
+                continue;
+            }
+            let reserved = depth == 0
+                && path
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .and_then(|name| name.strip_suffix(PART_SUFFIX))
+                    .is_some_and(|id| receiving.iter().any(|active| active == id));
+            if !reserved {
+                total = total.saturating_add(meta.len());
+            }
+        }
+    }
+    Some(total)
 }
 
 /// 検査の後に、書いたファイルが別のものに置き換えられていないか。
@@ -495,6 +652,8 @@ fn publish(root: &Path, id: &str, transfer: &mut Transfer) -> Result<PathBuf, Fa
         return Err(storage(error));
     }
     transfer.part.keep = true;
+    #[cfg(unix)]
+    make_read_only(&transfer.part.file, &folder);
     // 名前の変更も書き出しておく (Host は、受け取れたと聞くと自分の控えを消す)。
     // フォルダの fsync ができないファイルシステムもあるので、失敗しても受け取りは成功にする。
     #[cfg(unix)]
@@ -539,6 +698,35 @@ impl FileStore {
         };
         // ファイルを消すのはロックの外。
         drop(stale);
+    }
+
+    /// Host が何も言わずにやめた受け取りを消す task を回す。受け取り中のものがある間だけ回る。
+    fn watch_idle(self: &Arc<Self>) {
+        {
+            let mut state = self.lock();
+            if state.watching || state.slots.is_empty() {
+                return;
+            }
+            state.watching = true;
+        }
+        let store = self.clone();
+        tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(store.limits.reap).await;
+                let reaping = store.clone();
+                if tokio::task::spawn_blocking(move || reaping.drop_idle())
+                    .await
+                    .is_err()
+                {
+                    tracing::warn!("cleaning up abandoned files failed");
+                }
+                let mut state = store.lock();
+                if state.slots.is_empty() {
+                    state.watching = false;
+                    break;
+                }
+            }
+        });
     }
 
     fn root(&self, create: bool) -> Result<Option<PathBuf>, Failure> {
@@ -664,9 +852,13 @@ impl FileStore {
                 "This computer is already receiving as many files as it can.",
             ));
         }
-        let used = used_bytes(&root, &active)
-            .saturating_add(reserved)
-            .saturating_add(request.size);
+        let used = used_bytes(&root, &active, &self.limits).ok_or_else(|| {
+            failure(
+                FailureReason::Storage,
+                "The folder for received files on this computer could not be measured.",
+            )
+        })?;
+        let used = used.saturating_add(reserved).saturating_add(request.size);
         if used > self.limits.max_total {
             return Err(failure(
                 FailureReason::Quota,
@@ -929,10 +1121,9 @@ impl FileStore {
             return Err(missing());
         }
         for (path, _) in files_in(&dir) {
-            // 更新時刻を変えられないファイル (agent が読み取り専用にした) は、そのままにする。
-            let _ = no_follow(OpenOptions::new().write(true))
-                .open(path)
-                .and_then(|file| file.set_modified(SystemTime::now()));
+            if let Err(error) = touch(&path) {
+                tracing::warn!("a received file may expire early: {}", error.kind());
+            }
         }
         *self.lock().leases.entry(id.to_owned()).or_default() += 1;
         Ok(Lease {
@@ -1058,10 +1249,12 @@ pub(super) async fn put(
                 armed: true,
             };
             let cancelled = guard.cancelled.clone();
-            let outcome = tokio::task::spawn_blocking(move || store.put(&request, &cancelled))
+            let writing = store.clone();
+            let outcome = tokio::task::spawn_blocking(move || writing.put(&request, &cancelled))
                 .await
                 .context("file task failed")?;
             guard.armed = false;
+            store.watch_idle();
             outcome
         }
         Err(error) => {
