@@ -4,17 +4,20 @@
 //! sha256 の途中) はメモリだけに持つので、再開できるのは Host が動いている間だけ。
 //!
 //! 順序の約束: 行を作ってから実体を作り、行を消してから実体を消す。これで「行の無い実体」は常にごみになる。
+//!
+//! 持ち主の約束: 置き場には id があり、台帳の行はどの置き場のものかを持つ。消すのも渡すのも、自分の置き場の
+//! 行と実体だけ。持ち主を確かめられない置き場は、何も消さずに使わない。
 
 mod disk;
 
 use crate::error::AppError;
 use axum::http::StatusCode;
 use chrono::{DateTime, TimeDelta, Utc};
-use disk::{Root, RootError};
+use disk::{Locked, Marker, Root, RootError};
 use kotoyose_storage::{DeleteFile, FileRecord, FileState, HOST_MACHINE, SessionRepository};
 use sha2::{Digest, Sha256};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     io,
     path::PathBuf,
     sync::{Arc, Mutex},
@@ -41,6 +44,8 @@ pub struct FileLimits {
     pub unlinked: Duration,
     /// これより長く次の chunk が来ない受け取りは、同時数に数えない (ページを閉じた分で塞がらないように)。
     pub idle: Duration,
+    /// chunk の本文がこれより長く届かなければ打ち切る (固まった接続が同時数の枠を握り続けないように)。
+    pub stall: Duration,
 }
 
 impl Default for FileLimits {
@@ -52,6 +57,7 @@ impl Default for FileLimits {
             retention: Duration::from_secs(7 * 86_400),
             unlinked: Duration::from_secs(86_400),
             idle: Duration::from_secs(120),
+            stall: Duration::from_secs(120),
         }
     }
 }
@@ -160,6 +166,8 @@ struct Progress {
 
 struct Upload {
     owner: String,
+    /// 受け取りを始めた置き場。開き直して別の置き場になったら、続きは受けない。
+    inbox: String,
     name: String,
     size: u64,
     /// 最後に触れた時刻と、処理中の要求の数。
@@ -183,8 +191,8 @@ impl Upload {
     }
 }
 
-/// 要求を処理している間の印。
-struct Running(Arc<Upload>);
+/// 要求を処理している間の印。落とすと (本文の途中で切断されても) 外れる。
+pub(crate) struct Running(Arc<Upload>);
 
 impl Running {
     fn start(upload: Arc<Upload>) -> Self {
@@ -201,11 +209,19 @@ impl Drop for Running {
     }
 }
 
+#[derive(Default)]
+struct Slot {
+    root: Option<Arc<Root>>,
+    /// 前の実行の後片付けが済んだ置き場の id。
+    recovered: HashSet<String>,
+}
+
 /// Host の受け取りフォルダと、受け取り中の一覧。
 pub struct FileInbox {
     dir: PathBuf,
     pub(crate) limits: FileLimits,
-    root: Mutex<Option<Arc<Root>>>,
+    /// 開くには台帳の確認が要るので非同期の錠。持ったまま `root` を呼ばないこと。
+    root: tokio::sync::Mutex<Slot>,
     uploads: Mutex<HashMap<String, Arc<Upload>>>,
 }
 
@@ -221,7 +237,7 @@ impl FileInbox {
         Self {
             dir,
             limits,
-            root: Mutex::default(),
+            root: tokio::sync::Mutex::default(),
             uploads: Mutex::default(),
         }
     }
@@ -230,27 +246,120 @@ impl FileInbox {
         Self::new(default_dir(), FileLimits::from_env())
     }
 
-    fn root(&self) -> Result<Arc<Root>, UploadError> {
-        let mut slot = self.root.lock().unwrap();
-        if let Some(root) = slot.as_ref().filter(|root| root.is_intact()) {
-            return Ok(root.clone());
+    /// 使える置き場。開いた直後は、前の実行の後片付けを先に済ませる (起動時に使えなければ、初めて開けた時)。
+    async fn root(&self, sessions: &SessionRepository) -> Result<Arc<Root>, UploadError> {
+        let mut slot = self.root.lock().await;
+        let root = match slot.root.as_ref().filter(|root| root.is_intact()) {
+            Some(root) => root.clone(),
+            None => {
+                // 開き直す前に、持っているロックを放す。
+                slot.root = None;
+                let root = Arc::new(self.open(sessions).await?);
+                slot.root = Some(root.clone());
+                root
+            }
+        };
+        if !slot.recovered.contains(root.id()) && self.clean(sessions, &root).await {
+            slot.recovered.insert(root.id().to_owned());
         }
-        // 開き直す前に、持っているロックを放す。
-        *slot = None;
-        match Root::open(&self.dir) {
-            Ok(root) => Ok(slot.insert(Arc::new(root)).clone()),
-            Err(RootError::Busy) => Err(failed(
-                StatusCode::SERVICE_UNAVAILABLE,
+        Ok(root)
+    }
+
+    /// ロックを取り、目印でこの保存先の置き場だと確かめる。確かめられないものには何もしない。
+    async fn open(&self, sessions: &SessionRepository) -> Result<Root, UploadError> {
+        let locked = Locked::acquire(&self.dir).map_err(|error| self.refused(error))?;
+        let memory = !sessions.is_persistent();
+        if let Some(marker) = locked.marker().map_err(|error| self.refused(error))? {
+            // メモリ版の台帳は再起動で消えるので、登録ではなく目印の種類で見分ける。
+            if marker.memory != memory || (!memory && !sessions.has_file_inbox(&marker.id).await?) {
+                return Err(self.refused(RootError::Foreign));
+            }
+            return Ok(locked.into_root(marker));
+        }
+        if !locked.is_empty().map_err(|error| self.refused(error))? {
+            return Err(self.refused(RootError::NotEmpty));
+        }
+        let marker = Marker {
+            id: uuid::Uuid::new_v4().to_string(),
+            memory,
+        };
+        // 登録が先。目印だけがあって登録が無い置き場は、二度と使えなくなる。
+        sessions.register_file_inbox(&marker.id).await?;
+        locked
+            .write_marker(&marker)
+            .map_err(|error| self.refused(error))?;
+        Ok(locked.into_root(marker))
+    }
+
+    fn refused(&self, error: RootError) -> UploadError {
+        let (detail, reason) = match &error {
+            RootError::Busy => (
                 "Another Kotoyose Host is using the upload folder. Set KOTOYOSE_INBOX_DIR to a different folder.",
-            )),
-            Err(RootError::Unusable(reason)) => {
-                tracing::warn!(path = %self.dir.display(), %reason, "the upload folder cannot be used");
-                Err(failed(
-                    StatusCode::SERVICE_UNAVAILABLE,
-                    "The upload folder cannot be used. Check the Host log.",
-                ))
+                None,
+            ),
+            RootError::NotEmpty => (
+                "The upload folder is not empty and was not created by Kotoyose. Set KOTOYOSE_INBOX_DIR to a different empty folder.",
+                Some("it is not empty and has no marker"),
+            ),
+            RootError::Foreign => (
+                "The upload folder belongs to a different Kotoyose database. Set KOTOYOSE_INBOX_DIR to a different empty folder.",
+                Some("its marker is not registered in this database"),
+            ),
+            RootError::Unusable(reason) => (
+                "The upload folder cannot be used. Check the Host log.",
+                Some(reason.as_str()),
+            ),
+        };
+        // 使っている Host がいるのは、ふつうに起こる。起動時だけ `recover` が知らせる。
+        if let Some(reason) = reason {
+            tracing::warn!(path = %self.dir.display(), reason, "the upload folder is not used");
+        }
+        failed(StatusCode::SERVICE_UNAVAILABLE, detail)
+    }
+
+    /// 前の実行の受け取り中と、期限切れ・行の無い実体を消す。受け取り中の行を消せなければ `false`。
+    async fn clean(&self, sessions: &SessionRepository, root: &Arc<Root>) -> bool {
+        let keep: Vec<String> = self.uploads.lock().unwrap().keys().cloned().collect();
+        match sessions.remove_receiving_files(root.id(), &keep).await {
+            Ok(rows) => remove_from(root, &rows).await,
+            Err(error) => {
+                tracing::warn!(%error, "removing unfinished uploads failed");
+                return false;
             }
         }
+        self.sweep_root(sessions, root).await;
+        true
+    }
+
+    /// 台帳のとおりの場所に実体がある Host のファイルの実パス。無い・別の置き場のもの・差し替わったものは
+    /// `None`。agent へ渡すパスと見せるフォルダは、必ずここを通す。
+    pub(crate) async fn usable(
+        &self,
+        sessions: &SessionRepository,
+        record: &FileRecord,
+    ) -> Option<String> {
+        if record.machine != HOST_MACHINE || record.state != FileState::Ready {
+            return None;
+        }
+        let size = u64::try_from(record.size).ok()?;
+        let root = self.root(sessions).await.ok()?;
+        if record.inbox != root.id() {
+            return None;
+        }
+        let path = root.published(&record.id, &record.name, size)?;
+        let path = path.to_str()?;
+        (record.path.as_deref() == Some(path)).then(|| path.to_owned())
+    }
+
+    /// 置き場の実パス。使えないときは `None`。
+    pub(crate) async fn root_path(&self, sessions: &SessionRepository) -> Option<PathBuf> {
+        Some(self.root(sessions).await.ok()?.path().to_owned())
+    }
+
+    /// テストで置き場の錠を握り、実体に触れる処理を待たせる。
+    #[cfg(test)]
+    pub(crate) async fn hold(&self) -> impl Drop + '_ {
+        self.root.lock().await
     }
 
     fn upload(&self, owner: &str, id: &str) -> Option<Arc<Upload>> {
@@ -281,6 +390,29 @@ impl FileInbox {
         Ok(Running::start(upload.clone()))
     }
 
+    /// chunk の本文を読む前に取る枠。受け取り中でなければ `None` (`append` が理由を返す)。
+    pub(crate) fn reserve(&self, owner: &str, id: &str) -> Result<Option<Running>, UploadError> {
+        self.upload(owner, id)
+            .map(|upload| self.take_slot(id, &upload))
+            .transpose()
+    }
+
+    /// 前の実行で残った実体の大きさ。メモリ版は行が消えるので、合計の上限にはこれも数える。
+    async fn leftover_bytes(
+        &self,
+        sessions: &SessionRepository,
+        root: &Root,
+    ) -> Result<u64, UploadError> {
+        // 先に一覧を取ってから行を読む。逆だと、間に始まった受け取りを二重に数える。
+        let ids: HashSet<String> = root.entries().into_iter().map(|(id, _)| id).collect();
+        let known = sessions.file_ids().await?;
+        Ok(ids
+            .iter()
+            .filter(|id| !known.contains(*id))
+            .map(|id| root.size_of(id))
+            .sum())
+    }
+
     /// 受け取りを始める。`name` は正規化して使う。
     pub(crate) async fn begin(
         &self,
@@ -298,11 +430,16 @@ impl FileInbox {
                 ),
             ));
         }
-        let root = self.root()?;
+        let root = self.root(sessions).await?;
+        let mut max_total = self.limits.max_total_bytes;
+        if !sessions.is_persistent() {
+            max_total = max_total.saturating_sub(self.leftover_bytes(sessions, &root).await?);
+        }
         let id = uuid::Uuid::new_v4().to_string();
         let name = kotoyose_domain::safe_file_name(name);
         let upload = Arc::new(Upload {
             owner: owner.to_owned(),
+            inbox: root.id().to_owned(),
             name: name.clone(),
             size,
             activity: Mutex::new((Instant::now(), 0)),
@@ -334,14 +471,12 @@ impl FileInbox {
             sha256: None,
             state: FileState::Receiving,
             machine: HOST_MACHINE.into(),
+            inbox: root.id().to_owned(),
             path: None,
             created_at: now,
             last_used_at: now,
         };
-        match sessions
-            .insert_file(&row, self.limits.max_total_bytes)
-            .await
-        {
+        match sessions.insert_file(&row, max_total).await {
             Ok(true) => {}
             Ok(false) => {
                 self.forget(&id);
@@ -356,25 +491,27 @@ impl FileInbox {
             }
         }
         if let Err(error) = root.create_part(&id) {
-            self.discard(sessions, owner, &id).await;
+            self.discard(sessions, owner, &id, root.id()).await;
             return Err(write_failed(&error));
         }
         Ok(Started { id, name })
     }
 
-    /// `offset` から追記して、受け取った合計を返す。呼び出しが打ち切られないように実行すること。
+    /// `offset` から追記して、受け取った合計を返す。`slot` は `reserve` の結果。呼び出しが打ち切られないように
+    /// 実行すること。
     pub(crate) async fn append(
         &self,
         sessions: &SessionRepository,
         owner: &str,
         id: &str,
+        slot: Option<Running>,
         offset: u64,
         bytes: bytes::Bytes,
     ) -> Result<u64, UploadError> {
-        let Some(upload) = self.upload(owner, id) else {
+        let Some(running) = slot else {
             return Err(self.missing_upload(sessions, owner, id).await?);
         };
-        let _running = self.take_slot(id, &upload)?;
+        let upload = running.0.clone();
         let mut progress = upload.progress.clone().lock_owned().await;
         if progress.done {
             return Err(gone());
@@ -392,7 +529,10 @@ impl FileInbox {
                 "This chunk goes past the declared file size.",
             ));
         }
-        let root = self.root()?;
+        let root = self.root(sessions).await?;
+        if root.id() != upload.inbox {
+            return Err(gone());
+        }
         let target = id.to_owned();
         let written = tokio::task::spawn_blocking(move || {
             let result = root.write_at(&target, offset, &bytes);
@@ -407,7 +547,7 @@ impl FileInbox {
         .await
         .map_err(|_| failed(StatusCode::INTERNAL_SERVER_ERROR, "file task failed"))?;
         if let Err(error) = written {
-            self.discard(sessions, owner, id).await;
+            self.discard(sessions, owner, id, &upload.inbox).await;
             return Err(write_failed(&error));
         }
         Ok(end)
@@ -438,7 +578,11 @@ impl FileInbox {
         if !disk::is_file_id(id) {
             return Ok(None);
         }
-        Ok(sessions.get_file(owner, id).await?)
+        let root = self.root(sessions).await?;
+        Ok(sessions
+            .get_file(owner, id)
+            .await?
+            .filter(|row| row.inbox == root.id()))
     }
 
     /// 全部受け取ったものを置き場に出し、sha256 を返す。完了済みなら同じ結果を返す。
@@ -451,8 +595,6 @@ impl FileInbox {
         let Some(upload) = self.upload(owner, id) else {
             return self.completed(sessions, owner, id).await;
         };
-        // 書き込みは済んでいるので、同時数の空きは待たない。
-        let _running = Running::start(upload.clone());
         let mut progress = upload.progress.clone().lock_owned().await;
         if progress.done {
             return self.completed(sessions, owner, id).await;
@@ -463,7 +605,13 @@ impl FileInbox {
                 received: progress.received,
             });
         }
-        let root = self.root()?;
+        // 書き込みは済んでいるので、同時数の空きは待たない。受け取りが揃う前に処理中にはしない
+        // (未完の complete で、chunk の空きの確認を飛ばせないように)。
+        let _running = Running::start(upload.clone());
+        let root = self.root(sessions).await?;
+        if root.id() != upload.inbox {
+            return Err(gone());
+        }
         let (target, name) = (id.to_owned(), upload.name.clone());
         let published = tokio::task::spawn_blocking(move || root.publish(&target, &name))
             .await
@@ -472,12 +620,12 @@ impl FileInbox {
         let path = match published {
             Ok(path) => path,
             Err(error) => {
-                self.discard(sessions, owner, id).await;
+                self.discard(sessions, owner, id, &upload.inbox).await;
                 return Err(write_failed(&error));
             }
         };
         let Some(path) = path.to_str() else {
-            self.discard(sessions, owner, id).await;
+            self.discard(sessions, owner, id, &upload.inbox).await;
             return Err(failed(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 "the upload folder path is not UTF-8",
@@ -487,11 +635,11 @@ impl FileInbox {
         match sessions.complete_file(id, &sha256, path, Utc::now()).await {
             Ok(true) => {}
             Ok(false) => {
-                self.discard(sessions, owner, id).await;
+                self.discard(sessions, owner, id, &upload.inbox).await;
                 return Err(gone());
             }
             Err(error) => {
-                self.discard(sessions, owner, id).await;
+                self.discard(sessions, owner, id, &upload.inbox).await;
                 return Err(error.into());
             }
         }
@@ -547,19 +695,20 @@ impl FileInbox {
         if !disk::is_file_id(id) {
             return Err(not_found());
         }
+        let root = self.root(sessions).await?;
         let upload = self.upload(owner, id);
         // 書き込み中の chunk が終わるのを待ってから消す。
         let mut progress = match &upload {
             Some(upload) => Some(upload.progress.lock().await),
             None => None,
         };
-        match sessions.delete_file(owner, id).await? {
+        match sessions.delete_file(owner, id, root.id()).await? {
             DeleteFile::Deleted(row) => {
                 if let Some(progress) = progress.as_mut() {
                     progress.done = true;
                 }
                 self.forget(id);
-                self.remove(&[row]).await;
+                self.remove(sessions, &[row]).await;
                 Ok(())
             }
             DeleteFile::Linked => Err(failed(
@@ -571,41 +720,37 @@ impl FileInbox {
     }
 
     /// 失敗した受け取りの行と実体を消す。
-    async fn discard(&self, sessions: &SessionRepository, owner: &str, id: &str) {
+    async fn discard(&self, sessions: &SessionRepository, owner: &str, id: &str, inbox: &str) {
         self.forget(id);
-        match sessions.delete_file(owner, id).await {
-            Ok(DeleteFile::Deleted(row)) => self.remove(&[row]).await,
+        match sessions.delete_file(owner, id, inbox).await {
+            Ok(DeleteFile::Deleted(row)) => self.remove(sessions, &[row]).await,
             Ok(_) => {}
             // 行が残っても、期限か次の起動の掃除で消える。
             Err(error) => tracing::warn!(%error, "removing a failed upload's row failed"),
         }
     }
 
-    /// 行を消したファイルの実体を消す。消せなかったものは、次の掃除で消す。
-    pub(crate) async fn remove(&self, rows: &[FileRecord]) {
+    /// 行を消したファイルのうち、自分の置き場の実体を消す。消せなかったものと別の置き場のものは、
+    /// 持ち主の掃除で消える。
+    pub(crate) async fn remove(&self, sessions: &SessionRepository, rows: &[FileRecord]) {
         if rows.is_empty() {
             return;
         }
-        let Ok(root) = self.root() else {
+        let Ok(root) = self.root(sessions).await else {
             return;
         };
-        let ids: Vec<String> = rows.iter().map(|row| row.id.clone()).collect();
-        let _ = tokio::task::spawn_blocking(move || {
-            for id in ids {
-                if let Err(error) = root.remove(&id) {
-                    tracing::warn!(%error, id, "removing a file failed; will retry later");
-                }
-            }
-        })
-        .await;
+        remove_from(&root, rows).await;
     }
 
-    /// 期限切れと、行の無い実体を消す。
+    /// 期限切れと、行の無い実体を消す。置き場を持てない Host は、行も消さない (持っている側が消す)。
     pub async fn sweep(&self, sessions: &SessionRepository) {
-        // 置き場を持てない Host は、行も消さない (持っている側が消す)。
-        let Ok(root) = self.root() else {
+        let Ok(root) = self.root(sessions).await else {
             return;
         };
+        self.sweep_root(sessions, &root).await;
+    }
+
+    async fn sweep_root(&self, sessions: &SessionRepository, root: &Arc<Root>) {
         let now = Utc::now();
         let receiving: Vec<String> = {
             let mut uploads = self.uploads.lock().unwrap();
@@ -614,20 +759,21 @@ impl FileInbox {
         };
         match sessions
             .expire_files(
+                root.id(),
                 before(now, self.limits.retention),
                 before(now, self.limits.unlinked),
                 &receiving,
             )
             .await
         {
-            Ok(rows) => self.remove(&rows).await,
+            Ok(rows) => remove_from(root, &rows).await,
             Err(error) => tracing::warn!(%error, "expiring files failed"),
         }
         self.sweep_orphans(sessions, root).await;
     }
 
     /// 行の無い実体を消す。
-    async fn sweep_orphans(&self, sessions: &SessionRepository, root: Arc<Root>) {
+    async fn sweep_orphans(&self, sessions: &SessionRepository, root: &Root) {
         // 先に一覧を取ってから行を読む。逆だと、間に始まった受け取りを消す。
         let entries = root.entries();
         let known = match sessions.file_ids().await {
@@ -651,16 +797,15 @@ impl FileInbox {
         }
     }
 
-    /// 起動時の後片付け (前の実行の受け取り中と、行の無い実体)。要求を受け付ける前に呼ぶ。
+    /// 起動時に置き場を開き、後片付け (前の実行の受け取り中と、行の無い実体) をする。要求を受け付ける前に呼ぶ。
+    /// 開けなければ、初めて開けた時に行う。
     pub async fn recover(&self, sessions: &SessionRepository) {
-        if self.root().is_err() {
-            return;
+        if self.root(sessions).await.is_err() {
+            tracing::warn!(
+                path = %self.dir.display(),
+                "the upload folder is not available; it is cleaned up when it first opens"
+            );
         }
-        match sessions.remove_receiving_files().await {
-            Ok(rows) => self.remove(&rows).await,
-            Err(error) => tracing::warn!(%error, "removing unfinished uploads failed"),
-        }
-        self.sweep(sessions).await;
     }
 
     /// 定期的に掃除する。
@@ -679,6 +824,24 @@ impl FileInbox {
             }
         });
     }
+}
+
+/// `rows` のうち `root` の置き場のものの実体を消す。
+async fn remove_from(root: &Arc<Root>, rows: &[FileRecord]) {
+    let ids: Vec<String> = rows
+        .iter()
+        .filter(|row| row.inbox == root.id())
+        .map(|row| row.id.clone())
+        .collect();
+    let root = root.clone();
+    let _ = tokio::task::spawn_blocking(move || {
+        for id in ids {
+            if let Err(error) = root.remove(&id) {
+                tracing::warn!(%error, id, "removing a file failed; will retry later");
+            }
+        }
+    })
+    .await;
 }
 
 fn before(now: DateTime<Utc>, age: Duration) -> DateTime<Utc> {

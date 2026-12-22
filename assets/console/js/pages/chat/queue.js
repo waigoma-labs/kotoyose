@@ -1,6 +1,6 @@
 // 実行中に積んだ追加メッセージの一覧 (入力欄の上) と、積む操作、Host との同期。
 // 本体は Host の DB にあり、画面は見せて操作するだけ。
-// - 実行中の送信は、まず turn に途中で渡す (steer)。渡せない (委譲の子・turn の id が無い・画像あり) ときはキューに積む。
+// - 実行中の送信は、まず turn に途中で渡す (steer)。渡せない (委譲の子・turn の id が無い・添付あり) ときはキューに積む。
 // - 会話が切り替わったあとに古い応答が混ざらないよう、要求ごとに番号を振り、会話の鍵と番号が今のものと一致する応答だけを使う。
 // - 周期の同期で画面を壊さない: 変わった行だけを差し替え、編集中の行 (日本語入力の変換中かもしれない) は作り直さない。
 
@@ -8,6 +8,10 @@ import { api } from "../../core/api.js";
 import { el } from "../../core/dom.js";
 import { errorLine } from "../../components/states.js";
 import { composeOutgoingContent } from "./attachments.js";
+import { fileIds, fileItems, isRefusal, UNCONFIRMED_TEXT } from "./file-attachment-model.js";
+import { currentTarget } from "./file-attachments.js";
+import { confirmReceipt, markSent } from "./file-send.js";
+import { verifyUpload } from "./file-uploads.js";
 import { loadSendKey } from "./chat-preferences.js";
 import { conversationDraftKey, clearDraft, loadDraft, saveDraft } from "./draft-store.js";
 import { shouldSubmitOnEnter, softKeyboardVisible } from "./enter-policy.js";
@@ -363,7 +367,8 @@ export function mountQueue(chat) {
       trimStoredDraft(asked, draft, attachments);
       return;
     }
-    chat.attachments = chat.attachments.filter((item) => !attachments.includes(item));
+    chat.attachments = chat.attachments.filter((item) => !attachments.includes(item)
+      && !(item.upload && attachments.some((sent) => sent.upload === item.upload)));
     // 待つ間に打ち足していたら、その分は残す。
     chat.textarea.value = removeSent(chat.textarea.value, draft);
     chat.fitTextarea?.();
@@ -437,8 +442,12 @@ export function mountQueue(chat) {
 
   /** 入力欄の中身を、実行中の会話のキューに積む。積めたら、積んだ分を入力欄から除く。 */
   async function enqueue(asked, draft, attachments, content, settings) {
+    const { selection } = chat;
+    const { machine } = currentTarget(chat);
+    const known = new Set([...(chat.turns ?? []).map((turn) => turn.id), turnStore.get(asked)?.interactionId]);
     try {
-      const data = await api.enqueueChatMessage(asked, content, settings);
+      const data = await api.enqueueChatMessage(asked, content, settings, fileIds(attachments));
+      markSent(attachments);
       if (!chat.isAlive()) return true;
       clearSent(asked, draft, attachments);
       if (chat.conversationKey !== asked) return true;
@@ -450,12 +459,32 @@ export function mountQueue(chat) {
       if (data.flushed) void turnStore.syncActiveTurns();
       return true;
     } catch (err) {
+      // ファイル付きで応答だけが無いときは、二重に積まないよう Host を確かめてから決める。
+      let unconfirmed = false;
+      if (fileItems(attachments).length && !isRefusal(err?.status, err?.data)) {
+        const outcome = await confirmReceipt(asked, fileIds(attachments), known, { queue: true });
+        if (outcome === "received") {
+          markSent(attachments);
+          if (chat.isAlive()) {
+            clearSent(asked, draft, attachments);
+            if (chat.conversationKey === asked) void sync();
+          }
+          return true;
+        }
+        unconfirmed = outcome === "unknown";
+      }
       if (!chat.isAlive() || chat.conversationKey !== asked) return false;
       if (err?.status === 409 && err?.data?.error?.code === "idle") {
         await idleFallback(asked);
         return false;
       }
-      chat.errorArea.replaceChildren(errorLine(failureText(err)));
+      chat.errorArea.replaceChildren(errorLine(unconfirmed ? UNCONFIRMED_TEXT : failureText(err)));
+      if (err?.status === 422 && machine === null) {
+        for (const item of fileItems(attachments)) item.refusal = { message: failureText(err), selection };
+        chat.renderAttachments();
+      }
+      // 札は入力欄に残る。Host から消えていたものは「添付し直し」にする。
+      for (const item of attachments) if (item.upload) void verifyUpload(item.upload);
       return false;
     }
   }
@@ -470,6 +499,7 @@ export function mountQueue(chat) {
     const rawText = chat.textarea.value.trim();
     const attachments = chat.attachments.slice();
     if (!rawText && !attachments.length) return false;
+    if (chat.filesBlocked?.()) return false;
     sending.add(asked);
     // 待つ間は送信ボタンを止める (二重に押せないように)。
     chat.syncSendButton?.();

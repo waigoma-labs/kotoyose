@@ -1,5 +1,6 @@
 import { stripNotices } from "./agent-notice.js";
-import { storedUserImages } from "./message-attachments.js";
+import { savedFileItem } from "./file-attachment-model.js";
+import { savedFiles, storedUserImages } from "./message-attachments.js";
 import { isInProgressInteraction } from "./turn-status.js";
 
 export const REWIND_CONFIRM_TITLE = "Rewind to before this message?";
@@ -44,10 +45,15 @@ export function canRewind(turn, { running, source }) {
 export function rewindDraft({ source, provider, runtime, turns, inherited = [] }, turn) {
   const index = turns.findIndex(({ id }) => id === turn.id);
   if (index < 0) return null;
-  const text = stripNotices(turn.prompt ?? "");
+  // Host が付けたと記録したファイルだけを札に戻して `files` で送り直し、そのブロックを本文から外す。
+  const saved = savedFiles(stripNotices(turn.prompt ?? ""), turn.metadata?.attached_files);
+  const { text } = saved;
   const { images, total } = storedUserImages(turn);
-  const attachments = turn.attachments ?? images;
-  const attachmentsMissing = !turn.attachments && (total !== images.length || text.includes("<attached_file name="));
+  // 開き直した画面で拾った turn は `attachments` が空で、ファイルは本文のブロックだけにある。
+  const own = turn.attachments ?? images;
+  const attachments = own.some((item) => item.kind === "file") ? own : [...own, ...saved.files.map(savedFileItem)];
+  const attachmentsMissing = (!turn.attachments && (total !== images.length || text.includes("<attached_file name=")))
+    || (saved.unverified && !own.some((item) => item.kind === "file"));
   const kept = [...inherited, ...turns.slice(0, index)];
   return {
     request: {

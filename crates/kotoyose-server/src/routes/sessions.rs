@@ -428,13 +428,18 @@ pub(crate) async fn delete_admin_session(
     let Ok(lease) = state.turns.reserve(ADMIN_OWNER, &conversation_key) else {
         return Ok(busy());
     };
-    let result = delete_reserved_session(&state, &conversation_key, &query).await;
-    drop(lease);
-    // 予約の保持中に終わった子の起床は見送られているので、解放後に確かめ直す。
-    state
-        .delegation
-        .try_wake(&state, ADMIN_OWNER, &conversation_key);
-    result
+    // 台帳の行を消した後の後片付けは、接続が切れても最後まで行う (予約もそれまで持つ)。
+    tokio::spawn(async move {
+        let result = delete_reserved_session(&state, &conversation_key, &query).await;
+        drop(lease);
+        // 予約の保持中に終わった子の起床は見送られているので、解放後に確かめ直す。
+        state
+            .delegation
+            .try_wake(&state, ADMIN_OWNER, &conversation_key);
+        result
+    })
+    .await
+    .map_err(|_| AppError::new(StatusCode::INTERNAL_SERVER_ERROR, "delete task failed"))?
 }
 
 async fn delete_reserved_session(
@@ -464,7 +469,7 @@ async fn delete_reserved_session(
             .delete_session_with_files(conversation_key)
             .await?;
         // どの会話にも結び付かなくなった添付の実体を消す。
-        state.files.remove(&deleted.files).await;
+        state.files.remove(&state.sessions, &deleted.files).await;
         for key in deleted.keys {
             state.runtime.sessions.remove(&key);
         }

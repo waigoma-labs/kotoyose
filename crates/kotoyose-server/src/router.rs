@@ -339,10 +339,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
             "/admin/files/{id}",
             get(files_upload::status).delete(files_upload::remove),
         )
-        .route(
-            "/admin/files/{id}/content",
-            put(files_upload::chunk).layer(DefaultBodyLimit::max(FILE_CHUNK_BODY_LIMIT)),
-        )
+        .route("/admin/files/{id}/content", put(files_upload::chunk))
         .route("/admin/files/{id}/complete", post(files_upload::complete))
         .route("/admin/places/{name}/file/download", get(files::download))
         .route("/admin/tags", get(tags::list))
@@ -451,9 +448,6 @@ pub fn build_router(state: Arc<AppState>) -> Router {
 const CHAT_BODY_LIMIT: usize = 64 * 1024 * 1024;
 /// 途中指示は本文だけ (driver が受けるのは 64 KiB まで。それを超える分はキューへ回すので少し余裕を持たせる)。
 const STEER_BODY_LIMIT: usize = 1024 * 1024;
-
-/// 添付の 1 chunk の本文上限。少し超えた本文もハンドラーまで通し、JSON の 413 を返せるようにする。
-const FILE_CHUNK_BODY_LIMIT: usize = crate::files::CHUNK_BYTES + 64 * 1024;
 
 /// 上限を 1 バイト超えた本文もハンドラーまで通し、Anthropic 形式の 413 を返せるようにする。
 fn bridge_body_limit() -> DefaultBodyLimit {

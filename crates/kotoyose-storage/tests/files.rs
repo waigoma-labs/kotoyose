@@ -7,6 +7,8 @@ use kotoyose_storage::{
 };
 use serde_json::json;
 
+const INBOX: &str = "inbox";
+
 /// 期限と合計は表の全体を対象にするので、この試験は 1 本にまとめて順に確かめる。
 async fn repositories() -> Vec<SessionRepository> {
     let mut all = vec![SessionRepository::new(StoragePool::memory())];
@@ -31,6 +33,7 @@ fn record(id: &str, size: i64, machine: &str, state: FileState, at: DateTime<Utc
         sha256: None,
         state,
         machine: machine.into(),
+        inbox: INBOX.into(),
         path: None,
         created_at: at,
         last_used_at: at,
@@ -116,11 +119,11 @@ async fn the_ledger_behaves_the_same_in_memory_and_postgres() {
             ])
         );
         assert_eq!(
-            repo.delete_file("admin", &a).await.unwrap(),
+            repo.delete_file("admin", &a, INBOX).await.unwrap(),
             DeleteFile::Linked
         );
         assert_eq!(
-            repo.delete_file("other", &a).await.unwrap(),
+            repo.delete_file("other", &a, INBOX).await.unwrap(),
             DeleteFile::NotFound
         );
         // もう一方の会話が使っている間は残る。
@@ -173,6 +176,7 @@ async fn the_ledger_behaves_the_same_in_memory_and_postgres() {
         assert!(matches!(outcome, EnqueueOutcome::Added(_)));
         let expired = repo
             .expire_files(
+                INBOX,
                 now - Duration::days(7),
                 now - Duration::hours(24),
                 std::slice::from_ref(&kept),
@@ -198,7 +202,12 @@ async fn the_ledger_behaves_the_same_in_memory_and_postgres() {
             .await
             .unwrap();
         let expired = repo
-            .expire_files(now - Duration::days(7), now - Duration::hours(24), &[])
+            .expire_files(
+                INBOX,
+                now - Duration::days(7),
+                now - Duration::hours(24),
+                &[],
+            )
             .await
             .unwrap();
         assert!(expired.is_empty(), "{:?}", ids(&expired));
@@ -215,12 +224,210 @@ async fn the_ledger_behaves_the_same_in_memory_and_postgres() {
             .await
         );
         assert_eq!(
-            ids(&repo.remove_receiving_files().await.unwrap()),
+            ids(&repo.remove_receiving_files(INBOX, &[]).await.unwrap()),
             vec![receiving.clone()]
         );
         assert!(matches!(
-            repo.delete_file("admin", &kept).await.unwrap(),
+            repo.delete_file("admin", &kept, INBOX).await.unwrap(),
             DeleteFile::Deleted(row) if row.id == kept
         ));
+    }
+}
+
+/// 合計・取り消し・期限・起動時の削除は、指定した置き場の行だけを対象にする。
+#[tokio::test]
+async fn rows_of_another_inbox_are_left_alone() {
+    for repo in repositories().await {
+        let run = uuid::Uuid::new_v4().to_string();
+        assert!(!repo.has_file_inbox(&run).await.unwrap());
+        for _ in 0..2 {
+            repo.register_file_inbox(&run).await.unwrap();
+        }
+        assert!(repo.has_file_inbox(&run).await.unwrap());
+
+        let now = Utc::now();
+        let old = now - Duration::days(30);
+        let other = format!("other-{run}");
+        let [theirs, half, mine, kept] =
+            ["theirs", "half", "mine", "kept"].map(|name| format!("{name}-{run}"));
+        let row = |id: &str, state, inbox: &str| FileRecord {
+            inbox: inbox.into(),
+            ..record(id, 60, HOST_MACHINE, state, old)
+        };
+        assert!(
+            repo.insert_file(&row(&theirs, FileState::Ready, &other), 100)
+                .await
+                .unwrap()
+        );
+        assert!(
+            repo.insert_file(&row(&half, FileState::Receiving, &other), 200)
+                .await
+                .unwrap()
+        );
+        // 合計は置き場ごとに数える。
+        assert!(
+            repo.insert_file(&row(&mine, FileState::Receiving, INBOX), 100)
+                .await
+                .unwrap()
+        );
+        assert!(
+            !repo
+                .insert_file(&row(&kept, FileState::Ready, INBOX), 100)
+                .await
+                .unwrap()
+        );
+        assert!(
+            repo.insert_file(&row(&kept, FileState::Receiving, INBOX), 200)
+                .await
+                .unwrap()
+        );
+        assert_eq!(
+            repo.get_file("admin", &theirs)
+                .await
+                .unwrap()
+                .unwrap()
+                .inbox,
+            other
+        );
+
+        assert_eq!(
+            repo.delete_file("admin", &theirs, INBOX).await.unwrap(),
+            DeleteFile::NotFound
+        );
+        // `keep` の受け取り中と、別の置き場の受け取り中は残る。
+        assert_eq!(
+            ids(&repo
+                .remove_receiving_files(INBOX, std::slice::from_ref(&kept))
+                .await
+                .unwrap()),
+            vec![mine.clone()]
+        );
+        let expired = repo.expire_files(INBOX, now, now, &[]).await.unwrap();
+        assert_eq!(ids(&expired), vec![kept.clone()]);
+        for id in [&theirs, &half] {
+            assert!(repo.get_file("admin", id).await.unwrap().is_some());
+        }
+        // 後の試験の合計と期限に残さない。
+        let expired = repo.expire_files(&other, now, now, &[]).await.unwrap();
+        assert_eq!(expired.len(), 2);
+    }
+}
+
+/// 項目の挿入と結び付けは、両方成るか、どちらも起きない。
+#[tokio::test]
+async fn a_queued_item_and_its_links_are_written_together_or_not_at_all() {
+    for repo in repositories().await {
+        let run = uuid::Uuid::new_v4().to_string();
+        let [first, second] = ["first", "second"].map(|name| format!("{name}-{run}"));
+        let key = format!("queue-{run}");
+        let now = Utc::now();
+        for id in [&first, &second] {
+            assert!(
+                repo.insert_file(&record(id, 1, "child:win", FileState::Ready, now), 100)
+                    .await
+                    .unwrap()
+            );
+        }
+        let limits = QueueLimits {
+            max_items: 1,
+            max_bytes: 1_000_000,
+            max_images: 10,
+        };
+        let enqueue = async |files: Vec<String>| {
+            repo.enqueue_message_with_files(&key, &json!("go"), &json!({}), limits, &files)
+                .await
+                .unwrap()
+        };
+        let linked = async || ids(&repo.conversation_files(&key).await.unwrap());
+
+        conversation(&repo, &key).await;
+        // 1 つでも行が無ければ、項目も残りの結び付きも残さない。
+        let outcome = enqueue(vec![first.clone(), format!("missing-{run}")]).await;
+        assert_eq!(outcome, EnqueueOutcome::FileGone);
+        assert!(repo.queue_snapshot(&key).await.unwrap().items.is_empty());
+        assert!(linked().await.is_empty());
+
+        assert!(matches!(
+            enqueue(vec![first.clone()]).await,
+            EnqueueOutcome::Added(_)
+        ));
+        assert_eq!(linked().await, std::slice::from_ref(&first));
+        // 上限で断られた項目のファイルは結び付かない。
+        assert_eq!(enqueue(vec![second.clone()]).await, EnqueueOutcome::TooMany);
+        assert_eq!(linked().await, std::slice::from_ref(&first));
+        assert_eq!(repo.queue_snapshot(&key).await.unwrap().items.len(), 1);
+    }
+}
+
+#[tokio::test]
+async fn links_of_a_conversation_that_never_started_are_removed() {
+    for repo in repositories().await {
+        let run = uuid::Uuid::new_v4().to_string();
+        let [first, second] = ["first", "second"].map(|name| format!("{name}-{run}"));
+        let now = Utc::now();
+        for id in [&first, &second] {
+            assert!(
+                repo.insert_file(&record(id, 1, "child:win", FileState::Ready, now), 100)
+                    .await
+                    .unwrap()
+            );
+        }
+        let (absent, started) = (format!("absent-{run}"), format!("started-{run}"));
+        conversation(&repo, &started).await;
+        for key in [&absent, &started] {
+            for id in [&first, &second] {
+                assert!(repo.link_file(key, id, now).await.unwrap());
+            }
+            repo.unlink_absent_conversation(key, std::slice::from_ref(&first))
+                .await
+                .unwrap();
+        }
+        // 外すのは渡した id だけ。始まった会話は何も外さない。ファイルは残る。
+        assert_eq!(
+            ids(&repo.conversation_files(&absent).await.unwrap()),
+            std::slice::from_ref(&second)
+        );
+        assert_eq!(
+            ids(&repo.conversation_files(&started).await.unwrap()),
+            [first.clone(), second.clone()]
+        );
+        assert!(repo.get_file("admin", &first).await.unwrap().is_some());
+    }
+}
+
+#[tokio::test]
+async fn the_parent_of_a_delegated_conversation_comes_from_its_first_record() {
+    for repo in repositories().await {
+        let run = uuid::Uuid::new_v4().to_string();
+        let child = format!("child-{run}");
+        let owner = format!("owner-{run}");
+        let now = Utc::now();
+        let insert = async |metadata: serde_json::Value, age: i64| {
+            repo.record_received(InteractionRecord {
+                conversation_key: Some(child.clone()),
+                api_key_name: Some(owner.clone()),
+                model: "m".into(),
+                metadata,
+                received_at: now - Duration::minutes(age),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        };
+        assert_eq!(repo.delegation_parent(&owner, &child).await.unwrap(), None);
+        // 子の会話を人が続けた行には親が無い。
+        insert(json!({}), 3).await;
+        insert(json!({"parent_conversation_key": "first"}), 2).await;
+        insert(json!({"parent_conversation_key": "later"}), 1).await;
+        assert_eq!(
+            repo.delegation_parent(&owner, &child)
+                .await
+                .unwrap()
+                .as_deref(),
+            Some("first")
+        );
+        assert_eq!(repo.delegation_parent("other", &child).await.unwrap(), None);
+        repo.delete_session(&child).await.unwrap();
+        assert_eq!(repo.delegation_parent(&owner, &child).await.unwrap(), None);
     }
 }

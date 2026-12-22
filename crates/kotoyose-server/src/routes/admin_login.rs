@@ -578,13 +578,27 @@ async fn store_token(state: &AppState, id: &str, token: &str) -> Result<(), Stri
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
-    use std::os::unix::fs::PermissionsExt;
     use std::path::PathBuf;
 
+    /// 実行できるスクリプトを作る。書くのは子プロセス。試験のプロセスが書き込み用に開くと、並行する試験の
+    /// fork がその fd を引き継ぐ間、起動が ETXTBSY (Text file busy) で失敗する。
     fn script(root: &std::path::Path, text: &str) -> PathBuf {
+        use std::io::Write;
         let bin = root.join(uuid::Uuid::new_v4().to_string());
-        std::fs::write(&bin, text).unwrap();
-        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let mut writer = std::process::Command::new("/bin/sh")
+            .args(["-c", "cat > \"$1\" && chmod 700 \"$1\"", "sh"])
+            .arg(&bin)
+            .stdin(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        // `take` した端はこの文で閉じるので、`cat` が終わる。
+        writer
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(text.as_bytes())
+            .unwrap();
+        assert!(writer.wait().unwrap().success());
         bin
     }
     fn session() -> (LoginSession, mpsc::Receiver<Input>) {

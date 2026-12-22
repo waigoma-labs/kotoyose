@@ -8,6 +8,7 @@
 //! 予約が取れなければ何も取り出さない。送れなかった分は元の id のまま戻す。
 
 mod api;
+mod files;
 mod merge;
 mod runtime;
 mod steer;
@@ -21,13 +22,16 @@ pub(crate) use steer::post as steer;
 use crate::delegation::TurnSettings;
 use crate::{
     ADMIN_OWNER, AppState,
-    routes::chat_turn::{StartFailure, TurnOrigin, TurnStart, try_start_reserved_turn},
+    routes::{
+        chat_files::FileProblem,
+        chat_turn::{StartFailure, TurnOrigin, TurnStart, try_start_reserved_turn},
+    },
     turns::{LiveTurn, Status},
 };
 use kotoyose_domain::approval::PresetId;
-use kotoyose_protocol::TurnSelection;
-use kotoyose_storage::{QueueLimits, QueuedMessage, SessionSettings, TakeOutcome};
-use serde_json::json;
+use kotoyose_protocol::{ChatCompletionRequest, TurnSelection};
+use kotoyose_storage::{QueueLimits, QueueSnapshot, QueuedMessage, SessionSettings, TakeOutcome};
+use serde_json::{Value, json};
 use std::{future::Future, sync::Arc};
 
 /// 1 会話に積める件数。
@@ -205,6 +209,24 @@ async fn flush_now(state: &Arc<AppState>, key: &str, mode: Mode) -> Flush {
             return Flush::Failed("storage");
         }
     }
+    let snapshot = match state.sessions.queue_snapshot(key).await {
+        Ok(snapshot) => snapshot,
+        Err(error) => {
+            tracing::error!(conversation = %key, %error, "reading the queue failed");
+            return Flush::Failed("storage");
+        }
+    };
+    // 保留中の分は自動では流さないので、予約もしない。一瞬の予約が、直後の Send now や送信を
+    // `turn_in_progress` で断らせないようにする。
+    if matches!(mode, Mode::Auto { .. }) && snapshot.hold.is_some() {
+        return Flush::Held;
+    }
+    // 取り出すと「未送信のキューがある会話」の保護が外れる。turn が始まるまでの間に期限の掃除が添付を
+    // 消さないよう、先に使ったことにする。
+    if let Err(error) = touch_queued_files(state, &snapshot).await {
+        tracing::error!(conversation = %key, %error, "touching queued attachments failed");
+        return Flush::Failed("storage");
+    }
     // 予約を先に取る。取れなければ取り出さない (二重送信と、起動できないままの取り出しを避ける)。
     let Ok(lease) = state.turns.reserve(ADMIN_OWNER, key) else {
         // 自動の送信は、予約の持ち主が手放したときに続きを引き受ける。
@@ -240,12 +262,29 @@ async fn flush_now(state: &Arc<AppState>, key: &str, mode: Mode) -> Flush {
         Ok(_) => Flush::Started,
         Err(StartFailure::Http(error)) => {
             tracing::warn!(conversation = %key, status = %error.status, "the queued turn was refused");
-            give_back(state, key, &items, "start").await
+            // 添付が理由なら、何をすればよいか分かる文を返す。
+            let what = FileProblem::message_of(&error.detail).unwrap_or("start");
+            give_back(state, key, &items, what).await
         }
         Err(StartFailure::Busy | StartFailure::NothingToDeliver) => {
             give_back(state, key, &items, "start").await
         }
     }
+}
+
+async fn touch_queued_files(
+    state: &AppState,
+    snapshot: &QueueSnapshot,
+) -> Result<(), kotoyose_storage::StorageError> {
+    let ids: Vec<String> = snapshot
+        .items
+        .iter()
+        .flat_map(|item| files::ids(&item.settings))
+        .collect();
+    if ids.is_empty() {
+        return Ok(());
+    }
+    state.sessions.touch_files(&ids, chrono::Utc::now()).await
 }
 
 /// 送れなかった分を保留つきで戻す。会話が消えていれば戻さずに捨てる。戻すのは失敗したら 1 回だけやり直す。
@@ -300,25 +339,60 @@ async fn start_for(
         .await
         .map_err(|_| "storage")?;
     let settings = current_settings(&last, &saved);
+    let files_consent = items
+        .iter()
+        .filter(|item| !files::ids(&item.settings).is_empty())
+        .all(|item| {
+            merge::parse_settings(&item.settings)
+                .is_ok_and(|item| consented(&current_settings(&item, &saved)))
+        });
     let content = serde_json::to_value(&content).map_err(|_| "content")?;
-    let body = serde_json::from_value(json!({
-        "model": settings.model,
-        "selection": settings.selection,
-        "cwd": settings.cwd,
-        "reasoning_effort": settings.reasoning_effort,
-        "stream": true,
-        "messages": [{"role": "user", "content": content}],
-    }))
-    .map_err(|_| "request")?;
+    // 本文のブロックは積んだときに入れてある。id は送る時点の確かめ直しに使う。
+    let mut attached: Vec<String> = Vec::new();
+    for id in items.iter().flat_map(|item| files::ids(&item.settings)) {
+        if !attached.contains(&id) {
+            attached.push(id);
+        }
+    }
+    let body = send_body(&settings, content, &attached)?;
     Ok(TurnStart {
         policy: None,
         owner: ADMIN_OWNER.into(),
         conversation_key: key.into(),
         body,
         approvals: settings.approvals,
-        origin: TurnOrigin::Queued { count: items.len() },
+        origin: TurnOrigin::Queued {
+            count: items.len(),
+            files_consent,
+        },
         default_timeout_seconds: None,
     })
+}
+
+/// 送る設定が、フォルダ共有の同意を持つか。
+fn consented(settings: &TurnSettings) -> bool {
+    settings
+        .selection
+        .as_ref()
+        .is_some_and(|selection| selection["allow_training_workspace"] == true)
+}
+
+/// まとめた本文を送る要求。
+fn send_body(
+    settings: &TurnSettings,
+    content: Value,
+    files: &[String],
+) -> Result<ChatCompletionRequest, &'static str> {
+    serde_json::from_value(json!({
+        "model": settings.model,
+        "selection": settings.selection,
+        "cwd": settings.cwd,
+        "reasoning_effort": settings.reasoning_effort,
+        "stream": true,
+        "messages": [{"role": "user", "content": content}],
+        "files": (!files.is_empty()).then_some(files),
+    }))
+    .map_err(|_| "request")
 }
 
 /// 送る時点の設定。モデルと一緒に決まるものは、最後の 1 件のもの:

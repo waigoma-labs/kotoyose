@@ -52,6 +52,9 @@ pub struct TurnRequest {
     /// 隔離実行で sandbox に読み取り専用で公開するディレクトリ (この turn の skill 展開先)。
     /// 隔離しない実行では使わない。
     pub read_only_mounts: Vec<crate::skills::ReadOnlyMount>,
+    /// 利用者が添付したファイルの置き場。claude driver は `--add-dir` で渡し、隔離実行は同じパスで
+    /// 読み取り専用に公開する。渡してよい接続かは呼び出し側が判定済み。
+    pub file_dirs: FileDirs,
     /// 応答ヘッダーの残量の受け取り口。openai driver だけが使う。直列化されず、イベントにも流れない。
     pub rate_limits: Option<Arc<dyn crate::rate_limits::RateLimitSink>>,
     /// claude driver だけが使う。Some かつ非空なら `--tools` で組み込みツールを絞る。
@@ -69,6 +72,14 @@ pub struct TurnRequest {
     /// 実行中の途中指示の受け口。None なら steer を受けない (従来どおり)。claude / codex driver だけが開く。
     pub steer: Option<crate::steer::SteerInbox>,
 }
+/// 添付ファイルの受け取りフォルダと、この turn に見せるフォルダ (`<root>/<file-id>`)。
+/// 隔離実行は `root` 直下の実ディレクトリだけを公開し、それ以外があれば起動に失敗する。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct FileDirs {
+    pub root: std::path::PathBuf,
+    pub dirs: Vec<std::path::PathBuf>,
+}
+
 /// 破棄すると実行中の turn を取り消すイベント列。
 pub type TurnStream = Pin<Box<dyn Stream<Item = TurnEvent> + Send>>;
 /// 外部 agent の 1 turn を開始する境界。

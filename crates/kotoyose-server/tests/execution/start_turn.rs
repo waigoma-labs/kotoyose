@@ -253,6 +253,7 @@ fn pending_turn(state: &AppState, key: &str) -> Arc<kotoyose_server::turns::Live
             turn_origin: None,
             wake_notices: None,
             queued: None,
+            attached_files: None,
         },
         lease,
         |mut cancel, _| {

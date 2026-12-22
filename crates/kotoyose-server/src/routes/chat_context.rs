@@ -32,6 +32,10 @@ pub(super) struct ExecutionContext {
     /// この実行が発行した委譲の grant。実行が捨てられたら、親に結び付いていないものを失効させる。
     pub grants: Arc<TurnGrants>,
     pub handoff_attempt: super::handoff::Attempt,
+    /// この turn に添付したファイル。会話キーが決まったら結び付ける。
+    pub files: Vec<super::chat_files::Attached>,
+    /// この要求が付けた結び付き。turn が始まらなければ外す。
+    pub links: Arc<super::chat_files::Links>,
 }
 
 /// 呼び出し側が会話キーを決めているときのキー。ヘッダーを優先し、無ければ alias の固定キー。

@@ -1,5 +1,5 @@
 import { stripNotices } from "./agent-notice.js";
-import { rewindButton } from "./rewind.js";
+import { rewindButton, startDraftConversation } from "./rewind.js";
 import { rewindFields } from "./rewind-model.js";
 import { forkFields, withHandoffConsent } from "./handoff-divider-model.js";
 import { api } from "../../core/api.js";
@@ -9,6 +9,10 @@ import { rowMeta } from "../../components/list.js";
 import { durationLabel, tokenPair } from "../../core/format.js";
 import { runTargetLabel, derivePromptTitle, handoffBlockedReason, newConversationKey, replaceChatHash, savePreferredModel } from "./helpers.js";
 import { composeOutgoingContent } from "./attachments.js";
+import { fileIds, fileItems, filesUnchanged, SEND_CHANGED_TEXT } from "./file-attachment-model.js";
+import { currentRefusal, currentTarget } from "./file-attachments.js";
+import { isConfirming, watchFileSend } from "./file-send.js";
+import { sameSelection } from "./draft-store.js";
 import { watchSentDraft } from "./draft.js";
 import { buildHeadDividers, buildPendingCard, headDividersKey } from "./timeline.js";
 import { closeImageLightbox } from "../../components/image-lightbox.js";
@@ -38,14 +42,41 @@ function turnMetaRow({ model, resolvedModel, usage, elapsed, sessionEvent }) {
   ]);
 }
 
-function startTurn(conversationKey, fields, content, prompt, attachments, title) {
+function startTurn(conversationKey, fields, content, prompt, attachments, title, files) {
   turnStore.start({
     conversationKey,
-    body: { ...fields, stream: true, messages: [{ role: "user", content }] },
+    body: { ...fields, stream: true, messages: [{ role: "user", content }], ...(files.length ? { files } : {}) },
     prompt,
     attachments,
     title,
   });
+}
+
+/** Fork が会話を移す前の、元の会話の画面の状態。 */
+const FORK_SOURCE_FIELDS = [
+  "conversationKey", "sourceProvider", "sourceRuntimeSessionId", "handoff", "rewindContext", "sessionLastModel",
+  "lastRunTarget", "sessionTitle", "sessionCustomTitle", "sessionAutoTitle", "turns",
+];
+const forkSource = (chat) => Object.fromEntries(FORK_SOURCE_FIELDS.map((name) => [name, chat[name]]));
+
+/** 送れなかった Fork を取り消し、元の会話に送った分を戻す (次の Send はまた Fork になる)。 */
+function returnToSource(chat, source, content) {
+  Object.assign(chat, source, { pendingHandoff: null, attachments: content.attachments });
+  chat.textarea.value = content.text;
+  chat.fitTextarea?.();
+  turnStore.setOpenConversation(chat.conversationKey);
+  chat.resetPanels?.();
+  chat.sessionEvents?.setTurns(chat.turns);
+  chat.renderTurns();
+  chat.bindLiveTurn(chat.conversationKey);
+  replaceChatHash(chat.conversationKey);
+  chat.renderAttachments();
+  chat.updateHeader();
+  void chat.syncHandoffBanner();
+  chat.renderSessionList?.();
+  chat.syncSendButton();
+  chat.saveDraft?.();
+  void chat.reloadConversation?.({ fresh: true });
 }
 
 async function runForkTurn(chat, rawText) {
@@ -55,6 +86,10 @@ async function runForkTurn(chat, rawText) {
   const previewBody = chat.handoffPreviewBody(fields);
   const attachments = chat.attachments.slice();
   const draft = chat.textarea.value;
+  // 押した時点のファイル。preview を待つ間に変わったら送らない。
+  const files = fileIds(attachments);
+  const { machine } = currentTarget(chat);
+  const source = forkSource(chat);
 
   chat.closeSelectionPopup?.();
   chat.forking = true;
@@ -71,6 +106,12 @@ async function runForkTurn(chat, rawText) {
       return;
     }
 
+    if (files.length && !(sameSelection(chat.selection, selection)
+      && filesUnchanged(attachments, files, chat.attachments, { machine: currentTarget(chat).machine, refusal: currentRefusal(chat) }))) {
+      chat.errorArea.replaceChildren(errorLine(SEND_CHANGED_TEXT));
+      return;
+    }
+
     const key = newConversationKey();
     const content = composeOutgoingContent(rawText, attachments);
     const title = derivePromptTitle(rawText) || key;
@@ -81,7 +122,7 @@ async function runForkTurn(chat, rawText) {
     }
     chat.renderAttachments();
     turnStore.setOpenConversation(key);
-    startTurn(key, forkFields(fields, previewBody), content, rawText, attachments, title);
+    startTurn(key, forkFields(fields, previewBody), content, rawText, attachments, title, files);
     chat.trainingHandoffConsent = false;
 
     chat.conversationKey = key;
@@ -105,6 +146,10 @@ async function runForkTurn(chat, rawText) {
     replaceChatHash(key);
     chat.updateHeader();
     chat.bindLiveTurn(key);
+    watchFileSend({
+      key, text: rawText, attachments, known: new Set(), selection, machine,
+      from: { source: sourceKey, reopen: (target, returned) => returnToSource(target, source, returned) },
+    });
     chat.renderSessionList?.();
     chat.scrollToBottom(true);
     void chat.syncHandoffBanner();
@@ -247,6 +292,7 @@ function createTurnView(chat, conversationKey, record) {
                 ? { wake_notices: nextRecord.wakeNotices }
                 : {}),
               ...(Number.isInteger(nextRecord.queued) ? { queued: nextRecord.queued } : {}),
+              ...(Array.isArray(nextRecord.attachedFiles) ? { attached_files: nextRecord.attachedFiles } : {}),
             },
             tokens_in: nextRecord.usage?.prompt_tokens ?? null,
             tokens_out: nextRecord.usage?.completion_tokens ?? null,
@@ -439,9 +485,10 @@ export function mountStream(chat) {
 
   chat.submitMessage = async function() {
     if (chat.loadingSelection || chat.isStreaming() || chat.forkBlockedReason != null || chat.defaultAliasProblem) return;
+    if (isConfirming(chat.conversationKey)) return;
     const rawText = chat.textarea.value.trim();
     if (!rawText && !chat.attachments.length) return;
-    if (!chat.requestModel() || validateSelection(chat.selection, chat.catalog).length) return;
+    if (!chat.requestModel() || validateSelection(chat.selection, chat.catalog).length || chat.filesBlocked?.()) return;
     const wasNewChat = !chat.conversationKey && !chat.rewindDraft;
     const draftSnapshot = wasNewChat ? chat.snapshotDraft?.() : null;
     if (!wasNewChat) chat.clearConversationDraft?.();
@@ -451,6 +498,11 @@ export function mountStream(chat) {
     }
     const currentAttachments = chat.attachments.slice();
     const content = composeOutgoingContent(rawText, currentAttachments);
+    const files = fileIds(currentAttachments);
+    const { selection } = chat;
+    const { machine } = currentTarget(chat);
+    const rewind = chat.rewindDraft;
+    const known = new Set(chat.turns.map((turn) => turn.id));
     // What this send asks for: a later change of model, place or connection forks from it.
     chat.lastRunTarget = runTarget(chat.selection);
     if (!chat.conversationKey) {
@@ -473,15 +525,24 @@ export function mountStream(chat) {
     // Bind subscription BEFORE turnStore.start() so start() emits directly into one TurnView (no duplicate view).
     chat.bindLiveTurn(chat.conversationKey);
 
-    const fields = rewindFields(requestFields(chat.selection, chat.catalog), chat.rewindDraft);
-    if (chat.rewindDraft) {
+    const fields = rewindFields(requestFields(chat.selection, chat.catalog), rewind);
+    if (rewind) {
       chat.pendingHandoff = chat.conversationKey;
       chat.rewindDraft = null;
     }
     startTurn(chat.conversationKey, fields, content, rawText,
-      currentAttachments, chat.sessionTitle);
-    // 送信が受理されるまで下書きは消さない。失敗したら戻す。
-    if (draftSnapshot) watchSentDraft(draftSnapshot, chat.conversationKey);
+      currentAttachments, chat.sessionTitle, files);
+    if (fileItems(currentAttachments).length) {
+      // ファイル付きは、戻し先を watchFileSend が 1 か所だけ決める。新規チャットの下書きはここで手放す。
+      if (draftSnapshot) chat.clearDraft();
+      const from = rewind
+        ? { source: rewind.request.source_session, reopen: (target, returned) => startDraftConversation(target, { ...rewind, ...returned }) }
+        : { draftKey: draftSnapshot?.key };
+      watchFileSend({ key: chat.conversationKey, text: rawText, attachments: currentAttachments, known, selection, machine, from });
+    } else if (draftSnapshot) {
+      // 送信が受理されるまで下書きは消さない。失敗したら戻す。
+      watchSentDraft(draftSnapshot, chat.conversationKey);
+    }
     chat.renderSessionList?.();
     chat.scrollToBottom(true);
     chat.syncSendButton();

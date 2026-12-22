@@ -707,6 +707,21 @@ pub(super) async fn save_record(
         owner: execution.owner.clone(),
         generation: record.created_at,
     });
+    // 分岐元の添付は、新しい会話でも読めるようにする。
+    if execution.owner == crate::ADMIN_OWNER {
+        let ids = state
+            .sessions
+            .conversation_files(&record.source_session)
+            .await?
+            .into_iter()
+            .map(|file| file.id)
+            .collect();
+        execution.links.note(state, key, ids).await?;
+        state
+            .sessions
+            .copy_file_links(&record.source_session, key)
+            .await?;
+    }
     if let Some(previous) = stored {
         remove_file(state, key, previous).await;
     }

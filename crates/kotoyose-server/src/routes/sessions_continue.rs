@@ -166,6 +166,22 @@ async fn run(
     }
     let summary = summary.summary;
     let key = uuid::Uuid::new_v4().to_string();
+    // 続きの会話でも、元の会話の添付を読めるようにする。始まらなければ外す。
+    let links = super::chat_files::Links::default();
+    if policy.is_none() {
+        let ids = state
+            .sessions
+            .conversation_files(&body.source_conversation_key)
+            .await?
+            .into_iter()
+            .map(|file| file.id)
+            .collect();
+        links.note(&state, &key, ids).await?;
+        state
+            .sessions
+            .copy_file_links(&body.source_conversation_key, &key)
+            .await?;
+    }
     let mut headers = HeaderMap::new();
     headers.insert("x-conversation-key", key.parse().unwrap());
     let request=serde_json::from_value(json!({"model":body.model,"messages":[{"role":"user","content":format!("Previous conversation:\n{summary}\n\n{}",body.message)}],"stream":false,"cwd":body.cwd,"reasoning_effort":body.reasoning_effort,"selection":body.selection})).map_err(|_|AppError::new(StatusCode::BAD_REQUEST,"invalid continuation"))?;
@@ -177,7 +193,12 @@ async fn run(
         request,
         super::chat_headers::Delivery::Attached,
     )
-    .await?;
+    .await;
+    match &response {
+        Ok(_) => links.keep(),
+        Err(_) => links.undo().await,
+    }
+    let response = response?;
     let bytes = axum::body::to_bytes(response.into_body(), 16 * 1024 * 1024)
         .await
         .map_err(|_| AppError::new(StatusCode::INTERNAL_SERVER_ERROR, "response unavailable"))?;

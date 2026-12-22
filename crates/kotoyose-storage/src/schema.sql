@@ -280,7 +280,15 @@ CREATE TABLE IF NOT EXISTS kotoyose.files (
     machine text NOT NULL,
     path text,
     created_at timestamptz NOT NULL,
-    last_used_at timestamptz NOT NULL
+    last_used_at timestamptz NOT NULL,
+    inbox text NOT NULL DEFAULT ''
+);
+-- 行を作った Host の受け取りフォルダ (`file_inboxes.id`)。起動時の後片付け・期限・合計は、自分の置き場の行だけを
+-- 対象にする。空はどの置き場のものでもなく、使わず消さない。
+ALTER TABLE kotoyose.files ADD COLUMN IF NOT EXISTS inbox text NOT NULL DEFAULT '';
+-- この DB を使う Host の受け取りフォルダ。置き場の目印 `.inbox-id` がここに無ければ、別の DB の置き場とみなす。
+CREATE TABLE IF NOT EXISTS kotoyose.file_inboxes (
+    id text PRIMARY KEY
 );
 -- 会話とファイルの結び付き。会話の削除で外し、結び付きが無くなったファイルを消す。
 CREATE TABLE IF NOT EXISTS kotoyose.file_links (
