@@ -113,13 +113,13 @@ M1 は現行の素の JS と CSS で作る。M3 も最初は既存 ES modules �
 - `steered` の応答には `steer_id` (Host が作る推測できない値) が付く。同じ `request_id` の再送は同じ値を返す。
 - **未決着の一覧**: キューの状態 (`GET /admin/chat/queue/{key}` と、ほかの応答の同じ形の部分) の `steers` に、渡ったとも渡らなかったともまだ決まっていない steer を送った順で返す (`[{"id", "turn_id", "text", "withdrawable"}]`、無ければ空の配列)。Host のメモリだけに持つ。渡らずにキューへ戻る分は、積んでから一覧から外す (一時的に両方に出ることはあるが、どちらにも無い瞬間は作らない)。
 - **取り下げ**: `DELETE /admin/chat/turns/{turn_id}/steer/{steer_id}` (管理者・CSRF は POST と同じ)。取り下げられるのは claude だけ (`withdrawable: true`)。claude には `cancel_async_message` を書き、CLI の答え (`cancelled` の真偽と `command_lifecycle`) に従う。driver がまだ引き取っていない分は書かずに外す。codex の `turn/steer` には取り下げが無い。
-  - `200` `{"withdrawn": true, "text": "..."}`: 取り下げた。モデルに届かず、キューにも戻らない。待っている間に turn の停止などで「渡らなかった」と決まった分も、これに含める。応答が失われても文を失わないよう、同じ DELETE の 2 回目以降と並行した DELETE にも同じ `200` と本文を返す。
+  - `200` `{"withdrawn": true, "text": "..."}`: 取り下げた。モデルに届かず、キューにも戻らない。待っている間に turn の停止などで「渡らなかった」と決まった分も、これに含める。例外 (限界): turn の停止・失敗では CLI のプロセスを閉じる前に決着させるので、読んでいない `started` があると、`200` を返した文が実際には届いていることがあり得る。応答が失われても文を失わないよう、同じ DELETE の 2 回目以降と並行した DELETE にも同じ `200` と本文を返す。
   - `409` `already_delivered`: もう渡った、または決着してキューにも残っていない。`409` `not_withdrawable`: driver が対応しない。
   - `409` `requeued` (`The message is back in the queue.`): 渡らずにキューへ戻っていて、まだキューにある。文はキューの API で扱う。
-  - `409` `unconfirmed`: 3 秒の上限内に結果が分からない、または渡ったかが確かめられない。取り下げの要求は生きていて、DELETE は送り直せる。後から渡らなかったと分かったら、待っている DELETE があればそれに本文を返し、無ければ自動では流さず保留 (`steer_unconfirmed`) で積む。
-  - DELETE の接続が切れた場合、取り下がった分は積まない (送り直しで本文を受け取る。積むと二重になる)。
+  - `409` `unconfirmed`: 3 秒の上限内に結果が分からない、または渡ったかが確かめられない。`cancel_async_message` に error を返す (対応しない版の) CLI では、上限を待たずに返し、文は待ちのまま残る。取り下げの要求は生きていて、DELETE は送り直せる。後から渡らなかったと分かったら、待っている DELETE があればそれに本文を返し、無ければ自動では流さず保留 (`steer_unconfirmed`) で積む。
+  - DELETE の接続が切れた場合、CLI が取り下げを確かめた分は積まない (送り直しで本文を受け取る。積むと二重になる)。確かめないまま turn が終わるなどして待つ DELETE も無いときは、失わないよう保留 (`steer_unconfirmed`) で積み、送り直しには `requeued` を返す。
   - `404`: turn が無い・所有者が違う・`steer_id` を知らない。決着した分の行き先は、直近 1024 件 (取り下げた本文は合計 8 MiB まで) を覚える。DELETE は turn が Host に残る間 (終了から 60 秒) だけ受ける。
-- **承認・質問の待ちの間**: claude driver は、取り下げの答えを待っている steer があるときだけ stdout を先読みし、自分の取り下げの結果 (`control_response` と `command_lifecycle`) はその場で使う (返事の前に `200` を返せる。2026-12-23 に実機の CLI で、返事の前に答えが来ることを確認)。ほかの行は順番を変えずに返事の後で処理する。`started` を先読みしたときは DELETE には「渡った」と答え、`user_steer` は stdout の順の位置で流す。先読みで取っておく量は 64 MiB (超えるのは最後の 1 行分まで) で、超えたら読むのをやめ、返事の後まで結果は分からない。
+- **承認・質問の待ちの間**: claude driver は、取り下げの答えを待っている steer があるときだけ stdout を先読みし、自分の取り下げの結果 (`control_response` と `command_lifecycle`) はその場で使う (返事の前に `200` を返せる。2026-12-23 に実機の CLI で、返事の前に答えが来ることを確認)。ほかの行は順番を変えずに返事の後で処理する。`started` を先読みしたときは DELETE には「渡った」と答え、`user_steer` は stdout の順の位置で流す。そこまで処理する前に turn が失敗・時間切れ・停止で終わるときは、終端のイベントの前に流す (停止は server が driver のストリームを捨てる前に受け取る)。先読みで取っておく量は 64 MiB (超えるのは最後の 1 行分まで) で、超えたら読むのをやめ、返事の後まで結果は分からない。
 - 委譲された子の turn は `409` (`not_steerable`)。`text` が空は `422`、turn が無い・所有者が違うは `404`。Host の更新で受付を止めている間は `503`。未決着の steer は更新の待ちに「作業中」として数える。
 - **履歴**: 渡ったことは driver が自分のストリームに `user_steer` (`text`) として流す (claude は `started` を読んだ時、codex は `turn/steer` の成功応答の時)。出力ガードを通り、保留していた本文を吐き出してから並ぶので、位置が決まり伏せ字もかかる。turn のイベントとして保存され (NUL は `U+2400` に置き換わる)、SSE は `{"object": "kotoyose.event", "kind": "user_steer", "text": "..."}`。steer の本文は `interactions.prompt` / `response` には入らず、Carry で引き継ぐ履歴にも載らない (決めること c2)。
 

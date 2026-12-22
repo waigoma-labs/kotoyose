@@ -288,6 +288,10 @@ impl AgentDriver for ClaudeDriver {
                     )
                     .await;
                 }
+                // 承認の待ちの間に先読みで「渡った」と決めた分は、行を処理する前に終わると、ここでしか流せない。
+                for text in steer.take_unsent() {
+                    let _ = tx.send(TurnEvent::UserSteer { text }).await;
+                }
                 let _ = tx.send(e.event()).await;
             }
             steer.finish();

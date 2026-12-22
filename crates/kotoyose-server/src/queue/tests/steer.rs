@@ -44,6 +44,8 @@ enum OnWithdraw {
     Deliver,
     /// 答えない (手元に残したまま)。
     Silent,
+    /// 取り下げに対応しないと答える (steer は手元に残したまま)。
+    Refuse,
 }
 
 /// 先頭の語で振る舞いを選ぶ。`steer` は受け口を開いて steer を受け、`steer-fixed` は同じだが取り下げに
@@ -68,6 +70,8 @@ struct Shared {
     finish: Arc<Notify>,
     /// 手元に残した steer を、渡ったことにする (未確認のあとに渡る場合)。
     deliver: Arc<Notify>,
+    /// 手元に残した steer を、渡ったと決めて本文は流さない (承認の待ちの間の先読み)。
+    deliver_ahead: Arc<Notify>,
 }
 
 #[async_trait]
@@ -109,6 +113,10 @@ impl AgentDriver for Steering {
                                                 yield TurnEvent::UserSteer { text };
                                             }
                                             OnWithdraw::Silent => this.held.lock().unwrap().push((ack, text)),
+                                            OnWithdraw::Refuse => {
+                                                ack.withdraw_refused();
+                                                this.held.lock().unwrap().push((ack, text));
+                                            }
                                         }
                                     }
                                     continue;
@@ -142,6 +150,14 @@ impl AgentDriver for Steering {
                                     yield TurnEvent::UserSteer { text };
                                     yield TurnEvent::TextDelta { text: "\n\n".into(), block: None };
                                     yield TurnEvent::TextDelta { text: "second".into(), block: None };
+                                }
+                            }
+                            _ = this.deliver_ahead.notified() => {
+                                // 実際の claude は、この前に承認の要求を流している。保留される本文だけでは起動の
+                                // 確認 (preflight) が終わらないので、そのまま通るイベントを 1 つ流す。
+                                yield TurnEvent::Warning { message: "waiting".into() };
+                                for (ack, text) in this.held.lock().unwrap().drain(..) {
+                                    receiver.deliver_ahead(&ack, &text, text.clone());
                                 }
                             }
                             _ = this.finish.notified() => break,
@@ -1563,11 +1579,143 @@ async fn withdrawing_checks_csrf_the_turn_its_owner_and_the_steer() {
             lease,
             |_, _| Box::pin(futures_util::stream::pending()),
         );
-        assert_eq!(t.withdraw(&theirs, &id).await.0, 404);
+        // `steer_id` が無いときの 404 とは本文が違う (所有者の絞り込みで止まったことを見る)。
+        let (status, body) = t.withdraw(&theirs, &id).await;
+        assert_eq!((status, &body["detail"]), (404, &json!("turn not found")));
         t.world.state.turns.cancel(&theirs.turn_id);
         assert_eq!(t.listed().await.len(), 1, "nothing was withdrawn");
         assert_eq!(t.withdraw(&turn, &id).await.0, 200);
         t.finish(&turn).await;
+    })
+    .await;
+}
+
+/// DELETE の接続が切れ、CLI が取り下げを確かめないまま終わった文は、失わないよう保留で積む。
+#[tokio::test]
+async fn an_abandoned_withdrawal_without_confirmation_holds_the_text() {
+    each(async |t| {
+        t.hold_steers(OnWithdraw::Silent);
+        for (n, why) in [
+            SteerFailure::TurnEnded,
+            SteerFailure::Rejected,
+            SteerFailure::NeverStarted,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let turn = t.running(&format!("steer {n}")).await;
+            let base = t.world.state.work.count();
+            let id = t
+                .steered_id(&turn, "do not lose me", &format!("r{n}"))
+                .await;
+            t.driver
+                .withdraws
+                .store(0, std::sync::atomic::Ordering::SeqCst);
+            tokio::select! {
+                reply = t.withdraw(&turn, &id) => panic!("answered: {reply:?}"),
+                () = t.withdraw_seen() => {}
+            }
+            t.driver.undeliver_held(why);
+            t.settled(base).await;
+            let snapshot = t.world.snapshot().await;
+            assert_eq!(snapshot.items.len(), 1, "{why:?}");
+            assert_eq!(
+                Steered::hold_reason(&snapshot).as_deref(),
+                Some("steer_unconfirmed"),
+                "{why:?}"
+            );
+            assert_eq!(code(&t.withdraw(&turn, &id).await), (409, "requeued"));
+            t.finish(&turn).await;
+            t.world.call("DELETE", &t.world.url(""), None).await;
+        }
+    })
+    .await;
+}
+
+/// `unconfirmed` を返した後の DELETE が切断し、その後で取り下がっても、保留で積む。
+#[tokio::test]
+async fn an_abandoned_retry_after_unconfirmed_holds_the_text() {
+    each(async |t| {
+        t.short_withdraw_wait();
+        t.hold_steers(OnWithdraw::Silent);
+        let turn = t.running("steer a").await;
+        let base = t.world.state.work.count();
+        let id = t.steered_id(&turn, "told once", "r1").await;
+        assert_eq!(code(&t.withdraw(&turn, &id).await), (409, "unconfirmed"));
+        t.world
+            .state
+            .queue
+            .steers
+            .set_withdraw_wait(Duration::from_secs(10));
+        t.driver
+            .withdraws
+            .store(0, std::sync::atomic::Ordering::SeqCst);
+        tokio::select! {
+            reply = t.withdraw(&turn, &id) => panic!("answered: {reply:?}"),
+            () = t.withdraw_seen() => {}
+        }
+        t.driver.undeliver_held(SteerFailure::Withdrawn);
+        t.settled(base).await;
+        let snapshot = t.world.snapshot().await;
+        assert_eq!(snapshot.items.len(), 1);
+        assert_eq!(
+            Steered::hold_reason(&snapshot).as_deref(),
+            Some("steer_unconfirmed")
+        );
+        assert_eq!(code(&t.withdraw(&turn, &id).await), (409, "requeued"));
+        t.finish(&turn).await;
+    })
+    .await;
+}
+
+/// driver が取り下げに対応しないと分かれば、上限を待たずに `unconfirmed`。文は待ちのまま残る。
+#[tokio::test]
+async fn a_refused_cancel_request_answers_unconfirmed_at_once() {
+    each(async |t| {
+        t.hold_steers(OnWithdraw::Refuse);
+        t.world
+            .state
+            .queue
+            .steers
+            .set_withdraw_wait(Duration::from_secs(60));
+        let turn = t.running("steer a").await;
+        let base = t.world.state.work.count();
+        let id = t.steered_id(&turn, "stays put", "r1").await;
+        for _ in 0..2 {
+            let reply = tokio::time::timeout(Duration::from_secs(5), t.withdraw(&turn, &id))
+                .await
+                .expect("answered at once");
+            assert_eq!(code(&reply), (409, "unconfirmed"));
+            assert_eq!(t.listed().await.len(), 1);
+        }
+        assert!(t.world.snapshot().await.items.is_empty());
+        t.driver.deliver.notify_one();
+        t.settled(base).await;
+        t.finish(&turn).await;
+        assert_eq!(t.user_steers(&turn).await, ["stays put"]);
+        assert!(t.world.snapshot().await.items.is_empty());
+    })
+    .await;
+}
+
+/// 渡ったと決まったが driver がまだ流していない文は、停止でも終端の前に 1 回記録する。
+#[tokio::test]
+async fn a_delivered_steer_not_yet_recorded_is_recorded_when_the_turn_is_stopped() {
+    each(async |t| {
+        t.hold_steers(OnWithdraw::Cancel);
+        let turn = t.running("steer a").await;
+        let base = t.world.state.work.count();
+        t.steered_id(&turn, "seen by the model", "r1").await;
+        t.driver.deliver_ahead.notify_one();
+        t.settled(base).await;
+        assert!(t.listed().await.is_empty());
+        assert!(t.world.state.turns.cancel(&turn.turn_id));
+        turn.wait_end().await;
+        t.world.quiet().await;
+        assert_eq!(t.user_steers(&turn).await, ["seen by the model"]);
+        let events = t.events(&turn).await;
+        assert_eq!(events.last().unwrap()["kind"], "error", "{events:?}");
+        assert!(t.world.snapshot().await.items.is_empty());
     })
     .await;
 }
