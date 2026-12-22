@@ -51,7 +51,7 @@
 /* Section headings are small and dim. */
 [data-chat-focus] .chat-project-group:not(:first-child) { margin-top: 12px; }
 [data-chat-focus] .chat-project-pinned + .chat-project-group { margin-top: 0; }
-[data-chat-focus] .chat-project-sessions > .chat-session-item { margin-left: 20px; }
+[data-chat-focus] .chat-project-sessions > .chat-session-item { margin-left: 26px; }
 /* The folder icon is hidden here, so the hint lines up with the name right after the chevron. */
 [data-chat-focus] .chat-project-head { padding: 16px 8px 4px 18px; gap: 2px; }
 [data-chat-focus] .chat-project-title,
@@ -97,7 +97,7 @@
 [data-chat-focus] .chat-session-title { order: 1; font-size: 14px; font-weight: 400; color: var(--fx-2); }
 [data-chat-focus] .chat-session-source { order: 2; border: 0; padding: 0; color: var(--fx-3); font-size: 11px; }
 /* The indent here is the row's left margin: the mark stays in it, so the hover and selection shapes do not change. */
-[data-chat-focus] .chat-project-sessions > .chat-session-item .chat-session-mark { left: -16px; width: 16px; gap: 1px; }
+[data-chat-focus] .chat-project-sessions > .chat-session-item .chat-session-mark { left: -18px; width: 16px; gap: 1px; }
 [data-chat-focus] .chat-session-mark .dot { width: 6px; height: 6px; }
 [data-chat-focus] .chat-session-age {
   order: 4;
@@ -175,7 +175,7 @@
 }
 [data-chat-focus] .chat-msg { max-width: 100%; gap: 8px; }
 [data-chat-focus] .chat-msg--assistant { width: 100%; }
-[data-chat-focus] .chat-msg--user { max-width: 85%; }
+[data-chat-focus] :is(.chat-msg--user, .chat-segment--steer) { max-width: 85%; }
 [data-chat-focus] .chat-msg-text { line-height: 1.7; }
 [data-chat-focus] .chat-msg-meta { padding: 0; gap: 8px; }
 /* The activity toggle reads as dim text beside the alias, not as a button. */
@@ -186,7 +186,7 @@
 [data-chat-focus] .chat-events-toggle:hover:not(:disabled) { background: transparent; color: var(--fx-2); }
 [data-chat-focus] .chat-msg-meta .small, [data-chat-focus] .chat-msg-meta .muted { color: var(--fx-3); }
 [data-chat-focus] .chat-msg--assistant .chat-msg-bubble { padding: 0; border: 0; background: none; border-radius: 0; }
-[data-chat-focus] .chat-msg--user .chat-msg-bubble { padding: 12px 16px; border: 0; border-radius: 14px; background: var(--raised); }
+[data-chat-focus] :is(.chat-msg--user .chat-msg-bubble, .chat-steer-bubble) { padding: 12px 16px; border: 0; border-radius: 14px; background: var(--raised); }
 
 /* Tables and code scroll inside their own box instead of breaking words or widening the page. */
 [data-chat-focus] .md-table th,

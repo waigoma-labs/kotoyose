@@ -106,7 +106,7 @@
   position: absolute;
   top: 0;
   bottom: 0;
-  left: 6px;
+  left: 12px;
   width: 26px;
   display: flex;
   align-items: center;
@@ -284,7 +284,9 @@
 
 /* Reply text stops a little short of the right edge instead of filling the whole width. */
 .chat-segment--text { overflow-wrap: anywhere; padding-right: clamp(16px, 6%, 48px); }
-.chat-segment--steer { overflow-wrap: anywhere; }
+/* What the user sent mid-turn: on their side and in their colours, so it does not read as the agent's words. */
+.chat-segment--steer { align-self: flex-end; max-width: min(86ch, 94%); margin-block: 4px; }
+.chat-steer-label { margin-bottom: 4px; text-align: right; }
 
 /* Two or more Thinking / tool rows in a row, folded into one quiet line ("Thought, ran 9 commands"). */
 .chat-steps { font-size: 12px; }
@@ -374,6 +376,15 @@
 
 .chat-msg-bubble:empty { display: none; }
 
+.chat-steer-bubble {
+  width: fit-content;
+  margin-left: auto;
+  padding: 10px 14px;
+  border: 1px solid;
+  border-radius: 10px;
+  overflow-wrap: anywhere;
+}
+.chat-steer-bubble,
 .chat-msg--user .chat-msg-bubble {
   background: rgba(88, 166, 255, 0.14);
   border-color: rgba(88, 166, 255, 0.3);
@@ -1757,10 +1768,10 @@ details.chat-tool-row > .chat-tool-summary:hover {
 /* The gap separates the projects, so the last row needs no rule of its own. */
 .chat-project-sessions > .chat-session-item:last-child { border-bottom: 0; }
 /* Rows sit under their project's name so the nesting reads at a glance. */
-.chat-project-sessions > .chat-session-item { padding-left: 32px; }
-.chat-project-sessions > .chat-session-item[aria-current="true"] { padding-left: 30px; }
+.chat-project-sessions > .chat-session-item { padding-left: 38px; }
+.chat-project-sessions > .chat-session-item[aria-current="true"] { padding-left: 36px; }
 /* The open row's left line shifts its content box by 2px; the mark stays in line with the others. */
-.chat-project-sessions > .chat-session-item[aria-current="true"] .chat-session-mark { left: 4px; }
+.chat-project-sessions > .chat-session-item[aria-current="true"] .chat-session-mark { left: 10px; }
 /* Dragging a project: the original dims, a line marks where it lands. */
 .chat-project-group[data-dragging] { opacity: 0.45; }
 .chat-sidebar-list[data-project-dragging] { cursor: grabbing; user-select: none; -webkit-user-select: none; }
@@ -2029,7 +2040,7 @@ details.chat-tool-row > .chat-tool-summary:hover {
 /* "Show more": a dim text row after the last conversation, the same in both views. */
 .chat-sidebar-more-row { padding: 4px 8px 8px; }
 /* A project's own Show more: a quiet text row in line with its chats. */
-.chat-project-more { display: block; width: 100%; padding: 4px 12px 6px 32px; border: 0; border-radius: 6px; background: transparent; color: var(--text-3); font: inherit; font-size: 12px; text-align: left; cursor: pointer; }
+.chat-project-more { display: block; width: 100%; padding: 4px 12px 6px 38px; border: 0; border-radius: 6px; background: transparent; color: var(--text-3); font: inherit; font-size: 12px; text-align: left; cursor: pointer; }
 .chat-project-more:hover { background: var(--fx-hover); color: var(--text-2); }
 .chat-sidebar-more {
   width: 100%;

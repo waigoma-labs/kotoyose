@@ -220,9 +220,9 @@ test("a sidebar row's mark sits in the indent, out of the flow, so titles line u
   assert.match(rule(chat, ".chat-session-mark"), /position: absolute;/);
   assert.match(rule(chat, ".chat-session-item"), /position: relative;/);
   // The open row's 2px accent border must not shift the mark against its neighbours.
-  assert.match(rule(chat, '.chat-project-sessions > .chat-session-item[aria-current="true"] .chat-session-mark'), /left: 4px;/);
+  assert.match(rule(chat, '.chat-project-sessions > .chat-session-item[aria-current="true"] .chat-session-mark'), /left: 10px;/);
   // Focus view: the same mark, in the row's own margin. No second dot at the end of the row.
-  assert.match(rule(focus, "[data-chat-focus] .chat-project-sessions > .chat-session-item .chat-session-mark"), /left: -16px;/);
+  assert.match(rule(focus, "[data-chat-focus] .chat-project-sessions > .chat-session-item .chat-session-mark"), /left: -18px;/);
   assert.doesNotMatch(focus, /\.chat-session-head > \.dot/);
   assert.doesNotMatch(chat + focus, /chat-session-status|chat-session-agents/);
 });

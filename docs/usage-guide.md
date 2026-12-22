@@ -577,7 +577,7 @@ Console Chat は `POST /admin/chat/completions` に `X-Kotoyose-Detach: 1` を�
 実行中の会話で文を送ると、Console はまず、動いている turn に文を直接渡します。turn は止まらず、次の区切り (道具の実行のあとなど) で agent が読みます。送信ボタンと **Enter** はキューと同じ 1 つで、どちらで扱ったかは画面に出ます。
 
 - **対応する driver**: Claude と Codex です。Claude は入力の stream を開いたまま `priority: "next"` で渡します (動作を確かめた CLI は 2.1.353 です。受け付けた印を返さない CLI では、渡ったか分からない扱いになります。下の「渡ったか確認できなかったとき」を見てください)。Codex は app-server の `turn/steer` で渡します。Cursor・Grok・Antigravity (ACP)、OpenAI 互換 (`openai` driver)、Child で動く turn、委譲した子の turn は途中では受けられないので、キューに積みます。設定は要りません。
-- **渡ったときの表示**: 入力欄の上に `Steered — applies after the current step` の見出しと、送った文の行が出ます。agent に届くと行は消え、その turn の中に `You (mid-turn):` の行として文が並びます。
+- **渡ったときの表示**: 入力欄の上に `Steered — applies after the current step` の見出しと、送った文の行が出ます。agent に届くと行は消え、その turn の中に、`You (mid-turn)` と書いた右寄せの吹き出しで文が並びます。
 - **取り消しと編集**: Claude では、届く前の行に `Edit` と `Remove` が出ます。`Remove` は文を取り下げ、`Edit` は取り下げた文を入力欄へ戻します (直して送り直します)。承認や質問の返事を待っている間も使えます。押した時点ですでに届いていたときは `Already sent to the agent, so it can no longer be changed.` と出て、取り消せません。取り下げたか確認できなかったときは `Could not confirm the removal. It may still reach the agent.` と出ます。Codex は送った時点で届くので、どちらのボタンも出ません。
 - **届く時期**: Claude は、承認や質問の返事を待っている間にも書けますが、agent が読むのは承認と今の道具のあとです。
 - **キューに回る場合**: 次のときは、同じ送信でキューに積みます。画面には Queued の一覧として出ます。
