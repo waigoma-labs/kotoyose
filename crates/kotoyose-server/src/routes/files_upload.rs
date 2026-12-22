@@ -204,6 +204,7 @@ pub async fn complete(
     let work = state.work.enter().map_err(|draining| draining.http())?;
     detached(async move {
         let _work = work;
+        let _starting = state.files.starting(&id);
         let (sha256, file_state, first) = state
             .files
             .complete(&state.sessions, ADMIN_OWNER, &id)
@@ -224,10 +225,11 @@ pub async fn status(
     State(state): State<Arc<AppState>>,
     Path(id): Path<String>,
 ) -> Result<Json<Value>, UploadError> {
-    let (file, received) = state
+    let (mut file, received) = state
         .files
         .status(&state.sessions, ADMIN_OWNER, &id)
         .await?;
+    state.files.fail_orphan(&state.sessions, &mut file).await;
     Ok(Json(json!({
         "id": file.id,
         "name": file.name,

@@ -21,6 +21,10 @@ pub enum TurnOrigin {
         count: usize,
         /// ファイルを持つ項目のすべてに、学習されうる接続へ渡す同意があるか。
         files_consent: bool,
+        /// Child の turn で使う同意 (最後の項目)。作業フォルダが無くても、place が同じなら残る。
+        child_consent: bool,
+        /// Child の turn で、ファイルを持つ項目のすべてに同意があるか。
+        child_files_consent: bool,
     },
     /// 作成済み worktree から始め、Child 上の場合は実パスを検証したマシンも保持する。
     DelegatedWorktree {

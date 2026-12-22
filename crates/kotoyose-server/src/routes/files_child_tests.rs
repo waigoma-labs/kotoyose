@@ -4,6 +4,7 @@ use crate::{
     ADMIN_OWNER, AdminAuthConfig, build_router,
     child_hub::ChildHelloInfo,
     files::{FileInbox, FileLimits},
+    routes::chat_turn::{DelegatedFrom, TurnOrigin, TurnStart, start_turn},
     state::AppState,
 };
 use axum::{Router, body::Body, http::Request};
@@ -21,11 +22,13 @@ const YAML: &str = "
 version: 2
 connections:
   remote: {driver: claude, provider: p-remote, on: 'child:desk', auth: {kind: subscription}}
+  shared: {driver: claude, provider: p-shared, on: 'child:desk', data_policy: training_allowed, auth: {kind: api_key, env: PATH}}
 places:
   host: {on: host}
   desk: {on: 'child:desk'}
 aliases:
   away: {connection: remote, model: m, place: 'child:desk'}
+  trained: {connection: shared, model: m, place: 'child:desk'}
 ";
 
 const BOTH: &[&str] = &[wire::FEATURE, wire::REMOVE_FEATURE];
@@ -116,22 +119,27 @@ impl Desk {
         }
     }
 
+    /// 次の frame。終えた turn の stream を手放すときの `cancel` は読み飛ばす。
+    async fn receive(&mut self) -> Frame {
+        loop {
+            let frame = self.frames.recv().await.expect("the channel");
+            if frame.kind != "cancel" {
+                return frame;
+            }
+        }
+    }
+
     async fn next(&mut self, kind: &str) -> Frame {
-        let frame = tokio::time::timeout(Duration::from_secs(10), self.frames.recv())
+        let frame = tokio::time::timeout(Duration::from_secs(10), self.receive())
             .await
-            .expect("a frame")
-            .expect("the channel");
+            .expect("a frame");
         assert_eq!(frame.kind, kind, "{}", frame.payload);
         frame
     }
 
     async fn quiet(&mut self) {
-        let frame = tokio::time::timeout(Duration::from_millis(300), self.frames.recv()).await;
-        assert!(
-            frame.is_err(),
-            "unexpected {:?}",
-            frame.map(|f| f.map(|f| f.kind))
-        );
+        let frame = tokio::time::timeout(Duration::from_millis(300), self.receive()).await;
+        assert!(frame.is_err(), "unexpected {:?}", frame.map(|f| f.kind));
     }
 
     async fn reply(&self, to: &Frame, kind: &str, payload: Value) {
@@ -355,20 +363,6 @@ async fn a_file_is_sent_one_chunk_at_a_time_and_the_host_copy_is_removed() {
         .call("POST", &format!("/admin/files/{id}/deliver"))
         .await;
     assert_eq!((status, &body["state"]), (202, &json!("ready")));
-    let turn = json!({"model": "away", "stream": false, "files": [id],
-        "messages": [{"role": "user", "content": "look"}]});
-    let (status, body) = world
-        .send(
-            "POST",
-            "/admin/chat/completions",
-            Body::from(turn.to_string()),
-        )
-        .await;
-    assert_eq!(status, 422, "{body}");
-    assert!(
-        body.to_string().contains("cannot be used on a Child yet"),
-        "{body}"
-    );
     // 送り終えた後の `complete` は、もう一度は送らない (送ると Child の分まで消えうる)。
     let (status, body) = world
         .call("POST", &format!("/admin/files/{id}/complete"))
@@ -529,7 +523,7 @@ async fn a_delivery_cut_by_a_restart_is_failed_and_can_be_retried() {
 
     let body = world.status(&started.id).await;
     assert_eq!(body["state"], "failed");
-    assert_eq!(body["delivery"]["failure"]["reason"], "restarted");
+    assert_eq!(body["delivery"]["failure"]["reason"], "interrupted");
     let deliver = format!("/admin/files/{}/deliver", started.id);
     let mut desk = Desk::connect(&world, BOTH);
     let (status, _) = world.call("POST", &deliver).await;
@@ -538,4 +532,462 @@ async fn a_delivery_cut_by_a_restart_is_failed_and_can_be_retried() {
     desk.accept(&put).await;
     world.wait_state(&started.id, "ready").await;
     world.host_copy_gone(&started.id).await;
+}
+
+impl World {
+    /// 送り終えて `ready` になったファイルを 1 つ置く。
+    async fn delivered(&self, desk: &mut Desk) -> String {
+        let id = self.upload(b"payload".to_vec()).await;
+        let put = desk.next(wire::PUT).await;
+        desk.accept(&put).await;
+        self.wait_state(&id, "ready").await;
+        id
+    }
+
+    /// 管理画面の送信を別の task で始める。Child が応答するまで終わらない。
+    fn chat(&self, key: &str, body: Value) -> tokio::task::JoinHandle<(u16, String)> {
+        let mut turn = json!({"stream": false, "messages": [{"role": "user", "content": "look"}]});
+        for (name, value) in body.as_object().unwrap() {
+            turn[name] = value.clone();
+        }
+        let request = Request::builder()
+            .method("POST")
+            .uri("http://localhost/admin/chat/completions")
+            .header("host", "localhost")
+            .header("origin", "http://localhost")
+            .header("x-kotoyose-admin", "1")
+            .header("x-conversation-key", key)
+            .header("content-type", "application/json")
+            .body(Body::from(turn.to_string()))
+            .unwrap();
+        let (app, state, key) = (self.app.clone(), self.state.clone(), key.to_owned());
+        tokio::spawn(async move {
+            let response = app.oneshot(request).await.unwrap();
+            let status = response.status().as_u16();
+            let bytes = response.into_body().collect().await.unwrap().to_bytes();
+            until_free(&state, &key).await;
+            (status, String::from_utf8_lossy(&bytes).into_owned())
+        })
+    }
+
+    /// Child が受けた turn を返して終わらせ、送信の要求を返す。
+    async fn answered(&self, desk: &mut Desk, key: &str, body: Value) -> Value {
+        let run = self.chat(key, body);
+        let turn = desk.next("turn").await;
+        desk.reply(&turn, "done", json!({})).await;
+        let (status, body) = run.await.unwrap();
+        assert_eq!(status, 200, "{body}");
+        turn.payload
+    }
+
+    /// Child へ届く前に断られる送信の文。
+    async fn refused(&self, desk: &mut Desk, key: &str, body: Value) -> String {
+        let (status, body) = self.chat(key, body).await.unwrap();
+        assert_eq!(status, 422, "{body}");
+        desk.quiet().await;
+        body
+    }
+
+    async fn has_files(&self, key: &str) -> bool {
+        let (status, body) = self.call("GET", &format!("/admin/sessions/{key}")).await;
+        assert_eq!(status, 200, "{body}");
+        body["has_files"].as_bool().expect("has_files")
+    }
+
+    async fn start(&self, key: &str, model: &str, origin: TurnOrigin, extra: Value) {
+        let mut body = json!({"model": model, "stream": true,
+            "messages": [{"role": "user", "content": "work"}]});
+        for (name, value) in extra.as_object().unwrap() {
+            body[name] = value.clone();
+        }
+        start_turn(
+            self.state.clone(),
+            TurnStart {
+                policy: None,
+                owner: ADMIN_OWNER.into(),
+                conversation_key: key.into(),
+                body: serde_json::from_value(body).unwrap(),
+                approvals: false,
+                origin,
+                default_timeout_seconds: None,
+            },
+        )
+        .await
+        .unwrap();
+    }
+}
+
+async fn until_free(state: &AppState, key: &str) {
+    for _ in 0..1000 {
+        if !state.turns.is_reserved(ADMIN_OWNER, key) {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    panic!("the turn of {key} does not end");
+}
+
+fn key() -> String {
+    format!("child-turn-{}", uuid::Uuid::new_v4())
+}
+
+fn ids(value: &Value) -> Vec<String> {
+    let mut ids: Vec<String> = serde_json::from_value(value.clone()).unwrap_or_default();
+    ids.sort();
+    ids
+}
+
+fn sorted(ids: &[&String]) -> Vec<String> {
+    let mut ids: Vec<String> = ids.iter().map(|id| (*id).clone()).collect();
+    ids.sort();
+    ids
+}
+
+#[tokio::test]
+async fn a_child_turn_names_its_files_and_the_earlier_ones_on_that_child() {
+    let world = world(FileLimits::default()).await;
+    let mut desk = Desk::connect(&world, BOTH);
+    let (first, second) = (
+        world.delivered(&mut desk).await,
+        world.delivered(&mut desk).await,
+    );
+    let conversation = key();
+    let turn = world
+        .answered(
+            &mut desk,
+            &conversation,
+            json!({"model": "away", "files": [first]}),
+        )
+        .await;
+    assert_eq!(turn["files"], json!([first]));
+    assert_eq!(turn.get("earlier_files"), None);
+    let text = turn["prompt"].to_string();
+    assert!(text.contains(&child_path(&first)), "{text}");
+    assert!(world.has_files(&conversation).await);
+
+    let turn = world
+        .answered(
+            &mut desk,
+            &conversation,
+            json!({"model": "away", "files": [second]}),
+        )
+        .await;
+    assert_eq!(turn["files"], json!([second]));
+    assert_eq!(turn["earlier_files"], json!([first]));
+    let turn = world
+        .answered(&mut desk, &conversation, json!({"model": "away"}))
+        .await;
+    assert_eq!(turn.get("files"), None);
+    assert_eq!(ids(&turn["earlier_files"]), sorted(&[&first, &second]));
+
+    // 別の Child にあるファイルは、この Child の turn には載せない。
+    let elsewhere = world
+        .state
+        .files
+        .begin(&world.state.sessions, ADMIN_OWNER, "a.zip", 0, "child:lap")
+        .await
+        .unwrap()
+        .id;
+    let sessions = &world.state.sessions;
+    world
+        .state
+        .files
+        .complete(sessions, ADMIN_OWNER, &elsewhere)
+        .await
+        .unwrap();
+    assert!(
+        sessions
+            .file_delivered(&elsewhere, "/lap/a.zip", chrono::Utc::now())
+            .await
+            .unwrap()
+    );
+    let parent = key();
+    for id in [&first, &elsewhere] {
+        sessions
+            .link_file(&parent, id, chrono::Utc::now())
+            .await
+            .unwrap();
+    }
+    sessions
+        .record_received(kotoyose_storage::InteractionRecord {
+            conversation_key: Some(parent.clone()),
+            api_key_name: Some(ADMIN_OWNER.into()),
+            model: "away".into(),
+            metadata: json!({"attached_files": [{"id": first}, {"id": elsewhere}]}),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    // 委譲の子は、同じ機械の親のファイルだけ。学習されうる接続の子には渡さない。
+    for (model, expected) in [("away", Some(json!([first]))), ("trained", None)] {
+        let child = key();
+        let origin = TurnOrigin::Delegated(DelegatedFrom {
+            parent_conversation_key: parent.clone(),
+            parent_turn_id: "turn".into(),
+            parent_alias: "away".into(),
+            task_id: "task".into(),
+            mode: "delegate",
+            scope: "conversation",
+            advice: None,
+        });
+        world.start(&child, model, origin, json!({})).await;
+        let turn = desk.next("turn").await;
+        assert_eq!(
+            turn.payload.get("earlier_files").cloned(),
+            expected,
+            "{model}"
+        );
+        desk.reply(&turn, "done", json!({})).await;
+        until_free(&world.state, &child).await;
+    }
+}
+
+#[tokio::test]
+async fn a_training_connection_needs_consent_while_the_child_holds_files() {
+    let world = world(FileLimits::default()).await;
+    let mut desk = Desk::connect(&world, BOTH);
+    let file = world.delivered(&mut desk).await;
+    let conversation = key();
+    let consent = json!({"allow_training_workspace": true});
+    let detail = world
+        .refused(
+            &mut desk,
+            &conversation,
+            json!({"model": "trained", "files": [file]}),
+        )
+        .await;
+    assert!(
+        detail.contains("working folder") || detail.contains("folder"),
+        "{detail}"
+    );
+    let turn = world
+        .answered(
+            &mut desk,
+            &conversation,
+            json!({"model": "trained", "files": [file], "selection": consent}),
+        )
+        .await;
+    assert_eq!(turn["files"], json!([file]));
+    // Child の同意は、ファイルを渡してよいかだけに使う。
+    assert!(turn.get("cwd").is_none_or(Value::is_null), "{turn}");
+
+    let detail = world
+        .refused(&mut desk, &conversation, json!({"model": "trained"}))
+        .await;
+    assert!(detail.contains("files on this Child"), "{detail}");
+    let turn = world
+        .answered(
+            &mut desk,
+            &conversation,
+            json!({"model": "trained", "selection": consent}),
+        )
+        .await;
+    assert_eq!(turn["earlier_files"], json!([file]));
+    // 分岐先は本文と結び付きを写すので、同じく同意が要る (Child には何も届かない)。
+    let (status, body) = world
+        .chat(
+            &key(),
+            json!({"model": "trained", "rewind": {"source_session": conversation}}),
+        )
+        .await
+        .unwrap();
+    assert!(body.contains("files on this Child"), "{status} {body}");
+    desk.quiet().await;
+    // ファイルの無い会話は、今までどおり同意なしで使える。
+    let turn = world
+        .answered(&mut desk, &key(), json!({"model": "trained"}))
+        .await;
+    assert_eq!(turn.get("earlier_files"), None);
+}
+
+#[tokio::test]
+async fn an_old_child_gets_no_file_ids() {
+    let world = world(FileLimits::default()).await;
+    let mut desk = Desk::connect(&world, BOTH);
+    let file = world.delivered(&mut desk).await;
+    let conversation = key();
+    world
+        .answered(
+            &mut desk,
+            &conversation,
+            json!({"model": "away", "files": [file]}),
+        )
+        .await;
+    let mut old = Desk::connect(&world, &[]);
+    let detail = world
+        .refused(
+            &mut old,
+            &conversation,
+            json!({"model": "away", "files": [file]}),
+        )
+        .await;
+    assert!(detail.contains("Update the Child app"), "{detail}");
+    let turn = world
+        .answered(&mut old, &conversation, json!({"model": "away"}))
+        .await;
+    assert_eq!(turn.get("earlier_files"), None);
+    // 受け取りを切った Child も、持っているファイルは見せる。
+    let mut closed = Desk::connect(&world, &[wire::REMOVE_FEATURE]);
+    let turn = world
+        .answered(&mut closed, &conversation, json!({"model": "away"}))
+        .await;
+    assert_eq!(turn["earlier_files"], json!([file]));
+}
+
+const LOST: &str = "An attached file is no longer on this computer. Attach it again.";
+
+#[tokio::test]
+async fn a_file_the_child_lost_asks_to_attach_it_again() {
+    let world = world(FileLimits::default()).await;
+    let mut desk = Desk::connect(&world, BOTH);
+    let file = world.delivered(&mut desk).await;
+    let conversation = key();
+    let run = world.chat(&conversation, json!({"model": "away", "files": [file]}));
+    let turn = desk.next("turn").await;
+    desk.reply(&turn, "error", json!({"message": LOST})).await;
+    let (status, body) = run.await.unwrap();
+    assert!(status >= 400 || body.contains("error"), "{status} {body}");
+    assert!(
+        body.contains("desk no longer has an attached file. Attach it again."),
+        "{status} {body}"
+    );
+    let row = world.status(&file).await;
+    assert_eq!(row["state"], "failed");
+    assert_eq!(row["delivery"]["failure"]["reason"], "gone");
+    assert!(!world.has_files(&conversation).await);
+    let detail = world
+        .refused(
+            &mut desk,
+            &conversation,
+            json!({"model": "away", "files": [file]}),
+        )
+        .await;
+    assert!(detail.contains("no longer available"), "{detail}");
+    let (status, body) = world
+        .call("POST", &format!("/admin/files/{file}/deliver"))
+        .await;
+    assert_eq!(status, 409, "{body}");
+}
+
+#[tokio::test]
+async fn a_queued_child_file_keeps_its_consent_without_a_folder_and_a_loss_holds_the_queue() {
+    let world = world(FileLimits::default()).await;
+    let mut desk = Desk::connect(&world, BOTH);
+    let file = world.delivered(&mut desk).await;
+    let conversation = key();
+    let consent = json!({"allow_training_workspace": true});
+    world
+        .start(
+            &conversation,
+            "trained",
+            TurnOrigin::Direct,
+            json!({"selection": consent}),
+        )
+        .await;
+    let running = desk.next("turn").await;
+    let path = format!("/admin/chat/queue/{conversation}");
+    let settings = json!({"model": "trained", "approvals": false, "selection": consent});
+    let item = json!({"content": "", "settings": settings, "files": [file]});
+    let (status, body) = world
+        .send("POST", &path, Body::from(item.to_string()))
+        .await;
+    assert_eq!(status, 201, "{body}");
+    desk.reply(&running, "done", json!({})).await;
+
+    let queued = desk.next("turn").await;
+    assert_eq!(queued.payload["files"], json!([file]));
+    let item = json!({"content": "next", "settings": settings});
+    let (status, body) = world
+        .send("POST", &path, Body::from(item.to_string()))
+        .await;
+    assert_eq!(status, 201, "{body}");
+    desk.reply(&queued, "error", json!({"message": LOST})).await;
+    until_free(&world.state, &conversation).await;
+    for _ in 0..500 {
+        let (_, body) = world.call("GET", &path).await;
+        if !body["held"].is_null() {
+            assert_eq!(body["items"].as_array().unwrap().len(), 1, "{body}");
+            desk.quiet().await;
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("the queue is not held");
+}
+
+#[tokio::test]
+async fn a_restart_stops_a_transfer_between_chunks() {
+    let world = world(FileLimits::default()).await;
+    let mut desk = Desk::connect(&world, BOTH);
+    for update_waiting in [false, true] {
+        let id = world.upload(vec![1; wire::CHUNK_BYTES + 1]).await;
+        let put = desk.next(wire::PUT).await;
+        if update_waiting {
+            world.state.work.set_update_waiting(true);
+        } else {
+            world.state.work.drain(true);
+        }
+        desk.accept(&put).await;
+        desk.removed(&id).await;
+        let body = world.wait_state(&id, "failed").await;
+        assert_eq!(body["delivery"]["failure"]["reason"], "restarting");
+        // 再起動を待たせない。
+        for _ in 0..500 {
+            if world.state.work.count() == 0 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert_eq!(world.state.work.count(), 0);
+        assert!(world.inbox.join(&id).join("a.zip").exists());
+        world.state.work.drain(false);
+        world.state.work.set_update_waiting(false);
+        let (status, _) = world
+            .call("POST", &format!("/admin/files/{id}/deliver"))
+            .await;
+        assert_eq!(status, 202);
+        for _ in 0..2 {
+            let put = desk.next(wire::PUT).await;
+            desk.accept(&put).await;
+        }
+        world.wait_state(&id, "ready").await;
+    }
+}
+
+#[tokio::test]
+async fn a_delivering_row_without_a_task_is_failed_and_can_be_sent_again() {
+    let world = world(FileLimits::default()).await;
+    let mut desk = Desk::connect(&world, BOTH);
+    let sessions = &world.state.sessions;
+    let abandoned = async || {
+        let id = world
+            .state
+            .files
+            .begin(sessions, ADMIN_OWNER, "a.zip", 0, "child:desk")
+            .await
+            .unwrap()
+            .id;
+        world
+            .state
+            .files
+            .complete(sessions, ADMIN_OWNER, &id)
+            .await
+            .unwrap();
+        id
+    };
+    let seen = abandoned().await;
+    let body = world.status(&seen).await;
+    assert_eq!(body["state"], "failed");
+    assert_eq!(body["delivery"]["failure"]["reason"], "interrupted");
+    // 画面が読む前に送り直しを求めても同じ。
+    let resent = abandoned().await;
+    for id in [&seen, &resent] {
+        let (status, body) = world
+            .call("POST", &format!("/admin/files/{id}/deliver"))
+            .await;
+        assert_eq!((status, &body["state"]), (202, &json!("delivering")));
+        let put = desk.next(wire::PUT).await;
+        desk.accept(&put).await;
+        world.wait_state(id, "ready").await;
+    }
 }

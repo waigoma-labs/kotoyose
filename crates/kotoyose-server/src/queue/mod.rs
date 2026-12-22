@@ -346,6 +346,13 @@ async fn start_for(
             merge::parse_settings(&item.settings)
                 .is_ok_and(|item| consented(&current_settings(&item, &saved)))
         });
+    let child_consent = child_consented(&last, &saved);
+    let child_files_consent = items
+        .iter()
+        .filter(|item| !files::ids(&item.settings).is_empty())
+        .all(|item| {
+            merge::parse_settings(&item.settings).is_ok_and(|item| child_consented(&item, &saved))
+        });
     let content = serde_json::to_value(&content).map_err(|_| "content")?;
     // 本文のブロックは積んだときに入れてある。id は送る時点の確かめ直しに使う。
     let mut attached: Vec<String> = Vec::new();
@@ -364,6 +371,8 @@ async fn start_for(
         origin: TurnOrigin::Queued {
             count: items.len(),
             files_consent,
+            child_consent,
+            child_files_consent,
         },
         default_timeout_seconds: None,
     })
@@ -375,6 +384,20 @@ fn consented(settings: &TurnSettings) -> bool {
         .selection
         .as_ref()
         .is_some_and(|selection| selection["allow_training_workspace"] == true)
+}
+
+/// Child の turn で、積んだときのファイルの同意が今も使えるか。Child では同意がファイルを渡してよいかだけに
+/// 使われるので、作業フォルダが無くても落とさない。place (alias の形では alias が決める) と、フォルダを送って
+/// いればフォルダが、今の保存値と同じことは Host と同じく求める。
+fn child_consented(item: &TurnSettings, saved: &SessionSettings) -> bool {
+    item.selection
+        .as_ref()
+        .and_then(|value| serde_json::from_value::<TurnSelection>(value.clone()).ok())
+        .is_some_and(|selection| {
+            selection.allow_training_workspace
+                && (selection.model.is_none() || selection.place == saved.place)
+        })
+        && (item.cwd.is_none() || item.cwd == saved.cwd)
 }
 
 /// まとめた本文を送る要求。

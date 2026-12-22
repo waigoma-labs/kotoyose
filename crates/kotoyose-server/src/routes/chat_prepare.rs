@@ -42,6 +42,8 @@ pub(super) struct PreparedCandidate {
     pub child_mcp_refs: Option<Vec<String>>,
     /// Host が中継する MCP と、その turn の `kyh_` トークン。トークンの結び付けは配送のときに行う。
     pub host_mcps: Option<kotoyose_protocol::delegation_relay::TurnHostMcps>,
+    /// Child の place の turn で、agent に見せる受け取りファイル。
+    pub turn_files: kotoyose_protocol::file_transfer::TurnFiles,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -457,21 +459,45 @@ pub(super) async fn prepare_candidate(
         Input::Resume(session) => (None, Some(session), Vec::new(), RewindHistory::None),
         Input::History(rows) => (None, None, rows, RewindHistory::Included),
     };
-    // 添付のフォルダは、読んでよい接続にだけ見せる (pool・combo の候補ごと)。Fork・Carry の結び付きは
-    // 直前の `rewind::prepare` が写している。Child の場所へはまだ送れない。
-    let consent = super::chat_files::consent(&execution.origin, body);
-    let file_dirs = if policy.is_none() && !on_child && files_allowed(connection, consent).is_ok() {
-        super::chat_files::shown(
+    // 添付は、読んでよい接続にだけ見せる (pool・combo の候補ごと)。Fork・Carry の結び付きは直前の
+    // `rewind::prepare` が写している。Host にはフォルダ、Child には id を渡す。
+    let consent = super::chat_files::consent(&execution.origin, body, on_child);
+    let allowed = policy.is_none() && files_allowed(connection, consent).is_ok();
+    let mut file_dirs = Default::default();
+    let mut turn_files = Default::default();
+    if let Placement::Child(child) = &alias.place {
+        if policy.is_none() {
+            super::chat_files::check_history(
+                state,
+                owner,
+                child,
+                [connection],
+                consent,
+                &[conversation],
+            )
+            .await?;
+        }
+        if allowed {
+            turn_files = super::chat_files::shown_on_child(
+                state,
+                owner,
+                conversation,
+                &execution.origin,
+                &execution.files,
+                child,
+            )
+            .await?;
+        }
+    } else if allowed {
+        file_dirs = super::chat_files::shown(
             state,
             owner,
             conversation,
             &execution.origin,
             &execution.files,
         )
-        .await?
-    } else {
-        Default::default()
-    };
+        .await?;
+    }
     let sandbox =
         (cfg!(target_os = "linux") && isolated && !on_child && connection.driver != Driver::Openai)
             .then(|| {
@@ -628,6 +654,7 @@ pub(super) async fn prepare_candidate(
     };
     Ok(PreparedCandidate {
         request: req,
+        turn_files,
         rewind_history,
         approval_timeout_seconds: approval_timeout,
         context,
