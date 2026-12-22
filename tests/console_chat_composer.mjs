@@ -1007,7 +1007,7 @@ composerTest("fork preview preserves edits to the next draft", async () => {
   await attach("next.txt");
   resolvePreview({ handoff_summary: "Context" });
   const savedModels = [];
-  globalThis.sessionStorage = { setItem: (_key, name) => savedModels.push(name) };
+  globalThis.sessionStorage = { setItem: (key, name) => { if (key === "kotoyose.chat.model") savedModels.push(name); } };
   try {
     await sending;
     assert.deepEqual(savedModels, ["codex/fast"]);

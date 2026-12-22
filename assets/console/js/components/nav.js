@@ -48,7 +48,7 @@ function countOf(item, config, counts) {
 /** The sidebar as a node. `counts.attention` is filled in by the dashboard once it has loaded. */
 export function renderSidebar({
   current, config, counts, host = null, session = null, onSignOut = null,
-  sections = [], section = "general", consoleHash = "#/dashboard",
+  sections = [], section = "general", consoleHash = "#/dashboard", chatHash = "#/chat",
 }) {
   const inSettings = current === "settings";
   const navigation = inSettings ? [{ label: "Host", items: sections }] : NAV_GROUPS;
@@ -59,7 +59,7 @@ export function renderSidebar({
       return el("li", {},
         el("a", {
           class: "nav-link",
-          href: inSettings ? `#/settings/${item.key}` : `#/${item.key}`,
+          href: inSettings ? `#/settings/${item.key}` : item.key === "chat" ? chatHash : `#/${item.key}`,
           "aria-current": item.key === (inSettings ? section : current) ? "page" : null,
           "data-nav": item.key,
         }, item.label, value === null || value === undefined
