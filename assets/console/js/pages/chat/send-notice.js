@@ -2,13 +2,16 @@ import { el } from "../../core/dom.js";
 import { CONSENT_LABEL } from "./selection/workspace-model.js";
 import { HANDOFF_CONSENT_LABEL } from "./helpers.js";
 
+export const FILES_CONSENT_LABEL = "Allow the attached files for a model that may train on your data";
+
 /**
  * The strip peeking out above the composer box: the two consents for a model that may train on the data (this
  * conversation, this folder) on one line, and the folder note. Hidden when it has nothing to show. (The fork notice
  * stays in the conversation's banner.)
  *
  * Each source pushes its own part (`setHandoff`, `setFolder`, `setReason`); the strip only draws what it was given.
- * @returns {{ node: HTMLElement, setHandoff: Function, setFolder: Function, setFiles: Function, setReason: Function }}
+ * @returns {{ node: HTMLElement, setHandoff: Function, setFolder: Function, setFiles: Function, setFilesConsent: Function,
+ *   setReason: Function }}
  */
 export function mountSendNotice() {
   const node = el("div", { class: "chat-send-notice", hidden: true, "aria-live": "polite" });
@@ -18,9 +21,12 @@ export function mountSendNotice() {
   const folderBox = el("input", { type: "checkbox", "aria-label": CONSENT_LABEL });
   const folderText = el("span", {});
   const folderLabel = el("label", { class: "chat-send-consent", hidden: true }, folderBox, folderText);
+  // Child only: consent to give the attached files (not a folder) to the model.
+  const attachedBox = el("input", { type: "checkbox", "aria-label": FILES_CONSENT_LABEL });
+  const attachedLabel = el("label", { class: "chat-send-consent", hidden: true }, attachedBox, el("span", {}, "attached files"));
   const consentLine = el("div", { class: "chat-send-notice-consent", hidden: true },
     el("span", { class: "chat-send-notice-lead" }, "This model may train on your data. Share with it:"),
-    handoffLabel, folderLabel);
+    handoffLabel, folderLabel, attachedLabel);
   // The strip is the one live region; its lines carry no role of their own.
   const noteLine = el("div", { class: "chat-send-notice-note", hidden: true });
   // Why Send is blocked (an invalid selection). Alone it stays the composer box's own tab; beside other content it joins the strip.
@@ -33,9 +39,11 @@ export function mountSendNotice() {
   let folder = null;
   let reason = "";
   let files = "";
+  let attached = null;
 
   handoffBox.addEventListener("change", () => handoff?.onChange?.(handoffBox.checked));
   folderBox.addEventListener("change", () => folder?.onChange?.(folderBox.checked));
+  attachedBox.addEventListener("change", () => attached?.onChange?.(attachedBox.checked));
 
   function render() {
     handoffLabel.hidden = !handoff;
@@ -50,7 +58,9 @@ export function mountSendNotice() {
       folderBox.checked = Boolean(folder.consent);
       folderText.textContent = "share a folder with this model";
     }
-    consentLine.hidden = !handoff && !offered;
+    attachedLabel.hidden = !attached;
+    if (attached) attachedBox.checked = attached.consent;
+    consentLine.hidden = !handoff && !offered && !attached;
 
     // While the folder consent is offered and not given, the chip already says "No folder".
     const note = folder?.note && !(offered && !folder.consent) ? folder.note : "";
@@ -58,7 +68,7 @@ export function mountSendNotice() {
     noteLine.hidden = !note;
 
     filesLine.textContent = files;
-    filesLine.hidden = !(files && offered);
+    filesLine.hidden = !(files && (offered || attached));
 
     node.hidden = consentLine.hidden && noteLine.hidden;
     // The reason alone never opens the strip: the box's tab shows it then.
@@ -73,9 +83,16 @@ export function mountSendNotice() {
       handoff = next;
       render();
     },
-    /** @param {string} text what the folder consent means for the attached files, "" without files */
+    /** @param {string} text what the consent means for the files, "" without files */
     setFiles(text) {
+      if (files === (text || "")) return;
       files = text || "";
+      render();
+    },
+    /** @param {{ consent: boolean, onChange: (checked: boolean) => void }|null} next the Child's consent for files */
+    setFilesConsent(next) {
+      if (attached?.consent === next?.consent && Boolean(attached) === Boolean(next)) return;
+      attached = next;
       render();
     },
     /** @param {string} text the reason Send is blocked, "" for none */

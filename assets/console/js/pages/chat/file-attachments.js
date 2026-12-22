@@ -4,11 +4,12 @@ import { el } from "../../core/dom.js";
 import { formatBytes } from "./attachments.js";
 import { conversationDraftKey, draftsHold, loadDraft, sameSelection, saveDraft } from "./draft-store.js";
 import {
-  CONSENT_FILES_NOTE, fileCard, fileItems, fileRefusal, filesBlockedReason, MAX_FILES_PER_MESSAGE, PHASE, uploadTarget,
+  childName, CONSENT_FILES_NOTE, EARLIER_FILES_NOTE, fileCard, fileItems, fileRefusal, filesBlockedReason, MAX_FILES_PER_MESSAGE, PHASE, uploadTarget,
 } from "./file-attachment-model.js";
 import { createUpload, discardUpload, reattachUpload, retryUpload } from "./file-uploads.js";
 import { effectiveConnection, SELECTION_MODE, workspaceOf } from "./selection/selection-model.js";
 import { HOST, machineOf } from "./selection/folder-model.js";
+import { turnStore } from "./turn-store.js";
 
 /** 今の選択での送り先。モデルや場所がまだ決まらないうちは送り先なし (Retry で取り直す)。 */
 export function currentTarget(chat) {
@@ -24,9 +25,10 @@ export function currentRefusal(chat) {
     ? catalog?.aliases?.find(({ name }) => name === selection.alias)
     : effectiveConnection(selection, catalog);
   const place = catalog?.places?.find(({ name }) => name === selection.place);
+  const onHost = !place || machineOf(place) === HOST;
   return fileRefusal(traits, {
-    onHost: !place || machineOf(place) === HOST,
-    consent: selection.trainingWorkspace === true,
+    onHost,
+    consent: (onHost ? selection.trainingWorkspace : selection.trainingFiles) === true,
     hasFolder: selection.noFolder !== true && Boolean(selection.folder),
   });
 }
@@ -37,10 +39,32 @@ export function filesBlocked(chat) {
   return filesBlockedReason(chat.attachments, { machine: currentTarget(chat).machine, refusal: currentRefusal(chat) });
 }
 
-/** 同意の帯に添える注意書き (ファイルがあり、同意を出せる接続のときだけ)。 */
-export function consentFilesNote(chat) {
-  if (!chat.selection || !chat.attachments.some((item) => item.kind === "file")) return "";
-  return workspaceOf(chat.selection, chat.catalog).consentable ? CONSENT_FILES_NOTE : "";
+/** この会話で前にファイルを送っているか (読み込んである turn で分かる範囲)。 */
+export function conversationHasFiles(chat) {
+  const carries = (files, attachments) => Boolean(files?.length || attachments?.some((item) => item.kind === "file"));
+  const turns = [...(chat.turns ?? []), ...(chat.rewindContext ?? [])];
+  const record = chat.conversationKey ? turnStore.get(chat.conversationKey) : null;
+  // 受け付けられなかった送信 (turn の番号が無い) は数えない。
+  return turns.some((turn) => carries(turn.metadata?.attached_files, turn.id != null ? turn.attachments : null))
+    || Boolean(record?.turnId && carries(record.attachedFiles, record.attachments));
+}
+
+/**
+ * 同意の帯のうちファイルの分。`filesConsent` は Child のファイルだけの同意を出すか (null: 出さない) とその値、
+ * `note` は同意に添える注意書き。
+ * @returns {{ filesConsent: { consent: boolean }|null, note: string }}
+ */
+export function fileConsentNotice(chat) {
+  if (!chat.selection || chat.loadingSelection) return { filesConsent: null, note: "" };
+  const attached = chat.attachments.some((item) => item.kind === "file");
+  const earlier = conversationHasFiles(chat);
+  if (!attached && !earlier) return { filesConsent: null, note: "" };
+  const use = workspaceOf(chat.selection, chat.catalog);
+  const notes = [use.consentable && attached ? CONSENT_FILES_NOTE : "", earlier ? EARLIER_FILES_NOTE : ""];
+  return {
+    filesConsent: use.filesConsentable ? { consent: chat.selection.trainingFiles === true } : null,
+    note: use.consentable || use.filesConsentable ? notes.filter(Boolean).join(" ") : "",
+  };
 }
 
 /** 札の下に出す、ファイル全体についての理由 (接続が受け取れない・数が多い)。 */
@@ -157,10 +181,16 @@ export function uploadAnnouncer() {
     while (node.children.length > 5) node.children[0].remove();
   };
   function say(upload, name, card) {
-    const step = upload.state.phase === PHASE.ready ? 2 : (card.progress ?? 0) >= 50 ? 1 : 0;
+    const { phase, machine } = upload.state;
+    const half = (card.progress ?? 0) >= 50 ? 1 : 0;
+    const step = phase === PHASE.ready ? 4 : phase === PHASE.delivering ? 2 + half : half;
     const before = said.get(upload);
+    const child = childName(machine) ?? "the other machine";
     if (card.reason && card.reason !== before?.reason) line(`${name}: ${card.reason}`);
-    if (before && step > before.step) line(step === 2 ? `${name}: upload finished` : `${name}: 50% uploaded`);
+    if (before && step > before.step) {
+      const done = childName(machine) ? `sent to ${child}` : "upload finished";
+      line(`${name}: ${[null, "50% uploaded", `sending to ${child}`, `50% sent to ${child}`, done][step]}`);
+    }
     said.set(upload, { step, reason: card.reason });
   }
   return { node, say };

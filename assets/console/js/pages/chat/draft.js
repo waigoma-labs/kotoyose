@@ -1,3 +1,4 @@
+import { errorLine } from "../../components/states.js";
 import {
   activeDraftKey, clearDraft, conversationDraftKey, isEmptyDraft, loadDraft, sameSelection, saveDraft,
   setActiveDraftKey,
@@ -51,6 +52,7 @@ export function mountDraft(chat) {
     if (!draft) return false;
     if (!chat.attachments.length) chat.attachments = draft.attachments;
     if (!chat.textarea.value) chat.textarea.value = draft.text;
+    if (draft.note) chat.errorArea.replaceChildren(errorLine(draft.note));
     return true;
   };
   // 送信直前の下書き。新規チャットでなければ null。

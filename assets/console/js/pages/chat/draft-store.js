@@ -25,8 +25,10 @@ export function setActiveDraftKey(key) {
   activeKey = key || PLAIN_KEY;
 }
 
-function copyDraft({ text = "", attachments = [], selection = null }) {
+function copyDraft({ text = "", attachments = [], selection = null, note = null }) {
   return {
+    // 送れなかった送信を返した理由 (次に開いたときに 1 度出す)。
+    ...(note ? { note } : {}),
     text,
     attachments: attachments.map((item) => ({ ...item })),
     selection: selection ? structuredClone(selection) : null,

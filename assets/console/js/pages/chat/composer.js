@@ -14,7 +14,7 @@ import { selectionInfo, savePreferredModel } from "./helpers.js";
 import { formatBytes, readAttachments } from "./attachments.js";
 import { draftsHold } from "./draft-store.js";
 import {
-  addFileAttachment, attachmentOwner, consentFilesNote, currentTarget, discardRewindUploads, fileChip, filesBlocked,
+  addFileAttachment, attachmentOwner, currentTarget, fileConsentNotice, discardRewindUploads, fileChip, filesBlocked,
   filesWarnings, uploadAnnouncer,
 } from "./file-attachments.js";
 import { isConfirming, registerComposer } from "./file-send.js";
@@ -43,6 +43,13 @@ function attachmentChip(chat, item, idx) {
     remove);
 }
 
+/** The files' part of the consent strip: it changes with the attachments, the selection and what was sent before. */
+function syncFileConsent(chat) {
+  const { filesConsent, note } = fileConsentNotice(chat);
+  chat.sendNotice.setFilesConsent(filesConsent && { ...filesConsent, onChange: (allowed) => chat.chooseFilesConsent(allowed) });
+  chat.sendNotice.setFiles(note);
+}
+
 /** The attach button, the file input, the attachment list; installs `chat.renderAttachments` and returns `addFiles` for paste / drop. */
 function buildAttachments(chat) {
   const list = el("div", { class: "chat-attachments", hidden: true });
@@ -64,7 +71,7 @@ function buildAttachments(chat) {
   }
   chat.renderAttachments = function() {
     list.hidden = chat.attachments.length === 0;
-    chat.sendNotice.setFiles(consentFilesNote(chat));
+    syncFileConsent(chat);
     fileChips = [];
     if (!chat.attachments.length) {
       list.replaceChildren();
@@ -160,6 +167,7 @@ function buildMessageInput(chat, addFiles) {
   const reasonLine = el("p", { class: "chat-composer-tab", role: "status", hidden: true });
 
   chat.syncSendButton = function() {
+    syncFileConsent(chat);
     for (const action of chat.messagesEl?.querySelectorAll(".chat-rewind-action") ?? []) {
       action.hidden = chat.isStreaming();
     }
@@ -259,8 +267,8 @@ export function mountComposer(chat) {
   // "No folder" and the consent for a model that may train on the data are kept per conversation in this browser.
   chat.folderFlags = folderFlagStore();
   chat.saveFolderFlags = () => {
-    const { noFolder, trainingWorkspace } = chat.selection;
-    if (chat.conversationKey) chat.folderFlags.set(chat.conversationKey, { noFolder, trainingWorkspace });
+    const { noFolder, trainingWorkspace, trainingFiles } = chat.selection;
+    if (chat.conversationKey) chat.folderFlags.set(chat.conversationKey, { noFolder, trainingWorkspace, trainingFiles });
   };
   chat.resetSettingsBaseline = (selection = chat.selection) => { savedSettings = settingsPatch(selection); };
   function applySelection(selection, onlyField = null) {
@@ -270,6 +278,7 @@ export function mountComposer(chat) {
     // conversation resumes on what it ran with. It is compared apart.
     if (!onlyField && selection.alias === chat.selection.alias && selection.connection === chat.selection.connection
       && selection.noFolder === chat.selection.noFolder && selection.trainingWorkspace === chat.selection.trainingWorkspace
+        && selection.trainingFiles === chat.selection.trainingFiles
       && Object.keys(fields).every((key) => fields[key] === current[key])) return;
     const key = chat.conversationKey;
     const baseline = savedSettings ??= current;
@@ -314,6 +323,7 @@ export function mountComposer(chat) {
     pendingSave = save.catch(() => {});
     return save;
   }
+  chat.chooseFilesConsent = (allowed) => applySelection({ ...chat.selection, trainingFiles: allowed });
   chat.moveToProject = (project) => applySelection({ ...chat.selection, project }, "project");
   chat.sendNotice = mountSendNotice();
   chat.queue = mountQueue(chat);

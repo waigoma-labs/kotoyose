@@ -125,6 +125,10 @@ export function applyTurnListItem(record, item) {
     record.queued = item.queued;
     changed = true;
   }
+  if (Array.isArray(item.attached_files) && !record.attachedFiles) {
+    record.attachedFiles = item.attached_files;
+    changed = true;
+  }
   if (Array.isArray(item.wake_notices)) {
     const prevSig = record.wakeNotices ? JSON.stringify(record.wakeNotices) : null;
     const nextSig = JSON.stringify(item.wake_notices);
@@ -261,6 +265,7 @@ function applyKotoyoseEvent(entry, parsed, frameSeq, effects) {
       if (Array.isArray(parsed.wake_notices)) {
         record.wakeNotices = parsed.wake_notices;
       }
+      if (Array.isArray(parsed.attached_files)) record.attachedFiles = parsed.attached_files;
       record.insightsVersion += 1;
       if (entry.cancelRequested && record.turnId) {
         effects.push({ type: "trigger_cancel" });

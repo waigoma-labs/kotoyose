@@ -77,8 +77,7 @@ test("refusal mirrors the server: openai never, training_allowed needs consent a
   assert.equal(fileRefusal(api, { ...host, consent: true, hasFolder: false }), REFUSAL.chooseFolder);
   assert.equal(fileRefusal({ ...api, workspace_consent: false }, { ...host, consent: true }), REFUSAL.consentUnavailable);
   assert.equal(fileRefusal({ uses_workspace: true, data_policy: "unknown" }, host), REFUSAL.consentUnavailable);
-  // A Child's data policy is the Host's to judge, and so is a combo (no traits).
-  assert.equal(fileRefusal(api, { ...host, onHost: false }), null);
+  // A combo (no traits) is the Host's to judge.
   assert.equal(fileRefusal(null, host), null);
 });
 
@@ -153,4 +152,23 @@ test("a returned message goes before what was typed since, without doubling it",
   assert.equal(text("build"), "build");
   assert.equal(text("build\nmore"), "build\nmore");
   assert.equal(text("builder"), "build\n\nbuilder");
+});
+
+test("a Child's consent covers only the files: same table, no folder needed", () => {
+  const api = { uses_workspace: true, data_policy: "training_allowed", workspace_consent: true };
+  const child = { onHost: false, consent: false, hasFolder: false };
+  assert.equal(fileRefusal(api, child), REFUSAL.filesConsentNeeded);
+  assert.equal(fileRefusal(api, { ...child, consent: true }), null);
+  assert.equal(fileRefusal({ ...api, workspace_consent: false }, { ...child, consent: true }), REFUSAL.consentUnavailable);
+  assert.equal(fileRefusal({ ...api, data_policy: "unknown" }, child), REFUSAL.consentUnavailable);
+  assert.equal(fileRefusal({ ...api, data_policy: "no_training" }, child), null);
+  assert.equal(fileRefusal(null, child), null);
+});
+
+test("a delivery names its Child, and a failed one can be retried without the local File", () => {
+  const sending = state([{ type: "delivering", sent: 40 }], { size: 100, machine: "child:win" });
+  assert.equal(fileCard(sending, { machine: "child:win", hasSource: false }).status, "Sending to win… 40%");
+  const failed = uploadEvent(sending, { type: "failed", kind: "deliver", message: "win is offline." });
+  assert.deepEqual(fileCard(failed, { machine: "child:win", hasSource: false }),
+    { status: "Failed", reason: "win is offline.", action: "retry", progress: null });
 });

@@ -42,13 +42,13 @@ export function savedFiles(prompt, attached) {
   const files = (Array.isArray(attached) ? attached : [])
     .filter((file) => typeof file?.id === "string" && UUID.test(file.id) && typeof file.name === "string")
     .map(({ id, name, size, machine }) => ({ id, name, size: Number(size) || 0, machine: machine ?? null }));
-  // Host は本物のブロックを本文の先頭に置くので、id ごとに最初の 1 つだけを外す。
-  const unseen = new Set(files.map(({ id }) => id));
+  // まとめて送ったキューは、同じファイルのブロックを 2 回持つことがあるので、その id のブロックは全部外す。
+  const listed = new Set(files.map(({ id }) => id));
   let removed = false;
   let found = false;
   const rest = text.replace(SAVED_FILE_BLOCK, (block, _name, body) => {
     found = true;
-    if (!unseen.delete(/^id: (.*)$/m.exec(body)?.[1]?.trim())) return block;
+    if (!listed.has(/^id: (.*)$/m.exec(body)?.[1]?.trim())) return block;
     removed = true;
     return "";
   });
