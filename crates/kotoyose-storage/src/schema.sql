@@ -288,6 +288,8 @@ CREATE TABLE IF NOT EXISTS kotoyose.files (
 ALTER TABLE kotoyose.files ADD COLUMN IF NOT EXISTS inbox text NOT NULL DEFAULT '';
 -- Child 宛ての行の、相手の証明書の fingerprint。空の Child 宛ては使わない。
 ALTER TABLE kotoyose.files ADD COLUMN IF NOT EXISTS identity text NOT NULL DEFAULT '';
+-- Child が同じ機械のファイルを直接受け取る行。Host に実体が無いので、合計の上限に数えない。
+ALTER TABLE kotoyose.files ADD COLUMN IF NOT EXISTS direct boolean NOT NULL DEFAULT false;
 -- この DB を使う Host の受け取りフォルダ。置き場の目印 `.inbox-id` がここに無ければ、別の DB の置き場とみなす。
 CREATE TABLE IF NOT EXISTS kotoyose.file_inboxes (
     id text PRIMARY KEY

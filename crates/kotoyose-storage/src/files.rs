@@ -64,8 +64,11 @@ pub struct FileRecord {
     /// Child 宛ての行の、相手の証明書の fingerprint。名前は登録し直すと別の機械になるので、送る・使う・消す
     /// 前に照合する。Host 宛てと、身元を残す前の行は空 (Child 宛ての空の行は使わない)。
     pub identity: String,
-    /// 置き先の機械上の絶対パス。`Ready` になるまで無い。
+    /// 置き先の機械上の絶対パス。`Ready` になるまで無い。直接渡しの行は、Child に確かめを頼んでから
+    /// 受け取られるまで空の文字列 (path の無い `failed` を「失くした」と見分けるため)。
     pub path: Option<String>,
+    /// Child が同じ機械のファイルを直接受け取る行。Host に実体は無く、送り直せない。
+    pub direct: bool,
     pub created_at: DateTime<Utc>,
     pub last_used_at: DateTime<Utc>,
     /// 行を作った Host の受け取りフォルダの id。Child 宛ての行も、受け取った Host のもの。
@@ -76,7 +79,8 @@ impl FileRecord {
     /// Host に実体がある (または受け取る予定で予約している) か。Host の合計の上限に数える。
     /// Child 宛ては、Child が受け取り終えると Host の実体が無くなる。
     pub fn holds_host_copy(&self) -> bool {
-        self.machine == HOST_MACHINE || (self.state != FileState::Ready && !self.is_lost())
+        !self.direct
+            && (self.machine == HOST_MACHINE || (self.state != FileState::Ready && !self.is_lost()))
     }
 
     /// Child が受け取った後で失くした行 (どこにも実体が無く、付け直すしかない)。失敗した送り出しは Host の
@@ -108,6 +112,7 @@ struct Row {
     machine: String,
     identity: String,
     path: Option<String>,
+    direct: bool,
     created_at: DateTime<Utc>,
     last_used_at: DateTime<Utc>,
     inbox: String,
@@ -127,6 +132,7 @@ impl TryFrom<Row> for FileRecord {
             machine: row.machine,
             identity: row.identity,
             path: row.path,
+            direct: row.direct,
             created_at: row.created_at,
             last_used_at: row.last_used_at,
             inbox: row.inbox,
@@ -139,7 +145,7 @@ fn records(rows: Vec<Row>) -> Result<Vec<FileRecord>> {
 }
 
 const COLUMNS: &str = "f.id,f.owner,f.name,f.size,f.sha256,f.state,f.machine,f.path,f.created_at,\
-     f.last_used_at,f.inbox,f.identity";
+     f.last_used_at,f.inbox,f.identity,f.direct";
 
 /// ファイルの表を書き換える間の錠。
 pub(super) async fn lock_files(tx: &mut sqlx::PgConnection) -> Result<()> {
@@ -309,7 +315,8 @@ impl SessionRepository {
             lock_files(&mut tx).await?;
             let used: i64 = sqlx::query_scalar(
                 "SELECT COALESCE(SUM(size), 0)::bigint FROM kotoyose.files
-                 WHERE inbox=$2 AND (machine=$1 OR (state<>'ready' AND NOT (state='failed' AND path IS NULL)))",
+                 WHERE inbox=$2 AND NOT direct
+                   AND (machine=$1 OR (state<>'ready' AND NOT (state='failed' AND path IS NULL)))",
             )
             .bind(HOST_MACHINE)
             .bind(&row.inbox)
@@ -320,8 +327,9 @@ impl SessionRepository {
             }
             sqlx::query(
                 "INSERT INTO kotoyose.files
-                   (id,owner,name,size,sha256,state,machine,path,created_at,last_used_at,inbox,identity)
-                 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)",
+                   (id,owner,name,size,sha256,state,machine,path,created_at,last_used_at,inbox,identity,
+                    direct)
+                 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)",
             )
             .bind(&row.id)
             .bind(&row.owner)
@@ -335,6 +343,7 @@ impl SessionRepository {
             .bind(row.last_used_at)
             .bind(&row.inbox)
             .bind(&row.identity)
+            .bind(row.direct)
             .execute(&mut *tx)
             .await?;
             tx.commit().await?;
@@ -421,6 +430,39 @@ impl SessionRepository {
         };
         row.sha256 = Some(sha256.to_owned());
         row.path = Some(path.to_owned());
+        row.last_used_at = now;
+        Ok(true)
+    }
+
+    /// 受け取り中の直接渡しの行を、画面が数えた sha256 で `Delivering` にする。Child が確かめて受け取るまで
+    /// `Ready` にはならない。受け取り中の直接渡しの行が無ければ `false`。
+    pub async fn adopt_file(&self, id: &str, sha256: &str, now: DateTime<Utc>) -> Result<bool> {
+        reject_nul(sha256)?;
+        if let Some(pool) = self.pool.postgres() {
+            let changed = sqlx::query(
+                "UPDATE kotoyose.files SET state='delivering', sha256=$2, path='', last_used_at=$3
+                 WHERE id=$1 AND state='receiving' AND direct",
+            )
+            .bind(id)
+            .bind(sha256)
+            .bind(now)
+            .execute(pool)
+            .await?
+            .rows_affected();
+            return Ok(changed > 0);
+        }
+        let mut memory = self.memory.lock().map_err(|_| StorageError::Lock)?;
+        let Some(row) = memory
+            .files
+            .rows
+            .get_mut(id)
+            .filter(|row| row.direct && row.state == FileState::Receiving)
+        else {
+            return Ok(false);
+        };
+        row.state = FileState::Delivering;
+        row.sha256 = Some(sha256.to_owned());
+        row.path = Some(String::new());
         row.last_used_at = now;
         Ok(true)
     }

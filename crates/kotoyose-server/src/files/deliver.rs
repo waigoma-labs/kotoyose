@@ -1,4 +1,4 @@
-//! Host の置き場から Child への送り出しと、Child に送ったものの片付け。
+//! Host の置き場から Child への送り出し (直接渡しの行は Child への確かめの依頼) と、Child に送ったものの片付け。
 //!
 //! 送る側の約束は `kotoyose_protocol::file_transfer` の説明のとおり。転送はファイルごとの task で、turn と
 //! mTLS の読み手を止めない。進みと失敗の理由はメモリだけに持つ (再起動で `delivering` は `failed` になる)。
@@ -15,7 +15,7 @@ use crate::{
 use axum::http::StatusCode;
 use base64::Engine as _;
 use chrono::Utc;
-use kotoyose_protocol::file_transfer as wire;
+use kotoyose_protocol::{file_adopt, file_transfer as wire};
 use kotoyose_storage::{FileRecord, FileState, SessionRepository};
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -115,9 +115,9 @@ pub(crate) struct Deliveries {
     starting: Mutex<HashMap<String, usize>>,
     /// Child ごとの同時数。空きを待つ送り出しは `sent` が 0 のまま。
     slots: Mutex<HashMap<String, Arc<Semaphore>>>,
-    /// 試験だけが短くする、chunk の応答を待つ時間。
+    /// 試験だけが短くする、Child の応答を待つ時間。
     #[cfg(test)]
-    chunk_timeout: OnceLock<Duration>,
+    reply_timeout: OnceLock<Duration>,
 }
 
 impl Deliveries {
@@ -143,16 +143,16 @@ impl Deliveries {
                 .is_some_and(|transfer| !transfer.state.lock().unwrap().finished)
     }
 
-    fn hub(&self) -> Option<Arc<ChildHub>> {
+    pub(super) fn hub(&self) -> Option<Arc<ChildHub>> {
         self.links.get().map(|(hub, _)| hub.clone())
     }
 
-    fn chunk_timeout(&self) -> Duration {
+    pub(super) fn reply_timeout(&self, default: Duration) -> Duration {
         #[cfg(test)]
-        if let Some(timeout) = self.chunk_timeout.get() {
+        if let Some(timeout) = self.reply_timeout.get() {
             return *timeout;
         }
-        CHUNK_TIMEOUT
+        default
     }
 
     fn slot(&self, child: &str) -> Arc<Semaphore> {
@@ -248,6 +248,9 @@ struct Job {
     /// 行に残した、送り先の身元。
     identity: String,
     chunk_timeout: Duration,
+    last_timeout: Duration,
+    /// 直接渡しの行。Host の実体を送らず、Child に置かれた分の確かめを頼む。
+    direct: bool,
     transfer: Arc<Transfer>,
 }
 
@@ -302,9 +305,85 @@ impl Job {
             return Err(self.disconnected().into());
         };
         // 受け取りを切った Child には、次の chunk を送らない。
-        match refusal(Some(&current), self.child()) {
-            None => Ok(()),
-            Some(message) => Err(fail("unavailable", message).into()),
+        if let Some(message) = refusal(Some(&current), self.child()) {
+            return Err(fail("unavailable", message).into());
+        }
+        if self.direct && !current.has(file_adopt::FEATURE) {
+            let message = format!("Update the Child app on {} to attach files.", self.child());
+            return Err(fail("unavailable", message).into());
+        }
+        Ok(())
+    }
+
+    /// `link` の接続に要求を 1 件送る。
+    async fn request(
+        &self,
+        link: &ChildLink,
+        kind: &str,
+        payload: Value,
+        timeout: Duration,
+        cancel: &str,
+    ) -> Result<(String, Value), Stopped> {
+        let reply = self
+            .hub
+            .request_control_on(link, kind, payload, timeout, cancel)
+            .await;
+        match reply {
+            Ok(reply) => Ok(reply),
+            Err(error) => {
+                tracing::warn!(child = self.child(), %error, "sending a file to a Child failed");
+                self.check_cancelled()?;
+                Err(match error {
+                    kotoyose_runtime::RuntimeError::Timeout => fail(
+                        "timeout",
+                        format!("{} did not answer in time. Retry.", self.child()),
+                    ),
+                    _ => self.disconnected(),
+                }
+                .into())
+            }
+        }
+    }
+
+    /// 直接渡しのファイルを確かめて受け取らせ、Child の上の path を返す。応答を失っても送り直さない
+    /// (受け取り終えていれば、呼び出し側の `file_remove` が消す)。
+    async fn adopt(&self, link: &ChildLink) -> Result<String, Stopped> {
+        let request = file_adopt::AdoptRequest {
+            id: self.id.clone(),
+            name: self.name.clone(),
+            size: self.size,
+            sha256: self.sha256.clone(),
+        };
+        let mut retries = 0;
+        loop {
+            self.check(link)?;
+            let (kind, payload) = self
+                .request(
+                    link,
+                    file_adopt::ADOPT,
+                    json!(request),
+                    self.last_timeout,
+                    file_adopt::ADOPT_CANCEL,
+                )
+                .await?;
+            if kind == file_adopt::ADOPT_ERROR {
+                let failure = parse::<wire::Failure>(payload, self.child())?;
+                // `unavailable` は Child が処理に入る前の断り。ほかの断りでは受け口も終わっている。
+                if failure.reason == wire::FailureReason::Unavailable && retries < BUSY_RETRIES {
+                    retries += 1;
+                    tokio::time::sleep(BUSY_DELAY).await;
+                    continue;
+                }
+                return Err(refused(failure).into());
+            }
+            if kind != file_adopt::ADOPT_RESULT {
+                return Err(unexpected(self.child()).into());
+            }
+            let result = parse::<file_adopt::AdoptResult>(payload, self.child())?;
+            if result.id != self.id || result.path.is_empty() {
+                return Err(unexpected(self.child()).into());
+            }
+            return Ok(result.path);
         }
     }
 
@@ -355,35 +434,14 @@ impl Job {
                 data: base64::engine::general_purpose::STANDARD.encode(&chunk),
                 last,
             };
-            let reply = self
-                .hub
-                .request_control_on(
-                    link,
-                    wire::PUT,
-                    json!(request),
-                    if last {
-                        LAST_TIMEOUT
-                    } else {
-                        self.chunk_timeout
-                    },
-                    wire::PUT_CANCEL,
-                )
-                .await;
-            let (kind, payload) = match reply {
-                Ok(reply) => reply,
-                Err(error) => {
-                    tracing::warn!(child = self.child(), %error, "sending a file to a Child failed");
-                    self.check_cancelled()?;
-                    return Err(match error {
-                        kotoyose_runtime::RuntimeError::Timeout => fail(
-                            "timeout",
-                            format!("{} did not answer in time. Retry.", self.child()),
-                        ),
-                        _ => self.disconnected(),
-                    }
-                    .into());
-                }
+            let timeout = if last {
+                self.last_timeout
+            } else {
+                self.chunk_timeout
             };
+            let (kind, payload) = self
+                .request(link, wire::PUT, json!(request), timeout, wire::PUT_CANCEL)
+                .await?;
             if kind == wire::PUT_ERROR {
                 let failure = parse::<wire::Failure>(payload, self.child())?;
                 match failure.reason {
@@ -399,14 +457,7 @@ impl Job {
                         remove_over(&self.hub, link, &self.id).await;
                     }
                     wire::FailureReason::OffsetMismatch if !restarted => {}
-                    reason => {
-                        let word = serde_json::to_value(reason).ok();
-                        return Err(fail(
-                            word.as_ref().and_then(Value::as_str).unwrap_or("other"),
-                            failure.message,
-                        )
-                        .into());
-                    }
+                    _ => return Err(refused(failure).into()),
                 }
                 restarted = true;
                 offset = 0;
@@ -442,6 +493,15 @@ fn restarting() -> Failed {
 
 fn parse<T: serde::de::DeserializeOwned>(payload: Value, child: &str) -> Result<T, Failed> {
     serde_json::from_value(payload).map_err(|_| unexpected(child))
+}
+
+/// Child が返した失敗を、画面に出す理由にする。
+fn refused(failure: wire::Failure) -> Failed {
+    let word = serde_json::to_value(failure.reason).ok();
+    fail(
+        word.as_ref().and_then(Value::as_str).unwrap_or("other"),
+        failure.message,
+    )
 }
 
 fn unexpected(child: &str) -> Failed {
@@ -504,7 +564,9 @@ impl FileInbox {
             size: u64::try_from(row.size).unwrap_or(0),
             sha256: row.sha256.clone().unwrap_or_default(),
             identity: row.identity.clone(),
-            chunk_timeout: self.deliveries.chunk_timeout(),
+            chunk_timeout: self.deliveries.reply_timeout(CHUNK_TIMEOUT),
+            last_timeout: self.deliveries.reply_timeout(LAST_TIMEOUT),
+            direct: row.direct,
             transfer,
         };
         let inbox = self.clone();
@@ -555,8 +617,12 @@ impl FileInbox {
     async fn transfer(&self, sessions: &SessionRepository, job: &Job) -> Result<(), Stopped> {
         // 作業に数えて、chunk の途中で再起動が切らないようにする。再起動を待たせるのは次の区切りまで。
         let _work: WorkGuard = job.work.enter().map_err(|_| restarting())?;
-        let slot = self.deliveries.slot(job.child());
-        let _permit = slot.acquire().await.map_err(|_| restarting())?;
+        // 直接渡しは中身を送らない。Child は受け口を作る時点で同時数に数えている。
+        let slot = (!job.direct).then(|| self.deliveries.slot(job.child()));
+        let _permit = match &slot {
+            Some(slot) => Some(slot.acquire().await.map_err(|_| restarting())?),
+            None => None,
+        };
         job.check_cancelled()?;
         job.check_restarting()?;
         // 接続はここで 1 回だけ選び、chunk はすべてこの接続に送る。名前で送り直さない。
@@ -567,18 +633,24 @@ impl FileInbox {
             return Err(replaced(job.child()).into());
         }
         job.check(&link)?;
-        let host = self.host_copy(sessions, &job.id, &job.name, job.size).await;
-        let Some(host) = host else {
-            return Err(fail(
-                "storage",
-                "The Host no longer has this file. Attach it again.",
-            )
-            .into());
+        let path = if job.direct {
+            job.adopt(&link).await?
+        } else {
+            let host = self.host_copy(sessions, &job.id, &job.name, job.size).await;
+            let Some(host) = host else {
+                return Err(fail(
+                    "storage",
+                    "The Host no longer has this file. Attach it again.",
+                )
+                .into());
+            };
+            job.send(&link, &host).await?
         };
-        let path = job.send(&link, &host).await?;
         match sessions.file_delivered(&job.id, &path, Utc::now()).await {
             Ok(true) => {
-                self.drop_host_copy(sessions, &job.id).await;
+                if !job.direct {
+                    self.drop_host_copy(sessions, &job.id).await;
+                }
                 Ok(())
             }
             // 送っている間に行が消えた。
@@ -591,8 +663,8 @@ impl FileInbox {
     }
 
     #[cfg(test)]
-    pub(crate) fn set_chunk_timeout(&self, timeout: Duration) {
-        let _ = self.deliveries.chunk_timeout.set(timeout);
+    pub(crate) fn set_reply_timeout(&self, timeout: Duration) {
+        let _ = self.deliveries.reply_timeout.set(timeout);
     }
 
     /// 送り出しの記録が残っているか (失敗したものは、行を消すか送り直すまで残る)。
@@ -667,6 +739,11 @@ impl FileInbox {
         let conflict = |detail: &str| {
             super::UploadError::App(AppError::new(StatusCode::CONFLICT, detail.to_owned()))
         };
+        if row.direct {
+            return Err(conflict(
+                "The Host has no copy of this file. Attach it again.",
+            ));
+        }
         self.fail_orphan(&sessions, &mut row).await;
         match row.state {
             FileState::Receiving => return Err(conflict("This upload is not finished.")),
@@ -735,9 +812,15 @@ impl FileInbox {
             transfer
                 .and_then(|transfer| transfer.state.lock().unwrap().failure.clone())
                 .unwrap_or_else(|| {
+                    // 直接渡しは Host に実体が無いので、送り直せない。
+                    let next = if row.direct {
+                        "Attach it again."
+                    } else {
+                        "Retry."
+                    };
                     fail(
                         "interrupted",
-                        format!("The transfer to {child} was interrupted. Retry."),
+                        format!("The transfer to {child} was interrupted. {next}"),
                     )
                 })
         });

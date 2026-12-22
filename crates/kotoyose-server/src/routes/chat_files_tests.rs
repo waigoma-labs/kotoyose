@@ -1007,6 +1007,7 @@ fn files_go_in_front_of_the_typed_text_even_with_images() {
             state: FileState::Ready,
             machine: "child:win".into(),
             identity: String::new(),
+            direct: false,
             inbox: "inbox".into(),
             path: None,
             created_at: chrono::Utc::now(),

@@ -4,6 +4,7 @@
 mod child_frame;
 pub mod command;
 pub mod delegation_relay;
+pub mod file_adopt;
 pub mod file_transfer;
 pub mod handoff;
 mod openai;

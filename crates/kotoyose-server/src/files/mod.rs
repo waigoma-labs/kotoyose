@@ -9,9 +9,11 @@
 //! 行と実体だけ。持ち主を確かめられない置き場は、何も消さずに使わない。
 
 mod deliver;
+mod direct;
 mod disk;
 
 pub(crate) use deliver::{child_of, refusal, same_computer};
+pub(crate) use direct::Declared;
 
 use crate::error::AppError;
 use axum::http::StatusCode;
@@ -227,6 +229,8 @@ pub struct FileInbox {
     root: tokio::sync::Mutex<Slot>,
     uploads: Mutex<HashMap<String, Arc<Upload>>>,
     deliveries: deliver::Deliveries,
+    /// `complete` を待っている直接渡しの行と、作った時刻。放置されたものは受け取りと同じ期限で消す。
+    directs: Mutex<HashMap<String, Instant>>,
 }
 
 /// 作った受け取り。
@@ -244,6 +248,7 @@ impl FileInbox {
             root: tokio::sync::Mutex::default(),
             uploads: Mutex::default(),
             deliveries: deliver::Deliveries::default(),
+            directs: Mutex::default(),
         }
     }
 
@@ -324,7 +329,8 @@ impl FileInbox {
 
     /// 前の実行の受け取り中と、期限切れ・行の無い実体を消す。受け取り中の行を消せなければ `false`。
     async fn clean(&self, sessions: &SessionRepository, root: &Arc<Root>) -> bool {
-        let keep: Vec<String> = self.uploads.lock().unwrap().keys().cloned().collect();
+        let mut keep: Vec<String> = self.uploads.lock().unwrap().keys().cloned().collect();
+        keep.extend(self.directs.lock().unwrap().keys().cloned());
         // 前の実行の送り出しは続けられない。Host の実体は残っているので、Retry で送り直せる。
         if let Err(error) = sessions
             .fail_delivering_files(root.id(), &self.deliveries.active())
@@ -334,7 +340,8 @@ impl FileInbox {
             return false;
         }
         match sessions.remove_receiving_files(root.id(), &keep).await {
-            Ok(rows) => remove_from(root, &rows).await,
+            // 直接渡しの分は、Child の受け口も消す。
+            Ok(rows) => self.remove_rows(root, &rows).await,
             Err(error) => {
                 tracing::warn!(%error, "removing unfinished uploads failed");
                 return false;
@@ -426,15 +433,7 @@ impl FileInbox {
             .sum())
     }
 
-    /// 受け取りを始める。`name` は正規化して使う。
-    pub(crate) async fn begin(
-        &self,
-        sessions: &SessionRepository,
-        owner: &str,
-        name: &str,
-        size: u64,
-        (machine, identity): (&str, &str),
-    ) -> Result<Started, UploadError> {
+    fn check_size(&self, size: u64) -> Result<(), UploadError> {
         if size > self.limits.max_file_bytes {
             return Err(failed(
                 StatusCode::PAYLOAD_TOO_LARGE,
@@ -444,6 +443,19 @@ impl FileInbox {
                 ),
             ));
         }
+        Ok(())
+    }
+
+    /// 受け取りを始める。`name` は正規化して使う。
+    pub(crate) async fn begin(
+        &self,
+        sessions: &SessionRepository,
+        owner: &str,
+        name: &str,
+        size: u64,
+        (machine, identity): (&str, &str),
+    ) -> Result<Started, UploadError> {
+        self.check_size(size)?;
         let root = self.root(sessions).await?;
         let mut max_total = self.limits.max_total_bytes;
         if !sessions.is_persistent() {
@@ -486,6 +498,7 @@ impl FileInbox {
             state: FileState::Receiving,
             machine: machine.into(),
             identity: identity.into(),
+            direct: false,
             inbox: root.id().to_owned(),
             path: None,
             created_at: now,
@@ -576,6 +589,10 @@ impl FileInbox {
         id: &str,
     ) -> Result<UploadError, UploadError> {
         Ok(match self.row(sessions, owner, id).await? {
+            Some(row) if row.direct => failed(
+                StatusCode::CONFLICT,
+                "This file is passed to the Child directly and takes no content here.",
+            ),
             Some(row) if row.state != FileState::Receiving => UploadError::Position {
                 detail: "This upload is already complete.",
                 received: u64::try_from(row.size).unwrap_or(0),
@@ -697,6 +714,8 @@ impl FileInbox {
         let row = self.row(sessions, owner, id).await?.ok_or_else(not_found)?;
         let received = match (row.state, received) {
             (FileState::Receiving, Some(received)) => received,
+            // 直接渡しは Host が何も受け取らない。
+            (FileState::Receiving, None) if row.direct => 0,
             // 途中経過を失った受け取りは、続けられない。
             (FileState::Receiving, None) => return Err(gone()),
             _ => u64::try_from(row.size).unwrap_or(0),
@@ -768,6 +787,12 @@ impl FileInbox {
             .filter(|row| row.inbox == root.id())
             .cloned()
             .collect();
+        {
+            let mut directs = self.directs.lock().unwrap();
+            for row in &own {
+                directs.remove(&row.id);
+            }
+        }
         self.deliveries.discard(&own);
         remove_from(root, &own).await;
     }
@@ -812,6 +837,11 @@ impl FileInbox {
             uploads.retain(|_, upload| upload.idle_for() < self.limits.unlinked);
             uploads.keys().cloned().collect()
         };
+        {
+            let mut directs = self.directs.lock().unwrap();
+            directs.retain(|_, created| created.elapsed() < self.limits.unlinked);
+            receiving.extend(directs.keys().cloned());
+        }
         receiving.extend(self.deliveries.active());
         match sessions
             .expire_files(

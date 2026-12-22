@@ -943,6 +943,10 @@ impl ChildHub {
                     | kotoyose_protocol::file_transfer::PUT_ERROR
                     | kotoyose_protocol::file_transfer::REMOVE_RESULT
                     | kotoyose_protocol::file_transfer::REMOVE_ERROR
+                    | kotoyose_protocol::file_adopt::EXPECT_RESULT
+                    | kotoyose_protocol::file_adopt::EXPECT_ERROR
+                    | kotoyose_protocol::file_adopt::ADOPT_RESULT
+                    | kotoyose_protocol::file_adopt::ADOPT_ERROR
                     | kotoyose_protocol::model_list_kinds::LIST_RESULT
                     | kotoyose_protocol::model_list_kinds::LIST_ERROR
                     | "result"

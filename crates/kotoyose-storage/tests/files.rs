@@ -34,6 +34,7 @@ fn record(id: &str, size: i64, machine: &str, state: FileState, at: DateTime<Utc
         state,
         machine: machine.into(),
         identity: String::new(),
+        direct: false,
         inbox: INBOX.into(),
         path: None,
         created_at: at,
