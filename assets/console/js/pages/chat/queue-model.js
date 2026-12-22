@@ -62,7 +62,9 @@ export function sendAction({ streaming, stopping = false, hasContent, queueBlock
  * 送信ボタンの見た目と無効の判定。`blocked` は通常の送信が (Queue も) できないとき。
  * Stop は常に押せる。入力があるのに積めないときは、title にその理由を出す。
  */
-export function sendButtonFace({ action, blocked = false, forkOnSend = false, hasContent = false, queueBlocked = "" }) {
+export function sendButtonFace({
+  action, blocked = false, forkOnSend = false, hasContent = false, queueBlocked = "", sendBlocked = "",
+}) {
   switch (action) {
     case "stop":
       return {
@@ -75,7 +77,8 @@ export function sendButtonFace({ action, blocked = false, forkOnSend = false, ha
       return { glyph: "↑", label: "Queue", danger: false, disabled: blocked, title: "Queue" };
     default: {
       const label = forkOnSend ? "Fork & send" : "Send";
-      return { glyph: "↑", label, danger: false, disabled: blocked, title: label };
+      const title = sendBlocked ? `${label} (cannot send: ${sendBlocked})` : label;
+      return { glyph: "↑", label, danger: false, disabled: blocked, title };
     }
   }
 }
