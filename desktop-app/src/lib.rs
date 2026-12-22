@@ -6,10 +6,12 @@ pub mod attention;
 pub mod badge;
 pub mod config;
 pub mod console_url;
+pub mod inbox;
 pub mod ipc;
 pub mod launch;
 pub mod local_log;
 pub mod page;
+pub mod place;
 pub mod policy;
 pub mod toast;
 
@@ -19,6 +21,8 @@ pub mod app;
 mod autostart;
 #[cfg(windows)]
 mod instance;
+#[cfg(windows)]
+mod place_windows;
 #[cfg(windows)]
 mod properties;
 #[cfg(windows)]

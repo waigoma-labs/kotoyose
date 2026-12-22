@@ -207,7 +207,8 @@ export const api = {
   putFileContent: (id, offset, bytes, { signal } = {}) =>
     request("PUT", `/admin/files/${enc(id)}/content?offset=${Number(offset)}`, undefined, { binary: bytes, signal }),
   deliverFile: (id) => request("POST", `/admin/files/${enc(id)}/deliver`),
-  completeFile: (id) => request("POST", `/admin/files/${enc(id)}/complete`),
+  /** `copy` (`{size, sha256}`) only for a file the desktop app placed itself. */
+  completeFile: (id, copy) => request("POST", `/admin/files/${enc(id)}/complete`, copy),
   fileStatus: (id) => request("GET", `/admin/files/${enc(id)}`),
   /** Only for a file no message has taken: one that was sent goes with its conversation. */
   deleteFile: (id) => request("DELETE", `/admin/files/${enc(id)}`),

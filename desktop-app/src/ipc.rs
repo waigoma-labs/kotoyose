@@ -12,6 +12,7 @@
 //! {"type":"set_console_url","url":"https://..."}        // 入力画面だけ
 //! {"type":"set_autostart","enabled":true}               // 入力画面だけ
 //! {"type":"open_setup"}                                  // Console から入力画面へ戻る (短いキー)
+//! {"type":"place_file_cancel","id":"<uuid>"}             // ファイルの複写をやめる (`place`)
 //! ```
 //!
 //! `notify` の本文には会話の内容を入れない (Console が汎用の文言を渡す)。トーストに出るのは、種類ごとの固定の文言と
@@ -78,6 +79,10 @@ pub enum Message {
     },
     /// 短いキー (Ctrl+Shift+,) から入力画面を開く。Console が窓の中で押されたキーを知らせる。
     OpenSetup {},
+    /// ファイルの複写をやめる。始める側は文字列でなくオブジェクトのメッセージで届く (`place`)。
+    PlaceFileCancel {
+        id: String,
+    },
 }
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
@@ -141,6 +146,11 @@ pub fn parse(body: &str) -> Result<Message, IpcError> {
                 return Err(IpcError::OutOfRange);
             }
         }
+        Message::PlaceFileCancel { id } => {
+            if !crate::place::is_file_id(id) {
+                return Err(IpcError::OutOfRange);
+            }
+        }
         Message::SetAutostart { .. } | Message::OpenSetup {} => {}
     }
     Ok(message)
@@ -181,7 +191,7 @@ pub fn accepts_origin(mode: &Mode, page_uri: &str) -> bool {
 /// メッセージを受け付けてよいか (送り元の確認も含む)。
 ///
 /// - 入力画面: `set_console_url` と `set_autostart` だけ。
-/// - Console: `attention`、`notify`、`open_setup` だけ。
+/// - Console: `attention`、`notify`、`open_setup`、`place_file_cancel` だけ。
 pub fn authorize(mode: &Mode, page_uri: &str, message: &Message) -> bool {
     accepts_origin(mode, page_uri)
         && matches!(
@@ -191,7 +201,10 @@ pub fn authorize(mode: &Mode, page_uri: &str, message: &Message) -> bool {
                 Message::SetConsoleUrl { .. } | Message::SetAutostart { .. }
             ) | (
                 Mode::Console(_),
-                Message::Attention { .. } | Message::Notify { .. } | Message::OpenSetup {}
+                Message::Attention { .. }
+                    | Message::Notify { .. }
+                    | Message::OpenSetup {}
+                    | Message::PlaceFileCancel { .. }
             )
         )
 }
@@ -391,6 +404,24 @@ mod tests {
         assert!(!authorize(&Mode::Setup, "null", &open));
         assert_eq!(
             parse(r#"{"type":"open_setup","x":1}"#),
+            Err(IpcError::Malformed)
+        );
+    }
+
+    #[test]
+    fn cancelling_a_file_copy_comes_only_from_a_console_page() {
+        let id = "0f8b2c1a-1111-4222-8333-944455556666";
+        let cancel = parse(&format!(r#"{{"type":"place_file_cancel","id":"{id}"}}"#)).unwrap();
+        assert_eq!(cancel, Message::PlaceFileCancel { id: id.into() });
+        assert!(authorize(&console_mode(), PAGE, &cancel));
+        assert!(!authorize(&Mode::Setup, "null", &cancel));
+        assert_eq!(
+            parse(r#"{"type":"place_file_cancel","id":"../x"}"#),
+            Err(IpcError::OutOfRange)
+        );
+        // 始める側は文字列では受けない (パスの文字列を受ける口も無い)。
+        assert_eq!(
+            parse(&format!(r#"{{"type":"place_file","id":"{id}"}}"#)),
             Err(IpcError::Malformed)
         );
     }

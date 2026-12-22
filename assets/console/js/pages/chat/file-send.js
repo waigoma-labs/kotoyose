@@ -6,6 +6,7 @@ import { api } from "../../core/api.js";
 import { errorLine } from "../../components/states.js";
 import { conversationDraftKey, dropFromDrafts, loadDraft, saveDraft } from "./draft-store.js";
 import { fileIds, fileItems, isRefusal, mergeReturned, turnCarries, UNCONFIRMED_TEXT } from "./file-attachment-model.js";
+import { noteHistoryRefusal } from "./file-attachments.js";
 import { verifyUpload } from "./file-uploads.js";
 import { turnStore } from "./turn-store.js";
 import { isLiveTurnStatus } from "./turn-status.js";
@@ -122,6 +123,7 @@ function giveBack(send, { error, status = null, unconfirmed = false }) {
   if (from.source) {
     const chat = showing(key);
     if (chat && !chat.loadingSelection && !chat.isStreaming?.()) {
+      noteHistoryRefusal(chat, error, from.source);
       turnStore.forget(key);
       from.reopen(chat, mergeReturned({ text: chat.textarea.value, attachments: chat.attachments }, content(reason)));
       if (bare) chat.errorArea.replaceChildren(errorLine(reason));
