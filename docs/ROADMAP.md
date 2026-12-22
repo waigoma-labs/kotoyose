@@ -48,9 +48,9 @@
 ブラウザだとタスクバーで分かれず埋もれるので、Console Chat を別ウィンドウで開く。画面は作り直さない。Android は後回し。
 
 - [x] Windows の Child の任意部品として `kotoyose-desktop.exe` を足し、インストーラー (NSIS) のチェックで入れる。画面の要らない機械には入れない。常駐せず、開いたときだけ動く (自動起動は設定)。更新パッケージは 1 種類のまま、入っている exe だけ置き換える。 ✅ 2026-12-22 (feature/v260) ピン留めと自動起動は固定の `KotoyoseDesktop.exe` を指す。インストールと更新は Wine で確認。実機の Windows では未確認。
-- [x] 表示は wry (WebView2)、点滅は `FlashWindowEx`、数字はタスクバーのアイコンに重ねる絵 (`SetOverlayIcon`)、通知は Windows のトースト。Child にある `tray-icon` / `windows-sys` と合わせる。最初に、今の `x86_64-pc-windows-gnu` のクロスビルドで WebView2 が動くかを試作で確かめる。 ✅ 2026-12-22 (feature/v260) クロスビルドは通る。窓の表示、ログインの保持、点滅、重ね絵、トーストは実機の Windows では未確認。
+- [x] 表示は wry (WebView2)、点滅は `FlashWindowEx`、数字はタスクバーのアイコンに重ねる絵 (`SetOverlayIcon`)、通知は Windows のトースト。Child にある `tray-icon` / `windows-sys` と合わせる。最初に、今の `x86_64-pc-windows-gnu` のクロスビルドで WebView2 が動くかを試作で確かめる。 ✅ 2026-12-22 (feature/v260) クロスビルドは通る。窓の表示、ログインの保持、トーストは 2026-12-23 までに実機の Windows で確認。点滅と重ね絵は未確認。
 - [x] Host に注意件数を持たせる: 承認待ち・質問待ち・未読の完了。会話ごとにどこまで見たかを保存し、ブラウザとアプリで既読をそろえる。 ✅ 2026-12-22 (feature/v260)
-- [x] ファイルのドラッグで添付し、同じ機械の Child へ直接渡す (4 の後)。 ✅ 2026-12-22 (feature/v260) 実機の Windows では未確認。
+- [x] ファイルのドラッグで添付し、同じ機械の Child へ直接渡す (4 の後)。 ✅ 2026-12-22 (feature/v260) 直接渡しは 2026-12-23 に実機の Windows で確認。
 
 ## v2.5 — 毎日使う Chat
 
