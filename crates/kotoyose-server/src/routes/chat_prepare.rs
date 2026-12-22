@@ -44,6 +44,8 @@ pub(super) struct PreparedCandidate {
     pub host_mcps: Option<kotoyose_protocol::delegation_relay::TurnHostMcps>,
     /// Child の place の turn で、agent に見せる受け取りファイル。
     pub turn_files: kotoyose_protocol::file_transfer::TurnFiles,
+    /// `turn_files` を照合した Child の身元。載せる id が無ければ `None`。
+    pub turn_identity: Option<String>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -465,6 +467,7 @@ pub(super) async fn prepare_candidate(
     let allowed = policy.is_none() && files_allowed(connection, consent).is_ok();
     let mut file_dirs = Default::default();
     let mut turn_files = Default::default();
+    let mut turn_identity = None;
     if let Placement::Child(child) = &alias.place {
         if policy.is_none() {
             super::chat_files::check_history(
@@ -478,7 +481,7 @@ pub(super) async fn prepare_candidate(
             .await?;
         }
         if allowed {
-            turn_files = super::chat_files::shown_on_child(
+            (turn_files, turn_identity) = super::chat_files::shown_on_child(
                 state,
                 owner,
                 conversation,
@@ -655,6 +658,7 @@ pub(super) async fn prepare_candidate(
     Ok(PreparedCandidate {
         request: req,
         turn_files,
+        turn_identity,
         rewind_history,
         approval_timeout_seconds: approval_timeout,
         context,

@@ -286,6 +286,8 @@ CREATE TABLE IF NOT EXISTS kotoyose.files (
 -- 行を作った Host の受け取りフォルダ (`file_inboxes.id`)。起動時の後片付け・期限・合計は、自分の置き場の行だけを
 -- 対象にする。空はどの置き場のものでもなく、使わず消さない。
 ALTER TABLE kotoyose.files ADD COLUMN IF NOT EXISTS inbox text NOT NULL DEFAULT '';
+-- Child 宛ての行の、相手の証明書の fingerprint。空の Child 宛ては使わない。
+ALTER TABLE kotoyose.files ADD COLUMN IF NOT EXISTS identity text NOT NULL DEFAULT '';
 -- この DB を使う Host の受け取りフォルダ。置き場の目印 `.inbox-id` がここに無ければ、別の DB の置き場とみなす。
 CREATE TABLE IF NOT EXISTS kotoyose.file_inboxes (
     id text PRIMARY KEY

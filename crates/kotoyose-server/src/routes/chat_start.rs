@@ -27,6 +27,7 @@ pub(super) async fn start_candidate(
         child_mcp_refs,
         host_mcps,
         turn_files,
+        turn_identity,
         ..
     } = prepared;
     match &alias.place {
@@ -160,6 +161,8 @@ pub(super) async fn start_candidate(
                     req.approvals.clone(),
                     req.approval,
                     req.turn_reference.clone(),
+                    // ファイルの id は、照合した身元の接続にだけ届ける。
+                    turn_identity.as_deref(),
                 )
                 .await?;
             Ok(super::chat_files::watch_lost(

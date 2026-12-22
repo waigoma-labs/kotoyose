@@ -61,6 +61,9 @@ pub struct FileRecord {
     pub state: FileState,
     /// 置き先の機械。作るときに決まり、変わらない。
     pub machine: String,
+    /// Child 宛ての行の、相手の証明書の fingerprint。名前は登録し直すと別の機械になるので、送る・使う・消す
+    /// 前に照合する。Host 宛てと、身元を残す前の行は空 (Child 宛ての空の行は使わない)。
+    pub identity: String,
     /// 置き先の機械上の絶対パス。`Ready` になるまで無い。
     pub path: Option<String>,
     pub created_at: DateTime<Utc>,
@@ -103,6 +106,7 @@ struct Row {
     sha256: Option<String>,
     state: String,
     machine: String,
+    identity: String,
     path: Option<String>,
     created_at: DateTime<Utc>,
     last_used_at: DateTime<Utc>,
@@ -121,6 +125,7 @@ impl TryFrom<Row> for FileRecord {
             size: row.size,
             sha256: row.sha256,
             machine: row.machine,
+            identity: row.identity,
             path: row.path,
             created_at: row.created_at,
             last_used_at: row.last_used_at,
@@ -134,7 +139,7 @@ fn records(rows: Vec<Row>) -> Result<Vec<FileRecord>> {
 }
 
 const COLUMNS: &str = "f.id,f.owner,f.name,f.size,f.sha256,f.state,f.machine,f.path,f.created_at,\
-     f.last_used_at,f.inbox";
+     f.last_used_at,f.inbox,f.identity";
 
 /// ファイルの表を書き換える間の錠。
 pub(super) async fn lock_files(tx: &mut sqlx::PgConnection) -> Result<()> {
@@ -315,8 +320,8 @@ impl SessionRepository {
             }
             sqlx::query(
                 "INSERT INTO kotoyose.files
-                   (id,owner,name,size,sha256,state,machine,path,created_at,last_used_at,inbox)
-                 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)",
+                   (id,owner,name,size,sha256,state,machine,path,created_at,last_used_at,inbox,identity)
+                 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)",
             )
             .bind(&row.id)
             .bind(&row.owner)
@@ -329,6 +334,7 @@ impl SessionRepository {
             .bind(row.created_at)
             .bind(row.last_used_at)
             .bind(&row.inbox)
+            .bind(&row.identity)
             .execute(&mut *tx)
             .await?;
             tx.commit().await?;

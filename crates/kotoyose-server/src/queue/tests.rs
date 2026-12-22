@@ -1840,7 +1840,7 @@ async fn a_file_removed_before_the_insert_leaves_no_queued_item() {
     });
     let (files, sessions) = (&world.state.files, &world.state.sessions);
     let id = files
-        .begin(sessions, ADMIN_OWNER, "a.zip", 0, "host")
+        .begin(sessions, ADMIN_OWNER, "a.zip", 0, ("host", ""))
         .await
         .unwrap()
         .id;
