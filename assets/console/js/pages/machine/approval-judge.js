@@ -5,13 +5,13 @@
 import { api } from "../../core/api.js";
 import { el } from "../../core/dom.js";
 import { card } from "../../components/card.js";
-import { checkbox, checkRow, field, fieldGroup, textInput } from "../../components/form.js";
+import { checkbox, checkRow, field, textInput } from "../../components/form.js";
 import { errorLine, errorState, loadingState } from "../../components/states.js";
-import { candidateRow, loadModelCatalog } from "./title-generation.js";
+import { candidateRow, candidatesField, countersLine, explainDetails, loadModelCatalog } from "./title-generation.js";
 
 const LABEL = "Let a model approve or deny delegated agents' tool calls before asking me";
+const FLOW = "When a delegated agent needs approval, the selected model may allow or deny the call itself. If it is unsure, the parent agent is asked. Whatever neither settles still comes to you.";
 const EXPLAIN = [
-  "When a delegated agent needs approval, the selected model may allow or deny the call itself. If it is unsure, the parent agent is asked. Whatever neither settles still comes to you.",
   "The tool call, its input and the agent's first request (secrets masked) are sent to the selected model. Models whose connection may use data for training are skipped for agents on connections that do not.",
   "Neither step can allow more than the delegation's limit permits. Subscription connections count against your plan's usage.",
   "Nothing is judged until you add a model, and the parent is not asked while no model is added.",
@@ -101,21 +101,19 @@ function judgeForm(data, { message = "", onSaved, catalog }) {
     }
   };
 
-  const counters = data.counters ?? {};
   return el("form", { class: "card-body form", onsubmit: submit },
-    checkRow(enabled, LABEL),
-    el("div", { class: "form-grid" },
+    el("div", { class: "field-stack" }, checkRow(enabled, LABEL), el("p", { class: "hint" }, FLOW)),
+    candidatesField(rowsBox, addButton),
+    el("div", { class: "form-numbers" },
       field("Judge calls per hour", perHour, {
         hint: el("span", { class: "hint" }, `Allowed ${perHourRange.min} to ${perHourRange.max}.`),
       }),
       field("Parent window (seconds)", parentWindow, {
         hint: el("span", { class: "hint" }, `0 does not ask the parent agent. Otherwise ${windowRange.min} to ${windowRange.max}.`),
-      }),
-      fieldGroup("Models, tried in order", el("div", {}, rowsBox, el("div", { class: "form-actions" }, addButton)), { wide: true })),
-    el("p", { class: "small muted" },
-      `Calls: ${counters.calls ?? 0} · Successes: ${counters.successes ?? 0} · Last error: ${counters.last_error ?? "none"}`),
-    EXPLAIN.map((text) => el("p", { class: "hint" }, text)),
-    el("div", { class: "form-actions" }, status, el("div", { class: "form-actions-end" }, note, save)));
+      })),
+    explainDetails(EXPLAIN),
+    status,
+    el("div", { class: "form-actions" }, countersLine(data.counters), el("div", { class: "form-actions-end" }, note, save)));
 }
 
 /** Card element; it loads its own value so a failure here does not hide the rest of the Machine page. */
