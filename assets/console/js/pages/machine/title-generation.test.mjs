@@ -52,14 +52,16 @@ const perHourOf = (node) => labelled(node, "input", "Titles per hour")[0];
 const optionsOf = (select) => select.all("option");
 
 /** Mounts the card with the given API stand-ins. Call `restore()` in a `finally`. */
-async function mount({ load = async () => settings(), save = async (body) => ({ ...settings(), ...body, status: "ok" }) }) {
+async function mount({ catalog = async () => { throw new Error("no catalog"); }, load = async () => settings(), save = async (body) => ({ ...settings(), ...body, status: "ok" }) }) {
   const { body } = installFakeDom();
-  const original = { load: api.titleGenerationSettings, save: api.saveTitleGenerationSettings };
+  const original = { load: api.titleGenerationSettings, save: api.saveTitleGenerationSettings, catalog: api.componentsCatalog };
   api.titleGenerationSettings = load;
+  api.componentsCatalog = catalog;
   api.saveTitleGenerationSettings = save;
   const restore = () => Object.assign(api, {
     titleGenerationSettings: original.load,
     saveTitleGenerationSettings: original.save,
+    componentsCatalog: original.catalog,
   });
   const { titleGenerationCard } = await card();
   const node = titleGenerationCard();
@@ -164,7 +166,7 @@ test("a row with an empty model is refused, naming the row, without a request", 
     const node = env.node;
     rowModels(node)[1].value = "   ";
     await submit(node);
-    assert.equal(alertOf(node).textContent, "Row 2: enter a model.");
+    assert.equal(alertOf(node).textContent, "Row 2: choose a model.");
     assert.equal(saves, 0);
     assert.equal(buttonOf(node, "Save").disabled, false);
   } finally {
@@ -211,6 +213,21 @@ test("saving sends the whole form and shows the saved state", async () => {
     }]);
     assert.equal(noteOf(node).textContent, "Saved.");
     assert.equal(checkboxOf(node).checked, false);
+  } finally {
+    env.restore();
+  }
+});
+
+test("saving it turned on without a model says that nothing is generated yet", async () => {
+  const env = await mount({ save: async (body) => ({ ...settings(), ...body, status: "ok" }) });
+  try {
+    const node = env.node;
+    checkboxOf(node).checked = true;
+    while (rowModels(node).length) {
+      await node.all("button").find((button) => button.textContent === "Remove").click();
+    }
+    await submit(node);
+    assert.match(noteOf(node).textContent, /no titles are generated yet: add a model/);
   } finally {
     env.restore();
   }
@@ -292,6 +309,85 @@ test("a failed load shows the error with Retry, and Retry loads the form", async
     await flush();
     assert.equal(calls, 2);
     assert.equal(checkboxOf(env.node).checked, true);
+  } finally {
+    env.restore();
+  }
+});
+
+const CATALOG = async () => ({ models: [
+  { model_ref: "claude/claude-haiku-5-5", provider: "claude", model: "claude-haiku-5-5",
+    connections: [{ name: "child-win" }, { name: "claude-local" }], connection_options: ["child-win", "claude-local", "claude-spare"] },
+  { model_ref: "nvidia/small", provider: "nvidia", model: "small", connections: [{ name: "nvidia-key" }], connection_options: ["nvidia-key"] },
+  { model_ref: "codex/fast", provider: "codex", model: "fast", connections: [{ name: "child-win" }], connection_options: ["child-win"] },
+] });
+const CONNECTIONS = [connection("claude-local", true), connection("claude-spare", true), connection("nvidia-key", true), connection("child-win", false, "child")];
+const pickers = (node) => labelled(node, "button", "Choose model");
+const pick = async (node, index, label) => {
+  await pickers(node)[index].click();
+  const menu = document.body.all("div").find((item) => item.className.includes("search-menu--picker"));
+  const choice = menu.all("button").find((item) => item.textContent.includes(label));
+  assert.ok(choice, `${label} is offered`);
+  await choice.click();
+};
+
+test("a model is picked from the catalog, and the connection follows from it", async () => {
+  const bodies = [];
+  const env = await mount({
+    catalog: CATALOG, load: async () => settings({ candidates: [], connections: CONNECTIONS }),
+    save: async (body) => { bodies.push(body); return { ...settings({ connections: CONNECTIONS }), ...body }; },
+  });
+  try {
+    const { node } = env;
+    await buttonOf(node, "Add model").click();
+    assert.match(pickers(node)[0].textContent, /Choose a model/);
+    assert.equal(rowSelects(node)[0].hidden, true, "no connection to choose before a model");
+    await submit(node);
+    assert.equal(alertOf(node).textContent, "Row 1: choose a model.");
+    await pickers(node)[0].click();
+    const menu = document.body.all("div").find((item) => item.className.includes("search-menu--picker"));
+    assert.doesNotMatch(menu.textContent, /fast/, "a model that only an unusable connection runs is not offered");
+    await pickers(node)[0].click();
+    await pick(node, 0, "Haiku 5.5");
+    assert.equal(rowModels(node)[0].hidden, true);
+    assert.equal(rowSelects(node)[0].hidden, false);
+    assert.deepEqual(optionsOf(rowSelects(node)[0]).map((item) => item.textContent), ["claude-local", "claude-spare"]);
+    await submit(node);
+    assert.deepEqual(bodies[0].candidates, [{ connection: "claude-local", model: "claude-haiku-5-5" }]);
+    assert.match(pickers(node)[0].textContent, /Haiku 5\.5/, "still the picked model after saving");
+  } finally {
+    env.restore();
+  }
+});
+
+test("changing to a model of another provider moves the connection with it", async () => {
+  const env = await mount({
+    catalog: CATALOG,
+    load: async () => settings({ connections: CONNECTIONS, candidates: [{ connection: "claude-spare", model: "claude-haiku-5-5" }] }),
+  });
+  try {
+    assert.equal(rowSelects(env.node)[0].value, "claude-spare");
+    await pick(env.node, 0, "small");
+    assert.equal(rowSelects(env.node)[0].value, "nvidia-key");
+    assert.equal(rowModels(env.node)[0].value, "small");
+  } finally {
+    env.restore();
+  }
+});
+
+test("a saved id the catalog does not list stays as typed text, and Other takes any id", async () => {
+  const env = await mount({
+    catalog: CATALOG,
+    load: async () => settings({ connections: CONNECTIONS, candidates: [{ connection: "claude-local", model: "my-model" }] }),
+  });
+  try {
+    assert.match(pickers(env.node)[0].textContent, /Other/);
+    assert.equal(rowModels(env.node)[0].hidden, false);
+    assert.equal(rowModels(env.node)[0].value, "my-model");
+    await pick(env.node, 0, "Haiku 5.5");
+    await pick(env.node, 0, "Other");
+    assert.equal(rowModels(env.node)[0].hidden, false);
+    assert.equal(rowModels(env.node)[0].value, "");
+    assert.equal(optionsOf(rowSelects(env.node)[0]).length, 4, "every connection again");
   } finally {
     env.restore();
   }
