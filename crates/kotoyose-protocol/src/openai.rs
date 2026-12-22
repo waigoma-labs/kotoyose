@@ -213,6 +213,9 @@ pub struct ChatCompletionRequest {
     /// Console が組み合わせを指定する項目。`/v1` では受け付けず、無視される。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub selection: Option<TurnSelection>,
+    /// Console が添付するファイルの id の配列 (`/admin/files`)。`/v1` では無視される。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub files: Option<Value>,
 }
 
 /// Console のターンで選ぶ組み合わせ。model を指定すると place が必要になる。

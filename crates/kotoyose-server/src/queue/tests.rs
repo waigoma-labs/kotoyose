@@ -685,6 +685,7 @@ async fn adding_after_a_failed_turn_ended_holds_it_instead_of_sending() {
             let body = PostBody {
                 content: json!("late"),
                 settings: world.body("")["settings"].clone(),
+                files: Vec::new(),
             };
             let response = add(&world.state, &world.key, body, end).await.unwrap();
             assert_eq!(response.status().as_u16(), 201);
@@ -714,6 +715,7 @@ async fn a_message_for_a_stopped_turn_stays_held_when_a_later_turn_completes_bef
         let body = PostBody {
             content: json!("late"),
             settings: world.body("")["settings"].clone(),
+            files: Vec::new(),
         };
         let response = add(&state, &key, body, end).await.unwrap();
         assert_eq!(response.status().as_u16(), 201);
@@ -824,6 +826,7 @@ async fn adding_after_the_turn_and_its_settle_ended_is_sent_by_the_add_itself() 
         let body = PostBody {
             content: json!("late"),
             settings: world.body("")["settings"].clone(),
+            files: Vec::new(),
         };
         let response = add(&world.state, &world.key, body, end).await.unwrap();
         assert_eq!(response.status().as_u16(), 201);
@@ -1113,6 +1116,7 @@ async fn a_failed_turn_is_held_even_while_another_settle_is_still_open() {
         let body = PostBody {
             content: json!("late"),
             settings: raw_settings(),
+            files: Vec::new(),
         };
         assert_eq!(
             add(&world.state, &world.key, body, end)

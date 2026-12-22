@@ -9,6 +9,7 @@ pub fn execution_environment(
     cwd: Option<&str>,
     surface: Surface,
     read_only_mounts: &[ReadOnlyMount],
+    file_dirs: &[std::path::PathBuf],
 ) -> String {
     let working_directory = match cwd {
         Some(cwd) => {
@@ -39,6 +40,18 @@ pub fn execution_environment(
             .into_iter()
             .map(|mount| format!("- Read-only: {}", mount.target.display())),
     );
+    if !file_dirs.is_empty() {
+        lines.extend(
+            file_dirs
+                .iter()
+                .map(|dir| format!("- Attached files (read-only): {}", dir.display())),
+        );
+        // コマンドの sandbox には作業フォルダしか無いので、agent が迷わないように書く。
+        lines.push(
+            "- Commands started with start_command run in a separate sandbox that cannot see the attached files. Read them with your own tools."
+                .to_owned(),
+        );
+    }
     lines.extend([
         "- Scratch space: /tmp is writable and is discarded when the turn ends.".to_owned(),
         "- Everything else on the host filesystem is not visible, and files written outside the paths above are discarded when the turn ends.".to_owned(),
@@ -98,7 +111,7 @@ mod tests {
             ),
         ] {
             assert_eq!(
-                execution_environment(cwd, surface, mounts),
+                execution_environment(cwd, surface, mounts, &[]),
                 format!("{header}\n{expected}\n{footer}")
             );
         }

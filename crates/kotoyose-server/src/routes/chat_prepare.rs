@@ -14,6 +14,7 @@ use kotoyose_domain::{
     approval::{
         TurnApproval, alias_approval, alias_ceiling, consented_approval, restricted_approval,
     },
+    files_allowed,
     policy::{path_within, validate_cwd},
 };
 use kotoyose_protocol::{ChatMessage, MessageContent};
@@ -270,15 +271,6 @@ pub(super) async fn prepare_candidate(
         )
         .await?
     };
-    let sandbox =
-        (cfg!(target_os = "linux") && isolated && !on_child && connection.driver != Driver::Openai)
-            .then(|| {
-                kotoyose_runtime::sandbox_prompt::execution_environment(
-                    cwd.as_deref(),
-                    surface,
-                    &host_skills.mounts,
-                )
-            });
     let (mut resolved_secret, mut output_secrets) = super::admin_provider_auth::execution_secrets(
         state,
         config,
@@ -465,6 +457,31 @@ pub(super) async fn prepare_candidate(
         Input::Resume(session) => (None, Some(session), Vec::new(), RewindHistory::None),
         Input::History(rows) => (None, None, rows, RewindHistory::Included),
     };
+    // 添付のフォルダは、読んでよい接続にだけ見せる (pool・combo の候補ごと)。Fork・Carry の結び付きは
+    // 直前の `rewind::prepare` が写している。Child の場所へはまだ送れない。
+    let consent = super::chat_files::consent(&execution.origin, body);
+    let file_dirs = if policy.is_none() && !on_child && files_allowed(connection, consent).is_ok() {
+        super::chat_files::shown(
+            state,
+            owner,
+            conversation,
+            &execution.origin,
+            &execution.files,
+        )
+        .await?
+    } else {
+        Default::default()
+    };
+    let sandbox =
+        (cfg!(target_os = "linux") && isolated && !on_child && connection.driver != Driver::Openai)
+            .then(|| {
+                kotoyose_runtime::sandbox_prompt::execution_environment(
+                    cwd.as_deref(),
+                    surface,
+                    &host_skills.mounts,
+                    &file_dirs.dirs,
+                )
+            });
     let context = context_breakdown(
         system.iter().chain(&handoff),
         if on_child {
@@ -592,6 +609,7 @@ pub(super) async fn prepare_candidate(
         approvals,
         isolated,
         read_only_mounts: host_skills.mounts,
+        file_dirs,
         // 子機は対象外 (sink は送れない)。Host の API キー接続だけ、実行するキーに結び付ける。
         rate_limits: (!on_child)
             .then(|| crate::key_usage::key_sink(state, connection, &alias.connection, key))

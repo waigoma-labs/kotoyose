@@ -8,6 +8,7 @@
 //! 予約が取れなければ何も取り出さない。送れなかった分は元の id のまま戻す。
 
 mod api;
+mod files;
 mod merge;
 mod runtime;
 mod steer;
@@ -21,13 +22,16 @@ pub(crate) use steer::post as steer;
 use crate::delegation::TurnSettings;
 use crate::{
     ADMIN_OWNER, AppState,
-    routes::chat_turn::{StartFailure, TurnOrigin, TurnStart, try_start_reserved_turn},
+    routes::{
+        chat_files::FileProblem,
+        chat_turn::{StartFailure, TurnOrigin, TurnStart, try_start_reserved_turn},
+    },
     turns::{LiveTurn, Status},
 };
 use kotoyose_domain::approval::PresetId;
-use kotoyose_protocol::TurnSelection;
+use kotoyose_protocol::{ChatCompletionRequest, TurnSelection};
 use kotoyose_storage::{QueueLimits, QueuedMessage, SessionSettings, TakeOutcome};
-use serde_json::json;
+use serde_json::{Value, json};
 use std::{future::Future, sync::Arc};
 
 /// 1 会話に積める件数。
@@ -240,7 +244,9 @@ async fn flush_now(state: &Arc<AppState>, key: &str, mode: Mode) -> Flush {
         Ok(_) => Flush::Started,
         Err(StartFailure::Http(error)) => {
             tracing::warn!(conversation = %key, status = %error.status, "the queued turn was refused");
-            give_back(state, key, &items, "start").await
+            // 添付が理由なら、何をすればよいか分かる文を返す。
+            let what = FileProblem::message_of(&error.detail).unwrap_or("start");
+            give_back(state, key, &items, what).await
         }
         Err(StartFailure::Busy | StartFailure::NothingToDeliver) => {
             give_back(state, key, &items, "start").await
@@ -301,15 +307,14 @@ async fn start_for(
         .map_err(|_| "storage")?;
     let settings = current_settings(&last, &saved);
     let content = serde_json::to_value(&content).map_err(|_| "content")?;
-    let body = serde_json::from_value(json!({
-        "model": settings.model,
-        "selection": settings.selection,
-        "cwd": settings.cwd,
-        "reasoning_effort": settings.reasoning_effort,
-        "stream": true,
-        "messages": [{"role": "user", "content": content}],
-    }))
-    .map_err(|_| "request")?;
+    // 本文のブロックは積んだときに入れてある。id は送る時点の確かめ直しに使う。
+    let mut attached: Vec<String> = Vec::new();
+    for id in items.iter().flat_map(|item| files::ids(&item.settings)) {
+        if !attached.contains(&id) {
+            attached.push(id);
+        }
+    }
+    let body = send_body(&settings, content, &attached)?;
     Ok(TurnStart {
         policy: None,
         owner: ADMIN_OWNER.into(),
@@ -319,6 +324,24 @@ async fn start_for(
         origin: TurnOrigin::Queued { count: items.len() },
         default_timeout_seconds: None,
     })
+}
+
+/// まとめた本文を送る要求。
+fn send_body(
+    settings: &TurnSettings,
+    content: Value,
+    files: &[String],
+) -> Result<ChatCompletionRequest, &'static str> {
+    serde_json::from_value(json!({
+        "model": settings.model,
+        "selection": settings.selection,
+        "cwd": settings.cwd,
+        "reasoning_effort": settings.reasoning_effort,
+        "stream": true,
+        "messages": [{"role": "user", "content": content}],
+        "files": (!files.is_empty()).then_some(files),
+    }))
+    .map_err(|_| "request")
 }
 
 /// 送る時点の設定。モデルと一緒に決まるものは、最後の 1 件のもの:

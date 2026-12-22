@@ -45,6 +45,7 @@ pub(crate) mod chat_combo;
 mod chat_context;
 mod chat_delegation;
 mod chat_execution;
+pub(crate) mod chat_files;
 mod chat_guard;
 mod chat_headers;
 mod chat_host_mcp;

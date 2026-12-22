@@ -39,6 +39,7 @@ pub(super) fn bare(approval: TurnApproval, approvals: Option<Arc<TurnApprovals>>
         approvals,
         isolated: false,
         read_only_mounts: Vec::new(),
+        file_dirs: Default::default(),
         rate_limits: None,
         claude_tools: None,
         claude_disallowed_tools: Vec::new(),

@@ -60,6 +60,19 @@ impl Root {
         }
     }
 
+    pub(super) fn path(&self) -> &Path {
+        &self.path
+    }
+
+    /// `id` のできあがったファイルの実パス。`name`・`size` のとおりの実ファイルでなければ `None`。
+    pub(super) fn published(&self, id: &str, name: &str, size: u64) -> Option<PathBuf> {
+        let folder = self.path.join(id);
+        let file = folder.join(name);
+        let meta = std::fs::symlink_metadata(&file).ok()?;
+        (is_file_id(id) && is_real_dir(&folder) && meta.is_file() && meta.len() == size)
+            .then_some(file)
+    }
+
     /// 開いた後に置き場が消されたり差し替えられたりしていないか。
     pub(super) fn is_intact(&self) -> bool {
         is_real_dir(&self.path) && std::fs::symlink_metadata(self.path.join(LOCK_FILE)).is_ok()

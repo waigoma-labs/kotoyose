@@ -468,6 +468,8 @@ pub(super) fn resolve_turn_with(
             approvals: None,
             isolated: false,
             read_only_mounts: Vec::new(),
+            // Child はまだファイルを受け取らない。
+            file_dirs: Default::default(),
             rate_limits: None,
             claude_tools: None,
             claude_disallowed_tools: payload["claude_disallowed_tools"]

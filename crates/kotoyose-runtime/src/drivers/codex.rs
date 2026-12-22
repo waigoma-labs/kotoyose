@@ -254,13 +254,16 @@ impl AgentDriver for CodexDriver {
             _ => None,
         };
         let mut cmd = if req.isolated {
-            isolation::isolated_command_with_mounts(
+            isolation::isolated_command_in(
                 &self.binary,
                 &["app-server".into()],
                 req.cwd.as_deref(),
+                None,
                 req.approval.ceiling(),
                 auth_dir,
                 &mounts(&req),
+                None,
+                &req.file_dirs,
             )?
         } else {
             isolation::command(&self.binary, &["app-server".into()], req.cwd.as_deref())

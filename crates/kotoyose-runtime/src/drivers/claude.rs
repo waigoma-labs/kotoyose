@@ -91,6 +91,13 @@ impl ClaudeDriver {
         if let Some(cwd) = project_docs {
             args.extend(["--add-dir".into(), cwd.clone()]);
         }
+        // 添付のフォルダは追加ディレクトリにしないと読めない。
+        for dir in &req.file_dirs.dirs {
+            let dir = dir.to_str().ok_or_else(|| {
+                RuntimeError::ProcessFailed("an attached file folder is not valid UTF-8".into())
+            })?;
+            args.extend(["--add-dir".into(), dir.to_owned()]);
+        }
         if oneshot {
             // `--tools ""` は道具なし。`claude_tools` の `Some(空)` (= 既定の道具) とは別の指定。
             args.extend([
@@ -129,10 +136,11 @@ impl ClaudeDriver {
             .filter(|_| auth_dir.is_none());
         let projects = session_dir.map(crate::session_store::projects_dir);
         let mut cmd = if req.isolated {
-            isolation::isolated_command_with_session(
+            isolation::isolated_command_in(
                 &self.binary,
                 &args,
                 req.cwd.as_deref(),
+                None,
                 req.approval.ceiling(),
                 auth_dir,
                 &mcp.into_iter()
@@ -145,6 +153,7 @@ impl ClaudeDriver {
                     .chain(mounts(req))
                     .collect::<Vec<_>>(),
                 projects.as_deref(),
+                &req.file_dirs,
             )?
         } else {
             isolation::command(&self.binary, &args, req.cwd.as_deref())

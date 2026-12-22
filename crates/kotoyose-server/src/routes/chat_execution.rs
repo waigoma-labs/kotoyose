@@ -170,6 +170,12 @@ pub(super) async fn run(
     let mut candidates = Candidates::new(&mut execution);
     match execution.delivery {
         Delivery::Attached => {
+            super::chat_files::link(
+                &execution.state,
+                &execution.conversation(),
+                &execution.files,
+            )
+            .await?;
             let result = candidates.select(&execution, None).await;
             if result.is_err() {
                 execution.handoff_attempt.cleanup().await;
@@ -315,6 +321,9 @@ async fn admit_reserving(
     } else {
         None
     };
+    // 予約の中で結び付けるので、この会話の削除とは重ならない。断った送信には結び付きを残さないように、
+    // 準備が通ってから結び付け、そのあとで実体を確かめ直す (消えたパスを agent へ渡さない)。
+    super::chat_files::link(&state, &conversation, &execution.files).await?;
     // pool の実行候補はまだ未確定なので、開始フレームには候補固有の見積もりを載せない。
     let context = if candidates.selection == Selection::Alias {
         pending

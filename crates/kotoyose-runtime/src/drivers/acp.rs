@@ -31,6 +31,7 @@ impl AcpDriver {
         isolated: bool,
         surface: kotoyose_domain::Surface,
         mounts: &[(&std::path::Path, &std::path::Path)],
+        file_dirs: &crate::FileDirs,
     ) -> Result<tokio::process::Command, RuntimeError> {
         let binary = self
             .command
@@ -38,13 +39,16 @@ impl AcpDriver {
             .ok_or_else(|| RuntimeError::ProcessFailed("empty ACP command".into()))?;
         let dir = self.auth.as_ref().and_then(isolation::auth_directory);
         let mut cmd = if isolated {
-            isolation::isolated_command_with_mounts(
+            isolation::isolated_command_in(
                 binary,
                 &self.command[1..],
                 cwd,
+                None,
                 surface,
                 dir,
                 mounts,
+                None,
+                file_dirs,
             )?
         } else {
             isolation::command(binary, &self.command[1..], cwd)
@@ -187,6 +191,7 @@ impl AgentDriver for AcpDriver {
             req.isolated,
             req.approval.ceiling(),
             &mounts(&req),
+            &req.file_dirs,
         )?;
         let mut process = JsonProcess::spawn(cmd)?;
         let methods = self.home_auth_methods.clone();

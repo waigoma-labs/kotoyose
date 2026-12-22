@@ -1,4 +1,4 @@
-use crate::RuntimeError;
+use crate::{FileDirs, RuntimeError};
 use std::{
     collections::BTreeMap,
     ffi::OsString,
@@ -147,6 +147,7 @@ pub fn isolated_command_with_session(
         home_dir,
         extra_ro_files,
         session_projects,
+        &FileDirs::default(),
     )
 }
 
@@ -164,6 +165,7 @@ pub fn isolated_command_in(
     home_dir: Option<&str>,
     extra_ro_files: &[(&Path, &Path)],
     session_projects: Option<&Path>,
+    file_dirs: &FileDirs,
 ) -> Result<Command, RuntimeError> {
     #[cfg(not(target_os = "linux"))]
     {
@@ -176,6 +178,7 @@ pub fn isolated_command_in(
             home_dir,
             extra_ro_files,
             session_projects,
+            file_dirs,
         );
         Err(RuntimeError::IsolationError(
             "bwrap isolation is only supported on Linux".into(),
@@ -344,6 +347,15 @@ pub fn isolated_command_in(
                 .arg(projects)
                 .arg(Path::new(SESSION_CONFIG_DIR).join("projects"));
         }
+        // 添付は本文に書いたパスのまま、読み取り専用で見せる。cwd などの書き込み可の bind より後に置く。
+        for dir in &file_dirs.dirs {
+            if !attached_directory(&file_dirs.root, dir) {
+                return Err(RuntimeError::IsolationError(
+                    "invalid attached file folder".into(),
+                ));
+            }
+            cmd.arg("--ro-bind").arg(dir).arg(dir);
+        }
         // ~/.local/bin のランチャーは自身の位置を基準に import する場合がある。
         // ただし途中に symlink のディレクトリを挟むと (例: Codex の
         // `~/.codex/packages/standalone/current/bin/codex`)、sandbox 内では
@@ -400,6 +412,17 @@ fn safe_executable_parent(path: &Path) -> bool {
             || path.file_name().is_some_and(|name| name == "bin");
     }
     true
+}
+
+/// `dir` が `root` 直下の、symlink を挟まない実ディレクトリで、資格情報や Kotoyose の状態を含まないか。
+#[cfg(target_os = "linux")]
+fn attached_directory(root: &Path, dir: &Path) -> bool {
+    dir.is_absolute()
+        && dir.parent() == Some(root)
+        && std::fs::symlink_metadata(dir).is_ok_and(|meta| meta.is_dir())
+        // `..` や途中の symlink があれば、実パスが一致しない。
+        && dir.canonicalize().is_ok_and(|real| real.as_os_str() == dir.as_os_str())
+        && safe_tool_directory(dir)
 }
 
 #[cfg(any(target_os = "linux", test))]
@@ -614,6 +637,7 @@ pub fn shell_command(
                 None,
                 &[],
                 None,
+                &FileDirs::default(),
             )?,
             None => command("/bin/sh", &args, Some(&text(cwd)?)),
         };
