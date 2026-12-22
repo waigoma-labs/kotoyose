@@ -1251,13 +1251,14 @@ async fn the_runner_answers_direct_file_frames() {
             assert!(!folder.exists());
             runner.request(4, wire::REMOVE, json!({"id":A})).await;
 
-            // 書き写しの公開の手前で取り消すと、何も残らない。
+            // 処理の途中で取り消すと、何も残らない。
             runner.request(5, adopt::EXPECT, expect.clone()).await;
             fs::write(folder.join(adopt::INCOMING), "data").unwrap();
             let (release, holder) = hold_disk(&inbox.store);
             assert!(runner.pipe.push(Frame::new(6, adopt::ADOPT, take.clone())));
-            until("the copy waits to be published", || {
-                fs::metadata(inbox.root.join(part_of(A))).is_ok_and(|meta| meta.len() == 4)
+            until("the adopt starts", || {
+                let state = inbox.store.lock();
+                state.expects.get(A).is_some_and(|e| e.is_adopting())
             })
             .await;
             assert!(
@@ -1308,6 +1309,46 @@ async fn an_abandoned_folder_is_deleted_without_another_request() {
             assert_eq!(kind, adopt::EXPECT_RESULT);
             until("the folder is deleted and the task stops", || {
                 entries(&inbox.root).is_empty() && !inbox.store.lock().watching
+            })
+            .await;
+        })
+        .await;
+}
+
+/// C-5: アプリがフォルダの中を握っていて消せなかった受け口は、握るのをやめた後すぐに消し直す。
+#[cfg(windows)]
+#[tokio::test(flavor = "current_thread")]
+async fn a_folder_the_app_held_is_deleted_soon_after_it_lets_go() {
+    use kotoyose_protocol::file_adopt as adopt;
+    use std::os::windows::fs::OpenOptionsExt;
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let workspace = tempfile::tempdir().unwrap();
+            let home = tempfile::tempdir().unwrap();
+            write_policy(home.path(), json!({"workspace_roots":[workspace.path()]}));
+            let inbox = inbox(Limits {
+                reap: Duration::from_millis(5),
+                ..Limits::default()
+            });
+            let mut runner = runner(home.path(), inbox.store.clone()).await;
+            let expect = json!({"id":A, "name":"a.bin", "size":4});
+            let (kind, _) = runner.request(2, adopt::EXPECT, expect).await;
+            assert_eq!(kind, adopt::EXPECT_RESULT);
+            let folder = inbox.root.join(format!("{A}{}", adopt::EXPECT_SUFFIX));
+            fs::write(folder.join(adopt::INCOMING), "data").unwrap();
+            // 共有に削除を含めない。
+            let held = OpenOptions::new()
+                .read(true)
+                .share_mode(0x1 | 0x2)
+                .open(folder.join(adopt::INCOMING))
+                .unwrap();
+            let (kind, _) = runner.request(3, wire::REMOVE, json!({"id":A})).await;
+            assert_eq!(kind, wire::REMOVE_ERROR);
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            assert!(folder.exists());
+            drop(held);
+            until("the folder is deleted and the task stops", || {
+                !folder.exists() && !inbox.store.lock().watching
             })
             .await;
         })

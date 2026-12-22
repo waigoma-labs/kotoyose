@@ -196,13 +196,75 @@ pub fn identity(_: &File) -> Option<String> {
     None
 }
 
+/// Windows の path の字面の種類。
+enum WindowsForm {
+    Local,
+    Device,
+    /// `server`・`share` から先の要素 (小文字)。
+    Unc(Vec<String>),
+}
+
+fn windows_form(path: &str) -> WindowsForm {
+    let path = path.replace('/', "\\");
+    let Some(rest) = path.strip_prefix(r"\\") else {
+        return WindowsForm::Local;
+    };
+    let unc = |rest: &str| {
+        WindowsForm::Unc(
+            rest.split('\\')
+                .filter(|part| !part.is_empty())
+                .map(str::to_lowercase)
+                .collect(),
+        )
+    };
+    if let Some(verbatim) = rest.strip_prefix(r"?\") {
+        // `\\?\C:\…` は手元の drive。canonicalize が返す形。
+        let drive = matches!(verbatim.as_bytes(), [letter, b':'] | [letter, b':', b'\\', ..]
+            if letter.is_ascii_alphabetic());
+        if drive {
+            return WindowsForm::Local;
+        }
+        return match verbatim.get(..4) {
+            Some(prefix) if prefix.eq_ignore_ascii_case(r"UNC\") => unc(&verbatim[4..]),
+            _ => WindowsForm::Device,
+        };
+    }
+    if rest == "." || rest == "?" || rest.starts_with(r".\") {
+        return WindowsForm::Device;
+    }
+    unc(rest)
+}
+
+/// 開く前に断る UNC / device path か。Windows では UNC を開きに行くだけで相手の機械に認証するので、
+/// 触る前に字面で決める。`roots` に UNC があれば、その下は通す。
+fn refused_before_opening<'a>(path: &str, roots: impl IntoIterator<Item = &'a Path>) -> bool {
+    match windows_form(path) {
+        WindowsForm::Local => false,
+        WindowsForm::Device => true,
+        WindowsForm::Unc(parts) => !roots.into_iter().any(|root| {
+            matches!(windows_form(&root.to_string_lossy()), WindowsForm::Unc(root)
+                if root.len() >= 2 && parts.starts_with(&root))
+        }),
+    }
+}
+
 /// `path` の通常ファイルを読み取り専用で開く。実パスが `roots` の内側でなければ開かない。
 pub fn open_file(path: &Path, roots: &[PathBuf]) -> Result<OpenedFile, FileError> {
     check_lexical(path).map_err(|error| match error {
         crate::folders::FolderError::ParentSegment => FileError::ParentSegment,
         _ => FileError::NotAbsolute,
     })?;
-    let roots = canonical_roots(roots);
+    let canonical = canonical_roots(roots);
+    // 割り当てた drive の root は実パスが UNC になるので、設定の形と実パスの両方と比べる。
+    if cfg!(windows)
+        && refused_before_opening(
+            &path.to_string_lossy(),
+            roots.iter().chain(&canonical).map(PathBuf::as_path),
+        )
+    {
+        return Err(FileError::OutsideRoots);
+    }
+    let roots = canonical;
     let actual = path.canonicalize().map_err(|_| FileError::NotFound)?;
     if !inside(&actual, &roots) {
         return Err(FileError::OutsideRoots);
@@ -382,5 +444,51 @@ mod tests {
         // サイズが小さく見えても、max を超える本文があれば切り詰め、文字の途中は落とす。
         let (content, truncated, binary) = file_content(&"あああ".as_bytes()[..5], 4);
         assert_eq!((content.as_str(), truncated, binary), ("あ", true, false));
+    }
+
+    /// C-7: UNC と device path の字面の判定。Windows の規則を、どの OS でも確かめる。
+    #[test]
+    fn remote_and_device_paths_are_told_apart_from_local_ones_by_their_text() {
+        let refused = |path: &str, roots: &[&str]| {
+            refused_before_opening(path, roots.iter().map(|root| Path::new(*root)))
+        };
+        let local = [r"C:\a", "C:/a", r"\\?\C:\a", r"\\?\c:\", "/home/a", r"a\b"];
+        for path in local {
+            assert!(!refused(path, &[]), "{path}");
+        }
+        let remote = [
+            r"\\server\share\a",
+            "//server/share/a",
+            r"\/server/share/a",
+            r"\\?\UNC\server\share\a",
+            r"\\?\unc\server\share\a",
+        ];
+        for path in remote {
+            assert!(refused(path, &[r"C:\work"]), "{path}");
+            // UNC の root の下は、書き方が違っても通す。
+            for root in [r"\\Server\Share", r"\\?\UNC\server\share\"] {
+                assert!(!refused(path, &[r"C:\work", root]), "{path} {root}");
+            }
+            // 別の share、もっと深い root、share の無い root では通さない。
+            for root in [
+                r"\\server\other",
+                r"\\server\share\deeper",
+                r"\\server",
+                r"\\",
+            ] {
+                assert!(refused(path, &[root]), "{path} {root}");
+            }
+        }
+        for path in [
+            r"\\.\C:\a",
+            r"\\.\pipe\x",
+            r"\\.\UNC\server\share\a",
+            r"\\?\GLOBALROOT\Device\x",
+            r"\\?\Volume{0}\a",
+            r"\\?\C:a",
+            "//./C:/a",
+        ] {
+            assert!(refused(path, &[r"\\server\share"]), "{path}");
+        }
     }
 }

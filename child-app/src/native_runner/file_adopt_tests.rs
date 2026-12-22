@@ -439,7 +439,10 @@ fn removing_waits_for_a_copy_in_progress_and_stops_it() {
 
 #[test]
 fn an_unused_folder_expires_but_not_while_it_is_being_written() {
-    let inbox = inbox(Limits::default());
+    let inbox = inbox(Limits {
+        expect_idle: Duration::from_secs(600),
+        ..Limits::default()
+    });
     let now = SystemTime::now();
     let minutes = |m: u64| now + Duration::from_secs(m * 60);
     let reap = |at| {
@@ -481,4 +484,80 @@ fn the_sweep_removes_folders_left_by_an_earlier_run() {
             .sweep(SystemTime::now() + Duration::from_secs(700))
     );
     assert_eq!((inbox.entries().len(), inbox.reserved()), (0, 0));
+}
+
+/// C-1: ページを読み込み直すと Host は気づかないので、使われない受け口は 2 分で返す。
+#[test]
+fn an_unused_folder_gives_its_place_back_after_two_minutes() {
+    let inbox = inbox(Limits::default());
+    let now = SystemTime::now();
+    inbox.expect(A, "a.bin", 1).unwrap();
+    for (after, left) in [(110, 1), (125, 0)] {
+        let _disk = inbox.store.lock_disk();
+        inbox
+            .store
+            .reap_expects(&inbox.root, now + Duration::from_secs(after));
+        assert_eq!(inbox.reserved(), left, "{after}");
+    }
+}
+
+/// C-2: 公開の前に `.part` が別のファイルに差し替わっていたら、出さない (大きさは同じ)。
+#[test]
+fn a_part_swapped_for_another_file_is_not_published() {
+    let inbox = inbox(Limits::default());
+    let root = inbox.store.root(true).unwrap().unwrap();
+    let mut hash = ring::digest::Context::new(&ring::digest::SHA256);
+    hash.update(b"good");
+    let mut transfer = Transfer {
+        part: new_part(&root, A).unwrap(),
+        name: "a.bin".into(),
+        sha256: sha(b"good"),
+        size: 4,
+        received: 4,
+        hash,
+    };
+    transfer.part.file.write_all(b"good").unwrap();
+    fs::rename(&transfer.part.path, root.join("moved-away")).unwrap();
+    fs::write(&transfer.part.path, b"evil").unwrap();
+    assert!(inbox.store.complete(A, transfer, &Arc::default()).is_err());
+    assert!(!root.join(A).exists());
+}
+
+/// C-3: `file_expect` の途中に来た `file_remove` は、後から入る予約も返す。
+#[test]
+fn removing_while_a_folder_is_being_made_leaves_no_reservation() {
+    let inbox = inbox(Limits::default());
+    inbox.expect(B, "a.bin", 1).unwrap();
+    // `file_expect` が `disk` を持っていて、まだ予約を入れていない。
+    let disk = inbox.store.lock_disk();
+    let store = inbox.store.clone();
+    let removing = std::thread::spawn(move || store.remove(A).map_err(|e| e.reason));
+    std::thread::sleep(Duration::from_millis(200));
+    fs::create_dir(inbox.folder(A)).unwrap();
+    let mut expected = inbox.store.lock().expects.remove(B).unwrap();
+    expected.size = 1;
+    inbox.store.lock().expects.insert(A.into(), expected);
+    drop(disk);
+    removing.join().unwrap().unwrap();
+    assert_eq!(inbox.reserved(), 0);
+    assert!(!inbox.folder(A).exists());
+}
+
+/// C-4: `.part` を作るのは `disk` を持つ間だけ (掃除や `file_remove` と入れ違わない)。
+#[test]
+fn the_copy_creates_its_part_only_while_holding_the_disk() {
+    let inbox = inbox(Limits::default());
+    inbox.place(A, b"data");
+    let disk = inbox.store.lock_disk();
+    let store = inbox.store.clone();
+    let adopting = std::thread::spawn(move || {
+        store
+            .adopt_file(&request(A, b"data"), &Arc::default())
+            .map_err(|e| e.reason)
+    });
+    std::thread::sleep(Duration::from_millis(200));
+    let early = inbox.root.join(format!("{A}.part")).exists();
+    drop(disk);
+    adopting.join().unwrap().unwrap();
+    assert!(!early);
 }

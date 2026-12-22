@@ -24,6 +24,11 @@ fn folder_error(id: u32, kind: &'static str, error: &FolderError) -> Result<Fram
 /// 片方が他方の内側にあるときは内側 (狭い方) を許可 root とし、含まれない組は捨てる。
 /// パスの実際の包含判定は runtime の folders が行う。
 pub(super) fn effective_roots(requested: &[String], policy: &Policy) -> Result<Vec<PathBuf>> {
+    intersect_roots(requested, &policy.workspace_roots)
+}
+
+/// [`effective_roots`] の本体。canonicalize で待たされうるので、blocking pool へは policy の root だけを渡す。
+pub(super) fn intersect_roots(requested: &[String], allowed: &[PathBuf]) -> Result<Vec<PathBuf>> {
     let mut roots = Vec::new();
     for raw in requested {
         let path = Path::new(raw);
@@ -31,7 +36,7 @@ pub(super) fn effective_roots(requested: &[String], policy: &Policy) -> Result<V
         let Ok(request_root) = path.canonicalize() else {
             continue;
         };
-        for policy_root in &policy.workspace_roots {
+        for policy_root in allowed {
             let Ok(policy_root) = policy_root.canonicalize() else {
                 continue;
             };

@@ -29,7 +29,7 @@
 //! - `file_expect_cancel` / `file_adopt_cancel`: 進行中の処理をやめる。途中のものは公開しない。
 //! - `file_remove`: `<id>/` と `<id>.expect/` の両方を消す。取り消した直後の `file_adopt` が残っていれば、
 //!   止めてから消す。無くても成功にする。
-//! - 10 分使われない `.expect` は掃除で消す (複写中で更新時刻が進んでいるものは消さない)。
+//! - 2 分使われない `.expect` は掃除で消す (複写中で更新時刻が進んでいるものは消さない)。
 
 use serde::{Deserialize, Serialize};
 

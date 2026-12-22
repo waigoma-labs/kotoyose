@@ -15,7 +15,7 @@
 //! id・名前・大きさ・sha256 は Host の値でも信用せず、ここで確かめる。パスは Child が組み立てる。
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     fs::{self, DirBuilder, File, OpenOptions},
     io::{self, Write},
     path::{Path, PathBuf},
@@ -34,7 +34,7 @@ use kotoyose_protocol::file_transfer::{
     self as wire, Failure, FailureReason, PutRequest, PutResult, RemoveRequest, RemoveResult,
     TurnFiles,
 };
-use kotoyose_runtime::{FileDirs, secure_files::is_link};
+use kotoyose_runtime::{FileDirs, files::identity, secure_files::is_link};
 use serde::Deserialize;
 use serde_json::Value;
 use tokio::{sync::mpsc, task::JoinSet};
@@ -82,7 +82,8 @@ impl Default for Limits {
             reap: Duration::from_secs(30),
             max_scanned: 100_000,
             max_depth: 64,
-            expect_idle: Duration::from_secs(600),
+            // アプリは複写の間 1 秒ごとに更新時刻を進め、画面は 5 秒進まなければ諦めるので、2 分で足りる。
+            expect_idle: Duration::from_secs(120),
         }
     }
 }
@@ -130,10 +131,19 @@ struct State {
     slots: HashMap<String, Slot>,
     /// 直接渡しの予約。`slots` と同じ上限で数え、接続が切れても残る (受け口は接続をまたいで使う)。
     expects: HashMap<String, direct::Expected>,
+    /// 消せなかった受け口の id (アプリが握っているなど)。見張りの task が消し直す。
+    leftovers: HashSet<String>,
     /// turn が使っている id。
     leases: HashMap<String, usize>,
     /// Host がやめた受け取りを探す task が回っている。
     watching: bool,
+}
+
+impl State {
+    /// 期限や消し直しを見張るものが無いか。
+    fn idle(&self) -> bool {
+        self.slots.is_empty() && self.expects.is_empty() && self.leftovers.is_empty()
+    }
 }
 
 struct Slot {
@@ -639,32 +649,29 @@ fn used_bytes(root: &Path, receiving: &[String], limits: &Limits) -> Option<u64>
     Some(total)
 }
 
-/// 検査の後に、書いたファイルが別のものに置き換えられていないか。
-fn is_same_file(part: &Part, size: u64) -> bool {
-    fs::symlink_metadata(&part.path).is_ok_and(|meta| {
-        meta.is_file() && !is_link(&meta) && meta.len() == size && same_inode(&part.file, &meta)
-    })
-}
-
-#[cfg(unix)]
-fn same_inode(file: &File, path: &fs::Metadata) -> bool {
-    use std::os::unix::fs::MetadataExt;
-    file.metadata()
-        .is_ok_and(|open| open.dev() == path.dev() && open.ino() == path.ino())
-}
-
-#[cfg(not(unix))]
-fn same_inode(_file: &File, _path: &fs::Metadata) -> bool {
-    true
+/// `path` が、`own` の実体 ([`identity`]) そのものを指しているか。
+fn is_same_file(own: &str, path: &Path, size: u64) -> bool {
+    // 特殊ファイルに差し替わっていても開くところで止まらないように、先に種類を見る。
+    let plain = fs::symlink_metadata(path)
+        .is_ok_and(|meta| meta.is_file() && !is_link(&meta) && meta.len() == size);
+    plain
+        && no_follow(OpenOptions::new().read(true))
+            .open(path)
+            .is_ok_and(|opened| identity(&opened).as_deref() == Some(own))
 }
 
 /// `.part` を `<id>/<name>` にする。`<id>` は新しく作るので、上書きは起きない。
 fn publish(root: &Path, id: &str, transfer: &mut Transfer) -> Result<PathBuf, Failure> {
-    if !is_same_file(&transfer.part, transfer.size) {
-        return Err(failure(
+    let changed = || {
+        failure(
             FailureReason::Storage,
             "The file changed while it was being received.",
-        ));
+        )
+    };
+    // 名前を変える前に控える。
+    let own = identity(&transfer.part.file).ok_or_else(changed)?;
+    if !is_same_file(&own, &transfer.part.path, transfer.size) {
+        return Err(changed());
     }
     let folder = root.join(id);
     private_dir().create(&folder).map_err(storage)?;
@@ -672,6 +679,12 @@ fn publish(root: &Path, id: &str, transfer: &mut Transfer) -> Result<PathBuf, Fa
     if let Err(error) = fs::rename(&transfer.part.path, &target) {
         let _ = fs::remove_dir(&folder);
         return Err(storage(error));
+    }
+    // 名前を変える間に差し替わった場合も出さない。
+    if !is_same_file(&own, &target, transfer.size) {
+        let _ = fs::remove_file(&target);
+        let _ = fs::remove_dir(&folder);
+        return Err(changed());
     }
     transfer.part.keep = true;
     #[cfg(unix)]
@@ -751,7 +764,7 @@ impl FileStore {
     fn watch_idle(self: &Arc<Self>) {
         {
             let mut state = self.lock();
-            if state.watching || (state.slots.is_empty() && state.expects.is_empty()) {
+            if state.watching || state.idle() {
                 return;
             }
             state.watching = true;
@@ -771,7 +784,7 @@ impl FileStore {
                     tracing::warn!("cleaning up abandoned files failed");
                 }
                 let mut state = store.lock();
-                if state.slots.is_empty() && state.expects.is_empty() {
+                if state.idle() {
                     state.watching = false;
                     break;
                 }
@@ -1074,10 +1087,16 @@ impl FileStore {
                 format!("Could not delete the file: {}.", error.kind()),
             )
         };
-        // 直接渡しの受け口は、進行中の複写を止めて終わるのを待ってから消す (`disk` を持つ前に)。
-        self.stop_expect(id);
         let (trash, waiting) = {
-            let _disk = self.lock_disk();
+            // 直接渡しの受け口は、進行中の複写を止めて終わるのを待ってから消す。待つのは `disk` を持つ前。
+            // `disk` を持つ `file_expect` が後から予約を入れることがあるので、持った後にもう一度見る。
+            let _disk = loop {
+                self.stop_expect(id);
+                let disk = self.lock_disk();
+                if !self.lock().expects.contains_key(id) {
+                    break disk;
+                }
+            };
             let slot = {
                 let mut state = self.lock();
                 if state.leases.contains_key(id) {
@@ -1091,7 +1110,7 @@ impl FileStore {
             };
             remove_stale_part(&root.join(format!("{id}{PART_SUFFIX}"))).map_err(remove_failed)?;
             // 受け口を消せなくても、受け取り終えたものは消してから、失敗を返す。
-            let waiting = direct::remove_folder(&root, id);
+            let waiting = self.discard_folder(&root, id);
             (move_to_trash(&root, id).map_err(remove_failed)?, waiting)
         };
         trash
@@ -1416,9 +1435,10 @@ pub(super) async fn remove(
 ) -> Result<()> {
     let outcome = match serde_json::from_value::<RemoveRequest>(payload) {
         Ok(request) => tokio::task::spawn_blocking(move || {
-            store
-                .remove(&request.id)
-                .map(|()| RemoveResult { id: request.id })
+            let removed = store.remove(&request.id);
+            // 消せなかった受け口があれば、見張りの task が消し直す。
+            store.watch_idle();
+            removed.map(|()| RemoveResult { id: request.id })
         })
         .await
         .context("file task failed")?,
