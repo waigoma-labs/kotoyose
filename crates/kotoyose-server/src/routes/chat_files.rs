@@ -3,7 +3,11 @@
 
 use super::{chat_combo::ComboRun, chat_turn::TurnOrigin};
 use crate::{
-    ADMIN_OWNER, child_hub::ChildFeature, error::AppError, files::child_of, state::AppState,
+    ADMIN_OWNER,
+    child_hub::ChildFeature,
+    error::AppError,
+    files::{child_of, same_computer},
+    state::AppState,
 };
 use axum::http::StatusCode;
 use futures_util::StreamExt;
@@ -185,9 +189,10 @@ pub(crate) async fn check_history<'a>(
     for conversation in conversations {
         for record in state.sessions.sent_files(conversation).await? {
             if record.owner == owner
+                // 身元は照合しない。登録し直した同じ機械には、受け取った分と本文の path が残る。
                 && state
                     .files
-                    .child_copy(&state.sessions, &record, child)
+                    .sent_copy(&state.sessions, &record, child)
                     .await
                     .is_some()
             {
@@ -269,7 +274,15 @@ pub(crate) async fn check(
 /// 会話で送ったファイルのうち、いまも使えるものがあるか。画面が Child の同意と注意書きを出すかを決める。
 pub(crate) async fn has_files(state: &AppState, conversation: &str) -> Result<bool, AppError> {
     for record in state.sessions.sent_files(conversation).await? {
-        if record.owner == ADMIN_OWNER && usable_on(state, &record).await.is_some() {
+        if record.owner != ADMIN_OWNER {
+            continue;
+        }
+        // Child の分は `check_history` と同じ基準にする。違うと、同意の欄を出さずに送りを断ることになる。
+        let found = match child_of(&record.machine) {
+            Some(child) => state.files.sent_copy(&state.sessions, &record, child).await,
+            None => state.files.usable(&state.sessions, &record).await,
+        };
+        if found.is_some() {
             return Ok(true);
         }
     }
@@ -534,6 +547,8 @@ pub(crate) async fn shown(
 
 /// Child の turn に載せる id。`files` はこの turn に付けたもの、`earlier_files` はその Child にある前のもの。
 /// 合計 `MAX_SHOWN` 件まで。渡してよい接続かは呼び出し側が判定する。
+///
+/// id を載せるときは、照合した相手の身元も返す。turn の開始要求はその身元の接続にだけ送ること。
 pub(crate) async fn shown_on_child(
     state: &AppState,
     owner: &str,
@@ -541,9 +556,22 @@ pub(crate) async fn shown_on_child(
     origin: &TurnOrigin,
     attached: &[Attached],
     child: &str,
-) -> Result<TurnFiles, AppError> {
+) -> Result<(TurnFiles, Option<String>), AppError> {
     if owner != ADMIN_OWNER {
-        return Ok(TurnFiles::default());
+        return Ok(Default::default());
+    }
+    // この 1 回の接続で、付けたものと前のものの両方を照合する。
+    let Some(link) = state.child_hub.child_link(child) else {
+        if attached.is_empty() {
+            return Ok(Default::default());
+        }
+        return Err(FileProblem::ChildOffline.into());
+    };
+    if !attached
+        .iter()
+        .all(|file| same_computer(&link, &file.record.identity))
+    {
+        return Err(FileProblem::Gone.into());
     }
     let files: Vec<String> = attached.iter().map(|file| file.record.id.clone()).collect();
     let mut earlier_files = Vec::new();
@@ -552,9 +580,10 @@ pub(crate) async fn shown_on_child(
             break;
         }
         if !files.contains(&record.id)
+            && same_computer(&link, &record.identity)
             && state
                 .files
-                .child_copy(&state.sessions, &record, child)
+                .sent_copy(&state.sessions, &record, child)
                 .await
                 .is_some()
         {
@@ -562,13 +591,15 @@ pub(crate) async fn shown_on_child(
         }
     }
     let ids: Vec<String> = files.iter().chain(&earlier_files).cloned().collect();
-    if !ids.is_empty() {
-        state.sessions.touch_files(&ids, chrono::Utc::now()).await?;
+    if ids.is_empty() {
+        return Ok(Default::default());
     }
-    Ok(TurnFiles {
+    state.sessions.touch_files(&ids, chrono::Utc::now()).await?;
+    let turn = TurnFiles {
         files,
         earlier_files,
-    })
+    };
+    Ok((turn, Some(link.identity)))
 }
 
 /// Child が、付けたファイルを失くしていたときの文 (child-app の `file_receive.rs` と同じ文)。要求の形には

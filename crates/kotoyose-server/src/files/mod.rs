@@ -11,7 +11,7 @@
 mod deliver;
 mod disk;
 
-pub(crate) use deliver::{child_of, refusal};
+pub(crate) use deliver::{child_of, refusal, same_computer};
 
 use crate::error::AppError;
 use axum::http::StatusCode;
@@ -433,7 +433,7 @@ impl FileInbox {
         owner: &str,
         name: &str,
         size: u64,
-        machine: &str,
+        (machine, identity): (&str, &str),
     ) -> Result<Started, UploadError> {
         if size > self.limits.max_file_bytes {
             return Err(failed(
@@ -485,6 +485,7 @@ impl FileInbox {
             sha256: None,
             state: FileState::Receiving,
             machine: machine.into(),
+            identity: identity.into(),
             inbox: root.id().to_owned(),
             path: None,
             created_at: now,

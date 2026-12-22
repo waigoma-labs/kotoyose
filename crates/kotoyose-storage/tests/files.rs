@@ -33,6 +33,7 @@ fn record(id: &str, size: i64, machine: &str, state: FileState, at: DateTime<Utc
         sha256: None,
         state,
         machine: machine.into(),
+        identity: String::new(),
         inbox: INBOX.into(),
         path: None,
         created_at: at,
