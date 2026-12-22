@@ -159,6 +159,16 @@ pub(super) async fn prepare(
         (&config, &names, combo.as_ref()),
     )
     .await?;
+    check_child_history(
+        &state,
+        &policy,
+        &owner,
+        &origin,
+        &headers,
+        &body,
+        (&config, &names, combo.as_ref()),
+    )
+    .await?;
     // 保存済みのセッション許可は管理 API の turn だけが受け取る。
     let requested_approval = body
         .selection
@@ -205,6 +215,7 @@ pub(super) async fn prepare(
 pub(crate) async fn check_queued_files(
     state: Arc<AppState>,
     body: ChatCompletionRequest,
+    child_consent: bool,
 ) -> Result<Vec<super::chat_files::Attached>, AppError> {
     let execution = prepare(
         state,
@@ -216,10 +227,51 @@ pub(crate) async fn check_queued_files(
         TurnOrigin::Queued {
             count: 1,
             files_consent: true,
+            child_consent,
+            child_files_consent: true,
         },
     )
     .await?;
     Ok(execution.files)
+}
+
+/// Child の turn は、会話に残るその Child のファイルを全候補が読んでよいことを、起動の前に確かめる
+/// (分岐元と、候補が複数の機械にまたがる場合は、候補の準備でも確かめる)。
+async fn check_child_history(
+    state: &AppState,
+    policy: &Option<ClientPolicy>,
+    owner: &str,
+    origin: &TurnOrigin,
+    headers: &HeaderMap,
+    body: &ChatCompletionRequest,
+    (config, names, combo): (
+        &kotoyose_domain::ConfigV2,
+        &[String],
+        Option<&super::chat_combo::ComboRun>,
+    ),
+) -> Result<(), AppError> {
+    use super::chat_files;
+    let target = chat_files::single_machine(config, names);
+    let Some(child) = target.as_deref().and_then(crate::files::child_of) else {
+        return Ok(());
+    };
+    let conversation = super::chat_context::configured_conversation(
+        headers,
+        config,
+        names.first().map(String::as_str),
+    );
+    let Some(conversation) = conversation.filter(|_| policy.is_none()) else {
+        return Ok(());
+    };
+    chat_files::check_history(
+        state,
+        owner,
+        child,
+        chat_files::connections(config, names, combo)?,
+        chat_files::consent(origin, body, true),
+        &[&conversation],
+    )
+    .await
 }
 
 /// 本文の `files` を確かめ、本文の最後の user メッセージへブロックを足す。
@@ -249,15 +301,18 @@ async fn attach(
     if !queued && ids.len() > chat_files::MAX_ATTACHED {
         return Err(chat_files::FileProblem::TooMany.into());
     }
-    let consent = chat_files::consent(origin, body);
+    let on_child = chat_files::single_machine(config, names)
+        .is_some_and(|machine| crate::files::child_of(&machine).is_some());
+    let consent = chat_files::consent(origin, body, on_child);
     // まとめ送りは、ファイルを持つ項目のすべてに同意があるときだけ、同意を使う (後の項目の同意で渡さない)。
-    let unshared = matches!(
-        origin,
+    let unshared = match origin {
         TurnOrigin::Queued {
-            files_consent: false,
+            child_files_consent,
             ..
-        }
-    );
+        } if on_child => !child_files_consent,
+        TurnOrigin::Queued { files_consent, .. } => !files_consent,
+        _ => false,
+    };
     let files = chat_files::check(
         state,
         config,

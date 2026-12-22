@@ -8,7 +8,7 @@
 
 use super::FileInbox;
 use crate::{
-    child_hub::{ChildFeature, ChildHub},
+    child_hub::{ChildHub, ChildLink},
     error::AppError,
     work_gauge::{WorkGauge, WorkGuard},
 };
@@ -44,21 +44,28 @@ pub(crate) fn child_of(machine: &str) -> Option<&str> {
 }
 
 /// この Child に添付できないときの、利用者向けの文 (決定 3)。
-pub(crate) fn refusal(hub: &ChildHub, child: &str) -> Option<String> {
-    match hub.child_feature(child, wire::FEATURE) {
-        ChildFeature::Offline => Some(format!("{child} is offline.")),
-        ChildFeature::Supported
-            if hub.child_feature(child, wire::REMOVE_FEATURE) == ChildFeature::Supported =>
-        {
-            None
-        }
-        _ if hub.child_feature(child, wire::REMOVE_FEATURE) == ChildFeature::Supported => {
-            Some(format!(
-                "{child} does not accept files. Turn on \"Receive files from the Host\" in its settings."
-            ))
-        }
+pub(crate) fn refusal(link: Option<&ChildLink>, child: &str) -> Option<String> {
+    let Some(link) = link else {
+        return Some(format!("{child} is offline."));
+    };
+    // 身元の分からない接続は、後で同じ相手か確かめられないので送らない。
+    if link.identity.is_empty() {
+        return Some(format!(
+            "{child} cannot be identified. Register it again to attach files."
+        ));
+    }
+    match (link.has(wire::FEATURE), link.has(wire::REMOVE_FEATURE)) {
+        (true, true) => None,
+        (false, true) => Some(format!(
+            "{child} does not accept files. Turn on \"Receive files from the Host\" in its settings."
+        )),
         _ => Some(format!("Update the Child app on {child} to attach files.")),
     }
+}
+
+/// この接続の相手が、行の身元の機械か。身元の無い行はどの機械でもない。
+pub(crate) fn same_computer(link: &ChildLink, identity: &str) -> bool {
+    !identity.is_empty() && link.identity == identity
 }
 
 /// 送り出しに失敗した理由。`reason` は Child の種類の語か、Host 側の事情を表す語。
@@ -74,6 +81,16 @@ fn fail(reason: &str, message: impl Into<String>) -> Failed {
         reason: reason.into(),
         message: message.into(),
     }
+}
+
+/// 同じ名前が別の身元で登録されたか、行に身元が無い。
+fn replaced(child: &str) -> Failed {
+    fail(
+        "replaced",
+        format!(
+            "{child} was registered again after this file was attached, so it may be a different computer. Attach the file again."
+        ),
+    )
 }
 
 struct Transfer {
@@ -94,8 +111,13 @@ struct Progress {
 pub(crate) struct Deliveries {
     links: OnceLock<(Arc<ChildHub>, Arc<WorkGauge>)>,
     transfers: Mutex<HashMap<String, Arc<Transfer>>>,
+    /// 行を `delivering` にしている途中で、task をまだ登録していないもの。
+    starting: Mutex<HashMap<String, usize>>,
     /// Child ごとの同時数。空きを待つ送り出しは `sent` が 0 のまま。
     slots: Mutex<HashMap<String, Arc<Semaphore>>>,
+    /// 試験だけが短くする、chunk の応答を待つ時間。
+    #[cfg(test)]
+    chunk_timeout: OnceLock<Duration>,
 }
 
 impl Deliveries {
@@ -110,8 +132,27 @@ impl Deliveries {
             .collect()
     }
 
+    /// この行を進めている task があるか (始める途中を含む)。
+    fn is_active(&self, id: &str) -> bool {
+        self.starting.lock().unwrap().contains_key(id)
+            || self
+                .transfers
+                .lock()
+                .unwrap()
+                .get(id)
+                .is_some_and(|transfer| !transfer.state.lock().unwrap().finished)
+    }
+
     fn hub(&self) -> Option<Arc<ChildHub>> {
         self.links.get().map(|(hub, _)| hub.clone())
+    }
+
+    fn chunk_timeout(&self) -> Duration {
+        #[cfg(test)]
+        if let Some(timeout) = self.chunk_timeout.get() {
+            return *timeout;
+        }
+        CHUNK_TIMEOUT
     }
 
     fn slot(&self, child: &str) -> Arc<Semaphore> {
@@ -139,25 +180,54 @@ impl Deliveries {
                 }
             }
             if let Some(hub) = self.hub() {
-                let (child, id) = (child.to_owned(), row.id.clone());
-                tokio::spawn(async move { remove_on_child(&hub, &child, &id).await });
+                let (child, identity) = (child.to_owned(), row.identity.clone());
+                let id = row.id.clone();
+                tokio::spawn(async move { remove_on_child(&hub, &child, &identity, &id).await });
             }
         }
     }
 }
 
-/// `file-remove/1` のある接続中の Child から消す。失敗は記録だけする。
-async fn remove_on_child(hub: &Arc<ChildHub>, child: &str, id: &str) {
-    if hub.child_feature(child, wire::REMOVE_FEATURE) != ChildFeature::Supported {
+/// 行を `delivering` にしてから task を登録するまで持つ印。持つ間は、置き去りの行とみなさない。
+pub(crate) struct Starting<'a> {
+    deliveries: &'a Deliveries,
+    id: String,
+}
+
+impl Drop for Starting<'_> {
+    fn drop(&mut self) {
+        let mut starting = self.deliveries.starting.lock().unwrap();
+        if let Some(count) = starting.get_mut(&self.id) {
+            *count -= 1;
+            if *count == 0 {
+                starting.remove(&self.id);
+            }
+        }
+    }
+}
+
+/// 接続中の Child が行の身元の機械なら、そこから消す。違う機械や切れている相手の分は Child の期限に任せる。
+async fn remove_on_child(hub: &Arc<ChildHub>, child: &str, identity: &str, id: &str) {
+    if let Some(link) = hub.child_link(child)
+        && same_computer(&link, identity)
+    {
+        remove_over(hub, &link, id).await;
+    }
+}
+
+/// `file-remove/1` のある接続から消す。失敗は記録だけする。
+async fn remove_over(hub: &Arc<ChildHub>, link: &ChildLink, id: &str) {
+    if !link.has(wire::REMOVE_FEATURE) {
         return;
     }
+    let child = link.name.as_str();
     let reply = hub
-        .request_control_typed(
-            child,
+        .request_control_on(
+            link,
             wire::REMOVE,
             json!(wire::RemoveRequest { id: id.to_owned() }),
             REMOVE_TIMEOUT,
-            Some(wire::REMOVE_CANCEL),
+            wire::REMOVE_CANCEL,
         )
         .await;
     match reply {
@@ -175,6 +245,9 @@ struct Job {
     name: String,
     size: u64,
     sha256: String,
+    /// 行に残した、送り先の身元。
+    identity: String,
+    chunk_timeout: Duration,
     transfer: Arc<Transfer>,
 }
 
@@ -193,18 +266,43 @@ impl From<Failed> for Stopped {
     }
 }
 
+/// task の終わりを記録し、行が消されていたかを返す。
+///
+/// `discard` は同じ錠の中で取り消しを立てて終わりを読むので、片付けはどちらか一方がする。
+fn finish(transfer: &Transfer, failure: Option<Failed>) -> bool {
+    let mut state = transfer.state.lock().unwrap();
+    state.finished = true;
+    state.failure = failure;
+    transfer.cancelled.load(Ordering::SeqCst)
+}
+
 impl Job {
     fn child(&self) -> &str {
         &self.transfer.child
     }
 
-    fn check(&self) -> Result<(), Stopped> {
-        self.check_cancelled()?;
-        if self.hub.child_feature(self.child(), wire::FEATURE) == ChildFeature::Offline {
-            return Err(self.disconnected().into());
+    async fn remove(&self) {
+        remove_on_child(&self.hub, self.child(), &self.identity, &self.id).await;
+    }
+
+    /// Host が再起動か更新を待っている。chunk の区切りで止めて、待たせない (Retry で最初から送る)。
+    fn check_restarting(&self) -> Result<(), Stopped> {
+        if self.work.is_draining() || self.work.update_waiting() {
+            return Err(restarting().into());
         }
+        Ok(())
+    }
+
+    /// 始めたときの接続が続いていること。替わった接続は、同じ名前でも別の機械のことがある。
+    fn check(&self, link: &ChildLink) -> Result<(), Stopped> {
+        self.check_cancelled()?;
+        self.check_restarting()?;
+        let current = self.hub.child_link(self.child());
+        let Some(current) = current.filter(|current| current.same_connection(link)) else {
+            return Err(self.disconnected().into());
+        };
         // 受け取りを切った Child には、次の chunk を送らない。
-        match refusal(&self.hub, self.child()) {
+        match refusal(Some(&current), self.child()) {
             None => Ok(()),
             Some(message) => Err(fail("unavailable", message).into()),
         }
@@ -224,8 +322,8 @@ impl Job {
         )
     }
 
-    /// 全体を送り、Child の上の path を返す。
-    async fn send(&self, host_path: &std::path::Path) -> Result<String, Stopped> {
+    /// 全体を `link` の接続に送り、Child の上の path を返す。
+    async fn send(&self, link: &ChildLink, host_path: &std::path::Path) -> Result<String, Stopped> {
         let lost = |error: std::io::Error| {
             tracing::warn!(%error, "reading a file to send to a Child failed");
             fail(
@@ -238,7 +336,7 @@ impl Job {
         let mut chunk = Vec::new();
         let (mut busy, mut restarted) = (0, false);
         loop {
-            self.check()?;
+            self.check(link)?;
             let length = usize::try_from((self.size - offset).min(wire::CHUNK_BYTES as u64))
                 .expect("chunk length");
             // 送り直すときは、読んだ chunk をそのまま使う。
@@ -259,12 +357,16 @@ impl Job {
             };
             let reply = self
                 .hub
-                .request_control_typed(
-                    self.child(),
+                .request_control_on(
+                    link,
                     wire::PUT,
                     json!(request),
-                    if last { LAST_TIMEOUT } else { CHUNK_TIMEOUT },
-                    Some(wire::PUT_CANCEL),
+                    if last {
+                        LAST_TIMEOUT
+                    } else {
+                        self.chunk_timeout
+                    },
+                    wire::PUT_CANCEL,
                 )
                 .await;
             let (kind, payload) = match reply {
@@ -294,7 +396,7 @@ impl Job {
                     }
                     // 最後の応答を失った後の送り直し。受け取り終えた分を消して、最初から送る。
                     wire::FailureReason::Exists if !restarted => {
-                        remove_on_child(&self.hub, self.child(), &self.id).await;
+                        remove_over(&self.hub, link, &self.id).await;
                     }
                     wire::FailureReason::OffsetMismatch if !restarted => {}
                     reason => {
@@ -332,6 +434,10 @@ impl Job {
             }
         }
     }
+}
+
+fn restarting() -> Failed {
+    fail("restarting", "The Host is restarting. Retry in a moment.")
 }
 
 fn parse<T: serde::de::DeserializeOwned>(payload: Value, child: &str) -> Result<T, Failed> {
@@ -382,12 +488,11 @@ impl FileInbox {
             sessions.get_file(&row.owner, &row.id).await,
             Ok(current) if current.as_ref().is_none_or(|row| row.state != FileState::Delivering)
         ) {
-            let mut transfers = self.deliveries.transfers.lock().unwrap();
-            if transfers
-                .get(&row.id)
-                .is_some_and(|current| Arc::ptr_eq(current, &transfer))
-            {
-                transfers.remove(&row.id);
+            let cancelled = finish(&transfer, None);
+            self.untrack(&row.id, &transfer);
+            // `discard` が片付けをこの送り出しに任せていた。前の回の分が Child に残っていることがある。
+            if cancelled {
+                remove_on_child(hub, child, &row.identity, &row.id).await;
             }
             return;
         }
@@ -398,6 +503,8 @@ impl FileInbox {
             name: row.name.clone(),
             size: u64::try_from(row.size).unwrap_or(0),
             sha256: row.sha256.clone().unwrap_or_default(),
+            identity: row.identity.clone(),
+            chunk_timeout: self.deliveries.chunk_timeout(),
             transfer,
         };
         let inbox = self.clone();
@@ -407,18 +514,18 @@ impl FileInbox {
     async fn run(&self, sessions: Arc<SessionRepository>, job: Job) {
         match self.transfer(&sessions, &job).await {
             Ok(()) => {
-                let mut transfers = self.deliveries.transfers.lock().unwrap();
-                if transfers
-                    .get(&job.id)
-                    .is_some_and(|current| Arc::ptr_eq(current, &job.transfer))
-                {
-                    transfers.remove(&job.id);
+                let cancelled = finish(&job.transfer, None);
+                self.untrack(&job.id, &job.transfer);
+                // 終わる間際に行が消された。`discard` は片付けをこの task に任せている。
+                if cancelled {
+                    job.remove().await;
                 }
             }
             Err(stopped) => {
                 // 受け取り途中を残さない。応答を受け取るか取り消した後なので、送ってよい。
-                if !matches!(stopped, Stopped::Unrecorded) {
-                    remove_on_child(&job.hub, job.child(), &job.id).await;
+                let unrecorded = matches!(stopped, Stopped::Unrecorded);
+                if !unrecorded {
+                    job.remove().await;
                 }
                 let failed = match stopped {
                     Stopped::Failed(failed) => Some(failed),
@@ -428,12 +535,11 @@ impl FileInbox {
                         "The Host could not record the delivery. Retry.",
                     )),
                 };
-                let cancelled = {
-                    let mut state = job.transfer.state.lock().unwrap();
-                    state.finished = true;
-                    state.failure = failed.clone();
-                    job.transfer.cancelled.load(Ordering::SeqCst)
-                };
+                let cancelled = finish(&job.transfer, failed.clone());
+                // 台帳に書けたか分からないまま行が消された。残していた分を消す。
+                if unrecorded && cancelled {
+                    job.remove().await;
+                }
                 if failed.is_some()
                     && !cancelled
                     && let Err(error) = sessions
@@ -447,15 +553,20 @@ impl FileInbox {
     }
 
     async fn transfer(&self, sessions: &SessionRepository, job: &Job) -> Result<(), Stopped> {
-        // 作業に数えて、進んでいる送り出しを再起動が切らないようにする。新しく始めるものは drain で断る。
-        let restarting = || fail("restarting", "The Host is restarting. Retry in a moment.");
+        // 作業に数えて、chunk の途中で再起動が切らないようにする。再起動を待たせるのは次の区切りまで。
         let _work: WorkGuard = job.work.enter().map_err(|_| restarting())?;
         let slot = self.deliveries.slot(job.child());
         let _permit = slot.acquire().await.map_err(|_| restarting())?;
-        if job.work.is_draining() {
-            return Err(restarting().into());
+        job.check_cancelled()?;
+        job.check_restarting()?;
+        // 接続はここで 1 回だけ選び、chunk はすべてこの接続に送る。名前で送り直さない。
+        let Some(link) = job.hub.child_link(job.child()) else {
+            return Err(job.disconnected().into());
+        };
+        if !same_computer(&link, &job.identity) {
+            return Err(replaced(job.child()).into());
         }
-        job.check()?;
+        job.check(&link)?;
         let host = self.host_copy(sessions, &job.id, &job.name, job.size).await;
         let Some(host) = host else {
             return Err(fail(
@@ -464,7 +575,7 @@ impl FileInbox {
             )
             .into());
         };
-        let path = job.send(&host).await?;
+        let path = job.send(&link, &host).await?;
         match sessions.file_delivered(&job.id, &path, Utc::now()).await {
             Ok(true) => {
                 self.drop_host_copy(sessions, &job.id).await;
@@ -476,6 +587,70 @@ impl FileInbox {
                 tracing::warn!(%error, "recording a delivered file failed");
                 Err(Stopped::Unrecorded)
             }
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_chunk_timeout(&self, timeout: Duration) {
+        let _ = self.deliveries.chunk_timeout.set(timeout);
+    }
+
+    /// 送り出しの記録が残っているか (失敗したものは、行を消すか送り直すまで残る)。
+    #[cfg(test)]
+    pub(crate) fn tracks_delivery(&self, id: &str) -> bool {
+        self.deliveries.transfers.lock().unwrap().contains_key(id)
+    }
+
+    /// 消した行の片付けだけを呼ぶ。実体の錠を握ったまま、送り終わりと削除を重ねるため。
+    #[cfg(test)]
+    pub(crate) fn discard_delivery(&self, row: &FileRecord) {
+        self.deliveries.discard(std::slice::from_ref(row));
+    }
+
+    /// この送り出しの記録を外す。送り直しが置き換えていれば、触らない。
+    fn untrack(&self, id: &str, transfer: &Arc<Transfer>) {
+        let mut transfers = self.deliveries.transfers.lock().unwrap();
+        if transfers
+            .get(id)
+            .is_some_and(|current| Arc::ptr_eq(current, transfer))
+        {
+            transfers.remove(id);
+        }
+    }
+
+    /// 行を `delivering` にして `deliver` を呼ぶ側が、その間持つ。
+    pub(crate) fn starting(&self, id: &str) -> Starting<'_> {
+        *self
+            .deliveries
+            .starting
+            .lock()
+            .unwrap()
+            .entry(id.to_owned())
+            .or_default() += 1;
+        Starting {
+            deliveries: &self.deliveries,
+            id: id.to_owned(),
+        }
+    }
+
+    /// 進めている task が無いのに `delivering` のままの行 (結末を台帳に書けなかったなど) を `failed` にして、
+    /// 送り直せるようにする。
+    pub(crate) async fn fail_orphan(&self, sessions: &SessionRepository, row: &mut FileRecord) {
+        if row.state != FileState::Delivering || self.deliveries.is_active(&row.id) {
+            return;
+        }
+        // 読んだ後に task が終えていれば、`delivering` ではないので何も書かない。
+        match sessions
+            .set_file_state(&row.id, FileState::Delivering, FileState::Failed)
+            .await
+        {
+            Ok(true) => row.state = FileState::Failed,
+            Ok(false) => {
+                if let Ok(Some(current)) = sessions.get_file(&row.owner, &row.id).await {
+                    *row = current;
+                }
+            }
+            Err(error) => tracing::warn!(%error, "failing an abandoned delivery failed"),
         }
     }
 
@@ -492,10 +667,22 @@ impl FileInbox {
         let conflict = |detail: &str| {
             super::UploadError::App(AppError::new(StatusCode::CONFLICT, detail.to_owned()))
         };
+        self.fail_orphan(&sessions, &mut row).await;
         match row.state {
             FileState::Receiving => return Err(conflict("This upload is not finished.")),
             FileState::Ready | FileState::Delivering => return Ok(row.state),
             FileState::Failed => {}
+        }
+        // 切れている間は送り出しの側で確かめる。
+        if let Some(child) = child_of(&row.machine)
+            && (row.identity.is_empty()
+                || self
+                    .deliveries
+                    .hub()
+                    .and_then(|hub| hub.child_link(child))
+                    .is_some_and(|link| !same_computer(&link, &row.identity)))
+        {
+            return Err(conflict(&replaced(child).message));
         }
         let size = u64::try_from(row.size).unwrap_or(0);
         if child_of(&row.machine).is_none()
@@ -508,6 +695,7 @@ impl FileInbox {
                 "The Host no longer has this file. Attach it again.",
             ));
         }
+        let _starting = self.starting(id);
         if sessions
             .set_file_state(id, FileState::Failed, FileState::Delivering)
             .await?
@@ -536,24 +724,47 @@ impl FileInbox {
                 .as_ref()
                 .map_or(0, |transfer| transfer.sent.load(Ordering::SeqCst)),
         };
+        let child = child_of(&row.machine).unwrap_or_default();
         let failure = (row.state == FileState::Failed).then(|| {
+            if row.is_lost() {
+                return fail(
+                    "gone",
+                    format!("{child} no longer has this file. Attach it again."),
+                );
+            }
             transfer
                 .and_then(|transfer| transfer.state.lock().unwrap().failure.clone())
                 .unwrap_or_else(|| {
                     fail(
-                        "restarted",
-                        "The Host restarted before this file was sent. Retry.",
+                        "interrupted",
+                        format!("The transfer to {child} was interrupted. Retry."),
                     )
                 })
         });
         json!({ "sent": sent, "failure": failure })
     }
 
-    /// B2b 用。この行がその Child で使える (`ready`) なら、Child の上の path。
+    /// この行がいま使える (`ready` で、接続中の Child が送った先の機械) なら、Child の上の path。
     ///
     /// Child が自分の期限で消した後は分からないので、使う側は Child の失敗も扱うこと。
-    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) async fn child_copy(
+        &self,
+        sessions: &SessionRepository,
+        record: &FileRecord,
+        child: &str,
+    ) -> Option<String> {
+        let link = self.deliveries.hub()?.child_link(child)?;
+        if !same_computer(&link, &record.identity) {
+            return None;
+        }
+        self.sent_copy(sessions, record, child).await
+    }
+
+    /// この行がその名前の Child に送り終えてあるなら、そのときの path。身元は見ない。
+    ///
+    /// 登録し直した機械が同じ機械かは分からず、Child の受け取った分は登録し直しても残る。会話の履歴の
+    /// path を読ませてよいかの判定にだけ使い、ファイルを渡すのには使わない。
+    pub(crate) async fn sent_copy(
         &self,
         sessions: &SessionRepository,
         record: &FileRecord,

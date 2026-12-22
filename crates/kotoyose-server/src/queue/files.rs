@@ -56,7 +56,8 @@ pub(super) async fn check(
     // 本文は判定に使わない。
     let body = send_body(&current_settings(&item, &saved), json!("."), ids)
         .map_err(|_| api::internal())?;
-    check_queued_files(state.clone(), body)
+    let child_consent = super::child_consented(&item, &saved);
+    check_queued_files(state.clone(), body, child_consent)
         .await
         .map_err(refuse)
 }
