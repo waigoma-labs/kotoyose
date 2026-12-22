@@ -10,8 +10,8 @@ import { pickerButton } from "../../components/settings-parts.js";
 import { errorLine, errorState, loadingState } from "../../components/states.js";
 
 const LABEL = "Generate titles for new conversations";
+const SENT = "The first request and reply of each new conversation (up to 1,000 characters each, attachments removed, secrets masked) are sent to the selected model.";
 const EXPLAIN = [
-  "The first request and reply of each new conversation (up to 1,000 characters each, attachments removed, secrets masked) are sent to the selected model.",
   "Models whose connection may use data for training are skipped for conversations on connections that do not.",
   "Subscription connections count against your plan's usage.",
   "No title is generated until you add a model.",
@@ -68,7 +68,7 @@ export function candidateRow(candidate, connections, bounds, onRemove, catalog =
   const remove = el("button", { class: "btn btn-sm", type: "button", onclick: onRemove }, "Remove");
   const options = modelOptions(catalog, connections);
   showConnections(connections, candidate.connection);
-  if (!options.length) return { node: el("div", { class: "kv-row" }, select, model, remove), select, model };
+  if (!options.length) return { node: el("div", { class: "model-candidate" }, model, select, remove), select, model };
 
   const runBy = (option) => connections.filter(({ name }) => option.connections.includes(name));
   const saved = options.find((option) => option.model === candidate.model && option.connections.includes(candidate.connection));
@@ -95,8 +95,19 @@ export function candidateRow(candidate, connections, bounds, onRemove, catalog =
     select.hidden = true;
   }
   model.hidden = picker.value !== OTHER_MODEL.value;
-  return { node: el("div", { class: "inline-row alias-model-row" }, picker, model, select, remove), select, model };
+  return { node: el("div", { class: "model-candidate" }, picker, model, select, remove), select, model };
 }
+
+/** The candidate rows under their label, with "Add model" below them. */
+export const candidatesField = (rowsBox, addButton) => fieldGroup("Models, tried in order",
+  el("div", { class: "model-candidates" }, rowsBox, el("div", {}, addButton)));
+
+/** What only matters once: folded, so the card stays short. */
+export const explainDetails = (lines) => el("details", { class: "raw-details" },
+  el("summary", {}, "How it works"), lines.map((text) => el("p", { class: "hint" }, text)));
+
+export const countersLine = (counters) => el("p", { class: "small muted" },
+  `Calls: ${counters?.calls ?? 0} · Successes: ${counters?.successes ?? 0} · Last error: ${counters?.last_error ?? "none"}`);
 
 function titleForm(data, { message = "", onSaved, catalog }) {
   const { bounds, connections = [] } = data;
@@ -168,18 +179,16 @@ function titleForm(data, { message = "", onSaved, catalog }) {
     }
   };
 
-  const counters = data.counters ?? {};
   return el("form", { class: "card-body form", onsubmit: submit },
-    checkRow(enabled, LABEL),
-    el("div", { class: "form-grid" },
+    el("div", { class: "field-stack" }, checkRow(enabled, LABEL), el("p", { class: "hint" }, SENT)),
+    candidatesField(rowsBox, addButton),
+    el("div", { class: "form-numbers" },
       field("Titles per hour", perHour, {
         hint: el("span", { class: "hint" }, `Allowed ${perHourRange.min} to ${perHourRange.max}.`),
-      }),
-      fieldGroup("Models, tried in order", el("div", {}, rowsBox, el("div", { class: "form-actions" }, addButton)), { wide: true })),
-    el("p", { class: "small muted" },
-      `Calls: ${counters.calls ?? 0} · Successes: ${counters.successes ?? 0} · Last error: ${counters.last_error ?? "none"}`),
-    EXPLAIN.map((text) => el("p", { class: "hint" }, text)),
-    el("div", { class: "form-actions" }, status, el("div", { class: "form-actions-end" }, note, save)));
+      })),
+    explainDetails(EXPLAIN),
+    status,
+    el("div", { class: "form-actions" }, countersLine(data.counters), el("div", { class: "form-actions-end" }, note, save)));
 }
 
 /** An enabled setting without a model does nothing, so the confirmation says so. */
