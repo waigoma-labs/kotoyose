@@ -190,6 +190,10 @@ mod tests {
         assert!(script.contains("\"__kotoyoseToastOff\""));
         assert!(script.contains("})(\"2.6.0\",false);window.addEventListener('keydown'"));
         assert!(init_script("2.6.0", true).contains("})(\"2.6.0\",true);"));
+        // `files` は、受け口を登録できた窓にだけ足す目印を読む。
+        assert!(script.contains("get files() { return window.__kotoyoseDesktopFiles === true; }"));
+        assert!(crate::place::FILES_MARK_SCRIPT.contains("\"__kotoyoseDesktopFiles\""));
+        assert!(!script.contains("defineProperty(window,\"__kotoyoseDesktopFiles\""));
     }
 
     #[test]

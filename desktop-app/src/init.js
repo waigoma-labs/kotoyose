@@ -5,6 +5,8 @@
     value: Object.freeze({
       version: version,
       get toast() { return toast; },
+      // True once the app can take a `File` (see place.rs, which sets the mark after it registers the handler).
+      get files() { return window.__kotoyoseDesktopFiles === true; },
     }),
     enumerable: true,
   });
