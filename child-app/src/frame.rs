@@ -1,6 +1,6 @@
 use anyhow::{Result, ensure};
-use kotoyose_protocol::handoff;
 use kotoyose_protocol::{command, file_kinds, home_folder_kinds, model_list_kinds, worktree_kinds};
+use kotoyose_protocol::{file_transfer, handoff};
 use std::{ops::Range, time::Duration};
 
 use serde::{Deserialize, Deserializer};
@@ -147,6 +147,9 @@ pub enum Operation {
     HandoffFile,
     FolderCreate,
     FileRead,
+    /// 添付ファイルの chunk の受け取り。
+    FilePut,
+    FileRemove,
     WorktreeCreate,
     WorktreeFinish,
     SkillHave,
@@ -169,6 +172,8 @@ impl Operation {
             "folder_list" => Some(Self::FolderList),
             "folder_create" => Some(Self::FolderCreate),
             file_kinds::READ => Some(Self::FileRead),
+            file_transfer::PUT => Some(Self::FilePut),
+            file_transfer::REMOVE => Some(Self::FileRemove),
             worktree_kinds::CREATE => Some(Self::WorktreeCreate),
             worktree_kinds::FINISH => Some(Self::WorktreeFinish),
             "skill_have" => Some(Self::SkillHave),
@@ -191,6 +196,8 @@ impl Operation {
             Self::HomeFolderList => home_folder_kinds::LIST_CANCEL,
             Self::FolderCreate => "folder_create_cancel",
             Self::FileRead => file_kinds::READ_CANCEL,
+            Self::FilePut => file_transfer::PUT_CANCEL,
+            Self::FileRemove => file_transfer::REMOVE_CANCEL,
             Self::WorktreeCreate => worktree_kinds::CREATE_CANCEL,
             Self::WorktreeFinish => "worktree_finish_cancel",
             Self::SkillHave => "skill_have_cancel",
@@ -219,6 +226,8 @@ impl Operation {
             | (Self::FolderList, "folder_list_result" | "folder_list_error")
             | (Self::FolderCreate, "folder_create_result" | "folder_create_error")
             | (Self::FileRead, file_kinds::READ_RESULT | file_kinds::READ_ERROR)
+            | (Self::FilePut, file_transfer::PUT_RESULT | file_transfer::PUT_ERROR)
+            | (Self::FileRemove, file_transfer::REMOVE_RESULT | file_transfer::REMOVE_ERROR)
             | (
                 Self::WorktreeCreate,
                 worktree_kinds::CREATE_RESULT | worktree_kinds::CREATE_ERROR,
@@ -268,6 +277,16 @@ impl Operation {
             Self::FileRead => {
                 Frame::new(stream, file_kinds::READ_ERROR, json!({"message":message}))
             }
+            Self::FilePut => Frame::new(
+                stream,
+                file_transfer::PUT_ERROR,
+                json!({"reason":"unavailable","message":message}),
+            ),
+            Self::FileRemove => Frame::new(
+                stream,
+                file_transfer::REMOVE_ERROR,
+                json!({"reason":"unavailable","message":message}),
+            ),
             Self::WorktreeCreate => Frame::new(
                 stream,
                 worktree_kinds::CREATE_ERROR,

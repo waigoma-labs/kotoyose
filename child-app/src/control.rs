@@ -43,6 +43,8 @@ pub type MemoryProbe = Arc<dyn Fn() -> Option<u64> + Send + Sync>;
 
 pub struct Control {
     pub(crate) auth_failures: Arc<crate::native_runner::auth_failures::AuthFailures>,
+    /// 添付ファイルの受け取り場。掃除は、つながっていなくても回す。
+    pub(crate) files: Arc<crate::native_runner::file_receive::FileStore>,
     pub update: crate::update::Update,
     status: Mutex<Status>,
     wake: Box<dyn Fn() + Send + Sync>,
@@ -53,6 +55,7 @@ impl Control {
     pub fn new(wake: impl Fn() + Send + Sync + 'static) -> Self {
         Self {
             auth_failures: Arc::default(),
+            files: Arc::default(),
             status: Mutex::default(),
             update: crate::update::Update::default(),
             wake: Box::new(wake),
