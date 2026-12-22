@@ -166,6 +166,13 @@ async fn run(
     }
     let summary = summary.summary;
     let key = uuid::Uuid::new_v4().to_string();
+    // 続きの会話でも、元の会話の添付を読めるようにする。
+    if policy.is_none() {
+        state
+            .sessions
+            .copy_file_links(&body.source_conversation_key, &key)
+            .await?;
+    }
     let mut headers = HeaderMap::new();
     headers.insert("x-conversation-key", key.parse().unwrap());
     let request=serde_json::from_value(json!({"model":body.model,"messages":[{"role":"user","content":format!("Previous conversation:\n{summary}\n\n{}",body.message)}],"stream":false,"cwd":body.cwd,"reasoning_effort":body.reasoning_effort,"selection":body.selection})).map_err(|_|AppError::new(StatusCode::BAD_REQUEST,"invalid continuation"))?;

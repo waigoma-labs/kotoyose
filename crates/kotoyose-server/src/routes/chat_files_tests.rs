@@ -1,0 +1,832 @@
+//! 添付を turn に組み込む経路。偽の driver で、判定・本文のブロック・キュー・分岐・委譲の子を通す。
+//! 置き場は試験ごとの一時フォルダ。KOTOYOSE_TEST_DATABASE_URL (使い捨て DB) があれば PostgreSQL で動く。
+use super::*;
+use crate::{
+    AdminAuthConfig, build_router,
+    files::{FileInbox, FileLimits},
+    routes::chat_turn::{DelegatedFrom, TurnOrigin, TurnStart, start_turn},
+};
+use async_trait::async_trait;
+use axum::{Router, body::Body, http::Request};
+use http_body_util::BodyExt;
+use kotoyose_domain::TurnEvent;
+use kotoyose_runtime::{AgentDriver, RuntimeError, TurnRequest, TurnStream};
+use kotoyose_storage::StoragePool;
+use serde_json::{Value, json};
+use std::{
+    collections::HashMap,
+    path::PathBuf,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
+use tokio::sync::Notify;
+use tower::ServiceExt;
+
+const YAML: &str = "
+version: 2
+connections:
+  safe: {driver: claude, provider: p-safe, auth: {kind: api_key, env: PATH}}
+  shared: {driver: claude, provider: p-shared, data_policy: training_allowed, auth: {kind: api_key, env: PATH}}
+  sub: {driver: claude, provider: p-sub, data_policy: training_allowed, auth: {kind: subscription}}
+  plain: {driver: openai, provider: p-plain, auth: {kind: local_llm, base_url: 'http://localhost:9'}}
+places:
+  host: {on: host}
+pools:
+  mixed:
+    candidates:
+      - {model: p-safe/m}
+      - {model: p-shared/m}
+models:
+  p-safe/m: {connections: [safe]}
+  p-shared/m: {connections: [shared]}
+aliases:
+  reader: {connection: safe, model: m, allow_cwd_override: true, cwd_allowed_roots: ['/tmp']}
+  sharer: {connection: shared, model: m, allow_cwd_override: true, cwd_allowed_roots: ['/tmp']}
+  subscriber: {connection: sub, model: m, allow_cwd_override: true, cwd_allowed_roots: ['/tmp']}
+  plain: {connection: plain, model: m}
+  lead: {compose: {model: mixed, place: host}}
+clients:
+  caller: {aliases: ['*'], places: [local], max_surface: read}
+";
+
+/// 見た入力を残す偽の driver。`gate` で始まる文は、開けるまで終わらない。
+#[derive(Default)]
+struct Script {
+    seen: Mutex<Vec<TurnRequest>>,
+    gate: Arc<Notify>,
+}
+
+#[async_trait]
+impl AgentDriver for Script {
+    async fn run_turn(&self, request: TurnRequest) -> Result<TurnStream, RuntimeError> {
+        let held = last_text(&request).starts_with("gate");
+        self.seen.lock().unwrap().push(request);
+        let gate = self.gate.clone();
+        Ok(Box::pin(async_stream::stream! {
+            if held {
+                gate.notified().await;
+            }
+            yield TurnEvent::TextDelta { text: "ok".into(), block: None };
+            yield TurnEvent::Done { runtime_session_id: None, finish_reason: "stop".into() };
+        }))
+    }
+}
+
+fn last_text(request: &TurnRequest) -> String {
+    match &request.messages.last().expect("a message").content {
+        MessageContent::Text(text) => text.clone(),
+        MessageContent::Parts(parts) => format!("{parts:?}"),
+    }
+}
+
+struct World {
+    _tmp: tempfile::TempDir,
+    inbox: PathBuf,
+    /// 同意した turn が共有するフォルダ (`/tmp` の下)。
+    folder: String,
+    state: Arc<AppState>,
+    script: Arc<Script>,
+    app: Router,
+}
+
+async fn world() -> World {
+    let tmp = tempfile::tempdir_in("/tmp").unwrap();
+    let base = tmp.path().canonicalize().unwrap();
+    let inbox = base.join("inbox");
+    let folder = base.join("work");
+    std::fs::create_dir(&folder).unwrap();
+    let pool = match std::env::var("KOTOYOSE_TEST_DATABASE_URL") {
+        Ok(url) => {
+            let pool = sqlx::PgPool::connect(&url).await.unwrap();
+            kotoyose_storage::init_schema(&pool).await.unwrap();
+            StoragePool::from(pool)
+        }
+        Err(_) => StoragePool::memory(),
+    };
+    let script = Arc::new(Script::default());
+    let drivers: HashMap<String, Arc<dyn AgentDriver>> = ["safe", "shared", "sub", "plain"]
+        .into_iter()
+        .map(|name| (name.to_owned(), script.clone() as Arc<dyn AgentDriver>))
+        .collect();
+    let mut state = AppState::with_drivers(
+        ConfigV2::from_yaml_str(YAML).unwrap(),
+        None,
+        pool,
+        AdminAuthConfig::new("admin", None),
+        None,
+        drivers,
+    );
+    Arc::get_mut(&mut state).unwrap().files =
+        Arc::new(FileInbox::new(inbox.clone(), FileLimits::default()));
+    crate::queue::install_release_hook(&state);
+    let app = build_router(state.clone());
+    World {
+        folder: folder.to_str().unwrap().to_owned(),
+        inbox,
+        _tmp: tmp,
+        state,
+        script,
+        app,
+    }
+}
+
+fn key() -> String {
+    format!("files-{}", uuid::Uuid::new_v4())
+}
+
+impl World {
+    /// 受け取り口を通して 1 ファイル置き、id を返す。
+    async fn upload(&self, name: &str) -> String {
+        let bytes = bytes::Bytes::from_static(b"payload");
+        let started = self
+            .state
+            .files
+            .begin(&self.state.sessions, ADMIN_OWNER, name, bytes.len() as u64)
+            .await
+            .unwrap();
+        self.state
+            .files
+            .append(&self.state.sessions, ADMIN_OWNER, &started.id, 0, bytes)
+            .await
+            .unwrap();
+        self.state
+            .files
+            .complete(&self.state.sessions, ADMIN_OWNER, &started.id)
+            .await
+            .unwrap();
+        started.id
+    }
+
+    fn dir(&self, id: &str) -> PathBuf {
+        self.inbox.join(id)
+    }
+
+    fn requests(&self) -> Vec<TurnRequest> {
+        self.script.seen.lock().unwrap().clone()
+    }
+
+    fn last_request(&self) -> TurnRequest {
+        self.requests().pop().expect("the driver ran")
+    }
+
+    async fn call(&self, method: &str, path: &str, body: Value) -> (u16, Value) {
+        let request = Request::builder()
+            .method(method)
+            .uri(format!("http://localhost{path}"))
+            .header("host", "localhost")
+            .header("origin", "http://localhost")
+            .header("x-kotoyose-admin", "1")
+            .header("content-type", "application/json")
+            .body(Body::from(body.to_string()))
+            .unwrap();
+        let response = self.app.clone().oneshot(request).await.unwrap();
+        let status = response.status().as_u16();
+        let bytes = response.into_body().collect().await.unwrap().to_bytes();
+        (
+            status,
+            serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+        )
+    }
+
+    /// Console の送信。`extra` を本文の最上位へ足す。終わりまで待つ。
+    async fn chat(&self, key: &str, model: &str, extra: Value) -> (u16, Value) {
+        let mut body = json!({
+            "model": model,
+            "stream": false,
+            "messages": [{"role": "user", "content": "look"}],
+        });
+        for (name, value) in extra.as_object().expect("object") {
+            body[name] = value.clone();
+        }
+        let request = Request::builder()
+            .method("POST")
+            .uri("http://localhost/admin/chat/completions")
+            .header("host", "localhost")
+            .header("origin", "http://localhost")
+            .header("x-kotoyose-admin", "1")
+            .header("x-conversation-key", key)
+            .header("content-type", "application/json")
+            .body(Body::from(body.to_string()))
+            .unwrap();
+        let response = self.app.clone().oneshot(request).await.unwrap();
+        let status = response.status().as_u16();
+        let bytes = response.into_body().collect().await.unwrap().to_bytes();
+        let body = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
+        self.settled(key).await;
+        (status, body)
+    }
+
+    /// 会話の予約が解けるまで待つ。
+    async fn settled(&self, key: &str) {
+        until(|| !self.state.turns.is_reserved(ADMIN_OWNER, key)).await;
+    }
+
+    /// 溜まった分が保留で戻り、会話の予約が解けるまで待つ。取り出してから戻すまでの間、キューは空に見える。
+    async fn held(&self, key: &str) -> kotoyose_storage::QueueSnapshot {
+        tokio::time::timeout(Duration::from_secs(20), async {
+            loop {
+                let snapshot = self.state.sessions.queue_snapshot(key).await.unwrap();
+                if snapshot.hold.is_some()
+                    && !snapshot.items.is_empty()
+                    && !self.state.turns.is_reserved(ADMIN_OWNER, key)
+                {
+                    return snapshot;
+                }
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .expect("the queue was held")
+    }
+
+    async fn linked(&self, key: &str) -> Vec<String> {
+        let files = self.state.sessions.conversation_files(key).await.unwrap();
+        files.into_iter().map(|file| file.id).collect()
+    }
+
+    async fn save_folder(&self, key: &str, cwd: &str) {
+        self.state
+            .sessions
+            .patch_session_settings(
+                key,
+                &kotoyose_storage::SessionSettingsPatch {
+                    cwd: Some(Some(cwd.to_owned())),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+    }
+
+    /// `gate` の turn を始め、driver が受け取るまで待つ。
+    async fn hold_turn(&self, key: &str) {
+        let seen = self.requests().len();
+        let body = serde_json::from_value(json!({
+            "model": "reader", "stream": true,
+            "messages": [{"role": "user", "content": "gate"}],
+        }))
+        .unwrap();
+        start_turn(self.state.clone(), start(key, body, TurnOrigin::Direct))
+            .await
+            .unwrap();
+        until(|| self.requests().len() > seen).await;
+    }
+}
+
+fn start(key: &str, body: ChatCompletionRequest, origin: TurnOrigin) -> TurnStart {
+    TurnStart {
+        policy: None,
+        owner: ADMIN_OWNER.into(),
+        conversation_key: key.into(),
+        body,
+        approvals: false,
+        origin,
+        default_timeout_seconds: None,
+    }
+}
+
+async fn until(mut done: impl FnMut() -> bool) {
+    tokio::time::timeout(Duration::from_secs(20), async {
+        while !done() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("the condition became true");
+}
+
+fn consent() -> Value {
+    json!({"allow_training_workspace": true})
+}
+
+#[tokio::test]
+async fn a_send_puts_the_block_first_links_the_file_and_shows_its_folder() {
+    let world = world().await;
+    let (first, second) = (world.upload("a b.zip").await, world.upload("c.mp3").await);
+    let key = key();
+    let (status, body) = world
+        .chat(&key, "reader", json!({"files": [first, second, first]}))
+        .await;
+    assert_eq!(status, 200, "{body}");
+    let request = world.last_request();
+    let text = last_text(&request);
+    let path = world.dir(&first).join("a b.zip");
+    assert!(
+        text.starts_with(&format!(
+            "<attached_file name=\"a b.zip\">\nThis file was saved on the machine that runs this turn. Its contents are not included here; read it from disk.\nid: {first}\npath: {}\nmachine: host\nsize: 7 bytes\nsha256: ",
+            path.display()
+        )),
+        "{text}"
+    );
+    assert!(text.ends_with("</attached_file>\n\nlook"), "{text}");
+    // 重複した id は 1 つにまとめる。
+    assert_eq!(text.matches("<attached_file").count(), 2, "{text}");
+    assert_eq!(request.file_dirs.root, world.inbox);
+    assert_eq!(
+        request.file_dirs.dirs,
+        [world.dir(&first), world.dir(&second)]
+    );
+    let mut linked = world.linked(&key).await;
+    linked.sort();
+    let mut expected = [first.clone(), second.clone()];
+    expected.sort();
+    assert_eq!(linked, expected);
+    // 本文はそのまま残る (履歴・札・タイトル)。
+    let rows = world
+        .state
+        .sessions
+        .session_history(&key, None, None, &[Some(ADMIN_OWNER)])
+        .await
+        .unwrap();
+    assert!(rows[0].prompt.contains(&first), "{}", rows[0].prompt);
+}
+
+#[tokio::test]
+async fn every_candidate_must_be_able_to_read_the_files() {
+    let world = world().await;
+    let file = world.upload("a.zip").await;
+    let cwd = world.folder.clone();
+    let shared = |extra: Value| {
+        let mut body = json!({"files": [file], "cwd": cwd});
+        for (name, value) in extra.as_object().unwrap() {
+            body[name] = value.clone();
+        }
+        body
+    };
+    let refused = [
+        ("plain", json!({"files": [file]}), FileRefusal::NoFileTools),
+        (
+            "sharer",
+            json!({"files": [file]}),
+            FileRefusal::ConsentNeeded,
+        ),
+        (
+            "subscriber",
+            shared(json!({"selection": consent()})),
+            FileRefusal::ConsentUnavailable,
+        ),
+        // combo は、1 つでも通らない候補があれば断る。
+        ("lead", json!({"files": [file]}), FileRefusal::ConsentNeeded),
+    ];
+    for (model, extra, reason) in refused {
+        let (status, body) = world.chat(&key(), model, extra).await;
+        assert_eq!(status, 422, "{model}: {body}");
+        assert!(
+            body.to_string().contains(reason.message()),
+            "{model}: {body}"
+        );
+    }
+    assert!(world.requests().is_empty());
+
+    // 同意した turn はフォルダと cwd を受け取り、隔離で動く。
+    let conversation = key();
+    let (status, body) = world
+        .chat(
+            &conversation,
+            "sharer",
+            shared(json!({"selection": consent()})),
+        )
+        .await;
+    assert_eq!(status, 200, "{body}");
+    let request = world.last_request();
+    assert!(request.isolated);
+    assert_eq!(request.file_dirs.dirs, [world.dir(&file)]);
+    if cfg!(target_os = "linux") {
+        let system = request.system_prompt.expect("environment");
+        assert!(
+            system.contains(&format!(
+                "- Attached files (read-only): {}",
+                world.dir(&file).display()
+            )),
+            "{system}"
+        );
+        assert!(system.contains("start_command"), "{system}");
+    }
+    // 同意の無い次の turn には、同じ会話でもフォルダを見せない。
+    let (status, body) = world.chat(&conversation, "sharer", json!({})).await;
+    assert_eq!(status, 200, "{body}");
+    assert!(world.last_request().file_dirs.dirs.is_empty());
+    // 読める接続へ替えれば、結び付いたファイルが見える。
+    let (status, _) = world.chat(&conversation, "reader", json!({})).await;
+    assert_eq!(status, 200);
+    assert_eq!(world.last_request().file_dirs.dirs, [world.dir(&file)]);
+}
+
+#[tokio::test]
+async fn unusable_files_are_refused_and_no_path_reaches_the_agent() {
+    let world = world().await;
+    let gone = world.upload("a.zip").await;
+    std::fs::remove_dir_all(world.dir(&gone)).unwrap();
+    let many: Vec<String> = (0..11).map(|_| uuid::Uuid::new_v4().to_string()).collect();
+    let started = world
+        .state
+        .files
+        .begin(&world.state.sessions, ADMIN_OWNER, "half", 3)
+        .await
+        .unwrap();
+    for (files, expected) in [
+        (json!([gone]), FileProblem::Gone),
+        (json!([uuid::Uuid::new_v4().to_string()]), FileProblem::Gone),
+        (json!([started.id]), FileProblem::NotReady),
+        (json!(many), FileProblem::TooMany),
+        (json!(["../x"]), FileProblem::Invalid),
+        (json!("a"), FileProblem::Invalid),
+    ] {
+        let (status, body) = world.chat(&key(), "reader", json!({"files": files})).await;
+        assert_eq!(status, 422, "{expected:?}: {body}");
+        assert!(body.to_string().contains(expected.message()), "{body}");
+    }
+    assert!(world.requests().is_empty());
+
+    // 会話に結び付いた後で実体が消えたら、次の turn には見せない。
+    let file = world.upload("b.zip").await;
+    let key = key();
+    world.chat(&key, "reader", json!({"files": [file]})).await;
+    std::fs::remove_file(world.dir(&file).join("b.zip")).unwrap();
+    world.chat(&key, "reader", json!({})).await;
+    assert_eq!(world.last_request().file_dirs, Default::default());
+}
+
+#[tokio::test]
+async fn the_client_api_ignores_files_and_sees_no_folders() {
+    let world = world().await;
+    let file = world.upload("a.zip").await;
+    let key = key();
+    world.chat(&key, "reader", json!({"files": [file]})).await;
+    // 同じ会話キーを指定した API キーの turn にも、管理者の添付は見せない。
+    let (_, token) = world
+        .state
+        .api_keys
+        // 使い回す DB でも重ならない名前にする。
+        .create(&key, Some("caller"))
+        .await
+        .unwrap();
+    let request = Request::builder()
+        .method("POST")
+        .uri("http://localhost/v1/chat/completions")
+        .header("authorization", format!("Bearer {token}"))
+        .header("x-conversation-key", &key)
+        .header("content-type", "application/json")
+        .body(Body::from(
+            json!({"model": "reader", "files": [file],
+                   "messages": [{"role": "user", "content": "hi"}]})
+            .to_string(),
+        ))
+        .unwrap();
+    let response = world.app.clone().oneshot(request).await.unwrap();
+    assert_eq!(response.status(), 200);
+    response.into_body().collect().await.unwrap();
+    let seen = world.last_request();
+    assert!(!last_text(&seen).contains("<attached_file"));
+    assert_eq!(seen.file_dirs, Default::default());
+}
+
+#[tokio::test]
+async fn a_delegated_child_reads_the_parents_files_only_without_training() {
+    let world = world().await;
+    let file = world.upload("a.zip").await;
+    let parent = key();
+    world
+        .chat(&parent, "reader", json!({"files": [file]}))
+        .await;
+    for (model, visible) in [("reader", true), ("sharer", false)] {
+        let child = key();
+        let body = serde_json::from_value(json!({
+            "model": model, "stream": true,
+            // 委譲の依頼が同意を持っていても、ファイルには効かない。
+            "selection": consent(),
+            "cwd": world.folder,
+            "messages": [{"role": "user", "content": "work on it"}],
+        }))
+        .unwrap();
+        let origin = TurnOrigin::Delegated(DelegatedFrom {
+            parent_conversation_key: parent.clone(),
+            parent_turn_id: "turn".into(),
+            parent_alias: "reader".into(),
+            task_id: "task".into(),
+            mode: "delegate",
+            scope: "conversation",
+            advice: None,
+        });
+        let seen = world.requests().len();
+        start_turn(world.state.clone(), start(&child, body, origin))
+            .await
+            .unwrap();
+        until(|| world.requests().len() > seen).await;
+        world.settled(&child).await;
+        let expected: Vec<PathBuf> = visible.then(|| world.dir(&file)).into_iter().collect();
+        assert_eq!(world.last_request().file_dirs.dirs, expected, "{model}");
+        // 子の会話には結び付けない (親の会話を消せば、ファイルも消える)。
+        assert!(world.linked(&child).await.is_empty());
+    }
+}
+
+#[tokio::test]
+async fn continuing_and_forking_copy_the_links() {
+    let world = world().await;
+    let file = world.upload("a.zip").await;
+    let source = key();
+    world
+        .chat(&source, "reader", json!({"files": [file]}))
+        .await;
+    let (status, body) = world
+        .call(
+            "POST",
+            "/admin/sessions/continue",
+            json!({"source_conversation_key": source, "model": "reader", "message": "go on"}),
+        )
+        .await;
+    assert_eq!(status, 200, "{body}");
+    let continued = body["conversation_key"].as_str().unwrap().to_owned();
+    assert_eq!(world.linked(&continued).await, std::slice::from_ref(&file));
+    assert_eq!(world.last_request().file_dirs.dirs, [world.dir(&file)]);
+
+    for extra in [
+        json!({"rewind": {"source_session": source}}),
+        json!({"handoff": {"source_session": source}}),
+    ] {
+        let forked = key();
+        let (status, body) = world.chat(&forked, "reader", extra.clone()).await;
+        assert_eq!(status, 200, "{extra}: {body}");
+        assert_eq!(
+            world.linked(&forked).await,
+            std::slice::from_ref(&file),
+            "{extra}"
+        );
+        assert_eq!(world.last_request().file_dirs.dirs, [world.dir(&file)]);
+    }
+}
+
+fn queued(files: &[&str], extra: Value) -> Value {
+    let mut settings = json!({"model": "reader", "approvals": false});
+    for (name, value) in extra.as_object().expect("object") {
+        settings[name] = value.clone();
+    }
+    json!({"content": "", "settings": settings, "files": files})
+}
+
+#[tokio::test]
+async fn a_queued_file_is_judged_when_queued_and_sent_with_its_block() {
+    let world = world().await;
+    let file = world.upload("a.zip").await;
+    let key = key();
+    world.hold_turn(&key).await;
+    let path = format!("/admin/chat/queue/{key}");
+
+    // 読めないモデルと、同意が保存値に合わない項目は積ませない。結び付きも残さない。
+    for (settings, reason) in [
+        (json!({"model": "plain"}), FileRefusal::NoFileTools),
+        (
+            json!({"model": "sharer", "cwd": "/elsewhere", "selection": consent()}),
+            FileRefusal::ConsentNeeded,
+        ),
+    ] {
+        let (status, body) = world.call("POST", &path, queued(&[&file], settings)).await;
+        assert_eq!(status, 422, "{body}");
+        assert!(body.to_string().contains(reason.message()), "{body}");
+    }
+    assert!(world.linked(&key).await.is_empty());
+
+    // 本文が空でもファイルだけで積める。
+    let (status, body) = world.call("POST", &path, queued(&[&file], json!({}))).await;
+    assert_eq!(status, 201, "{body}");
+    assert_eq!(body["item"]["attachments"], 1);
+    assert_eq!(body["item"]["text"], "");
+    assert_eq!(body["item"]["settings"]["files"], json!([file]));
+    assert_eq!(world.linked(&key).await, std::slice::from_ref(&file));
+    // 本文の編集は添付を残し、設定の差し替えは確かめ直して id を引き継ぐ。
+    let item = format!("{path}/{}", body["item"]["id"]);
+    let (status, body) = world
+        .call("PATCH", &item, json!({"text": "unzip it"}))
+        .await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["item"]["attachments"], 1);
+    let (status, body) = world
+        .call(
+            "PATCH",
+            &item,
+            json!({"settings": {"model": "plain", "approvals": false}}),
+        )
+        .await;
+    assert_eq!(status, 422, "{body}");
+    assert!(
+        body.to_string()
+            .contains(FileRefusal::NoFileTools.message()),
+        "{body}"
+    );
+    let (status, body) = world
+        .call(
+            "PATCH",
+            &item,
+            json!({"settings": {"model": "reader", "approvals": false}}),
+        )
+        .await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["item"]["settings"]["files"], json!([file]));
+
+    let seen = world.requests().len();
+    world.script.gate.notify_one();
+    until(|| world.requests().len() > seen).await;
+    world.settled(&key).await;
+    let request = world.last_request();
+    let text = last_text(&request);
+    assert_eq!(text.matches("<attached_file").count(), 1, "{text}");
+    assert!(text.ends_with("</attached_file>\n\nunzip it"), "{text}");
+    assert_eq!(request.file_dirs.dirs, [world.dir(&file)]);
+}
+
+#[tokio::test]
+async fn a_queued_file_that_disappeared_is_held_with_the_reason() {
+    let world = world().await;
+    let file = world.upload("a.zip").await;
+    let key = key();
+    world.hold_turn(&key).await;
+    let path = format!("/admin/chat/queue/{key}");
+    let (status, body) = world.call("POST", &path, queued(&[&file], json!({}))).await;
+    assert_eq!(status, 201, "{body}");
+    std::fs::remove_dir_all(world.dir(&file)).unwrap();
+
+    let seen = world.requests().len();
+    world.script.gate.notify_one();
+    world.settled(&key).await;
+    let snapshot = world.held(&key).await;
+    assert_eq!(snapshot.hold.expect("held").reason, "start_failed");
+    assert_eq!(snapshot.items.len(), 1);
+    assert_eq!(world.requests().len(), seen, "no turn was started");
+    let (status, body) = world
+        .call("POST", &format!("{path}/send-now"), json!({}))
+        .await;
+    assert_eq!(status, 409, "{body}");
+    assert!(
+        body.to_string().contains(FileProblem::Gone.message()),
+        "{body}"
+    );
+}
+
+#[tokio::test]
+async fn a_queued_consent_is_checked_again_against_the_folder_at_send_time() {
+    let world = world().await;
+    let file = world.upload("a.zip").await;
+    let key = key();
+    world.hold_turn(&key).await;
+    world.save_folder(&key, &world.folder).await;
+    let path = format!("/admin/chat/queue/{key}");
+    let settings = json!({"model": "sharer", "cwd": world.folder, "selection": consent()});
+    let (status, body) = world.call("POST", &path, queued(&[&file], settings)).await;
+    assert_eq!(status, 201, "{body}");
+    // 積んだ後でフォルダを替えると、同意は付かない。
+    world.save_folder(&key, "/tmp").await;
+
+    let seen = world.requests().len();
+    world.script.gate.notify_one();
+    world.held(&key).await;
+    let (status, body) = world
+        .call("POST", &format!("{path}/send-now"), json!({}))
+        .await;
+    assert_eq!(status, 409, "{body}");
+    assert!(
+        body.to_string()
+            .contains(FileRefusal::ConsentNeeded.message()),
+        "{body}"
+    );
+    assert_eq!(world.requests().len(), seen, "no turn was started");
+
+    // 同意した場所へ戻せば、その folder で送れる。
+    world.save_folder(&key, &world.folder).await;
+    let (status, body) = world
+        .call("POST", &format!("{path}/send-now"), json!({}))
+        .await;
+    assert_eq!(status, 200, "{body}");
+    until(|| world.requests().len() > seen).await;
+    let request = world.last_request();
+    assert_eq!(request.cwd.as_deref(), Some(world.folder.as_str()));
+    assert_eq!(request.file_dirs.dirs, [world.dir(&file)]);
+    world.settled(&key).await;
+}
+
+/// 削除や掃除と重なって消えたファイルは、結び付ける時点で断る。
+#[tokio::test]
+async fn a_file_removed_after_the_check_is_refused_when_linking() {
+    let world = world().await;
+    let attached = |id: &str| {
+        let (world, id) = (&world, id.to_owned());
+        async move {
+            let record = world
+                .state
+                .sessions
+                .get_file(ADMIN_OWNER, &id)
+                .await
+                .unwrap()
+                .unwrap();
+            let path = world.state.files.usable(&record).unwrap();
+            Attached { record, path }
+        }
+    };
+    let row_gone = attached(&world.upload("a.zip").await).await;
+    world
+        .state
+        .sessions
+        .delete_file(ADMIN_OWNER, &row_gone.record.id)
+        .await
+        .unwrap();
+    let disk_gone = attached(&world.upload("b.zip").await).await;
+    std::fs::remove_file(&disk_gone.path).unwrap();
+    for file in [row_gone, disk_gone] {
+        let error = link(&world.state, &key(), &[file]).await.unwrap_err();
+        assert_eq!(error.detail, FileProblem::Gone.message());
+    }
+}
+
+#[tokio::test]
+async fn an_idle_conversation_answers_idle_before_judging_files() {
+    let world = world().await;
+    let file = world.upload("a.zip").await;
+    let (status, body) = world
+        .call(
+            "POST",
+            &format!("/admin/chat/queue/{}", key()),
+            queued(&[&file], json!({"model": "plain"})),
+        )
+        .await;
+    assert_eq!(status, 409, "{body}");
+    assert_eq!(body["error"]["code"], "idle");
+}
+
+#[test]
+fn files_go_in_front_of_the_typed_text_even_with_images() {
+    let file = Attached {
+        record: FileRecord {
+            id: "id".into(),
+            owner: ADMIN_OWNER.into(),
+            name: "a.zip".into(),
+            size: 1,
+            sha256: None,
+            state: FileState::Ready,
+            machine: "child:win".into(),
+            path: None,
+            created_at: chrono::Utc::now(),
+            last_used_at: chrono::Utc::now(),
+        },
+        path: "/inbox/id/a.zip".into(),
+    };
+    let mut content: MessageContent = serde_json::from_value(json!([
+        {"type": "text", "text": "see"},
+        {"type": "image_url", "image_url": {"url": "data:image/png;base64,AA=="}},
+    ]))
+    .unwrap();
+    prepend_content(&mut content, std::slice::from_ref(&file));
+    let MessageContent::Parts(parts) = content else {
+        panic!("parts stay parts");
+    };
+    assert_eq!(parts.len(), 2);
+    let ContentPart::Text { text } = &parts[0] else {
+        panic!("text first");
+    };
+    assert!(
+        text.starts_with("<attached_file name=\"a.zip\">\n"),
+        "{text}"
+    );
+    assert!(text.contains("\nmachine: child \"win\"\n"), "{text}");
+    assert!(text.ends_with("\n</attached_file>\n\nsee"), "{text}");
+}
+
+#[test]
+fn every_problem_can_be_recognised_from_its_message() {
+    for problem in FileProblem::ALL {
+        assert_eq!(
+            FileProblem::message_of(problem.message()),
+            Some(problem.message())
+        );
+    }
+    assert_eq!(FileProblem::message_of("something else"), None);
+}
+
+#[test]
+fn candidates_on_two_machines_have_no_single_machine() {
+    let config = ConfigV2::from_yaml_str(
+        "version: 2
+connections:
+  host: {driver: claude, auth: {kind: subscription}}
+  away: {driver: claude, on: 'child:win', auth: {kind: subscription}}
+aliases:
+  here: {connection: host, model: m}
+  there: {connection: away, model: m, place: 'child:win'}
+",
+    )
+    .unwrap();
+    let names = |list: &[&str]| {
+        list.iter()
+            .map(|name| (*name).to_owned())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        single_machine(&config, &names(&["here"])).as_deref(),
+        Some("host")
+    );
+    assert_eq!(
+        single_machine(&config, &names(&["there"])).as_deref(),
+        Some("child:win")
+    );
+    assert_eq!(single_machine(&config, &names(&["here", "there"])), None);
+    assert_eq!(single_machine(&config, &names(&[])), None);
+}

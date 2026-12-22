@@ -253,6 +253,26 @@ impl FileInbox {
         }
     }
 
+    /// 台帳のとおりの場所に実体がある Host のファイルの実パス。無い・置き場が変わった・差し替わったものは
+    /// `None`。agent へ渡すパスと見せるフォルダは、必ずここを通す。
+    pub(crate) fn usable(&self, record: &FileRecord) -> Option<String> {
+        if record.machine != HOST_MACHINE || record.state != FileState::Ready {
+            return None;
+        }
+        let size = u64::try_from(record.size).ok()?;
+        let path = self
+            .root()
+            .ok()?
+            .published(&record.id, &record.name, size)?;
+        let path = path.to_str()?;
+        (record.path.as_deref() == Some(path)).then(|| path.to_owned())
+    }
+
+    /// 置き場の実パス。使えないときは `None`。
+    pub(crate) fn root_path(&self) -> Option<PathBuf> {
+        Some(self.root().ok()?.path().to_owned())
+    }
+
     fn upload(&self, owner: &str, id: &str) -> Option<Arc<Upload>> {
         self.uploads
             .lock()

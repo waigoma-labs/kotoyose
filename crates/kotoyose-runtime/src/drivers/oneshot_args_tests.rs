@@ -29,6 +29,7 @@ fn request(cwd: Option<&str>, oneshot: Option<OneShotControl>) -> TurnRequest {
         approvals: None,
         isolated: false,
         read_only_mounts: Vec::new(),
+        file_dirs: Default::default(),
         rate_limits: None,
         claude_tools: None,
         claude_disallowed_tools: Vec::new(),
@@ -109,6 +110,29 @@ fn a_toolless_oneshot_ignores_the_tool_selection() {
     let at = args.iter().position(|arg| arg == "--tools").unwrap();
     assert_eq!(args[at + 1], "");
     assert!(!args.iter().any(|arg| arg == "Read" || arg == "Read,Bash"));
+}
+
+#[test]
+fn attached_file_folders_are_added_directories() {
+    let folders = || crate::FileDirs {
+        root: "/inbox".into(),
+        dirs: vec!["/inbox/a".into(), "/inbox/b".into()],
+    };
+    let added = |args: &[String]| {
+        args.windows(2)
+            .filter(|pair| pair[0] == "--add-dir")
+            .map(|pair| pair[1].clone())
+            .collect::<Vec<_>>()
+    };
+    let mut req = request(Some("/tmp"), None);
+    req.file_dirs = folders();
+    assert_eq!(added(&launch(&req).0), ["/tmp", "/inbox/a", "/inbox/b"]);
+    // 作業フォルダが無くても渡し、そのフォルダの CLAUDE.md を読ませる指定は足さない。
+    let mut req = request(None, None);
+    req.file_dirs = folders();
+    let (args, env) = launch(&req);
+    assert_eq!(added(&args), ["/inbox/a", "/inbox/b"]);
+    assert!(!env);
 }
 
 #[test]

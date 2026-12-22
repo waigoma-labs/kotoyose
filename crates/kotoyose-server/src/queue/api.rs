@@ -1,12 +1,19 @@
 //! `/admin/chat/queue/{key}` の API。管理者だけが使え、状態を変える呼び出しは CSRF を確かめる。
-use super::{Flush, LIMITS, MAX_BYTES, MAX_ITEMS, Mode, Outcome, flush, merge};
-use crate::{ADMIN_OWNER, auth::RequireAdmin, error::AppError, state::AppState};
+use super::{Flush, LIMITS, MAX_BYTES, MAX_ITEMS, Mode, Outcome, files, flush, merge};
+use crate::{
+    ADMIN_OWNER,
+    auth::RequireAdmin,
+    error::AppError,
+    routes::chat_files::{self, Attached},
+    state::AppState,
+};
 use axum::{
     Json,
     extract::{Path, State},
     http::{StatusCode, request::Parts},
     response::{IntoResponse, Response},
 };
+use kotoyose_protocol::MessageContent;
 use kotoyose_storage::{EnqueueOutcome, QueueLimits, QueueSnapshot, QueuedMessage, UpdateOutcome};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -122,6 +129,9 @@ pub(crate) struct PostBody {
     /// 積んだ時点の `TurnSettings`。モデルと一緒に決まるもの (model・effort・接続・cwd の有無・同意) が残り、
     /// 承認 preset・toolset・place・project と cwd の値は、送る時点の会話の保存値が使われる。
     pub(super) settings: Value,
+    /// 添付するファイルの id (`/admin/files`)。本文に足すブロックは Host が作る。
+    #[serde(default)]
+    pub(super) files: Vec<String>,
 }
 
 /// 追加。会話が空いているときは積まず 409 `idle` を返す (画面はそのまま通常の送信をする)。
@@ -146,7 +156,11 @@ pub(super) async fn add(
     after_check: impl Future<Output = ()>,
 ) -> Result<Response, Rejection> {
     check_key(key)?;
-    let ready = prepare(&body)?;
+    let ready = if body.files.is_empty() {
+        prepare(&body)?
+    } else {
+        files::attach(state, key, &body).await?
+    };
     let (item, flushed) = add_item(state, key, ready, after_check).await?;
     Ok((
         StatusCode::CREATED,
@@ -163,19 +177,34 @@ pub(super) async fn add(
 pub(super) struct Ready {
     stored: Value,
     settings: Value,
+    /// 積めたら会話に結び付ける添付。
+    files: Vec<Attached>,
 }
 
 /// 本文と設定を検証して、保存する形にする。
 pub(super) fn prepare(body: &PostBody) -> Result<Ready, Rejection> {
     let content = merge::parse_content(&body.content).map_err(invalid)?;
     let settings = merge::normalize_settings(&body.settings).map_err(invalid)?;
-    if !merge::has_substance(&content) {
+    ready(&content, settings, Vec::new())
+}
+
+/// 中身があることを確かめて、保存する形にする。
+pub(super) fn ready(
+    content: &MessageContent,
+    settings: Value,
+    files: Vec<Attached>,
+) -> Result<Ready, Rejection> {
+    if !merge::has_substance(content) {
         return Err(invalid(
             "a queued message needs text, an attachment or an image",
         ));
     }
-    let stored = serde_json::to_value(&content).map_err(|_| invalid("content is not valid"))?;
-    Ok(Ready { stored, settings })
+    let stored = serde_json::to_value(content).map_err(|_| invalid("content is not valid"))?;
+    Ok(Ready {
+        stored,
+        settings,
+        files,
+    })
 }
 
 /// 会話が実行中のときだけ積む (空いていれば 409 `idle`)。積んだ 1 件と、その場で流したかを返す。
@@ -193,18 +222,9 @@ pub(super) async fn add_item(
     after_check.await;
     // 挿入から再確認までは、接続が切れても最後まで進める (挿入だけ済んで流れないのを避ける)。
     let (inner_state, inner_key) = (state.clone(), key.to_owned());
-    tokio::spawn(async move {
-        insert_and_recheck(
-            &inner_state,
-            &inner_key,
-            &ready.stored,
-            &ready.settings,
-            epoch,
-        )
+    tokio::spawn(async move { insert_and_recheck(&inner_state, &inner_key, &ready, epoch).await })
         .await
-    })
-    .await
-    .map_err(|_| internal())?
+        .map_err(|_| internal())?
 }
 
 /// 途中指示を戻すときの上限。件数と合計の大きさは超えてよい (本文は 64 KiB 以下で画像も無く、失うよりまし)。
@@ -282,13 +302,12 @@ pub(super) fn idle() -> Rejection {
 async fn insert_and_recheck(
     state: &Arc<AppState>,
     key: &str,
-    content: &Value,
-    settings: &Value,
+    ready: &Ready,
     epoch: super::runtime::Epoch,
 ) -> Result<(QueuedMessage, bool), Rejection> {
     let item = match state
         .sessions
-        .enqueue_message(key, content, settings, LIMITS)
+        .enqueue_message(key, &ready.stored, &ready.settings, LIMITS)
         .await
         .map_err(storage)?
     {
@@ -316,6 +335,15 @@ async fn insert_and_recheck(
             ));
         }
     };
+    // 積めた分だけ結び付ける。その間にファイルが消えていたら、積んだ項目も取り消す。
+    if let Err(error) = chat_files::link(state, key, &ready.files).await {
+        state
+            .sessions
+            .delete_queued_message(key, item.id)
+            .await
+            .map_err(storage)?;
+        return Err(error.into_response().into());
+    }
     Ok((item, recheck_after_insert(state, key, epoch).await))
 }
 
@@ -362,7 +390,7 @@ pub(crate) async fn patch_item(
 ) -> Result<Json<Value>, Rejection> {
     csrf(&parts)?;
     check_key(&key)?;
-    let settings = body
+    let mut settings = body
         .settings
         .as_ref()
         .map(merge::normalize_settings)
@@ -381,6 +409,13 @@ pub(crate) async fn patch_item(
         .await
         .map_err(storage)?
         .ok_or_else(not_found)?;
+    if let Some(settings) = &mut settings {
+        let ids = files::ids(&existing.settings);
+        if !ids.is_empty() {
+            files::check(&state, &key, settings, &ids).await?;
+            files::keep(settings, &ids);
+        }
+    }
     let content = merge::parse_content(&existing.content).map_err(invalid)?;
     let content = match &body.text {
         Some(text) => merge::with_text(&content, text),

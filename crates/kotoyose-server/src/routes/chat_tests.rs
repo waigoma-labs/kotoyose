@@ -230,6 +230,7 @@ printf '%s' "$CLAUDE_CONFIG_DIR" > "$CLAUDE_CONFIG_DIR/observed"
         approvals: None,
         isolated: false,
         read_only_mounts: Vec::new(),
+        file_dirs: Default::default(),
         rate_limits: None,
         claude_tools: None,
         claude_disallowed_tools: Vec::new(),

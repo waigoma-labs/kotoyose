@@ -114,8 +114,13 @@ pub async fn list_acp(
     let dir = tempfile::tempdir().map_err(|_| CliListFailure::Unavailable)?;
     let cwd = dir.path().to_string_lossy().into_owned();
     let owned_by_auth = isolation::auth_directory(&auth).is_some();
-    let mut cmd =
-        AcpDriver::with_auth(argv, auth).build_command(Some(&cwd), isolated, Surface::Read, &[])?;
+    let mut cmd = AcpDriver::with_auth(argv, auth).build_command(
+        Some(&cwd),
+        isolated,
+        Surface::Read,
+        &[],
+        &Default::default(),
+    )?;
     apply_inherited(&mut cmd, inherited, owned_by_auth);
     let output = run_to_end(cmd).await?;
     let text = String::from_utf8_lossy(&output[..output.len().min(MAX_OUTPUT_BYTES)]).into_owned();

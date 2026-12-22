@@ -20,6 +20,17 @@ const PASS: &str = "test-token";
 /// "hello world" の sha256。
 const HELLO_SHA256: &str = "b94d27b9934d3e08a52e52d7da7dabfac484efe37a5380ee9088f7ace2efcde9";
 
+/// `alias` で置き先を決める試験に使う alias。Host で動くものと Child で動くもの。
+const ALIASES: &str = "
+version: 2
+connections:
+  host: {driver: claude, auth: {kind: subscription}}
+  away: {driver: claude, on: 'child:win', auth: {kind: subscription}}
+aliases:
+  here: {connection: host, model: m}
+  there: {connection: away, model: m, place: 'child:win'}
+";
+
 struct World {
     _tmp: tempfile::TempDir,
     base: PathBuf,
@@ -46,7 +57,7 @@ async fn world_with(limits: FileLimits, prepare: impl FnOnce(&Path)) -> World {
     let base = tmp.path().canonicalize().unwrap();
     let inbox = base.join("inbox");
     prepare(&base);
-    let mut config = ConfigV2::default();
+    let mut config = ConfigV2::from_yaml_str(ALIASES).unwrap();
     for (name, on) in [
         ("work", Machine::Host),
         ("remote", Machine::Child("win".into())),
@@ -188,6 +199,36 @@ impl World {
     fn stop(self) -> (tempfile::TempDir, PathBuf, Arc<SessionRepository>) {
         let sessions = self.state.sessions.clone();
         (self._tmp, self.inbox, sessions)
+    }
+}
+
+#[tokio::test]
+async fn an_alias_chooses_the_machine_and_exactly_one_target_is_required() {
+    let world = world().await;
+    let create = |target: Value| {
+        let mut body = json!({"name": "a.zip", "size": 1});
+        for (name, value) in target.as_object().unwrap() {
+            body[name] = value.clone();
+        }
+        world.call("POST", "/admin/files", Body::from(body.to_string()))
+    };
+    for target in [json!({"alias": "here"}), json!({"place": "work"})] {
+        let (status, body) = create(target).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body["machine"], "host");
+    }
+    for (target, expected) in [
+        (json!({}), StatusCode::UNPROCESSABLE_ENTITY),
+        (
+            json!({"alias": "here", "place": "work"}),
+            StatusCode::UNPROCESSABLE_ENTITY,
+        ),
+        // Child への送り出しはまだ無い。
+        (json!({"alias": "there"}), StatusCode::UNPROCESSABLE_ENTITY),
+        (json!({"alias": "unknown"}), StatusCode::NOT_FOUND),
+    ] {
+        let (status, body) = create(target.clone()).await;
+        assert_eq!(status, expected, "{target}: {body}");
     }
 }
 

@@ -601,11 +601,11 @@ Chat ヘッダーの `Delete` → `Confirm delete`（`DELETE /admin/sessions/{co
 
 ### 添付ファイルの受け取り口 (v2.6)
 
-Host には、大きなファイルやバイナリを分割して受け取る管理 API と置き場があります。**Chat の画面からの添付と、agent へのパスの受け渡しはまだ入っていません。** 画面の添付は、今までどおり画像と小さいテキストです。
+Host には、大きなファイルやバイナリを分割して受け取る管理 API と置き場があります。受け取ったファイルは、送信やキューの追加に `files` を付けると agent が読めます (「添付を agent に渡す」)。**Child の機械で動くモデルには、まだ渡せません。**
 
 | API | 内容 |
 |---|---|
-| `POST /admin/files` `{name, size, place}` | 受け取りを始め、`{id, name, chunk_bytes, received}` を返します。`place` は Host の place の名前です。Child の place は断ります |
+| `POST /admin/files` `{name, size, place}` か `{name, size, alias}` | 受け取りを始め、`{id, name, chunk_bytes, received, machine}` を返します。`place` と `alias` はどちらか 1 つだけです。`alias` はその alias が動く機械を Host が選びます。Child の機械は断ります |
 | `PUT /admin/files/{id}/content?offset=N` | 生のバイト列を順に送ります (1 回 4 MiB まで)。位置が違えば `409` と今の `received` を返します |
 | `POST /admin/files/{id}/complete` | 受け取りを終え、`{sha256, state}` を返します |
 | `GET /admin/files/{id}` | `{id, name, size, state, received, delivery}` を返します |
@@ -619,6 +619,26 @@ Host には、大きなファイルやバイナリを分割して受け取る管
 - **期限**: 最後に使ってから 7 日 (`KOTOYOSE_FILES_RETENTION_DAYS`) で消します。どの会話にも結び付かないものは 24 時間で消します。未送信のキューがある会話のファイルは、期限が来ても残します。掃除は起動時と 1 時間ごとです。
 - **再起動**: 受け取り途中のものは再開できず、起動時に消します。`DATABASE_URL` が無い (メモリ保存の) Host は、再起動で台帳が消えます。置き場に残った分は、保持の日数が過ぎてから消します。
 - **前段のプロキシ**: 1 要求の上限は 5 MB 以上にしてください (nginx の既定の 1 MB では送れません)。
+
+#### 添付を agent に渡す
+
+管理 API の `POST /admin/chat/completions` と `POST /admin/chat/queue/{key}` は、本文の最上位に `files: ["<id>"]` を受けます (1 回 10 件まで)。`/v1` では無視します。途中指示 (steer) には付けられません。
+
+- **本文**: Host が、利用者のメッセージの先頭に 1 ファイルにつき 1 つの `<attached_file name="…">` ブロックを足します。中身は入れず、`id`・絶対パス (`path`)・機械 (`machine`)・大きさ・sha256 と、成果物は `file://` のリンクで返すようにという 1 行を書きます。ブロックは履歴に残り、ファイルが期限で消えても文は残ります。
+- **渡せるモデル**: pool・combo は全候補が条件を満たす必要があり、1 つでも満たさなければ `422` で断ります。
+
+| 接続 | 扱い |
+|---|---|
+| `driver: openai` | 断ります (ファイルを読めないため) |
+| `data_policy: no_training` (省略時) | 渡します |
+| `training_allowed` で API キーか bridge の接続、この送信にフォルダ共有の同意あり | 渡します。同意した Host の turn は今までどおり作業フォルダが必須で、コマンドは使えません |
+| 上の接続で同意なし、購読の `training_allowed`、`unknown` | 断ります |
+
+- **見せ方**: agent には、会話に結び付いたファイルのフォルダ (`<inbox>/<file-id>/`) を、毎 turn、条件を満たす候補にだけ見せます (新しい順に 32 件まで。その turn に付けたものは必ず入ります)。Claude には `--add-dir` で渡し、`bwrap` で隔離する turn は同じパスに読み取り専用で mount します。同じ会話でも、条件を満たさないモデルへ替えた turn には見せません。
+- **委譲の子**: 親の会話のファイルを読めます。委譲の依頼には同意が無いので、子の接続が `no_training` のときだけです。
+- **Fork・Carry・rewind・続きから**: 元の会話の結び付きを、新しい会話へ写します。
+- **キュー**: 積む時点と送る時点の両方で判定します。同意はキューの規則 (積んだときと同じ place と作業フォルダ) に従います。まとめて送る分の添付は、会話ごとに 32 件までです。送る時点で実体が無い・モデルが読めないときは、送らずに保留 (`start_failed`) にし、`Send now` の応答に理由を返します。項目を消しても、ファイルと会話の結び付きは残ります (会話の削除と期限で消えます)。
+- **バックグラウンドのコマンド**: `bwrap` の中で動く `start_command` (承認の上限が Full 未満の Host の turn) からは、添付のフォルダが**見えません**。見えるのは作業フォルダだけです。agent にも turn の説明でそう伝えます。サンドボックスの無いコマンド (Full) は読めます。
 
 ### ステータスバーとコンテキスト数値
 

@@ -176,7 +176,8 @@ pub(super) fn with_text(content: &MessageContent, typed: &str) -> MessageContent
         match (prefix.is_empty(), typed.is_empty()) {
             (true, _) => typed.to_owned(),
             (false, true) => prefix.trim_end().to_owned(),
-            (false, false) => format!("{prefix}{typed}"),
+            // 添付だけの本文には区切りが無い。足さないと、添付の終わりが本文とつながって添付でなくなる。
+            (false, false) => format!("{}\n\n{typed}", prefix.trim_end()),
         }
     };
     match content {
