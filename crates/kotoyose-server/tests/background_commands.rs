@@ -108,6 +108,20 @@ impl Harness {
             .record_command("call", command, cwd);
     }
 
+    /// bwrap が無い Host (CI など) では、隔離の要る会話のコマンドは、承認の札があっても動かない。
+    async fn refused_without_a_sandbox(&self, token: &str) {
+        self.approve(token, "touch ran", None);
+        let (is_error, message) = self
+            .call(token, "start_command", json!({"command": "touch ran"}))
+            .await;
+        assert!(is_error);
+        assert!(
+            message.as_str().unwrap().contains("bwrap is not available"),
+            "{message}"
+        );
+        assert!(!self.workspace.path().join("ran").exists());
+    }
+
     /// 会話 `key` の親 turn の grant のトークン。`access` が無ければコマンドの権限を足さない。
     fn grant(&self, key: &str, access: Option<CommandAccess>) -> String {
         let grant = self
@@ -390,6 +404,9 @@ async fn read_only_and_edit_auto_never_run_commands() {
 async fn an_asking_policy_needs_the_ticket_the_driver_leaves_when_it_approves() {
     let h = harness();
     let token = h.grant("c", Some(h.access(preset(PresetId::EditAutoAsk))));
+    if !bwrap() {
+        return h.refused_without_a_sandbox(&token).await;
+    }
     // 承認の形跡が無い (driver を通っていない呼び出し) 。
     let (is_error, message) = h
         .call(&token, "start_command", json!({"command": "touch ran"}))
@@ -407,9 +424,6 @@ async fn an_asking_policy_needs_the_ticket_the_driver_leaves_when_it_approves() 
     assert!(is_error);
     assert!(message.as_str().unwrap().contains("was not approved"));
     assert!(!h.workspace.path().join("ran").exists());
-    if !bwrap() {
-        return;
-    }
     // 承認したコマンドは動き、札は 1 度で使い切る。
     let started = h.start(&token, json!({"command": "echo approved"})).await;
     h.finished(&token, started["command_id"].as_str().unwrap())
@@ -450,6 +464,9 @@ async fn the_ticket_is_bound_to_the_cwd_and_given_back_when_the_start_is_refused
     std::fs::create_dir(h.workspace.path().join("sub")).unwrap();
     std::fs::create_dir(h.workspace.path().join("other")).unwrap();
     let token = h.grant("c", Some(h.access(preset(PresetId::AskAll))));
+    if !bwrap() {
+        return h.refused_without_a_sandbox(&token).await;
+    }
     h.approve(&token, "echo hi", Some("sub"));
     for arguments in [
         json!({"command": "echo hi"}),
@@ -481,9 +498,6 @@ async fn the_ticket_is_bound_to_the_cwd_and_given_back_when_the_start_is_refused
         "{message}"
     );
     h.state.work.set_update_waiting(false);
-    if !bwrap() {
-        return;
-    }
     let started = h
         .start(&token, json!({"command": "echo hi", "cwd": "sub"}))
         .await;
