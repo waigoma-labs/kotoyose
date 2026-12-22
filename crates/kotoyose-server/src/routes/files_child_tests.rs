@@ -1158,11 +1158,12 @@ async fn turning_receiving_off_or_losing_the_host_copy_fails_the_delivery() {
     desk.quiet().await;
 }
 
-/// 台帳に書けない path を返すと、Child の分を残して失敗にする。行を消したときに消す。
+/// 受け取った分を台帳に書けないと、Child の分を残して失敗にする。行を消したときに消す。
 #[tokio::test]
 async fn an_unrecorded_delivery_keeps_the_childs_file_until_the_row_is_deleted() {
     let world = world(FileLimits::default()).await;
     let mut desk = Desk::connect(&world, BOTH);
+    world.state.files.fail_recording();
     for delete_before_reply in [false, true] {
         let id = world.upload(b"payload".to_vec()).await;
         let put = desk.next(wire::PUT).await;
@@ -1170,8 +1171,7 @@ async fn an_unrecorded_delivery_keeps_the_childs_file_until_the_row_is_deleted()
         if delete_before_reply {
             assert_eq!(world.call("DELETE", &delete).await.0, 204);
         }
-        let result = json!({"id": id, "received": 7, "path": "/bad\u{0}path"});
-        desk.reply(&put, wire::PUT_RESULT, result).await;
+        desk.accept(&put).await;
         if !delete_before_reply {
             assert_eq!(world.failure(&id).await, "storage");
             desk.quiet().await;
@@ -1700,14 +1700,16 @@ async fn deleting_a_direct_file_removes_the_childs_part_in_order() {
     world.delete(&id).await;
     desk.removed(&id).await;
 
-    // 確かめを待つ間は、応答の後に消す。
+    // 確かめを待つ間は、同じ stream を取り消してから消す。
     let id = world.direct(&mut desk, 7).await;
     assert_eq!(world.declare(&id, 7, &sha()).await.0, 200);
     let adopt = desk.next(file_adopt::ADOPT).await;
     world.delete(&id).await;
-    desk.quiet().await;
-    desk.adopted(&adopt).await;
+    let cancel = desk.next(file_adopt::ADOPT_CANCEL).await;
+    assert_eq!(cancel.stream, adopt.stream);
     desk.removed(&id).await;
+    // 取り消しと行き違いの応答が来ても、何も起きない。
+    desk.adopted(&adopt).await;
     desk.quiet().await;
 }
 
@@ -1809,4 +1811,153 @@ async fn a_waiting_update_or_receiving_turned_off_stops_an_adopt_before_it_is_as
     let (status, _) = world.ask_direct("desk", 7).await.unwrap();
     assert_eq!(status, 503);
     desk.quiet().await;
+}
+
+#[tokio::test]
+async fn a_restart_cancels_a_waiting_adopt() {
+    let world = world(FileLimits::default()).await;
+    let mut desk = Desk::connect(&world, ADOPTS);
+    for update_waiting in [false, true] {
+        let id = world.direct(&mut desk, 7).await;
+        assert_eq!(world.declare(&id, 7, &sha()).await.0, 200);
+        let adopt = desk.next(file_adopt::ADOPT).await;
+        if update_waiting {
+            world.state.work.set_update_waiting(true);
+        } else {
+            world.state.work.drain(true);
+        }
+        let cancel = desk.next(file_adopt::ADOPT_CANCEL).await;
+        assert_eq!(cancel.stream, adopt.stream);
+        desk.removed(&id).await;
+        assert_eq!(world.failure(&id).await, "restarting");
+        // 再起動を待たせない。
+        for _ in 0..500 {
+            if world.state.work.count() == 0 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert_eq!(world.state.work.count(), 0);
+        world.state.work.drain(false);
+        world.state.work.set_update_waiting(false);
+    }
+}
+
+impl Desk {
+    /// chunk を `times` 回、`reason` で断る。
+    async fn refuse_times(&mut self, reason: &str, times: usize) {
+        for _ in 0..times {
+            let put = self.next(wire::PUT).await;
+            self.refuse(&put, reason).await;
+        }
+    }
+}
+
+#[tokio::test]
+async fn the_first_chunk_waits_for_a_slot_longer_than_other_refusals() {
+    let world = world(FileLimits::default()).await;
+    world
+        .state
+        .files
+        .set_busy_waits(Duration::from_millis(1), Duration::from_secs(60));
+    let mut desk = Desk::connect(&world, BOTH);
+    // 回数の上限 (120) を超えても、最初の chunk の `busy` は待つ。
+    let id = world.upload(b"payload".to_vec()).await;
+    desk.refuse_times("busy", 130).await;
+    let put = desk.next(wire::PUT).await;
+    desk.accept(&put).await;
+    world.wait_state(&id, "ready").await;
+
+    // 最初の chunk の `unavailable` と、途中の chunk の `busy` は回数のまま。
+    let id = world.upload(b"payload".to_vec()).await;
+    desk.refuse_times("unavailable", 121).await;
+    desk.removed(&id).await;
+    assert_eq!(world.failure(&id).await, "unavailable");
+    let id = world.upload(vec![1; wire::CHUNK_BYTES + 1]).await;
+    let put = desk.next(wire::PUT).await;
+    desk.accept(&put).await;
+    desk.refuse_times("busy", 121).await;
+    desk.removed(&id).await;
+    assert_eq!(world.failure(&id).await, "busy");
+
+    // 待つ間も、再起動と削除でやめる。
+    let id = world.upload(b"payload".to_vec()).await;
+    desk.refuse_times("busy", 1).await;
+    let put = desk.next(wire::PUT).await;
+    world.state.work.set_update_waiting(true);
+    desk.refuse(&put, "busy").await;
+    desk.removed(&id).await;
+    assert_eq!(world.failure(&id).await, "restarting");
+    world.state.work.set_update_waiting(false);
+
+    let id = world.upload(b"payload".to_vec()).await;
+    let put = desk.next(wire::PUT).await;
+    world.delete(&id).await;
+    desk.refuse(&put, "busy").await;
+    desk.removed(&id).await;
+    desk.quiet().await;
+}
+
+#[tokio::test]
+async fn the_wait_for_a_slot_ends() {
+    let world = world(FileLimits::default()).await;
+    world
+        .state
+        .files
+        .set_busy_waits(Duration::from_millis(1), Duration::from_millis(50));
+    let mut desk = Desk::connect(&world, BOTH);
+    let id = world.upload(b"payload".to_vec()).await;
+    let mut frame = desk.receive().await;
+    // 上限が無くても、試験は終わる。
+    for _ in 0..1000 {
+        if frame.kind != wire::PUT {
+            break;
+        }
+        desk.refuse(&frame, "busy").await;
+        frame = desk.receive().await;
+    }
+    assert_eq!(frame.kind, wire::REMOVE);
+    desk.reply(&frame, wire::REMOVE_RESULT, json!({"id": id}))
+        .await;
+    assert_eq!(world.failure(&id).await, "busy");
+}
+
+#[tokio::test]
+async fn a_path_that_is_not_the_published_file_is_refused() {
+    let world = world(FileLimits::default()).await;
+    let mut desk = Desk::connect(&world, ADOPTS);
+    let bad = |id: &str| {
+        [
+            "/etc/passwd".to_owned(),
+            format!("/received/{id}/other.zip"),
+            format!("/received/{id}/a.zip\n/etc/passwd/{id}/a.zip"),
+            format!("/{}/{id}/a.zip", "d".repeat(4096)),
+        ]
+    };
+    for case in 0..4 {
+        // 分割送信。
+        let id = world.upload(b"payload".to_vec()).await;
+        let put = desk.next(wire::PUT).await;
+        let result = json!({"id": id, "received": 7, "path": bad(&id)[case]});
+        desk.reply(&put, wire::PUT_RESULT, result).await;
+        desk.removed(&id).await;
+        assert_eq!(world.failure(&id).await, "other", "{case}");
+        // 直接渡し。
+        let id = world.direct(&mut desk, 7).await;
+        assert_eq!(world.declare(&id, 7, &sha()).await.0, 200);
+        let adopt = desk.next(file_adopt::ADOPT).await;
+        let result = json!({"id": id, "path": bad(&id)[case]});
+        desk.reply(&adopt, file_adopt::ADOPT_RESULT, result).await;
+        desk.removed(&id).await;
+        assert_eq!(world.failure(&id).await, "other", "{case}");
+    }
+    // Windows の Child の区切り。
+    let id = world.direct(&mut desk, 7).await;
+    assert_eq!(world.declare(&id, 7, &sha()).await.0, 200);
+    let adopt = desk.next(file_adopt::ADOPT).await;
+    let path = format!(r"C:\Users\u\kotoyose-files\{id}\a.zip");
+    let result = json!({"id": id, "path": path});
+    desk.reply(&adopt, file_adopt::ADOPT_RESULT, result).await;
+    world.wait_state(&id, "ready").await;
+    assert_eq!(world.row(&id).await.path.as_deref(), Some(path.as_str()));
 }

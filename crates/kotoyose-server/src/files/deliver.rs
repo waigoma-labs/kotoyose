@@ -37,6 +37,13 @@ const REMOVE_TIMEOUT: Duration = Duration::from_secs(30);
 const BUSY_DELAY: Duration = Duration::from_millis(500);
 /// `busy` / `unavailable` を待つ回数。合わせて約 1 分。
 const BUSY_RETRIES: u32 = 120;
+/// 最初の chunk の `busy` を待つ長さ。Child の同時数の枠は、直接渡しの受け口など、先に始めた分が終わるまで
+/// 空かない。
+const FIRST_BUSY_WAIT: Duration = Duration::from_secs(600);
+/// 直接渡しの確かめを待つ間に、取り消しと再起動を見る間隔。
+const STOP_POLL: Duration = Duration::from_millis(100);
+/// Child が返す path の長さの上限。
+const MAX_PATH_BYTES: usize = 4096;
 
 /// 行の `machine` が Child なら、その名前。
 pub(crate) fn child_of(machine: &str) -> Option<&str> {
@@ -118,6 +125,12 @@ pub(crate) struct Deliveries {
     /// 試験だけが短くする、Child の応答を待つ時間。
     #[cfg(test)]
     reply_timeout: OnceLock<Duration>,
+    /// 試験だけが短くする、`busy` を待つ間隔と最初の chunk の上限。
+    #[cfg(test)]
+    busy_waits: OnceLock<(Duration, Duration)>,
+    /// 試験だけが使う、受け取った分を台帳に書けなかったことにする印。
+    #[cfg(test)]
+    unrecorded: AtomicBool,
 }
 
 impl Deliveries {
@@ -153,6 +166,15 @@ impl Deliveries {
             return *timeout;
         }
         default
+    }
+
+    /// `busy` を待つ間隔と、最初の chunk で待つ上限。
+    fn busy_waits(&self) -> (Duration, Duration) {
+        #[cfg(test)]
+        if let Some(waits) = self.busy_waits.get() {
+            return *waits;
+        }
+        (BUSY_DELAY, FIRST_BUSY_WAIT)
     }
 
     fn slot(&self, child: &str) -> Arc<Semaphore> {
@@ -249,6 +271,8 @@ struct Job {
     identity: String,
     chunk_timeout: Duration,
     last_timeout: Duration,
+    busy_delay: Duration,
+    first_busy_wait: Duration,
     /// 直接渡しの行。Host の実体を送らず、Child に置かれた分の確かめを頼む。
     direct: bool,
     transfer: Arc<Transfer>,
@@ -331,17 +355,28 @@ impl Job {
         match reply {
             Ok(reply) => Ok(reply),
             Err(error) => {
-                tracing::warn!(child = self.child(), %error, "sending a file to a Child failed");
                 self.check_cancelled()?;
-                Err(match error {
-                    kotoyose_runtime::RuntimeError::Timeout => fail(
-                        "timeout",
-                        format!("{} did not answer in time. Retry.", self.child()),
-                    ),
-                    _ => self.disconnected(),
-                }
-                .into())
+                Err(self.unanswered(&error))
             }
+        }
+    }
+
+    fn unanswered(&self, error: &kotoyose_runtime::RuntimeError) -> Stopped {
+        tracing::warn!(child = self.child(), %error, "sending a file to a Child failed");
+        match error {
+            kotoyose_runtime::RuntimeError::Timeout => fail(
+                "timeout",
+                format!("{} did not answer in time. Retry.", self.child()),
+            ),
+            _ => self.disconnected(),
+        }
+        .into()
+    }
+
+    /// 行が消されるか、Host が再起動か更新を待ち始めたら終わる。
+    async fn stop_requested(&self) {
+        while self.check_cancelled().is_ok() && self.check_restarting().is_ok() {
+            tokio::time::sleep(STOP_POLL).await;
         }
     }
 
@@ -357,21 +392,32 @@ impl Job {
         let mut retries = 0;
         loop {
             self.check(link)?;
-            let (kind, payload) = self
-                .request(
+            // 確かめは長くかかりうるので、取り消しと再起動が来たら `file_adopt_cancel` を送ってやめる。
+            let reply = self
+                .hub
+                .request_control_until(
                     link,
                     file_adopt::ADOPT,
                     json!(request),
                     self.last_timeout,
                     file_adopt::ADOPT_CANCEL,
+                    self.stop_requested(),
                 )
-                .await?;
+                .await;
+            let (kind, payload) = match reply {
+                Ok(reply) => reply,
+                Err(error) => {
+                    self.check_cancelled()?;
+                    self.check_restarting()?;
+                    return Err(self.unanswered(&error));
+                }
+            };
             if kind == file_adopt::ADOPT_ERROR {
                 let failure = parse::<wire::Failure>(payload, self.child())?;
                 // `unavailable` は Child が処理に入る前の断り。ほかの断りでは受け口も終わっている。
                 if failure.reason == wire::FailureReason::Unavailable && retries < BUSY_RETRIES {
                     retries += 1;
-                    tokio::time::sleep(BUSY_DELAY).await;
+                    tokio::time::sleep(self.busy_delay).await;
                     continue;
                 }
                 return Err(refused(failure).into());
@@ -380,7 +426,7 @@ impl Job {
                 return Err(unexpected(self.child()).into());
             }
             let result = parse::<file_adopt::AdoptResult>(payload, self.child())?;
-            if result.id != self.id || result.path.is_empty() {
+            if result.id != self.id || !published_path(&result.path, &self.id, &self.name) {
                 return Err(unexpected(self.child()).into());
             }
             return Ok(result.path);
@@ -414,6 +460,7 @@ impl Job {
         let mut offset = 0_u64;
         let mut chunk = Vec::new();
         let (mut busy, mut restarted) = (0, false);
+        let mut first_busy = None;
         loop {
             self.check(link)?;
             let length = usize::try_from((self.size - offset).min(wire::CHUNK_BYTES as u64))
@@ -445,11 +492,21 @@ impl Job {
             if kind == wire::PUT_ERROR {
                 let failure = parse::<wire::Failure>(payload, self.child())?;
                 match failure.reason {
+                    // まだ何も送っていないので、枠が空くまで長く待つ。区切りごとの `check` が取り消しと
+                    // 再起動を見る。
+                    wire::FailureReason::Busy if offset == 0 => {
+                        let since = *first_busy.get_or_insert_with(tokio::time::Instant::now);
+                        if since.elapsed() >= self.first_busy_wait {
+                            return Err(refused(failure).into());
+                        }
+                        tokio::time::sleep(self.busy_delay).await;
+                        continue;
+                    }
                     wire::FailureReason::Busy | wire::FailureReason::Unavailable
                         if busy < BUSY_RETRIES =>
                     {
                         busy += 1;
-                        tokio::time::sleep(BUSY_DELAY).await;
+                        tokio::time::sleep(self.busy_delay).await;
                         continue;
                     }
                     // 最後の応答を失った後の送り直し。受け取り終えた分を消して、最初から送る。
@@ -460,6 +517,7 @@ impl Job {
                     _ => return Err(refused(failure).into()),
                 }
                 restarted = true;
+                first_busy = None;
                 offset = 0;
                 chunk.clear();
                 file = tokio::fs::File::open(host_path).await.map_err(lost)?;
@@ -478,13 +536,23 @@ impl Job {
             busy = 0;
             self.transfer.sent.store(offset, Ordering::SeqCst);
             if last {
-                return match result.path.filter(|path| !path.is_empty()) {
+                let published = |path: &String| published_path(path, &self.id, &self.name);
+                return match result.path.filter(published) {
                     Some(path) => Ok(path),
                     None => Err(unexpected(self.child()).into()),
                 };
             }
         }
     }
+}
+
+/// Child が返した path は agent に渡す文に載るので、受け取り場の `<id>/<name>` で終わる形だけを受ける。
+fn published_path(path: &str, id: &str, name: &str) -> bool {
+    let mut parts = path.rsplit(['/', '\\']);
+    path.len() <= MAX_PATH_BYTES
+        && !path.chars().any(char::is_control)
+        && parts.next() == Some(name)
+        && parts.next() == Some(id)
 }
 
 fn restarting() -> Failed {
@@ -566,6 +634,8 @@ impl FileInbox {
             identity: row.identity.clone(),
             chunk_timeout: self.deliveries.reply_timeout(CHUNK_TIMEOUT),
             last_timeout: self.deliveries.reply_timeout(LAST_TIMEOUT),
+            busy_delay: self.deliveries.busy_waits().0,
+            first_busy_wait: self.deliveries.busy_waits().1,
             direct: row.direct,
             transfer,
         };
@@ -646,6 +716,10 @@ impl FileInbox {
             };
             job.send(&link, &host).await?
         };
+        #[cfg(test)]
+        if self.deliveries.unrecorded.load(Ordering::SeqCst) {
+            return Err(Stopped::Unrecorded);
+        }
         match sessions.file_delivered(&job.id, &path, Utc::now()).await {
             Ok(true) => {
                 if !job.direct {
@@ -665,6 +739,16 @@ impl FileInbox {
     #[cfg(test)]
     pub(crate) fn set_reply_timeout(&self, timeout: Duration) {
         let _ = self.deliveries.reply_timeout.set(timeout);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_busy_waits(&self, delay: Duration, first: Duration) {
+        let _ = self.deliveries.busy_waits.set((delay, first));
+    }
+
+    #[cfg(test)]
+    pub(crate) fn fail_recording(&self) {
+        self.deliveries.unrecorded.store(true, Ordering::SeqCst);
     }
 
     /// 送り出しの記録が残っているか (失敗したものは、行を消すか送り直すまで残る)。
@@ -858,5 +942,34 @@ impl FileInbox {
         }
         let root = self.root(sessions).await.ok()?;
         (record.inbox == root.id()).then(|| record.path.clone())?
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::published_path;
+
+    #[test]
+    fn only_a_published_path_is_taken_from_a_child() {
+        let taken = |path: &str| published_path(path, "id-1", "a b.zip");
+        assert!(taken("/home/u/.local/share/kotoyose-files/id-1/a b.zip"));
+        assert!(taken(
+            r"C:\Users\u\AppData\Local\kotoyose-files\id-1\a b.zip"
+        ));
+        for path in [
+            "",
+            "/a b.zip",
+            "/root/id-2/a b.zip",
+            "/root/id-1/other.zip",
+            "/root/id-1/a b.zip/",
+            "/root/id-1/a b.zip\n/root/id-1/a b.zip",
+            "/root\u{0}/id-1/a b.zip",
+            "/root\u{7f}/id-1/a b.zip",
+        ] {
+            assert!(!taken(path), "{path:?}");
+        }
+        let long = |length: usize| format!("/{}/id-1/a b.zip", "d".repeat(length - 14));
+        assert!(taken(&long(4096)));
+        assert!(!taken(&long(4097)));
     }
 }

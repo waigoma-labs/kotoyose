@@ -90,6 +90,13 @@ impl ChildLink {
     }
 }
 
+/// 要求の届け先。名前なら、その時点の接続に送る。
+#[derive(Clone, Copy)]
+enum Target<'a> {
+    Name(&'a str),
+    Link(&'a ChildLink),
+}
+
 struct Child {
     info: Option<ChildHelloInfo>,
     /// 証明書の fingerprint。同じ名前で登録し直した別の機械を見分ける。
@@ -521,8 +528,24 @@ impl ChildHub {
         timeout: Duration,
         cancel_kind: &str,
     ) -> Result<(String, Value), RuntimeError> {
+        let stop = std::future::pending();
+        self.request_control_until(link, kind, payload, timeout, cancel_kind, stop)
+            .await
+    }
+
+    /// [`Self::request_control_on`] と同じ。応答の前に `stop` が終わったら、`cancel_kind` を送ってから
+    /// `Cancelled` を返す。
+    pub(crate) async fn request_control_until(
+        self: &Arc<Self>,
+        link: &ChildLink,
+        kind: &str,
+        payload: Value,
+        timeout: Duration,
+        cancel_kind: &str,
+        stop: impl Future<Output = ()> + Send,
+    ) -> Result<(String, Value), RuntimeError> {
         let cancel = Some((cancel_kind, json!({})));
-        self.control(&link.name, Some(link), kind, payload, timeout, cancel)
+        self.control(Target::Link(link), kind, payload, timeout, cancel, stop)
             .await
     }
 
@@ -535,19 +558,24 @@ impl ChildHub {
         timeout: Duration,
         cancel: Option<(&str, Value)>,
     ) -> Result<(String, Value), RuntimeError> {
-        self.control(name, None, kind, payload, timeout, cancel)
+        let stop = std::future::pending();
+        self.control(Target::Name(name), kind, payload, timeout, cancel, stop)
             .await
     }
 
     async fn control(
         self: &Arc<Self>,
-        name: &str,
-        link: Option<&ChildLink>,
+        target: Target<'_>,
         kind: &str,
         payload: Value,
         timeout: Duration,
         cancel: Option<(&str, Value)>,
+        stop: impl Future<Output = ()> + Send,
     ) -> Result<(String, Value), RuntimeError> {
+        let (name, link) = match target {
+            Target::Name(name) => (name, None),
+            Target::Link(link) => (link.name.as_str(), Some(link)),
+        };
         let stream = self.next.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 2;
         if stream > kotoyose_protocol::MAX_STREAM {
             return Err(RuntimeError::CapacityExhausted);
@@ -589,39 +617,41 @@ impl ChildHub {
                 .map_err(|_| RuntimeError::Cancelled)?,
             None => self.send(name, frame).await?,
         }
-        match tokio::time::timeout(timeout, rx).await {
-            Ok(reply) => reply.map_err(|_| RuntimeError::Cancelled),
-            Err(_) => {
-                if let Some((cancel, payload)) = cancel {
-                    let outbox = match link {
-                        Some(link) => Some(link.outbox.clone()),
-                        None => self
-                            .children
-                            .lock()
-                            .expect("children")
-                            .get(name)
-                            .map(|child| child.outbox.clone()),
-                    };
-                    if let Some(outbox) = outbox {
-                        let has_context =
-                            payload.as_object().is_some_and(|fields| !fields.is_empty());
-                        let frame = Frame {
-                            stream,
-                            kind: cancel.into(),
-                            payload,
-                        };
-                        if has_context {
-                            let _ =
-                                tokio::time::timeout(Duration::from_secs(5), outbox.send(frame))
-                                    .await;
-                        } else {
-                            let _ = outbox.try_send(frame);
-                        }
-                    }
+        let (failure, stopped) = tokio::select! {
+            // 届いた応答があれば、やめずに受け取る。
+            biased;
+            reply = tokio::time::timeout(timeout, rx) => match reply {
+                Ok(reply) => return reply.map_err(|_| RuntimeError::Cancelled),
+                Err(_) => (RuntimeError::Timeout, false),
+            },
+            () = stop => (RuntimeError::Cancelled, true),
+        };
+        if let Some((cancel, payload)) = cancel {
+            let outbox = match link {
+                Some(link) => Some(link.outbox.clone()),
+                None => self
+                    .children
+                    .lock()
+                    .expect("children")
+                    .get(name)
+                    .map(|child| child.outbox.clone()),
+            };
+            if let Some(outbox) = outbox {
+                let has_context = payload.as_object().is_some_and(|fields| !fields.is_empty());
+                let frame = Frame {
+                    stream,
+                    kind: cancel.into(),
+                    payload,
+                };
+                // 途中でやめるときは、後に送る要求より先に届くように、空きを待って送る。
+                if has_context || stopped {
+                    let _ = tokio::time::timeout(Duration::from_secs(5), outbox.send(frame)).await;
+                } else {
+                    let _ = outbox.try_send(frame);
                 }
-                Err(RuntimeError::Timeout)
             }
         }
+        Err(failure)
     }
 
     /// turn を開始する。返された stream の破棄で Child に cancel を送る。

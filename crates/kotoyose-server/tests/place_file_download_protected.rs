@@ -21,6 +21,11 @@ async fn state_and_credential_places_inside_the_root_are_refused() {
     let refused = [
         ".local/share/kotoyose/master.key",
         ".local/share/kotoyose/inbox/1/a.zip",
+        // 同じ機械の Child の鍵と受け取り場。
+        ".local/share/kotoyose-child/key.pem",
+        ".local/share/kotoyose-files/1/a.zip",
+        "AppData/Local/kotoyose-child/key.pem",
+        "AppData/Local/kotoyose-files/1/a.zip",
         ".ssh/id_ed25519",
         ".claude/.credentials.json",
         ".claude/history.jsonl",
