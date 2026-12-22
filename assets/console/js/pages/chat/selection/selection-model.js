@@ -57,6 +57,7 @@ function compose(catalog, fields) {
     approval: fields.approval ?? byName(catalog?.toolsets, toolset)?.approval ?? catalog?.default_preset ?? null,
     project: fields.project ?? null,
     noFolder: fields.noFolder === true, trainingWorkspace: fields.trainingWorkspace === true,
+    trainingFiles: fields.trainingFiles === true,
   };
 }
 
@@ -72,7 +73,7 @@ export function chooseAlias(sel, catalog, name) {
       approval: parts.approval ?? alias.approval_preset,
       project: sel.project,
       folder: !place || place === sel.place ? sel.folder : null,
-      noFolder: sel.noFolder, trainingWorkspace: sel.trainingWorkspace,
+      noFolder: sel.noFolder, trainingWorkspace: sel.trainingWorkspace, trainingFiles: sel.trainingFiles,
     }),
     place,
     alias: name, mode: SELECTION_MODE.ALIAS,
@@ -223,6 +224,7 @@ export function workspaceOf(sel, catalog) {
       : null,
     onHost: !place || machineOf(place) === HOST,
     noFolder: sel?.noFolder === true, consent: sel?.trainingWorkspace === true, placeFolder: Boolean(place?.cwd),
+    filesConsent: sel?.trainingFiles === true,
     hasFolder: Boolean(sel?.folder),
   });
 }
@@ -390,7 +392,7 @@ export function unavailableDefaultSelection(base, catalog) {
   const fromAlias = base.mode === SELECTION_MODE.ALIAS;
   return {
     ...base, alias: null, mode: SELECTION_MODE.COMPOSE, approval, project: null, toolset: null,
-    noFolder: false, trainingWorkspace: false,
+    noFolder: false, trainingWorkspace: false, trainingFiles: false,
     ...(fromAlias && { effort: null, connection: null }),
     folder: byName(catalog?.places, base.place)?.cwd ?? null,
   };

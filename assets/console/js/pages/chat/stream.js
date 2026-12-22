@@ -11,7 +11,7 @@ import { runTargetLabel, derivePromptTitle, handoffBlockedReason, newConversatio
 import { composeOutgoingContent } from "./attachments.js";
 import { fileIds, fileItems, filesUnchanged, SEND_CHANGED_TEXT } from "./file-attachment-model.js";
 import { currentRefusal, currentTarget } from "./file-attachments.js";
-import { isConfirming, watchFileSend } from "./file-send.js";
+import { isConfirming, watchSend } from "./file-send.js";
 import { sameSelection } from "./draft-store.js";
 import { watchSentDraft } from "./draft.js";
 import { buildHeadDividers, buildPendingCard, headDividersKey } from "./timeline.js";
@@ -146,7 +146,7 @@ async function runForkTurn(chat, rawText) {
     replaceChatHash(key);
     chat.updateHeader();
     chat.bindLiveTurn(key);
-    watchFileSend({
+    watchSend({
       key, text: rawText, attachments, known: new Set(), selection, machine,
       from: { source: sourceKey, reopen: (target, returned) => returnToSource(target, source, returned) },
     });
@@ -532,13 +532,13 @@ export function mountStream(chat) {
     }
     startTurn(chat.conversationKey, fields, content, rawText,
       currentAttachments, chat.sessionTitle, files);
-    if (fileItems(currentAttachments).length) {
-      // ファイル付きは、戻し先を watchFileSend が 1 か所だけ決める。新規チャットの下書きはここで手放す。
+    if (rewind || fileItems(currentAttachments).length) {
+      // rewind とファイル付きは、戻し先を watchSend が 1 か所だけ決める。新規チャットの下書きはここで手放す。
       if (draftSnapshot) chat.clearDraft();
       const from = rewind
         ? { source: rewind.request.source_session, reopen: (target, returned) => startDraftConversation(target, { ...rewind, ...returned }) }
         : { draftKey: draftSnapshot?.key };
-      watchFileSend({ key: chat.conversationKey, text: rawText, attachments: currentAttachments, known, selection, machine, from });
+      watchSend({ key: chat.conversationKey, text: rawText, attachments: currentAttachments, known, selection, machine, from });
     } else if (draftSnapshot) {
       // 送信が受理されるまで下書きは消さない。失敗したら戻す。
       watchSentDraft(draftSnapshot, chat.conversationKey);

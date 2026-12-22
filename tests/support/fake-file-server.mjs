@@ -1,5 +1,6 @@
 // `/admin/files` の偽サーバー: fetch の段で差し替えるので、api.js の送り方 (ヘッダー・生バイト) もそのまま通る。
 // 振る舞いは Host の受け取りに合わせる (offset 違いは 409 {received}、無い id は 404)。`fail` で次の応答を差し込む。
+// `machine` が `child:` なら完了のあと `delivering` になり、試験が `files.get(id)` の `state` / `sent` / `failure` で進める。
 
 export function fakeFileServer({ chunkBytes = 4, machine = "host" } = {}) {
   const files = new Map();
@@ -17,7 +18,7 @@ export function fakeFileServer({ chunkBytes = 4, machine = "host" } = {}) {
   async function handle(method, path, init) {
     const url = new URL(path, "http://console.test");
     const [, , , id, action] = url.pathname.split("/");
-    const route = !id ? "create" : action === "content" ? "chunk" : action === "complete" ? "complete"
+    const route = !id ? "create" : action === "content" ? "chunk" : action === "complete" || action === "deliver" ? action
       : method === "DELETE" ? "delete" : "status";
     calls.push({ route, method, id, offset: url.searchParams.get("offset"), headers: init.headers, body: init.body });
     const at = failures.findIndex((failure) => failure.route === route);
@@ -40,11 +41,19 @@ export function fakeFileServer({ chunkBytes = 4, machine = "host" } = {}) {
       files.delete(id);
       return json(204);
     }
-    if (route === "status") return json(200, { id, name: file.name, size: file.size, state: file.state, received: file.received, delivery: null });
+    const child = machine.startsWith("child:");
+    if (route === "status") {
+      const delivery = child ? { sent: file.sent ?? 0, failure: file.failure ?? null } : null;
+      return json(200, { id, name: file.name, size: file.size, state: file.state, received: file.received, delivery });
+    }
+    if (route === "deliver") {
+      Object.assign(file, { state: "delivering", sent: 0, failure: null });
+      return json(202, { state: "delivering" });
+    }
     if (route === "complete") {
       if (file.received !== file.size) return json(409, { detail: "The upload is not finished.", received: file.received });
-      file.state = "ready";
-      return json(200, { sha256: "00", state: "ready" });
+      file.state = child ? "delivering" : "ready";
+      return json(200, { sha256: "00", state: file.state });
     }
     const offset = Number(url.searchParams.get("offset"));
     if (offset !== file.received) return json(409, { detail: "The upload position does not match.", received: file.received });
