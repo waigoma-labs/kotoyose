@@ -31,7 +31,12 @@ pub(crate) fn validate(path: &Path) -> Result<PathBuf, AppError> {
         .map(PathBuf::from)
         .collect();
     if let Some(home) = home {
-        denied.push(home.join(".local/share/kotoyose"));
+        // 同じ機械の Child の鍵と受け取り場も含む。
+        denied.extend(
+            kotoyose_runtime::isolation::STATE_DIRECTORIES
+                .iter()
+                .map(|p| home.join(p)),
+        );
         denied.extend(
             kotoyose_runtime::isolation::CREDENTIAL_DIRECTORIES
                 .iter()

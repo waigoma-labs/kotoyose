@@ -27,6 +27,20 @@ pub const CREDENTIAL_FILES: &[&str] = &[
     ".gemini",
 ];
 
+/// ホームからの相対で、Child と Host の状態・受け取り場の場所 (秘密鍵と受け取ったファイルがある)。
+/// Windows の `%LOCALAPPDATA%` の下も同じ名前で、`%APPDATA%` の資格情報もここに含める。
+/// Host の読み取り・download の拒否と、Child の拒否に共用する。
+pub const STATE_DIRECTORIES: &[&str] = &[
+    ".local/share/kotoyose",
+    ".local/share/kotoyose-child",
+    ".local/share/kotoyose-files",
+    "AppData/Local/kotoyose",
+    "AppData/Local/kotoyose-child",
+    "AppData/Local/kotoyose-files",
+    "AppData/Roaming/gcloud",
+    "AppData/Roaming/gnupg",
+];
+
 /// ホーム内の CLI の置き場。`skills` の下だけは中身を渡してよい。
 pub const CLI_DIRECTORIES: &[&str] = &[".claude", ".codex"];
 

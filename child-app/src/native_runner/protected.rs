@@ -1,18 +1,8 @@
 //! Child が roots の内側であっても Host に中身を渡さない場所。Host の `linked_paths` と同じ規則を、この機械の配置に当てる。
-use kotoyose_runtime::isolation::{CLI_DIRECTORIES, CREDENTIAL_DIRECTORIES, CREDENTIAL_FILES};
+use kotoyose_runtime::isolation::{
+    CLI_DIRECTORIES, CREDENTIAL_DIRECTORIES, CREDENTIAL_FILES, STATE_DIRECTORIES,
+};
 use std::path::{Component, Path, PathBuf};
-
-/// ホームからの相対で、Child と Host の状態・受け取り場の場所。Windows の `%LOCALAPPDATA%` の下も同じ名前。
-const STATE_DIRECTORIES: &[&str] = &[
-    ".local/share/kotoyose",
-    ".local/share/kotoyose-child",
-    ".local/share/kotoyose-files",
-    "AppData/Local/kotoyose",
-    "AppData/Local/kotoyose-child",
-    "AppData/Local/kotoyose-files",
-    "AppData/Roaming/gcloud",
-    "AppData/Roaming/gnupg",
-];
 
 pub(super) struct Protected {
     denied: Vec<PathBuf>,
