@@ -9,16 +9,20 @@ use crate::{
 };
 use axum::{
     Json,
-    body::Bytes,
+    body::{Body, Bytes, HttpBody},
     extract::{Path, Query, State},
     http::StatusCode,
     response::{IntoResponse, Response},
 };
+use http_body_util::{BodyExt, LengthLimitError, Limited};
 use kotoyose_domain::{ConfigV2, Machine};
 use kotoyose_storage::HOST_MACHINE;
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::{future::Future, sync::Arc};
+use std::{future::Future, sync::Arc, time::Duration};
+
+/// 少し超えた本文までは読み切り、JSON の 413 を返せるようにする。
+const CHUNK_BODY_LIMIT: usize = CHUNK_BYTES + 64 * 1024;
 
 #[derive(Deserialize)]
 pub struct CreateBody {
@@ -117,26 +121,67 @@ pub async fn create(
     .await
 }
 
+/// chunk の本文を読む。大きすぎるものは 413、`stall` の間何も届かなければ 408。
+async fn read_chunk(body: Body, stall: Duration) -> Result<Bytes, AppError> {
+    let too_large = || {
+        AppError::new(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "A chunk can be at most 4 MiB.",
+        )
+    };
+    let mut body = Limited::new(body, CHUNK_BODY_LIMIT);
+    let mut bytes = Vec::with_capacity(
+        usize::try_from(body.size_hint().lower())
+            .unwrap_or(0)
+            .min(CHUNK_BYTES),
+    );
+    loop {
+        let frame = tokio::time::timeout(stall, body.frame())
+            .await
+            .map_err(|_| {
+                AppError::new(StatusCode::REQUEST_TIMEOUT, "The chunk stopped arriving.")
+            })?;
+        match frame {
+            None => break,
+            Some(Ok(frame)) => {
+                if let Ok(data) = frame.into_data() {
+                    bytes.extend_from_slice(&data);
+                }
+            }
+            Some(Err(error)) if error.is::<LengthLimitError>() => return Err(too_large()),
+            Some(Err(_)) => {
+                return Err(AppError::new(
+                    StatusCode::BAD_REQUEST,
+                    "Failed to read the chunk.",
+                ));
+            }
+        }
+    }
+    if bytes.len() > CHUNK_BYTES {
+        return Err(too_large());
+    }
+    Ok(bytes.into())
+}
+
 pub async fn chunk(
     _admin: RequireAdmin,
     State(state): State<Arc<AppState>>,
     Path(id): Path<String>,
     Query(query): Query<ChunkQuery>,
-    body: Bytes,
+    body: Body,
 ) -> Result<Json<Value>, UploadError> {
+    // 同時数の枠は本文を読む前に取る。読んでいる途中で切れれば、枠もここで外れる。
+    let slot = state.files.reserve(ADMIN_OWNER, &id);
+    // 断る場合も、応答が届くように本文は読み切る。
+    let body = read_chunk(body, state.files.limits.stall).await?;
+    // 本文を読んでいる間は、再起動の drain を待たせない。
     let work = state.work.enter().map_err(|draining| draining.http())?;
-    if body.len() > CHUNK_BYTES {
-        return Err(AppError::new(
-            StatusCode::PAYLOAD_TOO_LARGE,
-            "A chunk can be at most 4 MiB.",
-        )
-        .into());
-    }
+    let slot = slot?;
     detached(async move {
         let _work = work;
         let received = state
             .files
-            .append(&state.sessions, ADMIN_OWNER, &id, query.offset, body)
+            .append(&state.sessions, ADMIN_OWNER, &id, slot, query.offset, body)
             .await?;
         Ok(Json(json!({ "received": received })))
     })

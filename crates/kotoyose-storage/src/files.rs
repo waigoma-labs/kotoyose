@@ -65,6 +65,8 @@ pub struct FileRecord {
     pub path: Option<String>,
     pub created_at: DateTime<Utc>,
     pub last_used_at: DateTime<Utc>,
+    /// 行を作った Host の受け取りフォルダの id。Child 宛ての行も、受け取った Host のもの。
+    pub inbox: String,
 }
 
 impl FileRecord {
@@ -77,6 +79,8 @@ impl FileRecord {
 
 /// `delete_file` の結果。
 #[derive(Debug, PartialEq)]
+// 返してすぐ使う値なので、大きい方を箱に入れない。
+#[allow(clippy::large_enum_variant)]
 pub enum DeleteFile {
     Deleted(FileRecord),
     /// 会話に結び付いているので消さない。
@@ -96,6 +100,7 @@ struct Row {
     path: Option<String>,
     created_at: DateTime<Utc>,
     last_used_at: DateTime<Utc>,
+    inbox: String,
 }
 
 impl TryFrom<Row> for FileRecord {
@@ -113,6 +118,7 @@ impl TryFrom<Row> for FileRecord {
             path: row.path,
             created_at: row.created_at,
             last_used_at: row.last_used_at,
+            inbox: row.inbox,
         })
     }
 }
@@ -121,8 +127,8 @@ fn records(rows: Vec<Row>) -> Result<Vec<FileRecord>> {
     rows.into_iter().map(FileRecord::try_from).collect()
 }
 
-const COLUMNS: &str =
-    "f.id,f.owner,f.name,f.size,f.sha256,f.state,f.machine,f.path,f.created_at,f.last_used_at";
+const COLUMNS: &str = "f.id,f.owner,f.name,f.size,f.sha256,f.state,f.machine,f.path,f.created_at,\
+     f.last_used_at,f.inbox";
 
 /// ファイルの表を書き換える間の錠。
 pub(super) async fn lock_files(tx: &mut sqlx::PgConnection) -> Result<()> {
@@ -161,6 +167,7 @@ pub(super) struct MemoryFiles {
     rows: std::collections::BTreeMap<String, FileRecord>,
     /// `(会話キー, file_id)`。
     links: BTreeSet<(String, String)>,
+    inboxes: BTreeSet<String>,
 }
 
 impl MemoryFiles {
@@ -198,9 +205,42 @@ impl Memory {
 }
 
 impl SessionRepository {
-    /// 行を足す。Host に実体を持つ行の `size` の合計が `host_total_limit` を超えるなら、足さずに `false`。
+    /// Host の受け取りフォルダを登録する。
+    pub async fn register_file_inbox(&self, id: &str) -> Result<()> {
+        reject_nul(id)?;
+        if let Some(pool) = self.pool.postgres() {
+            sqlx::query(
+                "INSERT INTO kotoyose.file_inboxes (id) VALUES ($1) ON CONFLICT DO NOTHING",
+            )
+            .bind(id)
+            .execute(pool)
+            .await?;
+            return Ok(());
+        }
+        let mut memory = self.memory.lock().map_err(|_| StorageError::Lock)?;
+        memory.files.inboxes.insert(id.to_owned());
+        Ok(())
+    }
+
+    /// 受け取りフォルダがこの保存先に登録されているか。
+    pub async fn has_file_inbox(&self, id: &str) -> Result<bool> {
+        reject_nul(id)?;
+        if let Some(pool) = self.pool.postgres() {
+            return Ok(sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM kotoyose.file_inboxes WHERE id=$1)",
+            )
+            .bind(id)
+            .fetch_one(pool)
+            .await?);
+        }
+        let memory = self.memory.lock().map_err(|_| StorageError::Lock)?;
+        Ok(memory.files.inboxes.contains(id))
+    }
+
+    /// 行を足す。同じ置き場の、Host に実体を持つ行の `size` の合計が `host_total_limit` を超えるなら、
+    /// 足さずに `false`。
     pub async fn insert_file(&self, row: &FileRecord, host_total_limit: u64) -> Result<bool> {
-        for value in [&row.id, &row.owner, &row.name, &row.machine] {
+        for value in [&row.id, &row.owner, &row.name, &row.machine, &row.inbox] {
             reject_nul(value)?;
         }
         let limit = i64::try_from(host_total_limit).unwrap_or(i64::MAX);
@@ -212,9 +252,10 @@ impl SessionRepository {
             lock_files(&mut tx).await?;
             let used: i64 = sqlx::query_scalar(
                 "SELECT COALESCE(SUM(size), 0)::bigint FROM kotoyose.files
-                 WHERE machine=$1 OR state<>'ready'",
+                 WHERE inbox=$2 AND (machine=$1 OR state<>'ready')",
             )
             .bind(HOST_MACHINE)
+            .bind(&row.inbox)
             .fetch_one(&mut *tx)
             .await?;
             if !fits(used) {
@@ -222,8 +263,8 @@ impl SessionRepository {
             }
             sqlx::query(
                 "INSERT INTO kotoyose.files
-                   (id,owner,name,size,sha256,state,machine,path,created_at,last_used_at)
-                 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)",
+                   (id,owner,name,size,sha256,state,machine,path,created_at,last_used_at,inbox)
+                 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)",
             )
             .bind(&row.id)
             .bind(&row.owner)
@@ -235,6 +276,7 @@ impl SessionRepository {
             .bind(&row.path)
             .bind(row.created_at)
             .bind(row.last_used_at)
+            .bind(&row.inbox)
             .execute(&mut *tx)
             .await?;
             tx.commit().await?;
@@ -245,7 +287,7 @@ impl SessionRepository {
             .files
             .rows
             .values()
-            .filter(|row| row.holds_host_copy())
+            .filter(|other| other.inbox == row.inbox && other.holds_host_copy())
             .map(|row| row.size)
             .sum();
         if !fits(used) {
@@ -318,18 +360,19 @@ impl SessionRepository {
         Ok(true)
     }
 
-    /// どの会話にも結び付いていないファイルの行を消す。
-    pub async fn delete_file(&self, owner: &str, id: &str) -> Result<DeleteFile> {
+    /// どの会話にも結び付いていないファイルの行を消す。`inbox` の行でなければ `NotFound`。
+    pub async fn delete_file(&self, owner: &str, id: &str, inbox: &str) -> Result<DeleteFile> {
         reject_nul(id)?;
         if let Some(pool) = self.pool.postgres() {
             let mut tx = pool.begin().await?;
             lock_files(&mut tx).await?;
             let linked: Option<bool> = sqlx::query_scalar(
                 "SELECT EXISTS (SELECT 1 FROM kotoyose.file_links l WHERE l.file_id=f.id)
-                 FROM kotoyose.files f WHERE f.id=$1 AND f.owner=$2",
+                 FROM kotoyose.files f WHERE f.id=$1 AND f.owner=$2 AND f.inbox=$3",
             )
             .bind(id)
             .bind(owner)
+            .bind(inbox)
             .fetch_optional(&mut *tx)
             .await?;
             match linked {
@@ -351,7 +394,7 @@ impl SessionRepository {
             .files
             .rows
             .get(id)
-            .is_none_or(|row| row.owner != owner)
+            .is_none_or(|row| row.owner != owner || row.inbox != inbox)
         {
             return Ok(DeleteFile::NotFound);
         }
@@ -485,13 +528,14 @@ impl SessionRepository {
         Ok(())
     }
 
-    /// 期限切れの行を消して返す。
+    /// `inbox` の期限切れの行を消して返す。
     /// - どの会話にも結び付かず、`unlinked_before` より前から使われていない。
     /// - `unused_before` より前から使われていない。ただし、未送信のキューがある会話のファイルは残す。
     ///
     /// `keep` の id は消さない (受け取り中のもの)。
     pub async fn expire_files(
         &self,
+        inbox: &str,
         unused_before: DateTime<Utc>,
         unlinked_before: DateTime<Utc>,
         keep: &[String],
@@ -500,7 +544,7 @@ impl SessionRepository {
             let mut tx = pool.begin().await?;
             lock_files(&mut tx).await?;
             let rows: Vec<Row> = sqlx::query_as(&format!(
-                "DELETE FROM kotoyose.files f WHERE NOT (f.id = ANY($3)) AND (
+                "DELETE FROM kotoyose.files f WHERE f.inbox=$4 AND NOT (f.id = ANY($3)) AND (
                     (f.last_used_at < $2 AND NOT EXISTS (
                         SELECT 1 FROM kotoyose.file_links l WHERE l.file_id=f.id))
                     OR (f.last_used_at < $1 AND NOT EXISTS (
@@ -513,6 +557,7 @@ impl SessionRepository {
             .bind(unused_before)
             .bind(unlinked_before)
             .bind(keep)
+            .bind(inbox)
             .fetch_all(&mut *tx)
             .await?;
             tx.commit().await?;
@@ -526,7 +571,7 @@ impl SessionRepository {
             .map(|(conversation, _)| conversation.clone())
             .collect();
         Ok(memory.files.remove_where(|files, row| {
-            if keep.contains(&row.id) {
+            if row.inbox != inbox || keep.contains(&row.id) {
                 return false;
             }
             let unlinked = row.last_used_at < unlinked_before && !files.is_linked(&row.id);
@@ -538,20 +583,28 @@ impl SessionRepository {
         }))
     }
 
-    /// 受け取りの途中の行をすべて消して返す (Host の起動時。受け取りは再起動をまたいで続かない)。
-    pub async fn remove_receiving_files(&self) -> Result<Vec<FileRecord>> {
+    /// `inbox` の受け取り途中の行を消して返す (受け取りは再起動をまたいで続かない)。`keep` は今も受け取り中の id。
+    pub async fn remove_receiving_files(
+        &self,
+        inbox: &str,
+        keep: &[String],
+    ) -> Result<Vec<FileRecord>> {
         if let Some(pool) = self.pool.postgres() {
             let rows: Vec<Row> = sqlx::query_as(&format!(
-                "DELETE FROM kotoyose.files f WHERE f.state='receiving' RETURNING {COLUMNS}"
+                "DELETE FROM kotoyose.files f
+                 WHERE f.inbox=$1 AND f.state='receiving' AND NOT (f.id = ANY($2))
+                 RETURNING {COLUMNS}"
             ))
+            .bind(inbox)
+            .bind(keep)
             .fetch_all(pool)
             .await?;
             return records(rows);
         }
         let mut memory = self.memory.lock().map_err(|_| StorageError::Lock)?;
-        Ok(memory
-            .files
-            .remove_where(|_, row| row.state == FileState::Receiving))
+        Ok(memory.files.remove_where(|_, row| {
+            row.inbox == inbox && row.state == FileState::Receiving && !keep.contains(&row.id)
+        }))
     }
 
     /// すべての行の id。置き場の、行の無いフォルダを見分けるのに使う。

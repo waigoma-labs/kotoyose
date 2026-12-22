@@ -55,8 +55,14 @@ async fn pool() -> StoragePool {
 async fn world_with(limits: FileLimits, prepare: impl FnOnce(&Path)) -> World {
     let tmp = tempfile::tempdir().unwrap();
     let base = tmp.path().canonicalize().unwrap();
-    let inbox = base.join("inbox");
     prepare(&base);
+    world_on(tmp, limits, pool().await)
+}
+
+/// `tmp` の下の置き場と、`pool` の台帳を使う Host。
+fn world_on(tmp: tempfile::TempDir, limits: FileLimits, pool: StoragePool) -> World {
+    let base = tmp.path().canonicalize().unwrap();
+    let inbox = base.join("inbox");
     let mut config = ConfigV2::from_yaml_str(ALIASES).unwrap();
     for (name, on) in [
         ("work", Machine::Host),
@@ -76,7 +82,7 @@ async fn world_with(limits: FileLimits, prepare: impl FnOnce(&Path)) -> World {
     let mut state = AppState::new(
         config,
         None,
-        pool().await,
+        pool,
         AdminAuthConfig::new(USER, Some(PASS.into())),
         None,
     );
@@ -631,4 +637,330 @@ async fn planted_symlinks_are_not_written_through() {
     assert_eq!(std::fs::read_dir(&target).unwrap().count(), 0);
     assert!(target.exists());
     assert_eq!(world.status(&id).await.0, StatusCode::NOT_FOUND);
+}
+
+/// 掃除で何も残さない上限。
+fn no_keeping() -> FileLimits {
+    FileLimits {
+        retention: Duration::ZERO,
+        unlinked: Duration::ZERO,
+        ..FileLimits::default()
+    }
+}
+
+fn persistent() -> bool {
+    std::env::var("KOTOYOSE_TEST_DATABASE_URL").is_ok()
+}
+
+/// 置き場の中身 (ロックは除く)。フォルダは中身を `None` にする。
+fn snapshot(root: &Path) -> std::collections::BTreeMap<PathBuf, Option<Vec<u8>>> {
+    let mut found = std::collections::BTreeMap::new();
+    let mut folders = vec![root.to_owned()];
+    while let Some(folder) = folders.pop() {
+        for entry in std::fs::read_dir(folder).unwrap() {
+            let path = entry.unwrap().path();
+            if path == root.join(".lock") {
+                continue;
+            }
+            let content = if path.is_dir() {
+                folders.push(path.clone());
+                None
+            } else {
+                Some(std::fs::read(&path).unwrap())
+            };
+            found.insert(path, content);
+        }
+    }
+    found
+}
+
+/// `pool` の Host は `tmp` の置き場を使わず、起動・掃除・受け取りのどれでも何も変えない。
+async fn assert_refused(
+    tmp: tempfile::TempDir,
+    pool: StoragePool,
+    detail: &str,
+) -> tempfile::TempDir {
+    let world = world_on(tmp, no_keeping(), pool);
+    let before = snapshot(&world.inbox);
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    world.state.files.recover(&world.state.sessions).await;
+    world.state.files.sweep(&world.state.sessions).await;
+    let (status, body) = world.create("a", 1, "work").await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body}");
+    assert!(body["detail"].as_str().unwrap().contains(detail), "{body}");
+    assert_eq!(snapshot(&world.inbox), before);
+    let World { _tmp, .. } = world;
+    _tmp
+}
+
+fn private_folder(path: &Path) {
+    std::fs::create_dir(path).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700)).unwrap();
+    }
+}
+
+#[tokio::test]
+async fn another_inbox_on_the_same_database_leaves_these_files_alone() {
+    let world = world().await;
+    let ready = world.upload("ready", b"1").await;
+    let half = world.start("half", 2).await;
+    assert_eq!(world.put(&half, 0, b"a").await.0, StatusCode::OK);
+    let other = FileInbox::new(world.base.join("other"), no_keeping());
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    other.recover(&world.state.sessions).await;
+    other.sweep(&world.state.sessions).await;
+
+    assert!(world.inbox.join(&ready).join("ready").exists());
+    assert!(world.part(&half).exists());
+    assert_eq!(world.status(&ready).await.0, StatusCode::OK);
+    assert_eq!(world.put(&half, 1, b"b").await.0, StatusCode::OK);
+    assert_eq!(world.complete(&half).await.0, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn a_folder_of_another_ledger_is_not_touched() {
+    let world = world().await;
+    world.upload("ready", b"1").await;
+    let half = world.start("half", 2).await;
+    assert_eq!(world.put(&half, 0, b"a").await.0, StatusCode::OK);
+    let (tmp, inbox, _) = world.stop();
+    let marker = inbox.join(".inbox-id");
+    let original = std::fs::read_to_string(&marker).unwrap();
+    assert_eq!(original.starts_with("memory:"), !persistent(), "{original}");
+    let id = original.trim_end().trim_start_matches("memory:").to_owned();
+    let foreign = "belongs to a different Kotoyose database";
+
+    // メモリ版と PG 版の置き場の取り違え。PG 版では、登録済みの id でも断る。
+    let swapped = if persistent() {
+        format!("memory:{id}\n")
+    } else {
+        format!("{id}\n")
+    };
+    std::fs::write(&marker, swapped).unwrap();
+    let mut tmp = assert_refused(tmp, pool().await, foreign).await;
+    std::fs::write(&marker, &original).unwrap();
+
+    // 別の DB。
+    if let Ok(url) = std::env::var("KOTOYOSE_TEST_DATABASE_URL") {
+        let admin = sqlx::PgPool::connect(&url).await.unwrap();
+        let name = format!("other_{}", uuid::Uuid::new_v4().simple());
+        sqlx::query(&format!("CREATE DATABASE {name}"))
+            .execute(&admin)
+            .await
+            .unwrap();
+        let options: sqlx::postgres::PgConnectOptions = url.parse().unwrap();
+        let other = sqlx::PgPool::connect_with(options.database(&name))
+            .await
+            .unwrap();
+        init_schema(&other).await.unwrap();
+        tmp = assert_refused(tmp, StoragePool::from(other), foreign).await;
+    }
+
+    // 読めない目印は、持ち主が分からないので使わない。
+    std::fs::write(&marker, "not an id").unwrap();
+    assert_refused(tmp, pool().await, "cannot be used").await;
+}
+
+#[tokio::test]
+async fn a_folder_without_a_marker_is_used_only_when_empty() {
+    let tmp = tempfile::tempdir().unwrap();
+    let inbox = tmp.path().join("inbox");
+    private_folder(&inbox);
+    let id = uuid::Uuid::new_v4().to_string();
+    std::fs::create_dir(inbox.join(&id)).unwrap();
+    std::fs::write(inbox.join(&id).join("mine"), "x").unwrap();
+    std::fs::write(inbox.join(format!("{}.part", uuid::Uuid::new_v4())), "y").unwrap();
+    assert_refused(tmp, pool().await, "is not empty").await;
+
+    // ロックだけが残った空のフォルダは使える。
+    let world = world_with(FileLimits::default(), |base| {
+        private_folder(&base.join("inbox"));
+        std::fs::write(base.join("inbox/.lock"), "").unwrap();
+    })
+    .await;
+    world.upload("a", b"x").await;
+    assert!(world.inbox.join(".inbox-id").is_file());
+}
+
+#[tokio::test]
+async fn an_unfinished_complete_does_not_skip_the_concurrency_limit() {
+    let limits = FileLimits {
+        max_uploads: 1,
+        idle: Duration::from_millis(200),
+        ..FileLimits::default()
+    };
+    let world = world_with(limits, |_| {}).await;
+    let first = world.start("one", 2).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    world.start("two", 2).await;
+    assert_eq!(world.complete(&first).await.0, StatusCode::CONFLICT);
+    assert_eq!(
+        world.put(&first, 0, b"a").await.0,
+        StatusCode::TOO_MANY_REQUESTS
+    );
+}
+
+/// 届かないままの本文。
+fn stalled_body() -> Body {
+    Body::from_stream(futures_util::stream::pending::<
+        Result<Vec<u8>, std::io::Error>,
+    >())
+}
+
+#[tokio::test]
+async fn a_chunk_holds_its_slot_while_the_body_arrives_and_releases_it_when_dropped() {
+    let limits = FileLimits {
+        max_uploads: 1,
+        idle: Duration::ZERO,
+        ..FileLimits::default()
+    };
+    let world = world_with(limits, |_| {}).await;
+    let first = world.start("one", 2).await;
+    let second = world.start("two", 2).await;
+    let uri = format!("/admin/files/{first}/content?offset=0");
+    let slow = tokio::spawn(
+        world
+            .app
+            .clone()
+            .oneshot(request("PUT", &uri, true, stalled_body())),
+    );
+    // 先に遅い方を動かして、枠を取らせる。
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    // offset の違う chunk は何も書かない。枠があれば 409、無ければ 429 になる。
+    let probe = async |expected: StatusCode| {
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while world.put(&second, 1, b"x").await.0 != expected {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .unwrap_or_else(|_| panic!("expected {expected}"));
+    };
+    probe(StatusCode::TOO_MANY_REQUESTS).await;
+    assert_eq!(
+        world.create("three", 1, "work").await.0,
+        StatusCode::TOO_MANY_REQUESTS
+    );
+    // 本文を読んでいる間は、再起動の drain を待たせない。
+    assert_eq!(world.state.work.count(), 0);
+    slow.abort();
+    probe(StatusCode::CONFLICT).await;
+}
+
+#[tokio::test]
+async fn a_chunk_that_stops_arriving_is_given_up() {
+    let limits = FileLimits {
+        stall: Duration::from_millis(100),
+        ..FileLimits::default()
+    };
+    let world = world_with(limits, |_| {}).await;
+    let id = world.start("a", 1).await;
+    let uri = format!("/admin/files/{id}/content?offset=0");
+    let (status, body) = tokio::time::timeout(
+        Duration::from_secs(5),
+        world.send(request("PUT", &uri, true, stalled_body())),
+    )
+    .await
+    .unwrap();
+    assert_eq!(status, StatusCode::REQUEST_TIMEOUT, "{body}");
+    assert_eq!(world.put(&id, 0, b"x").await.0, StatusCode::OK);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_replaced_lock_or_changed_folder_is_noticed() {
+    use std::os::unix::fs::PermissionsExt;
+    let world = world().await;
+    world.upload("ready", b"1").await;
+    let mode = |mode| {
+        std::fs::set_permissions(&world.inbox, std::fs::Permissions::from_mode(mode)).unwrap();
+    };
+    mode(0o755);
+    assert_eq!(
+        world.create("a", 1, "work").await.0,
+        StatusCode::SERVICE_UNAVAILABLE
+    );
+    mode(0o700);
+    assert_eq!(world.create("a", 0, "work").await.0, StatusCode::OK);
+
+    // 持っているロックのファイルが消され、別の Host が新しいロックを取った。
+    std::fs::remove_file(world.inbox.join(".lock")).unwrap();
+    let other = FileInbox::new(world.inbox.clone(), FileLimits::default());
+    other.recover(&world.state.sessions).await;
+    let (status, body) = world.create("b", 1, "work").await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body}");
+    assert!(
+        body["detail"]
+            .as_str()
+            .unwrap()
+            .starts_with("Another Kotoyose Host"),
+        "{body}"
+    );
+    drop(other);
+    assert_eq!(world.create("b", 0, "work").await.0, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn an_upload_does_not_continue_in_a_folder_that_was_replaced() {
+    let world = world().await;
+    let id = world.start("a", 2).await;
+    let empty = world.start("empty", 0).await;
+    std::fs::remove_dir_all(&world.inbox).unwrap();
+    assert_eq!(world.put(&id, 0, b"a").await.0, StatusCode::NOT_FOUND);
+    assert_eq!(world.complete(&empty).await.0, StatusCode::NOT_FOUND);
+    // 前の置き場の行は、この置き場のものではないので残す。
+    assert!(world.state.sessions.file_ids().await.unwrap().contains(&id));
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_busy_folder_is_cleaned_up_when_it_first_opens() {
+    let world = world().await;
+    let ready = world.upload("ready", b"1").await;
+    let half = world.start("half", 2).await;
+    assert_eq!(world.put(&half, 0, b"a").await.0, StatusCode::OK);
+    let (_tmp, inbox, sessions) = world.stop();
+    let lock = std::fs::File::options()
+        .read(true)
+        .write(true)
+        .open(inbox.join(".lock"))
+        .unwrap();
+    lock.try_lock().unwrap();
+
+    let next = FileInbox::new(inbox.clone(), FileLimits::default());
+    next.recover(&sessions).await;
+    assert!(inbox.join(format!("{half}.part")).exists());
+    assert!(sessions.get_file("admin", &half).await.unwrap().is_some());
+    drop(lock);
+    next.sweep(&sessions).await;
+    assert!(!inbox.join(format!("{half}.part")).exists());
+    assert!(sessions.get_file("admin", &half).await.unwrap().is_none());
+    assert!(inbox.join(&ready).join("ready").exists());
+}
+
+#[tokio::test]
+async fn the_memory_ledger_counts_what_a_previous_run_left() {
+    // PG 版は行が残るので、行の大きさで数える。
+    if persistent() {
+        return;
+    }
+    let world = world().await;
+    world.upload("done", b"123456").await;
+    let half = world.start("half", 10).await;
+    assert_eq!(world.put(&half, 0, b"1234").await.0, StatusCode::OK);
+    let (tmp, _, _) = world.stop();
+    let limits = FileLimits {
+        max_total_bytes: 20,
+        ..FileLimits::default()
+    };
+    // 起動時に消えるのは受け取り中の行だけで、行の無い実体は保持の期間だけ残る。
+    let next = world_on(tmp, limits, pool().await);
+    assert_eq!(
+        next.create("big", 11, "work").await.0,
+        StatusCode::PAYLOAD_TOO_LARGE
+    );
+    assert_eq!(next.create("fits", 10, "work").await.0, StatusCode::OK);
 }
