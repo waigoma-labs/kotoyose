@@ -168,7 +168,11 @@ pub(crate) async fn check(
         if record.machine != target {
             return Err(FileProblem::OtherMachine.into());
         }
-        let path = state.files.usable(&record).ok_or(FileProblem::Gone)?;
+        let path = state
+            .files
+            .usable(&state.sessions, &record)
+            .await
+            .ok_or(FileProblem::Gone)?;
         files.push(Attached { record, path });
     }
     Ok(files)
@@ -261,7 +265,11 @@ pub(crate) async fn link(
             .sessions
             .link_file(conversation, &file.record.id, now)
             .await?
-            || state.files.usable(&file.record).is_none()
+            || state
+                .files
+                .usable(&state.sessions, &file.record)
+                .await
+                .is_none()
         {
             return Err(FileProblem::Gone.into());
         }
@@ -303,7 +311,7 @@ pub(crate) async fn shown(
         if record.owner != owner || ids.contains(&record.id) {
             continue;
         }
-        let Some(path) = state.files.usable(&record) else {
+        let Some(path) = state.files.usable(&state.sessions, &record).await else {
             continue;
         };
         if let Some(dir) = std::path::Path::new(&path).parent() {
@@ -311,7 +319,10 @@ pub(crate) async fn shown(
             ids.push(record.id);
         }
     }
-    let Some(root) = state.files.root_path().filter(|_| !dirs.is_empty()) else {
+    if dirs.is_empty() {
+        return Ok(FileDirs::default());
+    }
+    let Some(root) = state.files.root_path(&state.sessions).await else {
         return Ok(FileDirs::default());
     };
     state.sessions.touch_files(&ids, chrono::Utc::now()).await?;

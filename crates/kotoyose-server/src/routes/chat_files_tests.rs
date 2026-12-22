@@ -116,8 +116,9 @@ async fn world() -> World {
         None,
         drivers,
     );
-    Arc::get_mut(&mut state).unwrap().files =
-        Arc::new(FileInbox::new(inbox.clone(), FileLimits::default()));
+    let exclusive = Arc::get_mut(&mut state).unwrap();
+    exclusive.files = Arc::new(FileInbox::new(inbox.clone(), FileLimits::default()));
+    exclusive.claude_sessions_dir = base.join("claude");
     crate::queue::install_release_hook(&state);
     let app = build_router(state.clone());
     World {
@@ -137,24 +138,44 @@ fn key() -> String {
 impl World {
     /// 受け取り口を通して 1 ファイル置き、id を返す。
     async fn upload(&self, name: &str) -> String {
+        self.upload_to(&self.state.files, name).await
+    }
+
+    /// `inbox` の置き場に、同じ台帳で 1 ファイル置く。
+    async fn upload_to(&self, inbox: &FileInbox, name: &str) -> String {
         let bytes = bytes::Bytes::from_static(b"payload");
-        let started = self
-            .state
-            .files
+        let started = inbox
             .begin(&self.state.sessions, ADMIN_OWNER, name, bytes.len() as u64)
             .await
             .unwrap();
-        self.state
-            .files
-            .append(&self.state.sessions, ADMIN_OWNER, &started.id, 0, bytes)
+        let slot = inbox.reserve(ADMIN_OWNER, &started.id).unwrap();
+        inbox
+            .append(
+                &self.state.sessions,
+                ADMIN_OWNER,
+                &started.id,
+                slot,
+                0,
+                bytes,
+            )
             .await
             .unwrap();
-        self.state
-            .files
+        inbox
             .complete(&self.state.sessions, ADMIN_OWNER, &started.id)
             .await
             .unwrap();
         started.id
+    }
+
+    /// この Host の置き場の id (目印の中身)。
+    fn inbox_id(&self) -> String {
+        let text = std::fs::read_to_string(self.inbox.join(".inbox-id")).unwrap();
+        let text = text.trim_end();
+        text.strip_prefix("memory:").unwrap_or(text).to_owned()
+    }
+
+    async fn record(&self, id: &str) -> Option<FileRecord> {
+        self.state.sessions.get_file(ADMIN_OWNER, id).await.unwrap()
     }
 
     fn dir(&self, id: &str) -> PathBuf {
@@ -718,7 +739,12 @@ async fn a_file_removed_after_the_check_is_refused_when_linking() {
                 .await
                 .unwrap()
                 .unwrap();
-            let path = world.state.files.usable(&record).unwrap();
+            let path = world
+                .state
+                .files
+                .usable(&world.state.sessions, &record)
+                .await
+                .unwrap();
             Attached { record, path }
         }
     };
@@ -726,7 +752,7 @@ async fn a_file_removed_after_the_check_is_refused_when_linking() {
     world
         .state
         .sessions
-        .delete_file(ADMIN_OWNER, &row_gone.record.id)
+        .delete_file(ADMIN_OWNER, &row_gone.record.id, &world.inbox_id())
         .await
         .unwrap();
     let disk_gone = attached(&world.upload("b.zip").await).await;
@@ -735,6 +761,179 @@ async fn a_file_removed_after_the_check_is_refused_when_linking() {
         let error = link(&world.state, &key(), &[file]).await.unwrap_err();
         assert_eq!(error.detail, FileProblem::Gone.message());
     }
+}
+
+/// 同じ台帳を使う別の置き場の行は、この Host では実体が無いのと同じに扱う。
+#[tokio::test]
+async fn files_in_another_inbox_are_treated_as_missing() {
+    let world = world().await;
+    let folder = world.inbox.with_file_name("other-inbox");
+    let other = FileInbox::new(
+        folder.clone(),
+        FileLimits {
+            retention: Duration::ZERO,
+            ..FileLimits::default()
+        },
+    );
+    let file = world.upload_to(&other, "a.zip").await;
+    let disk = folder.join(&file).join("a.zip");
+    assert!(disk.exists());
+
+    let (status, body) = world.chat(&key(), "reader", json!({"files": [file]})).await;
+    assert_eq!(status, 422, "{body}");
+    assert!(
+        body.to_string().contains(FileProblem::Gone.message()),
+        "{body}"
+    );
+    for method in ["GET", "DELETE"] {
+        let (status, body) = world
+            .call(method, &format!("/admin/files/{file}"), json!({}))
+            .await;
+        assert_eq!(status, 404, "{method}: {body}");
+    }
+    // 相手の置き場を開き直さなくても使える、結び付ける直前の組 (別の Host で調べたもの)。
+    let record = world.record(&file).await.expect("the row stays");
+    let path = other.usable(&world.state.sessions, &record).await.unwrap();
+    assert!(
+        world
+            .state
+            .files
+            .usable(&world.state.sessions, &record)
+            .await
+            .is_none()
+    );
+    // `link` は確かめる前に結び付けるので、後で消す会話に使う。
+    let linking = key();
+    let error = link(&world.state, &linking, &[Attached { record, path }])
+        .await
+        .unwrap_err();
+    assert_eq!(error.detail, FileProblem::Gone.message());
+
+    let queue_key = key();
+    world.hold_turn(&queue_key).await;
+    let (status, body) = world
+        .call(
+            "POST",
+            &format!("/admin/chat/queue/{queue_key}"),
+            queued(&[&file], json!({})),
+        )
+        .await;
+    assert_eq!(status, 422, "{body}");
+    world.script.gate.notify_one();
+    world.settled(&queue_key).await;
+
+    // 会話に結び付いていても見せない。分岐で結び付きは写るが、フォルダは見せない。
+    let source = key();
+    let (status, _) = world.chat(&source, "reader", json!({})).await;
+    assert_eq!(status, 200);
+    assert!(
+        world
+            .state
+            .sessions
+            .link_file(&source, &file, chrono::Utc::now())
+            .await
+            .unwrap()
+    );
+    let (status, _) = world.chat(&source, "reader", json!({})).await;
+    assert_eq!(status, 200);
+    assert_eq!(world.last_request().file_dirs, Default::default());
+    let forked = key();
+    let (status, body) = world
+        .chat(
+            &forked,
+            "reader",
+            json!({"rewind": {"source_session": source}}),
+        )
+        .await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(world.linked(&forked).await, std::slice::from_ref(&file));
+    assert_eq!(world.last_request().file_dirs, Default::default());
+
+    // この Host で会話を消すと行は消えるが、実体は持ち主の掃除が消す。
+    for conversation in [&linking, &source, &forked] {
+        let (status, body) = world
+            .call(
+                "DELETE",
+                &format!("/admin/sessions/{conversation}"),
+                json!({}),
+            )
+            .await;
+        assert_eq!(status, 204, "{body}");
+    }
+    assert!(world.record(&file).await.is_none());
+    world.state.files.sweep(&world.state.sessions).await;
+    assert!(disk.exists(), "only the owner removes it");
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    other.sweep(&world.state.sessions).await;
+    assert!(!folder.join(&file).exists());
+}
+
+/// 会話の削除は、実体を消すのを待つ間に接続が切れても最後まで進む。
+#[tokio::test]
+async fn a_dropped_conversation_delete_still_cleans_up() {
+    let world = world().await;
+    let file = world.upload("a.zip").await;
+    let key = key();
+    let (status, _) = world.chat(&key, "reader", json!({"files": [file]})).await;
+    assert_eq!(status, 200);
+    let session_dir = world
+        .state
+        .claude_sessions_dir
+        .join(&hex::encode(<sha2::Sha256 as sha2::Digest>::digest(key.as_bytes()))[..32]);
+    std::fs::create_dir_all(&session_dir).unwrap();
+
+    let held = world.state.files.hold().await;
+    let path = format!("/admin/sessions/{key}");
+    let dropped = tokio::time::timeout(
+        Duration::from_millis(300),
+        world.call("DELETE", &path, json!({})),
+    )
+    .await;
+    assert!(dropped.is_err(), "the delete waits for the inbox");
+    // 行は消えていて、後片付けは予約を持ったまま待っている。
+    assert!(world.record(&file).await.is_none());
+    assert!(world.state.turns.is_reserved(ADMIN_OWNER, &key));
+    assert!(world.dir(&file).exists());
+    assert!(session_dir.exists());
+    drop(held);
+    world.settled(&key).await;
+    assert!(!world.dir(&file).exists());
+    assert!(!session_dir.exists());
+}
+
+/// 取り出すとキューによる保護が外れるので、期限の古い添付は先に使ったことにする。
+#[tokio::test]
+async fn taking_the_queue_refreshes_its_files_first() {
+    let world = world().await;
+    let file = world.upload("a.zip").await;
+    let key = key();
+    world.hold_turn(&key).await;
+    let (status, body) = world
+        .call(
+            "POST",
+            &format!("/admin/chat/queue/{key}"),
+            queued(&[&file], json!({})),
+        )
+        .await;
+    assert_eq!(status, 201, "{body}");
+    let long_ago = chrono::Utc::now() - chrono::Duration::days(30);
+    world
+        .state
+        .sessions
+        .touch_files(std::slice::from_ref(&file), long_ago)
+        .await
+        .unwrap();
+    // 送れずに戻る場合でも、取り出す前に期限を延ばしている。
+    std::fs::remove_file(world.dir(&file).join("a.zip")).unwrap();
+    world.script.gate.notify_one();
+    world.settled(&key).await;
+    world.held(&key).await;
+    let record = world.record(&file).await.unwrap();
+    assert!(
+        record.last_used_at > chrono::Utc::now() - chrono::Duration::minutes(5),
+        "{}",
+        record.last_used_at
+    );
 }
 
 #[tokio::test]
@@ -763,6 +962,7 @@ fn files_go_in_front_of_the_typed_text_even_with_images() {
             sha256: None,
             state: FileState::Ready,
             machine: "child:win".into(),
+            inbox: "inbox".into(),
             path: None,
             created_at: chrono::Utc::now(),
             last_used_at: chrono::Utc::now(),

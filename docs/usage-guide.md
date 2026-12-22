@@ -613,11 +613,20 @@ Host には、大きなファイルやバイナリを分割して受け取る管
 
 どれも管理者の認証が要り、`POST`・`PUT`・`DELETE` には CSRF のヘッダーが要ります。Host の更新の待ち合わせ中は、新しい受け取りと chunk を `503` で断ります。
 
-- **置き場**: `~/.local/share/kotoyose/inbox/<file-id>/<name>` です。`KOTOYOSE_INBOX_DIR` で変えられます。フォルダは権限 `0700`・自分の uid のもので、symlink は使えません。同じフォルダは 1 つの Host だけが使えます。2 つ目の Host は `503` を返すので、別のフォルダを指定してください。
+- **置き場**: `~/.local/share/kotoyose/inbox/<file-id>/<name>` です。`KOTOYOSE_INBOX_DIR` で変えられます。フォルダは権限 `0700`・自分の uid のもので、symlink は使えません。
+- **置き場の持ち主**: Host は置き場に目印のファイル `.inbox-id` を作り、その id をデータベースに登録します。台帳の行は置き場ごとに分かれ、Host が渡すのも消すのも自分の置き場のファイルだけです。同じデータベースを使う複数の Host は、それぞれ別の置き場を持てます (ほかの置き場のファイルは、この Host では「もう無い」扱いです)。持ち主を確かめられないフォルダでは何も消さず、受け取りを `503` で断ります。
+- **`503` が出たとき**: 応答の文に合わせて、`KOTOYOSE_INBOX_DIR` に別の空のフォルダを指定してください。
+
+| 応答の文 (始まり) | 原因 |
+|---|---|
+| `Another Kotoyose Host is using the upload folder.` | 別の Host が同じフォルダを使っています。止めればそのまま使えます |
+| `The upload folder is not empty and was not created by Kotoyose.` | 目印の無いフォルダに中身があります。目印は、空のフォルダにだけ作ります |
+| `The upload folder belongs to a different Kotoyose database.` | 目印の id が今のデータベースに無いか、メモリ保存の Host と `DATABASE_URL` のある Host を取り違えています。データベースを作り直した場合も、この文になります |
+| `The upload folder cannot be used.` | 権限・持ち主・symlink・壊れた目印などです。理由は Host のログに出ます |
 - **名前**: パスの区切り・制御文字・`"<>:|?*` を除き、末尾の `.` と空白を落とします。Windows の予約名、`.` で始まる名前、`CLAUDE.md`・`CLAUDE.local.md`・`AGENTS.md`・`GEMINI.md` には先頭に `_` を付けます。長さは UTF-16 で 100 文字かつ 255 バイトまでで、拡張子は残します。
-- **上限**: 1 ファイル 2 GiB (`KOTOYOSE_FILES_MAX_BYTES`)、合計 10 GiB (`KOTOYOSE_FILES_TOTAL_BYTES`、受け取り中は宣言した大きさで数えます)、同時に 3 件 (`KOTOYOSE_FILES_MAX_UPLOADS`) です。2 分間次の chunk が来ない受け取りは、同時数に数えません。
-- **期限**: 最後に使ってから 7 日 (`KOTOYOSE_FILES_RETENTION_DAYS`) で消します。どの会話にも結び付かないものは 24 時間で消します。未送信のキューがある会話のファイルは、期限が来ても残します。掃除は起動時と 1 時間ごとです。
-- **再起動**: 受け取り途中のものは再開できず、起動時に消します。`DATABASE_URL` が無い (メモリ保存の) Host は、再起動で台帳が消えます。置き場に残った分は、保持の日数が過ぎてから消します。
+- **上限**: 1 ファイル 2 GiB (`KOTOYOSE_FILES_MAX_BYTES`)、合計 10 GiB (`KOTOYOSE_FILES_TOTAL_BYTES`、受け取り中は宣言した大きさで数えます)、同時に 3 件 (`KOTOYOSE_FILES_MAX_UPLOADS`) です。2 分間次の chunk が来ない受け取りは、同時数に数えません。chunk の本文は、2 分間何も届かなければ `408` で打ち切ります。
+- **期限**: 最後に使ってから 7 日 (`KOTOYOSE_FILES_RETENTION_DAYS`) で消します。どの会話にも結び付かないものは 24 時間で消します。未送信のキューがある会話のファイルは、期限が来ても残します。掃除は起動時と 1 時間ごとで、自分の置き場が対象です。起動時に置き場が使えなければ、初めて開けた時に行います。別の Host で会話を消した場合、実体は持ち主の Host の次の掃除で消えます。
+- **再起動**: 受け取り途中のものは再開できず、起動時に消します。`DATABASE_URL` が無い (メモリ保存の) Host は、再起動で台帳が消えます。置き場に残った分は合計の上限に数え、保持の日数が過ぎてから消します。
 - **前段のプロキシ**: 1 要求の上限は 5 MB 以上にしてください (nginx の既定の 1 MB では送れません)。
 
 #### 添付を agent に渡す

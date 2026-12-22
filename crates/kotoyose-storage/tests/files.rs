@@ -7,6 +7,8 @@ use kotoyose_storage::{
 };
 use serde_json::json;
 
+const INBOX: &str = "inbox";
+
 /// 期限と合計は表の全体を対象にするので、この試験は 1 本にまとめて順に確かめる。
 async fn repositories() -> Vec<SessionRepository> {
     let mut all = vec![SessionRepository::new(StoragePool::memory())];
@@ -31,6 +33,7 @@ fn record(id: &str, size: i64, machine: &str, state: FileState, at: DateTime<Utc
         sha256: None,
         state,
         machine: machine.into(),
+        inbox: INBOX.into(),
         path: None,
         created_at: at,
         last_used_at: at,
@@ -116,11 +119,11 @@ async fn the_ledger_behaves_the_same_in_memory_and_postgres() {
             ])
         );
         assert_eq!(
-            repo.delete_file("admin", &a).await.unwrap(),
+            repo.delete_file("admin", &a, INBOX).await.unwrap(),
             DeleteFile::Linked
         );
         assert_eq!(
-            repo.delete_file("other", &a).await.unwrap(),
+            repo.delete_file("other", &a, INBOX).await.unwrap(),
             DeleteFile::NotFound
         );
         // もう一方の会話が使っている間は残る。
@@ -173,6 +176,7 @@ async fn the_ledger_behaves_the_same_in_memory_and_postgres() {
         assert!(matches!(outcome, EnqueueOutcome::Added(_)));
         let expired = repo
             .expire_files(
+                INBOX,
                 now - Duration::days(7),
                 now - Duration::hours(24),
                 std::slice::from_ref(&kept),
@@ -198,7 +202,12 @@ async fn the_ledger_behaves_the_same_in_memory_and_postgres() {
             .await
             .unwrap();
         let expired = repo
-            .expire_files(now - Duration::days(7), now - Duration::hours(24), &[])
+            .expire_files(
+                INBOX,
+                now - Duration::days(7),
+                now - Duration::hours(24),
+                &[],
+            )
             .await
             .unwrap();
         assert!(expired.is_empty(), "{:?}", ids(&expired));
@@ -215,12 +224,91 @@ async fn the_ledger_behaves_the_same_in_memory_and_postgres() {
             .await
         );
         assert_eq!(
-            ids(&repo.remove_receiving_files().await.unwrap()),
+            ids(&repo.remove_receiving_files(INBOX, &[]).await.unwrap()),
             vec![receiving.clone()]
         );
         assert!(matches!(
-            repo.delete_file("admin", &kept).await.unwrap(),
+            repo.delete_file("admin", &kept, INBOX).await.unwrap(),
             DeleteFile::Deleted(row) if row.id == kept
         ));
+    }
+}
+
+/// 合計・取り消し・期限・起動時の削除は、指定した置き場の行だけを対象にする。
+#[tokio::test]
+async fn rows_of_another_inbox_are_left_alone() {
+    for repo in repositories().await {
+        let run = uuid::Uuid::new_v4().to_string();
+        assert!(!repo.has_file_inbox(&run).await.unwrap());
+        for _ in 0..2 {
+            repo.register_file_inbox(&run).await.unwrap();
+        }
+        assert!(repo.has_file_inbox(&run).await.unwrap());
+
+        let now = Utc::now();
+        let old = now - Duration::days(30);
+        let other = format!("other-{run}");
+        let [theirs, half, mine, kept] =
+            ["theirs", "half", "mine", "kept"].map(|name| format!("{name}-{run}"));
+        let row = |id: &str, state, inbox: &str| FileRecord {
+            inbox: inbox.into(),
+            ..record(id, 60, HOST_MACHINE, state, old)
+        };
+        assert!(
+            repo.insert_file(&row(&theirs, FileState::Ready, &other), 100)
+                .await
+                .unwrap()
+        );
+        assert!(
+            repo.insert_file(&row(&half, FileState::Receiving, &other), 200)
+                .await
+                .unwrap()
+        );
+        // 合計は置き場ごとに数える。
+        assert!(
+            repo.insert_file(&row(&mine, FileState::Receiving, INBOX), 100)
+                .await
+                .unwrap()
+        );
+        assert!(
+            !repo
+                .insert_file(&row(&kept, FileState::Ready, INBOX), 100)
+                .await
+                .unwrap()
+        );
+        assert!(
+            repo.insert_file(&row(&kept, FileState::Receiving, INBOX), 200)
+                .await
+                .unwrap()
+        );
+        assert_eq!(
+            repo.get_file("admin", &theirs)
+                .await
+                .unwrap()
+                .unwrap()
+                .inbox,
+            other
+        );
+
+        assert_eq!(
+            repo.delete_file("admin", &theirs, INBOX).await.unwrap(),
+            DeleteFile::NotFound
+        );
+        // `keep` の受け取り中と、別の置き場の受け取り中は残る。
+        assert_eq!(
+            ids(&repo
+                .remove_receiving_files(INBOX, std::slice::from_ref(&kept))
+                .await
+                .unwrap()),
+            vec![mine.clone()]
+        );
+        let expired = repo.expire_files(INBOX, now, now, &[]).await.unwrap();
+        assert_eq!(ids(&expired), vec![kept.clone()]);
+        for id in [&theirs, &half] {
+            assert!(repo.get_file("admin", id).await.unwrap().is_some());
+        }
+        // 後の試験の合計と期限に残さない。
+        let expired = repo.expire_files(&other, now, now, &[]).await.unwrap();
+        assert_eq!(expired.len(), 2);
     }
 }

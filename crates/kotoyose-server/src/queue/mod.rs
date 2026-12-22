@@ -209,6 +209,12 @@ async fn flush_now(state: &Arc<AppState>, key: &str, mode: Mode) -> Flush {
             return Flush::Failed("storage");
         }
     }
+    // 取り出すと「未送信のキューがある会話」の保護が外れる。turn が始まるまでの間に期限の掃除が添付を
+    // 消さないよう、先に使ったことにする。
+    if let Err(error) = touch_queued_files(state, key).await {
+        tracing::error!(conversation = %key, %error, "touching queued attachments failed");
+        return Flush::Failed("storage");
+    }
     // 予約を先に取る。取れなければ取り出さない (二重送信と、起動できないままの取り出しを避ける)。
     let Ok(lease) = state.turns.reserve(ADMIN_OWNER, key) else {
         // 自動の送信は、予約の持ち主が手放したときに続きを引き受ける。
@@ -252,6 +258,24 @@ async fn flush_now(state: &Arc<AppState>, key: &str, mode: Mode) -> Flush {
             give_back(state, key, &items, "start").await
         }
     }
+}
+
+async fn touch_queued_files(
+    state: &AppState,
+    key: &str,
+) -> Result<(), kotoyose_storage::StorageError> {
+    let ids: Vec<String> = state
+        .sessions
+        .queue_snapshot(key)
+        .await?
+        .items
+        .iter()
+        .flat_map(|item| files::ids(&item.settings))
+        .collect();
+    if ids.is_empty() {
+        return Ok(());
+    }
+    state.sessions.touch_files(&ids, chrono::Utc::now()).await
 }
 
 /// 送れなかった分を保留つきで戻す。会話が消えていれば戻さずに捨てる。戻すのは失敗したら 1 回だけやり直す。
