@@ -155,6 +155,47 @@ pub struct OpenedFile {
     pub path: PathBuf,
 }
 
+/// 更新時刻 (UNIX epoch からのナノ秒)。取れない環境では 0。
+pub fn modified_ns(meta: &std::fs::Metadata) -> u64 {
+    meta.modified()
+        .ok()
+        .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+        .map_or(0, |since| {
+            u64::try_from(since.as_nanos()).unwrap_or(u64::MAX)
+        })
+}
+
+/// 開いた実体の識別子。同じパスが別のファイルに差し替わると変わる。取れない環境では None。
+#[cfg(unix)]
+pub fn identity(file: &File) -> Option<String> {
+    use std::os::unix::fs::MetadataExt;
+    let meta = file.metadata().ok()?;
+    Some(format!("{}:{}", meta.dev(), meta.ino()))
+}
+
+#[cfg(windows)]
+pub fn identity(file: &File) -> Option<String> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::{
+        BY_HANDLE_FILE_INFORMATION, GetFileInformationByHandle,
+    };
+    // SAFETY: 全項目が整数の構造体で、0 は有効な値。
+    let mut info: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
+    // SAFETY: handle は開いている File のもので、info は書き込める領域。
+    let ok = unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut info) };
+    (ok != 0).then(|| {
+        format!(
+            "{}:{}:{}",
+            info.dwVolumeSerialNumber, info.nFileIndexHigh, info.nFileIndexLow
+        )
+    })
+}
+
+#[cfg(not(any(unix, windows)))]
+pub fn identity(_: &File) -> Option<String> {
+    None
+}
+
 /// `path` の通常ファイルを読み取り専用で開く。実パスが `roots` の内側でなければ開かない。
 pub fn open_file(path: &Path, roots: &[PathBuf]) -> Result<OpenedFile, FileError> {
     check_lexical(path).map_err(|error| match error {
@@ -185,7 +226,13 @@ pub fn read_file(
     roots: &[PathBuf],
     max_bytes: u64,
 ) -> Result<FileReadResult, FileError> {
-    let OpenedFile { file, size, path } = open_file(path, roots)?;
+    read_opened(open_file(path, roots)?, max_bytes)
+}
+
+/// [`open_file`] で開いたファイルを先頭 `max_bytes` まで読む。場所で追加の拒否をする呼び出し側は、
+/// 開いてから中身を読むまでの間に判定する。
+pub fn read_opened(opened: OpenedFile, max_bytes: u64) -> Result<FileReadResult, FileError> {
+    let OpenedFile { file, size, path } = opened;
     let max = max_bytes.min(FILE_READ_LIMIT);
     // 切り詰めの判定を fstat のサイズに頼らないよう、1 バイト多く読む。
     let mut bytes = Vec::new();

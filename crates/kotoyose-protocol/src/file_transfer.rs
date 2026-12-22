@@ -38,6 +38,68 @@ pub const REMOVE_RESULT: &str = "file_remove_result";
 pub const REMOVE_ERROR: &str = "file_remove_error";
 pub const REMOVE_CANCEL: &str = "file_remove_cancel";
 
+/// `file_chunk` に応答できる (Child のファイルを download させられる) ことを示す hello の機能名。
+pub const DOWNLOAD_FEATURE: &str = "file-download/1";
+
+pub const CHUNK: &str = "file_chunk";
+pub const CHUNK_RESULT: &str = "file_chunk_result";
+pub const CHUNK_ERROR: &str = "file_chunk_error";
+pub const CHUNK_CANCEL: &str = "file_chunk_cancel";
+
+/// 1 つの Child が同時に処理する download の数の上限。
+pub const MAX_DOWNLOADS: usize = 2;
+
+/// `file_chunk`: ファイルの `offset` から最大 `len` バイト (上限は [`CHUNK_BYTES`]) を読む。
+///
+/// Child は要求のたびに開き直して、roots と保護された場所を検査する。送る側は、応答の `size`・`mtime_ns`・
+/// `identity` が最初の応答から変わったら中止する。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ChunkRequest {
+    pub path: String,
+    pub roots: Vec<String>,
+    pub offset: u64,
+    pub len: u64,
+}
+
+/// `file_chunk_result`。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ChunkResult {
+    /// base64。`min(len, CHUNK_BYTES, size - offset)` バイト。
+    pub data: String,
+    pub size: u64,
+    /// 更新時刻 (UNIX epoch からのナノ秒。取れない環境では 0)。
+    pub mtime_ns: u64,
+    /// 開いた実体の識別子 (volume と file の番号)。取れない環境では空。
+    #[serde(default)]
+    pub identity: String,
+    /// 開いた実体のファイル名。
+    pub name: String,
+}
+
+/// `file_chunk_error` の理由。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ChunkFailureReason {
+    OutsideRoots,
+    NotFound,
+    Invalid,
+    /// 資格情報・Kotoyose の状態などの場所。
+    Protected,
+    TooLarge,
+    /// 読んでいる間にファイルが変わった。
+    Changed,
+    /// この Child は今は受けられない。間を置けば通ることがある。
+    Busy,
+    #[serde(other)]
+    Other,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ChunkFailure {
+    pub reason: ChunkFailureReason,
+    pub message: String,
+}
+
 /// `file_put` 1 件が運ぶ生バイト数の上限。base64 で約 683 KiB になり、通常レコード (1 MiB) に収まる。
 pub const CHUNK_BYTES: usize = 512 * 1024;
 /// Child が受け取る 1 ファイルの大きさの上限。
@@ -49,6 +111,12 @@ pub const MAX_TRANSFERS: usize = 2;
 
 /// 1 つの turn で agent に見せるファイルの数の上限 (`files` と `earlier_files` の合計。同じ id は 1 つ)。
 pub const MAX_TURN_FILES: usize = 32;
+
+/// turn に付けたファイルが Child に無くて、turn を始められないときの error の文。
+///
+/// Host はこの文との完全一致で見分けて、付け直しを案内する。変えると、古い版の相手が見分けられなくなる。
+pub const ATTACHED_FILE_GONE: &str =
+    "An attached file is no longer on this computer. Attach it again.";
 
 /// turn の開始要求に足す、agent に見せる受け取りファイルの id。パスは送らない (Child が自分の置き場から作る)。
 ///

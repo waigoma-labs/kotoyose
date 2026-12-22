@@ -147,6 +147,8 @@ pub enum Operation {
     HandoffFile,
     FolderCreate,
     FileRead,
+    /// Host の download に渡す 1 chunk の読み取り。
+    FileChunk,
     /// 添付ファイルの chunk の受け取り。
     FilePut,
     FileRemove,
@@ -172,6 +174,7 @@ impl Operation {
             "folder_list" => Some(Self::FolderList),
             "folder_create" => Some(Self::FolderCreate),
             file_kinds::READ => Some(Self::FileRead),
+            file_transfer::CHUNK => Some(Self::FileChunk),
             file_transfer::PUT => Some(Self::FilePut),
             file_transfer::REMOVE => Some(Self::FileRemove),
             worktree_kinds::CREATE => Some(Self::WorktreeCreate),
@@ -196,6 +199,7 @@ impl Operation {
             Self::HomeFolderList => home_folder_kinds::LIST_CANCEL,
             Self::FolderCreate => "folder_create_cancel",
             Self::FileRead => file_kinds::READ_CANCEL,
+            Self::FileChunk => file_transfer::CHUNK_CANCEL,
             Self::FilePut => file_transfer::PUT_CANCEL,
             Self::FileRemove => file_transfer::REMOVE_CANCEL,
             Self::WorktreeCreate => worktree_kinds::CREATE_CANCEL,
@@ -226,6 +230,7 @@ impl Operation {
             | (Self::FolderList, "folder_list_result" | "folder_list_error")
             | (Self::FolderCreate, "folder_create_result" | "folder_create_error")
             | (Self::FileRead, file_kinds::READ_RESULT | file_kinds::READ_ERROR)
+            | (Self::FileChunk, file_transfer::CHUNK_RESULT | file_transfer::CHUNK_ERROR)
             | (Self::FilePut, file_transfer::PUT_RESULT | file_transfer::PUT_ERROR)
             | (Self::FileRemove, file_transfer::REMOVE_RESULT | file_transfer::REMOVE_ERROR)
             | (
@@ -277,6 +282,12 @@ impl Operation {
             Self::FileRead => {
                 Frame::new(stream, file_kinds::READ_ERROR, json!({"message":message}))
             }
+            // 受け付けられないのは混雑か設定の適用中で、間を置けば通る。
+            Self::FileChunk => Frame::new(
+                stream,
+                file_transfer::CHUNK_ERROR,
+                json!({"reason":"busy","message":message}),
+            ),
             Self::FilePut => Frame::new(
                 stream,
                 file_transfer::PUT_ERROR,

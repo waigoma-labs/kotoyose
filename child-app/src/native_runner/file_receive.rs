@@ -665,6 +665,11 @@ fn publish(root: &Path, id: &str, transfer: &mut Transfer) -> Result<PathBuf, Fa
 }
 
 impl FileStore {
+    /// 受け取り場。置き場を決められない環境では None。
+    pub(super) fn directory(&self) -> Option<&Path> {
+        self.root.as_deref()
+    }
+
     pub(crate) fn new(root: Option<PathBuf>, limits: Limits) -> Self {
         Self {
             root,
@@ -1139,7 +1144,7 @@ impl FileStore {
         let missing = || {
             failure(
                 FailureReason::Storage,
-                "An attached file is no longer on this computer. Attach it again.",
+                kotoyose_protocol::file_transfer::ATTACHED_FILE_GONE,
             )
         };
         // 掃除と `file_remove` を、借りた印が付くまで待たせる。

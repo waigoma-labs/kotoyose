@@ -1,6 +1,7 @@
 // File panel of the side pane: one file the owner opened from a `file:` link in a reply, read-only, with line numbers,
 // light syntax colours and wrapped long lines. A Markdown file can switch between the rendered view and its text.
-// A file of a Host place can also be downloaded.
+// A file that was read can also be downloaded, from the Host or from a Child. A Child too old to send files is told apart
+// by the server: pressing Download shows its reason under the header.
 // The data comes from the place's file endpoint (see core/api.js); the state rules are in file-panel-model.js.
 
 import { api } from "../../core/api.js";
@@ -36,13 +37,12 @@ function saveFile(place, path) {
 }
 
 /**
- * `onHost(place)` is true when the place's files can be downloaded; without it no Download is offered.
- * The rest is injected only by tests: `load(place, path)` resolves with `{ path, size, truncated, binary, content }`,
+ * All of these are injected only by tests: `load(place, path)` resolves with `{ path, size, truncated, binary, content }`,
  * `copy(text)` resolves true when copied, `checkDownload(place, path)` rejects with the server's reason, and
  * `save(place, path)` starts the browser's download.
  */
 export function mountFilePanel({
-  onHost = () => false, load = (place, path) => api.placeFile(place, path), copy = writeClipboard,
+  load = (place, path) => api.placeFile(place, path), copy = writeClipboard,
   checkDownload = (place, path) => api.checkPlaceFileDownload(place, path), save = saveFile,
 } = {}) {
   const node = el("div", { class: "chat-file" });
@@ -109,7 +109,7 @@ export function mountFilePanel({
         return button;
       }))
       : null;
-    if (canDownload(state, onHost(state.place))) {
+    if (canDownload(state)) {
       downloadButton = el("button", { type: "button", class: "btn btn-icon chat-file-btn chat-file-download", title: "Download", "aria-label": "Download" },
         icon("download", { size: 16 }));
       downloadButton.addEventListener("click", download);

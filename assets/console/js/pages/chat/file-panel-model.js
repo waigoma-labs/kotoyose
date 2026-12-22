@@ -5,7 +5,6 @@
 
 import { bytesLabel } from "../../core/format.js";
 import { languageForPath } from "../../components/syntax-highlight.js";
-import { HOST, machineOf } from "./selection/folder-model.js";
 
 export const FILE_STATUS = Object.freeze({ EMPTY: "empty", LOADING: "loading", LOADED: "loaded", ERROR: "error" });
 
@@ -41,15 +40,9 @@ export function applyFailed(state, seq, message) {
   return { ...state, status: FILE_STATUS.ERROR, data: null, message: String(message || "Could not read the file.") };
 }
 
-/** True only for a known place on the Host: a Child's files cannot be downloaded yet, so an unknown place is not offered. */
-export function isHostPlace(places, name) {
-  const place = (places ?? []).find((entry) => entry.name === name);
-  return Boolean(place) && machineOf(place) === HOST;
-}
-
-/** Download is offered once the file has been read (a binary or cut file too), and only for a place on the Host. */
-export function canDownload(state, onHost) {
-  return onHost === true && state.status === FILE_STATUS.LOADED;
+/** Download is offered once the file has been read (a binary or cut file too). */
+export function canDownload(state) {
+  return state.status === FILE_STATUS.LOADED;
 }
 
 export function beginDownload(state) {

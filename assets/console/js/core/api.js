@@ -187,7 +187,7 @@ export const api = {
   createPlaceFolder: (place, path) => request("POST", `/admin/places/${enc(place)}/folders`, { path }),
   /** One file of a place (read-only; the server limits it to the place's folders and cuts it at 1 MiB). */
   placeFile: (place, path) => request("GET", `/admin/places/${enc(place)}/file?path=${enc(path)}`),
-  /** The address that saves one file of a Host place; the server always sends it as an attachment. */
+  /** The address that saves one file of a place; the server always sends it as an attachment. */
   placeFileDownloadUrl: (place, path) => `/admin/places/${enc(place)}/file/download?path=${enc(path)}`,
   /**
    * Asks for the download and drops the body: resolves when the file can be saved, else throws the server's reason,

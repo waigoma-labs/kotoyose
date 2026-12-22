@@ -2,6 +2,7 @@ use std::{cell::Cell, collections::HashMap, path::Path, rc::Rc, time::Duration};
 
 use anyhow::{Context, Result, bail, ensure};
 use futures_util::{SinkExt, StreamExt};
+use kotoyose_protocol::file_transfer::MAX_DOWNLOADS;
 use serde_json::json;
 use tokio::{
     sync::{Notify, oneshot, watch},
@@ -178,6 +179,10 @@ impl<'a> Mux<'a> {
                 Some(format!(
                     "This Child already runs {COMMAND_LIMIT} background commands"
                 ))
+            } else if operation == Operation::FileChunk && self.reading_chunks() >= MAX_DOWNLOADS {
+                Some(format!(
+                    "This Child already sends {MAX_DOWNLOADS} files at once"
+                ))
             } else if self.work.len() == WORK_LIMIT || !self.pipe.push(frame) {
                 Some("child queue is full".to_owned())
             } else {
@@ -206,6 +211,7 @@ impl<'a> Mux<'a> {
                 | kotoyose_protocol::home_folder_kinds::LIST_CANCEL
                 | "folder_create_cancel"
                 | kotoyose_protocol::file_kinds::READ_CANCEL
+                | kotoyose_protocol::file_transfer::CHUNK_CANCEL
                 | kotoyose_protocol::file_transfer::PUT_CANCEL
                 | kotoyose_protocol::file_transfer::REMOVE_CANCEL
                 | "skill_have_cancel"
@@ -239,6 +245,14 @@ impl<'a> Mux<'a> {
             }
         }
         Ok(())
+    }
+
+    /// 読んでいる途中の download の chunk の数。
+    fn reading_chunks(&self) -> usize {
+        self.work
+            .values()
+            .filter(|work| work.operation == Operation::FileChunk)
+            .count()
     }
 
     /// 動いている (まだ止めていない) コマンドの数。
@@ -930,6 +944,30 @@ mod tests {
         assert!(mux.work.is_empty());
         finish.send(()).unwrap();
         mux.closing.take().unwrap().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn downloads_are_capped_and_a_finished_or_cancelled_one_frees_its_place() {
+        let mut mux = Mux::new(Path::new("."), Duration::ZERO);
+        for stream in 1..=3 {
+            mux.host_frame(Frame::new(stream, "file_chunk", json!({})))
+                .unwrap();
+        }
+        assert!(mux.work.contains_key(&1) && mux.work.contains_key(&2));
+        assert!(!mux.work.contains_key(&3));
+        let refused = mux.host.next().await;
+        assert_eq!(
+            (refused.envelope.stream, refused.envelope.kind.as_str()),
+            (3, "file_chunk_error")
+        );
+        assert_eq!(refused.payload().unwrap()["reason"], "busy");
+
+        // 送る前に取り消した 1 件ぶんは、次の要求に空く。
+        mux.host_frame(Frame::new(1, "file_chunk_cancel", json!({})))
+            .unwrap();
+        mux.host_frame(Frame::new(4, "file_chunk", json!({})))
+            .unwrap();
+        assert!(mux.work.contains_key(&4));
     }
 
     #[tokio::test]
