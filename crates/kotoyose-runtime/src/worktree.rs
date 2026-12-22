@@ -258,7 +258,7 @@ fn command(cwd: &Path, args: &[&str]) -> Result<Output, String> {
         .arg(cwd)
         .args(args)
         .output()
-        .map_err(|_| "could not run git".into())
+        .map_err(|error| format!("could not run git: {error}"))
 }
 
 pub(crate) fn git(cwd: &Path, args: &[&str]) -> Result<String, String> {
