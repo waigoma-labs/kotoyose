@@ -6,8 +6,6 @@
 //! 状態を変えるメソッドでは Basic 認証でも CSRF を要求する。コンソールは常に
 //! `X-Kotoyose-Admin: 1` を付ける。
 
-use std::{collections::HashMap, sync::Mutex};
-
 use axum::Json;
 use axum::extract::FromRequestParts;
 use axum::http::header::{self, AUTHORIZATION, ORIGIN, REFERER, WWW_AUTHENTICATE};
@@ -15,18 +13,15 @@ use axum::http::request::Parts;
 use axum::http::{HeaderMap, Method, StatusCode};
 use axum::response::{IntoResponse, Response};
 use base64::Engine;
-use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
-use chrono::{DateTime, Duration as ChronoDuration, Utc};
+use base64::engine::general_purpose::STANDARD;
+use chrono::{DateTime, Utc};
 use kotoyose_domain::ClientPolicy;
 use kotoyose_storage::ApiKeyMetadata;
-use ring::rand::{SecureRandom, SystemRandom};
 use serde_json::json;
 use subtle::ConstantTimeEq;
 
 use crate::state::AppState;
 
-const IDLE: ChronoDuration = ChronoDuration::hours(12);
-const ABSOLUTE: ChronoDuration = ChronoDuration::days(7);
 /// Cookie の Max-Age。絶対期限と同じ 7 日。
 pub const SESSION_MAX_AGE: i64 = 7 * 24 * 3600;
 
@@ -72,97 +67,6 @@ impl AdminAuthConfig {
     pub fn auth_disabled(&self) -> bool {
         self.admin_token.is_none()
     }
-}
-
-#[derive(Clone)]
-struct AdminSession {
-    user: String,
-    created_at: DateTime<Utc>,
-    last_seen_at: DateTime<Utc>,
-}
-
-/// 32 バイトのランダム ID を持つインメモリ管理セッション。
-#[derive(Default)]
-pub struct AdminSessionStore {
-    sessions: Mutex<HashMap<String, AdminSession>>,
-}
-
-impl AdminSessionStore {
-    /// セッション ID と失効時刻。ID はこの戻り値のときだけ平文で渡す。
-    pub fn create(&self, user: &str) -> Result<(String, DateTime<Utc>), Box<Response>> {
-        let mut bytes = [0u8; 32];
-        SystemRandom::new().fill(&mut bytes).map_err(|_| {
-            fail(json_error(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "session entropy failed",
-            ))
-        })?;
-        let id = URL_SAFE_NO_PAD.encode(bytes);
-        let now = Utc::now();
-        let session = AdminSession {
-            user: user.to_owned(),
-            created_at: now,
-            last_seen_at: now,
-        };
-        let expires = expires_at(&session);
-        self.sessions
-            .lock()
-            .map_err(|_| {
-                fail(json_error(
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    "session store locked",
-                ))
-            })?
-            .insert(id.clone(), session);
-        Ok((id, expires))
-    }
-
-    /// 有効ならユーザーと失効時刻を返す。期限切れは削除する。
-    pub fn verify(&self, id: &str) -> Result<Option<(String, DateTime<Utc>)>, Box<Response>> {
-        let mut sessions = self.sessions.lock().map_err(|_| {
-            fail(json_error(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "session store locked",
-            ))
-        })?;
-        let now = Utc::now();
-        let stale = sessions
-            .get(id)
-            .is_some_and(|session| expired(session, now));
-        if stale {
-            sessions.remove(id);
-            return Ok(None);
-        }
-        let Some(session) = sessions.get_mut(id) else {
-            return Ok(None);
-        };
-        session.last_seen_at = now;
-        Ok(Some((session.user.clone(), expires_at(session))))
-    }
-
-    pub fn delete(&self, id: &str) -> Result<bool, Box<Response>> {
-        Ok(self
-            .sessions
-            .lock()
-            .map_err(|_| {
-                fail(json_error(
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    "session store locked",
-                ))
-            })?
-            .remove(id)
-            .is_some())
-    }
-}
-
-fn expires_at(session: &AdminSession) -> DateTime<Utc> {
-    let idle = session.last_seen_at + IDLE;
-    let absolute = session.created_at + ABSOLUTE;
-    idle.min(absolute)
-}
-
-fn expired(session: &AdminSession, now: DateTime<Utc>) -> bool {
-    now >= session.created_at + ABSOLUTE || now >= session.last_seen_at + IDLE
 }
 
 /// 認証済みの管理者。`expires_at` は Cookie セッションのときだけ Some。

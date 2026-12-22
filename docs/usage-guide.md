@@ -487,6 +487,11 @@ v2 ネイティブ Console UI は [assets/console](../assets/console/) からサ
 管理認証は `KOTOYOSE_TOKEN` をパスワードとして使います。
 未設定では管理認証が省略されるため、ローカル開発以外では起動前に設定してください。
 管理ユーザー名は `KOTOYOSE_BASIC_USER` で変更できます。
+ログインは Host を再起動しても切れません。最後に使ってから 12 時間、またはログインから 7 日で切れます。
+`KOTOYOSE_TOKEN` を変えて再起動すると、すべてのログインが無効になります。
+セッションは `~/.local/share/kotoyose/admin-sessions.json` (`KOTOYOSE_ADMIN_SESSIONS_PATH` で変更可) に保存します。生のセッション ID は書かないので、このファイルから Cookie は作れません。
+再起動の直後は、12 時間の期限が最大 5 分早く切れることがあります。
+同じ OS ユーザーで複数の Host を動かすときは、Host ごとに別のパスを指定してください。
 ブラウザーからの利用を含め、状態を変更する管理 API (`POST` / `PUT` / `PATCH` / `DELETE`) は、CSRF 対策として `X-Kotoyose-Admin: 1` と同一 origin の `Origin` ヘッダーの両方を要求します。
 `curl` などから呼ぶ場合も、接続先と同じ origin を `Origin` に指定してください。
 `Origin` がないリクエストは、`Referer` の origin で同じ照合をします。
@@ -1261,7 +1266,7 @@ Console の Chat を、ブラウザのタブではなく専用の窓で開くア
 
 - Start メニューの `Kotoyose` から開きます。指しているのはインストール先の直下の `KotoyoseDesktop.exe` で、今の版のアプリを起動します。タスクバーへのピン留めもこの exe を指すので、更新で切れません。版ごとのフォルダの中にある `kotoyose-desktop.exe` は直接ピン留めしないでください。
 - `KotoyoseDesktop.exe` を置けなかったとき (セキュリティソフトに止められた、など) は、インストールと Child の更新はそのまま続き、Start メニューは版ごとのフォルダの中のアプリを指します。この状態ではピン留めが更新で切れ、サインイン時に開く設定も出ません。原因を除いて Setup をもう一度実行すると直ります。
-- 初回は Console の URL を入力します。`https` が必要です (`http` は localhost だけ)。ログインは窓の中の Console のログイン画面で行います。Host を再起動した後は、もう一度ログインします。
+- 初回は Console の URL を入力します。`https` が必要です (`http` は localhost だけ)。ログインは窓の中の Console のログイン画面で行います。Host を再起動してもログインは切れません。最後に使ってから 12 時間、またはログインから 7 日で切れ、Host の `KOTOYOSE_TOKEN` を変えるとすべてログアウトになります。
 - Ctrl+Shift+, で URL の入力画面へ戻ります。
 - 窓を閉じるとアプリは終了します。常駐しないので、通知と件数は窓が開いている間だけです。
 - 入力画面の `Open when you sign in to Windows` を入れると、Windows のサインイン時に開きます (既定は off)。

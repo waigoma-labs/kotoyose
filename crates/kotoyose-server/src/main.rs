@@ -162,13 +162,15 @@ async fn bootstrap(started_at: DateTime<Utc>) -> anyhow::Result<std::sync::Arc<A
         config = ?stored_path,
         "kotoyose bootstrap complete"
     );
-    Ok(AppState::new(
+    let mut state = AppState::new(
         config,
         stored_path,
         pool,
         AdminAuthConfig::from_env(),
         secrets,
-    ))
+    );
+    kotoyose_server::persist_admin_sessions(&mut state);
+    Ok(state)
 }
 
 async fn load_secrets(pool: &StoragePool) -> anyhow::Result<Option<SecretStore>> {
