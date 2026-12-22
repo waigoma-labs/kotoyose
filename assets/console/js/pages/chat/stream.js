@@ -9,6 +9,8 @@ import { rowMeta } from "../../components/list.js";
 import { durationLabel, tokenPair } from "../../core/format.js";
 import { runTargetLabel, derivePromptTitle, handoffBlockedReason, newConversationKey, replaceChatHash, savePreferredModel } from "./helpers.js";
 import { composeOutgoingContent } from "./attachments.js";
+import { fileIds } from "./file-attachment-model.js";
+import { watchFileSend } from "./file-attachments.js";
 import { watchSentDraft } from "./draft.js";
 import { buildHeadDividers, buildPendingCard, headDividersKey } from "./timeline.js";
 import { closeImageLightbox } from "../../components/image-lightbox.js";
@@ -39,13 +41,15 @@ function turnMetaRow({ model, resolvedModel, usage, elapsed, sessionEvent }) {
 }
 
 function startTurn(conversationKey, fields, content, prompt, attachments, title) {
+  const files = fileIds(attachments);
   turnStore.start({
     conversationKey,
-    body: { ...fields, stream: true, messages: [{ role: "user", content }] },
+    body: { ...fields, stream: true, messages: [{ role: "user", content }], ...(files.length ? { files } : {}) },
     prompt,
     attachments,
     title,
   });
+  watchFileSend(conversationKey, prompt, attachments);
 }
 
 async function runForkTurn(chat, rawText) {
@@ -441,7 +445,7 @@ export function mountStream(chat) {
     if (chat.loadingSelection || chat.isStreaming() || chat.forkBlockedReason != null || chat.defaultAliasProblem) return;
     const rawText = chat.textarea.value.trim();
     if (!rawText && !chat.attachments.length) return;
-    if (!chat.requestModel() || validateSelection(chat.selection, chat.catalog).length) return;
+    if (!chat.requestModel() || validateSelection(chat.selection, chat.catalog).length || chat.filesBlocked?.()) return;
     const wasNewChat = !chat.conversationKey && !chat.rewindDraft;
     const draftSnapshot = wasNewChat ? chat.snapshotDraft?.() : null;
     if (!wasNewChat) chat.clearConversationDraft?.();

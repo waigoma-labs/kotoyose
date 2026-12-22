@@ -8,7 +8,7 @@ import { HANDOFF_CONSENT_LABEL } from "./helpers.js";
  * stays in the conversation's banner.)
  *
  * Each source pushes its own part (`setHandoff`, `setFolder`, `setReason`); the strip only draws what it was given.
- * @returns {{ node: HTMLElement, setHandoff: Function, setFolder: Function, setReason: Function }}
+ * @returns {{ node: HTMLElement, setHandoff: Function, setFolder: Function, setFiles: Function, setReason: Function }}
  */
 export function mountSendNotice() {
   const node = el("div", { class: "chat-send-notice", hidden: true, "aria-live": "polite" });
@@ -25,11 +25,14 @@ export function mountSendNotice() {
   const noteLine = el("div", { class: "chat-send-notice-note", hidden: true });
   // Why Send is blocked (an invalid selection). Alone it stays the composer box's own tab; beside other content it joins the strip.
   const reasonLine = el("p", { class: "error chat-send-notice-reason", hidden: true });
-  node.append(consentLine, noteLine, reasonLine);
+  // Shown only with attached files, under the consent they need.
+  const filesLine = el("div", { class: "chat-send-notice-note", hidden: true });
+  node.append(consentLine, filesLine, noteLine, reasonLine);
 
   let handoff = null;
   let folder = null;
   let reason = "";
+  let files = "";
 
   handoffBox.addEventListener("change", () => handoff?.onChange?.(handoffBox.checked));
   folderBox.addEventListener("change", () => folder?.onChange?.(folderBox.checked));
@@ -54,6 +57,9 @@ export function mountSendNotice() {
     noteLine.textContent = note;
     noteLine.hidden = !note;
 
+    filesLine.textContent = files;
+    filesLine.hidden = !(files && offered);
+
     node.hidden = consentLine.hidden && noteLine.hidden;
     // The reason alone never opens the strip: the box's tab shows it then.
     reasonLine.hidden = node.hidden || !reason;
@@ -65,6 +71,11 @@ export function mountSendNotice() {
     /** @param {{ checked: boolean, turns?: number, onChange: (checked: boolean) => void }|null} next */
     setHandoff(next) {
       handoff = next;
+      render();
+    },
+    /** @param {string} text what the folder consent means for the attached files, "" without files */
+    setFiles(text) {
+      files = text || "";
       render();
     },
     /** @param {string} text the reason Send is blocked, "" for none */

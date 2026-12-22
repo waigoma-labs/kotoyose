@@ -3,6 +3,9 @@
 
 const IMAGE_DATA_URL = /^data:image\/(png|jpeg|gif|webp);base64,/i;
 const ATTACHED_FILE_BLOCK = /<attached_file name="([^"]*)">[\s\S]*?<\/attached_file>\n*/g;
+// Host が作る、ファイル添付のブロック (内容ではなく置き場所を持つ)。テキストの添付とは 1 行目で見分ける。
+const SAVED_FILE_BLOCK = /<attached_file name="([^"]*)">\nThis file was saved on the machine that runs this turn\.([\s\S]*?)<\/attached_file>\n*/g;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** Images stored on the last user message of a turn (`metadata.messages` image_url parts), with their count before validation. */
 export function storedUserImages(turn) {
@@ -26,6 +29,30 @@ export function splitAttachedFiles(prompt) {
     return "";
   });
   return { text: rest.trim(), files };
+}
+
+/** `machine:` の行 (`host` か `child "名前"`) を、API の形 (`host` / `child:名前`) にする。 */
+function machineId(line) {
+  if (line === "host") return "host";
+  const child = /^child[ :]"?(.+?)"?$/.exec(line ?? "");
+  return child ? `child:${child[1]}` : null;
+}
+
+/**
+ * Splits the saved-file blocks out of a stored prompt: the remaining text and `{ id, name, size, machine }` of each.
+ * A block without a usable id stays in the text (it cannot be attached again).
+ */
+export function savedFiles(prompt) {
+  const text = typeof prompt === "string" ? prompt : "";
+  const files = [];
+  const rest = text.replace(SAVED_FILE_BLOCK, (block, name, body) => {
+    const field = (key) => new RegExp(`^${key}: (.*)$`, "m").exec(body)?.[1]?.trim();
+    const id = field("id");
+    if (!id || !UUID.test(id)) return block;
+    files.push({ id, name, size: Number.parseInt(field("size") ?? "", 10) || 0, machine: machineId(field("machine")) });
+    return "";
+  });
+  return { text: files.length ? rest.trim() : text, files };
 }
 
 /**
