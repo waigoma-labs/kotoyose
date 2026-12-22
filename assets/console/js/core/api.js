@@ -338,6 +338,8 @@ export const api = {
   clearChatQueue: (key) => request("DELETE", `/admin/chat/queue/${enc(key)}`),
   sendQueueNow: (key) => request("POST", `/admin/chat/queue/${enc(key)}/send-now`),
   steerChatTurn: (turnId, body) => request("POST", `/admin/chat/turns/${enc(turnId)}/steer`, body),
+  // まだモデルに渡っていない途中指示を取り下げる。200 は `{ withdrawn, text }`。
+  withdrawSteer: (turnId, steerId) => request("DELETE", `/admin/chat/turns/${enc(turnId)}/steer/${enc(steerId)}`),
   // Background reads and writes of the read position: a lapsed session must not pull the page to the login screen.
   chatAttention: (options) => request("GET", "/admin/chat/attention", undefined, options),
   markChatSeen: (conversationKey, interactionId, options) =>

@@ -71,7 +71,7 @@ export async function confirmReceipt(key, ids, known, { queue = false, fresh = f
 }
 
 /** その会話を出している入力欄 (無ければ null)。 */
-function showing(key) {
+export function composerShowing(key) {
   const chat = openComposer;
   return chat && chat.isAlive?.() !== false && chat.conversationKey === key && !chat.rewindDraft ? chat : null;
 }
@@ -121,7 +121,7 @@ function giveBack(send, { error, status = null, unconfirmed = false }) {
   });
   const bare = !fileItems(send.attachments).length;
   if (from.source) {
-    const chat = showing(key);
+    const chat = composerShowing(key);
     if (chat && !chat.loadingSelection && !chat.isStreaming?.()) {
       noteHistoryRefusal(chat, error, from.source);
       turnStore.forget(key);
@@ -129,14 +129,14 @@ function giveBack(send, { error, status = null, unconfirmed = false }) {
       if (bare) chat.errorArea.replaceChildren(errorLine(reason));
     } else {
       const notice = branchedNotice(reason);
-      putBack(conversationDraftKey(from.source), showing(from.source), content(notice), selection, bare ? notice : undefined);
+      putBack(conversationDraftKey(from.source), composerShowing(from.source), content(notice), selection, bare ? notice : undefined);
     }
   } else {
     const notice = unconfirmed ? reason : undefined;
     if (from.draftKey) {
-      putBack(from.draftKey, showing(key) ?? showingNewChat(from.draftKey), content(notice), selection);
+      putBack(from.draftKey, composerShowing(key) ?? showingNewChat(from.draftKey), content(notice), selection);
     } else {
-      putBack(conversationDraftKey(key), showing(key), content(notice), selection);
+      putBack(conversationDraftKey(key), composerShowing(key), content(notice), selection);
     }
   }
   for (const { upload } of fileItems(send.attachments)) void verifyUpload(upload);
