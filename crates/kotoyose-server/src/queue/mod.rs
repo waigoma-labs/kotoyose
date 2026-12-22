@@ -328,17 +328,18 @@ async fn start_for(
 ///
 /// cwd は、項目が持っていたときだけ付け、値は今の保存値にする (place と cwd は一緒に保存されるので食い違わせない)。
 /// 項目に cwd が無ければ (フォルダを使わないモデルなど) 保存値があっても付けない。
-/// 同意は、項目が同意を持ち、かつ項目の cwd が今の保存値と同じときだけ付ける (別のフォルダへ同意を広げない)。
+/// 同意は、項目が同意を持ち、かつ項目の cwd と place が今の保存値と同じときだけ付ける (別のフォルダや、別のマシンの
+/// 同じ名前のフォルダへ同意を広げない)。alias の形では place は alias が決めるので、cwd だけを比べる。
 /// 同意は項目ごとの値で、自動起床など他の経路へは広げない。
 fn current_settings(last: &TurnSettings, saved: &SessionSettings) -> TurnSettings {
     let queued: Option<TurnSelection> = last
         .selection
         .as_ref()
         .and_then(|value| serde_json::from_value(value.clone()).ok());
-    let consent = queued
-        .as_ref()
-        .is_some_and(|selection| selection.allow_training_workspace)
-        && last.cwd.is_some()
+    let consent = queued.as_ref().is_some_and(|selection| {
+        selection.allow_training_workspace
+            && (selection.model.is_none() || selection.place == saved.place)
+    }) && last.cwd.is_some()
         && last.cwd == saved.cwd;
     let cwd = last.cwd.as_ref().and(saved.cwd.clone());
     let chosen = queued.filter(|selection| selection.model.is_some());

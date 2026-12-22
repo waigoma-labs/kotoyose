@@ -49,6 +49,7 @@ pub(super) fn parse_settings(value: &Value) -> Result<TurnSettings, &'static str
 /// 積む設定の正規形。残すのは、モデルと一緒に決まるもの (model・reasoning_effort・approvals・cwd と、
 /// 選んだモデルの参照 `selection.model` / `effort` / `connection`、フォルダ共有の同意) だけ。
 /// 承認 preset・toolset・place・project は、送る時点の会話の保存値を使うので持たない。
+/// 例外として、同意つきの項目だけは place も残す。送り先には使わず、同意した場所のままかを確かめるため。
 /// 同意 (`allow_training_workspace`) は選んだモデルが無い (alias の形の) selection でも落とさない。
 pub(super) fn normalize_settings(value: &Value) -> Result<Value, &'static str> {
     let settings = parse_settings(value)?;
@@ -66,6 +67,10 @@ pub(super) fn normalize_settings(value: &Value) -> Result<Value, &'static str> {
                     model: selection.model.clone(),
                     effort: selection.effort.clone().filter(|_| chosen),
                     connection: selection.connection.clone().filter(|_| chosen),
+                    place: selection
+                        .place
+                        .clone()
+                        .filter(|_| chosen && selection.allow_training_workspace),
                     allow_training_workspace: selection.allow_training_workspace,
                     ..Default::default()
                 })
@@ -342,7 +347,7 @@ mod tests {
         assert_eq!(
             normalized,
             json!({"model": "boss", "selection": {"model": "claude/x", "effort": "low",
-                                                  "connection": "conn",
+                                                  "connection": "conn", "place": "p",
                                                   "allow_training_workspace": true},
                    "reasoning_effort": "high", "cwd": "/work", "approvals": true})
         );
