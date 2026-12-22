@@ -330,3 +330,15 @@ test("after a fallback, Retry on the failed Host upload stays on the Host", asyn
   assert.equal(app.posted.length, 1);
   assert.equal(only(server)[1].chunks.join(""), CONTENT);
 });
+
+test("a fallback on one computer does not keep another one from a direct transfer", async (t) => {
+  const { server, app } = setup(t);
+  const { upload } = await start();
+  await app.emit({ id: app.id, ok: false, reason: "not_here" });
+  uploads.reattachUpload(upload, WIN);
+  await settle();
+  assert.equal(bodies(server).at(-1).direct, undefined, "the same computer stays on the Host");
+  uploads.reattachUpload(upload, { body: { place: "win2" }, machine: "child:win2" });
+  await settle();
+  assert.equal(bodies(server).at(-1).direct, true);
+});
