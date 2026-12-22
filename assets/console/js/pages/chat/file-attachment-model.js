@@ -151,6 +151,13 @@ export function fileRefusal(traits, { onHost, consent, hasFolder }) {
 /** この会話で前に送ったファイルがあるときの、同意の帯の注意書き。 */
 export const EARLIER_FILES_NOTE = "With your consent this model can also read files sent earlier in this conversation.";
 
+/** 会話の Child のファイルを読ませるには同意が要る、と Host が断った文か (`chat_files.rs` の `ChildHistory`)。 */
+export const isHistoryRefusal = (message) => typeof message === "string"
+  && message.startsWith("This conversation has files on this Child");
+
+/** 送り直せない転送の失敗か (実体が無い、同じ名前で別の機械が登録し直された)。付け直しを案内する。 */
+export const needsReattach = (reason) => reason === "gone" || reason === "replaced";
+
 /** 札の機械の名前 (Child でなければ null)。 */
 export const childName = (machine) => /^child:(.+)$/.exec(machine ?? "")?.[1] ?? null;
 

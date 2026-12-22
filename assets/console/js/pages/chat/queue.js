@@ -8,8 +8,8 @@ import { api } from "../../core/api.js";
 import { el } from "../../core/dom.js";
 import { errorLine } from "../../components/states.js";
 import { composeOutgoingContent } from "./attachments.js";
-import { fileIds, fileItems, isRefusal, UNCONFIRMED_TEXT } from "./file-attachment-model.js";
-import { currentTarget } from "./file-attachments.js";
+import { fileIds, fileItems, isHistoryRefusal, isRefusal, UNCONFIRMED_TEXT } from "./file-attachment-model.js";
+import { currentTarget, noteHistoryRefusal } from "./file-attachments.js";
 import { confirmReceipt, markSent } from "./file-send.js";
 import { verifyUpload } from "./file-uploads.js";
 import { loadSendKey } from "./chat-preferences.js";
@@ -215,6 +215,11 @@ export function mountQueue(chat) {
     // キューの項目が増えた (渡せなかった文が戻った) なら、渡った印は要らない。
     const grew = next.items.length > state.items.length;
     state = next;
+    // 積んだ文が、会話のファイルへの同意が無いと断られて戻った: 帯に同意を出す。
+    if (changed && isHistoryRefusal(next.held?.reason)) {
+      noteHistoryRefusal(chat, next.held.reason);
+      chat.syncSendButton();
+    }
     if (own && editing && !state.items.some((item) => item.id === editing.id)) {
       rows.delete(editing.id);
       editing = null;
@@ -479,6 +484,8 @@ export function mountQueue(chat) {
         return false;
       }
       chat.errorArea.replaceChildren(errorLine(unconfirmed ? UNCONFIRMED_TEXT : failureText(err)));
+      noteHistoryRefusal(chat, failureText(err));
+      chat.syncSendButton();
       if (err?.status === 422 && machine === null) {
         for (const item of fileItems(attachments)) item.refusal = { message: failureText(err), selection };
         chat.renderAttachments();
