@@ -52,6 +52,13 @@ pub(super) struct Expected {
     seen: Seen,
 }
 
+#[cfg(test)]
+impl Expected {
+    pub(super) fn is_adopting(&self) -> bool {
+        self.adopting
+    }
+}
+
 /// 受け口の見た目。変われば、複写が続いている。
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct Seen {
@@ -78,7 +85,7 @@ fn observe(folder: &Path) -> Seen {
 }
 
 /// `<id>.expect` を消す。link はそれ自体を消し、無ければ成功。
-pub(super) fn remove_folder(root: &Path, id: &str) -> io::Result<()> {
+fn remove_folder(root: &Path, id: &str) -> io::Result<()> {
     let folder = folder_of(root, id);
     match fs::symlink_metadata(&folder) {
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
@@ -86,16 +93,28 @@ pub(super) fn remove_folder(root: &Path, id: &str) -> io::Result<()> {
     }
 }
 
-fn remove_folder_or_warn(root: &Path, id: &str) {
-    if let Err(error) = remove_folder(root, id) {
-        tracing::warn!(
-            "a folder for a direct file was not deleted: {}",
-            error.kind()
-        );
-    }
-}
-
 impl FileStore {
+    /// 受け口を消す。消せなければ覚えておき、見張りの task ([`Self::reap_waiting`]) が消し直す。
+    pub(super) fn discard_folder(&self, root: &Path, id: &str) -> io::Result<()> {
+        let removed = remove_folder(root, id);
+        let mut state = self.lock();
+        match &removed {
+            Ok(()) => {
+                state.leftovers.remove(id);
+            }
+            // 消し直すたびには書かない。
+            Err(error) => {
+                if state.leftovers.insert(id.to_owned()) {
+                    tracing::warn!(
+                        "a folder for a direct file was not deleted: {}",
+                        error.kind()
+                    );
+                }
+            }
+        }
+        removed
+    }
+
     fn expect_file(
         &self,
         request: &ExpectRequest,
@@ -134,7 +153,7 @@ impl FileStore {
         let mut state = self.lock();
         if cancelled.load(Ordering::SeqCst) {
             drop(state);
-            remove_folder_or_warn(&root, id);
+            let _ = self.discard_folder(&root, id);
             return Err(cancelled_failure());
         }
         state.expects.insert(
@@ -242,8 +261,13 @@ impl FileStore {
                 .map_err(storage)
         };
         let before = stamp(&source)?;
+        // `.part` を調べて作るのは `disk` を持つ間だけ。書き写しの間は持たない。
+        let part = {
+            let _disk = self.lock_disk();
+            new_part(&root, id)?
+        };
         let mut transfer = Transfer {
-            part: new_part(&root, id)?,
+            part,
             name: request.name.clone(),
             sha256: request.sha256.clone(),
             size: request.size,
@@ -300,7 +324,7 @@ impl FileStore {
             mine && state.expects.remove(id).is_some()
         };
         if released && let Ok(Some(root)) = self.root(false) {
-            remove_folder_or_warn(&root, id);
+            let _ = self.discard_folder(&root, id);
         }
     }
 
@@ -350,20 +374,35 @@ impl FileStore {
                 expired
             };
             if expired {
-                remove_folder_or_warn(root, &id);
+                let _ = self.discard_folder(root, &id);
             }
         }
     }
 
-    /// 接続が無くても回る、予約の期限の確認。
+    /// 接続が無くても回る、予約の期限の確認と、消せなかった受け口の消し直し。
     pub(super) fn reap_waiting(&self) {
-        if self.lock().expects.is_empty() {
-            return;
+        {
+            let state = self.lock();
+            if state.expects.is_empty() && state.leftovers.is_empty() {
+                return;
+            }
         }
         let _disk = self.lock_disk();
-        if let Ok(Some(root)) = self.root(false) {
-            self.reap_expects(&root, SystemTime::now());
+        let root = match self.root(false) {
+            Ok(Some(root)) => root,
+            Ok(None) => {
+                // 置き場ごと無くなった。消し直すものは無い。
+                self.lock().leftovers.clear();
+                return;
+            }
+            Err(_) => return,
+        };
+        // 受け口がある id は新しく予約できないので、残りは前のもの。
+        let leftovers: Vec<String> = self.lock().leftovers.iter().cloned().collect();
+        for id in leftovers {
+            let _ = self.discard_folder(&root, &id);
         }
+        self.reap_expects(&root, SystemTime::now());
     }
 
     /// 予約の無い受け口 (前の起動の残り) を期限で消す。残せば true。`disk` を持って呼ぶ。
@@ -376,7 +415,7 @@ impl FileStore {
             .and_then(|modified| now.duration_since(modified).ok())
             .is_some_and(|age| age >= self.limits.expect_idle);
         if expired {
-            remove_folder_or_warn(root, id);
+            return self.discard_folder(root, id).is_err();
         }
         !expired
     }
@@ -491,7 +530,7 @@ where
                 store.stop_expect(&target);
                 let _disk = store.lock_disk();
                 if let Ok(Some(root)) = store.root(false) {
-                    remove_folder_or_warn(&root, &target);
+                    let _ = store.discard_folder(&root, &target);
                 }
             }
         })
