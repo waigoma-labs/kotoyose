@@ -1061,6 +1061,21 @@ details.chat-tool-row > .chat-tool-summary:hover {
 
 .chat-attach-remove:hover { color: var(--text); }
 
+/* A file card: the same chip, plus its state. The reason wraps onto its own line; the bar is the upload's progress. */
+.chat-attach-file { flex-wrap: wrap; max-width: 100%; }
+.chat-attach-file [hidden] { display: none; }
+.chat-attach-name { min-width: 0; overflow-wrap: anywhere; }
+.chat-attach-file .chat-attach-reason {
+  flex-basis: 100%; min-width: 0; font-family: var(--font-ui); font-size: 12px; line-height: 16px; overflow-wrap: anywhere;
+}
+.chat-attach-file .chat-attach-action { height: 20px; padding: 0 6px; font-family: var(--font-ui); font-size: 11px; }
+.chat-attach-file[data-progress] {
+  background-image: linear-gradient(var(--accent), var(--accent));
+  background-repeat: no-repeat;
+  background-position: left bottom;
+  background-size: var(--chat-attach-progress, 0%) 2px;
+}
+
 /* Composer controls. Both views share one layout: a strip above the text (folder, alias, toolset) and a row below it
    (+, model, approval, context ring, Send). Dropdowns are dim text with a chevron: no border, no pill. */
 .main--chat, [data-chat-focus] {
@@ -1886,6 +1901,7 @@ details.chat-tool-row > .chat-tool-summary:hover {
   .chat-selection-chip,
   .chat-alias-tag { height: 44px; line-height: 40px; }
   .chat-alias-tag .chat-attach-remove { min-width: 44px; height: 44px; padding: 0; }
+  .chat-attach-file .chat-attach-action { height: 28px; padding: 0 10px; }
   .chat-attach-btn,
   .chat-context-meter { min-width: 44px; width: 44px; height: 44px; margin: 0; padding: 0; justify-content: center; }
   .chat-context-pct { display: none; }

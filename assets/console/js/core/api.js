@@ -47,14 +47,17 @@ function redirectToLogin() {
   location.assign(`/admin/login?next=${encodeURIComponent(next)}`);
 }
 
-async function sendFetch(method, path, { accept = "application/json", headers = {}, body = undefined, raw = undefined, signal = null, redirectOnUnauthorized = true } = {}) {
+async function sendFetch(method, path, { accept = "application/json", headers = {}, body = undefined, raw = undefined, binary = undefined, signal = null, redirectOnUnauthorized = true } = {}) {
   const init = {
     method,
     credentials: "same-origin",
     headers: { Accept: accept, "X-Kotoyose-Admin": "1", ...headers },
   };
   if (signal && typeof signal === "object") init.signal = signal;
-  if (raw !== undefined) {
+  if (binary !== undefined) {
+    init.headers["Content-Type"] = "application/octet-stream";
+    init.body = binary;
+  } else if (raw !== undefined) {
     init.headers["Content-Type"] = "application/json";
     init.body = raw;
   } else if (body !== undefined) {
@@ -89,6 +92,7 @@ async function request(method, path, body, options = {}) {
   const response = await sendFetch(method, path, {
     body,
     raw: options.raw,
+    binary: options.binary,
     signal: options.signal,
     redirectOnUnauthorized: options.redirectOnUnauthorized,
   });
@@ -198,6 +202,14 @@ export const api = {
     }
     abort.abort();
   },
+  // Attached files, sent in chunks. `body` is `{name, size}` plus exactly one of `place` and `alias`.
+  createFile: (body) => request("POST", "/admin/files", body),
+  putFileContent: (id, offset, bytes, { signal } = {}) =>
+    request("PUT", `/admin/files/${enc(id)}/content?offset=${Number(offset)}`, undefined, { binary: bytes, signal }),
+  completeFile: (id) => request("POST", `/admin/files/${enc(id)}/complete`),
+  fileStatus: (id) => request("GET", `/admin/files/${enc(id)}`),
+  /** Only for a file no message has taken: one that was sent goes with its conversation. */
+  deleteFile: (id) => request("DELETE", `/admin/files/${enc(id)}`),
   recentFolders: (place) => request("GET", `/admin/places/${enc(place)}/folders/recent`),
   pools: () => request("GET", "/admin/pools"),
   putPool: (name, body) => request("PUT", `/admin/pools/${enc(name)}`, body),
@@ -317,7 +329,8 @@ export const api = {
   chatTurns: () => request("GET", "/admin/chat/turns"),
   // 実行中に積んだ追加メッセージ (Host に保存)。POST は会話が空いていれば 409 `idle` (積まない)。
   chatQueue: (key) => request("GET", `/admin/chat/queue/${enc(key)}`),
-  enqueueChatMessage: (key, content, settings) => request("POST", `/admin/chat/queue/${enc(key)}`, { content, settings }),
+  enqueueChatMessage: (key, content, settings, files) =>
+    request("POST", `/admin/chat/queue/${enc(key)}`, { content, settings, ...(files?.length ? { files } : {}) }),
   editQueuedMessage: (key, id, text) => request("PATCH", `/admin/chat/queue/${enc(key)}/${Number(id)}`, { text }),
   deleteQueuedMessage: (key, id) => request("DELETE", `/admin/chat/queue/${enc(key)}/${Number(id)}`),
   clearChatQueue: (key) => request("DELETE", `/admin/chat/queue/${enc(key)}`),
