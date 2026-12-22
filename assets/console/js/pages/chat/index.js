@@ -11,6 +11,7 @@ import { createAgentsSync } from "./agents-sync.js";
 import { mountAgentsToggle } from "./agents-toggle.js";
 import { mountChangesPanel } from "./changes-panel.js";
 import { mountContextPanel } from "./context-panel.js";
+import { noteHasFiles } from "./file-attachments.js";
 import { mountFilePanel } from "./file-panel.js";
 import { isHostPlace } from "./file-panel-model.js";
 import { applyStoredFocusMode, setFocusMode, trackScrollbarWidth } from "./focus-mode.js";
@@ -363,6 +364,7 @@ export async function renderChat(main, { config, rest, query = null }) {
         if (!chat.isAlive() || chat.conversationKey !== key || seq !== reloadSeq) return false;
       }
       const latest = chat.history.applyLatest(detail, { fresh: initial || fresh });
+      noteHasFiles(chat, key, detail?.has_files);
       const rawTurns = latest.turns;
       chat.handoff = detail?.handoff;
       chat.rewindContext = detail?.rewind_context ?? [];

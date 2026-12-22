@@ -96,3 +96,84 @@ export function notifyMessage({ kind, conversationKey = null, conversationTitle 
   }
   return message;
 }
+
+// ---- Placing an attached file directly ----
+// The app can copy a `File` into the inbox of the Child on this computer, so that it does not travel through the Host.
+// The page hands over the `File` object and the upload's id, never a path (common.md, decision 6).
+
+const PLACED_EVENT = "kotoyose:file-placed";
+const PLACE_IDLE_MS = 5000;
+const PLACE_REFUSALS = new Set(["not_here", "no_file", "unreadable", "disk", "busy", "cancelled", "failed"]);
+const SHA256 = /^[0-9a-f]{64}$/i;
+
+/** True in an app window that can take a `File` (`kotoyoseDesktop.files`); browsers and older apps cannot. */
+export function canPlaceFiles() {
+  return desktopWindow()?.kotoyoseDesktop?.files === true
+    && typeof desktopWindow()?.chrome?.webview?.postMessageWithAdditionalObjects === "function";
+}
+
+const isCount = (value) => Number.isSafeInteger(value) && value >= 0;
+
+/**
+ * The `detail` of a `kotoyose:file-placed` event: `{id, copied, size}` (progress), `{id, ok: true, size, sha256}` or
+ * `{id, ok: false, reason}`. Null for any other shape.
+ */
+export function placedDetail(detail) {
+  if (!detail || typeof detail !== "object" || typeof detail.id !== "string") return null;
+  const { id, ok, copied, size, sha256, reason } = detail;
+  if (ok === true) return isCount(size) && typeof sha256 === "string" && SHA256.test(sha256) ? { id, ok, size, sha256 } : null;
+  if (ok === false) return PLACE_REFUSALS.has(reason) ? { id, ok, reason } : null;
+  return ok === undefined && isCount(copied) && isCount(size) && copied <= size ? { id, copied, size } : null;
+}
+
+/**
+ * Asks the app to copy `file` for the upload `id` and waits for its answer. Resolves with `{size, sha256}`, or with
+ * null when the file has to go through the Host: a refusal, no progress for 5 seconds, a size that is not the file's,
+ * or `signal` aborted. Whenever the page gives up on a copy the app has not ended itself, the app is told to stop.
+ * @param {{ signal: AbortSignal, wait: (ms: number, signal: AbortSignal) => Promise<void>,
+ *   onProgress: (copied: number) => void }} options
+ */
+export function placeFile(id, file, { signal, wait, onProgress }) {
+  return new Promise((resolve) => {
+    const target = desktopWindow();
+    let timer = null;
+    let copied = -1;
+    let settled = false;
+    const finish = (result, stop = false) => {
+      if (settled) return;
+      settled = true;
+      timer?.abort();
+      target.removeEventListener(PLACED_EVENT, receive);
+      signal.removeEventListener?.("abort", abort);
+      if (stop) postToDesktop({ type: "place_file_cancel", id });
+      resolve(result);
+    };
+    const abort = () => finish(null, true);
+    const arm = () => {
+      timer?.abort();
+      const mine = timer = new AbortController();
+      void wait(PLACE_IDLE_MS, mine.signal).then(() => { if (!mine.signal.aborted) finish(null, true); });
+    };
+    function receive(event) {
+      const detail = placedDetail(event.detail);
+      if (detail?.id !== id) return;
+      if (detail.ok === false) finish(null);
+      else if (detail.size !== file.size) finish(null, true);
+      else if (detail.ok) finish({ size: detail.size, sha256: detail.sha256 });
+      else if (detail.copied > copied) {
+        copied = detail.copied;
+        arm();
+        onProgress(copied);
+      }
+    }
+    target.addEventListener(PLACED_EVENT, receive);
+    signal.addEventListener?.("abort", abort, { once: true });
+    try {
+      target.chrome.webview.postMessageWithAdditionalObjects({ type: "place_file", id }, [file]);
+    } catch {
+      finish(null);
+      return;
+    }
+    arm();
+  });
+}

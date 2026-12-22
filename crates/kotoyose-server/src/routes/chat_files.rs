@@ -83,7 +83,7 @@ impl FileProblem {
             }
             Self::ChildOutdated => "Update the Child app to use attached files.",
             Self::ChildHistory(FileRefusal::ConsentNeeded) => {
-                "This conversation has files on this Child. Allow folder sharing for this model, or choose a model that does not train on data."
+                "This conversation has files on this Child. Allow sharing the attached files with this model, or choose a model that does not train on data."
             }
             Self::ChildHistory(_) => {
                 "This conversation has files on this Child, so this model cannot continue it. Choose a model that does not train on data."
