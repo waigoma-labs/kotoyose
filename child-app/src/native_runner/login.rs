@@ -302,11 +302,9 @@ mod tests {
 
     #[cfg(unix)]
     async fn interact_without_url(script: &str) -> Result<(i32, bool)> {
-        use std::os::unix::fs::PermissionsExt;
         let directory = tempfile::tempdir().unwrap();
         let binary = directory.path().join("fake-agy");
-        std::fs::write(&binary, script).unwrap();
-        std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o700)).unwrap();
+        crate::test_script::write_script(&binary, script);
         let auth_failures = AuthFailures::default();
         auth_failures.observe_turn(
             directory.path(),
@@ -357,15 +355,12 @@ mod tests {
     #[cfg(unix)]
     #[tokio::test]
     async fn native_pty_paste_code_stream_preserves_the_full_url_and_safe_environment() {
-        use std::os::unix::fs::PermissionsExt;
         let directory = tempfile::tempdir().unwrap();
         let binary = directory.path().join("fake-login");
-        std::fs::write(
+        crate::test_script::write_script(
             &binary,
             "#!/bin/sh\nif [ ! -t 0 ]; then printf '%s\\n' '{\"status\":\"SUCCESS\"}'; exit 0; fi\n[ -t 0 ] && [ \"$BROWSER\" = true ] && [ \"$TERM\" = xterm-256color ] || exit 2\nprintf 'https://accounts.google.com'\nsleep 0.02\nprintf '/oauth?request=complete\\n'\nIFS= read -r code\n[ \"$code\" = pasted-code ]\n",
-        )
-        .unwrap();
-        std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o700)).unwrap();
+        );
         let spec = login_spec("antigravity", false).unwrap();
         let command = vec![binary.to_string_lossy().into_owned()];
         let (sender, mut events) = mpsc::channel(4);

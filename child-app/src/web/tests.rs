@@ -375,6 +375,7 @@ async fn unrestricted_api_rejects_approval_without_a_confirmation_and_unknown_of
 
 #[tokio::test]
 async fn corrupt_policy_loads_for_repair_and_only_one_concurrent_save_commits() {
+    let _serial = crate::SHARED_STATE_TESTS.lock().await;
     let home = tempfile::tempdir().unwrap();
     let raw = b"invalid policy";
     std::fs::write(home.path().join("policy.json"), raw).unwrap();

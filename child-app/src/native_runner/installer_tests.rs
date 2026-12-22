@@ -269,8 +269,8 @@ fn installer_url_requires_https_and_refuses_shell_syntax() {
 #[cfg(unix)]
 #[tokio::test]
 async fn approved_update_executes_custom_command_and_reports_versions() {
+    let _serial = crate::SHARED_STATE_TESTS.lock().await;
     use state::InstallSource;
-    use std::os::unix::fs::PermissionsExt;
     let home = setup();
     approved_cli(home.path(), b"pinned executable");
     let row = approved_declaration(home.path(), &"ab".repeat(32), "fake-cli", None).unwrap();
@@ -282,7 +282,7 @@ async fn approved_update_executes_custom_command_and_reports_versions() {
     let document = document.to_string();
     let sha = hash(document.as_bytes());
     let cli = home.path().join("custom-cli");
-    std::fs::write(
+    crate::test_script::write_script(
         &cli,
         br#"#!/bin/sh
 case "$1" in
@@ -291,9 +291,7 @@ case "$1" in
     *) exit 1 ;;
 esac
 "#,
-    )
-    .unwrap();
-    std::fs::set_permissions(&cli, std::fs::Permissions::from_mode(0o700)).unwrap();
+    );
     declarations::store(
         home.path(),
         &json!({"offers":[{"id":"fake-cli","sha256":sha,"document":document}]}),
@@ -336,14 +334,13 @@ esac
 #[cfg(unix)]
 #[test]
 fn version_cache_refreshes_on_request_and_binary_change() {
+    let _serial = crate::SHARED_STATE_TESTS.blocking_lock();
     use official::VersionProbe::{CachedOnly, IfMissing, Refresh};
     use state::InstallSource;
-    use std::os::unix::fs::PermissionsExt;
     let home = setup();
     let cli = home.path().join("custom-cli");
     let version = cli.with_extension("version");
-    std::fs::write(&cli, b"#!/bin/sh\nprintf '\\n'\ncat \"$0.version\"\n").unwrap();
-    std::fs::set_permissions(&cli, std::fs::Permissions::from_mode(0o700)).unwrap();
+    crate::test_script::write_script(&cli, b"#!/bin/sh\nprintf '\\n'\ncat \"$0.version\"\n");
     let cli = cli.to_string_lossy().into_owned();
     let resolved = official::ResolvedCommand {
         argv: vec![cli.clone()],
@@ -359,7 +356,7 @@ fn version_cache_refreshes_on_request_and_binary_change() {
     assert_eq!(probe(Refresh).as_deref(), Some("v2"));
     std::fs::write(&version, "v3").unwrap();
     // バイナリのサイズが変われば、以前のキャッシュは利用されない。
-    std::fs::write(&cli, b"#!/bin/sh\ncat \"$0.version\"\n").unwrap();
+    crate::test_script::write_script(&cli, b"#!/bin/sh\ncat \"$0.version\"\n");
     assert_eq!(probe(CachedOnly), None);
     assert_eq!(probe(IfMissing).as_deref(), Some("v3"));
     std::fs::write(&version, "v4").unwrap();
@@ -370,8 +367,7 @@ fn version_cache_refreshes_on_request_and_binary_change() {
 #[cfg(unix)]
 #[test]
 fn declaration_check_reprobes_only_the_requested_id() {
-    use std::os::unix::fs::PermissionsExt;
-
+    let _serial = crate::SHARED_STATE_TESTS.blocking_lock();
     let home = setup();
     let mut settings = Settings::default();
     let mut offers = Vec::new();
@@ -383,8 +379,7 @@ fn declaration_check_reprobes_only_the_requested_id() {
             .unwrap();
         offers.push(json!({"id":row.id,"sha256":row.sha256,"document":row.document}));
         let cli = home.path().join(provider);
-        std::fs::write(&cli, b"#!/bin/sh\ncat \"$0.version\"\n").unwrap();
-        std::fs::set_permissions(&cli, std::fs::Permissions::from_mode(0o700)).unwrap();
+        crate::test_script::write_script(&cli, b"#!/bin/sh\ncat \"$0.version\"\n");
         let version = cli.with_extension("version");
         std::fs::write(&version, "v1").unwrap();
         version_files.push(version);
@@ -528,6 +523,7 @@ fn save_removal_source(home: &Path, source: InstallSource) {
 
 #[tokio::test]
 async fn remove_pinned_deletes_current_and_legacy_and_refreshes_presence() {
+    let _serial = crate::SHARED_STATE_TESTS.lock().await;
     let home = setup();
     let sha = approved_cli(home.path(), b"binary");
     save_removal_source(home.path(), InstallSource::Custom);
@@ -550,6 +546,7 @@ async fn remove_pinned_deletes_current_and_legacy_and_refreshes_presence() {
 
 #[tokio::test]
 async fn remove_pinned_refuses_saved_pinned_source() {
+    let _serial = crate::SHARED_STATE_TESTS.lock().await;
     let home = setup();
     let sha = approved_cli(home.path(), b"binary");
     save_removal_source(home.path(), InstallSource::Pinned);
@@ -566,6 +563,7 @@ async fn remove_pinned_refuses_saved_pinned_source() {
 
 #[tokio::test]
 async fn remove_pinned_refuses_effective_pinned_source_without_config() {
+    let _serial = crate::SHARED_STATE_TESTS.lock().await;
     let home = setup();
     let sha = approved_cli(home.path(), b"binary");
     let row = approved_declaration(home.path(), &"ab".repeat(32), "fake-cli", Some(&sha)).unwrap();
@@ -592,6 +590,7 @@ async fn remove_pinned_refuses_effective_pinned_source_without_config() {
 #[cfg(unix)]
 #[tokio::test]
 async fn remove_pinned_refuses_symlink_and_preserves_outside_target() {
+    let _serial = crate::SHARED_STATE_TESTS.lock().await;
     for ancestor in [false, true] {
         let home = setup();
         let sha = approved_cli(home.path(), b"binary");
