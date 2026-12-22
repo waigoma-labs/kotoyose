@@ -32,7 +32,11 @@
   overflow: hidden;
 }
 /* The header answers to the chat column's own width (the side pane takes room from it), not to the window's. */
-.chat-stage { container: chatstage / inline-size; }
+.chat-stage {
+  container: chatstage / inline-size;
+  /* The messages and the composer are one centred column: on a wide screen the room left over goes to both its sides. */
+  --chat-side: max(0px, calc((100% - 960px) / 2));
+}
 
 .chat-sidebar-head { flex: none; flex-wrap: wrap; }
 
@@ -223,7 +227,7 @@
   min-height: 0;
   overflow: auto;
   /* The composer box's edge (14px) plus 12px: the messages sit a little inside the box on both sides. */
-  padding: 16px 26px;
+  padding: 16px max(26px, calc(var(--chat-side) + 26px - var(--focus-sbw, 0px))) 16px calc(var(--chat-side) + 26px);
   display: flex;
   flex-direction: column;
   gap: 14px;
@@ -264,7 +268,7 @@
   align-self: flex-end;
 }
 
-/* The reply uses the whole message list and has no bubble. */
+/* The reply uses the whole column and has no bubble. */
 .chat-msg--assistant {
   align-self: flex-start;
   width: 100%;
@@ -915,7 +919,7 @@ details.chat-tool-row > .chat-tool-summary:hover {
 }
 
 .chat-composer {
-  padding: 12px 14px;
+  padding: 12px calc(var(--chat-side) + 14px);
   display: flex;
   flex-direction: column;
   gap: 8px;
