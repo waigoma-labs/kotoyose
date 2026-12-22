@@ -1,9 +1,12 @@
 // ファイル添付の upload を進める。下書きと同じくこのタブの間だけ生き、画面や会話を移っても続く。
 // upload は `{ state, source, target, sent }` の入れ物で、下書きの写しも同じ入れ物を指す (どこから見ても進み具合が同じ)。
 // `source` はブラウザの File (履歴から戻した札には無い)、`sent` は送信かキューが受け付けたあと (もう DELETE しない)。
+// 運び方は 2 つ: Host への分割送り (`sendThroughHost`) と、デスクトップアプリによる直接の複写 (`sendThroughApp`)。
+// `direct` は今の行が直接渡し (Host に中身が無い)、`noDirect` は Retry か失敗のあと (以後は Host 経由)。
 
 import { api } from "../../core/api.js";
-import { uploadEvent, uploadFailure, uploadState, GONE_TEXT } from "./file-attachment-model.js";
+import { canPlaceFiles, placeFile } from "../../core/desktop-bridge.js";
+import { childName, needsReattach, uploadEvent, uploadFailure, uploadState, GONE_TEXT } from "./file-attachment-model.js";
 
 const MAX_ACTIVE = 3;
 const DEFAULT_CHUNK_BYTES = 4 * 1024 * 1024;
@@ -61,6 +64,7 @@ export function retryUpload(upload, target) {
     return;
   }
   if (!upload.source) return;
+  upload.noDirect = true;
   const fresh = upload.state.id === null;
   if (fresh) upload.target = target;
   apply(upload, { type: "restart", fresh, machine: target.machine });
@@ -74,6 +78,7 @@ export function reattachUpload(upload, target) {
   removeRemote(upload);
   upload.target = target;
   upload.sent = false;
+  upload.direct = false;
   apply(upload, { type: "restart", fresh: true, machine: target.machine });
   schedule(upload);
 }
@@ -139,11 +144,31 @@ function pump() {
   }
 }
 
+/** 直接渡しの行で、手元の File から送り直せるか (受け付けられた送信の分は触らない)。 */
+const canFallBack = (upload) => Boolean(upload.direct && upload.source && !upload.sent);
+
+/** 直接渡しをやめて、同じ札を Host 経由で最初から送る。利用者には失敗を見せない。 */
+function fallBack(upload) {
+  stop(upload);
+  removeRemote(upload);
+  upload.direct = false;
+  upload.noDirect = true;
+  apply(upload, { type: "restart", fresh: true, machine: upload.target.machine });
+  schedule(upload);
+}
+
 /** Host の状態 (`GET /admin/files/{id}`) を札に写す。転送の決着が付いたら true。 */
 function applyStatus(upload, status) {
   if (status.state === "ready") apply(upload, { type: "ready" });
   else if (status.state === "failed") {
-    apply(upload, { type: "failed", kind: "deliver", message: status.delivery?.failure?.message ?? "The file could not be sent." });
+    const failure = status.delivery?.failure;
+    if (canFallBack(upload)) fallBack(upload);
+    else {
+      apply(upload, {
+        type: "failed", kind: needsReattach(failure?.reason) ? "gone" : "deliver",
+        message: failure?.message ?? "The file could not be sent.",
+      });
+    }
   } else {
     apply(upload, { type: "delivering", sent: status.delivery?.sent ?? 0 });
     return false;
@@ -167,7 +192,8 @@ async function followDelivery(upload, job) {
     } catch (err) {
       if (stale()) return;
       if (err?.status === 404) {
-        apply(upload, { type: "failed", kind: "gone", message: GONE_TEXT });
+        if (canFallBack(upload)) fallBack(upload);
+        else apply(upload, { type: "failed", kind: "gone", message: GONE_TEXT });
         break;
       }
       // 応答が無い間も転送は Host で進むので、間を延ばして聞き直す。
@@ -197,9 +223,39 @@ async function redeliver(upload) {
 }
 
 /**
+ * アプリに `File` を Child の受け取り場へ置かせる (塊の送りの代わり)。Host は中身を持たないので、置けない・
+ * `complete` が通らないときは、行を捨てて Host 経由にする。進みは同じ `progress` で伝える。
+ */
+async function sendThroughApp(upload, job) {
+  const { signal } = job.controller;
+  const stale = () => jobs.get(upload) !== job;
+  const { id } = upload.state;
+  const copy = await placeFile(id, upload.source, {
+    signal, wait: sleep, onProgress: (sent) => apply(upload, { type: "progress", sent }),
+  });
+  if (stale()) return;
+  if (!copy) {
+    fallBack(upload);
+    return;
+  }
+  try {
+    const done = await api.completeFile(id, copy);
+    if (stale()) return;
+    if (done?.state === "ready") apply(upload, { type: "ready" });
+    else if (done?.state === "delivering") {
+      apply(upload, { type: "delivering", sent: 0 });
+      void followDelivery(upload, job);
+    } else fallBack(upload);
+  } catch {
+    if (!stale()) fallBack(upload);
+  }
+}
+
+/**
  * Host への分割 upload。進みは `apply` の出来事で伝える (別の運び方もこの出来事を流す)。
  * 受け取り先を作る → 塊を順に送る → 完了、の 1 歩ずつを繰り返し、失敗は `uploadFailure` の指示に従う。
  * Child 宛ては完了のあと転送が続くので、枠を空けて `followDelivery` に任せる。
+ * デスクトップアプリから Child へ送るときは、受け取り先を `direct` で作り、Host が認めたら `sendThroughApp` に渡す。
  */
 async function sendThroughHost(upload, job) {
   const { signal } = job.controller;
@@ -217,8 +273,10 @@ async function sendThroughHost(upload, job) {
       if (id === null) {
         if (!upload.target.body) throw new Error("Choose a model and a place, then retry.");
         const { name, size } = upload.source;
+        const direct = !upload.noDirect && childName(upload.target.machine) !== null && canPlaceFiles();
+        upload.direct = false;
         // 途中で取り消しても id が分かるように、この要求は打ち切らない。
-        const created = await api.createFile({ name, size, ...upload.target.body });
+        const created = await api.createFile({ name, size, ...upload.target.body, ...(direct ? { direct: true } : {}) });
         if (stale()) {
           deleteRemote(created.id);
           return;
@@ -229,6 +287,11 @@ async function sendThroughHost(upload, job) {
         waits = 0;
         waited = 0;
         apply(upload, { type: "started", id: created.id, machine: created.machine });
+        if (direct && created.direct === true) {
+          upload.direct = true;
+          await sendThroughApp(upload, job);
+          return;
+        }
       } else if (ask) {
         const status = await api.fileStatus(id);
         if (stale()) return;

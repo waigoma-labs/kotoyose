@@ -4,7 +4,7 @@ import { el } from "../../core/dom.js";
 import { formatBytes } from "./attachments.js";
 import { conversationDraftKey, draftsHold, loadDraft, sameSelection, saveDraft } from "./draft-store.js";
 import {
-  childName, CONSENT_FILES_NOTE, EARLIER_FILES_NOTE, fileCard, fileItems, fileRefusal, filesBlockedReason, MAX_FILES_PER_MESSAGE, PHASE, uploadTarget,
+  childName, CONSENT_FILES_NOTE, EARLIER_FILES_NOTE, fileCard, fileItems, fileRefusal, filesBlockedReason, isHistoryRefusal, MAX_FILES_PER_MESSAGE, PHASE, uploadTarget,
 } from "./file-attachment-model.js";
 import { createUpload, discardUpload, reattachUpload, retryUpload } from "./file-uploads.js";
 import { effectiveConnection, SELECTION_MODE, workspaceOf } from "./selection/selection-model.js";
@@ -39,14 +39,36 @@ export function filesBlocked(chat) {
   return filesBlockedReason(chat.attachments, { machine: currentTarget(chat).machine, refusal: currentRefusal(chat) });
 }
 
-/** この会話で前にファイルを送っているか (読み込んである turn で分かる範囲)。 */
+/** 分岐の下書き (rewind) は、元の会話のファイルを引き継ぐ。 */
+const historyKey = (chat) => chat.conversationKey ?? chat.rewindDraft?.request?.source_session ?? null;
+
+/**
+ * 会話の詳細の `has_files` を覚える (ページ分けに左右されない)。値の無い応答 (古い Host) は覚えない。
+ * @param {string} key 読んだ会話
+ */
+export function noteHasFiles(chat, key, value) {
+  if (typeof value === "boolean") chat.hasFiles = { key, value };
+}
+
+/** Host が会話のファイルを理由に断ったら、`has_files` を読み直すまでは「ある」とする (同意を出すため)。 */
+export function noteHistoryRefusal(chat, message, key = historyKey(chat)) {
+  if (key && isHistoryRefusal(message)) chat.hasFiles = { key, value: true };
+}
+
+/**
+ * この会話で前にファイルを送っているか。Host の `has_files` と、開いたあとに送った分で決める。
+ * Host が値を返さないときは、読み込んである turn で分かる範囲で決める。
+ */
 export function conversationHasFiles(chat) {
   const carries = (files, attachments) => Boolean(files?.length || attachments?.some((item) => item.kind === "file"));
+  const key = historyKey(chat);
+  const record = key ? turnStore.get(key) : null;
+  noteHistoryRefusal(chat, record?.error, key);
+  // 開いたまま送った分は、次に読むまで `has_files` に入らない。受け付けられなかった送信 (turn の番号が無い) は数えない。
+  if (record?.turnId && carries(record.attachedFiles, record.attachments)) chat.hasFiles = { key, value: true };
+  if (key && chat.hasFiles?.key === key) return chat.hasFiles.value;
   const turns = [...(chat.turns ?? []), ...(chat.rewindContext ?? [])];
-  const record = chat.conversationKey ? turnStore.get(chat.conversationKey) : null;
-  // 受け付けられなかった送信 (turn の番号が無い) は数えない。
-  return turns.some((turn) => carries(turn.metadata?.attached_files, turn.id != null ? turn.attachments : null))
-    || Boolean(record?.turnId && carries(record.attachedFiles, record.attachments));
+  return turns.some((turn) => carries(turn.metadata?.attached_files, turn.id != null ? turn.attachments : null));
 }
 
 /**
