@@ -414,15 +414,20 @@ fn safe_executable_parent(path: &Path) -> bool {
     true
 }
 
-/// `dir` が `root` 直下の、symlink を挟まない実ディレクトリで、資格情報や Kotoyose の状態を含まないか。
+/// `dir` が `root` 直下の、symlink を挟まない、file-id の名前の実ディレクトリか。`root` は資格情報や Kotoyose の
+/// 状態のフォルダでないことを確かめる。`dir` の中身は利用者が添付した 1 ファイルなので、状態フォルダの目印の
+/// 名前 (`master.key` など) は調べない (その名前の添付で turn が失敗しないように)。
 #[cfg(target_os = "linux")]
 fn attached_directory(root: &Path, dir: &Path) -> bool {
     dir.is_absolute()
         && dir.parent() == Some(root)
+        && dir.file_name().and_then(|name| name.to_str()).is_some_and(|name| {
+            uuid::Uuid::parse_str(name).is_ok_and(|id| id.to_string() == name)
+        })
         && std::fs::symlink_metadata(dir).is_ok_and(|meta| meta.is_dir())
         // `..` や途中の symlink があれば、実パスが一致しない。
         && dir.canonicalize().is_ok_and(|real| real.as_os_str() == dir.as_os_str())
-        && safe_tool_directory(dir)
+        && safe_tool_directory(root)
 }
 
 #[cfg(any(target_os = "linux", test))]

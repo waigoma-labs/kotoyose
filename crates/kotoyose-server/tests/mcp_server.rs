@@ -233,6 +233,7 @@ impl Harness {
                 turn_origin: None,
                 wake_notices: None,
                 queued: None,
+                attached_files: None,
             },
             lease,
             |mut cancel, _| {

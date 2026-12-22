@@ -22,6 +22,8 @@ pub mod meta {
     pub const NOTICES: &str = "wake_notices";
     /// キューに積んだ追加メッセージをまとめて送った turn の、まとめた件数。
     pub const QUEUED: &str = "queued";
+    /// この turn に `files` で付けて検査を通ったファイル。`[{id, name, size, machine}]`。
+    pub const ATTACHED_FILES: &str = "attached_files";
     pub const CANCEL_REASON: &str = "cancel_reason";
     /// 失敗・取消で終わった子が、終わるまでに出した本文 (伏せ済み、上限つき)。
     pub const PARTIAL_TEXT: &str = "delegation_partial_text";
@@ -60,6 +62,33 @@ impl SessionRepository {
             }
         }
         Ok(())
+    }
+
+    /// `key` の会話が委譲の子なら、委譲した親の会話のキー。
+    pub async fn delegation_parent(&self, owner: &str, key: &str) -> Result<Option<String>> {
+        if let Some(pool) = self.storage().postgres() {
+            return Ok(sqlx::query_scalar(
+                "SELECT metadata->>'parent_conversation_key' FROM kotoyose.interactions
+                 WHERE conversation_key=$1 AND api_key_name=$2 AND deleted_at IS NULL
+                   AND metadata->>'parent_conversation_key' IS NOT NULL
+                 ORDER BY received_at, id LIMIT 1",
+            )
+            .bind(key)
+            .bind(owner)
+            .fetch_optional(pool)
+            .await?);
+        }
+        let memory = self.memory.lock().map_err(|_| StorageError::Lock)?;
+        Ok(memory
+            .interactions
+            .iter()
+            .filter(|row| {
+                row.deleted_at.is_none()
+                    && row.conversation_key.as_deref() == Some(key)
+                    && row.api_key_name.as_deref() == Some(owner)
+            })
+            .find_map(|row| row.metadata["parent_conversation_key"].as_str())
+            .map(str::to_owned))
     }
 
     /// task ID で未削除の記録を引く。呼び出し元で主体を確認する。

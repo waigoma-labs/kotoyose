@@ -9,11 +9,14 @@ use kotoyose_protocol::{ChatCompletionRequest, ChatMessage, ContentPart, Message
 use kotoyose_runtime::FileDirs;
 use kotoyose_storage::{FileRecord, FileState, HOST_MACHINE};
 use serde_json::Value;
+use std::sync::{Arc, Mutex};
 
 /// 1 回の送信に付けられる数。
 pub(crate) const MAX_ATTACHED: usize = 10;
 /// 1 turn に見せるフォルダの数。まとめて送るキューの添付もこの数まで。
 pub(crate) const MAX_SHOWN: usize = 32;
+/// 委譲の親を辿る段数の上限。
+const MAX_LINEAGE: usize = 8;
 
 /// 添付を付けられない理由。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -25,11 +28,12 @@ pub(crate) enum FileProblem {
     NotReady,
     OtherMachine,
     MixedMachines,
+    QueuedWithoutConsent,
     Refused(FileRefusal),
 }
 
 impl FileProblem {
-    const ALL: [Self; 10] = [
+    const ALL: [Self; 11] = [
         Self::Invalid,
         Self::TooMany,
         Self::TooManyQueued,
@@ -37,6 +41,7 @@ impl FileProblem {
         Self::NotReady,
         Self::OtherMachine,
         Self::MixedMachines,
+        Self::QueuedWithoutConsent,
         Self::Refused(FileRefusal::NoFileTools),
         Self::Refused(FileRefusal::ConsentNeeded),
         Self::Refused(FileRefusal::ConsentUnavailable),
@@ -56,6 +61,9 @@ impl FileProblem {
             }
             Self::MixedMachines => {
                 "This model runs on more than one machine, so files cannot be attached. Choose another model."
+            }
+            Self::QueuedWithoutConsent => {
+                "A queued message with files was added without folder sharing for this model. Delete it and add it again with folder sharing allowed."
             }
             Self::Refused(refusal) => refusal.message(),
         }
@@ -253,12 +261,86 @@ pub(crate) fn prepend(messages: &mut Vec<ChatMessage>, files: &[Attached]) {
     });
 }
 
+/// この要求が会話に付けた結び付き。turn が始まらず会話も無いままなら、外す (`undo`)。途中で打ち切られた
+/// 場合は、落とすときに外す。
+#[derive(Default)]
+pub(crate) struct Links {
+    added: Mutex<Vec<Added>>,
+}
+
+struct Added {
+    state: Arc<AppState>,
+    conversation: String,
+    ids: Vec<String>,
+}
+
+impl Links {
+    /// 結び付ける前に呼ぶ。`ids` のうち、まだ結び付いていないものだけを覚える (前からあるものは外さない)。
+    pub(crate) async fn note(
+        &self,
+        state: &Arc<AppState>,
+        conversation: &str,
+        mut ids: Vec<String>,
+    ) -> Result<(), AppError> {
+        if ids.is_empty() {
+            return Ok(());
+        }
+        let existing = state.sessions.conversation_files(conversation).await?;
+        ids.retain(|id| !existing.iter().any(|file| file.id == *id));
+        if !ids.is_empty() {
+            self.added.lock().unwrap().push(Added {
+                state: state.clone(),
+                conversation: conversation.to_owned(),
+                ids,
+            });
+        }
+        Ok(())
+    }
+
+    /// turn が始まった。結び付きを残す。
+    pub(crate) fn keep(&self) {
+        self.added.lock().unwrap().clear();
+    }
+
+    /// 始まらなかった。会話が実在しなければ、覚えた結び付きを外す。
+    pub(crate) async fn undo(&self) {
+        let added = std::mem::take(&mut *self.added.lock().unwrap());
+        unlink(added).await;
+    }
+}
+
+impl Drop for Links {
+    fn drop(&mut self) {
+        let added = std::mem::take(self.added.get_mut().unwrap());
+        if !added.is_empty() {
+            tokio::spawn(unlink(added));
+        }
+    }
+}
+
+async fn unlink(added: Vec<Added>) {
+    for added in added {
+        if let Err(error) = added
+            .state
+            .sessions
+            .unlink_absent_conversation(&added.conversation, &added.ids)
+            .await
+        {
+            // 残った結び付きは、ファイルの期限で消える。
+            tracing::warn!(%error, "removing the links of a turn that did not start failed");
+        }
+    }
+}
+
 /// 添付を会話に結び付ける。結び付いたファイルは他の操作で消えないので、そのあとで実体を確かめ直す。
 pub(crate) async fn link(
-    state: &AppState,
+    state: &Arc<AppState>,
     conversation: &str,
     files: &[Attached],
+    links: &Links,
 ) -> Result<(), AppError> {
+    let ids = files.iter().map(|file| file.record.id.clone()).collect();
+    links.note(state, conversation, ids).await?;
     let now = chrono::Utc::now();
     for file in files {
         if !state
@@ -277,7 +359,7 @@ pub(crate) async fn link(
     Ok(())
 }
 
-/// この turn の agent に見せるフォルダ。会話 (委譲の子は親の会話も) に結び付いた Host のファイルのうち、
+/// この turn の agent に見せるフォルダ。会話 (委譲の子は、親を辿った元の会話まで) に結び付いた Host のファイルのうち、
 /// この turn に付けたものを先頭に、新しい順で `MAX_SHOWN` 件まで。実体の無いものは含めない。
 /// 渡してよい接続かは呼び出し側が判定する。
 pub(crate) async fn shown(
@@ -294,13 +376,18 @@ pub(crate) async fn shown(
     // この turn に付けたものは、結び付ける前でも先頭に入れる。
     let mut records: Vec<FileRecord> = attached.iter().map(|file| file.record.clone()).collect();
     records.extend(state.sessions.conversation_files(conversation).await?);
-    if let Some(from) = origin.delegated_from() {
-        records.extend(
-            state
-                .sessions
-                .conversation_files(&from.parent_conversation_key)
-                .await?,
-        );
+    // 子の会話を続けた turn がさらに委譲すると孫になるので、親の親も辿る。
+    let mut seen = vec![conversation.to_owned()];
+    let mut parent = origin
+        .delegated_from()
+        .map(|from| from.parent_conversation_key.clone());
+    while let Some(key) = parent.take() {
+        if seen.len() > MAX_LINEAGE || seen.contains(&key) {
+            break;
+        }
+        records.extend(state.sessions.conversation_files(&key).await?);
+        parent = state.sessions.delegation_parent(owner, &key).await?;
+        seen.push(key);
     }
     let mut ids: Vec<String> = Vec::new();
     let mut dirs = Vec::new();

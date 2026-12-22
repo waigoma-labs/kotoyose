@@ -59,8 +59,14 @@ struct Script {
 #[async_trait]
 impl AgentDriver for Script {
     async fn run_turn(&self, request: TurnRequest) -> Result<TurnStream, RuntimeError> {
-        let held = last_text(&request).starts_with("gate");
+        let text = last_text(&request);
+        // まとめ送りの文は添付のブロックで始まるので、末尾の `gate` でも待つ。
+        let held = text.starts_with("gate") || text.ends_with("\n\ngate");
+        let fail = text.contains("please fail");
         self.seen.lock().unwrap().push(request);
+        if fail {
+            return Err(RuntimeError::AuthenticationFailed);
+        }
         let gate = self.gate.clone();
         Ok(Box::pin(async_stream::stream! {
             if held {
@@ -79,8 +85,34 @@ fn last_text(request: &TurnRequest) -> String {
     }
 }
 
+/// 受け取り終えたフォルダは書き込めないので、消す前に戻す。
+struct Tmp(tempfile::TempDir);
+
+impl Drop for Tmp {
+    fn drop(&mut self) {
+        unlock(self.0.path());
+    }
+}
+
+/// `path` とその下のフォルダを書き込めるようにする。symlink は辿らない。
+fn unlock(path: &std::path::Path) {
+    #[cfg(not(unix))]
+    let _ = path;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if !std::fs::symlink_metadata(path).is_ok_and(|meta| meta.is_dir()) {
+            return;
+        }
+        let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700));
+        for entry in std::fs::read_dir(path).into_iter().flatten().flatten() {
+            unlock(&entry.path());
+        }
+    }
+}
+
 struct World {
-    _tmp: tempfile::TempDir,
+    _tmp: Tmp,
     inbox: PathBuf,
     /// 同意した turn が共有するフォルダ (`/tmp` の下)。
     folder: String,
@@ -124,7 +156,7 @@ async fn world() -> World {
     World {
         folder: folder.to_str().unwrap().to_owned(),
         inbox,
-        _tmp: tmp,
+        _tmp: Tmp(tmp),
         state,
         script,
         app,
@@ -180,6 +212,12 @@ impl World {
 
     fn dir(&self, id: &str) -> PathBuf {
         self.inbox.join(id)
+    }
+
+    /// 受け取り終えた実体を、台帳に知らせずに消す。
+    fn lose(&self, id: &str) {
+        unlock(&self.dir(id));
+        std::fs::remove_dir_all(self.dir(id)).unwrap();
     }
 
     fn requests(&self) -> Vec<TurnRequest> {
@@ -437,7 +475,7 @@ async fn every_candidate_must_be_able_to_read_the_files() {
 async fn unusable_files_are_refused_and_no_path_reaches_the_agent() {
     let world = world().await;
     let gone = world.upload("a.zip").await;
-    std::fs::remove_dir_all(world.dir(&gone)).unwrap();
+    world.lose(&gone);
     let many: Vec<String> = (0..11).map(|_| uuid::Uuid::new_v4().to_string()).collect();
     let started = world
         .state
@@ -463,7 +501,7 @@ async fn unusable_files_are_refused_and_no_path_reaches_the_agent() {
     let file = world.upload("b.zip").await;
     let key = key();
     world.chat(&key, "reader", json!({"files": [file]})).await;
-    std::fs::remove_file(world.dir(&file).join("b.zip")).unwrap();
+    world.lose(&file);
     world.chat(&key, "reader", json!({})).await;
     assert_eq!(world.last_request().file_dirs, Default::default());
 }
@@ -665,7 +703,7 @@ async fn a_queued_file_that_disappeared_is_held_with_the_reason() {
     let path = format!("/admin/chat/queue/{key}");
     let (status, body) = world.call("POST", &path, queued(&[&file], json!({}))).await;
     assert_eq!(status, 201, "{body}");
-    std::fs::remove_dir_all(world.dir(&file)).unwrap();
+    world.lose(&file);
 
     let seen = world.requests().len();
     world.script.gate.notify_one();
@@ -756,9 +794,11 @@ async fn a_file_removed_after_the_check_is_refused_when_linking() {
         .await
         .unwrap();
     let disk_gone = attached(&world.upload("b.zip").await).await;
-    std::fs::remove_file(&disk_gone.path).unwrap();
+    world.lose(&disk_gone.record.id);
     for file in [row_gone, disk_gone] {
-        let error = link(&world.state, &key(), &[file]).await.unwrap_err();
+        let error = link(&world.state, &key(), &[file], &Links::default())
+            .await
+            .unwrap_err();
         assert_eq!(error.detail, FileProblem::Gone.message());
     }
 }
@@ -804,9 +844,14 @@ async fn files_in_another_inbox_are_treated_as_missing() {
     );
     // `link` は確かめる前に結び付けるので、後で消す会話に使う。
     let linking = key();
-    let error = link(&world.state, &linking, &[Attached { record, path }])
-        .await
-        .unwrap_err();
+    let error = link(
+        &world.state,
+        &linking,
+        &[Attached { record, path }],
+        &Links::default(),
+    )
+    .await
+    .unwrap_err();
     assert_eq!(error.detail, FileProblem::Gone.message());
 
     let queue_key = key();
@@ -924,7 +969,7 @@ async fn taking_the_queue_refreshes_its_files_first() {
         .await
         .unwrap();
     // 送れずに戻る場合でも、取り出す前に期限を延ばしている。
-    std::fs::remove_file(world.dir(&file).join("a.zip")).unwrap();
+    world.lose(&file);
     world.script.gate.notify_one();
     world.settled(&key).await;
     world.held(&key).await;
@@ -1029,4 +1074,404 @@ aliases:
     );
     assert_eq!(single_machine(&config, &names(&["here", "there"])), None);
     assert_eq!(single_machine(&config, &names(&[])), None);
+}
+
+/// 本文のある、ファイル付き (空なら無し) のキューの項目。
+fn item(content: &str, files: &[&str], settings: Value) -> Value {
+    let mut body = queued(files, settings);
+    body["content"] = json!(content);
+    body
+}
+
+fn fail_message() -> Value {
+    json!([{"role": "user", "content": "please fail"}])
+}
+
+impl World {
+    async fn queue(&self, key: &str, body: Value) -> Value {
+        let (status, response) = self
+            .call("POST", &format!("/admin/chat/queue/{key}"), body)
+            .await;
+        assert_eq!(status, 201, "{response}");
+        response["item"].clone()
+    }
+
+    async fn history_metadata(&self, key: &str) -> Vec<Value> {
+        self.state
+            .sessions
+            .session_history(key, None, None, &[Some(ADMIN_OWNER)])
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|row| row.metadata)
+            .collect()
+    }
+
+    /// 同意した turn は隔離のままで、コマンドは使えない。
+    fn assert_confined(request: &TurnRequest) {
+        assert!(request.isolated);
+        assert!(
+            request
+                .claude_disallowed_tools
+                .iter()
+                .any(|tool| tool == "Bash"),
+            "{:?}",
+            request.claude_disallowed_tools
+        );
+    }
+}
+
+fn attached_entry(id: &str, name: &str) -> Value {
+    json!({"id": id, "name": name, "size": 7, "machine": "host"})
+}
+
+#[tokio::test]
+async fn several_queued_items_are_sent_together_and_listed_once() {
+    let world = world().await;
+    let (first, second) = (world.upload("a.zip").await, world.upload("b.zip").await);
+    let key = key();
+    world.hold_turn(&key).await;
+    let settings = json!({});
+    world
+        .queue(&key, item("one", &[&first], settings.clone()))
+        .await;
+    world
+        .queue(&key, item("two", &[&second, &first], settings.clone()))
+        .await;
+    world.queue(&key, item("gate", &[], settings)).await;
+
+    let seen = world.requests().len();
+    world.script.gate.notify_one();
+    until(|| world.requests().len() > seen).await;
+    let text = last_text(&world.last_request());
+    // 本文は項目ごとにブロックが前に付いたまま連結する。同じファイルは項目の数だけ現れる。
+    assert_eq!(text.matches("<attached_file").count(), 3, "{text}");
+    assert!(
+        text.contains("</attached_file>\n\none\n\n<attached_file"),
+        "{text}"
+    );
+    assert!(text.ends_with("</attached_file>\n\ntwo\n\ngate"), "{text}");
+    assert_eq!(
+        world.last_request().file_dirs.dirs,
+        [world.dir(&first), world.dir(&second)]
+    );
+
+    let expected = json!([
+        attached_entry(&first, "a.zip"),
+        attached_entry(&second, "b.zip")
+    ]);
+    // 実行中の turn を画面が読む一覧にも、保存済みの記録にも同じ形で載る。
+    let (status, body) = world.call("GET", "/admin/chat/turns", json!({})).await;
+    assert_eq!(status, 200, "{body}");
+    let live = body["turns"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|turn| turn["conversation_key"] == key.as_str() && turn["status"] == "running")
+        .expect("the merged turn is running");
+    assert_eq!(live["attached_files"], expected, "{live}");
+    let turn_id = live["turn_id"].as_str().unwrap().to_owned();
+
+    world.script.gate.notify_one();
+    world.settled(&key).await;
+    let metadata = world.history_metadata(&key).await;
+    assert!(metadata[0].get("attached_files").is_none(), "{metadata:?}");
+    assert_eq!(metadata[1]["attached_files"], expected);
+    // 購読の開始イベントにも載る。
+    let request = Request::builder()
+        .uri(format!(
+            "http://localhost/admin/chat/turns/{turn_id}/events"
+        ))
+        .header("host", "localhost")
+        .header("x-kotoyose-admin", "1")
+        .body(Body::empty())
+        .unwrap();
+    let response = world.app.clone().oneshot(request).await.unwrap();
+    assert_eq!(response.status(), 200);
+    let bytes = response.into_body().collect().await.unwrap().to_bytes();
+    let started = String::from_utf8_lossy(&bytes)
+        .lines()
+        .filter_map(|line| line.strip_prefix("data: "))
+        .filter_map(|data| serde_json::from_str::<Value>(data).ok())
+        .find(|data| data["kind"] == "turn_started")
+        .expect("turn_started");
+    assert_eq!(started["attached_files"], expected, "{started}");
+}
+
+#[tokio::test]
+async fn a_merged_send_needs_the_consent_of_every_item_that_has_files() {
+    let world = world().await;
+    let (first, second) = (world.upload("a.zip").await, world.upload("b.zip").await);
+    let cwd = world.folder.clone();
+    let sharer = json!({"model": "sharer", "cwd": cwd, "selection": consent()});
+
+    // ファイルの無い項目の同意は要らない。
+    let allowed = key();
+    world.hold_turn(&allowed).await;
+    world.save_folder(&allowed, &cwd).await;
+    world
+        .queue(&allowed, item("plain words", &[], json!({})))
+        .await;
+    world
+        .queue(&allowed, item("a", &[&first], sharer.clone()))
+        .await;
+    world
+        .queue(&allowed, item("b", &[&second], sharer.clone()))
+        .await;
+    let seen = world.requests().len();
+    world.script.gate.notify_one();
+    until(|| world.requests().len() > seen).await;
+    world.settled(&allowed).await;
+    let request = world.last_request();
+    World::assert_confined(&request);
+    assert_eq!(
+        request.file_dirs.dirs,
+        [world.dir(&first), world.dir(&second)]
+    );
+
+    // 読める接続向けに積んだ (同意の無い) ファイルは、後の項目の同意では渡さない。
+    let refused = key();
+    world.hold_turn(&refused).await;
+    world.save_folder(&refused, &cwd).await;
+    let unconsented = world.queue(&refused, item("a", &[&first], json!({}))).await;
+    world.queue(&refused, item("b", &[&second], sharer)).await;
+    let seen = world.requests().len();
+    world.script.gate.notify_one();
+    let snapshot = world.held(&refused).await;
+    assert_eq!(snapshot.items.len(), 2);
+    assert_eq!(world.requests().len(), seen, "no turn was started");
+    let path = format!("/admin/chat/queue/{refused}");
+    let (status, body) = world
+        .call("POST", &format!("{path}/send-now"), json!({}))
+        .await;
+    assert_eq!(status, 409, "{body}");
+    assert!(
+        body.to_string()
+            .contains(FileProblem::QueuedWithoutConsent.message()),
+        "{body}"
+    );
+    assert_eq!(world.requests().len(), seen, "no turn was started");
+    // 同意の無い項目を消せば送れる。
+    let (status, body) = world
+        .call(
+            "DELETE",
+            &format!("{path}/{}", unconsented["id"]),
+            json!({}),
+        )
+        .await;
+    assert_eq!(status, 200, "{body}");
+    let (status, body) = world
+        .call("POST", &format!("{path}/send-now"), json!({}))
+        .await;
+    assert_eq!(status, 200, "{body}");
+    until(|| world.requests().len() > seen).await;
+    World::assert_confined(&world.last_request());
+    let text = last_text(&world.last_request());
+    assert_eq!(text.matches("<attached_file").count(), 1, "{text}");
+    world.settled(&refused).await;
+}
+
+#[tokio::test]
+async fn a_failed_send_or_fork_leaves_no_link_to_a_conversation_that_does_not_exist() {
+    let world = world().await;
+    let file = world.upload("a.zip").await;
+    let source = key();
+    let (status, _) = world.chat(&source, "reader", json!({})).await;
+    assert_eq!(status, 200);
+    for extra in [
+        json!({"files": [file], "messages": fail_message()}),
+        json!({"files": [file], "messages": fail_message(), "rewind": {"source_session": source}}),
+        json!({"files": [file], "messages": fail_message(), "handoff": {"source_session": source}}),
+    ] {
+        let forked = key();
+        let (status, body) = world.chat(&forked, "reader", extra.clone()).await;
+        assert_ne!(status, 200, "{extra}: {body}");
+        assert!(world.history_metadata(&forked).await.is_empty(), "{extra}");
+        assert!(world.linked(&forked).await.is_empty(), "{extra}");
+    }
+
+    // 始まらなかった送信でも、前からある会話の結び付きは外さない。
+    let (status, _) = world
+        .chat(&source, "reader", json!({"files": [file]}))
+        .await;
+    assert_eq!(status, 200);
+    let (status, _) = world
+        .chat(
+            &source,
+            "reader",
+            json!({"files": [file], "messages": fail_message()}),
+        )
+        .await;
+    assert_ne!(status, 200);
+    assert_eq!(world.linked(&source).await, std::slice::from_ref(&file));
+
+    // 分岐元の結び付きを写した先も、始まらなければ残さない。
+    let forked = key();
+    let (status, _) = world
+        .chat(
+            &forked,
+            "reader",
+            json!({"messages": fail_message(), "rewind": {"source_session": source}}),
+        )
+        .await;
+    assert_ne!(status, 200);
+    assert!(world.linked(&forked).await.is_empty());
+}
+
+#[tokio::test]
+async fn a_failed_continuation_leaves_no_link() {
+    let world = world().await;
+    let file = world.upload("a.zip").await;
+    let source = key();
+    let (status, _) = world
+        .chat(&source, "reader", json!({"files": [file]}))
+        .await;
+    assert_eq!(status, 200);
+    let (status, body) = world
+        .call(
+            "POST",
+            "/admin/sessions/continue",
+            json!({"source_conversation_key": source, "model": "reader", "message": "please fail"}),
+        )
+        .await;
+    assert_ne!(status, 200, "{body}");
+    // 続きの会話キーは応答に無いので、元を消すと台帳の行も消えることで確かめる。
+    let (status, body) = world
+        .call("DELETE", &format!("/admin/sessions/{source}"), json!({}))
+        .await;
+    assert_eq!(status, 204, "{body}");
+    assert!(world.record(&file).await.is_none());
+}
+
+#[tokio::test]
+async fn attached_files_in_the_metadata_cannot_be_supplied_by_the_client() {
+    let world = world().await;
+    let file = world.upload("a.zip").await;
+    let fake = json!([attached_entry(&file, "a.zip")]);
+    let key = key();
+    let spoof = json!({
+        "metadata": {"attached_files": fake},
+        "attached_files": fake,
+    });
+    let (status, body) = world.chat(&key, "reader", spoof.clone()).await;
+    assert_eq!(status, 200, "{body}");
+    let (_, token) = world
+        .state
+        .api_keys
+        .create(&key, Some("caller"))
+        .await
+        .unwrap();
+    let request = Request::builder()
+        .method("POST")
+        .uri("http://localhost/v1/chat/completions")
+        .header("authorization", format!("Bearer {token}"))
+        .header("x-conversation-key", &key)
+        .header("content-type", "application/json")
+        .body(Body::from(
+            json!({"model": "reader", "files": [file],
+                   "metadata": spoof["metadata"], "attached_files": fake,
+                   "messages": [{"role": "user", "content": "hi"}]})
+            .to_string(),
+        ))
+        .unwrap();
+    let response = world.app.clone().oneshot(request).await.unwrap();
+    assert_eq!(response.status(), 200);
+    response.into_body().collect().await.unwrap();
+    let rows = world
+        .state
+        .sessions
+        .session_history(&key, None, None, &[Some(ADMIN_OWNER), Some(&key)])
+        .await
+        .unwrap();
+    assert_eq!(rows.len(), 2, "{rows:?}");
+    for row in rows {
+        assert!(
+            row.metadata.get("attached_files").is_none(),
+            "{:?}",
+            row.metadata
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_grandchild_sees_the_files_of_the_conversations_above_it() {
+    let world = world().await;
+    let file = world.upload("a.zip").await;
+    // 根にファイルがあり、`chain[n]` は根から n 代目の子。
+    let chain: Vec<String> = (0..=MAX_LINEAGE + 1).map(|_| key()).collect();
+    for (generation, conversation) in chain.iter().enumerate() {
+        world
+            .delegation_row(conversation, generation.checked_sub(1).map(|n| &chain[n]))
+            .await;
+    }
+    assert!(
+        world
+            .state
+            .sessions
+            .link_file(&chain[0], &file, chrono::Utc::now())
+            .await
+            .unwrap()
+    );
+    let shown_to = async |parent: &str, model: &str| {
+        let child = key();
+        world.delegated_turn(&child, parent, model).await;
+        world.last_request().file_dirs.dirs
+    };
+    let visible = [world.dir(&file)];
+    // 親を辿るのは `MAX_LINEAGE` 代まで。
+    assert_eq!(shown_to(&chain[1], "reader").await, visible);
+    assert_eq!(shown_to(&chain[MAX_LINEAGE - 1], "reader").await, visible);
+    assert!(shown_to(&chain[MAX_LINEAGE], "reader").await.is_empty());
+    // 学習されうる接続には、何代離れていても渡さない。
+    assert!(shown_to(&chain[1], "sharer").await.is_empty());
+
+    // 親が互いを指していても終わる。
+    let (a, b) = (key(), key());
+    world.delegation_row(&a, Some(&b)).await;
+    world.delegation_row(&b, Some(&a)).await;
+    assert!(shown_to(&a, "reader").await.is_empty());
+}
+
+impl World {
+    /// `parent` から委譲された会話の記録を 1 件置く。
+    async fn delegation_row(&self, key: &str, parent: Option<&String>) {
+        let metadata = parent.map_or_else(
+            || json!({}),
+            |parent| json!({"parent_conversation_key": parent}),
+        );
+        self.state
+            .sessions
+            .record_received(kotoyose_storage::InteractionRecord {
+                conversation_key: Some(key.to_owned()),
+                api_key_name: Some(ADMIN_OWNER.into()),
+                model: "reader".into(),
+                metadata,
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+    }
+
+    async fn delegated_turn(&self, child: &str, parent: &str, model: &str) {
+        let body = serde_json::from_value(json!({
+            "model": model, "stream": true,
+            "messages": [{"role": "user", "content": "work on it"}],
+        }))
+        .unwrap();
+        let origin = TurnOrigin::Delegated(DelegatedFrom {
+            parent_conversation_key: parent.to_owned(),
+            parent_turn_id: "turn".into(),
+            parent_alias: "reader".into(),
+            task_id: "task".into(),
+            mode: "delegate",
+            scope: "conversation",
+            advice: None,
+        });
+        let seen = self.requests().len();
+        start_turn(self.state.clone(), start(child, body, origin))
+            .await
+            .unwrap();
+        until(|| self.requests().len() > seen).await;
+        self.settled(child).await;
+    }
 }

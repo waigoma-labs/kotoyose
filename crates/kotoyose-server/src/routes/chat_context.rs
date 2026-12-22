@@ -34,6 +34,8 @@ pub(super) struct ExecutionContext {
     pub handoff_attempt: super::handoff::Attempt,
     /// この turn に添付したファイル。会話キーが決まったら結び付ける。
     pub files: Vec<super::chat_files::Attached>,
+    /// この要求が付けた結び付き。turn が始まらなければ外す。
+    pub links: Arc<super::chat_files::Links>,
 }
 
 /// 呼び出し側が会話キーを決めているときのキー。ヘッダーを優先し、無ければ alias の固定キー。

@@ -1,7 +1,7 @@
 //! 追加メッセージのキュー: API・まとめて送る流れ・保留・turn の終わりと追加の競合。
 //! 偽の driver で実際の `settle` / `flush` を通す。PostgreSQL 側は KOTOYOSE_TEST_DATABASE_URL の使い捨て DB だけ。
 use super::{
-    Mode, Outcome, api::PostBody, api::add, flush, runtime::QueueRuntime, settled_between,
+    Flush, Mode, Outcome, api::PostBody, api::add, flush, runtime::QueueRuntime, settled_between,
 };
 use crate::{
     ADMIN_OWNER, AdminAuthConfig, AppState, build_router,
@@ -35,8 +35,10 @@ const YAML: &str = "
 version: 2
 connections:
   local: {driver: openai, on: local, auth: {kind: local_llm, base_url: 'http://localhost:9'}}
+  reading: {driver: claude, auth: {kind: api_key, env: PATH}}
 aliases:
   boss: {connection: local, model: m, allow_cwd_override: true, cwd_allowed_roots: ['/tmp']}
+  reader: {connection: reading, model: m}
 ";
 
 /// 先頭の語で振る舞いを選ぶ偽の driver。見た入力は記録する。
@@ -129,10 +131,16 @@ impl World {
     }
 
     fn on(pool: StoragePool, key: String) -> Self {
+        Self::build(pool, key, |_| {})
+    }
+
+    fn build(pool: StoragePool, key: String, configure: impl FnOnce(&mut AppState)) -> Self {
         let script = Arc::new(Script::default());
-        let drivers: HashMap<String, Arc<dyn AgentDriver>> =
-            HashMap::from([("local".into(), script.clone() as Arc<dyn AgentDriver>)]);
-        let state = AppState::with_drivers(
+        let drivers: HashMap<String, Arc<dyn AgentDriver>> = ["local", "reading"]
+            .into_iter()
+            .map(|name| (name.to_owned(), script.clone() as Arc<dyn AgentDriver>))
+            .collect();
+        let mut state = AppState::with_drivers(
             ConfigV2::from_yaml_str(YAML).unwrap(),
             None,
             pool,
@@ -140,6 +148,7 @@ impl World {
             None,
             drivers,
         );
+        configure(Arc::get_mut(&mut state).unwrap());
         crate::queue::install_release_hook(&state);
         Self { state, script, key }
     }
@@ -1018,7 +1027,13 @@ async fn a_queued_turn_counts_as_a_normal_user_turn() {
     let world = World::new();
     let turn = try_start_turn(
         world.state.clone(),
-        world.turn_start("normal", TurnOrigin::Queued { count: 2 }),
+        world.turn_start(
+            "normal",
+            TurnOrigin::Queued {
+                count: 2,
+                files_consent: true,
+            },
+        ),
     )
     .await
     .map_err(|failure| matches!(failure, StartFailure::Busy))
@@ -1026,7 +1041,13 @@ async fn a_queued_turn_counts_as_a_normal_user_turn() {
     turn.wait_end().await;
     world.quiet().await;
     assert_eq!(world.parent_rows().await[0]["queued"], 2);
-    assert!(!TurnOrigin::Queued { count: 1 }.is_child());
+    assert!(
+        !TurnOrigin::Queued {
+            count: 1,
+            files_consent: true,
+        }
+        .is_child()
+    );
 }
 
 #[tokio::test]
@@ -1035,7 +1056,13 @@ async fn the_running_queued_turn_reports_how_many_messages_it_carries() {
     let world = World::new();
     let turn = try_start_turn(
         world.state.clone(),
-        world.turn_start("gate", TurnOrigin::Queued { count: 3 }),
+        world.turn_start(
+            "gate",
+            TurnOrigin::Queued {
+                count: 3,
+                files_consent: true,
+            },
+        ),
     )
     .await
     .map_err(|failure| matches!(failure, StartFailure::Busy))
@@ -1767,4 +1794,95 @@ async fn the_startup_hold_is_retried_up_to_three_times() {
     })
     .await;
     assert_eq!(recovering.unwrap(), 7);
+}
+
+/// 保留中の分への自動の流し直しは、会話を予約しない (直後の Send now が `turn_in_progress` にならない)。
+#[tokio::test]
+async fn an_automatic_flush_of_a_held_queue_does_not_reserve_the_conversation() {
+    let world = World::new();
+    let turn = world.start("gate").await;
+    let body = world.body("later");
+    assert_eq!(world.call("POST", &world.url(""), Some(body)).await.0, 201);
+    world
+        .state
+        .sessions
+        .hold_queue(&world.key, "stopped")
+        .await
+        .unwrap();
+    world.script.gate.notify_one();
+    turn.wait_end().await;
+    world.quiet().await;
+
+    // 会話が予約されていても `Busy` にならないのは、予約を取りに行かないから。
+    let _lease = world.state.turns.reserve(ADMIN_OWNER, &world.key).unwrap();
+    let outcome = flush(&world.state, &world.key, Mode::Auto { settling: 0 })
+        .done()
+        .await;
+    assert!(matches!(outcome, Flush::Held));
+}
+
+/// 添付の確認と挿入の間にファイルが消えたら断り、項目も結び付きも残さない。
+#[tokio::test]
+async fn a_file_removed_before_the_insert_leaves_no_queued_item() {
+    let tmp = tempfile::tempdir_in("/tmp").unwrap();
+    let inbox = tmp.path().canonicalize().unwrap().join("inbox");
+    let world = World::build(StoragePool::memory(), "q-files".into(), |state| {
+        state.files = Arc::new(crate::files::FileInbox::new(
+            inbox.clone(),
+            crate::files::FileLimits::default(),
+        ));
+    });
+    let (files, sessions) = (&world.state.files, &world.state.sessions);
+    let id = files
+        .begin(sessions, ADMIN_OWNER, "a.zip", 0)
+        .await
+        .unwrap()
+        .id;
+    files.complete(sessions, ADMIN_OWNER, &id).await.unwrap();
+    let text = std::fs::read_to_string(inbox.join(".inbox-id")).unwrap();
+    let inbox_id = text
+        .trim_end()
+        .strip_prefix("memory:")
+        .unwrap_or(text.trim_end());
+    world.start("gate work").await;
+    let body = || -> PostBody {
+        serde_json::from_value(json!({
+            "content": "unzip",
+            "settings": {"model": "reader", "approvals": false},
+            "files": [id],
+        }))
+        .unwrap()
+    };
+
+    let response = add(&world.state, &world.key, body(), async {
+        sessions
+            .delete_file(ADMIN_OWNER, &id, inbox_id)
+            .await
+            .unwrap();
+    })
+    .await;
+    let response = axum::response::IntoResponse::into_response(response.expect_err("refused"));
+    assert_eq!(response.status(), 422);
+    let bytes = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+    let text = String::from_utf8_lossy(&bytes);
+    assert!(
+        text.contains("An attached file is no longer available."),
+        "{text}"
+    );
+    let snapshot = sessions.queue_snapshot(&world.key).await.unwrap();
+    assert!(snapshot.items.is_empty());
+    assert!(
+        sessions
+            .conversation_files(&world.key)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    // 受け取り終えたフォルダは書き込めないので、一時フォルダを消せるように戻す。
+    #[cfg(unix)]
+    if inbox.join(&id).exists() {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(inbox.join(&id), std::fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    world.script.gate.notify_one();
 }

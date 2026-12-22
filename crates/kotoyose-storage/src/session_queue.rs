@@ -61,6 +61,8 @@ pub enum EnqueueOutcome {
     /// 会話が (未削除の interaction が 1 件も) 無いので積まなかった。会話の削除と重なった追加が、
     /// 孤児の行や復活した会話を残さないための確認。
     ConversationGone,
+    /// 結び付けるファイルの行がもう無いので積まなかった。
+    FileGone,
 }
 
 #[derive(Debug, PartialEq)]
@@ -261,7 +263,20 @@ impl SessionRepository {
         settings: &Value,
         limits: QueueLimits,
     ) -> Result<EnqueueOutcome> {
-        self.enqueue_inner(key, content, settings, limits, None)
+        self.enqueue_inner(key, content, settings, limits, None, &[])
+            .await
+    }
+
+    /// 積むのと同じ 1 回の操作で、`files` (重複なし) を会話に結び付ける。片方だけが残ることは無い。
+    pub async fn enqueue_message_with_files(
+        &self,
+        key: &str,
+        content: &Value,
+        settings: &Value,
+        limits: QueueLimits,
+        files: &[String],
+    ) -> Result<EnqueueOutcome> {
+        self.enqueue_inner(key, content, settings, limits, None, files)
             .await
     }
 
@@ -276,7 +291,7 @@ impl SessionRepository {
         reason: &str,
     ) -> Result<EnqueueOutcome> {
         check_reason(reason)?;
-        self.enqueue_inner(key, content, settings, limits, Some(reason))
+        self.enqueue_inner(key, content, settings, limits, Some(reason), &[])
             .await
     }
 
@@ -287,6 +302,7 @@ impl SessionRepository {
         settings: &Value,
         limits: QueueLimits,
         hold: Option<&str>,
+        files: &[String],
     ) -> Result<EnqueueOutcome> {
         reject_nul(key)?;
         let (content, settings) = (scrub_nul_json(content), scrub_nul_json(settings));
@@ -351,6 +367,12 @@ impl SessionRepository {
                 .execute(&mut *tx)
                 .await?;
             }
+            // 錠の順はキュー、ファイル (会話の削除と同じ)。
+            if !files.is_empty()
+                && !super::files::link_files_in(&mut tx, key, files, Utc::now()).await?
+            {
+                return Ok(EnqueueOutcome::FileGone);
+            }
             tx.commit().await?;
             return Ok(EnqueueOutcome::Added(row.into()));
         }
@@ -377,6 +399,9 @@ impl SessionRepository {
         }
         if queued_images.saturating_add(images) > limits.max_images {
             return Ok(EnqueueOutcome::TooManyImages);
+        }
+        if !memory.link_files(key, files, Utc::now()) {
+            return Ok(EnqueueOutcome::FileGone);
         }
         memory.next_queue_id += 1;
         let item = QueuedMessage {

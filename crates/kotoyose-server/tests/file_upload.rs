@@ -31,8 +31,34 @@ aliases:
   there: {connection: away, model: m, place: 'child:win'}
 ";
 
+/// 受け取り終えたフォルダは書き込めないので、消す前に戻す。
+struct Tmp(tempfile::TempDir);
+
+impl Drop for Tmp {
+    fn drop(&mut self) {
+        unlock(self.0.path());
+    }
+}
+
+/// `path` とその下のフォルダを書き込めるようにする。symlink は辿らない。
+fn unlock(path: &Path) {
+    #[cfg(not(unix))]
+    let _ = path;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if !std::fs::symlink_metadata(path).is_ok_and(|meta| meta.is_dir()) {
+            return;
+        }
+        let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700));
+        for entry in std::fs::read_dir(path).into_iter().flatten().flatten() {
+            unlock(&entry.path());
+        }
+    }
+}
+
 struct World {
-    _tmp: tempfile::TempDir,
+    _tmp: Tmp,
     base: PathBuf,
     inbox: PathBuf,
     state: Arc<AppState>,
@@ -56,12 +82,12 @@ async fn world_with(limits: FileLimits, prepare: impl FnOnce(&Path)) -> World {
     let tmp = tempfile::tempdir().unwrap();
     let base = tmp.path().canonicalize().unwrap();
     prepare(&base);
-    world_on(tmp, limits, pool().await)
+    world_on(Tmp(tmp), limits, pool().await)
 }
 
 /// `tmp` の下の置き場と、`pool` の台帳を使う Host。
-fn world_on(tmp: tempfile::TempDir, limits: FileLimits, pool: StoragePool) -> World {
-    let base = tmp.path().canonicalize().unwrap();
+fn world_on(tmp: Tmp, limits: FileLimits, pool: StoragePool) -> World {
+    let base = tmp.0.path().canonicalize().unwrap();
     let inbox = base.join("inbox");
     let mut config = ConfigV2::from_yaml_str(ALIASES).unwrap();
     for (name, on) in [
@@ -202,7 +228,7 @@ impl World {
     }
 
     /// Host を止めて、置き場と台帳だけを残す。
-    fn stop(self) -> (tempfile::TempDir, PathBuf, Arc<SessionRepository>) {
+    fn stop(self) -> (Tmp, PathBuf, Arc<SessionRepository>) {
         let sessions = self.state.sessions.clone();
         (self._tmp, self.inbox, sessions)
     }
@@ -283,8 +309,8 @@ async fn uploads_in_chunks_and_places_the_file_under_its_own_folder() {
         use std::os::unix::fs::PermissionsExt;
         let mode = |path: &Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
         assert_eq!(mode(&world.inbox), 0o700);
-        assert_eq!(mode(&world.inbox.join(&id)), 0o700);
-        assert_eq!(mode(&file), 0o600);
+        assert_eq!(mode(&world.inbox.join(&id)), 0o500);
+        assert_eq!(mode(&file), 0o400);
     }
     let row = world
         .state
@@ -675,11 +701,7 @@ fn snapshot(root: &Path) -> std::collections::BTreeMap<PathBuf, Option<Vec<u8>>>
 }
 
 /// `pool` の Host は `tmp` の置き場を使わず、起動・掃除・受け取りのどれでも何も変えない。
-async fn assert_refused(
-    tmp: tempfile::TempDir,
-    pool: StoragePool,
-    detail: &str,
-) -> tempfile::TempDir {
+async fn assert_refused(tmp: Tmp, pool: StoragePool, detail: &str) -> Tmp {
     let world = world_on(tmp, no_keeping(), pool);
     let before = snapshot(&world.inbox);
     tokio::time::sleep(Duration::from_millis(20)).await;
@@ -766,8 +788,8 @@ async fn a_folder_of_another_ledger_is_not_touched() {
 
 #[tokio::test]
 async fn a_folder_without_a_marker_is_used_only_when_empty() {
-    let tmp = tempfile::tempdir().unwrap();
-    let inbox = tmp.path().join("inbox");
+    let tmp = Tmp(tempfile::tempdir().unwrap());
+    let inbox = tmp.0.path().join("inbox");
     private_folder(&inbox);
     let id = uuid::Uuid::new_v4().to_string();
     std::fs::create_dir(inbox.join(&id)).unwrap();
@@ -963,4 +985,19 @@ async fn the_memory_ledger_counts_what_a_previous_run_left() {
         StatusCode::PAYLOAD_TOO_LARGE
     );
     assert_eq!(next.create("fits", 10, "work").await.0, StatusCode::OK);
+}
+
+/// 読み取り専用にする前の版が置いた 0600 / 0700 のファイルも、そのまま消せる。
+#[cfg(unix)]
+#[tokio::test]
+async fn a_file_left_writable_by_an_earlier_build_is_still_removed() {
+    use std::os::unix::fs::PermissionsExt;
+    let world = world().await;
+    let id = world.upload("a.zip", b"payload").await;
+    let folder = world.inbox.join(&id);
+    for (path, mode) in [(folder.clone(), 0o700), (folder.join("a.zip"), 0o600)] {
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
+    }
+    assert_eq!(world.delete(&id).await.0, StatusCode::NO_CONTENT);
+    assert!(!folder.exists());
 }

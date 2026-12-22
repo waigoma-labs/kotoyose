@@ -163,6 +163,7 @@ aliases:
                 turn_origin: None,
                 wake_notices: None,
                 queued: None,
+                attached_files: None,
             },
             state.turns.reserve("admin", "conversation").unwrap(),
             |_, _| Box::pin(futures_util::stream::pending()),

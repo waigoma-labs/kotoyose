@@ -4,7 +4,7 @@ use crate::{
     ADMIN_OWNER,
     auth::RequireAdmin,
     error::AppError,
-    routes::chat_files::{self, Attached},
+    routes::chat_files::{Attached, FileProblem},
     state::AppState,
 };
 use axum::{
@@ -305,14 +305,24 @@ async fn insert_and_recheck(
     ready: &Ready,
     epoch: super::runtime::Epoch,
 ) -> Result<(QueuedMessage, bool), Rejection> {
+    // 項目と添付の結び付きは 1 回の操作で書く (失敗を返したのに項目が残らないように)。
+    let files: Vec<String> = ready
+        .files
+        .iter()
+        .map(|file| file.record.id.clone())
+        .collect();
     let item = match state
         .sessions
-        .enqueue_message(key, &ready.stored, &ready.settings, LIMITS)
+        .enqueue_message_with_files(key, &ready.stored, &ready.settings, LIMITS, &files)
         .await
         .map_err(storage)?
     {
         EnqueueOutcome::Added(item) => item,
         EnqueueOutcome::ConversationGone => return Err(gone()),
+        // 確かめてから積むまでの間に、掃除か取り消しで消えた。
+        EnqueueOutcome::FileGone => {
+            return Err(AppError::from(FileProblem::Gone).into_response().into());
+        }
         EnqueueOutcome::TooMany => {
             return Err(coded(
                 StatusCode::CONFLICT,
@@ -335,15 +345,6 @@ async fn insert_and_recheck(
             ));
         }
     };
-    // 積めた分だけ結び付ける。その間にファイルが消えていたら、積んだ項目も取り消す。
-    if let Err(error) = chat_files::link(state, key, &ready.files).await {
-        state
-            .sessions
-            .delete_queued_message(key, item.id)
-            .await
-            .map_err(storage)?;
-        return Err(error.into_response().into());
-    }
     Ok((item, recheck_after_insert(state, key, epoch).await))
 }
 
