@@ -108,3 +108,21 @@ test("chatStream passes body.selection through unchanged", async () => {
     assert.equal(sent.reasoning_effort, "high");
   });
 });
+
+test("a download is checked before it is saved: the body is dropped, and a refusal carries the server's reason", async () => {
+  const previous = globalThis.fetch;
+  const calls = [];
+  try {
+    globalThis.fetch = async (path, init) => {
+      calls.push({ path, signal: init.signal });
+      return { status: 200, ok: true, text: async () => assert.fail("the file is not read into the page") };
+    };
+    await api.checkPlaceFileDownload("my dev", "/srv/a b.zip");
+    assert.equal(calls[0].path, "/admin/places/my%20dev/file/download?path=%2Fsrv%2Fa%20b.zip");
+    assert.equal(calls[0].signal.aborted, true);
+    globalThis.fetch = async () => ({ status: 413, ok: false, text: async () => JSON.stringify({ detail: "too large" }) });
+    await assert.rejects(api.checkPlaceFileDownload("dev", "/a"), { message: "too large", status: 413 });
+  } finally {
+    globalThis.fetch = previous;
+  }
+});

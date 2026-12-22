@@ -1,4 +1,4 @@
-//! root 内の 1 ファイルの読み取り。実パス (symlink 解決後) で root 内にある通常ファイルだけを読む。
+//! root 内の 1 ファイルの読み取り。実パス (symlink 解決後) で root 内にある通常ファイルだけを開く。
 use crate::folders::{canonical_roots, check_lexical, inside, shown};
 use kotoyose_protocol::{FileReadResult, FolderErrorReason};
 use std::{
@@ -140,17 +140,23 @@ fn opened_path(_: &File) -> Option<PathBuf> {
 }
 
 /// canonicalize から open までの間にパスが差し替えられていないかを、開いた fd の実パスで確かめる。
-/// 実パスが取れない環境では読ませない。
-fn opened_inside(file: &File, roots: &[PathBuf]) -> bool {
-    opened_path(file).is_some_and(|resolved| inside(&resolved, roots))
+/// root の内側ならその実パスを返す。実パスが取れない環境では None (読ませない)。
+fn opened_inside(file: &File, roots: &[PathBuf]) -> Option<PathBuf> {
+    opened_path(file).filter(|resolved| inside(resolved, roots))
 }
 
-/// `path` の通常ファイルを先頭 `max_bytes` (上限 `FILE_READ_LIMIT`) まで読む。読み取り専用。
-pub fn read_file(
-    path: &Path,
-    roots: &[PathBuf],
-    max_bytes: u64,
-) -> Result<FileReadResult, FileError> {
+/// 検査を通して開いた、root 内の通常ファイル。
+#[derive(Debug)]
+pub struct OpenedFile {
+    pub file: File,
+    /// 開いた時点の `fstat` の大きさ。
+    pub size: u64,
+    /// 開いた fd が指す実パス。呼び出し側が場所で追加の拒否をするときは、要求されたパスではなくこれを使う。
+    pub path: PathBuf,
+}
+
+/// `path` の通常ファイルを読み取り専用で開く。実パスが `roots` の内側でなければ開かない。
+pub fn open_file(path: &Path, roots: &[PathBuf]) -> Result<OpenedFile, FileError> {
     check_lexical(path).map_err(|error| match error {
         crate::folders::FolderError::ParentSegment => FileError::ParentSegment,
         _ => FileError::NotAbsolute,
@@ -165,9 +171,21 @@ pub fn read_file(
     if !meta.is_file() {
         return Err(FileError::NotFound);
     }
-    if !opened_inside(&file, &roots) {
-        return Err(FileError::OutsideRoots);
-    }
+    let path = opened_inside(&file, &roots).ok_or(FileError::OutsideRoots)?;
+    Ok(OpenedFile {
+        file,
+        size: meta.len(),
+        path,
+    })
+}
+
+/// `path` の通常ファイルを先頭 `max_bytes` (上限 `FILE_READ_LIMIT`) まで読む。読み取り専用。
+pub fn read_file(
+    path: &Path,
+    roots: &[PathBuf],
+    max_bytes: u64,
+) -> Result<FileReadResult, FileError> {
+    let OpenedFile { file, size, path } = open_file(path, roots)?;
     let max = max_bytes.min(FILE_READ_LIMIT);
     // 切り詰めの判定を fstat のサイズに頼らないよう、1 バイト多く読む。
     let mut bytes = Vec::new();
@@ -176,8 +194,8 @@ pub fn read_file(
         .map_err(|_| FileError::Io)?;
     let (content, truncated, binary) = file_content(&bytes, max as usize);
     Ok(FileReadResult {
-        path: shown(&actual),
-        size: meta.len(),
+        path: shown(&path),
+        size,
         truncated,
         binary,
         content,
@@ -305,11 +323,11 @@ mod tests {
         let file = File::open(inside_dir.join("a.txt")).unwrap();
         let resolved = opened_path(&file).expect("the platform can resolve an open file");
         assert_eq!(resolved, inside_dir.join("a.txt").canonicalize().unwrap());
-        assert!(opened_inside(
-            &file,
-            &canonical_roots(std::slice::from_ref(&inside_dir))
-        ));
-        assert!(!opened_inside(&file, &canonical_roots(&[other])));
+        assert_eq!(
+            opened_inside(&file, &canonical_roots(std::slice::from_ref(&inside_dir))),
+            Some(resolved)
+        );
+        assert_eq!(opened_inside(&file, &canonical_roots(&[other])), None);
     }
 
     #[test]

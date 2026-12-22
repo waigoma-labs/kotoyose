@@ -187,3 +187,76 @@ test("a link to a line of a Markdown file opens its text with the line marked; o
   await code.open({ place: "dev", path: "/srv/p/a.rs" });
   assert.ok(!code.node.all("button").some((n) => n.getAttribute("aria-label") === "Preview"));
 });
+
+const downloadButton = (panel) => panel.node.all("button").find((node) => node.getAttribute("aria-label") === "Download");
+const downloadNote = (panel) => panel.node.all("p").find((node) => node.getAttribute("role") === "alert");
+
+test("a Host file that was read offers Download, a binary one too; a Child's file and a failed read do not", async () => {
+  const onHost = (place) => place === "dev";
+  const panel = mountFilePanel({ onHost, load: async () => reply("", { binary: true }) });
+  await panel.open({ place: "dev", path: "/srv/p/a.zip" });
+  assert.ok(downloadButton(panel));
+  await panel.open({ place: "win", path: "C:/a.zip" });
+  assert.equal(downloadButton(panel), undefined);
+  const failed = mountFilePanel({ onHost, load: async () => { throw new Error("no"); } });
+  await failed.open({ place: "dev", path: "/a" });
+  assert.equal(downloadButton(failed), undefined);
+  const unknown = mountFilePanel({ load: async () => reply("x") });
+  await unknown.open({ place: "dev", path: "/a" });
+  assert.equal(downloadButton(unknown), undefined, "not offered without knowing the machine");
+});
+
+test("Download asks first and then saves the file the panel shows", async () => {
+  const calls = [];
+  const gate = deferred();
+  const panel = mountFilePanel({
+    onHost: () => true,
+    load: async () => reply("x", { path: "/srv/p/real.rs" }),
+    checkDownload: (place, path) => { calls.push(["check", place, path]); return gate.promise; },
+    save: (place, path) => calls.push(["save", place, path]),
+  });
+  await panel.open({ place: "dev", path: "/srv/p/link.rs" });
+  const button = downloadButton(panel);
+  const clicked = button.fire("click");
+  assert.equal(button.disabled, true);
+  await button.fire("click");
+  assert.equal(calls.length, 1, "one request at a time");
+  gate.resolve();
+  await clicked;
+  assert.deepEqual(calls, [["check", "dev", "/srv/p/real.rs"], ["save", "dev", "/srv/p/real.rs"]]);
+  assert.equal(button.disabled, false);
+  assert.equal(downloadNote(panel).hidden, true);
+});
+
+test("a refused download shows the server's reason, saves nothing and keeps the file on screen", async () => {
+  let refuse = true;
+  const saved = [];
+  const panel = mountFilePanel({
+    onHost: () => true,
+    load: async () => reply("kept"),
+    checkDownload: async () => { if (refuse) throw new Error("This file is in a protected location and cannot be downloaded"); },
+    save: (...args) => saved.push(args),
+  });
+  await panel.open({ place: "dev", path: "/srv/p/a.rs" });
+  await downloadButton(panel).fire("click");
+  assert.equal(saved.length, 0);
+  assert.equal(downloadNote(panel).hidden, false);
+  assert.match(downloadNote(panel).textContent, /protected location/);
+  assert.deepEqual(codeLines(panel), ["kept"]);
+  refuse = false;
+  await downloadButton(panel).fire("click");
+  assert.equal(downloadNote(panel).hidden, true);
+  assert.equal(saved.length, 1);
+});
+
+test("a reason that arrives after another file was opened is not shown on it", async () => {
+  const gate = deferred();
+  const panel = mountFilePanel({ onHost: () => true, load: async (_place, path) => reply("x", { path }), checkDownload: () => gate.promise });
+  await panel.open({ place: "dev", path: "/a" });
+  const clicked = downloadButton(panel).fire("click");
+  await panel.open({ place: "dev", path: "/b" });
+  gate.reject(new Error("late reason"));
+  await clicked;
+  assert.equal(downloadButton(panel).disabled, false);
+  assert.ok(!panel.node.textContent.includes("late reason"));
+});

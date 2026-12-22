@@ -344,6 +344,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
             put(files_upload::chunk).layer(DefaultBodyLimit::max(FILE_CHUNK_BODY_LIMIT)),
         )
         .route("/admin/files/{id}/complete", post(files_upload::complete))
+        .route("/admin/places/{name}/file/download", get(files::download))
         .route("/admin/tags", get(tags::list))
         .route("/admin/tags/{kind}/{name}", put(tags::put))
         .route("/admin/projects", get(projects::list))
