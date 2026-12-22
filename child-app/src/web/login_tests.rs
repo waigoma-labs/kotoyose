@@ -22,8 +22,6 @@ async fn pure_rust_login_returns_cli_instructions_and_rejects_unknown_providers(
 #[cfg(unix)]
 #[tokio::test]
 async fn login_check_classifies_real_cli_exit_codes_and_missing_commands() {
-    use std::os::unix::fs::PermissionsExt;
-
     let home = tempfile::tempdir().unwrap();
     let cli = home.path().join("fake-codex");
     let mut settings = crate::state::Settings::default();
@@ -68,12 +66,10 @@ async fn login_check_classifies_real_cli_exit_codes_and_missing_commands() {
             &json!({"code":"authentication_failed"}),
         );
         if let Some(exit) = exit {
-            std::fs::write(
+            crate::test_script::write_script(
                 &cli,
                 format!("#!/bin/sh\n[ \"$*\" = 'login status' ] || exit 99\nexit {exit}\n"),
-            )
-            .unwrap();
-            std::fs::set_permissions(&cli, std::fs::Permissions::from_mode(0o700)).unwrap();
+            );
         }
         let response = call_api(
             &app,
@@ -140,7 +136,6 @@ async fn login_routes_require_the_session_token() {
 #[cfg(unix)]
 #[tokio::test]
 async fn local_login_filters_output_submits_code_verifies_status_and_cancels() {
-    use std::os::unix::fs::PermissionsExt;
     let home = tempfile::tempdir().unwrap();
     let cli = home.path().join("fake-claude");
     let mut settings = Settings::default();
@@ -170,8 +165,7 @@ esac
         marker.display(),
         marker.display()
     );
-    std::fs::write(&cli, script).unwrap();
-    std::fs::set_permissions(&cli, std::fs::Permissions::from_mode(0o700)).unwrap();
+    crate::test_script::write_script(&cli, script);
     let (access, state, app) = test_router(home.path().into());
     state.auth_failures.observe_turn(
         home.path(),
@@ -249,11 +243,10 @@ esac
     assert_eq!(submit().await.status(), StatusCode::UNPROCESSABLE_ENTITY);
     wait_for("state", json!("cancelled")).await;
 
-    std::fs::write(
+    crate::test_script::write_script(
         &cli,
         "#!/bin/sh\nprintf '%s\\n' 'https://example.invalid/private'\n",
-    )
-    .unwrap();
+    );
     assert_eq!(start().await["state"], "running");
     let failed = wait_for("state", json!("failed")).await;
     assert!(failed["message"].is_string());
@@ -264,8 +257,6 @@ esac
 #[cfg(unix)]
 #[tokio::test]
 async fn login_check_uses_provider_authentication_json_and_rejects_inconclusive_status() {
-    use std::os::unix::fs::PermissionsExt;
-
     let home = tempfile::tempdir().unwrap();
     let mut settings = crate::state::Settings::default();
     for (id, args) in [
@@ -274,12 +265,10 @@ async fn login_check_uses_provider_authentication_json_and_rejects_inconclusive_
         ("agy", "-p /usage --output-format json"),
     ] {
         let cli = home.path().join(id);
-        std::fs::write(
+        crate::test_script::write_script(
             &cli,
             format!("#!/bin/sh\n[ \"$*\" = '{args}' ] || exit 99\ncat \"$0.output\"\n"),
-        )
-        .unwrap();
-        std::fs::set_permissions(&cli, std::fs::Permissions::from_mode(0o700)).unwrap();
+        );
         settings.provider_installs.insert(
             id.into(),
             crate::state::ProviderInstallConfig {

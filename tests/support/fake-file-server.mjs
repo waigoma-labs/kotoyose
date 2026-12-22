@@ -1,8 +1,9 @@
 // `/admin/files` の偽サーバー: fetch の段で差し替えるので、api.js の送り方 (ヘッダー・生バイト) もそのまま通る。
 // 振る舞いは Host の受け取りに合わせる (offset 違いは 409 {received}、無い id は 404)。`fail` で次の応答を差し込む。
 // `machine` が `child:` なら完了のあと `delivering` になり、試験が `files.get(id)` の `state` / `sent` / `failure` で進める。
+// `adopt` は直接渡し (`file-adopt/1`) のできる Child: `direct: true` の行は中身を受けず、`complete` の `{size, sha256}` で進む。
 
-export function fakeFileServer({ chunkBytes = 4, machine = "host" } = {}) {
+export function fakeFileServer({ chunkBytes = 4, machine = "host", adopt = false } = {}) {
   const files = new Map();
   const calls = [];
   const failures = [];
@@ -32,8 +33,12 @@ export function fakeFileServer({ chunkBytes = 4, machine = "host" } = {}) {
       const body = JSON.parse(init.body);
       serial += 1;
       const next = `00000000-0000-4000-8000-${String(serial).padStart(12, "0")}`;
-      files.set(next, { ...body, received: 0, state: "receiving", chunks: [] });
-      return json(200, { id: next, name: body.name, chunk_bytes: chunkBytes, received: 0, machine });
+      const direct = body.direct === true && adopt && machine.startsWith("child:");
+      files.set(next, { ...body, direct, received: 0, state: "receiving", chunks: [] });
+      return json(200, {
+        id: next, name: body.name, chunk_bytes: chunkBytes, received: 0, machine,
+        ...(body.direct === undefined ? {} : { direct }),
+      });
     }
     const file = files.get(id);
     if (!file) return gone();
@@ -47,9 +52,15 @@ export function fakeFileServer({ chunkBytes = 4, machine = "host" } = {}) {
       return json(200, { id, name: file.name, size: file.size, state: file.state, received: file.received, delivery });
     }
     if (route === "deliver") {
+      if (file.direct) return json(409, { detail: "The Host does not have this file." });
       Object.assign(file, { state: "delivering", sent: 0, failure: null });
       return json(202, { state: "delivering" });
     }
+    if (route === "complete" && file.direct) {
+      Object.assign(file, { adopted: JSON.parse(init.body), state: "delivering" });
+      return json(200, { sha256: file.adopted.sha256, state: file.state });
+    }
+    if (route === "chunk" && file.direct) return json(409, { detail: "This file is placed by the desktop app." });
     if (route === "complete") {
       if (file.received !== file.size) return json(409, { detail: "The upload is not finished.", received: file.received });
       file.state = child ? "delivering" : "ready";

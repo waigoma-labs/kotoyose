@@ -11,8 +11,8 @@ import { createAgentsSync } from "./agents-sync.js";
 import { mountAgentsToggle } from "./agents-toggle.js";
 import { mountChangesPanel } from "./changes-panel.js";
 import { mountContextPanel } from "./context-panel.js";
+import { noteHasFiles } from "./file-attachments.js";
 import { mountFilePanel } from "./file-panel.js";
-import { isHostPlace } from "./file-panel-model.js";
 import { applyStoredFocusMode, setFocusMode, trackScrollbarWidth } from "./focus-mode.js";
 import { newestInteractionId, parseRoute, preferredModel } from "./helpers.js";
 import { mountSidePane } from "./side-pane.js";
@@ -88,7 +88,7 @@ export async function renderChat(main, { config, rest, query = null }) {
   const contextPanel = mountContextPanel();
   const statusBar = mountStatusBar();
   const changesPanel = mountChangesPanel();
-  const filePanel = mountFilePanel({ onHost: (place) => isHostPlace(chat.catalog.places, place) });
+  const filePanel = mountFilePanel();
   // The side pane needs the agents panel and is needed by it (its buttons), so refreshInsights reaches it through this.
   let sidePane = null;
   let agentsSync = null;
@@ -363,6 +363,7 @@ export async function renderChat(main, { config, rest, query = null }) {
         if (!chat.isAlive() || chat.conversationKey !== key || seq !== reloadSeq) return false;
       }
       const latest = chat.history.applyLatest(detail, { fresh: initial || fresh });
+      noteHasFiles(chat, key, detail?.has_files);
       const rawTurns = latest.turns;
       chat.handoff = detail?.handoff;
       chat.rewindContext = detail?.rewind_context ?? [];

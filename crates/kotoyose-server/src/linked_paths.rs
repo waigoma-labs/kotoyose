@@ -39,15 +39,9 @@ pub(crate) fn validate(path: &Path) -> Result<PathBuf, AppError> {
         );
         // CLI の skill 置き場は使えるまま、認証ファイルと認証用ディレクトリを拒否する。
         denied.extend(
-            [
-                ".netrc",
-                ".claude.json",
-                ".claude/.credentials.json",
-                ".codex/auth.json",
-                ".gemini",
-            ]
-            .iter()
-            .map(|p| home.join(p)),
+            kotoyose_runtime::isolation::CREDENTIAL_FILES
+                .iter()
+                .map(|p| home.join(p)),
         );
     }
     for name in ["KOTOYOSE_MASTER_KEY_FILE", "KOTOYOSE_SECRETS_PATH"] {
@@ -82,7 +76,7 @@ pub(crate) fn validate(path: &Path) -> Result<PathBuf, AppError> {
     denied.push(PathBuf::from("secrets.json"));
     let resolved = validate_against(path, &denied)?;
     if let Some(home) = std::env::var_os("HOME").map(PathBuf::from) {
-        for cli in [".claude", ".codex"] {
+        for cli in kotoyose_runtime::isolation::CLI_DIRECTORIES {
             let root = resolve(&home.join(cli)).map_err(|_| {
                 AppError::new(
                     StatusCode::UNPROCESSABLE_ENTITY,

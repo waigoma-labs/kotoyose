@@ -213,15 +213,12 @@ async fn a_symlink_pointing_outside_the_root_is_forbidden() {
 }
 
 #[tokio::test]
-async fn a_child_place_is_refused_with_a_plain_sentence() {
+async fn a_child_place_whose_child_is_offline_says_so() {
     let (_tmp, root, app) = fixture();
     std::fs::write(root.join("a"), "x").unwrap();
     let response = download(&app, "remote", &root.join("a")).await;
-    assert_eq!(response.status(), StatusCode::CONFLICT);
-    assert_eq!(
-        detail_of(response).await,
-        "Download is not available yet for files on Child 'win'"
-    );
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(detail_of(response).await, "Child 'win' is offline");
 }
 
 #[tokio::test]

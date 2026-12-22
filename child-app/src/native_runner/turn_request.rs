@@ -468,7 +468,7 @@ pub(super) fn resolve_turn_with(
             approvals: None,
             isolated: false,
             read_only_mounts: Vec::new(),
-            // Child はまだファイルを受け取らない。
+            // 受け取りファイルは、呼び出し側が借りてから入れる。
             file_dirs: Default::default(),
             rate_limits: None,
             claude_tools: None,

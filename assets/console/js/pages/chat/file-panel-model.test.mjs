@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   FILE_STATUS, NO_PLACE_TEXT, applyFailed, applyLoaded, beginOpen, fileName, initialFileState, splitLines, targetLine,
-  truncatedNote, viewKind, clipLine, resolveFilePlace, MAX_LINE_CHARS, beginDownload, canDownload, endDownload, isHostPlace,
+  truncatedNote, viewKind, clipLine, resolveFilePlace, MAX_LINE_CHARS, beginDownload, canDownload, endDownload,
 } from "./file-panel-model.js";
 
 const open = (state, path, line = null) => beginOpen(state, { place: "dev", path, line });
@@ -116,22 +116,11 @@ test("only a Markdown file has a preview, and it opens rendered unless a line wa
   assert.equal(initialMode("/r/a.rs", null), FILE_MODE.CODE);
 });
 
-test("only a known place on the Host can be downloaded from", () => {
-  const places = [{ name: "dev", on: "host" }, { name: "old" }, { name: "win", on: "child:win" }];
-  assert.equal(isHostPlace(places, "dev"), true);
-  assert.equal(isHostPlace(places, "old"), true, "a place without a machine is on the Host");
-  assert.equal(isHostPlace(places, "win"), false);
-  assert.equal(isHostPlace(places, "gone"), false);
-  assert.equal(isHostPlace(undefined, "dev"), false);
-});
-
-test("download is offered for a file that was read, binary or not, on the Host only", () => {
+test("download is offered for a file that was read, binary or not", () => {
   const loading = open(initialFileState(), "/a.bin");
-  assert.equal(canDownload(loading, true), false);
-  const loaded = applyLoaded(loading, 1, { binary: true });
-  assert.equal(canDownload(loaded, true), true);
-  assert.equal(canDownload(loaded, false), false);
-  assert.equal(canDownload(applyFailed(loading, 1, "no"), true), false);
+  assert.equal(canDownload(loading), false);
+  assert.equal(canDownload(applyLoaded(loading, 1, { binary: true })), true);
+  assert.equal(canDownload(applyFailed(loading, 1, "no")), false);
 });
 
 test("a download's outcome belongs to the file it was asked for", () => {

@@ -608,6 +608,8 @@ pub enum FolderErrorReason {
     NotFound,
     Invalid,
     Disabled,
+    /// 資格情報・Kotoyose の状態などの場所 (`file_read`)。この値を知らない Host は理由なしとして扱う。
+    Protected,
 }
 
 /// `folder_list_error` / `folder_create_error` の payload。`reason` は新しい Child だけが付ける。

@@ -15,7 +15,7 @@ use kotoyose_domain::TurnEvent;
 use kotoyose_domain::{ConfigV2, Connection, Driver, FileRefusal, Placement, files_allowed};
 use kotoyose_protocol::{
     ChatCompletionRequest, ChatMessage, ContentPart, MessageContent,
-    file_transfer::{self, TurnFiles},
+    file_transfer::{self, ATTACHED_FILE_GONE, TurnFiles},
 };
 use kotoyose_runtime::{FileDirs, TurnStream};
 use kotoyose_storage::{FileRecord, FileState, HOST_MACHINE};
@@ -83,7 +83,7 @@ impl FileProblem {
             }
             Self::ChildOutdated => "Update the Child app to use attached files.",
             Self::ChildHistory(FileRefusal::ConsentNeeded) => {
-                "This conversation has files on this Child. Allow folder sharing for this model, or choose a model that does not train on data."
+                "This conversation has files on this Child. Allow sharing the attached files with this model, or choose a model that does not train on data."
             }
             Self::ChildHistory(_) => {
                 "This conversation has files on this Child, so this model cannot continue it. Choose a model that does not train on data."
@@ -602,10 +602,6 @@ pub(crate) async fn shown_on_child(
     Ok((turn, Some(link.identity)))
 }
 
-/// Child が、付けたファイルを失くしていたときの文 (child-app の `file_receive.rs` と同じ文)。要求の形には
-/// 理由の語が無いので、文で見分ける。
-const CHILD_LOST_FILE: &str = "An attached file is no longer on this computer. Attach it again.";
-
 /// 付けたファイルが Child に無くて始まらなかった turn は、利用者に付け直しを案内する。どれが無いかは
 /// 分からないので、付けた行をすべて失くした扱いにする。
 pub(crate) fn watch_lost(
@@ -629,7 +625,7 @@ pub(crate) fn watch_lost(
             else {
                 return event;
             };
-            if message != CHILD_LOST_FILE {
+            if message != ATTACHED_FILE_GONE {
                 return TurnEvent::Error {
                     code,
                     message,

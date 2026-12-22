@@ -4,6 +4,7 @@ mod collect;
 mod commands;
 pub(crate) mod declarations;
 mod events;
+mod file_chunk;
 pub(crate) mod file_receive;
 mod files;
 mod folders;
@@ -12,6 +13,7 @@ mod instructions;
 pub(crate) mod login;
 mod model_list;
 pub(crate) mod official;
+mod protected;
 mod skill_cache;
 mod status_probe;
 mod turn_request;
@@ -74,6 +76,7 @@ pub(crate) fn features(platform: &str, app_update: bool) -> Vec<&'static str> {
         kotoyose_protocol::TURN_LARGE_FEATURE,
         kotoyose_protocol::FOLDERS_FEATURE,
         kotoyose_protocol::FILES_FEATURE,
+        kotoyose_protocol::file_transfer::DOWNLOAD_FEATURE,
         kotoyose_protocol::WORKTREE_FEATURE,
         kotoyose_protocol::HOME_FOLDERS_FEATURE,
         kotoyose_protocol::handoff::FEATURE,
@@ -149,7 +152,7 @@ pub(crate) async fn serve(
                     }
                     continue;
                 }
-                if matches!(kind, "cancel" | "turn_cancel" | "release" | "status_cancel" | "session_collect_cancel" | "login_cancel" | "quota_cancel" | "folder_list_cancel" | kotoyose_protocol::home_folder_kinds::LIST_CANCEL | "folder_create_cancel" | kotoyose_protocol::file_kinds::READ_CANCEL | kotoyose_protocol::file_transfer::PUT_CANCEL | kotoyose_protocol::file_transfer::REMOVE_CANCEL | "skill_have_cancel" | "skill_put_cancel" | kotoyose_protocol::model_list_kinds::LIST_CANCEL | kotoyose_protocol::command::CANCEL) {
+                if matches!(kind, "cancel" | "turn_cancel" | "release" | "status_cancel" | "session_collect_cancel" | "login_cancel" | "quota_cancel" | "folder_list_cancel" | kotoyose_protocol::home_folder_kinds::LIST_CANCEL | "folder_create_cancel" | kotoyose_protocol::file_kinds::READ_CANCEL | kotoyose_protocol::file_transfer::CHUNK_CANCEL | kotoyose_protocol::file_transfer::PUT_CANCEL | kotoyose_protocol::file_transfer::REMOVE_CANCEL | kotoyose_protocol::file_adopt::EXPECT_CANCEL | kotoyose_protocol::file_adopt::ADOPT_CANCEL | "skill_have_cancel" | "skill_put_cancel" | kotoyose_protocol::model_list_kinds::LIST_CANCEL | kotoyose_protocol::command::CANCEL) {
                     if let Some(stop) = cancel.remove(&id) { let _ = stop.send(()); }
                     continue;
                 }
@@ -307,6 +310,9 @@ async fn execute(
                 request.conversation_key = format!("{fingerprint}:stream:{id}");
                 runtime.sessions.remove(&request.conversation_key);
             }
+            // 受け取ったファイルは turn の間だけ借りる。`attached` を持つ間は、掃除と削除が消さない。
+            let mut attached = file_receive::attach_to_turn(file_store, &payload).await?;
+            request.file_dirs = attached.dirs.clone();
             request.approvals = Some(Arc::new(turn_approvals(
                 registry,
                 format!("{fingerprint}:{id}"),
@@ -346,6 +352,7 @@ async fn execute(
                         &mut String::new(),
                     )?;
                     auth_failures.observe_turn(home, provider, kind, &body);
+                    drop(std::mem::take(&mut attached));
                     return emit(sender, events::bounded_frame(id, kind, body)?).await;
                 }
                 Err(error) => return Err(error.into()),
@@ -367,6 +374,10 @@ async fn execute(
                 terminal = matches!(kind, "result" | "error" | "done");
                 auth_failures.observe_turn(home, provider, kind, &body);
                 let frame = events::bounded_frame(id, kind, body)?;
+                // 終わりを受け取った Host は、すぐにファイルを消すことがある。
+                if terminal {
+                    drop(std::mem::take(&mut attached));
+                }
                 emit(sender, frame).await?;
                 if terminal {
                     break;
@@ -422,11 +433,24 @@ async fn execute(
         Some(Operation::ModelList) => {
             model_list::run(sender, id, home, fingerprint, &policy, &payload).await
         }
-        Some(Operation::FileRead) => files::run(sender, id, &policy, &payload).await,
+        Some(Operation::FileRead) => {
+            let protected = protected::Protected::new(home, file_store.directory());
+            files::run(sender, id, &policy, protected, &payload).await
+        }
+        Some(Operation::FileChunk) => {
+            let protected = protected::Protected::new(home, file_store.directory());
+            file_chunk::run(sender, id, &policy, protected, &payload).await
+        }
         Some(Operation::FilePut) => {
             file_receive::put(sender, id, file_store, &policy, payload).await
         }
         Some(Operation::FileRemove) => file_receive::remove(sender, id, file_store, payload).await,
+        Some(Operation::FileExpect) => {
+            file_receive::expect(sender, id, file_store, &policy, payload).await
+        }
+        Some(Operation::FileAdopt) => {
+            file_receive::adopt(sender, id, file_store, &policy, payload).await
+        }
         Some(Operation::Command) => commands::run(sender, id, &policy, &payload).await,
         Some(op @ (Operation::FolderList | Operation::FolderCreate)) => {
             folders::run(sender, id, &policy, op, &payload).await
