@@ -1,4 +1,4 @@
-# Kotoyose v2.5.9 利用ガイド
+# Kotoyose v2.6.0 利用ガイド
 
 ## v2.2 の新しい画面と設定の地図
 
@@ -12,6 +12,9 @@
 | 会話をプロジェクトとタグで整理する | Chat のサイドバー | [プロジェクトとサイドバー](#プロジェクトとサイドバー) |
 | 取り込み元から prompt・skill・MCP を同期する | Console の Library、Sources | [Sources](#sources-取り込み元) |
 | 親のエージェントから子のエージェントへ仕事を任せる | toolset の `delegates` / `team`、`kotoyose` MCP | [委譲](#委譲-v22) |
+| 実行中の turn に追加の指示を送る、送った文を後でまとめて送る | Chat の入力欄 | [途中指示 (steer)](#実行中の途中指示-steer-v26)、[キュー](#実行中の追加メッセージ-キュー-v26) |
+| 会話のタイトルを自動で付ける | Settings › General の `Conversation titles` | [タイトルの自動生成](#会話のタイトルの自動生成-v26) |
+| Child を入れたらすぐ使う、Host の MCP を Child で使う | Settings › General の `Child connections`、Child の設定画面 | [接続の自動作成](#接続の自動作成)、[Host の MCP](#host-の-mcp-を-child-の-turn-で使う-child-アプリの更新が必要) |
 | ブラウザを閉じても turn を続け、後から付け直す | Chat (自動) | [デタッチ実行と Stop](#デタッチ実行と-stop-の動作) |
 | 互換 API (プロキシ・ゲートウェイ) に向ける | `connections` の `auth.base_url` | [互換 API に向ける](#互換-api-に向ける-base_url) |
 | 2.1 へ戻す | | [ロールバック](#21-へ戻すとき-ロールバック) |
@@ -45,11 +48,11 @@ Linux で隔離実行 (`place: isolated`) を使う場合は `bwrap` が必要�
 PostgreSQL は任意です。未設定の場合、Host はインメモリで動作します。
 
 公開リポジトリの GitHub Releases から `kotoyose-<版>-linux-x64.tar.gz` と対応する `.sha256` を同じディレクトリにダウンロードします。
-以下の `2.5.9` は、ダウンロードした版に置き換えてください。
+以下の `2.6.0` は、ダウンロードした版に置き換えてください。
 SHA-256 の照合に成功すると展開に進みます。
 
 ```sh
-version=2.5.9
+version=2.6.0
 archive="kotoyose-${version}-linux-x64.tar.gz"
 sha256sum -c "${archive}.sha256" && tar -xzf "$archive" && cd "kotoyose-${version}"
 ```
@@ -548,7 +551,7 @@ Console Chat は `POST /admin/chat/completions` に `X-Kotoyose-Detach: 1` を�
 
 ### 実行中の追加メッセージ (キュー, v2.6)
 
-実行中の会話で入力欄に文字があると、送信ボタンが `Queue` に変わります。**Enter** でも積めます。入力欄が空のときは、今までどおり `Stop` です。
+実行中の会話で入力欄に文字があると、送信ボタンが `Queue` に変わります。**Enter** でも積めます。入力欄が空のときは、今までどおり `Stop` です。対応する driver では、送った文はまず実行中の turn へ直接渡し (「実行中の途中指示 (steer, v2.6)」)、渡せないときにこのキューへ積みます。ボタンは 1 つのままです。
 
 - **一覧と編集**: 積んだ文は入力欄の上に並びます。各行で **Edit** して書き換え、**Delete** で消せます。一覧は会話ごとに Host に保存されるので、別の端末で開いても同じものが見えます。
 - **まとめて送る**: turn が正常に終わると、溜まった分を 1 つの user メッセージにして自動で送ります。
@@ -559,6 +562,24 @@ Console Chat は `POST /admin/chat/completions` に `X-Kotoyose-Detach: 1` を�
   - **Send now** で溜まった分を今すぐまとめて送ります。**Discard all** で全部消します。通常の送信はキューに触れません。
 - **上限**: 1 会話に 20 件まで、本文・添付・画像の合計は会話全体で 8 MiB まで、画像は会話全体で 20 枚までです。超えると追加を断ります。
 - **既知の限界**: 溜まった文は送る前にキューから取り出します。取り出した直後に Host が落ちると、その文は失われます。
+
+### 実行中の途中指示 (steer, v2.6)
+
+実行中の会話で文を送ると、Console はまず、動いている turn に文を直接渡します。turn は止まらず、次の区切り (道具の実行のあとなど) で agent が読みます。送信ボタンと **Enter** はキューと同じ 1 つで、どちらで扱ったかは画面に出ます。
+
+- **対応する driver**: Claude と Codex です。Claude は入力の stream を開いたまま `priority: "next"` で渡します (動作を確かめた CLI は 2.1.353 です。受け付けた印を返さない CLI では、渡ったか分からない扱いになります。下の「渡ったか確認できなかったとき」を見てください)。Codex は app-server の `turn/steer` で渡します。Cursor・Grok・Antigravity (ACP)、OpenAI 互換 (`openai` driver)、Child で動く turn、委譲した子の turn は途中では受けられないので、キューに積みます。設定は要りません。
+- **渡ったときの表示**: 入力欄の上の「Queued」と同じ場所に `Steered: "<送った文の先頭>" — applies after the current step` と出ます。しばらくすると消えます。3 秒たっても受け付けた印を確認できないときは `Steered (awaiting confirmation): "<先頭>"` と出ます。実際に agent に渡ると、その turn の中に `You (mid-turn):` の行として文が並びます。
+- **届く時期**: Claude は、承認や質問の返事を待っている間にも書けますが、agent が読むのは承認と今の道具のあとです。
+- **キューに回る場合**: 次のときは、同じ送信でキューに積みます。画面には Queued の一覧として出ます。
+  - 画像・ファイルの添付があるとき。
+  - 本文が 64 KiB を超えるとき、または `/` で始まるとき (スラッシュコマンドと取られうるため)。
+  - その会話のキューにすでに溜まっている文があるとき (順番を入れ替えないため)。
+  - Codex が承認を待っているとき、turn が始まった直後、review や compact の turn のとき。
+  - 送る直前に turn が終わっていたときは、通常の送信になります。
+- **渡ったか確認できなかったとき**: 書き込んだ後に、渡ったかどうかが分からないまま turn が終わることがあります (Codex は `turn/steer` を送った後で返事の前に終わった場合、Claude は書いたのに受け付けた印が来なかった場合)。実際には渡っているかもしれないので、二重に実行しないよう、その文はキューに積むと同時に保留にし、自動では送りません。帯に `Queued messages are on hold (a mid-turn message may not have reached the agent)` と出るので、**Send now** で送るか **Discard all** で消します。
+- **渡せなかったとき**: 渡せなかったと分かった文は、1 回だけキューへ戻します。この戻しは、1 会話 20 件・合計 8 MiB のキューの上限を超えても行います (本文は 64 KiB 以下で画像も無いため)。その後に turn が失敗・停止・承認の拒否で終わったときは、キューの保留に従い、自動では送りません。戻せなかったときは、turn が動いていれば文の先頭 200 字を添えた警告を出します。
+- **記録**: 渡った文は `user_steer` として turn のイベントに残り、秘密の値は伏せます。保存済みの会話の prompt・response と、Carry で引き継ぐ履歴には入りません。
+- **API**: `POST /admin/chat/turns/{turn_id}/steer` です。応答の `handled` が `steered` か `queued` かで扱いが分かります。同じ turn への同じ `request_id` は 2 度送りません。詳しくは `docs/CHAT_DESIGN.md` の「途中指示の API」を見てください。
 
 ### ターン実行時間の上限 (`turn_timeout_seconds`)
 
@@ -1040,7 +1061,7 @@ Child の設定画面の Providers から Claude、Codex、Grok、Cursor、Antig
 Windows では Antigravity のログインを疑似コンソール (ConPTY) で実行します。
 画面でログインに失敗した場合や、CLI が画面からのログインに対応しない場合は、端末で実行するコマンドを表示します。
 
-`kotoyose-child-app` v2.5.9 は Pure Rust の子機です。
+`kotoyose-child-app` v2.6.0 は Pure Rust の子機です。
 Windows インストーラーは 14 MB で、Python の同梱はありません。
 Host に `KOTOYOSE_CHILD_PORT=8443` を設定すると、`:8443` の mTLS WebSocket リスナーが有効になります。
 必要に応じて `KOTOYOSE_CHILD_BIND` で bind 先を制限します。
