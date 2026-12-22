@@ -15,6 +15,7 @@ use crate::{
     frame::{Frame, MAX_STREAM, Operation, write_timeout},
     link::{self, Socket},
     local_log::{self, Event as LogEvent},
+    native_runner::file_receive::{FileStore, TransferId},
     outbox::Outbox,
     runner::{self, Event, Phase, Runner},
     update,
@@ -39,6 +40,8 @@ struct Work {
     lost_output: u64,
     partial: String,
     partial_full: bool,
+    /// 受け取り中の添付ファイルの id。この stream が取り消し・失敗になったら、受け取りもやめる。
+    upload: Option<String>,
 }
 
 impl Work {
@@ -50,6 +53,7 @@ impl Work {
             lost_output: 0,
             partial: String::new(),
             partial_full: false,
+            upload: None,
         }
     }
 
@@ -72,6 +76,7 @@ impl Work {
 }
 
 struct Mux<'a> {
+    files: std::sync::Arc<FileStore>,
     auth_failures: std::sync::Arc<crate::native_runner::auth_failures::AuthFailures>,
     home: &'a Path,
     host_fingerprint: &'a str,
@@ -98,6 +103,7 @@ impl<'a> Mux<'a> {
         let host = Outbox::default();
         host.enable_data(true);
         Self {
+            files: Default::default(),
             home,
             host_fingerprint: "",
             auth_failures: Default::default(),
@@ -158,39 +164,36 @@ impl<'a> Mux<'a> {
             if self.work.contains_key(&id) {
                 return Ok(());
             }
-            if self.draining_update {
-                return self.host_priority(operation.error(
-                    id,
-                    "child app update is waiting for work to finish",
-                    "",
-                ));
-            }
-            if self.saving_policy || self.applying_policy {
-                return self.host_priority(operation.error(
-                    id,
-                    "child policy is being applied",
-                    "",
-                ));
-            }
-            if self.refreshing_components {
-                return self.host_priority(operation.error(
-                    id,
-                    "child providers are being refreshed",
-                    "",
-                ));
-            }
-            if operation == Operation::Command && self.running_commands() >= COMMAND_LIMIT {
-                return self.host_priority(operation.error(
-                    id,
-                    &format!("This Child already runs {COMMAND_LIMIT} background commands"),
-                    "",
-                ));
-            }
-            if self.work.len() == WORK_LIMIT || !self.pipe.push(frame) {
-                return self.host_priority(operation.error(id, "child queue is full", ""));
+            let upload = (operation == Operation::FilePut)
+                .then(|| frame.payload_as::<TransferId>().ok())
+                .flatten()
+                .map(|transfer| transfer.id);
+            let refusal = if self.draining_update {
+                Some("child app update is waiting for work to finish".to_owned())
+            } else if self.saving_policy || self.applying_policy {
+                Some("child policy is being applied".to_owned())
+            } else if self.refreshing_components {
+                Some("child providers are being refreshed".to_owned())
+            } else if operation == Operation::Command && self.running_commands() >= COMMAND_LIMIT {
+                Some(format!(
+                    "This Child already runs {COMMAND_LIMIT} background commands"
+                ))
+            } else if self.work.len() == WORK_LIMIT || !self.pipe.push(frame) {
+                Some("child queue is full".to_owned())
+            } else {
+                None
+            };
+            if let Some(message) = refusal {
+                // 受け付けなかった chunk の受け取りは続けられない。
+                if let Some(upload) = &upload {
+                    self.files.abort(upload);
+                }
+                return self.host_priority(operation.error(id, &message, ""));
             }
             self.idle_at = None;
-            self.work.insert(id, Work::new(operation));
+            let mut work = Work::new(operation);
+            work.upload = upload;
+            self.work.insert(id, work);
         } else if matches!(
             kind,
             "cancel"
@@ -203,6 +206,8 @@ impl<'a> Mux<'a> {
                 | kotoyose_protocol::home_folder_kinds::LIST_CANCEL
                 | "folder_create_cancel"
                 | kotoyose_protocol::file_kinds::READ_CANCEL
+                | kotoyose_protocol::file_transfer::PUT_CANCEL
+                | kotoyose_protocol::file_transfer::REMOVE_CANCEL
                 | "skill_have_cancel"
                 | "skill_put_cancel"
                 | kotoyose_protocol::model_list_kinds::LIST_CANCEL
@@ -306,6 +311,9 @@ impl<'a> Mux<'a> {
         self.host.discard(id);
         let pending = self.pipe.discard(id);
         let work = self.work.get_mut(&id).expect("active stream");
+        if let Some(upload) = work.upload.take() {
+            self.files.abort(&upload);
+        }
         let release = frame.as_ref().is_some_and(|f| f.envelope.kind == "release");
         if pending {
             self.done(id);
@@ -455,6 +463,9 @@ impl<'a> Mux<'a> {
         if !stopping {
             for (id, work) in std::mem::take(&mut self.work) {
                 self.pipe.discard(id);
+                if let Some(upload) = &work.upload {
+                    self.files.abort(upload);
+                }
                 if !work.terminal && work.cancel_by.is_none() {
                     // Previously queued output from this stream stays ahead of its terminal.
                     let error = work
@@ -554,12 +565,22 @@ impl<'a> Mux<'a> {
                 self.monitor,
                 self.host_fingerprint,
                 self.auth_failures.clone(),
+                self.files.clone(),
             ) {
                 Ok(runner) => self.runner = Some(runner),
                 Err(error) => self.failed(&error)?,
             }
         }
         Ok(())
+    }
+}
+
+/// 落とすと、受け取り中の添付ファイルをやめる。
+struct CloseTransfers(std::sync::Arc<FileStore>);
+
+impl Drop for CloseTransfers {
+    fn drop(&mut self) {
+        self.0.close_session();
     }
 }
 
@@ -598,7 +619,10 @@ pub(crate) async fn run(
     mux.host_fingerprint = &fingerprint;
     if let Some(control) = control {
         mux.auth_failures = control.auth_failures.clone();
+        mux.files = control.files.clone();
     }
+    // 接続が終わったら (この future が途中で捨てられても) 受け取り中の添付ファイルをやめる。再開はしない。
+    let _transfers = CloseTransfers(mux.files.clone());
     mux.delegation = delegation.as_ref().map(|relay| relay.link.clone());
     mux.monitor = control.is_some();
     let mut changes = control.map(Control::changes);
@@ -929,6 +953,73 @@ mod tests {
             (1, "login_error")
         );
         assert_eq!(mux.host.next().await.envelope.kind, "quota_result");
+    }
+
+    /// 1 つ目の chunk を受け取った状態の Mux を作る。
+    fn receiving(root: &Path) -> (Mux<'static>, serde_json::Value) {
+        use crate::native_runner::file_receive::{FileStore, Limits};
+        let mut mux = Mux::new(Path::new("."), Duration::ZERO);
+        mux.files = std::sync::Arc::new(FileStore::new(Some(root.to_owned()), Limits::default()));
+        let next = json!({
+            "id":"11111111-1111-4111-8111-111111111111", "name":"a.bin", "size":6,
+            "sha256":"0".repeat(64), "offset":3, "data":"ZGVm", "last":true,
+        });
+        let mut first = next.clone();
+        first["offset"] = json!(0);
+        first["last"] = json!(false);
+        mux.files
+            .put(&serde_json::from_value(first).unwrap(), &Default::default())
+            .unwrap();
+        assert!(part(root).exists());
+        (mux, next)
+    }
+
+    fn part(root: &Path) -> std::path::PathBuf {
+        root.join("11111111-1111-4111-8111-111111111111.part")
+    }
+
+    #[tokio::test]
+    async fn a_file_chunk_that_is_cancelled_refused_or_lost_ends_its_transfer() {
+        let temp = tempfile::tempdir().unwrap();
+        for case in [
+            "queued",
+            "dispatched",
+            "refused",
+            "runner failure",
+            "session end",
+        ] {
+            let root = temp.path().join(case);
+            let (mut mux, next) = receiving(&root);
+            let put = Frame::new(1, "file_put", next);
+            let cancel = Frame::new(1, "file_put_cancel", json!({}));
+            match case {
+                "queued" => {
+                    mux.host_frame(put).unwrap();
+                    mux.host_frame(cancel).unwrap();
+                    assert!(mux.work.is_empty());
+                }
+                "dispatched" => {
+                    mux.pipe.enable_data(true);
+                    mux.host_frame(put).unwrap();
+                    assert_eq!(mux.pipe.next().await.envelope.kind, "file_put");
+                    mux.host_frame(cancel).unwrap();
+                    assert_eq!(mux.pipe.next().await.envelope.kind, "file_put_cancel");
+                }
+                "refused" => {
+                    mux.draining_update = true;
+                    mux.host_frame(put).unwrap();
+                    let error = mux.host.next().await;
+                    assert_eq!(error.envelope.kind, "file_put_error");
+                    assert_eq!(error.payload().unwrap()["reason"], "unavailable");
+                }
+                "runner failure" => {
+                    mux.host_frame(put).unwrap();
+                    mux.failed(&anyhow::anyhow!("boom")).unwrap();
+                }
+                _ => drop(CloseTransfers(mux.files.clone())),
+            }
+            assert!(!part(&root).exists(), "{case}");
+        }
     }
 
     fn command_start(id: u32) -> Frame {
