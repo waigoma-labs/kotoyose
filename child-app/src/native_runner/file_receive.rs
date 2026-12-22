@@ -5,6 +5,7 @@
 //!   .kotoyose-child-inbox      Child が作った置き場の目印
 //!   <file-id>.part             受け取り中 (0600)。受け取っているプロセスがロックを持つ
 //!   <file-id>/<name>           受け取り終えたもの
+//!   <file-id>.expect/incoming  直接渡しの受け口。同じ利用者のアプリが書く ([`direct`])
 //!   <file-id>.trash            消している途中のもの
 //! ```
 //!
@@ -28,6 +29,7 @@ use std::{
 use anyhow::{Context, Result, ensure};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use kotoyose_domain::safe_file_name;
+use kotoyose_protocol::file_adopt as wire_adopt;
 use kotoyose_protocol::file_transfer::{
     self as wire, Failure, FailureReason, PutRequest, PutResult, RemoveRequest, RemoveResult,
     TurnFiles,
@@ -39,6 +41,10 @@ use tokio::{sync::mpsc, task::JoinSet};
 
 use super::emit;
 use crate::{frame::Frame, runner::Event, state::Policy};
+
+#[path = "file_adopt.rs"]
+mod direct;
+pub(in crate::native_runner) use direct::{adopt, expect};
 
 const MARKER: &str = ".kotoyose-child-inbox";
 const PART_SUFFIX: &str = ".part";
@@ -61,6 +67,8 @@ pub(crate) struct Limits {
     pub(crate) max_scanned: usize,
     /// 合計を数えるときに下りる階層の上限。
     pub(crate) max_depth: usize,
+    /// 直接渡しの受け口が、これより長く変わらなければ消す。
+    pub(crate) expect_idle: Duration,
 }
 
 impl Default for Limits {
@@ -74,6 +82,7 @@ impl Default for Limits {
             reap: Duration::from_secs(30),
             max_scanned: 100_000,
             max_depth: 64,
+            expect_idle: Duration::from_secs(600),
         }
     }
 }
@@ -119,6 +128,8 @@ pub(crate) struct FileStore {
 struct State {
     /// 受け取り中のファイル。chunk の合間も残る (runner が止まっても失わないように、ここで持つ)。
     slots: HashMap<String, Slot>,
+    /// 直接渡しの予約。`slots` と同じ上限で数え、接続が切れても残る (受け口は接続をまたいで使う)。
+    expects: HashMap<String, direct::Expected>,
     /// turn が使っている id。
     leases: HashMap<String, usize>,
     /// Host がやめた受け取りを探す task が回っている。
@@ -598,6 +609,16 @@ fn used_bytes(root: &Path, receiving: &[String], limits: &Limits) -> Option<u64>
                 continue;
             }
             if meta.is_dir() {
+                // 直接渡しの受け口は、呼ぶ側が予約の大きさで数える。
+                let expected = depth == 0
+                    && path
+                        .file_name()
+                        .and_then(|name| name.to_str())
+                        .and_then(|name| name.strip_suffix(wire_adopt::EXPECT_SUFFIX))
+                        .is_some_and(|id| receiving.iter().any(|active| active == id));
+                if expected {
+                    continue;
+                }
                 if depth >= limits.max_depth {
                     return None;
                 }
@@ -664,6 +685,26 @@ fn publish(root: &Path, id: &str, transfer: &mut Transfer) -> Result<PathBuf, Fa
     Ok(target)
 }
 
+/// 新しい `.part` を作ってロックする。前の受け取りの残りは消す。
+fn new_part(root: &Path, id: &str) -> Result<Part, Failure> {
+    let path = root.join(format!("{id}{PART_SUFFIX}"));
+    let busy = || failure(FailureReason::Busy, "This file is already being received.");
+    if !remove_stale_part(&path).map_err(storage)? {
+        return Err(busy());
+    }
+    let file = no_follow(OpenOptions::new().write(true).create_new(true))
+        .open(&path)
+        .map_err(storage)?;
+    let locked = file.try_lock();
+    let part = Part {
+        path,
+        file,
+        keep: false,
+    };
+    locked.map_err(|_| busy())?;
+    Ok(part)
+}
+
 impl FileStore {
     /// 受け取り場。置き場を決められない環境では None。
     pub(super) fn directory(&self) -> Option<&Path> {
@@ -710,7 +751,7 @@ impl FileStore {
     fn watch_idle(self: &Arc<Self>) {
         {
             let mut state = self.lock();
-            if state.watching || state.slots.is_empty() {
+            if state.watching || (state.slots.is_empty() && state.expects.is_empty()) {
                 return;
             }
             state.watching = true;
@@ -720,14 +761,17 @@ impl FileStore {
             loop {
                 tokio::time::sleep(store.limits.reap).await;
                 let reaping = store.clone();
-                if tokio::task::spawn_blocking(move || reaping.drop_idle())
-                    .await
-                    .is_err()
+                if tokio::task::spawn_blocking(move || {
+                    reaping.drop_idle();
+                    reaping.reap_waiting();
+                })
+                .await
+                .is_err()
                 {
                     tracing::warn!("cleaning up abandoned files failed");
                 }
                 let mut state = store.lock();
-                if state.slots.is_empty() {
+                if state.slots.is_empty() && state.expects.is_empty() {
                     state.watching = false;
                     break;
                 }
@@ -844,12 +888,42 @@ impl FileStore {
                 "This file was already received.",
             ));
         }
+        if self.lock().expects.contains_key(id) {
+            return Err(failure(
+                FailureReason::Exists,
+                "This file is already waiting to be received.",
+            ));
+        }
+        self.admit(&root, request.size)?;
+        Ok(Transfer {
+            part: new_part(&root, id)?,
+            name: request.name.clone(),
+            sha256: request.sha256.clone(),
+            size: request.size,
+            received: 0,
+            hash: ring::digest::Context::new(&ring::digest::SHA256),
+        })
+    }
+
+    /// `size` のファイルをもう 1 つ受け取れるか (同時数と合計)。`disk` を持って呼ぶ。
+    fn admit(&self, root: &Path, size: u64) -> Result<(), Failure> {
         self.drop_idle();
+        self.reap_expects(root, SystemTime::now());
         let (active, reserved): (Vec<_>, u64) = {
             let state = self.lock();
             (
-                state.slots.keys().cloned().collect(),
-                state.slots.values().map(|slot| slot.size).sum(),
+                state
+                    .slots
+                    .keys()
+                    .chain(state.expects.keys())
+                    .cloned()
+                    .collect(),
+                state
+                    .slots
+                    .values()
+                    .map(|slot| slot.size)
+                    .chain(state.expects.values().map(|expected| expected.size))
+                    .sum(),
             )
         };
         if active.len() >= self.limits.max_transfers {
@@ -858,42 +932,19 @@ impl FileStore {
                 "This computer is already receiving as many files as it can.",
             ));
         }
-        let used = used_bytes(&root, &active, &self.limits).ok_or_else(|| {
+        let used = used_bytes(root, &active, &self.limits).ok_or_else(|| {
             failure(
                 FailureReason::Storage,
                 "The folder for received files on this computer could not be measured.",
             )
         })?;
-        let used = used.saturating_add(reserved).saturating_add(request.size);
-        if used > self.limits.max_total {
+        if used.saturating_add(reserved).saturating_add(size) > self.limits.max_total {
             return Err(failure(
                 FailureReason::Quota,
                 "The folder for received files on this computer is full.",
             ));
         }
-        let path = root.join(format!("{id}{PART_SUFFIX}"));
-        let busy = || failure(FailureReason::Busy, "This file is already being received.");
-        if !remove_stale_part(&path).map_err(storage)? {
-            return Err(busy());
-        }
-        let file = no_follow(OpenOptions::new().write(true).create_new(true))
-            .open(&path)
-            .map_err(storage)?;
-        let locked = file.try_lock();
-        let part = Part {
-            path,
-            file,
-            keep: false,
-        };
-        locked.map_err(|_| busy())?;
-        Ok(Transfer {
-            part,
-            name: request.name.clone(),
-            sha256: request.sha256.clone(),
-            size: request.size,
-            received: 0,
-            hash: ring::digest::Context::new(&ring::digest::SHA256),
-        })
+        Ok(())
     }
 
     /// 書き終えた chunk の受け取りを戻す。取り消されていたら捨てる。
@@ -1023,7 +1074,9 @@ impl FileStore {
                 format!("Could not delete the file: {}.", error.kind()),
             )
         };
-        let trash = {
+        // 直接渡しの受け口は、進行中の複写を止めて終わるのを待ってから消す (`disk` を持つ前に)。
+        self.stop_expect(id);
+        let (trash, waiting) = {
             let _disk = self.lock_disk();
             let slot = {
                 let mut state = self.lock();
@@ -1037,27 +1090,33 @@ impl FileStore {
                 return Ok(());
             };
             remove_stale_part(&root.join(format!("{id}{PART_SUFFIX}"))).map_err(remove_failed)?;
-            move_to_trash(&root, id).map_err(remove_failed)?
+            // 受け口を消せなくても、受け取り終えたものは消してから、失敗を返す。
+            let waiting = direct::remove_folder(&root, id);
+            (move_to_trash(&root, id).map_err(remove_failed)?, waiting)
         };
         trash
             .map_or(Ok(()), |trash| remove_trash(&trash))
+            .and(waiting)
             .map_err(remove_failed)
     }
 
-    /// 期限の切れたファイルと、誰も受け取っていない `.part` を消す。置き場でないフォルダには触れない。
-    pub(crate) fn sweep(&self, now: SystemTime) {
+    /// 期限の切れたファイルと受け口、誰も受け取っていない `.part` を消す。置き場でないフォルダには触れない。
+    /// 期限を待っている受け口が残っていれば true。
+    pub(crate) fn sweep(&self, now: SystemTime) -> bool {
         let root = match self.root.as_deref().map(|path| open_root(path, false)) {
             Some(Ok(Some(root))) => root,
             Some(Err(error)) => {
                 tracing::warn!("received files were not cleaned up: {}", error.message);
-                return;
+                return false;
             }
-            _ => return,
+            _ => return false,
         };
         let mut trash = Vec::new();
+        let mut waiting = false;
         {
             let _disk = self.lock_disk();
             self.drop_idle();
+            self.reap_expects(&root, now);
             let (receiving, leased): (Vec<_>, Vec<_>) = {
                 let state = self.lock();
                 (
@@ -1066,7 +1125,7 @@ impl FileStore {
                 )
             };
             let Ok(entries) = fs::read_dir(&root) else {
-                return;
+                return false;
             };
             for entry in entries.flatten() {
                 let Ok(name) = entry.file_name().into_string() else {
@@ -1079,6 +1138,10 @@ impl FileStore {
                 } else if let Some(id) = name.strip_suffix(TRASH_SUFFIX) {
                     if is_file_id(id) {
                         trash.push(entry.path());
+                    }
+                } else if let Some(id) = name.strip_suffix(wire_adopt::EXPECT_SUFFIX) {
+                    if is_file_id(id) {
+                        waiting |= self.sweep_expect(&root, id, now);
                     }
                 } else if is_file_id(&name)
                     && !leased.contains(&name)
@@ -1095,6 +1158,7 @@ impl FileStore {
                 tracing::warn!("a received file was not deleted: {}", error.kind());
             }
         }
+        waiting
     }
 
     /// フォルダと中のファイルの、いちばん新しい更新時刻が保持の期限より前か。
@@ -1251,14 +1315,20 @@ pub(crate) fn sweep_daily(store: Arc<FileStore>) -> JoinSet<()> {
     let mut tasks = JoinSet::new();
     tasks.spawn(async move {
         loop {
-            let store = store.clone();
-            if tokio::task::spawn_blocking(move || store.sweep(SystemTime::now()))
+            let sweeping = store.clone();
+            let waiting = tokio::task::spawn_blocking(move || sweeping.sweep(SystemTime::now()))
                 .await
-                .is_err()
-            {
-                tracing::warn!("cleaning up received files failed");
-            }
-            tokio::time::sleep(SWEEP_INTERVAL).await;
+                .unwrap_or_else(|_| {
+                    tracing::warn!("cleaning up received files failed");
+                    false
+                });
+            // 前の起動が残した受け口は、1 日後を待たずに期限で消す。
+            let wait = if waiting {
+                store.limits.expect_idle
+            } else {
+                SWEEP_INTERVAL
+            };
+            tokio::time::sleep(wait).await;
         }
     });
     tasks

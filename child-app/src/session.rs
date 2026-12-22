@@ -214,6 +214,8 @@ impl<'a> Mux<'a> {
                 | kotoyose_protocol::file_transfer::CHUNK_CANCEL
                 | kotoyose_protocol::file_transfer::PUT_CANCEL
                 | kotoyose_protocol::file_transfer::REMOVE_CANCEL
+                | kotoyose_protocol::file_adopt::EXPECT_CANCEL
+                | kotoyose_protocol::file_adopt::ADOPT_CANCEL
                 | "skill_have_cancel"
                 | "skill_put_cancel"
                 | kotoyose_protocol::model_list_kinds::LIST_CANCEL
@@ -944,6 +946,25 @@ mod tests {
         assert!(mux.work.is_empty());
         finish.send(()).unwrap();
         mux.closing.take().unwrap().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_refused_or_cancelled_direct_file_request_is_answered_in_its_own_kind() {
+        let mut mux = Mux::new(Path::new("."), Duration::ZERO);
+        for (id, kind) in [(1, "file_expect"), (2, "file_adopt")] {
+            mux.host_frame(Frame::new(id, kind, json!({}))).unwrap();
+            assert!(mux.work.contains_key(&id));
+            mux.host_frame(Frame::new(id, &format!("{kind}_cancel"), json!({})))
+                .unwrap();
+            assert!(!mux.work.contains_key(&id), "{kind}");
+        }
+        mux.applying_policy = true;
+        for (id, kind) in [(3, "file_expect"), (4, "file_adopt")] {
+            mux.host_frame(Frame::new(id, kind, json!({}))).unwrap();
+            let error = mux.host.next().await;
+            assert_eq!(error.envelope.kind, format!("{kind}_error"));
+            assert_eq!(error.payload().unwrap()["reason"], "unavailable");
+        }
     }
 
     #[tokio::test]

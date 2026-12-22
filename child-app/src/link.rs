@@ -564,6 +564,8 @@ pub(crate) async fn hello_frame(
     // 添付ファイルの受け取りも、許しているときだけ出す。
     if catalog.receive_files {
         features.push(kotoyose_protocol::file_transfer::FEATURE);
+        // デスクトップアプリからの直接渡しも、受け取りの一つ。
+        features.push(kotoyose_protocol::file_adopt::FEATURE);
     }
     // ループバックの口が立っているときだけ中継の feature を出す。口は共用なので、委譲の設定が
     // false でも Host MCP の中継は出す (トークンの種類で用途を分ける)。
