@@ -1840,9 +1840,8 @@ sleep 30
 
     /// `--mcp-config` で渡された設定のファイルを `marker` に写して眠る、偽の claude。
     fn fake_claude(home: &Path, marker: &Path) -> std::path::PathBuf {
-        use std::os::unix::fs::PermissionsExt;
         let script = home.join("fake-claude");
-        std::fs::write(
+        crate::test_script::write_script(
             &script,
             format!(
                 r#"#!/bin/sh
@@ -1857,9 +1856,7 @@ sleep 30
 "#,
                 m = marker.display()
             ),
-        )
-        .unwrap();
-        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        );
         std::fs::write(
             home.join("app.json"),
             json!({"provider_installs": {"claude-cli": {
