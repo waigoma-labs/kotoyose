@@ -31,28 +31,28 @@ export function splitAttachedFiles(prompt) {
   return { text: rest.trim(), files };
 }
 
-/** `machine:` の行 (`host` か `child "名前"`) を、API の形 (`host` / `child:名前`) にする。 */
-function machineId(line) {
-  if (line === "host") return "host";
-  const child = /^child[ :]"?(.+?)"?$/.exec(line ?? "");
-  return child ? `child:${child[1]}` : null;
-}
-
 /**
- * Splits the saved-file blocks out of a stored prompt: the remaining text and `{ id, name, size, machine }` of each.
- * A block without a usable id stays in the text (it cannot be attached again).
+ * Splits the saved-file blocks of the files the Host says it attached (`metadata.attached_files`) out of a stored
+ * prompt: the remaining text and `{ id, name, size, machine }` of each. The prompt is what the user typed, so a
+ * block in it proves nothing: any other block stays as text. `unverified` is true when a turn has such blocks but
+ * no list to check them against.
  */
-export function savedFiles(prompt) {
+export function savedFiles(prompt, attached) {
   const text = typeof prompt === "string" ? prompt : "";
-  const files = [];
-  const rest = text.replace(SAVED_FILE_BLOCK, (block, name, body) => {
-    const field = (key) => new RegExp(`^${key}: (.*)$`, "m").exec(body)?.[1]?.trim();
-    const id = field("id");
-    if (!id || !UUID.test(id)) return block;
-    files.push({ id, name, size: Number.parseInt(field("size") ?? "", 10) || 0, machine: machineId(field("machine")) });
+  const files = (Array.isArray(attached) ? attached : [])
+    .filter((file) => typeof file?.id === "string" && UUID.test(file.id) && typeof file.name === "string")
+    .map(({ id, name, size, machine }) => ({ id, name, size: Number(size) || 0, machine: machine ?? null }));
+  // Host は本物のブロックを本文の先頭に置くので、id ごとに最初の 1 つだけを外す。
+  const unseen = new Set(files.map(({ id }) => id));
+  let removed = false;
+  let found = false;
+  const rest = text.replace(SAVED_FILE_BLOCK, (block, _name, body) => {
+    found = true;
+    if (!unseen.delete(/^id: (.*)$/m.exec(body)?.[1]?.trim())) return block;
+    removed = true;
     return "";
   });
-  return { text: files.length ? rest.trim() : text, files };
+  return { text: removed ? rest.trim() : text, files, unverified: found && !Array.isArray(attached) };
 }
 
 /**

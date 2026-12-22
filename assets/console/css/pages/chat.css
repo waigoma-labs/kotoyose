@@ -1065,8 +1065,9 @@ details.chat-tool-row > .chat-tool-summary:hover {
 .chat-attach-file { flex-wrap: wrap; max-width: 100%; }
 .chat-attach-file [hidden] { display: none; }
 .chat-attach-name { min-width: 0; overflow-wrap: anywhere; }
+.chat-attach-actions { display: inline-flex; align-items: center; gap: 6px; }
 .chat-attach-file .chat-attach-reason {
-  flex-basis: 100%; min-width: 0; font-family: var(--font-ui); font-size: 12px; line-height: 16px; overflow-wrap: anywhere;
+  order: 1; flex-basis: 100%; min-width: 0; font-family: var(--font-ui); font-size: 12px; line-height: 16px; overflow-wrap: anywhere;
 }
 .chat-attach-file .chat-attach-action { height: 20px; padding: 0 6px; font-family: var(--font-ui); font-size: 11px; }
 .chat-attach-file[data-progress] {
@@ -1901,7 +1902,8 @@ details.chat-tool-row > .chat-tool-summary:hover {
   .chat-selection-chip,
   .chat-alias-tag { height: 44px; line-height: 40px; }
   .chat-alias-tag .chat-attach-remove { min-width: 44px; height: 44px; padding: 0; }
-  .chat-attach-file .chat-attach-action { height: 28px; padding: 0 10px; }
+  .chat-attach-file .chat-attach-action { height: 44px; padding: 0 12px; }
+  .chat-attach-file .chat-attach-remove { min-width: 44px; height: 44px; padding: 0; }
   .chat-attach-btn,
   .chat-context-meter { min-width: 44px; width: 44px; height: 44px; margin: 0; padding: 0; justify-content: center; }
   .chat-context-pct { display: none; }

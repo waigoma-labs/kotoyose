@@ -8,8 +8,9 @@ import { api } from "../../core/api.js";
 import { el } from "../../core/dom.js";
 import { errorLine } from "../../components/states.js";
 import { composeOutgoingContent } from "./attachments.js";
-import { fileIds } from "./file-attachment-model.js";
-import { markSent } from "./file-attachments.js";
+import { fileIds, fileItems, isRefusal, UNCONFIRMED_TEXT } from "./file-attachment-model.js";
+import { currentTarget } from "./file-attachments.js";
+import { confirmReceipt, markSent } from "./file-send.js";
 import { verifyUpload } from "./file-uploads.js";
 import { loadSendKey } from "./chat-preferences.js";
 import { conversationDraftKey, clearDraft, loadDraft, saveDraft } from "./draft-store.js";
@@ -441,6 +442,9 @@ export function mountQueue(chat) {
 
   /** 入力欄の中身を、実行中の会話のキューに積む。積めたら、積んだ分を入力欄から除く。 */
   async function enqueue(asked, draft, attachments, content, settings) {
+    const { selection } = chat;
+    const { machine } = currentTarget(chat);
+    const known = new Set([...(chat.turns ?? []).map((turn) => turn.id), turnStore.get(asked)?.interactionId]);
     try {
       const data = await api.enqueueChatMessage(asked, content, settings, fileIds(attachments));
       markSent(attachments);
@@ -455,12 +459,30 @@ export function mountQueue(chat) {
       if (data.flushed) void turnStore.syncActiveTurns();
       return true;
     } catch (err) {
+      // ファイル付きで応答だけが無いときは、二重に積まないよう Host を確かめてから決める。
+      let unconfirmed = false;
+      if (fileItems(attachments).length && !isRefusal(err?.status, err?.data)) {
+        const outcome = await confirmReceipt(asked, fileIds(attachments), known, { queue: true });
+        if (outcome === "received") {
+          markSent(attachments);
+          if (chat.isAlive()) {
+            clearSent(asked, draft, attachments);
+            if (chat.conversationKey === asked) void sync();
+          }
+          return true;
+        }
+        unconfirmed = outcome === "unknown";
+      }
       if (!chat.isAlive() || chat.conversationKey !== asked) return false;
       if (err?.status === 409 && err?.data?.error?.code === "idle") {
         await idleFallback(asked);
         return false;
       }
-      chat.errorArea.replaceChildren(errorLine(failureText(err)));
+      chat.errorArea.replaceChildren(errorLine(unconfirmed ? UNCONFIRMED_TEXT : failureText(err)));
+      if (err?.status === 422 && machine === null) {
+        for (const item of fileItems(attachments)) item.refusal = { message: failureText(err), selection };
+        chat.renderAttachments();
+      }
       // 札は入力欄に残る。Host から消えていたものは「添付し直し」にする。
       for (const item of attachments) if (item.upload) void verifyUpload(item.upload);
       return false;
