@@ -3,7 +3,10 @@
 //! Windows のトーストは、process の AUMID と同じ `System.AppUserModel.ID` を持つ Start メニューのショートカットが
 //! 無いと表示されない (失敗の通知も来ない)。窓のピン留めも、その値が同じショートカットを使う。
 
-use std::path::{Path, PathBuf};
+use std::{
+    mem::ManuallyDrop,
+    path::{Path, PathBuf},
+};
 
 use windows::{
     Win32::{
@@ -36,13 +39,14 @@ const SHORTCUT: &str = "Kotoyose.lnk";
 
 fn set_string(store: &IPropertyStore, key: &PROPERTYKEY, value: &str) -> windows::core::Result<()> {
     let mut buffer = wide(value);
-    let mut variant = PROPVARIANT::default();
-    // `buffer` を指すだけの値。`SetValue` は中身を写すので、ここでは解放しない。
+    // `buffer` を指すだけの値。`PROPVARIANT` は落とすと中の文字列も解放するので、落とさない (解放が二重になり、
+    // Windows が何も記録せずに process を止める)。`SetValue` は中身を写す。
+    let mut variant = ManuallyDrop::new(PROPVARIANT::default());
     unsafe {
         let inner = &mut *variant.Anonymous.Anonymous;
         inner.vt = VT_LPWSTR;
         inner.Anonymous.pwszVal = PWSTR(buffer.as_mut_ptr());
-        store.SetValue(key, &variant)
+        store.SetValue(key, &*variant)
     }
 }
 
