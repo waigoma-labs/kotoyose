@@ -151,12 +151,10 @@ async fn adapter_aliases_reach_the_cli() {
 #[cfg(unix)]
 mod with_scripts {
     use super::*;
-    use std::os::unix::fs::PermissionsExt;
 
     fn script(dir: &Path, name: &str, body: &str) -> String {
         let path = dir.join(name);
-        std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        crate::test_script::write_script(&path, format!("#!/bin/sh\n{body}\n"));
         path.to_string_lossy().into_owned()
     }
 

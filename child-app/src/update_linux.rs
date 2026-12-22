@@ -520,7 +520,8 @@ mod tests {
         install.switch(target).unwrap();
         install.prune_after_install(target, Some(previous), &[home.path()]);
         assert!(releases.iter().all(|release| release.join(BIN).is_file()));
-        drop(instance);
+        // 並行する試験が fork した子は exec まで fd を引き継ぐので、閉じるだけではロックが残りうる。
+        instance.unlock().unwrap();
         install.prune_after_install(target, Some(previous), &[home.path()]);
         assert!(!running.exists());
         assert!(previous.exists() && target.exists());

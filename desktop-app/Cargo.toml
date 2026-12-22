@@ -22,6 +22,8 @@ path = "src/launcher_main.rs"
 [dependencies]
 serde.workspace = true
 serde_json.workspace = true
+# Child の受け取り場に置くファイルの sha256 を、複写しながら計算する。
+sha2.workspace = true
 thiserror.workspace = true
 url.workspace = true
 
@@ -40,8 +42,8 @@ windows = { version = "0.62", features = [
     "Win32_UI_Shell_PropertiesSystem",
 ] }
 windows-sys = { version = "0.61", features = [
-    "Win32_Foundation", "Win32_Security", "Win32_System_Registry", "Win32_System_Threading",
-    "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging",
+    "Win32_Foundation", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_Registry",
+    "Win32_System_Threading", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging",
 ] }
 
 [dev-dependencies]

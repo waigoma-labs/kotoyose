@@ -3,6 +3,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { installFakeDom, flush } from "./support/fake-dom.mjs";
+import { fakeDesktopApp } from "./support/fake-desktop-app.mjs";
 import { fakeFile, fakeFileServer } from "./support/fake-file-server.mjs";
 
 installFakeDom();
@@ -1188,6 +1189,176 @@ for (const [where, settings] of [["Host", { model: "claude/sonnet", place: "loca
     assert.doesNotMatch(strip(other.main).textContent, /sent earlier/);
   });
 }
+
+// ---- has_files ----
+
+const HISTORY_CONSENT = "This conversation has files on this Child. Allow sharing the attached files with this model, or choose a model that does not train on data.";
+const offered = (main) => strip(main).hidden === false && boxes(main).some((box) => box.getAttribute("aria-label") === filesLabel);
+
+/** A training-allowed model on a Child, in a conversation whose detail answers `extra`. */
+async function trainingChild(t, extra = {}) {
+  const server = child();
+  const calls = mockApi({ settings: onChild });
+  api.componentsCatalog = async () => training();
+  api.interactionEvents = async () => ({ events: [] });
+  const detail = { turns: [TURN], settings: onChild, ...extra };
+  api.sessionDetail = async () => ({ ...detail });
+  const page = await open(t, ["chat:old"]);
+  return { server, calls, detail, ...page };
+}
+
+test("has_files asks for the Child consent and says so, whatever the loaded turns show", async (t) => {
+  const { calls, main } = await trainingChild(t, { has_files: true });
+  assert.equal(offered(main), true);
+  assert.match(strip(main).textContent, /sent earlier/);
+  await allow(main);
+  await type(main, "go on");
+  await send(main);
+  assert.equal(calls.stream[0].body.selection.allow_training_workspace, true);
+});
+
+test("has_files false overrules the loaded turns: nothing is left to read", async (t) => {
+  const { main } = await trainingChild(t, { has_files: false, turns: [{ ...TURN, metadata: listed(ID, "old.zip", "child:win") }] });
+  assert.equal(strip(main).hidden, true);
+});
+
+test("a file sent while the conversation is open counts, from the running turn's attached_files", async (t) => {
+  const { calls, main } = await trainingChild(t, { has_files: false });
+  calls.fail = null;
+  api.chatStream = async (body, options) => {
+    calls.stream.push({ body, options });
+    const frame = `id: 1\nevent: kotoyose\ndata: ${JSON.stringify({ kind: "turn_started", turn_id: "t1", attached_files: listed(ID, "a.zip", "child:win").attached_files })}\n\n`;
+    const chunks = [new TextEncoder().encode(frame)];
+    return {
+      headers: new Map([["x-kotoyose-turn-id", "t1"]]),
+      body: { getReader: () => ({ read: () => (chunks.length ? Promise.resolve({ value: chunks.shift(), done: false }) : new Promise(() => {})) }) },
+    };
+  };
+  assert.equal(offered(main), false);
+  await type(main, "go on");
+  await send(main);
+  await settle();
+  assert.equal(offered(main), true);
+});
+
+test("the Host's refusal for the Child's files shows the consent, and the next send carries it", async (t) => {
+  // No loaded turn: the send stays in this conversation, and nothing but the refusal tells the page.
+  const { calls, main } = await trainingChild(t, { has_files: false, turns: [] });
+  calls.fail = new ApiError(422, HISTORY_CONSENT);
+  await type(main, "go on");
+  await send(main);
+  await settle();
+  assert.equal(offered(main), true);
+  calls.fail = null;
+  await allow(main);
+  await type(main, "go on");
+  await send(main);
+  assert.equal(calls.stream[1].body.selection.allow_training_workspace, true);
+});
+
+test("a refused rewind for the Child's files shows the consent on the rewind", async (t) => {
+  const { calls, main } = await trainingChild(t, { has_files: false });
+  await rewindFirstTurn(main);
+  calls.fail = new ApiError(422, HISTORY_CONSENT);
+  await send(main);
+  await settle();
+  assert.equal(textarea(main).value, "earlier");
+  assert.equal(offered(main), true);
+});
+
+test("a refused queued message and a held queue for the Child's files show the consent", async (t) => {
+  const { calls, main } = await trainingChild(t, { has_files: false });
+  await type(main, "first");
+  await send(main);
+  calls.queueFail = new ApiError(422, HISTORY_CONSENT);
+  api.steerChatTurn = async () => { throw new ApiError(409, "no", { error: { code: "not_steerable" } }); };
+  await type(main, "second");
+  await send(main);
+  await settle();
+  assert.equal(calls.queue.length, 1);
+  assert.equal(offered(main), true);
+});
+
+test("a queue on hold for the Child's files shows the consent", async (t) => {
+  setup({ machine: "child:win" });
+  mockApi({ settings: onChild });
+  api.componentsCatalog = async () => training();
+  api.sessionDetail = async () => ({ turns: [TURN], settings: onChild, has_files: false });
+  let answer;
+  api.chatQueue = () => new Promise((resolve) => { answer = resolve; });
+  const { main } = await open(t, ["chat:old"]);
+  assert.equal(offered(main), false);
+  answer({ items: [{ id: "q1", content: "later", settings: {} }], held: { reason: HISTORY_CONSENT }, idle: true });
+  await settle();
+  assert.equal(offered(main), true);
+});
+
+test("a rewind keeps the conversation's has_files", async (t) => {
+  const { main } = await trainingChild(t, { has_files: true });
+  await rewindFirstTurn(main);
+  assert.equal(offered(main), true);
+});
+
+test("one conversation's has_files is not taken for another one that answers none", async (t) => {
+  setup({ machine: "child:win" });
+  mockApi({ settings: onChild });
+  api.componentsCatalog = async () => training();
+  api.sessionDetail = async (key) => ({ turns: [TURN], settings: onChild, ...(key === "chat:old" ? { has_files: true } : {}) });
+  const { main } = await open(t, ["chat:old"]);
+  assert.equal(offered(main), true);
+  const other = await open(t, ["chat:other"]);
+  assert.equal(offered(other.main), false);
+});
+
+test("a new chat started on the page does not keep the last conversation's has_files", async (t) => {
+  const { main } = await trainingChild(t, { has_files: true });
+  await main.all("button").find((button) => button.textContent.trim() === "New chat").fire("click");
+  await settle();
+  assert.equal(strip(main).textContent.includes("sent earlier") && !strip(main).hidden, false);
+  assert.equal(offered(main), false);
+});
+
+for (const [reason, label] of [["gone", "Attach again"], ["replaced", "Attach again"], ["interrupted", "Retry"]]) {
+  test(`a delivery that failed as ${reason} offers ${label}`, async (t) => {
+    const server = child();
+    mockApi({ settings: onChild });
+    const { main } = await open(t, ["chat:win"]);
+    await paste(main, zip());
+    Object.assign(server.file(), { state: "failed", failure: { reason, message: `It was ${reason}.` } });
+    await server.tick();
+    assert.equal(action(cards(main)[0]).textContent, label);
+    assert.equal(reasonOf(cards(main)[0]), `It was ${reason}.`);
+  });
+}
+
+// ---- the desktop app's direct transfer, on the page ----
+
+test("leaving the page while the app copies: the card carries on, and the message takes the one file", async (t) => {
+  const server = setup({ machine: "child:win" });
+  uploads._resetForTest({ sleep: (ms, signal) => (ms === 5000 ? new Promise((resolve) => signal?.addEventListener("abort", resolve)) : flush()) });
+  t.after(() => uploads._resetForTest());
+  const direct = fakeFileServer({ machine: "child:win", adopt: true });
+  globalThis.fetch = direct.fetch;
+  const app = fakeDesktopApp();
+  t.after(app.remove);
+  const calls = mockApi({ settings: onChild });
+  const first = await open(t, ["chat:win"]);
+  await paste(first.main, zip());
+  const size = BINARY.length;
+  first.close();
+  await app.emit({ id: app.id, copied: size / 2, size });
+  const back = await open(t, ["chat:win"]);
+  assert.match(cards(back.main)[0].textContent, /Uploading 50%/);
+  assert.equal(sendButton(back.main).disabled, true);
+  await app.emit({ id: app.id, ok: true, size, sha256: "a".repeat(64) });
+  [...direct.files.values()][0].state = "ready";
+  await settle();
+  assert.equal(sendButton(back.main).disabled, false);
+  assert.equal(cards(back.main).length, 1);
+  await send(back.main);
+  assert.deepEqual(calls.stream[0].body.files, [...direct.files.keys()]);
+  assert.equal(server.calls.length, 0);
+});
 
 // ---- the Host's list on turns this page did not send ----
 

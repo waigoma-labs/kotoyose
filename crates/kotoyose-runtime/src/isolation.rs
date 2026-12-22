@@ -18,6 +18,18 @@ pub const CREDENTIAL_DIRECTORIES: &[&str] = &[
     ".config/gcloud",
 ];
 
+/// ホーム内の資格情報ファイル。CLI の置き場 (`.claude`・`.codex`) は [`CLI_DIRECTORIES`] も参照。
+pub const CREDENTIAL_FILES: &[&str] = &[
+    ".netrc",
+    ".claude.json",
+    ".claude/.credentials.json",
+    ".codex/auth.json",
+    ".gemini",
+];
+
+/// ホーム内の CLI の置き場。`skills` の下だけは中身を渡してよい。
+pub const CLI_DIRECTORIES: &[&str] = &[".claude", ".codex"];
+
 /// 必要な OS 環境だけを継承する。認証値は各 driver が明示的に追加する。
 pub fn safe_env() -> BTreeMap<OsString, OsString> {
     const KEEP: &[&str] = &[

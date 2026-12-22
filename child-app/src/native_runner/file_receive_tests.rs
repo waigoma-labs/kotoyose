@@ -726,6 +726,11 @@ async fn hello_offers_receiving_only_while_the_policy_allows_it() {
             offered,
             "{policy}"
         );
+        assert_eq!(
+            features.contains(&json!(kotoyose_protocol::file_adopt::FEATURE)),
+            offered,
+            "{policy}"
+        );
         // 片付けは、受け取りを切っていても応じる。
         assert!(features.contains(&json!(wire::REMOVE_FEATURE)), "{policy}");
     }
@@ -1215,4 +1220,96 @@ fn file_frames_are_operations_with_their_own_cancel_and_terminals() {
         let failure: Failure = frame.payload_as().unwrap();
         assert_eq!(failure.reason, FailureReason::Unavailable);
     }
+}
+
+/// 直接渡しの frame を runner が往復し、受け取りを切ると受け付けず、取り消しは何も残さない。
+#[tokio::test(flavor = "current_thread")]
+async fn the_runner_answers_direct_file_frames() {
+    use kotoyose_protocol::file_adopt as adopt;
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let workspace = tempfile::tempdir().unwrap();
+            let home = tempfile::tempdir().unwrap();
+            let policy = json!({"workspace_roots":[workspace.path()]});
+            write_policy(home.path(), policy.clone());
+            let inbox = inbox(Limits::default());
+            let mut runner = runner(home.path(), inbox.store.clone()).await;
+            let expect = json!({"id":A, "name":"a.bin", "size":4});
+            let take = json!({"id":A, "name":"a.bin", "size":4, "sha256":sha(b"data")});
+            let folder = inbox.root.join(format!("{A}{}", adopt::EXPECT_SUFFIX));
+
+            let (kind, reply) = runner.request(2, adopt::EXPECT, expect.clone()).await;
+            assert_eq!(
+                (kind.as_str(), reply),
+                (adopt::EXPECT_RESULT, json!({"id":A}))
+            );
+            fs::write(folder.join(adopt::INCOMING), "data").unwrap();
+            let (kind, reply) = runner.request(3, adopt::ADOPT, take.clone()).await;
+            assert_eq!(kind, adopt::ADOPT_RESULT);
+            let path = inbox.root.join(A).join("a.bin");
+            assert_eq!(reply, json!({"id":A, "path":path.to_str().unwrap()}));
+            assert!(!folder.exists());
+            runner.request(4, wire::REMOVE, json!({"id":A})).await;
+
+            // 書き写しの公開の手前で取り消すと、何も残らない。
+            runner.request(5, adopt::EXPECT, expect.clone()).await;
+            fs::write(folder.join(adopt::INCOMING), "data").unwrap();
+            let (release, holder) = hold_disk(&inbox.store);
+            assert!(runner.pipe.push(Frame::new(6, adopt::ADOPT, take.clone())));
+            until("the copy waits to be published", || {
+                fs::metadata(inbox.root.join(part_of(A))).is_ok_and(|meta| meta.len() == 4)
+            })
+            .await;
+            assert!(
+                runner
+                    .pipe
+                    .priority(Frame::new(6, adopt::ADOPT_CANCEL, json!({})))
+            );
+            assert_eq!(runner.next().await.envelope.kind, "runner_stream_done");
+            release.send(()).unwrap();
+            assert!(holder.join().unwrap(), "the cancel waited for the disk");
+            until("nothing is left", || entries(&inbox.root).is_empty()).await;
+
+            // 受け取りを切った後は断り、前に作った受け口は残さない。
+            runner.request(7, adopt::EXPECT, expect.clone()).await;
+            let mut off = policy.clone();
+            off["receive_files"] = json!(false);
+            write_policy(home.path(), off);
+            fs::write(folder.join(adopt::INCOMING), "data").unwrap();
+            let (kind, reply) = runner.request(8, adopt::ADOPT, take).await;
+            assert_eq!(kind, adopt::ADOPT_ERROR);
+            assert_eq!(reply["reason"], "disabled");
+            assert_eq!(entries(&inbox.root), [] as [&str; 0]);
+            let (kind, reply) = runner.request(9, adopt::EXPECT, expect).await;
+            assert_eq!(kind, adopt::EXPECT_ERROR);
+            assert_eq!(reply["reason"], "disabled");
+            assert_eq!(entries(&inbox.root), [] as [&str; 0]);
+        })
+        .await;
+}
+
+/// 放っておいた受け口は、次の要求が来なくても期限で消える。
+#[tokio::test(flavor = "current_thread")]
+async fn an_abandoned_folder_is_deleted_without_another_request() {
+    use kotoyose_protocol::file_adopt as adopt;
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let workspace = tempfile::tempdir().unwrap();
+            let home = tempfile::tempdir().unwrap();
+            write_policy(home.path(), json!({"workspace_roots":[workspace.path()]}));
+            let inbox = inbox(Limits {
+                expect_idle: Duration::from_millis(100),
+                reap: Duration::from_millis(5),
+                ..Limits::default()
+            });
+            let mut runner = runner(home.path(), inbox.store.clone()).await;
+            let expect = json!({"id":A, "name":"a.bin", "size":4});
+            let (kind, _) = runner.request(2, adopt::EXPECT, expect).await;
+            assert_eq!(kind, adopt::EXPECT_RESULT);
+            until("the folder is deleted and the task stops", || {
+                entries(&inbox.root).is_empty() && !inbox.store.lock().watching
+            })
+            .await;
+        })
+        .await;
 }

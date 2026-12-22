@@ -27,6 +27,8 @@ mod outbox;
 mod runner;
 mod session;
 mod state;
+#[cfg(all(test, unix))]
+mod test_script;
 mod update;
 #[cfg(target_os = "linux")]
 mod update_linux;
@@ -47,6 +49,11 @@ use crate::{
 };
 
 const VERSION: &str = env!("KOTOYOSE_PACKAGE_VERSION");
+
+/// プロセス全体で 1 つの状態 (`COMPONENT_LOCK` とバージョンのキャッシュ) を書き換える試験と、
+/// それが書き換わると失敗する試験は、これを持って直列に走る。
+#[cfg(test)]
+static SHARED_STATE_TESTS: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 struct Backoff(Duration);
 

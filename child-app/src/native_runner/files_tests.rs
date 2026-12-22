@@ -1,5 +1,5 @@
 //! Child のファイル読み取り。roots の交差の外は、Host が許しても読まない。
-use super::run;
+use super::{super::protected::Protected, run};
 use crate::{
     frame::{Frame, Operation},
     runner::Event,
@@ -18,7 +18,8 @@ fn policy(roots: &[&Path]) -> Policy {
 
 async fn read(policy: &Policy, payload: Value) -> Frame {
     let (tx, mut rx) = mpsc::channel(4);
-    run(&tx, 7, policy, &payload).await.unwrap();
+    let protected = Protected::new(Path::new("/nonexistent-state"), None);
+    run(&tx, 7, policy, protected, &payload).await.unwrap();
     match rx.recv().await {
         Some(Event::Read(Ok(Some(frame)))) => frame,
         _ => panic!("no frame emitted"),
@@ -95,4 +96,27 @@ async fn caps_max_bytes_at_the_child_limit() {
     // JSON にしたとき通常レコード (1 MiB) に収まるよう、Child が読む量を縮めている。
     let len = payload["content"].as_str().unwrap().len();
     assert!(len > 0 && len < 1_048_576, "{len}");
+}
+
+#[tokio::test]
+async fn preview_refuses_protected_places_inside_the_roots() {
+    let tmp = tempfile::tempdir().unwrap();
+    let base = tmp.path().canonicalize().unwrap();
+    std::fs::create_dir(base.join("state")).unwrap();
+    std::fs::write(base.join("state/key.pem"), "secret").unwrap();
+    std::fs::write(base.join("a.txt"), "hello").unwrap();
+    let policy = policy(&[&base]);
+
+    for (name, reason) in [("state/key.pem", Some("protected")), ("a.txt", None)] {
+        let (tx, mut rx) = mpsc::channel(4);
+        let payload = json!({"path": base.join(name), "roots": [base], "max_bytes": 1_048_576});
+        let protected = Protected::new(&base.join("state"), None);
+        run(&tx, 7, &policy, protected, &payload).await.unwrap();
+        let Some(Event::Read(Ok(Some(frame)))) = rx.recv().await else {
+            panic!("no frame emitted");
+        };
+        let body = frame.payload().unwrap();
+        assert_eq!(body["reason"].as_str(), reason, "{name}");
+        assert!(!body.to_string().contains("secret"));
+    }
 }

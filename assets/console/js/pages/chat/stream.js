@@ -10,7 +10,7 @@ import { durationLabel, tokenPair } from "../../core/format.js";
 import { runTargetLabel, derivePromptTitle, handoffBlockedReason, newConversationKey, replaceChatHash, savePreferredModel } from "./helpers.js";
 import { composeOutgoingContent } from "./attachments.js";
 import { fileIds, fileItems, filesUnchanged, SEND_CHANGED_TEXT } from "./file-attachment-model.js";
-import { currentRefusal, currentTarget } from "./file-attachments.js";
+import { currentRefusal, currentTarget, noteHasFiles, noteHistoryRefusal } from "./file-attachments.js";
 import { isConfirming, watchSend } from "./file-send.js";
 import { sameSelection } from "./draft-store.js";
 import { watchSentDraft } from "./draft.js";
@@ -155,7 +155,10 @@ async function runForkTurn(chat, rawText) {
     void chat.syncHandoffBanner();
     void chat.loadSessions();
   } catch (err) {
-    if (stillOnSource()) chat.errorArea.replaceChildren(errorLine(err.message));
+    if (stillOnSource()) {
+      noteHistoryRefusal(chat, err.message);
+      chat.errorArea.replaceChildren(errorLine(err.message));
+    }
   } finally {
     chat.forking = false;
     if (chat.isAlive()) {
@@ -409,6 +412,8 @@ export function mountStream(chat) {
       // Only the handoff record is read, not the turns.
       void api.sessionDetail(conversationKey, { limit: 1 }).then((detail) => {
         if (!chat.isAlive() || chat.conversationKey !== conversationKey) return;
+        noteHasFiles(chat, conversationKey, detail.has_files);
+        chat.syncSendButton();
         if (detail.handoff) {
           chat.handoff = detail.handoff;
           chat.rewindContext = detail.rewind_context ?? [];
