@@ -91,6 +91,14 @@ test("notify_message_carries_only_the_kind_text_and_the_conversation_to_open", (
   assert.deepEqual(Object.keys(notifyMessage({ kind: "failed" })), ["type", "kind", "title", "body"]);
 });
 
+test("notify_message_adds_a_cleaned_and_shortened_conversation_title", () => {
+  const titled = (conversationTitle) => notifyMessage({ kind: "completed", conversationTitle }).conversation_title;
+  assert.equal(titled("  Fix the build  "), "Fix the build");
+  assert.equal(titled("a\nb\u0000"), "a b");
+  assert.equal(Array.from(titled("😀".repeat(300))).length, 120);
+  for (const none of [null, undefined, "", "   ", "\n", 7]) assert.equal(titled(none), undefined);
+});
+
 test("notify_message_leaves_out_a_key_or_tag_the_app_would_refuse", () => {
   const long = "k".repeat(513);
   const message = notifyMessage({ kind: "completed", conversationKey: long, tag: "a\nb" });
