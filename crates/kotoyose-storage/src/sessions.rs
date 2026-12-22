@@ -60,8 +60,12 @@ pub use approval_decisions::{
     ApprovalDecision, DECISION_LIST_MAX, DECISION_MAX_ROWS, DECISION_RETENTION_DAYS,
     DECISION_TEXT_MAX_CHARS, DecisionFilter,
 };
+#[path = "files.rs"]
+mod files;
+pub use files::{DeleteFile, FileRecord, FileState, HOST_MACHINE};
 #[path = "session_delete.rs"]
 mod session_delete;
+pub use session_delete::DeletedSession;
 #[path = "session_queue.rs"]
 mod session_queue;
 #[path = "session_reads.rs"]
@@ -263,6 +267,8 @@ struct Memory {
     reads: BTreeMap<(String, String), i64>,
     /// 持ち主ごとの未読の基準 (PostgreSQL の `session_read_baselines`)。
     read_baselines: BTreeMap<String, i64>,
+    /// 添付ファイルと会話との結び付き (PostgreSQL の `files` / `file_links`)。
+    files: files::MemoryFiles,
     sessions: BTreeMap<String, SessionRecord>,
     events: BTreeMap<(i64, i32), InteractionEventRow>,
     next_id: i64,

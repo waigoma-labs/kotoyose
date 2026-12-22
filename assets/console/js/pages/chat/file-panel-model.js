@@ -1,9 +1,11 @@
 // Pure state of the File panel of the side pane: which file is open, what its load came to, and what the view shows.
-// No DOM here; file-panel.js draws it. A state is `{ status, seq, place, path, line, data, message }` and every
-// function returns a new one. Each open takes a new `seq`, and a late answer for an older `seq` is dropped.
+// No DOM here; file-panel.js draws it. A state is
+// `{ status, seq, place, path, line, data, message, downloading, downloadError }` and every function returns a new one.
+// Each open takes a new `seq`, and a late answer for an older `seq` is dropped.
 
 import { bytesLabel } from "../../core/format.js";
 import { languageForPath } from "../../components/syntax-highlight.js";
+import { HOST, machineOf } from "./selection/folder-model.js";
 
 export const FILE_STATUS = Object.freeze({ EMPTY: "empty", LOADING: "loading", LOADED: "loaded", ERROR: "error" });
 
@@ -14,12 +16,18 @@ export const MAX_LINE_CHARS = 10000;
 export const LINE_CUT_MARKER = "… (line truncated)";
 
 export function initialFileState() {
-  return { status: FILE_STATUS.EMPTY, seq: 0, place: null, path: null, line: null, data: null, message: null };
+  return {
+    status: FILE_STATUS.EMPTY, seq: 0, place: null, path: null, line: null, data: null, message: null,
+    downloading: false, downloadError: null,
+  };
 }
 
 /** A file was asked for: it replaces whatever was shown, and older answers still on the way no longer count. */
 export function beginOpen(state, { place = null, path, line = null }) {
-  const next = { ...state, seq: state.seq + 1, place, path, line: line ?? null, data: null, message: null };
+  const next = {
+    ...state, seq: state.seq + 1, place, path, line: line ?? null, data: null, message: null,
+    downloading: false, downloadError: null,
+  };
   return place ? { ...next, status: FILE_STATUS.LOADING } : { ...next, status: FILE_STATUS.ERROR, message: NO_PLACE_TEXT };
 }
 
@@ -31,6 +39,28 @@ export function applyLoaded(state, seq, data) {
 export function applyFailed(state, seq, message) {
   if (seq !== state.seq || state.status !== FILE_STATUS.LOADING) return state;
   return { ...state, status: FILE_STATUS.ERROR, data: null, message: String(message || "Could not read the file.") };
+}
+
+/** True only for a known place on the Host: a Child's files cannot be downloaded yet, so an unknown place is not offered. */
+export function isHostPlace(places, name) {
+  const place = (places ?? []).find((entry) => entry.name === name);
+  return Boolean(place) && machineOf(place) === HOST;
+}
+
+/** Download is offered once the file has been read (a binary or cut file too), and only for a place on the Host. */
+export function canDownload(state, onHost) {
+  return onHost === true && state.status === FILE_STATUS.LOADED;
+}
+
+export function beginDownload(state) {
+  return { ...state, downloading: true, downloadError: null };
+}
+
+/** The download was started (`error` null) or refused; an answer for a file closed since is dropped. */
+export function endDownload(state, seq, error = null) {
+  if (seq !== state.seq || !state.downloading) return state;
+  const downloadError = error === null ? null : String(error || "Could not download the file.");
+  return { ...state, downloading: false, downloadError };
 }
 
 /** The last segment of a path, either separator. */

@@ -183,6 +183,21 @@ export const api = {
   createPlaceFolder: (place, path) => request("POST", `/admin/places/${enc(place)}/folders`, { path }),
   /** One file of a place (read-only; the server limits it to the place's folders and cuts it at 1 MiB). */
   placeFile: (place, path) => request("GET", `/admin/places/${enc(place)}/file?path=${enc(path)}`),
+  /** The address that saves one file of a Host place; the server always sends it as an attachment. */
+  placeFileDownloadUrl: (place, path) => `/admin/places/${enc(place)}/file/download?path=${enc(path)}`,
+  /**
+   * Asks for the download and drops the body: resolves when the file can be saved, else throws the server's reason,
+   * so a refusal is never saved as if it were the file.
+   */
+  checkPlaceFileDownload: async (place, path) => {
+    const abort = new AbortController();
+    const response = await sendFetch("GET", api.placeFileDownloadUrl(place, path), { accept: "*/*", signal: abort.signal });
+    if (!response.ok) {
+      const data = await parseJsonSafe(response);
+      throw new ApiError(response.status, describeDetail(response.status, data), data);
+    }
+    abort.abort();
+  },
   recentFolders: (place) => request("GET", `/admin/places/${enc(place)}/folders/recent`),
   pools: () => request("GET", "/admin/pools"),
   putPool: (name, body) => request("PUT", `/admin/pools/${enc(name)}`, body),

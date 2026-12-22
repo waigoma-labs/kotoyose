@@ -70,6 +70,7 @@ pub(crate) fn validate(path: &Path) -> Result<PathBuf, AppError> {
     }
     for name in [
         "KOTOYOSE_SKILL_CACHE_DIR",
+        "KOTOYOSE_INBOX_DIR",
         "KOTOYOSE_PROVIDER_DECLARATIONS_DIR",
         "KOTOYOSE_CHILD_HOME",
         "KOTOYOSE_CHILD_UPDATES_DIR",

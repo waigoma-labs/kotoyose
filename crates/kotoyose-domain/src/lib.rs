@@ -7,6 +7,7 @@ pub mod config;
 pub mod delegation;
 pub mod error;
 pub mod events;
+pub mod files;
 pub mod models;
 pub mod oneshot;
 pub mod policy;
@@ -34,6 +35,7 @@ pub use components::*;
 pub use config::*;
 pub use error::DomainError;
 pub use events::*;
+pub use files::{FileRefusal, files_allowed, safe_file_name};
 pub use models::{
     AvailableModel, CatalogModel, DiscoveredModel, DiscoveredModels, ModelRef, ModelSource,
     UnavailableModel, alias_model_ref, available_models, bundled_catalog, display_label,

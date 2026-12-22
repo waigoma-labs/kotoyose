@@ -35,6 +35,7 @@ const SHAPES = {
   code: [["path", { d: "M8 7.5L3.5 12 8 16.5M16 7.5l4.5 4.5-4.5 4.5M13.5 5l-3 14" }]],
   copy: [["rect", { x: 8.5, y: 8.5, width: 12, height: 12, rx: 2 }], ["path", { d: "M15.5 8.5V5.5a2 2 0 0 0-2-2h-8a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h3" }]],
   check: [["path", { d: "M5 12.5l4.5 4.5L19 7.5" }]],
+  download: [["path", { d: "M12 4v11M7.5 11l4.5 4.5 4.5-4.5M5 19.5h14" }]],
 };
 
 export const ICON_NAMES = Object.freeze(Object.keys(SHAPES));
