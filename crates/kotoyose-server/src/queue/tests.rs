@@ -36,7 +36,7 @@ version: 2
 connections:
   local: {driver: openai, on: local, auth: {kind: local_llm, base_url: 'http://localhost:9'}}
 aliases:
-  boss: {connection: local, model: m}
+  boss: {connection: local, model: m, allow_cwd_override: true, cwd_allowed_roots: ['/tmp']}
 ";
 
 /// 先頭の語で振る舞いを選ぶ偽の driver。見た入力は記録する。
@@ -206,6 +206,23 @@ impl World {
             status,
             serde_json::from_slice(&bytes).unwrap_or(Value::Null),
         )
+    }
+
+    /// 会話の行 (interaction) を 1 つ入れる。キューは、会話が無いとき積まない (削除と重なった追加が会話を復活させない)。
+    /// 実行中でなくても積む試験が、先に呼ぶ。
+    async fn conversation(&self) {
+        self.state
+            .sessions
+            .record_received(kotoyose_storage::InteractionRecord {
+                conversation_key: Some(self.key.clone()),
+                runtime_session_id: Some(format!("rt-{}", uuid::Uuid::new_v4().simple())),
+                model: "m".into(),
+                api_key_name: Some(ADMIN_OWNER.into()),
+                prompt: "hello".into(),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
     }
 
     fn url(&self, suffix: &str) -> String {
@@ -681,6 +698,75 @@ async fn adding_after_a_failed_turn_ended_holds_it_instead_of_sending() {
 }
 
 #[tokio::test]
+async fn a_message_for_a_stopped_turn_stays_held_when_a_later_turn_completes_before_it_arrives() {
+    each_backend(async |world| {
+        let turn = world.start("hang").await;
+        let (state, key) = (world.state.clone(), world.key.clone());
+        // 「実行中」の確認の後に、止めた turn の決着と、直後の別の turn (自動起床など) の正常な完了まで済む。
+        let end = async {
+            assert!(state.turns.cancel(&turn.turn_id));
+            turn.wait_end().await;
+            world.quiet().await;
+            let next = world.start("normal").await;
+            next.wait_end().await;
+            world.quiet().await;
+        };
+        let body = PostBody {
+            content: json!("late"),
+            settings: world.body("")["settings"].clone(),
+        };
+        let response = add(&state, &key, body, end).await.unwrap();
+        assert_eq!(response.status().as_u16(), 201);
+        let snapshot = world.snapshot().await;
+        assert_eq!(held_reason(&snapshot), Some("stopped"));
+        assert_eq!(snapshot.items.len(), 1);
+        assert_eq!(
+            world.inputs(),
+            ["hang", "normal"],
+            "the late message was not sent"
+        );
+        // 保留は利用者が解く。Send now では流れる。
+        assert_eq!(
+            world.call("POST", &world.url("/send-now"), None).await.0,
+            200
+        );
+        world.quiet().await;
+        assert_eq!(world.inputs(), ["hang", "normal", "late"]);
+    })
+    .await;
+}
+
+#[test]
+fn a_hold_is_remembered_past_a_later_completion_but_not_for_marks_taken_after_it() {
+    let runtime = QueueRuntime::default();
+    let before = runtime.epoch();
+    runtime
+        .begin(ADMIN_OWNER, "key")
+        .finish(Outcome::Held("stopped"));
+    let after_hold = runtime.epoch();
+    runtime.begin(ADMIN_OWNER, "key").finish(Outcome::Completed);
+    assert_eq!(
+        runtime.settled_since("key", before),
+        Some(Outcome::Held("stopped")),
+        "the hold wins over the later completion"
+    );
+    // 保留より後に取った印 (利用者の操作の後に始まった確認) は、前の保留に影響されない。
+    assert_eq!(
+        runtime.settled_since("key", after_hold),
+        Some(Outcome::Completed)
+    );
+    assert_eq!(runtime.settled_since("key", runtime.epoch()), None);
+    // 新しい保留は古い保留を置き換える。
+    runtime
+        .begin(ADMIN_OWNER, "key")
+        .finish(Outcome::Held("failed"));
+    assert_eq!(
+        runtime.settled_since("key", before),
+        Some(Outcome::Held("failed"))
+    );
+}
+
+#[tokio::test]
 async fn the_conversation_reasons_cover_every_failure_kind() {
     // 台本が即座に終わる turn の結末を、`outcome_of` が理由コードへ直す。
     for (first, expected) in [
@@ -755,6 +841,7 @@ async fn adding_after_the_turn_and_its_settle_ended_is_sent_by_the_add_itself() 
 async fn adding_between_the_settle_flush_and_its_release_is_caught_by_the_second_pass() {
     each_backend(async |world| {
         // 親 turn が無い状態で決着だけを動かし、最初の反映の後・目印を外す前に挿入する。
+        world.conversation().await;
         let guard = world.state.queue.begin(ADMIN_OWNER, &world.key);
         let state = world.state.clone();
         let key = world.key.clone();
@@ -862,6 +949,7 @@ async fn send_now_releases_a_hold_and_discard_all_clears_it() {
 #[tokio::test]
 async fn every_queue_left_over_is_held_at_startup_and_can_be_sent_by_hand() {
     each_backend_alone(async |world| {
+        world.conversation().await;
         world
             .state
             .sessions
@@ -997,6 +1085,7 @@ fn raw_settings() -> Value {
 
 /// 溜まっている分を直接積む (実行中でなくてもよい)。
 async fn enqueue_directly(world: &World, text: &str) {
+    world.conversation().await;
     world
         .state
         .sessions
@@ -1051,6 +1140,7 @@ async fn a_reservation_without_a_settle_hands_the_queue_back_when_it_is_released
     // 起動前の失敗・launch の失敗・起床の見送り・会話の削除・復元の見送り・flush 自身の空の間は、決着待ちの目印を
     // 持たない予約。その間に挿入された分は、予約の解放で流れる。
     each_backend(async |world| {
+        world.conversation().await;
         let lease = world.state.turns.reserve(ADMIN_OWNER, &world.key).unwrap();
         let (status, added) = world.queue("late").await;
         assert_eq!(status, 201);
@@ -1204,11 +1294,11 @@ async fn the_merged_turn_uses_the_conversations_current_settings_and_writes_noth
 }
 
 #[test]
-fn current_settings_take_everything_but_the_model_and_effort_from_the_saved_values() {
+fn current_settings_take_the_approval_toolset_place_and_project_from_the_saved_values() {
     use kotoyose_storage::SessionSettings;
     let last = super::TurnSettings {
         model: "adhoc".into(),
-        selection: Some(json!({"model": "claude/x", "effort": "low"})),
+        selection: Some(json!({"model": "claude/x", "effort": "low", "connection": "item-conn"})),
         reasoning_effort: Some("low".into()),
         cwd: None,
         approvals: true,
@@ -1219,22 +1309,31 @@ fn current_settings_take_everything_but_the_model_and_effort_from_the_saved_valu
         place: Some("host".into()),
         approval: Some("ask-all".into()),
         project: Some("proj".into()),
-        connection: Some("conn".into()),
+        connection: Some("saved-conn".into()),
         reasoning_effort: Some("high".into()),
         ..Default::default()
     };
     let current = super::current_settings(&last, &saved);
+    // 接続は、モデルと一緒に選ばれた項目のもの (今の保存値ではない)。
     assert_eq!(
         current.selection,
         Some(
             json!({"model": "claude/x", "effort": "low", "toolset": "coding",
                     "place": "host", "approval": "ask-all", "project": "proj",
-                    "connection": "conn"})
+                    "connection": "item-conn"})
         )
     );
-    assert_eq!(current.cwd.as_deref(), Some("/work"));
+    // 項目に cwd が無ければ (フォルダを使わないモデルなど)、保存値があっても付けない。
+    assert_eq!(current.cwd, None);
     assert_eq!(current.reasoning_effort.as_deref(), Some("low"));
     assert!(current.approvals);
+    // 接続を選んでいない項目は、保存値の接続を借りない。
+    let unpinned = super::TurnSettings {
+        selection: Some(json!({"model": "claude/x"})),
+        ..last.clone()
+    };
+    let current = super::current_settings(&unpinned, &saved);
+    assert_eq!(current.selection.as_ref().unwrap().get("connection"), None);
     // 名前付き alias の会話では、保存した承認だけを重ねる。
     let named = super::TurnSettings {
         selection: None,
@@ -1250,6 +1349,137 @@ fn current_settings_take_everything_but_the_model_and_effort_from_the_saved_valu
     );
 }
 
+#[test]
+fn the_cwd_follows_the_saved_folder_and_the_consent_only_the_folder_it_was_given_for() {
+    use kotoyose_storage::SessionSettings;
+    let item = |cwd: Option<&str>, selection: Value| super::TurnSettings {
+        model: "adhoc".into(),
+        selection: Some(selection),
+        reasoning_effort: None,
+        cwd: cwd.map(Into::into),
+        approvals: true,
+    };
+    let saved = |cwd: Option<&str>| SessionSettings {
+        cwd: cwd.map(Into::into),
+        ..Default::default()
+    };
+    let consenting = json!({"model": "claude/x", "allow_training_workspace": true});
+    // 同じフォルダなら、cwd と同意が一緒に戻る。
+    let current = super::current_settings(
+        &item(Some("/work"), consenting.clone()),
+        &saved(Some("/work")),
+    );
+    assert_eq!(current.cwd.as_deref(), Some("/work"));
+    assert_eq!(
+        current.selection,
+        Some(json!({"model": "claude/x", "allow_training_workspace": true}))
+    );
+    // 積んだ後に保存値のフォルダが変わったら、cwd は今の保存値になり、同意は別のフォルダへ広げない。
+    let current = super::current_settings(
+        &item(Some("/work"), consenting.clone()),
+        &saved(Some("/other")),
+    );
+    assert_eq!(current.cwd.as_deref(), Some("/other"));
+    assert_eq!(current.selection, Some(json!({"model": "claude/x"})));
+    // 保存値が無くなったら cwd は付けず、同意も付けない。
+    let current = super::current_settings(&item(Some("/work"), consenting.clone()), &saved(None));
+    assert_eq!(
+        (current.cwd, current.selection),
+        (None, Some(json!({"model": "claude/x"})))
+    );
+    // 項目に cwd が無ければ、保存値と同じ値があっても同意は付けない (cwd 無しの同意は 422 になる)。
+    let current = super::current_settings(&item(None, consenting), &saved(Some("/work")));
+    assert_eq!(current.cwd, None);
+    assert_eq!(current.selection, Some(json!({"model": "claude/x"})));
+    // 名前付き alias (選んだモデルが無い) の項目でも、同意は落とさない。
+    let alias = json!({"allow_training_workspace": true});
+    let current =
+        super::current_settings(&item(Some("/work"), alias.clone()), &saved(Some("/work")));
+    assert_eq!(current.cwd.as_deref(), Some("/work"));
+    assert_eq!(current.selection, Some(alias));
+    // 同意の無い項目は、同意を付けない。
+    let current = super::current_settings(
+        &item(Some("/work"), json!({"model": "claude/x"})),
+        &saved(Some("/work")),
+    );
+    assert_eq!(current.selection, Some(json!({"model": "claude/x"})));
+}
+
+/// 積んだ項目から作る送信の本文 (`start_for`)。保存値は積んだ後に変えられる。
+async fn built_body(world: &World) -> kotoyose_protocol::ChatCompletionRequest {
+    let items = world.snapshot().await.items;
+    super::start_for(&world.state, &world.key, &items)
+        .await
+        .unwrap()
+        .body
+}
+
+async fn save_folder(world: &World, cwd: Option<&str>) {
+    world
+        .state
+        .sessions
+        .patch_session_settings(
+            &world.key,
+            &SessionSettingsPatch {
+                cwd: Some(cwd.map(Into::into)),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn a_queued_message_keeps_the_folder_consent_and_connection_chosen_with_its_model() {
+    each_backend(async |world| {
+        let turn = world.start("hang").await;
+        save_folder(&world, Some("/work")).await;
+        let (status, added) = world
+            .call(
+                "POST",
+                &world.url(""),
+                Some(json!({"content": "next", "settings": {
+                    "model": "boss", "approvals": true, "cwd": "/work",
+                    "selection": {"model": "claude/x", "connection": "claude-api",
+                                  "allow_training_workspace": true, "toolset": "dropped"}}})),
+            )
+            .await;
+        assert_eq!(status, 201, "{added}");
+        // 同じフォルダのままなら、cwd・同意・接続が一緒に戻る (落とすと 403 で start_failed になる)。
+        let body = built_body(&world).await;
+        assert_eq!(body.cwd.as_deref(), Some("/work"));
+        let selection = body.selection.unwrap();
+        assert!(selection.allow_training_workspace);
+        assert_eq!(selection.connection.as_deref(), Some("claude-api"));
+        // 積んだ後でフォルダが変わったら、cwd は今のフォルダで、同意は別のフォルダへ広げない。
+        save_folder(&world, Some("/other")).await;
+        let body = built_body(&world).await;
+        assert_eq!(body.cwd.as_deref(), Some("/other"));
+        assert!(!body.selection.unwrap().allow_training_workspace);
+        world.state.turns.cancel(&turn.turn_id);
+        turn.wait_end().await;
+        world.quiet().await;
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn switching_to_a_model_without_a_folder_does_not_send_the_saved_folder() {
+    each_backend(async |world| {
+        let turn = world.start("hang").await;
+        // 会話にはフォルダが保存されている。フォルダを使わないモデルへ替えた Console は cwd を送らない。
+        save_folder(&world, Some("/work")).await;
+        assert_eq!(world.queue("next").await.0, 201);
+        let body = built_body(&world).await;
+        assert_eq!(body.cwd, None, "the saved folder must not ride along");
+        assert!(body.selection.is_none());
+        world.state.turns.cancel(&turn.turn_id);
+        turn.wait_end().await;
+        world.quiet().await;
+    })
+    .await;
+}
+
 #[tokio::test]
 async fn stored_settings_are_normalized_counted_and_validated_on_edit() {
     each_backend(async |world| {
@@ -1259,7 +1489,7 @@ async fn stored_settings_are_normalized_counted_and_validated_on_edit() {
                 "POST",
                 &world.url(""),
                 Some(json!({"content": "hello", "settings": {
-                    "model": "boss", "approvals": false, "cwd": "/secret",
+                    "model": "boss", "approvals": false, "cwd": "/work",
                     "selection": {"model": "claude/x", "toolset": "t", "approval": "full"}}})),
             )
             .await;
@@ -1268,7 +1498,7 @@ async fn stored_settings_are_normalized_counted_and_validated_on_edit() {
         assert_eq!(
             *settings,
             json!({"model": "boss", "selection": {"model": "claude/x"},
-                   "reasoning_effort": null, "cwd": null, "approvals": false})
+                   "reasoning_effort": null, "cwd": "/work", "approvals": false})
         );
         let size = added["item"]["size_bytes"].as_i64().unwrap();
         assert_eq!(size, 7 + i64::try_from(settings.to_string().len()).unwrap());
@@ -1290,7 +1520,8 @@ async fn stored_settings_are_normalized_counted_and_validated_on_edit() {
             )
             .await;
         assert_eq!(status, 200);
-        assert_eq!(patched["item"]["settings"]["cwd"], Value::Null);
+        // 編集した設定も、モデルと一緒に決まる cwd は残り、決まらない項目 (toolset など) は残らない。
+        assert_eq!(patched["item"]["settings"]["cwd"], "/x");
         assert_eq!(patched["item"]["settings"]["model"], "other");
         // 不正な入力の文は、serde の文や値を返さない。
         let (status, refused) = world
@@ -1424,23 +1655,75 @@ impl World {
 }
 
 #[tokio::test]
+async fn the_first_turn_of_a_new_conversation_already_has_its_row_while_it_runs() {
+    // 最初の turn の実行中の追加は、断られない (行は `record_received` で、turn が見える前に入る)。
+    each_backend(async |world| {
+        let turn = world.start("gate").await;
+        let (status, added) = world.queue("early").await;
+        assert_eq!(status, 201, "{added}");
+        world.script.gate.notify_one();
+        turn.wait_end().await;
+        world.quiet().await;
+        assert_eq!(world.inputs(), ["gate", "early"]);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn adding_while_the_conversation_is_being_deleted_is_refused_and_stores_nothing() {
+    each_backend(async |world| {
+        world.conversation().await;
+        // 削除は予約を持つ。削除の後の追加は、予約中でも積まず、通常の送信に回さない固定の 404 で断る。
+        let lease = world.state.turns.reserve(ADMIN_OWNER, &world.key).unwrap();
+        world
+            .state
+            .sessions
+            .delete_session(&world.key)
+            .await
+            .unwrap();
+        let (status, refused) = world.queue("late").await;
+        assert_eq!(status, 404);
+        assert_eq!(
+            refused["error"],
+            json!({"code": "conversation_gone", "message": "This conversation no longer exists."})
+        );
+        assert_eq!(world.snapshot().await, QueueSnapshot::default());
+        // 予約の解放でも何も流れず、会話は復活しない。
+        drop(lease);
+        world.quiet().await;
+        assert!(world.inputs().is_empty());
+        assert!(world.parent_rows().await.is_empty());
+        assert_eq!(world.snapshot().await, QueueSnapshot::default());
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn messages_are_discarded_with_a_log_when_the_conversation_is_gone() {
-    // 取り出した後に会話が消えた (または最初から無い) とき、孤児の行を戻さない。
-    let world = World::new();
-    world
-        .state
-        .sessions
-        .enqueue_message(
-            &world.key,
-            &json!("orphan"),
-            &json!({"model": "no-such-alias", "approvals": false}),
-            super::LIMITS,
-        )
-        .await
-        .unwrap();
-    let failed = flush(&world.state, &world.key, Mode::Manual).done().await;
-    assert_eq!(failed, super::Flush::Failed("start"));
-    assert_eq!(world.snapshot().await, QueueSnapshot::default());
+    // 取り出した後に会話が消えたとき、孤児の行を戻さない。
+    each_backend(async |world| {
+        world.conversation().await;
+        enqueue_directly(&world, "orphan").await;
+        let kotoyose_storage::TakeOutcome::Taken(items) = world
+            .state
+            .sessions
+            .take_queued_messages(&world.key, false)
+            .await
+            .unwrap()
+        else {
+            panic!("taken");
+        };
+        world
+            .state
+            .sessions
+            .delete_session(&world.key)
+            .await
+            .unwrap();
+        let failed = super::give_back(&world.state, &world.key, &items, "start").await;
+        assert_eq!(failed, super::Flush::Failed("start"));
+        assert_eq!(world.snapshot().await, QueueSnapshot::default());
+    })
+    .await;
 }
 
 #[tokio::test]

@@ -58,6 +58,9 @@ pub enum EnqueueOutcome {
     TooMany,
     TooLarge,
     TooManyImages,
+    /// 会話が (未削除の interaction が 1 件も) 無いので積まなかった。会話の削除と重なった追加が、
+    /// 孤児の行や復活した会話を残さないための確認。
+    ConversationGone,
 }
 
 #[derive(Debug, PartialEq)]
@@ -242,7 +245,8 @@ impl SessionRepository {
             .cloned())
     }
 
-    /// 末尾に積む。件数・合計サイズの上限を超えるときは積まない。
+    /// 末尾に積む。件数・合計サイズの上限を超えるときと、会話が無い (削除された) ときは積まない。
+    /// 会話の確認は積むのと同じ錠の中で行うので、会話の削除と重なっても行が残らない。
     pub async fn enqueue_message(
         &self,
         key: &str,
@@ -285,6 +289,17 @@ impl SessionRepository {
         if let Some(pool) = self.pool.postgres() {
             let mut tx = pool.begin().await?;
             lock_queue(&mut tx, key).await?;
+            // 会話の削除は同じ錠の中で interactions とキューを消す。錠を取った後に確かめるので、削除の後に行は残らない。
+            let exists: bool = sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM kotoyose.interactions
+                                WHERE conversation_key=$1 AND deleted_at IS NULL)",
+            )
+            .bind(key)
+            .fetch_one(&mut *tx)
+            .await?;
+            if !exists {
+                return Ok(EnqueueOutcome::ConversationGone);
+            }
             let (count, total, queued_images): (i64, i64, i64) = sqlx::query_as(
                 "SELECT COUNT(*), COALESCE(SUM(size_bytes), 0)::bigint,
                         COALESCE(SUM((SELECT COUNT(*) FROM jsonb_array_elements(
@@ -333,6 +348,9 @@ impl SessionRepository {
             return Ok(EnqueueOutcome::Added(row.into()));
         }
         let mut memory = self.memory.lock().map_err(|_| StorageError::Lock)?;
+        if !memory.has_live_interaction(key) {
+            return Ok(EnqueueOutcome::ConversationGone);
+        }
         let (count, total, queued_images) = memory.queue.get(key).map_or((0, 0, 0), |queue| {
             (
                 queue.items.len(),

@@ -125,6 +125,7 @@ pub(crate) struct PostBody {
 }
 
 /// 追加。会話が空いているときは積まず 409 `idle` を返す (画面はそのまま通常の送信をする)。
+/// 会話が削除されていたときは 404 `conversation_gone` (通常の送信には回さない)。
 pub(crate) async fn post(
     _admin: RequireAdmin,
     State(state): State<Arc<AppState>>,
@@ -215,29 +216,32 @@ const UNBOUNDED: QueueLimits = QueueLimits {
 
 /// 会話が空いていても積む。空いていれば、その場で流す (途中指示が渡らず、turn も終わっていたとき)。
 /// `epoch` は途中指示を送る前に取った印。送った後に終わった turn が保留で終わっていれば、積んだ分も保留にする。
+/// 会話が削除されていて積めなかったときは `None`。
 pub(super) async fn requeue(
     state: &Arc<AppState>,
     key: &str,
     ready: Ready,
     epoch: super::runtime::Epoch,
-) -> Result<(QueuedMessage, bool), Rejection> {
-    let item = added(
-        state
-            .sessions
-            .enqueue_message(key, &ready.stored, &ready.settings, UNBOUNDED)
-            .await
-            .map_err(storage)?,
-    )?;
-    Ok((item, recheck_after_insert(state, key, epoch).await))
+) -> Result<Option<(QueuedMessage, bool)>, Rejection> {
+    let outcome = state
+        .sessions
+        .enqueue_message(key, &ready.stored, &ready.settings, UNBOUNDED)
+        .await
+        .map_err(storage)?;
+    let Some(item) = added(outcome)? else {
+        return Ok(None);
+    };
+    Ok(Some((item, recheck_after_insert(state, key, epoch).await)))
 }
 
 /// 積むのと同時に保留にする。渡ったかが分からない途中指示を、自動では流さず利用者に任せるため。
+/// 会話が削除されていて積めなかったときは `None`。
 pub(super) async fn requeue_held(
     state: &Arc<AppState>,
     key: &str,
     ready: Ready,
     reason: &str,
-) -> Result<QueuedMessage, Rejection> {
+) -> Result<Option<QueuedMessage>, Rejection> {
     added(
         state
             .sessions
@@ -247,12 +251,23 @@ pub(super) async fn requeue_held(
     )
 }
 
-fn added(outcome: EnqueueOutcome) -> Result<QueuedMessage, Rejection> {
+fn added(outcome: EnqueueOutcome) -> Result<Option<QueuedMessage>, Rejection> {
     match outcome {
-        EnqueueOutcome::Added(item) => Ok(item),
+        EnqueueOutcome::Added(item) => Ok(Some(item)),
+        EnqueueOutcome::ConversationGone => Ok(None),
         // 上限なしで積むので来ない。
         _ => Err(internal()),
     }
+}
+
+/// 会話が (削除されて) もう無いときの 404。固定の文で、会話の中身は返さない。
+/// 画面はこれを通常の送信へ回さない (回すと、消した会話が復活する)。
+pub(super) fn gone() -> Rejection {
+    coded(
+        StatusCode::NOT_FOUND,
+        "conversation_gone",
+        "This conversation no longer exists.",
+    )
 }
 
 /// 会話が空いているときの 409。画面はそのまま通常の送信をする。
@@ -278,6 +293,7 @@ async fn insert_and_recheck(
         .map_err(storage)?
     {
         EnqueueOutcome::Added(item) => item,
+        EnqueueOutcome::ConversationGone => return Err(gone()),
         EnqueueOutcome::TooMany => {
             return Err(coded(
                 StatusCode::CONFLICT,

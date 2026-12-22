@@ -691,6 +691,118 @@ async fn a_returned_steer_is_queued_even_when_the_queue_is_full() {
     .await;
 }
 
+#[tokio::test]
+async fn an_undelivered_steer_is_discarded_quietly_when_its_conversation_was_deleted() {
+    each(async |t| {
+        *t.driver.reply.lock().unwrap() = Reply::HoldAccepted;
+        let turn = t.running("steer a").await;
+        let base = t.world.state.work.count();
+        let (_, body) = t.steer(&turn, "in flight", "r1").await;
+        assert_eq!(body["handled"], "steered");
+        // 渡ったか決まる前に、会話が削除された。そのあと渡らなかったと分かる。
+        t.world
+            .state
+            .sessions
+            .delete_session(&t.world.key)
+            .await
+            .unwrap();
+        t.driver.undeliver_held(SteerFailure::Rejected);
+        t.settled(base).await;
+        // 孤児の行を残さず、会話も復活せず、警告も出さずに捨てる。
+        assert_eq!(t.world.snapshot().await, Default::default());
+        assert_eq!(
+            t.world
+                .state
+                .sessions
+                .queued_count(&t.world.key)
+                .await
+                .unwrap(),
+            0
+        );
+        t.driver.finish.notify_one();
+        turn.wait_end().await;
+        t.world.quiet().await;
+        let events: Vec<_> = futures_util::StreamExt::collect(turn.subscribe(0)).await;
+        assert!(
+            !events
+                .iter()
+                .any(|(_, event)| matches!(event, TurnEvent::Warning { .. })),
+            "{events:?}"
+        );
+        assert_eq!(t.world.snapshot().await, Default::default());
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_steer_without_settings_queues_with_the_turns_folder_consent_and_connection() {
+    each(async |t| {
+        let folder = std::env::temp_dir().join(format!("steer-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let cwd = folder.to_string_lossy().into_owned();
+        // フォルダと同意つきで始めた turn。`turn_settings` は、始めたときの送信の形を覚える。
+        let mut start = t
+            .world
+            .turn_start("plain a", crate::routes::chat_turn::TurnOrigin::Direct);
+        start.body = serde_json::from_value(json!({
+            "model": "boss", "stream": true, "cwd": cwd,
+            "selection": {"allow_training_workspace": true, "approval": "read-only"},
+            "messages": [{"role": "user", "content": "plain a"}],
+        }))
+        .unwrap();
+        let turn = crate::routes::chat_turn::start_turn(t.world.state.clone(), start)
+            .await
+            .unwrap();
+        until(|| !t.driver.inputs().is_empty()).await;
+        let settings = turn.meta.turn_settings.clone().unwrap();
+        assert_eq!(settings["cwd"], json!(cwd));
+        // `settings` を省いた steer は、その設定でキューへ積まれる。同意とフォルダは項目に残り、
+        // モデルと一緒に決まらないもの (承認 preset) は残らない。
+        let (status, body) = t
+            .world
+            .call(
+                "POST",
+                &format!("/admin/chat/turns/{}/steer", turn.turn_id),
+                Some(json!({"text": "next", "request_id": "r1"})),
+            )
+            .await;
+        assert_eq!(
+            (status, &body["handled"]),
+            (200, &json!("queued")),
+            "{body}"
+        );
+        let item = t.world.snapshot().await.items.remove(0);
+        assert_eq!(item.settings["cwd"], json!(cwd));
+        assert_eq!(
+            item.settings["selection"],
+            json!({"allow_training_workspace": true})
+        );
+        // 送る時点で、同じフォルダなら cwd と同意が戻る。
+        t.world
+            .state
+            .sessions
+            .patch_session_settings(
+                &t.world.key,
+                &kotoyose_storage::SessionSettingsPatch {
+                    cwd: Some(Some(cwd.clone())),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+        let items = t.world.snapshot().await.items;
+        let sent = crate::queue::start_for(&t.world.state, &t.world.key, &items)
+            .await
+            .unwrap()
+            .body;
+        assert_eq!(sent.cwd.as_deref(), Some(cwd.as_str()));
+        assert!(sent.selection.unwrap().allow_training_workspace);
+        t.finish(&turn).await;
+        let _ = std::fs::remove_dir_all(folder);
+    })
+    .await;
+}
+
 /// 失敗は覚えない。同じ `(turn, request_id)` を、状況が変わってから送り直せる。並行して来た同じ id も、
 /// 最初の呼び出しの失敗を見て、待っていた側が持ち主としてやり直す。
 #[tokio::test]

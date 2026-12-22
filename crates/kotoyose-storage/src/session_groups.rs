@@ -272,6 +272,8 @@ impl SessionRepository {
     ) -> Result<(u64, Vec<HandoffRecord>)> {
         if let Some(pool) = self.pool.postgres() {
             let mut tx = pool.begin().await?;
+            // キューの追加・取り出しと同じ錠を取る。会話が空になる削除の後に、キューの行を残さないため。
+            super::session_queue::lock_queue(&mut tx, key).await?;
             let rows = read_rows(&mut *tx, LOCK_ROWS, key).await?;
             let ids: Vec<_> = select_rows(rows, key, &selection)
                 .into_iter()
@@ -296,6 +298,19 @@ impl SessionRepository {
             } else {
                 Vec::new()
             };
+            if deleted > 0 {
+                // 未削除の interaction が 1 件も無くなったら、会話は無い。積んだ分も一緒に消す。
+                for table in ["session_queued_messages", "session_queue_state"] {
+                    sqlx::query(&format!(
+                        "DELETE FROM kotoyose.{table} WHERE conversation_key=$1
+                         AND NOT EXISTS (SELECT 1 FROM kotoyose.interactions
+                                         WHERE conversation_key=$1 AND deleted_at IS NULL)"
+                    ))
+                    .bind(key)
+                    .execute(&mut *tx)
+                    .await?;
+                }
+            }
             tx.commit().await?;
             return Ok((
                 deleted,
@@ -317,6 +332,9 @@ impl SessionRepository {
         }
         let mut handoffs = Vec::new();
         if !ids.is_empty() {
+            if !memory.has_live_interaction(key) {
+                memory.queue.remove(key);
+            }
             let owners: BTreeSet<_> = memory
                 .interactions
                 .iter()

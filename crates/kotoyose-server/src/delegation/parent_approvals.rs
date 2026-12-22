@@ -300,6 +300,18 @@ impl Delegation {
         state: &Arc<AppState>,
         ask: ParentAsk,
     ) -> ParentOutcome {
+        self.ask_parent_after_check(state, ask, std::future::ready(()))
+            .await
+    }
+
+    /// `ask_parent` の本体。`after_check` は、最初の「親が動いているか」の確認の後に待つ。確認の後に利用者が
+    /// 親の会話で別の turn を始める競合を、試験で再現するための継ぎ目で、本番は何もしない。
+    async fn ask_parent_after_check(
+        self: &Arc<Self>,
+        state: &Arc<AppState>,
+        ask: ParentAsk,
+        after_check: impl std::future::Future<Output = ()>,
+    ) -> ParentOutcome {
         let ParentAsk {
             owner,
             parent_key,
@@ -315,10 +327,14 @@ impl Delegation {
         if state.work.is_draining() || self.is_forgotten(&owner, &parent_key) {
             return skip(ParentSkip::Gone);
         }
-        // 親が turn の最中なら、待たずに利用者へ (3c の後で改める)。
-        if state.turns.live_parent(&owner, &parent_key).is_some() {
+        // 親が turn の最中なら、待たずに利用者へ (3c の後で改める)。起動の準備中 (予約を持っていて、turn がまだ
+        // 見えない) も、動いている親と同じに扱う。起こそうとしても、予約が取れず通知が渡らないため。
+        if state.turns.live_parent(&owner, &parent_key).is_some()
+            || state.turns.is_reserved(&owner, &parent_key)
+        {
             return skip(ParentSkip::Busy);
         }
+        after_check.await;
         // 起こせるかを、起床と同じ上限で先に確かめる (起こせないものを窓の間ずっと待たない)。
         let (settings, chain) = match self.last_parent(&owner, &parent_key).await {
             Ok(last) => last,
@@ -406,10 +422,9 @@ impl Delegation {
                 } => return skip(ParentSkip::Gone),
                 _ = async { wake.as_mut().expect("guarded").await }, if wake.is_some() => {
                     wake = None;
-                    // 起こす試みが終わった。通知がまだ届いておらず、親の turn も動いていないなら、起こせていない。
-                    if self.notice_pending(&owner, &parent_key, &request_id)
-                        && state.turns.live_parent(&owner, &parent_key).is_none()
-                    {
+                    // 起こす試みが終わった。通知がまだ届いていないなら、起こせていない。別の turn が先に始まって
+                    // 動いていても、その turn は通知を受け取らない (起床の予約が取れなかった) ので、窓を待たず利用者へ回す。
+                    if self.notice_pending(&owner, &parent_key, &request_id) {
                         return skip(ParentSkip::NotWoken);
                     }
                 }
@@ -663,6 +678,114 @@ mod tests {
         reason: &str,
     ) -> Result<Value, super::super::ToolError> {
         delegation.answer_as(who, id, allow, reason)
+    }
+
+    /// 起こす試みが終わっても通知が親に渡っていなければ、そのとき別の親の turn が動いていても (確認の後に利用者が
+    /// 始めた)、窓を待たず利用者へ回す。通知は取り下げる。
+    #[tokio::test(start_paused = true)]
+    async fn a_wake_that_ended_without_delivering_is_not_waited_for_even_if_a_turn_runs() {
+        use crate::{
+            AdminAuthConfig,
+            turn_start::{TurnStart, start_turn},
+        };
+        use kotoyose_domain::ConfigV2;
+        use kotoyose_runtime::{AgentDriver, RuntimeError, TurnRequest, TurnStream};
+        use kotoyose_storage::{InteractionRecord, StoragePool};
+
+        struct Hang;
+
+        #[async_trait::async_trait]
+        impl AgentDriver for Hang {
+            async fn run_turn(&self, _: TurnRequest) -> Result<TurnStream, RuntimeError> {
+                Ok(Box::pin(futures_util::stream::pending()))
+            }
+        }
+
+        let config = ConfigV2::from_yaml_str(
+            "
+version: 2
+connections:
+  local: {driver: openai, data_policy: no_training, auth: {kind: local_llm, base_url: 'http://localhost:9'}}
+aliases:
+  fast: {connection: local, model: test}
+settings:
+  approval_judge:
+    parent_window_seconds: 300
+",
+        )
+        .unwrap();
+        let state = AppState::with_drivers(
+            config,
+            None,
+            StoragePool::memory(),
+            AdminAuthConfig::new("admin", None),
+            None,
+            [("local".into(), Arc::new(Hang) as Arc<dyn AgentDriver>)].into(),
+        );
+        // 親の前の turn (これから起こす対象の設定を持つ)。
+        let previous = state
+            .sessions
+            .record_received(InteractionRecord {
+                api_key_name: Some(ADMIN_OWNER.into()),
+                conversation_key: Some("parent".into()),
+                metadata: json!({"turn_settings": {"model": "fast", "approvals": false}}),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        state
+            .sessions
+            .record_completed(previous, "", None, None)
+            .await
+            .unwrap();
+        let ask = ParentAsk {
+            owner: ADMIN_OWNER.into(),
+            parent_key: "parent".into(),
+            child_key: "child".into(),
+            label: "worker".into(),
+            window: Duration::from_secs(300),
+            summary: summary(None),
+        };
+        // 確認 (親は眠っている) の後に、利用者が親の会話で新しい turn を始める。
+        let user_turn = async {
+            start_turn(
+                state.clone(),
+                TurnStart {
+                    policy: None,
+                    owner: ADMIN_OWNER.into(),
+                    conversation_key: "parent".into(),
+                    body: serde_json::from_value(json!({
+                        "model": "fast", "stream": true,
+                        "messages": [{"role": "user", "content": "hello"}],
+                    }))
+                    .unwrap(),
+                    approvals: false,
+                    origin: TurnOrigin::Direct,
+                    default_timeout_seconds: None,
+                },
+            )
+            .await
+            .unwrap();
+        };
+        let before = tokio::time::Instant::now();
+        let outcome = state
+            .delegation
+            .ask_parent_after_check(&state, ask, user_turn)
+            .await;
+        assert_eq!(outcome, ParentOutcome::Skipped(ParentSkip::NotWoken));
+        assert!(
+            before.elapsed() < Duration::from_secs(300),
+            "the window was not waited for"
+        );
+        assert!(state.turns.live_parent(ADMIN_OWNER, "parent").is_some());
+        assert!(
+            state
+                .delegation
+                .take_notices(ADMIN_OWNER, "parent")
+                .commit()
+                .is_empty(),
+            "the withdrawn request is not left for the user's turn"
+        );
     }
 
     #[test]

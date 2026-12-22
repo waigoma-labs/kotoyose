@@ -66,11 +66,28 @@ async fn seed(sessions: &SessionRepository, key: &str) {
         .unwrap();
 }
 
+/// まだ会話の行が無い会話にだけ、行を 1 つ入れる (積むときの会話の確認を通すため)。1 会話に 1 回だけ。
+async fn conversation(sessions: &SessionRepository, key: &str) {
+    static SEEDED: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+    let first = {
+        let mut seeded = SEEDED.lock().unwrap();
+        let first = !seeded.iter().any(|seeded| seeded == key);
+        if first {
+            seeded.push(key.to_owned());
+        }
+        first
+    };
+    if first {
+        seed(sessions, key).await;
+    }
+}
+
 fn settings() -> Value {
     json!({"model": "boss", "approvals": true})
 }
 
 async fn add(sessions: &SessionRepository, key: &str, text: &str) -> QueuedMessage {
+    conversation(sessions, key).await;
     match sessions
         .enqueue_message(key, &json!(text), &settings(), LIMITS)
         .await
@@ -272,6 +289,7 @@ async fn hold_reasons_must_be_codes() {
 async fn a_held_enqueue_holds_in_the_same_step_and_keeps_an_earlier_reason() {
     each_backend(async |sessions, prefix| {
         let key = format!("{prefix}-held");
+        conversation(&sessions, &key).await;
         // 空のキューへ積んでも、積むのと同時に保留になる (積んだ直後に自動の取り出しが割り込めない)。
         let unbounded = QueueLimits {
             max_items: usize::MAX,
@@ -387,6 +405,7 @@ async fn taking_removes_the_messages_and_respects_the_hold() {
         else {
             panic!("taken");
         };
+        sessions.delete_session(&gone).await.unwrap();
         assert!(
             !sessions
                 .restore_queued_messages(&gone, &taken, Some("start_failed"))
@@ -439,6 +458,7 @@ async fn racing_takes_hand_each_message_to_exactly_one_taker() {
 async fn racing_enqueues_never_exceed_the_limit() {
     each_backend(async |sessions, prefix| {
         let key = format!("{prefix}-limit");
+        conversation(&sessions, &key).await;
         let sessions = std::sync::Arc::new(sessions);
         let adders: Vec<_> = (0..10)
             .map(|i| {
@@ -518,9 +538,85 @@ async fn deleting_a_conversation_removes_its_queue_and_hold() {
 }
 
 #[tokio::test]
+async fn nothing_is_queued_for_a_conversation_that_is_gone_and_a_delete_leaves_no_row() {
+    each_backend(async |sessions, prefix| {
+        let held = async |key: &str| {
+            sessions
+                .enqueue_message_held(key, &json!("x"), &settings(), LIMITS, "stopped")
+                .await
+        };
+        // 会話の行が 1 つも無い (まだ無い・もう無い) 会話には、積まない。行も保留の印も残らない。
+        let key = format!("{prefix}-never");
+        assert_eq!(
+            sessions
+                .enqueue_message(&key, &json!("x"), &settings(), LIMITS)
+                .await
+                .unwrap(),
+            EnqueueOutcome::ConversationGone
+        );
+        assert_eq!(held(&key).await.unwrap(), EnqueueOutcome::ConversationGone);
+        assert_eq!(
+            sessions.queue_snapshot(&key).await.unwrap(),
+            QueueSnapshot::default()
+        );
+        // 積んだ後に会話を削除すると、行も保留も消え、その後の追加は断られる (会話は復活しない)。
+        let key = format!("{prefix}-deleted");
+        add(&sessions, &key, "one").await;
+        sessions.hold_queue(&key, "failed").await.unwrap();
+        sessions.delete_session(&key).await.unwrap();
+        assert_eq!(
+            sessions
+                .enqueue_message(&key, &json!("late"), &settings(), LIMITS)
+                .await
+                .unwrap(),
+            EnqueueOutcome::ConversationGone
+        );
+        assert_eq!(held(&key).await.unwrap(), EnqueueOutcome::ConversationGone);
+        assert_eq!(
+            sessions.queue_snapshot(&key).await.unwrap(),
+            QueueSnapshot::default()
+        );
+        assert_eq!(sessions.queued_count(&key).await.unwrap(), 0);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn deleting_every_interaction_by_selection_also_removes_the_queue() {
+    each_backend(async |sessions, prefix| {
+        let key = format!("{prefix}-selection");
+        add(&sessions, &key, "one").await;
+        sessions.hold_queue(&key, "failed").await.unwrap();
+        let everything = SessionSelection {
+            runtime: None,
+            provider: None,
+            scope: SessionScope::All,
+            subagents: SessionSubagents::Include,
+        };
+        sessions
+            .delete_session_selection_with_handoffs(&key, everything)
+            .await
+            .unwrap();
+        assert_eq!(
+            sessions.queue_snapshot(&key).await.unwrap(),
+            QueueSnapshot::default()
+        );
+        assert_eq!(
+            sessions
+                .enqueue_message(&key, &json!("late"), &settings(), LIMITS)
+                .await
+                .unwrap(),
+            EnqueueOutcome::ConversationGone
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn images_are_counted_across_the_queue_inside_the_lock() {
     each_backend(async |sessions, prefix| {
         let key = format!("{prefix}-images");
+        conversation(&sessions, &key).await;
         let image = |n: u32| json!({"type": "image_url", "image_url": {"url": format!("u{n}")}});
         let with = |images: Vec<Value>| {
             let mut parts = vec![json!({"type": "text", "text": "t"})];
