@@ -20,7 +20,7 @@ connections:
 models:
   claude/sonnet: {connections: [claude-local]}
 ";
-const ROOTS: &[&str] = &["/home/me/work"];
+const ROOTS: &[&str] = &["/srv/me/work"];
 
 async fn host_with(child: &rcgen::CertifiedKey<rcgen::KeyPair>, yaml: &str) -> TestHost {
     TestHost::start_with(
@@ -156,7 +156,7 @@ async fn a_hello_creates_connections_a_place_and_model_pins_and_records_them() {
         let agy = &config.connections["agy-child-win"];
         assert_eq!(agy.driver, Driver::Acp);
         assert_eq!(agy.provider.as_deref(), Some("agy-cli"));
-        assert_eq!(config.places["win"].cwd.as_deref(), Some("/home/me/work"));
+        assert_eq!(config.places["win"].cwd.as_deref(), Some("/srv/me/work"));
         // connections を並べているモデルには、同じ provider の接続を足す。
         assert_eq!(
             config.models["claude/sonnet"].connections,

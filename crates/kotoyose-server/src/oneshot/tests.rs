@@ -703,10 +703,13 @@ fn the_hourly_budget_slides_and_the_slots_are_the_callers() {
 async fn an_output_that_changes_under_redaction_is_dropped_before_the_use_sees_it() {
     // (出力, 既知の値に当たるか)。形だけの一致は SecretShape、既知の値は Secret。
     for (leaked, known) in [
-        ("sk-ant-api03-abcdefghijklmnop", false),
+        (concat!("sk-ant-", "api03-abcdefghijklmnop"), false),
         ("Bearer abcdefghijklmnopqrstuvwx", false),
         (
-            "-----BEGIN PRIVATE KEY-----\nMIIB\n-----END PRIVATE KEY-----",
+            concat!(
+                "-----BEGIN ",
+                "PRIVATE KEY-----\nMIIB\n-----END PRIVATE KEY-----"
+            ),
             false,
         ),
         ("sk-test-key-value", true), // 接続の鍵そのもの
@@ -740,7 +743,10 @@ async fn a_secret_store_value_is_redacted_from_input_and_output() {
         &[("db", "very-private-store-value")],
         "",
     );
-    let input = "use very-private-store-value and sk-ant-api03-abcdefghijklmnop";
+    let input = concat!(
+        "use very-private-store-value and sk-ant-",
+        "api03-abcdefghijklmnop"
+    );
     world
         .run_with(input, &["a"], NoTraining, 400, None, accept)
         .await

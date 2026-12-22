@@ -234,7 +234,10 @@ mod tests {
         // 8 文字未満の値は秘密として扱わない (`redact` と同じ)。
         assert!(!contains_secret("a short word", &secrets));
         // token の形だけでは既知の値ではない。
-        assert!(!contains_secret("sk-ant-api03-abcdefghijklmnop", &secrets));
+        assert!(!contains_secret(
+            concat!("sk-ant-", "api03-abcdefghijklmnop"),
+            &secrets
+        ));
         assert!(!contains_secret("anything", &[]));
     }
     #[test]

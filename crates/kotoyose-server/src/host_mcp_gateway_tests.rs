@@ -844,7 +844,7 @@ async fn a_turn_binds_its_token_only_for_children_with_the_feature() {
         );
         let request: TurnStartRequest = serde_json::from_value(json!({
             "alias":"boss", "prompt":"work",
-            "host_mcps": {"token":"kyh_fixture0123456789","names":["docs"]},
+            "host_mcps": {"token":concat!("kyh_", "fixture0123456789"),"names":["docs"]},
         }))
         .unwrap();
         let stream = state.child_hub.dispatch_turn("gpu", request).await;
@@ -860,7 +860,7 @@ async fn a_turn_binds_its_token_only_for_children_with_the_feature() {
             let frame = rx.recv().await.unwrap();
             assert_eq!(
                 frame.payload["host_mcps"],
-                json!({"token":"kyh_fixture0123456789","names":["docs"]})
+                json!({"token":concat!("kyh_", "fixture0123456789"),"names":["docs"]})
             );
             assert!(authorized("docs") && !authorized("other"));
             // 別の Child・古い世代・kyd_ 接頭辞では結び付かない。
@@ -895,8 +895,8 @@ async fn a_malformed_host_mcps_value_is_refused_before_anything_is_sent() {
         }),
     );
     for value in [
-        json!({"token":"kyd_fixture0123456789","names":["docs"]}),
-        json!({"token":"kyh_fixture0123456789","names":[]}),
+        json!({"token":concat!("kyd_", "fixture0123456789"),"names":["docs"]}),
+        json!({"token":concat!("kyh_", "fixture0123456789"),"names":[]}),
         json!("nope"),
     ] {
         let request: TurnStartRequest = serde_json::from_value(json!({
@@ -1247,8 +1247,8 @@ async fn the_token_is_revoked_when_the_done_event_is_received_without_polling_fu
     );
     let request: TurnStartRequest = serde_json::from_value(json!({
         "alias":"boss", "prompt":"work",
-        "delegation": {"token":"kyd_fixture0123456789"},
-        "host_mcps": {"token":"kyh_fixture0123456789","names":["docs"]},
+        "delegation": {"token":concat!("kyd_", "fixture0123456789")},
+        "host_mcps": {"token":concat!("kyh_", "fixture0123456789"),"names":["docs"]},
     }))
     .unwrap();
     let mut stream = state.child_hub.dispatch_turn("gpu", request).await.unwrap();

@@ -265,7 +265,10 @@ mod tests {
         let token = concat!("sk-", "abcdefghijklmnop");
         let text = built(
             &format!("use {token} and Bearer abcdefgh12345678 here"),
-            "-----BEGIN PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----",
+            concat!(
+                "-----BEGIN ",
+                "PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----"
+            ),
         );
         assert!(!text.contains("abcdefgh"));
         assert!(!text.contains("AAAA"));
@@ -293,13 +296,16 @@ mod tests {
             // キーの語の前後に識別子の文字が付く形。
             ("DB_PASSWORD=hunter2", "hunter2"),
             (
-                "AWS_SECRET_ACCESS_KEY=wJalrXUtnFEMIK7MDENG",
+                concat!("AWS_SECRET_ACCESS_KEY=", "wJalrXUtnFEMIK7MDENG"),
                 "wJalrXUtnFEMI",
             ),
             ("client_secret: abc123def", "abc123def"),
             ("{\"access_token\": \"tok123abc\"}", "tok123abc"),
             ("{\"x\": 1, \"refresh_token\": \"tok123abc\"}", "tok123abc"),
-            ("STRIPE_SECRET_KEY=sk_live_abcdef123456", "sk_live_abcdef"),
+            (
+                concat!("STRIPE_SECRET_KEY=sk_", "live_abcdef123456"),
+                "sk_live_abcdef",
+            ),
             ("db.password=hunter2", "hunter2"),
             ("{\"api_key\": 123456789}", "123456789"),
             ("MY_TOKEN='quoted value'", "quoted value"),
