@@ -269,6 +269,27 @@ CREATE TABLE IF NOT EXISTS kotoyose.session_queue_state (
     held_at timestamptz NOT NULL DEFAULT now()
 );
 
+-- 添付ファイル。中身は置き先の機械のフォルダにあり、ここは台帳だけ。machine は host か child:<name> で、作るときに決まる。
+CREATE TABLE IF NOT EXISTS kotoyose.files (
+    id text PRIMARY KEY,
+    owner text NOT NULL,
+    name text NOT NULL,
+    size bigint NOT NULL,
+    sha256 text,
+    state text NOT NULL CHECK (state IN ('receiving', 'delivering', 'ready', 'failed')),
+    machine text NOT NULL,
+    path text,
+    created_at timestamptz NOT NULL,
+    last_used_at timestamptz NOT NULL
+);
+-- 会話とファイルの結び付き。会話の削除で外し、結び付きが無くなったファイルを消す。
+CREATE TABLE IF NOT EXISTS kotoyose.file_links (
+    conversation_key text NOT NULL,
+    file_id text NOT NULL REFERENCES kotoyose.files (id) ON DELETE CASCADE,
+    PRIMARY KEY (conversation_key, file_id)
+);
+CREATE INDEX IF NOT EXISTS file_links_file ON kotoyose.file_links (file_id);
+
 CREATE TABLE IF NOT EXISTS kotoyose.library_sources (
     id text PRIMARY KEY,
     record jsonb NOT NULL,

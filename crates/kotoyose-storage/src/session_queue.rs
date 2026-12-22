@@ -156,6 +156,13 @@ pub(super) struct MemoryQueue {
     hold: Option<QueueHold>,
 }
 
+impl MemoryQueue {
+    /// 未送信の項目があるか。
+    pub(super) fn has_items(&self) -> bool {
+        !self.items.is_empty()
+    }
+}
+
 impl Memory {
     fn queue_mut(&mut self, key: &str) -> &mut MemoryQueue {
         self.queue.entry(key.to_owned()).or_default()

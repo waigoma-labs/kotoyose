@@ -1,6 +1,16 @@
-use super::{HandoffRecord, ResumeKey, SessionRepository};
+use super::{FileRecord, HandoffRecord, ResumeKey, SessionRepository};
 use crate::error::{Result, StorageError};
 use sqlx::types::Json;
+
+/// 会話の削除で消えたもの。実体の後片付けは呼び出し側が行う。
+#[derive(Debug, Default)]
+pub struct DeletedSession {
+    /// 消した runtime の対応の会話キー。
+    pub keys: Vec<String>,
+    pub handoffs: Vec<HandoffRecord>,
+    /// どの会話にも結び付かなくなって、行を消したファイル。
+    pub files: Vec<FileRecord>,
+}
 
 impl SessionRepository {
     pub async fn delete_session(&self, key: &str) -> Result<Vec<String>> {
@@ -11,6 +21,12 @@ impl SessionRepository {
         &self,
         key: &str,
     ) -> Result<(Vec<String>, Vec<HandoffRecord>)> {
+        let deleted = self.delete_session_with_files(key).await?;
+        Ok((deleted.keys, deleted.handoffs))
+    }
+
+    /// 会話を消し、ファイルの結び付きも同じ transaction で外す。
+    pub async fn delete_session_with_files(&self, key: &str) -> Result<DeletedSession> {
         if let Some(pool) = self.pool.postgres() {
             let mut tx = pool.begin().await?;
             let candidates: Vec<String> = sqlx::query_scalar(
@@ -75,8 +91,13 @@ impl SessionRepository {
             .bind(key)
             .fetch_all(&mut *tx)
             .await?;
+            let files = super::files::unlink_conversation(&mut tx, key).await?;
             tx.commit().await?;
-            return Ok((keys, handoffs.into_iter().map(|record| record.0).collect()));
+            return Ok(DeletedSession {
+                keys,
+                handoffs: handoffs.into_iter().map(|record| record.0).collect(),
+                files,
+            });
         }
         let mut memory = self.memory.lock().map_err(|_| StorageError::Lock)?;
         memory.delete_interactions(|row| row.conversation_key.as_deref() == Some(key));
@@ -107,7 +128,12 @@ impl SessionRepository {
             true
         });
         memory.cwd_changed_at.remove(key);
-        Ok((keys, handoffs))
+        let files = memory.unlink_conversation_files(key);
+        Ok(DeletedSession {
+            keys,
+            handoffs,
+            files,
+        })
     }
 }
 
