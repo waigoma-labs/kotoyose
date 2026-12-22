@@ -270,7 +270,7 @@ mod tests {
             "https://harness.example.com:8443/admin/ui",
             "https://evil.example.com/admin/ui",
             "https://harness.example.com.evil.com/admin/ui",
-            "https://harness.example.com@evil.com/admin/ui",
+            "https://harness.example.com@evil.example/admin/ui",
             "https://user@harness.example.com/admin/ui",
             "https://user:pw@harness.example.com/admin/ui",
             "file:///C:/Windows/win.ini",

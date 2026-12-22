@@ -500,7 +500,7 @@ test("a refused queued message keeps its card", async (t) => {
 const block = (id, name, machine = "host") => `<attached_file name="${name}">
 This file was saved on the machine that runs this turn. Its contents are not included here; read it from disk.
 id: ${id}
-path: /home/u/.local/share/kotoyose/inbox/${id}/${name}
+path: /srv/u/.local/share/kotoyose/inbox/${id}/${name}
 machine: ${machine}
 size: 12939421 bytes
 sha256: 9f2a

@@ -234,22 +234,22 @@ mod tests {
             )
         );
         assert_eq!(
-            state_home(env(&[("HOME", "/home/a")]), false),
-            Some(PathBuf::from("/home/a/.local/share/kotoyose-child"))
+            state_home(env(&[("HOME", "/srv/a")]), false),
+            Some(PathBuf::from("/srv/a/.local/share/kotoyose-child"))
         );
         assert_eq!(
             state_home(
-                env(&[("KOTOYOSE_CHILD_HOME", "/data/child"), ("HOME", "/home/a")]),
+                env(&[("KOTOYOSE_CHILD_HOME", "/data/child"), ("HOME", "/srv/a")]),
                 false
             ),
             Some(PathBuf::from("/data/child"))
         );
         assert_eq!(
             state_home(
-                env(&[("KOTOYOSE_CHILD_HOME", "~/kc"), ("HOME", "/home/a")]),
+                env(&[("KOTOYOSE_CHILD_HOME", "~/kc"), ("HOME", "/srv/a")]),
                 false
             ),
-            Some(PathBuf::from("/home/a/kc"))
+            Some(PathBuf::from("/srv/a/kc"))
         );
         assert_eq!(
             state_home(env(&[("KOTOYOSE_CHILD_HOME", "  "), ("HOME", "/h")]), false),

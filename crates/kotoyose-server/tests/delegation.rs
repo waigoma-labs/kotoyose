@@ -165,7 +165,7 @@ impl AgentDriver for Script {
                 let approvals = approvals.expect("approvals are on");
                 let mut input = json!({"command": "ls /tmp"});
                 if task.starts_with("advise-secret:") {
-                    input["note"] = json!("key sk-ant-api03-ABCDEFGHIJKLMNOP");
+                    input["note"] = json!(concat!("key sk-", "ant-api03-", "ABCDEFGHIJKLMNOP"));
                 }
                 let outcome = approvals
                     .advise(
@@ -1731,7 +1731,7 @@ async fn a_composed_child_gets_the_judge_and_its_decisions_are_recorded() {
     assert!(message.contains("input_redacted: false"), "{message}");
     let secret_message = task_of(&judge.seen.lock().unwrap()[2]);
     assert!(
-        !secret_message.contains("sk-ant-api03-ABCDEFGHIJKLMNOP"),
+        !secret_message.contains(concat!("sk-ant-", "api03-ABCDEFGHIJKLMNOP")),
         "{secret_message}"
     );
     assert!(

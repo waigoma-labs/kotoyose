@@ -197,7 +197,7 @@ impl Desk {
 }
 
 fn child_path(id: &str) -> String {
-    format!("/home/desk/received/{id}/a.zip")
+    format!("/srv/desk/received/{id}/a.zip")
 }
 
 impl World {

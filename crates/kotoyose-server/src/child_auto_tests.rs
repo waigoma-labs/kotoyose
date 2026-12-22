@@ -411,7 +411,7 @@ fn keeps_connections_referenced_by_aliases_and_combos() {
 
 #[test]
 fn keeps_a_connection_that_a_compose_alias_needs() {
-    let (mut next, record) = created("", &["claude", "codex.app-server"], &["/home/me/work"]);
+    let (mut next, record) = created("", &["claude", "codex.app-server"], &["/srv/me/work"]);
     // compose alias は place `win` の claude 接続で展開される。
     next.aliases.insert(
         "agent".into(),
@@ -420,7 +420,7 @@ fn keeps_a_connection_that_a_compose_alias_needs() {
     next.materialize().unwrap();
     next.validate().unwrap();
     assert_eq!(next.aliases["agent"].connection, "claude-child-win");
-    let plan = run_gone(&next, &["codex"], &["/home/me/work"], &record);
+    let plan = run_gone(&next, &["codex"], &["/srv/me/work"], &record);
     plan.config.validate().unwrap();
     assert!(plan.config.connections.contains_key("claude-child-win"));
     assert!(
@@ -441,7 +441,7 @@ fn keeps_a_connection_that_a_compose_alias_needs() {
         )
         .unwrap(),
     );
-    let plan = run_gone(&next, &["codex"], &["/home/me/work"], &record);
+    let plan = run_gone(&next, &["codex"], &["/srv/me/work"], &record);
     plan.config.validate().unwrap();
     assert!(!plan.config.connections.contains_key("claude-child-win"));
     assert!(plan.config.connections.contains_key("claude-hand-win"));
@@ -485,7 +485,7 @@ fn a_connection_removed_by_hand_is_dismissed_and_not_recreated() {
 
 #[test]
 fn recreate_forgets_stale_records_instead_of_dismissing_them_again() {
-    let (mut next, record) = created("", &["claude"], &["/home/me/work"]);
+    let (mut next, record) = created("", &["claude"], &["/srv/me/work"]);
     next.connections.remove("claude-child-win");
     next.places.remove("win");
     // 手で消したままの記録に対して「作り直す」をすると、接続も place も戻る。
@@ -493,7 +493,7 @@ fn recreate_forgets_stale_records_instead_of_dismissing_them_again() {
         &next,
         "win",
         Adapters::Reported(&strings(&["claude"])),
-        &strings(&["/home/me/work"]),
+        &strings(&["/srv/me/work"]),
         &record,
     );
     plan.config.validate().unwrap();
@@ -530,7 +530,7 @@ fn place_is_not_created_when_the_child_already_has_one() {
     let plan = run(
         &existing,
         &["claude"],
-        &["/home/me/work"],
+        &["/srv/me/work"],
         &AutoRecord::default(),
     );
     assert_eq!(plan.config.places.len(), 1);
@@ -547,7 +547,7 @@ fn place_is_not_created_when_the_child_already_has_one() {
     let plan = run(
         &others,
         &["claude"],
-        &["/home/me/work"],
+        &["/srv/me/work"],
         &AutoRecord::default(),
     );
     assert_eq!(plan.config.places["win-2"].on, Machine::Child("win".into()));
@@ -567,21 +567,21 @@ fn place_is_skipped_without_usable_roots_and_after_a_manual_delete() {
     assert!(plan.config.places.is_empty());
     assert!(kinds(&plan).contains(&NoteKind::PlaceInvalidRoots));
 
-    let (mut next, record) = created("", &["claude"], &["/home/me/work"]);
+    let (mut next, record) = created("", &["claude"], &["/srv/me/work"]);
     next.places.remove("win");
-    let plan = run(&next, &["claude"], &["/home/me/work"], &record);
+    let plan = run(&next, &["claude"], &["/srv/me/work"], &record);
     assert!(plan.config.places.is_empty());
     assert!(plan.record.place_dismissed && plan.record.place.is_none());
     assert!(kinds(&plan).contains(&NoteKind::PlaceDismissed));
     // 二度目も作らない。
     let (next, record) = applied(&plan);
-    assert!(run(&next, &["claude"], &["/home/me/work"], &record).is_unchanged());
+    assert!(run(&next, &["claude"], &["/srv/me/work"], &record).is_unchanged());
 }
 
 #[test]
 fn the_place_stays_when_adapters_are_gone() {
-    let (next, record) = created("", &["claude"], &["/home/me/work"]);
-    let plan = run_gone(&next, &[], &["/home/me/work"], &record);
+    let (next, record) = created("", &["claude"], &["/srv/me/work"]);
+    let plan = run_gone(&next, &[], &["/srv/me/work"], &record);
     assert!(plan.config.places.contains_key("win"));
     assert!(plan.record.place.is_some());
     assert!(!plan.config.connections.contains_key("claude-child-win"));
@@ -605,8 +605,8 @@ fn child_names_that_are_not_slugs_do_nothing() {
 
 #[test]
 fn a_second_run_reports_no_change() {
-    let (next, record) = created("", &REAL_ADAPTERS, &["/home/me/work"]);
-    let plan = run(&next, &REAL_ADAPTERS, &["/home/me/work"], &record);
+    let (next, record) = created("", &REAL_ADAPTERS, &["/srv/me/work"]);
+    let plan = run(&next, &REAL_ADAPTERS, &["/srv/me/work"], &record);
     assert!(plan.is_unchanged(), "{:?}", plan.notes);
     assert_eq!(plan.config, next);
     assert_eq!(plan.record, record);
@@ -646,7 +646,7 @@ fn a_change_that_fails_validation_is_dropped() {
     let plan = run(
         &broken,
         &["claude"],
-        &["/home/me/work"],
+        &["/srv/me/work"],
         &AutoRecord::default(),
     );
     assert!(kinds(&plan).contains(&NoteKind::Rejected));
@@ -671,7 +671,7 @@ fn every_rejection_names_its_subject() {
     let plan = run(
         &broken,
         &["claude"],
-        &["/home/me/work"],
+        &["/srv/me/work"],
         &AutoRecord::default(),
     );
     let subjects: Vec<_> = plan
@@ -686,7 +686,7 @@ fn every_rejection_names_its_subject() {
 
 #[test]
 fn the_record_round_trips_as_children_json() {
-    let (_, record) = created("", &REAL_ADAPTERS, &["/home/me/work"]);
+    let (_, record) = created("", &REAL_ADAPTERS, &["/srv/me/work"]);
     let mut record = record;
     record.dismissed_providers.insert("grok".into());
     let json = serde_json::to_value(&record).unwrap();
@@ -734,7 +734,7 @@ fn purge_fixture() -> (ConfigV2, AutoRecord) {
     created(
         "",
         &["claude", "codex.app-server", "grok-build"],
-        &["/home/me/work"],
+        &["/srv/me/work"],
     )
 }
 
@@ -806,7 +806,7 @@ fn purge_keeps_a_place_that_other_settings_refer_to() {
             "aliases:\n  boss: {connection: claude-local, model: sonnet, place: local, team: {models: [claude/sonnet], toolsets: [], places: [win]}}\nplaces:\n  local: {on: host}\n",
         ),
     ] {
-        let (next, record) = created("", &["claude"], &["/home/me/work"]);
+        let (next, record) = created("", &["claude"], &["/srv/me/work"]);
         let mut value = serde_yaml_ng::to_value(&next).unwrap();
         let extra: serde_yaml_ng::Value = serde_yaml_ng::from_str(extra).unwrap();
         for (section, entries) in extra.as_mapping().unwrap() {
@@ -979,12 +979,12 @@ fn copies_policy_from_a_host_connection_written_with_a_declaration_id() {
 
 #[test]
 fn the_planned_config_round_trips_through_yaml_and_settles() {
-    let (mut next, record) = created("", &REAL_ADAPTERS, &["/home/me/work"]);
+    let (mut next, record) = created("", &REAL_ADAPTERS, &["/srv/me/work"]);
     next.aliases.insert(
         "agent".into(),
         serde_yaml_ng::from_str("{compose: {model: claude/sonnet, place: win}}").unwrap(),
     );
-    let plan = run(&next, &REAL_ADAPTERS, &["/home/me/work"], &record);
+    let plan = run(&next, &REAL_ADAPTERS, &["/srv/me/work"], &record);
     let (materialized, yaml) = next.into_materialized_yaml().unwrap();
     assert!(plan.is_unchanged());
 
@@ -997,7 +997,7 @@ fn the_planned_config_round_trips_through_yaml_and_settles() {
     let reloaded = ConfigV2::from_yaml_str(&yaml).unwrap();
     assert_eq!(reloaded.aliases["agent"].connection, "claude-child-win");
     assert!(reloaded.aliases["agent"].compose.is_some());
-    let again = run(&reloaded, &REAL_ADAPTERS, &["/home/me/work"], &record);
+    let again = run(&reloaded, &REAL_ADAPTERS, &["/srv/me/work"], &record);
     assert!(again.is_unchanged(), "{:?}", again.notes);
     assert_eq!(again.config, materialized);
 
@@ -1005,12 +1005,12 @@ fn the_planned_config_round_trips_through_yaml_and_settles() {
     let plan = run(
         &config(""),
         &REAL_ADAPTERS,
-        &["/home/me/work"],
+        &["/srv/me/work"],
         &AutoRecord::default(),
     );
     let (_, yaml) = plan.config.clone().into_materialized_yaml().unwrap();
     let reloaded = ConfigV2::from_yaml_str(&yaml).unwrap();
-    let again = run(&reloaded, &REAL_ADAPTERS, &["/home/me/work"], &plan.record);
+    let again = run(&reloaded, &REAL_ADAPTERS, &["/srv/me/work"], &plan.record);
     assert!(again.is_unchanged(), "{:?}", again.notes);
 }
 
@@ -1065,7 +1065,7 @@ fn with_compose_aliases(next: &mut ConfigV2, aliases: &[(&str, &str)]) {
 
 #[test]
 fn purge_keeps_connections_a_compose_alias_needs_and_the_place_it_points_to() {
-    let (mut next, record) = created("", &["claude", "codex.app-server"], &["/home/me/work"]);
+    let (mut next, record) = created("", &["claude", "codex.app-server"], &["/srv/me/work"]);
     with_compose_aliases(&mut next, &[("agent", "claude/sonnet")]);
     let plan = purge(&next, &record);
     plan.config.validate().unwrap();
@@ -1096,7 +1096,7 @@ fn the_compose_protection_repeats_until_every_alias_is_covered() {
     let (mut next, record) = created(
         "",
         &["claude", "codex.app-server", "grok-build"],
-        &["/home/me/work"],
+        &["/srv/me/work"],
     );
     // claude と codex の compose alias はそれぞれ別の接続を要る。grok を使う alias は無い。
     with_compose_aliases(
@@ -1106,7 +1106,7 @@ fn the_compose_protection_repeats_until_every_alias_is_covered() {
             ("agent-codex", "codex/gpt-5"),
         ],
     );
-    let plan = run_gone(&next, &[], &["/home/me/work"], &record);
+    let plan = run_gone(&next, &[], &["/srv/me/work"], &record);
     plan.config.validate().unwrap();
     assert_eq!(
         win_connections(&plan.config),
@@ -1129,7 +1129,7 @@ fn the_compose_protection_repeats_until_every_alias_is_covered() {
     assert_eq!(plan.record.connections.len(), 2);
     // 収まった結果は安定していて、次の hello でも変わらない。
     let (next, record) = applied(&plan);
-    assert!(run(&next, &[], &["/home/me/work"], &record).is_unchanged());
+    assert!(run(&next, &[], &["/srv/me/work"], &record).is_unchanged());
 }
 
 // 引数の細部
@@ -1143,8 +1143,8 @@ fn roots_that_normalize_to_the_same_path_are_listed_once() {
             "C:\\Users\\Me\\Work",
             "c:/users/me/work/",
             "D:\\repos",
-            "/home/me/./work/../work",
-            "/home/me/work",
+            "/srv/me/./work/../work",
+            "/srv/me/work",
         ],
         &AutoRecord::default(),
     );
@@ -1152,11 +1152,7 @@ fn roots_that_normalize_to_the_same_path_are_listed_once() {
     // 保存するのは元の文字列 (最初に現れたもの)。
     assert_eq!(
         plan.config.places["win"].roots,
-        [
-            "C:\\Users\\Me\\Work",
-            "D:\\repos",
-            "/home/me/./work/../work"
-        ]
+        ["C:\\Users\\Me\\Work", "D:\\repos", "/srv/me/./work/../work"]
     );
     assert_eq!(
         plan.config.places["win"].cwd.as_deref(),

@@ -963,7 +963,7 @@ mod tests {
     #[test]
     fn only_a_published_path_is_taken_from_a_child() {
         let taken = |path: &str| published_path(path, "id-1", "a b.zip");
-        assert!(taken("/home/u/.local/share/kotoyose-files/id-1/a b.zip"));
+        assert!(taken("/srv/u/.local/share/kotoyose-files/id-1/a b.zip"));
         assert!(taken(
             r"C:\Users\u\AppData\Local\kotoyose-files\id-1\a b.zip"
         ));

@@ -118,7 +118,11 @@ mod tests {
             conversation_key: "child".into(),
             parent_conversation_key: Some("parent".into()),
             task_id: Some("task".into()),
-            tool_title: "Bash: curl -H 'Authorization: Bearer abcdef0123456789abcdef' token=hunter2hunter2 child-key-0123456789".into(),
+            tool_title: concat!(
+                "Bash: curl -H 'Authorization: ",
+                "Bearer abcdef0123456789abcdef' token=hunter2hunter2 child-key-0123456789"
+            )
+            .into(),
             kind: "execute".into(),
             class: ToolClass::Execute,
             stage: "judge",

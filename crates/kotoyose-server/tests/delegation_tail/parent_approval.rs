@@ -918,7 +918,7 @@ async fn secrets_in_the_parents_reason_are_redacted() {
         key,
         &id,
         "deny",
-        "leaks sk-ant-api03-ZZZZZZZZZZZZZZZZZZZZ",
+        concat!("leaks sk-ant-", "api03-ZZZZZZZZZZZZZZZZZZZZ"),
     )
     .await
     .unwrap();

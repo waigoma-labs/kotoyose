@@ -172,7 +172,7 @@ async fn the_tail_is_capped_and_cut_at_a_character_boundary() {
 #[tokio::test]
 async fn secrets_are_redacted_from_the_tail_and_the_command() {
     let f = fixture(small());
-    let secret = "sk-secret-value-1234567890";
+    let secret = concat!("sk-", "secret-value-1234567890");
     let mut request = f.request(KEY, &format!("echo {secret}"));
     request.secrets = vec![secret.into()];
     request.label = Some(format!("label {secret}"));

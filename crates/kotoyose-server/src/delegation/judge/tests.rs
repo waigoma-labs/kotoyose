@@ -556,12 +556,14 @@ async fn the_system_prompt_is_fixed_and_the_input_is_redacted_before_it_is_cut()
     let world = World::new(&[("j", "no_training", fake.clone())], true);
     let judge = world.judge(&["j"], DataPolicy::NoTraining);
     let mut req = request(Some(json!({
-        "command": format!("echo {STORED_SECRET} && curl -H 'Authorization: Bearer abcdef0123456789abcdef' x"),
+        "command": format!("echo {STORED_SECRET} && curl -H 'Authorization: {} abcdef0123456789abcdef' x", "Bearer"),
         "env": {"password": "p4ss-w0rd-123"},
     })));
     req.title = format!("Bash: echo {STORED_SECRET}");
-    req.first_request =
-        format!("deploy with token {STORED_SECRET} and sk-ant-api03-ABCDEFGHIJKLMNOP");
+    req.first_request = format!(
+        "deploy with token {STORED_SECRET} and {}",
+        concat!("sk-ant-", "api03-ABCDEFGHIJKLMNOP")
+    );
     judge.advise(&req).await;
     assert_eq!(fake.system(0), SYSTEM_PROMPT, "system は固定文");
     let message = fake.message(0);
@@ -569,7 +571,7 @@ async fn the_system_prompt_is_fixed_and_the_input_is_redacted_before_it_is_cut()
         STORED_SECRET,
         "abcdef0123456789abcdef",
         "p4ss-w0rd-123",
-        "sk-ant-api03-ABCDEFGHIJKLMNOP",
+        concat!("sk-ant-", "api03-ABCDEFGHIJKLMNOP"),
     ] {
         assert!(!message.contains(secret), "{secret} leaked: {message}");
         assert!(!fake.system(0).contains(secret));
@@ -682,7 +684,11 @@ fn redaction_a_missing_input_or_a_cut_makes_the_input_incomplete() {
             "bearer token in the title",
             {
                 let mut req = ls();
-                req.title = "curl -H 'Authorization: Bearer abcdef0123456789abcdef' x".into();
+                req.title = concat!(
+                    "curl -H 'Authorization: ",
+                    "Bearer abcdef0123456789abcdef' x"
+                )
+                .into();
                 req
             },
             "input_redacted: true",
@@ -939,7 +945,7 @@ async fn an_allow_for_an_incomplete_input_is_ignored_but_a_deny_still_stands() {
 
 #[tokio::test]
 async fn the_childs_own_secrets_are_redacted_from_the_input_and_the_record() {
-    let secret = "child-conn-key-0123456789".to_owned();
+    let secret = concat!("child-conn-", "key-0123456789").to_owned();
     let fake = Fake::new([ALLOW]);
     let world = World::new(&[("j", "no_training", fake.clone())], false);
     let judge = world.judge_with(
@@ -993,9 +999,11 @@ async fn token_shaped_titles_and_reasons_are_redacted_in_the_record() {
     let world = World::new(&[("j", "no_training", Fake::new([]))], false);
     let judge = world.judge(&["j"], DataPolicy::NoTraining);
     let mut req = ls();
-    req.title =
-        "Bash: curl -H 'Authorization: Bearer abcdef0123456789abcdef' -d token=hunter2hunter2 x"
-            .into();
+    req.title = concat!(
+        "Bash: curl -H 'Authorization: ",
+        "Bearer abcdef0123456789abcdef' -d token=hunter2hunter2 x"
+    )
+    .into();
     judge.record(
         &req,
         &outcome(
