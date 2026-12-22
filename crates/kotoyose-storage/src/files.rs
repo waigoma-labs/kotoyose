@@ -138,6 +138,35 @@ pub(super) async fn lock_files(tx: &mut sqlx::PgConnection) -> Result<()> {
     Ok(())
 }
 
+/// 呼び出し側の transaction の中で、`ids` (重複なし) を会話に結び付ける。1 つでも行が無ければ `false`
+/// (呼び出し側は transaction を捨てる)。
+pub(super) async fn link_files_in(
+    tx: &mut sqlx::PgConnection,
+    key: &str,
+    ids: &[String],
+    now: DateTime<Utc>,
+) -> Result<bool> {
+    lock_files(&mut *tx).await?;
+    let found = sqlx::query("UPDATE kotoyose.files SET last_used_at=$2 WHERE id = ANY($1)")
+        .bind(ids)
+        .bind(now)
+        .execute(&mut *tx)
+        .await?
+        .rows_affected();
+    if found != ids.len() as u64 {
+        return Ok(false);
+    }
+    sqlx::query(
+        "INSERT INTO kotoyose.file_links (conversation_key, file_id)
+         SELECT $1, unnest($2::text[]) ON CONFLICT DO NOTHING",
+    )
+    .bind(key)
+    .bind(ids)
+    .execute(&mut *tx)
+    .await?;
+    Ok(true)
+}
+
 /// 会話 `key` の結び付きを外し、結び付きが無くなったファイルの行を消して返す。
 pub(super) async fn unlink_conversation(
     tx: &mut sqlx::PgConnection,
@@ -188,6 +217,20 @@ impl MemoryFiles {
 }
 
 impl Memory {
+    /// `link_files_in` のメモリ版。1 つでも行が無ければ何も変えずに `false`。
+    pub(super) fn link_files(&mut self, key: &str, ids: &[String], now: DateTime<Utc>) -> bool {
+        if !ids.iter().all(|id| self.files.rows.contains_key(id)) {
+            return false;
+        }
+        for id in ids {
+            if let Some(row) = self.files.rows.get_mut(id) {
+                row.last_used_at = now;
+            }
+            self.files.links.insert((key.to_owned(), id.clone()));
+        }
+        true
+    }
+
     pub(super) fn unlink_conversation_files(&mut self, key: &str) -> Vec<FileRecord> {
         let unlinked: Vec<String> = self
             .files
@@ -450,6 +493,38 @@ impl SessionRepository {
             .links
             .insert((conversation_key.to_owned(), id.to_owned()));
         Ok(true)
+    }
+
+    /// 会話がまだ無ければ (未削除の interaction が 1 件も無ければ)、`ids` との結び付きを外す。始まらなかった
+    /// 送信が、実在しない会話に結び付きを残さないため。ファイルは消さない (送り直せる)。
+    pub async fn unlink_absent_conversation(
+        &self,
+        conversation_key: &str,
+        ids: &[String],
+    ) -> Result<()> {
+        reject_nul(conversation_key)?;
+        if let Some(pool) = self.pool.postgres() {
+            let mut tx = pool.begin().await?;
+            lock_files(&mut tx).await?;
+            sqlx::query(
+                "DELETE FROM kotoyose.file_links WHERE conversation_key=$1 AND file_id = ANY($2)
+                   AND NOT EXISTS (SELECT 1 FROM kotoyose.interactions
+                                   WHERE conversation_key=$1 AND deleted_at IS NULL)",
+            )
+            .bind(conversation_key)
+            .bind(ids)
+            .execute(&mut *tx)
+            .await?;
+            tx.commit().await?;
+            return Ok(());
+        }
+        let mut memory = self.memory.lock().map_err(|_| StorageError::Lock)?;
+        if !memory.has_live_interaction(conversation_key) {
+            memory.files.links.retain(|(conversation, file)| {
+                conversation != conversation_key || !ids.contains(file)
+            });
+        }
+        Ok(())
     }
 
     /// `from` の会話の結び付きを `to` へ写す (Fork・Carry・続きから)。

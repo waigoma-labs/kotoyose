@@ -162,6 +162,21 @@ pub(super) async fn start_detached(
 }
 
 pub(super) async fn run(
+    execution: ExecutionContext,
+    work: crate::work_gauge::WorkGuard,
+) -> Result<Response, AppError> {
+    let links = execution.links.clone();
+    // 重ねた分だけ future が大きくなるので、箱に入れる (既定のスタックで溢れないように)。
+    let result = Box::pin(run_linked(execution, work)).await;
+    // 始まらなかった送信は、実在しない会話に結び付きを残さない。
+    match &result {
+        Ok(_) => links.keep(),
+        Err(_) => links.undo().await,
+    }
+    result
+}
+
+async fn run_linked(
     mut execution: ExecutionContext,
     work: crate::work_gauge::WorkGuard,
 ) -> Result<Response, AppError> {
@@ -174,6 +189,7 @@ pub(super) async fn run(
                 &execution.state,
                 &execution.conversation(),
                 &execution.files,
+                &execution.links,
             )
             .await?;
             let result = candidates.select(&execution, None).await;
@@ -260,7 +276,7 @@ async fn admit(
 }
 
 async fn admit_reserving(
-    mut execution: ExecutionContext,
+    execution: ExecutionContext,
     mut candidates: Candidates,
     lease: Option<crate::turns::ConversationLease>,
 ) -> Result<Launched, StartFailure> {
@@ -275,6 +291,32 @@ async fn admit_reserving(
             .reserve(&execution.owner, &conversation)
             .map_err(|_| StartFailure::Busy)?,
     };
+    // 予約を持っているうちに、始まらなかった turn の結び付きを外す。
+    let held = lease.clone();
+    let links = execution.links.clone();
+    let result = Box::pin(admit_locked(
+        execution,
+        candidates,
+        first,
+        conversation,
+        lease,
+    ))
+    .await;
+    match &result {
+        Ok(_) => links.keep(),
+        Err(_) => links.undo().await,
+    }
+    drop(held);
+    result
+}
+
+async fn admit_locked(
+    mut execution: ExecutionContext,
+    mut candidates: Candidates,
+    first: Option<Candidate>,
+    conversation: String,
+    lease: crate::turns::ConversationLease,
+) -> Result<Launched, StartFailure> {
     let state = execution.state.clone();
     let is_parent = execution.owner == crate::ADMIN_OWNER && !execution.origin.is_child();
     let is_wake = matches!(execution.origin, TurnOrigin::Wake { .. });
@@ -323,7 +365,7 @@ async fn admit_reserving(
     };
     // 予約の中で結び付けるので、この会話の削除とは重ならない。断った送信には結び付きを残さないように、
     // 準備が通ってから結び付け、そのあとで実体を確かめ直す (消えたパスを agent へ渡さない)。
-    super::chat_files::link(&state, &conversation, &execution.files).await?;
+    super::chat_files::link(&state, &conversation, &execution.files, &execution.links).await?;
     // pool の実行候補はまだ未確定なので、開始フレームには候補固有の見積もりを載せない。
     let context = if candidates.selection == Selection::Alias {
         pending
@@ -883,6 +925,21 @@ impl ExecutionContext {
         }
         if !self.origin.is_child() {
             metadata[kotoyose_storage::meta::TURN_SETTINGS] = json!(self.turn_settings());
+        }
+        // 画面が札を戻すのはこの一覧だけ (本文の `<attached_file>` は打てるので信用しない)。
+        if !self.files.is_empty() {
+            metadata[kotoyose_storage::meta::ATTACHED_FILES] = self
+                .files
+                .iter()
+                .map(|file| {
+                    json!({
+                        "id": file.record.id,
+                        "name": file.record.name,
+                        "size": file.record.size,
+                        "machine": file.record.machine,
+                    })
+                })
+                .collect();
         }
         metadata
     }

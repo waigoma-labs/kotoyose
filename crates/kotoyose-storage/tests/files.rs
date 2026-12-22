@@ -312,3 +312,122 @@ async fn rows_of_another_inbox_are_left_alone() {
         assert_eq!(expired.len(), 2);
     }
 }
+
+/// 項目の挿入と結び付けは、両方成るか、どちらも起きない。
+#[tokio::test]
+async fn a_queued_item_and_its_links_are_written_together_or_not_at_all() {
+    for repo in repositories().await {
+        let run = uuid::Uuid::new_v4().to_string();
+        let [first, second] = ["first", "second"].map(|name| format!("{name}-{run}"));
+        let key = format!("queue-{run}");
+        let now = Utc::now();
+        for id in [&first, &second] {
+            assert!(
+                repo.insert_file(&record(id, 1, "child:win", FileState::Ready, now), 100)
+                    .await
+                    .unwrap()
+            );
+        }
+        let limits = QueueLimits {
+            max_items: 1,
+            max_bytes: 1_000_000,
+            max_images: 10,
+        };
+        let enqueue = async |files: Vec<String>| {
+            repo.enqueue_message_with_files(&key, &json!("go"), &json!({}), limits, &files)
+                .await
+                .unwrap()
+        };
+        let linked = async || ids(&repo.conversation_files(&key).await.unwrap());
+
+        conversation(&repo, &key).await;
+        // 1 つでも行が無ければ、項目も残りの結び付きも残さない。
+        let outcome = enqueue(vec![first.clone(), format!("missing-{run}")]).await;
+        assert_eq!(outcome, EnqueueOutcome::FileGone);
+        assert!(repo.queue_snapshot(&key).await.unwrap().items.is_empty());
+        assert!(linked().await.is_empty());
+
+        assert!(matches!(
+            enqueue(vec![first.clone()]).await,
+            EnqueueOutcome::Added(_)
+        ));
+        assert_eq!(linked().await, std::slice::from_ref(&first));
+        // 上限で断られた項目のファイルは結び付かない。
+        assert_eq!(enqueue(vec![second.clone()]).await, EnqueueOutcome::TooMany);
+        assert_eq!(linked().await, std::slice::from_ref(&first));
+        assert_eq!(repo.queue_snapshot(&key).await.unwrap().items.len(), 1);
+    }
+}
+
+#[tokio::test]
+async fn links_of_a_conversation_that_never_started_are_removed() {
+    for repo in repositories().await {
+        let run = uuid::Uuid::new_v4().to_string();
+        let [first, second] = ["first", "second"].map(|name| format!("{name}-{run}"));
+        let now = Utc::now();
+        for id in [&first, &second] {
+            assert!(
+                repo.insert_file(&record(id, 1, "child:win", FileState::Ready, now), 100)
+                    .await
+                    .unwrap()
+            );
+        }
+        let (absent, started) = (format!("absent-{run}"), format!("started-{run}"));
+        conversation(&repo, &started).await;
+        for key in [&absent, &started] {
+            for id in [&first, &second] {
+                assert!(repo.link_file(key, id, now).await.unwrap());
+            }
+            repo.unlink_absent_conversation(key, std::slice::from_ref(&first))
+                .await
+                .unwrap();
+        }
+        // 外すのは渡した id だけ。始まった会話は何も外さない。ファイルは残る。
+        assert_eq!(
+            ids(&repo.conversation_files(&absent).await.unwrap()),
+            std::slice::from_ref(&second)
+        );
+        assert_eq!(
+            ids(&repo.conversation_files(&started).await.unwrap()),
+            [first.clone(), second.clone()]
+        );
+        assert!(repo.get_file("admin", &first).await.unwrap().is_some());
+    }
+}
+
+#[tokio::test]
+async fn the_parent_of_a_delegated_conversation_comes_from_its_first_record() {
+    for repo in repositories().await {
+        let run = uuid::Uuid::new_v4().to_string();
+        let child = format!("child-{run}");
+        let owner = format!("owner-{run}");
+        let now = Utc::now();
+        let insert = async |metadata: serde_json::Value, age: i64| {
+            repo.record_received(InteractionRecord {
+                conversation_key: Some(child.clone()),
+                api_key_name: Some(owner.clone()),
+                model: "m".into(),
+                metadata,
+                received_at: now - Duration::minutes(age),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        };
+        assert_eq!(repo.delegation_parent(&owner, &child).await.unwrap(), None);
+        // 子の会話を人が続けた行には親が無い。
+        insert(json!({}), 3).await;
+        insert(json!({"parent_conversation_key": "first"}), 2).await;
+        insert(json!({"parent_conversation_key": "later"}), 1).await;
+        assert_eq!(
+            repo.delegation_parent(&owner, &child)
+                .await
+                .unwrap()
+                .as_deref(),
+            Some("first")
+        );
+        assert_eq!(repo.delegation_parent("other", &child).await.unwrap(), None);
+        repo.delete_session(&child).await.unwrap();
+        assert_eq!(repo.delegation_parent(&owner, &child).await.unwrap(), None);
+    }
+}

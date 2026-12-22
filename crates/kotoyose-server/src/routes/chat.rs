@@ -197,6 +197,7 @@ pub(super) async fn prepare(
         grants,
         handoff_attempt: Default::default(),
         files,
+        links: Default::default(),
     })
 }
 
@@ -212,7 +213,10 @@ pub(crate) async fn check_queued_files(
         HeaderMap::new(),
         body,
         Delivery::Detached,
-        TurnOrigin::Queued { count: 1 },
+        TurnOrigin::Queued {
+            count: 1,
+            files_consent: true,
+        },
     )
     .await?;
     Ok(execution.files)
@@ -246,7 +250,32 @@ async fn attach(
         return Err(chat_files::FileProblem::TooMany.into());
     }
     let consent = chat_files::consent(origin, body);
-    let files = chat_files::check(state, config, names, combo, owner, consent, &ids).await?;
+    // まとめ送りは、ファイルを持つ項目のすべてに同意があるときだけ、同意を使う (後の項目の同意で渡さない)。
+    let unshared = matches!(
+        origin,
+        TurnOrigin::Queued {
+            files_consent: false,
+            ..
+        }
+    );
+    let files = chat_files::check(
+        state,
+        config,
+        names,
+        combo,
+        owner,
+        consent && !unshared,
+        &ids,
+    )
+    .await
+    .map_err(|error| {
+        let needed = chat_files::FileProblem::Refused(kotoyose_domain::FileRefusal::ConsentNeeded);
+        if unshared && consent && error.detail == needed.message() {
+            chat_files::FileProblem::QueuedWithoutConsent.into()
+        } else {
+            error
+        }
+    })?;
     if !queued {
         chat_files::prepend(&mut body.messages, &files);
     }

@@ -5,7 +5,7 @@
 //!   .lock                 使っている Host が flock で持つ
 //!   .inbox-id             置き場の目印 (`<uuid>`。メモリ版の Host が作った置き場は `memory:<uuid>`)
 //!   <file-id>.part        受け取り中 (0600)
-//!   <file-id>/<name>      受け取り終えたもの (0700 / 0600)
+//!   <file-id>/<name>      受け取り終えたもの (Unix は 0500 / 0400。agent が黙って書き換えないように)
 //! ```
 //!
 //! 作るものはすべて「無いときだけ」作り、開くときは symlink を辿らない。目印の無いフォルダは、空のときだけ
@@ -197,13 +197,21 @@ impl Root {
 
     /// 受け取った `.part` を `<id>/<name>` にする。`<id>` は新しく作るので、上書きは起きない。
     pub(super) fn publish(&self, id: &str, name: &str) -> io::Result<PathBuf> {
-        self.open_part(id)?.sync_all()?;
+        let part = self.open_part(id)?;
+        part.sync_all()?;
         let folder = self.path.join(id);
         private_dir().create(&folder)?;
         let target = folder.join(name);
         if let Err(error) = std::fs::rename(self.part(id), &target) {
             let _ = std::fs::remove_dir(&folder);
             return Err(error);
+        }
+        // agent の編集や置き換えが黙って通らないようにする。
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            part.set_permissions(std::fs::Permissions::from_mode(0o400))?;
+            std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o500))?;
         }
         Ok(target)
     }
@@ -215,8 +223,15 @@ impl Root {
             return Ok(());
         }
         ignore_missing(std::fs::remove_file(self.part(id)))?;
+        let folder = self.path.join(id);
+        // 受け取り終えたフォルダは書き込めないので、戻してから消す。
+        #[cfg(unix)]
+        if is_real_dir(&folder) {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o700))?;
+        }
         // `remove_dir_all` は symlink を辿らず、symlink そのものを消す。
-        ignore_missing(std::fs::remove_dir_all(self.path.join(id)))
+        ignore_missing(std::fs::remove_dir_all(folder))
     }
 
     /// `id` の受け取り中のファイルと、できあがったフォルダの中のファイルの大きさ。symlink は辿らない。

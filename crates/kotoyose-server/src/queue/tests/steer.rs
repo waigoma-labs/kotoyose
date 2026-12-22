@@ -1010,6 +1010,7 @@ async fn a_delegated_child_turn_cannot_be_steered() {
                 turn_origin: Some("delegated"),
                 wake_notices: None,
                 queued: None,
+                attached_files: None,
             },
             lease,
             |_, _| Box::pin(futures_util::stream::pending()),

@@ -40,6 +40,8 @@ pub struct TurnMeta {
     pub wake_notices: Option<serde_json::Value>,
     /// キューからまとめて送ったターンの、まとめた件数。
     pub queued: Option<u64>,
+    /// この turn に添付したファイル (`metadata.attached_files`)。
+    pub attached_files: Option<serde_json::Value>,
 }
 
 /// 入力テキストから見積もったトークン数と MCP サーバー名。
@@ -91,6 +93,9 @@ pub struct TurnSummary {
     /// キューからまとめて送ったターンの、まとめた件数。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub queued: Option<u64>,
+    /// この turn に添付したファイル (interaction の `metadata.attached_files` と同じ)。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub attached_files: Option<serde_json::Value>,
     pub turn_id: String,
     pub conversation_key: String,
     pub interaction_id: i64,
@@ -489,6 +494,7 @@ impl LiveTurn {
             turn_origin: self.meta.turn_origin,
             wake_notices: self.meta.wake_notices.clone(),
             queued: self.meta.queued,
+            attached_files: self.meta.attached_files.clone(),
             turn_id: self.turn_id.clone(),
             conversation_key: self.meta.conversation_key.clone(),
             interaction_id: self.meta.interaction_id,
@@ -986,6 +992,7 @@ mod tests {
             turn_origin: None,
             wake_notices: None,
             queued: None,
+            attached_files: None,
         }
     }
 

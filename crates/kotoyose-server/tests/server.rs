@@ -888,6 +888,7 @@ async fn live_session(state: &AppState, key: &str) -> Arc<kotoyose_server::turns
             turn_origin: None,
             wake_notices: None,
             queued: None,
+            attached_files: None,
         },
         lease,
         |_, _| Box::pin(futures_util::stream::pending()),

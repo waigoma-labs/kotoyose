@@ -133,6 +133,10 @@ pub(super) async fn launch<F: Future<Output = Result<Selected, TurnEvent>> + Sen
             .metadata
             .get(kotoyose_storage::meta::QUEUED)
             .and_then(serde_json::Value::as_u64),
+        attached_files: record
+            .metadata
+            .get(kotoyose_storage::meta::ATTACHED_FILES)
+            .cloned(),
         interaction_id: state.sessions.record_received(record).await?,
     };
     let interaction_id = meta.interaction_id;
@@ -269,6 +273,9 @@ fn subscription(turn: Arc<LiveTurn>, after: i64, events: EventFrames) -> Respons
             }
             if let Some(context) = &meta.context_breakdown {
                 started["context_breakdown"] = json!(context);
+            }
+            if let Some(files) = &meta.attached_files {
+                started["attached_files"] = files.clone();
             }
             yield frame(STARTED_SEQ, "event: kotoyose\n", &sse_data_line(&started));
         }
