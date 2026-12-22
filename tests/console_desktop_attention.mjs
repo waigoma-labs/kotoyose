@@ -471,6 +471,15 @@ test("a_toast_carries_the_conversation_title_but_not_the_prompt_standing_in_for_
     );
     assert.deepEqual(await run("chat:unnamed", { title: "chat:unnamed", prompt: "SECRET-PROMPT" }), [undefined, undefined]);
     assert.ok(!JSON.stringify(env.ipcMessages).includes("SECRET"));
+    // A turn this page did not send (queued, woken, after a reload) has no title of its own: the list's name is used.
+    turnStore.noteTitles([
+      { conversation_key: "chat:listed", title: "First words", auto_title: "Release plan" },
+      { conversation_key: "chat:renamed", title: "First words", auto_title: "Release plan", custom_title: "Ship it" },
+      { conversation_key: "chat:fresh", title: "SECRET-PROMPT" },
+    ]);
+    assert.deepEqual(await run("chat:listed", {}), ["Release plan", "Release plan"]);
+    assert.deepEqual(await run("chat:renamed", { title: "Release plan", prompt: "x" }), ["Ship it", "Ship it"]);
+    assert.deepEqual(await run("chat:fresh", { title: "SECRET-PROMPT", prompt: "SECRET-PROMPT" }), [undefined, undefined]);
     // The browser's own notification is not given the field.
     env.ipcMessages.length = 0;
     globalThis.window.kotoyoseDesktop = Object.freeze({ version: "2.6.0", toast: false });

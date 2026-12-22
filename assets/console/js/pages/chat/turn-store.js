@@ -33,6 +33,7 @@ const openConversationListeners = new Set();
 // Newest interaction id of each conversation's loaded history, kept to tell the Host when the window comes back into view.
 const historyTips = new Map();
 const MAX_HISTORY_TIPS = 100;
+const listedTitles = new Map(); // conversation key → the name the conversation list has for it
 let openConversationKey = null;
 const publishedStatuses = new Map();
 let unwatchVisibility = null;
@@ -78,11 +79,12 @@ function notificationSubject(record, fallback) {
 }
 
 /**
- * The conversation's title for a desktop toast, or null. A new conversation is titled after its first prompt until
- * it has a title of its own: that stand-in is the message being sent, so it is not used.
+ * The conversation's title for a desktop toast, or null. The list knows it for turns this page did not send (queued,
+ * woken, or running since before a reload) and after a rename. A new conversation is titled after its first prompt
+ * until it has a title of its own: that stand-in is the message being sent, so it is not used.
  */
 function conversationTitleOf(record) {
-  const title = record.title;
+  const title = listedTitles.get(record.conversationKey) || record.title;
   if (!title || title === record.conversationKey || title === derivePromptTitle(record.prompt)) return null;
   return title;
 }
@@ -457,6 +459,14 @@ export const turnStore = {
     return list;
   },
 
+  /** Remembers the names in a loaded page of the conversation list. */
+  noteTitles(items) {
+    for (const item of items) {
+      const title = item?.custom_title || item?.auto_title || item?.title;
+      if (item?.conversation_key && title) listedTitles.set(item.conversation_key, title);
+    }
+  },
+
   /** Capture a monotonic snapshot before starting an unfiltered sidebar session reload. */
   captureReloadSnapshot() {
     return { seq: completionSeq, startedAt: Date.now() };
@@ -653,6 +663,7 @@ export const turnStore = {
     completedTurnListeners.clear();
     openConversationListeners.clear();
     historyTips.clear();
+    listedTitles.clear();
     openConversationKey = null;
     publishedStatuses.clear();
     completionSeq = 0;

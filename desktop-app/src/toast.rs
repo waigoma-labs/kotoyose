@@ -57,10 +57,16 @@ impl Notification {
 
     /// トーストの XML。差し込む文字はすべて escape する。
     pub fn xml(&self) -> String {
-        let mut texts = format!("<text>{}</text>", escape_xml(phrase(self.kind)));
-        if let Some(title) = self.conversation_title.as_deref().filter(|t| !t.is_empty()) {
-            texts.push_str(&format!("<text>{}</text>", escape_xml(title)));
-        }
+        // 1 行目は太字になる。どの会話かが先に分かるように、タイトルがあれば上に置く。
+        let title = self
+            .conversation_title
+            .as_deref()
+            .filter(|title| !title.is_empty());
+        let texts: String = title
+            .into_iter()
+            .chain([phrase(self.kind)])
+            .map(|text| format!("<text>{}</text>", escape_xml(text)))
+            .collect();
         format!(
             "<toast><visual><binding template=\"ToastGeneric\">{texts}</binding></visual></toast>"
         )
@@ -252,6 +258,7 @@ mod tests {
         .xml();
         assert_eq!(xml.matches("<text>").count(), 2);
         assert_eq!(xml.matches("</text>").count(), 2);
+        assert!(xml.ends_with("<text>Reply ready</text></binding></visual></toast>"));
         assert!(!xml.contains("<actions>"));
         assert!(xml.contains("&lt;/text&gt;&lt;actions&gt;"));
         assert!(xml.contains("arguments=&apos;x&apos; content=&quot;&amp;&quot;"));
