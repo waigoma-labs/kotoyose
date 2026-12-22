@@ -7,12 +7,15 @@
 //!
 //! ```json
 //! {"type":"attention","counts":{"approvals":1,"questions":0,"unread":3,"total":4},"new_items":1}
-//! {"type":"notify","kind":"approval","title":"Approval needed","body":"","conversation_key":"...","tag":"..."}
+//! {"type":"notify","kind":"approval","title":"Approval needed","body":"","conversation_key":"...",
+//!  "conversation_title":"...","tag":"..."}
 //! {"type":"set_console_url","url":"https://..."}        // 入力画面だけ
+//! {"type":"set_autostart","enabled":true}               // 入力画面だけ
 //! {"type":"open_setup"}                                  // Console から入力画面へ戻る (短いキー)
 //! ```
 //!
-//! `notify` の本文には会話の内容を入れない (Console が汎用の文言を渡す)。
+//! `notify` の本文には会話の内容を入れない (Console が汎用の文言を渡す)。トーストに出るのは、種類ごとの固定の文言と
+//! `conversation_title` だけ (`toast`)。
 
 use serde::Deserialize;
 
@@ -62,9 +65,16 @@ pub enum Message {
         conversation_key: Option<String>,
         #[serde(default)]
         tag: Option<String>,
+        /// 会話のタイトル。
+        #[serde(default)]
+        conversation_title: Option<String>,
     },
     SetConsoleUrl {
         url: String,
+    },
+    /// Windows のサインイン時に開くかどうか。
+    SetAutostart {
+        enabled: bool,
     },
     /// 短いキー (Ctrl+Shift+,) から入力画面を開く。Console が窓の中で押されたキーを知らせる。
     OpenSetup {},
@@ -106,9 +116,14 @@ pub fn parse(body: &str) -> Result<Message, IpcError> {
             body,
             conversation_key,
             tag,
+            conversation_title,
             ..
         } => {
             *title = clean(title, MAX_TITLE);
+            *conversation_title = conversation_title
+                .take()
+                .map(|value| clean(&value, MAX_TITLE))
+                .filter(|value| !value.is_empty());
             *body = clean(body, MAX_BODY);
             if title.is_empty() {
                 return Err(IpcError::OutOfRange);
@@ -126,7 +141,7 @@ pub fn parse(body: &str) -> Result<Message, IpcError> {
                 return Err(IpcError::OutOfRange);
             }
         }
-        Message::OpenSetup {} => {}
+        Message::SetAutostart { .. } | Message::OpenSetup {} => {}
     }
     Ok(message)
 }
@@ -165,17 +180,19 @@ pub fn accepts_origin(mode: &Mode, page_uri: &str) -> bool {
 
 /// メッセージを受け付けてよいか (送り元の確認も含む)。
 ///
-/// - 入力画面: `set_console_url` だけ。
+/// - 入力画面: `set_console_url` と `set_autostart` だけ。
 /// - Console: `attention`、`notify`、`open_setup` だけ。
 pub fn authorize(mode: &Mode, page_uri: &str, message: &Message) -> bool {
     accepts_origin(mode, page_uri)
         && matches!(
             (mode, message),
-            (Mode::Setup, Message::SetConsoleUrl { .. })
-                | (
-                    Mode::Console(_),
-                    Message::Attention { .. } | Message::Notify { .. } | Message::OpenSetup {}
-                )
+            (
+                Mode::Setup,
+                Message::SetConsoleUrl { .. } | Message::SetAutostart { .. }
+            ) | (
+                Mode::Console(_),
+                Message::Attention { .. } | Message::Notify { .. } | Message::OpenSetup {}
+            )
         )
 }
 
@@ -307,6 +324,47 @@ mod tests {
         ] {
             assert!(!authorize(&Mode::Setup, page, &set), "{page}");
         }
+    }
+
+    #[test]
+    fn set_autostart_comes_only_from_the_setup_page() {
+        let set = parse(r#"{"type":"set_autostart","enabled":true}"#).unwrap();
+        assert_eq!(set, Message::SetAutostart { enabled: true });
+        assert!(authorize(&Mode::Setup, "null", &set));
+        assert!(!authorize(&console_mode(), PAGE, &set));
+        assert!(!authorize(&Mode::Setup, PAGE, &set));
+        assert_eq!(
+            parse(r#"{"type":"set_autostart","enabled":"yes"}"#),
+            Err(IpcError::Malformed)
+        );
+        assert_eq!(
+            parse(r#"{"type":"set_autostart","enabled":true,"path":"x"}"#),
+            Err(IpcError::Malformed)
+        );
+    }
+
+    #[test]
+    fn the_conversation_title_is_optional_and_cleaned() {
+        let long = "あ".repeat(500);
+        let with = |title: &str| {
+            let body = format!(
+                r#"{{"type":"notify","kind":"completed","title":"t","conversation_title":{title}}}"#
+            );
+            let Message::Notify {
+                conversation_title, ..
+            } = parse(&body).unwrap()
+            else {
+                panic!("notify");
+            };
+            conversation_title
+        };
+        assert_eq!(with(r#"" a\nb ""#).as_deref(), Some("ab"));
+        assert_eq!(with(r#""  ""#), None);
+        assert_eq!(with("null"), None);
+        assert_eq!(
+            with(&format!("\"{long}\"")).unwrap().chars().count(),
+            MAX_TITLE
+        );
     }
 
     #[test]

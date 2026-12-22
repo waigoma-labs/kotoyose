@@ -10,7 +10,7 @@ def main(stage: Path, *, linux: bool = False) -> None:
     names = ["kotoyose-child-app"] if linux else [
         "kotoyose-child-app.exe", "kotoyose-child-background.exe",
         # Optional component (Desktop app). The installer extracts them only when it is selected.
-        "kotoyose-desktop.exe", "WebView2Loader.dll",
+        "kotoyose-desktop.exe", "kotoyose-desktop-launcher.exe", "WebView2Loader.dll",
     ]
     for name in names:
         if not (stage / "bin" / name).is_file():

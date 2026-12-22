@@ -1,17 +1,21 @@
-//! トースト通知の差し込み口。
+//! トースト通知の中身と差し込み口。Windows の実装は `toast_windows` にある。
 //!
-//! 方式 (ページの `Notification`、WinRT のトースト、トレイのバルーン) は実機の試験 (T5a) で決める。
-//! それまでは何もしない [`NoopNotifier`] を使う。`available()` が false の間、窓の中の
-//! `window.kotoyoseDesktop.toast` は false になり、Console はこれまでどおりページの `Notification` を使う
-//! (二重にならないように、true になったときだけ Console が通知を `ipc` へ回す)。
+//! 出すのは **種類ごとの固定の文言** と **会話のタイトル** だけで、ページから受けた `title` と `body` は使わない
+//! (会話の本文がロック画面や画面共有に出ないようにする)。
+//!
+//! 出せない (`available()` が false) 間、窓の中の `window.kotoyoseDesktop.toast` は false になり、Console は
+//! これまでどおりページの `Notification` を使う (二重にならないように、true のときだけ Console が通知を `ipc` へ回す)。
 
 use crate::ipc::{Message, NotifyKind};
+
+/// トーストの tag の長さの上限 (UTF-16)。
+const MAX_TOAST_TAG: usize = 64;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Notification {
     pub kind: NotifyKind,
-    pub title: String,
-    pub body: String,
+    /// 会話のタイトル。分からなければ `None` (固定の文言だけを出す)。
+    pub conversation_title: Option<String>,
     /// 押したときに開く会話。
     pub conversation_key: Option<String>,
     /// 同じ通知を置き換えるための印。
@@ -23,29 +27,96 @@ impl Notification {
         match message {
             Message::Notify {
                 kind,
-                title,
-                body,
+                conversation_title,
                 conversation_key,
                 tag,
+                ..
             } => Some(Self {
                 kind,
-                title,
-                body,
+                conversation_title,
                 conversation_key,
                 tag,
             }),
             _ => None,
         }
     }
+
+    /// トーストの XML。差し込む文字はすべて escape する。
+    pub fn xml(&self) -> String {
+        let mut texts = format!("<text>{}</text>", escape_xml(phrase(self.kind)));
+        if let Some(title) = self.conversation_title.as_deref().filter(|t| !t.is_empty()) {
+            texts.push_str(&format!("<text>{}</text>", escape_xml(title)));
+        }
+        format!(
+            "<toast><visual><binding template=\"ToastGeneric\">{texts}</binding></visual></toast>"
+        )
+    }
+
+    /// トーストの tag。長い印は、先頭と全体の要約 (FNV-1a) に縮めて、別の通知どうしが同じにならないようにする。
+    pub fn toast_tag(&self) -> Option<String> {
+        let tag = self.tag.as_deref().filter(|tag| !tag.is_empty())?;
+        if tag.encode_utf16().count() <= MAX_TOAST_TAG {
+            return Some(tag.to_owned());
+        }
+        let hash = tag.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
+            (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
+        });
+        let mut head = String::new();
+        for ch in tag.chars() {
+            if head.encode_utf16().count() + ch.len_utf16() > MAX_TOAST_TAG - 17 {
+                break;
+            }
+            head.push(ch);
+        }
+        Some(format!("{head}-{hash:016x}"))
+    }
+}
+
+/// 種類ごとの固定の文言 (Console の `NOTIFY_TITLES` と同じ)。
+pub fn phrase(kind: NotifyKind) -> &'static str {
+    match kind {
+        NotifyKind::Approval => "Approval needed",
+        NotifyKind::Question => "The agent has a question",
+        NotifyKind::Completed => "Reply ready",
+        NotifyKind::Failed => "Turn failed",
+    }
+}
+
+/// XML の本文と属性に差し込めるようにする。XML 1.0 に置けない文字は捨てる。
+pub fn escape_xml(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    for ch in value.chars() {
+        match ch {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&apos;"),
+            '\t' | '\n' | '\r' => out.push(ch),
+            '\0'..='\u{1f}' | '\u{fffe}' | '\u{ffff}' => {}
+            _ => out.push(ch),
+        }
+    }
+    out
+}
+
+/// 通知の側から、イベントループへ知らせること。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ToastEvent {
+    /// トーストが押された。
+    Activated { conversation_key: Option<String> },
+    /// 出せなかった (後から分かった失敗)。
+    Failed(String),
 }
 
 pub trait Notifier {
     /// この方式で実際に通知を出せるか。
     fn available(&self) -> bool;
-    fn show(&self, notification: &Notification);
+    /// 出せなければ理由を返す。
+    fn show(&mut self, notification: &Notification) -> Result<(), String>;
 }
 
-/// 方式が決まるまでの仮の実装。何も出さない。
+/// 出せないときの実装。何も出さない。
 pub struct NoopNotifier;
 
 impl Notifier for NoopNotifier {
@@ -53,7 +124,9 @@ impl Notifier for NoopNotifier {
         false
     }
 
-    fn show(&self, _notification: &Notification) {}
+    fn show(&mut self, _notification: &Notification) -> Result<(), String> {
+        Err("toasts are not available".into())
+    }
 }
 
 #[cfg(test)]
@@ -61,15 +134,28 @@ mod tests {
     use super::*;
     use crate::ipc;
 
+    fn notification(kind: NotifyKind, title: Option<&str>) -> Notification {
+        Notification {
+            kind,
+            conversation_title: title.map(str::to_owned),
+            conversation_key: None,
+            tag: None,
+        }
+    }
+
     #[test]
     fn only_notify_messages_become_notifications() {
         let notify = ipc::parse(
-            r#"{"type":"notify","kind":"question","title":"Question","conversation_key":"k"}"#,
+            r#"{"type":"notify","kind":"question","title":"Question","conversation_key":"k","conversation_title":"Fix the build"}"#,
         )
         .unwrap();
         let notification = Notification::from_message(notify).unwrap();
         assert_eq!(notification.kind, NotifyKind::Question);
         assert_eq!(notification.conversation_key.as_deref(), Some("k"));
+        assert_eq!(
+            notification.conversation_title.as_deref(),
+            Some("Fix the build")
+        );
         let attention = ipc::parse(
             r#"{"type":"attention","counts":{"approvals":0,"questions":0,"unread":0,"total":0}}"#,
         )
@@ -78,7 +164,65 @@ mod tests {
     }
 
     #[test]
+    fn the_text_of_the_page_is_never_shown() {
+        let notify = ipc::parse(
+            r#"{"type":"notify","kind":"approval","title":"SECRET-TITLE","body":"SECRET-BODY"}"#,
+        )
+        .unwrap();
+        let xml = Notification::from_message(notify).unwrap().xml();
+        assert!(!xml.contains("SECRET"), "{xml}");
+        assert_eq!(
+            xml,
+            "<toast><visual><binding template=\"ToastGeneric\"><text>Approval needed</text></binding></visual></toast>"
+        );
+    }
+
+    #[test]
+    fn the_conversation_title_cannot_add_markup() {
+        let xml = notification(
+            NotifyKind::Completed,
+            Some(r#"</text><actions><action arguments='x' content="&"/></actions>"#),
+        )
+        .xml();
+        assert_eq!(xml.matches("<text>").count(), 2);
+        assert_eq!(xml.matches("</text>").count(), 2);
+        assert!(!xml.contains("<actions>"));
+        assert!(xml.contains("&lt;/text&gt;&lt;actions&gt;"));
+        assert!(xml.contains("arguments=&apos;x&apos; content=&quot;&amp;&quot;"));
+        assert_eq!(escape_xml("a\u{0}\u{8}\u{fffe}b\n"), "ab\n");
+        assert_eq!(escape_xml("題名 😀"), "題名 😀");
+    }
+
+    #[test]
+    fn long_tags_are_shortened_without_colliding() {
+        let tagged = |tag: &str| Notification {
+            tag: Some(tag.to_owned()),
+            ..notification(NotifyKind::Approval, None)
+        };
+        assert_eq!(
+            tagged("approval:1").toast_tag().as_deref(),
+            Some("approval:1")
+        );
+        assert_eq!(notification(NotifyKind::Approval, None).toast_tag(), None);
+        let first = format!("approval:{}a", "x".repeat(100));
+        let second = format!("approval:{}b", "x".repeat(100));
+        let (first, second) = (
+            tagged(&first).toast_tag().unwrap(),
+            tagged(&second).toast_tag().unwrap(),
+        );
+        assert_ne!(first, second);
+        assert!(first.encode_utf16().count() <= MAX_TOAST_TAG);
+        let wide = tagged(&"😀".repeat(60)).toast_tag().unwrap();
+        assert!(wide.encode_utf16().count() <= MAX_TOAST_TAG);
+    }
+
+    #[test]
     fn the_placeholder_shows_nothing_and_reports_unavailable() {
         assert!(!NoopNotifier.available());
+        assert!(
+            NoopNotifier
+                .show(&notification(NotifyKind::Failed, None))
+                .is_err()
+        );
     }
 }

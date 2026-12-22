@@ -1,7 +1,14 @@
 //! 窓・WebView・イベントループ。Windows だけ。実機でしか動作を確かめられない部分で、判断は `policy` / `ipc` /
 //! `attention` / `config` の純粋な関数に寄せてある。
 
-use std::{cell::RefCell, fs, path::Path, process::ExitCode, rc::Rc};
+use std::{
+    cell::RefCell,
+    fs,
+    path::{Path, PathBuf},
+    process::ExitCode,
+    rc::Rc,
+    sync::{Arc, Mutex},
+};
 
 use tao::{
     dpi::{LogicalSize, PhysicalPosition, PhysicalSize},
@@ -18,12 +25,14 @@ use wry::{NewWindowResponse, WebContext, WebView, WebViewBuilder, WebViewExtWind
 
 use crate::{
     attention::{Attention, Overlay},
+    autostart,
     config::{self, Config, Persistence, Rect, WindowMemory, WindowState},
     console_url::ConsoleUrl,
     instance::{self, Start},
     ipc::{self, Message, Mode},
-    local_log, page, policy, shell, taskbar,
-    toast::{NoopNotifier, Notification, Notifier},
+    launch, local_log, page, policy, properties, shell, taskbar,
+    toast::{NoopNotifier, Notification, Notifier, ToastEvent},
+    toast_windows::{Events, WindowsToast},
 };
 
 /// 状態フォルダが決められない。
@@ -36,6 +45,9 @@ enum UserEvent {
     Ipc(Message),
     /// Console の読み込みに失敗した (`COREWEBVIEW2_WEB_ERROR_STATUS`)。
     LoadFailed(i32),
+    /// ページを読み込み終えた。
+    Loaded,
+    Toast(ToastEvent),
 }
 
 pub fn run() -> ExitCode {
@@ -76,8 +88,6 @@ fn start(
         Some(Ok(console)) if !force_setup => Mode::Console(console),
         _ => Mode::Setup,
     };
-    let notifier: Box<dyn Notifier> = Box::new(NoopNotifier);
-
     let event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
     let proxy = event_loop.create_proxy();
     let monitors: Vec<Rect> = event_loop
@@ -108,6 +118,32 @@ fn start(
     }
     let window = builder.build(&event_loop)?;
     instance::mark_window(window.hwnd());
+
+    // インストーラーで入れた配置なら、固定の場所の起動 exe がある (開発中の build には無い)。
+    let launcher: Option<PathBuf> = std::env::current_exe()
+        .ok()
+        .and_then(|exe| launch::launcher_for(&exe))
+        .filter(|launcher| launcher.is_file());
+    if let Some(launcher) = &launcher
+        && let Err(error) = properties::set_relaunch(window.hwnd(), launcher)
+    {
+        local_log::record(home, &format!("cannot set the relaunch command: {error}"));
+    }
+
+    // 作れなければ、ページの `Notification` に任せる (`toast` は false のまま)。
+    let events: Events = {
+        let proxy = proxy.clone();
+        Arc::new(Mutex::new(move |event| {
+            let _ = proxy.send_event(UserEvent::Toast(event));
+        }))
+    };
+    let mut notifier: Box<dyn Notifier> = match WindowsToast::new(events) {
+        Ok(toast) => Box::new(toast),
+        Err(error) => {
+            local_log::record(home, &format!("toasts are off: {error}"));
+            Box::new(NoopNotifier)
+        }
+    };
 
     // WebView2 のプロファイル (Cookie を含む)。Program Files 側には書けないので状態フォルダに置く。
     let profile = home.join(config::PROFILE_DIR);
@@ -156,13 +192,19 @@ fn start(
         });
     let builder = match &*mode.borrow() {
         Mode::Console(console) => builder.with_url(console.start_url()),
-        Mode::Setup => builder.with_html(page::setup_html(None, None)),
+        Mode::Setup => builder.with_html(page::setup_html(
+            None,
+            None,
+            sign_in_choice(launcher.as_deref()),
+        )),
     };
     let webview = builder.build(&window)?;
     watch_load_failures(&webview, proxy)?;
 
     let home = home.to_path_buf();
     let mut attention = Attention::default();
+    // 途中でトーストを出せなくなった。読み込み直したページにも、下ろしたことを伝える。
+    let mut toast_broken = false;
     let mut memory = WindowMemory::new(saved);
     event_loop.run(move |event, _, control_flow| {
         let _keep = &instance;
@@ -186,12 +228,30 @@ fn start(
                 }
                 message @ Message::Notify { .. } => {
                     if let Some(notification) = Notification::from_message(message) {
-                        notifier.show(&notification);
+                        if toast_broken {
+                            let _ = webview.evaluate_script(page::TOAST_OFF);
+                        } else if let Err(error) = notifier.show(&notification) {
+                            toast_broken = true;
+                            local_log::record(&home, &error);
+                            let _ = webview.evaluate_script(page::TOAST_OFF);
+                        }
                     }
                 }
                 Message::OpenSetup {} => {
                     let current = current_origin(&mode.borrow(), &config);
-                    show_setup(&mode, &webview, current.as_deref(), None);
+                    let choice = sign_in_choice(launcher.as_deref());
+                    show_setup(&mode, &webview, current.as_deref(), None, choice);
+                }
+                Message::SetAutostart { enabled } => {
+                    if let Some(launcher) = &launcher
+                        && let Err(error) = autostart::set(launcher, enabled)
+                    {
+                        local_log::record(&home, &format!("cannot change autostart: {error}"));
+                        let _ = webview.evaluate_script(&page::setup_autostart_script(
+                            autostart::enabled(launcher),
+                            "Could not change the sign-in setting.",
+                        ));
+                    }
                 }
                 Message::SetConsoleUrl { url } => match ConsoleUrl::parse(&url) {
                     Ok(console) => {
@@ -222,7 +282,24 @@ fn start(
                 if let Some(origin) = origin {
                     local_log::record(&home, &format!("load failed: {origin} status={status}"));
                     let message = page::load_failure_message(&origin, status);
-                    show_setup(&mode, &webview, Some(&origin), Some(&message));
+                    let choice = sign_in_choice(launcher.as_deref());
+                    show_setup(&mode, &webview, Some(&origin), Some(&message), choice);
+                }
+            }
+            Event::UserEvent(UserEvent::Loaded) => {
+                if toast_broken {
+                    let _ = webview.evaluate_script(page::TOAST_OFF);
+                }
+            }
+            Event::UserEvent(UserEvent::Toast(ToastEvent::Failed(reason))) => {
+                toast_broken = true;
+                local_log::record(&home, &reason);
+                let _ = webview.evaluate_script(page::TOAST_OFF);
+            }
+            Event::UserEvent(UserEvent::Toast(ToastEvent::Activated { conversation_key })) => {
+                bring_to_front(&window);
+                if let Some(key) = conversation_key {
+                    open_conversation(&mode.borrow(), &webview, &key);
                 }
             }
             Event::WindowEvent { event, .. } => match event {
@@ -237,6 +314,9 @@ fn start(
                         && let Err(error) = config.save(&home)
                     {
                         local_log::record(&home, &format!("cannot save desktop.json: {error}"));
+                    }
+                    if launcher.is_some() {
+                        properties::clear_relaunch(window.hwnd());
                     }
                     *control_flow = ControlFlow::Exit;
                 }
@@ -256,9 +336,42 @@ fn current_origin(mode: &Mode, config: &Config) -> Option<String> {
 }
 
 /// 入力画面へ切り替える。先にモードを替えるので、内蔵の HTML への遷移が許される。
-fn show_setup(mode: &Rc<RefCell<Mode>>, webview: &WebView, url: Option<&str>, error: Option<&str>) {
+fn show_setup(
+    mode: &Rc<RefCell<Mode>>,
+    webview: &WebView,
+    url: Option<&str>,
+    error: Option<&str>,
+    autostart: Option<bool>,
+) {
     *mode.borrow_mut() = Mode::Setup;
-    let _ = webview.load_html(&page::setup_html(url, error));
+    let _ = webview.load_html(&page::setup_html(url, error, autostart));
+}
+
+/// 入力画面の「サインイン時に開く」の値。登録する起動 exe が無ければ欄を出さない。
+fn sign_in_choice(launcher: Option<&Path>) -> Option<bool> {
+    launcher.map(autostart::enabled)
+}
+
+fn bring_to_front(window: &Window) {
+    if window.is_minimized() {
+        window.set_minimized(false);
+    }
+    window.set_focus();
+}
+
+/// トーストが指した会話を開く。開く先は Console の `/admin` の中だけで、入力画面の間は何もしない。
+fn open_conversation(mode: &Mode, webview: &WebView, key: &str) {
+    let Mode::Console(console) = mode else {
+        return;
+    };
+    let Some(target) = console.conversation_url(key) else {
+        return;
+    };
+    let current = webview.url().unwrap_or_default();
+    let _ = match page::open_in_place_script(&current, &target) {
+        Some(script) => webview.evaluate_script(&script),
+        None => webview.load_url(&target),
+    };
 }
 
 /// 通常の (最大化・最小化でない) 窓の位置と大きさ。
@@ -291,7 +404,9 @@ fn watch_load_failures(
         };
         let mut success = windows_core::BOOL::default();
         unsafe { args.IsSuccess(&mut success)? };
-        if !success.as_bool() {
+        if success.as_bool() {
+            let _ = proxy.send_event(UserEvent::Loaded);
+        } else {
             let mut status = Default::default();
             unsafe { args.WebErrorStatus(&mut status)? };
             if status != COREWEBVIEW2_WEB_ERROR_STATUS_OPERATION_CANCELED {
