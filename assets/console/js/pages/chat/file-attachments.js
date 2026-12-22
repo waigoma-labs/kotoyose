@@ -2,15 +2,13 @@
 
 import { el } from "../../core/dom.js";
 import { formatBytes } from "./attachments.js";
-import { conversationDraftKey, dropFromDrafts, loadDraft, saveDraft } from "./draft-store.js";
+import { conversationDraftKey, draftsHold, loadDraft, sameSelection, saveDraft } from "./draft-store.js";
 import {
   CONSENT_FILES_NOTE, fileCard, fileItems, fileRefusal, filesBlockedReason, MAX_FILES_PER_MESSAGE, PHASE, uploadTarget,
 } from "./file-attachment-model.js";
-import { createUpload, reattachUpload, retryUpload, verifyUpload } from "./file-uploads.js";
+import { createUpload, discardUpload, reattachUpload, retryUpload } from "./file-uploads.js";
 import { effectiveConnection, SELECTION_MODE, workspaceOf } from "./selection/selection-model.js";
 import { HOST, machineOf } from "./selection/folder-model.js";
-import { turnStore } from "./turn-store.js";
-import { isLiveTurnStatus } from "./turn-status.js";
 
 /** 今の選択での送り先。モデルや場所がまだ決まらないうちは送り先なし (Retry で取り直す)。 */
 export function currentTarget(chat) {
@@ -51,23 +49,27 @@ export function filesWarnings(chat) {
   if (!files.length) return [];
   const tooMany = files.length > MAX_FILES_PER_MESSAGE
     ? `You can attach up to ${MAX_FILES_PER_MESSAGE} files per message. Remove some.` : null;
-  return [currentRefusal(chat), tooMany].filter(Boolean);
+  // 送れなかった送信の断り書きは、戻した札が持つ。
+  return [currentRefusal(chat), tooMany, ...new Set(files.map((item) => item.notice))].filter(Boolean);
 }
 
 /**
  * ファイルの札。進み具合のたびに作り直さず、`update` で中身だけを書き換える (ボタンのフォーカスを保つ)。
  * `update` は状態の段が変わったら true。
  */
-export function fileChip(chat, item, onRemove) {
+export function fileChip(chat, item, onRemove, say) {
   const { upload } = item;
   const status = el("span", { class: "small muted chat-attach-status", hidden: true });
   const action = el("button", { type: "button", class: "btn btn-sm chat-attach-action", hidden: true });
   const remove = el("button", { type: "button", class: "chat-attach-remove", onclick: onRemove }, "×");
-  const reason = el("span", { class: "error small chat-attach-reason", role: "status", hidden: true });
+  const reason = el("span", { class: "error small chat-attach-reason", hidden: true });
+  // 読み上げは状態、理由、ボタンの順。見た目では理由を下の行に置く (chat.css の order)。
   const node = el("span", { class: "chip chat-attach-chip chat-attach-file" },
     el("span", { class: "chat-attach-name" }, item.name),
     el("span", { class: "mono small muted" }, formatBytes(item.size)),
-    status, action, remove, reason);
+    status, reason,
+    // 2 つのボタンは一緒に折り返す (狭い画面で × だけが次の行に落ちないように)。
+    el("span", { class: "chat-attach-actions" }, action, remove));
   let phase = null;
   let act = "";
 
@@ -78,7 +80,11 @@ export function fileChip(chat, item, onRemove) {
   });
 
   function update() {
-    const card = fileCard(upload.state, { machine: currentTarget(chat).machine, hasSource: Boolean(upload.source) });
+    const refused = item.refusal && sameSelection(item.refusal.selection, chat.selection) ? item.refusal.message : "";
+    const card = fileCard(upload.state, {
+      machine: currentTarget(chat).machine, hasSource: Boolean(upload.source), refusal: refused,
+    });
+    const focused = globalThis.document?.activeElement === action;
     act = card.action;
     status.textContent = card.status;
     status.hidden = !card.status;
@@ -87,18 +93,21 @@ export function fileChip(chat, item, onRemove) {
     action.textContent = act === "retry" ? "Retry" : "Attach again";
     action.hidden = !act;
     action.setAttribute("aria-label", `${action.textContent}: ${item.name}`);
+    // 押したボタンが消えるときは、同じ札の × にフォーカスを移す。
+    if (focused && action.hidden) remove.focus();
     const running = upload.state.phase === PHASE.uploading || upload.state.phase === PHASE.delivering;
     remove.setAttribute("aria-label", running ? `Cancel upload of ${item.name}` : `Remove ${item.name}`);
     remove.setAttribute("title", running ? "Cancel upload" : "Remove");
     if (card.progress === null) node.removeAttribute("data-progress");
     else node.setAttribute("data-progress", String(card.progress));
     node.style.setProperty("--chat-attach-progress", `${card.progress ?? 0}%`);
+    say?.(upload, item.name, card);
     const changed = phase !== upload.state.phase;
     phase = upload.state.phase;
     return changed;
   }
   update();
-  return { node, upload, update };
+  return { node, upload, update, remove };
 }
 
 /** 添付を付けた場所 (会話か新規チャットの下書き)。読み込みの間に移ったかを見分ける。 */
@@ -128,65 +137,31 @@ export function addFileAttachment(chat, source, { owner, target }) {
   return null;
 }
 
-// ---- 送信の後始末 ----
-
-let openComposer = null;
-
-/** 画面に出ている入力欄。送れなかった添付を戻す先にする。戻り値で外す。 */
-export function registerComposer(chat) {
-  openComposer = chat;
-  return () => {
-    if (openComposer === chat) openComposer = null;
-  };
-}
-
-/** 送信かキューが受け付けた: 以後は Host の持ち物なので取り消さず、下書きに残った写しも外す。 */
-export function markSent(attachments) {
-  for (const { upload } of fileItems(attachments)) {
-    upload.sent = true;
-    dropFromDrafts(upload);
+/** 保存しない下書き (rewind / Fork) を離れる: どの下書きも持たない upload は Host からも消す。 */
+export function discardRewindUploads(chat) {
+  if (!chat.rewindDraft) return;
+  for (const { upload } of fileItems(chat.attachments)) {
+    if (!draftsHold(upload)) discardUpload(upload);
   }
-}
-
-const holds = (list, item) => list.some((other) => other === item || (item.upload && other.upload === item.upload));
-
-/** 送れなかった本文と添付を、その会話の入力欄 (画面に無ければ下書き) に戻す。 */
-function restore(key, text, attachments) {
-  const chat = openComposer;
-  if (chat && chat.isAlive?.() !== false && chat.conversationKey === key) {
-    chat.attachments = [...attachments.filter((item) => !holds(chat.attachments, item)), ...chat.attachments];
-    if (!chat.textarea.value) chat.textarea.value = text;
-    chat.fitTextarea?.();
-    chat.renderAttachments();
-    chat.syncSendButton();
-    chat.saveDraft?.();
-  } else {
-    const stored = loadDraft(conversationDraftKey(key)) ?? { text: "", attachments: [] };
-    saveDraft(conversationDraftKey(key), {
-      ...stored,
-      text: stored.text || text,
-      attachments: [...attachments.filter((item) => !holds(stored.attachments, item)), ...stored.attachments],
-    });
-  }
-  for (const { upload } of fileItems(attachments)) void verifyUpload(upload);
 }
 
 /**
- * ファイルを付けて送った turn を見届ける。Host が受け付けたら確定し、受け付ける前に失敗したら札を戻す
- * (ファイルが無い送信は、何もしない)。
+ * 進み・完了・札の理由の読み上げ。札は作り直されるので、入力欄に 1 つだけ置く。進みは半分と完了だけ読む。
+ * @returns {{ node: HTMLElement, say: (upload: object, name: string, card: object) => void }}
  */
-export function watchFileSend(key, text, attachments) {
-  if (!fileItems(attachments).length) return;
-  let done = false;
-  let unsubscribe = () => {};
-  const settled = (record) => {
-    if (done || !record || (!record.turnId && isLiveTurnStatus(record.status))) return;
-    done = true;
-    unsubscribe();
-    // 受け付ける前の失敗は turn の id が無い。
-    if (!record.turnId && record.error) restore(key, text, attachments);
-    else markSent(attachments);
+export function uploadAnnouncer() {
+  const node = el("div", { class: "sr-only chat-attach-live", role: "log", "aria-label": "Upload progress" });
+  const said = new WeakMap(); // upload → { step, reason }
+  const line = (text) => {
+    node.append(el("p", {}, text));
+    while (node.children.length > 5) node.children[0].remove();
   };
-  unsubscribe = turnStore.subscribe(key, settled);
-  settled(turnStore.get(key));
+  function say(upload, name, card) {
+    const step = upload.state.phase === PHASE.ready ? 2 : (card.progress ?? 0) >= 50 ? 1 : 0;
+    const before = said.get(upload);
+    if (card.reason && card.reason !== before?.reason) line(`${name}: ${card.reason}`);
+    if (before && step > before.step) line(step === 2 ? `${name}: upload finished` : `${name}: 50% uploaded`);
+    said.set(upload, { step, reason: card.reason });
+  }
+  return { node, say };
 }

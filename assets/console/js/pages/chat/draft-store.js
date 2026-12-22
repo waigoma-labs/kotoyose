@@ -51,10 +51,15 @@ export function draftsHold(upload) {
   return [...drafts.values()].some((draft) => draft.attachments.some((item) => item.upload === upload));
 }
 
-/** 送り終えた upload の札を、残った下書きから外す。 */
-export function dropFromDrafts(upload) {
-  for (const draft of drafts.values()) {
-    draft.attachments = draft.attachments.filter((item) => item.upload !== upload);
+/**
+ * 送り終えた upload の札を、残った下書きから外す。`keep` の下書き (Fork の元の会話) は札を残し、
+ * 送り先と切り離した写しを持たせる。
+ */
+export function dropFromDrafts(upload, keep = null) {
+  for (const [key, draft] of drafts) {
+    draft.attachments = key === keep
+      ? draft.attachments.map((item) => (item.upload === upload ? { ...item, upload: { ...upload } } : item))
+      : draft.attachments.filter((item) => item.upload !== upload);
   }
 }
 

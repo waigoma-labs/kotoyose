@@ -23,6 +23,7 @@ import { draftKey } from "./draft-store.js";
 import {
   chipLabels, chooseAlias, placeChangeKeepsConversation, requestFields, runTarget, runTargetForModel, SELECTION_MODE, unavailableDefaultSelection,
 } from "./selection/selection-model.js";
+import { discardRewindUploads } from "./file-attachments.js";
 
 export function mountConversation(chat) {
   const titleNode = el("h1", { class: "chat-title" }, "New chat");
@@ -746,6 +747,7 @@ export function mountConversation(chat) {
   chat.resetToNewChat = function(settings) {
     // 今の新規チャットの下書きを残してから、行き先の鍵へ切り替える。
     chat.saveDraft?.();
+    discardRewindUploads(chat);
     const wasNewChat = !chat.conversationKey;
     chat.conversationKey = null;
     chat.handoff = null;

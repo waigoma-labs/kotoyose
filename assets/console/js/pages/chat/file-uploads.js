@@ -9,6 +9,7 @@ const MAX_ACTIVE = 3;
 const DEFAULT_CHUNK_BYTES = 4 * 1024 * 1024;
 const NETWORK_DELAYS_MS = [1000, 2000, 4000];
 const WAIT_LIMIT_MS = 10_000;
+const WAIT_TOTAL_MS = 120_000; // 429 を待つ合計の上限。過ぎたら Host の文と Retry を出す。
 const MAX_CONFLICTS = 5;
 
 const jobs = new WeakMap(); // upload → { controller }。差し替わった古い進行は何もせず終わる。
@@ -135,6 +136,7 @@ async function sendThroughHost(upload, job) {
   let ask = upload.state.id !== null;
   let networkTries = 0;
   let waits = 0;
+  let waited = 0;
   let conflicts = 0;
   while (!stale()) {
     try {
@@ -152,6 +154,7 @@ async function sendThroughHost(upload, job) {
         offset = created.received ?? 0;
         networkTries = 0;
         waits = 0;
+        waited = 0;
         apply(upload, { type: "started", id: created.id, machine: created.machine });
       } else if (ask) {
         const status = await api.fileStatus(id);
@@ -171,6 +174,7 @@ async function sendThroughHost(upload, job) {
         // 回数を戻すのは、進んだときだけ (位置を聞けても塊が送れないなら、いつかは諦める)。
         networkTries = 0;
         waits = 0;
+        waited = 0;
         conflicts = 0;
         apply(upload, { type: "progress", sent: offset });
       } else {
@@ -183,9 +187,11 @@ async function sendThroughHost(upload, job) {
     } catch (err) {
       if (stale()) return;
       const failure = uploadFailure(err, upload.state.id !== null);
-      if (failure.action === "wait") {
+      if (failure.action === "wait" && waited < WAIT_TOTAL_MS) {
         apply(upload, { type: "waiting" });
-        await sleep(Math.min(1000 * 2 ** waits++, WAIT_LIMIT_MS), signal);
+        const delay = Math.min(1000 * 2 ** waits++, WAIT_LIMIT_MS);
+        waited += delay;
+        await sleep(delay, signal);
       } else if (failure.action === "resume" && conflicts++ < MAX_CONFLICTS) {
         offset = failure.received;
         apply(upload, { type: "progress", sent: offset });
