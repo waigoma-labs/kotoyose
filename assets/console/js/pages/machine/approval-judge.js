@@ -7,7 +7,7 @@ import { el } from "../../core/dom.js";
 import { card } from "../../components/card.js";
 import { checkbox, checkRow, field, fieldGroup, textInput } from "../../components/form.js";
 import { errorLine, errorState, loadingState } from "../../components/states.js";
-import { candidateRow } from "./title-generation.js";
+import { candidateRow, loadModelCatalog } from "./title-generation.js";
 
 const LABEL = "Let a model approve or deny delegated agents' tool calls before asking me";
 const EXPLAIN = [
@@ -17,7 +17,7 @@ const EXPLAIN = [
   "Nothing is judged until you add a model, and the parent is not asked while no model is added.",
 ];
 
-function judgeForm(data, { message = "", onSaved }) {
+function judgeForm(data, { message = "", onSaved, catalog }) {
   const { bounds, connections = [] } = data;
   const perHourRange = bounds.max_per_hour;
   const windowRange = bounds.parent_window_seconds;
@@ -44,7 +44,7 @@ function judgeForm(data, { message = "", onSaved }) {
       rows.splice(rows.indexOf(row), 1);
       row.node.remove();
       syncAdd();
-    });
+    }, catalog);
     rows.push(row);
     rowsBox.append(row.node);
     syncAdd();
@@ -82,7 +82,7 @@ function judgeForm(data, { message = "", onSaved }) {
     }
     const blank = rows.findIndex((row) => row.model.value.trim() === "");
     if (blank >= 0) {
-      status.textContent = `Row ${blank + 1}: enter a model.`;
+      status.textContent = `Row ${blank + 1}: choose a model.`;
       return;
     }
     save.disabled = true;
@@ -122,16 +122,19 @@ function judgeForm(data, { message = "", onSaved }) {
 export function approvalJudgeCard() {
   const body = el("div", {}, loadingState());
   const root = card({ title: "Approval judge", ariaLabel: "Approval judge setting", flush: true, body });
+  let catalog = null;
   const mount = (data, message = "") => {
     body.replaceChildren(judgeForm(data, {
       message,
+      catalog,
       onSaved: (saved) => { if (root.isConnected) mount(saved, "Saved."); },
     }));
   };
   const load = () => {
     body.replaceChildren(loadingState());
-    api.approvalJudgeSettings().then((data) => {
+    Promise.all([api.approvalJudgeSettings(), loadModelCatalog()]).then(([data, models]) => {
       if (!root.isConnected) return;
+      catalog = models;
       mount(data);
     }, (error) => {
       if (!root.isConnected) return;

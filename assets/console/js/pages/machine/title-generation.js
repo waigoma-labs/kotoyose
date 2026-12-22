@@ -5,6 +5,8 @@ import { api } from "../../core/api.js";
 import { el } from "../../core/dom.js";
 import { card } from "../../components/card.js";
 import { checkbox, checkRow, field, fieldGroup, textInput } from "../../components/form.js";
+import { modelLabel, providerLabel } from "../../components/model-label.js";
+import { pickerButton } from "../../components/settings-parts.js";
 import { errorLine, errorState, loadingState } from "../../components/states.js";
 
 const LABEL = "Generate titles for new conversations";
@@ -34,19 +36,69 @@ function connectionOptions(connections, current) {
   });
 }
 
-export function candidateRow(candidate, connections, bounds, onRemove) {
-  const select = el("select", { class: "input", "aria-label": "Connection" },
-    connectionOptions(connections, candidate.connection));
-  select.value = candidate.connection ?? "";
+const OTHER_MODEL = { value: "__other__", label: "Other…" };
+
+/** The catalog's models that an eligible connection can run: what the picker offers. */
+function modelOptions(catalog, connections) {
+  const eligible = new Set(connections.filter((item) => item.eligible).map(({ name }) => name));
+  return (catalog?.models ?? []).map((entry) => ({
+    value: entry.model_ref,
+    label: modelLabel(entry),
+    group: providerLabel(entry.provider ?? entry.model_ref.split("/")[0]),
+    model: entry.model ?? entry.model_ref.slice(entry.model_ref.indexOf("/") + 1),
+    // The server's order of preference first, then the rest that can run it.
+    connections: [...new Set([...(entry.connections ?? []).map(({ name }) => name), ...(entry.connection_options ?? [])])]
+      .filter((name) => eligible.has(name)),
+  })).filter((option) => option.connections.length);
+}
+
+/**
+ * One model and the connection it runs on. With the catalog the model is picked from a list and the connections narrow to
+ * those that run it; "Other…" (and a missing catalog) takes any id. `select.value` and `model.value` are what gets saved.
+ */
+export function candidateRow(candidate, connections, bounds, onRemove, catalog = null) {
+  const select = el("select", { class: "input", "aria-label": "Connection" });
+  const showConnections = (offered, current) => {
+    select.replaceChildren(...connectionOptions(offered, current));
+    select.value = current ?? "";
+  };
   const model = textInput(candidate.model ?? "", {
     "aria-label": "Model", maxlength: String(bounds.model_max_chars), autocomplete: "off",
   });
   const remove = el("button", { class: "btn btn-sm", type: "button", onclick: onRemove }, "Remove");
-  const node = el("div", { class: "kv-row" }, select, model, remove);
-  return { node, select, model };
+  const options = modelOptions(catalog, connections);
+  showConnections(connections, candidate.connection);
+  if (!options.length) return { node: el("div", { class: "kv-row" }, select, model, remove), select, model };
+
+  const runBy = (option) => connections.filter(({ name }) => option.connections.includes(name));
+  const saved = options.find((option) => option.model === candidate.model && option.connections.includes(candidate.connection));
+  const picker = pickerButton({
+    label: "Choose model", value: saved?.value ?? (candidate.model ? OTHER_MODEL.value : ""), options: [...options, OTHER_MODEL],
+    onChange: (value) => {
+      const option = options.find((item) => item.value === value);
+      model.hidden = Boolean(option);
+      select.hidden = false;
+      model.value = option?.model ?? "";
+      if (option) {
+        showConnections(runBy(option), option.connections.includes(select.value) ? select.value : option.connections[0]);
+      } else {
+        showConnections(connections, select.value);
+        model.focus?.();
+      }
+    },
+    render: ({ label, group }) => [label, group ? el("small", { class: "picker-button-detail" }, group) : null],
+  });
+  if (saved) showConnections(runBy(saved), candidate.connection);
+  // Nothing chosen yet: the connection follows from the model.
+  if (!picker.value) {
+    picker.children[0].textContent = "Choose a model";
+    select.hidden = true;
+  }
+  model.hidden = picker.value !== OTHER_MODEL.value;
+  return { node: el("div", { class: "inline-row alias-model-row" }, picker, model, select, remove), select, model };
 }
 
-function titleForm(data, { message = "", onSaved }) {
+function titleForm(data, { message = "", onSaved, catalog }) {
   const { bounds, connections = [] } = data;
   const maxRows = bounds.max_candidates;
   const perHourRange = bounds.max_per_hour;
@@ -70,7 +122,7 @@ function titleForm(data, { message = "", onSaved }) {
       rows.splice(rows.indexOf(row), 1);
       row.node.remove();
       syncAdd();
-    });
+    }, catalog);
     rows.push(row);
     rowsBox.append(row.node);
     syncAdd();
@@ -98,7 +150,7 @@ function titleForm(data, { message = "", onSaved }) {
     }
     const blank = rows.findIndex((row) => row.model.value.trim() === "");
     if (blank >= 0) {
-      status.textContent = `Row ${blank + 1}: enter a model.`;
+      status.textContent = `Row ${blank + 1}: choose a model.`;
       return;
     }
     save.disabled = true;
@@ -130,20 +182,32 @@ function titleForm(data, { message = "", onSaved }) {
     el("div", { class: "form-actions" }, status, el("div", { class: "form-actions-end" }, note, save)));
 }
 
+/** An enabled setting without a model does nothing, so the confirmation says so. */
+function savedText(saved) {
+  return saved.enabled && !(saved.candidates ?? []).length
+    ? "Saved, but no titles are generated yet: add a model." : "Saved.";
+}
+
+/** The model catalog for the pickers; without it the rows take a typed id. */
+export const loadModelCatalog = () => api.componentsCatalog().catch(() => null);
+
 /** Card element; it loads its own value so a failure here does not hide the rest of the Machine page. */
 export function titleGenerationCard() {
   const body = el("div", {}, loadingState());
   const root = card({ title: "Conversation titles", ariaLabel: "Conversation titles setting", flush: true, body });
+  let catalog = null;
   const mount = (data, message = "") => {
     body.replaceChildren(titleForm(data, {
       message,
-      onSaved: (saved) => { if (root.isConnected) mount(saved, "Saved."); },
+      catalog,
+      onSaved: (saved) => { if (root.isConnected) mount(saved, savedText(saved)); },
     }));
   };
   const load = () => {
     body.replaceChildren(loadingState());
-    api.titleGenerationSettings().then((data) => {
+    Promise.all([api.titleGenerationSettings(), loadModelCatalog()]).then(([data, models]) => {
       if (!root.isConnected) return;
+      catalog = models;
       mount(data);
     }, (error) => {
       if (!root.isConnected) return;
