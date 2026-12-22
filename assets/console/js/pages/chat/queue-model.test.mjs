@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   draftWithoutSent, enterQueues, holdBandText, holdReasonText, itemView, queueBlockedReason, queueErrorText, queueSettings, queueState,
-  queueVisible, queuedDividerModel, removeSent, sendAction, sendButtonFace, steerOutcome,
+  queueVisible, queuedDividerModel, removeSent, sendAction, sendButtonFace, steerOutcome, withdrawErrorText,
 } from "./queue-model.js";
 
 test("sendAction: Queue only while running with something to send that can be queued", () => {
@@ -93,7 +93,7 @@ test("itemView: one line of the text, counts of files and images", () => {
 });
 
 test("queueState tolerates a missing or odd answer; the strip shows when there is something", () => {
-  assert.deepEqual(queueState(null), { items: [], held: null, idle: true });
+  assert.deepEqual(queueState(null), { items: [], held: null, idle: true, steers: [] });
   assert.equal(queueVisible(queueState(null)), false);
   assert.equal(queueVisible(queueState({ items: [{ id: 1 }] })), true);
   assert.equal(queueVisible(queueState({ items: [], held: { reason: "failed" } })), true);
@@ -121,21 +121,32 @@ test("steer_unconfirmed holds the message and gives a short cause, like the othe
   assert.doesNotMatch(holdBandText({ reason: "steer_unconfirmed" }), /sending paused/, "a known reason gets its own sentence");
 });
 
-test("steerOutcome: steered says whether it is confirmed and quotes the start of the text; queued carries the hold and the flush", () => {
-  assert.deepEqual(steerOutcome({ handled: "steered", confirmed: true }, "change the plan"),
-    { handled: "steered", note: 'Steered: "change the plan" — applies after the current step' });
-  assert.deepEqual(steerOutcome({ handled: "steered", confirmed: false }, "change the plan"),
-    { handled: "steered", note: 'Steered (awaiting confirmation): "change the plan"' });
-  assert.equal(steerOutcome({ handled: "steered" }, "x").note, 'Steered (awaiting confirmation): "x"', "no proof is not confirmed");
-  const long = "y".repeat(200);
-  assert.equal(steerOutcome({ handled: "steered", confirmed: true }, long).note,
-    `Steered: "${"y".repeat(80)}…" — applies after the current step`, "the same cut as the list rows");
-  assert.equal(steerOutcome({ handled: "steered", confirmed: true }, "a\n  b").note,
-    'Steered: "a b" — applies after the current step', "line breaks become spaces");
-  assert.deepEqual(steerOutcome({ handled: "queued", queue_id: 4, flushed: false }, "x"), { handled: "queued", held: null, flushed: false });
-  assert.deepEqual(steerOutcome({ handled: "queued", queue_id: 4, flushed: true, held: "steer_unconfirmed" }, "x"),
+test("steerOutcome: steered carries the id to take it back with; queued carries the hold and the flush", () => {
+  assert.deepEqual(steerOutcome({ handled: "steered", confirmed: true, steer_id: "s1" }), { handled: "steered", steerId: "s1" });
+  assert.deepEqual(steerOutcome({ handled: "steered", confirmed: false }), { handled: "steered", steerId: null }, "an old Host gives none");
+  assert.deepEqual(steerOutcome({ handled: "queued", queue_id: 4, flushed: false }), { handled: "queued", held: null, flushed: false });
+  assert.deepEqual(steerOutcome({ handled: "queued", queue_id: 4, flushed: true, held: "steer_unconfirmed" }),
     { handled: "queued", held: "steer_unconfirmed", flushed: true });
-  assert.equal(steerOutcome({ handled: "queued", held: "" }, "x").held, null, "an empty reason is no hold");
-  assert.equal(steerOutcome({ handled: "other" }, "x"), null, "an unknown answer decides nothing");
-  assert.equal(steerOutcome(null, "x"), null);
+  assert.equal(steerOutcome({ handled: "queued", held: "" }).held, null, "an empty reason is no hold");
+  assert.equal(steerOutcome({ handled: "other" }), null, "an unknown answer decides nothing");
+  assert.equal(steerOutcome(null), null);
+});
+
+test("steers: kept in the order sent; absent or malformed is empty; they make the strip visible by themselves", () => {
+  assert.deepEqual(queueState({ items: [] }).steers, [], "an old answer has none");
+  assert.deepEqual(queueState({ steers: "x" }).steers, []);
+  const state = queueState({
+    steers: [{ id: "b", turn_id: "t", text: "second", withdrawable: true }, { id: "a", turn_id: "t", text: "first" }, null, { id: 3 }],
+  });
+  assert.deepEqual(state.steers, [
+    { id: "b", turn_id: "t", text: "second", withdrawable: true }, { id: "a", turn_id: "t", text: "first", withdrawable: false },
+  ]);
+  assert.equal(queueVisible(state), true);
+  assert.equal(queueVisible(queueState({})), false);
+});
+
+test("withdrawErrorText: the two refusals of a removal; others keep the server's message", () => {
+  assert.equal(withdrawErrorText("already_delivered"), "Already sent to the agent, so it can no longer be changed.");
+  assert.equal(withdrawErrorText("unconfirmed"), "Could not confirm the removal. It may still reach the agent.");
+  assert.equal(withdrawErrorText("not_withdrawable"), null);
 });

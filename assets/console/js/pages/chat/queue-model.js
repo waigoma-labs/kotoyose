@@ -11,14 +11,8 @@ const HOLD_REASON_TEXT = Object.freeze({
   steer_unconfirmed: "a mid-turn message may not have reached the agent",
 });
 
-/**
- * 途中指示 (steer) が渡ったときの印の文。`preview` は送った文の先頭 (一覧の行と同じ切り方)。
- * 渡ったことを確認できたときと、まだ確認を待つときで文を分ける。
- */
-export const STEER_NOTE = Object.freeze({
-  confirmed: (preview) => `Steered: "${preview}" — applies after the current step`,
-  unconfirmed: (preview) => `Steered (awaiting confirmation): "${preview}"`,
-});
+/** 渡るのを待っている途中指示 (steer) の行の見出し。 */
+export const STEER_HEADING = "Steered — applies after the current step";
 
 /** 途中指示が通信の失敗 (応答が来ない) のときの文。送り直せば、同じ値で二重には渡らない。 */
 export const STEER_NETWORK_TEXT = "Delivery not confirmed; send again to retry";
@@ -159,6 +153,16 @@ export function itemView(item) {
   };
 }
 
+/** 応答の `steers` (渡るとも渡らないとも決まっていない途中指示、送った順)。無い・形が違うものは捨てる。 */
+function steerList(steers) {
+  if (!Array.isArray(steers)) return [];
+  return steers
+    .filter((item) => typeof item?.id === "string" && item.id && typeof item.turn_id === "string" && item.turn_id)
+    .map((item) => ({
+      id: item.id, turn_id: item.turn_id, text: String(item.text ?? ""), withdrawable: item.withdrawable === true,
+    }));
+}
+
 /** `GET` の応答を画面の状態にする。形が違えば空のキュー。 */
 export function queueState(data) {
   const items = Array.isArray(data?.items) ? data.items : [];
@@ -166,14 +170,17 @@ export function queueState(data) {
     items,
     held: data?.held && typeof data.held === "object" ? data.held : null,
     idle: data?.idle !== false,
+    steers: steerList(data?.steers),
   };
 }
 
-export const EMPTY_QUEUE = Object.freeze({ items: Object.freeze([]), held: null, idle: true });
+export const EMPTY_QUEUE = Object.freeze({
+  items: Object.freeze([]), held: null, idle: true, steers: Object.freeze([]),
+});
 
 /** 見せるものがあるか。 */
 export function queueVisible(state) {
-  return state.items.length > 0 || Boolean(state.held);
+  return state.items.length > 0 || Boolean(state.held) || state.steers.length > 0;
 }
 
 /** 履歴の先頭に出す印。turn の metadata `queued: N` から。無ければ null。 */
@@ -185,15 +192,14 @@ export function queuedDividerModel(source) {
 }
 
 /**
- * 途中指示 (`POST .../steer`) の応答を、画面の分岐にする。`text` は送った本文 (印に先頭を出す)。
- * - `steered`: 渡した。`note` は印の文 (確認済みか待ちか)。入力欄は空にする。
+ * 途中指示 (`POST .../steer`) の応答を、画面の分岐にする。
+ * - `steered`: 渡した。`steerId` は取り消しに使う値 (無ければ null)。入力欄は空にする。
  * - `queued`: 渡せずキューへ積んだ。`held` があれば保留 (自動では流さない)。`flushed` は積んだ直後に流れたか。
  * - `null`: 形の違う応答。何も決めず、キューを引き直すだけにする。
  */
-export function steerOutcome(data, text) {
+export function steerOutcome(data) {
   if (data?.handled === "steered") {
-    const preview = itemView({ text }).preview;
-    return { handled: "steered", note: data.confirmed === true ? STEER_NOTE.confirmed(preview) : STEER_NOTE.unconfirmed(preview) };
+    return { handled: "steered", steerId: typeof data.steer_id === "string" && data.steer_id ? data.steer_id : null };
   }
   if (data?.handled === "queued") {
     return {
@@ -211,6 +217,15 @@ export function queueErrorText(code) {
     case "queue_full": return "The queue is full (20 messages).";
     case "queue_too_large": return "The queued messages would exceed 8 MiB in total.";
     case "too_many_images": return "The queued messages would contain more than 20 images.";
+    default: return null;
+  }
+}
+
+/** 途中指示の取り下げ (`DELETE .../steer/{id}`) が断られた理由を、画面に出す文にする。知らないものは null。 */
+export function withdrawErrorText(code) {
+  switch (code) {
+    case "already_delivered": return "Already sent to the agent, so it can no longer be changed.";
+    case "unconfirmed": return "Could not confirm the removal. It may still reach the agent.";
     default: return null;
   }
 }

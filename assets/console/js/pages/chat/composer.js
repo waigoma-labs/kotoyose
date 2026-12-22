@@ -102,6 +102,7 @@ function buildAttachments(chat) {
   });
   const unregister = registerComposer(chat);
   chat.composerCleanup = () => {
+    chat.queue.cleanup();
     discardRewindUploads(chat);
     unsubscribeUploads();
     unregister();

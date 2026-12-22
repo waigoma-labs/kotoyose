@@ -1,6 +1,7 @@
 // 実行中に積んだ追加メッセージの一覧 (入力欄の上) と、積む操作、Host との同期。
 // 本体は Host の DB にあり、画面は見せて操作するだけ。
 // - 実行中の送信は、まず turn に途中で渡す (steer)。渡せない (委譲の子・turn の id が無い・添付あり) ときはキューに積む。
+// - 渡した文は、モデルに届くまで一覧の先頭の行に残る。取り下げに対応する driver の行は、取り消しと編集ができる。
 // - 会話が切り替わったあとに古い応答が混ざらないよう、要求ごとに番号を振り、会話の鍵と番号が今のものと一致する応答だけを使う。
 // - 周期の同期で画面を壊さない: 変わった行だけを差し替え、編集中の行 (日本語入力の変換中かもしれない) は作り直さない。
 
@@ -10,7 +11,7 @@ import { errorLine } from "../../components/states.js";
 import { composeOutgoingContent } from "./attachments.js";
 import { fileIds, fileItems, isHistoryRefusal, isRefusal, UNCONFIRMED_TEXT } from "./file-attachment-model.js";
 import { currentTarget, noteHistoryRefusal } from "./file-attachments.js";
-import { confirmReceipt, markSent } from "./file-send.js";
+import { composerShowing, confirmReceipt, markSent } from "./file-send.js";
 import { verifyUpload } from "./file-uploads.js";
 import { loadSendKey } from "./chat-preferences.js";
 import { conversationDraftKey, clearDraft, loadDraft, saveDraft } from "./draft-store.js";
@@ -19,7 +20,7 @@ import { requestFields } from "./selection/selection-model.js";
 import { turnStore } from "./turn-store.js";
 import {
   EMPTY_QUEUE, draftWithoutSent, holdBandText, itemView, queueErrorText, queueSettings, queueState, queueVisible,
-  STEER_NETWORK_TEXT, removeSent, steerOutcome,
+  STEER_HEADING, STEER_NETWORK_TEXT, removeSent, steerOutcome, withdrawErrorText,
 } from "./queue-model.js";
 
 const GONE_BEFORE_EDIT = "This message was sent or removed before your edit.";
@@ -27,6 +28,13 @@ const GONE_BEFORE_EDIT = "This message was sent or removed before your edit.";
 const CLEAR_AFTER = { error: 1, notice: 3 };
 // 途中指示が「委譲の子の turn」などで渡せず、キューへ回すことを表す (`submit` の内側だけで使う)。
 const NOT_STEERABLE = Symbol("not_steerable");
+// 取り下げの応答が無いときに、同じ DELETE を送り直す回数と間隔 (Host は同じ取り下げに同じ結果を返す)。
+const WITHDRAW_RETRIES = 2;
+const WITHDRAW_RETRY_MS = 1000;
+// 送り直しても、取り下がったかが分からなかったことを表す。
+const NO_ANSWER = Symbol("no_answer");
+// 取り下げの応答を待っている途中指示の id。画面を開き直しても二重に送らないように、画面の外に持つ。
+const withdrawing = new Set();
 
 function newRequestId() {
   return globalThis.crypto?.randomUUID?.() ?? `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
@@ -36,10 +44,51 @@ function failureText(err) {
   return queueErrorText(err?.data?.error?.code) ?? err?.message ?? "Request failed";
 }
 
+/** 取り下げを送る。応答が無ければ間を空けて送り直し、それでも無ければ `NO_ANSWER`。Host の断りは投げる。 */
+async function requestWithdraw(turnId, steerId) {
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      return await api.withdrawSteer(turnId, steerId);
+    } catch (err) {
+      // status があるのは Host の返事。無い (0、または本文の途中で切れた) のは通信の失敗。
+      // ただし送り直しへの 404 (turn がもう無い) や 5xx では、先の 1 回で取り下がったかが分からないままなので、応答なしに含める。
+      if (err?.status) {
+        if (attempt > 0 && err.status !== 409) return NO_ANSWER;
+        throw err;
+      }
+      if (attempt >= WITHDRAW_RETRIES) return NO_ANSWER;
+      await new Promise((resolve) => setTimeout(resolve, WITHDRAW_RETRY_MS));
+    }
+  }
+}
+
+/** 取り下げた文を書きかけの前に置く (改行でつなぐ)。 */
+function beforeDraft(text, draft) {
+  return draft.trim() ? `${text}\n${draft}` : text;
+}
+
+/** 取り下げた文を、その会話の入力欄に戻す。画面に無ければ、その会話の下書きへ入れる。 */
+function restoreWithdrawn(conversationKey, text) {
+  const target = composerShowing(conversationKey);
+  if (target) {
+    target.textarea.value = beforeDraft(text, target.textarea.value);
+    target.fitTextarea?.();
+    target.syncSendButton();
+    target.saveDraft?.();
+    target.textarea.focus?.();
+    return;
+  }
+  const stored = conversationDraftKey(conversationKey);
+  const draft = loadDraft(stored) ?? { text: "", attachments: [] };
+  saveDraft(stored, { ...draft, text: beforeDraft(text, draft.text ?? "") });
+}
+
 /**
- * @returns {{ node: HTMLElement, follow: Function, sync: Function, submit: Function }}
+ * @returns {{ node: HTMLElement, follow: Function, sync: Function, submit: Function, cleanup: Function,
+ *   showWithdrawal: Function }}
  * `follow` は送信ボタンの更新のたびに呼ぶ (会話の切り替えと、turn の終わりを見つける)。
- * `sync` は Host から引き直す。`submit` は入力欄の中身を積む (積めたら true)。
+ * `sync` は Host から引き直す。`submit` は入力欄の中身を積む (積めたら true)。`cleanup` は画面を閉じるときに呼ぶ。
+ * `showWithdrawal` は取り下げの結果を受ける (送った画面とは別の、開き直した画面のこともある)。
  */
 export function mountQueue(chat) {
   let key = null;
@@ -51,13 +100,17 @@ export function mountQueue(chat) {
   let editing = null; // { id, node, field, text }
   let pending = false;
   let message = null; // { text, kind: "error" | "notice", age }
-  let steeredNote = null; // { text, age }: 途中指示が渡った印 (「Queued」の見出しと同じ場所に、少しの間だけ出す)
+  let unwatch = null; // 開いている会話の live のイベントの購読を外す
+  let seenSteerEvent = null;
+  // 一覧に出たことのある途中指示の id。渡ったあとに遅れて届いた POST の応答で、行を作り直さない。
+  const knownSteers = new Set();
   // 送信の待ち中の会話の鍵。会話ごとに持つので、前の会話の待ちが別の会話の送信を止めない。
   const sending = new Set();
   // 途中指示の再送に使う値。同じ turn へ同じ文を送り直すときだけ同じ値を使う (成功か、文や turn が変わったら捨てる)。
   // 鍵は turn の id なので、会話が変われば別の値になる。
   let steerRetry = null; // { turnId, text, requestId }
   const rows = new Map(); // id → { sig, node, edit, remove }
+  const steerRows = new Map(); // steer の id → { sig, node, edit, remove }
 
   const button = (label, className, onClick) => el("button", { type: "button", class: className, onclick: onClick }, label);
 
@@ -68,11 +121,12 @@ export function mountQueue(chat) {
   const hold = el("div", { class: "chat-queue-hold", hidden: true, "aria-live": "polite" },
     holdText, el("span", { class: "chat-queue-actions" }, sendNowButton, discardButton));
   const lead = el("div", { class: "chat-queue-lead", hidden: true }, "Queued");
-  // 送った文が turn に渡ったとき (または確かめ中のとき) の印。「Queued」と同じ場所と形で、一覧には入らない。
-  const steered = el("div", { class: "chat-queue-lead chat-queue-steered", role: "status", hidden: true });
+  // turn に渡して、まだモデルに届いていない文。キューの件数・保留・並びには入らない。
+  const steeredLead = el("div", { class: "chat-queue-lead chat-queue-steered", hidden: true }, STEER_HEADING);
+  const steeredList = el("ul", { class: "chat-queue-list", "aria-label": "Steered messages" });
   const list = el("ul", { class: "chat-queue-list", "aria-label": "Queued messages" });
   const notice = el("div", { class: "chat-queue-message" });
-  const node = el("div", { class: "chat-queue", hidden: true }, hold, steered, lead, list, notice);
+  const node = el("div", { class: "chat-queue", hidden: true }, hold, steeredLead, steeredList, lead, list, notice);
 
   // ---- 行 ----
 
@@ -93,6 +147,26 @@ export function mountQueue(chat) {
         el("span", { class: "chat-queue-actions" }, edit, remove)),
     };
     rows.set(view.id, entry);
+    return entry;
+  }
+
+  function steerRow(item) {
+    const { preview, full } = itemView(item);
+    const sig = JSON.stringify([item.turn_id, preview, full, item.withdrawable]);
+    const cached = steerRows.get(item.id);
+    if (cached && cached.sig === sig) return cached;
+    const entry = { sig, edit: null, remove: null, node: null };
+    let actions = null;
+    if (item.withdrawable) {
+      entry.edit = button("Edit", "btn btn-sm btn-quiet", () => void withdraw(item, { edit: true }));
+      entry.edit.setAttribute("aria-label", `Edit steered message: ${preview}`);
+      entry.remove = button("Remove", "btn btn-sm btn-quiet-danger", () => void withdraw(item, { edit: false }));
+      entry.remove.setAttribute("aria-label", `Remove steered message: ${preview}`);
+      actions = el("span", { class: "chat-queue-actions" }, entry.edit, entry.remove);
+    }
+    entry.node = el("li", { class: "chat-queue-row" },
+      el("span", { class: "chat-queue-text", title: full }, preview), actions);
+    steerRows.set(item.id, entry);
     return entry;
   }
 
@@ -123,7 +197,7 @@ export function mountQueue(chat) {
   }
 
   /** 並びが同じなら何も触らず、違う所だけ挿入・削除する (残る行は DOM から外れず、フォーカスと変換中の文字が切れない)。 */
-  function reconcileRows(desired) {
+  function reconcileRows(list, desired) {
     const keep = new Set(desired);
     for (const child of [...list.children]) if (!keep.has(child)) child.remove();
     desired.forEach((row, index) => {
@@ -163,23 +237,28 @@ export function mountQueue(chat) {
       if (row.remove) row.remove.disabled = pending;
       if (row.save) row.save.disabled = pending;
     }
+    for (const [id, row] of steerRows) {
+      if (row.edit) row.edit.disabled = withdrawing.has(id);
+      if (row.remove) row.remove.disabled = withdrawing.has(id);
+    }
   }
 
   function render() {
     const band = holdBandText(state.held);
     // 同じ文は書き直さない (読み上げの繰り返しを避ける)。
     if (band !== null && holdText.textContent !== band) holdText.textContent = band;
-    hold.hidden = band === null;
+    // 途中指示だけのときは、キュー用の帯とボタンを出さない。
+    hold.hidden = band === null || (!state.items.length && state.steers.length > 0);
+    const waiting = new Set(state.steers.map((item) => item.id));
+    for (const id of [...steerRows.keys()]) if (!waiting.has(id)) steerRows.delete(id);
+    reconcileRows(steeredList, state.steers.map((item) => steerRow(item).node));
+    steeredLead.hidden = !state.steers.length;
     const live = new Set(state.items.map((item) => item.id));
     for (const id of [...rows.keys()]) if (!live.has(id)) rows.delete(id);
-    reconcileRows(state.items.map((item) => (editing?.id === item.id ? editRow(item.id) : viewRow(item)).node));
+    reconcileRows(list, state.items.map((item) => (editing?.id === item.id ? editRow(item.id) : viewRow(item)).node));
     lead.hidden = !state.items.length;
-    // 同じ文は書き直さない (読み上げの繰り返しを避ける)。
-    const steeredText = steeredNote?.text ?? "";
-    if (steered.textContent !== steeredText) steered.textContent = steeredText;
-    steered.hidden = !steeredNote;
     notice.hidden = !message;
-    node.hidden = !(queueVisible(state) || message || steeredNote);
+    node.hidden = !(queueVisible(state) || message);
     syncControls();
   }
 
@@ -206,15 +285,16 @@ export function mountQueue(chat) {
     focusEdit(id);
   }
 
-  /** Host の状態を取り込む。`own` は自分の操作の結果。 */
-  function apply(data, own) {
+  const signature = (next) => JSON.stringify([next.items, next.held, next.idle, next.steers]);
+
+  /** Host の状態を取り込む。`own` は自分の操作の結果。`tick` は周期の同期 (残った知らせの寿命を数える)。 */
+  function apply(data, own, tick = true) {
     const next = queueState(data);
-    const sig = JSON.stringify([next.items, next.held, next.idle]);
+    const sig = signature(next);
     const changed = sig !== stateSig;
     stateSig = sig;
-    // キューの項目が増えた (渡せなかった文が戻った) なら、渡った印は要らない。
-    const grew = next.items.length > state.items.length;
     state = next;
+    for (const item of next.steers) knownSteers.add(item.id);
     // 積んだ文が、会話のファイルへの同意が無いと断られて戻った: 帯に同意を出す。
     if (changed && isHistoryRefusal(next.held?.reason)) {
       noteHistoryRefusal(chat, next.held.reason);
@@ -225,19 +305,8 @@ export function mountQueue(chat) {
       editing = null;
     }
     let redraw = changed || own;
-    if (grew && steeredNote) {
-      steeredNote = null;
-      redraw = true;
-    }
     if (!own) {
-      if (message) message.age += 1;
-      if (steeredNote) {
-        steeredNote.age += 1;
-        if (steeredNote.age >= CLEAR_AFTER.notice) {
-          steeredNote = null;
-          redraw = true;
-        }
-      }
+      if (tick && message) message.age += 1;
       // 空のキューに残ったエラーや知らせは、次の同期で消す。
       if (message && !queueVisible(state) && message.age >= CLEAR_AFTER[message.kind]) {
         message = null;
@@ -257,7 +326,15 @@ export function mountQueue(chat) {
     else syncControls();
   }
 
-  async function sync() {
+  /** 途中指示の行を、応答で分かった分だけ先に書き換える。取得中の古い GET の応答は使わない。 */
+  function setSteers(steers) {
+    seq += 1;
+    state = { ...state, steers };
+    stateSig = signature(state);
+    render();
+  }
+
+  async function sync({ tick = true } = {}) {
     const asked = chat.conversationKey;
     if (!asked) return;
     // 会話が移ったのに `follow` がまだなら、そちらが切り替えて引き直す。
@@ -269,10 +346,66 @@ export function mountQueue(chat) {
     try {
       const data = await api.chatQueue(asked);
       if (mine !== seq || !chat.isAlive() || chat.conversationKey !== asked || key !== asked) return;
-      apply(data, false);
+      apply(data, false, tick);
     } catch {
       // 一時的な失敗は次の周期まで今の表示を保つ。
     }
+  }
+
+  /** 途中指示が渡った (live の `user_steer`): 周期の同期を待たずに、残っている行を引き直す。 */
+  function onLiveRecord(record) {
+    const event = record?.events?.at(-1);
+    if (event?.kind !== "user_steer" || event === seenSteerEvent || !chat.isAlive()) return;
+    seenSteerEvent = event;
+    void sync({ tick: false });
+  }
+
+  function watchLive() {
+    unwatch?.();
+    seenSteerEvent = null;
+    unwatch = key && chat.isAlive() ? turnStore.subscribe(key, onLiveRecord) : null;
+  }
+
+  /** まだ渡っていない途中指示を取り下げる。`edit` なら、取り下げた文を入力欄に戻す。 */
+  async function withdraw(item, { edit }) {
+    const { id } = item;
+    if (withdrawing.has(id)) return;
+    const asked = key;
+    withdrawing.add(id);
+    setMessage("");
+    syncControls();
+    let data = null;
+    let error = null;
+    try {
+      data = await requestWithdraw(item.turn_id, id);
+    } catch (err) {
+      error = err;
+    } finally {
+      withdrawing.delete(id);
+    }
+    // 会話やページを移っていても戻す。取り下がった文は Host に残らない。応答が無いときは取り下がったか分からないので、
+    // 手元の本文を戻す (消えるより、重なるほうがよい)。
+    if (edit && !error) restoreWithdrawn(asked, data?.text ?? item.text);
+    composerShowing(asked)?.queue.showWithdrawal(asked, id, { error, unanswered: data === NO_ANSWER });
+  }
+
+  /** 取り下げの結果を一覧に反映する。 */
+  function showWithdrawal(conversationKey, id, { error, unanswered }) {
+    if (!chat.isAlive() || key !== conversationKey) return;
+    if (!error && !unanswered) {
+      setSteers(state.steers.filter((other) => other.id !== id));
+      return;
+    }
+    // 404 は turn がもう終わっている。一覧を引き直すだけにする。
+    if (error?.status !== 404) {
+      setMessage(unanswered
+        ? withdrawErrorText("unconfirmed")
+        : withdrawErrorText(error.data?.error?.code) ?? failureText(error));
+      // 引き直しの応答で消えないよう、数え始めを 1 つ遅らせる。
+      if (message) message.age = -1;
+    }
+    syncControls();
+    void sync();
   }
 
   /** 操作を 1 つずつ流す。応答の `queue` で表示を置き換える。 */
@@ -344,9 +477,11 @@ export function mountQueue(chat) {
       editing = null;
       pending = false;
       message = null;
-      steeredNote = null;
+      knownSteers.clear();
       notice.replaceChildren();
       rows.clear();
+      steerRows.clear();
+      watchLive();
       render();
       wasStreaming = streaming;
       if (key) void sync();
@@ -430,11 +565,16 @@ export function mountQueue(chat) {
     if (!chat.isAlive()) return true;
     clearSent(asked, draft, attachments);
     if (chat.conversationKey !== asked) return true;
-    const outcome = steerOutcome(data, content);
+    const outcome = steerOutcome(data);
     if (outcome?.handled === "steered") {
       setMessage("");
-      steeredNote = { text: outcome.note, age: 0 };
-      render();
+      const { steerId } = outcome;
+      if (steerId && !knownSteers.has(steerId)) {
+        knownSteers.add(steerId);
+        // 同期を待たない仮の行。取り下げられるかは応答に無いので、引き直すまでボタンは付けない。
+        setSteers([...state.steers, { id: steerId, turn_id: turnId, text: content, withdrawable: false }]);
+      }
+      void sync({ tick: false });
     } else {
       // 渡せずキューへ積まれた。一覧が正なので引き直す (保留なら帯が出る)。
       setMessage("");
@@ -528,5 +668,12 @@ export function mountQueue(chat) {
     }
   }
 
-  return { node, follow, sync, submit, isSending: () => sending.has(chat.conversationKey) };
+  function cleanup() {
+    unwatch?.();
+    unwatch = null;
+  }
+
+  return {
+    node, follow, sync, submit, cleanup, showWithdrawal, isSending: () => sending.has(chat.conversationKey),
+  };
 }
