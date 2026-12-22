@@ -547,6 +547,24 @@ mod tests {
 
     #[test]
     fn failed_exec_restores_current_and_marks_settings_for_reopening() {
+        // `exec` は失敗するまでの間、プロセス全体の environ を差し替える。並行する試験の子プロセスの起動が
+        // EFAULT で失敗するので、この試験だけのプロセスで動かす。
+        const ALONE: &str = "KOTOYOSE_TEST_FAILED_EXEC";
+        if std::env::var_os(ALONE).is_none() {
+            let name = std::thread::current().name().unwrap().to_owned();
+            let output = Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", &name, "--nocapture"])
+                .env(ALONE, "1")
+                .output()
+                .unwrap();
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            assert!(
+                output.status.success() && stdout.contains("1 passed"),
+                "{stdout}{}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            return;
+        }
         let directory = tempfile::tempdir().unwrap();
         let home = tempfile::tempdir().unwrap();
         let install = Install::lock(directory.path().to_path_buf()).unwrap();
