@@ -119,8 +119,8 @@ pub(crate) async fn list(
 pub(crate) struct PostBody {
     /// 文字列か content parts (`composeOutgoingContent` の結果)。
     pub(super) content: Value,
-    /// 積んだ時点の `TurnSettings`。残るのは model・reasoning_effort・approvals と選んだモデルだけで、
-    /// そのほか (承認 preset・toolset・place・project・cwd) は送る時点の会話の保存値が使われる。
+    /// 積んだ時点の `TurnSettings`。モデルと一緒に決まるもの (model・effort・接続・cwd の有無・同意) が残り、
+    /// 承認 preset・toolset・place・project と cwd の値は、送る時点の会話の保存値が使われる。
     pub(super) settings: Value,
 }
 

@@ -1397,6 +1397,20 @@ fn the_cwd_follows_the_saved_folder_and_the_consent_only_the_folder_it_was_given
         super::current_settings(&item(Some("/work"), alias.clone()), &saved(Some("/work")));
     assert_eq!(current.cwd.as_deref(), Some("/work"));
     assert_eq!(current.selection, Some(alias));
+    // 積んだ後に place が変わったら、フォルダの名前が同じでも別のマシンかもしれないので、同意は付けない。
+    let on_host =
+        json!({"model": "claude/x", "place": "host-work", "allow_training_workspace": true});
+    let at = |place: &str| SessionSettings {
+        place: Some(place.into()),
+        ..saved(Some("/work"))
+    };
+    let current = super::current_settings(&item(Some("/work"), on_host.clone()), &at("host-work"));
+    assert_eq!(current.selection, Some(on_host.clone()));
+    let current = super::current_settings(&item(Some("/work"), on_host), &at("child-work"));
+    assert_eq!(
+        current.selection,
+        Some(json!({"model": "claude/x", "place": "child-work"}))
+    );
     // 同意の無い項目は、同意を付けない。
     let current = super::current_settings(
         &item(Some("/work"), json!({"model": "claude/x"})),
