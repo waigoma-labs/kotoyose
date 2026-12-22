@@ -3,7 +3,9 @@
 // (another entry of a list page), which keeps the shell and only updates the sidebar counts.
 
 import { api } from "./core/api.js";
+import { hasDesktopIpc } from "./core/desktop-bridge.js";
 import { el } from "./core/dom.js";
+import { lastChatHash, rememberChat, startupChatHash } from "./core/last-chat.js";
 import { createRouter } from "./core/router.js";
 import { refreshNavCounts, renderSidebar } from "./components/nav.js";
 import {
@@ -102,7 +104,10 @@ function frame({ page, rest, data: { config, configError, session } }) {
   sidebar?.closeAccountMenu();
   sidebar = renderSidebar({
     current: page, config, counts, host, session, onSignOut: handleSignOut,
-    sections: SETTINGS_SECTIONS, section: settingsSection(rest[0]).key, consoleHash,
+    sections: SETTINGS_SECTIONS, section: settingsSection(rest[0]).key,
+    // A chat gets its address after its page was drawn, so a way back to Chat asks for the newest one.
+    consoleHash: consoleHash.startsWith("#/chat") ? lastChatHash() : consoleHash,
+    chatHash: page === "chat" ? undefined : lastChatHash(),
   });
   document.getElementById("app").replaceChildren(sidebar, main);
   if (configError) {
@@ -143,6 +148,7 @@ const router = createRouter({
     // Unsaved edits in the side peek: ask before a link, Back or a typed address leaves them.
     beforeNavigate: () => (isPeekDirty() ? confirmDiscardChanges() : true),
     navigate({ page, rest }) {
+      if (page === "chat") rememberChat(location.hash);
       const pageKey = page === "settings" ? `settings/${settingsSection(rest[0]).key}` : page;
       captureTriggerFocus();
       clearFocusUnlessChat(page);
@@ -174,6 +180,8 @@ document.addEventListener("keydown", (event) => {
 });
 
 refreshHost();
+// The desktop app always starts at the new chat: go on where its window was closed.
+if (hasDesktopIpc() && location.hash === "#/chat") history.replaceState(history.state, "", startupChatHash());
 router.start();
 // Inside the desktop app's window only: pass the Host's count of what needs the owner to the app.
 startDesktopAttention();

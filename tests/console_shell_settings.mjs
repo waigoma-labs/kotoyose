@@ -5,6 +5,7 @@ import { api } from "../assets/console/js/core/api.js";
 import { el } from "../assets/console/js/core/dom.js";
 import { isPeekOpen } from "../assets/console/js/components/peek.js";
 import { renderSidebar } from "../assets/console/js/components/nav.js";
+import { replaceChatHash } from "../assets/console/js/pages/chat/helpers.js";
 
 const host = {
   supported: true, phase: "available",
@@ -215,6 +216,24 @@ test("Console entry point and Settings navigation", async (t) => {
     assert.equal(hash, "#/models?filter=local");
     await navigate(hash);
     assert.equal(backLink(), undefined);
+  });
+
+  await t.test("the Chat link returns to the conversation that was open", async () => {
+    const values = new Map();
+    Object.defineProperty(globalThis, "sessionStorage", { configurable: true, writable: true, value: {
+      getItem: (key) => values.get(key) ?? null, setItem: (key, value) => values.set(key, value),
+    } });
+    try {
+      const chatLink = () => sidebar().all("a").find((node) => node.getAttribute("data-nav") === "chat");
+      await navigate("#/models");
+      assert.equal(chatLink().getAttribute("href"), "#/chat");
+      // A new chat gets its address after the page was drawn, without a navigation.
+      replaceChatHash("chat:one");
+      await navigate("#/toolsets");
+      assert.equal(chatLink().getAttribute("href"), "#/chat/chat%3Aone");
+    } finally {
+      delete globalThis.sessionStorage;
+    }
   });
 
   await t.test("moving_between_entries_of_a_list_page_keeps_the_shell_and_header", async () => {

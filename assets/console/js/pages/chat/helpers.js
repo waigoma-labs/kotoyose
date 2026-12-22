@@ -1,5 +1,6 @@
 import { findModel, modelLabel } from "../../components/model-label.js";
 import { encodeSegment } from "../../core/api.js";
+import { rememberChat } from "../../core/last-chat.js";
 const IMAGE_UNSUPPORTED_DRIVERS = new Set(["cli.print", "openai.chat"]);
 const STORAGE_MODEL_KEY = "kotoyose.chat.model";
 const PROMPT_TITLE_MAX_CHARS = 120;
@@ -23,6 +24,7 @@ export function replaceChatHash(conversationKey = null) {
   if (globalThis.history?.replaceState) {
     globalThis.history.replaceState(null, "", chatHash(conversationKey));
   }
+  rememberChat(chatHash(conversationKey));
 }
 
 export function newConversationKey() {
