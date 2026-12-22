@@ -214,14 +214,14 @@ test("a steer sits at its place as text: no markup is made from it, and later sy
   view.sync(builder.items, { live: true });
   assert.deepEqual(kinds(view), ["chat-segment--text", "chat-segment--steer", "chat-segment--tools"]);
   const steer = view.node.children[1];
-  assert.equal(steer.textContent, "You (mid-turn): **literal** <b>x</b>");
+  assert.equal(steer.textContent, "You (mid-turn)**literal** <b>x</b>");
   assert.equal(steer.all("b").length, 0, "the text is not parsed as markup");
   assert.equal(steer.all("strong").length, 0, "nor as markdown");
 
   appendSegmentText(builder, "After.");
   view.sync(builder.items, { live: true });
   assert.equal(view.node.children[1], steer, "the steer's node is kept as it is");
-  assert.equal(steer.textContent, "You (mid-turn): **literal** <b>x</b>");
+  assert.equal(steer.textContent, "You (mid-turn)**literal** <b>x</b>");
 });
 
 test("history renders a stored steer in the same place, as text", () => {
@@ -232,18 +232,18 @@ test("history renders a stored steer in the same place, as text", () => {
     { seq: 2, kind: "user_steer", payload: { type: "user_steer", text: "keep the tests" } },
   ]));
   assert.deepEqual(kinds(view), ["chat-segment--text", "chat-segment--steer"]);
-  assert.equal(view.node.children[1].textContent, "You (mid-turn): keep the tests");
+  assert.equal(view.node.children[1].textContent, "You (mid-turn)keep the tests");
 });
 
-test("a steer keeps its line breaks, and its body is a plain text node in a text-wrapping span", () => {
+test("a steer keeps its line breaks, and its body is a plain text node in a bubble", () => {
   installFakeDom();
   const builder = createSegmentBuilder();
   const view = buildSegmentView();
   appendSegmentSteer(builder, "first line\nsecond line");
   view.sync(builder.items, { live: true });
   const steer = view.node.children[0];
-  const body = steer.all("span").find((node) => node.className.includes("chat-msg-text"));
-  assert.ok(body, "the body sits in the message-text span, which keeps line breaks");
+  const body = steer.all("div").find((node) => node.className.includes("chat-msg-text"));
+  assert.ok(body, "the body sits in the message-text bubble, which keeps line breaks");
   assert.equal(body.textContent, "first line\nsecond line");
-  assert.equal(steer.textContent, "You (mid-turn): first line\nsecond line");
+  assert.equal(steer.textContent, "You (mid-turn)first line\nsecond line");
 });

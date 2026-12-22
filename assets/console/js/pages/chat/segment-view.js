@@ -40,13 +40,13 @@ function createApprovalSlotView(segment) {
 }
 
 /**
- * A message the user handed to the running turn, at the place it arrived. The text is set as text (never as markdown
+ * A message the user handed to the running turn, at the place it arrived, in a bubble like their other messages. The text is set as text (never as markdown
  * or HTML), and the view is fixed, so a later sync leaves it alone.
  */
 function createSteerView(segment) {
   const node = el("div", { class: "chat-segment chat-segment--steer" },
-    el("span", { class: "small muted" }, "You (mid-turn): "),
-    el("span", { class: "chat-msg-text" }, segment.text));
+    el("div", { class: "chat-steer-label small muted" }, "You (mid-turn)"),
+    el("div", { class: "chat-steer-bubble chat-msg-text" }, segment.text));
   return { segment, node, fixed: true };
 }
 
