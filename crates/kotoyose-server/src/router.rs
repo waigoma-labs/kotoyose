@@ -10,8 +10,8 @@ use crate::routes::{
     admin_api, admin_approval_judge, admin_auto_wake, admin_child_auto, admin_components,
     admin_crud, admin_library, admin_login, admin_mcp, admin_providers, admin_skill_limits,
     admin_sources, admin_sources_settings, admin_title_generation, admin_turn_limit, chat,
-    children, declaration_bump, files, folders, health, host_import, mcp_server, projects,
-    session_settings, sessions, sessions_continue, tags,
+    children, declaration_bump, files, files_upload, folders, health, host_import, mcp_server,
+    projects, session_settings, sessions, sessions_continue, tags,
 };
 use crate::state::AppState;
 
@@ -334,6 +334,16 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         )
         .route("/admin/places/{name}/folders/recent", get(folders::recent))
         .route("/admin/places/{name}/file", get(files::read))
+        .route("/admin/files", post(files_upload::create))
+        .route(
+            "/admin/files/{id}",
+            get(files_upload::status).delete(files_upload::remove),
+        )
+        .route(
+            "/admin/files/{id}/content",
+            put(files_upload::chunk).layer(DefaultBodyLimit::max(FILE_CHUNK_BODY_LIMIT)),
+        )
+        .route("/admin/files/{id}/complete", post(files_upload::complete))
         .route("/admin/tags", get(tags::list))
         .route("/admin/tags/{kind}/{name}", put(tags::put))
         .route("/admin/projects", get(projects::list))
@@ -440,6 +450,9 @@ pub fn build_router(state: Arc<AppState>) -> Router {
 const CHAT_BODY_LIMIT: usize = 64 * 1024 * 1024;
 /// 途中指示は本文だけ (driver が受けるのは 64 KiB まで。それを超える分はキューへ回すので少し余裕を持たせる)。
 const STEER_BODY_LIMIT: usize = 1024 * 1024;
+
+/// 添付の 1 chunk の本文上限。少し超えた本文もハンドラーまで通し、JSON の 413 を返せるようにする。
+const FILE_CHUNK_BODY_LIMIT: usize = crate::files::CHUNK_BYTES + 64 * 1024;
 
 /// 上限を 1 バイト超えた本文もハンドラーまで通し、Anthropic 形式の 413 を返せるようにする。
 fn bridge_body_limit() -> DefaultBodyLimit {

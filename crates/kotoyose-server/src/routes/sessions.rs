@@ -459,11 +459,13 @@ async fn delete_reserved_session(
             .delegation
             .forget_conversation(state, ADMIN_OWNER, conversation_key)
             .await?;
-        let (keys, handoffs) = state
+        let deleted = state
             .sessions
-            .delete_session_with_handoffs(conversation_key)
+            .delete_session_with_files(conversation_key)
             .await?;
-        for key in keys {
+        // どの会話にも結び付かなくなった添付の実体を消す。
+        state.files.remove(&deleted.files).await;
+        for key in deleted.keys {
             state.runtime.sessions.remove(&key);
         }
         crate::claude_sessions::forget(&state.claude_sessions_dir, conversation_key);
@@ -471,7 +473,7 @@ async fn delete_reserved_session(
         state.turns.forget_finished(ADMIN_OWNER, conversation_key);
         // 実行中のタイトル生成の結果が、削除した会話へ反映されないようにする。
         state.title_jobs.forget(conversation_key);
-        handoffs
+        deleted.handoffs
     };
     for record in handoffs {
         super::handoff::remove_file(state, conversation_key, &record).await;

@@ -597,6 +597,29 @@ Console の Settings › Limits の「Turn run time」でも分単位 (1〜1440)
 
 Chat ヘッダーの `Delete` → `Confirm delete`（`DELETE /admin/sessions/{conversation_key}`）を実行すると、**所有者をまたいでその会話全体と関連するランタイムセッションのキャッシュを完全に削除します（物理削除のため元に戻せません）**。同じ会話でターンが実行中の間は削除できず `409` (`turn_in_progress`) を返すため、先に `Stop` してから削除してください。
 
+会話に結び付いた添付ファイルも、ほかの会話が使っていなければ一緒に消します。`provider` などで範囲を絞った削除では消しません。
+
+### 添付ファイルの受け取り口 (v2.6)
+
+Host には、大きなファイルやバイナリを分割して受け取る管理 API と置き場があります。**Chat の画面からの添付と、agent へのパスの受け渡しはまだ入っていません。** 画面の添付は、今までどおり画像と小さいテキストです。
+
+| API | 内容 |
+|---|---|
+| `POST /admin/files` `{name, size, place}` | 受け取りを始め、`{id, name, chunk_bytes, received}` を返します。`place` は Host の place の名前です。Child の place は断ります |
+| `PUT /admin/files/{id}/content?offset=N` | 生のバイト列を順に送ります (1 回 4 MiB まで)。位置が違えば `409` と今の `received` を返します |
+| `POST /admin/files/{id}/complete` | 受け取りを終え、`{sha256, state}` を返します |
+| `GET /admin/files/{id}` | `{id, name, size, state, received, delivery}` を返します |
+| `DELETE /admin/files/{id}` | 会話に結び付いていないファイルを取り消します |
+
+どれも管理者の認証が要り、`POST`・`PUT`・`DELETE` には CSRF のヘッダーが要ります。Host の更新の待ち合わせ中は、新しい受け取りと chunk を `503` で断ります。
+
+- **置き場**: `~/.local/share/kotoyose/inbox/<file-id>/<name>` です。`KOTOYOSE_INBOX_DIR` で変えられます。フォルダは権限 `0700`・自分の uid のもので、symlink は使えません。同じフォルダは 1 つの Host だけが使えます。2 つ目の Host は `503` を返すので、別のフォルダを指定してください。
+- **名前**: パスの区切り・制御文字・`"<>:|?*` を除き、末尾の `.` と空白を落とします。Windows の予約名、`.` で始まる名前、`CLAUDE.md`・`CLAUDE.local.md`・`AGENTS.md`・`GEMINI.md` には先頭に `_` を付けます。長さは UTF-16 で 100 文字かつ 255 バイトまでで、拡張子は残します。
+- **上限**: 1 ファイル 2 GiB (`KOTOYOSE_FILES_MAX_BYTES`)、合計 10 GiB (`KOTOYOSE_FILES_TOTAL_BYTES`、受け取り中は宣言した大きさで数えます)、同時に 3 件 (`KOTOYOSE_FILES_MAX_UPLOADS`) です。2 分間次の chunk が来ない受け取りは、同時数に数えません。
+- **期限**: 最後に使ってから 7 日 (`KOTOYOSE_FILES_RETENTION_DAYS`) で消します。どの会話にも結び付かないものは 24 時間で消します。未送信のキューがある会話のファイルは、期限が来ても残します。掃除は起動時と 1 時間ごとです。
+- **再起動**: 受け取り途中のものは再開できず、起動時に消します。`DATABASE_URL` が無い (メモリ保存の) Host は、再起動で台帳が消えます。置き場に残った分は、保持の日数が過ぎてから消します。
+- **前段のプロキシ**: 1 要求の上限は 5 MB 以上にしてください (nginx の既定の 1 MB では送れません)。
+
 ### ステータスバーとコンテキスト数値
 
 入力欄の下にあるステータスバーには、ターン数 (`turns`)、ツール呼び出し回数 (`steps`)、直近ターンの `TTFT` と生成速度 (`tok/s`)、セッション合計トークン数 (`tokens` / `cached`)、キャッシュヒット率 (`cache %` = `cache_read / (input + cache_read + cache_write)`)、コンテキスト占有率 (`◔ %`) を表示します。これらの合計は会話全体の値で、読み込み済みのターンだけでは数えません (「履歴の読み込み (v2.6)」)。
@@ -1035,6 +1058,7 @@ Console では、次の 2 か所に結果が出ます。
 - 2.2 の Console や管理 API がこれらを初めて書き込むとき、書き込み前の `config.yml` を `config.yml.v2.1.bak` (同じディレクトリ、権限 `0600`) へ一度だけ複製します。すでに `config.yml.v2.1.bak` があるとき、またはディスク上の `config.yml` がすでに部品を使っているときは、複製しません。
 - ロールバックでは、2.1.x を止めて `config.yml.v2.1.bak` を `config.yml` に戻し、2.1.x を起動します。退避後に行った設定変更 (alias の追加や編集を含む) は戻りません。
 - `config.yml` を手で編集して部品を足した場合、退避は作られません。先に自分で複製してください。
+- 添付ファイルの置き場 (`~/.local/share/kotoyose/inbox/`、2.6 以降) は、古い版では掃除されません。要らなければ手で消せます。
 - データベースの変更は追加だけなので、そのまま 2.1.x を使えます。T1 の変更に伴う `interactions.provider` の SQL は、変更履歴の「アップグレード / ロールバック時の注意」を参照してください。
 
 ## Provider と quota
