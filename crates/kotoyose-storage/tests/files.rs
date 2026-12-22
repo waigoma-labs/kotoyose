@@ -108,7 +108,22 @@ async fn the_ledger_behaves_the_same_in_memory_and_postgres() {
         assert!(repo.link_file(&first, &a, now).await.unwrap());
         assert!(repo.link_file(&first, &b, now).await.unwrap());
         assert!(!repo.link_file(&first, "missing", now).await.unwrap());
+        // 結び付いただけのものは「送った」に数えず、分岐にも写さない。
+        assert!(repo.sent_files(&first).await.unwrap().is_empty());
+        let empty = name("empty");
+        repo.copy_file_links(&first, &empty).await.unwrap();
+        assert!(repo.conversation_files(&empty).await.unwrap().is_empty());
+        repo.record_received(InteractionRecord {
+            conversation_key: Some(first.clone()),
+            model: "m".into(),
+            metadata: serde_json::json!({"attached_files": [{"id": a}, {"id": b}]}),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+        assert_eq!(repo.sent_files(&first).await.unwrap().len(), 2);
         repo.copy_file_links(&first, &second).await.unwrap();
+        assert_eq!(repo.sent_files(&second).await.unwrap().len(), 2);
         repo.link_file(&second, &child, now).await.unwrap();
         assert_eq!(
             ids(&repo.conversation_files(&second).await.unwrap()),
@@ -429,5 +444,59 @@ async fn the_parent_of_a_delegated_conversation_comes_from_its_first_record() {
         assert_eq!(repo.delegation_parent("other", &child).await.unwrap(), None);
         repo.delete_session(&child).await.unwrap();
         assert_eq!(repo.delegation_parent(&owner, &child).await.unwrap(), None);
+    }
+}
+
+#[tokio::test]
+async fn delivery_states_move_the_same_in_memory_and_postgres() {
+    for repo in repositories().await {
+        let run = uuid::Uuid::new_v4().simple().to_string();
+        let now = DateTime::from_timestamp_micros(Utc::now().timestamp_micros()).unwrap();
+        let inbox = format!("inbox-{run}");
+        let [sent, cut, kept] = ["sent", "cut", "kept"].map(|name| format!("{name}-{run}"));
+        for id in [&sent, &cut, &kept] {
+            let mut row = record(id, 1, "child:win", FileState::Receiving, now);
+            row.inbox = inbox.clone();
+            assert!(repo.insert_file(&row, u64::MAX >> 1).await.unwrap());
+            assert!(
+                repo.complete_file(id, "hash", "/host/a.zip", now)
+                    .await
+                    .unwrap()
+            );
+        }
+        let state = async |id: &str| repo.get_file("admin", id).await.unwrap().unwrap().state;
+        assert_eq!(state(&sent).await, FileState::Delivering);
+
+        assert!(
+            repo.file_delivered(&sent, "/child/a.zip", now)
+                .await
+                .unwrap()
+        );
+        assert!(
+            !repo
+                .file_delivered(&sent, "/child/b.zip", now)
+                .await
+                .unwrap()
+        );
+        assert!(!repo.file_delivered("missing", "/child", now).await.unwrap());
+        let row = repo.get_file("admin", &sent).await.unwrap().unwrap();
+        assert_eq!(row.state, FileState::Ready);
+        assert_eq!(row.path.as_deref(), Some("/child/a.zip"));
+        let delivered = repo.delivered_file_ids(&inbox).await.unwrap();
+        assert!(delivered.iter().eq([&sent]));
+
+        repo.fail_delivering_files(&inbox, std::slice::from_ref(&kept))
+            .await
+            .unwrap();
+        assert_eq!(state(&sent).await, FileState::Ready);
+        assert_eq!(state(&cut).await, FileState::Failed);
+        assert_eq!(state(&kept).await, FileState::Delivering);
+        let retry = async || {
+            repo.set_file_state(&cut, FileState::Failed, FileState::Delivering)
+                .await
+                .unwrap()
+        };
+        assert!(retry().await);
+        assert!(!retry().await);
     }
 }

@@ -291,6 +291,9 @@ impl AppState {
         )));
         let sessions = Arc::new(SessionRepository::new(pool.clone()));
         let work = Arc::<crate::work_gauge::WorkGauge>::default();
+        let child_hub = Arc::new(ChildHub::default());
+        let files = Arc::new(crate::files::FileInbox::from_env());
+        files.connect(child_hub.clone(), work.clone());
         Arc::new(Self {
             host_update: Arc::new(crate::host_update::HostUpdate::new(
                 crate::host_update::executable(),
@@ -316,7 +319,7 @@ impl AppState {
             approval_owners: std::sync::Mutex::new(HashMap::new()),
             update_dir: crate::child_update::directory(),
             child_update_fetch: Arc::new(crate::child_update_fetch::ChildUpdateFetch::from_env()),
-            child_hub: Arc::new(ChildHub::default()),
+            child_hub,
             host_mcp_catalogs: Arc::new(crate::host_mcp_catalog::HostMcpCatalogs::new(&config)),
             child_registry: std::sync::RwLock::new(None),
             child_auto_notes: Default::default(),
@@ -362,7 +365,7 @@ impl AppState {
             )),
             skill_cache_dir: skill_cache_dir(),
             claude_sessions_dir: crate::claude_sessions::default_dir(),
-            files: Arc::new(crate::files::FileInbox::from_env()),
+            files,
             api_keys: Arc::new(ApiKeyStore::new(pool)),
             secrets: Arc::new(RwLock::new(secrets)),
             auth: Arc::new(auth),

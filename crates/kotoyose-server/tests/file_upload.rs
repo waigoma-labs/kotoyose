@@ -341,14 +341,11 @@ async fn an_empty_file_can_be_completed_at_once() {
 }
 
 #[tokio::test]
-async fn refuses_places_that_are_unknown_or_on_a_child() {
+async fn refuses_places_that_are_unknown_or_on_an_offline_child() {
     let world = world().await;
     let (status, body) = world.create("a.zip", 1, "remote").await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
-    assert_eq!(
-        body["detail"],
-        "Attaching files for a Child is not supported yet. Choose a place on the Host."
-    );
+    assert_eq!(body["detail"], "win is offline.");
     let (status, _) = world.create("a.zip", 1, "nowhere").await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
     assert!(world.state.sessions.file_ids().await.unwrap().is_empty());

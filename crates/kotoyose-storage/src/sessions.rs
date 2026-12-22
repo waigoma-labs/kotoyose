@@ -454,15 +454,30 @@ impl SessionRepository {
             .count()
             .try_into()
             .map_err(|_| StorageError::Invalid("prompt too long"))?;
-        if let Some(pool) = self.pool.postgres() {
-            Ok(sqlx::query_scalar("INSERT INTO kotoyose.interactions(request_id,conversation_key,claude_session_id,runtime_session_id,provider,model,source,api_key_name,received_at,prompt,prompt_chars,streamed,status,metadata,runtime_turn_ref) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,'in_progress',$13,$14) RETURNING id")
-            .bind(&record.request_id).bind(&record.conversation_key).bind(&record.claude_session_id).bind(&record.runtime_session_id).bind(&record.provider).bind(&record.model).bind(&record.source).bind(&record.api_key_name).bind(record.received_at).bind(&record.prompt).bind(record.prompt_chars).bind(record.streamed).bind(&record.metadata).bind(&record.runtime_turn_ref).fetch_one(pool).await?)
+        // 添付を記録した turn は「実際に送った」印を付ける。
+        let sent: Vec<String> = record.metadata[crate::meta::ATTACHED_FILES]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|file| file["id"].as_str().map(str::to_owned))
+            .collect();
+        let conversation = record.conversation_key.clone().filter(|_| !sent.is_empty());
+        let id: i64 = if let Some(pool) = self.pool.postgres() {
+            sqlx::query_scalar("INSERT INTO kotoyose.interactions(request_id,conversation_key,claude_session_id,runtime_session_id,provider,model,source,api_key_name,received_at,prompt,prompt_chars,streamed,status,metadata,runtime_turn_ref) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,'in_progress',$13,$14) RETURNING id")
+            .bind(&record.request_id).bind(&record.conversation_key).bind(&record.claude_session_id).bind(&record.runtime_session_id).bind(&record.provider).bind(&record.model).bind(&record.source).bind(&record.api_key_name).bind(record.received_at).bind(&record.prompt).bind(record.prompt_chars).bind(record.streamed).bind(&record.metadata).bind(&record.runtime_turn_ref).fetch_one(pool).await?
         } else {
             self.memory
                 .lock()
                 .map_err(|_| StorageError::Lock)?
-                .insert_interaction(record)
+                .insert_interaction(record)?
+        };
+        // 印を付けられなくても turn は進める。後の turn にそのファイルが見えないだけで、広がる側には倒れない。
+        if let Some(conversation) = conversation
+            && let Err(error) = self.mark_files_sent(&conversation, &sent).await
+        {
+            tracing::warn!(interaction_id = id, %error, "could not mark attached files as sent");
         }
+        Ok(id)
     }
     /// 実行候補が確定した時点で interaction の経路を更新し、変更した場合だけ true を返す。
     pub async fn record_route(&self, id: i64, provider: &str, model: &str) -> Result<bool> {
