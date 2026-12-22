@@ -1,7 +1,9 @@
-// ファイルを付けて送ったあとの見届け。受け付けられたら確定し、届かなければ、送った分を元の 1 か所へ戻す。
-// 応答だけが失われたときは Host の記録を確かめてから決める (二重に送らせない)。ファイルの無い送信には触れない。
+// 送ったあとの見届け。ファイルを付けた送信と、rewind / Fork の送信が対象で、受け付けられたら確定し、
+// 届かなければ送った分を元の 1 か所へ戻す。応答だけが失われたときは Host の記録を確かめてから決める (二重に送らせない)。
+// ファイルの無い普通の送信には触れない。
 
 import { api } from "../../core/api.js";
+import { errorLine } from "../../components/states.js";
 import { conversationDraftKey, dropFromDrafts, loadDraft, saveDraft } from "./draft-store.js";
 import { fileIds, fileItems, isRefusal, mergeReturned, turnCarries, UNCONFIRMED_TEXT } from "./file-attachment-model.js";
 import { verifyUpload } from "./file-uploads.js";
@@ -42,9 +44,10 @@ export function markSent(attachments, { keep = null } = {}) {
  * 送った分が Host に届いたかを、実行中の turn・会話の記録 (`queue` ならキューも) で確かめる。
  * 「届いていない」は、どれも読めて 2 回続けて見つからないときだけ言う。
  * @param {Set<number>} known 送る前から知っている turn の番号
+ * @param {{ queue?: boolean, fresh?: boolean }} [options] `fresh` はこの送信で作る会話 (turn があれば、それが送った分)
  * @returns {Promise<"received"|"missing"|"unknown">}
  */
-export async function confirmReceipt(key, ids, known, { queue = false } = {}) {
+export async function confirmReceipt(key, ids, known, { queue = false, fresh = false } = {}) {
   let clean = 0;
   for (const delay of PROBE_DELAYS_MS) {
     await sleep(delay);
@@ -53,7 +56,7 @@ export async function confirmReceipt(key, ids, known, { queue = false } = {}) {
         api.chatTurns(), api.sessionDetail(key, { limit: PROBE_TURNS }), queue ? api.chatQueue(key) : null,
       ]);
       const inQueue = queued?.items?.some((item) => ids.some((id) => item.settings?.files?.includes(id)));
-      if (inQueue || detail?.turns?.some((turn) => turnCarries(turn, ids))) return "received";
+      if (inQueue || detail?.turns?.some((turn) => fresh || turnCarries(turn, ids))) return "received";
       // 記録にまだ出ていない turn が動いている間は、どちらとも言えない。
       const unexplained = live?.turns?.some((turn) => turn.conversation_key === key
         && isLiveTurnStatus(turn.status) && !known.has(turn.interaction_id));
@@ -79,8 +82,11 @@ function showingNewChat(draftKey) {
     && chat.draftKey === draftKey ? chat : null;
 }
 
-/** 入力欄 (画面に無ければ下書き) の今の中身の前に、送れなかった分を戻す。 */
-function putBack(draftKey, chat, content, selection) {
+/**
+ * 入力欄 (画面に無ければ下書き) の今の中身の前に、送れなかった分を戻す。
+ * `note` は札に断り書きを持てない (ファイルが無い) ときの理由。
+ */
+function putBack(draftKey, chat, content, selection, note) {
   if (chat) {
     const merged = mergeReturned({ text: chat.textarea.value, attachments: chat.attachments }, content);
     chat.attachments = merged.attachments;
@@ -89,10 +95,11 @@ function putBack(draftKey, chat, content, selection) {
     chat.renderAttachments();
     chat.syncSendButton();
     chat.saveDraft?.();
+    if (note) chat.errorArea.replaceChildren(errorLine(note));
     return;
   }
   const stored = loadDraft(draftKey) ?? { text: "", attachments: [], selection };
-  saveDraft(draftKey, { ...stored, ...mergeReturned(stored, content) });
+  saveDraft(draftKey, { ...stored, ...mergeReturned(stored, content), ...(note ? { note } : {}) });
 }
 
 /** 別の会話へ分かれる送信 (rewind / Fork) を元の会話へ返すときの断り書き。 */
@@ -111,13 +118,16 @@ function giveBack(send, { error, status = null, unconfirmed = false }) {
     text: send.text,
     attachments: send.attachments.map((item) => (item.kind === "file" ? { ...item, refusal, notice } : item)),
   });
+  const bare = !fileItems(send.attachments).length;
   if (from.source) {
     const chat = showing(key);
     if (chat && !chat.loadingSelection && !chat.isStreaming?.()) {
       turnStore.forget(key);
       from.reopen(chat, mergeReturned({ text: chat.textarea.value, attachments: chat.attachments }, content(reason)));
+      if (bare) chat.errorArea.replaceChildren(errorLine(reason));
     } else {
-      putBack(conversationDraftKey(from.source), showing(from.source), content(branchedNotice(reason)), selection);
+      const notice = branchedNotice(reason);
+      putBack(conversationDraftKey(from.source), showing(from.source), content(notice), selection, bare ? notice : undefined);
     }
   } else {
     const notice = unconfirmed ? reason : undefined;
@@ -137,7 +147,7 @@ function accept({ attachments, from }) {
 async function confirmSend(send, ids, error) {
   confirming.add(send.key);
   openComposer?.syncSendButton?.();
-  const outcome = await confirmReceipt(send.key, ids, send.known);
+  const outcome = await confirmReceipt(send.key, ids, send.known, { fresh: Boolean(send.from.source) });
   confirming.delete(send.key);
   if (outcome === "received") {
     accept(send);
@@ -153,7 +163,7 @@ async function confirmSend(send, ids, error) {
 }
 
 /**
- * ファイルを付けて送った turn を見届ける (ファイルが無い送信は、何もしない)。
+ * 送った turn を見届ける (ファイルが無く、rewind / Fork でもない送信は、何もしない)。
  * @param {object} send
  * @param {string} send.key 送った先の会話
  * @param {string} send.text 打った本文
@@ -164,8 +174,8 @@ async function confirmSend(send, ids, error) {
  * @param {object} send.from 戻し方。`source` と `reopen(chat, content)` (rewind / Fork)、`draftKey` (新規チャット)、
  *   どちらも無ければ `key` の会話
  */
-export function watchFileSend(send) {
-  if (!fileItems(send.attachments).length) return;
+export function watchSend(send) {
+  if (!fileItems(send.attachments).length && !send.from.source) return;
   const ids = fileIds(send.attachments);
   let done = false;
   let unsubscribe = () => {};

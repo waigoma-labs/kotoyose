@@ -11,11 +11,14 @@ const NETWORK_DELAYS_MS = [1000, 2000, 4000];
 const WAIT_LIMIT_MS = 10_000;
 const WAIT_TOTAL_MS = 120_000; // 429 を待つ合計の上限。過ぎたら Host の文と Retry を出す。
 const MAX_CONFLICTS = 5;
+const POLL_MS = 1000;
+const IDLE_POLL_MS = 5000; // 画面が隠れているか、札を出す入力欄が無いとき。
 
 const jobs = new WeakMap(); // upload → { controller }。差し替わった古い進行は何もせず終わる。
 const pending = [];
 const listeners = new Set();
 const running = new Set(); // 進行中の job。同時数の上限はここで数える。
+const following = new Set(); // Child への転送を見ている upload (上限の枠は使わない)。
 let sleep = abortableSleep;
 
 function abortableSleep(ms, signal) {
@@ -53,6 +56,10 @@ export function createUpload(source, target) {
 
 /** 失敗した upload をやり直す。受け取り先があれば Host の受け取った位置から、無ければ今の `target` へ最初から。 */
 export function retryUpload(upload, target) {
+  if (upload.state.failure?.kind === "deliver") {
+    void redeliver(upload);
+    return;
+  }
   if (!upload.source) return;
   const fresh = upload.state.id === null;
   if (fresh) upload.target = target;
@@ -82,7 +89,14 @@ export async function verifyUpload(upload) {
   const { id } = upload.state;
   if (!id) return;
   try {
-    await api.fileStatus(id);
+    const status = await api.fileStatus(id);
+    // まだ置き終えていない (または置けなかった) ものは、札を Host の状態に合わせて続きを見る。
+    if (upload.state.id === id && (status?.state === "delivering" || status?.state === "failed")) {
+      stop(upload);
+      const job = { controller: new AbortController() };
+      jobs.set(upload, job);
+      if (!applyStatus(upload, status)) void followDelivery(upload, job);
+    }
   } catch (err) {
     if (err?.status === 404 && upload.state.id === id) apply(upload, { type: "failed", kind: "gone", message: GONE_TEXT });
   }
@@ -100,6 +114,7 @@ function removeRemote(upload) {
 function stop(upload) {
   jobs.get(upload)?.controller.abort();
   jobs.delete(upload);
+  following.delete(upload);
   const at = pending.indexOf(upload);
   if (at >= 0) pending.splice(at, 1);
 }
@@ -124,9 +139,67 @@ function pump() {
   }
 }
 
+/** Host の状態 (`GET /admin/files/{id}`) を札に写す。転送の決着が付いたら true。 */
+function applyStatus(upload, status) {
+  if (status.state === "ready") apply(upload, { type: "ready" });
+  else if (status.state === "failed") {
+    apply(upload, { type: "failed", kind: "deliver", message: status.delivery?.failure?.message ?? "The file could not be sent." });
+  } else {
+    apply(upload, { type: "delivering", sent: status.delivery?.sent ?? 0 });
+    return false;
+  }
+  return true;
+}
+
+/** Child への転送が終わるまで確かめる。札が外される (`stop`) とやめる。 */
+async function followDelivery(upload, job) {
+  const { signal } = job.controller;
+  const stale = () => jobs.get(upload) !== job;
+  following.add(upload);
+  while (!stale()) {
+    const idle = !listeners.size || upload.state.waiting || globalThis.document?.visibilityState === "hidden";
+    await sleep(idle ? IDLE_POLL_MS : POLL_MS, signal);
+    if (stale()) return;
+    try {
+      const status = await api.fileStatus(upload.state.id);
+      if (stale()) return;
+      if (applyStatus(upload, status)) break;
+    } catch (err) {
+      if (stale()) return;
+      if (err?.status === 404) {
+        apply(upload, { type: "failed", kind: "gone", message: GONE_TEXT });
+        break;
+      }
+      // 応答が無い間も転送は Host で進むので、間を延ばして聞き直す。
+      apply(upload, { type: "waiting" });
+    }
+  }
+  following.delete(upload);
+}
+
+/** 失敗した転送を、Host にある実体から送り直す。 */
+async function redeliver(upload) {
+  stop(upload);
+  const job = { controller: new AbortController() };
+  jobs.set(upload, job);
+  apply(upload, { type: "delivering", sent: 0 });
+  try {
+    const result = await api.deliverFile(upload.state.id);
+    if (jobs.get(upload) !== job) return;
+    if (result?.state === "ready") apply(upload, { type: "ready" });
+    else void followDelivery(upload, job);
+  } catch (err) {
+    if (jobs.get(upload) !== job) return;
+    // 409: Host に実体が無い。付け直すしかない。
+    const gone = err?.status === 409 || err?.status === 404;
+    apply(upload, { type: "failed", kind: gone ? "gone" : "deliver", message: gone ? GONE_TEXT : err?.message });
+  }
+}
+
 /**
  * Host への分割 upload。進みは `apply` の出来事で伝える (別の運び方もこの出来事を流す)。
  * 受け取り先を作る → 塊を順に送る → 完了、の 1 歩ずつを繰り返し、失敗は `uploadFailure` の指示に従う。
+ * Child 宛ては完了のあと転送が続くので、枠を空けて `followDelivery` に任せる。
  */
 async function sendThroughHost(upload, job) {
   const { signal } = job.controller;
@@ -159,8 +232,8 @@ async function sendThroughHost(upload, job) {
       } else if (ask) {
         const status = await api.fileStatus(id);
         if (stale()) return;
-        if (status.state === "ready") {
-          apply(upload, { type: "ready" });
+        if (status.state === "ready" || status.state === "delivering" || status.state === "failed") {
+          if (!applyStatus(upload, status)) void followDelivery(upload, job);
           return;
         }
         offset = status.received;
@@ -180,6 +253,11 @@ async function sendThroughHost(upload, job) {
       } else {
         const done = await api.completeFile(id);
         if (stale()) return;
+        if (done?.state === "delivering") {
+          apply(upload, { type: "delivering", sent: 0 });
+          void followDelivery(upload, job);
+          return;
+        }
         if (done?.state && done.state !== "ready") throw new Error("The Host did not finish preparing this file.");
         apply(upload, { type: "ready" });
         return;
@@ -211,7 +289,7 @@ async function sendThroughHost(upload, job) {
 }
 
 export function _resetForTest({ sleep: replacement = abortableSleep } = {}) {
-  for (const upload of [...pending]) stop(upload);
+  for (const upload of [...pending, ...following]) stop(upload);
   listeners.clear();
   running.clear();
   sleep = replacement;

@@ -26,12 +26,16 @@ export const CONSENT_LABEL = "Allow this folder for a model that may train on yo
  * @param {boolean} input.onHost whether the place runs on this machine (a Child is not restricted by the data policy)
  * @param {boolean} [input.noFolder] "No folder" was chosen
  * @param {boolean} [input.consent] this conversation's consent for a model that may train on the data
+ * @param {boolean} [input.filesConsent] on a Child: this conversation's consent to give such a model the attached files
+ *   (nothing else changes there: the result says `filesConsentable`, and `sendConsent` follows this)
  * @param {boolean} [input.hasFolder] a folder is chosen (the consent shares nothing, and is not sent, without one)
  * @param {boolean} [input.placeFolder] the place has its own folder, which the server uses when no cwd is sent
  * @returns {{ kind: "normal"|"none"|"withheld"|"shared", sendCwd: boolean, note: string|null,
  *   consentable: boolean, consent: boolean, sendConsent: boolean, locked: string|null }} `locked` is why a Host folder cannot be chosen
  */
-export function workspaceUse({ traits = null, onHost = true, noFolder = false, consent = false, placeFolder = false, hasFolder = true } = {}) {
+export function workspaceUse({
+  traits = null, onHost = true, noFolder = false, consent = false, filesConsent = false, placeFolder = false, hasFolder = true,
+} = {}) {
   const base = { sendCwd: !noFolder, note: null, consentable: false, consent: false, sendConsent: false, locked: null };
   if (traits?.usesWorkspace === false) return { ...base, kind: "none", sendCwd: false, note: noFolder ? null : WORKSPACE_NOTES.none };
   if (onHost && traits?.dataPolicy === "training_allowed") {
@@ -49,6 +53,9 @@ export function workspaceUse({ traits = null, onHost = true, noFolder = false, c
   }
   if (onHost && traits?.dataPolicy === "unknown") {
     return { ...base, kind: "withheld", sendCwd: false, note: noFolder ? null : WORKSPACE_NOTES.unknown, locked: FOLDER_LOCKS.never };
+  }
+  if (!onHost && traits?.dataPolicy === "training_allowed" && traits.workspaceConsent === true) {
+    return { ...base, kind: "normal", note: noFolder && placeFolder ? WORKSPACE_NOTES.placeFolder : null, filesConsentable: true, sendConsent: filesConsent };
   }
   // The server falls back to the place's own folder when no cwd is sent, so "No folder" cannot remove it here.
   return { ...base, kind: "normal", note: noFolder && placeFolder ? WORKSPACE_NOTES.placeFolder : null };
@@ -72,18 +79,24 @@ export function folderFlagStore(storage = globalThis.localStorage) {
     }
   };
   return {
-    /** @returns {{ noFolder: boolean, trainingWorkspace: boolean }} */
+    /** @returns {{ noFolder: boolean, trainingWorkspace: boolean, trainingFiles: boolean }} */
     get(key) {
       const entry = key ? read()[key] : null;
-      return { noFolder: entry?.noFolder === true, trainingWorkspace: entry?.trainingWorkspace === true };
+      return {
+        noFolder: entry?.noFolder === true, trainingWorkspace: entry?.trainingWorkspace === true,
+        trainingFiles: entry?.trainingFiles === true,
+      };
     },
-    set(key, { noFolder = false, trainingWorkspace = false } = {}) {
+    set(key, { noFolder = false, trainingWorkspace = false, trainingFiles = false } = {}) {
       if (!key) return false;
       try {
         const all = read();
-        if (noFolder || trainingWorkspace) {
+        if (noFolder || trainingWorkspace || trainingFiles) {
           delete all[key];
-          all[key] = { noFolder: Boolean(noFolder), trainingWorkspace: Boolean(trainingWorkspace) };
+          all[key] = {
+            noFolder: Boolean(noFolder), trainingWorkspace: Boolean(trainingWorkspace),
+            ...(trainingFiles ? { trainingFiles: true } : {}),
+          };
         } else delete all[key];
         const keys = Object.keys(all);
         for (const old of keys.slice(0, Math.max(0, keys.length - MAX_CONVERSATIONS))) delete all[old];
