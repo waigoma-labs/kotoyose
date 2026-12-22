@@ -4,7 +4,7 @@ use crate::{
     ADMIN_OWNER,
     auth::RequireAdmin,
     error::AppError,
-    files::{CHUNK_BYTES, UploadError, child_of, refusal},
+    files::{CHUNK_BYTES, Declared, UploadError, child_of, refusal},
     state::AppState,
 };
 use axum::{
@@ -16,7 +16,7 @@ use axum::{
 };
 use http_body_util::{BodyExt, LengthLimitError, Limited};
 use kotoyose_domain::{ConfigV2, Machine};
-use kotoyose_protocol::file_transfer::MAX_FILE_BYTES;
+use kotoyose_protocol::{file_adopt, file_transfer::MAX_FILE_BYTES};
 use kotoyose_storage::{FileState, HOST_MACHINE};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -33,6 +33,9 @@ pub struct CreateBody {
     place: Option<String>,
     /// ファイルを置く機械を決める alias。その alias が動く機械を Host が選ぶ。
     alias: Option<String>,
+    /// デスクトップアプリから直接渡したい。できるかは応答の `direct` で返す。
+    #[serde(default)]
+    direct: bool,
 }
 
 #[derive(Deserialize)]
@@ -100,12 +103,17 @@ pub async fn create(
     };
     // Child 宛ては、相手の身元をここで行に残す。以後は同じ相手にだけ送り、使わせる。
     let mut identity = String::new();
+    // 直接渡しを頼める接続。
+    let mut adopting = None;
     if let Some(child) = child_of(&target) {
         let link = state.child_hub.child_link(child);
         if let Some(detail) = refusal(link.as_ref(), child) {
             return Err(AppError::new(StatusCode::UNPROCESSABLE_ENTITY, detail).into());
         }
-        identity = link.map(|link| link.identity).unwrap_or_default();
+        if let Some(link) = link {
+            identity = link.identity.clone();
+            adopting = (body.direct && link.has(file_adopt::FEATURE)).then_some(link);
+        }
         if body.size > MAX_FILE_BYTES {
             return Err(AppError::new(
                 StatusCode::PAYLOAD_TOO_LARGE,
@@ -118,22 +126,37 @@ pub async fn create(
     }
     detached(async move {
         let _work = work;
-        let started = state
-            .files
-            .begin(
-                &state.sessions,
-                ADMIN_OWNER,
-                &body.name,
-                body.size,
-                (&target, &identity),
-            )
-            .await?;
+        let mut started = None;
+        if let Some(link) = &adopting {
+            started = state
+                .files
+                .begin_direct(&state.sessions, ADMIN_OWNER, &body.name, body.size, link)
+                .await?;
+        }
+        // 直接渡しを使えなければ、そのまま chunk を受ける。
+        let direct = started.is_some();
+        let started = match started {
+            Some(started) => started,
+            None => {
+                state
+                    .files
+                    .begin(
+                        &state.sessions,
+                        ADMIN_OWNER,
+                        &body.name,
+                        body.size,
+                        (&target, &identity),
+                    )
+                    .await?
+            }
+        };
         Ok(Json(json!({
             "id": started.id,
             "name": started.name,
             "chunk_bytes": CHUNK_BYTES,
             "received": 0,
             "machine": target,
+            "direct": direct,
         })))
     })
     .await
@@ -210,15 +233,32 @@ pub async fn complete(
     _admin: RequireAdmin,
     State(state): State<Arc<AppState>>,
     Path(id): Path<String>,
+    body: Bytes,
 ) -> Result<Json<Value>, UploadError> {
     let work = state.work.enter().map_err(|draining| draining.http())?;
+    // 本文は直接渡しの行だけが読む。
+    let declared = serde_json::from_slice::<Declared>(&body).ok();
     detached(async move {
         let _work = work;
         let _starting = state.files.starting(&id);
-        let (sha256, file_state, first) = state
+        let direct = state
             .files
-            .complete(&state.sessions, ADMIN_OWNER, &id)
+            .direct_row(&state.sessions, ADMIN_OWNER, &id)
             .await?;
+        let (sha256, file_state, first) = match direct {
+            Some(row) => {
+                state
+                    .files
+                    .complete_direct(&state.sessions, &row, declared)
+                    .await?
+            }
+            None => {
+                state
+                    .files
+                    .complete(&state.sessions, ADMIN_OWNER, &id)
+                    .await?
+            }
+        };
         if first
             && file_state == FileState::Delivering
             && let Some(row) = state.sessions.get_file(ADMIN_OWNER, &id).await?
