@@ -94,6 +94,8 @@ struct Progress {
 pub(crate) struct Deliveries {
     links: OnceLock<(Arc<ChildHub>, Arc<WorkGauge>)>,
     transfers: Mutex<HashMap<String, Arc<Transfer>>>,
+    /// 行を `delivering` にしている途中で、task をまだ登録していないもの。
+    starting: Mutex<HashMap<String, usize>>,
     /// Child ごとの同時数。空きを待つ送り出しは `sent` が 0 のまま。
     slots: Mutex<HashMap<String, Arc<Semaphore>>>,
 }
@@ -108,6 +110,17 @@ impl Deliveries {
             .filter(|(_, transfer)| !transfer.state.lock().unwrap().finished)
             .map(|(id, _)| id.clone())
             .collect()
+    }
+
+    /// この行を進めている task があるか (始める途中を含む)。
+    fn is_active(&self, id: &str) -> bool {
+        self.starting.lock().unwrap().contains_key(id)
+            || self
+                .transfers
+                .lock()
+                .unwrap()
+                .get(id)
+                .is_some_and(|transfer| !transfer.state.lock().unwrap().finished)
     }
 
     fn hub(&self) -> Option<Arc<ChildHub>> {
@@ -141,6 +154,24 @@ impl Deliveries {
             if let Some(hub) = self.hub() {
                 let (child, id) = (child.to_owned(), row.id.clone());
                 tokio::spawn(async move { remove_on_child(&hub, &child, &id).await });
+            }
+        }
+    }
+}
+
+/// 行を `delivering` にしてから task を登録するまで持つ印。持つ間は、置き去りの行とみなさない。
+pub(crate) struct Starting<'a> {
+    deliveries: &'a Deliveries,
+    id: String,
+}
+
+impl Drop for Starting<'_> {
+    fn drop(&mut self) {
+        let mut starting = self.deliveries.starting.lock().unwrap();
+        if let Some(count) = starting.get_mut(&self.id) {
+            *count -= 1;
+            if *count == 0 {
+                starting.remove(&self.id);
             }
         }
     }
@@ -198,8 +229,17 @@ impl Job {
         &self.transfer.child
     }
 
+    /// Host が再起動か更新を待っている。chunk の区切りで止めて、待たせない (Retry で最初から送る)。
+    fn check_restarting(&self) -> Result<(), Stopped> {
+        if self.work.is_draining() || self.work.update_waiting() {
+            return Err(restarting().into());
+        }
+        Ok(())
+    }
+
     fn check(&self) -> Result<(), Stopped> {
         self.check_cancelled()?;
+        self.check_restarting()?;
         if self.hub.child_feature(self.child(), wire::FEATURE) == ChildFeature::Offline {
             return Err(self.disconnected().into());
         }
@@ -334,6 +374,10 @@ impl Job {
     }
 }
 
+fn restarting() -> Failed {
+    fail("restarting", "The Host is restarting. Retry in a moment.")
+}
+
 fn parse<T: serde::de::DeserializeOwned>(payload: Value, child: &str) -> Result<T, Failed> {
     serde_json::from_value(payload).map_err(|_| unexpected(child))
 }
@@ -447,14 +491,10 @@ impl FileInbox {
     }
 
     async fn transfer(&self, sessions: &SessionRepository, job: &Job) -> Result<(), Stopped> {
-        // 作業に数えて、進んでいる送り出しを再起動が切らないようにする。新しく始めるものは drain で断る。
-        let restarting = || fail("restarting", "The Host is restarting. Retry in a moment.");
+        // 作業に数えて、chunk の途中で再起動が切らないようにする。再起動を待たせるのは次の区切りまで。
         let _work: WorkGuard = job.work.enter().map_err(|_| restarting())?;
         let slot = self.deliveries.slot(job.child());
         let _permit = slot.acquire().await.map_err(|_| restarting())?;
-        if job.work.is_draining() {
-            return Err(restarting().into());
-        }
         job.check()?;
         let host = self.host_copy(sessions, &job.id, &job.name, job.size).await;
         let Some(host) = host else {
@@ -479,6 +519,42 @@ impl FileInbox {
         }
     }
 
+    /// 行を `delivering` にして `deliver` を呼ぶ側が、その間持つ。
+    pub(crate) fn starting(&self, id: &str) -> Starting<'_> {
+        *self
+            .deliveries
+            .starting
+            .lock()
+            .unwrap()
+            .entry(id.to_owned())
+            .or_default() += 1;
+        Starting {
+            deliveries: &self.deliveries,
+            id: id.to_owned(),
+        }
+    }
+
+    /// 進めている task が無いのに `delivering` のままの行 (結末を台帳に書けなかったなど) を `failed` にして、
+    /// 送り直せるようにする。
+    pub(crate) async fn fail_orphan(&self, sessions: &SessionRepository, row: &mut FileRecord) {
+        if row.state != FileState::Delivering || self.deliveries.is_active(&row.id) {
+            return;
+        }
+        // 読んだ後に task が終えていれば、`delivering` ではないので何も書かない。
+        match sessions
+            .set_file_state(&row.id, FileState::Delivering, FileState::Failed)
+            .await
+        {
+            Ok(true) => row.state = FileState::Failed,
+            Ok(false) => {
+                if let Ok(Some(current)) = sessions.get_file(&row.owner, &row.id).await {
+                    *row = current;
+                }
+            }
+            Err(error) => tracing::warn!(%error, "failing an abandoned delivery failed"),
+        }
+    }
+
     /// `failed` の行を最初から送り直す。進んでいる・済んでいる行は、いまの状態を返すだけ。
     pub(crate) async fn redeliver(
         self: &Arc<Self>,
@@ -492,6 +568,7 @@ impl FileInbox {
         let conflict = |detail: &str| {
             super::UploadError::App(AppError::new(StatusCode::CONFLICT, detail.to_owned()))
         };
+        self.fail_orphan(&sessions, &mut row).await;
         match row.state {
             FileState::Receiving => return Err(conflict("This upload is not finished.")),
             FileState::Ready | FileState::Delivering => return Ok(row.state),
@@ -508,6 +585,7 @@ impl FileInbox {
                 "The Host no longer has this file. Attach it again.",
             ));
         }
+        let _starting = self.starting(id);
         if sessions
             .set_file_state(id, FileState::Failed, FileState::Delivering)
             .await?
@@ -536,23 +614,29 @@ impl FileInbox {
                 .as_ref()
                 .map_or(0, |transfer| transfer.sent.load(Ordering::SeqCst)),
         };
+        let child = child_of(&row.machine).unwrap_or_default();
         let failure = (row.state == FileState::Failed).then(|| {
+            if row.is_lost() {
+                return fail(
+                    "gone",
+                    format!("{child} no longer has this file. Attach it again."),
+                );
+            }
             transfer
                 .and_then(|transfer| transfer.state.lock().unwrap().failure.clone())
                 .unwrap_or_else(|| {
                     fail(
-                        "restarted",
-                        "The Host restarted before this file was sent. Retry.",
+                        "interrupted",
+                        format!("The transfer to {child} was interrupted. Retry."),
                     )
                 })
         });
         json!({ "sent": sent, "failure": failure })
     }
 
-    /// B2b 用。この行がその Child で使える (`ready`) なら、Child の上の path。
+    /// この行がその Child で使える (`ready`) なら、Child の上の path。
     ///
     /// Child が自分の期限で消した後は分からないので、使う側は Child の失敗も扱うこと。
-    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) async fn child_copy(
         &self,
         sessions: &SessionRepository,

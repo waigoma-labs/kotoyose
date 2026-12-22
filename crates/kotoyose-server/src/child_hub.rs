@@ -594,6 +594,15 @@ impl ChildHub {
                     .as_ref()
                     .is_some_and(|info| info.features.iter().any(|f| f == feature))
             };
+            // 添付を知らない Child は指定を読み飛ばす。この turn に付けたものがあれば断り、前のものは送らない。
+            if !has_feature(kotoyose_protocol::file_transfer::REMOVE_FEATURE) {
+                if request.extra.contains_key("files") {
+                    return Err(RuntimeError::ProtocolError(
+                        "Child does not advertise file-remove/1".into(),
+                    ));
+                }
+                request.extra.remove("earlier_files");
+            }
             // Host MCP の中継は feature を持つ Child にだけ送る。無ければ turn ごと断る (呼び出し側が先に断る)。
             let host_mcps = match request
                 .extra

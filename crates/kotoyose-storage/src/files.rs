@@ -73,7 +73,13 @@ impl FileRecord {
     /// Host に実体がある (または受け取る予定で予約している) か。Host の合計の上限に数える。
     /// Child 宛ては、Child が受け取り終えると Host の実体が無くなる。
     pub fn holds_host_copy(&self) -> bool {
-        self.machine == HOST_MACHINE || self.state != FileState::Ready
+        self.machine == HOST_MACHINE || (self.state != FileState::Ready && !self.is_lost())
+    }
+
+    /// Child が受け取った後で失くした行 (どこにも実体が無く、付け直すしかない)。失敗した送り出しは Host の
+    /// path を持つので、path の無い `failed` はこれだけ。
+    pub fn is_lost(&self) -> bool {
+        self.state == FileState::Failed && self.path.is_none()
     }
 }
 
@@ -298,7 +304,7 @@ impl SessionRepository {
             lock_files(&mut tx).await?;
             let used: i64 = sqlx::query_scalar(
                 "SELECT COALESCE(SUM(size), 0)::bigint FROM kotoyose.files
-                 WHERE inbox=$2 AND (machine=$1 OR state<>'ready')",
+                 WHERE inbox=$2 AND (machine=$1 OR (state<>'ready' AND NOT (state='failed' AND path IS NULL)))",
             )
             .bind(HOST_MACHINE)
             .bind(&row.inbox)
@@ -673,6 +679,32 @@ impl SessionRepository {
         row.path = Some(path.to_owned());
         row.last_used_at = now;
         Ok(true)
+    }
+
+    /// Child が失くした `Ready` の行を、実体の無い `Failed` にする。
+    pub async fn file_lost(&self, id: &str) -> Result<()> {
+        if let Some(pool) = self.pool.postgres() {
+            sqlx::query(
+                "UPDATE kotoyose.files SET state='failed', path=NULL
+                 WHERE id=$1 AND state='ready' AND machine<>$2",
+            )
+            .bind(id)
+            .bind(HOST_MACHINE)
+            .execute(pool)
+            .await?;
+            return Ok(());
+        }
+        let mut memory = self.memory.lock().map_err(|_| StorageError::Lock)?;
+        if let Some(row) = memory
+            .files
+            .rows
+            .get_mut(id)
+            .filter(|row| row.state == FileState::Ready && row.machine != HOST_MACHINE)
+        {
+            row.state = FileState::Failed;
+            row.path = None;
+        }
+        Ok(())
     }
 
     /// `from` の状態の行だけを `to` にする。書き換えたら `true`。

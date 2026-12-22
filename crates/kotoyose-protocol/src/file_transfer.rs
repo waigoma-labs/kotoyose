@@ -16,6 +16,7 @@
 //! - ファイルを送るのを全体としてやめるときは、`file_remove` を送る。
 
 use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
 
 /// `file_put` を受け付けることを示す hello の機能名。
 ///
@@ -45,6 +46,33 @@ pub const MAX_FILE_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 pub const MAX_TOTAL_BYTES: u64 = 10 * 1024 * 1024 * 1024;
 /// 1 つの Child が同時に受け取るファイルの数の上限。
 pub const MAX_TRANSFERS: usize = 2;
+
+/// 1 つの turn で agent に見せるファイルの数の上限 (`files` と `earlier_files` の合計。同じ id は 1 つ)。
+pub const MAX_TURN_FILES: usize = 32;
+
+/// turn の開始要求に足す、agent に見せる受け取りファイルの id。パスは送らない (Child が自分の置き場から作る)。
+///
+/// Host は [`TurnFiles::add_to`] で `TurnStartRequest::extra` に足す。この項目を知らない Child は読み飛ばすので、
+/// ファイルがあるときは、[`REMOVE_FEATURE`] を広告していない Child に turn を送らない。受け取りを切った Child
+/// ([`FEATURE`] が無い) も、持っているファイルは見せる。
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TurnFiles {
+    /// この turn に付けたファイル。1 つでも Child に無ければ、turn は始まらずに失敗する。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<String>,
+    /// 同じ会話で前に送ったファイル。Child に残っているものだけを見せる。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub earlier_files: Vec<String>,
+}
+
+impl TurnFiles {
+    /// 開始要求の追加項目に足す。空の一覧は項目ごと付けない。
+    pub fn add_to(&self, extra: &mut Map<String, Value>) {
+        if let Ok(Value::Object(fields)) = serde_json::to_value(self) {
+            extra.extend(fields);
+        }
+    }
+}
 
 /// `file_put` の payload。
 ///
@@ -150,6 +178,25 @@ mod tests {
         };
         let frame = encode_frame(1_000_000_000, PUT, &serde_json::to_value(request).unwrap());
         assert!(frame.unwrap().len() < MAX_RECORD);
+    }
+
+    #[test]
+    fn turn_files_ride_on_the_start_request_and_are_optional() {
+        let mut start: crate::TurnStartRequest =
+            serde_json::from_value(json!({"alias":"a","prompt":{"text":"hi"}})).unwrap();
+        TurnFiles::default().add_to(&mut start.extra);
+        let old = serde_json::to_value(&start).unwrap();
+        assert_eq!(old, json!({"alias":"a","prompt":{"text":"hi"}}));
+        assert_eq!(TurnFiles::deserialize(&old).unwrap(), TurnFiles::default());
+        let files = TurnFiles {
+            files: vec!["x".into()],
+            earlier_files: vec!["y".into()],
+        };
+        files.add_to(&mut start.extra);
+        let new = serde_json::to_value(&start).unwrap();
+        assert_eq!(new["files"], json!(["x"]));
+        assert_eq!(new["earlier_files"], json!(["y"]));
+        assert_eq!(TurnFiles::deserialize(&new).unwrap(), files);
     }
 
     #[test]

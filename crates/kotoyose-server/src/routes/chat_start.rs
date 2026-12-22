@@ -26,6 +26,7 @@ pub(super) async fn start_candidate(
         grant,
         child_mcp_refs,
         host_mcps,
+        turn_files,
         ..
     } = prepared;
     match &alias.place {
@@ -103,6 +104,7 @@ pub(super) async fn start_candidate(
                 effective_skills_mode(connection.driver, alias.skills_mode),
             )
             .await;
+            turn_files.add_to(&mut extra);
             if let Some(grant) = grant {
                 extra.insert(
                     "delegation".into(),
@@ -150,7 +152,7 @@ pub(super) async fn start_candidate(
                 claude_disallowed_tools: req.claude_disallowed_tools.clone(),
                 extra,
             };
-            state
+            let stream = state
                 .child_hub
                 .dispatch_turn_with_reference(
                     child,
@@ -159,7 +161,13 @@ pub(super) async fn start_candidate(
                     req.approval,
                     req.turn_reference.clone(),
                 )
-                .await
+                .await?;
+            Ok(super::chat_files::watch_lost(
+                stream,
+                state.clone(),
+                child.clone(),
+                turn_files.files,
+            ))
         }
         Placement::Local | Placement::Isolated => {
             if let Some(driver) = state.drivers.get(&alias.connection) {
