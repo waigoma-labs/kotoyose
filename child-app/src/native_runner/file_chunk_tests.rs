@@ -211,3 +211,18 @@ async fn refuses_a_file_over_the_size_limit() {
         .unwrap();
     assert_eq!(chunk(&place, &path, 0, 1).await["size"], limit);
 }
+
+/// C-7: UNC と device path は、開きに行く (相手の機械に接続する) 前に断る。
+#[cfg(windows)]
+#[tokio::test]
+async fn a_remote_or_device_path_is_refused_before_it_is_touched() {
+    let place = place();
+    for path in [
+        r"\\nowhere.invalid\share\a.txt",
+        r"\\?\UNC\nowhere.invalid\share\a.txt",
+        r"\\.\C:\a.txt",
+    ] {
+        let reply = chunk(&place, Path::new(path), 0, 1).await;
+        assert_eq!(reply["reason"], "outside_roots", "{path}");
+    }
+}

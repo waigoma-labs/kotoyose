@@ -1,7 +1,7 @@
 //! Host の download に、Child のファイルを 1 chunk ずつ渡す。境界は [`super::files`] の読み取りと同じ。
 //!
 //! 要求のたびに開き直して検査する。転送の状態は持たないので、Host が引くのをやめれば何も残らない。
-use super::{emit, folders::effective_roots, protected::Protected};
+use super::{emit, folders::intersect_roots, protected::Protected};
 use crate::{frame::Frame, runner::Event, state::Policy};
 use anyhow::{Context, Result};
 use base64::{Engine, engine::general_purpose::STANDARD};
@@ -33,10 +33,13 @@ pub(super) async fn run(
 ) -> Result<()> {
     let request: ChunkRequest =
         serde_json::from_value(payload.clone()).context("invalid file_chunk request")?;
-    let roots = effective_roots(&request.roots, policy)?;
-    let read = tokio::task::spawn_blocking(move || chunk(&request, &roots, &protected))
-        .await
-        .context("file task failed")?;
+    let allowed = policy.workspace_roots.clone();
+    let read = tokio::task::spawn_blocking(move || {
+        let roots = intersect_roots(&request.roots, &allowed)?;
+        Ok::<_, anyhow::Error>(chunk(&request, &roots, &protected))
+    })
+    .await
+    .context("file task failed")??;
     let frame = match read {
         Ok(result) => Frame::try_new(id, CHUNK_RESULT, serde_json::to_value(result)?)?,
         Err((reason, message)) => {
