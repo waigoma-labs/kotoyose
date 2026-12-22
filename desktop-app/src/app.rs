@@ -8,6 +8,7 @@ use std::{
     process::ExitCode,
     rc::Rc,
     sync::{Arc, Mutex},
+    time::Duration,
 };
 
 use tao::{
@@ -28,9 +29,12 @@ use crate::{
     autostart,
     config::{self, Config, Persistence, Rect, WindowMemory, WindowState},
     console_url::ConsoleUrl,
+    inbox,
     instance::{self, Start},
     ipc::{self, Message, Mode},
-    launch, local_log, page, policy, properties, shell, taskbar,
+    launch, local_log, page,
+    place::{self, Jobs, Report},
+    place_windows, policy, properties, shell, taskbar,
     toast::{NoopNotifier, Notification, Notifier, ToastEvent},
     toast_windows::{Events, WindowsToast},
 };
@@ -48,6 +52,8 @@ enum UserEvent {
     /// ページを読み込み終えた。
     Loaded,
     Toast(ToastEvent),
+    /// ファイルの複写の進みと結果。
+    Place(Report),
 }
 
 pub fn run() -> ExitCode {
@@ -190,16 +196,28 @@ fn start(
                 }
             }
         });
-    let builder = match &*mode.borrow() {
-        Mode::Console(console) => builder.with_url(console.start_url()),
-        Mode::Setup => builder.with_html(page::setup_html(
+    let webview = builder.build(&window)?;
+    watch_load_failures(&webview, proxy.clone())?;
+
+    // 受け口は、最初のページを読み込む前に足す (ページの `kotoyoseDesktop.files` が読み込みと競わないように)。
+    let jobs = Jobs::default();
+    let report = move |report| {
+        let _ = proxy.send_event(UserEvent::Place(report));
+    };
+    let files_root = inbox::root(|key| std::env::var(key).ok());
+    if let Err(error) =
+        place_windows::register(&webview, mode.clone(), jobs.clone(), files_root, report)
+    {
+        local_log::record(home, &format!("direct file transfer is off: {error}"));
+    }
+    match &*mode.borrow() {
+        Mode::Console(console) => webview.load_url(&console.start_url())?,
+        Mode::Setup => webview.load_html(&page::setup_html(
             None,
             None,
             sign_in_choice(launcher.as_deref()),
-        )),
-    };
-    let webview = builder.build(&window)?;
-    watch_load_failures(&webview, proxy)?;
+        ))?,
+    }
 
     let home = home.to_path_buf();
     let mut attention = Attention::default();
@@ -246,6 +264,7 @@ fn start(
                     let choice = sign_in_choice(launcher.as_deref());
                     show_setup(&mode, &webview, current.as_deref(), None, choice);
                 }
+                Message::PlaceFileCancel { id } => jobs.cancel(&id),
                 Message::SetAutostart { enabled } => {
                     if let Some(launcher) = &launcher
                         && let Err(error) = autostart::set(launcher, enabled)
@@ -295,6 +314,16 @@ fn start(
                     let _ = webview.evaluate_script(&page::toast_off_script(None));
                 }
             }
+            Event::UserEvent(UserEvent::Place(report)) => {
+                let current = webview.url().unwrap_or_default();
+                if let Some(script) =
+                    place::reply_script(&report, jobs.generation(), &mode.borrow(), &current)
+                {
+                    let _ = webview.evaluate_script(&script);
+                }
+            }
+            // 終了する前に複写を止め、書きかけを消し終えるのを少し待つ。
+            Event::LoopDestroyed => jobs.shutdown(Duration::from_secs(2)),
             Event::UserEvent(UserEvent::Toast(ToastEvent::Failed {
                 reason,
                 notification,
