@@ -83,14 +83,19 @@ const findPanel = (root, id) => {
     all: (tag) => wrapper.all(tag) };
 };
 const findAgentsPanel = (root) => findPanel(root, "agents");
-const findCommandsPanel = (root) => findPanel(root, "commands");
+// The Commands section inside the Background tasks panel.
+const findCommandsPanel = (root) => {
+  const panel = findAgentsPanel(root);
+  const node = panel.wrapper.all("div").find((d) => d.className.includes("chat-commands-body"));
+  return { get hidden() { return panel.hidden; }, get textContent() { return node.textContent; }, all: (tag) => node.all(tag) };
+};
 const findOpener = (root) => root.all("button").find((b) => b.className.split(" ").includes("chat-side-toggle"));
 const sideButton = (root, kind, id) => findSidePane(root).all("button")
   .find((b) => b.className.split(" ").includes(kind) && b.getAttribute("data-panel") === id);
 const stopButtonsOf = (panel) => panel.all("button").filter((b) => b.className.includes("chat-agent-stop"));
-// Saved tabs from an earlier visit: the side button then opens the pane on Commands.
-const saveCommandsTab = () => globalThis.localStorage.setItem(
-  "kotoyose.chat.sidePane.tabs", JSON.stringify({ tabs: ["agents", "commands"], active: "commands" }));
+// Saved tabs from an earlier visit: the side button then opens the pane on Background tasks.
+const saveTasksTab = () => globalThis.localStorage.setItem(
+  "kotoyose.chat.sidePane.tabs", JSON.stringify({ tabs: ["agents", "changes"], active: "agents" }));
 
 test("the Agents button opens the pane on Agents, closes it again, and the state is remembered", async () => {
   resetMocks();
@@ -352,7 +357,7 @@ test("an agent without a conversation has a plain name, not a link", () => {
   assert.equal(panel.node.all("a").length, 0);
 });
 
-test("background commands are in the Commands panel only, read only while it is shown, and can be stopped", async () => {
+test("background commands have their own section, are read only while it is shown, and can be stopped", async () => {
   resetMocks();
   const listed = [];
   const stopped = [];
@@ -388,16 +393,8 @@ test("background commands are in the Commands panel only, read only while it is 
 
     await findAgentsToggle(main).fire("click");
     await flush();
-    assert.deepEqual(listed, [], "nor while Agents is shown");
+    assert.deepEqual(listed.slice(0, 1), ["chat:cmds-1"], "it is read as soon as the panel is shown");
     assert.ok(findAgentsPanel(main).textContent.includes("No background agents"));
-    assert.ok(!findAgentsPanel(main).textContent.includes("dev server"), "Agents lists child agents only");
-
-    await findSidePane(main).all("button").find((b) => b.getAttribute("aria-label") === "Open panel").fire("click");
-    const menu = () => sideButton(main, "chat-side-menu-item", "commands");
-    assert.equal(menu().textContent, "Commands", "no number before the list has been read");
-    await menu().fire("click");
-    await flush();
-    assert.deepEqual(listed.slice(0, 1), ["chat:cmds-1"], "it is read as soon as Commands is shown");
     const panel = findCommandsPanel(main);
     assert.equal(panel.hidden, false);
     assert.ok(panel.textContent.includes("dev server"));
@@ -406,9 +403,6 @@ test("background commands are in the Commands panel only, read only while it is 
     assert.ok(panel.textContent.includes("make"), "a command without a label is named by the start of its text");
     assert.ok(!panel.textContent.includes("cmd_done"));
     assert.ok(panel.textContent.includes("exit 3"));
-    await findSidePane(main).all("button").find((b) => b.getAttribute("aria-label") === "Open panel").fire("click");
-    assert.equal(menu().textContent, "Commands1 running", "only the ones that are really running are counted");
-
     const stopButtons = stopButtonsOf(panel);
     assert.equal(stopButtons.length, 1, "only the running command has a stop button");
     assert.equal(stopButtons[0].textContent, "");
@@ -424,16 +418,11 @@ test("background commands are in the Commands panel only, read only while it is 
     await flush();
     assert.deepEqual(stopped, [["chat:cmds-1", "cmd_run"]]);
 
-    // Off the screen the list is no longer read, so the number goes rather than going stale.
-    await sideButton(main, "chat-side-tab", "agents").fire("click");
-    await flush();
-    await findSidePane(main).all("button").find((b) => b.getAttribute("aria-label") === "Open panel").fire("click");
-    assert.equal(menu().textContent, "Commands");
-
     // A conversation with no commands is not asked, and what was shown goes away.
     commandCount = 0;
     const before = listed.length;
-    await sideButton(main, "chat-side-tab", "commands").fire("click");
+    await findAgentsToggle(main).fire("click");
+    await findAgentsToggle(main).fire("click");
     await flush();
     assert.equal(listed.length, before);
     assert.ok(findCommandsPanel(main).textContent.includes("No background commands"));
@@ -443,18 +432,14 @@ test("background commands are in the Commands panel only, read only while it is 
   }
 });
 
-test("the Commands panel says it is loading until the list arrives, and counts only what it has read", () => {
+test("the Commands section says it is loading until the list arrives", () => {
   const panel = mountCommandsPanel();
   assert.ok(panel.node.textContent.includes("No background commands"));
-  panel.setShown(true);
   panel.setConversation("chat:a", { commands: 2 });
   assert.ok(!panel.node.textContent.includes("No background commands"), "the conversation has some: not yet known which");
   assert.ok(panel.node.textContent.includes("Loading"));
-  assert.equal(panel.summary(), null, "the payload's number includes ended ones, so it is not shown as running");
   panel.update("chat:a", commandsOf(["cmd_a", "build a", "make a"]));
-  assert.deepEqual(panel.summary(), { parts: [{ text: "1 running", tone: "" }] });
-  panel.setShown(false);
-  assert.equal(panel.summary(), null);
+  assert.ok(panel.node.textContent.includes("build a"));
   panel.update("chat:a", null);
   assert.ok(panel.node.textContent.includes("No background commands"));
   assert.equal(panel.node.textContent.includes("Loading"), false);
@@ -515,7 +500,7 @@ test("a stop that fails shows the error and gives the button back", async () => 
     attempts.push([key, id]);
     throw new Error("The Host is busy");
   };
-  saveCommandsTab();
+  saveTasksTab();
   const cleanup = await renderChat(main, { config, rest: ["chat:cmds-fail"] });
   try {
     await flush();
@@ -546,7 +531,7 @@ test("the command list is read once when Commands comes on screen, not while it 
     reads += 1;
     return commandsOf(["cmd_run", "dev server", "npm run dev"]);
   };
-  saveCommandsTab();
+  saveTasksTab();
   const cleanup = await renderChat(main, { config, rest: ["chat:cmds-reopen"] });
   try {
     await flush();
@@ -560,10 +545,10 @@ test("the command list is read once when Commands comes on screen, not while it 
     await findOpener(main).fire("click");
     await flush();
     assert.equal(reads, 2, "reopening reads it once more");
-    await sideButton(main, "chat-side-tab", "agents").fire("click");
+    await sideButton(main, "chat-side-tab", "changes").fire("click");
     await flush();
-    assert.equal(reads, 2, "not read while Agents is in front");
-    await sideButton(main, "chat-side-tab", "commands").fire("click");
+    assert.equal(reads, 2, "not read while another panel is in front");
+    await sideButton(main, "chat-side-tab", "agents").fire("click");
     await flush();
     assert.equal(reads, 3, "coming back reads it at once");
   } finally {

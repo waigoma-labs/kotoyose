@@ -95,7 +95,7 @@ const selectedTab = () => pane().all("button").find((b) => b.getAttribute("role"
 const plus = () => labelled("Open panel");
 const menuOf = () => pane().all("div").find((d) => d.getAttribute("role") === "menu");
 const menuItem = (id) => byClass("chat-side-menu-item", id);
-const PANEL_NAMES = { changes: "Changes", agents: "Agents", commands: "Commands", file: "File" };
+const PANEL_NAMES = { changes: "Changes", agents: "Background tasks", file: "File" };
 // The x is a hidden pointer-only target inside the tab (a button inside a tab would be invalid ARIA).
 const closeTabButton = (id) => pane().all("span").find((n) => n.className.split(" ").includes("chat-side-tab-close") && n.getAttribute("title") === `Close ${PANEL_NAMES[id]}`);
 // The word the pane is on: the selected tab's id, or "Panels" for the empty pane that lists them.
@@ -126,7 +126,7 @@ test("the opener is a Side panel button that opens and closes a pane, and names 
   assert.equal(opener().getAttribute("aria-expanded"), "true");
   assert.equal(layoutOf().getAttribute("data-side-open"), "");
   assert.equal(title(), "Panels", "with no panel chosen the pane is the launcher");
-  assert.deepEqual(pane().all("button").filter((b) => b.className.includes("chat-side-row")).map((b) => b.getAttribute("data-panel")), ["changes", "agents", "commands", "file"]);
+  assert.deepEqual(pane().all("button").filter((b) => b.className.includes("chat-side-row")).map((b) => b.getAttribute("data-panel")), ["changes", "agents", "file"]);
   await opener().fire("click");
   assert.equal(pane().hidden, true);
   assert.equal(opener().getAttribute("aria-expanded"), "false");
@@ -145,7 +145,7 @@ test("the empty pane lists the panels with the changes total and the running age
   assert.equal(pane().all("ul")[0].hidden, false);
   assert.match(rowText("changes"), /\+3/);
   assert.match(rowText("changes"), /−2/);
-  assert.equal(rowText("agents"), "Agents1 runningneeds approval");
+  assert.equal(rowText("agents"), "Background tasks1 agent runningneeds approval");
   assert.equal(opener().getAttribute("aria-label"), "Side panel (agents need approval)");
   assert.equal(opener().getAttribute("data-attention"), "");
   cleanup();
@@ -157,8 +157,7 @@ test("with nothing to report a row has no count", async () => {
   await flush();
   await opener().fire("click");
   assert.equal(rowText("changes"), "Changes");
-  assert.equal(rowText("agents"), "Agents");
-  assert.equal(rowText("commands"), "Commands");
+  assert.equal(rowText("agents"), "Background tasks");
   cleanup();
 });
 
@@ -245,12 +244,11 @@ test("the plus menu has menu semantics, shows counts, focuses an open panel inst
   await plus().fire("click");
   assert.equal(menuOf().hidden, false);
   assert.equal(plus().getAttribute("aria-expanded"), "true");
-  assert.deepEqual(menuOf().all("button").map((b) => b.getAttribute("data-panel")), ["changes", "agents", "commands", "file"]);
-  assert.equal(menuItem("commands").textContent, "Commands");
+  assert.deepEqual(menuOf().all("button").map((b) => b.getAttribute("data-panel")), ["changes", "agents", "file"]);
   assert.equal(menuOf().all("button")[0].getAttribute("role"), "menuitem");
   assert.equal(document.activeElement, menuItem("changes"), "the first item has the focus");
   assert.match(menuItem("changes").textContent, /\+3/);
-  assert.equal(menuItem("agents").textContent, "Agents1 running");
+  assert.equal(menuItem("agents").textContent, "Background tasks1 agent running");
   await keyOn(menuItem("changes"), "ArrowDown");
   assert.equal(document.activeElement, menuItem("agents"));
   await keyOn(menuItem("agents"), "Escape");
@@ -282,31 +280,33 @@ test("a tab shows only its name (the totals stay in the menu), and Agents shows 
   const item = (id) => pane().all("div").find((d) => d.getAttribute("data-panel") === id && d.className.includes("chat-side-tab-item"));
   assert.equal(item("agents").getAttribute("data-attention"), "");
   assert.equal(item("changes").getAttribute("data-attention"), null);
-  assert.equal(tab("agents").getAttribute("aria-label"), "Agents: 1 running, needs approval");
+  assert.equal(tab("agents").getAttribute("aria-label"), "Background tasks: 1 agent running, needs approval");
   cleanup();
 });
 
-test("all four panels can be tabs at once, and Commands is restored from the saved state", async () => {
+test("every panel can be a tab at once, and Background tasks (both sections) is restored from the saved state", async () => {
   reset();
   const cleanup = await renderChat(main, { config, rest: [KEY] });
   await flush();
   await opener().fire("click");
   await launcherRow("changes").fire("click");
-  for (const id of ["agents", "commands", "file"]) {
+  for (const id of ["agents", "file"]) {
     await plus().fire("click");
     await menuItem(id).fire("click");
   }
-  assert.deepEqual(tabIds(), ["changes", "agents", "commands", "file"]);
-  await tab("commands").fire("click");
-  assert.equal(title(), "Commands");
-  assert.equal(wrapper("commands").hidden, false);
-  assert.ok(wrapper("commands").textContent.includes("No background commands"));
+  assert.deepEqual(tabIds(), ["changes", "agents", "file"]);
+  await tab("agents").fire("click");
+  assert.equal(title(), "Background tasks");
+  assert.equal(wrapper("agents").hidden, false);
+  assert.deepEqual(wrapper("agents").all("h3").map((h) => h.textContent), ["Agents", "Commands"]);
+  assert.ok(wrapper("agents").textContent.includes("No background agents"));
+  assert.ok(wrapper("agents").textContent.includes("No background commands"));
   cleanup();
   main.replaceChildren();
   const again = await renderChat(main, { config, rest: [KEY] });
   await flush();
-  assert.deepEqual(tabIds(), ["changes", "agents", "commands", "file"]);
-  assert.equal(selectedTab(), "commands");
+  assert.deepEqual(tabIds(), ["changes", "agents", "file"]);
+  assert.equal(selectedTab(), "agents");
   again();
 });
 
@@ -442,7 +442,7 @@ test("an approval opens the pane on Agents by itself, and it closes when nothing
   const cleanup = await renderChat(main, { config, rest: [KEY] });
   await flush();
   assert.equal(pane().hidden, false);
-  assert.equal(title(), "Agents");
+  assert.equal(title(), "Background tasks");
   assert.equal(agentsButton().getAttribute("aria-expanded"), "true");
   agents = [agent([])];
   await wrapper("agents").all("button").find((b) => b.textContent === "Allow once").fire("click");
@@ -464,7 +464,7 @@ test("a pane the owner touched stays open after the approval is gone", async () 
   await wrapper("agents").all("button").find((b) => b.textContent === "Allow once").fire("click");
   await flush();
   assert.equal(pane().hidden, false);
-  assert.equal(title(), "Agents");
+  assert.equal(title(), "Background tasks");
   cleanup();
 });
 
@@ -644,7 +644,7 @@ test("on a phone the pane is a drawer: the Agents button, the side button and th
   const agentsBtn = agentsButton();
   agentsBtn.focus();
   await agentsBtn.fire("click");
-  assert.equal(title(), "Agents");
+  assert.equal(title(), "Background tasks");
   await agentsBtn.fire("click");
   assert.equal(pane().hidden, true, "the Agents button closes the pane that is showing Agents");
   assert.equal(document.activeElement, agentsBtn);
@@ -688,7 +688,7 @@ async function stopAgentAfterApproval({ scrolled }) {
 test("scrolling the Changes list is the owner using the pane, so an auto-opened pane stays after the approval", async () => {
   const state = await stopAgentAfterApproval({ scrolled: true });
   assert.equal(state.closed, false);
-  assert.equal(state.title, "Agents", "still where the approval put it, with no click on the opener");
+  assert.equal(state.title, "Background tasks", "still where the approval put it, with no click on the opener");
 });
 
 test("control: without any use of the pane, the same approval-gone refresh closes it", async () => {
@@ -703,7 +703,7 @@ test("on a phone an approval does not open the drawer; the cues say it instead",
   assert.equal(pane().hidden, true, "no drawer over someone who may be typing");
   assert.equal(opener().getAttribute("data-attention"), "");
   assert.equal(opener().getAttribute("aria-label"), "Side panel (agents need approval)");
-  assert.equal(agentsButton().getAttribute("aria-label"), "Agents (1 running, needs approval)");
+  assert.equal(agentsButton().getAttribute("aria-label"), "Background tasks (1 running, needs approval)");
   cleanup();
 });
 
@@ -728,7 +728,7 @@ test("switching to another conversation shows none of the first one's agents, cu
   assert.ok(!wrapper("agents").textContent.includes("reviewer"));
   await opener().fire("click");
   assert.equal(rowText("changes"), "Changes");
-  assert.equal(rowText("agents"), "Agents");
+  assert.equal(rowText("agents"), "Background tasks");
   other();
 });
 
@@ -777,11 +777,11 @@ test("a count that changes is rewritten in place: the launcher row keeps its nod
   await opener().fire("click");
   const row = launcherRow("agents");
   row.focus();
-  assert.equal(rowText("agents"), "Agents1 running");
+  assert.equal(rowText("agents"), "Background tasks1 agent running");
   agents = [agent([]), { ...agent([]), task_id: "task-2" }];
   await wrapper("agents").all("button").find((b) => b.className.includes("chat-agent-stop")).fire("click");
   await flush();
-  assert.equal(rowText("agents"), "Agents2 running");
+  assert.equal(rowText("agents"), "Background tasks2 agents running");
   assert.equal(launcherRow("agents"), row, "same node");
   assert.equal(document.activeElement, row);
   cleanup();
@@ -793,9 +793,9 @@ test("a launcher row reads its counts with separators", async () => {
   const cleanup = await renderChat(main, { config, rest: [KEY] });
   await flush();
   await closeTabButton("agents").fire("click");
-  assert.equal(launcherRow("agents").getAttribute("aria-label"), "Agents: 1 running, needs approval");
+  assert.equal(launcherRow("agents").getAttribute("aria-label"), "Background tasks: 1 agent running, needs approval");
   assert.equal(launcherRow("changes").getAttribute("aria-label"), "Changes");
-  assert.equal(agentsButton().getAttribute("aria-label"), "Agents (1 running, needs approval)");
+  assert.equal(agentsButton().getAttribute("aria-label"), "Background tasks (1 running, needs approval)");
   cleanup();
 });
 
@@ -833,7 +833,7 @@ test("New chat clears the approval cue on the opener and the Agents button as we
   await flush();
   assert.equal(opener().getAttribute("aria-label"), "Side panel");
   assert.equal(opener().getAttribute("data-attention"), null);
-  assert.equal(agentsButton().getAttribute("aria-label"), "Agents");
+  assert.equal(agentsButton().getAttribute("aria-label"), "Background tasks");
   cleanup();
 });
 

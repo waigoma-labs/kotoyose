@@ -14,7 +14,7 @@ Child を入れたあとの設定をほぼ要らなくし、長い作業を待�
 - 連続の自動起床の上限を、全体の既定値で決められるようにしました。Settings › Limits に「Auto-wake limit」を足し、`0`〜`200` の整数で指定します (既定は 30 回、`0` で自動では起こしません)。toolset と alias の `background.auto_wake` があればそちらを優先し、`config.yml` では `settings.auto_wake_default` に書きます。上限で止まった turn の末尾には、起こした回数と上限を書いた注記を 1 行出します。
 - 実行中に送った文を Host のキューに積めるようにしました。入力欄の上に並び、編集・削除ができ、別の端末でも同じ一覧が見えます。turn が正常に終わると、溜まった分を 1 つの文にまとめて自動で送ります。失敗・停止・時間切れ・承認の拒否・Host の再起動で終わったときは送らずに保留し、Send now / Discard all で扱います。
 - 実行中に送った文を、止めずに turn へ直接渡せるようにしました (途中指示)。Claude と Codex が対象で、次の区切り (道具の実行のあとなど) で agent が読みます。送信ボタンはキューと同じ 1 つで、届くまでは入力欄の上の `Steered — applies after the current step` に行として出て、届くと turn の中に `You (mid-turn):` の行として並びます。ACP (Cursor・Grok・Antigravity)・OpenAI 互換・Child で動く turn・委譲の子には渡せないので、これまでどおりキューに積みます。添付があるとき・本文が 64 KiB を超えるとき・`/` で始まるとき・キューに溜まった文があるときも、キューに積みます。渡ったか確認できなかった文は、二重に実行しないよう保留にして自動では送らず、Send now で送るか Discard all で消します。Claude の途中指示は、届く前なら行の `Remove` と `Edit` で取り消し・編集できます (承認や質問の返事を待っている間も含みます。Codex は送った時点で届くのでできません)。管理 API は `POST /admin/chat/turns/{turn_id}/steer` と `DELETE /admin/chat/turns/{turn_id}/steer/{steer_id}` です。詳しくは利用ガイドの「実行中の途中指示 (steer, v2.6)」を見てください。
-- 長いコマンド (ビルドや試験) を turn から切り離して動かす道具 `start_command` / `command_status` / `cancel_command` を、`kotoyose` MCP に足しました。終わると、委譲の子の完了と同じ仕組みで元の会話を自動で起こし、通知に出力の末尾を添えます (`killed` と `lost` は起こしません)。`start_command` は Bash と同じ execute として毎回承認を取り、承認カードに命令と cwd が出ます。Host で承認の上限が Full 未満のときは `bwrap` の中で動かし (無ければ断ります)、Host の Full と Child ではサンドボックスがありません。同時数は Host 全体 16・持ち主ごと 8・会話ごと 4・Child ごと 8、実行時間は既定 60 分・最大 24 時間、出力は 1 本 8 MiB、終わったあとは 24 時間、会話ごと 64 MiB・Host 全体 256 MiB まで残します。Console の右パネルに `Commands` を足し、動いているコマンドと終わって間もないコマンドを出します。動いているものは `■` で止められます (止めると agent に「利用者が止めた」と伝わります)。Child では Unix は `sh`、Windows は PowerShell で動き、Child の `policy.json` の `background_commands` (既定は Claude・Antigravity・Cursor・Grok を許すときだけ on。Child の設定画面にもあります) で切り替えられます。Child アプリの更新が必要です。codex の会話には出しません。Host の再起動や Child の切断で止まったものは `lost` になり、その通知には出力が付きません。Child を 2.5.9 へ戻すときは、先に `Background commands` を `Default` に戻すか、`policy.json` の `background_commands` を消してください (2.5.9 の Child は `policy.json` の知らない項目を拒みます)。詳しくは利用ガイドの「バックグラウンドのコマンド (v2.6)」を見てください。
+- 長いコマンド (ビルドや試験) を turn から切り離して動かす道具 `start_command` / `command_status` / `cancel_command` を、`kotoyose` MCP に足しました。終わると、委譲の子の完了と同じ仕組みで元の会話を自動で起こし、通知に出力の末尾を添えます (`killed` と `lost` は起こしません)。`start_command` は Bash と同じ execute として毎回承認を取り、承認カードに命令と cwd が出ます。Host で承認の上限が Full 未満のときは `bwrap` の中で動かし (無ければ断ります)、Host の Full と Child ではサンドボックスがありません。同時数は Host 全体 16・持ち主ごと 8・会話ごと 4・Child ごと 8、実行時間は既定 60 分・最大 24 時間、出力は 1 本 8 MiB、終わったあとは 24 時間、会話ごと 64 MiB・Host 全体 256 MiB まで残します。Console の右パネルの `Background tasks` の `Commands` に、動いているコマンドと終わって間もないコマンドを出します。動いているものは `■` で止められます (止めると agent に「利用者が止めた」と伝わります)。Child では Unix は `sh`、Windows は PowerShell で動き、Child の `policy.json` の `background_commands` (既定は Claude・Antigravity・Cursor・Grok を許すときだけ on。Child の設定画面にもあります) で切り替えられます。Child アプリの更新が必要です。codex の会話には出しません。Host の再起動や Child の切断で止まったものは `lost` になり、その通知には出力が付きません。Child を 2.5.9 へ戻すときは、先に `Background commands` を `Default` に戻すか、`policy.json` の `background_commands` を消してください (2.5.9 の Child は `policy.json` の知らない項目を拒みます)。詳しくは利用ガイドの「バックグラウンドのコマンド (v2.6)」を見てください。
 - 委譲の子の承認を、あなたに聞く前に段階で判断できるようにしました。順番は、preset の規則、安いモデルの判断役、親の agent、あなたです。Settings › General の「Approval judge」でモデル (最大 3 件)・1 時間の上限・親の窓を決めると動き始め、既定では何もしません (`config.yml` では `settings.approval_judge`)。対象は委譲の `compose` の子だけで、Child の子・旧形式の alias・名前付きの委譲先は今までどおりあなたに届きます。判断役と親が allow できるのは team limit が Allow の分類だけで、上限が Deny の分類は聞かずに断ります。入力が不完全 (切り詰め・秘密の伏せで変化・入力なし) なときと追加の権限を求めるときは allow を採りません。失敗・遅れ・予算切れは次の段へ進み、遅れが続くと 2 分止めます。判断役の接続が子の接続より学習されうる場合は、子の入力を送りません。
 - 判断役が決めなかった要求を、親の agent に聞けるようにしました。親の会話に `<approval-request>` の通知を積んで寝ている親を起こし、親は `kotoyose` MCP の `list_pending_approvals` / `answer_approval` で答えます。親が turn の最中、親が allow できない要求、親の接続が道具の中身を受け取れないとき、combo の親には聞かず、あなたに回します。1 turn に 5 回まで、窓は既定 90 秒 (`parent_window_seconds`、0 か 30〜300) で、起床の最後の 1 回は完了通知のために残します。
 - 添付ファイルを Host に分割して受け取る管理 API (`/admin/files`) と、受け取りフォルダ (`~/.local/share/kotoyose/inbox/`、`KOTOYOSE_INBOX_DIR`) を足しました。上限は 1 ファイル 2 GiB・合計 10 GiB・同時 3 件で、最後に使ってから 7 日、どの会話にも結び付かなければ 24 時間で消し、会話を削除すると一緒に消します。フォルダは空のものを指定してください。目印の無い中身のあるフォルダや、別のデータベースの置き場は使わず (`503`)、何も消しません。詳しくは利用ガイドの「ファイルの添付 (v2.6)」を見てください。
@@ -28,9 +28,10 @@ Child を入れたあとの設定をほぼ要らなくし、長い作業を待�
 ### 変更
 
 - 実行中の会話で文を送ると、Claude と Codex ではキューに積む前に、まず動いている turn へ直接渡すようになりました (ボタンの表示は `Queue` のままです)。turn が終わってからまとめて送る動きになるのは、渡せない場合 (「追加」の途中指示の項を参照) です。
-- 他の Console ページから Chat に戻ると、前に開いていた会話を開くようにしました (ブラウザのタブごとに覚えます)。デスクトップアプリは、起動したときも最後に開いていた会話から始まります。
+- 他の Console ページから Chat に戻ると、前に開いていた会話を開くようにしました (ブラウザのタブごとに覚えます)。デスクトップアプリは、起動したときも最後に開いていた会話から始まります。会話を開き直すと、前に読んでいた位置に戻ります。
+- Console 表示の Chat は、画面の横幅をいっぱいに使うようにしました。
 - 会話一覧の状態 (実行中・承認待ち・未読・失敗) と裏で動く子の数を、タイトルの左の印にまとめました。状態の文字は出さず、印にマウスを重ねると読めます。
-- Agents パネルの子の会話は、`Open` の代わりに名前を押して開くようにし、`Stop` を `■` のボタンにしました。
+- 右パネルの `Agents` を `Background tasks` に改め、委譲の子と裏のコマンドを見出しで分けて並べます。ヘッダーのボタンは `Tasks` です。子の会話は、`Open` の代わりに名前を押して開くようにし、`Stop` を `■` のボタンにしました。
 - Child の `MCP servers` 画面 (Host の MCP の許可) を、Linux 限定から外しました。Host の MCP の中継のために使い直しています。
 - toolset に `background.auto_wake: 30` が書かれていると、その toolset は全体の既定を継承せず、30 のまま動きます。継承させるには、Toolsets の編集画面で「Auto-wake turns」の欄を空にして保存するか、YAML の `auto_wake:` の行を消してください。
 - File タブのテキスト表示でも、資格情報や Kotoyose の状態などの保護された場所のファイルは開けないようにしました (Child では、Child アプリの更新後に有効になります)。Host と同じ機械で動く Child の鍵と受け取り場も、File タブと Library のリンクから読めません。
@@ -38,6 +39,7 @@ Child を入れたあとの設定をほぼ要らなくし、長い作業を待�
 
 ### 修正
 
+- 会話で打ちかけた文が、`New chat` やプロジェクトの `+` で開いた新しい会話にも残ることがある不具合を直しました。
 - Linux の Host で、Windows の Child にあるファイルを File タブで開けなかった不具合を直しました。
 - Rewind や Fork からの送信が断られると、打った文と分岐元の文脈が失われることがある不具合を直しました。
 - CLI がすぐに終了したとき、「起動できない」と扱うことがある不具合を直しました。

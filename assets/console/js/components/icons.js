@@ -30,7 +30,6 @@ const SHAPES = {
   file: [["path", { d: "M6.5 3.5h7L19 9v10a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 5 19V5a1.5 1.5 0 0 1 1.5-1.5z" }], ["path", { d: "M13.5 3.5V9H19M8.5 13h7M8.5 16.5h7" }]],
   agents: [["circle", { cx: 12, cy: 6.5, r: 2.5 }], ["circle", { cx: 6, cy: 17.5, r: 2.5 }], ["circle", { cx: 18, cy: 17.5, r: 2.5 }],
     ["path", { d: "M12 9v3M12 12H6.5a.5.5 0 0 0-.5.5V15M12 12h5.5a.5.5 0 0 1 .5.5V15" }]],
-  terminal: [["rect", { x: 3, y: 4.5, width: 18, height: 15, rx: 2.5 }], ["path", { d: "M7 9.5l3 2.5-3 2.5M12.5 15h4.5" }]],
   // The one filled shape: a Stop control reads as a solid square.
   stop: [["rect", { x: 6, y: 6, width: 12, height: 12, rx: 2, fill: "currentColor" }]],
   monitor: [["rect", { x: 3, y: 4.5, width: 18, height: 12, rx: 2 }], ["path", { d: "M8.5 20h7M12 16.5V20" }]],

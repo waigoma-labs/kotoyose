@@ -1,6 +1,7 @@
 import { stripNotices, wakeStatusDividerModel } from "./agent-notice.js";
 import { rewindButton, rewindContextView } from "./rewind.js";
 import { handoffDivider } from "./handoff-divider.js";
+import { OLDER_RESULT } from "./history-loader.js";
 import { createOlderRow } from "./older-row.js";
 import { createRootedObserver } from "./rooted-observer.js";
 import { chatHref } from "../executions/routes.js";
@@ -13,6 +14,7 @@ import { resolveFilePlace } from "./file-panel-model.js";
 import { runTargetLabel, executionsHref, handoffBlockedReason, handoffConsentOffered, replaceChatHash } from "./helpers.js";
 import { nativeImportBanner, withHandoffConsent } from "./handoff-divider-model.js";
 import { formatBytes } from "./attachments.js";
+import { placeIn, rememberPlace } from "./scroll-memory.js";
 import { TURN_EVENTS_STATE } from "./session-events.js";
 import { buildWakeStatusDivider, renderHistoricalTurn } from "./timeline.js";
 import { isCancelledTurn, partitionHistoryTurns } from "./turn-status.js";
@@ -24,6 +26,9 @@ import {
   chipLabels, chooseAlias, placeChangeKeepsConversation, requestFields, runTarget, runTargetForModel, SELECTION_MODE, unavailableDefaultSelection,
 } from "./selection/selection-model.js";
 import { discardRewindUploads } from "./file-attachments.js";
+
+// How many older pages are read to find the turn the reader had stopped at.
+const RETURN_PAGES = 5;
 
 export function mountConversation(chat) {
   const titleNode = el("h1", { class: "chat-title" }, "New chat");
@@ -292,6 +297,7 @@ export function mountConversation(chat) {
   let pinnedToBottom = true;
   let pendingScrollRaf = null;
   let resizeObserver = null;
+  let returningTo = null; // the remembered place this view is going back to, until it is reached or the reader moves
 
   function maxScrollTop() {
     if (typeof chat.messagesEl.scrollHeight !== "number") return 0;
@@ -347,6 +353,10 @@ export function mountConversation(chat) {
   chat.messagesEl.addEventListener("wheel", cancelPendingScroll);
   chat.messagesEl.addEventListener("touchstart", cancelPendingScroll);
   chat.messagesEl.addEventListener("pointerdown", cancelPendingScroll);
+  // The reader took over: no more going back to where they were last time.
+  for (const type of ["wheel", "touchstart", "pointerdown", "keydown"]) {
+    chat.messagesEl.addEventListener(type, () => { returningTo = null; });
+  }
   function syncPinnedFromScroll() {
     if (pendingScrollRaf !== null) return;
     pinnedToBottom = isNearBottom();
@@ -372,6 +382,7 @@ export function mountConversation(chat) {
 
   chat.scrollToBottom = function(force = false) {
     if (force) {
+      returningTo = null;
       pinnedToBottom = true;
       scheduleScrollToBottom();
       return;
@@ -619,11 +630,56 @@ export function mountConversation(chat) {
         }
       }
     }
+    if (returningTo && applyPlace()) return;
     // An absolute position (where it was plus what grew), so a browser that anchors the scroll by itself adds no shift.
     if (growth) box.scrollTop = topBefore + growth;
     if (hydratedAny && shouldKeepBottom) {
       pinnedToBottom = true;
       scheduleScrollToBottom();
+    }
+  };
+
+  const viewTop = () => (maxScrollTop() > 0 ? chat.messagesEl.getBoundingClientRect?.().top ?? 0 : 0);
+  const entryTop = (entry) => entry.nodes[0]?.getBoundingClientRect?.().top;
+
+  /** Keep the reader's place for the next time this conversation is opened (nothing to keep at the newest message). */
+  chat.rememberScroll = function() {
+    // Still loading, or another tab (Trajectory) is on show: nothing here can be measured, so the last place stays.
+    if (!chat.conversationKey || !historicalEntries.length || !chat.messagesEl.clientHeight) return;
+    // Left before the older page with the remembered turn came in: that place still stands.
+    if (returningTo && !historicalEntries.some((item) => item.turn.id === returningTo.turnId)) return;
+    if (pinnedToBottom || isNearBottom()) {
+      rememberPlace(chat.conversationKey, null);
+      return;
+    }
+    const top = viewTop();
+    const measured = historicalEntries.filter((entry) => entry.turn.id != null && entryTop(entry) !== undefined);
+    const entry = measured.findLast((item) => entryTop(item) <= top) ?? measured[0];
+    if (entry) rememberPlace(chat.conversationKey, { turnId: entry.turn.id, offset: entryTop(entry) - top });
+  };
+
+  function applyPlace() {
+    const entry = returningTo && historicalEntries.find((item) => item.turn.id === returningTo.turnId);
+    if (!entry || entryTop(entry) === undefined) return false;
+    cancelPendingScroll();
+    pinnedToBottom = false;
+    scroller().scrollTop += entryTop(entry) - viewTop() - returningTo.offset;
+    return true;
+  }
+
+  /**
+   * Back to the remembered place, if there is one. Its turn may be in an older page: a few pages are read to reach it.
+   * The place holds while the steps of the turns come in (see hydrateHistoricalTurns), until the reader moves.
+   */
+  chat.restoreScroll = async function() {
+    const place = chat.conversationKey ? placeIn(chat.conversationKey) : null;
+    returningTo = place;
+    for (let page = 0; place && returningTo === place && !applyPlace(); page += 1) {
+      if (page >= RETURN_PAGES || !chat.history?.info().hasOlder
+        || await chat.history.loadOlder() !== OLDER_RESULT.LOADED) {
+        if (returningTo === place) returningTo = null;
+        return;
+      }
     }
   };
 
@@ -747,8 +803,8 @@ export function mountConversation(chat) {
   chat.resetToNewChat = function(settings) {
     // 今の新規チャットの下書きを残してから、行き先の鍵へ切り替える。
     chat.saveDraft?.();
+    chat.rememberScroll();
     discardRewindUploads(chat);
-    const wasNewChat = !chat.conversationKey;
     chat.conversationKey = null;
     chat.handoff = null;
     chat.rewindContext = [];
@@ -770,8 +826,8 @@ export function mountConversation(chat) {
     chat.turns = [];
     chat.attachments = [];
     chat.selection = chat.newChatSelection(settings);
-    // 別の新規チャットの文字を持ち越さない。会話から来たときは従来どおり。
-    if (wasNewChat) chat.textarea.value = "";
+    // 前の画面の文字を持ち越さない (会話の文字は、その会話の下書きに残っている)。
+    chat.textarea.value = "";
     chat.restoreDraft?.(draftKey(settings?.project));
     chat.fitTextarea?.();
     chat.resetSettingsBaseline();

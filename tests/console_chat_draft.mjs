@@ -197,3 +197,15 @@ test("emptying_a_conversation_draft_forgets_it", async (t) => {
   await type(first.main, "");
   assert.equal(loadDraft("conv:session"), null);
 });
+
+test("a_new_chat_opened_in_place_does_not_take_the_conversations_text", async (t) => {
+  _resetForTest();
+  mockApi();
+  const { main } = await open(t, ["session"]);
+  await type(main, "reply in progress");
+  button(main, "New chat in Work").click();
+  await flush();
+  assert.equal(textarea(main).value, "");
+  assert.equal(loadDraft("conv:session").text, "reply in progress", "it waits in the conversation");
+  assert.equal(loadDraft("new:work"), null);
+});

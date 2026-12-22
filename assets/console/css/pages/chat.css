@@ -3,6 +3,8 @@
 /* ── Chat page ────────────────────────────────────── */
 
 .main--chat {
+  /* The chat uses the whole width beside the navigation; other pages keep the capped, centred column of .main. */
+  max-width: none;
   display: flex;
   flex-direction: column;
   height: calc(100vh - 24px);
@@ -262,11 +264,11 @@
   align-self: flex-end;
 }
 
-/* The reply uses the whole message list (capped so lines stay readable on very wide screens) and has no bubble. */
+/* The reply uses the whole message list and has no bubble. */
 .chat-msg--assistant {
   align-self: flex-start;
   width: 100%;
-  max-width: min(120ch, 100%);
+  max-width: 100%;
 }
 
 /* An assistant turn: text, Thinking and tool rows in arrival order. */

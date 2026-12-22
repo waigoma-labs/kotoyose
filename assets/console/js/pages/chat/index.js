@@ -8,6 +8,7 @@ import { el } from "../../core/dom.js";
 import { errorLine, loadingState } from "../../components/states.js";
 import { mountAgentsPanel } from "./agents-panel.js";
 import { mountCommandsPanel } from "./commands-panel.js";
+import { tasksPanelNode } from "./tasks-panel.js";
 import { createAgentsSync } from "./agents-sync.js";
 import { mountAgentsToggle } from "./agents-toggle.js";
 import { mountChangesPanel } from "./changes-panel.js";
@@ -93,7 +94,7 @@ export async function renderChat(main, { config, rest, query = null }) {
   // The side pane needs the agents panel and is needed by it (its buttons), so refreshInsights reaches it through this.
   let sidePane = null;
   let agentsSync = null;
-  let syncedPanel = null;
+  let tasksShown = false;
   const agentsToggle = mountAgentsToggle({ onToggle: (opener) => sidePane.togglePanel("agents", opener) });
   const commandsPanel = mountCommandsPanel({
     onCancelCommand: async (commandId) => {
@@ -215,7 +216,7 @@ export async function renderChat(main, { config, rest, query = null }) {
   }, icon("compose"));
 
   sidebar.topControls.append(viewSwitch.node);
-  // When the header has no room for Executions and Agents (a phone, or a chat column squeezed by the pane), the ... menu
+  // When the header has no room for Executions and Tasks (a phone, or a chat column squeezed by the pane), the ... menu
   // offers them, and on a phone the other view as well. chat.css hides them under the same width with
   // `@container chatstage (max-width: 559px)`; a container query measures the content box, which is `clientWidth` here
   // (the stage has a border but no padding), so both sides cut at the same pixel.
@@ -231,7 +232,7 @@ export async function renderChat(main, { config, rest, query = null }) {
     if (!focusOn) {
       const agents = agentsPanel.badge();
       const label = agents.count > 0
-        ? `Agents (${agents.count} running${agents.tone === "attention" ? ", needs approval" : ""})` : "Agents";
+        ? `Tasks (${agents.count} running${agents.tone === "attention" ? ", needs approval" : ""})` : "Tasks";
       items.push({ label, action: () => sidePane.togglePanel("agents", chat.headerMenuControl.trigger) });
     }
     if (phone) items.push({ label: focusOn ? "Console view" : "Focus view", action: toggleFocus });
@@ -245,8 +246,8 @@ export async function renderChat(main, { config, rest, query = null }) {
   sidePane = mountSidePane({
     panels: [
       { id: "changes", label: "Changes", icon: "diff", node: changesPanel.node, summary: () => changesPanel.summary(), touchOnScroll: true },
-      { id: "agents", label: "Agents", icon: "agents", node: agentsPanel.node, summary: () => agentsPanel.summary() },
-      { id: "commands", label: "Commands", icon: "terminal", node: commandsPanel.node, summary: () => commandsPanel.summary() },
+      { id: "agents", label: "Background tasks", icon: "agents", summary: () => agentsPanel.summary(),
+        node: tasksPanelNode({ agents: agentsPanel.node, commands: commandsPanel.node }) },
       { id: "file", label: "File", icon: "file", node: filePanel.node, summary: () => filePanel.summary() },
     ],
     getKey: () => chat.conversationKey,
@@ -255,12 +256,11 @@ export async function renderChat(main, { config, rest, query = null }) {
     onChange: ({ open, panel }) => {
       agentsToggle.setShowing(open && panel === "agents");
       if (open && panel === "file") filePanel.shown();
-      // The command list and the decision history are read only while their panel is on screen: catch up at the moment
-      // one comes on screen.
-      commandsPanel.setShown(open && panel === "commands");
-      const synced = open && (panel === "agents" || panel === "commands") ? panel : null;
-      if (synced && synced !== syncedPanel) agentsSync?.refreshNow();
-      syncedPanel = synced;
+      // The command list and the decision history are read only while the panel is on screen: catch up at the moment it
+      // comes on screen.
+      const shown = open && panel === "agents";
+      if (shown && !tasksShown) agentsSync?.refreshNow();
+      tasksShown = shown;
       if (open) chat.ensureInsightEvents?.();
       chat.refreshInsights?.();
     },
@@ -428,6 +428,7 @@ export async function renderChat(main, { config, rest, query = null }) {
       chat.updateHeader();
       chat.renderTurns();
       chat.bindLiveTurn(key);
+      if (initial) void chat.restoreScroll();
       chat.refreshInsights();
       chat.ensureInsightEvents();
       await chat.syncHandoffBanner();
@@ -467,7 +468,7 @@ export async function renderChat(main, { config, rest, query = null }) {
     });
   });
 
-  // The phone console hides the Agents button: its attention state shows as a dot on the ... trigger, and an open
+  // The phone console hides the Tasks button: its attention state shows as a dot on the ... trigger, and an open
   // menu shows the current count.
   function syncAgentsCue() {
     const attention = agentsPanel.badge().tone === "attention";
@@ -501,10 +502,9 @@ export async function renderChat(main, { config, rest, query = null }) {
     onCommands: (key, list) => {
       if (chat.conversationKey !== key) return;
       commandsPanel.update(key, list);
-      sidePane.refresh();
     },
-    // The list is read only while the Commands panel is on screen.
-    isCommandsWanted: () => sidePane.current() === "commands",
+    // The list is read only while the Background tasks panel is on screen.
+    isCommandsWanted: () => sidePane.current() === "agents",
     onDecisions: (key, list) => {
       if (chat.conversationKey === key) agentsPanel.updateDecisions(key, list);
     },
@@ -557,6 +557,7 @@ export async function renderChat(main, { config, rest, query = null }) {
     sidePane.cleanup();
     sidebar.cleanup();
     chat.saveDraft?.();
+    chat.rememberScroll?.();
     chat.composerCleanup?.();
     chat.conversationCleanup?.();
     chat.closeSelectionPopup?.();
