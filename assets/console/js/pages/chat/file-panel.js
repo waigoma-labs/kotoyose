@@ -1,5 +1,6 @@
 // File panel of the side pane: one file the owner opened from a `file:` link in a reply, read-only, with line numbers,
 // light syntax colours and wrapped long lines. A Markdown file can switch between the rendered view and its text.
+// A file of a Host place can also be downloaded.
 // The data comes from the place's file endpoint (see core/api.js); the state rules are in file-panel-model.js.
 
 import { api } from "../../core/api.js";
@@ -9,8 +10,8 @@ import { icon } from "../../components/icons.js";
 import { renderMarkdown } from "../../components/markdown.js";
 import { languageForPath, tokenize, tokensByLine } from "../../components/syntax-highlight.js";
 import {
-  EMPTY_TEXT, FILE_MODE, FILE_STATUS, applyFailed, applyLoaded, beginOpen, fileName, hasPreview, initialFileState, initialMode, sizeLabel,
-  splitLines, clipLine, targetLine, truncatedNote, viewKind,
+  EMPTY_TEXT, FILE_MODE, FILE_STATUS, applyFailed, applyLoaded, beginDownload, beginOpen, canDownload, endDownload, fileName, hasPreview,
+  initialFileState, initialMode, sizeLabel, splitLines, clipLine, targetLine, truncatedNote, viewKind,
 } from "./file-panel-model.js";
 
 /** Height of one unwrapped text line in px (chat-side-pane.css); a wrapped line is a multiple of it. */
@@ -26,17 +27,57 @@ const BODY_NOTES = Object.freeze({
   blank: "This file is empty.",
 });
 
+/** Hands the download to the browser; the server's `attachment` answer keeps the page where it is. */
+function saveFile(place, path) {
+  const link = el("a", { href: api.placeFileDownloadUrl(place, path), download: "" });
+  document.body.append(link);
+  link.click();
+  link.remove();
+}
+
 /**
- * `load(place, path)` resolves with `{ path, size, truncated, binary, content }`; `copy(text)` resolves true when copied.
- * Both are injected only by tests.
+ * `onHost(place)` is true when the place's files can be downloaded; without it no Download is offered.
+ * The rest is injected only by tests: `load(place, path)` resolves with `{ path, size, truncated, binary, content }`,
+ * `copy(text)` resolves true when copied, `checkDownload(place, path)` rejects with the server's reason, and
+ * `save(place, path)` starts the browser's download.
  */
-export function mountFilePanel({ load = (place, path) => api.placeFile(place, path), copy = writeClipboard } = {}) {
+export function mountFilePanel({
+  onHost = () => false, load = (place, path) => api.placeFile(place, path), copy = writeClipboard,
+  checkDownload = (place, path) => api.checkPlaceFileDownload(place, path), save = saveFile,
+} = {}) {
   const node = el("div", { class: "chat-file" });
   let state = initialFileState();
   let mode = FILE_MODE.CODE;
   let scroller = null;
   let pendingReveal = null;
   let copyTimer = null;
+  let downloadButton = null;
+  let downloadNote = null;
+
+  /** Updates the button and its note in place: redrawing the panel would lose the scroll position. */
+  function syncDownload() {
+    if (downloadButton) downloadButton.disabled = state.downloading;
+    if (!downloadNote) return;
+    downloadNote.textContent = state.downloadError ?? "";
+    downloadNote.hidden = !state.downloadError;
+  }
+
+  async function download() {
+    if (state.downloading) return;
+    state = beginDownload(state);
+    syncDownload();
+    const { seq, place } = state;
+    const path = state.data.path ?? state.path;
+    let failure = null;
+    try {
+      await checkDownload(place, path);
+      save(place, path);
+    } catch (error) {
+      failure = error?.message ?? "";
+    }
+    state = endDownload(state, seq, failure);
+    syncDownload();
+  }
 
   function header() {
     const path = state.data?.path ?? state.path;
@@ -68,12 +109,19 @@ export function mountFilePanel({ load = (place, path) => api.placeFile(place, pa
         return button;
       }))
       : null;
+    if (canDownload(state, onHost(state.place))) {
+      downloadButton = el("button", { type: "button", class: "btn btn-icon chat-file-btn chat-file-download", title: "Download", "aria-label": "Download" },
+        icon("download", { size: 16 }));
+      downloadButton.addEventListener("click", download);
+      downloadNote = el("p", { class: "error chat-file-error", role: "alert" });
+    }
     return el("div", { class: "chat-file-head" },
       el("div", { class: "chat-file-names" },
         el("div", { class: "chat-file-name", title: path }, fileName(path)),
         el("div", { class: "chat-file-path mono", title: path }, path)),
       size ? el("span", { class: "chat-file-size mono" }, size) : null,
       toggle,
+      downloadButton,
       copyButton);
   }
 
@@ -122,12 +170,16 @@ export function mountFilePanel({ load = (place, path) => api.placeFile(place, pa
   function render() {
     scroller = null;
     pendingReveal = null;
+    downloadButton = null;
+    downloadNote = null;
     const kind = viewKind(state);
     if (kind === "empty") {
       node.replaceChildren(el("p", { class: "hint chat-file-empty" }, EMPTY_TEXT));
       return;
     }
     const parts = [header()];
+    if (downloadNote) parts.push(downloadNote);
+    syncDownload();
     if (kind === "error") {
       parts.push(el("p", { class: "error chat-file-error", role: "alert" }, state.message));
     } else if (kind === "text") {
