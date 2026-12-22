@@ -334,6 +334,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         )
         .route("/admin/places/{name}/folders/recent", get(folders::recent))
         .route("/admin/places/{name}/file", get(files::read))
+        .route("/admin/places/{name}/file/download", get(files::download))
         .route("/admin/tags", get(tags::list))
         .route("/admin/tags/{kind}/{name}", put(tags::put))
         .route("/admin/projects", get(projects::list))
