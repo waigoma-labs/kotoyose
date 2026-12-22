@@ -9,8 +9,6 @@ async function files(dir) {
 }
 const router = await readFile("crates/kotoyose-server/src/router.rs", "utf8");
 const routePaths = [...router.matchAll(/\.route\(\s*"([^"]+)"/g)].map((match) => match[1]);
-// Child への送り直しは Host 側 (B2) と別に作った。route が router.rs に入れば、この足し分は自然に無くなる。
-if (!routePaths.includes("/admin/files/{id}/deliver")) routePaths.push("/admin/files/{id}/deliver");
 const routeRegex = routePaths.map((path) => new RegExp(`^${path.replace(/\{\*[^}]+\}/g, '.+').replace(/\{[^}]+\}/g, '[^/]+')}$`));
 const calls = [];
 globalThis.fetch = async (path, init) => {
