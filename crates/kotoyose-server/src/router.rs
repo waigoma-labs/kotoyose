@@ -341,6 +341,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         )
         .route("/admin/files/{id}/content", put(files_upload::chunk))
         .route("/admin/files/{id}/complete", post(files_upload::complete))
+        .route("/admin/files/{id}/deliver", post(files_upload::deliver))
         .route("/admin/places/{name}/file/download", get(files::download))
         .route("/admin/tags", get(tags::list))
         .route("/admin/tags/{kind}/{name}", put(tags::put))

@@ -177,7 +177,13 @@ impl World {
     async fn upload_to(&self, inbox: &FileInbox, name: &str) -> String {
         let bytes = bytes::Bytes::from_static(b"payload");
         let started = inbox
-            .begin(&self.state.sessions, ADMIN_OWNER, name, bytes.len() as u64)
+            .begin(
+                &self.state.sessions,
+                ADMIN_OWNER,
+                name,
+                bytes.len() as u64,
+                "host",
+            )
             .await
             .unwrap();
         let slot = inbox.reserve(ADMIN_OWNER, &started.id).unwrap();
@@ -480,7 +486,7 @@ async fn unusable_files_are_refused_and_no_path_reaches_the_agent() {
     let started = world
         .state
         .files
-        .begin(&world.state.sessions, ADMIN_OWNER, "half", 3)
+        .begin(&world.state.sessions, ADMIN_OWNER, "half", 3, "host")
         .await
         .unwrap();
     for (files, expected) in [
@@ -871,14 +877,7 @@ async fn files_in_another_inbox_are_treated_as_missing() {
     let source = key();
     let (status, _) = world.chat(&source, "reader", json!({})).await;
     assert_eq!(status, 200);
-    assert!(
-        world
-            .state
-            .sessions
-            .link_file(&source, &file, chrono::Utc::now())
-            .await
-            .unwrap()
-    );
+    world.link_sent(&source, &file).await;
     let (status, _) = world.chat(&source, "reader", json!({})).await;
     assert_eq!(status, 200);
     assert_eq!(world.last_request().file_dirs, Default::default());
@@ -1404,14 +1403,7 @@ async fn a_grandchild_sees_the_files_of_the_conversations_above_it() {
             .delegation_row(conversation, generation.checked_sub(1).map(|n| &chain[n]))
             .await;
     }
-    assert!(
-        world
-            .state
-            .sessions
-            .link_file(&chain[0], &file, chrono::Utc::now())
-            .await
-            .unwrap()
-    );
+    world.link_sent(&chain[0], &file).await;
     let shown_to = async |parent: &str, model: &str| {
         let child = key();
         world.delegated_turn(&child, parent, model).await;
@@ -1432,7 +1424,78 @@ async fn a_grandchild_sees_the_files_of_the_conversations_above_it() {
     assert!(shown_to(&a, "reader").await.is_empty());
 }
 
+/// 積んだだけのファイルは、後の turn にも分岐にも見せない (同意していない文のファイルのため)。
+#[tokio::test]
+async fn a_file_that_was_only_queued_is_never_shown() {
+    let world = world().await;
+    let file = world.upload("a.zip").await;
+    let source = key();
+    world.hold_turn(&source).await;
+    let path = format!("/admin/chat/queue/{source}");
+    let (status, body) = world.call("POST", &path, queued(&[&file], json!({}))).await;
+    assert_eq!(status, 201, "{body}");
+    let (_, list) = world.call("GET", &path, json!({})).await;
+    let item = list["items"][0]["id"].clone();
+    let item = item
+        .as_str()
+        .map_or_else(|| item.to_string(), str::to_owned);
+    let (status, body) = world
+        .call("DELETE", &format!("{path}/{item}"), json!({}))
+        .await;
+    assert!(status < 300, "{status} {body} {list}");
+    world.script.gate.notify_one();
+    world.settled(&source).await;
+    assert_eq!(world.linked(&source).await, std::slice::from_ref(&file));
+
+    let (status, body) = world.chat(&source, "reader", json!({})).await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(world.last_request().file_dirs, Default::default());
+    let forked = key();
+    let (status, body) = world
+        .chat(
+            &forked,
+            "reader",
+            json!({"rewind": {"source_session": source}}),
+        )
+        .await;
+    assert_eq!(status, 200, "{body}");
+    assert!(world.linked(&forked).await.is_empty());
+    assert_eq!(world.last_request().file_dirs, Default::default());
+
+    // 一度送れば、続く turn にも見せる。
+    let (status, body) = world
+        .chat(&source, "reader", json!({"files": [file]}))
+        .await;
+    assert_eq!(status, 200, "{body}");
+    let (status, body) = world.chat(&source, "reader", json!({})).await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(world.last_request().file_dirs.dirs, [world.dir(&file)]);
+}
+
 impl World {
+    /// 前の turn で送ったことにする。
+    async fn link_sent(&self, conversation: &str, file: &str) {
+        let now = chrono::Utc::now();
+        assert!(
+            self.state
+                .sessions
+                .link_file(conversation, file, now)
+                .await
+                .unwrap()
+        );
+        self.state
+            .sessions
+            .record_received(kotoyose_storage::InteractionRecord {
+                conversation_key: Some(conversation.to_owned()),
+                api_key_name: Some(ADMIN_OWNER.into()),
+                model: "reader".into(),
+                metadata: json!({"attached_files": [{"id": file}]}),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+    }
+
     /// `parent` から委譲された会話の記録を 1 件置く。
     async fn delegation_row(&self, key: &str, parent: Option<&String>) {
         let metadata = parent.map_or_else(

@@ -4,7 +4,7 @@ use crate::{
     ADMIN_OWNER,
     auth::RequireAdmin,
     error::AppError,
-    files::{CHUNK_BYTES, UploadError},
+    files::{CHUNK_BYTES, UploadError, child_of, refusal},
     state::AppState,
 };
 use axum::{
@@ -16,7 +16,8 @@ use axum::{
 };
 use http_body_util::{BodyExt, LengthLimitError, Limited};
 use kotoyose_domain::{ConfigV2, Machine};
-use kotoyose_storage::HOST_MACHINE;
+use kotoyose_protocol::file_transfer::MAX_FILE_BYTES;
+use kotoyose_storage::{FileState, HOST_MACHINE};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{future::Future, sync::Arc, time::Duration};
@@ -97,18 +98,25 @@ pub async fn create(
             }
         }
     };
-    if target != HOST_MACHINE {
-        return Err(AppError::new(
-            StatusCode::UNPROCESSABLE_ENTITY,
-            "Attaching files for a Child is not supported yet. Choose a place on the Host.",
-        )
-        .into());
+    if let Some(child) = child_of(&target) {
+        if let Some(detail) = refusal(&state.child_hub, child) {
+            return Err(AppError::new(StatusCode::UNPROCESSABLE_ENTITY, detail).into());
+        }
+        if body.size > MAX_FILE_BYTES {
+            return Err(AppError::new(
+                StatusCode::PAYLOAD_TOO_LARGE,
+                format!(
+                    "This file is larger than the limit of {MAX_FILE_BYTES} bytes a Child can receive."
+                ),
+            )
+            .into());
+        }
     }
     detached(async move {
         let _work = work;
         let started = state
             .files
-            .begin(&state.sessions, ADMIN_OWNER, &body.name, body.size)
+            .begin(&state.sessions, ADMIN_OWNER, &body.name, body.size, &target)
             .await?;
         Ok(Json(json!({
             "id": started.id,
@@ -196,10 +204,16 @@ pub async fn complete(
     let work = state.work.enter().map_err(|draining| draining.http())?;
     detached(async move {
         let _work = work;
-        let (sha256, file_state) = state
+        let (sha256, file_state, first) = state
             .files
             .complete(&state.sessions, ADMIN_OWNER, &id)
             .await?;
+        if first
+            && file_state == FileState::Delivering
+            && let Some(row) = state.sessions.get_file(ADMIN_OWNER, &id).await?
+        {
+            state.files.deliver(state.sessions.clone(), row).await;
+        }
         Ok(Json(json!({ "sha256": sha256, "state": file_state })))
     })
     .await
@@ -221,8 +235,26 @@ pub async fn status(
         "state": file.state,
         "received": received,
         // Child への送り出しの進み。Host 宛てには無い。
-        "delivery": Value::Null,
+        "delivery": state.files.delivery(&file),
     })))
+}
+
+/// `failed` になった Child への送り出しを、最初からやり直す。
+pub async fn deliver(
+    _admin: RequireAdmin,
+    State(state): State<Arc<AppState>>,
+    Path(id): Path<String>,
+) -> Result<(StatusCode, Json<Value>), UploadError> {
+    let work = state.work.enter().map_err(|draining| draining.http())?;
+    detached(async move {
+        let _work = work;
+        let file_state = state
+            .files
+            .redeliver(state.sessions.clone(), ADMIN_OWNER, &id)
+            .await?;
+        Ok((StatusCode::ACCEPTED, Json(json!({ "state": file_state }))))
+    })
+    .await
 }
 
 pub async fn remove(
@@ -239,3 +271,7 @@ pub async fn remove(
     })
     .await
 }
+
+#[cfg(test)]
+#[path = "files_child_tests.rs"]
+mod child_tests;

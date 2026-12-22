@@ -1,0 +1,541 @@
+//! Child への送り出し。偽の Child が届いた frame を 1 つずつ受けて返す。
+//! KOTOYOSE_TEST_DATABASE_URL (使い捨て DB) があれば PostgreSQL で動く。
+use crate::{
+    ADMIN_OWNER, AdminAuthConfig, build_router,
+    child_hub::ChildHelloInfo,
+    files::{FileInbox, FileLimits},
+    state::AppState,
+};
+use axum::{Router, body::Body, http::Request};
+use base64::Engine as _;
+use http_body_util::BodyExt;
+use kotoyose_domain::ConfigV2;
+use kotoyose_protocol::{Frame, file_transfer as wire};
+use kotoyose_storage::{FileState, StoragePool};
+use serde_json::{Value, json};
+use std::{collections::HashMap, path::PathBuf, sync::Arc, time::Duration};
+use tokio::sync::mpsc;
+use tower::ServiceExt;
+
+const YAML: &str = "
+version: 2
+connections:
+  remote: {driver: claude, provider: p-remote, on: 'child:desk', auth: {kind: subscription}}
+places:
+  host: {on: host}
+  desk: {on: 'child:desk'}
+aliases:
+  away: {connection: remote, model: m, place: 'child:desk'}
+";
+
+const BOTH: &[&str] = &[wire::FEATURE, wire::REMOVE_FEATURE];
+
+struct World {
+    tmp: tempfile::TempDir,
+    inbox: PathBuf,
+    state: Arc<AppState>,
+    app: Router,
+}
+
+impl Drop for World {
+    /// 受け取り終えたフォルダは書き込めないので、消す前に戻す。
+    fn drop(&mut self) {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            for entry in std::fs::read_dir(&self.inbox)
+                .into_iter()
+                .flatten()
+                .flatten()
+            {
+                if entry.path().is_dir() {
+                    let mode = std::fs::Permissions::from_mode(0o700);
+                    let _ = std::fs::set_permissions(entry.path(), mode);
+                }
+            }
+        }
+        let _ = &self.tmp;
+    }
+}
+
+async fn world(limits: FileLimits) -> World {
+    let tmp = tempfile::tempdir().unwrap();
+    let inbox = tmp.path().canonicalize().unwrap().join("inbox");
+    let pool = match std::env::var("KOTOYOSE_TEST_DATABASE_URL") {
+        Ok(url) => {
+            let pool = sqlx::PgPool::connect(&url).await.unwrap();
+            kotoyose_storage::init_schema(&pool).await.unwrap();
+            StoragePool::from(pool)
+        }
+        Err(_) => StoragePool::memory(),
+    };
+    let mut state = AppState::with_drivers(
+        ConfigV2::from_yaml_str(YAML).unwrap(),
+        None,
+        pool,
+        AdminAuthConfig::new("admin", None),
+        None,
+        HashMap::new(),
+    );
+    let exclusive = Arc::get_mut(&mut state).unwrap();
+    exclusive.files = Arc::new(FileInbox::new(inbox.clone(), limits));
+    exclusive
+        .files
+        .connect(exclusive.child_hub.clone(), exclusive.work.clone());
+    let app = build_router(state.clone());
+    World {
+        tmp,
+        inbox,
+        state,
+        app,
+    }
+}
+
+/// 偽の Child。
+struct Desk {
+    state: Arc<AppState>,
+    frames: mpsc::Receiver<Frame>,
+    registration: String,
+}
+
+impl Desk {
+    fn connect(world: &World, features: &[&str]) -> Self {
+        let (tx, frames) = mpsc::channel(64);
+        let registration = world.state.child_hub.register_child_with_info(
+            "desk",
+            tx,
+            Some(ChildHelloInfo {
+                features: features.iter().map(|f| (*f).into()).collect(),
+                ..Default::default()
+            }),
+        );
+        Self {
+            state: world.state.clone(),
+            frames,
+            registration,
+        }
+    }
+
+    async fn next(&mut self, kind: &str) -> Frame {
+        let frame = tokio::time::timeout(Duration::from_secs(10), self.frames.recv())
+            .await
+            .expect("a frame")
+            .expect("the channel");
+        assert_eq!(frame.kind, kind, "{}", frame.payload);
+        frame
+    }
+
+    async fn quiet(&mut self) {
+        let frame = tokio::time::timeout(Duration::from_millis(300), self.frames.recv()).await;
+        assert!(
+            frame.is_err(),
+            "unexpected {:?}",
+            frame.map(|f| f.map(|f| f.kind))
+        );
+    }
+
+    async fn reply(&self, to: &Frame, kind: &str, payload: Value) {
+        self.state
+            .child_hub
+            .handle_incoming_frame(
+                "desk",
+                Frame {
+                    stream: to.stream,
+                    kind: kind.into(),
+                    payload,
+                },
+            )
+            .await
+            .unwrap();
+    }
+
+    /// chunk を受け取ったと返し、要求を返す。
+    async fn accept(&self, frame: &Frame) -> wire::PutRequest {
+        let put: wire::PutRequest = serde_json::from_value(frame.payload.clone()).unwrap();
+        let data = base64::engine::general_purpose::STANDARD
+            .decode(&put.data)
+            .unwrap();
+        let mut result = json!({"id": put.id, "received": put.offset + data.len() as u64});
+        if put.last {
+            result["path"] = json!(child_path(&put.id));
+        }
+        self.reply(frame, wire::PUT_RESULT, result).await;
+        put
+    }
+
+    async fn removed(&mut self, id: &str) {
+        let frame = self.next(wire::REMOVE).await;
+        assert_eq!(frame.payload["id"], id);
+        self.reply(&frame, wire::REMOVE_RESULT, json!({"id": id}))
+            .await;
+    }
+
+    async fn refuse(&self, frame: &Frame, reason: &str) {
+        self.reply(
+            frame,
+            wire::PUT_ERROR,
+            json!({"reason": reason, "message": "No room."}),
+        )
+        .await;
+    }
+}
+
+fn child_path(id: &str) -> String {
+    format!("/home/desk/received/{id}/a.zip")
+}
+
+impl World {
+    async fn send(&self, method: &str, path: &str, body: Body) -> (u16, Value) {
+        let request = Request::builder()
+            .method(method)
+            .uri(format!("http://localhost{path}"))
+            .header("host", "localhost")
+            .header("origin", "http://localhost")
+            .header("x-kotoyose-admin", "1")
+            .header("content-type", "application/json")
+            .body(body)
+            .unwrap();
+        let response = self.app.clone().oneshot(request).await.unwrap();
+        let status = response.status().as_u16();
+        let bytes = response.into_body().collect().await.unwrap().to_bytes();
+        (
+            status,
+            serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+        )
+    }
+
+    async fn call(&self, method: &str, path: &str) -> (u16, Value) {
+        self.send(method, path, Body::empty()).await
+    }
+
+    async fn create(&self, size: usize) -> (u16, Value) {
+        let body = json!({"name": "a.zip", "size": size, "place": "desk"});
+        self.send("POST", "/admin/files", Body::from(body.to_string()))
+            .await
+    }
+
+    /// upload して `complete` まで進め、id を返す。
+    async fn upload(&self, bytes: Vec<u8>) -> String {
+        let (status, body) = self.create(bytes.len()).await;
+        assert_eq!(status, 200, "{body}");
+        assert_eq!(body["machine"], "child:desk");
+        let id = body["id"].as_str().unwrap().to_owned();
+        if !bytes.is_empty() {
+            let path = format!("/admin/files/{id}/content?offset=0");
+            let (status, body) = self.send("PUT", &path, Body::from(bytes)).await;
+            assert_eq!(status, 200, "{body}");
+        }
+        let (status, body) = self
+            .call("POST", &format!("/admin/files/{id}/complete"))
+            .await;
+        assert_eq!(status, 200, "{body}");
+        assert_eq!(body["state"], "delivering");
+        id
+    }
+
+    async fn status(&self, id: &str) -> Value {
+        let (status, body) = self.call("GET", &format!("/admin/files/{id}")).await;
+        assert_eq!(status, 200, "{body}");
+        body
+    }
+
+    async fn wait_state(&self, id: &str, state: &str) -> Value {
+        for _ in 0..500 {
+            let body = self.status(id).await;
+            if body["state"] == state {
+                return body;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        panic!("{id} did not become {state}: {}", self.status(id).await);
+    }
+
+    async fn host_copy_gone(&self, id: &str) {
+        for _ in 0..500 {
+            if !self.inbox.join(id).exists() {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        panic!("the Host copy of {id} stays");
+    }
+}
+
+#[tokio::test]
+async fn a_child_that_cannot_receive_is_refused_with_the_reason() {
+    let world = world(FileLimits::default()).await;
+    let detail = async || {
+        let (status, body) = world.create(1).await;
+        assert_eq!(status, 422, "{body}");
+        body["detail"].as_str().unwrap().to_owned()
+    };
+    assert_eq!(detail().await, "desk is offline.");
+    let _old = Desk::connect(&world, &[]);
+    assert_eq!(
+        detail().await,
+        "Update the Child app on desk to attach files."
+    );
+    let _closed = Desk::connect(&world, &[wire::REMOVE_FEATURE]);
+    assert_eq!(
+        detail().await,
+        "desk does not accept files. Turn on \"Receive files from the Host\" in its settings."
+    );
+    let _open = Desk::connect(&world, BOTH);
+    let (status, body) = world.create(wire::MAX_FILE_BYTES as usize + 1).await;
+    assert_eq!(status, 413, "{body}");
+}
+
+#[tokio::test]
+async fn a_file_is_sent_one_chunk_at_a_time_and_the_host_copy_is_removed() {
+    let world = world(FileLimits::default()).await;
+    let mut desk = Desk::connect(&world, BOTH);
+    let bytes: Vec<u8> = (0..wire::CHUNK_BYTES + 10).map(|n| n as u8).collect();
+    let id = world.upload(bytes.clone()).await;
+
+    let first = desk.next(wire::PUT).await;
+    // 応答するまで次は来ない。`complete` を繰り返しても、二重には送らない。
+    let (status, body) = world
+        .call("POST", &format!("/admin/files/{id}/complete"))
+        .await;
+    assert_eq!((status, &body["state"]), (200, &json!("delivering")));
+    desk.quiet().await;
+    assert!(world.inbox.join(&id).exists());
+    let first = desk.accept(&first).await;
+    assert_eq!((first.offset, first.last), (0, false));
+    let second = desk.next(wire::PUT).await;
+    let body = world.status(&id).await;
+    assert_eq!(
+        body["delivery"],
+        json!({"sent": wire::CHUNK_BYTES, "failure": null})
+    );
+    let second = desk.accept(&second).await;
+    assert_eq!(
+        (second.offset, second.last),
+        (wire::CHUNK_BYTES as u64, true)
+    );
+    assert_eq!(second.size, bytes.len() as u64);
+    let sent: Vec<u8> = [first.data, second.data]
+        .iter()
+        .flat_map(|data| {
+            base64::engine::general_purpose::STANDARD
+                .decode(data)
+                .unwrap()
+        })
+        .collect();
+    assert!(sent == bytes);
+
+    let body = world.wait_state(&id, "ready").await;
+    assert_eq!(
+        body["delivery"],
+        json!({"sent": bytes.len(), "failure": null})
+    );
+    world.host_copy_gone(&id).await;
+    let row = world
+        .state
+        .sessions
+        .get_file(ADMIN_OWNER, &id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(row.path.as_deref(), Some(child_path(&id).as_str()));
+    let copy = world
+        .state
+        .files
+        .child_copy(&world.state.sessions, &row, "desk")
+        .await;
+    assert_eq!(copy, Some(child_path(&id)));
+    let other = world
+        .state
+        .files
+        .child_copy(&world.state.sessions, &row, "lap")
+        .await;
+    assert_eq!(other, None);
+
+    let (status, body) = world
+        .call("POST", &format!("/admin/files/{id}/deliver"))
+        .await;
+    assert_eq!((status, &body["state"]), (202, &json!("ready")));
+    let turn = json!({"model": "away", "stream": false, "files": [id],
+        "messages": [{"role": "user", "content": "look"}]});
+    let (status, body) = world
+        .send(
+            "POST",
+            "/admin/chat/completions",
+            Body::from(turn.to_string()),
+        )
+        .await;
+    assert_eq!(status, 422, "{body}");
+    assert!(
+        body.to_string().contains("cannot be used on a Child yet"),
+        "{body}"
+    );
+    // 送り終えた後の `complete` は、もう一度は送らない (送ると Child の分まで消えうる)。
+    let (status, body) = world
+        .call("POST", &format!("/admin/files/{id}/complete"))
+        .await;
+    assert_eq!((status, &body["state"]), (200, &json!("ready")));
+    desk.quiet().await;
+
+    // 会話を消すと、Child からも消す。
+    let sessions = &world.state.sessions;
+    let conversation = format!("child-files-{id}");
+    sessions
+        .record_received(kotoyose_storage::InteractionRecord {
+            conversation_key: Some(conversation.clone()),
+            api_key_name: Some(ADMIN_OWNER.into()),
+            model: "away".into(),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    assert!(
+        sessions
+            .link_file(&conversation, &id, chrono::Utc::now())
+            .await
+            .unwrap()
+    );
+    let deleted = sessions
+        .delete_session_with_files(&conversation)
+        .await
+        .unwrap();
+    world.state.files.remove(sessions, &deleted.files).await;
+    desk.removed(&id).await;
+}
+
+#[tokio::test]
+async fn busy_waits_and_an_already_received_file_is_removed_and_sent_again() {
+    let world = world(FileLimits::default()).await;
+    let mut desk = Desk::connect(&world, BOTH);
+    let id = world.upload(Vec::new()).await;
+    let put = desk.next(wire::PUT).await;
+    desk.refuse(&put, "busy").await;
+    let put = desk.next(wire::PUT).await;
+    desk.refuse(&put, "unavailable").await;
+    let put = desk.next(wire::PUT).await;
+    desk.refuse(&put, "exists").await;
+    desk.removed(&id).await;
+    let put = desk.next(wire::PUT).await;
+    let put = desk.accept(&put).await;
+    assert_eq!((put.offset, put.size, put.last), (0, 0, true));
+    world.wait_state(&id, "ready").await;
+}
+
+#[tokio::test]
+async fn a_failed_delivery_keeps_the_host_copy_and_can_be_retried() {
+    let world = world(FileLimits::default()).await;
+    let mut desk = Desk::connect(&world, BOTH);
+    let id = world.upload(b"payload".to_vec()).await;
+    let put = desk.next(wire::PUT).await;
+    desk.refuse(&put, "quota").await;
+    desk.removed(&id).await;
+    let body = world.wait_state(&id, "failed").await;
+    assert_eq!(
+        body["delivery"],
+        json!({"sent": 0, "failure": {"reason": "quota", "message": "No room."}})
+    );
+    assert!(world.inbox.join(&id).join("a.zip").exists());
+
+    let deliver = format!("/admin/files/{id}/deliver");
+    let (status, body) = world.call("POST", &deliver).await;
+    assert_eq!((status, &body["state"]), (202, &json!("delivering")));
+    desk.next(wire::PUT).await;
+    // 応答を待つ間に切れる。
+    world.state.child_hub.disconnect("desk", &desk.registration);
+    let body = world.wait_state(&id, "failed").await;
+    assert_eq!(body["delivery"]["failure"]["reason"], "disconnected");
+
+    let mut desk = Desk::connect(&world, BOTH);
+    let (status, _) = world.call("POST", &deliver).await;
+    assert_eq!(status, 202);
+    let put = desk.next(wire::PUT).await;
+    assert_eq!(desk.accept(&put).await.offset, 0);
+    world.wait_state(&id, "ready").await;
+    world.host_copy_gone(&id).await;
+}
+
+#[tokio::test]
+async fn deleting_during_a_transfer_removes_after_the_reply() {
+    let world = world(FileLimits::default()).await;
+    let mut desk = Desk::connect(&world, BOTH);
+    let id = world.upload(vec![1; wire::CHUNK_BYTES + 1]).await;
+    let put = desk.next(wire::PUT).await;
+    let (status, _) = world.call("DELETE", &format!("/admin/files/{id}")).await;
+    assert_eq!(status, 204);
+    // `file_put` の応答を待っている間は、`file_remove` を送らない。
+    desk.quiet().await;
+    desk.accept(&put).await;
+    desk.removed(&id).await;
+    desk.quiet().await;
+    world.host_copy_gone(&id).await;
+}
+
+#[tokio::test]
+async fn one_child_receives_two_files_at_a_time() {
+    let world = world(FileLimits::default()).await;
+    let mut desk = Desk::connect(&world, BOTH);
+    let ids = [
+        world.upload(b"one".to_vec()).await,
+        world.upload(b"two".to_vec()).await,
+        world.upload(b"three".to_vec()).await,
+    ];
+    let first = desk.next(wire::PUT).await;
+    let second = desk.next(wire::PUT).await;
+    desk.quiet().await;
+    desk.accept(&first).await;
+    let third = desk.next(wire::PUT).await;
+    desk.accept(&second).await;
+    desk.accept(&third).await;
+    for id in &ids {
+        world.wait_state(id, "ready").await;
+    }
+}
+
+#[tokio::test]
+async fn expiry_removes_the_file_from_the_child() {
+    let world = world(FileLimits {
+        retention: Duration::ZERO,
+        ..FileLimits::default()
+    })
+    .await;
+    let mut desk = Desk::connect(&world, BOTH);
+    let id = world.upload(b"payload".to_vec()).await;
+    let put = desk.next(wire::PUT).await;
+    // 送っている間は期限で消さない。
+    world.state.files.sweep(&world.state.sessions).await;
+    assert_eq!(world.status(&id).await["state"], "delivering");
+    desk.accept(&put).await;
+    world.wait_state(&id, "ready").await;
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    world.state.files.sweep(&world.state.sessions).await;
+    desk.removed(&id).await;
+}
+
+#[tokio::test]
+async fn a_delivery_cut_by_a_restart_is_failed_and_can_be_retried() {
+    let world = world(FileLimits::default()).await;
+    // 前の実行: 受け取り終えて `delivering` のまま止まる。
+    let previous = FileInbox::new(world.inbox.clone(), FileLimits::default());
+    let sessions = &world.state.sessions;
+    let started = previous
+        .begin(sessions, ADMIN_OWNER, "a.zip", 0, "child:desk")
+        .await
+        .unwrap();
+    let (_, file_state, _) = previous
+        .complete(sessions, ADMIN_OWNER, &started.id)
+        .await
+        .unwrap();
+    assert_eq!(file_state, FileState::Delivering);
+    drop(previous);
+
+    let body = world.status(&started.id).await;
+    assert_eq!(body["state"], "failed");
+    assert_eq!(body["delivery"]["failure"]["reason"], "restarted");
+    let deliver = format!("/admin/files/{}/deliver", started.id);
+    let mut desk = Desk::connect(&world, BOTH);
+    let (status, _) = world.call("POST", &deliver).await;
+    assert_eq!(status, 202);
+    let put = desk.next(wire::PUT).await;
+    desk.accept(&put).await;
+    world.wait_state(&started.id, "ready").await;
+    world.host_copy_gone(&started.id).await;
+}

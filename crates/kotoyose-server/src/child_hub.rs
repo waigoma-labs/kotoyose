@@ -821,6 +821,10 @@ impl ChildHub {
                     | "skill_have_error"
                     | "skill_put_result"
                     | "skill_put_error"
+                    | kotoyose_protocol::file_transfer::PUT_RESULT
+                    | kotoyose_protocol::file_transfer::PUT_ERROR
+                    | kotoyose_protocol::file_transfer::REMOVE_RESULT
+                    | kotoyose_protocol::file_transfer::REMOVE_ERROR
                     | kotoyose_protocol::model_list_kinds::LIST_RESULT
                     | kotoyose_protocol::model_list_kinds::LIST_ERROR
                     | "result"

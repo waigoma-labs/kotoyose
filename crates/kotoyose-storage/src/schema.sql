@@ -297,6 +297,8 @@ CREATE TABLE IF NOT EXISTS kotoyose.file_links (
     PRIMARY KEY (conversation_key, file_id)
 );
 CREATE INDEX IF NOT EXISTS file_links_file ON kotoyose.file_links (file_id);
+-- その会話の turn で実際に送った結び付き。agent に見せるのはこれだけ (積んだだけの項目のファイルは見せない)。
+ALTER TABLE kotoyose.file_links ADD COLUMN IF NOT EXISTS sent boolean NOT NULL DEFAULT false;
 
 CREATE TABLE IF NOT EXISTS kotoyose.library_sources (
     id text PRIMARY KEY,
