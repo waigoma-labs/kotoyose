@@ -547,6 +547,7 @@ export function mountSidebar(chat) {
       loadFailed = false;
       sessions = append ? [...sessions, ...items] : items;
       sessionsTotal = typeof res?.total === "number" ? res.total : sessions.length;
+      turnStore.noteTitles(items);
       cachedSessions = sessions;
       cachedSessionsTotal = sessionsTotal;
       cachedSidebarKey = key;
