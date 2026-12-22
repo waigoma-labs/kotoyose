@@ -307,6 +307,9 @@ async fn execute(
                 request.conversation_key = format!("{fingerprint}:stream:{id}");
                 runtime.sessions.remove(&request.conversation_key);
             }
+            // 受け取ったファイルは turn の間だけ借りる。`attached` を持つ間は、掃除と削除が消さない。
+            let mut attached = file_receive::attach_to_turn(file_store, &payload).await?;
+            request.file_dirs = attached.dirs.clone();
             request.approvals = Some(Arc::new(turn_approvals(
                 registry,
                 format!("{fingerprint}:{id}"),
@@ -346,6 +349,7 @@ async fn execute(
                         &mut String::new(),
                     )?;
                     auth_failures.observe_turn(home, provider, kind, &body);
+                    drop(std::mem::take(&mut attached));
                     return emit(sender, events::bounded_frame(id, kind, body)?).await;
                 }
                 Err(error) => return Err(error.into()),
@@ -367,6 +371,10 @@ async fn execute(
                 terminal = matches!(kind, "result" | "error" | "done");
                 auth_failures.observe_turn(home, provider, kind, &body);
                 let frame = events::bounded_frame(id, kind, body)?;
+                // 終わりを受け取った Host は、すぐにファイルを消すことがある。
+                if terminal {
+                    drop(std::mem::take(&mut attached));
+                }
                 emit(sender, frame).await?;
                 if terminal {
                     break;

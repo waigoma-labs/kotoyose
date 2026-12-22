@@ -25,13 +25,14 @@ use std::{
     time::{Duration, Instant, SystemTime},
 };
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, ensure};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use kotoyose_domain::safe_file_name;
 use kotoyose_protocol::file_transfer::{
     self as wire, Failure, FailureReason, PutRequest, PutResult, RemoveRequest, RemoveResult,
+    TurnFiles,
 };
-use kotoyose_runtime::secure_files::is_link;
+use kotoyose_runtime::{FileDirs, secure_files::is_link};
 use serde::Deserialize;
 use serde_json::Value;
 use tokio::{sync::mpsc, task::JoinSet};
@@ -1105,14 +1106,42 @@ impl FileStore {
             .is_some_and(|age| age >= self.limits.retention)
     }
 
+    /// turn に見せるファイルを借りる。`files` は 1 つでも無ければ失敗し、`earlier_files` は残っているものだけ。
+    /// 同期の I/O なので blocking pool で呼ぶ。
+    pub(crate) fn attach(self: &Arc<Self>, request: &TurnFiles) -> Result<Attached, Failure> {
+        let mut wanted: Vec<(&str, bool)> = Vec::new();
+        for (ids, required) in [(&request.files, true), (&request.earlier_files, false)] {
+            for id in ids {
+                check_id(id)?;
+                if !wanted.iter().any(|(seen, _)| seen == id) {
+                    wanted.push((id, required));
+                }
+            }
+        }
+        if wanted.len() > wire::MAX_TURN_FILES {
+            return Err(invalid("Too many attached files for one turn."));
+        }
+        let mut attached = Attached::default();
+        for (id, required) in wanted {
+            match self.lease(id) {
+                Ok(lease) => attached.add(lease),
+                // ここで抜けると、借りた分は落ちて返る。
+                Err(error) if required => return Err(error),
+                Err(error) => tracing::debug!("an earlier file is not shown: {}", error.message),
+            }
+        }
+        Ok(attached)
+    }
+
     /// turn が `id` のファイルを使う。返り値を持つ間は消さない。期限は、ここから数え直す。
-    #[cfg_attr(
-        not(test),
-        allow(dead_code, reason = "turn の files (v2.6 4 番 B2) が使う")
-    )]
     pub(crate) fn lease(self: &Arc<Self>, id: &str) -> Result<Lease, Failure> {
         check_id(id)?;
-        let missing = || failure(FailureReason::Storage, "The file is not on this computer.");
+        let missing = || {
+            failure(
+                FailureReason::Storage,
+                "An attached file is no longer on this computer. Attach it again.",
+            )
+        };
         // 掃除と `file_remove` を、借りた印が付くまで待たせる。
         let _disk = self.lock_disk();
         let dir = self.root(false)?.ok_or_else(missing)?.join(id);
@@ -1144,21 +1173,55 @@ fn abort_in(state: &mut State, id: &str) -> Option<Slot> {
     None
 }
 
+/// turn の agent に見せる受け取りファイル。持っている間は、掃除と `file_remove` が消さない。
+#[derive(Default)]
+pub(crate) struct Attached {
+    pub(crate) dirs: FileDirs,
+    leases: Vec<Lease>,
+}
+
+impl Attached {
+    fn add(&mut self, lease: Lease) {
+        // どの貸し出しも、同じ置き場の直下。
+        if let Some(root) = lease.dir().parent() {
+            self.dirs.root = root.to_owned();
+        }
+        self.dirs.dirs.push(lease.dir().to_owned());
+        self.leases.push(lease);
+    }
+}
+
+/// turn の要求が指す受け取りファイルを借りる。パスは id と Child の置き場から作り、要求にあるパスは読まない。
+/// 受け取りを切った後でも、持っているファイルは見せる。
+pub(super) async fn attach_to_turn(store: Arc<FileStore>, payload: &Value) -> Result<Attached> {
+    let request = TurnFiles::deserialize(payload).context("invalid files")?;
+    if request == TurnFiles::default() {
+        return Ok(Attached::default());
+    }
+    // openai の接続には、ファイルを読む道具が無い。
+    if matches!(
+        payload["route"]["driver"].as_str(),
+        Some("openai" | "openai.chat")
+    ) {
+        ensure!(
+            request.files.is_empty(),
+            "This connection cannot read attached files."
+        );
+        return Ok(Attached::default());
+    }
+    tokio::task::spawn_blocking(move || store.attach(&request))
+        .await
+        .context("file task failed")?
+        .map_err(|error| anyhow::anyhow!(error.message))
+}
+
 /// turn が使っているファイル。落とすと消せるようになる。
-#[cfg_attr(
-    not(test),
-    allow(dead_code, reason = "turn の files (v2.6 4 番 B2) が使う")
-)]
 pub(crate) struct Lease {
     store: Arc<FileStore>,
     id: String,
     dir: PathBuf,
 }
 
-#[cfg_attr(
-    not(test),
-    allow(dead_code, reason = "turn の files (v2.6 4 番 B2) が使う")
-)]
 impl Lease {
     /// ファイル 1 つだけを置いたフォルダ (agent に見せるのはこの単位)。
     pub(crate) fn dir(&self) -> &Path {
@@ -1296,3 +1359,7 @@ pub(super) async fn remove(
 #[cfg(test)]
 #[path = "file_receive_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "turn_files_tests.rs"]
+mod turn_files_tests;
