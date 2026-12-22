@@ -539,6 +539,7 @@ export async function renderChat(main, { config, rest, query = null }) {
     sidePane.cleanup();
     sidebar.cleanup();
     chat.saveDraft?.();
+    chat.composerCleanup?.();
     chat.conversationCleanup?.();
     chat.closeSelectionPopup?.();
     chat.streamCleanup?.();

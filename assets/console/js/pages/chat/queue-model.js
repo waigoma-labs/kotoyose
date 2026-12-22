@@ -31,7 +31,7 @@ const PREVIEW_LIMIT = 80;
  */
 export function queueBlockedReason({
   forking = false, deleting = false, loading = false, forkOnSend = false, forkBlocked = null,
-  selectionReason = "", noModel = false, imageUnsupported = false,
+  selectionReason = "", noModel = false, imageUnsupported = false, filesBlocked = "",
 }) {
   if (forking) return "a new conversation is starting";
   if (deleting) return "this conversation is being deleted";
@@ -41,7 +41,7 @@ export function queueBlockedReason({
   if (selectionReason) return selectionReason;
   if (noModel) return "no model is selected";
   if (imageUnsupported) return "the selected model does not support images";
-  return "";
+  return filesBlocked;
 }
 
 /**
@@ -100,7 +100,10 @@ export function removeSent(current, sent) {
   return before && after ? `${before}\n${after}` : before + after;
 }
 
-const sameAttachment = (a, b) => a.kind === b.kind && a.name === b.name && a.size === b.size;
+// ファイル添付は upload の入れ物が同じかで見る (同じ名前と大きさの別のファイルがある)。
+const sameAttachment = (a, b) => (a.upload || b.upload
+  ? a.upload === b.upload
+  : a.kind === b.kind && a.name === b.name && a.size === b.size);
 
 /** 積んだ会話の保存済みの下書きから、積んだ分 (本文と添付) を除く。何も残らなければ null。 */
 export function draftWithoutSent(draft, sentText, sentAttachments) {
