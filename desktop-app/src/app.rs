@@ -319,8 +319,15 @@ fn start(
                 }
             }
             Event::UserEvent(UserEvent::Place(report)) => {
-                if let Outcome::Refused(refused) = &report.outcome {
-                    local_log::record(&home, &refused.log_line());
+                match &report.outcome {
+                    Outcome::Progress { copied: 0, .. } => {
+                        local_log::record(&home, "direct file transfer started");
+                    }
+                    Outcome::Progress { .. } => {}
+                    Outcome::Done { .. } => {
+                        local_log::record(&home, "direct file transfer copied");
+                    }
+                    Outcome::Refused(refused) => local_log::record(&home, &refused.log_line()),
                 }
                 let current = webview.url().unwrap_or_default();
                 if let Some(script) =

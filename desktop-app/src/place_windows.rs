@@ -1,8 +1,9 @@
-//! `chrome.webview.postMessageWithAdditionalObjects` の受け口。wry の ipc は文字列しか扱わないので、
+//! `chrome.webview.postMessageWithAdditionalObjects` の受け口。wry の ipc は添付を渡さないので、
 //! WebView2 の `WebMessageReceived` を直接足す。
 //!
-//! 文字列のメッセージは wry の ipc が処理するので、ここでは読み飛ばす。オブジェクトのメッセージは、wry の
-//! 受け口が文字列を取れずに抜ける。どちらも二重には処理しない。
+//! 本文は文字列で受ける。先に登録される wry の受け口は、文字列以外にはエラーを返し、その後の受け口 (ここ) に
+//! メッセージが届かないおそれがある。同じ文字列は `ipc::parse` にも届くが、`place_file` は知らない型として
+//! 捨てられる。ほかの ipc のメッセージは、ここでは [`place::parse_request`] が捨てる。
 
 use std::{cell::RefCell, path::PathBuf, rc::Rc};
 
@@ -49,20 +50,17 @@ pub(crate) fn register(
         let Some(args) = args else {
             return Ok(());
         };
-        let mut text = PWSTR::null();
-        if unsafe { args.TryGetWebMessageAsString(&mut text) }.is_ok() {
-            drop(take_pwstr(text));
-            return Ok(());
-        }
         // 送り元を先に確かめ、受け付けない出どころの本文と添付は読まない。
         let mut uri = PWSTR::null();
         unsafe { args.Source(&mut uri)? };
         if !place::accepts_page(&mode.borrow(), &take_pwstr(uri)) {
             return Ok(());
         }
-        let mut json = PWSTR::null();
-        unsafe { args.WebMessageAsJson(&mut json)? };
-        let Some(id) = place::parse_request(&take_pwstr(json)) else {
+        let mut text = PWSTR::null();
+        if unsafe { args.TryGetWebMessageAsString(&mut text) }.is_err() {
+            return Ok(());
+        }
+        let Some(id) = place::parse_request(&take_pwstr(text)) else {
             return Ok(());
         };
         let source = attached_path(&args)

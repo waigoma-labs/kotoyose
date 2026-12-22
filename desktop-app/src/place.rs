@@ -4,7 +4,7 @@
 //! 契約 (Console 側は `assets/console/js/core/desktop-bridge.js` の `placeFile`):
 //!
 //! ```json
-//! chrome.webview.postMessageWithAdditionalObjects({"type":"place_file","id":"<uuid>"}, [file])
+//! chrome.webview.postMessageWithAdditionalObjects('{"type":"place_file","id":"<uuid>"}', [file])
 //! window.ipc.postMessage('{"type":"place_file_cancel","id":"<uuid>"}')
 //! // 応答は window のイベント kotoyose:file-placed の detail
 //! {"id":"<uuid>","copied":0,"size":10}
@@ -64,7 +64,7 @@ enum Request {
     PlaceFile { id: String },
 }
 
-/// オブジェクト付きのメッセージの本文 (`WebMessageAsJson`) から id を取り出す。
+/// `File` 付きのメッセージの本文から id を取り出す。
 /// 知らない形には応答もしない (`None`)。
 pub fn parse_request(json: &str) -> Option<String> {
     if json.len() > MAX_REQUEST_BYTES {
