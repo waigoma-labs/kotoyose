@@ -285,8 +285,12 @@ async fn connection(
     let (tx, mut rx) = mpsc::channel(64);
     let features: Vec<String> =
         serde_json::from_value(first.payload["features"].clone()).unwrap_or_default();
+    let identity = record["fingerprint"]
+        .as_str()
+        .unwrap_or_default()
+        .to_owned();
     let registration = Registration {
-        id: state.child_hub.register_child_with_info(
+        id: state.child_hub.register_child_identified(
             &name,
             tx,
             Some(crate::child_hub::ChildHelloInfo {
@@ -302,6 +306,7 @@ async fn connection(
                 .unwrap_or_default(),
                 mcp: crate::child_hub::ChildHelloInfo::mcp_names(&first.payload),
             }),
+            identity,
         ),
         name: name.clone(),
         state: state.clone(),

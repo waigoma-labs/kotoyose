@@ -98,10 +98,14 @@ pub async fn create(
             }
         }
     };
+    // Child 宛ては、相手の身元をここで行に残す。以後は同じ相手にだけ送り、使わせる。
+    let mut identity = String::new();
     if let Some(child) = child_of(&target) {
-        if let Some(detail) = refusal(&state.child_hub, child) {
+        let link = state.child_hub.child_link(child);
+        if let Some(detail) = refusal(link.as_ref(), child) {
             return Err(AppError::new(StatusCode::UNPROCESSABLE_ENTITY, detail).into());
         }
+        identity = link.map(|link| link.identity).unwrap_or_default();
         if body.size > MAX_FILE_BYTES {
             return Err(AppError::new(
                 StatusCode::PAYLOAD_TOO_LARGE,
@@ -116,7 +120,13 @@ pub async fn create(
         let _work = work;
         let started = state
             .files
-            .begin(&state.sessions, ADMIN_OWNER, &body.name, body.size, &target)
+            .begin(
+                &state.sessions,
+                ADMIN_OWNER,
+                &body.name,
+                body.size,
+                (&target, &identity),
+            )
             .await?;
         Ok(Json(json!({
             "id": started.id,
@@ -204,6 +214,7 @@ pub async fn complete(
     let work = state.work.enter().map_err(|draining| draining.http())?;
     detached(async move {
         let _work = work;
+        let _starting = state.files.starting(&id);
         let (sha256, file_state, first) = state
             .files
             .complete(&state.sessions, ADMIN_OWNER, &id)
@@ -224,10 +235,11 @@ pub async fn status(
     State(state): State<Arc<AppState>>,
     Path(id): Path<String>,
 ) -> Result<Json<Value>, UploadError> {
-    let (file, received) = state
+    let (mut file, received) = state
         .files
         .status(&state.sessions, ADMIN_OWNER, &id)
         .await?;
+    state.files.fail_orphan(&state.sessions, &mut file).await;
     Ok(Json(json!({
         "id": file.id,
         "name": file.name,

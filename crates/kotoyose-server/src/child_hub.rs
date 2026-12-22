@@ -69,8 +69,31 @@ pub enum ChildFeature {
     Unsupported,
     Supported,
 }
+/// ある時点の接続。送信口は取った接続のものなので、入れ替わった後の Child には何も届かない。
+pub(crate) struct ChildLink {
+    pub name: String,
+    /// 相手の証明書の fingerprint。分からない接続は空。
+    pub identity: String,
+    generation: String,
+    outbox: mpsc::Sender<Frame>,
+    features: Vec<String>,
+}
+
+impl ChildLink {
+    pub fn has(&self, feature: &str) -> bool {
+        self.features.iter().any(|f| f == feature)
+    }
+
+    /// 接続し直していないか。
+    pub fn same_connection(&self, other: &Self) -> bool {
+        self.generation == other.generation
+    }
+}
+
 struct Child {
     info: Option<ChildHelloInfo>,
+    /// 証明書の fingerprint。同じ名前で登録し直した別の機械を見分ける。
+    identity: String,
     id: String,
     outbox: mpsc::Sender<Frame>,
 }
@@ -174,12 +197,23 @@ impl ChildHub {
         outbox: mpsc::Sender<Frame>,
         info: Option<ChildHelloInfo>,
     ) -> String {
+        self.register_child_identified(name, outbox, info, String::new())
+    }
+    /// 証明書で相手を確かめた接続を登録する。`identity` が空の接続には、ファイルを渡さない。
+    pub fn register_child_identified(
+        &self,
+        name: &str,
+        outbox: mpsc::Sender<Frame>,
+        info: Option<ChildHelloInfo>,
+        identity: String,
+    ) -> String {
         let id = uuid::Uuid::new_v4().to_string();
         let mut children = self.children.lock().expect("children");
         children.insert(
             name.into(),
             Child {
                 info,
+                identity,
                 id: id.clone(),
                 outbox,
             },
@@ -460,10 +494,55 @@ impl ChildHub {
         .await
     }
 
+    /// いまの接続。つながっていなければ `None`。
+    pub(crate) fn child_link(&self, name: &str) -> Option<ChildLink> {
+        self.children
+            .lock()
+            .expect("children")
+            .get(name)
+            .map(|child| ChildLink {
+                name: name.to_owned(),
+                identity: child.identity.clone(),
+                generation: child.id.clone(),
+                outbox: child.outbox.clone(),
+                features: child
+                    .info
+                    .as_ref()
+                    .map_or_else(Vec::new, |info| info.features.clone()),
+            })
+    }
+
+    /// `link` の接続にだけ要求を送る。接続が替わっていれば、送らずに `Cancelled`。
+    pub(crate) async fn request_control_on(
+        self: &Arc<Self>,
+        link: &ChildLink,
+        kind: &str,
+        payload: Value,
+        timeout: Duration,
+        cancel_kind: &str,
+    ) -> Result<(String, Value), RuntimeError> {
+        let cancel = Some((cancel_kind, json!({})));
+        self.control(&link.name, Some(link), kind, payload, timeout, cancel)
+            .await
+    }
+
     /// timeout 時に同じ stream へ、要求に対応する cancel payload を送る。
     pub(crate) async fn request_control_with_cancel(
         self: &Arc<Self>,
         name: &str,
+        kind: &str,
+        payload: Value,
+        timeout: Duration,
+        cancel: Option<(&str, Value)>,
+    ) -> Result<(String, Value), RuntimeError> {
+        self.control(name, None, kind, payload, timeout, cancel)
+            .await
+    }
+
+    async fn control(
+        self: &Arc<Self>,
+        name: &str,
+        link: Option<&ChildLink>,
         kind: &str,
         payload: Value,
         timeout: Duration,
@@ -474,37 +553,55 @@ impl ChildHub {
             return Err(RuntimeError::CapacityExhausted);
         }
         let (tx, rx) = oneshot::channel();
-        self.controls.lock().expect("controls").insert(
-            (name.into(), stream),
-            Control {
-                reply: tx,
-                batches: Vec::new(),
-            },
-        );
+        {
+            // 接続の入れ替えは `children` の錠の中で待ちを捨てるので、確かめてから載せるまで錠を持つ。
+            let children = self.children.lock().expect("children");
+            if let Some(link) = link
+                && children
+                    .get(name)
+                    .is_none_or(|child| child.id != link.generation)
+            {
+                return Err(RuntimeError::Cancelled);
+            }
+            self.controls.lock().expect("controls").insert(
+                (name.into(), stream),
+                Control {
+                    reply: tx,
+                    batches: Vec::new(),
+                },
+            );
+        }
         let _guard = ControlGuard {
             hub: self.clone(),
             name: name.into(),
             stream,
         };
-        self.send(
-            name,
-            Frame {
-                stream,
-                kind: kind.into(),
-                payload,
-            },
-        )
-        .await?;
+        let frame = Frame {
+            stream,
+            kind: kind.into(),
+            payload,
+        };
+        match link {
+            Some(link) => link
+                .outbox
+                .send(frame)
+                .await
+                .map_err(|_| RuntimeError::Cancelled)?,
+            None => self.send(name, frame).await?,
+        }
         match tokio::time::timeout(timeout, rx).await {
             Ok(reply) => reply.map_err(|_| RuntimeError::Cancelled),
             Err(_) => {
                 if let Some((cancel, payload)) = cancel {
-                    let outbox = self
-                        .children
-                        .lock()
-                        .expect("children")
-                        .get(name)
-                        .map(|child| child.outbox.clone());
+                    let outbox = match link {
+                        Some(link) => Some(link.outbox.clone()),
+                        None => self
+                            .children
+                            .lock()
+                            .expect("children")
+                            .get(name)
+                            .map(|child| child.outbox.clone()),
+                    };
                     if let Some(outbox) = outbox {
                         let has_context =
                             payload.as_object().is_some_and(|fields| !fields.is_empty());
@@ -547,8 +644,15 @@ impl ChildHub {
         approvals: Option<Arc<TurnApprovals>>,
         approval: TurnApproval,
     ) -> Result<TurnStream, RuntimeError> {
-        self.dispatch_turn_with_reference(name, request, approvals, approval, Default::default())
-            .await
+        self.dispatch_turn_with_reference(
+            name,
+            request,
+            approvals,
+            approval,
+            Default::default(),
+            None,
+        )
+        .await
     }
 
     pub(crate) async fn dispatch_turn_with_reference(
@@ -558,6 +662,8 @@ impl ChildHub {
         approvals: Option<Arc<TurnApprovals>>,
         approval: TurnApproval,
         reference: kotoyose_runtime::TurnReference,
+        // 添付の id を確かめた相手。別の機械に替わっていれば送らない。
+        identity: Option<&str>,
     ) -> Result<TurnStream, RuntimeError> {
         let stream = self.next.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 2;
         if stream > kotoyose_protocol::MAX_STREAM {
@@ -582,6 +688,9 @@ impl ChildHub {
             let child = children
                 .get(name)
                 .ok_or_else(|| RuntimeError::ChildUnavailable(name.into()))?;
+            if identity.is_some_and(|identity| child.identity != identity) {
+                return Err(RuntimeError::ChildUnavailable(name.into()));
+            }
             if request.extra.contains_key("fork_from")
                 && !child.info.as_ref().is_some_and(|info| {
                     info.features
@@ -599,6 +708,15 @@ impl ChildHub {
                     .as_ref()
                     .is_some_and(|info| info.features.iter().any(|f| f == feature))
             };
+            // 添付を知らない Child は指定を読み飛ばす。この turn に付けたものがあれば断り、前のものは送らない。
+            if !has_feature(kotoyose_protocol::file_transfer::REMOVE_FEATURE) {
+                if request.extra.contains_key("files") {
+                    return Err(RuntimeError::ProtocolError(
+                        "Child does not advertise file-remove/1".into(),
+                    ));
+                }
+                request.extra.remove("earlier_files");
+            }
             // Host MCP の中継は feature を持つ Child にだけ送る。無ければ turn ごと断る (呼び出し側が先に断る)。
             let host_mcps = match request
                 .extra

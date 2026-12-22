@@ -33,6 +33,7 @@ fn record(id: &str, size: i64, machine: &str, state: FileState, at: DateTime<Utc
         sha256: None,
         state,
         machine: machine.into(),
+        identity: String::new(),
         inbox: INBOX.into(),
         path: None,
         created_at: at,
@@ -498,5 +499,16 @@ async fn delivery_states_move_the_same_in_memory_and_postgres() {
         };
         assert!(retry().await);
         assert!(!retry().await);
+
+        // Child が失くした行は実体がどこにも無く、Host の合計の上限に数えない。
+        repo.file_lost(&sent).await.unwrap();
+        repo.file_lost(&cut).await.unwrap();
+        let row = repo.get_file("admin", &sent).await.unwrap().unwrap();
+        assert!(row.is_lost() && !row.holds_host_copy(), "{row:?}");
+        assert_eq!(state(&cut).await, FileState::Delivering);
+        let mut more = record(&format!("more-{run}"), 1, "host", FileState::Receiving, now);
+        more.inbox = inbox.clone();
+        // `cut` と `kept` の 2 バイトだけが残る。
+        assert!(repo.insert_file(&more, 3).await.unwrap());
     }
 }

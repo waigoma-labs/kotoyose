@@ -1032,6 +1032,8 @@ async fn a_queued_turn_counts_as_a_normal_user_turn() {
             TurnOrigin::Queued {
                 count: 2,
                 files_consent: true,
+                child_consent: false,
+                child_files_consent: true,
             },
         ),
     )
@@ -1045,6 +1047,8 @@ async fn a_queued_turn_counts_as_a_normal_user_turn() {
         !TurnOrigin::Queued {
             count: 1,
             files_consent: true,
+            child_consent: false,
+            child_files_consent: true,
         }
         .is_child()
     );
@@ -1061,6 +1065,8 @@ async fn the_running_queued_turn_reports_how_many_messages_it_carries() {
             TurnOrigin::Queued {
                 count: 3,
                 files_consent: true,
+                child_consent: false,
+                child_files_consent: true,
             },
         ),
     )
@@ -1834,7 +1840,7 @@ async fn a_file_removed_before_the_insert_leaves_no_queued_item() {
     });
     let (files, sessions) = (&world.state.files, &world.state.sessions);
     let id = files
-        .begin(sessions, ADMIN_OWNER, "a.zip", 0, "host")
+        .begin(sessions, ADMIN_OWNER, "a.zip", 0, ("host", ""))
         .await
         .unwrap()
         .id;

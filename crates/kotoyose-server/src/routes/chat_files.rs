@@ -2,11 +2,22 @@
 //! agent に見せるフォルダ。upload と置き場は `crate::files`。
 
 use super::{chat_combo::ComboRun, chat_turn::TurnOrigin};
-use crate::{ADMIN_OWNER, error::AppError, files::child_of, state::AppState};
+use crate::{
+    ADMIN_OWNER,
+    child_hub::ChildFeature,
+    error::AppError,
+    files::{child_of, same_computer},
+    state::AppState,
+};
 use axum::http::StatusCode;
-use kotoyose_domain::{ConfigV2, FileRefusal, Placement, files_allowed};
-use kotoyose_protocol::{ChatCompletionRequest, ChatMessage, ContentPart, MessageContent};
-use kotoyose_runtime::FileDirs;
+use futures_util::StreamExt;
+use kotoyose_domain::TurnEvent;
+use kotoyose_domain::{ConfigV2, Connection, Driver, FileRefusal, Placement, files_allowed};
+use kotoyose_protocol::{
+    ChatCompletionRequest, ChatMessage, ContentPart, MessageContent,
+    file_transfer::{self, ATTACHED_FILE_GONE, TurnFiles},
+};
+use kotoyose_runtime::{FileDirs, TurnStream};
 use kotoyose_storage::{FileRecord, FileState, HOST_MACHINE};
 use serde_json::Value;
 use std::sync::{Arc, Mutex};
@@ -27,22 +38,27 @@ pub(crate) enum FileProblem {
     Gone,
     NotReady,
     OtherMachine,
-    /// Child の turn でファイルを見せる部分が入るまで。
-    ChildNotYet,
+    ChildOffline,
+    ChildOutdated,
+    /// 会話にこの Child のファイルがあり (本文にパスが残る)、この接続には読ませられない。
+    ChildHistory(FileRefusal),
     MixedMachines,
     QueuedWithoutConsent,
     Refused(FileRefusal),
 }
 
 impl FileProblem {
-    const ALL: [Self; 12] = [
+    const ALL: [Self; 15] = [
         Self::Invalid,
         Self::TooMany,
         Self::TooManyQueued,
         Self::Gone,
         Self::NotReady,
         Self::OtherMachine,
-        Self::ChildNotYet,
+        Self::ChildOffline,
+        Self::ChildOutdated,
+        Self::ChildHistory(FileRefusal::ConsentNeeded),
+        Self::ChildHistory(FileRefusal::ConsentUnavailable),
         Self::MixedMachines,
         Self::QueuedWithoutConsent,
         Self::Refused(FileRefusal::NoFileTools),
@@ -62,8 +78,15 @@ impl FileProblem {
             Self::OtherMachine => {
                 "An attached file is on a different machine than this model runs on. Attach it again."
             }
-            Self::ChildNotYet => {
-                "Attached files cannot be used on a Child yet. Remove them, or choose a model that runs on the Host."
+            Self::ChildOffline => {
+                "The Child that has the attached files is offline. Reconnect it, then send again."
+            }
+            Self::ChildOutdated => "Update the Child app to use attached files.",
+            Self::ChildHistory(FileRefusal::ConsentNeeded) => {
+                "This conversation has files on this Child. Allow folder sharing for this model, or choose a model that does not train on data."
+            }
+            Self::ChildHistory(_) => {
+                "This conversation has files on this Child, so this model cannot continue it. Choose a model that does not train on data."
             }
             Self::MixedMachines => {
                 "This model runs on more than one machine, so files cannot be attached. Choose another model."
@@ -121,12 +144,63 @@ pub(crate) fn parse_ids(value: Option<Value>) -> Result<Vec<String>, FileProblem
 }
 
 /// この turn の利用者が、学習されうる接続へファイルを渡すと同意したか。委譲の依頼には同意が無い。
-pub(crate) fn consent(origin: &TurnOrigin, body: &ChatCompletionRequest) -> bool {
+///
+/// Child の turn の同意はファイルを渡してよいかだけに使うので、キューの送信は作業フォルダが無くても、積んだ
+/// ときの place に結び付けた同意を使う (`TurnOrigin::Queued`)。
+pub(crate) fn consent(origin: &TurnOrigin, body: &ChatCompletionRequest, on_child: bool) -> bool {
+    if on_child && let TurnOrigin::Queued { child_consent, .. } = origin {
+        return *child_consent;
+    }
     !origin.is_child()
         && body
             .selection
             .as_ref()
             .is_some_and(|selection| selection.allow_training_workspace)
+}
+
+/// この行がいま使えるなら、ファイルのある機械の上のパス。
+pub(crate) async fn usable_on(state: &AppState, record: &FileRecord) -> Option<String> {
+    match child_of(&record.machine) {
+        Some(child) => state.files.child_copy(&state.sessions, record, child).await,
+        None => state.files.usable(&state.sessions, record).await,
+    }
+}
+
+/// 会話 (`conversations`) で送ったファイルがこの Child に残っていれば、読ませられない接続を断る。本文に
+/// パスが残っていて、Child の agent は後の turn でも読める。`openai` はファイルを読めないので断らない。
+pub(crate) async fn check_history<'a>(
+    state: &AppState,
+    owner: &str,
+    child: &str,
+    connections: impl IntoIterator<Item = &'a Connection>,
+    consent: bool,
+    conversations: &[&str],
+) -> Result<(), AppError> {
+    if owner != ADMIN_OWNER {
+        return Ok(());
+    }
+    let Some(refusal) = connections
+        .into_iter()
+        .filter(|connection| connection.driver != Driver::Openai)
+        .find_map(|connection| files_allowed(connection, consent).err())
+    else {
+        return Ok(());
+    };
+    for conversation in conversations {
+        for record in state.sessions.sent_files(conversation).await? {
+            if record.owner == owner
+                // 身元は照合しない。登録し直した同じ機械には、受け取った分と本文の path が残る。
+                && state
+                    .files
+                    .sent_copy(&state.sessions, &record, child)
+                    .await
+                    .is_some()
+            {
+                return Err(FileProblem::ChildHistory(refusal).into());
+            }
+        }
+    }
+    Ok(())
 }
 
 /// 場所の turn が動く機械 (`files.machine` と同じ書き方)。
@@ -160,14 +234,19 @@ pub(crate) async fn check(
     ids: &[String],
 ) -> Result<Vec<Attached>, AppError> {
     let target = single_machine(config, names).ok_or(FileProblem::MixedMachines)?;
-    for name in names {
-        let connection = combo
-            .and_then(|run| run.targets.get(name))
-            .map(|target| &target.connection)
-            .or_else(|| config.aliases.get(name).map(|alias| &alias.connection))
-            .and_then(|connection| config.connections.get(connection))
-            .ok_or_else(|| AppError::new(StatusCode::NOT_FOUND, "model not found"))?;
+    for connection in connections(config, names, combo)? {
         files_allowed(connection, consent).map_err(FileProblem::Refused)?;
+    }
+    // ファイルを知らない Child は指定を読み飛ばすので、送らない。
+    if let Some(child) = child_of(&target) {
+        match state
+            .child_hub
+            .child_feature(child, file_transfer::REMOVE_FEATURE)
+        {
+            ChildFeature::Offline => return Err(FileProblem::ChildOffline.into()),
+            ChildFeature::Unsupported => return Err(FileProblem::ChildOutdated.into()),
+            ChildFeature::Supported => {}
+        }
     }
     let mut files = Vec::with_capacity(ids.len());
     for id in ids {
@@ -176,23 +255,57 @@ pub(crate) async fn check(
             .get_file(owner, id)
             .await?
             .ok_or(FileProblem::Gone)?;
-        if record.state != FileState::Ready {
-            return Err(FileProblem::NotReady.into());
+        match record.state {
+            FileState::Ready => {}
+            FileState::Failed => return Err(FileProblem::Gone.into()),
+            FileState::Receiving | FileState::Delivering => {
+                return Err(FileProblem::NotReady.into());
+            }
         }
         if record.machine != target {
             return Err(FileProblem::OtherMachine.into());
         }
-        if child_of(&record.machine).is_some() {
-            return Err(FileProblem::ChildNotYet.into());
-        }
-        let path = state
-            .files
-            .usable(&state.sessions, &record)
-            .await
-            .ok_or(FileProblem::Gone)?;
+        let path = usable_on(state, &record).await.ok_or(FileProblem::Gone)?;
         files.push(Attached { record, path });
     }
     Ok(files)
+}
+
+/// 会話で送ったファイルのうち、いまも使えるものがあるか。画面が Child の同意と注意書きを出すかを決める。
+pub(crate) async fn has_files(state: &AppState, conversation: &str) -> Result<bool, AppError> {
+    for record in state.sessions.sent_files(conversation).await? {
+        if record.owner != ADMIN_OWNER {
+            continue;
+        }
+        // Child の分は `check_history` と同じ基準にする。違うと、同意の欄を出さずに送りを断ることになる。
+        let found = match child_of(&record.machine) {
+            Some(child) => state.files.sent_copy(&state.sessions, &record, child).await,
+            None => state.files.usable(&state.sessions, &record).await,
+        };
+        if found.is_some() {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// 候補ごとの接続。
+pub(crate) fn connections<'a>(
+    config: &'a ConfigV2,
+    names: &[String],
+    combo: Option<&ComboRun>,
+) -> Result<Vec<&'a Connection>, AppError> {
+    names
+        .iter()
+        .map(|name| {
+            combo
+                .and_then(|run| run.targets.get(name))
+                .map(|target| &target.connection)
+                .or_else(|| config.aliases.get(name).map(|alias| &alias.connection))
+                .and_then(|connection| config.connections.get(connection))
+                .ok_or_else(|| AppError::new(StatusCode::NOT_FOUND, "model not found"))
+        })
+        .collect()
 }
 
 /// 1 ファイル分のブロック。今のテキスト添付と同じ形にして、札・タイトル・キューの分離をそのまま使う。
@@ -356,11 +469,7 @@ pub(crate) async fn link(
             .sessions
             .link_file(conversation, &file.record.id, now)
             .await?
-            || state
-                .files
-                .usable(&state.sessions, &file.record)
-                .await
-                .is_none()
+            || usable_on(state, &file.record).await.is_none()
         {
             return Err(FileProblem::Gone.into());
         }
@@ -368,20 +477,15 @@ pub(crate) async fn link(
     Ok(())
 }
 
-/// この turn の agent に見せるフォルダ。会話 (委譲の子は、親を辿った元の会話まで) に結び付いた Host のファイルのうち、
-/// この turn に付けたものを先頭に、新しい順で `MAX_SHOWN` 件まで。実体の無いものは含めない。
-/// 渡してよい接続かは呼び出し側が判定する。
-pub(crate) async fn shown(
+/// この turn に見せる候補の行: この turn に付けたものを先頭に、会話 (委譲の子は、親を辿った元の会話まで) で
+/// 送ったものを新しい順に。
+async fn candidates_for(
     state: &AppState,
     owner: &str,
     conversation: &str,
     origin: &TurnOrigin,
     attached: &[Attached],
-) -> Result<FileDirs, AppError> {
-    // ファイルを持てるのは管理者だけ。同じ会話キーを使う API キーの turn には見せない。
-    if owner != ADMIN_OWNER {
-        return Ok(FileDirs::default());
-    }
+) -> Result<Vec<FileRecord>, AppError> {
     // この turn に付けたものは、結び付ける前でも先頭に入れる。
     let mut records: Vec<FileRecord> = attached.iter().map(|file| file.record.clone()).collect();
     // 積んだだけで送っていないファイルは見せない (同意していない文のファイルが、後の同意で渡るため)。
@@ -399,14 +503,29 @@ pub(crate) async fn shown(
         parent = state.sessions.delegation_parent(owner, &key).await?;
         seen.push(key);
     }
+    let mut ids = std::collections::HashSet::new();
+    records.retain(|record| record.owner == owner && ids.insert(record.id.clone()));
+    Ok(records)
+}
+
+/// Host の turn の agent に見せるフォルダ。実体のある Host のファイルを `MAX_SHOWN` 件まで。渡してよい接続かは
+/// 呼び出し側が判定する。
+pub(crate) async fn shown(
+    state: &AppState,
+    owner: &str,
+    conversation: &str,
+    origin: &TurnOrigin,
+    attached: &[Attached],
+) -> Result<FileDirs, AppError> {
+    // ファイルを持てるのは管理者だけ。同じ会話キーを使う API キーの turn には見せない。
+    if owner != ADMIN_OWNER {
+        return Ok(FileDirs::default());
+    }
     let mut ids: Vec<String> = Vec::new();
     let mut dirs = Vec::new();
-    for record in records {
+    for record in candidates_for(state, owner, conversation, origin, attached).await? {
         if dirs.len() >= MAX_SHOWN {
             break;
-        }
-        if record.owner != owner || ids.contains(&record.id) {
-            continue;
         }
         let Some(path) = state.files.usable(&state.sessions, &record).await else {
             continue;
@@ -424,6 +543,108 @@ pub(crate) async fn shown(
     };
     state.sessions.touch_files(&ids, chrono::Utc::now()).await?;
     Ok(FileDirs { root, dirs })
+}
+
+/// Child の turn に載せる id。`files` はこの turn に付けたもの、`earlier_files` はその Child にある前のもの。
+/// 合計 `MAX_SHOWN` 件まで。渡してよい接続かは呼び出し側が判定する。
+///
+/// id を載せるときは、照合した相手の身元も返す。turn の開始要求はその身元の接続にだけ送ること。
+pub(crate) async fn shown_on_child(
+    state: &AppState,
+    owner: &str,
+    conversation: &str,
+    origin: &TurnOrigin,
+    attached: &[Attached],
+    child: &str,
+) -> Result<(TurnFiles, Option<String>), AppError> {
+    if owner != ADMIN_OWNER {
+        return Ok(Default::default());
+    }
+    // この 1 回の接続で、付けたものと前のものの両方を照合する。
+    let Some(link) = state.child_hub.child_link(child) else {
+        if attached.is_empty() {
+            return Ok(Default::default());
+        }
+        return Err(FileProblem::ChildOffline.into());
+    };
+    if !attached
+        .iter()
+        .all(|file| same_computer(&link, &file.record.identity))
+    {
+        return Err(FileProblem::Gone.into());
+    }
+    let files: Vec<String> = attached.iter().map(|file| file.record.id.clone()).collect();
+    let mut earlier_files = Vec::new();
+    for record in candidates_for(state, owner, conversation, origin, attached).await? {
+        if files.len() + earlier_files.len() >= MAX_SHOWN {
+            break;
+        }
+        if !files.contains(&record.id)
+            && same_computer(&link, &record.identity)
+            && state
+                .files
+                .sent_copy(&state.sessions, &record, child)
+                .await
+                .is_some()
+        {
+            earlier_files.push(record.id);
+        }
+    }
+    let ids: Vec<String> = files.iter().chain(&earlier_files).cloned().collect();
+    if ids.is_empty() {
+        return Ok(Default::default());
+    }
+    state.sessions.touch_files(&ids, chrono::Utc::now()).await?;
+    let turn = TurnFiles {
+        files,
+        earlier_files,
+    };
+    Ok((turn, Some(link.identity)))
+}
+
+/// 付けたファイルが Child に無くて始まらなかった turn は、利用者に付け直しを案内する。どれが無いかは
+/// 分からないので、付けた行をすべて失くした扱いにする。
+pub(crate) fn watch_lost(
+    stream: TurnStream,
+    state: Arc<AppState>,
+    child: String,
+    files: Vec<String>,
+) -> TurnStream {
+    if files.is_empty() {
+        return stream;
+    }
+    let lost = Arc::new((state, child, files));
+    Box::pin(stream.then(move |event| {
+        let lost = lost.clone();
+        async move {
+            let TurnEvent::Error {
+                code,
+                message,
+                retryable,
+            } = event
+            else {
+                return event;
+            };
+            if message != ATTACHED_FILE_GONE {
+                return TurnEvent::Error {
+                    code,
+                    message,
+                    retryable,
+                };
+            }
+            let (state, child, files) = &*lost;
+            for id in files {
+                if let Err(error) = state.sessions.file_lost(id).await {
+                    tracing::warn!(%error, "recording a file lost by a Child failed");
+                }
+            }
+            TurnEvent::Error {
+                code: "attached_file_lost".into(),
+                message: format!("{child} no longer has an attached file. Attach it again."),
+                retryable: false,
+            }
+        }
+    }))
 }
 
 #[cfg(test)]

@@ -182,7 +182,7 @@ impl World {
                 ADMIN_OWNER,
                 name,
                 bytes.len() as u64,
-                "host",
+                ("host", ""),
             )
             .await
             .unwrap();
@@ -486,7 +486,7 @@ async fn unusable_files_are_refused_and_no_path_reaches_the_agent() {
     let started = world
         .state
         .files
-        .begin(&world.state.sessions, ADMIN_OWNER, "half", 3, "host")
+        .begin(&world.state.sessions, ADMIN_OWNER, "half", 3, ("host", ""))
         .await
         .unwrap();
     for (files, expected) in [
@@ -1006,6 +1006,7 @@ fn files_go_in_front_of_the_typed_text_even_with_images() {
             sha256: None,
             state: FileState::Ready,
             machine: "child:win".into(),
+            identity: String::new(),
             inbox: "inbox".into(),
             path: None,
             created_at: chrono::Utc::now(),

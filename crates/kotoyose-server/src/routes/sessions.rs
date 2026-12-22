@@ -605,7 +605,10 @@ pub async fn admin_session_detail(
         .sessions
         .get_session_settings(&conversation_key)
         .await?;
+    // ページ分けに関係なく、会話全体で判定する。
+    let has_files = super::chat_files::has_files(&state, &conversation_key).await?;
     Ok(Json(json!({
+        "has_files": has_files,
         "title": title,
         "custom_title": custom_title,
         "auto_title": auto_title,
