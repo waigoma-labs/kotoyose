@@ -1,0 +1,573 @@
+//! 添付ファイル (`files`) と、会話との結び付き (`file_links`) の保存。中身の実体はここでは扱わない。
+//!
+//! 行の追加・結び付け・削除は、合計の上限の判定と「結び付きが 0 になったら消す」が競合しないよう、
+//! PostgreSQL では 1 つの advisory lock の中で、メモリではメモリのロックの中で行う。
+
+use super::{Memory, SessionRepository};
+use crate::error::{Result, StorageError};
+use crate::nul::reject_nul;
+use chrono::{DateTime, Utc};
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeSet, HashSet};
+
+/// ファイルの状態。`Receiving` → (`Delivering` →) `Ready` / `Failed`。
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FileState {
+    /// Host が受け取っている途中。
+    Receiving,
+    /// Host が受け取り終え、Child へ送っている途中。
+    Delivering,
+    /// 対象の機械に置けた。
+    Ready,
+    /// 対象の機械へ置けなかった。
+    Failed,
+}
+
+impl FileState {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Receiving => "receiving",
+            Self::Delivering => "delivering",
+            Self::Ready => "ready",
+            Self::Failed => "failed",
+        }
+    }
+
+    fn parse(value: &str) -> Result<Self> {
+        match value {
+            "receiving" => Ok(Self::Receiving),
+            "delivering" => Ok(Self::Delivering),
+            "ready" => Ok(Self::Ready),
+            "failed" => Ok(Self::Failed),
+            _ => Err(StorageError::Invalid("unknown file state")),
+        }
+    }
+}
+
+/// Host を指す `machine` の値。Child は `child:<name>`。
+pub const HOST_MACHINE: &str = "host";
+
+/// `files` の 1 行。
+#[derive(Clone, Debug, PartialEq)]
+pub struct FileRecord {
+    pub id: String,
+    pub owner: String,
+    /// 正規化済みの 1 要素の名前。
+    pub name: String,
+    pub size: i64,
+    /// 受け取り終えた後の中身の hash (hex)。
+    pub sha256: Option<String>,
+    pub state: FileState,
+    /// 置き先の機械。作るときに決まり、変わらない。
+    pub machine: String,
+    /// 置き先の機械上の絶対パス。`Ready` になるまで無い。
+    pub path: Option<String>,
+    pub created_at: DateTime<Utc>,
+    pub last_used_at: DateTime<Utc>,
+}
+
+impl FileRecord {
+    /// Host に実体がある (または受け取る予定で予約している) か。Host の合計の上限に数える。
+    /// Child 宛ては、Child が受け取り終えると Host の実体が無くなる。
+    pub fn holds_host_copy(&self) -> bool {
+        self.machine == HOST_MACHINE || self.state != FileState::Ready
+    }
+}
+
+/// `delete_file` の結果。
+#[derive(Debug, PartialEq)]
+pub enum DeleteFile {
+    Deleted(FileRecord),
+    /// 会話に結び付いているので消さない。
+    Linked,
+    NotFound,
+}
+
+#[derive(sqlx::FromRow)]
+struct Row {
+    id: String,
+    owner: String,
+    name: String,
+    size: i64,
+    sha256: Option<String>,
+    state: String,
+    machine: String,
+    path: Option<String>,
+    created_at: DateTime<Utc>,
+    last_used_at: DateTime<Utc>,
+}
+
+impl TryFrom<Row> for FileRecord {
+    type Error = StorageError;
+
+    fn try_from(row: Row) -> Result<Self> {
+        Ok(Self {
+            state: FileState::parse(&row.state)?,
+            id: row.id,
+            owner: row.owner,
+            name: row.name,
+            size: row.size,
+            sha256: row.sha256,
+            machine: row.machine,
+            path: row.path,
+            created_at: row.created_at,
+            last_used_at: row.last_used_at,
+        })
+    }
+}
+
+fn records(rows: Vec<Row>) -> Result<Vec<FileRecord>> {
+    rows.into_iter().map(FileRecord::try_from).collect()
+}
+
+const COLUMNS: &str =
+    "f.id,f.owner,f.name,f.size,f.sha256,f.state,f.machine,f.path,f.created_at,f.last_used_at";
+
+/// ファイルの表を書き換える間の錠。
+pub(super) async fn lock_files(tx: &mut sqlx::PgConnection) -> Result<()> {
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended('kotoyose-files', 0))")
+        .execute(tx)
+        .await?;
+    Ok(())
+}
+
+/// 会話 `key` の結び付きを外し、結び付きが無くなったファイルの行を消して返す。
+pub(super) async fn unlink_conversation(
+    tx: &mut sqlx::PgConnection,
+    key: &str,
+) -> Result<Vec<FileRecord>> {
+    lock_files(&mut *tx).await?;
+    let unlinked: Vec<String> = sqlx::query_scalar(
+        "DELETE FROM kotoyose.file_links WHERE conversation_key=$1 RETURNING file_id",
+    )
+    .bind(key)
+    .fetch_all(&mut *tx)
+    .await?;
+    let rows: Vec<Row> = sqlx::query_as(&format!(
+        "DELETE FROM kotoyose.files f WHERE f.id = ANY($1)
+           AND NOT EXISTS (SELECT 1 FROM kotoyose.file_links l WHERE l.file_id=f.id)
+         RETURNING {COLUMNS}"
+    ))
+    .bind(&unlinked)
+    .fetch_all(&mut *tx)
+    .await?;
+    records(rows)
+}
+
+/// メモリ版の `files` と `file_links`。
+#[derive(Default)]
+pub(super) struct MemoryFiles {
+    rows: std::collections::BTreeMap<String, FileRecord>,
+    /// `(会話キー, file_id)`。
+    links: BTreeSet<(String, String)>,
+}
+
+impl MemoryFiles {
+    fn is_linked(&self, id: &str) -> bool {
+        self.links.iter().any(|(_, file)| file == id)
+    }
+
+    fn remove_where(&mut self, matches: impl Fn(&Self, &FileRecord) -> bool) -> Vec<FileRecord> {
+        let ids: Vec<String> = self
+            .rows
+            .values()
+            .filter(|row| matches(self, row))
+            .map(|row| row.id.clone())
+            .collect();
+        self.links.retain(|(_, file)| !ids.contains(file));
+        ids.iter().filter_map(|id| self.rows.remove(id)).collect()
+    }
+}
+
+impl Memory {
+    pub(super) fn unlink_conversation_files(&mut self, key: &str) -> Vec<FileRecord> {
+        let unlinked: Vec<String> = self
+            .files
+            .links
+            .iter()
+            .filter(|(conversation, _)| conversation == key)
+            .map(|(_, file)| file.clone())
+            .collect();
+        self.files
+            .links
+            .retain(|(conversation, _)| conversation != key);
+        self.files
+            .remove_where(|files, row| unlinked.contains(&row.id) && !files.is_linked(&row.id))
+    }
+}
+
+impl SessionRepository {
+    /// 行を足す。Host に実体を持つ行の `size` の合計が `host_total_limit` を超えるなら、足さずに `false`。
+    pub async fn insert_file(&self, row: &FileRecord, host_total_limit: u64) -> Result<bool> {
+        for value in [&row.id, &row.owner, &row.name, &row.machine] {
+            reject_nul(value)?;
+        }
+        let limit = i64::try_from(host_total_limit).unwrap_or(i64::MAX);
+        let fits = |used: i64| {
+            !row.holds_host_copy() || used.checked_add(row.size).is_some_and(|sum| sum <= limit)
+        };
+        if let Some(pool) = self.pool.postgres() {
+            let mut tx = pool.begin().await?;
+            lock_files(&mut tx).await?;
+            let used: i64 = sqlx::query_scalar(
+                "SELECT COALESCE(SUM(size), 0)::bigint FROM kotoyose.files
+                 WHERE machine=$1 OR state<>'ready'",
+            )
+            .bind(HOST_MACHINE)
+            .fetch_one(&mut *tx)
+            .await?;
+            if !fits(used) {
+                return Ok(false);
+            }
+            sqlx::query(
+                "INSERT INTO kotoyose.files
+                   (id,owner,name,size,sha256,state,machine,path,created_at,last_used_at)
+                 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)",
+            )
+            .bind(&row.id)
+            .bind(&row.owner)
+            .bind(&row.name)
+            .bind(row.size)
+            .bind(&row.sha256)
+            .bind(row.state.as_str())
+            .bind(&row.machine)
+            .bind(&row.path)
+            .bind(row.created_at)
+            .bind(row.last_used_at)
+            .execute(&mut *tx)
+            .await?;
+            tx.commit().await?;
+            return Ok(true);
+        }
+        let mut memory = self.memory.lock().map_err(|_| StorageError::Lock)?;
+        let used = memory
+            .files
+            .rows
+            .values()
+            .filter(|row| row.holds_host_copy())
+            .map(|row| row.size)
+            .sum();
+        if !fits(used) {
+            return Ok(false);
+        }
+        if memory.files.rows.contains_key(&row.id) {
+            return Err(StorageError::Invalid("duplicate file id"));
+        }
+        memory.files.rows.insert(row.id.clone(), row.clone());
+        Ok(true)
+    }
+
+    pub async fn get_file(&self, owner: &str, id: &str) -> Result<Option<FileRecord>> {
+        reject_nul(id)?;
+        if let Some(pool) = self.pool.postgres() {
+            let row: Option<Row> = sqlx::query_as(&format!(
+                "SELECT {COLUMNS} FROM kotoyose.files f WHERE f.id=$1 AND f.owner=$2"
+            ))
+            .bind(id)
+            .bind(owner)
+            .fetch_optional(pool)
+            .await?;
+            return row.map(FileRecord::try_from).transpose();
+        }
+        let memory = self.memory.lock().map_err(|_| StorageError::Lock)?;
+        Ok(memory
+            .files
+            .rows
+            .get(id)
+            .filter(|row| row.owner == owner)
+            .cloned())
+    }
+
+    /// 受け取り中の行を `Ready` にする。受け取り中の行が無ければ `false`。
+    pub async fn complete_file(
+        &self,
+        id: &str,
+        sha256: &str,
+        path: &str,
+        now: DateTime<Utc>,
+    ) -> Result<bool> {
+        reject_nul(path)?;
+        if let Some(pool) = self.pool.postgres() {
+            let changed = sqlx::query(
+                "UPDATE kotoyose.files SET state='ready', sha256=$2, path=$3, last_used_at=$4
+                 WHERE id=$1 AND state='receiving'",
+            )
+            .bind(id)
+            .bind(sha256)
+            .bind(path)
+            .bind(now)
+            .execute(pool)
+            .await?
+            .rows_affected();
+            return Ok(changed > 0);
+        }
+        let mut memory = self.memory.lock().map_err(|_| StorageError::Lock)?;
+        let Some(row) = memory
+            .files
+            .rows
+            .get_mut(id)
+            .filter(|row| row.state == FileState::Receiving)
+        else {
+            return Ok(false);
+        };
+        row.state = FileState::Ready;
+        row.sha256 = Some(sha256.to_owned());
+        row.path = Some(path.to_owned());
+        row.last_used_at = now;
+        Ok(true)
+    }
+
+    /// どの会話にも結び付いていないファイルの行を消す。
+    pub async fn delete_file(&self, owner: &str, id: &str) -> Result<DeleteFile> {
+        reject_nul(id)?;
+        if let Some(pool) = self.pool.postgres() {
+            let mut tx = pool.begin().await?;
+            lock_files(&mut tx).await?;
+            let linked: Option<bool> = sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM kotoyose.file_links l WHERE l.file_id=f.id)
+                 FROM kotoyose.files f WHERE f.id=$1 AND f.owner=$2",
+            )
+            .bind(id)
+            .bind(owner)
+            .fetch_optional(&mut *tx)
+            .await?;
+            match linked {
+                None => return Ok(DeleteFile::NotFound),
+                Some(true) => return Ok(DeleteFile::Linked),
+                Some(false) => {}
+            }
+            let row: Row = sqlx::query_as(&format!(
+                "DELETE FROM kotoyose.files f WHERE f.id=$1 RETURNING {COLUMNS}"
+            ))
+            .bind(id)
+            .fetch_one(&mut *tx)
+            .await?;
+            tx.commit().await?;
+            return Ok(DeleteFile::Deleted(row.try_into()?));
+        }
+        let mut memory = self.memory.lock().map_err(|_| StorageError::Lock)?;
+        if memory
+            .files
+            .rows
+            .get(id)
+            .is_none_or(|row| row.owner != owner)
+        {
+            return Ok(DeleteFile::NotFound);
+        }
+        if memory.files.is_linked(id) {
+            return Ok(DeleteFile::Linked);
+        }
+        Ok(memory
+            .files
+            .rows
+            .remove(id)
+            .map_or(DeleteFile::NotFound, DeleteFile::Deleted))
+    }
+
+    /// 会話にファイルを結び付け、最後に使った時刻を進める。ファイルが無ければ `false`。
+    pub async fn link_file(
+        &self,
+        conversation_key: &str,
+        id: &str,
+        now: DateTime<Utc>,
+    ) -> Result<bool> {
+        reject_nul(conversation_key)?;
+        reject_nul(id)?;
+        if let Some(pool) = self.pool.postgres() {
+            let mut tx = pool.begin().await?;
+            lock_files(&mut tx).await?;
+            let found = sqlx::query("UPDATE kotoyose.files SET last_used_at=$2 WHERE id=$1")
+                .bind(id)
+                .bind(now)
+                .execute(&mut *tx)
+                .await?
+                .rows_affected();
+            if found == 0 {
+                return Ok(false);
+            }
+            sqlx::query(
+                "INSERT INTO kotoyose.file_links (conversation_key, file_id) VALUES ($1,$2)
+                 ON CONFLICT DO NOTHING",
+            )
+            .bind(conversation_key)
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+            tx.commit().await?;
+            return Ok(true);
+        }
+        let mut memory = self.memory.lock().map_err(|_| StorageError::Lock)?;
+        let Some(row) = memory.files.rows.get_mut(id) else {
+            return Ok(false);
+        };
+        row.last_used_at = now;
+        memory
+            .files
+            .links
+            .insert((conversation_key.to_owned(), id.to_owned()));
+        Ok(true)
+    }
+
+    /// `from` の会話の結び付きを `to` へ写す (Fork・Carry・続きから)。
+    pub async fn copy_file_links(&self, from: &str, to: &str) -> Result<()> {
+        reject_nul(from)?;
+        reject_nul(to)?;
+        if let Some(pool) = self.pool.postgres() {
+            let mut tx = pool.begin().await?;
+            lock_files(&mut tx).await?;
+            sqlx::query(
+                "INSERT INTO kotoyose.file_links (conversation_key, file_id)
+                 SELECT $2, file_id FROM kotoyose.file_links WHERE conversation_key=$1
+                 ON CONFLICT DO NOTHING",
+            )
+            .bind(from)
+            .bind(to)
+            .execute(&mut *tx)
+            .await?;
+            tx.commit().await?;
+            return Ok(());
+        }
+        let mut memory = self.memory.lock().map_err(|_| StorageError::Lock)?;
+        let copies: Vec<_> = memory
+            .files
+            .links
+            .iter()
+            .filter(|(conversation, _)| conversation == from)
+            .map(|(_, file)| (to.to_owned(), file.clone()))
+            .collect();
+        memory.files.links.extend(copies);
+        Ok(())
+    }
+
+    /// 会話に結び付いたファイルを、新しい順に返す。
+    pub async fn conversation_files(&self, conversation_key: &str) -> Result<Vec<FileRecord>> {
+        reject_nul(conversation_key)?;
+        if let Some(pool) = self.pool.postgres() {
+            let rows: Vec<Row> = sqlx::query_as(&format!(
+                "SELECT {COLUMNS} FROM kotoyose.files f
+                 JOIN kotoyose.file_links l ON l.file_id=f.id
+                 WHERE l.conversation_key=$1 ORDER BY f.created_at DESC, f.id DESC"
+            ))
+            .bind(conversation_key)
+            .fetch_all(pool)
+            .await?;
+            return records(rows);
+        }
+        let memory = self.memory.lock().map_err(|_| StorageError::Lock)?;
+        let mut rows: Vec<FileRecord> = memory
+            .files
+            .links
+            .iter()
+            .filter(|(conversation, _)| conversation == conversation_key)
+            .filter_map(|(_, file)| memory.files.rows.get(file).cloned())
+            .collect();
+        rows.sort_by(|a, b| (b.created_at, &b.id).cmp(&(a.created_at, &a.id)));
+        Ok(rows)
+    }
+
+    /// turn で見せたファイルの、最後に使った時刻を進める。
+    pub async fn touch_files(&self, ids: &[String], now: DateTime<Utc>) -> Result<()> {
+        if let Some(pool) = self.pool.postgres() {
+            sqlx::query("UPDATE kotoyose.files SET last_used_at=$2 WHERE id=ANY($1)")
+                .bind(ids)
+                .bind(now)
+                .execute(pool)
+                .await?;
+            return Ok(());
+        }
+        let mut memory = self.memory.lock().map_err(|_| StorageError::Lock)?;
+        for id in ids {
+            if let Some(row) = memory.files.rows.get_mut(id) {
+                row.last_used_at = now;
+            }
+        }
+        Ok(())
+    }
+
+    /// 期限切れの行を消して返す。
+    /// - どの会話にも結び付かず、`unlinked_before` より前から使われていない。
+    /// - `unused_before` より前から使われていない。ただし、未送信のキューがある会話のファイルは残す。
+    ///
+    /// `keep` の id は消さない (受け取り中のもの)。
+    pub async fn expire_files(
+        &self,
+        unused_before: DateTime<Utc>,
+        unlinked_before: DateTime<Utc>,
+        keep: &[String],
+    ) -> Result<Vec<FileRecord>> {
+        if let Some(pool) = self.pool.postgres() {
+            let mut tx = pool.begin().await?;
+            lock_files(&mut tx).await?;
+            let rows: Vec<Row> = sqlx::query_as(&format!(
+                "DELETE FROM kotoyose.files f WHERE NOT (f.id = ANY($3)) AND (
+                    (f.last_used_at < $2 AND NOT EXISTS (
+                        SELECT 1 FROM kotoyose.file_links l WHERE l.file_id=f.id))
+                    OR (f.last_used_at < $1 AND NOT EXISTS (
+                        SELECT 1 FROM kotoyose.file_links l
+                        JOIN kotoyose.session_queued_messages q
+                          ON q.conversation_key=l.conversation_key
+                        WHERE l.file_id=f.id)))
+                 RETURNING {COLUMNS}"
+            ))
+            .bind(unused_before)
+            .bind(unlinked_before)
+            .bind(keep)
+            .fetch_all(&mut *tx)
+            .await?;
+            tx.commit().await?;
+            return records(rows);
+        }
+        let mut memory = self.memory.lock().map_err(|_| StorageError::Lock)?;
+        let queued: HashSet<String> = memory
+            .queue
+            .iter()
+            .filter(|(_, queue)| queue.has_items())
+            .map(|(conversation, _)| conversation.clone())
+            .collect();
+        Ok(memory.files.remove_where(|files, row| {
+            if keep.contains(&row.id) {
+                return false;
+            }
+            let unlinked = row.last_used_at < unlinked_before && !files.is_linked(&row.id);
+            let waiting = files
+                .links
+                .iter()
+                .any(|(conversation, file)| file == &row.id && queued.contains(conversation));
+            unlinked || (row.last_used_at < unused_before && !waiting)
+        }))
+    }
+
+    /// 受け取りの途中の行をすべて消して返す (Host の起動時。受け取りは再起動をまたいで続かない)。
+    pub async fn remove_receiving_files(&self) -> Result<Vec<FileRecord>> {
+        if let Some(pool) = self.pool.postgres() {
+            let rows: Vec<Row> = sqlx::query_as(&format!(
+                "DELETE FROM kotoyose.files f WHERE f.state='receiving' RETURNING {COLUMNS}"
+            ))
+            .fetch_all(pool)
+            .await?;
+            return records(rows);
+        }
+        let mut memory = self.memory.lock().map_err(|_| StorageError::Lock)?;
+        Ok(memory
+            .files
+            .remove_where(|_, row| row.state == FileState::Receiving))
+    }
+
+    /// すべての行の id。置き場の、行の無いフォルダを見分けるのに使う。
+    pub async fn file_ids(&self) -> Result<HashSet<String>> {
+        if let Some(pool) = self.pool.postgres() {
+            let ids: Vec<String> = sqlx::query_scalar("SELECT id FROM kotoyose.files")
+                .fetch_all(pool)
+                .await?;
+            return Ok(ids.into_iter().collect());
+        }
+        let memory = self.memory.lock().map_err(|_| StorageError::Lock)?;
+        Ok(memory.files.rows.keys().cloned().collect())
+    }
+
+    /// 保存先が再起動をまたいで残るか (メモリ版は残らない)。
+    pub fn is_persistent(&self) -> bool {
+        self.pool.postgres().is_some()
+    }
+}

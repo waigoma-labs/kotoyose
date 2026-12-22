@@ -93,6 +93,8 @@ async fn main() -> anyhow::Result<()> {
         .context("holding the queued messages after the restart failed")?;
     // 前の実行で動いていたコマンドは再起動で止まっている。受け付ける前に `lost` にして、残りを止める。
     kotoyose_server::commands::recover(&state).await;
+    // 前の実行の受け取り途中と、行の無い添付の実体を消す。
+    kotoyose_server::start_file_inbox(&state).await;
     let router = build_router(state.clone());
     let http = tokio::spawn(async move {
         axum::serve(

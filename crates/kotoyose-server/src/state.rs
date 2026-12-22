@@ -111,6 +111,8 @@ pub struct AppState {
     pub skill_cache_dir: PathBuf,
     /// 隔離した Claude Code の会話ごとのセッション置き場。
     pub claude_sessions_dir: PathBuf,
+    /// 添付ファイルの受け取りフォルダ。起動前にテスト用のディレクトリへ差し替え可能。
+    pub files: Arc<crate::files::FileInbox>,
     pub secrets: Arc<RwLock<Option<SecretStore>>>,
     pub auth: Arc<AdminAuthConfig>,
     pub admin_sessions: Arc<AdminSessionStore>,
@@ -360,6 +362,7 @@ impl AppState {
             )),
             skill_cache_dir: skill_cache_dir(),
             claude_sessions_dir: crate::claude_sessions::default_dir(),
+            files: Arc::new(crate::files::FileInbox::from_env()),
             api_keys: Arc::new(ApiKeyStore::new(pool)),
             secrets: Arc::new(RwLock::new(secrets)),
             auth: Arc::new(auth),
