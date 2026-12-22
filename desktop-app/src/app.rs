@@ -205,6 +205,7 @@ fn start(
     let mut attention = Attention::default();
     // 途中でトーストを出せなくなった。読み込み直したページにも、下ろしたことを伝える。
     let mut toast_broken = false;
+    let mut notice_id = 0u64;
     let mut memory = WindowMemory::new(saved);
     event_loop.run(move |event, _, control_flow| {
         let _keep = &instance;
@@ -227,13 +228,16 @@ fn start(
                     }
                 }
                 message @ Message::Notify { .. } => {
-                    if let Some(notification) = Notification::from_message(message) {
-                        if toast_broken {
-                            let _ = webview.evaluate_script(page::TOAST_OFF);
-                        } else if let Err(error) = notifier.show(&notification) {
+                    notice_id += 1;
+                    if let Some(notification) = Notification::from_message(message, notice_id) {
+                        if !toast_broken && let Err(error) = notifier.show(&notification) {
                             toast_broken = true;
                             local_log::record(&home, &error);
-                            let _ = webview.evaluate_script(page::TOAST_OFF);
+                        }
+                        // 出せなかった通知は、ページに出させる。
+                        if toast_broken {
+                            let _ = webview
+                                .evaluate_script(&page::toast_off_script(Some(&notification)));
                         }
                     }
                 }
@@ -288,13 +292,19 @@ fn start(
             }
             Event::UserEvent(UserEvent::Loaded) => {
                 if toast_broken {
-                    let _ = webview.evaluate_script(page::TOAST_OFF);
+                    let _ = webview.evaluate_script(&page::toast_off_script(None));
                 }
             }
-            Event::UserEvent(UserEvent::Toast(ToastEvent::Failed(reason))) => {
+            Event::UserEvent(UserEvent::Toast(ToastEvent::Failed {
+                reason,
+                notification,
+            })) => {
                 toast_broken = true;
                 local_log::record(&home, &reason);
-                let _ = webview.evaluate_script(page::TOAST_OFF);
+                let _ = webview.evaluate_script(&page::toast_off_script(Some(&notification)));
+            }
+            Event::UserEvent(UserEvent::Toast(ToastEvent::Muted(reason))) => {
+                local_log::record(&home, reason);
             }
             Event::UserEvent(UserEvent::Toast(ToastEvent::Activated { conversation_key })) => {
                 bring_to_front(&window);

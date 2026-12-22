@@ -13,6 +13,8 @@ const MAX_TOAST_TAG: usize = 64;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Notification {
+    /// この起動の中で通知ごとに違う番号。ページが同じ通知を 2 回出さないために使う。
+    pub id: u64,
     pub kind: NotifyKind,
     /// 会話のタイトル。分からなければ `None` (固定の文言だけを出す)。
     pub conversation_title: Option<String>,
@@ -23,7 +25,7 @@ pub struct Notification {
 }
 
 impl Notification {
-    pub fn from_message(message: Message) -> Option<Self> {
+    pub fn from_message(message: Message, id: u64) -> Option<Self> {
         match message {
             Message::Notify {
                 kind,
@@ -32,6 +34,7 @@ impl Notification {
                 tag,
                 ..
             } => Some(Self {
+                id,
                 kind,
                 conversation_title,
                 conversation_key,
@@ -39,6 +42,17 @@ impl Notification {
             }),
             _ => None,
         }
+    }
+
+    /// トーストで出せなかったときに、ページへ渡す形。
+    pub fn for_page(&self) -> serde_json::Value {
+        serde_json::json!({
+            "id": self.id,
+            "kind": kind_name(self.kind),
+            "conversation_title": self.conversation_title,
+            "conversation_key": self.conversation_key,
+            "tag": self.tag,
+        })
     }
 
     /// トーストの XML。差し込む文字はすべて escape する。
@@ -82,6 +96,27 @@ pub fn phrase(kind: NotifyKind) -> &'static str {
     }
 }
 
+/// `ipc` とページで使う種類の名前。
+fn kind_name(kind: NotifyKind) -> &'static str {
+    match kind {
+        NotifyKind::Approval => "approval",
+        NotifyKind::Question => "question",
+        NotifyKind::Completed => "completed",
+        NotifyKind::Failed => "failed",
+    }
+}
+
+/// `ToastNotifier.Setting()` の値 (`NotificationSetting`) が、通知が切られていることを示すなら、その理由。
+pub fn muted_reason(setting: i32) -> Option<&'static str> {
+    match setting {
+        1 => Some("notifications are turned off for this app"),
+        2 => Some("notifications are turned off for this user"),
+        3 => Some("notifications are turned off by group policy"),
+        4 => Some("notifications are turned off by the app manifest"),
+        _ => None,
+    }
+}
+
 /// XML の本文と属性に差し込めるようにする。XML 1.0 に置けない文字は捨てる。
 pub fn escape_xml(value: &str) -> String {
     let mut out = String::with_capacity(value.len());
@@ -105,8 +140,13 @@ pub fn escape_xml(value: &str) -> String {
 pub enum ToastEvent {
     /// トーストが押された。
     Activated { conversation_key: Option<String> },
-    /// 出せなかった (後から分かった失敗)。
-    Failed(String),
+    /// 出せなかった (後から分かった失敗)。出せなかった通知は、ページに出させる。
+    Failed {
+        reason: String,
+        notification: Notification,
+    },
+    /// Windows の設定で通知が切られている (記録するだけ。起動につき 1 回)。
+    Muted(&'static str),
 }
 
 pub trait Notifier {
@@ -136,6 +176,7 @@ mod tests {
 
     fn notification(kind: NotifyKind, title: Option<&str>) -> Notification {
         Notification {
+            id: 1,
             kind,
             conversation_title: title.map(str::to_owned),
             conversation_key: None,
@@ -149,7 +190,8 @@ mod tests {
             r#"{"type":"notify","kind":"question","title":"Question","conversation_key":"k","conversation_title":"Fix the build"}"#,
         )
         .unwrap();
-        let notification = Notification::from_message(notify).unwrap();
+        let notification = Notification::from_message(notify, 3).unwrap();
+        assert_eq!(notification.id, 3);
         assert_eq!(notification.kind, NotifyKind::Question);
         assert_eq!(notification.conversation_key.as_deref(), Some("k"));
         assert_eq!(
@@ -160,7 +202,31 @@ mod tests {
             r#"{"type":"attention","counts":{"approvals":0,"questions":0,"unread":0,"total":0}}"#,
         )
         .unwrap();
-        assert_eq!(Notification::from_message(attention), None);
+        assert_eq!(Notification::from_message(attention, 4), None);
+    }
+
+    #[test]
+    fn the_page_gets_the_kind_names_the_ipc_reads() {
+        for kind in [
+            NotifyKind::Approval,
+            NotifyKind::Question,
+            NotifyKind::Completed,
+            NotifyKind::Failed,
+        ] {
+            let name = notification(kind, None).for_page()["kind"].to_string();
+            let body = format!(r#"{{"type":"notify","kind":{name},"title":"t"}}"#);
+            let message = ipc::parse(&body).unwrap();
+            assert_eq!(Notification::from_message(message, 1).unwrap().kind, kind);
+        }
+    }
+
+    #[test]
+    fn only_a_disabled_setting_counts_as_muted() {
+        assert_eq!(muted_reason(0), None);
+        for setting in 1..=4 {
+            assert!(muted_reason(setting).unwrap().contains("turned off"));
+        }
+        assert_eq!(muted_reason(99), None);
     }
 
     #[test]
@@ -169,7 +235,7 @@ mod tests {
             r#"{"type":"notify","kind":"approval","title":"SECRET-TITLE","body":"SECRET-BODY"}"#,
         )
         .unwrap();
-        let xml = Notification::from_message(notify).unwrap().xml();
+        let xml = Notification::from_message(notify, 1).unwrap().xml();
         assert!(!xml.contains("SECRET"), "{xml}");
         assert_eq!(
             xml,

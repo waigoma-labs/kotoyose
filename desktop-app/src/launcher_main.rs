@@ -31,12 +31,13 @@ mod windows {
 
     use windows_sys::Win32::{
         Foundation::ERROR_SUCCESS,
-        System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_SZ, RegGetValueW},
+        System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_SZ, RegDeleteKeyValueW, RegGetValueW},
         UI::WindowsAndMessaging::{AllowSetForegroundWindow, MB_ICONERROR, MB_OK, MessageBoxW},
     };
 
-    use crate::launch;
+    use crate::launch::{self, Launch};
 
+    const RUN: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
     const ARP: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\KotoyoseChild";
 
     fn wide(value: &str) -> Vec<u16> {
@@ -82,21 +83,31 @@ mod windows {
         ExitCode::from(u8::from(started.is_err()))
     }
 
-    /// 起動 exe のあるフォルダ (= install root) の下の、記録された版の本体を起動する。引数はそのまま渡す。
+    /// 起動 exe のあるフォルダ (= install root) の下の、記録された版の本体を起動する。`--sign-in` のほかの引数は
+    /// そのまま渡す。
     fn start() -> Result<(), String> {
         let own = std::env::current_exe().map_err(|error| error.to_string())?;
         let root = own.parent().ok_or("The install folder is unknown.")?;
-        let folder = installed("InstalledBuildDirectory")
-            .or_else(|| installed("DisplayVersion"))
-            .ok_or("The installed version is not recorded.")?;
-        let app = launch::installed_app(root, &folder)
-            .filter(|app| app.is_file())
-            .ok_or("The Desktop app of the installed version is missing.")?;
+        let folder = installed("InstalledBuildDirectory").or_else(|| installed("DisplayVersion"));
+        let args = std::env::args_os().skip(1);
+        let (app, args) = match launch::plan(root, folder.as_deref(), args, |app| app.is_file()) {
+            Launch::Open { app, args } => (app, args),
+            Launch::ForgetSignIn => {
+                unsafe {
+                    RegDeleteKeyValueW(
+                        HKEY_CURRENT_USER,
+                        wide(RUN).as_ptr(),
+                        wide(launch::RUN_VALUE).as_ptr(),
+                    )
+                };
+                return Ok(());
+            }
+            Launch::Quiet => return Ok(()),
+            Launch::Fail(reason) => return Err(reason.into()),
+        };
         let mut command = Command::new(&app);
         // 引数は受けた形のまま渡す (引用符の付け直しで変えない)。
-        for argument in std::env::args_os().skip(1) {
-            command.arg(argument);
-        }
+        command.args(args);
         if let Some(bin) = app.parent() {
             command.current_dir(bin);
         }

@@ -37,7 +37,9 @@ launcher="$install_root/KotoyoseDesktop.exe"
 run_key='HKCU\Software\Microsoft\Windows\CurrentVersion\Run'
 sign_in_registered() { wine reg query "$run_key" /v KotoyoseDesktop >/dev/null 2>&1; }
 # What the setup screen of the Desktop app writes.
-register_sign_in() { wine reg add "$run_key" /v KotoyoseDesktop /d '"C:\KotoyoseChildTest\KotoyoseDesktop.exe"' /f >/dev/null; }
+register_sign_in() {
+    wine reg add "$run_key" /v KotoyoseDesktop /d '"C:\KotoyoseChildTest\KotoyoseDesktop.exe" --sign-in' /f >/dev/null
+}
 # A shortcut stores its target as ANSI and UTF-16 text, so look for both.
 lnk_points_at() {
     python3 -I -c 'import sys
@@ -175,6 +177,17 @@ xwine "$launcher" --setup 'two words'
 wineserver -w
 test "$(iconv -f UTF-16LE -t UTF-8 "$launched")" = \
     "C:\\KotoyoseChildTest\\$(basename -- "$updated")\\bin\\kotoyose-desktop.exe|--setup|two words"
+# Start at sign-in: the flag stays with the launcher.
+rm "$launched"
+xwine "$launcher" --sign-in
+wineserver -w
+test "$(iconv -f UTF-16LE -t UTF-8 "$launched")" = \
+    "C:\\KotoyoseChildTest\\$(basename -- "$updated")\\bin\\kotoyose-desktop.exe"
+# At sign-in a missing app is not reported (an error box would keep this command waiting), and the entry stays.
+rm "$updated/bin/kotoyose-desktop.exe"
+DISPLAY=$display timeout 60 wine "$launcher" --sign-in
+sign_in_registered
+cp "$launcher" "$scratch/launcher.exe"
 cp "$scratch/real-desktop.exe" "$updated/bin/kotoyose-desktop.exe"
 # The AppUserModelID helper accepts a real shortcut and refuses a missing one. Wine only stubs the property
 # store, so the saved value cannot be read back here.
@@ -249,6 +262,75 @@ test ! -e "$installed/bin/WebView2Loader.dll"
 test ! -e "$updated/bin/kotoyose-desktop.exe"
 test ! -e "$updated/bin/WebView2Loader.dll"
 test -f "$installed/bin/kotoyose-child-app.exe"
+wine "$uninstaller" /S "_?=$install_dir"
+wineserver -w
+! wine reg query "$arp" >/dev/null 2>&1
+
+# An uninstaller that does not know the launcher (2.5.9) leaves it and the Run value behind. The next sign-in
+# removes the value and shows nothing.
+mkdir -p "$install_root"
+cp "$scratch/launcher.exe" "$launcher"
+register_sign_in
+DISPLAY=$display timeout 60 wine "$launcher" --sign-in
+wineserver -w
+! sign_in_registered
+rm "$launcher"
+
+# The launcher cannot be put in place (a folder has its name): setup and /UPDATE go on, and the Start menu points
+# into the version folder.
+mkdir -p "$launcher"
+wine "$installer" /S /DESKTOP=1 "/D=$install_dir"
+wineserver -w
+test -f "$installed/bin/kotoyose-desktop.exe"
+lnk_points_at "$version\\bin\\kotoyose-desktop.exe"
+! lnk_points_at 'KotoyoseDesktop.exe'
+test ! -e "$install_root/KotoyoseDesktop.new.exe"
+grep -F 'desktop_launcher: missing' "$(setup_log)"
+grep -F 'desktop_shortcut: aumid=' "$(setup_log)"
+wine "$installer" /S /UPDATE
+wineserver -w
+updated=$(find "$install_root" -mindepth 1 -maxdepth 1 -type d -name "$version-*" | head -n 1)
+test -f "$updated/bin/kotoyose-desktop.exe"
+wine reg query "$arp" /v InstalledBuildDirectory | grep -F "$(basename -- "$updated")"
+lnk_points_at "$(basename -- "$updated")\\bin\\kotoyose-desktop.exe"
+grep -F 'install_section: done' "$(setup_log)"
+rmdir "$launcher"
+wine "$uninstaller" /S "_?=$install_dir"
+wineserver -w
+! wine reg query "$arp" >/dev/null 2>&1
+
+# Rollback of /UPDATE after the launcher was replaced. A folder where the Desktop shortcut goes makes it fail.
+wine "$installer" /S /DESKTOP=1 "/D=$install_dir"
+wineserver -w
+shortcut=$(desktop_lnk)
+rm "$shortcut"
+mkdir "$shortcut"
+failed_update() {
+    local rc=0
+    wine "$installer" /S /UPDATE || rc=$?
+    wineserver -w
+    test "$rc" != 0
+    grep -F 'desktop_shortcut: move_failed' "$(setup_log)"
+    # The launcher had been replaced before the failure, so there was something to roll back.
+    ! grep -F 'desktop_launcher: replace_failed' "$(setup_log)"
+    test ! -e "$install_root/KotoyoseDesktop.new.exe"
+    test -z "$(find "$install_root" -mindepth 1 -maxdepth 1 -type d -name "$version-*")"
+}
+# The earlier launcher comes back.
+printf 'previous-launcher' > "$launcher"
+failed_update
+test "$(cat "$launcher")" = previous-launcher
+# Without an earlier one, none is left.
+rm "$launcher"
+failed_update
+test ! -e "$launcher"
+# An earlier one that could not be backed up is not deleted: the new one stays.
+printf 'unreadable-launcher' > "$launcher"
+chmod 200 "$launcher"
+failed_update
+grep -F 'desktop_launcher: backup_failed' "$(setup_log)"
+cmp "$launcher" "$scratch/launcher.exe"
+rmdir "$shortcut"
 wine "$uninstaller" /S "_?=$install_dir"
 wineserver -w
 ! wine reg query "$arp" >/dev/null 2>&1
