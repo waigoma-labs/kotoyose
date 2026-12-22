@@ -308,6 +308,10 @@ export const api = {
   clearChatQueue: (key) => request("DELETE", `/admin/chat/queue/${enc(key)}`),
   sendQueueNow: (key) => request("POST", `/admin/chat/queue/${enc(key)}/send-now`),
   steerChatTurn: (turnId, body) => request("POST", `/admin/chat/turns/${enc(turnId)}/steer`, body),
+  // Background reads and writes of the read position: a lapsed session must not pull the page to the login screen.
+  chatAttention: (options) => request("GET", "/admin/chat/attention", undefined, options),
+  markChatSeen: (conversationKey, interactionId, options) =>
+    request("POST", "/admin/chat/seen", { conversation_key: conversationKey, interaction_id: interactionId }, options),
   attachTurn: (turnId, afterSeq = -1, signal = null) => {
     const seq = Number.isFinite(Number(afterSeq)) ? Number(afterSeq) : -1;
     return streamRequest("GET", `/admin/chat/turns/${enc(turnId)}/events?after_seq=${seq}`, { signal });

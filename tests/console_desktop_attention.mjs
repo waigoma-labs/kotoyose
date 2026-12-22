@@ -1,0 +1,397 @@
+// The Console inside the desktop app: toasts go to the app (never twice, never with conversation text), a read
+// conversation is reported to the Host once, and the attention feed only runs inside the app's window.
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { pathToFileURL } from "node:url";
+import { join } from "node:path";
+
+const consoleDir = process.argv[2] || join(process.cwd(), "assets/console");
+const load = (mod) => import(pathToFileURL(join(consoleDir, "js", mod)));
+
+const { api } = await load("core/api.js");
+const { notifications } = await load("pages/chat/notifications.js");
+const { turnStore } = await load("pages/chat/turn-store.js");
+const { startDesktopAttention } = await load("pages/chat/attention-link.js");
+const { ApiError } = await load("core/api.js");
+
+const flush = () => new Promise((resolve) => setImmediate(resolve));
+
+function sse(chunks, headers = new Map()) {
+  const encoder = new TextEncoder();
+  let index = 0;
+  return {
+    headers,
+    body: {
+      getReader() {
+        return {
+          async read() {
+            if (index >= chunks.length) return { done: true, value: undefined };
+            return { done: false, value: encoder.encode(chunks[index++]) };
+          },
+          async cancel() {},
+        };
+      },
+    },
+  };
+}
+
+const frame = (id, payload) => `id: ${id}\ndata: ${typeof payload === "string" ? payload : JSON.stringify(payload)}\n\n`;
+
+// A turn that asks for approval and then answers; both lines quote the conversation on purpose.
+function secretTurn(interactionId) {
+  return () => sse([
+    frame(0, { object: "kotoyose.event", kind: "turn_started", turn_id: "t-1", interaction_id: interactionId }),
+    frame(1, { object: "kotoyose.event", kind: "permission_request", request_id: "req-1", title: "Delete the SECRET-TITLE file" }),
+    frame(2, { choices: [{ delta: { content: "SECRET-REPLY" } }] }),
+    frame(3, "[DONE]"),
+  ]);
+}
+
+/** Runs `body` with a fresh page environment; restores everything afterwards. */
+async function withPage({ ipc = null, toast = false, hidden = false } = {}, body) {
+  const saved = {
+    Notification: globalThis.Notification,
+    document: globalThis.document,
+    window: globalThis.window,
+    location: globalThis.location,
+    chatStream: api.chatStream,
+    markChatSeen: api.markChatSeen,
+    chatAttention: api.chatAttention,
+  };
+  const env = { browserToasts: [], ipcMessages: [], seen: [], docListeners: {}, permissionRequests: 0 };
+  class FakeNotification {
+    constructor(title, opts) { env.browserToasts.push({ title, opts }); }
+    static permission = "default";
+    static async requestPermission() { env.permissionRequests += 1; FakeNotification.permission = "granted"; return "granted"; }
+  }
+  globalThis.Notification = FakeNotification;
+  globalThis.location = { hash: "#/chat" };
+  globalThis.document = {
+    hidden,
+    addEventListener(type, fn) { (env.docListeners[type] ??= []).push(fn); },
+    removeEventListener(type, fn) { env.docListeners[type] = (env.docListeners[type] ?? []).filter((f) => f !== fn); },
+  };
+  globalThis.window = { focus() {} };
+  if (ipc) {
+    globalThis.window.ipc = { postMessage: (text) => env.ipcMessages.push(JSON.parse(text)) };
+    globalThis.window.kotoyoseDesktop = Object.freeze({ version: "2.6.0", toast });
+  }
+  api.markChatSeen = async (key, id) => { env.seen.push([key, id]); return { conversation_key: key, seen_interaction_id: id }; };
+  env.becomeVisible = () => {
+    globalThis.document.hidden = false;
+    for (const fn of env.docListeners.visibilitychange ?? []) fn();
+  };
+  turnStore._resetForTest();
+  try {
+    await body(env);
+  } finally {
+    turnStore._resetForTest();
+    Object.assign(globalThis, { Notification: saved.Notification, document: saved.document, window: saved.window, location: saved.location });
+    for (const key of ["Notification", "document", "window", "location"]) {
+      if (saved[key] === undefined) delete globalThis[key];
+    }
+    api.chatStream = saved.chatStream;
+    api.markChatSeen = saved.markChatSeen;
+    api.chatAttention = saved.chatAttention;
+  }
+}
+
+test("in_the_app_with_toasts_notifications_go_to_the_app_only_and_carry_no_conversation_text", async () => {
+  await withPage({ ipc: true, toast: true, hidden: true }, async (env) => {
+    api.chatStream = secretTurn(40);
+    turnStore.start({ conversationKey: "chat:bg", prompt: "SECRET-PROMPT", body: { model: "m", stream: true, messages: [] } });
+    await flush();
+    assert.deepEqual(env.browserToasts, [], "the browser notification is not used");
+    assert.equal(env.permissionRequests, 0, "no permission prompt either");
+    assert.deepEqual(env.ipcMessages.map((m) => [m.type, m.kind]), [["notify", "approval"], ["notify", "completed"]]);
+    for (const message of env.ipcMessages) {
+      assert.equal(message.body, "");
+      assert.equal(message.conversation_key, "chat:bg");
+      assert.ok(!JSON.stringify(message).includes("SECRET"), "no title, prompt or reply text is sent");
+    }
+    assert.equal(env.ipcMessages[0].tag, "approval:req-1");
+  });
+});
+
+test("in_the_app_without_toast_support_the_browser_notification_is_kept", async () => {
+  await withPage({ ipc: true, toast: false, hidden: true }, async (env) => {
+    api.chatStream = secretTurn(41);
+    turnStore.start({ conversationKey: "chat:bg", body: { model: "m", stream: true, messages: [] } });
+    await flush();
+    assert.deepEqual(env.browserToasts.map((t) => t.title), ["Approval required", "Reply ready"]);
+    assert.equal(env.permissionRequests, 1);
+    assert.deepEqual(env.ipcMessages, []);
+  });
+});
+
+test("in_a_browser_the_notification_options_are_as_before", async () => {
+  await withPage({ ipc: false, hidden: true }, async (env) => {
+    api.chatStream = secretTurn(42);
+    turnStore.start({ conversationKey: "chat:bg", body: { model: "m", stream: true, messages: [] } });
+    await flush();
+    assert.equal(env.browserToasts.length, 2);
+    for (const { opts } of env.browserToasts) {
+      assert.deepEqual(Object.keys(opts).sort(), ["body", "tag"], "kind and conversationKey are for the app and are not passed on");
+    }
+    assert.equal(env.ipcMessages.length, 0);
+  });
+});
+
+test("a_turn_that_ends_while_in_view_is_reported_read_once_in_the_browser_too", async () => {
+  await withPage({ ipc: false, hidden: false }, async (env) => {
+    api.chatStream = secretTurn(77);
+    turnStore.setOpenConversation("chat:open");
+    turnStore.start({ conversationKey: "chat:open", body: { model: "m", stream: true, messages: [] } });
+    await flush();
+    assert.deepEqual(env.seen, [["chat:open", 77]]);
+    // Coming back into view must not send the same position again.
+    for (const fn of env.docListeners.visibilitychange ?? []) fn();
+    await flush();
+    assert.deepEqual(env.seen, [["chat:open", 77]]);
+    assert.equal(env.browserToasts.length, 0);
+  });
+});
+
+test("a_turn_that_ends_out_of_view_is_reported_when_the_window_comes_back", async () => {
+  await withPage({ ipc: false, hidden: true }, async (env) => {
+    api.chatStream = secretTurn(78);
+    turnStore.setOpenConversation("chat:open");
+    turnStore.start({ conversationKey: "chat:open", body: { model: "m", stream: true, messages: [] } });
+    await flush();
+    assert.deepEqual(env.seen, [], "not read while the window is hidden");
+    env.becomeVisible();
+    await flush();
+    assert.deepEqual(env.seen, [["chat:open", 78]]);
+  });
+});
+
+test("another_conversation_in_the_background_is_not_reported", async () => {
+  await withPage({ ipc: false, hidden: false }, async (env) => {
+    api.chatStream = secretTurn(79);
+    turnStore.setOpenConversation("chat:other");
+    turnStore.start({ conversationKey: "chat:bg", body: { model: "m", stream: true, messages: [] } });
+    await flush();
+    assert.deepEqual(env.seen, []);
+  });
+});
+
+test("loaded_history_is_reported_in_view_and_remembered_out_of_view", async () => {
+  await withPage({ ipc: false, hidden: false }, async (env) => {
+    turnStore.setOpenConversation("chat:old");
+    turnStore.noteHistory("chat:old", 55);
+    turnStore.noteHistory("chat:old", 55);
+    turnStore.noteHistory("chat:old", null);
+    turnStore.noteHistory("", 60);
+    turnStore.noteHistory("chat:not-open", 90);
+    await flush();
+    assert.deepEqual(env.seen, [["chat:old", 55]], "once, and only the open conversation");
+
+    globalThis.document.hidden = true;
+    turnStore.noteHistory("chat:old", 56);
+    await flush();
+    assert.deepEqual(env.seen, [["chat:old", 55]]);
+    env.becomeVisible();
+    await flush();
+    assert.deepEqual(env.seen, [["chat:old", 55], ["chat:old", 56]]);
+  });
+});
+
+test("the_conversation_in_view_is_the_open_one_only_while_the_window_is_visible", async () => {
+  await withPage({ ipc: false, hidden: false }, async () => {
+    assert.equal(turnStore.visibleConversation(), null);
+    turnStore.setOpenConversation("chat:a");
+    assert.equal(turnStore.visibleConversation(), "chat:a");
+    globalThis.document.hidden = true;
+    assert.equal(turnStore.visibleConversation(), null);
+    const heard = [];
+    const stop = turnStore.onOpenConversation(() => heard.push(turnStore.visibleConversation()));
+    globalThis.document.hidden = false;
+    turnStore.setOpenConversation("chat:b");
+    turnStore.setOpenConversation(null);
+    stop();
+    turnStore.setOpenConversation("chat:c");
+    assert.deepEqual(heard, ["chat:b", null]);
+  });
+});
+
+test("the_attention_feed_does_nothing_in_a_browser", async () => {
+  await withPage({ ipc: false }, async (env) => {
+    let reads = 0;
+    api.chatAttention = async () => { reads += 1; return { counts: { approvals: 0, questions: 0, unread: 0, total: 0 }, items: [] }; };
+    const stop = startDesktopAttention();
+    await flush();
+    stop();
+    assert.equal(reads, 0);
+    assert.deepEqual(env.ipcMessages, []);
+  });
+});
+
+/** Timers the test fires by hand. */
+function manualTimers() {
+  const timers = [];
+  return {
+    timers,
+    setTimer: (fn, ms) => { const timer = { fn, ms, live: true }; timers.push(timer); return timer; },
+    clearTimer: (timer) => { if (timer) timer.live = false; },
+    live: () => timers.filter((timer) => timer.live),
+    async fire(ms) {
+      const timer = timers.find((t) => t.live && (ms === undefined || t.ms === ms));
+      assert.ok(timer, `a timer (${ms}) is pending`);
+      timer.live = false;
+      timer.fn();
+      await flush();
+    },
+  };
+}
+
+const attention = (items, counts) => ({
+  counts: counts ?? { approvals: 0, questions: 0, unread: items.length, total: items.length },
+  items,
+});
+
+test("the_feed_marks_a_reply_read_only_up_to_what_the_page_shows_and_asks_for_the_rest", async () => {
+  await withPage({ ipc: true, toast: true, hidden: false }, async (env) => {
+    const clock = manualTimers();
+    const requests = [];
+    api.chatAttention = async (options) => {
+      requests.push(options);
+      return attention([{ kind: "unread", conversation_key: "chat:open", interaction_id: 33, status: "completed" }]);
+    };
+    const reloads = [];
+    const stopListening = turnStore.onCompletedTurn((key, item) => reloads.push([key, item]));
+    turnStore.setOpenConversation("chat:open");
+    turnStore.noteHistory("chat:open", 30);
+    await flush();
+    assert.deepEqual(env.seen, [["chat:open", 30]]);
+
+    const stop = startDesktopAttention({ setTimer: clock.setTimer, clearTimer: clock.clearTimer });
+    await flush();
+    assert.deepEqual(requests, [{ redirectOnUnauthorized: false }], "a lapsed session must not redirect the page");
+    assert.deepEqual(env.ipcMessages, [{
+      type: "attention",
+      counts: { approvals: 0, questions: 0, unread: 1, total: 1 },
+      new_items: 0,
+    }]);
+    assert.deepEqual(env.seen, [["chat:open", 30]], "33 is not on screen yet, so it is not sent");
+    assert.deepEqual(reloads, [["chat:open", null]], "the page is asked to read the history again");
+
+    // The reload shows 33: that reports it.
+    turnStore.noteHistory("chat:open", 33);
+    await flush();
+    assert.deepEqual(env.seen, [["chat:open", 30], ["chat:open", 33]]);
+    // The Host's count changes once it has the position, so the feed reads again after its short pause.
+    await clock.fire(300);
+    assert.equal(requests.length, 2);
+    assert.deepEqual(env.seen, [["chat:open", 30], ["chat:open", 33]], "the same position is not sent a second time");
+
+    stop();
+    stopListening();
+    assert.equal(clock.live().length, 0);
+    const posted = env.ipcMessages.length;
+    turnStore.setOpenConversation("chat:elsewhere");
+    await flush();
+    assert.equal(env.ipcMessages.length, posted, "stopped for good");
+  });
+});
+
+test("a_conversation_whose_history_is_not_loaded_is_never_reported_read", async () => {
+  await withPage({ ipc: true, toast: true, hidden: false }, async (env) => {
+    const clock = manualTimers();
+    api.chatAttention = async () => attention([{ kind: "unread", conversation_key: "chat:open", interaction_id: 33, status: "completed" }]);
+    const stop = startDesktopAttention({ setTimer: clock.setTimer, clearTimer: clock.clearTimer });
+    await flush();
+    // Opening it: nothing is shown until the history is read, and a failed read never calls noteHistory.
+    turnStore.setOpenConversation("chat:open");
+    await flush();
+    await clock.fire(15_000);
+    assert.deepEqual(env.seen, []);
+    // An earlier visit's history does not count for a new one.
+    turnStore.noteHistory("chat:open", 20);
+    turnStore.setOpenConversation(null);
+    turnStore.setOpenConversation("chat:open");
+    assert.equal(turnStore.shownPosition("chat:open"), null);
+    env.seen.length = 0;
+    await clock.fire();
+    assert.deepEqual(env.seen, []);
+    // An empty history (no turns) has no id to report.
+    turnStore.noteHistory("chat:open", null);
+    assert.deepEqual(env.seen, []);
+    stop();
+  });
+});
+
+test("a_turn_listed_by_the_host_but_not_shown_yet_is_not_reported_by_opening_the_conversation", async () => {
+  await withPage({ ipc: false, hidden: false }, async (env) => {
+    const saved = api.chatTurns;
+    api.chatTurns = async () => ({
+      turns: [{ turn_id: "t-done", conversation_key: "chat:bg", interaction_id: 90, status: "completed", last_seq: 2, pending_approvals: [] }],
+    });
+    try {
+      await turnStore.syncActiveTurns();
+      turnStore.setOpenConversation("chat:bg");
+      await flush();
+      assert.deepEqual(env.seen, [], "the seeded record is not on screen until the history is read");
+      assert.equal(turnStore.shownPosition("chat:bg"), null);
+      turnStore.noteHistory("chat:bg", 90);
+      await flush();
+      assert.deepEqual(env.seen, [["chat:bg", 90]]);
+    } finally {
+      api.chatTurns = saved;
+    }
+  });
+});
+
+test("the_shown_position_is_the_newer_of_the_history_and_the_live_turn", async () => {
+  await withPage({ ipc: false, hidden: false }, async () => {
+    api.chatStream = secretTurn(77);
+    turnStore.setOpenConversation("chat:open");
+    turnStore.noteHistory("chat:open", 70);
+    assert.equal(turnStore.shownPosition("chat:open"), 70);
+    turnStore.start({ conversationKey: "chat:open", body: { model: "m", stream: true, messages: [] } });
+    await flush();
+    assert.equal(turnStore.shownPosition("chat:open"), 77);
+    assert.equal(turnStore.shownPosition("chat:none"), null);
+  });
+});
+
+test("a_401_stops_the_feed_and_clears_the_badge_with_one_zero_message", async () => {
+  await withPage({ ipc: true, toast: true, hidden: false }, async (env) => {
+    const clock = manualTimers();
+    let signedIn = true;
+    api.chatAttention = async () => {
+      if (!signedIn) throw new ApiError(401, "Authentication required");
+      return attention([{ kind: "approval", request_id: "r1", conversation_key: "chat:x" }], { approvals: 1, questions: 0, unread: 0, total: 1 });
+    };
+    const stop = startDesktopAttention({ setTimer: clock.setTimer, clearTimer: clock.clearTimer });
+    await flush();
+    assert.equal(env.ipcMessages.at(-1).counts.total, 1);
+    signedIn = false;
+    await clock.fire(15_000);
+    assert.deepEqual(env.ipcMessages.at(-1), {
+      type: "attention",
+      counts: { approvals: 0, questions: 0, unread: 0, total: 0 },
+      new_items: 0,
+    });
+    assert.equal(env.ipcMessages.length, 2);
+    assert.equal(clock.live().length, 0, "it does not read again");
+    env.becomeVisible();
+    await flush();
+    assert.equal(env.ipcMessages.length, 2);
+    stop();
+  });
+});
+
+test("a_notification_without_a_kind_falls_back_to_the_browser_even_inside_the_app", async () => {
+  await withPage({ ipc: true, toast: true, hidden: true }, async (env) => {
+    globalThis.Notification.permission = "granted";
+    notifications.show("Plain title", { body: "plain body", tag: "t" });
+    notifications.show("Odd title", { kind: "other", conversationKey: "chat:a" });
+    assert.deepEqual(env.browserToasts.map((t) => t.title), ["Plain title", "Odd title"]);
+    assert.deepEqual(env.browserToasts[0].opts, { body: "plain body", tag: "t" });
+    assert.deepEqual(env.ipcMessages, []);
+    // With a kind it still goes to the app only.
+    notifications.show("Reply ready", { kind: "completed", conversationKey: "chat:a", body: "text" });
+    assert.equal(env.browserToasts.length, 2);
+    assert.deepEqual(env.ipcMessages.map((m) => m.kind), ["completed"]);
+  });
+});

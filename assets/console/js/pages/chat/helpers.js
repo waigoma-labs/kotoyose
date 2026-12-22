@@ -110,3 +110,13 @@ export function runTargetLabel(target, catalog) {
   const label = model ? modelLabel(model) : target.model_ref;
   return target.combo ? `${target.combo} → ${label}` : label;
 }
+
+/** The newest interaction id among history turns, or null when there is none. */
+export function newestInteractionId(turns) {
+  let newest = 0;
+  for (const turn of Array.isArray(turns) ? turns : []) {
+    const id = Number(turn?.id);
+    if (Number.isSafeInteger(id) && id > newest) newest = id;
+  }
+  return newest || null;
+}

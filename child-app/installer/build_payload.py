@@ -7,10 +7,19 @@ import tomllib
 def main(stage: Path, *, linux: bool = False) -> None:
     root = Path(__file__).resolve().parents[2]
     version = tomllib.loads((root / "Cargo.toml").read_text())["workspace"]["package"]["version"]
-    names = ["kotoyose-child-app"] if linux else ["kotoyose-child-app.exe", "kotoyose-child-background.exe"]
+    names = ["kotoyose-child-app"] if linux else [
+        "kotoyose-child-app.exe", "kotoyose-child-background.exe",
+        # Optional component (Desktop app). The installer extracts them only when it is selected.
+        "kotoyose-desktop.exe", "WebView2Loader.dll",
+    ]
     for name in names:
         if not (stage / "bin" / name).is_file():
             raise SystemExit(f"Missing native binary: {name}")
+    if not linux:
+        # Setup extracts these outside bin\: the close helper, and the license text WebView2Loader.dll needs.
+        for name in ["stop-child.exe", "licenses/WebView2-SDK-LICENSE.txt"]:
+            if not (stage / name).is_file():
+                raise SystemExit(f"Missing installer file: {name}")
     print(f"Native child payload validated: {version}")
 
 

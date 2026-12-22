@@ -2,6 +2,7 @@
 // Pure DOM-free module: delegates frame reduction to ./turn-reducer.js and SSE transport to ./turn-transport.js.
 
 import { api } from "../../core/api.js";
+import { seenTracker } from "../../core/seen.js";
 import { derivePromptTitle } from "./helpers.js";
 import { notifications } from "./notifications.js";
 import {
@@ -28,6 +29,10 @@ const entries = new Map();
 const conversationListeners = new Map();
 const statusListeners = new Set();
 const completedTurnListeners = new Set();
+const openConversationListeners = new Set();
+// Newest interaction id of each conversation's loaded history, kept to tell the Host when the window comes back into view.
+const historyTips = new Map();
+const MAX_HISTORY_TIPS = 100;
 let openConversationKey = null;
 const publishedStatuses = new Map();
 let unwatchVisibility = null;
@@ -55,17 +60,30 @@ function isOpenAndVisible(conversationKey) {
   return Boolean(conversationKey && openConversationKey === conversationKey && !notifications.isHidden());
 }
 
+/**
+ * Marks the turn read here (this tab) and tells the Host how far the conversation has been read. A record that was
+ * only seeded from the turn list (`_unstreamed`) is not on screen until the history is read again, so the Host is
+ * told when that reload reports its history (`noteHistory`), not here.
+ */
+function markRecordRead(record) {
+  if (!record) return;
+  if (record.turnId) notifications.markTurnRead(record.turnId);
+  if (!record._unstreamed) void seenTracker.mark(record.conversationKey, record.interactionId);
+}
+
 function notificationSubject(record, fallback) {
   const prompt = (record.prompt || "").trim().slice(0, 80);
   const title = record.title && record.title !== record.conversationKey ? record.title : null;
   return title || prompt || fallback;
 }
 
-function maybeNotifyBackground(record, title, body, tag) {
+function maybeNotifyBackground(record, kind, title, body, tag) {
   if (isOpenAndVisible(record.conversationKey)) return;
   notifications.show(title, {
     body,
     tag,
+    kind,
+    conversationKey: record.conversationKey,
     onClick: () => notifications.navigateToChat(record.conversationKey),
   });
 }
@@ -140,6 +158,7 @@ function executeEffects(entry, effects) {
     } else if (effect.type === "notify_approval") {
       maybeNotifyBackground(
         record,
+        effect.question ? "question" : "approval",
         effect.question ? `Question from ${record.resolvedModel || record.model || "the agent"}` : "Approval required",
         effect.question
           ? notificationSubject(record, "The agent has a question")
@@ -149,9 +168,10 @@ function executeEffects(entry, effects) {
     } else if (effect.type === "notify_failed") {
       const visible = isOpenAndVisible(record.conversationKey);
       entry.unread = !visible;
-      if (visible && record.turnId) notifications.markTurnRead(record.turnId);
+      if (visible) markRecordRead(record);
       maybeNotifyBackground(
         record,
+        "failed",
         "Turn failed",
         effect.message,
         `failed:${record.turnId || record.conversationKey}`,
@@ -189,10 +209,10 @@ function startStream(entry, openInitial) {
       const visible = isOpenAndVisible(key);
       applyRecordCompleted(entry, visible ? TURN_STATUS.COMPLETED : TURN_STATUS.DONE_UNREAD);
       if (visible) {
-        if (entry.record.turnId) notifications.markTurnRead(entry.record.turnId);
+        markRecordRead(entry.record);
       } else {
         const preview = (entry.record.text || "").trim().slice(0, 140) || notificationSubject(entry.record, "Response ready");
-        maybeNotifyBackground(entry.record, "Reply ready", preview, `done:${entry.record.turnId || key}`);
+        maybeNotifyBackground(entry.record, "completed", "Reply ready", preview, `done:${entry.record.turnId || key}`);
       }
       emitAll(key);
     },
@@ -203,8 +223,8 @@ function startStream(entry, openInitial) {
       const message = err?.message || String(err);
       const visible = isOpenAndVisible(key);
       applyRecordFailed(entry, message, { markUnread: !visible });
-      if (visible && entry.record.turnId) notifications.markTurnRead(entry.record.turnId);
-      maybeNotifyBackground(entry.record, "Turn failed", message, `failed:${entry.record.turnId || key}`);
+      if (visible) markRecordRead(entry.record);
+      maybeNotifyBackground(entry.record, "failed", "Turn failed", message, `failed:${entry.record.turnId || key}`);
       emitAll(key);
     },
   }).finally(() => {
@@ -479,6 +499,8 @@ export const turnStore = {
   },
 
   markRead(conversationKey) {
+    // Only called while the conversation is open and in view: what its loaded history shows is read.
+    void seenTracker.mark(conversationKey, historyTips.get(conversationKey));
     const entry = entries.get(conversationKey);
     if (!entry) return;
     let changed = false;
@@ -491,7 +513,7 @@ export const turnStore = {
       changed = true;
     }
     if (!isLiveTurnStatus(entry.record.status) && entry.record.turnId) {
-      notifications.markTurnRead(entry.record.turnId);
+      markRecordRead(entry.record);
     }
     if (changed) emitAll(conversationKey);
   },
@@ -506,7 +528,47 @@ export const turnStore = {
     return () => { completedTurnListeners.delete(listener); };
   },
 
+  /** The conversation that is open and in view right now, else null (the condition for "read here"). */
+  visibleConversation() {
+    return isOpenAndVisible(openConversationKey) ? openConversationKey : null;
+  },
+
+  /**
+   * The newest interaction of `conversationKey` the page has actually shown: its loaded history, or the live turn it
+   * draws. Null when the page has shown nothing of it yet (the history is still loading, or failed to load).
+   */
+  shownPosition(conversationKey) {
+    const record = entries.get(conversationKey)?.record;
+    const live = record && !record._unstreamed ? Number(record.interactionId) || 0 : 0;
+    return Math.max(Number(historyTips.get(conversationKey)) || 0, live) || null;
+  },
+
+  /** Asks the open conversation's page to read its history again (a finished turn it does not show yet). */
+  requestReload(conversationKey) {
+    for (const listener of [...completedTurnListeners]) listener(conversationKey, null);
+  },
+
+  /** `listener()` runs when the open conversation changes (or closes). Returns the function that removes it. */
+  onOpenConversation(listener) {
+    openConversationListeners.add(listener);
+    return () => { openConversationListeners.delete(listener); };
+  },
+
+  /**
+   * The page loaded `conversationKey`'s history, whose newest turn is `interactionId`. In view, that makes the
+   * conversation read up to it on the Host; out of view it is remembered for when the window comes back.
+   */
+  noteHistory(conversationKey, interactionId) {
+    if (!conversationKey || !(Number(interactionId) > 0)) return;
+    historyTips.delete(conversationKey);
+    historyTips.set(conversationKey, interactionId);
+    while (historyTips.size > MAX_HISTORY_TIPS) historyTips.delete(historyTips.keys().next().value);
+    if (isOpenAndVisible(conversationKey)) void seenTracker.mark(conversationKey, interactionId);
+  },
+
   setOpenConversation(conversationKey) {
+    // Opening a conversation shows nothing of it until its history is loaded: forget what an earlier visit saw.
+    if (conversationKey && conversationKey !== openConversationKey) historyTips.delete(conversationKey);
     openConversationKey = conversationKey || null;
     if (unwatchVisibility) {
       unwatchVisibility();
@@ -522,6 +584,7 @@ export const turnStore = {
         this.markRead(openConversationKey);
       }
     }
+    for (const listener of [...openConversationListeners]) listener();
   },
 
   async decideApproval(conversationKey, requestId, decision, answers) {
@@ -574,6 +637,8 @@ export const turnStore = {
     conversationListeners.clear();
     statusListeners.clear();
     completedTurnListeners.clear();
+    openConversationListeners.clear();
+    historyTips.clear();
     openConversationKey = null;
     publishedStatuses.clear();
     completionSeq = 0;
@@ -582,5 +647,6 @@ export const turnStore = {
       unwatchVisibility = null;
     }
     notifications._resetForTest();
+    seenTracker._resetForTest();
   },
 };

@@ -57,7 +57,11 @@ impl SessionRepository {
                 .bind(key)
                 .execute(&mut *tx)
                 .await?;
-            for table in ["session_queued_messages", "session_queue_state"] {
+            for table in [
+                "session_queued_messages",
+                "session_queue_state",
+                "session_reads",
+            ] {
                 sqlx::query(&format!(
                     "DELETE FROM kotoyose.{table} WHERE conversation_key=$1"
                 ))
@@ -91,6 +95,9 @@ impl SessionRepository {
         memory.queue.remove(key);
         memory.delete_commands_of(key);
         memory.delete_decisions_of(key);
+        memory
+            .reads
+            .retain(|(_, conversation), _| conversation != key);
         let mut handoffs = Vec::new();
         memory.handoffs.retain(|(conversation, _), record| {
             if conversation == key {
@@ -133,5 +140,23 @@ mod tests {
         );
         sessions.delete_session("gone").await.unwrap();
         assert!(sessions.memory.lock().unwrap().cwd_changed_at.is_empty());
+    }
+
+    /// メモリ版の既読の位置は、会話の削除で消え、ほかの会話の分は残る。
+    #[tokio::test]
+    async fn deleting_a_session_drops_its_memory_read_positions() {
+        let sessions = SessionRepository::new(StoragePool::memory());
+        {
+            let mut memory = sessions.memory.lock().unwrap();
+            for (owner, key) in [("admin", "gone"), ("other", "gone"), ("admin", "kept")] {
+                memory.reads.insert((owner.into(), key.into()), 5);
+            }
+        }
+        sessions.delete_session("gone").await.unwrap();
+        let memory = sessions.memory.lock().unwrap();
+        assert_eq!(
+            memory.reads.keys().cloned().collect::<Vec<_>>(),
+            vec![("admin".to_owned(), "kept".to_owned())]
+        );
     }
 }
