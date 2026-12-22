@@ -78,7 +78,6 @@
 /* One line per conversation: title, then the short age (and a dot while something is happening). */
 [data-chat-focus] .chat-sidebar-list { padding-bottom: 8px; }
 [data-chat-focus] .chat-session-item {
-  position: static;
   box-sizing: border-box;
   height: 36px;
   min-height: 36px;
@@ -97,14 +96,9 @@
 [data-chat-focus] .chat-session-head { gap: 8px; }
 [data-chat-focus] .chat-session-title { order: 1; font-size: 14px; font-weight: 400; color: var(--fx-2); }
 [data-chat-focus] .chat-session-source { order: 2; border: 0; padding: 0; color: var(--fx-3); font-size: 11px; }
-[data-chat-focus] .chat-session-agents { order: 2; border: 0; background: none; padding: 0; color: var(--fx-3); }
-[data-chat-focus] .chat-session-head > .dot { order: 3; width: 6px; height: 6px; border-radius: 3px; border: 0; background: var(--text-3); }
-[data-chat-focus] .chat-session-head > .dot.positive,
-[data-chat-focus] .chat-session-head > .dot.ring-positive { background: var(--positive); }
-[data-chat-focus] .chat-session-head > .dot.warning,
-[data-chat-focus] .chat-session-head > .dot.ring-warning { background: var(--warning); }
-[data-chat-focus] .chat-session-head > .dot.negative { background: var(--negative); }
-[data-chat-focus] .chat-session-status { display: none; }
+/* The indent here is the row's left margin: the mark stays in it, so the hover and selection shapes do not change. */
+[data-chat-focus] .chat-project-sessions > .chat-session-item .chat-session-mark { left: -16px; width: 16px; gap: 1px; }
+[data-chat-focus] .chat-session-mark .dot { width: 6px; height: 6px; }
 [data-chat-focus] .chat-session-age {
   order: 4;
   flex: none;

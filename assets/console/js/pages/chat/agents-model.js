@@ -1,4 +1,4 @@
-// 右パネル (Agents) と同期判定で使う純粋な表示モデル (DOM 非依存)。
+// 右パネル (Agents と Commands) と同期判定で使う純粋な表示モデル (DOM 非依存)。
 
 const TOOL_STATUS_LABELS = Object.freeze({
   in_progress: "running",
@@ -81,7 +81,7 @@ function hasId(setOrArray, id) {
   return false;
 }
 
-/** 未配送の子エージェント一覧をパネル表示用の行データに整形する。 */
+/** 未配送の子エージェント一覧を、始めた時刻の新しい順のパネル表示用の行データに整形する。 */
 export function agentRows(payload, now = Date.now()) {
   const agents = Array.isArray(payload?.agents) ? payload.agents : [];
   const rows = [];
@@ -104,7 +104,7 @@ export function agentRows(payload, now = Date.now()) {
       errorText: typeof row.error === "string" && row.error ? row.error : null,
     });
   }
-  return rows;
+  return newestFirst(rows);
 }
 
 /** 終わったコマンドを、パネルに残す件数 (新しいものから)。 */
@@ -176,14 +176,6 @@ function newestFirst(rows) {
     .map((row, index) => ({ row, index }))
     .sort((a, b) => (b.row.startedMs ?? -Infinity) - (a.row.startedMs ?? -Infinity) || a.index - b.index)
     .map(({ row }) => row);
-}
-
-/** 委譲の子とコマンドを 1 本の並びにする (パネル全体で、始めた時刻の新しい順)。`kind` は `agent` か `command`。 */
-export function panelRows(agentsPayload, commandsPayload, now = Date.now()) {
-  return newestFirst([
-    ...agentRows(agentsPayload, now).map((row) => ({ kind: "agent", ...row })),
-    ...commandRows(commandsPayload, now).map((row) => ({ kind: "command", ...row })),
-  ]);
 }
 
 /** ヘッダーボタンやサイドバーに出す実行中人数と強調トーンを返す。 */

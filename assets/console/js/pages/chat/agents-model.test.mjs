@@ -3,7 +3,6 @@ import { test } from "node:test";
 import {
   agentRows,
   commandRows,
-  panelRows,
   RECENT_FINISHED_COMMANDS,
   agentsButtonLabel,
   summaryFromPayload,
@@ -131,12 +130,12 @@ test("agentRows lists only undelivered agents for the panel", () => {
     ],
   }, now);
 
-  assert.deepEqual(rows.map((r) => r.taskId), ["t-undelivered-done", "t-failed"]);
-  assert.equal(rows[0].state, "completed");
-  assert.equal(rows[0].elapsed, "3m");
-  assert.equal(rows[0].canStop, false);
-  assert.equal(rows[1].state, "failed");
-  assert.equal(rows[1].errorText, "Process exited with status 1");
+  assert.deepEqual(rows.map((r) => r.taskId), ["t-failed", "t-undelivered-done"]);
+  assert.equal(rows[1].state, "completed");
+  assert.equal(rows[1].elapsed, "3m");
+  assert.equal(rows[1].canStop, false);
+  assert.equal(rows[0].state, "failed");
+  assert.equal(rows[0].errorText, "Process exited with status 1");
 });
 
 test("wakeAction picks sync for a live unknown wake and reload for a finished one", () => {
@@ -258,21 +257,12 @@ test("commandRows names a command by its label, else by the start of its text, e
   assert.deepEqual([byId.a.state, byId.a.elapsed, byId.a.canStop, byId.a.command], ["running", "12m", true, "cargo test"]);
 });
 
-test("panelRows puts agents and commands in one list, the one started last first", () => {
-  const now = Date.parse("2026-12-21T12:30:00Z");
+test("agentRows puts the child started last first", () => {
   const agent = (task_id, started_at) => ({ task_id, label: task_id, status: "running", started_at, approvals: [], delivered: false });
-  const rows = panelRows(
-    { agents: [agent("old-agent", "2026-12-21T12:00:00Z"), agent("new-agent", "2026-12-21T12:20:00Z")] },
-    { commands: [
-      command({ command_id: "mid-cmd", label: "mid", started_at: "2026-12-21T12:10:00Z" }),
-      command({ command_id: "last-cmd", label: "last", started_at: "2026-12-21T12:25:00Z" }),
-      command({ command_id: "no-time", label: "none", started_at: null }),
-    ] },
-    now,
-  );
-  assert.deepEqual(rows.map((row) => [row.kind, row.label]), [
-    ["command", "last"], ["agent", "new-agent"], ["command", "mid"], ["agent", "old-agent"], ["command", "none"],
-  ]);
+  const rows = agentRows({ agents: [
+    agent("old", "2026-12-21T12:00:00Z"), agent("no-time", null), agent("new", "2026-12-21T12:20:00Z"),
+  ] }, Date.parse("2026-12-21T12:30:00Z"));
+  assert.deepEqual(rows.map((row) => row.label), ["new", "old", "no-time"]);
 });
 
 test("commandRows maps how a command ended to the state and a small detail line", () => {

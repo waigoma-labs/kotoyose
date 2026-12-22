@@ -463,11 +463,11 @@
 .chat-agent-row.is-failed {
   border-color: color-mix(in srgb, var(--negative) 45%, transparent);
 }
+/* One line: a long name wraps inside its own box, so the time and Stop never drop to a second row. */
 .chat-agent-head {
   display: flex;
   align-items: center;
   gap: 6px;
-  flex-wrap: wrap;
   min-width: 0;
 }
 .chat-agent-name {
@@ -480,21 +480,27 @@
   min-width: 0;
   overflow-wrap: anywhere;
 }
+.chat-agent-name > :not(.dot) { min-width: 0; }
+/* The name of a child is the link to its conversation: it looks like a name until it is pointed at or focused. */
+.chat-agent-link { color: inherit; text-decoration: none; }
+.chat-agent-link:hover, .chat-agent-link:focus-visible { color: inherit; text-decoration: underline; }
 .chat-agent-elapsed {
   flex: none;
 }
 .chat-agent-actions {
+  flex: none;
   margin-left: auto;
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  flex-wrap: wrap;
 }
-.chat-agent-open,
 .chat-agent-stop {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
   height: 24px;
-  padding: 0 8px;
-  font-size: 11.5px;
+  padding: 0;
 }
 .chat-agent-tool {
   overflow-wrap: anywhere;

@@ -286,7 +286,7 @@ await check("Chat: detached turn survives navigation, Stop shows Stopped, Delete
     assert.match(await secondBubble.textContent() || "", /Stopped/, "stopped turn displays Stopped");
     assert.equal(await secondBubble.locator(".error").count(), 0, "stopped turn does not render an error");
     assert.equal(
-      await page.locator("a.chat-session-item[aria-current='true'] .chat-session-status.is-negative").count(),
+      await page.locator("a.chat-session-item[aria-current='true'] .chat-session-mark .dot.negative").count(),
       0,
       "stopped turn does not mark the sidebar item as Failed",
     );

@@ -618,6 +618,20 @@ richTest("a session row is one line: title and short age, with the model and ful
   cleanup();
 });
 
+richTest("in Focus a row's state is the same mark before the title as in Console", async () => {
+  api.sessions = async () => ({ items: [rowSessions[0], { ...rowSessions[1], live_status: "failed" }], total: 2 });
+  const cleanup = await renderChat(main, { config, rest: [KEY] });
+  await flush();
+  assert.notEqual(html.getAttribute("data-chat-focus"), null);
+  const row = main.all("a").find((a) => a.className.includes("chat-session-item") && a.textContent.includes("Trip"));
+  const head = row.all("div").find((d) => d.className === "chat-session-head");
+  assert.equal(head.children[0].className, "chat-session-mark");
+  assert.equal(head.children[0].getAttribute("title"), "Failed");
+  assert.equal(row.all("span").filter((span) => span.className.startsWith("dot")).length, 1, "one mark, not a second dot at the end");
+  assert.equal(row.all("span").find((span) => span.className === "sr-only").textContent, " (Failed)");
+  cleanup();
+});
+
 richTest("the footer says Show more in both views, with the range in its tooltip", async () => {
   api.sessions = async (limit, offset) => ({ items: rowSessions.slice(offset, offset + limit), total: 90 });
   const cleanup = await renderChat(main, { config, rest: [KEY] });

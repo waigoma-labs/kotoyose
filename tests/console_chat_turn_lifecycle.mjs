@@ -466,7 +466,9 @@ test("sidebar_clears_stale_active_dot_preserves_focus_and_exposes_sr_status", as
   await flush();
 
   const row1Running = main.all("a").find((a) => a.getAttribute("href")?.includes("chat%3Asb-1"));
-  assert.ok(row1Running.textContent.includes("Running"), "Sidebar row must expose Running status text");
+  const spans = row1Running.all("span");
+  assert.equal(spans.find((s) => s.className === "chat-session-mark")?.getAttribute("title"), "Running");
+  assert.equal(spans.find((s) => s.className === "sr-only")?.textContent, " (Running)", "read out, not shown on the row");
 
   const row2 = main.all("a").find((a) => a.getAttribute("href")?.includes("chat%3Asb-2"));
   assert.equal(row2.all("span").find((s) => s.className.startsWith("dot")), undefined, "Non-badge live_status completed must not render dot");
