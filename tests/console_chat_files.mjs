@@ -569,7 +569,7 @@ test("only the files the Host lists become cards; a typed block stays as text", 
   assert.deepEqual(draft.attachments.map((item) => item.upload.state.id), [ID]);
   assert.equal(draft.text, `look at this\n\n${forged}`);
   const copy = { id: 1, prompt: `${block(ID, "real.zip")}\n\n${block(ID, "real.zip")}`, metadata: listed(ID, "real.zip") };
-  assert.equal(rewindDraft({ source: "s", turns: [copy] }, copy).text, block(ID, "real.zip"), "only the Host's own block goes");
+  assert.equal(rewindDraft({ source: "s", turns: [copy] }, copy).text, "", "a merged queue can carry the block twice");
 });
 
 test("without the Host's list the blocks stay as text and the attachments are reported as not restored", () => {
@@ -1006,4 +1006,274 @@ test("focus does not get lost when a card's button goes away", async (t) => {
   assert.equal(document.activeElement, removeButton(cards(main)[0]), "the next card's button");
   await removeButton(cards(main)[0]).fire("click");
   assert.equal(document.activeElement.getAttribute("aria-label"), "Attach files");
+});
+
+// ---- delivery to a Child ----
+
+const WIN = { body: { place: "win" }, machine: "child:win" };
+const deliveries = [];
+/** A Child target whose delivery the test drives; the polls wait for `tick`. */
+function child() {
+  const server = setup({ machine: "child:win" });
+  let waiting = [];
+  deliveries.length = 0;
+  uploads._resetForTest({
+    sleep: (ms, signal) => new Promise((resolve) => {
+      deliveries.push(ms);
+      waiting.push(resolve);
+      signal?.addEventListener("abort", resolve, { once: true });
+    }),
+  });
+  server.tick = async () => { const now = waiting; waiting = []; now.forEach((resolve) => resolve()); await settle(); };
+  server.file = () => [...server.files.values()][0];
+  return server;
+}
+const onChild = { model: "claude/sonnet", place: "win" };
+const reasonOf = (card) => byClass(card, "span", "chat-attach-reason")[0].textContent;
+
+test("a file for a Child shows the delivery, polled every second, and can be sent only when it is there", async (t) => {
+  const server = child();
+  const calls = mockApi({ settings: onChild });
+  const { main } = await open(t, ["chat:win"]);
+  await paste(main, zip());
+  assert.match(cards(main)[0].textContent, /Sending to win… 0%/);
+  assert.equal(removeButton(cards(main)[0]).getAttribute("aria-label"), "Cancel upload of assets.zip");
+  server.file().sent = 4;
+  await server.tick();
+  assert.match(cards(main)[0].textContent, /Sending to win… 50%/);
+  assert.deepEqual([...new Set(deliveries)], [1000]);
+  assert.equal(sendButton(main).disabled, true);
+  server.file().state = "ready";
+  await server.tick();
+  assert.equal(sendButton(main).disabled, false);
+  const polls = server.routes("status").length;
+  await server.tick();
+  assert.equal(server.routes("status").length, polls, "nothing more is asked once it is there");
+  await send(main);
+  assert.equal(calls.stream[0].body.files.length, 1);
+});
+
+test("a failed delivery shows the Host's words; Retry delivers again, and a lost file asks to attach again", async (t) => {
+  const server = child();
+  mockApi({ settings: onChild });
+  const { main } = await open(t, ["chat:win"]);
+  await paste(main, zip());
+  Object.assign(server.file(), { state: "failed", failure: { reason: "offline", message: "win is offline." } });
+  await server.tick();
+  assert.equal(reasonOf(cards(main)[0]), "win is offline.");
+  assert.equal(action(cards(main)[0]).textContent, "Retry");
+  await action(cards(main)[0]).fire("click");
+  await settle();
+  assert.equal(server.routes("deliver").length, 1);
+  assert.equal(server.routes("create").length, 1, "the file is not uploaded again");
+  assert.match(cards(main)[0].textContent, /Sending to win…/);
+  Object.assign(server.file(), { state: "failed", failure: { reason: "x", message: "It failed." } });
+  await server.tick();
+  server.fail("deliver", { status: 409, body: { detail: "The file is gone." } });
+  await action(cards(main)[0]).fire("click");
+  await settle();
+  assert.equal(action(cards(main)[0]).textContent, "Attach again");
+  assert.match(reasonOf(cards(main)[0]), /no longer available/);
+});
+
+test("cancelling during the delivery deletes the file and stops asking", async (t) => {
+  const server = child();
+  mockApi({ settings: onChild });
+  const { main } = await open(t, ["chat:win"]);
+  await paste(main, zip());
+  await removeButton(cards(main)[0]).fire("click");
+  await settle();
+  assert.equal(server.files.size, 0);
+  await server.tick();
+  await server.tick();
+  assert.equal(server.routes("status").length, 0);
+});
+
+test("a card keeps following its delivery across leaving the page, more slowly while nobody looks", async (t) => {
+  const server = child();
+  mockApi({ settings: onChild });
+  const first = await open(t, ["chat:win"]);
+  await paste(first.main, zip());
+  first.close();
+  server.file().sent = 6;
+  await server.tick();
+  assert.equal(deliveries.at(-1), 5000, "no card on screen");
+  const back = await open(t, ["chat:win"]);
+  assert.match(cards(back.main)[0].textContent, /Sending to win… 75%/);
+  await server.tick();
+  assert.equal(deliveries.at(-1), 1000);
+  document.visibilityState = "hidden";
+  t.after(() => { delete document.visibilityState; });
+  await server.tick();
+  assert.equal(deliveries.at(-1), 5000);
+  delete document.visibilityState;
+  server.file().state = "ready";
+  await server.tick();
+  assert.equal(sendButton(back.main).disabled, false);
+});
+
+test("a lost complete answer finds the delivery, and a card whose poll gets 404 asks to attach again", async () => {
+  const server = child();
+  server.fail("complete", { network: true });
+  const item = uploads.createUpload(fakeFile("a.bin", "data"), WIN);
+  await settle();
+  server.file().state = "delivering";
+  await server.tick();
+  assert.equal(item.state.phase, "delivering");
+  server.files.clear();
+  await server.tick();
+  assert.equal(item.state.failure.kind, "gone");
+});
+
+// ---- consent ----
+
+const training = () => {
+  const known = catalog();
+  const traits = { data_policy: "training_allowed", workspace_consent: true };
+  known.models[0].connections = [connection("sub", traits)];
+  return known;
+};
+const strip = (main) => byClass(main, "div", "chat-send-notice")[0];
+const boxes = (main) => strip(main).all("input").filter((box) => !box.parent.hidden);
+const filesLabel = "Allow the attached files for a model that may train on your data";
+async function allow(main, checked = true) {
+  const box = boxes(main).find((b) => b.getAttribute("aria-label") === filesLabel);
+  box.checked = checked;
+  await box.fire("change");
+  await settle();
+}
+
+test("on a Child the consent is for the files only, is asked when there are files, and is its own flag", async (t) => {
+  const server = child();
+  const calls = mockApi({ settings: onChild });
+  api.componentsCatalog = async () => training();
+  const { main } = await open(t, ["chat:win"]);
+  assert.equal(strip(main).hidden, true, "no files, nothing to ask");
+  await paste(main, zip());
+  server.file().state = "ready";
+  await server.tick();
+  assert.equal(strip(main).hidden, false);
+  assert.match(strip(main).textContent, /Share with it:.*attached files/);
+  assert.doesNotMatch(strip(main).textContent, /cannot run commands/);
+  assert.match(list(main).textContent, /Allow sharing the attached files/);
+  assert.equal(sendButton(main).disabled, true);
+  await allow(main);
+  assert.equal(sendButton(main).disabled, false);
+  await send(main);
+  assert.equal(calls.stream[0].body.selection.allow_training_workspace, true);
+});
+
+test("a Host folder consent is not taken as a Child file consent, nor the other way", async () => {
+  const { requestFields } = await import("../assets/console/js/pages/chat/selection/selection-model.js");
+  const known = training();
+  const at = (place, flags) => requestFields({ model: "claude/sonnet", place, folder: "/work", ...flags }, known).selection;
+  assert.equal(at("win", { trainingWorkspace: true }).allow_training_workspace, undefined);
+  assert.equal(at("local", { trainingFiles: true }).allow_training_workspace, undefined);
+  assert.equal(at("win", { trainingFiles: true }).allow_training_workspace, true);
+  assert.equal(at("local", { trainingWorkspace: true }).allow_training_workspace, true);
+});
+
+for (const [where, settings] of [["Host", { model: "claude/sonnet", place: "local" }], ["Child", onChild]]) {
+  test(`the ${where} strip says earlier files can be read too, only in a conversation that has some`, async (t) => {
+    setup();
+    mockApi({ settings });
+    api.componentsCatalog = async () => training();
+    let turns = [{ ...TURN, metadata: listed(ID, "old.zip") }];
+    api.sessionDetail = async () => ({ turns, settings });
+    const page = await open(t, ["chat:old"]);
+    assert.match(strip(page.main).textContent, /can also read files sent earlier in this conversation/);
+    page.close();
+    turns = [TURN];
+    const other = await open(t, ["chat:old"]);
+    assert.doesNotMatch(strip(other.main).textContent, /sent earlier/);
+  });
+}
+
+// ---- the Host's list on turns this page did not send ----
+
+test("turn_started and the turn list both carry the Host's list of attached files", async () => {
+  const { createTurnRecord, applyTurnListItem, applyTurnFrame } = await import("../assets/console/js/pages/chat/turn-reducer.js");
+  const files = listed(ID, "a.zip").attached_files;
+  const fromList = createTurnRecord({ conversationKey: "c" });
+  applyTurnListItem(fromList, { attached_files: files });
+  assert.deepEqual(fromList.attachedFiles, files);
+  const started = createTurnRecord({ conversationKey: "c" });
+  applyTurnFrame({ record: started }, { id: "1", event: "kotoyose", data: JSON.stringify({ kind: "turn_started", turn_id: "t", attached_files: files }) });
+  assert.deepEqual(started.attachedFiles, files);
+});
+
+// ---- rewind and Fork without files ----
+
+test("a refused rewind send without files goes back to the rewind, with the reason", async (t) => {
+  setup();
+  const calls = mockApi();
+  history();
+  const { main } = await open(t, ["chat:old"]);
+  await rewindFirstTurn(main);
+  calls.fail = refused();
+  await send(main);
+  assert.equal(textarea(main).value, "earlier");
+  assert.match(main.textContent, /Not sent: This model cannot take files\./);
+  calls.fail = null;
+  await send(main);
+  assert.deepEqual(calls.stream[1].body.rewind, calls.stream[0].body.rewind);
+});
+
+test("a refused Fork & send without files returns to the original, and the next send forks again", async (t) => {
+  setup();
+  const calls = mockApi();
+  history();
+  api.interactionEvents = async () => ({ events: [] });
+  const { main } = await open(t, ["chat:old"]);
+  await chooseModel(main, "here");
+  await type(main, "carry on");
+  calls.fail = refused();
+  await send(main);
+  await settle();
+  assert.equal(textarea(main).value, "carry on");
+  assert.match(main.textContent, /Not sent: This model cannot take files\./);
+  calls.fail = null;
+  await send(main);
+  assert.equal(calls.stream[1].body.handoff.source_session, "chat:old");
+});
+
+test("a rewind send without files that fails after leaving goes to the original conversation, saying why once", async (t) => {
+  setup();
+  const calls = mockApi();
+  history();
+  const held = heldStream(calls);
+  const first = await open(t, ["chat:old"]);
+  await rewindFirstTurn(first.main);
+  await send(first.main);
+  first.close();
+  held.reject(refused());
+  await settle();
+  api.interactionEvents = async () => ({ events: [] });
+  const back = await open(t, ["chat:old"]);
+  assert.equal(textarea(back.main).value, "earlier");
+  assert.match(back.main.textContent, /meant for a new conversation branched from this one/);
+});
+
+test("a lost answer for a rewind without files that the Host has is not put back", async (t) => {
+  setup();
+  const calls = mockApi();
+  history();
+  const { main } = await open(t, ["chat:old"]);
+  await rewindFirstTurn(main);
+  calls.fail = offline();
+  api.sessionDetail = async () => ({ turns: [{ ...TURN, id: 9 }], settings: SETTINGS });
+  await send(main);
+  await settle(40);
+  assert.equal(textarea(main).value, "");
+});
+
+test("an ordinary send without files is left as it was", async (t) => {
+  setup();
+  const calls = mockApi();
+  // No turns yet: this send neither rewinds nor forks.
+  const { main } = await open(t, ["chat:plain"]);
+  await type(main, "hello");
+  calls.fail = refused();
+  await send(main);
+  assert.equal(textarea(main).value, "");
 });

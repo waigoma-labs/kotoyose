@@ -206,6 +206,7 @@ export const api = {
   createFile: (body) => request("POST", "/admin/files", body),
   putFileContent: (id, offset, bytes, { signal } = {}) =>
     request("PUT", `/admin/files/${enc(id)}/content?offset=${Number(offset)}`, undefined, { binary: bytes, signal }),
+  deliverFile: (id) => request("POST", `/admin/files/${enc(id)}/deliver`),
   completeFile: (id) => request("POST", `/admin/files/${enc(id)}/complete`),
   fileStatus: (id) => request("GET", `/admin/files/${enc(id)}`),
   /** Only for a file no message has taken: one that was sent goes with its conversation. */

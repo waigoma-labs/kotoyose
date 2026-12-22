@@ -40,9 +40,9 @@ export function uploadState({ size, machine = null }) {
  * - `started` {id, machine}: 受け取り先ができた
  * - `progress` {sent}: 受け取られた量
  * - `waiting`: 空きや接続を待っている (進めば解ける)
- * - `delivering` {sent}: 別の機械への置き直し
+ * - `delivering` {sent}: Child への転送
  * - `ready`
- * - `failed` {kind, message}: `kind` は `retry` (続きから) か `gone` (最初からやり直す)
+ * - `failed` {kind, message}: `kind` は `retry` (続きから)、`deliver` (Child への転送だけやり直す)、`gone` (最初から)
  * - `restart`: Retry (`fresh` なら最初から)
  */
 export function uploadEvent(state, event) {
@@ -54,7 +54,7 @@ export function uploadEvent(state, event) {
     case "waiting":
       return state.waiting ? state : { ...state, waiting: true };
     case "delivering":
-      return { ...state, phase: PHASE.delivering, sent: clamp(event.sent ?? 0, state.size), waiting: false };
+      return { ...state, phase: PHASE.delivering, sent: clamp(event.sent ?? 0, state.size), waiting: false, failure: null };
     case "ready":
       return { ...state, phase: PHASE.ready, sent: state.size, waiting: false, failure: null };
     case "failed":
@@ -125,26 +125,34 @@ export function uploadTarget(selection, catalog) {
 export const REFUSAL = Object.freeze({
   noTools: "This model cannot read files. Choose a model that runs tools.",
   consentNeeded: "This model may use your data for training. Allow folder sharing for this model to send files.",
+  filesConsentNeeded: "This model may use your data for training. Allow sharing the attached files with it to send them.",
   consentUnavailable: "This model may use your data for training, and this connection cannot take your consent. Choose another model to send files.",
   chooseFolder: "Choose a folder to share with this model. Files are sent only with that consent.",
 });
 
 /**
  * 今の接続へファイルを渡せない理由 (渡せる、または画面では分からないときは null。最後の判断は Host)。
- * Host の `files_allowed` の写し。Child の場所の data_policy は Host が判断する。
+ * Host の `files_allowed` の写し (場所が Child でも同じ表)。`consent` は、Host ならフォルダの、Child ならファイルの同意。
  * @param {{ uses_workspace?: boolean, data_policy?: string, workspace_consent?: boolean }|null} traits 動く接続
  * @param {{ onHost: boolean, consent: boolean, hasFolder: boolean }} turn
  */
 export function fileRefusal(traits, { onHost, consent, hasFolder }) {
   if (traits?.uses_workspace === false) return REFUSAL.noTools;
-  if (!onHost) return null;
   if (traits?.data_policy === "unknown") return REFUSAL.consentUnavailable;
   if (traits?.data_policy !== "training_allowed") return null;
   if (traits.workspace_consent !== true) return REFUSAL.consentUnavailable;
+  // Child の同意はファイルだけなので、フォルダは要らない。
+  if (!onHost) return consent ? null : REFUSAL.filesConsentNeeded;
   if (!consent) return REFUSAL.consentNeeded;
   // 同意した Host の turn はフォルダが要る (無いと同意が送られない)。
   return hasFolder ? null : REFUSAL.chooseFolder;
 }
+
+/** この会話で前に送ったファイルがあるときの、同意の帯の注意書き。 */
+export const EARLIER_FILES_NOTE = "With your consent this model can also read files sent earlier in this conversation.";
+
+/** 札の機械の名前 (Child でなければ null)。 */
+export const childName = (machine) => /^child:(.+)$/.exec(machine ?? "")?.[1] ?? null;
 
 /** 同意して渡すときの、同意の帯の注意書き。 */
 export const CONSENT_FILES_NOTE = "With this consent the model cannot run commands, so it cannot unzip or convert the files.";
@@ -175,11 +183,13 @@ export function fileCard(state, { machine, hasSource, refusal = "" }) {
   if (state.phase === PHASE.ready) return { ...card, reason: refusal };
   if (state.phase === PHASE.failed) {
     const { kind, message } = state.failure;
-    const action = !hasSource ? "" : kind === "gone" ? "reattach" : "retry";
+    // 転送のやり直しは Host が持つ実体からなので、手元に File が無くても押せる。
+    const action = kind === "deliver" ? "retry" : !hasSource ? "" : kind === "gone" ? "reattach" : "retry";
     const gone = action ? "" : "Attach again";
     return { ...card, status: kind === "gone" ? gone : "Failed", reason: message, action };
   }
-  const verb = state.phase === PHASE.delivering ? "Sending" : "Uploading";
+  const child = childName(state.machine);
+  const verb = state.phase !== PHASE.delivering ? "Uploading" : child ? `Sending to ${child}…` : "Sending";
   return {
     ...card,
     status: state.waiting ? "Waiting…" : `${verb} ${percent(state)}%`,
