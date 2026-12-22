@@ -8,7 +8,7 @@ use crate::error::{Result, StorageError};
 use crate::nul::reject_nul;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 /// ファイルの状態。`Receiving` → (`Delivering` →) `Ready` / `Failed`。
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -194,14 +194,14 @@ pub(super) async fn unlink_conversation(
 #[derive(Default)]
 pub(super) struct MemoryFiles {
     rows: std::collections::BTreeMap<String, FileRecord>,
-    /// `(会話キー, file_id)`。
-    links: BTreeSet<(String, String)>,
+    /// `(会話キー, file_id)` と、その会話の turn で実際に送ったか。
+    links: BTreeMap<(String, String), bool>,
     inboxes: BTreeSet<String>,
 }
 
 impl MemoryFiles {
     fn is_linked(&self, id: &str) -> bool {
-        self.links.iter().any(|(_, file)| file == id)
+        self.links.keys().any(|(_, file)| file == id)
     }
 
     fn remove_where(&mut self, matches: impl Fn(&Self, &FileRecord) -> bool) -> Vec<FileRecord> {
@@ -211,7 +211,7 @@ impl MemoryFiles {
             .filter(|row| matches(self, row))
             .map(|row| row.id.clone())
             .collect();
-        self.links.retain(|(_, file)| !ids.contains(file));
+        self.links.retain(|(_, file), _| !ids.contains(file));
         ids.iter().filter_map(|id| self.rows.remove(id)).collect()
     }
 }
@@ -226,7 +226,10 @@ impl Memory {
             if let Some(row) = self.files.rows.get_mut(id) {
                 row.last_used_at = now;
             }
-            self.files.links.insert((key.to_owned(), id.clone()));
+            self.files
+                .links
+                .entry((key.to_owned(), id.clone()))
+                .or_default();
         }
         true
     }
@@ -235,13 +238,13 @@ impl Memory {
         let unlinked: Vec<String> = self
             .files
             .links
-            .iter()
+            .keys()
             .filter(|(conversation, _)| conversation == key)
             .map(|(_, file)| file.clone())
             .collect();
         self.files
             .links
-            .retain(|(conversation, _)| conversation != key);
+            .retain(|(conversation, _), _| conversation != key);
         self.files
             .remove_where(|files, row| unlinked.contains(&row.id) && !files.is_linked(&row.id))
     }
@@ -364,7 +367,7 @@ impl SessionRepository {
             .cloned())
     }
 
-    /// 受け取り中の行を `Ready` にする。受け取り中の行が無ければ `false`。
+    /// 受け取り中の行を、Host 宛てなら `Ready`、Child 宛てなら `Delivering` にする。受け取り中の行が無ければ `false`。
     pub async fn complete_file(
         &self,
         id: &str,
@@ -375,13 +378,16 @@ impl SessionRepository {
         reject_nul(path)?;
         if let Some(pool) = self.pool.postgres() {
             let changed = sqlx::query(
-                "UPDATE kotoyose.files SET state='ready', sha256=$2, path=$3, last_used_at=$4
+                "UPDATE kotoyose.files
+                 SET state=CASE WHEN machine=$5 THEN 'ready' ELSE 'delivering' END,
+                     sha256=$2, path=$3, last_used_at=$4
                  WHERE id=$1 AND state='receiving'",
             )
             .bind(id)
             .bind(sha256)
             .bind(path)
             .bind(now)
+            .bind(HOST_MACHINE)
             .execute(pool)
             .await?
             .rows_affected();
@@ -396,7 +402,11 @@ impl SessionRepository {
         else {
             return Ok(false);
         };
-        row.state = FileState::Ready;
+        row.state = if row.machine == HOST_MACHINE {
+            FileState::Ready
+        } else {
+            FileState::Delivering
+        };
         row.sha256 = Some(sha256.to_owned());
         row.path = Some(path.to_owned());
         row.last_used_at = now;
@@ -491,7 +501,8 @@ impl SessionRepository {
         memory
             .files
             .links
-            .insert((conversation_key.to_owned(), id.to_owned()));
+            .entry((conversation_key.to_owned(), id.to_owned()))
+            .or_default();
         Ok(true)
     }
 
@@ -520,7 +531,7 @@ impl SessionRepository {
         }
         let mut memory = self.memory.lock().map_err(|_| StorageError::Lock)?;
         if !memory.has_live_interaction(conversation_key) {
-            memory.files.links.retain(|(conversation, file)| {
+            memory.files.links.retain(|(conversation, file), _| {
                 conversation != conversation_key || !ids.contains(file)
             });
         }
@@ -535,9 +546,10 @@ impl SessionRepository {
             let mut tx = pool.begin().await?;
             lock_files(&mut tx).await?;
             sqlx::query(
-                "INSERT INTO kotoyose.file_links (conversation_key, file_id)
-                 SELECT $2, file_id FROM kotoyose.file_links WHERE conversation_key=$1
-                 ON CONFLICT DO NOTHING",
+                "INSERT INTO kotoyose.file_links (conversation_key, file_id, sent)
+                 SELECT $2, file_id, true FROM kotoyose.file_links
+                 WHERE conversation_key=$1 AND sent
+                 ON CONFLICT (conversation_key, file_id) DO UPDATE SET sent=true",
             )
             .bind(from)
             .bind(to)
@@ -551,8 +563,8 @@ impl SessionRepository {
             .files
             .links
             .iter()
-            .filter(|(conversation, _)| conversation == from)
-            .map(|(_, file)| (to.to_owned(), file.clone()))
+            .filter(|((conversation, _), sent)| conversation == from && **sent)
+            .map(|((_, file), _)| ((to.to_owned(), file.clone()), true))
             .collect();
         memory.files.links.extend(copies);
         Ok(())
@@ -560,14 +572,29 @@ impl SessionRepository {
 
     /// 会話に結び付いたファイルを、新しい順に返す。
     pub async fn conversation_files(&self, conversation_key: &str) -> Result<Vec<FileRecord>> {
+        self.linked_files(conversation_key, false).await
+    }
+
+    /// `conversation_files` のうち、その会話の turn で実際に送ったもの。agent に見せてよいのはこれだけ。
+    pub async fn sent_files(&self, conversation_key: &str) -> Result<Vec<FileRecord>> {
+        self.linked_files(conversation_key, true).await
+    }
+
+    async fn linked_files(
+        &self,
+        conversation_key: &str,
+        sent_only: bool,
+    ) -> Result<Vec<FileRecord>> {
         reject_nul(conversation_key)?;
         if let Some(pool) = self.pool.postgres() {
             let rows: Vec<Row> = sqlx::query_as(&format!(
                 "SELECT {COLUMNS} FROM kotoyose.files f
                  JOIN kotoyose.file_links l ON l.file_id=f.id
-                 WHERE l.conversation_key=$1 ORDER BY f.created_at DESC, f.id DESC"
+                 WHERE l.conversation_key=$1 AND (l.sent OR NOT $2)
+                 ORDER BY f.created_at DESC, f.id DESC"
             ))
             .bind(conversation_key)
+            .bind(sent_only)
             .fetch_all(pool)
             .await?;
             return records(rows);
@@ -577,11 +604,146 @@ impl SessionRepository {
             .files
             .links
             .iter()
-            .filter(|(conversation, _)| conversation == conversation_key)
-            .filter_map(|(_, file)| memory.files.rows.get(file).cloned())
+            .filter(|((conversation, _), sent)| {
+                conversation == conversation_key && (**sent || !sent_only)
+            })
+            .filter_map(|((_, file), _)| memory.files.rows.get(file).cloned())
             .collect();
         rows.sort_by(|a, b| (b.created_at, &b.id).cmp(&(a.created_at, &a.id)));
         Ok(rows)
+    }
+
+    /// `ids` との結び付きを、実際に送ったものにする。添付を記録した turn を保存するときに呼ぶ。
+    pub(super) async fn mark_files_sent(
+        &self,
+        conversation_key: &str,
+        ids: &[String],
+    ) -> Result<()> {
+        if let Some(pool) = self.pool.postgres() {
+            sqlx::query(
+                "UPDATE kotoyose.file_links SET sent=true
+                 WHERE conversation_key=$1 AND file_id = ANY($2)",
+            )
+            .bind(conversation_key)
+            .bind(ids)
+            .execute(pool)
+            .await?;
+            return Ok(());
+        }
+        let mut memory = self.memory.lock().map_err(|_| StorageError::Lock)?;
+        for id in ids {
+            if let Some(sent) = memory
+                .files
+                .links
+                .get_mut(&(conversation_key.to_owned(), id.clone()))
+            {
+                *sent = true;
+            }
+        }
+        Ok(())
+    }
+
+    /// Child 宛てを受け取り終えた行は `Delivering` になる。`Child` が受け取ったら、Child の上のパスにして
+    /// `Ready` にする。送っている行が無ければ `false`。
+    pub async fn file_delivered(&self, id: &str, path: &str, now: DateTime<Utc>) -> Result<bool> {
+        reject_nul(path)?;
+        if let Some(pool) = self.pool.postgres() {
+            let changed = sqlx::query(
+                "UPDATE kotoyose.files SET state='ready', path=$2, last_used_at=$3
+                 WHERE id=$1 AND state='delivering'",
+            )
+            .bind(id)
+            .bind(path)
+            .bind(now)
+            .execute(pool)
+            .await?
+            .rows_affected();
+            return Ok(changed > 0);
+        }
+        let mut memory = self.memory.lock().map_err(|_| StorageError::Lock)?;
+        let Some(row) = memory
+            .files
+            .rows
+            .get_mut(id)
+            .filter(|row| row.state == FileState::Delivering)
+        else {
+            return Ok(false);
+        };
+        row.state = FileState::Ready;
+        row.path = Some(path.to_owned());
+        row.last_used_at = now;
+        Ok(true)
+    }
+
+    /// `from` の状態の行だけを `to` にする。書き換えたら `true`。
+    pub async fn set_file_state(&self, id: &str, from: FileState, to: FileState) -> Result<bool> {
+        if let Some(pool) = self.pool.postgres() {
+            let changed =
+                sqlx::query("UPDATE kotoyose.files SET state=$3 WHERE id=$1 AND state=$2")
+                    .bind(id)
+                    .bind(from.as_str())
+                    .bind(to.as_str())
+                    .execute(pool)
+                    .await?
+                    .rows_affected();
+            return Ok(changed > 0);
+        }
+        let mut memory = self.memory.lock().map_err(|_| StorageError::Lock)?;
+        let Some(row) = memory
+            .files
+            .rows
+            .get_mut(id)
+            .filter(|row| row.state == from)
+        else {
+            return Ok(false);
+        };
+        row.state = to;
+        Ok(true)
+    }
+
+    /// `inbox` の送っている途中の行を `Failed` にする (送り出しは再起動をまたいで続かない)。`keep` は今も
+    /// 送っている id。
+    pub async fn fail_delivering_files(&self, inbox: &str, keep: &[String]) -> Result<()> {
+        if let Some(pool) = self.pool.postgres() {
+            sqlx::query(
+                "UPDATE kotoyose.files SET state='failed'
+                 WHERE inbox=$1 AND state='delivering' AND NOT (id = ANY($2))",
+            )
+            .bind(inbox)
+            .bind(keep)
+            .execute(pool)
+            .await?;
+            return Ok(());
+        }
+        let mut memory = self.memory.lock().map_err(|_| StorageError::Lock)?;
+        for row in memory.files.rows.values_mut() {
+            if row.inbox == inbox && row.state == FileState::Delivering && !keep.contains(&row.id) {
+                row.state = FileState::Failed;
+            }
+        }
+        Ok(())
+    }
+
+    /// `inbox` の行のうち、Host の実体が要らなくなったもの (Child が受け取り終えた)。
+    pub async fn delivered_file_ids(&self, inbox: &str) -> Result<HashSet<String>> {
+        if let Some(pool) = self.pool.postgres() {
+            let ids: Vec<String> = sqlx::query_scalar(
+                "SELECT id FROM kotoyose.files WHERE inbox=$1 AND state='ready' AND machine<>$2",
+            )
+            .bind(inbox)
+            .bind(HOST_MACHINE)
+            .fetch_all(pool)
+            .await?;
+            return Ok(ids.into_iter().collect());
+        }
+        let memory = self.memory.lock().map_err(|_| StorageError::Lock)?;
+        Ok(memory
+            .files
+            .rows
+            .values()
+            .filter(|row| row.inbox == inbox && !row.holds_host_copy())
+            .map(|row| row.id.clone())
+            .collect())
     }
 
     /// turn で見せたファイルの、最後に使った時刻を進める。
@@ -652,7 +814,7 @@ impl SessionRepository {
             let unlinked = row.last_used_at < unlinked_before && !files.is_linked(&row.id);
             let waiting = files
                 .links
-                .iter()
+                .keys()
                 .any(|(conversation, file)| file == &row.id && queued.contains(conversation));
             unlinked || (row.last_used_at < unused_before && !waiting)
         }))

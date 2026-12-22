@@ -146,15 +146,18 @@ test("the per-conversation flags live in storage and default to off", () => {
   const data = new Map();
   const storage = { getItem: (k) => data.get(k) ?? null, setItem: (k, v) => data.set(k, v) };
   const store = folderFlagStore(storage);
-  assert.deepEqual(store.get("c1"), { noFolder: false, trainingWorkspace: false });
+  const off = { noFolder: false, trainingWorkspace: false, trainingFiles: false };
+  assert.deepEqual(store.get("c1"), off);
+  store.set("c1", { trainingFiles: true });
+  assert.deepEqual(store.get("c1"), { ...off, trainingFiles: true });
   store.set("c1", { trainingWorkspace: true });
   store.set("c2", { noFolder: true });
-  assert.deepEqual(folderFlagStore(storage).get("c1"), { noFolder: false, trainingWorkspace: true });
-  assert.deepEqual(store.get("c2"), { noFolder: true, trainingWorkspace: false });
+  assert.deepEqual(folderFlagStore(storage).get("c1"), { ...off, trainingWorkspace: true });
+  assert.deepEqual(store.get("c2"), { ...off, noFolder: true });
   store.set("c1", {});
-  assert.deepEqual(store.get("c1"), { noFolder: false, trainingWorkspace: false });
+  assert.deepEqual(store.get("c1"), off);
   assert.equal(folderFlagStore(null).set("c1", { noFolder: true }), false);
-  assert.deepEqual(folderFlagStore({ getItem: () => "garbage" }).get("c1"), { noFolder: false, trainingWorkspace: false });
+  assert.deepEqual(folderFlagStore({ getItem: () => "garbage" }).get("c1"), off);
 });
 
 test("a reopened conversation restores its flags into the selection", () => {

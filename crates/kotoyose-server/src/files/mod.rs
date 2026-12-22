@@ -8,7 +8,10 @@
 //! 持ち主の約束: 置き場には id があり、台帳の行はどの置き場のものかを持つ。消すのも渡すのも、自分の置き場の
 //! 行と実体だけ。持ち主を確かめられない置き場は、何も消さずに使わない。
 
+mod deliver;
 mod disk;
+
+pub(crate) use deliver::{child_of, refusal};
 
 use crate::error::AppError;
 use axum::http::StatusCode;
@@ -223,6 +226,7 @@ pub struct FileInbox {
     /// 開くには台帳の確認が要るので非同期の錠。持ったまま `root` を呼ばないこと。
     root: tokio::sync::Mutex<Slot>,
     uploads: Mutex<HashMap<String, Arc<Upload>>>,
+    deliveries: deliver::Deliveries,
 }
 
 /// 作った受け取り。
@@ -239,6 +243,7 @@ impl FileInbox {
             limits,
             root: tokio::sync::Mutex::default(),
             uploads: Mutex::default(),
+            deliveries: deliver::Deliveries::default(),
         }
     }
 
@@ -320,6 +325,14 @@ impl FileInbox {
     /// 前の実行の受け取り中と、期限切れ・行の無い実体を消す。受け取り中の行を消せなければ `false`。
     async fn clean(&self, sessions: &SessionRepository, root: &Arc<Root>) -> bool {
         let keep: Vec<String> = self.uploads.lock().unwrap().keys().cloned().collect();
+        // 前の実行の送り出しは続けられない。Host の実体は残っているので、Retry で送り直せる。
+        if let Err(error) = sessions
+            .fail_delivering_files(root.id(), &self.deliveries.active())
+            .await
+        {
+            tracing::warn!(%error, "failing unfinished deliveries failed");
+            return false;
+        }
         match sessions.remove_receiving_files(root.id(), &keep).await {
             Ok(rows) => remove_from(root, &rows).await,
             Err(error) => {
@@ -420,6 +433,7 @@ impl FileInbox {
         owner: &str,
         name: &str,
         size: u64,
+        machine: &str,
     ) -> Result<Started, UploadError> {
         if size > self.limits.max_file_bytes {
             return Err(failed(
@@ -470,7 +484,7 @@ impl FileInbox {
             size: i64::try_from(size).unwrap_or(i64::MAX),
             sha256: None,
             state: FileState::Receiving,
-            machine: HOST_MACHINE.into(),
+            machine: machine.into(),
             inbox: root.id().to_owned(),
             path: None,
             created_at: now,
@@ -585,19 +599,21 @@ impl FileInbox {
             .filter(|row| row.inbox == root.id()))
     }
 
-    /// 全部受け取ったものを置き場に出し、sha256 を返す。完了済みなら同じ結果を返す。
+    /// 全部受け取ったものを置き場に出し、sha256 と状態を返す。完了済みなら同じ結果を返す。最後の値は、この
+    /// 呼び出しが完了させたか (Child への送り出しは、そのときだけ始める)。
     pub(crate) async fn complete(
         &self,
         sessions: &SessionRepository,
         owner: &str,
         id: &str,
-    ) -> Result<(String, FileState), UploadError> {
+    ) -> Result<(String, FileState, bool), UploadError> {
+        let done = |(sha256, state)| (sha256, state, false);
         let Some(upload) = self.upload(owner, id) else {
-            return self.completed(sessions, owner, id).await;
+            return self.completed(sessions, owner, id).await.map(done);
         };
         let mut progress = upload.progress.clone().lock_owned().await;
         if progress.done {
-            return self.completed(sessions, owner, id).await;
+            return self.completed(sessions, owner, id).await.map(done);
         }
         if progress.received != upload.size {
             return Err(UploadError::Position {
@@ -632,6 +648,7 @@ impl FileInbox {
             ));
         };
         let sha256 = hex::encode(progress.hasher.clone().finalize());
+        // Child 宛ては `delivering` になる。呼び出し側が送り出しを始める。
         match sessions.complete_file(id, &sha256, path, Utc::now()).await {
             Ok(true) => {}
             Ok(false) => {
@@ -644,7 +661,8 @@ impl FileInbox {
             }
         }
         self.forget(id);
-        Ok((sha256, FileState::Ready))
+        let (sha256, state) = self.completed(sessions, owner, id).await?;
+        Ok((sha256, state, true))
     }
 
     async fn completed(
@@ -739,7 +757,43 @@ impl FileInbox {
         let Ok(root) = self.root(sessions).await else {
             return;
         };
-        remove_from(&root, rows).await;
+        self.remove_rows(&root, rows).await;
+    }
+
+    /// 消した行の実体を、Host と Child の両方から片付ける。自分の置き場の行だけ。
+    async fn remove_rows(&self, root: &Arc<Root>, rows: &[FileRecord]) {
+        let own: Vec<FileRecord> = rows
+            .iter()
+            .filter(|row| row.inbox == root.id())
+            .cloned()
+            .collect();
+        self.deliveries.discard(&own);
+        remove_from(root, &own).await;
+    }
+
+    /// Child へ送る Host の実体。台帳のとおりの大きさで置かれていなければ `None`。
+    async fn host_copy(
+        &self,
+        sessions: &SessionRepository,
+        id: &str,
+        name: &str,
+        size: u64,
+    ) -> Option<PathBuf> {
+        self.root(sessions).await.ok()?.published(id, name, size)
+    }
+
+    /// Child が受け取った後の Host の実体を消す。失敗は次の掃除が拾う。
+    async fn drop_host_copy(&self, sessions: &SessionRepository, id: &str) {
+        let Ok(root) = self.root(sessions).await else {
+            return;
+        };
+        let id = id.to_owned();
+        let _ = tokio::task::spawn_blocking(move || {
+            if let Err(error) = root.remove(&id) {
+                tracing::warn!(%error, id, "removing a delivered file failed; will retry later");
+            }
+        })
+        .await;
     }
 
     /// 期限切れと、行の無い実体を消す。置き場を持てない Host は、行も消さない (持っている側が消す)。
@@ -752,11 +806,12 @@ impl FileInbox {
 
     async fn sweep_root(&self, sessions: &SessionRepository, root: &Arc<Root>) {
         let now = Utc::now();
-        let receiving: Vec<String> = {
+        let mut receiving: Vec<String> = {
             let mut uploads = self.uploads.lock().unwrap();
             uploads.retain(|_, upload| upload.idle_for() < self.limits.unlinked);
             uploads.keys().cloned().collect()
         };
+        receiving.extend(self.deliveries.active());
         match sessions
             .expire_files(
                 root.id(),
@@ -766,7 +821,7 @@ impl FileInbox {
             )
             .await
         {
-            Ok(rows) => remove_from(root, &rows).await,
+            Ok(rows) => self.remove_rows(root, &rows).await,
             Err(error) => tracing::warn!(%error, "expiring files failed"),
         }
         self.sweep_orphans(sessions, root).await;
@@ -783,12 +838,22 @@ impl FileInbox {
                 return;
             }
         };
+        // Child に届いた行の Host の実体は要らない (受け取り直後に消し損ねた分)。
+        let delivered = match sessions.delivered_file_ids(root.id()).await {
+            Ok(delivered) => delivered,
+            Err(error) => {
+                tracing::warn!(%error, "listing delivered files failed");
+                return;
+            }
+        };
         // メモリ版は再起動で行がすべて消える。同じ置き場を使っていた別の保存先の分を消さないよう、古いものだけにする。
         let keep_newer_than = (!sessions.is_persistent())
             .then(|| SystemTime::now().checked_sub(self.limits.retention))
             .flatten();
         for (id, modified) in entries {
-            if known.contains(&id) || keep_newer_than.is_some_and(|limit| modified > limit) {
+            if !delivered.contains(&id)
+                && (known.contains(&id) || keep_newer_than.is_some_and(|limit| modified > limit))
+            {
                 continue;
             }
             if let Err(error) = root.remove(&id) {
