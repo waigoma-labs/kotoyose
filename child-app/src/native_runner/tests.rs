@@ -120,6 +120,7 @@ async fn start(home: &Path) -> (Outbox, mpsc::Receiver<Event>, tokio::task::Join
         "ab".repeat(32),
         None,
         Arc::default(),
+        Arc::default(),
     ));
     assert_eq!(next(&mut events).await.envelope.kind, "runner_ready");
     pipe.enable_data(true);
@@ -798,6 +799,7 @@ async fn native_hello_and_runner_work_without_a_python_bundle() {
                 false,
                 &"ab".repeat(32),
                 Arc::default(),
+                Arc::default(),
             )
             .unwrap();
             let ready = next(&mut runner.events).await;
@@ -1284,6 +1286,7 @@ sleep 30
             inputs,
             Some(&link),
             &auth_failures,
+            Arc::default(),
         );
         let mut work = Box::pin(work);
         tokio::select! {
@@ -1693,6 +1696,7 @@ sleep 30
                 inputs,
                 Some(&link),
                 &auth_failures,
+                Arc::default(),
             )
             .await
         });
@@ -1905,6 +1909,7 @@ sleep 30
                 inputs,
                 Some(&link),
                 &auth_failures,
+                Arc::default(),
             )
             .await
         });

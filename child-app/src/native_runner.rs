@@ -4,6 +4,7 @@ mod collect;
 mod commands;
 pub(crate) mod declarations;
 mod events;
+pub(crate) mod file_receive;
 mod files;
 mod folders;
 mod handoff_file;
@@ -32,6 +33,7 @@ use crate::{
 use anyhow::{Context, Result, bail, ensure};
 use auth_failures::AuthFailures;
 use events::event_frame;
+use file_receive::FileStore;
 use futures_util::StreamExt;
 use kotoyose_domain::TurnEvent;
 use kotoyose_protocol::{LoginState, ProviderDeclaration, StatusOperation, parse_declaration};
@@ -104,6 +106,7 @@ pub(crate) async fn serve(
     fingerprint: String,
     delegation: Option<crate::delegation_relay::Link>,
     auth_failures: Arc<AuthFailures>,
+    file_store: Arc<FileStore>,
 ) {
     let registry = Arc::new(ApprovalRegistry::default());
     let runtime = Arc::new(RuntimeDispatcher::default());
@@ -144,7 +147,7 @@ pub(crate) async fn serve(
                     }
                     continue;
                 }
-                if matches!(kind, "cancel" | "turn_cancel" | "release" | "status_cancel" | "session_collect_cancel" | "login_cancel" | "quota_cancel" | "folder_list_cancel" | kotoyose_protocol::home_folder_kinds::LIST_CANCEL | "folder_create_cancel" | kotoyose_protocol::file_kinds::READ_CANCEL | "skill_have_cancel" | "skill_put_cancel" | kotoyose_protocol::model_list_kinds::LIST_CANCEL | kotoyose_protocol::command::CANCEL) {
+                if matches!(kind, "cancel" | "turn_cancel" | "release" | "status_cancel" | "session_collect_cancel" | "login_cancel" | "quota_cancel" | "folder_list_cancel" | kotoyose_protocol::home_folder_kinds::LIST_CANCEL | "folder_create_cancel" | kotoyose_protocol::file_kinds::READ_CANCEL | kotoyose_protocol::file_transfer::PUT_CANCEL | kotoyose_protocol::file_transfer::REMOVE_CANCEL | "skill_have_cancel" | "skill_put_cancel" | kotoyose_protocol::model_list_kinds::LIST_CANCEL | kotoyose_protocol::command::CANCEL) {
                     if let Some(stop) = cancel.remove(&id) { let _ = stop.send(()); }
                     continue;
                 }
@@ -170,8 +173,9 @@ pub(crate) async fn serve(
                 let transfers = transfers.clone();
                 let delegation = delegation.clone();
                 let auth_failures = auth_failures.clone();
+                let file_store = file_store.clone();
                 tasks.spawn_local(async move {
-                    let work = execute(&home, &fingerprint, &frame, &sender, registry, runtime, transfers, inputs, delegation.as_ref(), &auth_failures);
+                    let work = execute(&home, &fingerprint, &frame, &sender, registry, runtime, transfers, inputs, delegation.as_ref(), &auth_failures, file_store);
                     let result = tokio::select! {
                         _ = stopped => {
                             if operation == Operation::Login {
@@ -231,6 +235,7 @@ async fn execute(
     inputs: mpsc::Receiver<String>,
     delegation: Option<&crate::delegation_relay::Link>,
     auth_failures: &AuthFailures,
+    file_store: Arc<FileStore>,
 ) -> Result<()> {
     let policy = policy(home)?;
     let payload = frame.payload()?;
@@ -416,6 +421,10 @@ async fn execute(
             model_list::run(sender, id, home, fingerprint, &policy, &payload).await
         }
         Some(Operation::FileRead) => files::run(sender, id, &policy, &payload).await,
+        Some(Operation::FilePut) => {
+            file_receive::put(sender, id, file_store, &policy, payload).await
+        }
+        Some(Operation::FileRemove) => file_receive::remove(sender, id, file_store, payload).await,
         Some(Operation::Command) => commands::run(sender, id, &policy, &payload).await,
         Some(op @ (Operation::FolderList | Operation::FolderCreate)) => {
             folders::run(sender, id, &policy, op, &payload).await

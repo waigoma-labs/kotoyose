@@ -48,6 +48,7 @@ impl Runner {
         monitor: bool,
         host_fingerprint: &str,
         auth_failures: std::sync::Arc<crate::native_runner::auth_failures::AuthFailures>,
+        files: std::sync::Arc<crate::native_runner::file_receive::FileStore>,
     ) -> Result<Self> {
         pipe.enable_data(false);
         let (sender, events) = mpsc::channel(64);
@@ -63,6 +64,7 @@ impl Runner {
                 fingerprint,
                 delegation,
                 auth_failures,
+                files,
             )
             .await;
         });

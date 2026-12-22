@@ -502,6 +502,10 @@ pub struct Policy {
     /// (どれも素の Bash を既に動かせる)。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub background_commands: Option<bool>,
+    /// Host が添付ファイルをこの Child の受け取り場へ送ってよいか。無指定は、`workspace_roots` が 1 つ以上あれば許す。
+    /// 無指定は書き出さない (この項目を知らない版の Child が起動できなくならないように)。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub receive_files: Option<bool>,
 }
 
 /// 無指定のとき `background_commands` を許す adapter の名前 (provider の別名を含む)。画面の文と同じ一覧。
@@ -520,6 +524,12 @@ const SHELL_ADAPTERS: [&str; 10] = [
 ];
 
 impl Policy {
+    /// 添付ファイルを受け取るか。
+    pub fn allows_receive_files(&self) -> bool {
+        self.receive_files
+            .unwrap_or(!self.workspace_roots.is_empty())
+    }
+
     /// バックグラウンドのコマンドを許すか。明示の指定が先で、無ければ素の Bash を動かせる adapter があるかで決める。
     pub fn allows_background_commands(&self) -> bool {
         self.background_commands.unwrap_or_else(|| {
@@ -541,6 +551,7 @@ pub struct Catalog {
     pub session_import_sources: Vec<String>,
     pub session_import_origin_hint: Option<String>,
     pub background_commands: bool,
+    pub receive_files: bool,
 }
 
 pub const SETTINGS_PORT_FILE: &str = "settings.port";
@@ -550,6 +561,7 @@ pub async fn catalog(home: &Path) -> Result<Catalog> {
     let policy = Policy::parse(&source)?;
     policy.validate(home)?;
     let background_commands = policy.allows_background_commands();
+    let receive_files = policy.allows_receive_files();
     let mut available: Vec<String> = [
         "claude",
         "claude.agent-sdk",
@@ -605,6 +617,7 @@ pub async fn catalog(home: &Path) -> Result<Catalog> {
         session_import_sources: policy.session_import_sources,
         session_import_origin_hint: policy.session_import_origin_hint,
         background_commands,
+        receive_files,
     })
 }
 

@@ -338,6 +338,39 @@ test('Workspace editors send the exact legacy policy request body', async () => 
   assert.deepEqual(ui.policyBodies, [JSON.stringify({ revision: 'original', policy: legacyPolicy })]);
 });
 
+test('receiving files is saved only when chosen, and the default leaves it out of the policy', async () => {
+  let policy = { ...emptyPolicy, workspace_roots: ['/work'] };
+  let revision = 'original';
+  const ui = await browser(({ path, method, body }) => {
+    if (path === '/api/session') return [200, { token: 'session-token' }];
+    if (path === '/api/components') return [200, emptyComponents];
+    if (path === '/api/status') return [200, status];
+    assert.equal(path, '/api/policy');
+    if (method === 'GET') return [200, policyRead(policy, revision)];
+    policy = body.policy;
+    revision = 'saved';
+    return [200, { revision, warnings: [] }];
+  });
+  await flush();
+  ui.select('settings/sandbox');
+  await flush();
+  const choice = ui.elements.get('receive-files');
+  const save = async (value) => {
+    choice.value = value;
+    ui.elements.get('policy-form').fire('change');
+    ui.elements.get('policy-form').onsubmit({ preventDefault() {} });
+    await flush();
+    return policy.receive_files;
+  };
+  assert.equal(choice.value, '');
+  assert.equal(await save(''), undefined);
+  assert.equal('receive_files' in policy, false);
+  assert.equal(await save('off'), false);
+  assert.equal(await save('on'), true);
+  assert.equal(await save(''), undefined);
+  assert.equal('receive_files' in policy, false);
+});
+
 test('leaving_unsaved_policy_asks', async () => {
   const ui = await browser(({ path }) => {
     if (path === '/api/session') return [200, { token: 'session-token' }];

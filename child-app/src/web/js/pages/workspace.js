@@ -378,6 +378,8 @@ function renderPolicy(policy) {
   byId('codex-sandbox').value = policy.codex_sandbox_max ?? 'workspace-write';
   byId('background-commands').value =
     policy.background_commands == null ? '' : policy.background_commands ? 'on' : 'off';
+  byId('receive-files').value =
+    policy.receive_files == null ? '' : policy.receive_files ? 'on' : 'off';
   renderSessionImportSources(policy.session_import_sources);
   byId('session-import-origin-hint').value = policy.session_import_origin_hint ?? '';
   policyEdits.markClean();
@@ -414,6 +416,9 @@ function readPolicy() {
   const backgroundCommands = byId('background-commands').value;
   if (backgroundCommands) next.background_commands = backgroundCommands === 'on';
   else delete next.background_commands;
+  const receiveFiles = byId('receive-files').value;
+  if (receiveFiles) next.receive_files = receiveFiles === 'on';
+  else delete next.receive_files;
   return next;
 }
 

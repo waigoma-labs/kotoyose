@@ -186,6 +186,8 @@ pub async fn run(
         Err(error) => return Err(error.into()),
     }
     update::sweep(&home);
+    // 落とすと止まる。
+    let _file_sweeper = crate::native_runner::file_receive::sweep_daily(state.files.clone());
     #[cfg(target_os = "linux")]
     crate::update_linux::finish_running();
     state.update.restore_error(&home);
