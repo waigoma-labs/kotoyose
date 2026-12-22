@@ -419,7 +419,7 @@ mod tests {
             parse(r#"{"type":"place_file_cancel","id":"../x"}"#),
             Err(IpcError::OutOfRange)
         );
-        // 始める側は文字列では受けない (パスの文字列を受ける口も無い)。
+        // 始める側はここでは受けない (`place_windows` が添付と一緒に読む。パスの文字列を受ける口は無い)。
         assert_eq!(
             parse(&format!(r#"{{"type":"place_file","id":"{id}"}}"#)),
             Err(IpcError::Malformed)

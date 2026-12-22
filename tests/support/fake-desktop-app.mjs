@@ -30,7 +30,9 @@ export function fakeDesktopApp({ files = true } = {}) {
       webview: {
         postMessageWithAdditionalObjects(message, objects) {
           if (app.broken) throw new Error("unsupported object");
-          posted.push({ message, objects });
+          // wry の受け口が文字列しか読めないので、アプリも文字列だけを受ける。
+          if (typeof message !== "string") throw new Error("the app reads strings only");
+          posted.push({ message: JSON.parse(message), objects });
         },
       },
     },

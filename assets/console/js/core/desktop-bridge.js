@@ -169,7 +169,9 @@ export function placeFile(id, file, { signal, wait, onProgress }) {
     target.addEventListener(PLACED_EVENT, receive);
     signal.addEventListener?.("abort", abort, { once: true });
     try {
-      target.chrome.webview.postMessageWithAdditionalObjects({ type: "place_file", id }, [file]);
+      // A string, not an object: the app's other listener (wry's ipc) runs first and fails on anything else, and the
+      // failure may keep the message from the listener that takes the file.
+      target.chrome.webview.postMessageWithAdditionalObjects(JSON.stringify({ type: "place_file", id }), [file]);
     } catch {
       finish(null);
       return;
