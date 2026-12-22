@@ -610,22 +610,22 @@ async fn a_parent_that_finishes_normally_without_answering_sends_the_request_on(
     assert!(!h.state.delegation.is_held("admin", key));
 }
 
-/// 起こそうとして起こせなかった (会話を予約できず、親の turn も始まらない) ときは、窓を待たず利用者へ回り、積んだ
-/// 通知は取り下げられる。
+/// 親の turn の起動の準備中 (会話の予約を持っていて、turn がまだ見えない) に求めが来たら、動いている親と同じに、
+/// 待たず利用者へ回る。起こせない親を、窓の間ずっと待たない。通知は積まれない。
 #[tokio::test(start_paused = true)]
-async fn a_parent_that_could_not_be_woken_is_skipped_and_its_notice_is_withdrawn() {
+async fn a_parent_whose_turn_is_being_prepared_sends_the_request_to_the_user_at_once() {
     let (h, _) = parent_harness(300, |yaml| yaml);
-    let key = "unwakeable";
+    let key = "preparing";
     let parent = start_parent(&h, key, json!({})).await;
     let (_, task) = start_child(&h, &parent, key, "later-advise-ask:edit").await;
     end_parent(&h, &parent).await;
     asleep(&h, key).await;
-    // 会話の予約を持ったままにして、起床が始められないようにする。
+    // 会話の予約を持ったままにして、親の turn の起動の準備中にする。
     let lease = h.state.turns.reserve("admin", key).unwrap();
     h.script.later.open();
     let before = tokio::time::Instant::now();
     let text = child_text(&h, key, &task).await;
-    assert!(text.contains("not asked (it could not be woken)"), "{text}");
+    assert!(text.contains("not asked (it was busy)"), "{text}");
     assert!(before.elapsed() < Duration::from_secs(300));
     drop(lease);
     assert!(
@@ -638,7 +638,7 @@ async fn a_parent_that_could_not_be_woken_is_skipped_and_its_notice_is_withdrawn
     assert!(
         left.iter()
             .all(|notice| notice.meta()["kind"] != "approval_request"),
-        "a withdrawn request must not be left in the queue"
+        "no request is left in the queue"
     );
 }
 

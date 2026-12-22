@@ -556,11 +556,13 @@ Console Chat は `POST /admin/chat/completions` に `X-Kotoyose-Detach: 1` を�
 - **一覧と編集**: 積んだ文は入力欄の上に並びます。各行で **Edit** して書き換え、**Delete** で消せます。一覧は会話ごとに Host に保存されるので、別の端末で開いても同じものが見えます。
 - **まとめて送る**: turn が正常に終わると、溜まった分を 1 つの user メッセージにして自動で送ります。
   - 本文は空行 (`\n\n`) でつなぎ、添付と画像は積んだ順に並べます。
-  - model と effort は最後に積んだ文の値を使います。承認 (プリセット)・作業フォルダ・toolset・place は、送る時点の会話の今の設定を使います。
+  - モデルと一緒に決まるもの (model・effort・接続・作業フォルダを送るか・フォルダ共有の同意) は、最後に積んだ文の値を使います。承認 (プリセット)・toolset・place・project は、送る時点の会話の今の設定を使います。
+  - 作業フォルダは、積んだ文がフォルダを送っていたときだけ付け、値は送る時点の会話のフォルダです (積んだ文がフォルダを送っていなければ、会話にフォルダが保存されていても付けません。フォルダを使わないモデルへ替えたあとの 403 を避けます)。フォルダ共有の同意 (`share a folder with this model`) は、積んだ文が同意つきで、そのフォルダが今の会話のフォルダと同じときだけ付けます。積んだあとでフォルダを替えたら同意は付かず、学習されうる接続では断られて保留 (`start_failed`) になります。
   - まとめて送った turn の先頭に `N queued messages` と出ます。
 - **保留**: 次の理由で終わったときは送らず、一覧の上に理由を出して保留します。`failed` (失敗)、`stopped` (停止)、`timeout` (時間切れ)、`approval_denied` (承認の拒否)、`host_restart` (Host の再起動)、`start_failed` (起動できなかった)。保留の間も文は積めます。
   - **Send now** で溜まった分を今すぐまとめて送ります。**Discard all** で全部消します。通常の送信はキューに触れません。
 - **上限**: 1 会話に 20 件まで、本文・添付・画像の合計は会話全体で 8 MiB まで、画像は会話全体で 20 枚までです。超えると追加を断ります。
+- **会話を削除したとき**: 削除と重なった追加は積まず、`404` (`error.code: "conversation_gone"`, `This conversation no longer exists.`) で断ります。画面は通常の送信に回さないので、削除した会話は復活しません。渡せなかった途中指示の戻しも、会話が無ければ戻さずに捨てます (ログだけ残し、本文は出しません)。
 - **既知の限界**: 溜まった文は送る前にキューから取り出します。取り出した直後に Host が落ちると、その文は失われます。
 
 ### 実行中の途中指示 (steer, v2.6)
@@ -1022,7 +1024,7 @@ Console では、次の 2 か所に結果が出ます。
 - Child の会話でも使えます。**Child アプリの更新が必要です** (Host とは `commands/1` で話します)。
 - Child には **sandbox がありません**。承認カードに `on Child X, no sandbox` と出ます。そのため、承認の上限が Full 未満の Child では、**毎回承認**します。Bash の「この会話では許可」は通りません。セッション許可も選べません。上限が Full なら、ほかの場所と同じです。
 - Windows の Child は PowerShell で動かします。命令はおよそ 11,000 文字までです (長いものは、スクリプトファイルに置いて呼び出してください)。OEM のコードページで出力するコマンドは、文字化けすることがあります。UNC のフォルダは cwd に使えません。
-- 設定は Child の `policy.json` の `background_commands` です (Child の設定画面の `Background commands (no sandbox)` でも変えられます)。指定が無いときは、Claude・Antigravity・Cursor・Grok のどれかを許しているときだけ on です。`false` にするとこの Child では動かしません。
+- 設定は Child の `policy.json` の `background_commands` です (Child の設定画面の `Background commands (no sandbox)` でも変えられます)。指定が無いときは、Claude・Antigravity・Cursor・Grok のどれかを許しているときだけ on です。`false` にするとこの Child では動かしません。Child を 2.5.9 へ戻す前に、`Background commands` を `Default` に戻すか、`policy.json` の `background_commands` を消してください (2.5.9 の Child は `policy.json` の知らない項目を拒むため、残したままだと Host に接続できません)。
 - 長いコマンドが動いている間に、Child の設定の反映や更新が来ると、30 秒待ってから、そのコマンドを止めます (理由付きの `lost`)。Child が切れたときも `lost` です。
 - 出力は、最初に 256 KiB まで、そのあとは Child 全体で 1 秒あたり 512 KiB まで送ります。送信待ちの上限を超えた分は捨てます (turn を巻き添えにしないためです)。捨てた分も出力の合計に数え、`truncated` にします。
 

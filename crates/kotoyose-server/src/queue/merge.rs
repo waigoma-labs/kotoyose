@@ -46,8 +46,10 @@ pub(super) fn parse_settings(value: &Value) -> Result<TurnSettings, &'static str
     serde_json::from_value(value.clone()).map_err(|_| "settings are not valid")
 }
 
-/// 積む設定の正規形。残すのは model・reasoning_effort・approvals と、選んだモデルの参照 (`selection.model` / `effort`) だけ。
-/// 承認 preset・toolset・place・project・cwd は、送る時点の会話の保存値を使うので持たない。
+/// 積む設定の正規形。残すのは、モデルと一緒に決まるもの (model・reasoning_effort・approvals・cwd と、
+/// 選んだモデルの参照 `selection.model` / `effort` / `connection`、フォルダ共有の同意) だけ。
+/// 承認 preset・toolset・place・project は、送る時点の会話の保存値を使うので持たない。
+/// 同意 (`allow_training_workspace`) は選んだモデルが無い (alias の形の) selection でも落とさない。
 pub(super) fn normalize_settings(value: &Value) -> Result<Value, &'static str> {
     let settings = parse_settings(value)?;
     if settings.model.trim().is_empty() {
@@ -58,10 +60,13 @@ pub(super) fn normalize_settings(value: &Value) -> Result<Value, &'static str> {
         Some(value) => {
             let selection: TurnSelection = serde_json::from_value(value.clone())
                 .map_err(|_| "settings.selection is not valid")?;
-            selection.model.as_ref().map(|model| {
+            let chosen = selection.model.is_some();
+            (chosen || selection.allow_training_workspace).then(|| {
                 json!(TurnSelection {
-                    model: Some(model.clone()),
-                    effort: selection.effort.clone(),
+                    model: selection.model.clone(),
+                    effort: selection.effort.clone().filter(|_| chosen),
+                    connection: selection.connection.clone().filter(|_| chosen),
+                    allow_training_workspace: selection.allow_training_workspace,
                     ..Default::default()
                 })
             })
@@ -71,7 +76,7 @@ pub(super) fn normalize_settings(value: &Value) -> Result<Value, &'static str> {
         model: settings.model,
         selection,
         reasoning_effort: settings.reasoning_effort,
-        cwd: None,
+        cwd: settings.cwd,
         approvals: settings.approvals,
     })
     .map_err(|_| "settings are not valid")
@@ -328,16 +333,31 @@ mod tests {
     #[test]
     fn settings_are_normalized_to_what_the_queue_keeps() {
         let normalized = normalize_settings(&json!({
-            "model": "boss", "approvals": true, "cwd": "/secret", "reasoning_effort": "high",
+            "model": "boss", "approvals": true, "cwd": "/work", "reasoning_effort": "high",
             "selection": {"model": "claude/x", "effort": "low", "toolset": "t",
-                          "place": "p", "approval": "full", "project": "pr"},
+                          "place": "p", "approval": "full", "project": "pr",
+                          "connection": "conn", "allow_training_workspace": true},
         }))
         .unwrap();
         assert_eq!(
             normalized,
-            json!({"model": "boss", "selection": {"model": "claude/x", "effort": "low"},
-                   "reasoning_effort": "high", "cwd": null, "approvals": true})
+            json!({"model": "boss", "selection": {"model": "claude/x", "effort": "low",
+                                                  "connection": "conn",
+                                                  "allow_training_workspace": true},
+                   "reasoning_effort": "high", "cwd": "/work", "approvals": true})
         );
+        // alias の形 (選んだモデルが無い) でも、フォルダ共有の同意は落とさない。モデルに付く項目は残さない。
+        let alias = normalize_settings(&json!({
+            "model": "boss", "cwd": "/work", "approvals": false,
+            "selection": {"effort": "low", "connection": "conn", "approval": "full",
+                          "allow_training_workspace": true},
+        }))
+        .unwrap();
+        assert_eq!(
+            alias["selection"],
+            json!({"allow_training_workspace": true})
+        );
+        assert_eq!(alias["cwd"], "/work");
         // 選んだモデルが無い selection は残さない (承認だけの上書きは保存値で決まる)。
         let named = normalize_settings(&json!({
             "model": "boss", "selection": {"approval": "full"}, "approvals": false

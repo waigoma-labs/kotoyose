@@ -321,15 +321,27 @@ async fn start_for(
     })
 }
 
-/// 送る時点の設定。model と reasoning_effort (と選んだモデルの参照) は最後の 1 件のもの。
-/// 承認 preset・toolset・place・project・connection・cwd は会話の現在の保存値で、積んだ後に承認を厳しくしても
-/// その値で流れる。`approvals` (承認の問い合わせに答えられる画面か) は最後の 1 件のもの。
+/// 送る時点の設定。モデルと一緒に決まるものは、最後の 1 件のもの:
+/// model・reasoning_effort・`approvals` (承認の問い合わせに答えられる画面か)・選んだモデルの参照 (`selection.model` /
+/// `effort` / `connection`)・cwd の有無・フォルダ共有の同意。
+/// 承認 preset・toolset・place・project は会話の現在の保存値で、積んだ後に承認を厳しくしてもその値で流れる。
+///
+/// cwd は、項目が持っていたときだけ付け、値は今の保存値にする (place と cwd は一緒に保存されるので食い違わせない)。
+/// 項目に cwd が無ければ (フォルダを使わないモデルなど) 保存値があっても付けない。
+/// 同意は、項目が同意を持ち、かつ項目の cwd が今の保存値と同じときだけ付ける (別のフォルダへ同意を広げない)。
+/// 同意は項目ごとの値で、自動起床など他の経路へは広げない。
 fn current_settings(last: &TurnSettings, saved: &SessionSettings) -> TurnSettings {
-    let chosen: Option<TurnSelection> = last
+    let queued: Option<TurnSelection> = last
         .selection
         .as_ref()
-        .and_then(|value| serde_json::from_value(value.clone()).ok())
-        .filter(|selection: &TurnSelection| selection.model.is_some());
+        .and_then(|value| serde_json::from_value(value.clone()).ok());
+    let consent = queued
+        .as_ref()
+        .is_some_and(|selection| selection.allow_training_workspace)
+        && last.cwd.is_some()
+        && last.cwd == saved.cwd;
+    let cwd = last.cwd.as_ref().and(saved.cwd.clone());
+    let chosen = queued.filter(|selection| selection.model.is_some());
     let approval: Option<PresetId> = saved
         .approval
         .as_ref()
@@ -342,12 +354,14 @@ fn current_settings(last: &TurnSettings, saved: &SessionSettings) -> TurnSetting
             place: saved.place.clone(),
             approval,
             project: saved.project.clone(),
-            connection: saved.connection.clone(),
+            connection: chosen.connection,
+            allow_training_workspace: consent,
             ..Default::default()
         }),
-        None => (approval.is_some() || saved.project.is_some()).then(|| TurnSelection {
+        None => (approval.is_some() || saved.project.is_some() || consent).then(|| TurnSelection {
             approval,
             project: saved.project.clone(),
+            allow_training_workspace: consent,
             ..Default::default()
         }),
     };
@@ -355,7 +369,7 @@ fn current_settings(last: &TurnSettings, saved: &SessionSettings) -> TurnSetting
         model: last.model.clone(),
         selection: selection.map(|selection| json!(selection)),
         reasoning_effort: last.reasoning_effort.clone(),
-        cwd: saved.cwd.clone(),
+        cwd,
         approvals: last.approvals,
     }
 }

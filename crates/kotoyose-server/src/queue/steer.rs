@@ -329,20 +329,41 @@ async fn run(
 }
 
 /// 渡せなかった steer をキューへ戻す。確かめられなかった (`Unconfirmed`) ものは保留にして戻す。
+/// 会話がもう無ければ戻さず捨てる (戻すと、削除した会話の孤児の行になる)。そのときは `Err(gone)` を返す。
 async fn put_back(
     state: &Arc<AppState>,
     key: &str,
     ready: Ready,
     epoch: super::runtime::Epoch,
     why: SteerFailure,
-) -> Result<Value, Rejection> {
+) -> Result<Value, PutBackError> {
+    let gone = || {
+        // 本文は出さない。
+        tracing::info!(conversation = %key, "the conversation was deleted; an undelivered steer was discarded");
+        PutBackError::Gone
+    };
     if why == SteerFailure::Unconfirmed {
         let held = reason::STEER_UNCONFIRMED;
         let item = api::requeue_held(state, key, ready, held).await?;
+        let item = item.ok_or_else(gone)?;
         return Ok(queued(item.id, false, Some(held)));
     }
-    let (item, flushed) = api::requeue(state, key, ready, epoch).await?;
+    let requeued = api::requeue(state, key, ready, epoch).await?;
+    let (item, flushed) = requeued.ok_or_else(gone)?;
     Ok(queued(item.id, flushed, None))
+}
+
+/// `put_back` が戻せなかった理由。
+enum PutBackError {
+    /// 会話が削除されていた。本文は捨てて、警告も出さない (消した会話への警告は要らない)。
+    Gone,
+    Failed(Rejection),
+}
+
+impl From<Rejection> for PutBackError {
+    fn from(rejection: Rejection) -> Self {
+        Self::Failed(rejection)
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -360,7 +381,11 @@ async fn sent(
         match tokio::time::timeout(state.queue.steers.accept_wait(), ticket.accepted()).await {
             // 上限内に渡せなかったと分かった。ここでキューへ戻す (後続の task は作らない)。
             Ok(SteerProgress::Undelivered(why)) => {
-                return put_back(state, &key, ready, epoch, why).await;
+                return match put_back(state, &key, ready, epoch, why).await {
+                    Ok(reply) => Ok(reply),
+                    Err(PutBackError::Gone) => Err(api::gone()),
+                    Err(PutBackError::Failed(rejection)) => Err(rejection),
+                };
             }
             Ok(_) => true,
             Err(_) => false,
@@ -389,8 +414,9 @@ async fn settle(
         return;
     };
     tracing::info!(turn = %live.turn_id, reason = why.as_str(), "steer was not delivered; queueing it");
-    if put_back(state, key, ready, epoch, why).await.is_ok() {
-        return;
+    match put_back(state, key, ready, epoch, why).await {
+        Ok(_) | Err(PutBackError::Gone) => return,
+        Err(PutBackError::Failed(_)) => {}
     }
     // 戻せなかった。本文を失うので、動いている turn には本文の先頭を載せた警告で知らせる。
     // 終わっていればログだけ (本文は入れず、長さと会話だけ)。

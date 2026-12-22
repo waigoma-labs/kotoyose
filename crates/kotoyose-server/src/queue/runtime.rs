@@ -30,6 +30,7 @@ pub(crate) enum Outcome {
     Held(&'static str),
 }
 
+#[derive(Clone)]
 struct Settled {
     epoch: u64,
     outcome: Outcome,
@@ -43,6 +44,9 @@ struct Inner {
     /// 会話ごとの、実行中 (予約から `finish` まで) の `settle` の数。
     settling: HashMap<Conversation, u32>,
     last: HashMap<Conversation, Settled>,
+    /// 会話ごとの、直近の保留の結末。後の turn が正常に終わって `last` を上書きしても、保留は忘れない
+    /// (止めた turn 宛ての文が、直後の自動起床 turn の完了で流れないように)。
+    held: HashMap<Conversation, Settled>,
     /// 追加の再確認が要る会話。会話の予約が解放されたときに、溜まった分を流し直す。
     recheck: HashSet<String>,
 }
@@ -81,12 +85,18 @@ impl QueueRuntime {
     }
 
     /// `since` より後に終わった `settle` があれば、その結末。
+    /// その間に 1 度でも保留で終わっていたら、後の turn が正常に終わっていても保留を返す。
+    /// 保留にした turn 宛ての文は、その後の完了では流さない (利用者が Send now か Discard で決める)。
+    /// `since` は利用者の操作より後に取った印でもよい: その印より後の結末だけを見るので、前の保留には影響されない。
     pub(crate) fn settled_since(&self, key: &str, since: Epoch) -> Option<Outcome> {
         let inner = self.inner.lock().unwrap();
+        let conversation = (ADMIN_OWNER.to_owned(), key.to_owned());
+        let fresh = |settled: &&Settled| settled.epoch > since.0 && settled.at.elapsed() < MEMORY;
         inner
-            .last
-            .get(&(ADMIN_OWNER.to_owned(), key.to_owned()))
-            .filter(|settled| settled.epoch > since.0 && settled.at.elapsed() < MEMORY)
+            .held
+            .get(&conversation)
+            .filter(fresh)
+            .or_else(|| inner.last.get(&conversation).filter(fresh))
             .map(|settled| settled.outcome.clone())
     }
 
@@ -138,14 +148,20 @@ impl SettleGuard {
         inner
             .last
             .retain(|_, settled| settled.at.elapsed() < MEMORY);
-        inner.last.insert(
-            self.conversation.clone(),
-            Settled {
-                epoch,
-                outcome,
-                at: Instant::now(),
-            },
-        );
+        inner
+            .held
+            .retain(|_, settled| settled.at.elapsed() < MEMORY);
+        let settled = Settled {
+            epoch,
+            outcome,
+            at: Instant::now(),
+        };
+        if matches!(settled.outcome, Outcome::Held(_)) {
+            inner
+                .held
+                .insert(self.conversation.clone(), settled.clone());
+        }
+        inner.last.insert(self.conversation.clone(), settled);
         Self::release(&mut inner, &self.conversation);
     }
 

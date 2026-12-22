@@ -19,8 +19,8 @@ use kotoyose_domain::{
     resolve::provider_key,
 };
 use kotoyose_protocol::{
-    MODEL_LIST_FEATURE, ModelListErrorKind, ModelListErrorPayload, ModelListRequest,
-    ModelListResult, model_list_kinds,
+    MAX_MODEL_LIST_ENTRIES, MODEL_LIST_FEATURE, ModelListErrorKind, ModelListErrorPayload,
+    ModelListRequest, ModelListResult, model_list_kinds,
 };
 use kotoyose_runtime::{
     RuntimeError,
@@ -400,6 +400,35 @@ async fn run(state: &AppState, target: &Target) -> bool {
     true
 }
 
+/// 今の一覧を「一度でも現れたモデル」へ足す。provider あたり `MAX_MODEL_LIST_ENTRIES` を超えたら、
+/// 今の一覧にないものを `last_seen` の古い順に間引く (今の一覧にあるものは残す)。
+/// 取り直しのたびにモデル ID が変わる CLI でも、メモリと応答が増え続けない。
+fn remember(known: &mut BTreeMap<String, SeenModel>, models: &[CliModel], now: &str) {
+    for model in models {
+        known.insert(
+            model.id.clone(),
+            SeenModel {
+                id: model.id.clone(),
+                label: model.label.clone(),
+                last_seen: now.to_owned(),
+            },
+        );
+    }
+    let Some(excess) = known.len().checked_sub(MAX_MODEL_LIST_ENTRIES) else {
+        return;
+    };
+    let current: HashSet<&str> = models.iter().map(|model| model.id.as_str()).collect();
+    let mut old: Vec<_> = known
+        .values()
+        .filter(|seen| !current.contains(seen.id.as_str()))
+        .map(|seen| (seen.last_seen.clone(), seen.id.clone()))
+        .collect();
+    old.sort();
+    for (_, id) in old.into_iter().take(excess) {
+        known.remove(&id);
+    }
+}
+
 fn store(
     state: &AppState,
     name: &str,
@@ -416,17 +445,7 @@ fn store(
     let entry = match result {
         Ok(models) => {
             let mut seen = cache.seen.lock().expect("cli listing");
-            let known = seen.entry(provider.clone()).or_default();
-            for model in &models {
-                known.insert(
-                    model.id.clone(),
-                    SeenModel {
-                        id: model.id.clone(),
-                        label: model.label.clone(),
-                        last_seen: now.clone(),
-                    },
-                );
-            }
+            remember(seen.entry(provider.clone()).or_default(), &models, &now);
             Entry {
                 fingerprint: print,
                 stored: Instant::now(),
@@ -671,6 +690,54 @@ mod tests {
                 .map(|(name, entry)| (name.to_owned(), entry)),
         );
         cache.snapshot().remove("codex").unwrap()
+    }
+
+    fn models(ids: impl IntoIterator<Item = String>) -> Vec<CliModel> {
+        ids.into_iter()
+            .map(|id| CliModel { id, label: None })
+            .collect()
+    }
+
+    #[test]
+    fn the_seen_models_of_a_provider_are_bounded_and_the_oldest_unlisted_ones_go_first() {
+        let mut known = BTreeMap::new();
+        // 古い順に、上限ちょうどまで現れた。
+        for n in 0..MAX_MODEL_LIST_ENTRIES {
+            remember(
+                &mut known,
+                &models([format!("m{n:04}")]),
+                &format!("2026-01-01T00:{:02}:{:02}+00:00", n / 60, n % 60),
+            );
+        }
+        assert_eq!(known.len(), MAX_MODEL_LIST_ENTRIES);
+        // 新しいモデルが 3 つ現れた。今の一覧にない最も古い 3 つ (m0000〜m0002) が消える。
+        let current = models(["new-a".to_owned(), "new-b".into(), "new-c".into()]);
+        remember(&mut known, &current, "2026-02-01T00:00:00+00:00");
+        assert_eq!(known.len(), MAX_MODEL_LIST_ENTRIES);
+        for gone in ["m0000", "m0001", "m0002"] {
+            assert!(!known.contains_key(gone), "{gone}");
+        }
+        assert!(known.contains_key("m0003"));
+        for id in ["new-a", "new-b", "new-c"] {
+            assert!(known.contains_key(id), "{id}");
+        }
+        // 今の一覧にあるものは、いちばん古くても残る。
+        let mut known = BTreeMap::new();
+        remember(
+            &mut known,
+            &models(["old".to_owned()]),
+            "2026-01-01T00:00:00+00:00",
+        );
+        for n in 0..MAX_MODEL_LIST_ENTRIES {
+            remember(
+                &mut known,
+                &models(["old".to_owned(), format!("n{n:04}")]),
+                &format!("2026-03-01T00:{:02}:{:02}+00:00", n / 60, n % 60),
+            );
+        }
+        assert_eq!(known.len(), MAX_MODEL_LIST_ENTRIES);
+        assert!(known.contains_key("old"));
+        assert!(!known.contains_key("n0000"), "the oldest unlisted one went");
     }
 
     #[test]
