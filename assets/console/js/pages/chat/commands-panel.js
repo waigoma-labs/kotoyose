@@ -1,4 +1,4 @@
-// Commands panel of the side pane: the background commands of the open conversation (started with start_command), and
+// The Commands section of the side pane's Background tasks: the background commands of the open conversation (started with start_command), and
 // stop. The list is read only while the panel is on screen (agents-sync.js); this module draws what it is given.
 
 import { el, preservingFocus } from "../../core/dom.js";
@@ -11,9 +11,6 @@ export function mountCommandsPanel({ onCancelCommand } = {}) {
   let list = null;
   // The conversation's `commands`: running ones and those that just ended together, so it never says how many run.
   let listed = 0;
-  let shown = false;
-  // True while the list is being kept up to date (the panel is on screen): only then is a running count known.
-  let fresh = false;
   let lastRenderSignature = null;
   const stop = createStopControl({
     onStop: onCancelCommand,
@@ -64,7 +61,6 @@ export function mountCommandsPanel({ onCancelCommand } = {}) {
     currentKey = nextKey;
     list = null;
     listed = 0;
-    fresh = false;
     lastRenderSignature = null;
     stop.clear();
     render();
@@ -85,18 +81,8 @@ export function mountCommandsPanel({ onCancelCommand } = {}) {
       if (key !== currentKey) return;
       list = payload || null;
       if (!list) listed = 0;
-      fresh = shown && Boolean(list);
       render();
     },
-    /** Whether the panel is on screen. Off screen the list is no longer read, so its count goes. */
-    setShown(next) {
-      shown = next;
-      if (!next) fresh = false;
-    },
     reset,
-    summary() {
-      const running = fresh ? commandRows(list).filter((row) => row.canStop).length : 0;
-      return running ? { parts: [{ text: `${running} running`, tone: "" }] } : null;
-    },
   };
 }

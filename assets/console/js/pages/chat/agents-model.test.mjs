@@ -208,9 +208,9 @@ test("launcherSummary names the running count and the approval state, or nothing
   const { launcherSummary } = await import("./agents-model.js");
   assert.equal(launcherSummary({ running: 0, approvals: 0 }), null);
   assert.equal(launcherSummary(null), null);
-  assert.deepEqual(launcherSummary({ running: 2, approvals: 0 }), { parts: [{ text: "2 running", tone: "" }] });
+  assert.deepEqual(launcherSummary({ running: 2, approvals: 0 }), { parts: [{ text: "2 agents running", tone: "" }] });
   assert.deepEqual(launcherSummary({ running: 1, approvals: 1 }),
-    { parts: [{ text: "1 running", tone: "" }, { text: "needs approval", tone: "warning" }] });
+    { parts: [{ text: "1 agent running", tone: "" }, { text: "needs approval", tone: "warning" }] });
 });
 
 test("summaryFromPayload counts running agents and their approvals, ignoring finished ones", () => {
@@ -221,9 +221,9 @@ test("summaryFromPayload counts running agents and their approvals, ignoring fin
 });
 
 test("the Agents button's name carries its count and approval state", () => {
-  assert.equal(agentsButtonLabel({ count: 0, tone: "neutral" }), "Agents");
-  assert.equal(agentsButtonLabel({ count: 2, tone: "neutral" }), "Agents (2 running)");
-  assert.equal(agentsButtonLabel({ count: 1, tone: "attention" }), "Agents (1 running, needs approval)");
+  assert.equal(agentsButtonLabel({ count: 0, tone: "neutral" }), "Background tasks");
+  assert.equal(agentsButtonLabel({ count: 2, tone: "neutral" }), "Background tasks (2 running)");
+  assert.equal(agentsButtonLabel({ count: 1, tone: "attention" }), "Background tasks (1 running, needs approval)");
 });
 
 const command = (over = {}) => ({

@@ -24,6 +24,7 @@ const { api, ApiError } = await load("core/api.js");
 const { el } = await load("core/dom.js");
 const { renderChat } = await load("pages/chat/index.js");
 const { turnStore } = await load("pages/chat/turn-store.js");
+const { _resetForTest: forgetPlaces } = await load("pages/chat/scroll-memory.js");
 const { HISTORY_PAGE_SIZE } = await load("pages/chat/history-paging.js");
 
 const main = el("main");
@@ -90,6 +91,7 @@ let eventCalls = [];
 function reset() {
   store.clear();
   turnStore._resetForTest();
+  forgetPlaces();
   eventCalls = [];
   api.sessions = async () => ({ items: [], total: 0 });
   api.interactionEvents = async (id) => { eventCalls.push(id); return { items: [] }; };
@@ -605,5 +607,67 @@ test("the observers pick their root again when the window changes size", async (
   } finally {
     globalThis.addEventListener = had.add;
     globalThis.removeEventListener = had.remove;
+  }
+});
+
+// Rows of 100px each, moved by the list's own scroll.
+function layRowsOut() {
+  const proto = Object.getPrototypeOf(main);
+  const had = proto.getBoundingClientRect;
+  proto.getBoundingClientRect = function rect() {
+    const box = messagesEl();
+    const index = box?.children.indexOf(this) ?? -1;
+    return index < 0 ? { top: 0, height: 0 } : { top: index * 100 - (box.scrollTop || 0), height: 100 };
+  };
+  const size = () => {
+    const box = messagesEl();
+    Object.defineProperty(box, "scrollHeight", { get: () => box.children.length * 100, configurable: true });
+    box.clientHeight = 500;
+    return box;
+  };
+  return { size, restore() { if (had) proto.getBoundingClientRect = had; else delete proto.getBoundingClientRect; } };
+}
+const topRow = () => {
+  const box = messagesEl();
+  return box.children[Math.floor(box.scrollTop / 100)].textContent;
+};
+
+test("a conversation opened again shows the place the reader left, even when it is in an older page", async () => {
+  reset();
+  installObserver();
+  serveHistory();
+  const layout = layRowsOut();
+  try {
+    const first = await renderChat(main, { config, rest: ["chat:long"] });
+    await flush();
+    const box = layout.size();
+    await topReached();
+    await flush();
+    box.scrollTop = 1230;
+    await box.fire("scroll");
+    const left = topRow();
+    first();
+
+    const calls = serveHistory();
+    const reopening = renderChat(main, { config, rest: ["chat:long"] });
+    layout.size();
+    const again = await reopening;
+    await flush();
+    assert.deepEqual(calls.map(({ before }) => before), [undefined, 61], "the older page with that turn is read");
+    assert.equal(topRow(), left);
+    assert.equal(messagesEl().scrollTop % 100, 30, "to the pixel");
+
+    // Back at the newest message: nothing to go back to next time.
+    const now = messagesEl();
+    now.scrollTop = now.scrollHeight - now.clientHeight;
+    await now.fire("scroll");
+    again();
+    const last = serveHistory();
+    const cleanup = await renderChat(main, { config, rest: ["chat:long"] });
+    await flush();
+    assert.equal(last.length, 1);
+    cleanup();
+  } finally {
+    layout.restore();
   }
 });

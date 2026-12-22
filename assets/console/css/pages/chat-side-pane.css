@@ -272,7 +272,10 @@
 .chat-file-code .tok-removed { color: var(--negative-text); }
 
 /* Agents and Commands inside the pane: flat rows split by hairlines, and a quiet Stop (no cards inside the card). */
-.chat-side-pane .chat-agents-body { padding: 4px 8px 12px; gap: 8px; }
+/* Background tasks: one scroll for both sections; the rows sit a step in from the section's name. */
+.chat-tasks-body { flex: 1; min-height: 0; overflow: auto; padding: 12px 8px; display: flex; flex-direction: column; gap: 20px; }
+.chat-tasks-title { margin: 0; padding: 0 6px; color: var(--text-3); font-size: 12px; font-weight: 600; }
+.chat-side-pane .chat-agents-body { flex: none; overflow: visible; padding: 0 0 0 10px; gap: 8px; }
 .chat-side-pane .chat-agents-list { gap: 0; }
 .chat-side-pane .chat-agent-row {
   padding: 12px 6px;
@@ -290,7 +293,7 @@
 }
 .chat-side-pane .chat-agent-stop:hover:not(:disabled) { background: var(--fx-hover); color: var(--negative-text); }
 .chat-side-pane .chat-approval { border: 0; border-radius: 8px; }
-.chat-side-pane .chat-agents-empty { margin: 16px 10px; text-align: left; }
+.chat-side-pane .chat-agents-empty { margin: 8px 6px 0; text-align: left; }
 
 @media (max-width: 900px) {
   .chat-side-pane { max-height: 300px; }

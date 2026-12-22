@@ -1,4 +1,4 @@
-// Agents と Commands のパネルで共通の行 (状態の点・名前・経過時間・状態の札・停止) と、停止の操作。
+// Background tasks の Agents と Commands で共通の行 (状態の点・名前・経過時間・状態の札・停止) と、停止の操作。
 
 import { dot, statusChip } from "../../components/badge.js";
 import { icon } from "../../components/icons.js";

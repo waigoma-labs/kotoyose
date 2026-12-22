@@ -201,18 +201,18 @@ export function summaryFromPayload(payload) {
   return { running, approvals };
 }
 
-/** The Agents button's accessible name: its count and approval state are part of it, not only a visual badge. */
+/** The Tasks button's accessible name: its count and approval state are part of it, not only a visual badge. */
 export function agentsButtonLabel(badge) {
-  if (badge.count <= 0 && badge.tone !== "attention") return "Agents";
+  if (badge.count <= 0 && badge.tone !== "attention") return "Background tasks";
   const state = [badge.count > 0 ? `${badge.count} running` : null, badge.tone === "attention" ? "needs approval" : null];
-  return `Agents (${state.filter(Boolean).join(", ")})`;
+  return `Background tasks (${state.filter(Boolean).join(", ")})`;
 }
 
-/** Side pane launcher text for Agents: "N running" and the approval state, or null when there is nothing to say. */
+/** Side pane launcher text for Background tasks: "N agents running" (commands are read only while it is on screen) and the approval state, or null when there is nothing to say. */
 export function launcherSummary(summaryEntry) {
   const badge = panelBadge(summaryEntry);
   const parts = [];
-  if (badge.count > 0) parts.push({ text: `${badge.count} running`, tone: "" });
+  if (badge.count > 0) parts.push({ text: `${badge.count} ${badge.count === 1 ? "agent" : "agents"} running`, tone: "" });
   if (badge.tone === "attention") parts.push({ text: "needs approval", tone: "warning" });
   return parts.length ? { parts } : null;
 }

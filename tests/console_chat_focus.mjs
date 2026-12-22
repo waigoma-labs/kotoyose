@@ -721,9 +721,9 @@ richTest("on a narrow console view the ... menu lists Executions, Agents and Foc
     await headerRadio("console").fire("click");
     await byLabel("Conversation actions").fire("click");
     const items = () => main.all("button").filter((b) => b.getAttribute("role") === "menuitem");
-    assert.deepEqual(items().map((b) => b.textContent).slice(0, 3), ["Executions", "Agents", "Focus view"]);
-    await items().find((b) => b.textContent === "Agents").fire("click");
-    assert.equal(byLabel("Agents").getAttribute("aria-expanded"), "true", "the menu opens the agents drawer");
+    assert.deepEqual(items().map((b) => b.textContent).slice(0, 3), ["Executions", "Tasks", "Focus view"]);
+    await items().find((b) => b.textContent === "Tasks").fire("click");
+    assert.equal(byLabel("Background tasks").getAttribute("aria-expanded"), "true", "the menu opens the agents drawer");
     await byLabel("Conversation actions").fire("click");
     await items().find((b) => b.textContent === "Focus view").fire("click");
     assert.notEqual(html.getAttribute("data-chat-focus"), null, "one tap to the focus view");
@@ -741,11 +741,11 @@ richTest("a desktop chat column squeezed under 560px moves Executions and Agents
   const items = () => main.all("button").filter((b) => b.getAttribute("role") === "menuitem").map((b) => b.textContent);
   stage.clientWidth = 700;
   await byLabel("Conversation actions").fire("click");
-  assert.ok(!items().includes("Agents"), "room enough: the buttons stay in the header");
+  assert.ok(!items().includes("Tasks"), "room enough: the buttons stay in the header");
   await byLabel("Conversation actions").fire("click");
   stage.clientWidth = 520;
   await byLabel("Conversation actions").fire("click");
-  assert.deepEqual(items().slice(0, 2), ["Executions", "Agents"]);
+  assert.deepEqual(items().slice(0, 2), ["Executions", "Tasks"]);
   assert.ok(!items().includes("Focus view"), "the view switch is in the list pane on a desktop");
   cleanup();
 });
@@ -764,7 +764,7 @@ richTest("a new chat on a narrow console still reaches Executions, Agents and Fo
   const menu = main.all("div").find((d) => d.className === "chat-header-menu");
   assert.equal(menu.getAttribute("data-bare"), "", "CSS shows it on a phone and hides it on wide screens");
   await byLabel("Conversation actions").fire("click");
-  assert.deepEqual(menuItems().map((b) => b.textContent), ["Executions", "Agents", "Focus view"]);
+  assert.deepEqual(menuItems().map((b) => b.textContent), ["Executions", "Tasks", "Focus view"]);
   cleanup();
 }));
 
@@ -774,11 +774,11 @@ richTest("closing the agents drawer opened from the ... menu returns focus to th
   await headerRadio("console").fire("click");
   const trigger = byLabel("Conversation actions");
   await trigger.fire("click");
-  await menuItems().find((b) => b.textContent === "Agents").fire("click");
-  assert.equal(byLabel("Agents").getAttribute("aria-expanded"), "true");
+  await menuItems().find((b) => b.textContent === "Tasks").fire("click");
+  assert.equal(byLabel("Background tasks").getAttribute("aria-expanded"), "true");
   await trigger.fire("click");
-  await menuItems().find((b) => b.textContent === "Agents").fire("click");
-  assert.equal(byLabel("Agents").getAttribute("aria-expanded"), "false");
+  await menuItems().find((b) => b.textContent === "Tasks").fire("click");
+  assert.equal(byLabel("Background tasks").getAttribute("aria-expanded"), "false");
   assert.equal(document.activeElement, trigger, "not the hidden Agents button");
   cleanup();
 }));

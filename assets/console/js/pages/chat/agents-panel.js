@@ -1,5 +1,5 @@
-// Agents panel of the side pane: delegated child agents, approvals and stop (background commands have their own panel,
-// commands-panel.js). Where it shows (and the drawer on a phone) belongs to side-pane.js and the header's Agents
+// The Agents section of the side pane's Background tasks: delegated child agents, approvals and stop (background
+// commands are the other section, commands-panel.js). Where it shows (and the drawer on a phone) belongs to side-pane.js and the header's Tasks
 // button to agents-toggle.js; this module only draws the list and tells its owner when an approval first appears.
 
 import { el, preservingFocus } from "../../core/dom.js";

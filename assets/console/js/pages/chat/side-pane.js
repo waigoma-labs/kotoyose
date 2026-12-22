@@ -1,4 +1,4 @@
-// The Chat side pane: one container on the right of the chat in both views. Its panels (Changes, Agents, ...) are tabs in the
+// The Chat side pane: one container on the right of the chat in both views. Its panels (Changes, Background tasks, ...) are tabs in the
 // head, opened from a "+" menu; with no tab open it lists the panels instead. On a desktop it is a column with a drag
 // handle; on a phone it is a modal drawer. Panels are plain `{ id, label, icon, node, summary }` objects, so another
 // panel is one more entry, not new pane code.
@@ -165,7 +165,7 @@ export function mountSidePane({
       if (next === entry.signature) continue;
       entry.signature = next;
       paintParts(entry.count, parts);
-      // Read out with separators: "Agents: 1 running, needs approval", not "1 runningneeds approval".
+      // Read out with separators: "Background tasks: 1 agent running, needs approval", not "1 agent runningneeds approval".
       entry.row.setAttribute("aria-label", summaryLabel(panel.label, parts));
     }
   }
@@ -338,7 +338,7 @@ export function mountSidePane({
       render();
     },
     show, close, select,
-    /** One panel's own opener (the header's Agents button): open it there, or close the pane if it is showing already. */
+    /** One panel's own opener (the header's Tasks button): open it there, or close the pane if it is showing already. */
     togglePanel(panelId, from = null) {
       if (open && active() === panelId) close({ restoreFocus: true });
       else show(panelId, { opener: from });
