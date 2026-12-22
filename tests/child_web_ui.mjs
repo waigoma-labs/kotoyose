@@ -1354,8 +1354,8 @@ test('the installer defaults to the base runtime and sign-in, with an optional f
   assert.match(installer, /^Section "Core runtime" SEC_BASE\s+SectionIn RO\s+SectionEnd$/m);
   assert.match(installer, /^Section "Start at sign-in" SEC_AUTOSTART\s+SectionEnd$/m);
   assert.deepEqual(Array.from(installer.matchAll(/^Section "([^"]+)" SEC_/gm), ([, name]) => name),
-    ['Core runtime', 'Start at sign-in']);
-  assert.doesNotMatch(installer, /NOCLAUDE|UnselectSection|MUI_FINISHPAGE_RUN_NOTCHECKED/);
+    ['Core runtime', 'Start at sign-in', 'Desktop app']);
+  assert.doesNotMatch(installer, /NOCLAUDE|UnselectSection \$\{SEC_(BASE|AUTOSTART)\}|MUI_FINISHPAGE_RUN_NOTCHECKED/);
   assert.match(installer, /^!define MUI_FINISHPAGE_RUN_TEXT "Launch now"$/m);
   assert.match(installer, /Setup cannot install in the drive root/);
   assert.match(installer, /exceed Windows path limits/);

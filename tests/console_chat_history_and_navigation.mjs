@@ -286,6 +286,36 @@ test("G3_turnStore_uses_error_code_and_skips_interaction_fetch_for_deleted_keys"
   }
 });
 
+test("G4b_opening_a_conversation_tells_the_host_its_newest_turn_is_read_once", async () => {
+  resetMocks();
+  const sent = [];
+  const previousSeen = api.markChatSeen;
+  api.markChatSeen = async (key, id) => { sent.push([key, id]); return { conversation_key: key, seen_interaction_id: id }; };
+  api.sessionDetail = async () => ({
+    title: "Read me",
+    turns: [
+      { id: 501, prompt: "a", response: "b", model: "local-claude", status: "completed" },
+      { id: 503, prompt: "c", response: "d", model: "local-claude", status: "completed" },
+      { id: 502, prompt: "e", response: "f", model: "local-claude", status: "completed" },
+    ],
+  });
+  try {
+    const cleanup = await renderChat(main, { config, rest: ["chat:g4b-read"] });
+    await flush();
+    assert.deepEqual(sent, [["chat:g4b-read", 503]]);
+    cleanup();
+    // A conversation with no turns has nothing to report.
+    sent.length = 0;
+    api.sessionDetail = async () => ({ title: "Empty", turns: [] });
+    const cleanupEmpty = await renderChat(main, { config, rest: ["chat:g4b-empty"] });
+    await flush();
+    assert.deepEqual(sent, []);
+    cleanupEmpty();
+  } finally {
+    api.markChatSeen = previousSeen;
+  }
+});
+
 test("G4_turn_finished_while_open_and_visible_persists_read_state_across_reload", async () => {
   resetMocks();
   let streamIdx = 0;

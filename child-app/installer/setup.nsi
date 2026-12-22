@@ -15,6 +15,9 @@ ShowUninstDetails show
 !define PRODUCT_ROOT "$LOCALAPPDATA\Programs\${PRODUCT}"
 !define ARP "Software\Microsoft\Windows\CurrentVersion\Uninstall\KotoyoseChild"
 !define RUN "Software\Microsoft\Windows\CurrentVersion\Run"
+!define DESKTOP_EXE "$INSTDIR\$VersionDir\bin\kotoyose-desktop.exe"
+; Microsoft Edge WebView2 Runtime (Evergreen). The per-machine value is in the 32-bit view.
+!define WEBVIEW2_CLIENT "Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"
 !define APP "$INSTDIR\$VersionDir\bin\kotoyose-child-app.exe"
 !define BACKGROUND "$INSTDIR\$VersionDir\bin\kotoyose-child-background.exe"
 
@@ -43,6 +46,9 @@ Var UpdateShortcut
 Var PreviousBuildDirectory
 Var PreviousDisplayVersion
 Var PreviousRun
+Var PreviousDesktop
+Var DesktopWanted
+Var UpdateDesktopShortcut
 
 !macro SetupLogReset
     CreateDirectory "$LOCALAPPDATA\kotoyose-child"
@@ -94,9 +100,14 @@ SectionEnd
 Section "Start at sign-in" SEC_AUTOSTART
 SectionEnd
 
+; Empty on purpose, like SEC_AUTOSTART: Section -Install reads the choice, because /UPDATE has no components page.
+Section "Desktop app" SEC_DESKTOP
+SectionEnd
+
 !insertmacro MUI_FUNCTION_DESCRIPTION_BEGIN
     !insertmacro MUI_DESCRIPTION_TEXT ${SEC_BASE} "Installs the Pure Rust Kotoyose Child runtime."
     !insertmacro MUI_DESCRIPTION_TEXT ${SEC_AUTOSTART} "Opens Kotoyose Child in the system tray when you sign in to Windows."
+    !insertmacro MUI_DESCRIPTION_TEXT ${SEC_DESKTOP} "Opens the Kotoyose Chat in its own window with a taskbar button. Needs the Microsoft Edge WebView2 Runtime. Not needed on a machine without a screen."
 !insertmacro MUI_FUNCTION_DESCRIPTION_END
 
 !macro AcquireSetupMutex
@@ -143,6 +154,16 @@ SectionEnd
     ${EndIf}
 !macroend
 
+!macro ExtractStopHelper
+    InitPluginsDir
+    ${IfNot} ${FileExists} "$PLUGINSDIR\stop-child.exe"
+        ; If extraction is blocked, nsExec reports the start failure.
+        SetOverwrite try
+        File /oname=$PLUGINSDIR\stop-child.exe "${PAYLOAD}/stop-child.exe"
+        SetOverwrite lastused
+    ${EndIf}
+!macroend
+
 !macro StopChild PREFIX
 Function ${PREFIX}StopChild
     !insertmacro CheckChildLock
@@ -159,13 +180,7 @@ Function ${PREFIX}StopChild
     Quit
 
 close_child:
-    InitPluginsDir
-    ${IfNot} ${FileExists} "$PLUGINSDIR\stop-child.exe"
-        ; If extraction is blocked, nsExec reports the start failure.
-        SetOverwrite try
-        File /oname=$PLUGINSDIR\stop-child.exe "${PAYLOAD}/stop-child.exe"
-        SetOverwrite lastused
-    ${EndIf}
+    !insertmacro ExtractStopHelper
     nsExec::Exec /TIMEOUT=60000 '"$PLUGINSDIR\stop-child.exe" close "$LOCALAPPDATA\kotoyose-child" "$ShutdownRoot\."'
     Pop $0
     ${If} $0 == 0
@@ -182,8 +197,141 @@ close_child:
 FunctionEnd
 !macroend
 
+; The desktop window is a separate process that holds its exe open. Closing it is independent of the
+; child lock, so it has its own helper commands. It is skipped for /UPDATE: that installs a new version
+; folder and leaves the running window alone.
+; Return 1 in $0 when a desktop app might be installed under $ShutdownRoot: the recorded choice is on,
+; or some version folder holds bin\kotoyose-desktop.exe. A Child-only setup then never runs the helper.
+!macro DesktopInstalled PREFIX
+Function ${PREFIX}DesktopInstalled
+    Push $R0
+    Push $R1
+    StrCpy $0 0
+    ClearErrors
+    ReadRegDWORD $R0 HKCU "${ARP}" "DesktopApp"
+    ${If} ${Errors}
+        StrCpy $R0 0
+        ClearErrors
+    ${EndIf}
+    ${If} $R0 == 1
+        StrCpy $0 1
+    ${Else}
+        FindFirst $R0 $R1 "$ShutdownRoot\*"
+        ${DoWhile} $R1 != ""
+            ${If} $R1 != "."
+            ${AndIf} $R1 != ".."
+            ${AndIf} ${FileExists} "$ShutdownRoot\$R1\bin\kotoyose-desktop.exe"
+                StrCpy $0 1
+                ${ExitDo}
+            ${EndIf}
+            FindNext $R0 $R1
+        ${Loop}
+        ${If} $R0 != ""
+            FindClose $R0
+        ${EndIf}
+    ${EndIf}
+    Pop $R1
+    Pop $R0
+FunctionEnd
+!macroend
+
+; Ask before closing an open window, like StopChild does. A helper that cannot run or time out only warns:
+; the setup goes on and fails later with its own message if a file is still locked.
+; Only a window that stays open after the close request (helper exit code 1) stops the setup.
+!macro StopDesktop PREFIX
+Function ${PREFIX}StopDesktop
+    Call ${PREFIX}DesktopInstalled
+    ${If} $0 != 1
+        !insertmacro SetupLog "desktop_stop: skipped (not installed)"
+        Return
+    ${EndIf}
+    !insertmacro ExtractStopHelper
+    nsExec::Exec /TIMEOUT=15000 '"$PLUGINSDIR\stop-child.exe" check-desktop "$ShutdownRoot\."'
+    Pop $0
+    ${If} $0 == 0
+        !insertmacro SetupLog "desktop_stop: not running"
+        Return
+    ${ElseIf} $0 != 1
+        ; "error", "timeout", or the helper could not look (2).
+        !insertmacro SetupLog "desktop_stop: check failed ($0), continuing"
+        DetailPrint "Could not check whether the Kotoyose desktop window is open ($0). Continuing."
+        Return
+    ${EndIf}
+    MessageBox MB_ICONQUESTION|MB_YESNO|MB_DEFBUTTON2 "The Kotoyose desktop window is open. Close it and continue?" /SD IDYES IDYES close_desktop
+    SetErrorLevel 1
+    Quit
+
+close_desktop:
+    nsExec::Exec /TIMEOUT=30000 '"$PLUGINSDIR\stop-child.exe" close-desktop "$ShutdownRoot\."'
+    Pop $0
+    ${If} $0 == 0
+        !insertmacro SetupLog "desktop_stop: closed"
+        Return
+    ${ElseIf} $0 == 1
+        MessageBox MB_ICONSTOP|MB_OK "Setup could not close the Kotoyose desktop window. Close it, then try again." /SD IDOK
+        SetErrorLevel 1
+        Quit
+    ${EndIf}
+    !insertmacro SetupLog "desktop_stop: close failed ($0), continuing"
+    DetailPrint "Could not close the Kotoyose desktop window ($0). Continuing."
+FunctionEnd
+!macroend
+
 !insertmacro StopChild ""
 !insertmacro StopChild "un."
+!insertmacro DesktopInstalled ""
+!insertmacro DesktopInstalled "un."
+!insertmacro StopDesktop ""
+!insertmacro StopDesktop "un."
+
+; Return 1 in $0 when the Microsoft Edge WebView2 Runtime is installed (per machine or per user).
+Function DetectWebView2
+    StrCpy $0 0
+    ReadRegStr $1 HKLM "SOFTWARE\WOW6432Node\${WEBVIEW2_CLIENT}" "pv"
+    ${If} $1 == ""
+        ReadRegStr $1 HKCU "Software\${WEBVIEW2_CLIENT}" "pv"
+    ${EndIf}
+    ${If} $1 != ""
+    ${AndIf} $1 != "0.0.0.0"
+        StrCpy $0 1
+    ${EndIf}
+FunctionEnd
+
+; Decide the default for the Desktop app component, in this order:
+;   1. /DESKTOP=1|0
+;   2. an earlier choice of 1 stays on, even for /S (a reinstall must not drop an installed window)
+;   3. /S leaves it off
+;   4. otherwise WebView2 detection. An earlier 0 is not carried over, so detection decides again.
+Function SelectDesktopDefault
+    ${GetParameters} $0
+    ${GetOptions} $0 "/DESKTOP=" $1
+    ${IfNot} ${Errors}
+        ${If} $1 == "1"
+            !insertmacro SelectSection ${SEC_DESKTOP}
+        ${Else}
+            !insertmacro UnselectSection ${SEC_DESKTOP}
+        ${EndIf}
+        Return
+    ${EndIf}
+    ClearErrors
+    ReadRegDWORD $1 HKCU "${ARP}" "DesktopApp"
+    ${IfNot} ${Errors}
+    ${AndIf} $1 == 1
+        !insertmacro SelectSection ${SEC_DESKTOP}
+        Return
+    ${EndIf}
+    ClearErrors
+    ${If} ${Silent}
+        !insertmacro UnselectSection ${SEC_DESKTOP}
+        Return
+    ${EndIf}
+    Call DetectWebView2
+    ${If} $0 == 1
+        !insertmacro SelectSection ${SEC_DESKTOP}
+    ${Else}
+        !insertmacro UnselectSection ${SEC_DESKTOP}
+    ${EndIf}
+FunctionEnd
 
 Function .onInit
     SetShellVarContext current
@@ -208,6 +356,9 @@ Function .onInit
         StrCpy $AppUpdate "1"
         StrCpy $VersionDir "${PRODUCT_VERSION}-${BUILD_ID}"
         StrCpy $INSTDIR $ShutdownRoot
+    ${EndIf}
+    ${If} $AppUpdate != "1"
+        Call SelectDesktopDefault
     ${EndIf}
     !insertmacro SetupLogReset
     !insertmacro SetupLog "init: app_update=$AppUpdate version_dir=$VersionDir"
@@ -320,6 +471,7 @@ Function RollbackUpdate
     ${EndIf}
     SetOutPath "$INSTDIR"
     Delete "$SMPROGRAMS\${PRODUCT}.pending.lnk"
+    Delete "$SMPROGRAMS\Kotoyose.pending.lnk"
     ${If} $UpdateSelected == "1"
         ClearErrors
         ${If} $PreviousBuildDirectory == ""
@@ -335,6 +487,18 @@ Function RollbackUpdate
             DeleteRegValue HKCU "${RUN}" "KotoyoseChild"
         ${Else}
             WriteRegStr HKCU "${RUN}" "KotoyoseChild" "$PreviousRun"
+        ${EndIf}
+        ${If} $PreviousDesktop == ""
+            DeleteRegValue HKCU "${ARP}" "DesktopApp"
+        ${Else}
+            WriteRegDWORD HKCU "${ARP}" "DesktopApp" $PreviousDesktop
+        ${EndIf}
+    ${EndIf}
+    ${If} $UpdateDesktopShortcut == "1"
+        ${If} ${FileExists} "$PLUGINSDIR\Kotoyose.lnk"
+            CopyFiles /SILENT "$PLUGINSDIR\Kotoyose.lnk" "$SMPROGRAMS"
+        ${Else}
+            Delete "$SMPROGRAMS\Kotoyose.lnk"
         ${EndIf}
     ${EndIf}
     ${If} $UpdateShortcut == "1"
@@ -419,6 +583,7 @@ remove_other:
         Abort
     ${EndIf}
     Call StopChild
+    Call StopDesktop
     ; The uninstaller takes the same mutex. Release it, wait, then take it back.
     Call ReleaseInstallerMutex
     ExecWait '"$OtherRoot\Uninstall.exe" /S _?=$OtherRoot' $2
@@ -469,6 +634,26 @@ Section -Install
     !insertmacro SetupLog "section_install: start"
     Call CheckDirectory
     Call StopChild
+    ; Read before anything is written, so the rollback and the removal below see the earlier choice.
+    ClearErrors
+    ReadRegDWORD $PreviousDesktop HKCU "${ARP}" "DesktopApp"
+    ${If} ${Errors}
+        StrCpy $PreviousDesktop ""
+        ClearErrors
+    ${EndIf}
+    ; /UPDATE keeps the earlier choice (no components page). Otherwise the page decides.
+    StrCpy $DesktopWanted "0"
+    ${If} $AppUpdate == "1"
+        ${If} $PreviousDesktop == 1
+            StrCpy $DesktopWanted "1"
+        ${EndIf}
+    ${ElseIf} ${SectionIsSelected} ${SEC_DESKTOP}
+        StrCpy $DesktopWanted "1"
+    ${EndIf}
+    ${If} $AppUpdate != "1"
+        ; The same version folder is reused, so a running window would lock its exe.
+        Call StopDesktop
+    ${EndIf}
     ${If} $AppUpdate == "1"
         ReadRegStr $PreviousBuildDirectory HKCU "${ARP}" "InstalledBuildDirectory"
         ReadRegStr $PreviousDisplayVersion HKCU "${ARP}" "DisplayVersion"
@@ -515,6 +700,10 @@ Section -Install
     SetOutPath "$INSTDIR\$VersionDir\bin"
     File "${PAYLOAD}/bin/kotoyose-child-app.exe"
     File "${PAYLOAD}/bin/kotoyose-child-background.exe"
+    ${If} $DesktopWanted == "1"
+        File "${PAYLOAD}/bin/kotoyose-desktop.exe"
+        File "${PAYLOAD}/bin/WebView2Loader.dll"
+    ${EndIf}
     SetOutPath "$INSTDIR\$VersionDir\licenses"
     File /r "${PAYLOAD}/licenses/*"
 
@@ -572,6 +761,11 @@ Section -Install
     ${EndIf}
     StrCpy $UpdateSelected "1"
     WriteRegStr HKCU "${ARP}" "DisplayVersion" "${PRODUCT_VERSION}"
+    ${If} ${Errors}
+        Call AbortInstall
+    ${EndIf}
+    ; After UpdateSelected, so RollbackUpdate restores it.
+    WriteRegDWORD HKCU "${ARP}" "DesktopApp" $DesktopWanted
     ${If} ${Errors}
         Call AbortInstall
     ${EndIf}
@@ -638,6 +832,23 @@ Section -Install
             Call AbortInstall
         ${EndIf}
         StrCpy $UpdateShortcut "1"
+        ${If} $DesktopWanted == "1"
+            ${If} ${FileExists} "$SMPROGRAMS\Kotoyose.lnk"
+                CopyFiles /SILENT "$SMPROGRAMS\Kotoyose.lnk" "$PLUGINSDIR"
+            ${EndIf}
+            ClearErrors
+            CreateShortCut "$SMPROGRAMS\Kotoyose.pending.lnk" "${DESKTOP_EXE}"
+            ${If} ${Errors}
+                !insertmacro SetupLog "desktop_shortcut: create_failed"
+                Call AbortInstall
+            ${EndIf}
+            System::Call 'kernel32::MoveFileExW(w "$SMPROGRAMS\Kotoyose.pending.lnk", w "$SMPROGRAMS\Kotoyose.lnk", i 1) i .r0'
+            ${If} $0 == 0
+                !insertmacro SetupLog "desktop_shortcut: move_failed"
+                Call AbortInstall
+            ${EndIf}
+            StrCpy $UpdateDesktopShortcut "1"
+        ${EndIf}
         Delete "$INSTDIR\$VersionDir\kotoyose-child.pending"
         ${If} ${Errors}
             !insertmacro SetupLog "pending: delete_failed"
@@ -646,7 +857,20 @@ Section -Install
         !insertmacro SetupLog "install_section: done"
     ${Else}
         CreateShortCut "$SMPROGRAMS\${PRODUCT}.lnk" "${BACKGROUND}"
-        !insertmacro SetupLog "install_section: done"
+        ${If} $DesktopWanted == "1"
+            CreateShortCut "$SMPROGRAMS\Kotoyose.lnk" "${DESKTOP_EXE}"
+        ${ElseIf} $PreviousDesktop == 1
+            ; The earlier setup had the component on and this one does not: take it out. StopDesktop has
+            ; already closed the window. The previous version folder holds the copy the shortcut used.
+            Delete "$SMPROGRAMS\Kotoyose.lnk"
+            Delete "$INSTDIR\$VersionDir\bin\kotoyose-desktop.exe"
+            Delete "$INSTDIR\$VersionDir\bin\WebView2Loader.dll"
+            ${If} $PreviousVersion != ""
+                Delete "$INSTDIR\$PreviousVersion\bin\kotoyose-desktop.exe"
+                Delete "$INSTDIR\$PreviousVersion\bin\WebView2Loader.dll"
+            ${EndIf}
+        ${EndIf}
+        !insertmacro SetupLog "install_section: done desktop=$DesktopWanted"
     ${EndIf}
 SectionEnd
 
@@ -674,6 +898,7 @@ FunctionEnd
 Section "un.Program files" UN_SEC_BASE
     SectionIn RO
     Call un.StopChild
+    Call un.StopDesktop
     SetOutPath "$LOCALAPPDATA"
     ; Remove marked versions and older versions identified by their app executables.
     FindFirst $0 $1 "$INSTDIR\*"
@@ -692,6 +917,8 @@ Section "un.Program files" UN_SEC_BASE
     ${If} $0 == $INSTDIR
         DeleteRegValue HKCU "${RUN}" "KotoyoseChild"
         Delete "$SMPROGRAMS\${PRODUCT}.lnk"
+        Delete "$SMPROGRAMS\Kotoyose.lnk"
+        ; Deleting the key also removes DesktopApp.
         DeleteRegKey HKCU "${ARP}"
     ${EndIf}
 SectionEnd
@@ -706,6 +933,7 @@ Function un.RemoveVersion
     ${OrIf} ${FileExists} "$INSTDIR\$1\kotoyose-child.pending"
     ${OrIf} ${FileExists} "$INSTDIR\$1\bin\kotoyose-child-app.exe"
     ${OrIf} ${FileExists} "$INSTDIR\$1\bin\kotoyose-child-background.exe"
+    ${OrIf} ${FileExists} "$INSTDIR\$1\bin\kotoyose-desktop.exe"
             ClearErrors
             !insertmacro RemoveInstalledFolder "bin"
             !insertmacro RemoveInstalledFolder "python"
@@ -722,11 +950,33 @@ Function un.RemoveVersion
     ${EndIf}
 FunctionEnd
 
+; The state folder also holds the Desktop app's WebView2 profile (the saved sign-in). msedgewebview2.exe
+; can keep it open for a moment after the window closes, so retry a few times before giving up.
 Section /o "un.Settings and logs" UN_SEC_STATE
-    RMDir /r "$LOCALAPPDATA\kotoyose-child"
+    StrCpy $R1 0
+    ${Do}
+        ClearErrors
+        RMDir /r "$LOCALAPPDATA\kotoyose-child"
+        ${IfNot} ${Errors}
+            ${ExitDo}
+        ${EndIf}
+        IntOp $R1 $R1 + 1
+        ${If} $R1 >= 10
+            ${ExitDo}
+        ${EndIf}
+        Sleep 1000
+    ${Loop}
+    ${If} ${Errors}
+        ; Keep a trace for /S, where the message box is skipped.
+        CreateDirectory "$LOCALAPPDATA\kotoyose-child\logs"
+        !insertmacro SetupLog "uninstall: could not remove $LOCALAPPDATA\kotoyose-child"
+        DetailPrint "Could not remove $LOCALAPPDATA\kotoyose-child."
+        MessageBox MB_ICONEXCLAMATION|MB_OK "Setup could not remove all settings and logs, including the Desktop app's saved sign-in (its WebView2 profile). Some files are still in use. Close any Microsoft Edge WebView2 process, then delete $LOCALAPPDATA\kotoyose-child yourself." /SD IDOK
+        SetErrorLevel 2
+    ${EndIf}
 SectionEnd
 
 !insertmacro MUI_UNFUNCTION_DESCRIPTION_BEGIN
     !insertmacro MUI_DESCRIPTION_TEXT ${UN_SEC_BASE} "Removes the app and its installed runtimes."
-    !insertmacro MUI_DESCRIPTION_TEXT ${UN_SEC_STATE} "Also removes enrollment, policy, settings, and logs."
+    !insertmacro MUI_DESCRIPTION_TEXT ${UN_SEC_STATE} "Also removes enrollment, policy, settings, logs, and the Desktop app's saved sign-in (its WebView2 profile)."
 !insertmacro MUI_UNFUNCTION_DESCRIPTION_END

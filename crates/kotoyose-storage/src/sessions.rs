@@ -27,7 +27,7 @@ use std::{
 };
 #[path = "session_completion.rs"]
 mod session_completion;
-pub use session_completion::{RESTART_REASON, RuntimeCompletion};
+pub use session_completion::{CANCELLED_REASON, RESTART_REASON, RuntimeCompletion};
 #[path = "session_groups.rs"]
 mod session_groups;
 #[path = "session_list.rs"]
@@ -64,10 +64,13 @@ pub use approval_decisions::{
 mod session_delete;
 #[path = "session_queue.rs"]
 mod session_queue;
+#[path = "session_reads.rs"]
+mod session_reads;
 pub use session_queue::{
     EnqueueOutcome, QueueHold, QueueLimits, QueueSnapshot, QueuedMessage, TakeOutcome,
     UpdateOutcome,
 };
+pub use session_reads::{UNREAD_RECENT_TURNS, UnreadConversation};
 #[path = "session_settings.rs"]
 mod session_settings;
 pub use session_settings::{RecentFolder, SessionSettings, SessionSettingsPatch};
@@ -256,6 +259,10 @@ struct Memory {
     /// 委譲の子の承認の判断の記録 (PostgreSQL の `approval_decisions`)。id の昇順 = 古い順。
     decisions: BTreeMap<i64, ApprovalDecision>,
     next_decision_id: i64,
+    /// 会話ごとの既読の位置 `(持ち主, 会話キー)` (PostgreSQL の `session_reads`)。
+    reads: BTreeMap<(String, String), i64>,
+    /// 持ち主ごとの未読の基準 (PostgreSQL の `session_read_baselines`)。
+    read_baselines: BTreeMap<String, i64>,
     sessions: BTreeMap<String, SessionRecord>,
     events: BTreeMap<(i64, i32), InteractionEventRow>,
     next_id: i64,

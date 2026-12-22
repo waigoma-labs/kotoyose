@@ -34,16 +34,31 @@ keep_stage=false
 trap 'if ! $keep_stage; then rm -rf -- "$stage"; fi' EXIT
 
 cargo_target="$root/child-app/target"
-build=("$cargo" build --locked --release --target "$target" --target-dir "$cargo_target" -p kotoyose-child-app)
+build=("$cargo" build --locked --release --target "$target" --target-dir "$cargo_target" -p kotoyose-child-app -p kotoyose-desktop)
 "${build[@]}"
 mkdir -p "$stage/bin" "$stage/licenses"
-cp "$cargo_target/$target/release/"{kotoyose-child-app,kotoyose-child-background}.exe "$stage/bin/"
+cp "$cargo_target/$target/release/"{kotoyose-child-app,kotoyose-child-background,kotoyose-desktop}.exe "$stage/bin/"
 x86_64-w64-mingw32-gcc -Os -s -Wall -Wextra -Werror -municode \
     child-app/installer/stop_child.c -o "$stage/stop-child.exe" -ladvapi32
 cp LICENSE "$stage/licenses/Kotoyose.txt"
 "$cargo" metadata --locked --format-version 1 --filter-platform "$target" --manifest-path child-app/Cargo.toml \
     > "$stage/cargo-metadata.json"
-python3 child-app/installer/rust_licenses.py "$stage"
+# The desktop window loads WebView2Loader.dll from beside its exe (the gnu target cannot link it statically).
+# Take it from the pinned webview2-com-sys crate, not from a build directory that may hold stale copies.
+loader=$(python3 -I - "$stage/cargo-metadata.json" <<'PY'
+import json, sys
+from pathlib import Path
+metadata = json.load(open(sys.argv[1], 'rb'))
+crates = [p for p in metadata['packages'] if p['name'] == 'webview2-com-sys']
+if len(crates) != 1:
+    raise SystemExit(f'expected one webview2-com-sys package, found {len(crates)}')
+print(Path(crates[0]['manifest_path']).parent / 'x64' / 'WebView2Loader.dll')
+PY
+)
+[[ -f $loader ]] || { echo "Missing WebView2Loader.dll: $loader" >&2; exit 1; }
+cp "$loader" "$stage/bin/WebView2Loader.dll"
+cp child-app/installer/WebView2-SDK-LICENSE.txt "$stage/licenses/WebView2-SDK-LICENSE.txt"
+python3 child-app/installer/rust_licenses.py "$stage" kotoyose-child-app kotoyose-desktop
 
 : > "$stage/provider-repairs.nsh"
 

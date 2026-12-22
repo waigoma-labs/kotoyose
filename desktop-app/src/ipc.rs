@@ -1,0 +1,347 @@
+//! ページ (窓の中の Console) から exe への `window.ipc.postMessage` の受け口。
+//!
+//! 受け付けるメッセージは固定の型だけで、大きさと文字列の長さに上限がある。ページの出どころ (URI) の確認は
+//! [`authorize`] が行う。未知のフィールドは拒否する。
+//!
+//! 契約 (Console 側の実装は T2):
+//!
+//! ```json
+//! {"type":"attention","counts":{"approvals":1,"questions":0,"unread":3,"total":4},"new_items":1}
+//! {"type":"notify","kind":"approval","title":"Approval needed","body":"","conversation_key":"...","tag":"..."}
+//! {"type":"set_console_url","url":"https://..."}        // 入力画面だけ
+//! {"type":"open_setup"}                                  // Console から入力画面へ戻る (短いキー)
+//! ```
+//!
+//! `notify` の本文には会話の内容を入れない (Console が汎用の文言を渡す)。
+
+use serde::Deserialize;
+
+use crate::console_url::ConsoleUrl;
+
+/// メッセージ全体の上限 (byte)。
+pub const MAX_MESSAGE_BYTES: usize = 4096;
+const MAX_TITLE: usize = 120;
+const MAX_BODY: usize = 240;
+const MAX_KEY: usize = 512;
+const MAX_TAG: usize = 128;
+const MAX_COUNT: u32 = 1_000_000;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Counts {
+    pub approvals: u32,
+    pub questions: u32,
+    pub unread: u32,
+    pub total: u32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NotifyKind {
+    Approval,
+    Question,
+    Completed,
+    Failed,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Message {
+    Attention {
+        counts: Counts,
+        /// 前回から増えた項目の数。点滅の判断に使う。
+        #[serde(default)]
+        new_items: u32,
+    },
+    Notify {
+        kind: NotifyKind,
+        title: String,
+        #[serde(default)]
+        body: String,
+        #[serde(default)]
+        conversation_key: Option<String>,
+        #[serde(default)]
+        tag: Option<String>,
+    },
+    SetConsoleUrl {
+        url: String,
+    },
+    /// 短いキー (Ctrl+Shift+,) から入力画面を開く。Console が窓の中で押されたキーを知らせる。
+    OpenSetup {},
+}
+
+#[derive(Debug, thiserror::Error, PartialEq, Eq)]
+pub enum IpcError {
+    #[error("message is too large")]
+    TooLarge,
+    #[error("message is not valid")]
+    Malformed,
+    #[error("a field is out of range")]
+    OutOfRange,
+}
+
+/// 受け取った文字列を検証して [`Message`] にする。表示用の文字列は制御文字を除き、長さを切り詰める。
+pub fn parse(body: &str) -> Result<Message, IpcError> {
+    if body.len() > MAX_MESSAGE_BYTES {
+        return Err(IpcError::TooLarge);
+    }
+    let mut message: Message = serde_json::from_str(body).map_err(|_| IpcError::Malformed)?;
+    match &mut message {
+        Message::Attention { counts, new_items } => {
+            if [
+                counts.approvals,
+                counts.questions,
+                counts.unread,
+                counts.total,
+                *new_items,
+            ]
+            .iter()
+            .any(|value| *value > MAX_COUNT)
+            {
+                return Err(IpcError::OutOfRange);
+            }
+        }
+        Message::Notify {
+            title,
+            body,
+            conversation_key,
+            tag,
+            ..
+        } => {
+            *title = clean(title, MAX_TITLE);
+            *body = clean(body, MAX_BODY);
+            if title.is_empty() {
+                return Err(IpcError::OutOfRange);
+            }
+            for (field, limit) in [(conversation_key, MAX_KEY), (tag, MAX_TAG)] {
+                if let Some(value) = field
+                    && (value.len() > limit || value.chars().any(char::is_control))
+                {
+                    return Err(IpcError::OutOfRange);
+                }
+            }
+        }
+        Message::SetConsoleUrl { url } => {
+            if url.len() > MAX_KEY {
+                return Err(IpcError::OutOfRange);
+            }
+        }
+        Message::OpenSetup {} => {}
+    }
+    Ok(message)
+}
+
+fn clean(value: &str, limit: usize) -> String {
+    value
+        .chars()
+        .filter(|ch| !ch.is_control())
+        .take(limit)
+        .collect::<String>()
+        .trim()
+        .to_owned()
+}
+
+/// 窓がいま何を表示しているか。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Mode {
+    /// 初回の入力画面 (アプリ内蔵の HTML)。ほかのページは読み込まない。
+    Setup,
+    Console(ConsoleUrl),
+}
+
+/// 送り元のページを受け付けてよいか。本文を読む前に確かめる。
+///
+/// - Console: origin の `/admin` の下のページだけ。
+/// - 入力画面: 内蔵の HTML (`NavigateToString` は `data:text/html...`、origin は `null`、空白のページは
+///   `about:blank`) だけ。http(s) のページは受け付けない。実際の URI は実機で確かめる (T5a)。
+pub fn accepts_origin(mode: &Mode, page_uri: &str) -> bool {
+    match mode {
+        Mode::Setup => {
+            matches!(page_uri, "null" | "about:blank") || page_uri.starts_with("data:text/html")
+        }
+        Mode::Console(console) => console.is_console_page(page_uri),
+    }
+}
+
+/// メッセージを受け付けてよいか (送り元の確認も含む)。
+///
+/// - 入力画面: `set_console_url` だけ。
+/// - Console: `attention`、`notify`、`open_setup` だけ。
+pub fn authorize(mode: &Mode, page_uri: &str, message: &Message) -> bool {
+    accepts_origin(mode, page_uri)
+        && matches!(
+            (mode, message),
+            (Mode::Setup, Message::SetConsoleUrl { .. })
+                | (
+                    Mode::Console(_),
+                    Message::Attention { .. } | Message::Notify { .. } | Message::OpenSetup {}
+                )
+        )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn console_mode() -> Mode {
+        Mode::Console(ConsoleUrl::parse("https://harness.example.com").unwrap())
+    }
+
+    const PAGE: &str = "https://harness.example.com/admin/ui#/chat";
+
+    #[test]
+    fn parses_attention_and_defaults_new_items() {
+        let message = parse(
+            r#"{"type":"attention","counts":{"approvals":1,"questions":2,"unread":3,"total":6}}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            message,
+            Message::Attention {
+                counts: Counts {
+                    approvals: 1,
+                    questions: 2,
+                    unread: 3,
+                    total: 6
+                },
+                new_items: 0,
+            }
+        );
+    }
+
+    #[test]
+    fn rejects_unknown_types_and_fields() {
+        for body in [
+            r#"{"type":"open_url","url":"https://example.org"}"#,
+            r#"{"type":"attention","counts":{"approvals":0,"questions":0,"unread":0,"total":0},"extra":1}"#,
+            r#"{"type":"attention","counts":{"approvals":0,"questions":0,"unread":0,"total":0,"x":1}}"#,
+            r#"{"type":"attention","counts":{"approvals":-1,"questions":0,"unread":0,"total":0}}"#,
+            r#"{"type":"notify","kind":"other","title":"x"}"#,
+            r#"{"type":"notify","title":"x"}"#,
+            "[]",
+            "null",
+            "not json",
+            "",
+        ] {
+            assert_eq!(parse(body), Err(IpcError::Malformed), "{body}");
+        }
+    }
+
+    #[test]
+    fn enforces_size_and_range_limits() {
+        assert_eq!(
+            parse(&" ".repeat(MAX_MESSAGE_BYTES + 1)),
+            Err(IpcError::TooLarge)
+        );
+        assert_eq!(
+            parse(
+                r#"{"type":"attention","counts":{"approvals":0,"questions":0,"unread":0,"total":2000000}}"#
+            ),
+            Err(IpcError::OutOfRange)
+        );
+        assert_eq!(
+            parse(r#"{"type":"notify","kind":"approval","title":"   "}"#),
+            Err(IpcError::OutOfRange)
+        );
+        let long_key = format!(
+            r#"{{"type":"notify","kind":"approval","title":"t","conversation_key":"{}"}}"#,
+            "k".repeat(600)
+        );
+        assert_eq!(parse(&long_key), Err(IpcError::OutOfRange));
+        assert_eq!(
+            parse(r#"{"type":"notify","kind":"approval","title":"t","tag":"a\nb"}"#),
+            Err(IpcError::OutOfRange)
+        );
+    }
+
+    #[test]
+    fn notify_text_is_cleaned_and_truncated() {
+        let long = "あ".repeat(500);
+        let body = format!(
+            r#"{{"type":"notify","kind":"completed","title":"  Reply\u0007 ready\n","body":"{long}"}}"#
+        );
+        let Message::Notify { title, body, .. } = parse(&body).unwrap() else {
+            panic!("notify");
+        };
+        assert_eq!(title, "Reply ready");
+        assert_eq!(body.chars().count(), MAX_BODY);
+    }
+
+    #[test]
+    fn console_accepts_attention_only_from_console_pages() {
+        let attention = parse(r#"{"type":"attention","counts":{"approvals":0,"questions":0,"unread":1,"total":1},"new_items":1}"#).unwrap();
+        let notify = parse(r#"{"type":"notify","kind":"failed","title":"Turn failed"}"#).unwrap();
+        for message in [&attention, &notify] {
+            assert!(authorize(&console_mode(), PAGE, message));
+            for page in [
+                "https://evil.example.com/admin/ui",
+                "https://harness.example.com/other",
+                "http://harness.example.com/admin/ui",
+                "about:blank",
+                "null",
+                "",
+            ] {
+                assert!(!authorize(&console_mode(), page, message), "{page}");
+            }
+        }
+    }
+
+    #[test]
+    fn set_console_url_is_accepted_only_in_setup_mode() {
+        let set =
+            parse(r#"{"type":"set_console_url","url":"https://harness.example.com"}"#).unwrap();
+        assert!(authorize(&Mode::Setup, "null", &set));
+        assert!(authorize(&Mode::Setup, "about:blank", &set));
+        assert!(authorize(
+            &Mode::Setup,
+            "data:text/html;charset=utf-8,%3Chtml%3E",
+            &set
+        ));
+        assert!(!authorize(&console_mode(), PAGE, &set));
+        // 入力画面は、http(s) のページからのメッセージを受け付けない。
+        for page in [
+            "https://harness.example.com/admin/ui",
+            "https://evil.example.com/",
+            "http://localhost/",
+            "",
+        ] {
+            assert!(!authorize(&Mode::Setup, page, &set), "{page}");
+        }
+    }
+
+    #[test]
+    fn setup_mode_ignores_attention_and_notify() {
+        let attention = parse(
+            r#"{"type":"attention","counts":{"approvals":0,"questions":0,"unread":0,"total":0}}"#,
+        )
+        .unwrap();
+        let notify = parse(r#"{"type":"notify","kind":"approval","title":"t"}"#).unwrap();
+        assert!(!authorize(&Mode::Setup, "null", &attention));
+        assert!(!authorize(&Mode::Setup, "null", &notify));
+    }
+
+    #[test]
+    fn open_setup_comes_only_from_a_console_page() {
+        let open = parse(r#"{"type":"open_setup"}"#).unwrap();
+        assert_eq!(open, Message::OpenSetup {});
+        assert!(authorize(&console_mode(), PAGE, &open));
+        assert!(!authorize(
+            &console_mode(),
+            "https://evil.example.com/admin/ui",
+            &open
+        ));
+        assert!(!authorize(&Mode::Setup, "null", &open));
+        assert_eq!(
+            parse(r#"{"type":"open_setup","x":1}"#),
+            Err(IpcError::Malformed)
+        );
+    }
+
+    #[test]
+    fn origin_is_checked_independently_of_the_body() {
+        assert!(accepts_origin(&console_mode(), PAGE));
+        assert!(!accepts_origin(&console_mode(), "null"));
+        assert!(accepts_origin(&Mode::Setup, "null"));
+        assert!(!accepts_origin(&Mode::Setup, PAGE));
+    }
+}
