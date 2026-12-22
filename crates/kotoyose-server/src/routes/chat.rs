@@ -34,6 +34,7 @@ pub async fn client(
     body.selection = None;
     body.handoff = None;
     body.rewind = None;
+    body.files = None;
     execute(
         state,
         Some(principal.policy),
@@ -149,6 +150,15 @@ pub(super) async fn prepare(
         None => candidates(&config, &body.model)?,
     };
     reject_unsupported_auto(&state, &config, &names)?;
+    let files = attach(
+        &state,
+        &policy,
+        &owner,
+        &origin,
+        &mut body,
+        (&config, &names, combo.as_ref()),
+    )
+    .await?;
     // 保存済みのセッション許可は管理 API の turn だけが受け取る。
     let requested_approval = body
         .selection
@@ -186,7 +196,90 @@ pub(super) async fn prepare(
         origin,
         grants,
         handoff_attempt: Default::default(),
+        files,
+        links: Default::default(),
     })
+}
+
+/// キューの項目の添付を、送るときと同じ組み立てで確かめる。`body` の `files` が対象。
+pub(crate) async fn check_queued_files(
+    state: Arc<AppState>,
+    body: ChatCompletionRequest,
+) -> Result<Vec<super::chat_files::Attached>, AppError> {
+    let execution = prepare(
+        state,
+        None,
+        crate::ADMIN_OWNER.into(),
+        HeaderMap::new(),
+        body,
+        Delivery::Detached,
+        TurnOrigin::Queued {
+            count: 1,
+            files_consent: true,
+        },
+    )
+    .await?;
+    Ok(execution.files)
+}
+
+/// 本文の `files` を確かめ、本文の最後の user メッセージへブロックを足す。
+/// キューから送る本文には、積んだ時点でブロックが入っているので足さない。
+async fn attach(
+    state: &AppState,
+    policy: &Option<ClientPolicy>,
+    owner: &str,
+    origin: &TurnOrigin,
+    body: &mut ChatCompletionRequest,
+    (config, names, combo): (
+        &kotoyose_domain::ConfigV2,
+        &[String],
+        Option<&super::chat_combo::ComboRun>,
+    ),
+) -> Result<Vec<super::chat_files::Attached>, AppError> {
+    use super::chat_files;
+    let requested = body.files.take();
+    if policy.is_some() || owner != crate::ADMIN_OWNER {
+        return Ok(Vec::new());
+    }
+    let ids = chat_files::parse_ids(requested)?;
+    if ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let queued = matches!(origin, TurnOrigin::Queued { .. });
+    if !queued && ids.len() > chat_files::MAX_ATTACHED {
+        return Err(chat_files::FileProblem::TooMany.into());
+    }
+    let consent = chat_files::consent(origin, body);
+    // まとめ送りは、ファイルを持つ項目のすべてに同意があるときだけ、同意を使う (後の項目の同意で渡さない)。
+    let unshared = matches!(
+        origin,
+        TurnOrigin::Queued {
+            files_consent: false,
+            ..
+        }
+    );
+    let files = chat_files::check(
+        state,
+        config,
+        names,
+        combo,
+        owner,
+        consent && !unshared,
+        &ids,
+    )
+    .await
+    .map_err(|error| {
+        let needed = chat_files::FileProblem::Refused(kotoyose_domain::FileRefusal::ConsentNeeded);
+        if unshared && consent && error.detail == needed.message() {
+            chat_files::FileProblem::QueuedWithoutConsent.into()
+        } else {
+            error
+        }
+    })?;
+    if !queued {
+        chat_files::prepend(&mut body.messages, &files);
+    }
+    Ok(files)
 }
 /// 承認 API が受け取る回答の種類。`answer` は質問への回答で、内部では 1 回限りの許可として扱う。
 #[derive(Deserialize, Clone, Copy, PartialEq, Eq)]

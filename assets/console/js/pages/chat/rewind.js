@@ -5,6 +5,7 @@ import { turnStore } from "./turn-store.js";
 import { replaceChatHash } from "./helpers.js";
 import { canRewind, forkBlocker, forkDraft, rewindDraft, REWIND_CONFIRM_FILES, REWIND_CONFIRM_FORK, REWIND_CONFIRM_TITLE, REWIND_LABEL } from "./rewind-model.js";
 import { renderHistoricalTurn } from "./timeline.js";
+import { verifyUpload } from "./file-uploads.js";
 
 function rewindConfirmOptions(attachmentsMissing) {
   const message = [
@@ -38,7 +39,8 @@ export function startDraftConversation(chat, draft) {
   chat.sessionLastModel = null;
   chat.handoff = draft.divider;
   chat.pendingHandoff = null;
-  chat.attachments = draft.attachments.slice();
+  // 送信済みの札は写しを持つ (添付し直しても、元の turn の札は変えない)。
+  chat.attachments = draft.attachments.map((item) => (item.upload?.sent ? { ...item, upload: { ...item.upload } } : item));
   chat.textarea.value = draft.text;
   chat.sessionEvents?.setTurns([]);
   chat.showDelegatedFrom(null);
@@ -54,6 +56,8 @@ export function startDraftConversation(chat, draft) {
   chat.syncSendButton();
   replaceChatHash();
   chat.textarea.focus();
+  // 期限で Host から消えた札は「添付し直し」になる。
+  for (const item of chat.attachments) if (item.upload) void verifyUpload(item.upload);
 }
 
 // The rewind buttons on screen. While the older turns are read for one of them, none can be pressed.

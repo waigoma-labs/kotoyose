@@ -234,6 +234,9 @@ function startStream(entry, openInitial) {
       const message = err?.message || String(err);
       const visible = isOpenAndVisible(key);
       applyRecordFailed(entry, message, { markUnread: !visible });
+      // 断られたのか、応答が無かっただけかを見分けるのに使う (ファイルを付けた送信の後始末)。
+      entry.record.errorStatus = err?.status ?? null;
+      entry.record.errorData = err?.data ?? null;
       if (visible) markRecordRead(entry.record);
       maybeNotifyBackground(entry.record, "failed", "Turn failed", message, `failed:${entry.record.turnId || key}`);
       emitAll(key);

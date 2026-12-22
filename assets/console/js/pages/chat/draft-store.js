@@ -1,5 +1,6 @@
 // チャットの下書き (新規チャットと既存の会話) を、画面を離れても残すためのメモリ上の置き場。
 // 画像は base64 で大きいので sessionStorage には載せず、このタブの間だけ保持する。
+// ファイル添付の札は、写しても同じ upload の入れ物を指す (進み具合はどの写しからも同じに見える)。
 
 const PLAIN_KEY = "new:";
 const drafts = new Map();
@@ -43,6 +44,23 @@ export function loadDraft(key) {
 
 export function clearDraft(key) {
   drafts.delete(key);
+}
+
+/** 保存した下書きのどれかが、この upload の札を持っているか (持っていれば、まだ使うので消さない)。 */
+export function draftsHold(upload) {
+  return [...drafts.values()].some((draft) => draft.attachments.some((item) => item.upload === upload));
+}
+
+/**
+ * 送り終えた upload の札を、残った下書きから外す。`keep` の下書き (Fork の元の会話) は札を残し、
+ * 送り先と切り離した写しを持たせる。
+ */
+export function dropFromDrafts(upload, keep = null) {
+  for (const [key, draft] of drafts) {
+    draft.attachments = key === keep
+      ? draft.attachments.map((item) => (item.upload === upload ? { ...item, upload: { ...upload } } : item))
+      : draft.attachments.filter((item) => item.upload !== upload);
+  }
 }
 
 export function _resetForTest() {

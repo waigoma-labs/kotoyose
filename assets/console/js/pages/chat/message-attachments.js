@@ -3,6 +3,9 @@
 
 const IMAGE_DATA_URL = /^data:image\/(png|jpeg|gif|webp);base64,/i;
 const ATTACHED_FILE_BLOCK = /<attached_file name="([^"]*)">[\s\S]*?<\/attached_file>\n*/g;
+// Host が作る、ファイル添付のブロック (内容ではなく置き場所を持つ)。テキストの添付とは 1 行目で見分ける。
+const SAVED_FILE_BLOCK = /<attached_file name="([^"]*)">\nThis file was saved on the machine that runs this turn\.([\s\S]*?)<\/attached_file>\n*/g;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** Images stored on the last user message of a turn (`metadata.messages` image_url parts), with their count before validation. */
 export function storedUserImages(turn) {
@@ -26,6 +29,30 @@ export function splitAttachedFiles(prompt) {
     return "";
   });
   return { text: rest.trim(), files };
+}
+
+/**
+ * Splits the saved-file blocks of the files the Host says it attached (`metadata.attached_files`) out of a stored
+ * prompt: the remaining text and `{ id, name, size, machine }` of each. The prompt is what the user typed, so a
+ * block in it proves nothing: any other block stays as text. `unverified` is true when a turn has such blocks but
+ * no list to check them against.
+ */
+export function savedFiles(prompt, attached) {
+  const text = typeof prompt === "string" ? prompt : "";
+  const files = (Array.isArray(attached) ? attached : [])
+    .filter((file) => typeof file?.id === "string" && UUID.test(file.id) && typeof file.name === "string")
+    .map(({ id, name, size, machine }) => ({ id, name, size: Number(size) || 0, machine: machine ?? null }));
+  // Host は本物のブロックを本文の先頭に置くので、id ごとに最初の 1 つだけを外す。
+  const unseen = new Set(files.map(({ id }) => id));
+  let removed = false;
+  let found = false;
+  const rest = text.replace(SAVED_FILE_BLOCK, (block, _name, body) => {
+    found = true;
+    if (!unseen.delete(/^id: (.*)$/m.exec(body)?.[1]?.trim())) return block;
+    removed = true;
+    return "";
+  });
+  return { text: removed ? rest.trim() : text, files, unverified: found && !Array.isArray(attached) };
 }
 
 /**

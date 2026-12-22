@@ -12,19 +12,30 @@ import { sendKeyHint, shouldSubmitOnEnter, softKeyboardVisible } from "./enter-p
 import { loadSendKey } from "./chat-preferences.js";
 import { selectionInfo, savePreferredModel } from "./helpers.js";
 import { formatBytes, readAttachments } from "./attachments.js";
+import { draftsHold } from "./draft-store.js";
+import {
+  addFileAttachment, attachmentOwner, consentFilesNote, currentTarget, discardRewindUploads, fileChip, filesBlocked,
+  filesWarnings, uploadAnnouncer,
+} from "./file-attachments.js";
+import { isConfirming, registerComposer } from "./file-send.js";
+import { discardUpload, subscribeUploads } from "./file-uploads.js";
 import { AUTO_UNSUPPORTED, settingsPatch, settleAutoApproval, validateSelection } from "./selection/selection-model.js";
 import { folderFlagStore } from "./selection/workspace-model.js";
+
+function removeAttachment(chat, idx) {
+  const [removed] = chat.attachments.splice(idx, 1);
+  chat.renderAttachments();
+  chat.syncSendButton();
+  chat.saveDraft?.();
+  // 別の下書きも同じ札を持っていれば、upload は残す。
+  if (removed?.upload && !draftsHold(removed.upload)) discardUpload(removed.upload);
+}
 
 function attachmentChip(chat, item, idx) {
   const remove = el("button", {
     type: "button", class: "chat-attach-remove", "aria-label": `Remove ${item.name}`,
   }, "×");
-  remove.addEventListener("click", () => {
-    chat.attachments.splice(idx, 1);
-    chat.renderAttachments();
-    chat.syncSendButton();
-    chat.saveDraft?.();
-  });
+  remove.addEventListener("click", () => removeAttachment(chat, idx));
   return el("span", { class: "chip chat-attach-chip" },
     item.kind === "image" ? el("img", { class: "chat-attach-thumb", src: item.dataUrl, alt: "" }) : null,
     el("span", {}, item.name),
@@ -42,24 +53,62 @@ function buildAttachments(chat) {
       svgEl("path", { d: "M3 8H13" })));
   button.addEventListener("click", () => fileInput.click());
 
+  let fileChips = [];
+  const announcer = uploadAnnouncer();
+  // 外した札の × にフォーカスがあったら、次の札の × (無ければ添付ボタン) へ移す。
+  function removeFile(chip, idx) {
+    const focused = globalThis.document?.activeElement === chip.remove;
+    const at = fileChips.indexOf(chip);
+    removeAttachment(chat, idx);
+    if (focused) (fileChips[Math.min(at, fileChips.length - 1)]?.remove ?? button).focus();
+  }
   chat.renderAttachments = function() {
     list.hidden = chat.attachments.length === 0;
+    chat.sendNotice.setFiles(consentFilesNote(chat));
+    fileChips = [];
     if (!chat.attachments.length) {
       list.replaceChildren();
       return;
     }
     const info = selectionInfo(chat);
     const hasUnsupportedImage = !info.supportsImages && chat.attachments.some((item) => item.kind === "image");
-    const chips = chat.attachments.map((item, idx) => attachmentChip(chat, item, idx));
+    const chips = chat.attachments.map((item, idx) => {
+      if (item.kind !== "file") return attachmentChip(chat, item, idx);
+      const chip = fileChip(chat, item, () => removeFile(chip, idx), announcer.say);
+      fileChips.push(chip);
+      return chip.node;
+    });
     const warn = hasUnsupportedImage
       ? el("p", { class: "error small" }, `${info.driver} does not support image attachments. Switch model or remove images.`)
       : null;
-    list.replaceChildren(...[el("div", { class: "chips" }, chips), warn].filter(Boolean));
+    const fileWarns = filesWarnings(chat).map((text) => el("p", { class: "error small" }, text));
+    list.replaceChildren(...[el("div", { class: "chips" }, chips), warn, ...fileWarns].filter(Boolean));
   };
+
+  const unsubscribeUploads = subscribeUploads((upload) => {
+    let changed = false;
+    for (const chip of fileChips) {
+      if (chip.upload === upload) changed = chip.update() || changed;
+    }
+    // 送れるかどうかは段が変わったときだけ変わる。
+    if (changed) chat.syncSendButton?.();
+  });
+  const unregister = registerComposer(chat);
+  chat.composerCleanup = () => {
+    discardRewindUploads(chat);
+    unsubscribeUploads();
+    unregister();
+  };
+  chat.filesBlocked = () => filesBlocked(chat);
 
   async function addFiles(fileList) {
     chat.errorArea.replaceChildren();
-    await readAttachments(fileList, () => chat.attachments, (message) => chat.errorArea.replaceChildren(errorLine(message)));
+    // ファイル添付の付け先と送り先は、選んだ時点のもの (中身を読む間に会話や場所が変わることがある)。
+    const attach = { owner: attachmentOwner(chat), target: currentTarget(chat) };
+    await readAttachments(fileList, () => chat.attachments, (file) => {
+      const problem = addFileAttachment(chat, file, attach);
+      if (problem) chat.errorArea.replaceChildren(errorLine(problem));
+    });
     chat.renderAttachments();
     chat.syncSendButton();
     chat.saveDraft?.();
@@ -69,7 +118,7 @@ function buildAttachments(chat) {
     if (fileInput.files?.length) await addFiles(fileInput.files);
     fileInput.value = "";
   });
-  return { list, fileInput, button, addFiles };
+  return { list, live: announcer.node, fileInput, button, addFiles };
 }
 
 /** The message box and Send / Stop button; installs `chat.textarea` and `chat.syncSendButton`. */
@@ -127,22 +176,25 @@ function buildMessageInput(chat, addFiles) {
     const hasContent = Boolean(chat.textarea.value.trim() || chat.attachments.length);
     const info = selectionInfo(chat);
     const blockedByImage = !info.supportsImages && chat.attachments.some((item) => item.kind === "image");
+    const fileReason = filesBlocked(chat);
     // While a turn runs, text in the box turns Stop into Queue (queue.js: it goes into the running turn, or else the queue), but only when it can be queued: a running
     // turn can always be stopped, and the title says why the text cannot wait in the queue.
     const forkOnSend = Boolean(chat.shouldForkOnSend?.());
     const queueBlocked = streaming ? queueBlockedReason({
       forking: chat.forking, deleting: chat.deleting, loading: chat.loadingSelection, forkOnSend,
       forkBlocked: chat.forkBlockedReason, selectionReason: reason, noModel: !chat.requestModel(),
-      imageUnsupported: blockedByImage,
+      imageUnsupported: blockedByImage, filesBlocked: fileReason,
     }) : "";
     const mode = sendAction({ streaming, stopping: Boolean(chat.isStopping?.()), hasContent, queueBlocked });
     // A send for this conversation that is still waiting (steer or queue) holds the button until it settles.
     const sending = Boolean(chat.queue?.isSending?.());
-    const cannotSend = Boolean(chat.deleting || chat.loadingSelection) || !chat.requestModel() || Boolean(reason) || blockedByImage || chat.forkBlockedReason != null || sending;
+    const checking = isConfirming(chat.conversationKey);
+    const cannotSend = Boolean(chat.deleting || chat.loadingSelection) || !chat.requestModel() || Boolean(reason) || blockedByImage || Boolean(fileReason) || chat.forkBlockedReason != null || sending || checking;
     const face = sendButtonFace({
       action: mode,
       blocked: mode === "send" ? cannotSend || !hasContent : cannotSend,
       forkOnSend, hasContent, queueBlocked,
+      sendBlocked: checking ? "checking whether the previous message arrived" : fileReason,
     });
     chat.sendAction = { mode, disabled: face.disabled };
     sendBtn.setAttribute("aria-label", face.label);
@@ -300,6 +352,7 @@ export function mountComposer(chat) {
     el("div", { class: "chat-composer-box" },
       reasonLine,
       attachments.list,
+      attachments.live,
       attachments.fileInput,
       top,
       chat.textarea,

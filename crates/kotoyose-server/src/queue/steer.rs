@@ -302,6 +302,7 @@ async fn run(
     let ready = api::prepare(&PostBody {
         content: json!(text),
         settings,
+        files: Vec::new(),
     })?;
     // 渡した後の決着を待つ間は、Host の更新 (drain) に「作業中」と数えさせる。
     let work = state

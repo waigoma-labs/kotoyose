@@ -385,6 +385,10 @@ export async function renderChat(main, { config, rest, query = null }) {
         if (Number.isInteger(firstOwned?.metadata?.queued) && !liveRecord.queued) {
           liveRecord.queued = firstOwned.metadata.queued;
         }
+        // Rewind がこの turn のファイルを札に戻せるようにする。
+        if (Array.isArray(firstOwned?.metadata?.attached_files) && !liveRecord.attachedFiles) {
+          liveRecord.attachedFiles = firstOwned.metadata.attached_files;
+        }
       }
       chat.turns = historicalTurns;
       // What the page now shows is read: tell the Host (in view; otherwise when the window comes back).
@@ -439,6 +443,9 @@ export async function renderChat(main, { config, rest, query = null }) {
       return false;
     }
   }
+
+  // 送れなかった Fork を元の会話へ戻すときに使う。
+  chat.reloadConversation = reloadConversation;
 
   const unsubscribeCompletedTurns = turnStore.onCompletedTurn((key, item) => {
     if (!chat.isAlive() || chat.conversationKey !== key) return;
@@ -539,6 +546,7 @@ export async function renderChat(main, { config, rest, query = null }) {
     sidePane.cleanup();
     sidebar.cleanup();
     chat.saveDraft?.();
+    chat.composerCleanup?.();
     chat.conversationCleanup?.();
     chat.closeSelectionPopup?.();
     chat.streamCleanup?.();

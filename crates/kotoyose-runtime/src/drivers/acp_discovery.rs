@@ -136,7 +136,13 @@ impl AcpDriver {
     ) -> Result<AgentCatalog, RuntimeError> {
         let dir = tempfile::tempdir()?;
         let cwd = dir.path().to_string_lossy().into_owned();
-        let cmd = self.build_command(Some(&cwd), isolated, Surface::Read, &[])?;
+        let cmd = self.build_command(
+            Some(&cwd),
+            isolated,
+            Surface::Read,
+            &[],
+            &Default::default(),
+        )?;
         let mut process = JsonProcess::spawn(cmd)?;
         let work = self.handshake(&mut process, &cwd);
         let result = tokio::time::timeout(limit, work)

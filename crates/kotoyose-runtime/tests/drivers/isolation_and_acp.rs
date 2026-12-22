@@ -64,6 +64,162 @@ fn sandbox_mounts_and_invalid_paths() {
 }
 
 #[cfg(target_os = "linux")]
+const SHOWN: &str = "11111111-1111-4111-8111-111111111111";
+#[cfg(target_os = "linux")]
+const HIDDEN: &str = "22222222-2222-4222-8222-222222222222";
+
+/// 添付の置き場 `<root>/<id>` を 2 つと、置き場の外のフォルダを 1 つ作る。
+#[cfg(target_os = "linux")]
+fn inbox(base: &std::path::Path) -> (kotoyose_runtime::FileDirs, std::path::PathBuf) {
+    let root = base.join("inbox");
+    let shown = root.join(SHOWN);
+    let hidden = root.join(HIDDEN);
+    let outside = base.join("outside");
+    for dir in [&shown, &hidden, &outside] {
+        std::fs::create_dir_all(dir).unwrap();
+        std::fs::write(dir.join("data.txt"), "payload").unwrap();
+    }
+    let files = kotoyose_runtime::FileDirs {
+        root,
+        dirs: vec![shown],
+    };
+    (files, outside)
+}
+
+#[cfg(target_os = "linux")]
+fn sandbox(
+    script: &str,
+    cwd: Option<&str>,
+    files: &kotoyose_runtime::FileDirs,
+) -> Result<tokio::process::Command, kotoyose_runtime::RuntimeError> {
+    isolation::isolated_command_in(
+        "/bin/sh",
+        &["-c".into(), script.into()],
+        cwd,
+        None,
+        Surface::Write,
+        None,
+        &[],
+        None,
+        files,
+    )
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn attached_folders_are_bound_read_only_at_their_own_path() {
+    if !isolation::bwrap_available() {
+        return;
+    }
+    let base = tempfile::tempdir().unwrap();
+    let base = base.path().canonicalize().unwrap();
+    let (files, outside) = inbox(&base);
+    let shown = files.dirs[0].to_str().unwrap().to_owned();
+    // 作業フォルダが置き場を含んでいても、後から読み取り専用で重ねる。
+    let cmd = sandbox("true", base.to_str(), &files).unwrap();
+    let args: Vec<_> = cmd
+        .as_std()
+        .get_args()
+        .map(|arg| arg.to_string_lossy().into_owned())
+        .collect();
+    let at = |mount: &str, path: &str| {
+        args.windows(3)
+            .position(|a| a == [mount, path, path])
+            .unwrap_or_else(|| panic!("{mount} {path}: {args:?}"))
+    };
+    assert!(at("--bind", base.to_str().unwrap()) < at("--ro-bind", &shown));
+
+    let link = files.root.join("link");
+    std::os::unix::fs::symlink(&outside, &link).unwrap();
+    // file-id の名前でないフォルダは、置き場の直下でも見せない。
+    let named = files.root.join("shown");
+    std::fs::create_dir(&named).unwrap();
+    for invalid in [
+        outside,
+        link,
+        named,
+        files.root.join("33333333-3333-4333-8333-333333333333"),
+        files.root.clone(),
+        files.dirs[0].join("data.txt"),
+        files.dirs[0].join("..").join(HIDDEN),
+    ] {
+        let files = kotoyose_runtime::FileDirs {
+            root: files.root.clone(),
+            dirs: vec![invalid.clone()],
+        };
+        assert!(sandbox("true", None, &files).is_err(), "{invalid:?}");
+    }
+
+    // 状態フォルダの目印の名前は、添付としてなら見せる。置き場そのものにあれば断る。
+    for name in ["master.key", "host.secret", "auth.json", "child"] {
+        std::fs::write(files.dirs[0].join(name), "x").unwrap();
+        assert!(sandbox("true", None, &files).is_ok(), "{name}");
+    }
+    std::fs::write(files.root.join("master.key"), "x").unwrap();
+    assert!(sandbox("true", None, &files).is_err());
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn real_bwrap_reads_attached_files_but_cannot_write_them() {
+    if !isolation::bwrap_available() {
+        return;
+    }
+    let base = tempfile::tempdir().unwrap();
+    let base = base.path().canonicalize().unwrap();
+    let (files, outside) = inbox(&base);
+    // 受け取り終えたものと同じ権限と、状態フォルダの目印の名前。
+    let key = files.dirs[0].join("master.key");
+    std::fs::write(&key, "attached").unwrap();
+    {
+        use std::os::unix::fs::PermissionsExt;
+        for (path, mode) in [(&key, 0o400), (&files.dirs[0], 0o500)] {
+            std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
+        }
+    }
+    let shown = files.dirs[0].display();
+    let hidden = files.root.join(HIDDEN);
+    let hidden = hidden.display();
+    let outside = outside.display();
+    let script = format!(
+        "cat '{shown}/data.txt' || exit 1
+         cat '{shown}/master.key' >/dev/null || exit 1
+         (echo x >> '{shown}/data.txt') 2>/dev/null && exit 2
+         (touch '{shown}/new') 2>/dev/null && exit 3
+         (rm -f '{shown}/data.txt') 2>/dev/null && exit 4
+         (chmod 700 '{shown}/data.txt') 2>/dev/null && exit 5
+         test -e '{hidden}' && exit 6
+         test -e '{outside}' && exit 7
+         exit 0"
+    );
+    let output = sandbox(&script, None, &files)
+        .unwrap()
+        .output()
+        .await
+        .unwrap();
+    // 一時フォルダを消せるように戻す。
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&files.dirs[0], std::fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    let error = String::from_utf8_lossy(&output.stderr);
+    if !output.status.success()
+        && (error.contains("Operation not permitted")
+            || error.contains("No permissions to create new namespace")
+            || error.contains("Creating new namespace failed"))
+    {
+        eprintln!("bwrap execution unavailable: {error}");
+        return;
+    }
+    assert_eq!(output.status.code(), Some(0), "{error}");
+    assert_eq!(output.stdout, b"payload");
+    assert_eq!(
+        std::fs::read_to_string(files.dirs[0].join("data.txt")).unwrap(),
+        "payload"
+    );
+}
+
+#[cfg(target_os = "linux")]
 #[tokio::test]
 async fn real_bwrap_echo() {
     if !isolation::bwrap_available() {

@@ -432,22 +432,20 @@ async fn a_symlinked_home_still_collects() {
 async fn drop_midway_and_check(h: &Harness, path: &str, body: Value) {
     use std::future::Future;
     let mut request = Box::pin(h.app.clone().oneshot(post(path, body)));
-    let mut pending_when_dropped = false;
-    for _ in 0..200 {
-        let done =
-            std::future::poll_fn(|cx| std::task::Poll::Ready(request.as_mut().poll(cx).is_ready()))
-                .await;
+    // リクエストが起こされるたびに確かめる。排他を取る前に blocking thread を待つ経路 (`run` のパスの解決)
+    // があるので、譲る回数では待てない。
+    let started = std::future::poll_fn(|cx| {
+        let done = request.as_mut().poll(cx).is_ready();
         assert!(!done, "the request finished before it could be dropped");
         if h.state.host_imports.running.try_lock().is_err() {
-            pending_when_dropped = true;
-            break;
+            std::task::Poll::Ready(())
+        } else {
+            std::task::Poll::Pending
         }
-        tokio::task::yield_now().await;
-    }
-    assert!(
-        pending_when_dropped,
-        "the import never started while the request was pending"
-    );
+    });
+    tokio::time::timeout(std::time::Duration::from_secs(20), started)
+        .await
+        .expect("the import never started while the request was pending");
     drop(request);
     let mut waited = 0;
     while h.state.host_imports.running.try_lock().is_err() {

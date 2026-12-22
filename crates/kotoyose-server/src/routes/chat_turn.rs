@@ -19,6 +19,8 @@ pub enum TurnOrigin {
     /// キューに溜めた追加メッセージを `count` 件まとめて送る。通常の管理者の送信と同じに扱う。
     Queued {
         count: usize,
+        /// ファイルを持つ項目のすべてに、学習されうる接続へ渡す同意があるか。
+        files_consent: bool,
     },
     /// 作成済み worktree から始め、Child 上の場合は実パスを検証したマシンも保持する。
     DelegatedWorktree {
@@ -79,7 +81,7 @@ impl TurnOrigin {
         if let Self::Wake { chain } = self {
             return Some(json!({ (meta::TURN_ORIGIN): "wake", (meta::WAKE_CHAIN): chain }));
         }
-        if let Self::Queued { count } = self {
+        if let Self::Queued { count, .. } = self {
             return Some(json!({ (meta::QUEUED): count }));
         }
         self.delegated_from().map(|from| {
