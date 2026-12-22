@@ -199,6 +199,10 @@ pub fn build_router(state: Arc<AppState>) -> Router {
             "/admin/chat/turns/{turn_id}/steer",
             post(crate::queue::steer).layer(DefaultBodyLimit::max(STEER_BODY_LIMIT)),
         )
+        .route(
+            "/admin/chat/turns/{turn_id}/steer/{steer_id}",
+            axum::routing::delete(crate::queue::delete_steer),
+        )
         .route("/v1/chat/approvals/{id}", post(chat::client_approval))
         .route("/admin/chat/approvals/{id}", post(chat::admin_approval))
         .route("/v1/sessions/continue", post(sessions_continue::client))

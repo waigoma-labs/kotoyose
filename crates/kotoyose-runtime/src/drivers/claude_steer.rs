@@ -7,6 +7,14 @@
 //!
 //! `now` / `later` / `origin` と `--replay-user-messages` は使わない。
 //!
+//! 取り下げは `control_request` の `cancel_async_message` で頼む (CLI 2.1.355 で確認)。まだ渡っていなければ
+//! `command_lifecycle` の `cancelled` と `cancelled: true` の応答が返る。渡った後は `cancelled: false` で、
+//! 渡ったことは lifecycle が先に知らせている。
+//!
+//! 承認・質問の返事を待つ間は、取り下げの答えを待っているときだけ stdout を先読みする (`during`。返事を待つ間の
+//! 取り下げに CLI がすぐ答えることは 2026-12-23 に実機で確認)。自分の取り下げの結果はその場で使い、ほかの行は
+//! 順番を変えずに後のループへ回す。
+//!
 //! 待ち時間は 2 種類で、どちらも承認・質問の返事を待っている間は止める (`during`)。
 //! - **`started` の待ち** (`start_deadline`): 最初の `result` の後、次の turn が走り出すまでの空き時間だけ。
 //!   `started` を受けたら外す。次の `result` でまだ書いた steer が残っていれば付け直す。
@@ -17,8 +25,8 @@ use super::transport::JsonProcess;
 use crate::{
     RuntimeError,
     steer::{
-        NotSteerable, SteerAck, SteerFailure, SteerPolicy, SteerReceiver, SteerRequest, Steerable,
-        TEXT_MAX_BYTES,
+        NotSteerable, SteerAck, SteerFailure, SteerInput, SteerPolicy, SteerReceiver, SteerRequest,
+        Steerable, TEXT_MAX_BYTES,
     },
 };
 use serde_json::{Value, json};
@@ -28,6 +36,9 @@ use tokio::time::Instant;
 /// `started` を待っている steer の上限。超えた分は `Busy` でキューへ戻す。
 const MAX_PENDING: usize = 16;
 
+/// 取り下げの `control_request` の `request_id` の頭。後ろに steer の uuid が続く。
+const WITHDRAW_PREFIX: &str = "withdraw-";
+
 /// 書いた steer 1 件。
 struct Pending {
     ack: SteerAck,
@@ -36,6 +47,17 @@ struct Pending {
     written: Instant,
     /// `queued` (またはそれ以降) を受けた。CLI が `command_lifecycle` を出している証拠になる。
     queued: bool,
+    cancel: Cancel,
+}
+
+/// 取り下げの要求の進み具合。
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Cancel {
+    No,
+    /// CLI へ書いて、答えを待っている。
+    Awaiting,
+    /// 答えが来た (取り下がらなかった)。
+    Answered,
 }
 
 /// 最初の `result` を基準にした進み具合。
@@ -80,6 +102,9 @@ pub(super) struct ClaudeSteer {
 
 impl ClaudeSteer {
     pub(super) fn new(inbox: Option<SteerReceiver>) -> Self {
+        if let Some(inbox) = &inbox {
+            inbox.allow_withdraw();
+        }
         let policy = inbox
             .as_ref()
             .map_or_else(SteerPolicy::default, SteerReceiver::policy);
@@ -157,14 +182,102 @@ impl ClaudeSteer {
         }
     }
 
-    /// 次の steer。受け口が無い・閉じた・送り口が全部無くなったときは返らない (`select!` の枝として使う)。
-    pub(super) async fn recv(&mut self) -> SteerRequest {
-        if let Some(inbox) = self.inbox.as_mut().filter(|_| !self.closed)
-            && let Some(request) = inbox.recv().await
-        {
-            return request;
+    /// 次の steer か取り下げ。受け口が無ければ返らない (`select!` の枝として使う)。
+    /// 受け口を閉じた後 (最初の `result` の後など) も、取り下げは返る。
+    pub(super) async fn recv(&mut self) -> SteerInput {
+        match self.inbox.as_mut() {
+            Some(inbox) => inbox.next().await,
+            None => std::future::pending().await,
         }
-        std::future::pending().await
+    }
+
+    /// `recv` で受けたものを stdin へ書く。
+    pub(super) async fn handle(
+        &mut self,
+        process: &mut JsonProcess,
+        input: SteerInput,
+    ) -> Result<(), RuntimeError> {
+        match input {
+            SteerInput::Request(request) => self.write(process, request).await,
+            SteerInput::Withdraw => self.cancel_withdrawn(process).await,
+        }
+    }
+
+    /// 取り下げを頼まれていて、まだ CLI へ書いていない分を書く。結果は CLI の答えで決まるので、ここでは
+    /// 決着させない。
+    async fn cancel_withdrawn(&mut self, process: &mut JsonProcess) -> Result<(), RuntimeError> {
+        for (uuid, pending) in &mut self.pending {
+            if pending.cancel != Cancel::No || !pending.ack.withdraw_requested() {
+                continue;
+            }
+            process
+                .send(json!({
+                    "type":"control_request",
+                    "request_id":format!("{WITHDRAW_PREFIX}{uuid}"),
+                    "request":{"subtype":"cancel_async_message","message_uuid":uuid},
+                }))
+                .await?;
+            pending.cancel = Cancel::Awaiting;
+        }
+        Ok(())
+    }
+
+    /// 取り下げの `control_response`。`cancelled: true` なら取り下がった。false は渡った後か知らない uuid で、
+    /// 行き先は `command_lifecycle` が決める。自分の要求への応答なら true。
+    pub(super) fn cancel_response(&mut self, message: &Value) -> bool {
+        let response = &message["response"];
+        let Some(uuid) = response["request_id"]
+            .as_str()
+            .and_then(|id| id.strip_prefix(WITHDRAW_PREFIX))
+        else {
+            return false;
+        };
+        if response["response"]["cancelled"] == true {
+            if let Some(pending) = self.pending.remove(uuid) {
+                pending.ack.undelivered(SteerFailure::Withdrawn);
+            }
+        } else if let Some(pending) = self.pending.get_mut(uuid) {
+            pending.cancel = Cancel::Answered;
+        }
+        true
+    }
+
+    fn awaiting_cancel(&self) -> bool {
+        self.pending
+            .values()
+            .any(|pending| pending.cancel == Cancel::Awaiting)
+    }
+
+    /// `during` の間に先読みした 1 行。取り下げの結果としてここで使い切ったら true。false の行は、後のループが
+    /// 読んだ順に処理する。
+    fn take_during(&mut self, message: &Value) -> bool {
+        match message["type"].as_str() {
+            Some("control_response") => self.cancel_response(message),
+            Some("command_lifecycle") => {
+                let Some(pending) = message["command_uuid"]
+                    .as_str()
+                    .and_then(|uuid| self.pending.get_mut(uuid))
+                else {
+                    return false;
+                };
+                match message["state"].as_str() {
+                    Some("queued" | "cancelled") => {
+                        // どちらも `UserSteer` を流さない。
+                        self.lifecycle(message);
+                        true
+                    }
+                    Some("started" | "completed") => {
+                        // 渡った。待っている取り下げにはここで答え、`UserSteer` は今までの位置で流すので行は残す。
+                        pending.queued = true;
+                        pending.cancel = Cancel::Answered;
+                        pending.ack.mark_delivered();
+                        false
+                    }
+                    _ => false,
+                }
+            }
+            _ => false,
+        }
     }
 
     /// steer を stdin へ書き、`started` を待つ一覧に載せる。書く前に決まる失敗 (長すぎる・閉じた後・
@@ -175,6 +288,10 @@ impl ClaudeSteer {
         request: SteerRequest,
     ) -> Result<(), RuntimeError> {
         let SteerRequest { text, ack } = request;
+        // 受け口に溜まっている間に取り下げられた分は、書かない。
+        if !ack.claim() {
+            return Ok(());
+        }
         if self.no_lifecycle {
             ack.undelivered(SteerFailure::NotSteerable(NotSteerable::Unsupported));
             return Ok(());
@@ -216,6 +333,7 @@ impl ClaudeSteer {
                         text,
                         written: Instant::now(),
                         queued: false,
+                        cancel: Cancel::No,
                     },
                 );
                 Ok(())
@@ -228,7 +346,8 @@ impl ClaudeSteer {
     }
 
     /// `command_lifecycle`。自分が書いた uuid だけを見る。
-    /// `queued` = 受け取った、`started` / `completed` = モデルに渡った、`cancelled` = 断られた。
+    /// `queued` = 受け取った、`started` / `completed` = モデルに渡った、`cancelled` = 取り下がった
+    /// (利用者が頼んでいなければ、CLI が断った)。
     /// モデルに渡ったときは、その steer の本文を返す (呼び出し側が `UserSteer` として流す)。
     pub(super) fn lifecycle(&mut self, message: &Value) -> Option<String> {
         let uuid = message["command_uuid"].as_str()?;
@@ -254,7 +373,12 @@ impl ClaudeSteer {
             }
             Some("cancelled") => {
                 if let Some(pending) = self.pending.remove(uuid) {
-                    pending.ack.undelivered(SteerFailure::Rejected);
+                    let why = if pending.ack.withdraw_requested() {
+                        SteerFailure::Withdrawn
+                    } else {
+                        SteerFailure::Rejected
+                    };
+                    pending.ack.undelivered(why);
                 }
             }
             _ => {}
@@ -262,7 +386,7 @@ impl ClaudeSteer {
         delivered
     }
 
-    /// 最初の `result` の後で、書いた steer がすべて断られ (`cancelled`)、走っている turn も無い。
+    /// 最初の `result` の後で、書いた steer がすべて取り下がり (`cancelled`)、走っている turn も無い。
     /// これ以上待つものが無いので、その場で `Done` にしてよい。
     pub(super) fn nothing_left_to_wait_for(&self) -> bool {
         self.phase == Phase::AfterResult && self.pending.is_empty()
@@ -325,9 +449,10 @@ impl ClaudeSteer {
         Expiry::None
     }
 
-    /// 承認・質問の返事を待つ間も steer を書く (書いても承認の応答と干渉しないことは実機で確認済み。
-    /// モデルに見えるのは承認と道具の完了の後)。`work` が終わるまで、届いた steer を書き続ける。
-    /// 待っていた時間の分、期限を後ろへずらす (返事待ちの間は `queued` も読めないため)。
+    /// 承認・質問の返事を待つ間も steer と取り下げを書く (書いても承認の応答と干渉しないことは実機で確認済み。
+    /// モデルに見えるのは承認と道具の完了の後)。`work` が終わるまで、届いた分を書き続け、取り下げの答えを
+    /// 待っていれば先読みする。
+    /// 待っていた時間の分、期限を後ろへずらす (返事待ちの間は、ふつう `queued` も読まないため)。
     pub(super) async fn during<T>(
         &mut self,
         process: &mut JsonProcess,
@@ -357,13 +482,29 @@ impl ClaudeSteer {
         work: impl Future<Output = T>,
     ) -> Result<T, RuntimeError> {
         tokio::pin!(work);
+        // 出力が閉じた・読めない・溜めすぎで false。以後はこの待ちの間は読まない。
+        let mut readable = true;
         loop {
-            let request = tokio::select! {
+            enum Next {
+                Input(SteerInput),
+                Line(Option<(Value, Vec<u8>)>),
+            }
+            let read = readable && self.awaiting_cancel();
+            let next = tokio::select! {
                 biased;
                 output = &mut work => return Ok(output),
-                request = self.recv() => request,
+                input = self.recv() => Next::Input(input),
+                line = process.read_ahead(), if read => Next::Line(line),
             };
-            self.write(process, request).await?;
+            match next {
+                Next::Input(input) => self.handle(process, input).await?,
+                Next::Line(None) => readable = false,
+                Next::Line(Some((message, line))) => {
+                    if !self.take_during(&message) {
+                        process.keep(line);
+                    }
+                }
+            }
         }
     }
 }

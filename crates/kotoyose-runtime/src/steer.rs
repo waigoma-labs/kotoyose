@@ -5,14 +5,20 @@
 //! - 渡った (`Delivered`): claude は `command_lifecycle` の `started`、codex は `turn/steer` の成功応答。
 //! - 渡せなかった (`Undelivered`): 送り手は 3b のキューへ戻す。
 //!
+//! 送り手は `SteerTicket::withdraw` で取り下げを頼める (対応する driver は claude だけ)。結果も同じ口で返り、
+//! 取り下がれば `Undelivered(Withdrawn)`、間に合わなければ `Delivered` になる。
+//!
 //! 渡したかどうかが決まる前に turn が終わった・取り消された・時間切れになった・driver が落ちたときも、
 //! 受け取った steer は必ず `Undelivered` で終わる (`SteerAck` の `Drop` が保証する)。
 
 use std::{
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, AtomicU8, Ordering},
+    },
     time::Duration,
 };
-use tokio::sync::{mpsc, watch};
+use tokio::sync::{Notify, mpsc, watch};
 
 /// 受け口に溜められる steer の数。超えたら `Busy` で断る (キューへ戻す)。
 const INBOX_CAPACITY: usize = 8;
@@ -80,7 +86,8 @@ pub enum Steerable {
     No(NotSteerable),
 }
 
-/// steer が渡らなかった理由。送り手はどれでもキューへ戻す (`Unconfirmed` だけは、戻したうえで保留にする)。
+/// steer が渡らなかった理由。送り手はキューへ戻す (`Unconfirmed` は、戻したうえで保留にする。
+/// `Withdrawn` は利用者が取り下げた分なので戻さない)。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SteerFailure {
     /// 送る前に受けられない状態だった。
@@ -98,6 +105,8 @@ pub enum SteerFailure {
     /// 書いた (codex は `turn/steer` を打った) のに、渡ったかどうかの返事を受け取る前に終わった。
     /// 実際には渡っているかもしれない。送り手は自動で流さず、保留にして利用者に任せる。
     Unconfirmed,
+    /// 利用者が取り下げた。モデルには届かない。CLI が自分で断った `Rejected` とは分ける。
+    Withdrawn,
 }
 
 impl SteerFailure {
@@ -110,6 +119,7 @@ impl SteerFailure {
             Self::NeverStarted => "never_started",
             Self::TurnEnded => "turn_ended",
             Self::Unconfirmed => "unconfirmed",
+            Self::Withdrawn => "withdrawn",
         }
     }
 }
@@ -133,10 +143,47 @@ impl SteerProgress {
     }
 }
 
+/// 受け口に溜まっている。
+const IN_INBOX: u8 = 0;
+/// driver が引き取った。取り下げるには CLI へ頼む必要がある。
+const CLAIMED: u8 = 1;
+/// driver が引き取る前に取り下げた。書かれない。
+const DROPPED: u8 = 2;
+
+/// 1 件の steer を、送り手と driver で分け合う状態。
+struct Track {
+    progress: watch::Sender<SteerProgress>,
+    claim: AtomicU8,
+    withdraw: AtomicBool,
+}
+
+impl Track {
+    fn settle(&self, progress: SteerProgress) {
+        self.progress.send_if_modified(|p| {
+            let changed = !p.is_settled();
+            if changed {
+                *p = progress;
+            }
+            changed
+        });
+    }
+}
+
+/// 取り下げを送り手から driver へ知らせる口。受け口の channel を通さないので、いっぱいでも落ちない。
+#[derive(Default)]
+struct Withdrawals {
+    /// driver が取り下げに対応する。
+    supported: AtomicBool,
+    /// 引き取り済みの steer に取り下げが来た。`notify_one` は待ち手が居なければ覚えておくので取りこぼさない。
+    wake: Notify,
+}
+
 /// 送り手が持つ、1 件の steer の追跡。複製しても同じ 1 件を指す。
 #[derive(Clone)]
 pub struct SteerTicket {
     rx: watch::Receiver<SteerProgress>,
+    track: Arc<Track>,
+    withdrawals: Arc<Withdrawals>,
 }
 
 impl SteerTicket {
@@ -157,6 +204,33 @@ impl SteerTicket {
         }
     }
 
+    /// この driver が取り下げに対応するか。
+    pub fn withdrawable(&self) -> bool {
+        self.withdrawals.supported.load(Ordering::SeqCst)
+    }
+
+    /// 取り下げを頼む。対応しない driver では何もせず false。
+    /// driver がまだ引き取っていなければ、その場で `Withdrawn` に決まる。引き取った後は driver が CLI へ頼み、
+    /// 結果は `settled` で分かる (間に合わなければ `Delivered`)。
+    pub fn withdraw(&self) -> bool {
+        if !self.withdrawable() {
+            return false;
+        }
+        self.track.withdraw.store(true, Ordering::SeqCst);
+        let in_inbox = self
+            .track
+            .claim
+            .compare_exchange(IN_INBOX, DROPPED, Ordering::SeqCst, Ordering::SeqCst)
+            .is_ok();
+        if in_inbox {
+            self.track
+                .settle(SteerProgress::Undelivered(SteerFailure::Withdrawn));
+        } else {
+            self.withdrawals.wake.notify_one();
+        }
+        true
+    }
+
     async fn wait(&mut self, done: impl Fn(SteerProgress) -> bool) -> SteerProgress {
         match self.rx.wait_for(|p| done(*p)).await {
             Ok(progress) => *progress,
@@ -168,12 +242,26 @@ impl SteerTicket {
 
 /// driver が持つ、1 件の steer の返事の口。決着前に捨てられると `Undelivered(TurnEnded)` になる。
 pub struct SteerAck {
-    tx: watch::Sender<SteerProgress>,
+    track: Arc<Track>,
 }
 
 impl SteerAck {
+    /// 書く前に引き取る。false なら送り手が先に取り下げたので、書かずに捨てる。
+    /// 取り下げに対応する driver は、書く前に必ず呼ぶ。
+    pub fn claim(&self) -> bool {
+        self.track
+            .claim
+            .compare_exchange(IN_INBOX, CLAIMED, Ordering::SeqCst, Ordering::SeqCst)
+            .is_ok()
+    }
+
+    /// 送り手が取り下げを頼んでいる。
+    pub fn withdraw_requested(&self) -> bool {
+        self.track.withdraw.load(Ordering::SeqCst)
+    }
+
     pub fn accepted(&self) {
-        self.tx.send_if_modified(|p| {
+        self.track.progress.send_if_modified(|p| {
             let changed = *p == SteerProgress::Pending;
             if changed {
                 *p = SteerProgress::Accepted;
@@ -183,27 +271,23 @@ impl SteerAck {
     }
 
     pub fn delivered(self) {
-        self.settle(SteerProgress::Delivered);
+        self.track.settle(SteerProgress::Delivered);
+    }
+
+    /// 渡ったと決めるが、口は持ち続ける (本文を流すのが後になるとき)。
+    pub(crate) fn mark_delivered(&self) {
+        self.track.settle(SteerProgress::Delivered);
     }
 
     pub fn undelivered(self, why: SteerFailure) {
-        self.settle(SteerProgress::Undelivered(why));
-    }
-
-    fn settle(&self, progress: SteerProgress) {
-        self.tx.send_if_modified(|p| {
-            let changed = !p.is_settled();
-            if changed {
-                *p = progress;
-            }
-            changed
-        });
+        self.track.settle(SteerProgress::Undelivered(why));
     }
 }
 
 impl Drop for SteerAck {
     fn drop(&mut self) {
-        self.settle(SteerProgress::Undelivered(SteerFailure::TurnEnded));
+        self.track
+            .settle(SteerProgress::Undelivered(SteerFailure::TurnEnded));
     }
 }
 
@@ -213,10 +297,18 @@ pub struct SteerRequest {
     pub ack: SteerAck,
 }
 
+/// 取り下げに対応する driver が `SteerReceiver::next` で受けるもの。
+pub enum SteerInput {
+    Request(SteerRequest),
+    /// 引き取り済みのどれかに取り下げが来た (`SteerAck::withdraw_requested` で見分ける)。
+    Withdraw,
+}
+
 struct Shared {
     rx: Mutex<Option<mpsc::Receiver<SteerRequest>>>,
     state: watch::Sender<Steerable>,
     policy: SteerPolicy,
+    withdrawals: Arc<Withdrawals>,
 }
 
 /// `TurnRequest` に載せる、driver 側の受け口。`TurnRequest` が `Clone` なので複製できるが、
@@ -256,6 +348,24 @@ impl SteerReceiver {
         self.rx.recv().await
     }
 
+    /// 次の steer か取り下げ。受け口を閉じた後も取り下げは返る。cancel safe。
+    pub async fn next(&mut self) -> SteerInput {
+        let withdrawals = self.shared.withdrawals.clone();
+        tokio::select! {
+            biased;
+            () = withdrawals.wake.notified() => SteerInput::Withdraw,
+            Some(request) = self.rx.recv() => SteerInput::Request(request),
+        }
+    }
+
+    /// この driver が取り下げに対応すると決める。`Steerable::Yes` にする前に呼ぶ。
+    pub fn allow_withdraw(&self) {
+        self.shared
+            .withdrawals
+            .supported
+            .store(true, Ordering::SeqCst);
+    }
+
     pub fn set(&self, steerable: Steerable) {
         self.shared.state.send_replace(steerable);
     }
@@ -286,6 +396,7 @@ pub struct SteerHandle {
     tx: mpsc::Sender<SteerRequest>,
     state: watch::Receiver<Steerable>,
     text_max: usize,
+    withdrawals: Arc<Withdrawals>,
 }
 
 impl SteerHandle {
@@ -302,17 +413,28 @@ impl SteerHandle {
         if text.len() > self.text_max {
             return Err(SteerFailure::TooLarge);
         }
-        let (tx, rx) = watch::channel(SteerProgress::Pending);
+        let (progress, rx) = watch::channel(SteerProgress::Pending);
+        let track = Arc::new(Track {
+            progress,
+            claim: AtomicU8::new(IN_INBOX),
+            withdraw: AtomicBool::new(false),
+        });
         self.tx
             .try_send(SteerRequest {
                 text,
-                ack: SteerAck { tx },
+                ack: SteerAck {
+                    track: track.clone(),
+                },
             })
             .map_err(|error| match error {
                 mpsc::error::TrySendError::Full(_) => SteerFailure::Busy,
                 mpsc::error::TrySendError::Closed(_) => SteerFailure::TurnEnded,
             })?;
-        Ok(SteerTicket { rx })
+        Ok(SteerTicket {
+            rx,
+            track,
+            withdrawals: self.withdrawals.clone(),
+        })
     }
 }
 
@@ -325,16 +447,19 @@ pub fn channel() -> (SteerHandle, SteerInbox) {
 pub fn channel_with(policy: SteerPolicy) -> (SteerHandle, SteerInbox) {
     let (tx, rx) = mpsc::channel(INBOX_CAPACITY);
     let (state, state_rx) = watch::channel(Steerable::No(NotSteerable::Starting));
+    let withdrawals = Arc::new(Withdrawals::default());
     (
         SteerHandle {
             tx,
             state: state_rx,
             text_max: policy.text_max,
+            withdrawals: withdrawals.clone(),
         },
         SteerInbox(Arc::new(Shared {
             rx: Mutex::new(Some(rx)),
             state,
             policy,
+            withdrawals,
         })),
     )
 }
@@ -412,6 +537,50 @@ mod tests {
             Some(SteerFailure::TooLarge)
         );
         assert!(handle.send("a".repeat(TEXT_MAX_BYTES)).is_ok());
+    }
+
+    #[tokio::test]
+    async fn a_request_still_in_the_inbox_is_withdrawn_without_the_driver() {
+        let (handle, inbox) = channel();
+        let mut receiver = inbox.open().unwrap();
+        receiver.allow_withdraw();
+        receiver.set(Steerable::Yes);
+        // 受け口がいっぱいでも、取り下げは届く。
+        let mut tickets: Vec<_> = (0..INBOX_CAPACITY)
+            .map(|_| handle.send("x".into()).unwrap())
+            .collect();
+        assert!(tickets[0].withdraw());
+        assert_eq!(tickets[0].settled().await, Err(SteerFailure::Withdrawn));
+        let request = receiver.recv().await.unwrap();
+        assert!(!request.ack.claim(), "a withdrawn request is never written");
+    }
+
+    #[tokio::test]
+    async fn withdrawing_a_claimed_request_wakes_the_driver() {
+        let (handle, inbox) = channel();
+        let mut receiver = inbox.open().unwrap();
+        receiver.allow_withdraw();
+        receiver.set(Steerable::Yes);
+        let ticket = handle.send("x".into()).unwrap();
+        let request = receiver.recv().await.unwrap();
+        assert!(request.ack.claim());
+        receiver.close(NotSteerable::Ended);
+        // 待ち手が居ないうちに頼んでも、後の `next` に届く。
+        assert!(ticket.withdraw());
+        assert!(matches!(receiver.next().await, SteerInput::Withdraw));
+        assert!(request.ack.withdraw_requested());
+        assert_eq!(ticket.progress(), SteerProgress::Pending);
+    }
+
+    #[tokio::test]
+    async fn a_driver_without_withdrawal_ignores_the_request() {
+        let (handle, inbox) = channel();
+        let receiver = inbox.open().unwrap();
+        receiver.set(Steerable::Yes);
+        let ticket = handle.send("x".into()).unwrap();
+        assert!(!ticket.withdrawable());
+        assert!(!ticket.withdraw());
+        assert_eq!(ticket.progress(), SteerProgress::Pending);
     }
 
     #[tokio::test]

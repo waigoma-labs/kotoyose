@@ -42,7 +42,11 @@ pub fn request() -> TurnRequest {
     }
 }
 pub fn approvals(req: &mut TurnRequest) -> Arc<ApprovalRegistry> {
-    let registry = Arc::new(ApprovalRegistry::new(Duration::from_secs(2)));
+    approvals_within(req, Duration::from_secs(2))
+}
+/// `approvals` に、承認の返事を待つ上限を指定する (承認を返す前に長く確かめる試験用)。
+pub fn approvals_within(req: &mut TurnRequest, wait: Duration) -> Arc<ApprovalRegistry> {
+    let registry = Arc::new(ApprovalRegistry::new(wait));
     req.approval = legacy(req.approval.ceiling(), ApprovalMode::Client);
     req.approvals = Some(Arc::new(TurnApprovals::new(registry.clone(), "owner")));
     registry

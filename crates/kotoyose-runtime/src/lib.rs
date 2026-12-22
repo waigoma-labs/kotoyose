@@ -35,8 +35,8 @@ pub use error::RuntimeError;
 pub use kotoyose_domain::{ApprovalDecision, TurnEvent};
 pub use rate_limits::{RateLimitSink, RateLimitSnapshot, RateLimitWindow};
 pub use steer::{
-    NotSteerable, SteerAck, SteerFailure, SteerHandle, SteerInbox, SteerProgress, SteerReceiver,
-    SteerRequest, SteerTicket, Steerable,
+    NotSteerable, SteerAck, SteerFailure, SteerHandle, SteerInbox, SteerInput, SteerProgress,
+    SteerReceiver, SteerRequest, SteerTicket, Steerable,
 };
 pub use types::{
     AgentDriver, FileDirs, OneShotControl, RuntimeDispatcher, SessionRestarted, SessionStateCache,
