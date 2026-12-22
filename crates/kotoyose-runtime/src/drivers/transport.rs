@@ -89,9 +89,18 @@ impl JsonProcess {
         Ok(bytes)
     }
     pub async fn send_encoded(&mut self, bytes: &[u8]) -> Result<(), RuntimeError> {
-        self.stdin.write_all(bytes).await?;
-        self.stdin.flush().await?;
-        Ok(())
+        let written = async {
+            self.stdin.write_all(bytes).await?;
+            self.stdin.flush().await
+        };
+        written.await.map_err(|error| match error.kind() {
+            // 子が読まずに終わった。起動の失敗 (I/O の失敗) と混ざらないように、読む側で終了を見つけたときと
+            // 同じ失敗にする。
+            std::io::ErrorKind::BrokenPipe => {
+                RuntimeError::ProcessFailed("process exited unexpectedly".into())
+            }
+            _ => error.into(),
+        })
     }
     /// 次の JSON 1 行を読む。**cancel safe**: `select!` で他の枝に負けて捨てられても、読みかけの行は
     /// `partial` に残り、次の `read` が続きから読む (`fill_buf` と `consume` の間に `await` が無い)。
@@ -267,6 +276,26 @@ mod tests {
             None,
         ))
         .unwrap()
+    }
+    #[tokio::test]
+    async fn writing_to_a_process_that_exited_reports_the_exit() {
+        let mut process = sh("exit 1");
+        // 終わる前の書き込みは成功するので、失敗するまで書く。
+        let error = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            loop {
+                if let Err(error) = process.send(json!({})).await {
+                    break error;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .unwrap();
+        assert!(
+            matches!(&error, RuntimeError::ProcessFailed(message) if message == "process exited unexpectedly"),
+            "{error:?}"
+        );
+        process.close().await;
     }
     /// 読みを途中で捨てても、UTF-8 の文字の途中で切れた行が壊れない。
     #[tokio::test]

@@ -717,6 +717,23 @@ async fn raw_request(address: &str, message: &str) -> String {
     response
 }
 
+/// 閉じた口が、もう要求に応えないこと。
+///
+/// 接続そのものは成功することがある。並行する試験が fork した子は、exec するまで listener の fd を持っていて、
+/// その間の接続は受け付けられないまま exec で切られる。
+async fn assert_no_longer_serving(address: &str) {
+    let Ok(mut stream) = tokio::net::TcpStream::connect(address).await else {
+        return;
+    };
+    let request = format!("GET /api/status HTTP/1.1\r\nHost: {address}\r\n\r\n");
+    let _ = stream.write_all(request.as_bytes()).await;
+    let mut response = Vec::new();
+    let _ = timeout(Duration::from_secs(10), stream.read_to_end(&mut response))
+        .await
+        .expect("the closed port still holds the connection");
+    assert_eq!(String::from_utf8_lossy(&response), "");
+}
+
 async fn open_page(url: &str) -> (&str, String) {
     let (origin, code) = url.split_once("/#").unwrap();
     let address = origin.strip_prefix("http://").unwrap();
@@ -766,7 +783,7 @@ async fn idle_expiry_closes_loopback_and_rotates_the_token() {
     assert!(*first.activity.borrow() >= before_heartbeat);
     first.activity.send_replace(Instant::now() - IDLE);
     timeout(Duration::from_secs(2), first.wait()).await.unwrap();
-    assert!(tokio::net::TcpStream::connect(address).await.is_err());
+    assert_no_longer_serving(address).await;
     assert!(!first.access.accepts(&first_token));
     assert!(
         first
@@ -867,7 +884,7 @@ async fn desktop_opens_loopback_lazily_and_closes_on_exit() {
                 task.await.unwrap().unwrap(),
                 crate::desktop::Exit::Stop
             ));
-            assert!(tokio::net::TcpStream::connect(address).await.is_err());
+            assert_no_longer_serving(address).await;
         })
         .await;
 }
