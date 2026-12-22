@@ -103,7 +103,7 @@ MCP headers and env values can reference Secrets with `secret:NAME`, and the Con
 
 ## Windows and Linux Child
 
-`kotoyose-child-app` v2.6.0 is Pure Rust, with a 14 MB Windows installer and zero bundled Python.
+`kotoyose-child-app` v2.6.0 is Pure Rust, with a 18 MB Windows installer and zero bundled Python.
 Enable the Host mTLS WebSocket listener with `KOTOYOSE_CHILD_PORT=8443`, enroll the Child and approve its providers and workspaces locally.
 The link supports `Operation::Turn`, `Operation::Status`, `Operation::Quota` and `Operation::SessionCollect`, plus auto-update via `app-update/1`.
 Session collection requires explicit Child policy permission; sensitive content is sanitized before transmission.
