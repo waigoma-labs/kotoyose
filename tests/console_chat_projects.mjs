@@ -478,6 +478,65 @@ test("project_dialog_browse_needs_a_place_and_names_it", async (t) => {
   assert.equal(browse().getAttribute("aria-label"), "Browse folders in host");
 });
 
+test("a row's state is one mark before the title: the dot, the children's number, and the words only for reading", async (t) => {
+  const summaries = {
+    "mark-children": { running: 2, approvals: 0 },
+    "mark-many": { running: 12, approvals: 0 },
+    "mark-child-waits": { running: 1, approvals: 1 },
+    "mark-turn-waits": { running: 1, approvals: 0 },
+    "mark-failed": { running: 1, approvals: 0 },
+  };
+  const before = api.agentsSummary;
+  api.agentsSummary = async () => ({ conversations: summaries });
+  t.after(() => { api.agentsSummary = before; });
+  const row = (conversation_key, live_status) => ({ conversation_key, title: conversation_key, live_status });
+  const main = await setup(t, null, renderChat, [
+    row("mark-none"), row("mark-running", "running"), row("mark-unread", "done_unread"), row("mark-approval", "awaiting_approval"),
+    row("mark-failed", "failed"), row("mark-children"), row("mark-many"), row("mark-child-waits", "running"),
+    row("mark-turn-waits", "awaiting_approval"),
+  ]);
+  await flush();
+  const read = (key) => {
+    const link = main.all("a").find((a) => a.className === "chat-session-item" && a.getAttribute("href").includes(key));
+    const head = link.all("div").find((d) => d.className === "chat-session-head");
+    const spans = link.all("span");
+    const marks = spans.filter((s) => s.className.split(" ").includes("chat-session-mark"));
+    if (!marks.length) return { marks: 0, dots: spans.filter((s) => s.className.startsWith("dot")).length, sr: spans.find((s) => s.className === "sr-only")?.textContent ?? null };
+    const [mark] = marks;
+    return {
+      marks: marks.length,
+      first: head.children[0] === mark,
+      dots: spans.filter((s) => s.className.startsWith("dot")).map((s) => s.className),
+      count: spans.find((s) => s.className === "chat-session-count")?.textContent ?? null,
+      warning: mark.className.includes("is-warning"),
+      hidden: mark.getAttribute("aria-hidden"),
+      title: mark.getAttribute("title"),
+      sr: spans.find((s) => s.className === "sr-only")?.textContent ?? null,
+      // What is left of the row's words without the screen-reader text.
+      visible: spans.filter((s) => s.className !== "sr-only").map((s) => s.textContent).join("|"),
+    };
+  };
+  const expect = (key, dot, count, title, sr) => {
+    const got = read(key);
+    assert.deepEqual(
+      [got.marks, got.first, got.dots, got.count, got.warning, got.hidden, got.title, got.sr],
+      [1, true, [dot], count, dot === "dot warning", "true", title, sr], key,
+    );
+    assert.doesNotMatch(got.visible, /Running|Approval|Unread|Failed/, `${key}: no state word on the row`);
+  };
+  assert.deepEqual(read("mark-none"), { marks: 0, dots: 0, sr: null });
+  expect("mark-running", "dot ring-positive", null, "Running", " (Running)");
+  expect("mark-unread", "dot positive", null, "Completed (unread)", " (Completed (unread))");
+  expect("mark-approval", "dot warning", null, "Awaiting approval", " (Awaiting approval)");
+  expect("mark-failed", "dot negative", "1", "Failed · 1 background agent running", " (Failed, 1 background agent running)");
+  expect("mark-children", "dot ring-positive", "2", "2 background agents running", " (2 background agents running)");
+  expect("mark-many", "dot ring-positive", "9+", "12 background agents running", " (12 background agents running)");
+  expect("mark-child-waits", "dot warning", "1", "Running · 1 background agent awaiting approval",
+    " (Running, 1 background agent awaiting approval)");
+  expect("mark-turn-waits", "dot warning", "1", "Awaiting approval · 1 background agent running",
+    " (Awaiting approval, 1 background agent running)");
+});
+
 // The right-click menu of a conversation row.
 function rowMenu(main) {
   const proto = Object.getPrototypeOf(main);

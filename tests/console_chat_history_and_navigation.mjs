@@ -376,9 +376,11 @@ test("G4_turn_finished_while_open_and_visible_persists_read_state_across_reload"
 
   const linkFor = (label) => main.all("a")
     .find((a) => a.className.includes("chat-session-item") && a.textContent.includes(label));
-  assert.equal(linkFor("Reply with just: ok")?.textContent.includes("Unread"), false);
-  assert.equal(linkFor("Background chat")?.textContent.includes("Unread"), true);
-  assert.equal(linkFor("Opened later chat")?.textContent.includes("Unread"), false);
+  const markTitle = (label) => linkFor(label).all("span")
+    .find((span) => span.className.split(" ").includes("chat-session-mark"))?.getAttribute("title") ?? null;
+  assert.equal(markTitle("Reply with just: ok"), null);
+  assert.equal(markTitle("Background chat"), "Completed (unread)");
+  assert.equal(markTitle("Opened later chat"), null);
   cleanup();
 });
 

@@ -4,7 +4,7 @@ import { installFakeDom } from "../../../../tests/support/fake-dom.mjs";
 import { ICON_NAMES, icon } from "./icons.js";
 
 const REQUIRED = ["compose", "folder-plus", "search", "gear", "panel-right", "panel-left", "console", "more", "plus",
-  "chevron-down", "arrow-up", "folder", "person", "wrench", "shield", "filter", "chat", "monitor", "list", "diff", "agents", "file"];
+  "chevron-down", "arrow-up", "folder", "person", "wrench", "shield", "filter", "chat", "monitor", "list", "diff", "agents", "file", "terminal", "stop"];
 
 test("every icon is an aria-hidden svg drawn with the shared stroke style", () => {
   installFakeDom();
@@ -20,6 +20,14 @@ test("every icon is an aria-hidden svg drawn with the shared stroke style", () =
     assert.equal(svg.getAttribute("width"), "18", name);
   }
   assert.equal(icon("plus", { size: 14 }).getAttribute("width"), "14");
+});
+
+test("the stop icon is a filled square", () => {
+  installFakeDom();
+  const [square] = icon("stop").children;
+  assert.equal(square.tagName.toLowerCase(), "rect");
+  assert.equal(square.getAttribute("fill"), "currentColor");
+  assert.equal(square.getAttribute("width"), square.getAttribute("height"));
 });
 
 test("an unknown icon name is a programming error", () => {

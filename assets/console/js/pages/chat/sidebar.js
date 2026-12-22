@@ -76,6 +76,26 @@ function chatHref(session) {
   return `${chatHash(key)}/${enc(session.provider || "~")}/${enc(session.runtime_session_id || "~")}`;
 }
 
+/**
+ * 行の左の字下げに出す印。turn の状態 (`turn` は印を出す状態の定義、無ければ null) と、裏で動く子の数を 1 つにまとめる。
+ * 出すものが無ければ null。意味は title と読み上げ用の文 (`text`) に残す (色だけに頼らない)。
+ */
+function sessionMark(turn, agentSummary) {
+  const agents = agentSummary ? panelBadge(agentSummary) : null;
+  const count = agents?.count ?? 0;
+  if (!turn && !count) return null;
+  const waiting = count > 0 && agents.tone === "attention";
+  const tone = waiting || turn?.tone === "warning" ? "warning" : turn?.tone ?? "ring-positive";
+  const parts = [
+    turn?.label,
+    count ? `${count} background ${count === 1 ? "agent" : "agents"} ${waiting ? "awaiting approval" : "running"}` : null,
+  ].filter(Boolean);
+  const node = el("span", {
+    class: `chat-session-mark${tone === "warning" ? " is-warning" : ""}`, title: parts.join(" · "), "aria-hidden": "true",
+  }, dot(tone), count ? el("span", { class: "chat-session-count" }, count > 9 ? "9+" : String(count)) : null);
+  return { node, text: parts.join(", ") };
+}
+
 export function mountSidebar(chat) {
   let projects = cachedProjects;
   let closeDialog;
@@ -390,26 +410,8 @@ export function mountSidebar(chat) {
         const selected = isOpenRow(item);
         const liveStatus = liveStatuses.get(item);
         const statusMeta = liveStatus ? TURN_STATUS_META[liveStatus] : null;
-        const showStatus = Boolean(statusMeta?.badge);
-        const statusDot = showStatus ? dot(statusMeta.tone) : null;
-        if (statusDot) statusDot.setAttribute("title", statusMeta.label);
-        const statusCue = showStatus && statusMeta.badgeLabel
-          ? el("span", { class: `chat-session-status is-${statusMeta.tone}`, "aria-hidden": "true" }, statusMeta.badgeLabel)
-          : null;
-        const srStatus = showStatus
-          ? el("span", { class: "sr-only" }, ` (${statusMeta.label})`)
-          : null;
         const agentSummary = item.conversation_key ? agentSummaries[item.conversation_key] : null;
-        const agentBadge = agentSummary ? panelBadge(agentSummary) : null;
-        const showAgents = Boolean(agentBadge && agentBadge.count > 0);
-        const agentCue = showAgents
-          ? el("span", {
-              class: `chat-session-agents${agentBadge.tone === "attention" ? " is-attention" : ""}`,
-              title: agentBadge.tone === "attention"
-                ? `${agentBadge.count} background ${agentBadge.count === 1 ? "agent" : "agents"} awaiting approval`
-                : `${agentBadge.count} background ${agentBadge.count === 1 ? "agent" : "agents"} running`,
-            }, dot(agentBadge.tone === "attention" ? "warning" : "ring-positive"), String(agentBadge.count))
-          : null;
+        const mark = sessionMark(statusMeta?.badge ? statusMeta : null, agentSummary);
         const title = displayTitle(item, historyRules);
         const age = shortAge(item.last_seen_at);
         const origin = sourceBadge(item);
@@ -421,12 +423,10 @@ export function mountSidebar(chat) {
           title: [title, item.model, item.last_seen_at && timeLabel(item.last_seen_at)].filter(Boolean).join(" · "),
         },
         el("div", { class: "chat-session-head" },
-          statusDot,
+          mark?.node,
           el("span", { class: item.title ? "chat-session-title" : "chat-session-title mono" }, title),
           origin && el("span", { class: "chat-session-source", title: origin.title }, origin.label),
-          agentCue,
-          statusCue,
-          srStatus,
+          mark && el("span", { class: "sr-only" }, ` (${mark.text})`),
           age && el("span", { class: "chat-session-age" }, age)));
         if (item.conversation_key) {
           link.addEventListener("contextmenu", (event) => {

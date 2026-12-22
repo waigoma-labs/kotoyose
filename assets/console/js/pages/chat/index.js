@@ -7,6 +7,7 @@ import { icon } from "../../components/icons.js";
 import { el } from "../../core/dom.js";
 import { errorLine, loadingState } from "../../components/states.js";
 import { mountAgentsPanel } from "./agents-panel.js";
+import { mountCommandsPanel } from "./commands-panel.js";
 import { createAgentsSync } from "./agents-sync.js";
 import { mountAgentsToggle } from "./agents-toggle.js";
 import { mountChangesPanel } from "./changes-panel.js";
@@ -92,16 +93,18 @@ export async function renderChat(main, { config, rest, query = null }) {
   // The side pane needs the agents panel and is needed by it (its buttons), so refreshInsights reaches it through this.
   let sidePane = null;
   let agentsSync = null;
-  let agentsWasShown = false;
+  let syncedPanel = null;
   const agentsToggle = mountAgentsToggle({ onToggle: (opener) => sidePane.togglePanel("agents", opener) });
+  const commandsPanel = mountCommandsPanel({
+    onCancelCommand: async (commandId) => {
+      await api.cancelChatCommand(chat.conversationKey, commandId);
+      agentsSync?.refreshNow();
+    },
+  });
   const agentsPanel = mountAgentsPanel({
     onApprovalNeeded: () => sidePane.autoOpen("agents"),
     onCancelAgent: async (taskId) => {
       await api.cancelAgent(taskId);
-      agentsSync?.refreshNow();
-    },
-    onCancelCommand: async (commandId) => {
-      await api.cancelChatCommand(chat.conversationKey, commandId);
       agentsSync?.refreshNow();
     },
     onDecideApproval: async (requestId, decision, answers) => {
@@ -171,6 +174,7 @@ export async function renderChat(main, { config, rest, query = null }) {
     trajectory.reset();
     tabs.reset();
     agentsPanel.reset(null);
+    commandsPanel.reset(null);
     // The panel dropped its decision history with the conversation, so the sync must read it again when one is shown.
     agentsSync?.resetDecisions();
     changesPanel.reset();
@@ -242,6 +246,7 @@ export async function renderChat(main, { config, rest, query = null }) {
     panels: [
       { id: "changes", label: "Changes", icon: "diff", node: changesPanel.node, summary: () => changesPanel.summary(), touchOnScroll: true },
       { id: "agents", label: "Agents", icon: "agents", node: agentsPanel.node, summary: () => agentsPanel.summary() },
+      { id: "commands", label: "Commands", icon: "terminal", node: commandsPanel.node, summary: () => commandsPanel.summary() },
       { id: "file", label: "File", icon: "file", node: filePanel.node, summary: () => filePanel.summary() },
     ],
     getKey: () => chat.conversationKey,
@@ -250,10 +255,12 @@ export async function renderChat(main, { config, rest, query = null }) {
     onChange: ({ open, panel }) => {
       agentsToggle.setShowing(open && panel === "agents");
       if (open && panel === "file") filePanel.shown();
-      // The command list is not read while the panel is closed: catch up at the moment it comes on screen.
-      const agentsShown = open && panel === "agents";
-      if (agentsShown && !agentsWasShown) agentsSync?.refreshNow();
-      agentsWasShown = agentsShown;
+      // The command list and the decision history are read only while their panel is on screen: catch up at the moment
+      // one comes on screen.
+      commandsPanel.setShown(open && panel === "commands");
+      const synced = open && (panel === "agents" || panel === "commands") ? panel : null;
+      if (synced && synced !== syncedPanel) agentsSync?.refreshNow();
+      syncedPanel = synced;
       if (open) chat.ensureInsightEvents?.();
       chat.refreshInsights?.();
     },
@@ -486,15 +493,18 @@ export async function renderChat(main, { config, rest, query = null }) {
     onConversationAgents: (key, detail) => {
       if (chat.conversationKey === key) {
         agentsPanel.updateConversation(key, detail);
+        commandsPanel.setConversation(key, detail);
         chat.updateConversationAgents?.(detail);
         syncAgentsCue();
       }
     },
     onCommands: (key, list) => {
-      if (chat.conversationKey === key) agentsPanel.updateCommands(key, list);
+      if (chat.conversationKey !== key) return;
+      commandsPanel.update(key, list);
+      sidePane.refresh();
     },
-    // The list is read only while the Agents panel is on screen.
-    isCommandsWanted: () => sidePane.current() === "agents",
+    // The list is read only while the Commands panel is on screen.
+    isCommandsWanted: () => sidePane.current() === "commands",
     onDecisions: (key, list) => {
       if (chat.conversationKey === key) agentsPanel.updateDecisions(key, list);
     },

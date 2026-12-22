@@ -95,10 +95,11 @@ const selectedTab = () => pane().all("button").find((b) => b.getAttribute("role"
 const plus = () => labelled("Open panel");
 const menuOf = () => pane().all("div").find((d) => d.getAttribute("role") === "menu");
 const menuItem = (id) => byClass("chat-side-menu-item", id);
+const PANEL_NAMES = { changes: "Changes", agents: "Agents", commands: "Commands", file: "File" };
 // The x is a hidden pointer-only target inside the tab (a button inside a tab would be invalid ARIA).
-const closeTabButton = (id) => pane().all("span").find((n) => n.className.split(" ").includes("chat-side-tab-close") && n.getAttribute("title") === `Close ${id === "agents" ? "Agents" : "Changes"}`);
+const closeTabButton = (id) => pane().all("span").find((n) => n.className.split(" ").includes("chat-side-tab-close") && n.getAttribute("title") === `Close ${PANEL_NAMES[id]}`);
 // The word the pane is on: the selected tab's id, or "Panels" for the empty pane that lists them.
-const title = () => (selectedTab() === null ? "Panels" : selectedTab() === "agents" ? "Agents" : "Changes");
+const title = () => (selectedTab() === null ? "Panels" : PANEL_NAMES[selectedTab()]);
 const keyOn = (node, key) => node.fire("keydown", { key, bubbles: true, preventDefault() {}, stopPropagation() {} });
 const stageOf = () => main.all("section").find((s) => s.className.includes("chat-stage"));
 const layoutOf = () => main.all("div").find((d) => d.className === "chat-layout");
@@ -125,7 +126,7 @@ test("the opener is a Side panel button that opens and closes a pane, and names 
   assert.equal(opener().getAttribute("aria-expanded"), "true");
   assert.equal(layoutOf().getAttribute("data-side-open"), "");
   assert.equal(title(), "Panels", "with no panel chosen the pane is the launcher");
-  assert.deepEqual(pane().all("button").filter((b) => b.className.includes("chat-side-row")).map((b) => b.getAttribute("data-panel")), ["changes", "agents", "file"]);
+  assert.deepEqual(pane().all("button").filter((b) => b.className.includes("chat-side-row")).map((b) => b.getAttribute("data-panel")), ["changes", "agents", "commands", "file"]);
   await opener().fire("click");
   assert.equal(pane().hidden, true);
   assert.equal(opener().getAttribute("aria-expanded"), "false");
@@ -157,6 +158,7 @@ test("with nothing to report a row has no count", async () => {
   await opener().fire("click");
   assert.equal(rowText("changes"), "Changes");
   assert.equal(rowText("agents"), "Agents");
+  assert.equal(rowText("commands"), "Commands");
   cleanup();
 });
 
@@ -243,7 +245,8 @@ test("the plus menu has menu semantics, shows counts, focuses an open panel inst
   await plus().fire("click");
   assert.equal(menuOf().hidden, false);
   assert.equal(plus().getAttribute("aria-expanded"), "true");
-  assert.equal(menuOf().all("button").length, 3);
+  assert.deepEqual(menuOf().all("button").map((b) => b.getAttribute("data-panel")), ["changes", "agents", "commands", "file"]);
+  assert.equal(menuItem("commands").textContent, "Commands");
   assert.equal(menuOf().all("button")[0].getAttribute("role"), "menuitem");
   assert.equal(document.activeElement, menuItem("changes"), "the first item has the focus");
   assert.match(menuItem("changes").textContent, /\+3/);
@@ -280,6 +283,41 @@ test("a tab shows only its name (the totals stay in the menu), and Agents shows 
   assert.equal(item("agents").getAttribute("data-attention"), "");
   assert.equal(item("changes").getAttribute("data-attention"), null);
   assert.equal(tab("agents").getAttribute("aria-label"), "Agents: 1 running, needs approval");
+  cleanup();
+});
+
+test("all four panels can be tabs at once, and Commands is restored from the saved state", async () => {
+  reset();
+  const cleanup = await renderChat(main, { config, rest: [KEY] });
+  await flush();
+  await opener().fire("click");
+  await launcherRow("changes").fire("click");
+  for (const id of ["agents", "commands", "file"]) {
+    await plus().fire("click");
+    await menuItem(id).fire("click");
+  }
+  assert.deepEqual(tabIds(), ["changes", "agents", "commands", "file"]);
+  await tab("commands").fire("click");
+  assert.equal(title(), "Commands");
+  assert.equal(wrapper("commands").hidden, false);
+  assert.ok(wrapper("commands").textContent.includes("No background commands"));
+  cleanup();
+  main.replaceChildren();
+  const again = await renderChat(main, { config, rest: [KEY] });
+  await flush();
+  assert.deepEqual(tabIds(), ["changes", "agents", "commands", "file"]);
+  assert.equal(selectedTab(), "commands");
+  again();
+});
+
+test("tabs saved before Commands existed come back as they were", async () => {
+  reset();
+  globalThis.localStorage.setItem("kotoyose.chat.sidePane.open", "1");
+  globalThis.localStorage.setItem("kotoyose.chat.sidePane.tabs", JSON.stringify({ tabs: ["changes", "agents", "file"], active: "agents" }));
+  const cleanup = await renderChat(main, { config, rest: [KEY] });
+  await flush();
+  assert.deepEqual(tabIds(), ["changes", "agents", "file"]);
+  assert.equal(selectedTab(), "agents");
   cleanup();
 });
 

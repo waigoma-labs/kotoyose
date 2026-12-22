@@ -1,34 +1,29 @@
-// Agents panel of the side pane: delegated child agents, approvals and stop. Where it shows (and the drawer on a phone)
-// belongs to side-pane.js and the header's Agents button to agents-toggle.js; this module only draws the list and tells
-// its owner when an approval first appears.
+// Agents panel of the side pane: delegated child agents, approvals and stop (background commands have their own panel,
+// commands-panel.js). Where it shows (and the drawer on a phone) belongs to side-pane.js and the header's Agents
+// button to agents-toggle.js; this module only draws the list and tells its owner when an approval first appears.
 
-import { dot, statusChip } from "../../components/badge.js";
 import { el, preservingFocus } from "../../core/dom.js";
 import { chatHref } from "../executions/routes.js";
-import { decisionHistory, launcherSummary, panelBadge, panelRows, shouldAutoOpen, summaryFromPayload, wakeNotice } from "./agents-model.js";
+import { agentRows, decisionHistory, launcherSummary, panelBadge, shouldAutoOpen, summaryFromPayload, wakeNotice } from "./agents-model.js";
+import { createStopControl, taskRow } from "./task-row.js";
 import { buildPendingCard } from "./timeline.js";
 
-const STATE_META = Object.freeze({
-  running: Object.freeze({ tone: "ring-positive", label: "Running" }),
-  approval: Object.freeze({ tone: "warning", label: "Approval" }),
-  completed: Object.freeze({ tone: "positive", label: "Completed" }),
-  failed: Object.freeze({ tone: "negative", label: "Failed" }),
-  cancelled: Object.freeze({ tone: "", label: "Cancelled" }),
-});
-
-export function mountAgentsPanel({ onCancelAgent, onCancelCommand, onDecideApproval, onApprovalNeeded } = {}) {
+export function mountAgentsPanel({ onCancelAgent, onDecideApproval, onApprovalNeeded } = {}) {
   let currentKey = null;
   let currentPayload = null;
-  let currentCommands = null;
   let currentDecisions = new Map();
   let currentSummary = null;
   let prevApprovals = 0;
   let lastRenderSignature = null;
   const approvalCards = new Map();
-  const stoppingIds = new Set();
-  const cancelErrors = new Map();
-  const stoppingCommands = new Set();
-  const commandErrors = new Map();
+  const stop = createStopControl({
+    onStop: onCancelAgent,
+    fallbackError: "Could not stop agent",
+    redraw: () => {
+      lastRenderSignature = null;
+      renderBody();
+    },
+  });
 
   const body = el("div", { class: "chat-agents-body" });
   // The summary poll and the conversation poll run in parallel, so the open conversation's
@@ -43,39 +38,14 @@ export function mountAgentsPanel({ onCancelAgent, onCancelCommand, onDecideAppro
   }
 
   function buildAgentItem(row) {
-    const meta = STATE_META[row.state] || STATE_META.running;
-    const stopping = row.taskId ? stoppingIds.has(row.taskId) : false;
-    const errMsg = (row.taskId && cancelErrors.get(row.taskId)) || row.errorText;
+    const errMsg = (row.taskId && stop.error(row.taskId)) || row.errorText;
 
-    if (!row.canStop && row.taskId) {
-      stoppingIds.delete(row.taskId);
-      cancelErrors.delete(row.taskId);
-    }
+    if (!row.canStop && row.taskId) stop.forget(row.taskId);
 
-    const stopBtn = row.canStop ? el("button", {
-      type: "button",
-      class: "btn btn-sm btn-quiet-danger chat-agent-stop",
-      disabled: stopping,
-      onclick: async () => {
-        if (!row.taskId || stoppingIds.has(row.taskId)) return;
-        stoppingIds.add(row.taskId);
-        cancelErrors.delete(row.taskId);
-        stopBtn.disabled = true;
-        stopBtn.textContent = "Stopping…";
-        try {
-          await onCancelAgent?.(row.taskId);
-        } catch (err) {
-          stoppingIds.delete(row.taskId);
-          cancelErrors.set(row.taskId, err?.message || "Could not stop agent");
-          lastRenderSignature = null;
-          renderBody();
-        }
-      },
-    }, stopping ? "Stopping…" : "Stop") : null;
-
-    const openLink = row.conversationId
-      ? el("a", { class: "btn btn-sm chat-agent-open", href: chatHref(row.conversationId) }, "Open")
-      : null;
+    // The name is the way into the child's conversation, when it has one.
+    const name = row.conversationId
+      ? el("a", { class: "chat-agent-link", href: chatHref(row.conversationId) }, row.label)
+      : el("span", {}, row.label);
 
     const approvalNodes = row.approvals
       .filter((approval) => approval?.request_id)
@@ -88,88 +58,37 @@ export function mountAgentsPanel({ onCancelAgent, onCancelCommand, onDecideAppro
         return card;
       });
 
-    const isCancelledOnly = row.state === "cancelled" && !(row.taskId && cancelErrors.has(row.taskId));
-    return el("li", { class: `chat-agent-row is-${row.state}` },
-      el("div", { class: "chat-agent-head" },
-        el("span", { class: "chat-agent-name" }, dot(meta.tone), el("span", {}, row.label)),
-        el("span", { class: "chat-agent-elapsed mono small muted" }, row.elapsed),
-        el("span", { class: "chat-agent-actions" },
-          row.state !== "running" ? statusChip({ tone: meta.tone, label: meta.label }) : null,
-          openLink,
-          stopBtn)),
-      row.tool ? el("div", { class: "chat-agent-tool small muted mono" }, row.tool) : null,
-      row.decisions?.length ? el("div", { class: "chat-agent-decisions", role: "group", "aria-label": "Recent approval decisions" },
-        row.decisions.map((line) => el("p", {
-          class: `hint chat-agent-decision is-${line.outcome}`,
-          title: line.tool || null,
-        }, line.text))) : null,
-      errMsg ? el("p", { class: isCancelledOnly ? "hint chat-agent-error" : "error chat-agent-error" }, errMsg) : null,
-      approvalNodes.length ? el("div", { class: "chat-approvals-wrap" }, approvalNodes) : null);
-  }
-
-  // A background command (started by the agent with start_command) reuses the child row: label, elapsed, stop.
-  function buildCommandItem(row) {
-    const meta = STATE_META[row.state] || STATE_META.running;
-    const stopping = stoppingCommands.has(row.commandId);
-    const errMsg = commandErrors.get(row.commandId);
-    if (!row.canStop) {
-      stoppingCommands.delete(row.commandId);
-      commandErrors.delete(row.commandId);
-    }
-    const stopBtn = row.canStop ? el("button", {
-      type: "button",
-      class: "btn btn-sm btn-quiet-danger chat-agent-stop",
-      disabled: stopping,
-      onclick: async () => {
-        if (stoppingCommands.has(row.commandId)) return;
-        stoppingCommands.add(row.commandId);
-        commandErrors.delete(row.commandId);
-        stopBtn.disabled = true;
-        stopBtn.textContent = "Stopping…";
-        try {
-          await onCancelCommand?.(row.commandId);
-        } catch (err) {
-          stoppingCommands.delete(row.commandId);
-          commandErrors.set(row.commandId, err?.message || "Could not stop command");
-          lastRenderSignature = null;
-          renderBody();
-        }
-      },
-    }, stopping ? "Stopping…" : "Stop") : null;
-    // A running command shows its (shortened) text; a finished one shows how it ended.
-    // Without a label the name already is the start of the command, so a running row has no second line.
-    const line = row.canStop ? (row.hasLabel ? row.command : null) : row.detail;
-    return el("li", { class: `chat-agent-row is-${row.state}` },
-      el("div", { class: "chat-agent-head" },
-        el("span", { class: "chat-agent-name", title: row.command || "" }, dot(meta.tone), el("span", {}, row.label)),
-        el("span", { class: "chat-agent-elapsed mono small muted" }, row.elapsed),
-        el("span", { class: "chat-agent-actions" },
-          row.state !== "running" ? statusChip({ tone: meta.tone, label: meta.label }) : null,
-          stopBtn)),
-      line ? el("div", { class: "chat-agent-tool small muted mono" }, line) : null,
-      errMsg ? el("p", { class: "error chat-agent-error" }, errMsg) : null);
+    const isCancelledOnly = row.state === "cancelled" && !(row.taskId && stop.error(row.taskId));
+    return taskRow({
+      state: row.state,
+      name,
+      elapsed: row.elapsed,
+      stop: row.canStop ? stop.button(row.taskId, row.label) : null,
+      details: [
+        row.tool ? el("div", { class: "chat-agent-tool small muted mono" }, row.tool) : null,
+        row.decisions?.length ? el("div", { class: "chat-agent-decisions", role: "group", "aria-label": "Recent approval decisions" },
+          row.decisions.map((line) => el("p", {
+            class: `hint chat-agent-decision is-${line.outcome}`,
+            title: line.tool || null,
+          }, line.text))) : null,
+        errMsg ? el("p", { class: isCancelledOnly ? "hint chat-agent-error" : "error chat-agent-error" }, errMsg) : null,
+        approvalNodes.length ? el("div", { class: "chat-approvals-wrap" }, approvalNodes) : null,
+      ],
+    });
   }
 
   function renderBody() {
     const noticeText = wakeNotice(currentPayload);
-    // Delegated agents and background commands share one list, newest first.
-    const all = panelRows(currentPayload, currentCommands)
-      .map((r) => (r.kind === "agent" ? { ...r, decisions: currentDecisions.get(r.taskId) ?? [] } : r));
-    const rows = all.filter((r) => r.kind === "agent");
+    const rows = agentRows(currentPayload)
+      .map((r) => ({ ...r, decisions: currentDecisions.get(r.taskId) ?? [] }));
     const signature = JSON.stringify({
       noticeText,
       isError: Boolean(currentPayload?.wake_error),
-      rows: all.map((r) => (r.kind === "agent"
-        ? {
-          ...r,
-          stopping: r.taskId ? stoppingIds.has(r.taskId) : false,
-          cancelError: r.taskId ? cancelErrors.get(r.taskId) || null : null,
-        }
-        : {
-          ...r,
-          stopping: stoppingCommands.has(r.commandId),
-          cancelError: commandErrors.get(r.commandId) || null,
-        })),
+      rows: rows.map((r) => ({
+        ...r,
+        stopping: r.taskId ? stop.isStopping(r.taskId) : false,
+        cancelError: r.taskId ? stop.error(r.taskId) : null,
+      })),
     });
     if (signature === lastRenderSignature) return;
     lastRenderSignature = signature;
@@ -191,23 +110,16 @@ export function mountAgentsPanel({ onCancelAgent, onCancelCommand, onDecideAppro
         role: "status",
       }, noticeText));
     }
-    if (all.length === 0) {
+    if (rows.length === 0) {
       children.push(el("p", { class: "hint chat-agents-empty" }, "No background agents"));
     } else {
-      children.push(el("ul", { class: "chat-agents-list" }, all.map((r) => (r.kind === "agent" ? buildAgentItem(r) : buildCommandItem(r)))));
+      children.push(el("ul", { class: "chat-agents-list" }, rows.map(buildAgentItem)));
     }
     preservingFocus(body, () => body.replaceChildren(...children));
   }
 
   function updateSummary(summaryEntry) {
     currentSummary = summaryEntry || null;
-  }
-
-  /** The conversation's background commands (`null` clears them). Another conversation's list is ignored. */
-  function updateCommands(key, payload) {
-    if (key !== currentKey) return;
-    currentCommands = payload || null;
-    renderBody();
   }
 
   /** The child approval decisions of the open conversation (`null` clears them). Another conversation's list is ignored. */
@@ -217,22 +129,14 @@ export function mountAgentsPanel({ onCancelAgent, onCancelCommand, onDecideAppro
     renderBody();
   }
 
-  function clearCommands() {
-    currentCommands = null;
-    stoppingCommands.clear();
-    commandErrors.clear();
-  }
-
   function updateConversation(key, payload) {
     if (key !== currentKey) {
       currentKey = key;
       prevApprovals = 0;
       lastRenderSignature = null;
       approvalCards.clear();
-      stoppingIds.clear();
-      cancelErrors.clear();
+      stop.clear();
       currentDecisions = new Map();
-      clearCommands();
     }
     currentPayload = payload || null;
     const nextApprovals = effectiveSummary().approvals;
@@ -248,10 +152,8 @@ export function mountAgentsPanel({ onCancelAgent, onCancelCommand, onDecideAppro
     prevApprovals = 0;
     lastRenderSignature = null;
     approvalCards.clear();
-    stoppingIds.clear();
-    cancelErrors.clear();
+    stop.clear();
     currentDecisions = new Map();
-    clearCommands();
     renderBody();
   }
 
@@ -261,7 +163,6 @@ export function mountAgentsPanel({ onCancelAgent, onCancelCommand, onDecideAppro
     node: body,
     updateSummary,
     updateConversation,
-    updateCommands,
     updateDecisions,
     reset,
     badge: () => panelBadge(effectiveSummary()),

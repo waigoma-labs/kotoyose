@@ -29,6 +29,7 @@ const { renderChat } = await load("pages/chat/index.js");
 const { turnStore } = await load("pages/chat/turn-store.js");
 const { createAgentsSync } = await load("pages/chat/agents-sync.js");
 const { mountAgentsPanel } = await load("pages/chat/agents-panel.js");
+const { mountCommandsPanel } = await load("pages/chat/commands-panel.js");
 
 const main = el("main");
 document.body.append(main);
@@ -75,12 +76,21 @@ function findAgentsToggle(root) {
 }
 
 const findSidePane = (root) => root.all("aside").find((a) => a.attributes.id === "chat-side-pane");
-// The Agents panel's own wrapper inside the pane: visible only while the pane is open on Agents.
-const findAgentsPanel = (root) => {
-  const wrapper = findSidePane(root).all("div").find((d) => d.className === "chat-side-panel" && d.getAttribute("data-panel") === "agents");
+// One panel's own wrapper inside the pane: visible only while the pane is open on it.
+const findPanel = (root, id) => {
+  const wrapper = findSidePane(root).all("div").find((d) => d.className === "chat-side-panel" && d.getAttribute("data-panel") === id);
   return { get hidden() { return findSidePane(root).hidden || wrapper.hidden; }, wrapper, get textContent() { return wrapper.textContent; },
     all: (tag) => wrapper.all(tag) };
 };
+const findAgentsPanel = (root) => findPanel(root, "agents");
+const findCommandsPanel = (root) => findPanel(root, "commands");
+const findOpener = (root) => root.all("button").find((b) => b.className.split(" ").includes("chat-side-toggle"));
+const sideButton = (root, kind, id) => findSidePane(root).all("button")
+  .find((b) => b.className.split(" ").includes(kind) && b.getAttribute("data-panel") === id);
+const stopButtonsOf = (panel) => panel.all("button").filter((b) => b.className.includes("chat-agent-stop"));
+// Saved tabs from an earlier visit: the side button then opens the pane on Commands.
+const saveCommandsTab = () => globalThis.localStorage.setItem(
+  "kotoyose.chat.sidePane.tabs", JSON.stringify({ tabs: ["agents", "commands"], active: "commands" }));
 
 test("the Agents button opens the pane on Agents, closes it again, and the state is remembered", async () => {
   resetMocks();
@@ -172,16 +182,20 @@ test("agents panel auto-opens on approval, forwards stop and approval decisions,
   assert.ok(panel.textContent.includes("Bash — running"));
   assert.ok(panel.textContent.includes("30"), "Wake notice for chain.stopped must appear in panel");
 
-  // Sidebar indicators
+  // Sidebar indicators: one mark in front of the title; the meaning is in its title and in the screen-reader text.
   const sidebarLinks = main.all("a").filter((a) => a.className.includes("chat-session-item"));
   const parentLink = sidebarLinks.find((a) => a.textContent.includes("Parent chat"));
   const otherLink = sidebarLinks.find((a) => a.textContent.includes("Other busy"));
-  const parentBadge = parentLink.all("span").find((s) => s.className.includes("chat-session-agents"));
-  const otherBadge = otherLink.all("span").find((s) => s.className.includes("chat-session-agents"));
-  assert.equal(parentBadge?.textContent, "1");
-  assert.ok(parentBadge?.className.includes("is-attention"));
-  assert.equal(otherBadge?.textContent, "2");
-  assert.ok(!otherBadge?.className.includes("is-attention"));
+  const markOf = (link) => link.all("span").find((s) => s.className.split(" ").includes("chat-session-mark"));
+  const countOf = (link) => link.all("span").find((s) => s.className === "chat-session-count")?.textContent;
+  assert.equal(countOf(parentLink), "1");
+  assert.ok(markOf(parentLink).className.includes("is-warning"));
+  assert.equal(markOf(parentLink).getAttribute("title"), "1 background agent awaiting approval");
+  assert.equal(countOf(otherLink), "2");
+  assert.ok(!markOf(otherLink).className.includes("is-warning"));
+  assert.equal(markOf(otherLink).getAttribute("title"), "2 background agents running");
+  assert.ok(markOf(otherLink).all("span").some((s) => s.className.includes("dot ring-positive")), "running mark");
+  assert.equal(otherLink.all("span").find((s) => s.className === "sr-only").textContent, " (2 background agents running)");
 
   // Approval card inside panel
   const allowBtn = panel.all("button").find((b) => b.textContent === "Allow once");
@@ -190,12 +204,26 @@ test("agents panel auto-opens on approval, forwards stop and approval decisions,
   await flush();
   assert.deepEqual(decided, [["req-bg-1", "allow_once"]]);
 
-  // Stop button inside panel
+  // The name is the link into the child's conversation; there is no separate Open button.
+  const link = panel.all("a").find((a) => a.className === "chat-agent-link");
+  assert.equal(link.textContent, "reviewer");
+  assert.match(link.getAttribute("href"), /delegate-child-1/);
+  assert.equal(panel.all("button").some((b) => b.textContent === "Open"), false);
+  assert.equal(panel.all("a").some((a) => a.textContent === "Open"), false);
+
+  // Stop button inside panel: an icon only, named after the agent.
   const stopBtn = panel.all("button").find((b) => b.className.includes("chat-agent-stop"));
   assert.ok(stopBtn);
+  assert.equal(stopBtn.textContent, "");
+  assert.equal(stopBtn.all("svg").length, 1);
+  assert.equal(stopBtn.getAttribute("aria-label"), "Stop reviewer");
+  assert.equal(stopBtn.getAttribute("title"), "Stop reviewer");
   await stopBtn.fire("click");
   await flush();
   assert.deepEqual(cancelled, ["task-run-1"]);
+  assert.equal(stopBtn.disabled, true, "disabled once asked");
+  assert.equal(stopBtn.getAttribute("aria-label"), "Stopping reviewer");
+  assert.equal(stopBtn.getAttribute("title"), "Stopping reviewer");
   cleanup();
 });
 
@@ -314,7 +342,17 @@ test("a delegated agent's question renders the question card in the panel and po
   cleanup();
 });
 
-test("background commands are listed only while the Agents panel is open and the conversation has some, and can be stopped", async () => {
+test("an agent without a conversation has a plain name, not a link", () => {
+  const panel = mountAgentsPanel();
+  panel.updateConversation("chat:a", { agents: [{
+    task_id: "task-n", conversation_id: null, label: "no-conversation", status: "running",
+    started_at: new Date().toISOString(), ended_at: null, tool: null, approvals: [], delivered: false, error: null,
+  }] });
+  assert.ok(panel.node.textContent.includes("no-conversation"));
+  assert.equal(panel.node.all("a").length, 0);
+});
+
+test("background commands are in the Commands panel only, read only while it is shown, and can be stopped", async () => {
   resetMocks();
   const listed = [];
   const stopped = [];
@@ -336,45 +374,90 @@ test("background commands are listed only while the Agents panel is open and the
       ],
     };
   };
+  let release;
   api.cancelChatCommand = async (key, id) => {
     stopped.push([key, id]);
+    await new Promise((resolve) => { release = resolve; });
     return { command_id: id, status: "killed" };
   };
 
   const cleanup = await renderChat(main, { config, rest: ["chat:cmds-1"] });
   try {
     await flush();
-    assert.deepEqual(listed, [], "the list is not read while the panel is closed");
+    assert.deepEqual(listed, [], "the list is not read while the pane is closed");
 
     await findAgentsToggle(main).fire("click");
     await flush();
-    assert.deepEqual(listed.slice(0, 1), ["chat:cmds-1"], "it is read as soon as the panel opens");
-    const panel = findAgentsPanel(main);
+    assert.deepEqual(listed, [], "nor while Agents is shown");
+    assert.ok(findAgentsPanel(main).textContent.includes("No background agents"));
+    assert.ok(!findAgentsPanel(main).textContent.includes("dev server"), "Agents lists child agents only");
+
+    await findSidePane(main).all("button").find((b) => b.getAttribute("aria-label") === "Open panel").fire("click");
+    const menu = () => sideButton(main, "chat-side-menu-item", "commands");
+    assert.equal(menu().textContent, "Commands", "no number before the list has been read");
+    await menu().fire("click");
+    await flush();
+    assert.deepEqual(listed.slice(0, 1), ["chat:cmds-1"], "it is read as soon as Commands is shown");
+    const panel = findCommandsPanel(main);
+    assert.equal(panel.hidden, false);
     assert.ok(panel.textContent.includes("dev server"));
     assert.ok(panel.textContent.includes("5m"));
     assert.ok(panel.textContent.includes("npm run dev"));
     assert.ok(panel.textContent.includes("make"), "a command without a label is named by the start of its text");
     assert.ok(!panel.textContent.includes("cmd_done"));
     assert.ok(panel.textContent.includes("exit 3"));
-    assert.ok(!panel.textContent.includes("No background agents"));
+    await findSidePane(main).all("button").find((b) => b.getAttribute("aria-label") === "Open panel").fire("click");
+    assert.equal(menu().textContent, "Commands1 running", "only the ones that are really running are counted");
 
-    const stopButtons = panel.all("button").filter((b) => b.className.includes("chat-agent-stop"));
+    const stopButtons = stopButtonsOf(panel);
     assert.equal(stopButtons.length, 1, "only the running command has a stop button");
-    await stopButtons[0].fire("click");
+    assert.equal(stopButtons[0].textContent, "");
+    assert.equal(stopButtons[0].getAttribute("aria-label"), "Stop dev server");
+    assert.equal(stopButtons[0].getAttribute("title"), "Stop dev server");
+    // Not awaited yet: the request is held, to look at the button while it is being asked.
+    const asking = stopButtons[0].fire("click");
+    assert.equal(stopButtons[0].disabled, true);
+    assert.equal(stopButtons[0].getAttribute("aria-label"), "Stopping dev server");
+    assert.equal(stopButtons[0].getAttribute("title"), "Stopping dev server");
+    release();
+    await asking;
     await flush();
     assert.deepEqual(stopped, [["chat:cmds-1", "cmd_run"]]);
+
+    // Off the screen the list is no longer read, so the number goes rather than going stale.
+    await sideButton(main, "chat-side-tab", "agents").fire("click");
+    await flush();
+    await findSidePane(main).all("button").find((b) => b.getAttribute("aria-label") === "Open panel").fire("click");
+    assert.equal(menu().textContent, "Commands");
 
     // A conversation with no commands is not asked, and what was shown goes away.
     commandCount = 0;
     const before = listed.length;
-    await findAgentsToggle(main).fire("click");
-    await findAgentsToggle(main).fire("click");
+    await sideButton(main, "chat-side-tab", "commands").fire("click");
     await flush();
     assert.equal(listed.length, before);
-    assert.ok(findAgentsPanel(main).textContent.includes("No background agents"));
+    assert.ok(findCommandsPanel(main).textContent.includes("No background commands"));
+    assert.ok(!findCommandsPanel(main).textContent.includes("dev server"));
   } finally {
     cleanup();
   }
+});
+
+test("the Commands panel says it is loading until the list arrives, and counts only what it has read", () => {
+  const panel = mountCommandsPanel();
+  assert.ok(panel.node.textContent.includes("No background commands"));
+  panel.setShown(true);
+  panel.setConversation("chat:a", { commands: 2 });
+  assert.ok(!panel.node.textContent.includes("No background commands"), "the conversation has some: not yet known which");
+  assert.ok(panel.node.textContent.includes("Loading"));
+  assert.equal(panel.summary(), null, "the payload's number includes ended ones, so it is not shown as running");
+  panel.update("chat:a", commandsOf(["cmd_a", "build a", "make a"]));
+  assert.deepEqual(panel.summary(), { parts: [{ text: "1 running", tone: "" }] });
+  panel.setShown(false);
+  assert.equal(panel.summary(), null);
+  panel.update("chat:a", null);
+  assert.ok(panel.node.textContent.includes("No background commands"));
+  assert.equal(panel.node.textContent.includes("Loading"), false);
 });
 
 const commandsOf = (...rows) => ({
@@ -386,15 +469,15 @@ const commandsOf = (...rows) => ({
 
 test("a list of another conversation's commands never shows in this one, even when it arrives late", async () => {
   // The panel: a list for a conversation that is not the open one is dropped, and a switch clears what was shown.
-  const panel = mountAgentsPanel();
-  panel.updateConversation("chat:a", { agents: [] });
-  panel.updateCommands("chat:a", commandsOf(["cmd_a", "build a", "make a"]));
+  const panel = mountCommandsPanel();
+  panel.setConversation("chat:a", { commands: 1 });
+  panel.update("chat:a", commandsOf(["cmd_a", "build a", "make a"]));
   assert.ok(panel.node.textContent.includes("build a"));
-  panel.updateConversation("chat:b", { agents: [] });
+  panel.setConversation("chat:b", { commands: 1 });
   assert.ok(!panel.node.textContent.includes("build a"), "a switch clears the old list");
-  panel.updateCommands("chat:a", commandsOf(["cmd_a", "build a", "make a"]));
+  panel.update("chat:a", commandsOf(["cmd_a", "build a", "make a"]));
   assert.ok(!panel.node.textContent.includes("build a"), "a late list for the old conversation is ignored");
-  panel.updateCommands("chat:b", commandsOf(["cmd_b", "build b", "make b"]));
+  panel.update("chat:b", commandsOf(["cmd_b", "build b", "make b"]));
   assert.ok(panel.node.textContent.includes("build b"));
 
   // The sync: the list read for the old conversation is not even handed on once the open one changed.
@@ -432,17 +515,18 @@ test("a stop that fails shows the error and gives the button back", async () => 
     attempts.push([key, id]);
     throw new Error("The Host is busy");
   };
+  saveCommandsTab();
   const cleanup = await renderChat(main, { config, rest: ["chat:cmds-fail"] });
   try {
     await flush();
-    await findAgentsToggle(main).fire("click");
+    await findOpener(main).fire("click");
     await flush();
-    const stopButton = () => findAgentsPanel(main).all("button").find((b) => b.className.includes("chat-agent-stop"));
+    const stopButton = () => stopButtonsOf(findCommandsPanel(main))[0];
     await stopButton().fire("click");
     await flush();
     assert.deepEqual(attempts, [["chat:cmds-fail", "cmd_run"]]);
-    assert.ok(findAgentsPanel(main).textContent.includes("The Host is busy"), "the error is on the row");
-    assert.equal(stopButton().textContent, "Stop");
+    assert.ok(findCommandsPanel(main).textContent.includes("The Host is busy"), "the error is on the row");
+    assert.equal(stopButton().getAttribute("aria-label"), "Stop dev server");
     assert.equal(stopButton().disabled, false);
     await stopButton().fire("click");
     await flush();
@@ -452,7 +536,7 @@ test("a stop that fails shows the error and gives the button back", async () => 
   }
 });
 
-test("the command list is read once when the panel opens, not while it is closed, and again when it reopens", async () => {
+test("the command list is read once when Commands comes on screen, not while it is closed, and again when it reopens", async () => {
   resetMocks();
   let reads = 0;
   api.conversationAgents = async () => ({
@@ -462,19 +546,26 @@ test("the command list is read once when the panel opens, not while it is closed
     reads += 1;
     return commandsOf(["cmd_run", "dev server", "npm run dev"]);
   };
+  saveCommandsTab();
   const cleanup = await renderChat(main, { config, rest: ["chat:cmds-reopen"] });
   try {
     await flush();
     assert.equal(reads, 0, "closed: not read");
-    await findAgentsToggle(main).fire("click");
+    await findOpener(main).fire("click");
     await flush();
     assert.equal(reads, 1, "opening reads it once");
-    await findAgentsToggle(main).fire("click");
+    await findOpener(main).fire("click");
     await flush();
     assert.equal(reads, 1, "closing reads nothing");
-    await findAgentsToggle(main).fire("click");
+    await findOpener(main).fire("click");
     await flush();
     assert.equal(reads, 2, "reopening reads it once more");
+    await sideButton(main, "chat-side-tab", "agents").fire("click");
+    await flush();
+    assert.equal(reads, 2, "not read while Agents is in front");
+    await sideButton(main, "chat-side-tab", "commands").fire("click");
+    await flush();
+    assert.equal(reads, 3, "coming back reads it at once");
   } finally {
     cleanup();
   }
