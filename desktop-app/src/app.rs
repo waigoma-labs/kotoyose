@@ -33,7 +33,7 @@ use crate::{
     instance::{self, Start},
     ipc::{self, Message, Mode},
     launch, local_log, page,
-    place::{self, Jobs, Report},
+    place::{self, Jobs, Outcome, Report},
     place_windows, policy, properties, shell, taskbar,
     toast::{NoopNotifier, Notification, Notifier, ToastEvent},
     toast_windows::{Events, WindowsToast},
@@ -264,7 +264,11 @@ fn start(
                     let choice = sign_in_choice(launcher.as_deref());
                     show_setup(&mode, &webview, current.as_deref(), None, choice);
                 }
-                Message::PlaceFileCancel { id } => jobs.cancel(&id),
+                Message::PlaceFileCancel { id } => {
+                    // 札を外したときのほか、応答が届かずページが待つのをやめたときも来る。
+                    local_log::record(&home, "direct file transfer stopped by the page");
+                    jobs.cancel(&id);
+                }
                 Message::SetAutostart { enabled } => {
                     if let Some(launcher) = &launcher
                         && let Err(error) = autostart::set(launcher, enabled)
@@ -315,6 +319,9 @@ fn start(
                 }
             }
             Event::UserEvent(UserEvent::Place(report)) => {
+                if let Outcome::Refused(refused) = &report.outcome {
+                    local_log::record(&home, &refused.log_line());
+                }
                 let current = webview.url().unwrap_or_default();
                 if let Some(script) =
                     place::reply_script(&report, jobs.generation(), &mode.borrow(), &current)

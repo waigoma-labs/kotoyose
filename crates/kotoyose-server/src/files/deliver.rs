@@ -667,6 +667,17 @@ impl FileInbox {
                         "The Host could not record the delivery. Retry.",
                     )),
                 };
+                // 直接渡しの失敗は、画面が何も言わずに Host 経由へ替える。ここに残さないと理由が分からない。
+                if job.direct
+                    && let Some(failed) = &failed
+                {
+                    tracing::warn!(
+                        child = job.child(),
+                        reason = failed.reason,
+                        detail = failed.message,
+                        "a Child could not take a file the desktop app placed"
+                    );
+                }
                 let cancelled = finish(&job.transfer, failed.clone());
                 // 台帳に書けたか分からないまま行が消された。残していた分を消す。
                 if unrecorded && cancelled {

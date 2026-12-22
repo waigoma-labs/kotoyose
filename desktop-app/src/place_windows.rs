@@ -20,7 +20,7 @@ use wry::{WebView, WebViewExtWindows};
 use crate::{
     inbox,
     ipc::Mode,
-    place::{self, Jobs, Refusal, Report},
+    place::{self, Jobs, Refusal, Refused, Report},
 };
 
 /// 受け口を登録して、次に読み込むページから `kotoyoseDesktop.files` を true にする。
@@ -66,8 +66,17 @@ pub(crate) fn register(
             return Ok(());
         };
         let source = attached_path(&args)
-            .ok_or(Refusal::NoFile)
-            .and_then(|path| place::check_source_path(&path).map(|()| PathBuf::from(path)));
+            .map_err(|(at, error)| Refused {
+                reason: Refusal::NoFile,
+                at,
+                os: error.map(|error| error.code().0),
+            })
+            .and_then(|path| match place::check_source_path(&path) {
+                Ok(()) => Ok(PathBuf::from(path)),
+                // 空 (ディスク上に無い `File`) と、使わない形のパスを分ける。
+                Err(reason) if path.is_empty() => Err(Refused::new(reason, "path_empty")),
+                Err(reason) => Err(Refused::new(reason, "path_form")),
+            });
         inbox::submit(&jobs, root.clone(), id, source, report.clone());
         Ok(())
     }));
@@ -77,22 +86,31 @@ pub(crate) fn register(
 }
 
 /// 添付がちょうど 1 件の `File` なら、そのパス。ディスク上に無い `File` (`new File()`) のパスは空になる。
-fn attached_path(args: &ICoreWebView2WebMessageReceivedEventArgs) -> Option<String> {
+/// 取り出せなければ、止まった所と WebView2 のエラー。
+fn attached_path(
+    args: &ICoreWebView2WebMessageReceivedEventArgs,
+) -> Result<String, (&'static str, Option<windows_core::Error>)> {
+    let at = |at| move |error| (at, Some(error));
     let objects = unsafe {
         args.cast::<ICoreWebView2WebMessageReceivedEventArgs2>()
-            .ok()?
+            .map_err(at("webview_args"))?
             .AdditionalObjects()
-            .ok()?
+            .map_err(at("webview_objects"))?
     };
     let mut count = 0;
-    unsafe { objects.Count(&mut count).ok()? };
+    unsafe { objects.Count(&mut count).map_err(at("webview_objects"))? };
     if count != 1 {
-        return None;
+        return Err(("webview_count", None));
     }
-    let file: ICoreWebView2File = unsafe { objects.GetValueAtIndex(0).ok()?.cast().ok()? };
+    let file: ICoreWebView2File = unsafe {
+        objects
+            .GetValueAtIndex(0)
+            .and_then(|object| object.cast())
+            .map_err(at("webview_file"))?
+    };
     let mut path = PWSTR::null();
-    unsafe { file.Path(&mut path).ok()? };
-    Some(take_pwstr(path))
+    unsafe { file.Path(&mut path).map_err(at("webview_path"))? };
+    Ok(take_pwstr(path))
 }
 
 fn add_script(core: &ICoreWebView2, script: &str) -> Result<(), Box<dyn std::error::Error>> {

@@ -16,7 +16,7 @@ use std::{
     time::{Instant, SystemTime},
 };
 
-use crate::place::{self, Jobs, MAX_FILE_BYTES, Outcome, Refusal, Report};
+use crate::place::{self, Jobs, MAX_FILE_BYTES, Outcome, Refusal, Refused, Report};
 
 /// 受け取り場のフォルダ名 (`%LOCALAPPDATA%` の下)。Child と同じ値。
 const ROOT_NAME: &str = "kotoyose-files";
@@ -41,7 +41,7 @@ pub fn submit(
     jobs: &Jobs,
     root: Option<PathBuf>,
     id: String,
-    source: Result<PathBuf, Refusal>,
+    source: Result<PathBuf, Refused>,
     report: impl Fn(Report) + Clone + Send + 'static,
 ) {
     let generation = jobs.generation();
@@ -54,11 +54,14 @@ pub fn submit(
     };
     let (source, root) = match (source, root) {
         (Ok(source), Some(root)) => (source, root),
-        (Err(refusal), _) => return send(&id, Outcome::Refused(refusal)),
-        (_, None) => return send(&id, Outcome::Refused(Refusal::NotHere)),
+        (Err(refused), _) => return send(&id, Outcome::Refused(refused)),
+        (_, None) => {
+            let refused = Refused::new(Refusal::NotHere, "local_app_data");
+            return send(&id, Outcome::Refused(refused));
+        }
     };
     let Some(job) = jobs.begin(&id) else {
-        return send(&id, Outcome::Refused(Refusal::Busy));
+        return send(&id, Outcome::Refused(Refused::new(Refusal::Busy, "jobs")));
     };
     let failed = send.clone();
     let spawned = std::thread::Builder::new()
@@ -74,12 +77,15 @@ pub fn submit(
                 &id,
                 match result {
                     Ok((size, sha256)) => Outcome::Done { size, sha256 },
-                    Err(refusal) => Outcome::Refused(refusal),
+                    Err(refused) => Outcome::Refused(refused),
                 },
             );
         });
     if spawned.is_err() {
-        failed(&id, Outcome::Refused(Refusal::Failed));
+        failed(
+            &id,
+            Outcome::Refused(Refused::new(Refusal::Failed, "thread")),
+        );
     }
 }
 
@@ -90,17 +96,17 @@ fn transfer(
     id: &str,
     cancelled: &AtomicBool,
     mut progress: impl FnMut(u64, u64),
-) -> Result<(u64, String), Refusal> {
+) -> Result<(u64, String), Refused> {
     if !place::is_file_id(id) {
-        return Err(Refusal::Failed);
+        return Err(Refused::new(Refusal::Failed, "id"));
     }
     let (mut input, before) = open_source(source)?;
     let size = before.len();
     if size > MAX_FILE_BYTES {
-        return Err(Refusal::Failed);
+        return Err(Refused::new(Refusal::Failed, "too_large"));
     }
     if cancelled.load(Ordering::SeqCst) {
-        return Err(Refusal::Cancelled);
+        return Err(Refused::new(Refusal::Cancelled, "copy"));
     }
     let mut slot = Slot::claim(root, id)?;
     let sha256 = place::copy(
@@ -114,28 +120,33 @@ fn transfer(
             let _ = file.set_modified(SystemTime::now());
             progress(copied, size);
         },
-    )?;
-    let after = input.metadata().map_err(|_| Refusal::Unreadable)?;
+    )
+    .map_err(|reason| Refused::new(reason, "copy"))?;
+    let after = input
+        .metadata()
+        .map_err(|error| Refused::io(Refusal::Unreadable, "source_after", &error))?;
     if after.len() != size || after.modified().ok() != before.modified().ok() {
-        return Err(Refusal::Unreadable);
+        return Err(Refused::new(Refusal::Unreadable, "source_changed"));
     }
     if cancelled.load(Ordering::SeqCst) {
-        return Err(Refusal::Cancelled);
+        return Err(Refused::new(Refusal::Cancelled, "copy"));
     }
     slot.keep = true;
     Ok((size, sha256))
 }
 
 /// 元のファイルを開く。通常のファイルでなければ断る。
-fn open_source(path: &Path) -> Result<(File, fs::Metadata), Refusal> {
+fn open_source(path: &Path) -> Result<(File, fs::Metadata), Refused> {
+    let unreadable = |at| move |error: io::Error| Refused::io(Refusal::Unreadable, at, &error);
     // 開く前にも確かめる (フォルダや pipe を開きに行かない)。
-    if !fs::metadata(path).is_ok_and(|meta| meta.is_file()) {
-        return Err(Refusal::Unreadable);
+    let meta = fs::metadata(path).map_err(unreadable("source_stat"))?;
+    if !meta.is_file() {
+        return Err(Refused::new(Refusal::Unreadable, "source_kind"));
     }
-    let file = os::open_source(path).map_err(|_| Refusal::Unreadable)?;
-    let meta = file.metadata().map_err(|_| Refusal::Unreadable)?;
+    let file = os::open_source(path).map_err(unreadable("source_open"))?;
+    let meta = file.metadata().map_err(unreadable("source_stat"))?;
     if !meta.is_file() || !os::is_disk_file(&file) {
-        return Err(Refusal::Unreadable);
+        return Err(Refused::new(Refusal::Unreadable, "source_kind"));
     }
     Ok((file, meta))
 }
@@ -151,22 +162,27 @@ struct Slot {
 
 impl Slot {
     /// 受け口を確かめて、`incoming` を新しく作る。受け口が無い・使えないときは `not_here`。
-    fn claim(root: &Path, id: &str) -> Result<Self, Refusal> {
-        let not_here = |_| Refusal::NotHere;
-        let root_dir = os::pin_dir(root).map_err(not_here)?;
-        if !fs::symlink_metadata(root.join(MARKER)).is_ok_and(|meta| meta.is_file()) {
-            return Err(Refusal::NotHere);
+    fn claim(root: &Path, id: &str) -> Result<Self, Refused> {
+        let not_here = |at| move |error: io::Error| Refused::io(Refusal::NotHere, at, &error);
+        let root_dir = os::pin_dir(root).map_err(not_here("inbox"))?;
+        let marker = fs::symlink_metadata(root.join(MARKER)).map_err(not_here("inbox_marker"))?;
+        if !marker.is_file() {
+            return Err(Refused::new(Refusal::NotHere, "inbox_marker"));
         }
         let name = format!("{id}{EXPECT_SUFFIX}");
         let folder = root.join(&name);
-        let folder_dir = os::pin_dir(&folder).map_err(not_here)?;
-        if fs::read_dir(&folder).map_err(not_here)?.next().is_some() {
-            return Err(Refusal::NotHere);
+        let folder_dir = os::pin_dir(&folder).map_err(not_here("expected_folder"))?;
+        let mut entries = fs::read_dir(&folder).map_err(not_here("expected_folder"))?;
+        if entries.next().is_some() {
+            return Err(Refused::new(Refusal::NotHere, "expected_folder_not_empty"));
         }
         let path = folder.join(INCOMING);
-        let file = os::create_new(&path).map_err(|error| match error.kind() {
-            io::ErrorKind::AlreadyExists | io::ErrorKind::NotFound => Refusal::NotHere,
-            _ => Refusal::Disk,
+        let file = os::create_new(&path).map_err(|error| {
+            let reason = match error.kind() {
+                io::ErrorKind::AlreadyExists | io::ErrorKind::NotFound => Refusal::NotHere,
+                _ => Refusal::Disk,
+            };
+            Refused::io(reason, "create", &error)
         })?;
         let slot = Self {
             file,
@@ -176,7 +192,7 @@ impl Slot {
         };
         let [folder_dir, root_dir] = &slot._pinned;
         if !os::is_inside(root_dir, folder_dir, &slot.file, &name, INCOMING) {
-            return Err(Refusal::NotHere);
+            return Err(Refused::new(Refusal::NotHere, "location"));
         }
         Ok(slot)
     }
@@ -378,6 +394,7 @@ mod tests {
                 &AtomicBool::new(false),
                 |_, _| {},
             )
+            .map_err(|refused| refused.reason)
         }
     }
 
@@ -425,6 +442,19 @@ mod tests {
             assert_eq!(fixture.transfer(), Err(Refusal::NotHere), "{name}");
             assert_eq!(fs::read(fixture.folder().join(name)).unwrap(), b"keep");
         }
+    }
+
+    #[test]
+    fn a_refusal_tells_the_log_where_it_stopped_without_a_path() {
+        let fixture = Fixture::new();
+        fs::remove_dir(fixture.folder()).unwrap();
+        let cancelled = AtomicBool::new(false);
+        let refused =
+            transfer(&fixture.root, &fixture.source, ID, &cancelled, |_, _| {}).unwrap_err();
+        assert_eq!(
+            refused.log_line(),
+            "direct file transfer refused: not_here at=expected_folder os=2"
+        );
     }
 
     #[cfg(unix)]
@@ -484,7 +514,7 @@ mod tests {
             &AtomicBool::new(false),
             |_, _| fs::write(&fixture.source, b"abcdef").unwrap(),
         );
-        assert_eq!(result, Err(Refusal::Unreadable));
+        assert_eq!(result.unwrap_err().reason, Refusal::Unreadable);
         assert!(!fixture.incoming().exists());
         assert!(fixture.folder().is_dir());
     }
@@ -497,7 +527,7 @@ mod tests {
             assert!(fixture.incoming().exists());
             cancelled.store(true, Ordering::SeqCst);
         });
-        assert_eq!(result, Err(Refusal::Cancelled));
+        assert_eq!(result.unwrap_err().reason, Refusal::Cancelled);
         assert!(!fixture.incoming().exists());
     }
 
@@ -532,19 +562,19 @@ mod tests {
         assert!(matches!(done[1], Outcome::Done { size: 3, .. }));
         assert!(jobs.begin(ID).is_some(), "the slot is free");
 
-        let refused = |refusal| vec![Outcome::Refused(refusal)];
+        let refused = |reason, at| vec![Outcome::Refused(Refused::new(reason, at))];
         assert_eq!(
-            submit(root(), Err(Refusal::NoFile)),
-            refused(Refusal::NoFile)
+            submit(root(), Err(Refused::new(Refusal::NoFile, "path"))),
+            refused(Refusal::NoFile, "path")
         );
         assert_eq!(
             submit(None, Ok(fixture.source.clone())),
-            refused(Refusal::NotHere)
+            refused(Refusal::NotHere, "local_app_data")
         );
         let _running = jobs.begin(ID).unwrap();
         assert_eq!(
             submit(root(), Ok(fixture.source.clone())),
-            refused(Refusal::Busy)
+            refused(Refusal::Busy, "jobs")
         );
     }
 }

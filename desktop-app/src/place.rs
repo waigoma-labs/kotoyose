@@ -109,6 +109,44 @@ impl Refusal {
     }
 }
 
+/// 断ったことと、どこで止まったか。ページに返すのは `reason` だけで、`at` と `os` は `desktop.log` に書く
+/// (パスやファイル名は入れない)。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Refused {
+    pub reason: Refusal,
+    pub at: &'static str,
+    /// Windows のエラー番号。
+    pub os: Option<i32>,
+}
+
+impl Refused {
+    pub fn new(reason: Refusal, at: &'static str) -> Self {
+        Self {
+            reason,
+            at,
+            os: None,
+        }
+    }
+
+    pub fn io(reason: Refusal, at: &'static str, error: &io::Error) -> Self {
+        Self {
+            reason,
+            at,
+            os: error.raw_os_error(),
+        }
+    }
+
+    /// `desktop.log` に書く 1 行。
+    pub fn log_line(&self) -> String {
+        let os = self.os.map(|os| format!(" os={os}")).unwrap_or_default();
+        format!(
+            "direct file transfer refused: {} at={}{os}",
+            self.reason.word(),
+            self.at
+        )
+    }
+}
+
 /// 添付のファイルのパスとして受け付ける形か。ドライブ文字から始まる絶対パスだけで、空・相対・
 /// UNC (`\\server\share`)・device path (`\\?\`、`\\.\`)・代替データストリーム (`file:stream`) は断る。
 /// 実在と種類は、開いて確かめる。
@@ -130,7 +168,7 @@ pub fn check_source_path(path: &str) -> Result<(), Refusal> {
 pub enum Outcome {
     Progress { copied: u64, size: u64 },
     Done { size: u64, sha256: String },
-    Refused(Refusal),
+    Refused(Refused),
 }
 
 /// 複写の task からイベントループへ渡す 1 件。
@@ -158,7 +196,9 @@ pub fn reply_script(
         Outcome::Done { size, sha256 } => {
             json!({ "id": id, "ok": true, "size": size, "sha256": sha256 })
         }
-        Outcome::Refused(reason) => json!({ "id": id, "ok": false, "reason": reason.word() }),
+        Outcome::Refused(reason) => {
+            json!({ "id": id, "ok": false, "reason": reason.reason.word() })
+        }
     };
     // JSON の文字列の中にだけ現れる文字を逃がす。
     let detail = detail
@@ -457,7 +497,7 @@ mod tests {
             (Refusal::Failed, "failed"),
         ] {
             assert_eq!(
-                script(Outcome::Refused(refusal)),
+                script(Outcome::Refused(Refused::new(refusal, "test"))),
                 json!({ "id": ID, "ok": false, "reason": word })
             );
         }
@@ -468,7 +508,7 @@ mod tests {
         let report = Report {
             id: ID.into(),
             generation: 1,
-            outcome: Outcome::Refused(Refusal::Failed),
+            outcome: Outcome::Refused(Refused::new(Refusal::Failed, "test")),
         };
         assert!(reply_script(&report, 1, &console(), PAGE).is_some());
         assert_eq!(reply_script(&report, 2, &console(), PAGE), None);
