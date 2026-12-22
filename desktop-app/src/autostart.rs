@@ -11,15 +11,12 @@ use windows_sys::Win32::{
     },
 };
 
-use crate::shell::wide;
+use crate::{
+    launch::{RUN_VALUE as VALUE, sign_in_command as command},
+    shell::wide,
+};
 
 const RUN: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
-/// インストーラー (`setup.nsi`) が消すのと同じ名前。
-const VALUE: &str = "KotoyoseDesktop";
-
-fn command(launcher: &Path) -> String {
-    format!("\"{}\"", launcher.display())
-}
 
 /// この起動 exe が登録されているか。
 pub fn enabled(launcher: &Path) -> bool {

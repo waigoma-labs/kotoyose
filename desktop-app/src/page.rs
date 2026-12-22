@@ -1,5 +1,7 @@
 //! 窓に注入する小さなスクリプトと、初回の入力画面の HTML。
 
+use crate::toast::Notification;
+
 /// 入力画面 (初回、`--setup`、Console に着けないとき、短いキー)。Console の URL を `ipc` で exe に渡す。
 /// 外部の資源は読まず、CSP でも外へ出られないようにしている。
 const SETUP_TEMPLATE: &str = r#"<!doctype html>
@@ -64,18 +66,29 @@ pub fn setup_html(url: Option<&str>, error: Option<&str>, autostart: Option<bool
     SETUP_TEMPLATE.replace("/*INITIAL*/null", &initial)
 }
 
+/// `window.kotoyoseDesktop` を作る関数。node の試験もこのファイルをそのまま動かす。
+const INIT: &str = include_str!("init.js");
+
 /// 全ページに注入するスクリプト。Console が「アプリの窓の中か」と「トーストを任せてよいか」を知るための目印。
 /// `toast` が false の間、Console はこれまでどおりページの `Notification` を使う。
-/// 途中で出せなくなったら、exe が [`TOAST_OFF`] で下ろす。
+/// 途中で出せなくなったら、exe が [`toast_off_script`] で下ろす。
 pub fn init_script(version: &str, toast: bool) -> String {
     let version = serde_json::to_string(version).expect("string serializes");
-    format!(
-        "(function(){{var toast={toast};Object.defineProperty(window,'kotoyoseDesktop',{{value:Object.freeze({{version:{version},get toast(){{return toast}}}}),enumerable:true}});Object.defineProperty(window,'__kotoyoseToastOff',{{value:function(){{toast=false}}}});}})();{SETUP_KEY}"
-    )
+    format!("{}({version},{toast});{SETUP_KEY}", INIT.trim_end())
 }
 
 /// `window.kotoyoseDesktop.toast` を false にする (Console はページの `Notification` に戻る)。
-pub const TOAST_OFF: &str = "window.__kotoyoseToastOff&&window.__kotoyoseToastOff();";
+/// `failed` はトーストで出せなかった通知で、ページに渡して出させる。値は JSON として埋め込む。
+pub fn toast_off_script(failed: Option<&Notification>) -> String {
+    let failed = failed.map_or(serde_json::Value::Null, Notification::for_page);
+    // JSON の文字列の中にだけ現れる文字を逃がす (古い JavaScript では行の区切りになる文字と、`<`)。
+    let failed = failed
+        .to_string()
+        .replace('<', "\\u003c")
+        .replace('\u{2028}', "\\u2028")
+        .replace('\u{2029}', "\\u2029");
+    format!("window.__kotoyoseToastOff&&window.__kotoyoseToastOff({failed});")
+}
 
 /// 開いているページが `target` と同じ Console の画面なら、読み込み直さずに場所だけを替えるスクリプト。
 /// 別のページ (ログイン画面など) なら `None` で、呼ぶ側が `target` を読み込む。
@@ -173,12 +186,43 @@ mod tests {
     #[test]
     fn init_script_marks_the_window_and_the_toast_capability() {
         let script = init_script("2.6.0", false);
-        assert!(script.starts_with(
-            "(function(){var toast=false;Object.defineProperty(window,'kotoyoseDesktop',{value:Object.freeze({version:\"2.6.0\",get toast(){return toast}}),enumerable:true});"
-        ));
-        assert!(init_script("2.6.0", true).starts_with("(function(){var toast=true;"));
-        assert!(script.contains("'__kotoyoseToastOff'"));
-        assert!(TOAST_OFF.contains("window.__kotoyoseToastOff()"));
+        assert!(script.contains("\"kotoyoseDesktop\""));
+        assert!(script.contains("\"__kotoyoseToastOff\""));
+        assert!(script.contains("})(\"2.6.0\",false);window.addEventListener('keydown'"));
+        assert!(init_script("2.6.0", true).contains("})(\"2.6.0\",true);"));
+    }
+
+    #[test]
+    fn a_toast_that_could_not_be_shown_is_handed_to_the_page_as_data() {
+        assert_eq!(
+            toast_off_script(None),
+            "window.__kotoyoseToastOff&&window.__kotoyoseToastOff(null);"
+        );
+        let notification = Notification {
+            id: 7,
+            kind: crate::ipc::NotifyKind::Question,
+            conversation_title: Some("\"); alert(1); (\" </script> \u{2028}\u{2029}\\".into()),
+            conversation_key: Some("chat:1".into()),
+            tag: None,
+        };
+        let script = toast_off_script(Some(&notification));
+        let json = script
+            .strip_prefix("window.__kotoyoseToastOff&&window.__kotoyoseToastOff(")
+            .and_then(|rest| rest.strip_suffix(");"))
+            .unwrap();
+        assert!(!json.contains('<') && !json.contains(['\u{2028}', '\u{2029}']));
+        // 逃がしても、読み戻すと同じ値になる。
+        let value: serde_json::Value = serde_json::from_str(json).unwrap();
+        assert_eq!(
+            value,
+            serde_json::json!({
+                "id": 7,
+                "kind": "question",
+                "conversation_title": notification.conversation_title,
+                "conversation_key": "chat:1",
+                "tag": null,
+            })
+        );
     }
 
     #[test]

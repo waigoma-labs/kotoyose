@@ -29,6 +29,8 @@ export function startDesktopAttention({
     ...(clearTimer && { clearTimer }),
   });
   const stops = [
+    // A toast the app could not show is shown here instead.
+    notifications.onFailedToast(),
     // Coming back into view: settle what the open conversation shows, and refresh the count.
     notifications.onVisibilityChange(() => {
       watcher.recheck();

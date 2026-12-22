@@ -1,6 +1,7 @@
 // The Console inside the desktop app: toasts go to the app (never twice, never with conversation text), a read
 // conversation is reported to the Host once, and the attention feed only runs inside the app's window.
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { pathToFileURL } from "node:url";
 import { join } from "node:path";
@@ -33,6 +34,18 @@ function sse(chunks, headers = new Map()) {
       },
     },
   };
+}
+
+// The script the app injects, as it is (desktop-app/src/page.rs calls it the same way).
+const initSource = readFileSync(new URL("../desktop-app/src/init.js", import.meta.url), "utf8").trimEnd();
+
+/** Makes `win` the app window: the real marker script on top of a bare event target. */
+function injectAppScript(win, toast) {
+  const listeners = {};
+  win.addEventListener = (type, fn) => { (listeners[type] ??= []).push(fn); };
+  win.removeEventListener = (type, fn) => { listeners[type] = (listeners[type] ?? []).filter((f) => f !== fn); };
+  win.dispatchEvent = (event) => { for (const fn of listeners[event.type] ?? []) fn(event); };
+  new Function("window", `${initSource}("2.6.0", ${toast});`)(win);
 }
 
 const frame = (id, payload) => `id: ${id}\ndata: ${typeof payload === "string" ? payload : JSON.stringify(payload)}\n\n`;
@@ -464,5 +477,103 @@ test("a_toast_carries_the_conversation_title_but_not_the_prompt_standing_in_for_
     globalThis.Notification.permission = "granted";
     notifications.show("Reply ready", { kind: "completed", conversationTitle: "Fix the build", tag: "t" });
     assert.deepEqual(env.browserToasts.at(-1).opts, { tag: "t" });
+  });
+});
+
+/** An app window with toasts that the app then loses, with a Notification whose permission is not asked yet. */
+async function withFailingToasts(body, { answer = "granted" } = {}) {
+  await withPage({ ipc: true, toast: true, hidden: true }, async (env) => {
+    const win = { focus() {}, ipc: globalThis.window.ipc };
+    injectAppScript(win, true);
+    globalThis.window = win;
+    let resolve;
+    const prompt = new Promise((done) => { resolve = done; });
+    env.shown = [];
+    env.prompts = 0;
+    class FakeNotification {
+      constructor(title, opts) { this.title = title; this.opts = opts; env.shown.push(this); }
+      close() {}
+      static permission = "default";
+      static requestPermission() { env.prompts += 1; return prompt; }
+    }
+    globalThis.Notification = FakeNotification;
+    env.answer = async () => { FakeNotification.permission = answer; resolve(answer); await flush(); };
+    const clock = manualTimers();
+    env.startFeed = () => {
+      api.chatAttention = async () => attention([]);
+      return startDesktopAttention({ setTimer: clock.setTimer, clearTimer: clock.clearTimer });
+    };
+    await body(env);
+  });
+}
+
+const failed = (id, extra = {}) => ({
+  id, kind: "approval", conversation_title: "Fix the build", conversation_key: "chat:a", tag: `approval:${id}`, ...extra,
+});
+
+test("a_toast_the_app_could_not_show_is_shown_by_the_page_after_one_prompt", async () => {
+  await withFailingToasts(async (env) => {
+    const stop = env.startFeed();
+    assert.equal(globalThis.window.kotoyoseDesktop.toast, true);
+    globalThis.window.__kotoyoseToastOff(failed(1));
+    assert.equal(globalThis.window.kotoyoseDesktop.toast, false);
+    // A second one while the prompt is open, and the first one again (the app may report a toast twice).
+    globalThis.window.__kotoyoseToastOff(failed(2, { kind: "completed", conversation_title: null, tag: null }));
+    globalThis.window.__kotoyoseToastOff(failed(1));
+    globalThis.window.__kotoyoseToastOff(null);
+    assert.equal(env.prompts, 1);
+    assert.deepEqual(env.shown, []);
+    await env.answer();
+    assert.deepEqual(env.shown.map((n) => [n.title, n.opts]), [
+      ["Approval needed", { body: "Fix the build", tag: "approval:1" }],
+      ["Reply ready", { body: "" }],
+    ]);
+    env.shown[0].onclick();
+    assert.equal(globalThis.location.hash, "#/chat/chat%3Aa");
+    // Nothing is shown for what the app cannot have sent.
+    globalThis.window.__kotoyoseToastOff(failed(3, { kind: "other" }));
+    assert.equal(env.shown.length, 2);
+    stop();
+    globalThis.window.__kotoyoseToastOff(failed(4));
+    assert.equal(env.shown.length, 2, "the listener is removed with the feed");
+  });
+});
+
+test("after_the_app_lost_toasts_the_pages_own_notifications_ask_once_and_show", async () => {
+  await withFailingToasts(async (env) => {
+    // A page loaded again after the failure: the app only lowers the flag.
+    globalThis.window.__kotoyoseToastOff(null);
+    assert.equal(env.prompts, 0, "nothing to show yet, so nothing is asked");
+    api.chatStream = secretTurn(90);
+    turnStore.start({ conversationKey: "chat:bg", body: { model: "m", stream: true, messages: [] } });
+    await flush();
+    assert.equal(env.prompts, 1);
+    assert.deepEqual(env.shown, []);
+    await env.answer();
+    assert.deepEqual(env.shown.map((n) => n.title), ["Approval required", "Reply ready"]);
+    assert.ok(env.ipcMessages.every((m) => m.type !== "notify"), "not sent to the app any more");
+  });
+});
+
+test("a_refused_prompt_shows_nothing_and_is_not_asked_again", async () => {
+  await withFailingToasts(async (env) => {
+    const stop = env.startFeed();
+    globalThis.window.__kotoyoseToastOff(failed(1));
+    await env.answer();
+    globalThis.window.__kotoyoseToastOff(failed(2));
+    notifications.show("Reply ready", { kind: "completed" });
+    await flush();
+    assert.equal(env.prompts, 1);
+    assert.deepEqual(env.shown, []);
+    stop();
+  }, { answer: "denied" });
+});
+
+test("in_a_browser_a_notification_without_permission_asks_nothing", async () => {
+  await withPage({ ipc: false, hidden: true }, async (env) => {
+    notifications.show("Reply ready", { kind: "completed" });
+    await flush();
+    assert.equal(env.permissionRequests, 0);
+    assert.deepEqual(env.browserToasts, []);
   });
 });
