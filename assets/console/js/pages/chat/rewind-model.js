@@ -1,5 +1,6 @@
 import { stripNotices } from "./agent-notice.js";
-import { storedUserImages } from "./message-attachments.js";
+import { savedFileItem } from "./file-attachment-model.js";
+import { savedFiles, storedUserImages } from "./message-attachments.js";
 import { isInProgressInteraction } from "./turn-status.js";
 
 export const REWIND_CONFIRM_TITLE = "Rewind to before this message?";
@@ -44,9 +45,13 @@ export function canRewind(turn, { running, source }) {
 export function rewindDraft({ source, provider, runtime, turns, inherited = [] }, turn) {
   const index = turns.findIndex(({ id }) => id === turn.id);
   if (index < 0) return null;
-  const text = stripNotices(turn.prompt ?? "");
+  // ファイル添付のブロックは本文から外し、札に戻して `files` で送り直す。
+  const saved = savedFiles(stripNotices(turn.prompt ?? ""));
+  const { text } = saved;
   const { images, total } = storedUserImages(turn);
-  const attachments = turn.attachments ?? images;
+  // 開き直した画面で拾った turn は `attachments` が空で、ファイルは本文のブロックだけにある。
+  const own = turn.attachments ?? images;
+  const attachments = own.some((item) => item.kind === "file") ? own : [...own, ...saved.files.map(savedFileItem)];
   const attachmentsMissing = !turn.attachments && (total !== images.length || text.includes("<attached_file name="));
   const kept = [...inherited, ...turns.slice(0, index)];
   return {

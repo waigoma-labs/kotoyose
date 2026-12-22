@@ -1,7 +1,5 @@
-const MAX_IMAGE_BYTES = 20 * 1024 * 1024;
-const MAX_TEXT_FILE_BYTES = 256 * 1024;
-const MAX_TOTAL_TEXT_BYTES = 512 * 1024;
-const IMAGE_MIMES = new Set(["image/png", "image/jpeg", "image/gif", "image/webp"]);
+import { attachmentRoute } from "./file-attachment-model.js";
+
 export function formatBytes(bytes) {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KiB`;
@@ -47,30 +45,25 @@ export function composeOutgoingContent(rawText, attachments) {
   return parts;
 }
 
-export async function readAttachments(fileList, getAttachments, onError) {
+/**
+ * 選んだファイルを添付にする。画像と小さいテキストはここで中身を読み、それ以外 (binary・上限超え) は
+ * `onFile` (ファイル添付) に渡す。
+ */
+export async function readAttachments(fileList, getAttachments, onFile) {
   let totalTextBytes = getAttachments()
     .filter((item) => item.kind === "text")
     .reduce((sum, item) => sum + item.size, 0);
   for (const file of Array.from(fileList || [])) {
-    if (IMAGE_MIMES.has(file.type)) {
-      if (file.size > MAX_IMAGE_BYTES) {
-        onError(`${file.name} exceeds the 20 MiB image limit.`);
-        continue;
-      }
+    const route = attachmentRoute(file, totalTextBytes);
+    if (route === "image") {
       const dataUrl = await readAsDataUrl(file);
       getAttachments().push({ kind: "image", name: file.name, size: file.size, mime: file.type, dataUrl });
+    } else if (route === "file") {
+      onFile(file);
     } else {
-      if (file.size > MAX_TEXT_FILE_BYTES) {
-        onError(`${file.name} exceeds the 256 KiB text attachment limit.`);
-        continue;
-      }
-      if (totalTextBytes + file.size > MAX_TOTAL_TEXT_BYTES) {
-        onError("Total text attachments exceed 512 KiB.");
-        continue;
-      }
       const text = await readAsText(file);
       if (looksBinary(text)) {
-        onError(`${file.name} appears to be binary (only PNG/JPEG/GIF/WebP images and text files are supported).`);
+        onFile(file);
         continue;
       }
       totalTextBytes += file.size;
