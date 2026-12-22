@@ -1,7 +1,13 @@
 #define WIN32_LEAN_AND_MEAN
+#define COBJMACROS
 #include <windows.h>
 #include <tlhelp32.h>
 #include <wchar.h>
+#include <objbase.h>
+#include <shobjidl.h>
+#include <propsys.h>
+#include <initguid.h>
+#include <propkey.h>
 
 enum { LOCK_FREE, LOCK_HELD, LOCK_UNKNOWN };
 enum { PATH_CAPACITY = 4096, GRACE_MS = 15000, FORCE_MS = 5000 };
@@ -305,6 +311,35 @@ static int close_desktop(const wchar_t *install_root)
     return result;
 }
 
+// Give a Start menu shortcut the AppUserModelID of the Desktop app: Windows shows its toasts and groups its
+// taskbar button only with such a shortcut, and NSIS cannot set the property. The Desktop app repeats this at
+// start-up, so a failure here is not fatal. LOCK_FREE means the property was saved.
+static int set_aumid(const wchar_t *shortcut, const wchar_t *id)
+{
+    if (FAILED(CoInitializeEx(NULL, COINIT_APARTMENTTHREADED))) return LOCK_UNKNOWN;
+    int result = LOCK_UNKNOWN;
+    IShellLinkW *link = NULL;
+    IPersistFile *file = NULL;
+    IPropertyStore *store = NULL;
+    if (SUCCEEDED(CoCreateInstance(&CLSID_ShellLink, NULL, CLSCTX_INPROC_SERVER, &IID_IShellLinkW, (void **)&link)) &&
+        SUCCEEDED(IShellLinkW_QueryInterface(link, &IID_IPersistFile, (void **)&file)) &&
+        SUCCEEDED(IPersistFile_Load(file, shortcut, STGM_READWRITE)) &&
+        SUCCEEDED(IShellLinkW_QueryInterface(link, &IID_IPropertyStore, (void **)&store))) {
+        // SetValue copies the string, so the variant only points at it and is not cleared.
+        PROPVARIANT value = {0};
+        value.vt = VT_LPWSTR;
+        value.pwszVal = (wchar_t *)id;
+        if (SUCCEEDED(IPropertyStore_SetValue(store, &PKEY_AppUserModel_ID, &value)) &&
+            SUCCEEDED(IPropertyStore_Commit(store)) && SUCCEEDED(IPersistFile_Save(file, shortcut, TRUE)))
+            result = LOCK_FREE;
+    }
+    if (store) IPropertyStore_Release(store);
+    if (file) IPersistFile_Release(file);
+    if (link) IShellLinkW_Release(link);
+    CoUninitialize();
+    return result;
+}
+
 static int close_child(const wchar_t *lock, const wchar_t *home, const wchar_t *install_root)
 {
     int state = lock_state(lock);
@@ -341,6 +376,7 @@ int wmain(int argc, wchar_t **argv)
 {
     if (argc == 3 && wcscmp(argv[1], L"check-desktop") == 0) return check_desktop(argv[2]);
     if (argc == 3 && wcscmp(argv[1], L"close-desktop") == 0) return close_desktop(argv[2]);
+    if (argc == 4 && wcscmp(argv[1], L"set-aumid") == 0) return set_aumid(argv[2], argv[3]);
     if (argc != 4 || wcscmp(argv[1], L"close") != 0) return LOCK_UNKNOWN;
     Path lock;
     int size = swprintf(lock, PATH_CAPACITY, L"%ls\\instance.lock", argv[2]);

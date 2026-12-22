@@ -12,14 +12,18 @@ main{width:min(30rem,90vw)}
 h1{font-size:1.4rem;margin:0 0 .25rem}
 p{margin:.25rem 0 1rem;color:#aab4c3}
 form{display:flex;gap:.5rem}
-input{flex:1;padding:.6rem .7rem;border-radius:.4rem;border:1px solid #394255;background:#161b26;color:inherit;font:inherit}
+input[type=text]{flex:1;padding:.6rem .7rem;border-radius:.4rem;border:1px solid #394255;background:#161b26;color:inherit;font:inherit}
 button{padding:.6rem 1.1rem;border-radius:.4rem;border:0;background:#a97bff;color:#10141c;font:inherit;font-weight:600;cursor:pointer}
 #error{min-height:1.5rem;margin-top:.75rem;color:#ff8a8a}
+label{display:flex;gap:.5rem;align-items:center;margin-top:1rem;color:#aab4c3;cursor:pointer}
+label[hidden]{display:none}
+input[type=checkbox]{margin:0;accent-color:#a97bff}
 </style></head>
 <body><main>
 <h1>Kotoyose</h1>
 <p>Enter the URL of your Kotoyose Console.</p>
 <form id="form"><input id="url" type="text" placeholder="https://console.example.com" autofocus spellcheck="false" autocomplete="off"><button type="submit">Open</button></form>
+<label id="signin" hidden><input id="autostart" type="checkbox">Open when you sign in to Windows</label>
 <div id="error" role="alert"></div>
 </main>
 <script>
@@ -27,11 +31,21 @@ const initial = /*INITIAL*/null;
 const form = document.getElementById("form");
 const input = document.getElementById("url");
 const error = document.getElementById("error");
+const autostart = document.getElementById("autostart");
 if (initial) {
   input.value = initial.url || "";
   error.textContent = initial.error || "";
+  if (typeof initial.autostart === "boolean") {
+    autostart.checked = initial.autostart;
+    document.getElementById("signin").hidden = false;
+  }
 }
 window.__setupError = (message) => { error.textContent = message; };
+window.__setupAutostart = (enabled, message) => { autostart.checked = enabled; error.textContent = message; };
+autostart.addEventListener("change", () => {
+  error.textContent = "";
+  window.ipc.postMessage(JSON.stringify({ type: "set_autostart", enabled: autostart.checked }));
+});
 form.addEventListener("submit", (event) => {
   event.preventDefault();
   error.textContent = "";
@@ -41,9 +55,10 @@ form.addEventListener("submit", (event) => {
 "#;
 
 /// 入力画面の HTML。`url` は入力欄の初期値 (いま設定されている Console)、`error` は上に出す説明。
+/// `autostart` はサインイン時に開く設定の今の値で、`None` (起動 exe が無い) なら欄を出さない。
 /// 値は JSON として埋め込み、`<` は `\u003c` にして `</script>` で抜けられないようにする。
-pub fn setup_html(url: Option<&str>, error: Option<&str>) -> String {
-    let initial = serde_json::json!({ "url": url, "error": error })
+pub fn setup_html(url: Option<&str>, error: Option<&str>, autostart: Option<bool>) -> String {
+    let initial = serde_json::json!({ "url": url, "error": error, "autostart": autostart })
         .to_string()
         .replace('<', "\\u003c");
     SETUP_TEMPLATE.replace("/*INITIAL*/null", &initial)
@@ -51,11 +66,32 @@ pub fn setup_html(url: Option<&str>, error: Option<&str>) -> String {
 
 /// 全ページに注入するスクリプト。Console が「アプリの窓の中か」と「トーストを任せてよいか」を知るための目印。
 /// `toast` が false の間、Console はこれまでどおりページの `Notification` を使う。
+/// 途中で出せなくなったら、exe が [`TOAST_OFF`] で下ろす。
 pub fn init_script(version: &str, toast: bool) -> String {
     let version = serde_json::to_string(version).expect("string serializes");
     format!(
-        "Object.defineProperty(window,'kotoyoseDesktop',{{value:Object.freeze({{version:{version},toast:{toast}}}),enumerable:true}});{SETUP_KEY}"
+        "(function(){{var toast={toast};Object.defineProperty(window,'kotoyoseDesktop',{{value:Object.freeze({{version:{version},get toast(){{return toast}}}}),enumerable:true}});Object.defineProperty(window,'__kotoyoseToastOff',{{value:function(){{toast=false}}}});}})();{SETUP_KEY}"
     )
+}
+
+/// `window.kotoyoseDesktop.toast` を false にする (Console はページの `Notification` に戻る)。
+pub const TOAST_OFF: &str = "window.__kotoyoseToastOff&&window.__kotoyoseToastOff();";
+
+/// 開いているページが `target` と同じ Console の画面なら、読み込み直さずに場所だけを替えるスクリプト。
+/// 別のページ (ログイン画面など) なら `None` で、呼ぶ側が `target` を読み込む。
+pub fn open_in_place_script(current: &str, target: &str) -> Option<String> {
+    let (page, fragment) = target.split_once('#')?;
+    let current_page = current.split_once('#').map_or(current, |(page, _)| page);
+    (current_page == page).then(|| {
+        let fragment = serde_json::to_string(&format!("#{fragment}")).expect("string serializes");
+        format!("location.hash={fragment};")
+    })
+}
+
+/// サインイン時に開く設定を変えられなかったとき、欄を元に戻して理由を出すスクリプト。
+pub fn setup_autostart_script(enabled: bool, message: &str) -> String {
+    let message = serde_json::to_string(message).expect("string serializes");
+    format!("window.__setupAutostart&&window.__setupAutostart({enabled},{message});")
 }
 
 /// Ctrl+Shift+, で入力画面へ戻る。Console に着けなくなったときの逃げ道 (Console の中でも、ログイン画面でも効く)。
@@ -89,7 +125,7 @@ mod tests {
 
     #[test]
     fn setup_page_posts_the_message_the_ipc_accepts() {
-        let html = setup_html(None, None);
+        let html = setup_html(None, None, None);
         assert!(html.contains(r#"type: "set_console_url""#));
         assert!(html.contains("window.__setupError"));
         let message =
@@ -101,10 +137,32 @@ mod tests {
     }
 
     #[test]
+    fn setup_page_has_the_sign_in_choice_only_when_the_launcher_exists() {
+        for (autostart, initial) in [
+            (None, "\"autostart\":null"),
+            (Some(false), "\"autostart\":false"),
+            (Some(true), "\"autostart\":true"),
+        ] {
+            let html = setup_html(None, None, autostart);
+            assert!(html.contains(initial), "{initial}");
+            // 欄は隠して置き、値があるときだけページが出す。
+            assert!(html.contains("<label id=\"signin\" hidden>"));
+            assert!(html.contains("Open when you sign in to Windows"));
+        }
+        assert!(setup_html(None, None, None).contains(r#"type: "set_autostart""#));
+        assert!(crate::ipc::parse(r#"{"type":"set_autostart","enabled":false}"#).is_ok());
+        assert_eq!(
+            setup_autostart_script(false, "no\"pe"),
+            "window.__setupAutostart&&window.__setupAutostart(false,\"no\\\"pe\");"
+        );
+    }
+
+    #[test]
     fn setup_page_shows_the_current_url_and_the_reason() {
         let html = setup_html(
             Some("https://harness.example.com"),
             Some("Could not reach </script><b>"),
+            None,
         );
         assert!(html.contains("https://harness.example.com"));
         assert!(html.contains("Could not reach \\u003c/script>\\u003cb>"));
@@ -116,9 +174,29 @@ mod tests {
     fn init_script_marks_the_window_and_the_toast_capability() {
         let script = init_script("2.6.0", false);
         assert!(script.starts_with(
-            "Object.defineProperty(window,'kotoyoseDesktop',{value:Object.freeze({version:\"2.6.0\",toast:false}),enumerable:true});"
+            "(function(){var toast=false;Object.defineProperty(window,'kotoyoseDesktop',{value:Object.freeze({version:\"2.6.0\",get toast(){return toast}}),enumerable:true});"
         ));
-        assert!(init_script("2.6.0", true).contains("toast:true"));
+        assert!(init_script("2.6.0", true).starts_with("(function(){var toast=true;"));
+        assert!(script.contains("'__kotoyoseToastOff'"));
+        assert!(TOAST_OFF.contains("window.__kotoyoseToastOff()"));
+    }
+
+    #[test]
+    fn a_conversation_opens_in_place_only_on_the_same_console_page() {
+        let target = "https://h.example.com/admin/ui#/chat/chat%3A1";
+        assert_eq!(
+            open_in_place_script("https://h.example.com/admin/ui#/usage", target).as_deref(),
+            Some("location.hash=\"#/chat/chat%3A1\";")
+        );
+        assert!(open_in_place_script("https://h.example.com/admin/ui", target).is_some());
+        for other in [
+            "https://h.example.com/admin/login",
+            "https://evil.example.com/admin/ui",
+            "about:blank",
+            "",
+        ] {
+            assert_eq!(open_in_place_script(other, target), None, "{other}");
+        }
     }
 
     #[test]

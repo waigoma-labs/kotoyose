@@ -48,7 +48,7 @@ function secretTurn(interactionId) {
 }
 
 /** Runs `body` with a fresh page environment; restores everything afterwards. */
-async function withPage({ ipc = null, toast = false, hidden = false } = {}, body) {
+async function withPage({ ipc = null, toast = false, hidden = false, focused = true } = {}, body) {
   const saved = {
     Notification: globalThis.Notification,
     document: globalThis.document,
@@ -58,7 +58,7 @@ async function withPage({ ipc = null, toast = false, hidden = false } = {}, body
     markChatSeen: api.markChatSeen,
     chatAttention: api.chatAttention,
   };
-  const env = { browserToasts: [], ipcMessages: [], seen: [], docListeners: {}, permissionRequests: 0 };
+  const env = { browserToasts: [], ipcMessages: [], seen: [], docListeners: {}, winListeners: {}, permissionRequests: 0, focused };
   class FakeNotification {
     constructor(title, opts) { env.browserToasts.push({ title, opts }); }
     static permission = "default";
@@ -68,15 +68,25 @@ async function withPage({ ipc = null, toast = false, hidden = false } = {}, body
   globalThis.location = { hash: "#/chat" };
   globalThis.document = {
     hidden,
+    hasFocus: () => env.focused,
     addEventListener(type, fn) { (env.docListeners[type] ??= []).push(fn); },
     removeEventListener(type, fn) { env.docListeners[type] = (env.docListeners[type] ?? []).filter((f) => f !== fn); },
   };
-  globalThis.window = { focus() {} };
+  globalThis.window = {
+    focus() {},
+    addEventListener(type, fn) { (env.winListeners[type] ??= []).push(fn); },
+    removeEventListener(type, fn) { env.winListeners[type] = (env.winListeners[type] ?? []).filter((f) => f !== fn); },
+  };
   if (ipc) {
     globalThis.window.ipc = { postMessage: (text) => env.ipcMessages.push(JSON.parse(text)) };
     globalThis.window.kotoyoseDesktop = Object.freeze({ version: "2.6.0", toast });
   }
   api.markChatSeen = async (key, id) => { env.seen.push([key, id]); return { conversation_key: key, seen_interaction_id: id }; };
+  // The window comes back to the front without a visibility change (the desktop app behind another window).
+  env.takeFocus = () => {
+    env.focused = true;
+    for (const fn of env.winListeners.focus ?? []) fn();
+  };
   env.becomeVisible = () => {
     globalThis.document.hidden = false;
     for (const fn of env.docListeners.visibilitychange ?? []) fn();
@@ -393,5 +403,66 @@ test("a_notification_without_a_kind_falls_back_to_the_browser_even_inside_the_ap
     notifications.show("Reply ready", { kind: "completed", conversationKey: "chat:a", body: "text" });
     assert.equal(env.browserToasts.length, 2);
     assert.deepEqual(env.ipcMessages.map((m) => m.kind), ["completed"]);
+  });
+});
+
+test("in_the_app_a_window_without_focus_is_out_of_view_although_the_document_is_not_hidden", async () => {
+  await withPage({ ipc: true, toast: true, hidden: false, focused: false }, async (env) => {
+    api.chatStream = secretTurn(80);
+    turnStore.setOpenConversation("chat:open");
+    assert.equal(turnStore.visibleConversation(), null);
+    turnStore.start({ conversationKey: "chat:open", body: { model: "m", stream: true, messages: [] } });
+    await flush();
+    assert.deepEqual(env.seen, [], "not read behind another window");
+    assert.deepEqual(env.ipcMessages.map((m) => m.kind), ["approval", "completed"]);
+    env.takeFocus();
+    await flush();
+    assert.deepEqual(env.seen, [["chat:open", 80]]);
+    assert.equal(turnStore.visibleConversation(), "chat:open");
+    turnStore.setOpenConversation(null);
+    assert.deepEqual(env.winListeners.focus, [], "the focus listener is removed with the visibility one");
+  });
+});
+
+test("in_a_browser_focus_does_not_decide_whether_the_tab_is_in_view", async () => {
+  await withPage({ ipc: false, hidden: false, focused: false }, async (env) => {
+    api.chatStream = secretTurn(81);
+    turnStore.setOpenConversation("chat:open");
+    assert.equal(turnStore.visibleConversation(), "chat:open");
+    turnStore.start({ conversationKey: "chat:open", body: { model: "m", stream: true, messages: [] } });
+    await flush();
+    assert.deepEqual(env.seen, [["chat:open", 81]]);
+    assert.equal(env.browserToasts.length, 0);
+    assert.equal(env.winListeners.focus, undefined);
+  });
+});
+
+test("a_toast_carries_the_conversation_title_but_not_the_prompt_standing_in_for_it", async () => {
+  await withPage({ ipc: true, toast: true, hidden: true }, async (env) => {
+    const run = async (key, extra) => {
+      env.ipcMessages.length = 0;
+      api.chatStream = secretTurn(82);
+      turnStore.start({ conversationKey: key, body: { model: "m", stream: true, messages: [] }, ...extra });
+      await flush();
+      assert.equal(env.ipcMessages.length, 2);
+      return env.ipcMessages.map((m) => m.conversation_title);
+    };
+    assert.deepEqual(
+      await run("chat:titled", { title: "Fix the build", prompt: "SECRET-PROMPT" }),
+      ["Fix the build", "Fix the build"],
+    );
+    // A new conversation is titled after its first prompt, and an unnamed one after its key.
+    assert.deepEqual(
+      await run("chat:new", { title: "SECRET-PROMPT", prompt: "\n  SECRET-PROMPT  \nmore" }),
+      [undefined, undefined],
+    );
+    assert.deepEqual(await run("chat:unnamed", { title: "chat:unnamed", prompt: "SECRET-PROMPT" }), [undefined, undefined]);
+    assert.ok(!JSON.stringify(env.ipcMessages).includes("SECRET"));
+    // The browser's own notification is not given the field.
+    env.ipcMessages.length = 0;
+    globalThis.window.kotoyoseDesktop = Object.freeze({ version: "2.6.0", toast: false });
+    globalThis.Notification.permission = "granted";
+    notifications.show("Reply ready", { kind: "completed", conversationTitle: "Fix the build", tag: "t" });
+    assert.deepEqual(env.browserToasts.at(-1).opts, { tag: "t" });
   });
 });

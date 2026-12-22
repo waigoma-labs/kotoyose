@@ -1,6 +1,6 @@
 // Thin adapter over browser Notification and document visibility so turn-store stays DOM-free and testable.
 
-import { desktopToastEnabled, notifyMessage, postToDesktop } from "../../core/desktop-bridge.js";
+import { desktopToastEnabled, hasDesktopIpc, notifyMessage, postToDesktop } from "../../core/desktop-bridge.js";
 import { chatHash } from "./helpers.js";
 
 const READ_TURNS_STORAGE_KEY = "kotoyose.chat.readTurns";
@@ -28,8 +28,13 @@ function writePersistedTurnIds(ids) {
 }
 
 export const notifications = {
+  /** Whether the window is out of view. */
   isHidden() {
-    return Boolean(globalThis.document?.hidden);
+    const doc = globalThis.document;
+    if (doc?.hidden) return true;
+    // In the desktop app `document.hidden` can stay false while the window is behind another one, so there the
+    // focus decides too. A browser tab keeps its own rule.
+    return hasDesktopIpc() && doc?.hasFocus?.() === false;
   },
 
   /** 既読化した turnId を sessionStorage に永続化し、リロード時の誤 Unread を防ぐ。 */
@@ -72,17 +77,18 @@ export const notifications = {
   },
 
   /**
-   * Shows a notification. `options.kind` (approval, question, completed or failed) and `options.conversationKey` are
-   * for the desktop app. Inside it, once it can show toasts, the browser's `Notification` is not used (a second toast
-   * would appear), and `title` and `options.body` are not sent: they may quote the conversation, so the app gets
-   * the fixed text of the kind and the conversation to open when the toast is pressed. Without a known `kind` the
-   * app cannot show it, so the browser's notification is used as before.
+   * Shows a notification. `options.kind` (approval, question, completed or failed), `options.conversationKey` and
+   * `options.conversationTitle` are for the desktop app. Inside it, once it can show toasts, the browser's
+   * `Notification` is not used (a second toast would appear), and `title` and `options.body` are not sent: they may
+   * quote the conversation, so the app gets the fixed text of the kind, the conversation's title and the conversation
+   * to open when the toast is pressed. Without a known `kind` the app cannot show it, so the browser's notification
+   * is used as before.
    */
   show(title, options = {}) {
-    const { kind, conversationKey, ...rest } = options || {};
+    const { kind, conversationKey, conversationTitle, ...rest } = options || {};
     if (desktopToastEnabled()) {
       // A caller that names no (known) kind cannot be shown by the app: it falls back to the browser's notification.
-      const message = notifyMessage({ kind, conversationKey, tag: rest.tag });
+      const message = notifyMessage({ kind, conversationKey, conversationTitle, tag: rest.tag });
       if (message) {
         postToDesktop(message);
         return null;
@@ -107,12 +113,17 @@ export const notifications = {
     }
   },
 
+  /** Calls `handler` when the window may have come into or gone out of view (`isHidden` says which). */
   onVisibilityChange(handler) {
     const doc = globalThis.document;
     if (!doc || typeof doc.addEventListener !== "function") return () => {};
     doc.addEventListener("visibilitychange", handler);
+    // The desktop app's window can come back to the front without a visibility change.
+    const win = hasDesktopIpc() ? globalThis.window : null;
+    win?.addEventListener?.("focus", handler);
     return () => {
       doc.removeEventListener?.("visibilitychange", handler);
+      win?.removeEventListener?.("focus", handler);
     };
   },
 

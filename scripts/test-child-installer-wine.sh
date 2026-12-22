@@ -32,11 +32,25 @@ install_root="$WINEPREFIX/drive_c/KotoyoseChildTest"
 arp='HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\KotoyoseChild'
 desktop_lnk() { find "$WINEPREFIX/drive_c/users" -name Kotoyose.lnk | head -n 1; }
 desktop_value() { wine reg query "$arp" /v DesktopApp 2>/dev/null | tr -d '\r' | awk '/DesktopApp/ {print $3}'; }
+# The launcher at a fixed path, which the Start menu shortcut and start at sign-in point at.
+launcher="$install_root/KotoyoseDesktop.exe"
+run_key='HKCU\Software\Microsoft\Windows\CurrentVersion\Run'
+sign_in_registered() { wine reg query "$run_key" /v KotoyoseDesktop >/dev/null 2>&1; }
+# What the setup screen of the Desktop app writes.
+register_sign_in() { wine reg add "$run_key" /v KotoyoseDesktop /d '"C:\KotoyoseChildTest\KotoyoseDesktop.exe"' /f >/dev/null; }
+# A shortcut stores its target as ANSI and UTF-16 text, so look for both.
+lnk_points_at() {
+    python3 -I -c 'import sys
+data = open(sys.argv[1], "rb").read().lower()
+name = sys.argv[2].lower()
+sys.exit(0 if name.encode() in data or name.encode("utf-16-le") in data else 1)' "$(desktop_lnk)" "$1"
+}
 
 setup_log() { find "$WINEPREFIX/drive_c/users" -name setup.log | head -n 1; }
 # The Desktop app is off by default for a silent setup, and a silent /UPDATE keeps that.
 test ! -e "$installed/bin/kotoyose-desktop.exe"
 test ! -e "$installed/bin/WebView2Loader.dll"
+test ! -e "$launcher"
 test -f "$installed/licenses/WebView2-SDK-LICENSE.txt"
 test -z "$(desktop_lnk)"
 test "$(desktop_value)" = 0x0
@@ -47,6 +61,7 @@ wineserver -w
 updated=$(find "$install_root" -mindepth 1 -maxdepth 1 -type d -name "$version-*" | head -n 1)
 test -f "$updated/bin/kotoyose-child-app.exe"
 test ! -e "$updated/bin/kotoyose-desktop.exe"
+test ! -e "$launcher"
 test -z "$(desktop_lnk)"
 wine "$uninstaller" /S "_?=$install_dir"
 wineserver -w
@@ -61,9 +76,18 @@ test -f "$installed/bin/kotoyose-desktop.exe"
 test -f "$installed/bin/WebView2Loader.dll"
 test -n "$(desktop_lnk)"
 test "$(desktop_value)" = 0x1
+test -f "$launcher"
+test ! -e "$install_root/KotoyoseDesktop.new.exe"
+lnk_points_at 'KotoyoseDesktop.exe'
+grep -F 'desktop_shortcut: aumid=' "$(setup_log)"
+# Setup never turns on start at sign-in for the Desktop app, and a reinstall or update keeps the owner's choice.
+! sign_in_registered
+register_sign_in
 # A silent reinstall without /DESKTOP keeps an installed window.
 wine "$installer" /S
 wineserver -w
+sign_in_registered
+test -f "$launcher"
 test -f "$installed/bin/kotoyose-desktop.exe"
 test -f "$installed/bin/WebView2Loader.dll"
 test -n "$(desktop_lnk)"
@@ -76,6 +100,10 @@ test -f "$updated/bin/kotoyose-desktop.exe"
 test -f "$updated/bin/WebView2Loader.dll"
 test -n "$(desktop_lnk)"
 test "$(desktop_value)" = 0x1
+test -f "$launcher"
+test ! -e "$install_root/KotoyoseDesktop.new.exe"
+lnk_points_at 'KotoyoseDesktop.exe'
+sign_in_registered
 
 # stop-child.exe check-desktop / close-desktop: a window that closes on WM_CLOSE, and one that ignores it.
 # The stand-in is installed as <root>\9.9.9\bin\kotoyose-desktop.exe, an older version folder.
@@ -105,7 +133,8 @@ int wmain(int argc, wchar_t **argv)
 }
 C
 x86_64-w64-mingw32-gcc -Os -s -municode "$scratch/stub.c" -o "$scratch/stub.exe" -luser32
-x86_64-w64-mingw32-gcc -Os -s -Wall -Wextra -municode "$root/child-app/installer/stop_child.c" -o "$scratch/stop-child.exe" -ladvapi32
+x86_64-w64-mingw32-gcc -Os -s -Wall -Wextra -municode "$root/child-app/installer/stop_child.c" -o "$scratch/stop-child.exe" \
+    -ladvapi32 -lole32 -luuid
 mkdir -p "$install_root/9.9.9/bin"
 cp "$scratch/stub.exe" "$install_root/9.9.9/bin/kotoyose-desktop.exe"
 stub='C:\KotoyoseChildTest\9.9.9\bin\kotoyose-desktop.exe'
@@ -119,6 +148,42 @@ for _ in $(seq 20); do [[ -s $scratch/display ]] && break; sleep 0.5; done
 display=:$(tr -d '\n' < "$scratch/display")
 xwine() { DISPLAY=$display wine "$@"; }
 helper() { xwine "$scratch/stop-child.exe" "$@"; }
+# The launcher starts the recorded version's exe with the same arguments. It needs no WebView2Loader.dll beside it.
+cat > "$scratch/echo.c" <<'C'
+#include <windows.h>
+#include <wchar.h>
+int wmain(int argc, wchar_t **argv)
+{
+    wchar_t path[MAX_PATH];
+    GetModuleFileNameW(NULL, path, MAX_PATH);
+    HANDLE file = CreateFileW(L"C:\\kotoyose-launched.txt", GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL);
+    DWORD written;
+    WriteFile(file, path, (DWORD)(wcslen(path) * sizeof(wchar_t)), &written, NULL);
+    for (int i = 1; i < argc; i++) {
+        WriteFile(file, L"|", sizeof(wchar_t), &written, NULL);
+        WriteFile(file, argv[i], (DWORD)(wcslen(argv[i]) * sizeof(wchar_t)), &written, NULL);
+    }
+    CloseHandle(file);
+    return 0;
+}
+C
+x86_64-w64-mingw32-gcc -Os -s -municode "$scratch/echo.c" -o "$scratch/echo.exe"
+cp "$updated/bin/kotoyose-desktop.exe" "$scratch/real-desktop.exe"
+cp "$scratch/echo.exe" "$updated/bin/kotoyose-desktop.exe"
+launched="$WINEPREFIX/drive_c/kotoyose-launched.txt"
+xwine "$launcher" --setup 'two words'
+wineserver -w
+test "$(iconv -f UTF-16LE -t UTF-8 "$launched")" = \
+    "C:\\KotoyoseChildTest\\$(basename -- "$updated")\\bin\\kotoyose-desktop.exe|--setup|two words"
+cp "$scratch/real-desktop.exe" "$updated/bin/kotoyose-desktop.exe"
+# The AppUserModelID helper accepts a real shortcut and refuses a missing one. Wine only stubs the property
+# store, so the saved value cannot be read back here.
+helper set-aumid "$(winepath -w "$(desktop_lnk)" | tr -d '\r')" Kotoyose.Desktop
+rc=0; helper set-aumid 'C:\no-such.lnk' Kotoyose.Desktop || rc=$?
+test "$rc" = 2
+# The window checks below need a wineserver that starts with the display.
+wineserver -w
+
 running() { wine tasklist 2>/dev/null | tr -d '\r' | grep -c 'kotoyose-desktop.exe' || true; }
 wait_running() { for _ in $(seq 20); do [[ $(running) == "$1" ]] && return 0; sleep 1; done; return 1; }
 # Nothing is running, or the folder is missing: nothing to close.
@@ -159,7 +224,9 @@ test -e "$marker"
 test ! -e "$installed/bin/kotoyose-desktop.exe"
 test ! -e "$updated"
 test ! -e "$install_root/9.9.9"
+test ! -e "$launcher"
 test -z "$(desktop_lnk)"
+! sign_in_registered
 ! wine reg query "$arp" >/dev/null 2>&1
 
 # /DESKTOP=0 takes an installed window out: files in the current and the previous version folder, the
@@ -170,8 +237,11 @@ wine "$installer" /S /UPDATE
 wineserver -w
 updated=$(find "$install_root" -mindepth 1 -maxdepth 1 -type d -name "$version-*" | head -n 1)
 test -f "$updated/bin/kotoyose-desktop.exe"
+register_sign_in
 wine "$installer" /S /DESKTOP=0
 wineserver -w
+test ! -e "$launcher"
+! sign_in_registered
 test "$(desktop_value)" = 0x0
 test -z "$(desktop_lnk)"
 test ! -e "$installed/bin/kotoyose-desktop.exe"

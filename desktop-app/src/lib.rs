@@ -7,6 +7,7 @@ pub mod badge;
 pub mod config;
 pub mod console_url;
 pub mod ipc;
+pub mod launch;
 pub mod local_log;
 pub mod page;
 pub mod policy;
@@ -15,8 +16,14 @@ pub mod toast;
 #[cfg(windows)]
 pub mod app;
 #[cfg(windows)]
+mod autostart;
+#[cfg(windows)]
 mod instance;
+#[cfg(windows)]
+mod properties;
 #[cfg(windows)]
 mod shell;
 #[cfg(windows)]
 mod taskbar;
+#[cfg(windows)]
+mod toast_windows;

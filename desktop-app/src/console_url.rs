@@ -76,6 +76,25 @@ impl ConsoleUrl {
         format!("{}{START_PATH}", self.origin())
     }
 
+    /// 会話を開く URL (`/admin` の中だけ)。キーが空・長すぎ・制御文字入りなら `None`。
+    ///
+    /// Console の `chatHash` と同じ形で、キーは断片の 1 区切りになるように符号化する (ページが `decodeURIComponent`
+    /// する)。
+    pub fn conversation_url(&self, key: &str) -> Option<String> {
+        if key.is_empty() || key.len() > MAX_INPUT || key.chars().any(char::is_control) {
+            return None;
+        }
+        let mut url = format!("{}{START_PATH}/", self.origin());
+        for byte in key.bytes() {
+            if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~') {
+                url.push(char::from(byte));
+            } else {
+                url.push_str(&format!("%{byte:02X}"));
+            }
+        }
+        self.is_console_page(&url).then_some(url)
+    }
+
     /// 窓の中で読み込んでよい URL か。Console の origin の `/admin` の下と、空白のページだけ。
     pub fn allows_navigation(&self, target: &str) -> bool {
         target == "about:blank" || self.is_console_page(target)
@@ -127,6 +146,31 @@ mod tests {
 
     fn console(input: &str) -> ConsoleUrl {
         ConsoleUrl::parse(input).unwrap()
+    }
+
+    #[test]
+    fn conversation_urls_stay_inside_the_console() {
+        let console = console("https://harness.example.com");
+        assert_eq!(
+            console.conversation_url("chat:1a-2b").as_deref(),
+            Some("https://harness.example.com/admin/ui#/chat/chat%3A1a-2b")
+        );
+        // キーに区切りや断片の記号があっても、別の場所にはならない。
+        let odd = console
+            .conversation_url("../../x?y#z/@evil.example.com 題")
+            .unwrap();
+        assert!(odd.starts_with("https://harness.example.com/admin/ui#/chat/"));
+        assert_eq!(
+            odd.strip_prefix("https://harness.example.com/admin/ui#/chat/")
+                .unwrap()
+                .find(['/', '?', '#', '@', ' ']),
+            None
+        );
+        assert!(console.allows_navigation(&odd));
+        for bad in ["", "a\nb", "a\0"] {
+            assert_eq!(console.conversation_url(bad), None, "{bad:?}");
+        }
+        assert_eq!(console.conversation_url(&"k".repeat(MAX_INPUT + 1)), None);
     }
 
     #[test]
