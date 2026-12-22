@@ -77,6 +77,16 @@ function notificationSubject(record, fallback) {
   return title || prompt || fallback;
 }
 
+/**
+ * The conversation's title for a desktop toast, or null. A new conversation is titled after its first prompt until
+ * it has a title of its own: that stand-in is the message being sent, so it is not used.
+ */
+function conversationTitleOf(record) {
+  const title = record.title;
+  if (!title || title === record.conversationKey || title === derivePromptTitle(record.prompt)) return null;
+  return title;
+}
+
 function maybeNotifyBackground(record, kind, title, body, tag) {
   if (isOpenAndVisible(record.conversationKey)) return;
   notifications.show(title, {
@@ -84,6 +94,7 @@ function maybeNotifyBackground(record, kind, title, body, tag) {
     tag,
     kind,
     conversationKey: record.conversationKey,
+    conversationTitle: conversationTitleOf(record),
     onClick: () => notifications.navigateToChat(record.conversationKey),
   });
 }

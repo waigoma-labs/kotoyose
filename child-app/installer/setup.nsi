@@ -15,7 +15,13 @@ ShowUninstDetails show
 !define PRODUCT_ROOT "$LOCALAPPDATA\Programs\${PRODUCT}"
 !define ARP "Software\Microsoft\Windows\CurrentVersion\Uninstall\KotoyoseChild"
 !define RUN "Software\Microsoft\Windows\CurrentVersion\Run"
+; The Desktop app lives in the version folder. The Start menu, a taskbar pin and start at sign-in point at a small
+; launcher at a fixed path, which opens the version recorded in InstalledBuildDirectory. Only when the launcher
+; cannot be put in place does the Start menu point into the version folder.
 !define DESKTOP_EXE "$INSTDIR\$VersionDir\bin\kotoyose-desktop.exe"
+!define DESKTOP_LAUNCHER "$INSTDIR\KotoyoseDesktop.exe"
+; The same value as the Desktop app's process (desktop-app/src/shell.rs).
+!define DESKTOP_AUMID "Kotoyose.Desktop"
 ; Microsoft Edge WebView2 Runtime (Evergreen). The per-machine value is in the 32-bit view.
 !define WEBVIEW2_CLIENT "Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"
 !define APP "$INSTDIR\$VersionDir\bin\kotoyose-child-app.exe"
@@ -49,6 +55,9 @@ Var PreviousRun
 Var PreviousDesktop
 Var DesktopWanted
 Var UpdateDesktopShortcut
+Var UpdateLauncher
+Var HadLauncher
+Var DesktopTarget
 
 !macro SetupLogReset
     CreateDirectory "$LOCALAPPDATA\kotoyose-child"
@@ -465,6 +474,71 @@ Function RunChildApp
     ${EndIf}
 FunctionEnd
 
+; Set the AppUserModelID on the shortcut in $R0. A failure only means no toasts until the Desktop app sets it
+; itself at start-up, so it is logged and Setup goes on.
+Function TagDesktopShortcut
+    !insertmacro ExtractStopHelper
+    nsExec::Exec /TIMEOUT=15000 '"$PLUGINSDIR\stop-child.exe" set-aumid "$R0" "${DESKTOP_AUMID}"'
+    Pop $0
+    !insertmacro SetupLog "desktop_shortcut: aumid=$0"
+    ClearErrors
+FunctionEnd
+
+; Return 1 in $0 when the launcher is there as a file (not a folder of that name).
+Function LauncherExists
+    StrCpy $0 0
+    ${If} ${FileExists} "${DESKTOP_LAUNCHER}"
+    ${AndIfNot} ${FileExists} "${DESKTOP_LAUNCHER}\*.*"
+        StrCpy $0 1
+    ${EndIf}
+FunctionEnd
+
+; Put the launcher in place and set $DesktopTarget to what the Start menu shortcut points at: the launcher, or the
+; version folder's exe when there is no launcher (the optional component never stops a setup or a Child update).
+; An existing launcher that cannot be replaced (it is running) is kept: it does not depend on the version.
+Function InstallLauncher
+    InitPluginsDir
+    ClearErrors
+    Delete "$PLUGINSDIR\KotoyoseDesktop.exe"
+    ; Recorded apart from the backup: a rollback removes the launcher only when there was none before.
+    Call LauncherExists
+    StrCpy $HadLauncher $0
+    ${If} $HadLauncher == 1
+        ; CopyFileW rather than CopyFiles, which can show its own dialog.
+        System::Call 'kernel32::CopyFileW(w "${DESKTOP_LAUNCHER}", w "$PLUGINSDIR\KotoyoseDesktop.exe", i 0) i .r0'
+        ${If} $0 == 0
+            !insertmacro SetupLog "desktop_launcher: backup_failed"
+        ${EndIf}
+    ${EndIf}
+    SetOutPath "$INSTDIR"
+    ; "try": a file that cannot be written only sets the error flag.
+    SetOverwrite try
+    File /oname=KotoyoseDesktop.new.exe "${PAYLOAD}/bin/kotoyose-desktop-launcher.exe"
+    SetOverwrite lastused
+    System::Call 'kernel32::MoveFileExW(w "$INSTDIR\KotoyoseDesktop.new.exe", w "${DESKTOP_LAUNCHER}", i 1) i .r0'
+    ${If} $0 == 0
+        !insertmacro SetupLog "desktop_launcher: replace_failed"
+        Delete "$INSTDIR\KotoyoseDesktop.new.exe"
+    ${Else}
+        ${If} $AppUpdate == "1"
+            StrCpy $UpdateLauncher "1"
+        ${EndIf}
+    ${EndIf}
+    Call LauncherExists
+    ${If} $0 == 1
+        StrCpy $DesktopTarget "${DESKTOP_LAUNCHER}"
+    ${Else}
+        StrCpy $DesktopTarget "${DESKTOP_EXE}"
+        !insertmacro SetupLog "desktop_launcher: missing, the shortcut points at the version folder"
+        DetailPrint "Could not install the Desktop app launcher. The Start menu opens this version directly."
+        ; Not during an update: nothing may wait for an answer there.
+        ${If} $AppUpdate != "1"
+            MessageBox MB_ICONEXCLAMATION|MB_OK "Could not install the Desktop app launcher, so the Start menu opens this version directly. A taskbar pin would stop working after an update. Run Setup again to repair it." /SD IDOK
+        ${EndIf}
+    ${EndIf}
+    ClearErrors
+FunctionEnd
+
 Function RollbackUpdate
     ${If} $UpdateStaged != "1"
         Return
@@ -472,6 +546,15 @@ Function RollbackUpdate
     SetOutPath "$INSTDIR"
     Delete "$SMPROGRAMS\${PRODUCT}.pending.lnk"
     Delete "$SMPROGRAMS\Kotoyose.pending.lnk"
+    Delete "$INSTDIR\KotoyoseDesktop.new.exe"
+    ; Put the earlier launcher back. Without a backup the new one stays: any version's launcher works.
+    ${If} $UpdateLauncher == "1"
+        ${If} $HadLauncher != 1
+            Delete "${DESKTOP_LAUNCHER}"
+        ${ElseIf} ${FileExists} "$PLUGINSDIR\KotoyoseDesktop.exe"
+            System::Call 'kernel32::CopyFileW(w "$PLUGINSDIR\KotoyoseDesktop.exe", w "${DESKTOP_LAUNCHER}", i 0)'
+        ${EndIf}
+    ${EndIf}
     ${If} $UpdateSelected == "1"
         ClearErrors
         ${If} $PreviousBuildDirectory == ""
@@ -833,15 +916,20 @@ Section -Install
         ${EndIf}
         StrCpy $UpdateShortcut "1"
         ${If} $DesktopWanted == "1"
+            Call InstallLauncher
             ${If} ${FileExists} "$SMPROGRAMS\Kotoyose.lnk"
                 CopyFiles /SILENT "$SMPROGRAMS\Kotoyose.lnk" "$PLUGINSDIR"
             ${EndIf}
+            ; The shortcut's working folder is the install root, not a version folder.
+            SetOutPath "$INSTDIR"
             ClearErrors
-            CreateShortCut "$SMPROGRAMS\Kotoyose.pending.lnk" "${DESKTOP_EXE}"
+            CreateShortCut "$SMPROGRAMS\Kotoyose.pending.lnk" "$DesktopTarget"
             ${If} ${Errors}
                 !insertmacro SetupLog "desktop_shortcut: create_failed"
                 Call AbortInstall
             ${EndIf}
+            StrCpy $R0 "$SMPROGRAMS\Kotoyose.pending.lnk"
+            Call TagDesktopShortcut
             System::Call 'kernel32::MoveFileExW(w "$SMPROGRAMS\Kotoyose.pending.lnk", w "$SMPROGRAMS\Kotoyose.lnk", i 1) i .r0'
             ${If} $0 == 0
                 !insertmacro SetupLog "desktop_shortcut: move_failed"
@@ -858,11 +946,16 @@ Section -Install
     ${Else}
         CreateShortCut "$SMPROGRAMS\${PRODUCT}.lnk" "${BACKGROUND}"
         ${If} $DesktopWanted == "1"
-            CreateShortCut "$SMPROGRAMS\Kotoyose.lnk" "${DESKTOP_EXE}"
+            Call InstallLauncher
+            CreateShortCut "$SMPROGRAMS\Kotoyose.lnk" "$DesktopTarget"
+            StrCpy $R0 "$SMPROGRAMS\Kotoyose.lnk"
+            Call TagDesktopShortcut
         ${ElseIf} $PreviousDesktop == 1
             ; The earlier setup had the component on and this one does not: take it out. StopDesktop has
             ; already closed the window. The previous version folder holds the copy the shortcut used.
             Delete "$SMPROGRAMS\Kotoyose.lnk"
+            Delete "${DESKTOP_LAUNCHER}"
+            DeleteRegValue HKCU "${RUN}" "KotoyoseDesktop"
             Delete "$INSTDIR\$VersionDir\bin\kotoyose-desktop.exe"
             Delete "$INSTDIR\$VersionDir\bin\WebView2Loader.dll"
             ${If} $PreviousVersion != ""
@@ -912,10 +1005,14 @@ Section "un.Program files" UN_SEC_BASE
     ${Loop}
     FindClose $0
     Delete "$INSTDIR\Uninstall.exe"
+    Delete "${DESKTOP_LAUNCHER}"
+    Delete "$INSTDIR\KotoyoseDesktop.new.exe"
     RMDir "$INSTDIR"
     ReadRegStr $0 HKCU "${ARP}" "InstallRoot"
     ${If} $0 == $INSTDIR
         DeleteRegValue HKCU "${RUN}" "KotoyoseChild"
+        ; Start at sign-in of the Desktop app, set in its own setup screen.
+        DeleteRegValue HKCU "${RUN}" "KotoyoseDesktop"
         Delete "$SMPROGRAMS\${PRODUCT}.lnk"
         Delete "$SMPROGRAMS\Kotoyose.lnk"
         ; Deleting the key also removes DesktopApp.

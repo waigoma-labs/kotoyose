@@ -14,6 +14,11 @@ name = "kotoyose_desktop"
 name = "kotoyose-desktop"
 path = "src/main.rs"
 
+# インストーラーが install root に `KotoyoseDesktop.exe` として置く、固定の場所の起動 exe。
+[[bin]]
+name = "kotoyose-desktop-launcher"
+path = "src/launcher_main.rs"
+
 [dependencies]
 serde.workspace = true
 serde_json.workspace = true
@@ -28,8 +33,14 @@ tao = "0.38"
 # 読み込みの失敗 (NavigationCompleted) を受けるために WebView2 の型を直接使う。wry と同じ版にそろえる。
 webview2-com = "0.39"
 windows-core = "0.62"
+# トースト (WinRT) と、ショートカット・窓のプロパティ。wry / webview2-com が使う版と同じ。
+windows = { version = "0.62", features = [
+    "Data_Xml_Dom", "Foundation", "UI_Notifications", "Win32_Foundation", "Win32_Storage_EnhancedStorage",
+    "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_Variant", "Win32_UI_Shell",
+    "Win32_UI_Shell_PropertiesSystem",
+] }
 windows-sys = { version = "0.61", features = [
-    "Win32_Foundation", "Win32_Security", "Win32_System_Threading",
+    "Win32_Foundation", "Win32_Security", "Win32_System_Registry", "Win32_System_Threading",
     "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging",
 ] }
 

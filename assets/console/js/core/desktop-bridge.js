@@ -8,13 +8,15 @@ const MAX_KEY_BYTES = 512;
 const MAX_TAG_BYTES = 128;
 const MAX_TITLE_CHARS = 120;
 const CONTROL = /[\u0000-\u001f\u007f-\u009f]/;
+const CONTROLS = new RegExp(CONTROL, "g");
 
 /** What a notification is about. The app shows it with a matching icon and sound. */
 export const NOTIFY_KINDS = Object.freeze(["approval", "question", "completed", "failed"]);
 
 /**
- * The only text a desktop notification carries. It names the kind and nothing else: no conversation title, prompt
- * or reply, which could otherwise show on a locked screen or in a screen share.
+ * The fixed text of each kind. A desktop notification carries it and, when the conversation has one, the
+ * conversation's title: never a prompt, a reply or a tool's title, which could otherwise show on a locked screen or
+ * in a screen share.
  */
 export const NOTIFY_TITLES = Object.freeze({
   approval: "Approval needed",
@@ -80,13 +82,17 @@ function validString(value, maxBytes) {
 
 /**
  * `{type: "notify", ...}` for a toast of `kind`, or null when `kind` is unknown. The text is the fixed title of the
- * kind and an empty body. A conversation key or tag the app would refuse (too long, control characters) is left out
- * instead of making the whole message fail.
+ * kind, an empty body and, when given, the conversation's title. A conversation key or tag the app would refuse (too
+ * long, control characters) is left out instead of making the whole message fail.
  */
-export function notifyMessage({ kind, conversationKey = null, tag = null } = {}) {
+export function notifyMessage({ kind, conversationKey = null, conversationTitle = null, tag = null } = {}) {
   if (!NOTIFY_KINDS.includes(kind)) return null;
   const message = { type: "notify", kind, title: NOTIFY_TITLES[kind].slice(0, MAX_TITLE_CHARS), body: "" };
   if (validString(conversationKey, MAX_KEY_BYTES)) message.conversation_key = conversationKey;
   if (validString(tag, MAX_TAG_BYTES)) message.tag = tag;
+  if (typeof conversationTitle === "string") {
+    const title = Array.from(conversationTitle.replace(CONTROLS, " ").trim()).slice(0, MAX_TITLE_CHARS).join("");
+    if (title) message.conversation_title = title;
+  }
   return message;
 }
