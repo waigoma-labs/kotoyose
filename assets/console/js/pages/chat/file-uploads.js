@@ -76,6 +76,8 @@ export function reattachUpload(upload, target) {
   if (!upload.source) return;
   stop(upload);
   removeRemote(upload);
+  // 前の機械で直接渡せなかったことは、別の機械には当てはまらない。
+  if (target.machine !== upload.target.machine) upload.noDirect = false;
   upload.target = target;
   upload.sent = false;
   upload.direct = false;
