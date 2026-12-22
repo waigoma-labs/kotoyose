@@ -25,7 +25,8 @@ use kotoyose_storage::{
 };
 use tokio::sync::RwLock;
 
-use crate::auth::{AdminAuthConfig, AdminSessionStore};
+use crate::admin_sessions::AdminSessionStore;
+use crate::auth::AdminAuthConfig;
 
 /// プロセス内で共有するサーバ状態。
 ///

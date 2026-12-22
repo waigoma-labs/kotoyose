@@ -3,6 +3,7 @@
 //! 管理コンソール、管理 API、API キーで絞った読み取りを提供する。
 //! Runtime と ChildHub を通じたチャット、承認、セッション継続を提供する。
 
+mod admin_sessions;
 mod agent_listing;
 mod auth;
 pub mod child_auto;
@@ -84,5 +85,17 @@ pub async fn start_file_inbox(state: &std::sync::Arc<AppState>) {
 pub use key_usage::{KeyStatus, KeyUsage};
 pub use queue::hold_on_startup as hold_queues_on_startup;
 pub use state::{AppState, PoolRuntimeState};
+
+/// 管理ログインのセッションをファイルに残し、前の起動の分を読み戻す。起動の直後、`state` を共有する前に呼ぶ。
+/// 呼ばなければメモリだけに持つ。認証なし (`KOTOYOSE_TOKEN` 未設定) ではファイルに触らない。
+pub fn persist_admin_sessions(state: &mut std::sync::Arc<AppState>) {
+    let state = std::sync::Arc::get_mut(state).expect("AppState is not shared yet");
+    if let Some(token) = &state.auth.admin_token {
+        state.admin_sessions = std::sync::Arc::new(admin_sessions::AdminSessionStore::persistent(
+            token,
+            admin_sessions::default_path(),
+        ));
+    }
+}
 
 pub(crate) const ADMIN_OWNER: &str = "admin";
