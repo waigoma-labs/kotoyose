@@ -383,7 +383,7 @@ async fn converse(
     loop {
         enum Next {
             Line(Value),
-            Steer(crate::SteerRequest),
+            Steer(crate::SteerInput),
             Timer,
         }
         // 読みは cancel safe (`JsonProcess::read` は読みかけの行を残す) なので、steer の到着と競わせてよい。
@@ -391,13 +391,13 @@ async fn converse(
         let next = tokio::select! {
             biased;
             line = process.read() => Next::Line(line?),
-            request = steer.recv() => Next::Steer(request),
+            input = steer.recv() => Next::Steer(input),
             _ = tokio::time::sleep_until(deadline.unwrap_or_else(tokio::time::Instant::now)), if deadline.is_some() => Next::Timer,
         };
         let v = match next {
             Next::Line(v) => v,
-            Next::Steer(request) => {
-                steer.write(process, request).await?;
+            Next::Steer(input) => {
+                steer.handle(process, input).await?;
                 continue;
             }
             Next::Timer => match steer.expire() {
@@ -425,7 +425,14 @@ async fn converse(
                         .await
                         .map_err(|_| RuntimeError::Cancelled)?;
                 }
-                // 書いた steer がすべて断られ、走っている turn も無い。待つものが無いので `Done` にする。
+                // 書いた steer がすべて取り下がり、走っている turn も無い。待つものが無いので `Done` にする。
+                if steer.nothing_left_to_wait_for() {
+                    break;
+                }
+            }
+            // 取り下げの応答。
+            Some("control_response") => {
+                steer.cancel_response(&v);
                 if steer.nothing_left_to_wait_for() {
                     break;
                 }

@@ -1,5 +1,6 @@
 use crate::{RuntimeError, isolation::ProcessGuard};
 use serde_json::{Value, json};
+use std::collections::VecDeque;
 use tokio::{
     io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
     process::{ChildStdin, ChildStdout},
@@ -8,6 +9,9 @@ use tokio::{
 /// JSON 1 行の上限 (送受信とも)。画像は base64 で 1 行に載るため、画像 1 枚 20 MiB x 複数枚が入る 64 MiB とする。
 pub(super) const MAX_LINE_BYTES: usize = 64 * 1024 * 1024;
 
+/// `read_ahead` の後に取っておく行の合計の上限。届いたら先読みをやめる (超えるのは最後の 1 行分まで)。
+const MAX_AHEAD_BYTES: usize = MAX_LINE_BYTES;
+
 pub(super) struct JsonProcess {
     pub guard: ProcessGuard,
     stdin: ChildStdin,
@@ -15,6 +19,9 @@ pub(super) struct JsonProcess {
     /// 読みかけの行。`read` は `select!` で捨てられても (cancel されても) 途中の行を失わないよう、
     /// 受け取った分をここに残す。
     partial: Vec<u8>,
+    /// 先読みして取っておいた行 (と、先読みで出た読みの失敗)。`read` はここから先に返す。
+    ahead: VecDeque<Result<Vec<u8>, RuntimeError>>,
+    ahead_bytes: usize,
     /// `close` を済ませた。2 回目以降は何もしない (閉じた後に同じ pid へ kill を送らない)。
     closed: bool,
     next_id: u64,
@@ -58,6 +65,8 @@ impl JsonProcess {
             stdin: child.stdin.take().expect("piped stdin"),
             stdout: BufReader::new(child.stdout.take().expect("piped stdout")),
             partial: Vec::new(),
+            ahead: VecDeque::new(),
+            ahead_bytes: 0,
             closed: false,
             guard: ProcessGuard(child, pid),
             next_id: 0,
@@ -103,30 +112,67 @@ impl JsonProcess {
         })
     }
     /// 次の JSON 1 行を読む。**cancel safe**: `select!` で他の枝に負けて捨てられても、読みかけの行は
-    /// `partial` に残り、次の `read` が続きから読む (`fill_buf` と `consume` の間に `await` が無い)。
+    /// `partial` に残り、次の `read` が続きから読む。
     pub async fn read(&mut self) -> Result<Value, RuntimeError> {
+        let line = match self.ahead.pop_front() {
+            Some(line) => {
+                let line = line?;
+                self.ahead_bytes -= line.len();
+                line
+            }
+            None => match self.next_line().await? {
+                Some(line) => line,
+                None => return Err(self.exit_error().await),
+            },
+        };
+        Self::parse(&line)
+    }
+
+    /// 次の 1 行を `read` より先に覗く。呼び出し側は、使い切るか `keep` で `read` に回す。
+    /// 出力が閉じた・読めない・取っておく量の上限に届いたときは `None` で、失敗は後の `read` が今までどおり返す。
+    /// cancel safe。
+    pub async fn read_ahead(&mut self) -> Option<(Value, Vec<u8>)> {
+        if self.ahead_bytes >= MAX_AHEAD_BYTES {
+            return None;
+        }
+        match self.next_line().await {
+            Ok(Some(line)) => match Self::parse(&line) {
+                Ok(value) => Some((value, line)),
+                Err(_) => {
+                    self.keep(line);
+                    None
+                }
+            },
+            // 閉じたことは、後の `read` がもう一度読んで見つける (stderr の後始末は 1 回だけにする)。
+            Ok(None) => None,
+            Err(error) => {
+                self.ahead.push_back(Err(error));
+                None
+            }
+        }
+    }
+
+    /// `read_ahead` で覗いた行を、読んだ順のまま後の `read` に回す。
+    pub fn keep(&mut self, line: Vec<u8>) {
+        self.ahead_bytes += line.len();
+        self.ahead.push_back(Ok(line));
+    }
+
+    fn parse(line: &[u8]) -> Result<Value, RuntimeError> {
+        let value: Value = serde_json::from_slice(line)?;
+        if !value.is_object() {
+            return Err(RuntimeError::ProtocolError("expected object".into()));
+        }
+        Ok(value)
+    }
+
+    /// 次の 1 行のバイト列。出力が閉じていれば `None`。cancel safe (`fill_buf` と `consume` の間に
+    /// `await` が無い)。
+    async fn next_line(&mut self) -> Result<Option<Vec<u8>>, RuntimeError> {
         loop {
             let buf = self.stdout.fill_buf().await?;
             if buf.is_empty() {
-                // stdout が閉じても stderr の EOF は遅れることがある。待機は有界にする。
-                let _ = tokio::time::timeout(
-                    std::time::Duration::from_millis(200),
-                    &mut self.stderr_task,
-                )
-                .await;
-                let tail = self.stderr.lock().expect("stderr tail");
-                let context = crate::redact::redact(&String::from_utf8_lossy(&tail), &self.secrets);
-                tracing::warn!(stderr = %context, "process exited unexpectedly");
-                let classified = RuntimeError::classify_provider(&json!({"message":context}));
-                if matches!(
-                    classified,
-                    RuntimeError::RateLimited { .. } | RuntimeError::CreditsExhausted { .. }
-                ) {
-                    return Err(classified);
-                }
-                return Err(RuntimeError::ProcessFailed(
-                    "process exited unexpectedly".into(),
-                ));
+                return Ok(None);
             }
             let n = buf
                 .iter()
@@ -141,15 +187,27 @@ impl JsonProcess {
             self.partial.extend_from_slice(&buf[..n]);
             self.stdout.consume(n);
             if complete {
-                break;
+                return Ok(Some(std::mem::take(&mut self.partial)));
             }
         }
-        let bytes = std::mem::take(&mut self.partial);
-        let value: Value = serde_json::from_slice(&bytes)?;
-        if !value.is_object() {
-            return Err(RuntimeError::ProtocolError("expected object".into()));
+    }
+
+    /// 出力が閉じた理由。stderr から分類する。
+    async fn exit_error(&mut self) -> RuntimeError {
+        // stdout が閉じても stderr の EOF は遅れることがある。待機は有界にする。
+        let _ = tokio::time::timeout(std::time::Duration::from_millis(200), &mut self.stderr_task)
+            .await;
+        let tail = self.stderr.lock().expect("stderr tail");
+        let context = crate::redact::redact(&String::from_utf8_lossy(&tail), &self.secrets);
+        tracing::warn!(stderr = %context, "process exited unexpectedly");
+        let classified = RuntimeError::classify_provider(&json!({"message":context}));
+        if matches!(
+            classified,
+            RuntimeError::RateLimited { .. } | RuntimeError::CreditsExhausted { .. }
+        ) {
+            return classified;
         }
-        Ok(value)
+        RuntimeError::ProcessFailed("process exited unexpectedly".into())
     }
     pub async fn read_rpc(&mut self) -> Result<Value, RuntimeError> {
         let value = self.read().await?;
