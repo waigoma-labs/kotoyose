@@ -1,8 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  attachmentRoute, fileCard, fileRefusal, filesBlockedReason, GONE_TEXT, MAX_FILES_PER_MESSAGE, percent, PHASE, PROXY_TEXT,
-  REFUSAL, savedFileItem, uploadEvent, uploadFailure, uploadState, uploadTarget,
+  attachmentRoute, fileCard, fileRefusal, filesBlockedReason, GONE_TEXT, MAX_FILES_PER_MESSAGE, percent, PHASE, PROXY_TEXT, REFUSAL, savedFileItem, uploadEvent, uploadFailure, uploadState, uploadTarget, fileIds, isRefusal, mergeReturned,
 } from "./file-attachment-model.js";
 
 const KIB = 1024;
@@ -131,4 +130,27 @@ test("a file read back from history is ready, linked (never deleted) and has no 
   const item = savedFileItem({ id: "x", name: "a.zip", size: 9, machine: "host" });
   assert.deepEqual([item.kind, item.upload.state.phase, item.upload.state.id, item.upload.sent, item.upload.source],
     ["file", PHASE.ready, "x", true, null]);
+});
+
+test("a card without an id is never silently left out of `files`", () => {
+  const item = { kind: "file", name: "a.zip", upload: { state: uploadState({ size: 1 }) } };
+  assert.throws(() => fileIds([item]), /a\.zip has not finished uploading/);
+});
+
+test("only a failure the Host answered counts as a refusal", () => {
+  assert.equal(isRefusal(422, {}), true);
+  assert.equal(isRefusal(503, null), true);
+  assert.equal(isRefusal(502, { detail: "upstream" }), true);
+  for (const status of [0, undefined, null]) assert.equal(isRefusal(status, null), false);
+  for (const status of [502, 504]) assert.equal(isRefusal(status, null), false);
+});
+
+test("a returned message goes before what was typed since, without doubling it", () => {
+  const sent = { text: "build", attachments: [] };
+  const text = (typed) => mergeReturned({ text: typed, attachments: [] }, sent).text;
+  assert.equal(text(""), "build");
+  assert.equal(text("next"), "build\n\nnext");
+  assert.equal(text("build"), "build");
+  assert.equal(text("build\nmore"), "build\nmore");
+  assert.equal(text("builder"), "build\n\nbuilder");
 });

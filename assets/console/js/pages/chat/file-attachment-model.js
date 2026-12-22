@@ -157,10 +157,11 @@ export const movedAway = (state, machine) => Boolean(state.machine && machine &&
 /**
  * 札の表示。`action` は押せるやり直し (`retry` は続きから、`reattach` は最初から)。
  * @param {object} state `uploadState` の状態
- * @param {{ machine: string|null, hasSource: boolean }} current 今の送り先と、手元に元のファイルがあるか
+ * @param {{ machine: string|null, hasSource: boolean, refusal?: string }} current 今の送り先、手元に元のファイルがあるか、
+ *   この選択での送信を Host が断った文 (送り先の機械が画面で分からないときだけ渡る)
  * @returns {{ status: string, reason: string, action: ""|"retry"|"reattach", progress: number|null }}
  */
-export function fileCard(state, { machine, hasSource }) {
+export function fileCard(state, { machine, hasSource, refusal = "" }) {
   const card = { status: "", reason: "", action: "", progress: null };
   const again = hasSource ? "reattach" : "";
   const removeAndAttach = hasSource ? "" : " Remove it and attach the file again.";
@@ -171,7 +172,7 @@ export function fileCard(state, { machine, hasSource }) {
       reason: `This file was attached for another machine.${removeAndAttach}`,
     };
   }
-  if (state.phase === PHASE.ready) return card;
+  if (state.phase === PHASE.ready) return { ...card, reason: refusal };
   if (state.phase === PHASE.failed) {
     const { kind, message } = state.failure;
     const action = !hasSource ? "" : kind === "gone" ? "reattach" : "retry";
@@ -190,7 +191,12 @@ export function fileCard(state, { machine, hasSource }) {
 export const fileItems = (attachments) => attachments.filter((item) => item.kind === "file");
 
 /** 送信とキューに付ける `files` (id の並び)。 */
-export const fileIds = (attachments) => fileItems(attachments).map((item) => item.upload.state.id).filter(Boolean);
+export const fileIds = (attachments) => fileItems(attachments).map((item) => {
+  const { id } = item.upload.state;
+  // id の無い札を黙って落とすと、ファイルが抜けたまま届く。
+  if (!id) throw new Error(`${item.name} has not finished uploading.`);
+  return id;
+});
 
 /**
  * ファイルがあるせいで送れない理由の短い句 (空なら送れる)。Stop の title と Queue の判定に使う。
@@ -207,4 +213,50 @@ export function filesBlockedReason(attachments, { machine, refusal }) {
   if (states.some((state) => state.phase === PHASE.failed)) return "a file could not be attached";
   if (states.some((state) => state.phase !== PHASE.ready)) return "a file is still uploading";
   return "";
+}
+
+// ---- 送った後 ----
+
+export const UNCONFIRMED_TEXT = "Could not confirm whether the Host received this message. Check the conversation before sending it again.";
+export const SEND_CHANGED_TEXT = "The model or the attached files changed while the new conversation was being prepared. Nothing was sent. Check them and send again.";
+
+/**
+ * Host が断ったと言える失敗か。応答の無い失敗 (status 0) と、手前のプロキシの 502 / 504 (JSON が無い) は、
+ * 届いているかもしれないので断りにしない。
+ */
+export function isRefusal(status, data) {
+  if (!Number.isInteger(status) || status <= 0) return false;
+  return !((status === 502 || status === 504) && !data);
+}
+
+/** 保存された turn が、このファイル (のどれか) を運んだか。 */
+export function turnCarries(turn, ids) {
+  const attached = turn?.metadata?.attached_files;
+  const prompt = typeof turn?.prompt === "string" ? turn.prompt : "";
+  return ids.some((id) => (Array.isArray(attached) && attached.some((file) => file?.id === id))
+    || prompt.includes(`\nid: ${id}\n`));
+}
+
+const holds = (list, item) => list.some((other) => other === item || (item.upload && other.upload === item.upload));
+
+/**
+ * 送れなかった分を、今の入力欄の中身の前に戻す (待つ間に打った文も、足した添付も残す)。
+ * @param {{ text: string, attachments: object[] }} current
+ * @param {{ text: string, attachments: object[] }} sent
+ */
+export function mergeReturned(current, sent) {
+  const typed = current.text ?? "";
+  const kept = typed.trim() === sent.text.trim() || typed.startsWith(`${sent.text}\n`);
+  const text = !typed.trim() ? sent.text : !sent.text || kept ? typed : `${sent.text}\n\n${typed}`;
+  return { text, attachments: [...sent.attachments, ...current.attachments.filter((item) => !holds(sent.attachments, item))] };
+}
+
+/**
+ * 押した時点のファイル (`sent` と、その `ids`) が、今の入力欄にそのまま全部あって送れるか。
+ * @param {object[]} current 今の入力欄の添付
+ */
+export function filesUnchanged(sent, ids, current, target) {
+  const files = fileItems(sent);
+  return files.every((item, index) => item.upload.state.id === ids[index] && holds(current, item))
+    && filesBlockedReason(files, target) === "";
 }
