@@ -48,6 +48,8 @@ struct Pending {
     /// `queued` (またはそれ以降) を受けた。CLI が `command_lifecycle` を出している証拠になる。
     queued: bool,
     cancel: Cancel,
+    /// 先読みで「渡った」と決めた。本文はまだ流していない。
+    ahead: bool,
 }
 
 /// 取り下げの要求の進み具合。
@@ -156,8 +158,18 @@ impl ClaudeSteer {
         }
     }
 
+    /// 先読みで「渡った」と決めて、まだ流していない本文。失敗で終わる経路が、終端の前に流す。
+    pub(super) fn take_unsent(&self) -> Vec<String> {
+        self.inbox
+            .as_ref()
+            .map(SteerReceiver::take_unsent)
+            .unwrap_or_default()
+    }
+
     /// turn の終わり・取消・失敗・時間切れ。書いたが `started` が来ていない分も、溜まっている分も、
     /// 渡せなかったことにする (送り手がキューへ戻す)。
+    /// 限界: プロセスを閉じる前に決着させるので、読んでいない `started` があると、取り下げに 200 を返した文が
+    /// 実際には届いていることがあり得る。
     pub(super) fn finish(&mut self) {
         self.close_inbox();
         self.fail_pending(SteerFailure::TurnEnded);
@@ -223,7 +235,8 @@ impl ClaudeSteer {
     }
 
     /// 取り下げの `control_response`。`cancelled: true` なら取り下がった。false は渡った後か知らない uuid で、
-    /// 行き先は `command_lifecycle` が決める。自分の要求への応答なら true。
+    /// 行き先は `command_lifecycle` が決める。error は取り下げに対応しない版で、steer は待ちのまま残し、
+    /// 取り下げを待つ側には結果が分からないと知らせる。自分の要求への応答なら true。
     pub(super) fn cancel_response(&mut self, message: &Value) -> bool {
         let response = &message["response"];
         let Some(uuid) = response["request_id"]
@@ -238,6 +251,9 @@ impl ClaudeSteer {
             }
         } else if let Some(pending) = self.pending.get_mut(uuid) {
             pending.cancel = Cancel::Answered;
+            if response["subtype"] == "error" {
+                pending.ack.withdraw_refused();
+            }
         }
         true
     }
@@ -254,10 +270,10 @@ impl ClaudeSteer {
         match message["type"].as_str() {
             Some("control_response") => self.cancel_response(message),
             Some("command_lifecycle") => {
-                let Some(pending) = message["command_uuid"]
-                    .as_str()
-                    .and_then(|uuid| self.pending.get_mut(uuid))
-                else {
+                let Some(uuid) = message["command_uuid"].as_str() else {
+                    return false;
+                };
+                let Some(pending) = self.pending.get_mut(uuid) else {
                     return false;
                 };
                 match message["state"].as_str() {
@@ -270,7 +286,12 @@ impl ClaudeSteer {
                         // 渡った。待っている取り下げにはここで答え、`UserSteer` は今までの位置で流すので行は残す。
                         pending.queued = true;
                         pending.cancel = Cancel::Answered;
-                        pending.ack.mark_delivered();
+                        if !pending.ahead
+                            && let Some(inbox) = &self.inbox
+                        {
+                            inbox.deliver_ahead(&pending.ack, uuid, pending.text.clone());
+                            pending.ahead = true;
+                        }
                         false
                     }
                     _ => false,
@@ -334,6 +355,7 @@ impl ClaudeSteer {
                         written: Instant::now(),
                         queued: false,
                         cancel: Cancel::No,
+                        ahead: false,
                     },
                 );
                 Ok(())
@@ -362,7 +384,13 @@ impl ClaudeSteer {
             Some("started" | "completed") => {
                 if let Some(pending) = self.pending.remove(uuid) {
                     pending.ack.delivered();
-                    delivered = Some(pending.text);
+                    // 先読みした分は、ほかの側がもう流していれば流さない。
+                    let unsent = !pending.ahead
+                        || self
+                            .inbox
+                            .as_ref()
+                            .is_some_and(|inbox| inbox.claim_unsent(uuid));
+                    delivered = unsent.then_some(pending.text);
                     // 次の turn が走り出した。残りの steer の有無に関係なく、空き時間の期限は外す
                     // (その turn が長くても切らない)。
                     if self.phase == Phase::AfterResult {

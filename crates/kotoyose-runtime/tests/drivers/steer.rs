@@ -889,6 +889,160 @@ async fn claude_reading_ahead_during_an_approval_is_bounded() {
     assert_eq!(ticket.settled().await, Err(SteerFailure::Withdrawn));
 }
 
+/// 先読みで「渡った」と決めた後、溜めた行を処理する前に turn が失敗しても、終端の前に `UserSteer` を 1 回流す。
+#[tokio::test]
+async fn claude_a_steer_read_as_started_is_recorded_when_the_turn_fails_first() {
+    let dir = tempfile::tempdir().unwrap();
+    // 承認の返事を書けないように stdin を閉じる。
+    let answer = format!(
+        "lifecycle(uuid,'started')\n{}\nos.close(0)\nimport time\ntime.sleep(10)",
+        cancel_reply("False")
+    );
+    let binary = approval_withdraw_script(dir.path(), "", &answer, "");
+    let (events, mut ticket) = run_approval_withdraw(dir.path(), binary, async |ticket| {
+        assert_eq!(ticket.settled().await, Ok(()));
+    })
+    .await;
+    assert_eq!(steers(&events), ["while you wait"], "{events:?}");
+    assert!(
+        matches!(
+            events.as_slice(),
+            [.., TurnEvent::UserSteer { .. }, TurnEvent::Error { .. }]
+        ),
+        "{events:?}"
+    );
+    assert_eq!(ticket.settled().await, Ok(()));
+}
+
+/// 送り手がストリームを捨てて止めるときは、まだ流していない本文を受け口から受け取る。渡るのは 1 回だけ。
+#[tokio::test]
+async fn claude_a_steer_read_as_started_is_handed_over_when_the_stream_is_dropped() {
+    let dir = tempfile::tempdir().unwrap();
+    let answer = format!(
+        "lifecycle(uuid,'started')\n{}\nimport time\ntime.sleep(10)",
+        cancel_reply("False")
+    );
+    let binary = approval_withdraw_script(dir.path(), "", &answer, "");
+    let (mut req, handle) = with_steer(claude_request(), None);
+    let inbox = req.steer.clone().unwrap();
+    let _registry = approvals_within(&mut req, Duration::from_secs(20));
+    let mut stream = claude(binary).run_turn(req).await.unwrap();
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while let Some(event) = stream.next().await {
+            if matches!(event, TurnEvent::PermissionRequest { .. }) {
+                break;
+            }
+        }
+        let mut ticket = handle.send("while you wait".into()).unwrap();
+        exists(&dir.path().join("got-steer")).await;
+        assert!(ticket.withdraw());
+        assert_eq!(ticket.settled().await, Ok(()));
+    })
+    .await
+    .expect("bounded test");
+    assert_eq!(inbox.take_unsent(), ["while you wait"]);
+    assert!(inbox.take_unsent().is_empty());
+    drop(stream);
+}
+
+/// 先読みした 2 つ目の `can_use_tool` は後で処理し、2 回目の待ちの先読みでも行の順番は変わらない。
+#[tokio::test]
+async fn claude_a_second_approval_read_ahead_keeps_the_order_of_the_lines() {
+    let dir = tempfile::tempdir().unwrap();
+    let got_second = dir.path().join("got-second");
+    let answer = format!(
+        "say('one ')\nemit({{'type':'control_request','request_id':'p2','request':{{'subtype':'can_use_tool','tool_name':'Read','tool_use_id':'t2','input':{{'file_path':'y'}}}}}})\nsay('two ')\nlifecycle(uuid,'cancelled')\n{}",
+        cancel_reply("True")
+    );
+    let after = format!(
+        r#"w=read()
+assert w['type']=='user', w
+lifecycle(w['uuid'],'queued')
+open({got_second:?},'w').write('x')
+{READ_CANCEL}
+assert uuid==w['uuid']
+say('three ')
+lifecycle(uuid,'cancelled')
+{}
+a=read()
+assert a['type']=='control_response' and a['response']['request_id']=='p2', a
+say('four')
+{}"#,
+        cancel_reply("True"),
+        result(1, 1, 0.01)
+    );
+    let binary = approval_withdraw_script(dir.path(), "", &answer, &after);
+    let (mut req, handle) = with_steer(claude_request(), None);
+    let registry = approvals_within(&mut req, Duration::from_secs(20));
+    let mut stream = claude(binary).run_turn(req).await.unwrap();
+    let mut events = Vec::new();
+    let mut asked = 0;
+    tokio::time::timeout(Duration::from_secs(20), async {
+        while let Some(event) = stream.next().await {
+            if let TurnEvent::PermissionRequest { request_id, .. } = &event {
+                asked += 1;
+                let read_by_cli = if asked == 1 {
+                    "got-steer"
+                } else {
+                    "got-second"
+                };
+                let mut ticket = handle.send(format!("steer {asked}")).unwrap();
+                exists(&dir.path().join(read_by_cli)).await;
+                assert!(ticket.withdraw());
+                // 返事の前に取り下がる (2 回目も先読みしている)。
+                assert_eq!(ticket.settled().await, Err(SteerFailure::Withdrawn));
+                assert!(registry.decide("owner", request_id, ApprovalDecision::AllowOnce));
+            }
+            events.push(event);
+        }
+    })
+    .await
+    .expect("bounded test");
+    assert_eq!(asked, 2, "{events:?}");
+    success(&events, Some("s"));
+    assert_eq!(body_text(&events), "one two three four", "{events:?}");
+}
+
+/// 取り下げに対応しない CLI は error を返す。待つ側にはすぐ知らせ、steer は待ちのまま残る。
+#[tokio::test]
+async fn claude_a_refused_cancel_request_leaves_the_steer_waiting() {
+    let dir = tempfile::tempdir().unwrap();
+    let go = dir.path().join("go");
+    let binary = script(
+        dir.path(),
+        &format!(
+            r#"{CLAUDE_START}
+emit({{'type':'assistant','uuid':'a1','message':{{'id':'m1','content':[{{'type':'tool_use','id':'t1','name':'Bash','input':{{'command':'sleep 1'}}}}]}}}})
+v=read()
+emit({{'type':'command_lifecycle','command_uuid':v['uuid'],'state':'queued'}})
+{READ_CANCEL}
+emit({{'type':'control_response','response':{{'subtype':'error','request_id':c['request_id'],'error':'Unsupported control request'}}}})
+import time
+while not os.path.exists({go:?}):
+    time.sleep(0.01)
+emit({{'type':'command_lifecycle','command_uuid':v['uuid'],'state':'started'}})
+{}
+"#,
+            result(1, 1, 0.01)
+        ),
+    );
+    let (req, handle) = with_steer(claude_request(), None);
+    let events = drain(claude(binary).run_turn(req).await.unwrap());
+    wait_for(&handle, Steerable::Yes).await;
+    let mut ticket = handle.send("old cli".into()).unwrap();
+    assert_eq!(ticket.accepted().await, SteerProgress::Accepted);
+    assert!(ticket.withdraw());
+    tokio::time::timeout(Duration::from_secs(5), ticket.withdraw_refused())
+        .await
+        .expect("told at once");
+    assert_eq!(ticket.progress(), SteerProgress::Accepted);
+    std::fs::write(&go, "x").unwrap();
+    assert_eq!(ticket.settled().await, Ok(()));
+    let events = events.await.unwrap();
+    success(&events, Some("s"));
+    assert_eq!(steers(&events), ["old cli"], "{events:?}");
+}
+
 /// 最初の `result` の後に残った steer がすべて取り下がれば、次の turn を待たずに終える。
 #[tokio::test]
 async fn claude_withdrawing_every_steer_after_the_result_ends_the_turn_at_once() {

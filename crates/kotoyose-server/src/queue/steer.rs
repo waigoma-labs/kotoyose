@@ -14,8 +14,8 @@
 //! 1 件につき 1 回だけ行う。キューへ戻すときは、戻してから一覧から外す (画面から文が消える瞬間を作らない)。
 //!
 //! 応答が失われても文を失わないよう、決着した分は行き先を覚える。取り下げに成功した steer への DELETE は、
-//! 何度送っても (並行しても) 同じ本文を返す。DELETE の接続が切れても、取り下がった分は積まない (送り直しで
-//! 受け取れるので、積むと二重になる)。
+//! 何度送っても (並行しても) 同じ本文を返す。DELETE の接続が切れても、CLI が取り下げを確かめた分は積まない
+//! (送り直しで受け取れるので、積むと二重になる)。
 //!
 //! 戻すときの扱い:
 //! - 書く前に決まった失敗 (受けられない・上限超過・断られた) は、普通に積む。会話が空いていればそのまま流れる。
@@ -661,10 +661,11 @@ enum Conclusion {
 /// 決着した 1 件の行き先を決め、待っている DELETE に答えて、一覧から外す。
 ///
 /// - 渡った: 何も積まない。
-/// - 取り下げを頼まれていて、渡らなかったと分かった: 理由によらず取り下げた (積まない)。DELETE の接続が
-///   切れていても、送り直しに本文を返せるので積まない。
-/// - 取り下げを頼まれたが結果を返せなかった (`unconfirmed` を返し、ほかに待つ DELETE も無い)、または渡ったかが
-///   分からない: 利用者が消そうとした文を勝手に流さないよう、保留で積む。
+/// - 取り下げを待つ DELETE があり、渡らなかったと分かった: 理由によらず取り下げた (積まない)。
+/// - 待つ DELETE が無いが、取り下がった (`Withdrawn`) と確かめられ、`unconfirmed` も返していない: DELETE の
+///   接続が切れた場合で、送り直しに本文を返せるので積まない。
+/// - 取り下げを頼まれたが上のどれでもない (`unconfirmed` を返した、接続が切れたまま別の理由で終わった、渡ったかが
+///   分からない): 利用者が消そうとした文を勝手に流さず、失いもしないよう、保留で積む。
 /// - 取り下げを頼まれていない: キューへ戻す。
 async fn conclude(
     listed: Listed,
@@ -684,7 +685,12 @@ async fn conclude(
     };
     let requested = match removal {
         Removal::Requested { gave_up } => {
-            if why != SteerFailure::Unconfirmed && (waiting > 0 || !gave_up) {
+            let withdrawn = match why {
+                SteerFailure::Unconfirmed => false,
+                SteerFailure::Withdrawn => waiting > 0 || !gave_up,
+                _ => waiting > 0,
+            };
+            if withdrawn {
                 steers.close(&entry.id, Verdict::Withdrawn, Verdict::Withdrawn);
                 return Conclusion::Dropped;
             }
@@ -847,12 +853,18 @@ pub(crate) async fn delete(
     let mut verdict = entry.request_removal();
     entry.ticket.withdraw();
     let wait = state.queue.steers.withdraw_wait();
-    let answered = tokio::time::timeout(wait, answer(&mut verdict)).await;
+    let answered = tokio::select! {
+        biased;
+        told = answer(&mut verdict) => Some(told),
+        // CLI が取り下げを受け付けない版なら、上限まで待たない。steer は待ちのまま残る。
+        () = entry.ticket.withdraw_refused() => None,
+        () = tokio::time::sleep(wait) => None,
+    };
     let told = match answered {
-        Ok(told) => told,
-        Err(_) => match entry.give_up(verdict) {
+        Some(told) => told,
+        None => match entry.give_up(verdict) {
             Ok(()) => None,
-            // 上限と同時に決着の扱いが始まった。答えはすぐ届く。
+            // 待つのをやめるのと同時に決着の扱いが始まった。答えはすぐ届く。
             Err(mut verdict) => answer(&mut verdict).await,
         },
     };

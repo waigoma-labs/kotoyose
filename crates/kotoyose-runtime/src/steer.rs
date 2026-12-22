@@ -155,6 +155,8 @@ struct Track {
     progress: watch::Sender<SteerProgress>,
     claim: AtomicU8,
     withdraw: AtomicBool,
+    /// CLI が取り下げの要求そのものを受け付けなかった。steer の決着は変わらない。
+    refused: watch::Sender<bool>,
 }
 
 impl Track {
@@ -231,6 +233,13 @@ impl SteerTicket {
         true
     }
 
+    /// CLI が取り下げの要求を受け付けなかったと分かるまで待つ (分からなければ返らない)。
+    pub async fn withdraw_refused(&self) {
+        let mut refused = self.track.refused.subscribe();
+        // 送り口は `track` が持つので閉じない。
+        let _ = refused.wait_for(|refused| *refused).await;
+    }
+
     async fn wait(&mut self, done: impl Fn(SteerProgress) -> bool) -> SteerProgress {
         match self.rx.wait_for(|p| done(*p)).await {
             Ok(progress) => *progress,
@@ -274,9 +283,9 @@ impl SteerAck {
         self.track.settle(SteerProgress::Delivered);
     }
 
-    /// 渡ったと決めるが、口は持ち続ける (本文を流すのが後になるとき)。
-    pub(crate) fn mark_delivered(&self) {
-        self.track.settle(SteerProgress::Delivered);
+    /// 取り下げを CLI が受け付けなかった (対応しない版)。待っている取り下げは、結果が分からないと返せる。
+    pub fn withdraw_refused(&self) {
+        self.track.refused.send_replace(true);
     }
 
     pub fn undelivered(self, why: SteerFailure) {
@@ -309,6 +318,15 @@ struct Shared {
     state: watch::Sender<Steerable>,
     policy: SteerPolicy,
     withdrawals: Arc<Withdrawals>,
+    /// 渡ったと決めたが、本文をまだ流していない分 (driver の鍵と本文)。渡った順。取り出した側だけが流す。
+    unsent: Mutex<Vec<(String, String)>>,
+}
+
+impl Shared {
+    fn take_unsent(&self) -> Vec<String> {
+        let unsent = std::mem::take(&mut *self.unsent.lock().expect("unsent steers"));
+        unsent.into_iter().map(|(_, text)| text).collect()
+    }
 }
 
 /// `TurnRequest` に載せる、driver 側の受け口。`TurnRequest` が `Clone` なので複製できるが、
@@ -333,6 +351,12 @@ impl SteerInbox {
 
     pub fn policy(&self) -> SteerPolicy {
         self.0.policy
+    }
+
+    /// 渡ったのに driver がまだ流していない本文。送り手が driver のストリームを捨てて終わらせるときに、
+    /// 代わりに流すために受け取る。
+    pub fn take_unsent(&self) -> Vec<String> {
+        self.0.take_unsent()
     }
 }
 
@@ -372,6 +396,32 @@ impl SteerReceiver {
 
     pub fn policy(&self) -> SteerPolicy {
         self.shared.policy
+    }
+
+    /// 渡ったと決めて、本文は後で流す。`key` は後で `claim_unsent` に渡す。
+    pub fn deliver_ahead(&self, ack: &SteerAck, key: &str, text: String) {
+        // 先に覚える (決着を見た側が取り出すときには、載っているように)。
+        self.shared
+            .unsent
+            .lock()
+            .expect("unsent steers")
+            .push((key.to_owned(), text));
+        ack.track.settle(SteerProgress::Delivered);
+    }
+
+    /// `deliver_ahead` した本文を流してよいか。false なら、ほかの側が受け取った。
+    pub fn claim_unsent(&self, key: &str) -> bool {
+        let mut unsent = self.shared.unsent.lock().expect("unsent steers");
+        let Some(at) = unsent.iter().position(|(held, _)| held == key) else {
+            return false;
+        };
+        unsent.remove(at);
+        true
+    }
+
+    /// まだ流していない本文を全部受け取る。
+    pub fn take_unsent(&self) -> Vec<String> {
+        self.shared.take_unsent()
     }
 
     /// 以後は受けず、溜まっている分を渡せなかったことにする。
@@ -418,6 +468,7 @@ impl SteerHandle {
             progress,
             claim: AtomicU8::new(IN_INBOX),
             withdraw: AtomicBool::new(false),
+            refused: watch::channel(false).0,
         });
         self.tx
             .try_send(SteerRequest {
@@ -460,6 +511,7 @@ pub fn channel_with(policy: SteerPolicy) -> (SteerHandle, SteerInbox) {
             state,
             policy,
             withdrawals,
+            unsent: Mutex::default(),
         })),
     )
 }

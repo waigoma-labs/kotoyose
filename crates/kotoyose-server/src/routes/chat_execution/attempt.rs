@@ -97,6 +97,7 @@ impl Candidate {
         let state = &execution.state;
         let timeout = std::time::Duration::from_secs(prepared.request.timeout_seconds);
         let secrets = std::mem::take(&mut prepared.output_secrets);
+        let steer = prepared.request.steer.clone();
         // 札は起動に失敗すれば drop で失効し、成功すれば出力ストリームと一緒に生きる。
         let bridge_lease = prepared.bridge_lease.take();
         // 起動に失敗した (または別の候補へ移る) 候補の grant は、親 turn を待たずに失効させる。
@@ -111,7 +112,7 @@ impl Candidate {
                 let alias = &execution.config.aliases[&self.name];
                 let window = context_window_for(&execution.config, &alias.connection, &alias.model);
                 let stream = fill_context_window(
-                    guarded_cancellable_stream(stream, secrets, cancel),
+                    guarded_cancellable_stream(stream, secrets, cancel, steer),
                     window,
                 );
                 track_connection(stream, state.clone(), connection.clone(), self.key.clone())

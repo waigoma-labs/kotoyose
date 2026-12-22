@@ -1,12 +1,12 @@
 use crate::turns::cancelled_event;
 use futures_util::StreamExt;
 use kotoyose_domain::TurnEvent;
-use kotoyose_runtime::{TurnStream, redact::Redactor};
+use kotoyose_runtime::{SteerInbox, TurnStream, redact::Redactor};
 use tokio::sync::watch;
 
 #[cfg(test)]
 pub(super) fn guarded_stream(stream: TurnStream, secrets: Vec<String>) -> TurnStream {
-    guarded_cancellable_stream(stream, secrets, None)
+    guarded_cancellable_stream(stream, secrets, None, None)
 }
 
 /// キャンセル通知を待つ。通知源が無い、または閉じている場合は待ち続ける。
@@ -20,10 +20,13 @@ pub(super) async fn cancelled(cancel: &mut Option<watch::Receiver<bool>>) {
 }
 
 /// 出力を伏せ字化する。キャンセル時は保留中のテキストを流し切ってから cancelled で終える。
+/// `steer` は driver に渡した途中指示の受け口。キャンセルで driver を捨てるときは、渡ったのに driver が
+/// まだ流していない途中指示を、代わりに流す。
 pub(super) fn guarded_cancellable_stream(
     stream: TurnStream,
     secrets: Vec<String>,
     mut cancel: Option<watch::Receiver<bool>>,
+    steer: Option<SteerInbox>,
 ) -> TurnStream {
     Box::pin(async_stream::stream! {
         let mut stream = stream;
@@ -34,8 +37,13 @@ pub(super) fn guarded_cancellable_stream(
             let event = tokio::select! {
                 biased;
                 _ = cancelled(&mut cancel) => {
+                    // 捨てる前に受け取る。
+                    let unsent = steer.as_ref().map(SteerInbox::take_unsent).unwrap_or_default();
                     drop(stream);
                     for flushed in flush(&mut text, &mut thinking, &redactor) { yield flushed; }
+                    for text in unsent {
+                        yield redacted(TurnEvent::UserSteer { text }, &redactor);
+                    }
                     yield cancelled_event();
                     return;
                 }
@@ -63,13 +71,7 @@ pub(super) fn guarded_cancellable_stream(
                 }
                 _ => {}
             }
-            let mut event = event;
-            redact_truncated_tool_fields(&mut event, &redactor);
-            let mut value = serde_json::to_value(&event).expect("turn event");
-            redactor.redact_value(&mut value);
-            let mut event = serde_json::from_value(value).expect("redacted turn event");
-            kotoyose_runtime::drivers::cap_tool_event(&mut event);
-            yield event;
+            yield redacted(event, &redactor);
         }
         for flushed in flush(&mut text, &mut thinking, &redactor) { yield flushed; }
     })
@@ -142,6 +144,15 @@ fn flush(
             .map(|(block, text)| safe_text_delta(text, block, redactor)),
     );
     events
+}
+
+fn redacted(mut event: TurnEvent, redactor: &Redactor) -> TurnEvent {
+    redact_truncated_tool_fields(&mut event, redactor);
+    let mut value = serde_json::to_value(&event).expect("turn event");
+    redactor.redact_value(&mut value);
+    let mut event = serde_json::from_value(value).expect("redacted turn event");
+    kotoyose_runtime::drivers::cap_tool_event(&mut event);
+    event
 }
 
 fn safe_text_delta(text: String, block: Option<String>, redactor: &Redactor) -> TurnEvent {
@@ -379,7 +390,7 @@ mod tests {
             yield TurnEvent::TextDelta { text: "Here is the then report t".into(), block: Some("m:0".into()) };
             futures_util::future::pending::<()>().await;
         };
-        let mut out = guarded_cancellable_stream(Box::pin(source), vec![], Some(receiver));
+        let mut out = guarded_cancellable_stream(Box::pin(source), vec![], Some(receiver), None);
         let mut text = String::new();
         // 保留分があるため、キャンセル前は先頭部分だけが届く。
         let first = out.next().await.unwrap();
