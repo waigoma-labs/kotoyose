@@ -80,6 +80,8 @@ pub(crate) fn features(platform: &str, app_update: bool) -> Vec<&'static str> {
         kotoyose_protocol::rewind::FEATURE,
         kotoyose_protocol::QUESTION_ANSWERS_FEATURE,
         kotoyose_protocol::MODEL_LIST_FEATURE,
+        // 受け取りを切っていても、前に受け取ったファイルは片付けられる (`file-receive/1` は policy で出し分ける)。
+        kotoyose_protocol::file_transfer::REMOVE_FEATURE,
     ];
     if platform == "windows-x64" {
         features.push("provider-data-unrestricted/1");
