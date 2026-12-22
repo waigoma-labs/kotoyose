@@ -1,4 +1,4 @@
-//! download は、Place の roots の内側でも Kotoyose の状態と資格情報の場所を渡さない。
+//! download とテキスト表示は、Place の roots の内側でも Kotoyose の状態と資格情報の場所を渡さない。
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use base64::Engine;
@@ -60,10 +60,13 @@ async fn state_and_credential_places_inside_the_root_are_refused() {
         .map(|path| (*path, StatusCode::FORBIDDEN))
         .chain([("work/notes.txt", StatusCode::FORBIDDEN)])
         .chain(allowed.iter().map(|path| (*path, StatusCode::OK)));
-    for (path, status) in cases {
+    // テキスト表示も download と同じ場所を断り、ほかは今までどおり読める。
+    let cases =
+        cases.flat_map(|(path, status)| [("file", path, status), ("file/download", path, status)]);
+    for (endpoint, path, status) in cases {
         let request = Request::builder()
             .uri(format!(
-                "http://localhost/admin/places/home/file/download?path={}",
+                "http://localhost/admin/places/home/{endpoint}?path={}",
                 home.join(path).display()
             ))
             .header(
@@ -73,6 +76,6 @@ async fn state_and_credential_places_inside_the_root_are_refused() {
             .body(Body::empty())
             .unwrap();
         let response = app.clone().oneshot(request).await.unwrap();
-        assert_eq!(response.status(), status, "{path}");
+        assert_eq!(response.status(), status, "{endpoint} {path}");
     }
 }

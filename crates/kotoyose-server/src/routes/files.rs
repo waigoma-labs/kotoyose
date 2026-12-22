@@ -1,5 +1,5 @@
 //! Place 上の 1 ファイルの読み取りと download。境界は Place の roots で、Host は runtime の files、Child は Child hub へ委ねる。
-//! download は Host の Place だけで、roots の内側でも Kotoyose の状態と資格情報の場所は渡さない。
+//! roots の内側でも Kotoyose の状態と資格情報の場所は、読み取りも download もさせない。
 use super::folders::{FolderSite, folder_site};
 use crate::{
     ChildFolderError,
@@ -17,7 +17,7 @@ use axum::{
 };
 use bytes::Bytes;
 use kotoyose_protocol::{FileReadRequest, FileReadResult, FolderErrorReason};
-use kotoyose_runtime::files::{FILE_READ_LIMIT, FileError, OpenedFile, open_file, read_file};
+use kotoyose_runtime::files::{FILE_READ_LIMIT, FileError, OpenedFile, open_file, read_opened};
 use serde::Deserialize;
 use std::{io, path::PathBuf, sync::Arc};
 use tokio::io::AsyncReadExt;
@@ -27,9 +27,13 @@ pub struct FileQuery {
     path: Option<String>,
 }
 
+#[path = "files_download_child.rs"]
+mod download_child;
+
 const OUTSIDE: &str = "path is outside the place's folders";
 const NOT_FOUND: &str = "file does not exist";
 const PROTECTED: &str = "This file is in a protected location and cannot be downloaded";
+const PROTECTED_READ: &str = "This file is in a protected location and cannot be opened";
 const TOO_LARGE: &str = "This file is larger than 2 GiB and cannot be downloaded";
 
 /// download できる 1 ファイルの上限。upload の 1 ファイルの上限と同じ値。
@@ -69,17 +73,16 @@ async fn download_file(
     place: &str,
     query: FileQuery,
 ) -> Result<Response, AppError> {
-    let path = PathBuf::from(required_path(query)?);
+    let path = required_path(query)?;
     let site = folder_site(&*state.config.read().await, place)?;
+    check_absolute(&site, &path)?;
     let roots = match site {
         FolderSite::Host { roots } => roots,
-        FolderSite::Child { name, .. } => {
-            return Err(AppError::new(
-                StatusCode::CONFLICT,
-                format!("Download is not available yet for files on Child '{name}'"),
-            ));
+        FolderSite::Child { name, roots } => {
+            return download_child::download(state, &name, roots, path).await;
         }
     };
+    let path = PathBuf::from(path);
     let opened = tokio::task::spawn_blocking(move || open_for_download(&path, &roots))
         .await
         .map_err(|_| AppError::new(StatusCode::INTERNAL_SERVER_ERROR, "file task failed"))??;
@@ -89,12 +92,21 @@ async fn download_file(
 /// 読み取りと同じ検査で開き、開いた fd の実パスが保護された場所なら渡さない。
 /// 判定の間に差し替わって別の場所へ解決される場合も断る。
 fn open_for_download(path: &std::path::Path, roots: &[PathBuf]) -> Result<OpenedFile, AppError> {
-    let opened = open_file(path, roots).map_err(host_file_error)?;
-    if linked_paths::validate(&opened.path).ok().as_ref() != Some(&opened.path) {
-        return Err(AppError::new(StatusCode::FORBIDDEN, PROTECTED));
-    }
+    let opened = open_unprotected(path, roots, PROTECTED)?;
     if opened.size > DOWNLOAD_LIMIT {
         return Err(AppError::new(StatusCode::PAYLOAD_TOO_LARGE, TOO_LARGE));
+    }
+    Ok(opened)
+}
+
+fn open_unprotected(
+    path: &std::path::Path,
+    roots: &[PathBuf],
+    refusal: &'static str,
+) -> Result<OpenedFile, AppError> {
+    let opened = open_file(path, roots).map_err(host_file_error)?;
+    if linked_paths::validate(&opened.path).ok().as_ref() != Some(&opened.path) {
+        return Err(AppError::new(StatusCode::FORBIDDEN, refusal));
     }
     Ok(opened)
 }
@@ -106,12 +118,17 @@ fn attachment(opened: OpenedFile) -> Response {
         .file_name()
         .map(|name| name.to_string_lossy().into_owned())
         .unwrap_or_else(|| "download".into());
-    let headers = [
+    let headers = attachment_headers(&name, opened.size);
+    (headers, exact_body(opened.file, opened.size)).into_response()
+}
+
+fn attachment_headers(name: &str, size: u64) -> [(header::HeaderName, String); 7] {
+    [
         (header::CONTENT_TYPE, "application/octet-stream".to_owned()),
-        (header::CONTENT_LENGTH, opened.size.to_string()),
+        (header::CONTENT_LENGTH, size.to_string()),
         (
             header::CONTENT_DISPOSITION,
-            format!("attachment; filename*=UTF-8''{}", encode_file_name(&name)),
+            format!("attachment; filename*=UTF-8''{}", encode_file_name(name)),
         ),
         (header::X_CONTENT_TYPE_OPTIONS, "nosniff".to_owned()),
         (
@@ -120,8 +137,7 @@ fn attachment(opened: OpenedFile) -> Response {
         ),
         (header::CACHE_CONTROL, "no-store".to_owned()),
         (header::ACCEPT_RANGES, "none".to_owned()),
-    ];
-    (headers, exact_body(opened.file, opened.size)).into_response()
+    ]
 }
 
 /// RFC 5987 の `attr-char` 以外を、UTF-8 のバイトごとに `%XX` にする。
@@ -171,13 +187,18 @@ fn required_path(query: FileQuery) -> Result<String, AppError> {
         .path
         .filter(|path| !path.is_empty())
         .ok_or_else(|| AppError::new(StatusCode::BAD_REQUEST, "path is required"))?;
-    if !std::path::Path::new(&path).is_absolute() {
-        return Err(AppError::new(
-            StatusCode::BAD_REQUEST,
-            "path must be absolute",
-        ));
-    }
     Ok(path)
+}
+
+/// Child の path は、Host と違う OS の書き方 (`C:\\...` など) でありうる。
+fn check_absolute(site: &FolderSite, path: &str) -> Result<(), AppError> {
+    let absolute = match site {
+        FolderSite::Host { .. } => std::path::Path::new(path).is_absolute(),
+        FolderSite::Child { .. } => kotoyose_domain::policy::normalize_path(path).is_ok(),
+    };
+    absolute
+        .then_some(())
+        .ok_or_else(|| AppError::new(StatusCode::BAD_REQUEST, "path must be absolute"))
 }
 
 async fn read_file_in(
@@ -185,13 +206,16 @@ async fn read_file_in(
     site: FolderSite,
     path: String,
 ) -> Result<FileReadResult, AppError> {
+    check_absolute(&site, &path)?;
     match site {
         FolderSite::Host { roots } => {
             let path = PathBuf::from(path);
-            tokio::task::spawn_blocking(move || read_file(&path, &roots, FILE_READ_LIMIT))
-                .await
-                .map_err(|_| AppError::new(StatusCode::INTERNAL_SERVER_ERROR, "file task failed"))?
-                .map_err(host_file_error)
+            tokio::task::spawn_blocking(move || {
+                let opened = open_unprotected(&path, &roots, PROTECTED_READ)?;
+                read_opened(opened, FILE_READ_LIMIT).map_err(host_file_error)
+            })
+            .await
+            .map_err(|_| AppError::new(StatusCode::INTERNAL_SERVER_ERROR, "file task failed"))?
         }
         FolderSite::Child { name, roots } => state
             .child_hub
@@ -246,6 +270,10 @@ fn child_file_error(name: &str, error: ChildFolderError) -> AppError {
             reason: Some(FolderErrorReason::Invalid),
             ..
         } => AppError::new(StatusCode::BAD_REQUEST, "path is not valid"),
+        ChildFolderError::Rejected {
+            reason: Some(FolderErrorReason::Protected),
+            ..
+        } => AppError::new(StatusCode::FORBIDDEN, PROTECTED_READ),
         ChildFolderError::Rejected { reason, message } => {
             tracing::warn!(child = name, ?reason, child_message = %message, "child rejected a file request");
             AppError::new(
@@ -288,6 +316,11 @@ mod tests {
                 rejected(Some(FolderErrorReason::Invalid)),
                 400,
                 "path is not valid",
+            ),
+            (
+                rejected(Some(FolderErrorReason::Protected)),
+                403,
+                PROTECTED_READ,
             ),
             (
                 rejected(None),

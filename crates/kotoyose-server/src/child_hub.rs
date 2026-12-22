@@ -21,6 +21,9 @@ const NO_CHANNEL_APPROVAL: TurnApproval = TurnApproval::Legacy {
 
 type SkillLocks = HashMap<(String, String), Arc<tokio::sync::Mutex<()>>>;
 
+#[path = "child_hub_downloads.rs"]
+pub(crate) mod downloads;
+
 struct Control {
     reply: oneshot::Sender<(String, Value)>,
     batches: Vec<Value>,
@@ -156,6 +159,8 @@ pub struct ChildHub {
     pub(crate) command_mailboxes: Mutex<HashMap<(String, u64), mpsc::Sender<Frame>>>,
     /// Child ごと・ダイジェストごとの skill 転送の直列化用。
     pub(crate) skill_transfers: Mutex<SkillLocks>,
+    /// Child ごとの download の同時数の枠 (`downloads`)。
+    downloads: Mutex<HashMap<String, Arc<tokio::sync::Semaphore>>>,
 }
 impl ChildHub {
     /// 同名接続を置き換え、古い接続の切断から守る世代 ID を返す。
@@ -825,6 +830,8 @@ impl ChildHub {
                     | kotoyose_protocol::file_transfer::PUT_ERROR
                     | kotoyose_protocol::file_transfer::REMOVE_RESULT
                     | kotoyose_protocol::file_transfer::REMOVE_ERROR
+                    | kotoyose_protocol::file_transfer::CHUNK_RESULT
+                    | kotoyose_protocol::file_transfer::CHUNK_ERROR
                     | kotoyose_protocol::model_list_kinds::LIST_RESULT
                     | kotoyose_protocol::model_list_kinds::LIST_ERROR
                     | "result"
