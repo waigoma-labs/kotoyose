@@ -1,3 +1,4 @@
+import { adoptedFolder } from "./host-sync.js";
 import { mountDraft } from "./draft.js";
 import { mountSendNotice } from "./send-notice.js";
 import { mountQueue } from "./queue.js";
@@ -330,6 +331,22 @@ export function mountComposer(chat) {
     pendingSave = save.catch(() => {});
     return save;
   }
+  // Waits for a save in flight, so a folder the user has just picked is compared as theirs.
+  chat.adoptSavedFolder = (key, cwd) => {
+    const adopt = pendingSave.then(() => {
+      if (!savedSettings || !chat.isAlive() || chat.conversationKey !== key) return;
+      const next = adoptedFolder(chat.selection, savedSettings.cwd, cwd);
+      if (!next) return;
+      chat.selection = next;
+      savedSettings.cwd = cwd;
+      chat.saveFolderFlags();
+      chat.syncSelectionRow();
+      chat.updateHeader();
+      chat.renderAttachments();
+    });
+    pendingSave = adopt.catch(() => {});
+    return adopt;
+  };
   chat.chooseFilesConsent = (allowed) => applySelection({ ...chat.selection, trainingFiles: allowed });
   chat.moveToProject = (project) => applySelection({ ...chat.selection, project }, "project");
   chat.sendNotice = mountSendNotice();

@@ -51,7 +51,7 @@ mod chat_headers;
 mod chat_host_mcp;
 mod chat_prepare;
 pub(crate) use chat_execution::{cooldown, record_rejected};
-pub(crate) use chat_prepare::expand_home;
+pub(crate) use chat_prepare::{expand_home, host_cwd};
 mod chat_response;
 mod chat_selection;
 mod chat_settings;

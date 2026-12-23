@@ -35,6 +35,7 @@ import { isInProgressInteraction, partitionHistoryTurns } from "./turn-status.js
 import { initialSelection, requestFields, storedConnection } from "./selection/selection-model.js";
 import { turnStore } from "./turn-store.js";
 import { createTitlePoll } from "./title-poll.js";
+import { createHostSync } from "./host-sync.js";
 
 export async function renderChat(main, { config, rest, query = null }) {
   const chat = { main, config, rest };
@@ -63,6 +64,7 @@ export async function renderChat(main, { config, rest, query = null }) {
   chat.attachments = [];
   chat.isAlive = () => !disposed && main.isConnected;
   chat.titlePoll = createTitlePoll(chat);
+  chat.syncFromHost = createHostSync(chat);
   chat.sessionEvents = createSessionEventsStore();
   // Only the newest turns are on the screen; the older ones are read by the "Load older turns" row, Rewind and Fork.
   chat.history = createHistoryLoader(chat, { onCursorLost: () => reloadConversation({ fresh: true }) });

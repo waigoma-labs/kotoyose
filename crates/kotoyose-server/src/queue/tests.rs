@@ -29,6 +29,7 @@ use std::{
 use tokio::sync::Notify;
 use tower::ServiceExt;
 
+mod folder;
 mod steer;
 
 const YAML: &str = "

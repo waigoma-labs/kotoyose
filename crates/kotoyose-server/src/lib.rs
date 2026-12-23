@@ -42,6 +42,7 @@ mod openrouter_key;
 mod queue;
 mod router;
 mod routes;
+mod session_folder;
 mod sources;
 mod state;
 mod title;

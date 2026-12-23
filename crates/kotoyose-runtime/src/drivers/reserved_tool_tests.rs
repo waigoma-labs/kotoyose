@@ -84,6 +84,53 @@ fn approvals_modes() -> Vec<(&'static str, TurnApproval)> {
     ]
 }
 
+/// 会話の名前と作業フォルダの道具は、どの driver でも承認なしで通る (予約 MCP のものに限る)。
+#[tokio::test]
+async fn conversation_tools_are_approval_free_in_every_driver() {
+    use kotoyose_domain::delegation::CONVERSATION_TOOLS;
+    let req = request(policy(PresetId::ReadOnly), None);
+    let bare = bare(policy(PresetId::ReadOnly), None);
+    for tool in CONVERSATION_TOOLS {
+        assert!(
+            is_reserved_delegation_tool(&req, "kotoyose", tool),
+            "{tool}"
+        );
+        assert!(!is_reserved_delegation_tool(&req, "other", tool), "{tool}");
+        assert!(
+            !is_reserved_delegation_tool(&bare, "kotoyose", tool),
+            "{tool}"
+        );
+        let (tx, mut rx) = mpsc::channel(4);
+        let name = format!("mcp__kotoyose__{tool}");
+        assert!(
+            claude::claude_permission(&req, &tx, "id", &name, &Value::Null)
+                .await
+                .unwrap(),
+            "{tool}"
+        );
+        let call = serde_json::json!({"toolCallId": "t",
+            "title": format!("{tool} (kotoyose MCP Server)"), "kind": "other"});
+        assert!(
+            acp::acp_permission(&req, &tx, &call).await.unwrap(),
+            "{tool}"
+        );
+        assert!(rx.try_recv().is_err(), "{tool}: no permission request");
+    }
+    let mut req = req;
+    req.mcps.insert(
+        "kotoyose".into(),
+        kotoyose_domain::McpServer::Http {
+            url: "http://127.0.0.1:1/mcp".into(),
+            headers: Default::default(),
+        },
+    );
+    let servers = codex::codex_mcp_servers(&req).unwrap();
+    let disabled = servers["kotoyose"]["disabled_tools"].as_array().unwrap();
+    for tool in CONVERSATION_TOOLS {
+        assert!(!disabled.iter().any(|name| name == tool), "{tool}");
+    }
+}
+
 #[test]
 fn predicate_accepts_only_the_reserved_server_and_its_tools() {
     let req = request(policy(PresetId::ReadOnly), None);

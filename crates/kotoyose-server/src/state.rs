@@ -82,6 +82,8 @@ pub struct AppState {
     pub turns: Arc<crate::turns::TurnRegistry>,
     /// 委譲の grant・子 turn・作業フォルダの排他。
     pub delegation: Arc<crate::delegation::Delegation>,
+    /// agent が会話の作業フォルダを変えた記録。
+    pub(crate) folder_moves: crate::session_folder::FolderMoves,
     /// バックグラウンドのコマンド (予約 MCP の `start_command` ほか)。
     pub commands: Arc<crate::commands::Commands>,
     /// 追加メッセージのキューが、turn の終わりと挿入の競合を見分けるための目印 (メモリだけ)。
@@ -348,6 +350,7 @@ impl AppState {
             judge_breaker: Default::default(),
             turns: Arc::new(crate::turns::TurnRegistry::with_approvals(approvals)),
             delegation: Arc::new(crate::delegation::Delegation::new(sessions.clone())),
+            folder_moves: Default::default(),
             queue: Default::default(),
             self_url: std::sync::OnceLock::new(),
             bound: std::sync::OnceLock::new(),
