@@ -128,7 +128,10 @@ impl CancelReason {
 /// 子の終了結果。
 pub(super) struct Ended {
     pub status: TaskStatus,
+    /// 呼び出し元へ渡す本文。完了した子は最後の報告だけ、失敗・取消の子は全文。
     pub text: String,
+    /// `text` より前の本文を省いたか。
+    pub earlier_text_omitted: bool,
     pub error: Option<String>,
     pub reason: Option<CancelReason>,
     pub usage: Option<TurnUsage>,
@@ -278,9 +281,14 @@ impl Task {
             _ if reason.is_some() => TaskStatus::Cancelled,
             _ => TaskStatus::Failed,
         };
+        let (text, earlier_text_omitted) = match outcome.report {
+            Some(report) if status == TaskStatus::Completed => (report, true),
+            _ => (outcome.text, false),
+        };
         Ended {
             status,
-            text: outcome.text,
+            text,
+            earlier_text_omitted,
             error: outcome.error,
             reason,
             usage: outcome.usage,
@@ -368,6 +376,9 @@ impl Task {
         });
         if ended.status == TaskStatus::Completed {
             value["text"] = json!(ended.text);
+            if ended.earlier_text_omitted {
+                value["earlier_text_omitted"] = json!(true);
+            }
         } else if !ended.text.trim().is_empty() {
             value["partial_text"] = json!(super::notices::cap_chars(
                 &ended.text,
@@ -545,6 +556,7 @@ pub(super) mod tests {
         TurnOutcome {
             status,
             text: String::new(),
+            report: None,
             error: None,
             execution_limit_seconds: None,
             usage: None,
@@ -578,6 +590,132 @@ pub(super) mod tests {
                 .0,
             "Too many agents were started in the last hour (limit 60)."
         );
+    }
+
+    fn child_snapshot(events: Vec<kotoyose_domain::TurnEvent>) -> Value {
+        let task = Task::new(
+            Scope::Key("client".into()),
+            Mode::Async,
+            "child".into(),
+            Arc::new(TurnRegistry::default()),
+            None,
+        );
+        task.finish(TurnOutcome::from_events(events), None);
+        task.snapshot()
+    }
+
+    fn said(text: &str) -> kotoyose_domain::TurnEvent {
+        kotoyose_domain::TurnEvent::TextDelta {
+            text: text.into(),
+            block: None,
+        }
+    }
+
+    fn used(id: &str) -> kotoyose_domain::TurnEvent {
+        kotoyose_domain::TurnEvent::ToolCall {
+            id: id.into(),
+            name: "Read".into(),
+            kind: "read".into(),
+            title: "Read".into(),
+            status: "in_progress".into(),
+            input: None,
+        }
+    }
+
+    fn done() -> kotoyose_domain::TurnEvent {
+        kotoyose_domain::TurnEvent::Done {
+            runtime_session_id: None,
+            finish_reason: "stop".into(),
+        }
+    }
+
+    #[test]
+    fn a_completed_child_reports_only_the_text_after_its_last_tool_call() {
+        let snapshot = child_snapshot(vec![
+            said("Reading."),
+            used("a"),
+            said("Next."),
+            used("b"),
+            said("The "),
+            said("report."),
+            done(),
+        ]);
+        assert_eq!(snapshot["text"], "The report.");
+        assert_eq!(snapshot["earlier_text_omitted"], true);
+    }
+
+    #[test]
+    fn blank_text_after_the_last_tool_call_falls_back_to_the_latest_segment() {
+        let snapshot = child_snapshot(vec![
+            said("Reading."),
+            used("a"),
+            said("The report."),
+            used("b"),
+            said("\n\n"),
+            used("c"),
+            done(),
+        ]);
+        assert_eq!(snapshot["text"], "The report.");
+        assert_eq!(snapshot["earlier_text_omitted"], true);
+    }
+
+    #[test]
+    fn nothing_is_omitted_without_text_before_the_report() {
+        for events in [
+            vec![said("All "), said("of it."), done()],
+            vec![used("a"), said("All of it."), done()],
+            vec![said("All of it."), used("a"), done()],
+        ] {
+            let snapshot = child_snapshot(events);
+            assert_eq!(snapshot["text"], "All of it.");
+            assert!(snapshot.get("earlier_text_omitted").is_none());
+        }
+    }
+
+    #[test]
+    fn only_a_new_tool_call_of_the_child_splits_the_report() {
+        use kotoyose_domain::TurnEvent;
+        let snapshot = child_snapshot(vec![
+            used("a"),
+            said("The "),
+            // 同じ呼び出しの再送・結果・子の子の進捗は境目にしない。
+            used("a"),
+            TurnEvent::ToolResult {
+                id: "a".into(),
+                is_error: false,
+                summary: "ok".into(),
+                output: None,
+            },
+            TurnEvent::SubagentProgress {
+                id: "g".into(),
+                alias: "helper".into(),
+                status: "running".into(),
+                summary: None,
+                mode: None,
+                conversation_key: None,
+                compose: None,
+            },
+            said("report."),
+            done(),
+        ]);
+        assert_eq!(snapshot["text"], "The report.");
+        assert!(snapshot.get("earlier_text_omitted").is_none());
+    }
+
+    #[test]
+    fn a_failed_child_keeps_all_of_its_partial_text() {
+        let snapshot = child_snapshot(vec![
+            said("Reading. "),
+            used("a"),
+            said("Half."),
+            kotoyose_domain::TurnEvent::Error {
+                code: "timeout".into(),
+                message: "turn timed out".into(),
+                retryable: true,
+            },
+        ]);
+        assert_eq!(snapshot["partial_text"], "Reading. Half.");
+        assert!(snapshot.get("earlier_text_omitted").is_none());
     }
 
     #[test]

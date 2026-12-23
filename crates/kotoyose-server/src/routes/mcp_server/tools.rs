@@ -66,7 +66,9 @@ impl Tool {
             Self::StartAgent => {
                 "Give a task to an agent without waiting. The agent belongs to this conversation and keeps running after your turn ends; in a Console conversation you are woken with its result when it finishes; otherwise read it with agent_status. The run limit is the toolset's background.timeout_minutes (60 if unset). Returns a task_id; agent_status reads the state."
             }
-            Self::AgentStatus => "Read the state and result of an agent started with start_agent.",
+            Self::AgentStatus => {
+                "Read the state and result of an agent started with start_agent, or of an ask_agent result that has a task_id. When earlier_text_omitted is true and the report looks incomplete, call again with full_text: true."
+            }
             Self::CancelAgent => "Cancel a running agent and return its final state.",
             Self::ListPendingApprovals => {
                 "List the permission requests from this conversation's agents that are waiting for your answer. You are normally told about each one when it arrives. Each has a request_id, the tool and its input, a reviewer's opinion, whether an allow can be given, and the seconds left."
@@ -93,7 +95,8 @@ impl Tool {
             Self::AgentStatus => json!({
                 "type": "object",
                 "properties": {
-                    "task_id": {"type": "string", "description": "The task_id returned by start_agent."},
+                    "task_id": {"type": "string", "description": "The task_id returned by start_agent or ask_agent."},
+                    "full_text": {"type": "boolean", "description": "Return all of a completed agent's text, not only its final report. Defaults to false."},
                     "wait_seconds": {"type": "integer", "description": "Wait up to this many seconds for the agent to finish before answering. A longer value is capped at 45; if the agent is still running the status is `running`, so call again. The result counts as delivered only once the turn that received it completes."},
                 },
                 "required": ["task_id"],
@@ -275,6 +278,7 @@ struct AnswerArgs {
 struct StatusArgs {
     task_id: String,
     wait_seconds: Option<u64>,
+    full_text: Option<bool>,
 }
 
 impl AgentArgs {
@@ -356,13 +360,19 @@ impl ToolCall {
             }
             Tool::AgentStatus => {
                 let args = arguments::<StatusArgs>(self.arguments)?;
-                service
+                let mut value = service
                     .status(
                         caller,
                         &args.task_id,
                         args.wait_seconds.map(Duration::from_secs),
                     )
-                    .await
+                    .await?;
+                if args.full_text == Some(true) {
+                    service
+                        .restore_full_text(caller, &args.task_id, &mut value)
+                        .await;
+                }
+                Ok(value)
             }
             Tool::CancelAgent => {
                 service

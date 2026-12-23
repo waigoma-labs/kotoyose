@@ -27,6 +27,8 @@ pub mod meta {
     pub const CANCEL_REASON: &str = "cancel_reason";
     /// 失敗・取消で終わった子が、終わるまでに出した本文 (伏せ済み、上限つき)。
     pub const PARTIAL_TEXT: &str = "delegation_partial_text";
+    /// 完了した子の最後の報告。前の本文を省いて呼び出し元へ渡したときだけ残す。
+    pub const FINAL_TEXT: &str = "delegation_final_text";
     /// 実行に使った API キーの名前。`keys` を持つ接続だけ。
     pub const KEY_NAME: &str = "connection_key";
     /// detached の turn の依頼が渡った接続のうち、最も厳しい `data_policy` (自動タイトルの判定だけに使う)。
