@@ -371,7 +371,10 @@ async fn converse(
             break;
         }
     }
-    process.send(json!({"type":"user","message":{"role":"user","content":input},"parent_tool_use_id":null,"session_id":resume.unwrap_or_default()})).await?;
+    // 自分の文が走り出したことを `command_lifecycle` で見分けるための ID。
+    let prompt_id = uuid::Uuid::new_v4().to_string();
+    let mut prompt_started = false;
+    process.send(json!({"type":"user","uuid":prompt_id,"message":{"role":"user","content":input},"parent_tool_use_id":null,"session_id":resume.unwrap_or_default()})).await?;
     steer.ready();
     let mut session = resume.map(str::to_owned);
     let mut text_streams = ClaudeTextStreams::default();
@@ -424,6 +427,8 @@ async fn converse(
         }
         match v["type"].as_str() {
             Some("command_lifecycle") => {
+                prompt_started |= v["command_uuid"] == prompt_id.as_str()
+                    && matches!(v["state"].as_str(), Some("started" | "completed"));
                 // モデルに渡った steer は、ここで自分のストリームに `UserSteer` として流す (出力ガードを通り、
                 // 位置も決まる)。
                 if let Some(text) = steer.lifecycle(&v) {
@@ -560,7 +565,10 @@ async fn converse(
             }
             Some("error") => return Err(RuntimeError::classify_provider(&v)),
             Some("result") => {
-                if v["is_error"] == true {
+                // 前の turn の裏の作業が残っていると、再開した CLI は先にその通知の turn を走らせる。送った文は
+                // まだ待っているので、ここで閉じると渡らないまま「完了」になる。
+                let notification = !prompt_started && v["origin"]["kind"] == "task-notification";
+                if v["is_error"] == true && !notification {
                     return Err(RuntimeError::classify_provider(&v));
                 }
                 if v["usage"].is_object() {
@@ -580,6 +588,10 @@ async fn converse(
                     let total = add_usage(usage_total.take(), e);
                     let _ = tx.send(total.clone()).await;
                     usage_total = Some(total);
+                }
+                if notification {
+                    gap_pending = text_sent;
+                    continue;
                 }
                 // 書いた steer の `started` がまだ来ていない: CLI は次の turn としてそれを走らせる (最終回答の
                 // 生成中に書いたとき)。`Done` にせず、次の `result` まで読み続ける。待ちには上限がある。

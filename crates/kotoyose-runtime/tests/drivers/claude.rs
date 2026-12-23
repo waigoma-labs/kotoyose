@@ -969,3 +969,64 @@ emit({'type':'result','is_error':False,'session_id':'s','usage':{'input_tokens':
     assert_eq!(source.as_str(), "measured");
     assert!((600..2000).contains(ms), "{ms}");
 }
+
+/// 前の turn の裏の作業が残っていると、再開した CLI は先にその通知だけの turn を走らせ、空の `result` を返す
+/// (CLI 2.1.356 で確認)。そこで閉じると、送った文がモデルに渡らないまま「完了」になる。
+#[tokio::test]
+async fn the_result_of_a_task_notification_does_not_end_the_turn() {
+    let run = |body: &'static str| async move {
+        let dir = tempfile::tempdir().unwrap();
+        let binary = script(
+            dir.path(),
+            &format!(
+                r#"
+v=read()
+emit({{'type':'control_response','response':{{'subtype':'success','request_id':v['request_id'],'response':{{}}}}}})
+mine=read()['uuid']
+def lifecycle(state): emit({{'type':'command_lifecycle','command_uuid':mine,'state':state}})
+def result(n,**more): emit({{'type':'result','is_error':False,'session_id':'s','usage':{{'input_tokens':n,'output_tokens':n}},**more}})
+def text(t): emit({{'type':'assistant','message':{{'content':[{{'type':'text','text':t}}]}}}})
+note={{'origin':{{'kind':'task-notification'}}}}
+{body}"#
+            ),
+        );
+        collect(
+            ClaudeDriver {
+                binary,
+                auth: AuthConfig::Subscription {
+                    config_dir: None,
+                    home: None,
+                },
+                env: Default::default(),
+            }
+            .run_turn(request())
+            .await
+            .unwrap(),
+            None,
+        )
+        .await
+    };
+    let answer = |events: &[TurnEvent]| {
+        assert!(matches!(events.last(), Some(TurnEvent::Done { .. })));
+        events
+            .iter()
+            .filter_map(|event| match event {
+                TurnEvent::TextDelta { text, .. } => Some(text.as_str()),
+                _ => None,
+            })
+            .collect::<String>()
+    };
+    let events = run(
+        "lifecycle('queued')\nresult(0,num_turns=0,**note)\nlifecycle('started')\ntext('pong')\nresult(3)",
+    )
+    .await;
+    assert_eq!(answer(&events), "pong");
+    // `command_lifecycle` を出さない CLI でも同じ。
+    let events = run("result(0,num_turns=0,**note)\ntext('pong')\nresult(3)").await;
+    assert_eq!(answer(&events), "pong");
+    // 送った文が通知と同じ turn で始まっていたら、その `result` で終わる (次は来ないので待たない)。
+    let events =
+        run("lifecycle('started')\ntext('both')\nresult(3,**note)\nimport time;time.sleep(30)")
+            .await;
+    assert_eq!(answer(&events), "both");
+}
