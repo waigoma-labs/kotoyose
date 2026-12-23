@@ -136,10 +136,10 @@ test("new_folder_is_created_then_chosen", async () => {
 });
 
 test("a worktree path names its repository and its worktree", () => {
-  assert.deepEqual(worktreeOf("/home/me/app/.worktrees/v261"), { folder: "app", name: "v261" });
-  assert.deepEqual(worktreeOf("/home/me/app/.claude/worktrees/fix/"), { folder: "app", name: "fix" });
+  assert.deepEqual(worktreeOf("/srv/app/.worktrees/v261"), { folder: "app", name: "v261" });
+  assert.deepEqual(worktreeOf("/srv/app/.claude/worktrees/fix/"), { folder: "app", name: "fix" });
   assert.deepEqual(worktreeOf("C:\\src\\app\\.worktrees\\fix\\web\\ui"), { folder: "ui", name: "fix" });
-  for (const path of ["/home/me/app", "/home/me/app/.worktrees", "/home/me/worktrees/x", "", null]) {
+  for (const path of ["/srv/app", "/srv/app/.worktrees", "/srv/worktrees/x", "", null]) {
     assert.equal(worktreeOf(path), null, String(path));
   }
 });
