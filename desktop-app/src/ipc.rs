@@ -12,6 +12,8 @@
 //! {"type":"set_console_url","url":"https://..."}        // 入力画面だけ
 //! {"type":"set_autostart","enabled":true}               // 入力画面だけ
 //! {"type":"open_setup"}                                  // Console から入力画面へ戻る (短いキー)
+//! {"type":"open_child"}                                  // Console から Child の設定画面へ切り替える
+//! {"type":"open_console"}                                // Child の設定画面から Console へ戻る
 //! {"type":"place_file_cancel","id":"<uuid>"}             // ファイルの複写をやめる (`place`)
 //! ```
 //!
@@ -20,7 +22,7 @@
 
 use serde::Deserialize;
 
-use crate::console_url::ConsoleUrl;
+use crate::{child::ChildPage, console_url::ConsoleUrl};
 
 /// メッセージ全体の上限 (byte)。
 pub const MAX_MESSAGE_BYTES: usize = 4096;
@@ -79,6 +81,10 @@ pub enum Message {
     },
     /// 短いキー (Ctrl+Shift+,) から入力画面を開く。Console が窓の中で押されたキーを知らせる。
     OpenSetup {},
+    /// 同じ機械の Child の設定画面へ切り替える。Child が動いていなければ起動する。
+    OpenChild {},
+    /// Child の設定画面から、離れたときの Console の画面へ戻る。
+    OpenConsole {},
     /// ファイルの複写をやめる。始める側は文字列でなくオブジェクトのメッセージで届く (`place`)。
     PlaceFileCancel {
         id: String,
@@ -151,7 +157,10 @@ pub fn parse(body: &str) -> Result<Message, IpcError> {
                 return Err(IpcError::OutOfRange);
             }
         }
-        Message::SetAutostart { .. } | Message::OpenSetup {} => {}
+        Message::SetAutostart { .. }
+        | Message::OpenSetup {}
+        | Message::OpenChild {}
+        | Message::OpenConsole {} => {}
     }
     Ok(message)
 }
@@ -172,6 +181,23 @@ pub enum Mode {
     /// 初回の入力画面 (アプリ内蔵の HTML)。ほかのページは読み込まない。
     Setup,
     Console(ConsoleUrl),
+    /// 同じ機械の Child の設定画面。戻り先の Console を持つ。
+    Child {
+        page: ChildPage,
+        console: ConsoleUrl,
+        /// 離れたときの Console の場所。
+        back: String,
+    },
+}
+
+impl Mode {
+    /// 設定されている Console。入力画面の間は無い。
+    pub fn console(&self) -> Option<&ConsoleUrl> {
+        match self {
+            Self::Setup => None,
+            Self::Console(console) | Self::Child { console, .. } => Some(console),
+        }
+    }
 }
 
 /// 送り元のページを受け付けてよいか。本文を読む前に確かめる。
@@ -185,13 +211,15 @@ pub fn accepts_origin(mode: &Mode, page_uri: &str) -> bool {
             matches!(page_uri, "null" | "about:blank") || page_uri.starts_with("data:text/html")
         }
         Mode::Console(console) => console.is_console_page(page_uri),
+        Mode::Child { page, .. } => page.is_page(page_uri),
     }
 }
 
 /// メッセージを受け付けてよいか (送り元の確認も含む)。
 ///
 /// - 入力画面: `set_console_url` と `set_autostart` だけ。
-/// - Console: `attention`、`notify`、`open_setup`、`place_file_cancel` だけ。
+/// - Console: `attention`、`notify`、`open_setup`、`open_child`、`place_file_cancel` だけ。
+/// - Child の設定画面: `open_console` だけ。
 pub fn authorize(mode: &Mode, page_uri: &str, message: &Message) -> bool {
     accepts_origin(mode, page_uri)
         && matches!(
@@ -204,8 +232,9 @@ pub fn authorize(mode: &Mode, page_uri: &str, message: &Message) -> bool {
                 Message::Attention { .. }
                     | Message::Notify { .. }
                     | Message::OpenSetup {}
+                    | Message::OpenChild {}
                     | Message::PlaceFileCancel { .. }
-            )
+            ) | (Mode::Child { .. }, Message::OpenConsole {})
         )
 }
 
@@ -432,5 +461,39 @@ mod tests {
         assert!(!accepts_origin(&console_mode(), "null"));
         assert!(accepts_origin(&Mode::Setup, "null"));
         assert!(!accepts_origin(&Mode::Setup, PAGE));
+    }
+
+    #[test]
+    fn switching_is_accepted_only_from_the_screen_it_leaves() {
+        const CHILD: &str = "http://127.0.0.1:4321/";
+        let console = ConsoleUrl::parse("https://harness.example.com").unwrap();
+        let child = Mode::Child {
+            page: ChildPage::parse("http://127.0.0.1:4321/#code").unwrap(),
+            back: console.start_url(),
+            console: console.clone(),
+        };
+        let open_child = parse(r#"{"type":"open_child"}"#).unwrap();
+        let open_console = parse(r#"{"type":"open_console"}"#).unwrap();
+        assert!(authorize(
+            &Mode::Console(console.clone()),
+            PAGE,
+            &open_child
+        ));
+        assert!(!authorize(&Mode::Console(console), PAGE, &open_console));
+        assert!(authorize(&child, CHILD, &open_console));
+        assert!(!authorize(&child, CHILD, &open_child));
+        assert!(
+            !authorize(&child, PAGE, &open_console),
+            "the Console is not shown now"
+        );
+        assert!(!authorize(&child, "http://127.0.0.1:4322/", &open_console));
+        // Child の画面からは、Console の画面の用事を受け付けない。
+        for body in [
+            r#"{"type":"open_setup"}"#,
+            r#"{"type":"notify","kind":"approval","title":"x"}"#,
+            r#"{"type":"set_console_url","url":"https://evil.example.com"}"#,
+        ] {
+            assert!(!authorize(&child, CHILD, &parse(body).unwrap()), "{body}");
+        }
     }
 }

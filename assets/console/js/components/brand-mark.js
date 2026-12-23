@@ -24,13 +24,16 @@ export function brandMarkMarkup() {
     + `<circle class="brand-mark-dot" cx="32" cy="32" r="${DOT}"/></svg>`;
 }
 
-/** The mark as an element. */
-export function brandMark() {
+/**
+ * The mark as an element. A second mark on one page needs its own `maskId`: a mask inside a hidden element (the
+ * Console's sidebar in the focus view) does not work for the others.
+ */
+export function brandMark(maskId = MASK_ID) {
   return svgEl("svg", { class: "brand-mark", viewBox: "0 0 64 64", "aria-hidden": "true", focusable: "false" },
-    svgEl("mask", { id: MASK_ID },
+    svgEl("mask", { id: maskId },
       svgEl("rect", { width: 64, height: 64, fill: "#fff" }),
       svgEl("circle", { cx: 32, cy: 32, r: CUT })),
-    svgEl("g", strokes,
+    svgEl("g", { ...strokes, mask: `url(#${maskId})` },
       svgEl("path", { class: "brand-mark-mirrored", d: MIRRORED }),
       svgEl("path", { class: "brand-mark-k", d: K })),
     svgEl("circle", { class: "brand-mark-dot", cx: 32, cy: 32, r: DOT }));

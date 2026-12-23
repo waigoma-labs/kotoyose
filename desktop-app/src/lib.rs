@@ -4,6 +4,7 @@
 
 pub mod attention;
 pub mod badge;
+pub mod child;
 pub mod config;
 pub mod console_url;
 pub mod inbox;

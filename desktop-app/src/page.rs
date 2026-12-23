@@ -72,9 +72,9 @@ const INIT: &str = include_str!("init.js");
 /// 全ページに注入するスクリプト。Console が「アプリの窓の中か」と「トーストを任せてよいか」を知るための目印。
 /// `toast` が false の間、Console はこれまでどおりページの `Notification` を使う。
 /// 途中で出せなくなったら、exe が [`toast_off_script`] で下ろす。
-pub fn init_script(version: &str, toast: bool) -> String {
+pub fn init_script(version: &str, toast: bool, child: bool) -> String {
     let version = serde_json::to_string(version).expect("string serializes");
-    format!("{}({version},{toast});{SETUP_KEY}", INIT.trim_end())
+    format!("{}({version},{toast},{child});{SETUP_KEY}", INIT.trim_end())
 }
 
 /// `window.kotoyoseDesktop.toast` を false にする (Console はページの `Notification` に戻る)。
@@ -88,6 +88,14 @@ pub fn toast_off_script(failed: Option<&Notification>) -> String {
         .replace('\u{2028}', "\\u2028")
         .replace('\u{2029}', "\\u2029");
     format!("window.__kotoyoseToastOff&&window.__kotoyoseToastOff({failed});")
+}
+
+/// Child の設定画面を開けなかったことを Console に伝える。理由は JSON 文字列として埋め込む。
+pub fn child_failed_script(reason: &str) -> String {
+    let reason = serde_json::to_string(reason).expect("string serializes");
+    format!(
+        "window.dispatchEvent(new CustomEvent(\"kotoyose:child-failed\",{{detail:{{reason:{reason}}}}}));"
+    )
 }
 
 /// 開いているページが `target` と同じ Console の画面なら、読み込み直さずに場所だけを替えるスクリプト。
@@ -185,11 +193,11 @@ mod tests {
 
     #[test]
     fn init_script_marks_the_window_and_the_toast_capability() {
-        let script = init_script("2.6.0", false);
+        let script = init_script("2.6.0", false, true);
         assert!(script.contains("\"kotoyoseDesktop\""));
         assert!(script.contains("\"__kotoyoseToastOff\""));
-        assert!(script.contains("})(\"2.6.0\",false);window.addEventListener('keydown'"));
-        assert!(init_script("2.6.0", true).contains("})(\"2.6.0\",true);"));
+        assert!(script.contains("})(\"2.6.0\",false,true);window.addEventListener('keydown'"));
+        assert!(init_script("2.6.0", true, false).contains("})(\"2.6.0\",true,false);"));
         // `files` は、受け口を登録できた窓にだけ足す目印を読む。
         assert!(script.contains("get files() { return window.__kotoyoseDesktopFiles === true; }"));
         assert!(crate::place::FILES_MARK_SCRIPT.contains("\"__kotoyoseDesktopFiles\""));
@@ -249,12 +257,20 @@ mod tests {
 
     #[test]
     fn init_script_posts_open_setup_on_ctrl_shift_comma() {
-        let script = init_script("2.6.0", false);
+        let script = init_script("2.6.0", false, true);
         assert!(script.contains("e.ctrlKey&&e.shiftKey"));
         assert!(script.contains("e.code==='Comma'"));
         // ipc が受け付ける本文と同じ。
         assert!(script.contains(r#"{"type":"open_setup"}"#));
         assert!(crate::ipc::parse(r#"{"type":"open_setup"}"#).is_ok());
+    }
+
+    #[test]
+    fn a_child_failure_is_handed_to_the_page_as_data() {
+        assert_eq!(
+            child_failed_script("no\"pe"),
+            "window.dispatchEvent(new CustomEvent(\"kotoyose:child-failed\",{detail:{reason:\"no\\\"pe\"}}));"
+        );
     }
 
     #[test]

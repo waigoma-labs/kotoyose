@@ -98,6 +98,31 @@ a:hover { color: #6fd3c3; }
 .brand-mark-mirrored { stroke: var(--brand-mirrored); }
 .brand-mark-dot { fill: var(--brand-dot); }
 
+/* The desktop app's switch between the Console and the Child (components/desktop-switch.js): an icon, never text. */
+.desktop-switch {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-2);
+  cursor: pointer;
+}
+.brand > .desktop-switch { margin-inline: -6px; }
+.desktop-switch:hover { background: var(--raised); color: var(--text); }
+.desktop-switch-arrows { position: absolute; right: 0; bottom: 0; width: 13px; height: 13px; border-radius: 50%; background: var(--card); }
+.desktop-switch.is-busy { cursor: progress; }
+.desktop-switch.is-busy .brand-mark { animation: desktop-switch-wait 1s ease-in-out infinite alternate; }
+.desktop-switch.is-failed .desktop-switch-arrows { color: var(--negative); }
+@keyframes desktop-switch-wait { to { opacity: .35; } }
+@media (prefers-reduced-motion: reduce) { .desktop-switch.is-busy .brand-mark { animation: none; opacity: .5; } }
+
 .nav-section { display: flex; flex-direction: column; gap: 6px; }
 /* 見出しは上の群から離し、自分の項目に近づける (上 20 > 下 6)。 */
 .nav-section-label { padding: 0 12px; margin-top: 20px; font-size: 12px; color: var(--text-3); }

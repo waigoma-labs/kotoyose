@@ -20,6 +20,8 @@ name = "kotoyose-desktop-launcher"
 path = "src/launcher_main.rs"
 
 [dependencies]
+# 動いている Child への問い合わせの HMAC。
+ring.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 # Child の受け取り場に置くファイルの sha256 を、複写しながら計算する。

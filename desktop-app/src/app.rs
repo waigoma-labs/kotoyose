@@ -27,6 +27,7 @@ use wry::{NewWindowResponse, WebContext, WebView, WebViewBuilder, WebViewExtWind
 use crate::{
     attention::{Attention, Overlay},
     autostart,
+    child::{self, ChildPage, OpenError},
     config::{self, Config, Persistence, Rect, WindowMemory, WindowState},
     console_url::ConsoleUrl,
     inbox,
@@ -51,6 +52,8 @@ enum UserEvent {
     LoadFailed(i32),
     /// ページを読み込み終えた。
     Loaded,
+    /// Child の設定画面の URL を受け取った、または受け取れなかった。
+    Child(Result<String, OpenError>),
     Toast(ToastEvent),
     /// ファイルの複写の進みと結果。
     Place(Report),
@@ -136,6 +139,11 @@ fn start(
         local_log::record(home, &format!("cannot set the relaunch command: {error}"));
     }
 
+    // Child は任意のインストール先ごと同じ `bin` に入る。無ければ、切り替えのアイコンを出さない。
+    let background = std::env::current_exe()
+        .ok()
+        .and_then(|exe| child::background_for(&exe));
+
     // 作れなければ、ページの `Notification` に任せる (`toast` は false のまま)。
     let events: Events = {
         let proxy = proxy.clone();
@@ -163,6 +171,7 @@ fn start(
         .with_initialization_script(page::init_script(
             env!("CARGO_PKG_VERSION"),
             notifier.available(),
+            background.is_some(),
         ))
         // 遷移ハンドラは利用者の操作がなくても呼ばれうるので、窓の中の判断だけをする (ブラウザは開かない)。
         .with_navigation_handler({
@@ -201,8 +210,11 @@ fn start(
 
     // 受け口は、最初のページを読み込む前に足す (ページの `kotoyoseDesktop.files` が読み込みと競わないように)。
     let jobs = Jobs::default();
-    let report = move |report| {
-        let _ = proxy.send_event(UserEvent::Place(report));
+    let report = {
+        let proxy = proxy.clone();
+        move |report| {
+            let _ = proxy.send_event(UserEvent::Place(report));
+        }
     };
     let files_root = inbox::root(|key| std::env::var(key).ok());
     if let Err(error) =
@@ -212,6 +224,7 @@ fn start(
     }
     match &*mode.borrow() {
         Mode::Console(console) => webview.load_url(&console.start_url())?,
+        Mode::Child { .. } => unreachable!("the window never starts on the Child"),
         Mode::Setup => webview.load_html(&page::setup_html(
             None,
             None,
@@ -223,6 +236,8 @@ fn start(
     let mut attention = Attention::default();
     // 途中でトーストを出せなくなった。読み込み直したページにも、下ろしたことを伝える。
     let mut toast_broken = false;
+    // Child への問い合わせの最中。返事の前にもう一度押されても、2 つ目は始めない。
+    let mut asking_child = false;
     let mut notice_id = 0u64;
     let mut memory = WindowMemory::new(saved);
     event_loop.run(move |event, _, control_flow| {
@@ -264,6 +279,19 @@ fn start(
                     let choice = sign_in_choice(launcher.as_deref());
                     show_setup(&mode, &webview, current.as_deref(), None, choice);
                 }
+                Message::OpenChild {} => {
+                    if !asking_child {
+                        asking_child = true;
+                        // Child の起動を待つことがあるので、窓のスレッドの外で行う。
+                        let (home, background, proxy) =
+                            (home.clone(), background.clone(), proxy.clone());
+                        std::thread::spawn(move || {
+                            let opened = child::open(&home, || child::start(background.as_deref()));
+                            let _ = proxy.send_event(UserEvent::Child(opened));
+                        });
+                    }
+                }
+                Message::OpenConsole {} => return_to_console(&mode, &webview),
                 Message::PlaceFileCancel { id } => {
                     // 札を外したときのほか、応答が届かずページが待つのをやめたときも来る。
                     local_log::record(&home, "direct file transfer stopped by the page");
@@ -300,11 +328,29 @@ fn start(
                     }
                 },
             },
+            Event::UserEvent(UserEvent::Child(opened)) => {
+                asking_child = false;
+                match opened {
+                    Ok(url) => show_child(&mode, &webview, &url),
+                    Err(error) => {
+                        local_log::record(&home, &format!("cannot open the Child: {error}"));
+                        let script = page::child_failed_script(&error.to_string());
+                        let _ = webview.evaluate_script(&script);
+                    }
+                }
+            }
+            // Child の設定画面を読み込めなければ (直後に終了したなど)、Console へ戻す。
+            Event::UserEvent(UserEvent::LoadFailed(status))
+                if matches!(&*mode.borrow(), Mode::Child { .. }) =>
+            {
+                local_log::record(&home, &format!("child page failed: status={status}"));
+                return_to_console(&mode, &webview);
+            }
             Event::UserEvent(UserEvent::LoadFailed(status)) => {
                 // 入力画面の読み込みの失敗は扱わない。Console のときだけ、理由を添えて入力画面へ戻す。
                 let origin = match &*mode.borrow() {
                     Mode::Console(console) => Some(console.origin()),
-                    Mode::Setup => None,
+                    Mode::Setup | Mode::Child { .. } => None,
                 };
                 if let Some(origin) = origin {
                     local_log::record(&home, &format!("load failed: {origin} status={status}"));
@@ -352,7 +398,7 @@ fn start(
             Event::UserEvent(UserEvent::Toast(ToastEvent::Activated { conversation_key })) => {
                 bring_to_front(&window);
                 if let Some(key) = conversation_key {
-                    open_conversation(&mode.borrow(), &webview, &key);
+                    open_conversation(&mode, &webview, &key);
                 }
             }
             Event::WindowEvent { event, .. } => match event {
@@ -382,10 +428,37 @@ fn start(
 
 /// いま設定されている Console の origin (入力欄の初期値)。
 fn current_origin(mode: &Mode, config: &Config) -> Option<String> {
-    match mode {
-        Mode::Console(console) => Some(console.origin()),
-        Mode::Setup => config.console_url.clone(),
-    }
+    mode.console()
+        .map(ConsoleUrl::origin)
+        .or_else(|| config.console_url.clone())
+}
+
+/// Child の設定画面へ切り替える。待つ間に Console を離れていたら (入力画面など) 何もしない。
+fn show_child(mode: &Rc<RefCell<Mode>>, webview: &WebView, url: &str) {
+    let (Mode::Console(console), Some(page)) = (mode.borrow().clone(), ChildPage::parse(url))
+    else {
+        return;
+    };
+    let back = webview
+        .url()
+        .ok()
+        .filter(|current| console.is_console_page(current))
+        .unwrap_or_else(|| console.start_url());
+    *mode.borrow_mut() = Mode::Child {
+        page,
+        console,
+        back,
+    };
+    let _ = webview.load_url(url);
+}
+
+/// Child の設定画面から、離れたときの Console の画面へ戻る。
+fn return_to_console(mode: &Rc<RefCell<Mode>>, webview: &WebView) {
+    let Mode::Child { console, back, .. } = mode.borrow().clone() else {
+        return;
+    };
+    *mode.borrow_mut() = Mode::Console(console);
+    let _ = webview.load_url(&back);
 }
 
 /// 入力画面へ切り替える。先にモードを替えるので、内蔵の HTML への遷移が許される。
@@ -413,13 +486,15 @@ fn bring_to_front(window: &Window) {
 }
 
 /// トーストが指した会話を開く。開く先は Console の `/admin` の中だけで、入力画面の間は何もしない。
-fn open_conversation(mode: &Mode, webview: &WebView, key: &str) {
-    let Mode::Console(console) = mode else {
+fn open_conversation(mode: &Rc<RefCell<Mode>>, webview: &WebView, key: &str) {
+    let Some(console) = mode.borrow().console().cloned() else {
         return;
     };
     let Some(target) = console.conversation_url(key) else {
         return;
     };
+    // Child の設定画面を出していても、会話へ移る。
+    *mode.borrow_mut() = Mode::Console(console);
     let current = webview.url().unwrap_or_default();
     let _ = match page::open_in_place_script(&current, &target) {
         Some(script) => webview.evaluate_script(&script),
