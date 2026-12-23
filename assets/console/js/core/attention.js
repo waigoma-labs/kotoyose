@@ -1,6 +1,7 @@
 // Reads the Host's count of what needs the owner (`GET /admin/chat/attention`: approvals, questions, unread replies)
-// and passes it to the desktop app. The page does the reading, so the sign-in cookie stays inside the WebView and the
-// app holds no secret. The counts are the Host's own and are passed on unchanged; the page never adds them up.
+// for the marks in the conversation list and, inside the desktop app, for the app's badge. The page does the reading, so
+// the sign-in cookie stays inside the WebView and the app holds no secret. The counts are the Host's own and are passed
+// on unchanged; the page never adds them up.
 
 import { attentionMessage, normalizeCounts } from "./desktop-bridge.js";
 
@@ -43,11 +44,12 @@ export function countNewItems(known, items, skip = new Set()) {
 }
 
 /**
- * Polls the Host and reports to the app.
+ * Polls the Host and reports to the page and the app.
  *
  * @param {object} deps
  * @param {() => Promise<any>} deps.fetchAttention reads `/admin/chat/attention`
  * @param {(message: object) => void} deps.post sends a message to the app
+ * @param {(view: object | null) => void} [deps.onView] gets each good answer, and null once the session has ended
  * @param {() => boolean} deps.isForeground whether the window is in view (shorter poll interval)
  * @param {() => string | null} deps.visibleConversation the conversation that is open and in view, else null
  * @param {(conversationKey: string, interactionId: number, options?: { force?: boolean }) => Promise<any>} deps.markSeen
@@ -59,6 +61,7 @@ export function countNewItems(known, items, skip = new Set()) {
 export function createAttentionWatcher({
   fetchAttention,
   post,
+  onView = () => {},
   isForeground,
   visibleConversation,
   markSeen,
@@ -127,6 +130,7 @@ export function createAttentionWatcher({
     const viewed = settleViewed(items);
     const fresh = countNewItems(known, items, viewed);
     known = new Set(items.map(itemKey).filter(Boolean));
+    onView(view);
     post(attentionMessage(counts, fresh));
   }
 
@@ -136,6 +140,7 @@ export function createAttentionWatcher({
     stopAll();
     known = null;
     lastItems = [];
+    onView(null);
     post(attentionMessage(ZERO_COUNTS, 0));
   }
 

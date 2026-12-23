@@ -5,8 +5,8 @@
 // never needs sending twice. This tracker remembers what the Host has accepted and does not send it again, and
 // does not send an id the Host rounded down again until a larger one comes (or the caller knows the turn is finished).
 // It is an addition to the per-tab `sessionStorage` marks in notifications.js, not a replacement: those answer
-// "was this turn read in this tab" at once and offline, and drive the sidebar's unread dots, which the Host's
-// per-conversation position cannot (it keeps no per-turn state and a finished turn is only listed for 60 seconds).
+// "was this turn read in this tab" at once and offline, and mark the turns this tab followed. Replies it did not
+// see finish are marked unread from the Host's answer (pages/chat/conversation-marks.js).
 
 import { api } from "./api.js";
 
