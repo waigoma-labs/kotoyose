@@ -121,9 +121,11 @@ test("poll_starts_after_the_first_reply_only", async (t) => {
     assert.ok(main.textContent.includes("Reply 1"));
     assert.equal(held.length, 1, "one poll timer after the first reply");
     const listBefore = listCalls;
+    // The turn's end read the detail once by itself (host-sync.js); the poll adds one.
+    const readsBefore = details.length;
     await held[0]();
     await flush();
-    assert.equal(details.length, 1);
+    assert.equal(details.length, readsBefore + 1);
     assert.equal(titleText(), "Generated");
     assert.equal(listCalls, listBefore + 1, "the list is reloaded once when the title arrives");
     await submit("Second prompt");

@@ -1,6 +1,7 @@
 //! `/v1/mcp` が公開するツール。委譲の 5 つと承認への答えの 2 つ (承認を省く)、バックグラウンドのコマンドの 3 つ
-//! (承認を省かない)。
+//! (承認を省かない)、この会話を変える道具 (承認を省く。中身は `conversation.rs`)。
 //! スキーマと説明は表で持ち、入力は型付きで読む。
+use super::conversation;
 use crate::{
     commands::tool as commands,
     delegation::{AgentCall, Caller, ToolError, Workspace},
@@ -23,11 +24,13 @@ enum Tool {
     StartCommand,
     CommandStatus,
     CancelCommand,
+    RenameConversation,
+    SetWorkingFolder,
 }
 
 impl Tool {
-    /// `tools/list` に並べる順。先頭の 7 つが `DELEGATION_TOOLS`、残りが `BACKGROUND_TOOLS`。
-    const ALL: [Self; 10] = [
+    /// `tools/list` に並べる順。`DELEGATION_TOOLS`、`BACKGROUND_TOOLS`、`CONVERSATION_TOOLS` の順。
+    const ALL: [Self; 12] = [
         Self::ListAgents,
         Self::AskAgent,
         Self::StartAgent,
@@ -38,6 +41,8 @@ impl Tool {
         Self::StartCommand,
         Self::CommandStatus,
         Self::CancelCommand,
+        Self::RenameConversation,
+        Self::SetWorkingFolder,
     ];
 
     fn name(self) -> &'static str {
@@ -52,6 +57,8 @@ impl Tool {
             Self::StartCommand => "start_command",
             Self::CommandStatus => "command_status",
             Self::CancelCommand => "cancel_command",
+            Self::RenameConversation => "rename_conversation",
+            Self::SetWorkingFolder => "set_working_folder",
         }
     }
 
@@ -84,6 +91,12 @@ impl Tool {
             }
             Self::CancelCommand => {
                 "Stop a command started with start_command (its whole process group) and return its final state."
+            }
+            Self::RenameConversation => {
+                "Rename this conversation. Use it when the user asks, or when the current name clearly does not match what the conversation is about. Do not change a name the user gave it themselves unless asked (previous_title in the result is the name set by hand that was replaced)."
+            }
+            Self::SetWorkingFolder => {
+                "Change the working folder of this conversation, for example to continue the work in a git worktree. It takes effect from your next turn: this turn, including the default folder of start_command, stays in the current folder. It moves the conversation away from the folder the user chose, so tell the user when you change it. It is refused if the folder is outside the allowed roots or the user picked another folder during this turn."
             }
         }
     }
@@ -139,6 +152,16 @@ impl Tool {
                 "properties": {"command_id": {"type": "string", "description": "The command_id returned by start_command."}},
                 "required": ["command_id"],
             }),
+            Self::RenameConversation => json!({
+                "type": "object",
+                "properties": {"title": {"type": "string", "description": "The new name (at most 80 characters)."}},
+                "required": ["title"],
+            }),
+            Self::SetWorkingFolder => json!({
+                "type": "object",
+                "properties": {"path": {"type": "string", "description": "An existing folder inside the allowed roots: absolute, or relative to the current working folder."}},
+                "required": ["path"],
+            }),
         }
     }
 
@@ -153,6 +176,11 @@ impl Tool {
             self,
             Self::StartCommand | Self::CommandStatus | Self::CancelCommand
         )
+    }
+
+    /// この会話を変える道具か (`CONVERSATION_TOOLS`)。
+    fn is_conversation(self) -> bool {
+        matches!(self, Self::RenameConversation | Self::SetWorkingFolder)
     }
 
     fn from_name(name: &str) -> Option<Self> {
@@ -199,7 +227,15 @@ pub(super) async fn definitions(state: &crate::state::AppState, caller: &Caller)
     Tool::ALL
         .into_iter()
         .filter(|tool| match (caller, tool) {
-            (Caller::ApiKey { .. }, tool) => !tool.is_command() && !tool.is_approval(),
+            (Caller::ApiKey { .. }, tool) => {
+                !tool.is_command() && !tool.is_approval() && !tool.is_conversation()
+            }
+            (Caller::Grant(_), Tool::SetWorkingFolder) => {
+                conversation::folder_access(caller).is_ok()
+            }
+            (Caller::Grant(_), tool) if tool.is_conversation() => {
+                conversation::admin_grant(caller).is_ok()
+            }
             (Caller::Grant(_), tool) if tool.is_approval() => approvals_on,
             (Caller::Grant(grant), Tool::StartCommand) => {
                 crate::commands::tool::can_start(state, grant)
@@ -262,6 +298,18 @@ struct CommandStatusArgs {
 #[derive(Deserialize)]
 struct CommandIdArgs {
     command_id: String,
+}
+
+#[derive(Deserialize)]
+struct RenameArgs {
+    #[serde(default)]
+    title: String,
+}
+
+#[derive(Deserialize)]
+struct FolderArgs {
+    #[serde(default)]
+    path: String,
 }
 
 #[derive(Deserialize)]
@@ -416,6 +464,14 @@ impl ToolCall {
                 let args = arguments::<CommandIdArgs>(self.arguments)?;
                 commands::cancel(state, caller, args.command_id).await
             }
+            Tool::RenameConversation => {
+                let args = arguments::<RenameArgs>(self.arguments)?;
+                conversation::rename(state, caller, &args.title).await
+            }
+            Tool::SetWorkingFolder => {
+                let args = arguments::<FolderArgs>(self.arguments)?;
+                conversation::set_folder(state, caller, &args.path).await
+            }
         }
     }
 }
@@ -437,7 +493,7 @@ mod tests {
                 origin: crate::routes::chat_turn::TurnOrigin::Direct,
             })
             .unwrap();
-        // コマンドを動かせる grant には、10 個すべてを並べる。
+        // コマンドを動かせる grant には、すべてを並べる。
         assert!(grant.allow_commands(crate::commands::CommandAccess {
             cwd: Some("/tmp".into()),
             place: crate::commands::Place::Local,
@@ -449,6 +505,11 @@ mod tests {
             gated: true,
             secrets: Vec::new(),
             approvals: None,
+            folder: Some(crate::commands::FolderAccess {
+                alias: Default::default(),
+                requested: None,
+                expected: Default::default(),
+            }),
         }));
         let state_with = |config: kotoyose_domain::ConfigV2| {
             crate::state::AppState::new(
@@ -555,14 +616,20 @@ mod tests {
 #[cfg(test)]
 mod approval_free {
     use super::Tool;
-    use kotoyose_domain::delegation::{BACKGROUND_TOOLS, DELEGATION_TOOLS, background_tool_kind};
+    use kotoyose_domain::delegation::{
+        BACKGROUND_TOOLS, CONVERSATION_TOOLS, DELEGATION_TOOLS, background_tool_kind,
+    };
 
-    /// 承認を省く一覧は、委譲の 5 つと承認への答えの 2 つだけ。コマンドの道具は別の一覧で、省く一覧には入らない。
+    /// 委譲の承認を省く一覧は、委譲の 5 つと承認への答えの 2 つだけ。コマンドの道具は別の一覧で、省く一覧には
+    /// 入らない。会話を変える道具は `CONVERSATION_TOOLS` (こちらも承認を省く)。
     #[test]
     fn published_tools_are_the_approval_free_seven_plus_the_background_three() {
         let names: Vec<&str> = Tool::ALL.iter().map(|tool| tool.name()).collect();
         assert_eq!(names[..DELEGATION_TOOLS.len()], DELEGATION_TOOLS);
-        assert_eq!(names[DELEGATION_TOOLS.len()..], BACKGROUND_TOOLS);
+        assert_eq!(
+            names[DELEGATION_TOOLS.len()..],
+            [&BACKGROUND_TOOLS[..], &CONVERSATION_TOOLS[..]].concat()
+        );
         assert_eq!(DELEGATION_TOOLS.len(), 7);
         assert_eq!(
             DELEGATION_TOOLS[5..],

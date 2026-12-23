@@ -314,6 +314,8 @@ function createTurnView(chat, conversationKey, record) {
           chat.sessionEvents?.pushTurn(completedTurn);
         }
         if (this.wasLive) void chat.loadSessions();
+        // The turn's tools may have renamed the conversation or moved its working folder.
+        if (this.wasLive) void chat.syncFromHost?.();
         // The Host names a conversation after its first reply; that name is read back from the detail.
         if (this.wasLive && isFirstTitleTurn(chat.turns, titleTurnOfRecord(nextRecord), chat.sessionCustomTitle, { olderNotLoaded: chat.history?.hasOlder() })) {
           chat.titlePoll?.start();

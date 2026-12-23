@@ -182,6 +182,7 @@ impl Harness {
                 Arc::new(ApprovalRegistry::default()),
                 "admin",
             ))),
+            folder: None,
         }
     }
 

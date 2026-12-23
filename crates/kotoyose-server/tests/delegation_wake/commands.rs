@@ -38,6 +38,7 @@ fn commands_grant(h: &Harness, key: &str, parent: &Arc<LiveTurn>) -> Arc<Grant> 
         gated: true,
         secrets: Vec::new(),
         approvals: None,
+        folder: None,
     }));
     grant
 }

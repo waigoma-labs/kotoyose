@@ -337,6 +337,20 @@ async fn admit_locked(
         }
     });
     let notices = taken.as_ref().map_or(&[][..], |taken| taken.notices());
+    // agent が作業フォルダを変えた後は、画面や前の turn の古い cwd で戻さない。
+    if is_parent && execution.policy.is_none() {
+        let server_built = is_wake || matches!(execution.origin, TurnOrigin::Queued { .. });
+        state
+            .folder_moves
+            .refresh(
+                &state.sessions,
+                &conversation,
+                &mut execution.body.cwd,
+                server_built,
+            )
+            .await
+            .map_err(AppError::from)?;
+    }
     if is_wake && notices.is_empty() {
         return Err(StartFailure::NothingToDeliver);
     }
