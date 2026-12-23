@@ -7,6 +7,7 @@ import {
   isThinkingEvent,
   mergeToolEntry,
   normalizeToolEvent,
+  patchToolRow,
   resolveToolKind,
 } from "./tool-row.js";
 
@@ -286,4 +287,37 @@ test("execute_row_shows_cwd_and_joined_array_command", () => {
   } }, { isOpen: true });
   assert.match(row.textContent, /\/work here/);
   assert.ok(row.textContent.includes("$ printf '' 'can'\\''t' '$HOME'"));
+});
+
+test("a finished read of an image file shows the image in its row, and nothing else does", () => {
+  installFakeDom();
+  const asked = [];
+  const renderImage = (path) => { asked.push(path); return document.createElement("img"); };
+  const images = (entry) => buildToolRow(entry, { renderImage }).all("img").length;
+  const read = (over = {}) => ({
+    id: "r", toolName: "Read", toolKind: "read", status: "completed", input: { file_path: "/srv/p/shot.png" }, output: {}, ...over,
+  });
+  assert.equal(images(read()), 1);
+  assert.deepEqual(asked, ["/srv/p/shot.png"]);
+  assert.equal(images(read({ input: { file_path: "C:\\shots\\a.JPG" } })), 1);
+  assert.equal(images(read({ status: "running", output: undefined })), 0, "not before the read ends");
+  assert.equal(images(read({ status: "failed" })), 0);
+  assert.equal(images(read({ input: { file_path: "/srv/p/a.rs" } })), 0);
+  assert.equal(images(read({ input: { file_path: "shot.png" } })), 0, "a relative path has no known folder");
+  assert.equal(images(read({ toolName: "Edit", toolKind: "edit" })), 0);
+  assert.equal(buildToolRow(read()).all("img").length, 0, "no place to read files from");
+});
+
+test("the image appears when the running read completes, and later updates keep its node", () => {
+  installFakeDom();
+  const renderImage = () => document.createElement("img");
+  const running = { id: "r", toolName: "Read", toolKind: "read", status: "running", input: { file_path: "/srv/p/shot.png" } };
+  const done = { ...running, status: "completed" };
+  const row = buildToolRow(running, { renderImage });
+  assert.equal(row.all("img").length, 0);
+  patchToolRow(row, running, done, { renderImage });
+  const [image] = row.all("img");
+  assert.ok(image);
+  patchToolRow(row, done, { ...done, summary: "x" }, { renderImage });
+  assert.ok(row.all("img")[0] === image);
 });

@@ -5,6 +5,7 @@ import { dot, statusChip, statusTone } from "../../components/badge.js";
 import { renderDiff } from "../../components/diff-view.js";
 import { notice } from "../../components/states.js";
 import { el, preservingFocus } from "../../core/dom.js";
+import { isImageName } from "./file-panel-model.js";
 import {
   extractToolHeaderDetail,
   formatToolStatus,
@@ -192,9 +193,28 @@ function buildSummaryChildren(entry) {
   ].filter(Boolean);
 }
 
-function buildBodyNode(entry, renderDiffFn) {
+/** An absolute path on the Host or a Child (`/a`, `C:\\a`, `\\\\server\\a`). */
+const ABSOLUTE_PATH = /^(\/|[A-Za-z]:[\\/]|\\\\)/;
+
+/** The image file a finished read opened, or null. The result itself carries no image, so the file is read again. */
+export function readImagePath(entry) {
+  if (resolveToolKind(entry) !== "read" || isEntryActive(entry) || isEntryFailed(entry)) return null;
+  const path = entry.input?.file_path ?? entry.input?.path;
+  return typeof path === "string" && ABSOLUTE_PATH.test(path) && isImageName(path) ? path : null;
+}
+
+function renderImageSection(entry, renderImage) {
+  const path = renderImage ? readImagePath(entry) : null;
+  if (!path) return null;
+  return el("div", { class: "chat-tool-section" },
+    el("div", { class: "chat-tool-label small muted" }, "Image (the file as it is now)"),
+    renderImage(path));
+}
+
+function buildBodyNode(entry, renderDiffFn, renderImage = null) {
   const sections = [
     renderInputSection(entry, renderDiffFn),
+    renderImageSection(entry, renderImage),
     renderOutputSection(entry.output, renderDiffFn),
   ].filter(Boolean);
   return sections.length ? el("div", { class: "chat-tool-body" }, sections) : null;
@@ -239,9 +259,9 @@ export function renderToolDetail(entry, { computeDiff = null } = {}) {
  * Build one timeline row `<li class="chat-activity-item">` from a merged tool entry.
  * Shared between live streaming (`stream.js`) and historical turn rendering (`timeline.js`).
  */
-export function buildToolRow(entry, { isOpen = false, onToggle = null, computeDiff = null } = {}) {
+export function buildToolRow(entry, { isOpen = false, onToggle = null, computeDiff = null, renderImage = null } = {}) {
   const renderDiffFn = makeRenderDiff({ computeDiff });
-  const bodyNode = buildBodyNode(entry, renderDiffFn);
+  const bodyNode = buildBodyNode(entry, renderDiffFn, renderImage);
   return el("li", { class: entry.kind === "subagent_progress" ? "chat-activity-item chat-delegate-item" : "chat-activity-item" },
     buildRowInner(entry, { isOpen, onToggle, bodyNode }));
 }
@@ -250,12 +270,13 @@ export function buildToolRow(entry, { isOpen = false, onToggle = null, computeDi
  * Incrementally patch an existing `<li class="chat-activity-item">` without tearing down
  * sibling rows or recomputing unchanged diff bodies.
  */
-export function patchToolRow(li, prevEntry, nextEntry, { isOpen = false, onToggle = null, computeDiff = null } = {}) {
+export function patchToolRow(li, prevEntry, nextEntry, { isOpen = false, onToggle = null, computeDiff = null, renderImage = null } = {}) {
   const rowEl = li.children[0];
   const bodyChanged = !prevEntry
     || prevEntry.input !== nextEntry.input
     || prevEntry.output !== nextEntry.output
-    || resolveToolKind(prevEntry) !== resolveToolKind(nextEntry);
+    || resolveToolKind(prevEntry) !== resolveToolKind(nextEntry)
+    || readImagePath(prevEntry) !== readImagePath(nextEntry);
 
   const isError = isEntryFailed(nextEntry);
   const summaryChildren = buildSummaryChildren(nextEntry);
@@ -272,7 +293,7 @@ export function patchToolRow(li, prevEntry, nextEntry, { isOpen = false, onToggl
   }
 
   const renderDiffFn = makeRenderDiff({ computeDiff });
-  const nextBodyNode = buildBodyNode(nextEntry, renderDiffFn);
+  const nextBodyNode = buildBodyNode(nextEntry, renderDiffFn, renderImage);
 
   if (isDetails && nextBodyNode) {
     rowEl.className = `chat-tool-row${isError ? " is-error" : ""}`;

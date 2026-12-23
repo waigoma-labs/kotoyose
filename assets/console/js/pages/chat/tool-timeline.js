@@ -27,7 +27,7 @@ const THINKING_SUMMARY_LABEL = Object.freeze({
   idle: "Thinking",
 });
 
-export function buildToolTimeline({ computeDiff = null, onActivityToggle = null, summarize = formatActivitySummary } = {}) {
+export function buildToolTimeline({ computeDiff = null, renderImage = null, onActivityToggle = null, summarize = formatActivitySummary } = {}) {
   const items = new Map();
   const openIds = new Set();
   let pendingLazyEntries = null;
@@ -58,6 +58,7 @@ export function buildToolTimeline({ computeDiff = null, onActivityToggle = null,
         isOpen: false,
         onToggle: handleRowToggle,
         computeDiff,
+        renderImage,
       });
       items.set(key, { entry, node });
       list.append(node);
@@ -148,6 +149,7 @@ export function buildToolTimeline({ computeDiff = null, onActivityToggle = null,
         isOpen: openIds.has(key),
         onToggle: handleRowToggle,
         computeDiff,
+        renderImage,
       });
       existing.entry = nextEntry;
     } else {
@@ -155,6 +157,7 @@ export function buildToolTimeline({ computeDiff = null, onActivityToggle = null,
         isOpen: openIds.has(key),
         onToggle: handleRowToggle,
         computeDiff,
+        renderImage,
       });
       items.set(key, { entry: nextEntry, node });
       list.append(node);
@@ -241,6 +244,7 @@ export function buildToolTimeline({ computeDiff = null, onActivityToggle = null,
               isOpen: openIds.has(key),
               onToggle: handleRowToggle,
               computeDiff,
+              renderImage,
             });
             item.entry = next;
             changed = true;
@@ -277,6 +281,7 @@ export function buildToolTimeline({ computeDiff = null, onActivityToggle = null,
               isOpen: openIds.has(key),
               onToggle: handleRowToggle,
               computeDiff,
+              renderImage,
             });
             item.entry = next;
             changed = true;
@@ -340,6 +345,7 @@ export function buildToolTimeline({ computeDiff = null, onActivityToggle = null,
             isOpen: false,
             onToggle: handleRowToggle,
             computeDiff,
+            renderImage,
           });
           items.set(step.key, { entry, node });
           list.append(node);

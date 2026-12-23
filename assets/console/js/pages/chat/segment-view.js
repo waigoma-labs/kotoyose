@@ -30,8 +30,9 @@ function createThinkingView(segment, onToggle) {
   return { segment, node, summary, body, rendered: null, label: THINKING_LABEL.idle };
 }
 
-function createToolsView(segment, { computeDiff, onToggle }) {
-  const timeline = buildToolTimeline({ computeDiff, onActivityToggle: onToggle, summarize: formatToolGroupSummary });
+function createToolsView(segment, { computeDiff, onToggle, onFileLink, filePlace }) {
+  const files = onFileLink && filePlace ? createReplyFiles({ place: filePlace, onFileLink }) : null;
+  const timeline = buildToolTimeline({ computeDiff, renderImage: files?.standaloneImage ?? null, onActivityToggle: onToggle, summarize: formatToolGroupSummary });
   timeline.node.className = `${timeline.node.className} chat-segment chat-segment--tools`;
   return { segment, node: timeline.node, timeline, eventCount: 0, settled: false };
 }

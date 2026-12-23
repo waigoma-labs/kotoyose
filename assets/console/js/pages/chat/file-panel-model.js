@@ -65,6 +65,8 @@ export function fileName(path) {
 /** Names the image view is tried for; the server decides by the content. */
 const IMAGE_NAME = /\.(png|jpe?g|gif|webp)$/i;
 
+export const isImageName = (path) => IMAGE_NAME.test(String(path ?? ""));
+
 /** What the body shows: "empty" | "loading" | "error" | "binary" | "image" | "blank" (a file with no text) | "text". */
 export function viewKind(state) {
   if (state.status === FILE_STATUS.LOADED) {
