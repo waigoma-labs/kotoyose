@@ -1,5 +1,5 @@
 use super::common::*;
-use kotoyose_domain::AuthConfig;
+use kotoyose_domain::{AuthConfig, RateSource};
 use kotoyose_runtime::{
     AgentDriver, OpenAiDriver, RateLimitSink, RateLimitSnapshot, RuntimeError, TurnEvent,
 };
@@ -334,4 +334,109 @@ async fn send_chat_reports_status_reason_and_retry_after() {
         }
     );
     task.await.unwrap();
+}
+
+/// SSE を応答させ、`(推論, 本文, 最後の Usage の (時間, 分子, 出どころ))` を返す。
+async fn streamed(body: &str) -> (String, String, Option<(u64, Option<u64>, RateSource)>) {
+    let (url, task) = server(200, None, Box::leak(body.to_owned().into_boxed_str())).await;
+    let driver = OpenAiDriver::new(AuthConfig::LocalLlm { base_url: url });
+    let events = collect(driver.run_turn(request()).await.unwrap(), None).await;
+    success(&events, None);
+    task.await.unwrap();
+    let (mut thinking, mut text, mut timing) = (String::new(), String::new(), None);
+    for event in events {
+        match event {
+            TurnEvent::ThinkingDelta { text: delta } => thinking.push_str(&delta),
+            TurnEvent::TextDelta { text: delta, .. } => text.push_str(&delta),
+            TurnEvent::Usage {
+                generation_ms,
+                generation_tokens,
+                rate_source,
+                ..
+            } => {
+                timing = generation_ms
+                    .zip(rate_source)
+                    .map(|(ms, source)| (ms, generation_tokens, source));
+            }
+            _ => {}
+        }
+    }
+    (thinking, text, timing)
+}
+
+const DONE: &str = "data: [DONE]\n\n";
+const USAGE: &str =
+    "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":3,\"completion_tokens\":40}}\n\n";
+
+fn chunk(delta: serde_json::Value) -> String {
+    format!(
+        "data: {}\n\n",
+        serde_json::json!({"choices":[{"delta":delta}]})
+    )
+}
+
+#[tokio::test]
+async fn reasoning_is_streamed_apart_from_the_answer() {
+    let body = [
+        chunk(serde_json::json!({"reasoning_content":"think "})),
+        chunk(serde_json::json!({"reasoning":"more"})),
+        chunk(serde_json::json!({"reasoning":"!","reasoning_content":"!"})),
+        chunk(serde_json::json!({"content":"answer","reasoning_content":null})),
+        USAGE.into(),
+        DONE.into(),
+    ]
+    .concat();
+    let (thinking, text, timing) = streamed(&body).await;
+    assert_eq!(
+        (thinking.as_str(), text.as_str()),
+        ("think more!", "answer")
+    );
+    assert!(matches!(timing, Some((_, None, RateSource::Measured))));
+}
+
+#[tokio::test]
+async fn llama_cpp_timings_win_over_our_measurement() {
+    let timings =
+        "data: {\"choices\":[],\"timings\":{\"predicted_ms\":661.064,\"predicted_n\":35}}\n\n";
+    for order in [[USAGE, timings], [timings, USAGE]] {
+        let body = [
+            chunk(serde_json::json!({"content":"a"})),
+            order.concat(),
+            DONE.into(),
+        ]
+        .concat();
+        assert_eq!(
+            streamed(&body).await.2,
+            Some((661, Some(35), RateSource::Server))
+        );
+    }
+}
+
+/// 推論を流さないサーバーでは、区間が推論の時間を含まないので、速度を出さない。
+#[tokio::test]
+async fn hidden_reasoning_has_no_generation_time() {
+    let usage = "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":3,\"completion_tokens\":400,\"completion_tokens_details\":{\"reasoning_tokens\":390}}}\n\n";
+    let body = [
+        chunk(serde_json::json!({"content":"a"})),
+        usage.into(),
+        DONE.into(),
+    ]
+    .concat();
+    assert_eq!(streamed(&body).await.2, None);
+}
+
+/// vLLM は `--enable-per-request-metrics` のとき、最後の usage のまとまりに `metrics` を付ける。
+#[tokio::test]
+async fn vllm_generation_time_wins_over_our_measurement() {
+    let usage = "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":3,\"completion_tokens\":40},\"metrics\":{\"generation_time_ms\":1240.5,\"tokens_per_second\":103.2}}\n\n";
+    let body = [
+        chunk(serde_json::json!({"content":"a"})),
+        usage.into(),
+        DONE.into(),
+    ]
+    .concat();
+    assert_eq!(
+        streamed(&body).await.2,
+        Some((1241, None, RateSource::Server))
+    );
 }

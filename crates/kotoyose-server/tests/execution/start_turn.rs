@@ -45,6 +45,9 @@ impl AgentDriver for Mock {
                 cost_usd: None,
                 context_tokens: None,
                 context_window: None,
+                generation_ms: None,
+                generation_tokens: None,
+                rate_source: None,
             },
             TurnEvent::Done {
                 runtime_session_id: None,
@@ -361,6 +364,9 @@ fn outcome_keeps_every_usage_field() {
             cost_usd: Some(0.5),
             context_tokens: Some(100),
             context_window: Some(1000),
+            generation_ms: None,
+            generation_tokens: None,
+            rate_source: None,
         },
         TurnEvent::Done {
             runtime_session_id: None,
@@ -412,6 +418,7 @@ fn enqueue(state: &AppState, key: &str, id: &str) {
             conversation_id: "child".into(),
             status: kotoyose_server::delegation::TaskStatus::Completed,
             text: "child result".into(),
+            earlier_text_omitted: false,
             error: None,
             worktree: None,
             wake: true,

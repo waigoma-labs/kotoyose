@@ -1,6 +1,7 @@
 pub mod acp;
 pub mod acp_discovery;
 pub mod claude;
+mod claude_rate;
 mod claude_steer;
 pub mod cli_models;
 pub mod codex;
@@ -203,12 +204,13 @@ fn legacy_auto_allows(surface: Surface, kind: &str) -> bool {
 
 /// server が注入した予約 MCP のツールか。予約名は利用者が設定できない (検証で拒否)。
 pub(crate) fn is_reserved_delegation_tool(req: &TurnRequest, server: &str, tool: &str) -> bool {
-    use kotoyose_domain::delegation::{DELEGATION_TOOLS, RESERVED_MCP};
+    use kotoyose_domain::delegation::{CONVERSATION_TOOLS, DELEGATION_TOOLS, RESERVED_MCP};
     // 利用者は予約名の MCP を定義できないので、この名前の MCP があればサーバーが足したもの。
-    // 道具名は `DELEGATION_TOOLS` (委譲の 5 つと承認への答えの 2 つ) に完全一致したときだけ許可する。
+    // 道具名は `DELEGATION_TOOLS` (委譲の 5 つと承認への答えの 2 つ) か `CONVERSATION_TOOLS`
+    // (会話の名前と作業フォルダ) に完全一致したときだけ許可する。
     server == RESERVED_MCP
         && req.mcps.contains_key(RESERVED_MCP)
-        && DELEGATION_TOOLS.contains(&tool)
+        && (DELEGATION_TOOLS.contains(&tool) || CONVERSATION_TOOLS.contains(&tool))
 }
 
 /// server が注入した予約 MCP の、バックグラウンドのコマンドの道具か。そうなら承認の種類を返す。
@@ -527,6 +529,9 @@ fn usage(v: &serde_json::Value) -> TurnEvent {
         cost_usd: None,
         context_tokens: None,
         context_window: None,
+        generation_ms: None,
+        generation_tokens: None,
+        rate_source: None,
     }
 }
 

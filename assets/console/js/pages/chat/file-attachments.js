@@ -5,6 +5,7 @@ import { formatBytes } from "./attachments.js";
 import { conversationDraftKey, draftsHold, loadDraft, sameSelection, saveDraft } from "./draft-store.js";
 import {
   childName, CONSENT_FILES_NOTE, EARLIER_FILES_NOTE, fileCard, fileItems, fileRefusal, filesBlockedReason, isHistoryRefusal, MAX_FILES_PER_MESSAGE, PHASE, uploadTarget,
+  viaHostNote, VIA_HOST_TITLE,
 } from "./file-attachment-model.js";
 import { createUpload, discardUpload, reattachUpload, retryUpload } from "./file-uploads.js";
 import { effectiveConnection, SELECTION_MODE, workspaceOf } from "./selection/selection-model.js";
@@ -106,6 +107,7 @@ export function filesWarnings(chat) {
 export function fileChip(chat, item, onRemove, say) {
   const { upload } = item;
   const status = el("span", { class: "small muted chat-attach-status", hidden: true });
+  const via = el("span", { class: "small muted chat-attach-via", title: VIA_HOST_TITLE, hidden: true });
   const action = el("button", { type: "button", class: "btn btn-sm chat-attach-action", hidden: true });
   const remove = el("button", { type: "button", class: "chat-attach-remove", onclick: onRemove }, "×");
   const reason = el("span", { class: "error small chat-attach-reason", hidden: true });
@@ -113,7 +115,7 @@ export function fileChip(chat, item, onRemove, say) {
   const node = el("span", { class: "chip chat-attach-chip chat-attach-file" },
     el("span", { class: "chat-attach-name" }, item.name),
     el("span", { class: "mono small muted" }, formatBytes(item.size)),
-    status, reason,
+    status, via, reason,
     // 2 つのボタンは一緒に折り返す (狭い画面で × だけが次の行に落ちないように)。
     el("span", { class: "chat-attach-actions" }, action, remove));
   let phase = null;
@@ -134,6 +136,9 @@ export function fileChip(chat, item, onRemove, say) {
     act = card.action;
     status.textContent = card.status;
     status.hidden = !card.status;
+    const note = viaHostNote(upload.state, upload.viaHost);
+    via.textContent = note;
+    via.hidden = !note;
     reason.textContent = card.reason;
     reason.hidden = !card.reason;
     action.textContent = act === "retry" ? "Retry" : "Attach again";

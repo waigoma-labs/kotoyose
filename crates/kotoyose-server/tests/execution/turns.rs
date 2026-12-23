@@ -52,37 +52,41 @@ impl AgentDriver for Mock {
         let dropped = self.dropped.clone();
         let first_poll = self.first_poll.clone();
         Ok(Box::pin(async_stream::stream! {
-            let _guard=Dropped(dropped);
-            first_poll.notify_one();
-            if req.model == "limited" {
-                yield TurnEvent::ThinkingDelta {text:"failed candidate prefix".into()};
-                yield TurnEvent::Error {code:"rate_limited".into(),message:"busy".into(),retryable:true};
-                return;
-            }
-            if req.model == "first-hang" { tokio::time::sleep(Duration::from_secs(5)).await; }
-            if approval {
-                let (event,pending)=req.approvals.as_ref().expect("approvals enabled").request("tool","Permission","read").unwrap();
-                yield event;
-                assert_eq!(pending.wait().await.unwrap(),kotoyose_domain::ApprovalDecision::AllowOnce);
-            }
-            if req.model == "tool-text" {
-                yield TurnEvent::TextDelta {text:"Here is the then report the result to you.".into(), block: Some("m:0".into())};
-                yield TurnEvent::ToolCall {id:"t".into(),name:"Read".into(),kind:"read".into(),title:"read".into(),status:"in_progress".into(),input:None};
-                yield TurnEvent::TextDelta {text:"and after the tool.".into(), block: Some("m:1".into())};
-                std::future::pending::<()>().await;
-            }
-            yield TurnEvent::ToolCall {id:"internal".into(),name:"Read".into(),kind:"read".into(),title:"read".into(),status:"completed".into(),input:Some(json!({"token":PRIVATE_TOKEN}))};
-            assert_ne!(req.model, "panic", "fake driver panicked after first event");
-            yield TurnEvent::TextDelta {text:"hello".into(), block: Some("first".into()) };
-            if req.model == "blocks" {
-                yield TurnEvent::TextDelta {text:" world".into(), block: Some("first".into()) };
-                yield TurnEvent::TextDelta {text:"Next message.".into(), block: Some("second".into()) };
-            }
-            if req.model=="ok" { tokio::time::sleep(Duration::from_millis(100)).await; }
-            if req.model=="hang" { std::future::pending::<()>().await; }
-            yield TurnEvent::Usage {prompt_tokens:3,completion_tokens:2,cache_read_tokens:0,input_includes_cache: false,cache_read_unknown: false,cache_write_tokens:0,cost_usd:None,context_tokens:None,context_window:None};
-            yield TurnEvent::Done {runtime_session_id:Some("native-id".into()),finish_reason:"stop".into()};
-        }))
+                    let _guard=Dropped(dropped);
+                    first_poll.notify_one();
+                    if req.model == "limited" {
+                        yield TurnEvent::ThinkingDelta {text:"failed candidate prefix".into()};
+                        yield TurnEvent::Error {code:"rate_limited".into(),message:"busy".into(),retryable:true};
+                        return;
+                    }
+                    if req.model == "first-hang" { tokio::time::sleep(Duration::from_secs(5)).await; }
+                    if approval {
+                        let (event,pending)=req.approvals.as_ref().expect("approvals enabled").request("tool","Permission","read").unwrap();
+                        yield event;
+                        assert_eq!(pending.wait().await.unwrap(),kotoyose_domain::ApprovalDecision::AllowOnce);
+                    }
+                    if req.model == "tool-text" {
+                        yield TurnEvent::TextDelta {text:"Here is the then report the result to you.".into(), block: Some("m:0".into())};
+                        yield TurnEvent::ToolCall {id:"t".into(),name:"Read".into(),kind:"read".into(),title:"read".into(),status:"in_progress".into(),input:None};
+                        yield TurnEvent::TextDelta {text:"and after the tool.".into(), block: Some("m:1".into())};
+                        std::future::pending::<()>().await;
+                    }
+                    yield TurnEvent::ToolCall {id:"internal".into(),name:"Read".into(),kind:"read".into(),title:"read".into(),status:"completed".into(),input:Some(json!({"token":PRIVATE_TOKEN}))};
+                    assert_ne!(req.model, "panic", "fake driver panicked after first event");
+                    yield TurnEvent::TextDelta {text:"hello".into(), block: Some("first".into()) };
+                    if req.model == "blocks" {
+                        yield TurnEvent::TextDelta {text:" world".into(), block: Some("first".into()) };
+                        yield TurnEvent::TextDelta {text:"Next message.".into(), block: Some("second".into()) };
+                    }
+                    if req.model=="ok" { tokio::time::sleep(Duration::from_millis(100)).await; }
+                    if req.model=="hang" { std::future::pending::<()>().await; }
+                    yield TurnEvent::Usage {prompt_tokens:3,completion_tokens:2,cache_read_tokens:0,input_includes_cache: false,cache_read_unknown: false,cache_write_tokens:0,cost_usd:None,context_tokens:None,context_window:None,
+         generation_ms: None,
+         generation_tokens: None,
+         rate_source: None,
+        };
+                    yield TurnEvent::Done {runtime_session_id:Some("native-id".into()),finish_reason:"stop".into()};
+                }))
     }
 }
 fn config() -> ConfigV2 {
@@ -374,6 +378,80 @@ async fn cancel_stops_detached_turn() {
         .remove(0);
     assert_eq!(row.status, "failed");
     assert!((before_stop..=after_stop).contains(&row.completed_at.unwrap()));
+}
+
+#[derive(Clone, Default)]
+struct Logs(Arc<std::sync::Mutex<Vec<u8>>>);
+impl std::io::Write for Logs {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(buf);
+        Ok(buf.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn cancel_stops_whatever_the_body_is_and_logs_who_asked() {
+    let logs = Logs::default();
+    let writer = logs.clone();
+    let _guard = tracing::subscriber::set_default(
+        tracing_subscriber::fmt()
+            .with_ansi(false)
+            .with_writer(move || writer.clone())
+            .finish(),
+    );
+    let oversized = format!(r#"{{"source":"composer","x":"{}"}}"#, "a".repeat(3_000_000));
+    for (body, logged) in [
+        (String::new(), r#"source="unknown" deferred=false"#),
+        ("{not json".into(), r#"source="unknown" deferred=false"#),
+        ("[1,2]".into(), r#"source="unknown" deferred=false"#),
+        (oversized, r#"source="unknown" deferred=false"#),
+        (
+            r#"{"source":"Bad Source","deferred":"yes","elapsed_ms":-1,"new":{}}"#.into(),
+            r#"source="other" deferred=false"#,
+        ),
+        (
+            r#"{"source":"composer","deferred":true,"elapsed_ms":1200}"#.into(),
+            r#"source="composer" deferred=true elapsed_ms=1200"#,
+        ),
+    ] {
+        logs.0.lock().unwrap().clear();
+        let (state, _) = state(config(), false);
+        let app = build_router(state);
+        let id = turn_id(&send(&app, detached("hang")).await);
+        let path = format!("/admin/chat/turns/{id}/cancel");
+        let case: String = body.chars().take(60).collect();
+        let stop = || {
+            let mut stop = request("POST", &path, json!({}), None);
+            *stop.body_mut() = Body::from(body.clone());
+            stop
+        };
+        let response = send(&app, stop()).await;
+        assert_eq!(response.status(), StatusCode::ACCEPTED, "{case}");
+        assert_eq!(json_body(response).await["cancelled"], true, "{case}");
+        assert!(attach(&app, &id, -1).await.contains("cancelled"), "{case}");
+        // 止めるものが無ければ、記録は増えない。
+        assert_eq!(
+            json_body(send(&app, stop()).await).await["cancelled"],
+            false
+        );
+        let logs = String::from_utf8(logs.0.lock().unwrap().clone()).unwrap();
+        let lines: Vec<_> = logs
+            .lines()
+            .filter(|l| l.contains("turn stopped"))
+            .collect();
+        assert_eq!(lines.len(), 1, "{case}: {logs}");
+        for part in [
+            logged,
+            &format!("turn_id={id}"),
+            "conversation_key=conversation",
+            "turn_ms=",
+        ] {
+            assert!(lines[0].contains(part), "{case}: {part}: {}", lines[0]);
+        }
+    }
 }
 
 #[tokio::test]

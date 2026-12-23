@@ -165,3 +165,13 @@ test("a reopened conversation restores its flags into the selection", () => {
   assert.equal(sel.trainingWorkspace, true);
   assert.equal(initialSelection({ catalog, sessionSettings: { model: "claude/opus", place: "host", noFolder: true } }).noFolder, true);
 });
+
+test("a worktree shows its repository in the folder chip and its own name apart", () => {
+  const labels = chipLabels(pick("claude/safe", { folder: "/work/app/.worktrees/v261" }), catalog);
+  assert.equal(labels.folderChip, "app · host");
+  assert.equal(labels.worktree, "v261");
+  assert.equal(labels.folder, "/work/app/.worktrees/v261");
+  assert.equal(chipLabels(pick("claude/safe"), catalog).worktree, null);
+  // No label for a folder the model does not get.
+  assert.equal(chipLabels(pick("claude/opus", { folder: "/work/app/.worktrees/v261" }), catalog).worktree, null);
+});

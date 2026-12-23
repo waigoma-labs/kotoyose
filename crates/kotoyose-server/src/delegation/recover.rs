@@ -219,6 +219,7 @@ fn notice_from_record(row: &InteractionRecord, id: &str) -> Notice {
             .or_else(|| snapshot["partial_text"].as_str())
             .unwrap_or_default()
             .into(),
+        earlier_text_omitted: snapshot["earlier_text_omitted"] == true,
         wake: ![CancelReason::Owner, CancelReason::HostUpdate]
             .iter()
             .any(|reason| row.metadata[meta::CANCEL_REASON].as_str() == Some(&reason.text())),
@@ -407,5 +408,19 @@ aliases:
         };
         let notice = notice_from_record(&completed, "done-task");
         assert_eq!(notice.text, "final");
+        assert!(!notice.earlier_text_omitted);
+        let shortened = InteractionRecord {
+            status: "completed".into(),
+            response: Some("Looking. final".into()),
+            metadata: serde_json::json!({(meta::FINAL_TEXT): "final"}),
+            ..Default::default()
+        };
+        let notice = notice_from_record(&shortened, "done-task");
+        assert_eq!(notice.text, "final");
+        let rendered = crate::delegation::render_notices(&[notice], true);
+        assert!(
+            rendered.contains("<result>final</result>\n<note>Earlier text was omitted"),
+            "{rendered}"
+        );
     }
 }

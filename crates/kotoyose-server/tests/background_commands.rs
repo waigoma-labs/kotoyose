@@ -93,6 +93,7 @@ impl Harness {
                 Arc::new(ApprovalRegistry::default()),
                 "admin",
             ))),
+            folder: None,
         }
     }
 
@@ -268,7 +269,8 @@ async fn tools_list_publishes_the_three_command_tools_after_the_delegation_tools
             "cancel_agent",
             "start_command",
             "command_status",
-            "cancel_command"
+            "cancel_command",
+            "rename_conversation"
         ]
     );
     for tool in body["result"]["tools"].as_array().unwrap() {
@@ -668,7 +670,7 @@ async fn tools_list_hides_start_command_when_it_cannot_run() {
             )
         }
     };
-    // 動かせる: 8 個 (判断役が無い設定では、承認への答えの 2 つは並べない)。
+    // 動かせる: 9 個 (判断役が無い設定では、承認への答えの 2 つは並べない)。
     let ok = list(h.grant("ok", Some(h.access(preset(PresetId::AskAll))))).await;
     assert!(ok.contains(&"start_command".to_owned()));
     // read-only / edit-auto・承認を取れない driver (Codex)・つながっていない Child・権限なし: start_command だけ出さない。
@@ -690,7 +692,7 @@ async fn tools_list_hides_start_command_when_it_cannot_run() {
         ("no access", h.grant("e", None)),
     ] {
         let names = list(token).await;
-        assert_eq!(names.len(), 7, "{label}: {names:?}");
+        assert_eq!(names.len(), 8, "{label}: {names:?}");
         assert!(!names.contains(&"start_command".to_owned()), "{label}");
         assert!(names.contains(&"command_status".to_owned()), "{label}");
         assert!(names.contains(&"cancel_command".to_owned()), "{label}");

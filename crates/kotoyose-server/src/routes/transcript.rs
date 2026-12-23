@@ -101,10 +101,13 @@ pub(super) struct RecordedRoute {
     pub cache_key: String,
     pub provider: String,
     pub model: String,
-    /// 実際に動いた接続の名前と `data_policy`。メモリ上だけで保存しない
-    /// (タイトルの自動生成が、元の会話より学習されうる接続へ送らないために使う)。
+    /// 実際に動いた接続の名前と `data_policy`。タイトルの自動生成が、元の会話より学習されうる
+    /// 接続へ送らないために使う。接続の名前はここでは保存しない。
     pub connection: String,
     pub data_policy: kotoyose_domain::DataPolicy,
+    /// 依頼が渡った接続 (落ちて切り替えた候補を含む) のうち最も厳しい `data_policy`。
+    /// detached の行に `ran_on_policy` として残す。
+    pub strictest_policy: kotoyose_domain::DataPolicy,
     pub target: serde_json::Value,
 }
 
@@ -112,6 +115,13 @@ impl RecordedRoute {
     async fn save(&self, sessions: &SessionRepository, id: i64) -> Result<(), StorageError> {
         sessions
             .record_route_with_target(id, &self.provider, &self.model, Some(&self.target))
+            .await?;
+        // 停止・失敗で終わっても残るように、route と一緒に書く。
+        sessions
+            .merge_interaction_metadata(
+                id,
+                &json!({kotoyose_storage::meta::RAN_ON_POLICY: self.strictest_policy}),
+            )
             .await?;
         Ok(())
     }
@@ -474,6 +484,7 @@ mod tests {
                     model: "chosen".into(),
                     connection: "codex".into(),
                     data_policy: Default::default(),
+                    strictest_policy: Default::default(),
                     target: json!({"driver": "codex"}),
                 })
                 .is_ok()

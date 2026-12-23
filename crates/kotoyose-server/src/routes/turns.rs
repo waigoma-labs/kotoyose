@@ -33,6 +33,8 @@ const INITIAL_CURSOR: i64 = -1;
 const STARTED_SEQ: i64 = 0;
 const ROLE_SEQ: i64 = FIRST_EVENT_SEQ - 1;
 const DONE_FRAME: &str = "data: [DONE]\n\n";
+const STOP_BODY_LIMIT: usize = 1024;
+const STOP_SOURCE_MAX: usize = 32;
 
 pub(super) fn busy() -> Response {
     (
@@ -228,20 +230,63 @@ pub(crate) async fn events(
     ))
 }
 
+/// 停止の要求の本文 (任意)。ログに残すためだけに読む。
+struct StopOrigin {
+    source: String,
+    deferred: bool,
+    elapsed_ms: Option<u64>,
+}
+
+impl StopOrigin {
+    /// 読めない本文や知らない項目は無視する。
+    fn parse(body: &[u8]) -> Self {
+        let value: Value = serde_json::from_slice(body).unwrap_or_default();
+        let source = match value.get("source") {
+            None | Some(Value::Null) => "unknown",
+            Some(source) => source
+                .as_str()
+                .filter(|s| {
+                    (1..=STOP_SOURCE_MAX).contains(&s.len())
+                        && s.bytes().all(|b| b.is_ascii_lowercase() || b == b'_')
+                })
+                .unwrap_or("other"),
+        };
+        Self {
+            source: source.into(),
+            deferred: value["deferred"].as_bool().unwrap_or(false),
+            elapsed_ms: value["elapsed_ms"].as_u64(),
+        }
+    }
+}
+
 pub(crate) async fn cancel(
     _admin: RequireAdmin,
     State(state): State<Arc<AppState>>,
     Path(id): Path<String>,
     parts: Parts,
+    body: Body,
 ) -> Result<impl IntoResponse, AppError> {
     super::chat::require_admin_csrf(&parts)?;
-    state.turns.get(ADMIN_OWNER, &id).ok_or_else(not_found)?;
-    Ok((
-        StatusCode::ACCEPTED,
-        Json(
-            json!({"cancelled": state.delegation.cancel_child_turn(&id) || state.turns.cancel(&id)}),
-        ),
-    ))
+    let turn = state.turns.get(ADMIN_OWNER, &id).ok_or_else(not_found)?;
+    // 本文を待たず、本文に左右されないように、先に止める。
+    let cancelled = state.delegation.cancel_child_turn(&id) || state.turns.cancel(&id);
+    if cancelled {
+        let turn_ms = (chrono::Utc::now() - turn.started_at).num_milliseconds();
+        let body = axum::body::to_bytes(body, STOP_BODY_LIMIT)
+            .await
+            .unwrap_or_default();
+        let origin = StopOrigin::parse(&body);
+        tracing::info!(
+            turn_id = %id,
+            conversation_key = %turn.meta.conversation_key,
+            source = origin.source,
+            deferred = origin.deferred,
+            elapsed_ms = origin.elapsed_ms,
+            turn_ms,
+            "turn stopped"
+        );
+    }
+    Ok((StatusCode::ACCEPTED, Json(json!({"cancelled": cancelled}))))
 }
 
 fn not_found() -> AppError {
@@ -350,6 +395,33 @@ mod tests {
                 TurnEvent::Error {code, message, retryable: false}
                     if code == expected && message == "test detail"
             ));
+        }
+    }
+
+    #[test]
+    fn stop_origin_source_is_normalized() {
+        let source = |body: &str| StopOrigin::parse(body.as_bytes()).source;
+        let longest = "a".repeat(32);
+        for (value, expected) in [
+            ("composer", "composer"),
+            ("desk_app", "desk_app"),
+            (longest.as_str(), longest.as_str()),
+            (&"a".repeat(33), "other"),
+            ("", "other"),
+            ("Composer", "other"),
+            ("a-b", "other"),
+            ("x1", "other"),
+            ("a\nb", "other"),
+        ] {
+            assert_eq!(
+                source(&json!({"source": value}).to_string()),
+                expected,
+                "{value:?}"
+            );
+        }
+        assert_eq!(source(r#"{"source":5}"#), "other");
+        for body in ["", "{", "[]", "{}", r#"{"source":null}"#] {
+            assert_eq!(source(body), "unknown", "{body}");
         }
     }
 

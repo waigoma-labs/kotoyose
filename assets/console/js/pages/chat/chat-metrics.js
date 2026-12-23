@@ -1,11 +1,8 @@
 // Pure, DOM-free session metric and context-breakdown calculations for Console Chat.
-// All formulas (steps, tok/s with 0.5 s floor, tokens, cache %, context %, remainder, tone thresholds) live here.
+// All formulas (steps, tokens, cache %, context %, remainder, tone thresholds) live here.
 
 import { normalizeToolEvent } from "./tool-event.js";
-import { isLiveTurnStatus, resolveHistoricalTurnStatus } from "./turn-status.js";
-
-/** Provisional rate floor in milliseconds. Keep in sync with Rust turn_metrics::MIN_GENERATION_MS. */
-export const MIN_TOK_PER_SEC_ELAPSED_MS = 500;
+import { resolveHistoricalTurnStatus } from "./turn-status.js";
 
 /** The one source of the context tone steps (highest first): the status bar and the composer pie both read it. */
 export const CONTEXT_TONE_THRESHOLDS = Object.freeze([
@@ -229,16 +226,6 @@ export function extractTurnSummary(turn, rawEvents = null, { eventsKnown = true 
   };
 }
 
-/** Estimate provisional throughput from the first observed output during a live turn. */
-export function computeTokensPerSecond({ completionTokens, firstTokenAt, finishedAt }) {
-  const completion = finiteNumber(completionTokens);
-  const startMs = toEpochMs(firstTokenAt);
-  const endMs = toEpochMs(finishedAt);
-  if (completion === null || completion <= 0 || startMs === null || endMs === null) return null;
-  const elapsedMs = endMs - startMs;
-  return elapsedMs >= MIN_TOK_PER_SEC_ELAPSED_MS ? completion / (elapsedMs / 1000) : null;
-}
-
 /**
  * Compute session cache hit rate: Σcache_read / Σ(prompt + cache_read + cache_write).
  * Returns null when denominator is 0 or `cacheReadSum` is unknown (null).
@@ -413,15 +400,8 @@ export function computeSessionMetrics(turns = [], eventsByTurnId = null, { memo 
 
   const lastTurn = turnSummaries.length > 0 ? turnSummaries[turnSummaries.length - 1] : null;
   const serverMetrics = lastTurn?.metrics;
-  const tokensPerSecond = serverMetrics?.tokens_per_second ?? (
-    !serverMetrics && isLiveTurnStatus(lastTurn?.status)
-      ? computeTokensPerSecond({
-        completionTokens: lastTurn.usage?.completion_tokens ?? null,
-        firstTokenAt: lastTurn.firstTokenAt,
-        finishedAt: Date.now(),
-      })
-      : null
-  );
+  // Only the server computes a rate: while a turn runs, the time since its first output also covers tool runs.
+  const tokensPerSecond = serverMetrics?.tokens_per_second ?? null;
 
   const cacheHit = computeCacheHit({ promptSum, cacheReadSum, cacheWriteSum });
   const context = computeContextOccupancy(
@@ -439,6 +419,7 @@ export function computeSessionMetrics(turns = [], eventsByTurnId = null, { memo 
     tokensPerSecond,
     ttftMs: serverMetrics?.ttft_ms ?? null,
     estimated: serverMetrics?.estimated ?? null,
+    genSource: serverMetrics?.gen_source ?? null,
     // cache % の分子・分母の素。サーバーの totals (cache_prompt_sum / cache_write_sum) と同じ定義で、
     // cache_read が分かるターンだけを合計する。
     cachePromptSum: promptSum,

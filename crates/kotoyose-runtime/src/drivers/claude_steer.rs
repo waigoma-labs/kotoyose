@@ -575,6 +575,9 @@ pub(super) fn add_usage(
                 cost_usd,
                 context_tokens,
                 context_window,
+                generation_ms,
+                generation_tokens,
+                rate_source,
             },
         ) => Usage {
             prompt_tokens: p0.saturating_add(prompt_tokens),
@@ -587,6 +590,10 @@ pub(super) fn add_usage(
             cost_usd: cost_usd.or(cost0),
             context_tokens,
             context_window,
+            // 時間と分子は driver が turn の始めから累計しているので、足さずに最新を使う。
+            generation_ms,
+            generation_tokens,
+            rate_source,
         },
         (_, next) => next,
     }

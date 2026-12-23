@@ -2,9 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   CONTEXT_TONE_THRESHOLDS,
-  MIN_TOK_PER_SEC_ELAPSED_MS,
   mergeUsage,
-  computeTokensPerSecond,
   computeCacheHit,
   computeContextOccupancy,
   computeContextBreakdown,
@@ -53,17 +51,6 @@ test("mergeUsage preserves latest non-null context_tokens and context_window acr
   assert.equal(partial.cache_read_tokens, undefined);
   assert.equal(partial.cache_write_tokens, undefined);
 });
-
-test("computeTokensPerSecond enforces 0.5 s floor and handles unknown cases", () => {
-  assert.equal(MIN_TOK_PER_SEC_ELAPSED_MS, 500);
-  assert.equal(computeTokensPerSecond({ completionTokens: 100, firstTokenAt: 1000, finishedAt: 1499 }), null);
-  assert.equal(computeTokensPerSecond({ completionTokens: 100, firstTokenAt: 1000, finishedAt: 1500 }), 200);
-  assert.equal(computeTokensPerSecond({ completionTokens: 120, firstTokenAt: 1000, finishedAt: 4000 }), 40);
-  assert.equal(computeTokensPerSecond({ completionTokens: null, firstTokenAt: 1000, finishedAt: 4000 }), null);
-  assert.equal(computeTokensPerSecond({ completionTokens: 50, firstTokenAt: null, finishedAt: 4000 }), null);
-  assert.equal(computeTokensPerSecond({ completionTokens: 50, firstTokenAt: 1000, finishedAt: null }), null);
-});
-
 
 test("computeCacheHit computes ratio and hides when denominator is 0 or cache_read unknown", () => {
   const hit = computeCacheHit({ promptSum: 110, cacheReadSum: 200, cacheWriteSum: 100 });
@@ -242,13 +229,14 @@ test("history reads the context breakdown from interaction metadata", () => {
   assert.deepEqual(result.breakdown.mcpServers, ["fs"]);
 });
 
-test("server metrics supersede provisional rates including a null rate", () => {
+test("only the server's rate is shown: a running turn has no provisional one", () => {
   const turn = { _turnRecord: {
     status: "running",
     firstTokenAt: Date.now() - 1000,
     usage: { completion_tokens: 10 },
   } };
-  assert.ok(computeSessionMetrics([turn]).tokensPerSecond > 0);
+  // The time since the first output includes tool runs, so it is not a generation rate.
+  assert.equal(computeSessionMetrics([turn]).tokensPerSecond, null);
   turn._turnRecord.metrics = { tokens_per_second: 42.3, ttft_ms: 1200, estimated: true };
   const metrics = computeSessionMetrics([turn]);
   assert.equal(metrics.tokensPerSecond, 42.3);

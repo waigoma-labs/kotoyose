@@ -28,6 +28,12 @@ pub const DELEGATION_TOOLS: [&str; 7] = [
     "answer_approval",
 ];
 
+/// 予約 MCP `kotoyose` が公開する、この会話そのものを変える道具 (名前と作業フォルダ)。承認を省く。
+///
+/// 対象は grant の会話だけで、管理者の親の turn にしか出さない。`set_working_folder` はさらに、Host の
+/// Local で承認の上限が `Full` の turn に限る (サーバーが一覧と実行の両方で確かめる)。
+pub const CONVERSATION_TOOLS: [&str; 2] = ["rename_conversation", "set_working_folder"];
+
 /// 予約 MCP `kotoyose` が公開するバックグラウンドのコマンドの道具。
 /// **承認を省く一覧 (`DELEGATION_TOOLS`) には入れない**。`start_command` は任意のコマンドを動かすので、
 /// Bash と同じ `execute` として毎回の承認 (preset の規則) に従う。

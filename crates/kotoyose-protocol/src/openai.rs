@@ -528,6 +528,8 @@ pub fn turn_event_to_sse(
             cost_usd,
             context_tokens,
             context_window,
+            // 生成速度の項目は保存用。`/v1` の利用者向けの枠には載せない。
+            ..
         } => {
             let mut frame = json!({
                 "object": "kotoyose.event",

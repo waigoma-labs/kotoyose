@@ -199,22 +199,7 @@ pub(super) async fn prepare_candidate(
                 "alias working directory does not exist",
             ));
         }
-        let cwd = validate_cwd(alias, requested.as_deref())?;
-        cwd.map(|cwd| {
-            let roots: Vec<_> = if alias.cwd_allowed_roots.is_empty() {
-                alias.cwd.iter().map(std::path::PathBuf::from).collect()
-            } else {
-                alias
-                    .cwd_allowed_roots
-                    .iter()
-                    .map(std::path::PathBuf::from)
-                    .collect()
-            };
-            kotoyose_runtime::isolation::validate_cwd(std::path::Path::new(&cwd), &roots)
-                .map(|p| p.to_string_lossy().into_owned())
-                .map_err(|_| AppError::new(StatusCode::FORBIDDEN, "cwd outside allowed roots"))
-        })
-        .transpose()?
+        host_cwd(alias, requested.as_deref())?
     };
     // client の workspace_roots はリクエストで指定された cwd だけを制限する (v1 と同じ)。
     // alias 設定の cwd は管理者が決めた値で、client が使える alias は aliases で絞られている。
@@ -416,19 +401,37 @@ pub(super) async fn prepare_candidate(
         }
         // 出力と命令から伏せる秘密には、grant のトークンも含める (コマンドが環境を表示しても残さない)。
         output_secrets.push(grant.token.clone());
+        let place = match &alias.place {
+            Placement::Child(child) => crate::commands::Place::Child(child.clone()),
+            _ if isolated => crate::commands::Place::Isolated,
+            _ => crate::commands::Place::Local,
+        };
+        // 作業フォルダを変えられるのは、Host で直接動き、上限が `Full` の turn だけ
+        // (それ未満で許すと、隔離の範囲を agent が広げられる)。
+        let folder = if place == crate::commands::Place::Local && surface == Surface::Full {
+            // 保存はこの準備の後のこともあるので、送ってきた cwd があればそれが保存値になる。
+            let expected = match &body.cwd {
+                Some(cwd) => Some(cwd.clone()),
+                None => state.sessions.get_session_settings(conversation).await?.cwd,
+            };
+            Some(crate::commands::FolderAccess {
+                alias: Arc::new(alias.clone()),
+                requested: body.cwd.clone(),
+                expected: Arc::new(std::sync::Mutex::new(expected)),
+            })
+        } else {
+            None
+        };
         // この turn が動かすコマンドの権限。作業フォルダ・場所・承認の方針は turn と同じ。
         // 承認 (`execute` の規則) を呼ぶ前に取れるのは、MCP の道具の承認を扱う driver だけ。
         grant.allow_commands(crate::commands::CommandAccess {
             cwd: cwd.clone(),
-            place: match &alias.place {
-                Placement::Child(child) => crate::commands::Place::Child(child.clone()),
-                _ if isolated => crate::commands::Place::Isolated,
-                _ => crate::commands::Place::Local,
-            },
+            place,
             approval,
             gated: matches!(connection.driver, Driver::Claude | Driver::Acp),
             secrets: output_secrets.clone(),
             approvals: approvals.clone(),
+            folder,
         });
         issued = Some(grant);
     }
@@ -848,6 +851,30 @@ async fn child_capability(
         "read"
     };
     Ok((Some(decl.sha256.clone()), Some(capability.into())))
+}
+
+/// Host の turn の作業フォルダの検査 (`~` は展開済みの値を渡す)。指定が無ければ alias の既定のフォルダ。
+/// `set_working_folder` も、次の turn が通る値だけを保存するためにこれを使う。
+pub(crate) fn host_cwd(
+    alias: &kotoyose_domain::Alias,
+    requested: Option<&str>,
+) -> Result<Option<String>, AppError> {
+    let cwd = validate_cwd(alias, requested)?;
+    cwd.map(|cwd| {
+        let roots: Vec<_> = if alias.cwd_allowed_roots.is_empty() {
+            alias.cwd.iter().map(std::path::PathBuf::from).collect()
+        } else {
+            alias
+                .cwd_allowed_roots
+                .iter()
+                .map(std::path::PathBuf::from)
+                .collect()
+        };
+        kotoyose_runtime::isolation::validate_cwd(std::path::Path::new(&cwd), &roots)
+            .map(|p| p.to_string_lossy().into_owned())
+            .map_err(|_| AppError::new(StatusCode::FORBIDDEN, "cwd outside allowed roots"))
+    })
+    .transpose()
 }
 
 /// Host の alias の `~` は server の HOME を指す。子機の `~` は子機側の意味を保つため展開しない。

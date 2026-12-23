@@ -24,17 +24,29 @@ use tokio::sync::Notify;
 use tower::ServiceExt;
 
 /// 会話を動かす偽の driver。`limited` のモデルは 429 で落ちる。
-struct Chat;
+/// 最後の依頼が `STOP-ME` で始まる turn は、本文を少し出してから `hanging` に知らせ、停止されるまで終わらない。
+struct Chat {
+    hanging: Arc<Notify>,
+}
 
 #[async_trait]
 impl AgentDriver for Chat {
     async fn run_turn(&self, req: TurnRequest) -> Result<TurnStream, RuntimeError> {
+        let hang = matches!(
+            req.messages.last().map(|message| &message.content),
+            Some(kotoyose_protocol::MessageContent::Text(text)) if text.starts_with("STOP-ME")
+        );
+        let hanging = self.hanging.clone();
         Ok(Box::pin(async_stream::stream! {
             if req.model == "limited" {
                 yield TurnEvent::Error { code: "rate_limited".into(), message: "busy".into(), retryable: true };
                 return;
             }
             yield TurnEvent::TextDelta { text: "Use a tower layer.".into(), block: None };
+            if hang {
+                hanging.notify_one();
+                std::future::pending::<()>().await;
+            }
             yield TurnEvent::Done { runtime_session_id: None, finish_reason: "stop".into() };
         }))
     }
@@ -70,7 +82,7 @@ impl AgentDriver for Titler {
             if let Some(gate) = gate {
                 gate.notified().await;
             }
-            yield TurnEvent::TextDelta { text: "Tower layers".into(), block: None };
+            yield TurnEvent::TextDelta { text: "<title>Tower layers</title>".into(), block: None };
             yield TurnEvent::Done { runtime_session_id: None, finish_reason: "stop".into() };
         }))
     }
@@ -118,13 +130,18 @@ struct App {
     state: Arc<AppState>,
     router: Router,
     titler: Arc<Titler>,
+    hanging: Arc<Notify>,
 }
 
 fn app(config: ConfigV2) -> App {
     let titler = Arc::new(Titler::default());
+    let hanging = Arc::new(Notify::new());
+    let chat = Arc::new(Chat {
+        hanging: hanging.clone(),
+    });
     let drivers: HashMap<String, Arc<dyn AgentDriver>> = HashMap::from([
-        ("local".into(), Arc::new(Chat) as Arc<dyn AgentDriver>),
-        ("open".into(), Arc::new(Chat) as Arc<dyn AgentDriver>),
+        ("local".into(), chat.clone() as Arc<dyn AgentDriver>),
+        ("open".into(), chat as Arc<dyn AgentDriver>),
         ("titler".into(), titler.clone() as Arc<dyn AgentDriver>),
     ]);
     let state = AppState::with_drivers(
@@ -139,6 +156,7 @@ fn app(config: ConfigV2) -> App {
         router: build_router(state.clone()),
         state,
         titler,
+        hanging,
     }
 }
 
@@ -202,6 +220,50 @@ impl App {
             .unwrap()
             .to_bytes();
         assert!(String::from_utf8_lossy(&body).ends_with("data: [DONE]\n\n"));
+    }
+
+    /// Console の turn を送り、driver が本文を出した後で停止して、終端まで受ける。
+    async fn chat_and_stop(&self, model: &str, key: &str, prompt: &str) {
+        let body = json!({"model": model, "stream": true, "messages": [{"role": "user", "content": prompt}]});
+        let mut chat = request("POST", "/admin/chat/completions", body);
+        for (name, value) in [
+            ("x-conversation-key", key),
+            ("x-kotoyose-detach", "1"),
+            ("x-kotoyose-events", "1"),
+        ] {
+            chat.headers_mut().insert(name, value.parse().unwrap());
+        }
+        let response = self.send(chat).await;
+        assert_eq!(response.status(), StatusCode::OK);
+        let id = response.headers()["x-kotoyose-turn-id"]
+            .to_str()
+            .unwrap()
+            .to_owned();
+        tokio::time::timeout(Duration::from_secs(10), self.hanging.notified())
+            .await
+            .expect("the reply starts");
+        self.send(request(
+            "POST",
+            &format!("/admin/chat/turns/{id}/cancel"),
+            json!({}),
+        ))
+        .await;
+        tokio::time::timeout(Duration::from_secs(10), response.into_body().collect())
+            .await
+            .expect("the turn stops")
+            .unwrap();
+    }
+
+    /// 会話の最初の行 (管理画面の JSON ではなく、保存した行そのもの)。
+    async fn first_row(&self, key: &str) -> kotoyose_storage::InteractionRecord {
+        self.state
+            .sessions
+            .session_history(key, None, None, &[Some("admin")])
+            .await
+            .unwrap()
+            .into_iter()
+            .min_by_key(|row| (row.received_at, row.id))
+            .expect("a saved turn")
     }
 
     async fn detail(&self, key: &str) -> Value {
@@ -468,7 +530,7 @@ async fn the_client_json_does_not_gain_an_auto_title() {
             "/admin/clients/narrow",
             json!({
                 "aliases": ["chat"], "places": ["local"], "max_surface": "read",
-                "allow_full": false, "scopes": [], "workspace_roots": ["/tmp"],
+                "allow_full": false, "scopes": ["sessions:export"], "workspace_roots": ["/tmp"],
             }),
         ))
         .await;
@@ -489,6 +551,7 @@ async fn the_client_json_does_not_gain_an_auto_title() {
             conversation_key: Some("client-conv".into()),
             api_key_name: Some("narrow-key".into()),
             prompt: "hello".into(),
+            metadata: json!({"ran_on_policy": "no_training"}),
             ..Default::default()
         })
         .await
@@ -519,5 +582,62 @@ async fn the_client_json_does_not_gain_an_auto_title() {
         assert!(json.get("auto_title_state").is_none(), "{json}");
         assert_eq!(json["title"], "Generated");
         assert!(json["custom_title"].is_null());
+        assert!(!json.to_string().contains("ran_on_policy"), "{json}");
+    }
+    let export = app.json(get("/v1/sessions/export")).await;
+    assert_eq!(export["items"].as_array().unwrap().len(), 1);
+    assert!(!export.to_string().contains("ran_on_policy"), "{export}");
+}
+
+#[tokio::test]
+async fn a_stopped_first_console_request_is_what_the_title_is_made_from() {
+    let app = app(config(DataPolicy::NoTraining, DataPolicy::NoTraining));
+    app.chat_and_stop("chat", "c1", "STOP-ME investigate the crash")
+        .await;
+    let row = app.first_row("c1").await;
+    assert_eq!(row.status, "failed");
+    assert_eq!(row.metadata["ran_on_policy"], "no_training");
+    // 引き継ぎは `run_connection` だけを見る。detached の行には今まで通り書かない。
+    assert!(row.metadata.get("run_connection").is_none());
+    app.chat("chat", "c1", "why did it stop?").await;
+    app.wait_state("c1", "done").await;
+    let sent = app.titler.inputs.lock().unwrap()[0].clone();
+    assert!(sent.contains("investigate the crash"), "{sent}");
+    assert!(!sent.contains("why did it stop?"), "{sent}");
+}
+
+#[tokio::test]
+async fn a_combo_turn_keeps_the_strictest_policy_the_request_was_sent_to() {
+    // 最初の候補 (NoTraining) にも依頼は渡っている。動いたのが緩い 2 番目でも、厳しい方を残す。
+    let app = app(combo_config(
+        DataPolicy::TrainingAllowed,
+        DataPolicy::TrainingAllowed,
+    ));
+    app.chat_and_stop("pool", "c1", "STOP-ME first").await;
+    assert_eq!(
+        app.first_row("c1").await.metadata["ran_on_policy"],
+        "no_training"
+    );
+    app.chat("pool", "c1", "second").await;
+    assert_eq!(app.titler.calls(), 0);
+}
+
+#[tokio::test]
+async fn the_recorded_policy_is_in_no_response() {
+    let app = app(config(DataPolicy::NoTraining, DataPolicy::NoTraining));
+    app.chat("chat", "c1", "first").await;
+    let row = app.first_row("c1").await;
+    assert_eq!(row.metadata["ran_on_policy"], "no_training");
+    for path in [
+        "/admin/sessions/c1".to_owned(),
+        "/admin/interactions".to_owned(),
+        format!("/admin/interactions/{}", row.id),
+    ] {
+        let response = app.send(request("GET", &path, json!({}))).await;
+        assert_eq!(response.status(), StatusCode::OK, "{path}");
+        let body = response.into_body().collect().await.unwrap().to_bytes();
+        let body = String::from_utf8_lossy(&body);
+        assert!(body.contains("rewind_target"), "{path}: {body}");
+        assert!(!body.contains("ran_on_policy"), "{path}: {body}");
     }
 }

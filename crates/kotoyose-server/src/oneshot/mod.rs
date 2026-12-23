@@ -444,6 +444,7 @@ async fn call_model(
     let read = async {
         let mut text = String::new();
         let mut chars = 0usize;
+        let mut counted = (0u64, 0u64);
         while let Some(event) = stream.next().await {
             match event {
                 TurnEvent::TextDelta { text: delta, .. } => {
@@ -463,7 +464,17 @@ async fn call_model(
                     prompt_tokens,
                     completion_tokens,
                     ..
-                } => req.counters.tokens(prompt_tokens, completion_tokens),
+                } => {
+                    // 累計なので、出し直されたら増えた分だけを足す。
+                    req.counters.tokens(
+                        prompt_tokens.saturating_sub(counted.0),
+                        completion_tokens.saturating_sub(counted.1),
+                    );
+                    counted = (
+                        counted.0.max(prompt_tokens),
+                        counted.1.max(completion_tokens),
+                    );
+                }
                 TurnEvent::Error { code, .. } => return Err(classify_code(&code)),
                 TurnEvent::Done { .. } => {
                     return if text.trim().is_empty() {

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { ESTIMATED_RATE_TITLE, formatGenerationRate, formatTtft, generationRateDisplay } from "./turn-metrics-model.js";
+import { ESTIMATED_RATE_TITLE, formatGenerationRate, formatTtft, generationRateDisplay, sameTurnMetrics } from "./turn-metrics-model.js";
 
 test("formats precise, estimated and missing generation metrics", () => {
   assert.equal(formatTtft(1230), "TTFT 1.2s");
@@ -21,4 +21,12 @@ test("Usage and Executions use persisted metrics and their estimate flag", () =>
     { text: "≈ 7 tok/s", title: ESTIMATED_RATE_TITLE });
   assert.equal(generationRateDisplay({ ...legacy, metrics: { tokens_per_second: null } }), null);
   assert.equal(generationRateDisplay({ ...legacy, metrics: null }), null);
+});
+
+test("the rate title says where the generation time came from", () => {
+  const title = (metrics) => generationRateDisplay({ metrics: { tokens_per_second: 7, ...metrics } }).title;
+  assert.equal(title({ gen_source: "server", estimated: false }), "Measured by the server");
+  assert.equal(title({ gen_source: "measured", estimated: false }), "Measured by Kotoyose");
+  assert.equal(title({ gen_source: "estimated", estimated: true }), ESTIMATED_RATE_TITLE);
+  assert.equal(sameTurnMetrics({ gen_source: "server" }, { gen_source: "measured" }), false);
 });

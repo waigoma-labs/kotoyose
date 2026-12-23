@@ -348,7 +348,7 @@ export const api = {
     const seq = Number.isFinite(Number(afterSeq)) ? Number(afterSeq) : -1;
     return streamRequest("GET", `/admin/chat/turns/${enc(turnId)}/events?after_seq=${seq}`, { signal });
   },
-  cancelTurn: (turnId) => request("POST", `/admin/chat/turns/${enc(turnId)}/cancel`),
+  cancelTurn: (turnId, origin) => request("POST", `/admin/chat/turns/${enc(turnId)}/cancel`, origin),
   chatStream(body, { conversationKey = null, events = true, approvals = true, signal = null } = {}) {
     const headers = { "X-Kotoyose-Detach": "1" };
     if (conversationKey) headers["X-Conversation-Key"] = conversationKey;
