@@ -29,6 +29,9 @@ pub mod meta {
     pub const PARTIAL_TEXT: &str = "delegation_partial_text";
     /// 実行に使った API キーの名前。`keys` を持つ接続だけ。
     pub const KEY_NAME: &str = "connection_key";
+    /// detached の turn の依頼が渡った接続のうち、最も厳しい `data_policy` (自動タイトルの判定だけに使う)。
+    /// 引き継ぎが読む `run_connection` とは別の名前にし、応答と書き出しには出さない。
+    pub const RAN_ON_POLICY: &str = "ran_on_policy";
 }
 
 impl SessionRepository {
