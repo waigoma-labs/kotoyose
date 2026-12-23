@@ -1087,6 +1087,8 @@ Console では、次の 2 か所に結果が出ます。
 
 ビルドや試験のような長いコマンドを、turn から切り離して動かせます。`kotoyose` MCP の道具で始めると、agent は待たずに turn を終えられ、コマンドが終わると Kotoyose がその会話を自動で起こします。provider 自身の `run_in_background` は、turn の終わりに CLI を閉じるので turn をまたいで残らず、開いたままにすると turn の上限時間と資源を使い続けます。長いコマンドは `start_command` を使い、`sleep` で待たないでください (`list_agents` の案内にもこの旨が入ります)。
 
+`start_command` を使える Claude の会話では、Claude 自身の裏実行 (`Bash` と `Agent` の `run_in_background`) を止め、`start_command` と `command_status` を最初から見せます。`Bash` は制限時間 (既定 2 分、最大 10 分) を超えると裏へ移らず、そこで止まって失敗します。`Monitor` と `Workflow` は対象外です。`start_command` を使えない会話 (隔離が要るのに `bwrap` が無い Host を含む) と、この指定を知らない古い Child では、Claude 自身の裏実行がそのまま残ります。
+
 **道具**
 
 | 道具 | 内容 |

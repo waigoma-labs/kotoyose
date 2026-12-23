@@ -375,6 +375,7 @@ pub(super) async fn prepare_candidate(
         });
     }
     let mut issued = None;
+    let mut disable_background_tasks = false;
     // orchestrator には、この turn 1 件に限る grant を持つ `kotoyose` MCP を渡す。
     // token は CLI が設定を表示しても出力に残らないよう、伏せ字の対象にも加える。
     use super::chat_delegation::{OrchestratorSite, orchestrator_site};
@@ -439,6 +440,13 @@ pub(super) async fn prepare_candidate(
             approvals: approvals.clone(),
             folder,
         });
+        // `start_command` を使える Claude の会話だけ、CLI 自身の裏実行を止めて `start_command` に寄せる。
+        if connection.driver == Driver::Claude
+            && crate::commands::tool::can_replace_background(state, &grant).await
+        {
+            disable_background_tasks = true;
+            system.push(crate::delegation::COMMAND_SYSTEM_PROMPT.to_owned());
+        }
         issued = Some(grant);
     }
     // Child の skill は向こうで展開されるため、Host では展開せずに prompt の大きさだけ見積もる。
@@ -654,6 +662,7 @@ pub(super) async fn prepare_candidate(
             .flatten(),
         claude_tools,
         claude_disallowed_tools,
+        disable_background_tasks,
         claude_config_dir,
         session_restarted: Default::default(),
         oneshot: None,

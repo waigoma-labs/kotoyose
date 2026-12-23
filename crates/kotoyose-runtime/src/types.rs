@@ -61,6 +61,9 @@ pub struct TurnRequest {
     pub claude_tools: Option<Vec<String>>,
     /// claude driver だけが使う。非空なら `--disallowedTools` で使えない道具を渡す。
     pub claude_disallowed_tools: Vec<String>,
+    /// claude driver だけが使う。true なら CLI 自身の裏実行を止める。CLI の裏実行は turn の終わりに
+    /// 止まり、Commands の一覧にも出ないため、`start_command` を使える会話で立てる。
+    pub disable_background_tasks: bool,
     /// 隔離した claude driver が `CLAUDE_CONFIG_DIR` として使う、会話ごとの永続ディレクトリ。
     /// 認証ディレクトリを持たない接続だけに設定される。隔離実行ではこのパスだけを書込可能で公開する。
     pub claude_config_dir: Option<std::path::PathBuf>,

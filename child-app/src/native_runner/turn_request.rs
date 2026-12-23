@@ -480,6 +480,12 @@ pub(super) fn resolve_turn_with(
                         .collect()
                 })
                 .unwrap_or_default(),
+            // `delegation` が無い turn (中継を使えないときは呼び出し側が外す) には `start_command` が
+            // 無いので、CLI 自身の裏実行を残す。
+            disable_background_tasks: payload
+                [kotoyose_protocol::delegation_relay::DISABLE_BACKGROUND_TASKS_KEY]
+                == true
+                && payload.get("delegation").is_some(),
             claude_config_dir: None,
             session_restarted: Default::default(),
             oneshot: None,

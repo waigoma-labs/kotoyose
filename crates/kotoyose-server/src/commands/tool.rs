@@ -36,7 +36,8 @@ pub(crate) fn can_start(state: &AppState, grant: &Grant) -> bool {
     let Ok(access) = access(grant) else {
         return false;
     };
-    if run_place(access).is_err() {
+    // 作業フォルダが無い会話では `start` が必ず断る。
+    if run_place(access).is_err() || access.cwd.is_none() {
         return false;
     }
     match &access.place {
@@ -48,6 +49,26 @@ pub(crate) fn can_start(state: &AppState, grant: &Grant) -> bool {
         }
         _ => true,
     }
+}
+
+/// `can_start` に加えて、隔離が要る会話では Host に `bwrap` があるかも確かめる。無ければ `start` が必ず断るので、
+/// CLI 自身の裏実行を止めると長い処理の手段が無くなる。
+pub(crate) async fn can_replace_background(state: &AppState, grant: &Grant) -> bool {
+    if !can_start(state, grant) {
+        return false;
+    }
+    match access(grant).and_then(run_place) {
+        Ok(place) => sandbox_ready(&place).await,
+        Err(_) => false,
+    }
+}
+
+/// 隔離して動かす場所なら、`bwrap` を使えるか。ほかの場所では常に true。
+async fn sandbox_ready(place: &RunPlace) -> bool {
+    !matches!(place, RunPlace::Isolated(_))
+        || tokio::task::spawn_blocking(kotoyose_runtime::isolation::bwrap_available)
+            .await
+            .unwrap_or(false)
 }
 
 /// 動かしてよいか。承認そのものは driver が毎回 (`execute` として) 取る。ここでは、そもそも動かしてはいけない turn を断る。
@@ -113,11 +134,7 @@ pub(crate) async fn start(
             lexical_cwd(path)?;
         }
     }
-    if matches!(place, RunPlace::Isolated(_))
-        && !tokio::task::spawn_blocking(kotoyose_runtime::isolation::bwrap_available)
-            .await
-            .unwrap_or(false)
-    {
+    if !sandbox_ready(&place).await {
         return Err(ToolError(
             "This conversation runs commands in a sandbox (its approval level is below full access), but bwrap is not available on this Host"
                 .into(),

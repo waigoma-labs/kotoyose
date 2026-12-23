@@ -93,11 +93,10 @@
 - [x] Claude 自身の裏実行 (`run_in_background`) などで始めたプロセスを、CLI を閉じるときに止める。Bash は CLI と別の process group で動くので、環境に付けた印で探す (Linux だけ)。 (feature/v263)
 - [x] Linux の Child でも、`start_command` の終了後に別の process group へ移ったプロセスを止める。Host と同じ処理を共通にした。 (feature/v263)
 - [x] agent が `Read` で開いた画像ファイルを、道具の行から見られるようにする。 (feature/v263)
-- [ ] 長い処理の裏実行を `start_command` に寄せる (2026-12-24 オーナー了承)。Claude 自身の裏実行は turn の終わりで止まり、Commands の一覧にも出ないため。上の「CLI を閉じるときに止める」は後始末で、こちらは始めさせない側。
-  - `start_command` を使える会話だけ、CLI を `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1` で起動する。使えない会話はそのまま。
-  - `start_command` と `command_status` だけを、道具の検索なしで最初から見せる (`anthropic/alwaysLoad`)。
-  - システムプロンプトに「数分かかるものは `start_command`」と 1〜2 行だけ書く。
-  - 先に確かめること: CLI 2.1.356 に両方の名前があることは確認済みで、動きは未確認。止めると、Bash の自動の裏回しもなくなり、制限時間で止まる見込み。Codex などは別に調べる。
+- [x] 長い処理の裏実行を `start_command` に寄せる (2026-12-24 オーナー了承)。Claude 自身の裏実行は turn の終わりで止まり、Commands の一覧にも出ないため。上の「CLI を閉じるときに止める」は後始末で、こちらは始めさせない側。 (feature/v263)
+  - `start_command` を使える会話だけ、CLI を `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1` で起動し、`start_command` と `command_status` を `anthropic/alwaysLoad` で最初から見せ、システムプロンプトに短い案内を足す。
+  - CLI 2.1.357 で確かめた動き: `Bash` と `Agent` の `run_in_background` が消え、制限時間を超えた `Bash` は裏へ移らずに失敗する。`Monitor` と `Workflow` の裏実行は残る。
+  - 残り: 委譲された子の turn には `start_command` が無く、子が裏で始めた試験は結果を待たずに終わる。Codex などの裏実行も別に調べる。
 - [x] フォルダを選ぶ一覧の `Recent` で、リポジトリと worktree を 1 行にまとめ、枝の印のトグルから worktree を選ぶ (2026-12-24 オーナー要望)。選んでいる worktree の名前は閉じた行にも出す。ブランチ名は API が返さないので出さない。フォルダを開いていく画面と Place の名前は変えない。 (feature/v263)
 
 ### 2.6.x の候補

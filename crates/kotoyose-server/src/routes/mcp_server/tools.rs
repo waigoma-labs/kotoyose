@@ -240,6 +240,8 @@ fn agent_schema() -> Value {
 /// ときだけ並べる。そうでなければ答えを求められることが無い。
 pub(super) async fn definitions(state: &crate::state::AppState, caller: &Caller) -> Vec<Value> {
     let approvals_on = approvals_on(state).await;
+    let can_start =
+        matches!(caller, Caller::Grant(grant) if crate::commands::tool::can_start(state, grant));
     Tool::ALL
         .into_iter()
         .filter(|tool| match (caller, tool) {
@@ -257,17 +259,21 @@ pub(super) async fn definitions(state: &crate::state::AppState, caller: &Caller)
                 conversation::admin_grant(caller).is_ok()
             }
             (Caller::Grant(_), tool) if tool.is_approval() => approvals_on,
-            (Caller::Grant(grant), Tool::StartCommand) => {
-                crate::commands::tool::can_start(state, grant)
-            }
+            (Caller::Grant(_), Tool::StartCommand) => can_start,
             (Caller::Grant(_), _) => true,
         })
         .map(|tool| {
-            json!({
+            let mut definition = json!({
                 "name": tool.name(),
                 "description": tool.description(),
                 "inputSchema": tool.schema(),
-            })
+            });
+            // Claude Code は道具の検索を使うと MCP の道具の定義を後回しにする。長い処理の道具は、
+            // 検索せずに使えるようにする (値は真偽値の true だけが効く)。
+            if can_start && matches!(tool, Tool::StartCommand | Tool::CommandStatus) {
+                definition["_meta"] = json!({"anthropic/alwaysLoad": true});
+            }
+            definition
         })
         .collect()
 }

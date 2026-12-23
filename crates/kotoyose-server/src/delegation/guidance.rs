@@ -7,8 +7,13 @@ use kotoyose_domain::{
 use serde_json::{Value, json};
 
 /// 長いコマンドは `start_command` へ誘う文。`start_command` を `tools/list` に出す会話にだけ添える
-/// (出さない会話に、使えない道具を勧めない)。Claude 自身の `run_in_background` は止めない (勧めるだけ)。
+/// (出さない会話に、使えない道具を勧めない)。Claude の会話では CLI 自身の裏実行も止めるが
+/// (`TurnRequest::disable_background_tasks`)、ほかの agent には勧めるだけ。
 pub(crate) const COMMAND_HINT: &str = "For long commands (builds, tests, servers), use start_command instead of your own run_in_background: it keeps running after your turn ends, and you are woken with a <command-notification> when it finishes. Do not sleep or poll to wait for it; read the result with command_status only when you need the output sooner.";
+
+/// `start_command` を使える Claude の会話のシステムプロンプトに足す文。`list_agents` を呼ばない turn にも届ける。
+/// 裏実行が無いとは言い切らない (古い Child は CLI の裏実行を止めない)。
+pub(crate) const COMMAND_SYSTEM_PROMPT: &str = "Run anything that may take more than a few minutes (builds, tests, servers) with start_command, not in a Bash call or in your own background: it keeps running after your turn ends, and you are woken when it finishes.";
 
 pub(super) fn add(state: &AppState, config: &ConfigV2, caller: &Caller, value: &mut Value) {
     let command_hint =

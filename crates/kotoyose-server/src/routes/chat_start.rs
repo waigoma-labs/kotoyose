@@ -114,6 +114,12 @@ pub(super) async fn start_candidate(
                     }),
                 );
             }
+            if req.disable_background_tasks {
+                extra.insert(
+                    kotoyose_protocol::delegation_relay::DISABLE_BACKGROUND_TASKS_KEY.into(),
+                    json!(true),
+                );
+            }
             if let Some(host_mcps) = host_mcps {
                 extra.insert(
                     kotoyose_protocol::delegation_relay::HOST_MCPS_KEY.into(),

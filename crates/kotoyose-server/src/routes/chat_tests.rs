@@ -234,6 +234,7 @@ printf '%s' "$CLAUDE_CONFIG_DIR" > "$CLAUDE_CONFIG_DIR/observed"
         rate_limits: None,
         claude_tools: None,
         claude_disallowed_tools: Vec::new(),
+        disable_background_tasks: false,
         claude_config_dir: None,
         session_restarted: Default::default(),
         oneshot: None,

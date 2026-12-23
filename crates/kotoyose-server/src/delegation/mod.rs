@@ -6,6 +6,7 @@ mod grants;
 mod guidance;
 pub(crate) mod judge;
 mod worktrees;
+pub(crate) use guidance::COMMAND_SYSTEM_PROMPT;
 pub(crate) use target::add_parent_place;
 mod console;
 mod locks;
