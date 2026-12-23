@@ -42,20 +42,41 @@ export function folderChipLabel(path) {
 }
 
 /**
- * The repository folder and worktree name of a path inside `<repo>/.worktrees/<name>` or `<repo>/.claude/worktrees/<name>`,
- * or null for any other path. Read from the path alone, so it works for a Child's folder too.
+ * The parts of a path inside `<repo>/.worktrees/<name>` or `<repo>/.claude/worktrees/<name>`, or null for any other
+ * path: the folder's name (`folder`), the worktree's `name` and directory (`dir`), the repository's path (`root`) and
+ * the path below the worktree (`inside`, null at its top). Read from the path alone, so it works for a Child's folder too.
  */
 export function worktreeOf(path) {
-  const found = /^(.*[^\\/])[\\/]+(?:\.worktrees|\.claude[\\/]+worktrees)[\\/]+([^\\/]+)(?:[\\/]+(.*))?$/.exec(String(path ?? ""));
+  const found = /^((.*[^\\/])[\\/]+(?:\.worktrees|\.claude[\\/]+worktrees)[\\/]+([^\\/]+))(?:[\\/]+(.*))?$/.exec(String(path ?? ""));
   if (!found) return null;
-  const inside = found[3]?.replace(/[\\/]+$/, "");
-  return { folder: folderChipLabel(inside || found[1]), name: found[2] };
+  const [, dir, root, name, below] = found;
+  const inside = below?.replace(/[\\/]+$/, "") || null;
+  return { folder: folderChipLabel(inside || root), name, dir, root, inside };
 }
 
-/** How a folder list names a path: a worktree goes by its repository's folder, with its own name apart. */
-export function folderRowName(path) {
-  const worktree = worktreeOf(path);
-  return { label: worktree?.folder ?? folderChipLabel(path), worktree: worktree?.name ?? null };
+/**
+ * Recent folders with a repository and its worktrees gathered into one row, in the order of each row's newest path.
+ * A repository is told by its place and path, so a folder of it outside every worktree keeps a row of its own.
+ * @param {{ place: string, path: string }[]} entries newest first
+ * @returns {{ key: string, place: string, root: string, main: string|null, count: number,
+ *   worktrees: ({ path: string } & ReturnType<typeof worktreeOf>)[] }[]} `root` is the repository's (or the plain
+ *   folder's) path, `main` that path when it is one of the entries, `count` the number of worktrees
+ */
+export function groupWorktrees(entries = []) {
+  const keyOf = (place, path) => JSON.stringify([place, comparable(path)]);
+  const read = entries.map(({ place, path }) => ({ place, path, worktree: worktreeOf(path) }));
+  const repositories = new Set(read.filter(({ worktree }) => worktree).map(({ place, worktree }) => keyOf(place, worktree.root)));
+  const rows = new Map();
+  for (const { place, path, worktree } of read) {
+    const root = worktree?.root ?? path;
+    const repository = keyOf(place, root);
+    const key = repositories.has(repository) ? repository : JSON.stringify([place, path]);
+    if (!rows.has(key)) rows.set(key, { key, place, root, main: null, worktrees: [] });
+    const row = rows.get(key);
+    if (worktree) row.worktrees.push({ path, ...worktree });
+    else row.main ??= path;
+  }
+  return [...rows.values()].map((row) => ({ ...row, count: new Set(row.worktrees.map(({ dir }) => comparable(dir))).size }));
 }
 
 /** True when a search reads as an absolute path ("/srv", "~/work", "C:\\work", "\\\\host\\share"), so it can be used as typed. */

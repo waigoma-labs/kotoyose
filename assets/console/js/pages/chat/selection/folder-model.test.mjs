@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import * as folderModel from "./folder-model.js";
-import { folderChipLabel, folderMenu, worktreeOf } from "./folder-model.js";
+import { folderChipLabel, folderMenu, groupWorktrees, worktreeOf } from "./folder-model.js";
 
 test("folder_model_has_no_client_within_roots", () => {
   // B21: no client withinRoots — server decides root containment.
@@ -136,19 +136,46 @@ test("new_folder_is_created_then_chosen", async () => {
 });
 
 test("a worktree path names its repository and its worktree", () => {
-  assert.deepEqual(worktreeOf("/srv/app/.worktrees/v261"), { folder: "app", name: "v261" });
-  assert.deepEqual(worktreeOf("/srv/app/.claude/worktrees/fix/"), { folder: "app", name: "fix" });
-  assert.deepEqual(worktreeOf("C:\\src\\app\\.worktrees\\fix\\web\\ui"), { folder: "ui", name: "fix" });
+  assert.deepEqual(worktreeOf("/srv/app/.worktrees/v261"),
+    { folder: "app", name: "v261", dir: "/srv/app/.worktrees/v261", root: "/srv/app", inside: null });
+  assert.deepEqual(worktreeOf("/srv/app/.claude/worktrees/fix/"),
+    { folder: "app", name: "fix", dir: "/srv/app/.claude/worktrees/fix", root: "/srv/app", inside: null });
+  assert.deepEqual(worktreeOf("C:\\src\\app\\.worktrees\\fix\\web\\ui"),
+    { folder: "ui", name: "fix", dir: "C:\\src\\app\\.worktrees\\fix", root: "C:\\src\\app", inside: "web\\ui" });
   for (const path of ["/srv/app", "/srv/app/.worktrees", "/srv/worktrees/x", "", null]) {
     assert.equal(worktreeOf(path), null, String(path));
   }
 });
 
-test("a folder list names a worktree by its repository and keeps the worktree's name apart", () => {
-  const { folderRowName } = folderModel;
-  assert.deepEqual(folderRowName("/srv/app/.worktrees/v262"), { label: "app", worktree: "v262" });
-  assert.deepEqual(folderRowName("/srv/app/.claude/worktrees/fix"), { label: "app", worktree: "fix" });
-  assert.deepEqual(folderRowName("C:\\src\\app\\.worktrees\\v262"), { label: "app", worktree: "v262" });
-  assert.deepEqual(folderRowName("C:\\src\\app\\.claude\\worktrees\\fix"), { label: "app", worktree: "fix" });
-  assert.deepEqual(folderRowName("/srv/app"), { label: "app", worktree: null });
+const on = (place, ...paths) => paths.map((path) => ({ place, path }));
+const shape = (rows) => rows.map(({ place, root, main, worktrees }) => ({ place, root, main, worktrees: worktrees.map(({ path }) => path) }));
+
+test("a repository and its worktrees are one row, placed by its newest path", () => {
+  const rows = groupWorktrees(on("host",
+    "/srv/app/.worktrees/b", "/srv/other", "/srv/app", "/srv/app/web", "/srv/app/.claude/worktrees/a", "/srv/app/.worktrees/b/web"));
+  assert.deepEqual(shape(rows), [
+    { place: "host", root: "/srv/app", main: "/srv/app",
+      worktrees: ["/srv/app/.worktrees/b", "/srv/app/.claude/worktrees/a", "/srv/app/.worktrees/b/web"] },
+    { place: "host", root: "/srv/other", main: "/srv/other", worktrees: [] },
+    // A subfolder of the repository itself cannot be told from any other folder by its path.
+    { place: "host", root: "/srv/app/web", main: "/srv/app/web", worktrees: [] },
+  ]);
+  assert.equal(rows[0].count, 2, "a folder inside a worktree is not another worktree");
+});
+
+test("repositories of one name at different paths, or in different places, stay apart", () => {
+  const rows = groupWorktrees([
+    ...on("host", "/a/app/.worktrees/x", "/b/app/.worktrees/x"),
+    ...on("win", "/a/app/.worktrees/y", "/a/app"),
+  ]);
+  assert.deepEqual(rows.map(({ place, root, main }) => [place, root, main]),
+    [["host", "/a/app", null], ["host", "/b/app", null], ["win", "/a/app", "/a/app"]]);
+  assert.equal(new Set(rows.map(({ key }) => key)).size, 3);
+});
+
+test("Windows separators and drive case name the same repository", () => {
+  const rows = groupWorktrees(on("win", "C:\\src\\app\\.worktrees\\v1", "c:/src/app", "C:/src/app/.claude/worktrees/v2"));
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].main, "c:/src/app");
+  assert.deepEqual(rows[0].worktrees.map(({ name }) => name), ["v1", "v2"]);
 });
