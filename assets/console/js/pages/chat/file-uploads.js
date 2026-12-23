@@ -3,6 +3,7 @@
 // `source` はブラウザの File (履歴から戻した札には無い)、`sent` は送信かキューが受け付けたあと (もう DELETE しない)。
 // 運び方は 2 つ: Host への分割送り (`sendThroughHost`) と、デスクトップアプリによる直接の複写 (`sendThroughApp`)。
 // `direct` は今の行が直接渡し (Host に中身が無い)、`noDirect` は Retry か失敗のあと (以後は Host 経由)。
+// `viaHost` は直接渡しから Host 経由に切り替えた札 (札に注記を出す)。Retry しても Host 経由のままなので残し、送り先の変更で消える。
 
 import { api } from "../../core/api.js";
 import { canPlaceFiles, placeFile } from "../../core/desktop-bridge.js";
@@ -77,7 +78,10 @@ export function reattachUpload(upload, target) {
   stop(upload);
   removeRemote(upload);
   // 前の機械で直接渡せなかったことは、別の機械には当てはまらない。
-  if (target.machine !== upload.target.machine) upload.noDirect = false;
+  if (target.machine !== upload.target.machine) {
+    upload.noDirect = false;
+    upload.viaHost = false;
+  }
   upload.target = target;
   upload.sent = false;
   upload.direct = false;
@@ -155,6 +159,7 @@ function fallBack(upload) {
   removeRemote(upload);
   upload.direct = false;
   upload.noDirect = true;
+  upload.viaHost = true;
   apply(upload, { type: "restart", fresh: true, machine: upload.target.machine });
   schedule(upload);
 }
