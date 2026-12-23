@@ -41,6 +41,17 @@ export function folderChipLabel(path) {
   return path.split(/[\\/]+/).filter(Boolean).at(-1) ?? path;
 }
 
+/**
+ * The repository folder and worktree name of a path inside `<repo>/.worktrees/<name>` or `<repo>/.claude/worktrees/<name>`,
+ * or null for any other path. Read from the path alone, so it works for a Child's folder too.
+ */
+export function worktreeOf(path) {
+  const found = /^(.*[^\\/])[\\/]+(?:\.worktrees|\.claude[\\/]+worktrees)[\\/]+([^\\/]+)(?:[\\/]+(.*))?$/.exec(String(path ?? ""));
+  if (!found) return null;
+  const inside = found[3]?.replace(/[\\/]+$/, "");
+  return { folder: folderChipLabel(inside || found[1]), name: found[2] };
+}
+
 /** True when a search reads as an absolute path ("/srv", "~/work", "C:\\work", "\\\\host\\share"), so it can be used as typed. */
 export function looksLikePath(text) {
   return /^(?:\/|~(?:[\\/]|$)|[A-Za-z]:[\\/]|\\\\)/.test(String(text ?? "").trim());

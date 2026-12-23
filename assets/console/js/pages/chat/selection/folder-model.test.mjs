@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import * as folderModel from "./folder-model.js";
-import { folderChipLabel, folderMenu } from "./folder-model.js";
+import { folderChipLabel, folderMenu, worktreeOf } from "./folder-model.js";
 
 test("folder_model_has_no_client_within_roots", () => {
   // B21: no client withinRoots — server decides root containment.
@@ -133,4 +133,13 @@ test("new_folder_is_created_then_chosen", async () => {
   await assert.rejects(createAndChooseFolder({
     current: "/w", name: "x", create: async () => { throw new Error("no"); }, choose: assert.fail,
   }), /no/);
+});
+
+test("a worktree path names its repository and its worktree", () => {
+  assert.deepEqual(worktreeOf("/home/me/app/.worktrees/v261"), { folder: "app", name: "v261" });
+  assert.deepEqual(worktreeOf("/home/me/app/.claude/worktrees/fix/"), { folder: "app", name: "fix" });
+  assert.deepEqual(worktreeOf("C:\\src\\app\\.worktrees\\fix\\web\\ui"), { folder: "ui", name: "fix" });
+  for (const path of ["/home/me/app", "/home/me/app/.worktrees", "/home/me/worktrees/x", "", null]) {
+    assert.equal(worktreeOf(path), null, String(path));
+  }
 });

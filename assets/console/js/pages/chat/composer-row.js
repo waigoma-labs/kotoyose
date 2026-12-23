@@ -212,6 +212,8 @@ const CHIP_ICONS = { folder: "folder", toolset: "wrench", approval: "shield" };
 export function mountSelectionRow(chat, onChange, { attach, send, meter, onPopup = () => {} }) {
   const row = el("div", { class: "chat-selection-row" });
   const top = el("div", { class: "chat-selection-top" });
+  // The git worktree the folder is in; it is changed from the folder chip.
+  const worktreeTag = el("span", { class: "chip chat-worktree-tag", hidden: true });
   const aliasTag = el("span", { class: "chip chat-alias-tag", hidden: true });
   const aliasLabel = el("span", { class: "chat-alias-name" });
   aliasTag.append(icon("person", { size: 14 }), aliasLabel, el("button", {
@@ -536,6 +538,7 @@ export function mountSelectionRow(chat, onChange, { attach, send, meter, onPopup
     slots[key] = slot;
   }
   // The strip above the text never wraps (it scrolls sideways when full); Send closes the row below it.
+  slots.folder.append(worktreeTag);
   top.append(slots.folder, aliasTag, slots.toolset);
   row.append(attach, slots.model, slots.approval, meter, send);
   chat.closeSelectionPopup = close;
@@ -564,6 +567,9 @@ export function mountSelectionRow(chat, onChange, { attach, send, meter, onPopup
     chat.syncHeaderModel?.();
     const noPlace = !chat.selection.place;
     const folderText = labels.folderChip;
+    worktreeTag.hidden = !labels.worktree;
+    worktreeTag.setAttribute("title", `Git worktree: ${labels.folder}`);
+    worktreeTag.replaceChildren(...(labels.worktree ? [icon("branch", { size: 14 }), el("span", {}, labels.worktree)] : []));
     for (const [key, chip] of Object.entries(chips)) {
       // A folder the model would not get cannot be chosen on the Host: the chip says No folder and waits for the consent.
       const locked = key === "folder" ? use.locked : null;
