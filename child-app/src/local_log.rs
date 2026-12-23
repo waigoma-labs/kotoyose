@@ -153,3 +153,41 @@ pub fn tail(home: &Path) -> io::Result<Vec<String>> {
     }
     Ok(lines.into())
 }
+
+/// Host に見せる記録の、新しい方から `count` 行 (古い順) と、それより前に行があるか。無い記録は空。
+/// 壊れた文字は置き換える。
+pub fn shared(
+    home: &Path,
+    log: kotoyose_protocol::child_log::Log,
+    count: usize,
+) -> io::Result<(Vec<String>, bool)> {
+    use kotoyose_protocol::child_log::Log;
+    use std::io::Read;
+
+    let folder = folder(home);
+    // 新しい順。
+    let files: Vec<PathBuf> = match log {
+        Log::Child => (0..GENERATIONS)
+            .map(|generation| log_path(&folder, generation))
+            .collect(),
+        Log::Desktop => vec![folder.join("desktop.log"), folder.join("desktop.log.old")],
+    };
+    let mut lines = Vec::new();
+    for path in files {
+        let mut bytes = Vec::new();
+        match fs::File::open(path) {
+            Ok(file) => file.take(2 * LIMIT).read_to_end(&mut bytes)?,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+            Err(error) => return Err(error),
+        };
+        for line in String::from_utf8_lossy(&bytes).lines().rev() {
+            if lines.len() == count {
+                lines.reverse();
+                return Ok((lines, true));
+            }
+            lines.push(line.to_owned());
+        }
+    }
+    lines.reverse();
+    Ok((lines, false))
+}

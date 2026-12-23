@@ -39,17 +39,22 @@ pub const CONVERSATION_TOOLS: [&str; 2] = ["rename_conversation", "set_working_f
 /// Bash と同じ `execute` として毎回の承認 (preset の規則) に従う。
 pub const BACKGROUND_TOOLS: [&str; 3] = ["start_command", "command_status", "cancel_command"];
 
-/// `BACKGROUND_TOOLS` の道具を承認の分類に当てるときの種類 (`TOOL_KIND_CLASSES` の名前)。
+/// 予約 MCP `kotoyose` が公開する、Child の記録の末尾を読む道具。管理者の親の turn にだけ、記録の共有を
+/// 許した Child がつながっているときに出す。承認を省く一覧には入れず、`read` として扱う。
+pub const CHILD_LOG_TOOL: &str = "read_child_log";
+
+/// `BACKGROUND_TOOLS` と `CHILD_LOG_TOOL` の道具を承認の分類に当てるときの種類 (`TOOL_KIND_CLASSES` の名前)。
 ///
 /// - `start_command` は `execute` (Bash と同じ。セッション許可も Bash と共有する)。
 /// - `command_status` / `cancel_command` は `read`。MCP の道具を既定の `other` にすると、`ask_all` や
 ///   `edit_auto_ask` では毎回尋ね、`read_only` や `edit_auto` では断ってしまう。この 2 つは「自分の会話が
 ///   始めたコマンドを見る・止める」だけで、始められない (= `start_command` が断られる) 場では何も起きない。
 ///   どの preset も `read` は許可なので、承認を省く一覧に入れなくても確認なしで通る。
+/// - `read_child_log` も `read`。読ませるかは、利用者が Child の設定で先に決めている。
 pub fn background_tool_kind(tool: &str) -> Option<&'static str> {
     match tool {
         "start_command" => Some("execute"),
-        "command_status" | "cancel_command" => Some("read"),
+        "command_status" | "cancel_command" | CHILD_LOG_TOOL => Some("read"),
         _ => None,
     }
 }

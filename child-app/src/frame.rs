@@ -1,5 +1,7 @@
 use anyhow::{Result, ensure};
-use kotoyose_protocol::{command, file_kinds, home_folder_kinds, model_list_kinds, worktree_kinds};
+use kotoyose_protocol::{
+    child_log, command, file_kinds, home_folder_kinds, model_list_kinds, worktree_kinds,
+};
 use kotoyose_protocol::{file_adopt, file_transfer, handoff};
 use std::{ops::Range, time::Duration};
 
@@ -161,6 +163,8 @@ pub enum Operation {
     SkillHave,
     SkillPut,
     ModelList,
+    /// 記録の末尾の読み取り。
+    LogRead,
     /// バックグラウンドのコマンド。動いている間ずっと stream を持つ (`command_start` から `command_exit` まで)。
     Command,
 }
@@ -188,6 +192,7 @@ impl Operation {
             "skill_have" => Some(Self::SkillHave),
             "skill_put" => Some(Self::SkillPut),
             model_list_kinds::LIST => Some(Self::ModelList),
+            child_log::READ => Some(Self::LogRead),
             command::START => Some(Self::Command),
             _ => None,
         }
@@ -215,6 +220,7 @@ impl Operation {
             Self::SkillHave => "skill_have_cancel",
             Self::SkillPut => "skill_put_cancel",
             Self::ModelList => model_list_kinds::LIST_CANCEL,
+            Self::LogRead => child_log::READ_CANCEL,
             Self::Command => command::CANCEL,
         }
     }
@@ -254,6 +260,7 @@ impl Operation {
             | (Self::SkillHave, "skill_have_result" | "skill_have_error")
             | (Self::SkillPut, "skill_put_result" | "skill_put_error")
             | (Self::ModelList, model_list_kinds::LIST_RESULT | model_list_kinds::LIST_ERROR)
+            | (Self::LogRead, child_log::READ_RESULT | child_log::READ_ERROR)
             | (Self::Command, command::EXIT | command::ERROR) => Some(true),
             _ => None,
         }
@@ -336,6 +343,7 @@ impl Operation {
                 model_list_kinds::LIST_ERROR,
                 json!({"kind":"failed"}),
             ),
+            Self::LogRead => Frame::new(stream, child_log::READ_ERROR, json!({"message":message})),
             // 起動前なら起動の失敗、動いている間なら Host は「失われた」として扱う。
             Self::Command => Frame::new(stream, command::ERROR, json!({"message":message})),
         }

@@ -378,6 +378,24 @@ impl ChildHub {
             .cloned()
             .collect()
     }
+    /// `feature` を宣言している接続中の Child の名前 (名前順)。
+    pub fn names_with_feature(&self, feature: &str) -> Vec<String> {
+        let mut names: Vec<String> = self
+            .children
+            .lock()
+            .expect("children")
+            .iter()
+            .filter(|(_, child)| {
+                child
+                    .info
+                    .as_ref()
+                    .is_some_and(|info| info.features.iter().any(|f| f == feature))
+            })
+            .map(|(name, _)| name.clone())
+            .collect();
+        names.sort();
+        names
+    }
     /// TTL 付きの一度限りのコードを発行する。
     pub fn issue_enrollment(&self, name: String, ttl: Duration) -> String {
         let code = uuid::Uuid::new_v4().to_string();
@@ -984,6 +1002,8 @@ impl ChildHub {
                     | kotoyose_protocol::file_adopt::ADOPT_ERROR
                     | kotoyose_protocol::file_transfer::CHUNK_RESULT
                     | kotoyose_protocol::file_transfer::CHUNK_ERROR
+                    | kotoyose_protocol::child_log::READ_RESULT
+                    | kotoyose_protocol::child_log::READ_ERROR
                     | kotoyose_protocol::model_list_kinds::LIST_RESULT
                     | kotoyose_protocol::model_list_kinds::LIST_ERROR
                     | "result"

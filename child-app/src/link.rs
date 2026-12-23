@@ -567,6 +567,10 @@ pub(crate) async fn hello_frame(
         // デスクトップアプリからの直接渡しも、受け取りの一つ。
         features.push(kotoyose_protocol::file_adopt::FEATURE);
     }
+    // 記録の読み取りは、利用者が許したときだけ出す (既定は出さない)。
+    if catalog.share_logs {
+        features.push(kotoyose_protocol::child_log::FEATURE);
+    }
     // ループバックの口が立っているときだけ中継の feature を出す。口は共用なので、委譲の設定が
     // false でも Host MCP の中継は出す (トークンの種類で用途を分ける)。
     if matches!(relay, crate::delegation_relay::Availability::Available) {

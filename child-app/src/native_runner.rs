@@ -10,6 +10,7 @@ mod files;
 mod folders;
 mod handoff_file;
 mod instructions;
+mod log_read;
 pub(crate) mod login;
 mod model_list;
 pub(crate) mod official;
@@ -152,7 +153,7 @@ pub(crate) async fn serve(
                     }
                     continue;
                 }
-                if matches!(kind, "cancel" | "turn_cancel" | "release" | "status_cancel" | "session_collect_cancel" | "login_cancel" | "quota_cancel" | "folder_list_cancel" | kotoyose_protocol::home_folder_kinds::LIST_CANCEL | "folder_create_cancel" | kotoyose_protocol::file_kinds::READ_CANCEL | kotoyose_protocol::file_transfer::CHUNK_CANCEL | kotoyose_protocol::file_transfer::PUT_CANCEL | kotoyose_protocol::file_transfer::REMOVE_CANCEL | kotoyose_protocol::file_adopt::EXPECT_CANCEL | kotoyose_protocol::file_adopt::ADOPT_CANCEL | "skill_have_cancel" | "skill_put_cancel" | kotoyose_protocol::model_list_kinds::LIST_CANCEL | kotoyose_protocol::command::CANCEL) {
+                if matches!(kind, "cancel" | "turn_cancel" | "release" | "status_cancel" | "session_collect_cancel" | "login_cancel" | "quota_cancel" | "folder_list_cancel" | kotoyose_protocol::home_folder_kinds::LIST_CANCEL | "folder_create_cancel" | kotoyose_protocol::file_kinds::READ_CANCEL | kotoyose_protocol::file_transfer::CHUNK_CANCEL | kotoyose_protocol::file_transfer::PUT_CANCEL | kotoyose_protocol::file_transfer::REMOVE_CANCEL | kotoyose_protocol::file_adopt::EXPECT_CANCEL | kotoyose_protocol::file_adopt::ADOPT_CANCEL | "skill_have_cancel" | "skill_put_cancel" | kotoyose_protocol::model_list_kinds::LIST_CANCEL | kotoyose_protocol::child_log::READ_CANCEL | kotoyose_protocol::command::CANCEL) {
                     if let Some(stop) = cancel.remove(&id) { let _ = stop.send(()); }
                     continue;
                 }
@@ -451,6 +452,7 @@ async fn execute(
         Some(Operation::FileAdopt) => {
             file_receive::adopt(sender, id, file_store, &policy, payload).await
         }
+        Some(Operation::LogRead) => log_read::run(sender, id, home, &policy, payload).await,
         Some(Operation::Command) => commands::run(sender, id, &policy, &payload).await,
         Some(op @ (Operation::FolderList | Operation::FolderCreate)) => {
             folders::run(sender, id, &policy, op, &payload).await

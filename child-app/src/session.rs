@@ -219,6 +219,7 @@ impl<'a> Mux<'a> {
                 | "skill_have_cancel"
                 | "skill_put_cancel"
                 | kotoyose_protocol::model_list_kinds::LIST_CANCEL
+                | kotoyose_protocol::child_log::READ_CANCEL
                 | kotoyose_protocol::command::CANCEL
         ) {
             let release = kind == "release";
