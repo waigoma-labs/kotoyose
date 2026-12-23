@@ -353,6 +353,34 @@ mod tests {
         let _ = listener.await;
     }
 
+    #[tokio::test]
+    async fn the_desktop_app_gets_the_settings_url_from_a_running_child() {
+        let dir = tempfile::tempdir().unwrap();
+        let (_primary, listener) = claim(dir.path()).unwrap().unwrap();
+        let (send, mut requests) = mpsc::channel(2);
+        let (stop, _stopping) = watch::channel(false);
+        let listener = listener.listen(send, stop).unwrap();
+        let answer = tokio::spawn(async move {
+            match requests.recv().await.unwrap() {
+                Request::OpenUrl { reply } => {
+                    reply.send("http://127.0.0.1:4321/#code".into()).unwrap();
+                }
+                _ => panic!("unexpected request"),
+            }
+        });
+        let home = dir.path().to_owned();
+        let url = tokio::task::spawn_blocking(move || {
+            kotoyose_desktop::child::open(&home, || panic!("the child is running"))
+        })
+        .await
+        .unwrap()
+        .unwrap();
+        assert_eq!(url, "http://127.0.0.1:4321/#code");
+        answer.await.unwrap();
+        listener.abort();
+        let _ = listener.await;
+    }
+
     #[test]
     fn url_replies_are_verified_with_the_shared_key() {
         let endpoint = Endpoint {

@@ -3,6 +3,7 @@
 import { el } from "../core/dom.js";
 import { renderAccountMenu } from "./account-menu.js";
 import { brandMark } from "./brand-mark.js";
+import { childSwitch } from "./child-switch.js";
 
 
 // `count` names a key of the config payload whose length is shown; "attention" is set by the dashboard.
@@ -88,7 +89,7 @@ export function renderSidebar({
 
   const sidebar = el("aside", { class: "sidebar", "aria-label": "Console" },
     el("div", { class: "sidebar-bar" },
-      el("div", { class: "brand" }, brandMark(), "Kotoyose"),
+      el("div", { class: "brand" }, childSwitch() ?? brandMark(), "Kotoyose"),
       toggleBtn),
     drawer,
   );

@@ -53,6 +53,17 @@ export function postToDesktop(message) {
   }
 }
 
+/** The app says here (`detail.reason`) that it could not show the Child. */
+export const CHILD_FAILED_EVENT = "kotoyose:child-failed";
+
+/** True in an app window that can switch to this computer's Child; browsers and older apps cannot. */
+export function canOpenChild() {
+  return hasDesktopIpc() && desktopWindow()?.kotoyoseDesktop?.child === true;
+}
+
+/** Asks the app to show the Child in this window, starting it when it is not running. */
+export const openChild = () => postToDesktop({ type: "open_child" });
+
 function clampCount(value) {
   const number = Number(value);
   if (!Number.isFinite(number) || number < 0) return 0;

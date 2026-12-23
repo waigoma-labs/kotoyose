@@ -141,6 +141,10 @@ const CONSOLE_MODULES: &[(&str, &str)] = &[
         include_str!("../../assets/console/js/components/folder-browser.js"),
     ),
     (
+        "/js/console/components/desktop-switch.js",
+        include_str!("../../assets/console/js/components/desktop-switch.js"),
+    ),
+    (
         "/js/console/components/folder-dialog.js",
         include_str!("../../assets/console/js/components/folder-dialog.js"),
     ),
@@ -164,6 +168,7 @@ const CONSOLE_MODULES: &[(&str, &str)] = &[
 
 const CHILD_MODULES: &[(&str, &str)] = &[
     ("/js/main.js", include_str!("web/js/main.js")),
+    ("/js/desktop.js", include_str!("web/js/desktop.js")),
     ("/js/folders.js", include_str!("web/js/folders.js")),
     (
         "/js/providers/login.js",
