@@ -131,6 +131,11 @@ test("api: new turn & session endpoints and X-Kotoyose-Detach header", async () 
     await api.cancelTurn("turn/1");
     assert.equal(calls.at(-1).url, "/admin/chat/turns/turn%2F1/cancel");
     assert.equal(calls.at(-1).init.method, "POST");
+    assert.equal(calls.at(-1).init.body, undefined);
+
+    await api.cancelTurn("turn/1", { source: "composer", elapsed_ms: 1500 });
+    assert.deepEqual(JSON.parse(calls.at(-1).init.body), { source: "composer", elapsed_ms: 1500 });
+    assert.equal(calls.at(-1).init.headers["Content-Type"], "application/json");
 
     await api.deleteSession("chat:a/b");
     assert.equal(calls.at(-1).url, "/admin/sessions/chat%3Aa%2Fb");
@@ -947,5 +952,30 @@ test("turnStore: a question request keeps its questions and an answer reaches th
   } finally {
     api.chatStream = prevStream;
     api.decideChatApproval = prevApprove;
+  }
+});
+
+test("turnStore: a Stop carries its origin, and one sent after the turn id arrives is marked deferred", async () => {
+  turnStore._resetForTest();
+  const saved = { cancelTurn: api.cancelTurn, chatStream: api.chatStream, chatTurns: api.chatTurns };
+  const sent = [];
+  api.cancelTurn = async (...args) => { sent.push(args); return { cancelled: true }; };
+  let answer;
+  api.chatStream = () => new Promise((resolve) => { answer = resolve; });
+  api.chatTurns = async () => ({ turns: [{ turn_id: "known", conversation_key: "chat:known", status: "running" }] });
+  try {
+    turnStore.start({ conversationKey: "chat:early", body: { model: "m", stream: true, messages: [] } });
+    await turnStore.stop("chat:early", { source: "composer", elapsed_ms: 1100 });
+    assert.deepEqual(sent, [], "no turn id yet");
+    answer(makeSseResponse(["data: [DONE]\n\n"], new Map([["x-kotoyose-turn-id", "late"]])));
+    await flush();
+    assert.deepEqual(sent, [["late", { source: "composer", elapsed_ms: 1100, deferred: true }]]);
+
+    await turnStore.syncActiveTurns();
+    await turnStore.stop("chat:known", { source: "composer", elapsed_ms: 2000 });
+    assert.deepEqual(sent.at(-1), ["known", { source: "composer", elapsed_ms: 2000 }]);
+  } finally {
+    Object.assign(api, saved);
+    turnStore._resetForTest();
   }
 });

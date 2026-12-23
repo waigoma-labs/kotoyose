@@ -249,8 +249,10 @@ test("reopen_attaches_from_last_seq", async () => {
   cleanup();
 });
 
-test("stop_calls_cancel_endpoint", async () => {
+test("stop_calls_cancel_endpoint", async (t) => {
   resetChatMocks();
+  let clock = 0;
+  t.mock.method(performance, "now", () => clock);
   const sse = createControlledSse(new Map([["x-kotoyose-turn-id", "t-stop"]]));
   let signal = null;
   api.chatStream = async (_body, opts) => {
@@ -274,6 +276,7 @@ test("stop_calls_cancel_endpoint", async () => {
 
   const stopBtn = main.all("button").find((b) => b.getAttribute("aria-label") === "Stop");
   assert.ok(stopBtn, "Expected Stop button while streaming");
+  clock = 1000;
   await main.all("form").at(-1).fire("submit", { preventDefault() {} });
   await flush();
 
@@ -398,14 +401,18 @@ test("reopen_with_pending_and_decided_approvals_renders_one_live_card", async ()
   cleanup();
 });
 
-test("stop_shows_stopping_state_prevents_duplicates_and_renders_calm_stopped", async () => {
+test("stop_shows_stopping_state_prevents_duplicates_and_renders_calm_stopped", async (t) => {
   resetChatMocks();
   const sse = createControlledSse(new Map([["x-kotoyose-turn-id", "t-stop-ui"]]));
   api.chatStream = async () => sse.response;
   let resolveCancel;
   const cancelCalls = [];
-  api.cancelTurn = (turnId) => {
+  const cancelBodies = [];
+  let clock = 0;
+  t.mock.method(performance, "now", () => clock);
+  api.cancelTurn = (turnId, body) => {
     cancelCalls.push(turnId);
+    cancelBodies.push(body);
     return new Promise((resolve) => { resolveCancel = resolve; });
   };
 
@@ -423,7 +430,9 @@ test("stop_shows_stopping_state_prevents_duplicates_and_renders_calm_stopped", a
   assert.equal(sendBtn.getAttribute("aria-label"), "Stop");
   assert.equal(sendBtn.disabled, false);
 
+  clock = 1200;
   await form.fire("submit", { preventDefault() {} });
+  assert.deepEqual(cancelBodies, [{ source: "composer", elapsed_ms: 1200 }]);
   assert.equal(sendBtn.textContent, "■");
   assert.equal(sendBtn.disabled, true);
 
@@ -653,9 +662,12 @@ test("retrying Stop clears only the previous Stop error", async (t) => {
   textarea.value = "Cancel me";
   await textarea.fire("input");
   const form = main.all("form").at(-1);
+  let clock = 0;
+  t.mock.method(performance, "now", () => clock);
   const submit = () => form.fire("submit", { preventDefault() {} });
   await submit();
   await flush();
+  clock = 1000;
   const errorArea = main.all("div").find((node) => node.className === "chat-error-area");
   const otherError = el("p", { class: "error" }, "Selection catalog unavailable");
   errorArea.append(otherError);

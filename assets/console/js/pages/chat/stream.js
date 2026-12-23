@@ -343,10 +343,10 @@ export function mountStream(chat) {
   chat.forking = false;
   chat.isStreaming = () => chat.forking || Boolean(chat.conversationKey && isLiveTurnStatus(turnStore.get(chat.conversationKey)?.status));
   chat.isStopping = () => Boolean(chat.conversationKey && turnStore.get(chat.conversationKey)?.cancelling);
-  chat.stopStream = async () => {
+  chat.stopStream = async (origin) => {
     if (!chat.conversationKey || chat.forking) return;
     // The store reports cancellation failures through the conversation subscription.
-    await turnStore.stop(chat.conversationKey).catch(() => {});
+    await turnStore.stop(chat.conversationKey, origin).catch(() => {});
   };
   chat.syncLiveAgents = (agents) => {
     activeView?.syncAgents?.(agents);

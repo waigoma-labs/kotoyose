@@ -1,7 +1,9 @@
 import { mountDraft } from "./draft.js";
 import { mountSendNotice } from "./send-notice.js";
 import { mountQueue } from "./queue.js";
-import { enterQueues, queueBlockedReason, sendAction, sendButtonFace } from "./queue-model.js";
+import {
+  enterQueues, queueBlockedReason, sendAction, sendButtonFace, stopElapsedMs, stopShownSince, stopTooSoon,
+} from "./queue-model.js";
 import { api } from "../../core/api.js";
 import { icon } from "../../components/icons.js";
 import { el, svgEl } from "../../core/dom.js";
@@ -206,6 +208,7 @@ function buildMessageInput(chat, addFiles) {
       sendBlocked: checking ? "checking whether the previous message arrived" : fileReason,
     });
     chat.sendAction = { mode, disabled: face.disabled };
+    chat.stopShown = stopShownSince(chat.stopShown, { key: chat.conversationKey, mode, now: performance.now() });
     sendBtn.setAttribute("aria-label", face.label);
     sendBtn.setAttribute("title", face.title);
     if (sending) sendBtn.setAttribute("aria-busy", "true");
@@ -253,7 +256,10 @@ function wireComposerForm(chat, addFiles, sendBtn) {
     event.preventDefault();
     if (chat.isStreaming?.()) {
       if (enterQueues({ action: chat.sendAction?.mode, disabled: sendBtn.disabled })) void chat.queue.submit();
-      else if (chat.sendAction?.mode === "stop" && !chat.isStopping?.() && !chat.forking) void chat.stopStream?.();
+      else if (chat.sendAction?.mode === "stop" && !chat.isStopping?.() && !chat.forking) {
+        const elapsed = stopElapsedMs(chat.stopShown, { key: chat.conversationKey, now: performance.now() });
+        if (!stopTooSoon(elapsed)) void chat.stopStream?.({ source: "composer", ...(elapsed != null && { elapsed_ms: elapsed }) });
+      }
       return;
     }
     if (!sendBtn.disabled) void chat.submitMessage();
