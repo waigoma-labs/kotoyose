@@ -174,6 +174,9 @@ export function choosePlace(sel, catalog, place) {
   });
 }
 
+/** The group of the combos in `modelGroups`; every other group is a provider. */
+export const COMBOS_GROUP = "Combos";
+
 export function modelGroups(catalog, place) {
   const groups = new Map();
   for (const model of catalog.models ?? []) {
@@ -186,7 +189,7 @@ export function modelGroups(catalog, place) {
       older: model.latest_in_family === false,
     });
   }
-  if (catalog.combos?.length) groups.set("Combos", catalog.combos.map(({ name }) => ({ name, label: name })));
+  if (catalog.combos?.length) groups.set(COMBOS_GROUP, catalog.combos.map(({ name }) => ({ name, label: name })));
   return Array.from(groups, ([provider, models]) => ({ provider, models }));
 }
 

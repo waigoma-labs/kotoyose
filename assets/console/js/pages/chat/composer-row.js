@@ -1,6 +1,6 @@
 // 入力欄の選択チップとポップオーバー。
 import { folderPicker } from "./folder-picker.js";
-import { modelConnectionMemory, modelEffortMemory } from "./selection/model-efforts.js";
+import { modelConnectionMemory, modelEffortMemory, modelGroupMemory } from "./selection/model-efforts.js";
 import { emptyLine, menuGroup, menuRow, searchField } from "./selection-menu.js";
 import { api } from "../../core/api.js";
 import { catalogRefs } from "../../core/model-catalog.js";
@@ -9,10 +9,12 @@ import { el } from "../../core/dom.js";
 import { effortLabel } from "../../components/model-label.js";
 import {
   AUTO_HINT, AUTO_PRESET, AUTO_UNSUPPORTED, autoSupported, chooseTrainingWorkspace, workspaceOf, clearAlias, allowedPresets, approvalShortLabel, chipLabels, chooseAlias, chooseApproval, chooseModel, chooseModelConnection, chooseModelEffort,
-  chooseToolset, connectionsAt, effectiveConnection, effortStepsFor, modelGroups, providerLabel, savedGroups,
+  chooseToolset, COMBOS_GROUP, connectionsAt, effectiveConnection, effortStepsFor, modelGroups, providerLabel, savedGroups,
 } from "./selection/selection-model.js";
 
 const HOVER_INTENT_MS = 120;
+/** The saved aliases' key in the group memory; not a provider id, so the two never meet. */
+const SAVED_GROUP = "@saved";
 const TITLES = { folder: "Folder", toolset: "Toolset", model: "Model", approval: "Approval" };
 const FLAT_ALIAS_NOTE = "Changing a part starts from the model only; this alias's own prompts and tools are not carried over.";
 
@@ -113,23 +115,58 @@ function modelPicker(chat, ui) {
   const olderRows = (provider) => (modelGroups(catalog, selection.place).find((group) => group.provider === provider)?.models ?? [])
     .filter((item) => item.older);
 
+  const isCurrent = ({ name }) => selection.mode !== "alias" && selection.model === name;
+  /**
+   * One foldable group: a toggle with the number of rows, and the rows one step in while it is open. A search opens
+   * every group with a match; otherwise the person's last choice counts, then `openByDefault`. A closed group that
+   * holds the current choice names it, so the choice is never out of sight.
+   */
+  function foldingGroup({ id, title, count, rows, openByDefault, current }, query) {
+    if (!count) return null;
+    const saved = chat.modelGroups.get(id);
+    const open = query !== "" || (saved ? saved === "open" : openByDefault);
+    const toggle = el("button", {
+      type: "button", class: "chat-selection-group chat-menu-fold", "data-menu-item": "", "data-group": id,
+      "aria-expanded": String(open),
+      onclick: () => {
+        // As with Older: a search keeps every group open, and a click during it is not remembered.
+        if (search.input.value.trim() === "") chat.modelGroups.remember(id, open ? "closed" : "open");
+        render();
+        Array.from(list.querySelectorAll("button")).find((node) => node.getAttribute("data-group") === id)?.focus();
+      },
+    }, icon("chevron-right", { size: 12 }), el("span", { class: "chat-menu-fold-label" }, title),
+    !open && current ? el("span", { class: "chat-menu-fold-current" }, current) : null,
+    el("span", { class: "chat-menu-fold-count" }, String(count)));
+    return el("div", { class: "chat-menu-group" }, toggle,
+      open ? el("div", { class: "chat-menu-items" }, rows().filter(Boolean)) : null);
+  }
+
   function render() {
     const query = search.input.value.trim().toLowerCase();
     const matches = (...values) => values.some((value) => value?.toLowerCase().includes(query));
-    const models = modelGroups(catalog, selection.place).map(({ provider, models: items }) => {
+    const providers = modelGroups(catalog, selection.place);
+    const models = providers.map(({ provider, models: items }) => {
       const shown = items.filter(({ name, label }) => matches(name, label, provider));
       const latest = shown.filter((item) => !item.older);
       const older = shown.filter((item) => item.older);
       // Older models of a family sit behind a small toggle under the current ones (closed unless a search, or the
       // chosen model, needs them). A family with only older models shows them plainly.
-      if (!latest.length) return menuGroup(providerLabel(provider), older.map(modelRow));
-      const open = olderOpen(provider, older, query);
-      return menuGroup(providerLabel(provider), [
-        ...latest.map(modelRow),
-        older.length ? olderToggle(provider, open) : null,
-        // Indented under the toggle so they read as part of this provider, not a group of their own.
-        open && older.length ? el("div", { class: "chat-menu-older-rows" }, older.map(modelRow)) : null,
-      ]);
+      const rows = () => {
+        if (!latest.length) return older.map(modelRow);
+        const open = olderOpen(provider, older, query);
+        return [
+          ...latest.map(modelRow),
+          older.length ? olderToggle(provider, open) : null,
+          // Indented under the toggle so they read as part of this provider, not a group of their own.
+          open && older.length ? el("div", { class: "chat-menu-older-rows" }, older.map(modelRow)) : null,
+        ];
+      };
+      const current = items.find(isCurrent)?.label;
+      return foldingGroup({
+        id: provider, title: providerLabel(provider), count: shown.length, rows, current,
+        // Combos, like Saved, are the person's own short list: only the providers' catalogs start closed.
+        openByDefault: Boolean(current) || providers.length === 1 || provider === COMBOS_GROUP,
+      }, query);
     });
     const tagged = savedGroups(catalog, tags);
     const aliasRows = (items, tag) => items.filter(({ name }) => matches(name, tag)).map(({ name }) => menuRow({
@@ -139,7 +176,12 @@ function modelPicker(chat, ui) {
     // Sub headings only say something when there is more than one tag.
     const saved = tagged.length === 1 ? aliasRows(tagged[0].items, tagged[0].tag)
       : tagged.map(({ tag, items }) => menuGroup(tag, aliasRows(items, tag), { sub: true }));
-    const groups = [...models, menuGroup("Saved", saved)].filter(Boolean);
+    const savedGroup = foldingGroup({
+      id: SAVED_GROUP, title: "Saved", rows: () => saved, openByDefault: true,
+      count: tagged.reduce((sum, { tag, items }) => sum + items.filter(({ name }) => matches(name, tag)).length, 0),
+      current: selection.mode === "alias" ? selection.alias : null,
+    }, query);
+    const groups = [...models, savedGroup].filter(Boolean);
     list.replaceChildren(...(groups.length ? groups : [emptyLine("No matches")]));
   }
   search.input.addEventListener("input", render);
@@ -222,6 +264,7 @@ export function mountSelectionRow(chat, onChange, { attach, send, meter, onPopup
   }, "×"));
   chat.modelEfforts = modelEffortMemory();
   chat.modelConnections = modelConnectionMemory();
+  chat.modelGroups = modelGroupMemory();
   // Each place's recent folders are kept between openings of the folder popup; the Children are asked again on
   // each opening, since they connect and drop at any time.
   const folderCache = {
@@ -413,11 +456,12 @@ export function mountSelectionRow(chat, onChange, { attach, send, meter, onPopup
       return () => open(true);
     }
 
-    /** The menu row (or footer link) under the pointer, or null over a heading, the search or a gap. */
+    /** The menu row, toggle or footer link under the pointer, or null over a heading, the search or a gap. */
     function hoveredRow(target) {
       for (let node = target; node && node !== main; node = node.parentElement) {
         const names = String(node.className ?? "").split(" ");
-        if (names.includes("chat-menu-row") || names.includes("chat-menu-footer")) return node;
+        // A toggle rebuilds the rows, so a panel opened from one of them has to close first.
+        if (["chat-menu-row", "chat-menu-footer", "chat-menu-fold", "chat-menu-older"].some((name) => names.includes(name))) return node;
       }
       return null;
     }

@@ -1881,6 +1881,16 @@ details.chat-tool-row > .chat-tool-summary:hover {
 .chat-menu-older[aria-expanded="true"] .icon { transform: rotate(90deg); }
 /* The older models sit one step in, under their toggle. */
 .chat-menu-older-rows { margin-inline-start: 14px; }
+/* Each provider (and Saved) folds behind its name; its models sit one step in. */
+.chat-menu-fold { display: flex; align-items: center; gap: 6px; width: 100%; padding-bottom: 5px; border: 0; background: transparent; font-family: inherit; text-align: left; cursor: pointer; }
+.chat-menu-fold:hover { color: var(--text-2); }
+.chat-menu-fold:focus-visible { outline-offset: -2px; }
+.chat-menu-fold .icon { flex: none; }
+.chat-menu-fold[aria-expanded="true"] .icon { transform: rotate(90deg); }
+.chat-menu-fold-label { flex: none; }
+.chat-menu-fold-current { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); }
+.chat-menu-fold-count { flex: none; margin-inline-start: auto; font-variant-numeric: tabular-nums; }
+.chat-model-list > .chat-menu-group > .chat-menu-items { padding-inline-start: 26px; }
 /* A hairline between providers marks where one family ends; inside a family there is no line. */
 .chat-model-list > .chat-menu-group + .chat-menu-group { margin-top: 4px; padding-top: 2px; border-top: 1px solid var(--hairline-soft); }
 .chat-chip-note { flex: none; color: var(--text-3); }

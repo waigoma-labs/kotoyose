@@ -106,6 +106,8 @@ test("engine_popup_keyboard_and_header_placement", async () => {
     assert.equal(trigger.getAttribute("aria-expanded"), "true");
     assert.equal(document.activeElement.getAttribute("aria-label"), "Search models");
     await dialog.fire("keydown", { key: "ArrowDown", preventDefault() {} });
+    assert.equal(document.activeElement, fold("Saved"));
+    await dialog.fire("keydown", { key: "ArrowDown", preventDefault() {} });
     assert.equal(document.activeElement.textContent, "local-claude");
     await dialog.fire("keydown", { key: "Escape", preventDefault() {} });
     assert.equal(trigger.getAttribute("aria-expanded"), "false");
@@ -184,6 +186,10 @@ const more = (label) => main.all("button").find((b) => b.getAttribute("aria-labe
 /** A popup row by its label alone (its text also holds a muted detail such as the remembered effort). */
 const row = (label) => main.all("button").find((b) => b.getAttribute("role") === "radio" && b.children[0]?.textContent === label);
 const popup = () => main.all("div").find((node) => node.getAttribute("role") === "dialog");
+/** The model menu's foldable headings (a provider, Combos, Saved) and one of them by its title. */
+const folds = () => popup().all("button").filter((b) => b.getAttribute("data-group") != null);
+const foldTitle = (node) => node.all("span").find((n) => n.className === "chat-menu-fold-label").textContent;
+const fold = (title) => folds().find((node) => foldTitle(node) === title);
 const side = () => main.all("div").find((node) => node.className === "chat-selection-side");
 /** A machine row of the folder popup ("This machine", a Child), by its label. */
 const machine = (label) => main.all("button").find((b) => b.className === "chat-selection-option" && b.getAttribute("role") === null && b.children[0]?.textContent === label);
@@ -312,7 +318,9 @@ composerTest("keyboard: ↓ walks the rows, → opens the side panel, ← and Es
   const trigger = chip("model");
   await trigger.fire("click");
   await key(document.activeElement, "ArrowDown");
-  assert.equal(document.activeElement, row("sol"));
+  assert.ok(document.activeElement === fold("Codex"), "the provider's toggle leads its models");
+  await key(document.activeElement, "ArrowDown");
+  assert.ok(document.activeElement === row("sol"));
   await key(row("sol"), "ArrowRight");
   assert.ok(side());
   assert.equal(document.activeElement, button("Default"));
@@ -394,6 +402,7 @@ test("loading a conversation or changing another part does not count as using an
     await button("local-claude").fire("click");
     assert.deepEqual(JSON.parse(stored.get("kotoyose.chat.modelEfforts")), { "codex/sol": "low" });
     await chip("model").fire("click");
+    await fold("Codex").fire("click");
     await row("fast").fire("click");
     await chip("model").fire("click");
     await row("sol").fire("click");
@@ -407,9 +416,9 @@ test("loading a conversation or changing another part does not count as using an
 composerTest("saved_group_selects_alias_mode", async () => {
   assert.ok(chip("model"), "Engine chip exists");
   await chip("model").fire("click");
-  assert.equal(popup().all("details").length, 0, "Saved is always open");
+  assert.equal(fold("Saved").getAttribute("aria-expanded"), "true", "Saved starts open");
   const headings = popup().all("div").filter((node) => node.className.startsWith("chat-selection-group")).map((node) => node.textContent);
-  assert.deepEqual(headings.slice(-3), ["Saved", "daily", "No tag"]);
+  assert.deepEqual(headings, ["daily", "No tag"]);
   assert.equal(row("win-cursor").parentElement.parentElement.parentElement.children[0].textContent, "No tag");
   const patches = [];
   api.putSessionSettings = async (body) => { patches.push(body); };
@@ -656,7 +665,7 @@ composerTest("engine_popover_headings_capitalise_the_provider", async () => {
   catalog.models[0].provider = "codex";
   try {
     await chip("model").fire("click");
-    const headings = main.all("div").filter((node) => node.className === "chat-selection-group").map((node) => node.textContent);
+    const headings = folds().map(foldTitle);
     assert.ok(headings.includes("Codex"), `headings: ${headings}`);
     assert.ok(!headings.includes("codex"));
   } finally {
@@ -1572,7 +1581,7 @@ test("a lone untagged Saved group lists its aliases without a No tag heading", a
   try {
     await chip("model").fire("click");
     const headings = popup().all("div").filter((node) => /chat-selection-(sub)?group/.test(node.className)).map((node) => node.textContent);
-    assert.ok(headings.includes("Saved"));
+    assert.ok(fold("Saved"));
     assert.ok(!headings.includes("No tag"));
     assert.ok(row("local-claude"));
     assert.ok(row("win-cursor"));
@@ -2189,6 +2198,7 @@ composerTest("Older models open when the selected model is one of them; older-on
   await chip("model").fire("click");
   assert.ok(row("sol old"), "the chosen model is visible");
   assert.equal(olderToggle().getAttribute("aria-expanded"), "true");
+  await fold("Legacy").fire("click");
   assert.equal(olderToggle("Legacy"), undefined, "a group of only older models lists them without a toggle");
   assert.ok(row("legacy a") && row("legacy b"));
 }, { model: "codex/sol-old", place: "host", cwd: "/custom" }, null, olderCatalog());
@@ -2206,3 +2216,79 @@ composerTest("Clicking Older while searching is not remembered as a choice", asy
   assert.equal(row("sol old"), undefined, "the click during the search did not become the person's choice");
   assert.equal(olderToggle("Codex").getAttribute("aria-expanded"), "false");
 }, { model: "codex/sol", place: "host", cwd: "/custom" }, null, olderCatalog());
+
+/** Runs `body` with a localStorage backed by the returned map. */
+async function withStorage(entries, body) {
+  const stored = new Map(entries);
+  const previous = globalThis.localStorage;
+  globalThis.localStorage = { getItem: (name) => stored.get(name) ?? null, setItem: (name, value) => stored.set(name, value) };
+  try {
+    await body(stored);
+  } finally {
+    globalThis.localStorage = previous;
+  }
+}
+
+async function openedChat(settings, run) {
+  resetChatMocks();
+  api.componentsCatalog = async () => olderCatalog();
+  api.sessionDetail = async () => ({ turns: [], settings });
+  const cleanup = await renderChat(main, { config, rest: ["chat:selection"] });
+  try {
+    await run();
+  } finally {
+    cleanup();
+  }
+}
+
+test("only the chosen model's provider starts open, and a toggle is remembered between visits", async () => {
+  const settings = { model: "codex/sol", place: "host", cwd: "/custom" };
+  await withStorage([], async (stored) => {
+    await openedChat(settings, async () => {
+      await chip("model").fire("click");
+      assert.equal(fold("Codex").getAttribute("aria-expanded"), "true");
+      assert.equal(fold("Legacy").getAttribute("aria-expanded"), "false");
+      assert.equal(row("legacy a"), undefined);
+      assert.match(fold("Legacy").textContent, /2$/, "a closed provider says how many models it has");
+      await fold("Legacy").fire("click");
+      assert.ok(row("legacy a"));
+      assert.ok(document.activeElement === fold("Legacy"), "focus stays on the toggle");
+      await fold("Codex").fire("click");
+      assert.equal(row("sol"), undefined);
+      assert.match(fold("Codex").textContent, /sol/, "a closed provider names the chosen model");
+    });
+    assert.deepEqual(JSON.parse(stored.get("kotoyose.chat.modelGroups")), { Legacy: "open", Codex: "closed" });
+    await openedChat(settings, async () => {
+      await chip("model").fire("click");
+      assert.equal(fold("Codex").getAttribute("aria-expanded"), "false");
+      assert.ok(row("legacy a"));
+    });
+  });
+});
+
+test("a search opens every provider with a match without changing what is remembered", async () => {
+  await withStorage([], async (stored) => {
+    await openedChat({ model: "codex/sol", place: "host", cwd: "/custom" }, async () => {
+      await chip("model").fire("click");
+      const search = popup().all("input")[0];
+      search.value = "legacy a";
+      await search.fire("input");
+      assert.ok(row("legacy a"));
+      assert.equal(fold("Codex"), undefined, "a provider without a match is not listed");
+      await fold("Legacy").fire("click");
+      assert.ok(row("legacy a"), "a search keeps the matches open");
+      search.value = "";
+      await search.fire("input");
+      assert.equal(row("legacy a"), undefined);
+      assert.equal(stored.get("kotoyose.chat.modelGroups"), undefined);
+    });
+  });
+});
+
+composerTest("pointing at a provider's toggle closes an open side panel", async () => {
+  await chip("model").fire("click");
+  await more("sol settings").fire("pointerenter");
+  assert.ok(side());
+  await hover(fold("Codex"));
+  assert.equal(side(), undefined);
+});
