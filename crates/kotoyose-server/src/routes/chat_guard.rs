@@ -53,13 +53,24 @@ pub(super) fn guarded_cancellable_stream(
                 },
             };
             match &event {
+                // 本文と思考が入れ替わるときは、もう一方の保留分を先に出して順番を保つ。ただし秘密値の途中かも
+                // しれない保留分は、続きと合わせて伏せるために残す。
                 TurnEvent::TextDelta { text: delta, block } => {
+                    if !delta.is_empty() && thinking.ends_cleanly() {
+                        let ready = thinking.finish();
+                        if !ready.is_empty() { yield TurnEvent::ThinkingDelta { text: ready }; }
+                    }
                     for (block, text) in text.push(delta, block.as_deref()) {
                         yield safe_text_delta(text, block, &redactor);
                     }
                     continue;
                 }
                 TurnEvent::ThinkingDelta { text: delta } => {
+                    if !delta.is_empty() && text.ends_cleanly() {
+                        for (block, text) in text.finish() {
+                            yield safe_text_delta(text, block, &redactor);
+                        }
+                    }
                     let ready = thinking.push(delta);
                     if !ready.is_empty() { yield TurnEvent::ThinkingDelta { text: ready }; }
                     continue;
@@ -347,6 +358,76 @@ mod tests {
             unreachable!()
         };
         assert!(!text.contains("sk-secret-123"), "{text}");
+    }
+
+    fn said(text: &str) -> TurnEvent {
+        TurnEvent::TextDelta {
+            text: text.into(),
+            block: None,
+        }
+    }
+
+    fn thought(text: &str) -> TurnEvent {
+        TurnEvent::ThinkingDelta { text: text.into() }
+    }
+
+    /// 種類ごとに続きをつなげた並び。
+    async fn order(events: Vec<TurnEvent>, secret: &str) -> Vec<(char, String)> {
+        let mut out: Vec<(char, String)> = Vec::new();
+        let mut stream = guarded_stream(
+            Box::pin(futures_util::stream::iter(events)),
+            vec![secret.into()],
+        );
+        while let Some(event) = stream.next().await {
+            let (kind, text) = match event {
+                TurnEvent::TextDelta { text, .. } => ('a', text),
+                TurnEvent::ThinkingDelta { text } => ('t', text),
+                other => panic!("{other:?}"),
+            };
+            match out.last_mut() {
+                Some((last, joined)) if *last == kind => joined.push_str(&text),
+                _ => out.push((kind, text)),
+            }
+        }
+        out
+    }
+
+    #[tokio::test]
+    async fn thinking_and_text_keep_their_order() {
+        let events = [
+            "I will answer.",
+            "The answer is long enough.",
+            "Hm.",
+            "The end.",
+        ];
+        let out = order(
+            vec![
+                thought(events[0]),
+                said(events[1]),
+                thought(events[2]),
+                said(events[3]),
+            ],
+            "private-value",
+        )
+        .await;
+        let expected: Vec<_> = "tata".chars().zip(events.map(str::to_owned)).collect();
+        assert_eq!(out, expected);
+    }
+
+    /// 思考を挟んで分かれた秘密値は、つなげた本文に残さない。
+    #[tokio::test]
+    async fn thinking_does_not_flush_a_split_secret() {
+        let out = order(
+            vec![said("It is private-"), thought("Hm."), said("value")],
+            "private-value",
+        )
+        .await;
+        let text: String = out
+            .iter()
+            .filter(|(kind, _)| *kind == 'a')
+            .map(|(_, text)| text.as_str())
+            .collect();
+        assert_eq!(text, "It is [REDACTED]");
     }
 
     #[tokio::test]
