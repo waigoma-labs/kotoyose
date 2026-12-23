@@ -36,7 +36,7 @@ async function composer(t, { key = "chat:queue", running = true } = {}) {
   const catalog = await api.componentsCatalog();
   const alias = catalog.aliases[0];
   alias.compose = { cwd: config.aliases[alias.name].cwd, approval: "ask-all" };
-  const calls = { get: [], post: [], patch: [], del: [], clear: 0, sendNow: 0, submits: 0, synced: 0, stopped: 0 };
+  const calls = { get: [], post: [], patch: [], del: [], clear: 0, sendNow: 0, submits: 0, synced: 0, stopped: 0, origins: [] };
   const saved = { ...api };
   t.after(() => Object.assign(api, saved));
   const chat = {
@@ -46,7 +46,7 @@ async function composer(t, { key = "chat:queue", running = true } = {}) {
     requestModel: () => requestFields(chat.selection).model,
     renderSessionList() {}, isAlive: () => true, isStreaming: () => running, isStopping: () => false,
     submitMessage: async () => { calls.submits += 1; },
-    stopStream: async () => { calls.stopped += 1; },
+    stopStream: async (origin) => { calls.stopped += 1; calls.origins.push(origin); },
   };
   chat.selection = chat.initialSelection(null);
   chat.sessionEvents = {
@@ -267,6 +267,8 @@ test("I-1: a running turn can always be stopped: when the text cannot be queued 
     ["deleting", (chat) => { chat.deleting = true; }, /deleted/],
     ["a handoff is blocked", (chat) => { chat.forkBlockedReason = "Cannot hand off here"; }, /Cannot hand off here/],
   ];
+  let clock = 0;
+  t.mock.method(performance, "now", () => clock);
   for (const [name, arrange, why] of cases) {
     const { chat, calls } = await composer(t);
     arrange(chat);
@@ -275,6 +277,7 @@ test("I-1: a running turn can always be stopped: when the text cannot be queued 
     assert.equal(button.getAttribute("aria-label"), "Stop", name);
     assert.match(button.getAttribute("title"), why, name);
     assert.equal(button.disabled, false, `${name}: Stop is never greyed out`);
+    clock += 1000;
     await chat.composerForm.fire("submit", { preventDefault() {} });
     assert.equal(calls.stopped, 1, `${name}: pressing it stops the turn`);
     assert.equal(calls.post.length, 0, `${name}: nothing was queued`);
@@ -288,6 +291,33 @@ test("I-1: a running turn can always be stopped: when the text cannot be queued 
   await flush();
   assert.equal(calls.stopped, 0, "Queue (not Stop) when it can be queued");
   assert.equal(calls.post.length, 1);
+});
+
+test("a submit right after the button turns into Stop does not stop the turn", async (t) => {
+  let clock = 5000;
+  t.mock.method(performance, "now", () => clock);
+  const { chat, calls } = await composer(t);
+  chat.syncSendButton();
+  const press = () => chat.composerForm.fire("submit", { preventDefault() {} });
+  clock += 999;
+  chat.syncSendButton();
+  await press();
+  assert.equal(calls.stopped, 0, "a double click on Send");
+  assert.equal(sendButton(chat).getAttribute("aria-label"), "Stop");
+  assert.equal(sendButton(chat).disabled, false, "the button looks as usual");
+  clock += 1;
+  await press();
+  assert.deepEqual(calls.origins, [{ source: "composer", elapsed_ms: 1000 }]);
+
+  // Another conversation starts its own 1000 ms.
+  clock += 5000;
+  chat.conversationKey = "chat:other";
+  chat.syncSendButton();
+  await press();
+  assert.equal(calls.stopped, 1);
+  clock += 1500;
+  await press();
+  assert.deepEqual(calls.origins.at(-1), { source: "composer", elapsed_ms: 1500 });
 });
 
 test("I-2/I-4: a poll with the same answer redraws nothing; the open editor survives; only the hold band and errors are live", async (t) => {

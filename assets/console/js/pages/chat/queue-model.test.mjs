@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   draftWithoutSent, enterQueues, holdBandText, holdReasonText, itemView, queueBlockedReason, queueErrorText, queueSettings, queueState,
-  queueVisible, queuedDividerModel, removeSent, sendAction, sendButtonFace, steerOutcome, withdrawErrorText,
+  queueVisible, queuedDividerModel, removeSent, sendAction, sendButtonFace, steerOutcome, stopElapsedMs, stopShownSince,
+  stopTooSoon, withdrawErrorText,
 } from "./queue-model.js";
 
 test("sendAction: Queue only while running with something to send that can be queued", () => {
@@ -149,4 +150,26 @@ test("withdrawErrorText: the two refusals of a removal; others keep the server's
   assert.equal(withdrawErrorText("already_delivered"), "Already sent to the agent, so it can no longer be changed.");
   assert.equal(withdrawErrorText("unconfirmed"), "Could not confirm the removal. It may still reach the agent.");
   assert.equal(withdrawErrorText("not_withdrawable"), null);
+});
+
+test("stopShownSince keeps the moment this conversation's button became Stop", () => {
+  const first = stopShownSince(null, { key: "a", mode: "stop", now: 100 });
+  assert.deepEqual(first, { key: "a", at: 100 });
+  assert.equal(stopShownSince(first, { key: "a", mode: "stop", now: 900 }), first, "still Stop: the origin stays");
+  assert.equal(stopShownSince(first, { key: "a", mode: "stopping", now: 900 }), first, "a failed Stop can be pressed again at once");
+  assert.equal(stopShownSince(first, { key: "b", mode: "stopping", now: 900 }), null);
+  assert.equal(stopShownSince(first, { key: "a", mode: "queue", now: 900 }), null);
+  assert.equal(stopShownSince(first, { key: "a", mode: "send", now: 900 }), null);
+  assert.deepEqual(stopShownSince(first, { key: "b", mode: "stop", now: 900 }), { key: "b", at: 900 }, "another conversation");
+});
+
+test("a Stop is too soon only within 1000 ms of the button becoming Stop", () => {
+  const shown = { key: "a", at: 100 };
+  assert.equal(stopElapsedMs(shown, { key: "a", now: 1099.4 }), 999);
+  assert.equal(stopTooSoon(999), true);
+  assert.equal(stopElapsedMs(shown, { key: "a", now: 1100 }), 1000);
+  assert.equal(stopTooSoon(1000), false);
+  assert.equal(stopElapsedMs(null, { key: "a", now: 5 }), null);
+  assert.equal(stopElapsedMs(shown, { key: "b", now: 5 }), null);
+  assert.equal(stopTooSoon(null), false, "an unknown origin never blocks a Stop");
 });

@@ -49,6 +49,7 @@ function createEntry(record, overrides = {}) {
     streaming: false,
     cancelRequested: false,
     cancelSent: false,
+    cancelOrigin: undefined,
     authoritativePendingIds: null,
     unseenPendingIds: null,
     snapshotSeq: null,
@@ -150,7 +151,7 @@ async function requestCancel(entry) {
   entry.record.cancelling = true;
   emitAll(key);
   try {
-    const response = await api.cancelTurn(turnId);
+    const response = await api.cancelTurn(turnId, entry.cancelOrigin);
     if (response?.cancelled === false) throw new Error("Could not stop the turn");
     return response;
   } catch (err) {
@@ -417,13 +418,15 @@ export const turnStore = {
     };
   },
 
-  async stop(conversationKey) {
+  async stop(conversationKey, origin) {
     const entry = entries.get(conversationKey);
     if (!entry || !isLiveTurnStatus(entry.record.status)) return { cancelled: false };
     if (entry.cancelSent || entry.cancelRequested) {
       return { cancelled: false, alreadyStopping: true };
     }
     entry.cancelRequested = true;
+    // Without a turn id yet, the request goes out later: say so in the Host's log.
+    entry.cancelOrigin = origin && !entry.record.turnId ? { ...origin, deferred: true } : origin;
     entry.record.cancelling = true;
     emitAll(conversationKey);
     if (!entry.record.turnId) return { cancelled: true, pending: true };

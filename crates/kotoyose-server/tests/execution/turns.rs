@@ -376,6 +376,80 @@ async fn cancel_stops_detached_turn() {
     assert!((before_stop..=after_stop).contains(&row.completed_at.unwrap()));
 }
 
+#[derive(Clone, Default)]
+struct Logs(Arc<std::sync::Mutex<Vec<u8>>>);
+impl std::io::Write for Logs {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(buf);
+        Ok(buf.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn cancel_stops_whatever_the_body_is_and_logs_who_asked() {
+    let logs = Logs::default();
+    let writer = logs.clone();
+    let _guard = tracing::subscriber::set_default(
+        tracing_subscriber::fmt()
+            .with_ansi(false)
+            .with_writer(move || writer.clone())
+            .finish(),
+    );
+    let oversized = format!(r#"{{"source":"composer","x":"{}"}}"#, "a".repeat(3_000_000));
+    for (body, logged) in [
+        (String::new(), r#"source="unknown" deferred=false"#),
+        ("{not json".into(), r#"source="unknown" deferred=false"#),
+        ("[1,2]".into(), r#"source="unknown" deferred=false"#),
+        (oversized, r#"source="unknown" deferred=false"#),
+        (
+            r#"{"source":"Bad Source","deferred":"yes","elapsed_ms":-1,"new":{}}"#.into(),
+            r#"source="other" deferred=false"#,
+        ),
+        (
+            r#"{"source":"composer","deferred":true,"elapsed_ms":1200}"#.into(),
+            r#"source="composer" deferred=true elapsed_ms=1200"#,
+        ),
+    ] {
+        logs.0.lock().unwrap().clear();
+        let (state, _) = state(config(), false);
+        let app = build_router(state);
+        let id = turn_id(&send(&app, detached("hang")).await);
+        let path = format!("/admin/chat/turns/{id}/cancel");
+        let case: String = body.chars().take(60).collect();
+        let stop = || {
+            let mut stop = request("POST", &path, json!({}), None);
+            *stop.body_mut() = Body::from(body.clone());
+            stop
+        };
+        let response = send(&app, stop()).await;
+        assert_eq!(response.status(), StatusCode::ACCEPTED, "{case}");
+        assert_eq!(json_body(response).await["cancelled"], true, "{case}");
+        assert!(attach(&app, &id, -1).await.contains("cancelled"), "{case}");
+        // 止めるものが無ければ、記録は増えない。
+        assert_eq!(
+            json_body(send(&app, stop()).await).await["cancelled"],
+            false
+        );
+        let logs = String::from_utf8(logs.0.lock().unwrap().clone()).unwrap();
+        let lines: Vec<_> = logs
+            .lines()
+            .filter(|l| l.contains("turn stopped"))
+            .collect();
+        assert_eq!(lines.len(), 1, "{case}: {logs}");
+        for part in [
+            logged,
+            &format!("turn_id={id}"),
+            "conversation_key=conversation",
+            "turn_ms=",
+        ] {
+            assert!(lines[0].contains(part), "{case}: {part}: {}", lines[0]);
+        }
+    }
+}
+
 #[tokio::test]
 async fn turn_started_frame_first() {
     let (state, _) = state(config(), false);

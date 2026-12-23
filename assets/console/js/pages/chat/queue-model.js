@@ -52,6 +52,27 @@ export function sendAction({ streaming, stopping = false, hasContent, queueBlock
   return hasContent && !queueBlocked ? "queue" : "stop";
 }
 
+/** 送信ボタンが Stop に変わってから、submit による停止を受け付けない時間 (Send の二度押しで止めないため)。 */
+const STOP_GUARD_MS = 1000;
+
+/**
+ * この会話のボタンが Stop になった時刻 `{ key, at }`。Stop のままなら前の値を返す。
+ * `stopping` は起点を保つ: 停止に失敗して Stop に戻っても、すぐに押し直せる。
+ */
+export function stopShownSince(previous, { key, mode, now }) {
+  const same = previous?.key === key ? previous : null;
+  if (mode === "stopping") return same;
+  return mode === "stop" ? same ?? { key, at: now } : null;
+}
+
+/** Stop に変わってからの ms。起点が分からなければ null。 */
+export function stopElapsedMs(shown, { key, now }) {
+  return shown && shown.key === key ? Math.floor(now - shown.at) : null;
+}
+
+/** 起点が分からない停止は止めない (停止は必ず効くようにする)。 */
+export const stopTooSoon = (elapsedMs) => elapsedMs != null && elapsedMs < STOP_GUARD_MS;
+
 /**
  * 送信ボタンの見た目と無効の判定。`blocked` は通常の送信が (Queue も) できないとき。
  * Stop は常に押せる。入力があるのに積めないときは、title にその理由を出す。
