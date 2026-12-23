@@ -2292,3 +2292,54 @@ composerTest("pointing at a provider's toggle closes an open side panel", async 
   await hover(fold("Codex"));
   assert.equal(side(), undefined);
 });
+
+composerTest("folder lists name a worktree by its repository, mark the worktree apart and keep the full path", async () => {
+  const posix = "/custom/app/.worktrees/v262";
+  const claude = "/custom/tool/.claude/worktrees/fix";
+  const windows = "C:\\work\\site\\.worktrees\\hot";
+  const plain = "/custom/plain";
+  api.recentFolders = async (place) => ({ folders: place === "host" ? [posix, claude, plain] : [windows] });
+  const patches = [];
+  api.putSessionSettings = async (body) => { patches.push(body); };
+  const byTitle = (root, path) => root.all("button").find((node) => node.getAttribute("title") === path);
+  const tag = (node) => node.all("span").find((child) => child.className === "chat-worktree-tag");
+  const check = (root, path, label, worktree) => {
+    const option = byTitle(root, path);
+    assert.ok(option, path);
+    assert.equal(option.children[0].textContent, label, path);
+    assert.equal(tag(option)?.textContent, worktree, path);
+    assert.equal(tag(option)?.getAttribute("aria-label"), worktree && `Git worktree ${worktree}`, path);
+  };
+
+  await chip("folder").fire("click");
+  await flush();
+  check(popup(), posix, "app", "v262");
+  check(popup(), claude, "tool", "fix");
+  check(popup(), windows, "site", "hot");
+  check(popup(), plain, "plain", undefined);
+
+  const search = popup().all("input").find((node) => node.getAttribute("aria-label") === "Search folders");
+  for (const [typed, path] of [["app", posix], ["v262", posix], ["site", windows], ["hot", windows]]) {
+    search.value = typed;
+    await search.fire("input");
+    assert.ok(byTitle(popup(), path), typed);
+    assert.equal(byTitle(popup(), plain), undefined, typed);
+  }
+  search.value = "";
+  await search.fire("input");
+
+  await more("Folders on this machine").fire("click");
+  check(side(), posix, "app", "v262");
+  check(side(), plain, "plain", undefined);
+  const own = side().all("input").find((node) => node.getAttribute("aria-label") === "Search this machine");
+  for (const typed of ["app", "v262"]) {
+    own.value = typed;
+    await own.fire("input");
+    assert.ok(byTitle(side(), posix), typed);
+    assert.equal(byTitle(side(), plain), undefined, typed);
+  }
+
+  await byTitle(side(), posix).fire("click");
+  await flush();
+  assert.equal(patches.at(-1).cwd, posix, "the chosen value is the full path");
+});

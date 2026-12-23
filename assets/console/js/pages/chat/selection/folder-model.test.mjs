@@ -143,3 +143,12 @@ test("a worktree path names its repository and its worktree", () => {
     assert.equal(worktreeOf(path), null, String(path));
   }
 });
+
+test("a folder list names a worktree by its repository and keeps the worktree's name apart", () => {
+  const { folderRowName } = folderModel;
+  assert.deepEqual(folderRowName("/srv/app/.worktrees/v262"), { label: "app", worktree: "v262" });
+  assert.deepEqual(folderRowName("/srv/app/.claude/worktrees/fix"), { label: "app", worktree: "fix" });
+  assert.deepEqual(folderRowName("C:\\src\\app\\.worktrees\\v262"), { label: "app", worktree: "v262" });
+  assert.deepEqual(folderRowName("C:\\src\\app\\.claude\\worktrees\\fix"), { label: "app", worktree: "fix" });
+  assert.deepEqual(folderRowName("/srv/app"), { label: "app", worktree: null });
+});

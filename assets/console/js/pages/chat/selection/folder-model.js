@@ -52,6 +52,12 @@ export function worktreeOf(path) {
   return { folder: folderChipLabel(inside || found[1]), name: found[2] };
 }
 
+/** How a folder list names a path: a worktree goes by its repository's folder, with its own name apart. */
+export function folderRowName(path) {
+  const worktree = worktreeOf(path);
+  return { label: worktree?.folder ?? folderChipLabel(path), worktree: worktree?.name ?? null };
+}
+
 /** True when a search reads as an absolute path ("/srv", "~/work", "C:\\work", "\\\\host\\share"), so it can be used as typed. */
 export function looksLikePath(text) {
   return /^(?:\/|~(?:[\\/]|$)|[A-Za-z]:[\\/]|\\\\)/.test(String(text ?? "").trim());

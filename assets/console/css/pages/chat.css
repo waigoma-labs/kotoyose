@@ -1384,6 +1384,10 @@ details.chat-tool-row > .chat-tool-summary:hover {
 .chat-menu-detail { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .chat-menu-label { flex: 0 1 auto; }
 .chat-menu-detail { flex: 0 1000 auto; color: var(--text-3); }
+/* A worktree beside its repository in a folder row: the composer's tag, sized to the row. It is what tells two rows of one
+   repository apart, so it keeps its width (up to half the row); the detail gives way first, then the repository. */
+.chat-selection-option .chat-worktree-tag { flex: none; align-self: center; max-width: 50%; height: auto; padding: 0; line-height: inherit; }
+.chat-worktree-tag ~ .chat-menu-detail { flex-shrink: 1000000; }
 
 .chat-menu-more {
   flex: none;

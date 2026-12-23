@@ -5,7 +5,7 @@ import { el } from "../../core/dom.js";
 import { errorLine } from "../../components/states.js";
 import { placeBody } from "../library-components/component-model.js";
 import {
-  HOST, createAndChooseFolder, folderChipLabel, folderDetail, folderMachines, folderMenu, looksLikePath, machineOf, placeForFolder, placeNameFor,
+  HOST, createAndChooseFolder, folderDetail, folderMachines, folderMenu, folderRowName, looksLikePath, machineOf, placeForFolder, placeNameFor,
   shortenPath,
 } from "./selection/folder-model.js";
 import { emptyLine, menuGroup, menuRow, searchField } from "./selection-menu.js";
@@ -241,7 +241,7 @@ export function folderPicker(chat, ui, { recentFolders = new Map(), children = a
         }).node;
       });
       const folderRows = machineFolders(machine).filter(({ path }) => matches(path)).map(({ place, path }) => menuRow({
-        label: folderChipLabel(path), detail: folderDetail(machine.places.find(({ name }) => name === place), path),
+        ...folderRowName(path), detail: folderDetail(machine.places.find(({ name }) => name === place), path),
         title: path, icon: "folder", checked: isCurrent(place, path), onSelect: () => choose(place, path),
       }).node);
       fill(useSlot, useRow(machine.id, typed));
@@ -294,7 +294,7 @@ export function folderPicker(chat, ui, { recentFolders = new Map(), children = a
     const entries = [...recent].sort(([a], [b]) => (b === current) - (a === current))
       .flatMap(([place, paths]) => paths.filter((path) => matches(path, place)).map((path) => ({ place, path })));
     fill(recentSlot, menuGroup("Recent", entries.slice(0, query() ? undefined : RECENT_LIMIT).map(({ place, path }) => menuRow({
-      label: folderChipLabel(path), detail: lockOf(place) ?? (places.length > 1 ? place : null), title: path, icon: "folder",
+      ...folderRowName(path), detail: lockOf(place) ?? (places.length > 1 ? place : null), title: path, icon: "folder",
       disabled: Boolean(lockOf(place)), checked: isCurrent(place, path), onSelect: () => choose(place, path),
     }).node)));
   }

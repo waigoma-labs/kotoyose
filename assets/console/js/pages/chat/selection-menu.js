@@ -1,5 +1,6 @@
 // 選択ポップオーバーの部品: 検索欄・行・見出し。モデル・フォルダ・ツールセット・承認のピッカーで共有する。
 // 行は `data-menu-item` を持ち、ポップオーバーの ↑/↓ はこの印の付いたものだけを順に移る。
+import { icon as svgIcon } from "../../components/icons.js";
 import { el, svgEl } from "../../core/dom.js";
 
 function searchIcon() {
@@ -30,14 +31,17 @@ export function searchField(label, onEnter = () => {}) {
 /**
  * One row: a choice (a radio, or a plain action with `action: true`) with an optional muted detail.
  * The check mark of the current choice and the `icon` ("folder", "machine") come from CSS, so the row's
- * text stays its label and detail.
+ * text stays its label and detail. `worktree` names a git worktree beside the label, marked like the composer's tag.
  * @returns {{ node: HTMLElement, option: HTMLButtonElement }}
  */
-export function menuRow({ label, detail, title, icon, checked = false, disabled = false, action = false, onSelect }) {
+export function menuRow({ label, worktree, detail, title, icon, checked = false, disabled = false, action = false, onSelect }) {
   const option = el("button", {
     type: "button", class: "chat-selection-option", "data-menu-item": "", "data-icon": icon, title, disabled, onclick: onSelect,
     role: action ? null : "radio", "aria-checked": action ? null : String(checked),
-  }, el("span", { class: "chat-menu-label" }, label), detail && el("span", { class: "chat-menu-detail" }, detail));
+  }, el("span", { class: "chat-menu-label" }, label),
+  worktree && el("span", { class: "chat-worktree-tag", role: "img", "aria-label": `Git worktree ${worktree}` },
+    svgIcon("branch", { size: 14 }), el("span", {}, worktree)),
+  detail && el("span", { class: "chat-menu-detail" }, detail));
   return { node: el("div", { class: "chat-menu-row" }, option), option };
 }
 
