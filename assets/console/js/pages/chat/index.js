@@ -1,7 +1,6 @@
 // Thin composition root for the Console Chat page.
 // Session turn assembly, bounded event caching, and metric aggregation live in ./session-events.js.
 
-import { childSwitch } from "../../components/child-switch.js";
 import { stripNotices } from "./agent-notice.js";
 import { api } from "../../core/api.js";
 import { icon } from "../../components/icons.js";
@@ -218,9 +217,6 @@ export async function renderChat(main, { config, rest, query = null }) {
     onclick: () => sidebar.startNewChat(),
   }, icon("compose"));
 
-  // In the focus view the Console's own sidebar is hidden, so the desktop app's switch sits here as well.
-  const desktopChildSwitch = childSwitch("brand-mark-cut-chat");
-  if (desktopChildSwitch) sidebar.topControls.append(desktopChildSwitch);
   sidebar.topControls.append(viewSwitch.node);
   // When the header has no room for Executions and Tasks (a phone, or a chat column squeezed by the pane), the ... menu
   // offers them, and on a phone the other view as well. chat.css hides them under the same width with

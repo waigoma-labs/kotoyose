@@ -6,28 +6,38 @@ import { desktopSwitch } from "./desktop-switch.js";
 
 /**
  * The switch, or null outside the desktop app (or when no Child is installed with it). The app starts the Child when
- * it is not running, so the icon stays busy until the window moves on or the app says why it could not.
- * @param {string} [maskId] set when a second mark is on the same page
+ * it is not running, so the mark stays busy until the window moves on or the app says why it could not.
  */
-export function childSwitch(maskId) {
+export function childSwitch() {
   if (!canOpenChild()) return null;
-  const button = desktopSwitch({
-    mark: brandMark(maskId), label: "Switch to Kotoyose Child",
-    onSwitch: () => {
-      button.setFailed(null);
-      button.setBusy(openChild());
-    },
+  let waiting = false;
+  const node = desktopSwitch({
+    mark: brandMark(),
+    name: "Kotoyose",
+    label: "Switch app",
+    apps: [
+      { name: "Kotoyose Desktop", current: true },
+      {
+        name: "Kotoyose Child",
+        onSelect: () => {
+          node.setFailed(null);
+          waiting = openChild();
+          node.setBusy(waiting);
+        },
+      },
+    ],
   });
   const failed = (event) => {
-    // A page that was redrawn leaves its old button behind.
-    if (!button.isConnected) {
+    // A page that was redrawn leaves its old switch behind.
+    if (!node.isConnected) {
       globalThis.window.removeEventListener(CHILD_FAILED_EVENT, failed);
       return;
     }
-    if (button.getAttribute("aria-busy") !== "true") return;
-    button.setBusy(false);
-    button.setFailed(String(event.detail?.reason || "Could not open Kotoyose Child"));
+    if (!waiting) return;
+    waiting = false;
+    node.setBusy(false);
+    node.setFailed(String(event.detail?.reason || "Could not open Kotoyose Child"));
   };
   globalThis.window.addEventListener?.(CHILD_FAILED_EVENT, failed);
-  return button;
+  return node;
 }

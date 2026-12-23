@@ -43,7 +43,7 @@ export function closeSession() {
   document.dispatchEvent(new Event('child-session-closed'));
   document.querySelectorAll('aside button, main button, main input, main select, main textarea, main fieldset').forEach((control) => {
     // The desktop app's way back to the Console keeps working without a session.
-    if (control.classList.contains('desktop-switch')) return;
+    if (control.closest('.desktop-switch')) return;
     control.disabled = true;
   });
   document.querySelectorAll('main a, main summary').forEach((control) => {
