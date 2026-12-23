@@ -6,6 +6,7 @@ use crate::ipc::Mode;
 ///
 /// - 入力画面: 内蔵の HTML と空白のページだけ。リンクも入力画面から出られない。
 /// - Console: origin の `/admin` の下だけ。
+/// - Child の設定画面: Child が返した origin だけ。Console へは exe が戻す。
 ///
 /// 外部のリンクをブラウザへ渡すのは `new_window` (`target="_blank"` / `window.open`) だけで、
 /// 遷移ハンドラは利用者の操作がなくても呼ばれうるので、ここではブラウザを開かない。
@@ -13,6 +14,7 @@ pub fn allow_navigation(mode: &Mode, url: &str) -> bool {
     match mode {
         Mode::Setup => url == "about:blank" || url.starts_with("data:text/html"),
         Mode::Console(console) => console.allows_navigation(url),
+        Mode::Child { page, .. } => url == "about:blank" || page.is_page(url),
     }
 }
 
@@ -21,7 +23,8 @@ pub fn allow_navigation(mode: &Mode, url: &str) -> bool {
 pub fn new_window(mode: &Mode, url: &str) -> Option<String> {
     match mode {
         Mode::Setup => None,
-        Mode::Console(console) => console.external_link(url),
+        // Child の設定画面のリンク (提供元のサインインなど) も、https の外部のものだけをブラウザで開く。
+        Mode::Console(console) | Mode::Child { console, .. } => console.external_link(url),
     }
 }
 
@@ -83,5 +86,25 @@ mod tests {
             assert_eq!(new_window(&console(), refused), None, "{refused}");
         }
         assert_eq!(new_window(&Mode::Setup, "https://docs.example.org/"), None);
+    }
+
+    #[test]
+    fn child_mode_keeps_the_window_on_the_child_page() {
+        let console = ConsoleUrl::parse("https://harness.example.com").unwrap();
+        let mode = Mode::Child {
+            page: crate::child::ChildPage::parse("http://127.0.0.1:4321/#code").unwrap(),
+            back: console.start_url(),
+            console,
+        };
+        assert!(allow_navigation(&mode, "http://127.0.0.1:4321/#code"));
+        for url in [
+            "http://127.0.0.1:9000/",
+            "https://harness.example.com/admin/ui",
+            "https://docs.example.org/",
+        ] {
+            assert!(!allow_navigation(&mode, url), "{url}");
+        }
+        assert!(new_window(&mode, "https://docs.example.org/").is_some());
+        assert_eq!(new_window(&mode, "http://127.0.0.1:9000/"), None);
     }
 }

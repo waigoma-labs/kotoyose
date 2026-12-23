@@ -113,6 +113,8 @@ test("a rejected host update request still renders the fallback account and page
   api.session = async () => ({ user: "operator" });
   const app = el("div", { id: "app" });
   body.append(app);
+  // A 401 ends the attention feed, whose timer would keep this test process alive.
+  api.chatAttention = async () => { throw Object.assign(new Error("signed out"), { status: 401 }); };
   await import("../assets/console/js/main.js?host-update-rejected");
   await flush();
 
@@ -152,6 +154,8 @@ test("Console entry point and Settings navigation", async (t) => {
   };
   const sidebar = () => app.all("aside").find((node) => node.className === "sidebar");
   const backLink = () => sidebar().all("a").find((node) => node.textContent === "← Back to Console");
+  // A 401 ends the attention feed, whose timer would keep this test process alive.
+  api.chatAttention = async () => { throw Object.assign(new Error("signed out"), { status: 401 }); };
   await import("../assets/console/js/main.js");
   await flush();
 

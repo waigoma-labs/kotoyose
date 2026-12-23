@@ -1,4 +1,5 @@
 //! `GET /admin/places/{name}/file/download`: Host の Place のファイルを、添付として roots の内側だけ渡す。
+//! `.../file/image` は同じ境界で、画像だけを画面の中に出せる形で渡す。
 use axum::body::Body;
 use axum::http::{Request, Response, StatusCode};
 use base64::Engine;
@@ -61,9 +62,13 @@ fn urlencode(raw: &str) -> String {
 }
 
 fn request(place: &str, path: &str) -> axum::http::request::Builder {
+    request_to("download", place, path)
+}
+
+fn request_to(endpoint: &str, place: &str, path: &str) -> axum::http::request::Builder {
     Request::builder()
         .uri(format!(
-            "http://localhost/admin/places/{place}/file/download?path={}",
+            "http://localhost/admin/places/{place}/file/{endpoint}?path={}",
             urlencode(path)
         ))
         .header("host", "localhost")
@@ -282,4 +287,59 @@ async fn a_file_that_grows_is_cut_at_the_announced_size() {
     let response = download(&app, "work", &root.join("a.log")).await;
     std::fs::write(root.join("a.log"), "start and more").unwrap();
     assert_eq!(bytes_of(response).await, b"start");
+}
+
+async fn image(app: &axum::Router, path: &Path) -> Response<Body> {
+    send(app, request_to("image", "work", path.to_str().unwrap())).await
+}
+
+#[tokio::test]
+async fn an_image_is_shown_by_its_content_and_nothing_else_is() {
+    let (tmp, root, app) = fixture();
+    let mut png = b"\x89PNG\r\n\x1a\n".to_vec();
+    png.extend((0..100_000u32).map(|n| n as u8));
+    // 名前ではなく中身で決める。
+    std::fs::write(root.join("shot.txt"), &png).unwrap();
+    let response = image(&app, &root.join("shot.txt")).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    for (name, value) in [
+        ("content-type", "image/png"),
+        ("content-disposition", "inline; filename*=UTF-8''shot.txt"),
+        ("x-content-type-options", "nosniff"),
+        ("content-security-policy", "sandbox; default-src 'none'"),
+    ] {
+        assert_eq!(header(&response, name), value, "{name}");
+    }
+    assert_eq!(
+        bytes_of(response).await,
+        png,
+        "the first bytes are not lost"
+    );
+
+    for (name, content) in [
+        ("fake.png", &b"<script>alert(1)</script>"[..]),
+        ("drawing.svg", b"<svg xmlns='http://www.w3.org/2000/svg'/>"),
+        ("empty.png", b""),
+    ] {
+        std::fs::write(root.join(name), content).unwrap();
+        let response = image(&app, &root.join(name)).await;
+        assert_eq!(
+            response.status(),
+            StatusCode::UNSUPPORTED_MEDIA_TYPE,
+            "{name}"
+        );
+    }
+
+    let outside = tmp.path().canonicalize().unwrap().join("outside.png");
+    std::fs::write(&outside, &png).unwrap();
+    assert_eq!(image(&app, &outside).await.status(), StatusCode::FORBIDDEN);
+
+    let big = std::fs::File::create(root.join("big.png")).unwrap();
+    big.set_len(20 * 1024 * 1024 + 1).unwrap();
+    let response = image(&app, &root.join("big.png")).await;
+    assert_eq!(response.status(), StatusCode::PAYLOAD_TOO_LARGE);
+
+    let foreign = request_to("image", "work", root.join("shot.txt").to_str().unwrap())
+        .header("origin", "https://evil.example.com");
+    assert_eq!(send(&app, foreign).await.status(), StatusCode::FORBIDDEN);
 }

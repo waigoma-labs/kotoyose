@@ -10,14 +10,16 @@
 
 import { el } from "../../core/dom.js";
 import { renderMarkdown } from "../../components/markdown.js";
+import { createReplyFiles } from "./reply-files.js";
 import { formatStepGroupSummary, formatToolGroupSummary, isEntryFailed, warningCountLabel } from "./tool-event.js";
 import { buildToolTimeline } from "./tool-timeline.js";
 import { SEGMENT_TYPE } from "./segments.js";
 
 const THINKING_LABEL = Object.freeze({ streaming: "Thinking…", idle: "Thinking" });
 
-function createTextView(segment, onFileLink) {
-  return { segment, node: el("div", { class: "chat-segment chat-segment--text" }), rendered: null, onFileLink };
+function createTextView(segment, { onFileLink, filePlace }) {
+  const files = onFileLink && filePlace ? createReplyFiles({ place: filePlace, onFileLink }) : null;
+  return { segment, node: el("div", { class: "chat-segment chat-segment--text" }), rendered: null, onFileLink, files };
 }
 
 function createThinkingView(segment, onToggle) {
@@ -53,7 +55,7 @@ function createSteerView(segment) {
 const VIEW_FACTORIES = Object.freeze({
   [SEGMENT_TYPE.APPROVAL]: (segment) => createApprovalSlotView(segment),
   [SEGMENT_TYPE.STEER]: (segment) => createSteerView(segment),
-  [SEGMENT_TYPE.TEXT]: (segment, options) => createTextView(segment, options.onFileLink),
+  [SEGMENT_TYPE.TEXT]: (segment, options) => createTextView(segment, options),
   [SEGMENT_TYPE.THINKING]: (segment, options) => createThinkingView(segment, options.onToggle),
   [SEGMENT_TYPE.TOOLS]: (segment, options) => createToolsView(segment, options),
 });
@@ -61,7 +63,10 @@ const VIEW_FACTORIES = Object.freeze({
 function syncText(view) {
   if (view.segment.text === view.rendered) return;
   view.rendered = view.segment.text;
-  view.node.replaceChildren(renderMarkdown(view.rendered, { onFileLink: view.onFileLink }));
+  view.files?.begin();
+  view.node.replaceChildren(renderMarkdown(view.rendered, {
+    onFileLink: view.onFileLink, fileImage: view.files?.image, fileCard: view.files?.card,
+  }));
 }
 
 function setThinkingLabel(view, label) {
@@ -103,11 +108,12 @@ function refreshStepGroup(group) {
 }
 
 /**
- * @param {{ computeDiff?: Function|null, onToggle?: ((isOpen: boolean) => void)|null, onFileLink?: Function|null }} [options]
+ * @param {{ computeDiff?: Function|null, onToggle?: ((isOpen: boolean) => void)|null, onFileLink?: Function|null, filePlace?: (() => string|null)|null }} [options]
  * `onToggle` runs when a Thinking or tool group is opened or closed; `onFileLink(ref, event)` when a `file:` link in the text is clicked.
+ * `filePlace` names the place the reply's files are read from; with it, images and file cards show in the text.
  */
-export function buildSegmentView({ computeDiff = null, onToggle = null, onFileLink = null } = {}) {
-  const viewOptions = { computeDiff, onToggle, onFileLink };
+export function buildSegmentView({ computeDiff = null, onToggle = null, onFileLink = null, filePlace = null } = {}) {
+  const viewOptions = { computeDiff, onToggle, onFileLink, filePlace };
   const node = el("div", { class: "chat-segments" });
   let views = [];
   let groups = [];

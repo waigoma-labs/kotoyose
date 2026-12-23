@@ -178,6 +178,8 @@ test("the legacy engines route redirects to models", async () => {
   api.config = async () => ({});
   api.session = async () => ({});
   api.hostUpdate = async () => null;
+  // A 401 ends the attention feed, whose timer would keep this test process alive.
+  api.chatAttention = async () => { throw Object.assign(new Error("signed out"), { status: 401 }); };
   await load("main.js");
   await flush();
   window.addEventListener = previous;

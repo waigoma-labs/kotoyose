@@ -1,4 +1,4 @@
-// モデルごとに最後に使った effort と connection を覚える (localStorage)。DOM には依存しない。
+// モデルごとに最後に使った effort と connection、提供元ごとの開閉を覚える (localStorage)。DOM には依存しない。
 
 const LIMIT = 50;
 
@@ -67,3 +67,9 @@ export const modelEffortMemory = (storage = globalThis.localStorage) => perModel
  * @param {Storage|null|undefined} [storage] defaults to `localStorage`
  */
 export const modelConnectionMemory = (storage = globalThis.localStorage) => perModelMemory("kotoyose.chat.modelConnections", storage);
+
+/**
+ * Whether the person left each group of the model menu "open" or "closed"; null for a group never toggled.
+ * @param {Storage|null|undefined} [storage] defaults to `localStorage`
+ */
+export const modelGroupMemory = (storage = globalThis.localStorage) => perModelMemory("kotoyose.chat.modelGroups", storage);

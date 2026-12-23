@@ -1,6 +1,6 @@
 //! Child の Place のファイルの download。chunk を 1 つずつ引いて流す。次の chunk は本文が読まれてから引くので、
 //! ブラウザが遅ければ Child も待ち、client が切れれば (本文が drop されて) 引くのも止まる。
-use super::{DOWNLOAD_LIMIT, NOT_FOUND, OUTSIDE, PROTECTED, TOO_LARGE, attachment_headers};
+use super::{NOT_FOUND, OUTSIDE, PROTECTED, Serve, TOO_LARGE};
 use crate::{
     child_hub::downloads::{ChildDownload, DownloadError},
     error::AppError,
@@ -27,6 +27,7 @@ pub(super) async fn download(
     name: &str,
     roots: Vec<String>,
     path: String,
+    how: Serve,
 ) -> Result<Response, AppError> {
     let download = state
         .child_hub
@@ -43,11 +44,9 @@ pub(super) async fn download(
     let first = chunk(&download, &request)
         .await
         .map_err(|error| refusal(name, error))?;
-    if first.size > DOWNLOAD_LIMIT {
-        return Err(AppError::new(StatusCode::PAYLOAD_TOO_LARGE, TOO_LARGE));
-    }
+    how.check_size(first.size)?;
     let bytes = expected(&first, 0).map_err(|_| refusal(name, malformed()))?;
-    let headers = attachment_headers(file_name(&first.name), first.size);
+    let headers = how.headers(file_name(&first.name), first.size, &bytes)?;
     let ChunkResult {
         size,
         mtime_ns,

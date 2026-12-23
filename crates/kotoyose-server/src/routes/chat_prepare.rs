@@ -236,7 +236,13 @@ pub(super) async fn prepare_candidate(
         ));
     }
     // 管理型は Library ストア、リンク型はファイルから読む。子機にも同じ解決結果を送る。
-    let system = crate::library::resolve_prompts(&state.library, config, alias).await?;
+    let mut system = crate::library::resolve_prompts(&state.library, config, alias).await?;
+    system.extend(super::reply_files::guidance(
+        &execution.origin,
+        *delivery,
+        connection.driver,
+        cwd.as_deref(),
+    ));
     // CLI は組み込みの道具を持つため、制限時は server の作業場所が見えない隔離実行にする。
     let isolated = alias.place == Placement::Isolated
         || connection.on == Placement::Isolated

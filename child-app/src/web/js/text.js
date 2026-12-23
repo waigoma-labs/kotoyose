@@ -1,5 +1,7 @@
 export const text = {
   appName: "Kotoyose Child",
+  desktopName: "Kotoyose Desktop",
+  switchApp: "Switch app",
   menu: "Menu",
   settingsNavigation: "Settings navigation",
   mainNavigation: "Main navigation",

@@ -299,9 +299,10 @@ fn probe_version(argv: &[String]) -> Option<String> {
         .enable_all()
         .build()
         .ok()?;
-    let (status, output) = runtime
-        .block_on(capture(command, VERSION_TIMEOUT, Capture::Head))
-        .ok()?;
+    let captured = runtime.block_on(capture(command, VERSION_TIMEOUT, Capture::Head));
+    // 出力を握って残る孫がいると、drop は読み取りのスレッドを待ち続ける (`crate::block_on`)。
+    runtime.shutdown_background();
+    let (status, output) = captured.ok()?;
     if !status.success() {
         return None;
     }

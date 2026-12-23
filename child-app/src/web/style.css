@@ -3,6 +3,9 @@
 @media (prefers-color-scheme: light) {
   :root {
     color-scheme: light;
+    --brand-k: #00a88e;
+    --brand-mirrored: #1f2633;
+    --brand-dot: #7c3aed;
     --sidebar: #f1f3f7;
     --page: #f7f8fb;
     --card: #fff;
@@ -16,6 +19,7 @@
     --positive: #258759;
     --warning: #9b620e;
     --negative: #c12936;
+    --negative-text: #c12936;
     --family-claude-fg: #9b4430;
     --family-openai-fg: #136e62;
     --family-google-fg: #2859a4;

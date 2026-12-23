@@ -20,7 +20,7 @@ import {
   wasPeekReused,
 } from "./components/peek.js";
 import { renderAliases } from "./pages/aliases/index.js";
-import { startDesktopAttention } from "./pages/chat/attention-link.js";
+import { startAttentionFeed } from "./pages/chat/attention-link.js";
 import { renderChat } from "./pages/chat/index.js";
 import { clearFocusUnlessChat } from "./pages/chat/focus-mode.js";
 import { renderChildren } from "./pages/children/index.js";
@@ -183,5 +183,5 @@ refreshHost();
 // The desktop app always starts at the new chat: go on where its window was closed.
 if (hasDesktopIpc() && location.hash === "#/chat") history.replaceState(history.state, "", startupChatHash());
 router.start();
-// Inside the desktop app's window only: pass the Host's count of what needs the owner to the app.
-startDesktopAttention();
+// What needs the owner: the marks in the conversation list and, inside the desktop app, its badge.
+startAttentionFeed();

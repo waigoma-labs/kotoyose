@@ -265,6 +265,10 @@ async function send(main) {
 async function chooseModel(main, label) {
   const chip = main.all("button").find((b) => (b.getAttribute("aria-label") ?? "").startsWith("Model:"));
   await chip.fire("click");
+  // Providers other than the chosen model's start closed; a search opens the ones with a match.
+  const search = main.all("input").find((node) => node.getAttribute("aria-label") === "Search models");
+  search.value = label;
+  await search.fire("input");
   const row = main.all("button").find((b) => b.getAttribute("role") === "radio" && b.textContent.startsWith(label));
   await row.fire("click");
   await settle();

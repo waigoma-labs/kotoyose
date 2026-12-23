@@ -68,6 +68,19 @@ async fn state_and_credential_places_inside_the_root_are_refused() {
     // テキスト表示も download と同じ場所を断り、ほかは今までどおり読める。
     let cases =
         cases.flat_map(|(path, status)| [("file", path, status), ("file/download", path, status)]);
+    // 画像の表示も同じ場所を断る (許した場所の中身は画像ではないので 415)。
+    let cases = cases.flat_map(|(endpoint, path, status)| {
+        let image = match status {
+            StatusCode::OK => StatusCode::UNSUPPORTED_MEDIA_TYPE,
+            status => status,
+        };
+        [
+            Some((endpoint, path, status)),
+            (endpoint == "file").then_some(("file/image", path, image)),
+        ]
+        .into_iter()
+        .flatten()
+    });
     for (endpoint, path, status) in cases {
         let request = Request::builder()
             .uri(format!(

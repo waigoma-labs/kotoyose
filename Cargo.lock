@@ -2039,7 +2039,7 @@ dependencies = [
 
 [[package]]
 name = "kotoyose-child-app"
-version = "2.6.1"
+version = "2.6.2"
 dependencies = [
  "anyhow",
  "axum",
@@ -2050,6 +2050,7 @@ dependencies = [
  "getrandom 0.4.3",
  "hyper",
  "hyper-util",
+ "kotoyose-desktop",
  "kotoyose-domain",
  "kotoyose-protocol",
  "kotoyose-runtime",
@@ -2082,7 +2083,7 @@ dependencies = [
 
 [[package]]
 name = "kotoyose-cli"
-version = "2.6.1"
+version = "2.6.2"
 dependencies = [
  "anyhow",
  "clap",
@@ -2092,8 +2093,9 @@ dependencies = [
 
 [[package]]
 name = "kotoyose-desktop"
-version = "2.6.1"
+version = "2.6.2"
 dependencies = [
+ "ring",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -2111,7 +2113,7 @@ dependencies = [
 
 [[package]]
 name = "kotoyose-domain"
-version = "2.6.1"
+version = "2.6.2"
 dependencies = [
  "base64 0.23.1",
  "serde",
@@ -2122,7 +2124,7 @@ dependencies = [
 
 [[package]]
 name = "kotoyose-protocol"
-version = "2.6.1"
+version = "2.6.2"
 dependencies = [
  "base64 0.23.1",
  "bytes",
@@ -2139,7 +2141,7 @@ dependencies = [
 
 [[package]]
 name = "kotoyose-runtime"
-version = "2.6.1"
+version = "2.6.2"
 dependencies = [
  "async-stream",
  "async-trait",
@@ -2173,7 +2175,7 @@ dependencies = [
 
 [[package]]
 name = "kotoyose-server"
-version = "2.6.1"
+version = "2.6.2"
 dependencies = [
  "anyhow",
  "async-stream",
@@ -2224,7 +2226,7 @@ dependencies = [
 
 [[package]]
 name = "kotoyose-sources"
-version = "2.6.1"
+version = "2.6.2"
 dependencies = [
  "async-trait",
  "axum",
@@ -2252,7 +2254,7 @@ dependencies = [
 
 [[package]]
 name = "kotoyose-storage"
-version = "2.6.1"
+version = "2.6.2"
 dependencies = [
  "aes-gcm",
  "base64 0.23.1",

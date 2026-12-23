@@ -8,6 +8,7 @@ import { bindProviders, enterProviders, updateProviderPolicyControls } from './p
 import { bindOverview, renderOverviewProviders } from './pages/overview.js';
 import { checkProviderLogins, components, declarations, loadProviders, loadingProviders, resetProviders } from './providers/store.js';
 import { message } from './view.js';
+import { bindDesktopSwitch } from './desktop.js';
 
 for (const element of document.querySelectorAll('[data-text]')) element.textContent = text[element.dataset.text];
 for (const element of document.querySelectorAll('[data-aria]')) element.setAttribute('aria-label', text[element.dataset.aria]);
@@ -37,6 +38,8 @@ bindNavigation((page, changed, previousPage) => {
   if (changed && page === 'settings/startup') operate('idle-message', null, loadSettings);
   if (changed && page === 'settings/connection') operate('host-mcp-auto-message', null, loadSettings);
 }, (page, nextPage) => isPolicyPage(page) && !isPolicyPage(nextPage) && isPolicyDirty() && discardPolicyEdits());
+// Leaving for the Console drops this page, so unsaved edits are asked about first.
+bindDesktopSwitch(() => !isPolicyDirty() || discardPolicyEdits());
 bindProviders(refreshProviders);
 bindOverview(refreshProviders, restartToUpdate);
 

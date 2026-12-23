@@ -169,7 +169,8 @@ async function runForkTurn(chat, rawText) {
 }
 
 function createTurnView(chat, conversationKey, record) {
-  const segmentView = buildSegmentView({ onFileLink: (ref, event) => chat.openFileLink?.(ref, event, chat.placeForTurn?.(record.model)) });
+  const filePlace = () => chat.placeForTurn?.(record.model) ?? null;
+  const segmentView = buildSegmentView({ filePlace, onFileLink: (ref, event) => chat.openFileLink?.(ref, event, filePlace()) });
   const approvalsWrap = el("div", { class: "chat-approvals-wrap" });
   // 区間の下: 動いている間は進み具合の行、終わったら失敗・停止・空応答の注記。
   const tailWrap = el("div", { class: "chat-msg-tail" });
