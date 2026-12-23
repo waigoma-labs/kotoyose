@@ -47,6 +47,8 @@ struct Candidates {
     /// どの候補の接続も、データポリシーが workspace の内容 (コマンドの出力) を渡せるか。
     /// 起動後にどの候補へ落ちても渡してよいときだけ真にする (pool では 1 つでも制限があれば偽)。
     command_output_allowed: bool,
+    /// 起動を試した候補の接続のうち最も厳しい `data_policy`。落ちた候補にも依頼は渡りうる。
+    strictest_sent: Option<kotoyose_domain::DataPolicy>,
 }
 
 struct Candidate {
@@ -136,6 +138,7 @@ impl Candidates {
             cached_history: None,
             cancel: None,
             live: None,
+            strictest_sent: None,
         }
     }
 }
@@ -334,6 +337,20 @@ async fn admit_locked(
         }
     });
     let notices = taken.as_ref().map_or(&[][..], |taken| taken.notices());
+    // agent が作業フォルダを変えた後は、画面や前の turn の古い cwd で戻さない。
+    if is_parent && execution.policy.is_none() {
+        let server_built = is_wake || matches!(execution.origin, TurnOrigin::Queued { .. });
+        state
+            .folder_moves
+            .refresh(
+                &state.sessions,
+                &conversation,
+                &mut execution.body.cwd,
+                server_built,
+            )
+            .await
+            .map_err(AppError::from)?;
+    }
     if is_wake && notices.is_empty() {
         return Err(StartFailure::NothingToDeliver);
     }
@@ -712,6 +729,11 @@ impl Candidates {
                 let cwd = prepared.request.cwd.clone();
                 // 受け口は起動 1 回ごとに 1 つ、dispatch の直前に作る (再準備のあとも同じ)。
                 prepared.request.steer = self.live.as_ref().map(|live| live.steer_inbox());
+                let (_, policy) = ran_on(&execution.config, &candidate.name);
+                self.strictest_sent = Some(match self.strictest_sent {
+                    Some(sent) if kotoyose_domain::policy_allows(policy, sent) => sent,
+                    _ => policy,
+                });
                 let attempt = candidate
                     .try_start(execution, prepared, self.selection, self.cancel.clone())
                     .await?;
@@ -751,6 +773,7 @@ impl Candidates {
                         // 一時 alias や combo の動いた候補も、実行時の設定から引ける。
                         connection: connection_name,
                         data_policy,
+                        strictest_policy: self.strictest_sent.unwrap_or(data_policy),
                         target: json!({
                             "driver": execution.config.connections[&alias.connection].driver,
                             "model": alias.model,

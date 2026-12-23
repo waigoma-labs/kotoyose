@@ -8,13 +8,18 @@ const REJECT_OVER: usize = 120;
 /// これを超えたら切って `…` を付ける。
 const CUT_AT: usize = 60;
 const LANGUAGE_HINT: &str = "Write the title in Japanese.";
+const FORMAT_HINT: &str = "Output only the title, inside <title></title> tags.";
+const OPEN_TAG: &str = "<title>";
+const CLOSE_TAG: &str = "</title>";
+/// 題ではなく会話への返事の書き出し。
+const REPLY_OPENING: &str = "ありがとうございます";
 
 const QUOTES: &[char] = &['"', '\'', '`', '「', '」', '『', '』', '“', '”', '‘', '’'];
 const TRAILING_PUNCTUATION: &[char] = &['。', '.', '!', '！', '?', '？'];
 const REFUSALS: &[&str] = &["i'm sorry", "i can't", "申し訳", "できません"];
 
 /// タイトル用の `validate`。`japanese` は最初の依頼が日本語の会話か。
-/// 言語が合わなければ 1 回だけ `Retry` し、2 回目は `language` で落とす。
+/// タグが無いか言語が合わなければ、合わせて 1 回だけ `Retry` し、2 回目は `format` / `language` で落とす。
 pub(crate) struct TitleValidator {
     japanese: bool,
     retried: AtomicBool,
@@ -29,8 +34,11 @@ impl TitleValidator {
     }
 
     pub(crate) fn validate(&self, output: &str) -> Verdict<String> {
-        // 部品は集めた全文を渡す。先頭の非空行だけを使う。
-        let Some(line) = output.lines().map(str::trim).find(|line| !line.is_empty()) else {
+        // 部品は集めた全文を渡す。題の候補は最後の閉じたタグの中身だけ。
+        let Some(inner) = last_title(output) else {
+            return self.retry_once("format", FORMAT_HINT);
+        };
+        let Some(line) = inner.lines().map(str::trim).find(|line| !line.is_empty()) else {
             return Verdict::Reject("empty");
         };
         let title = collapse(&strip_decoration(line));
@@ -38,6 +46,10 @@ impl TitleValidator {
         let length = title.chars().count();
         if length == 0 {
             return Verdict::Reject("empty");
+        }
+        // 末尾の句点は上で外したので、残る句点は文の途中のもの。
+        if title.contains('。') || title.starts_with(REPLY_OPENING) {
+            return Verdict::Reject("sentence");
         }
         if length > REJECT_OVER {
             return Verdict::Reject("too_long");
@@ -50,13 +62,24 @@ impl TitleValidator {
             return Verdict::Reject("refusal");
         }
         if self.japanese && !title.chars().any(is_japanese_char) {
-            if self.retried.swap(true, Ordering::Relaxed) {
-                return Verdict::Reject("language");
-            }
-            return Verdict::Retry(LANGUAGE_HINT.to_owned());
+            return self.retry_once("language", LANGUAGE_HINT);
         }
         Verdict::Accept(title)
     }
+
+    /// `oneshot` の `Retry` は 1 回なので、理由が違っても印を共有する。
+    fn retry_once(&self, reason: &'static str, hint: &str) -> Verdict<String> {
+        if self.retried.swap(true, Ordering::Relaxed) {
+            return Verdict::Reject(reason);
+        }
+        Verdict::Retry(hint.to_owned())
+    }
+}
+
+/// 最後の閉じた `<title>…</title>` の中身。
+fn last_title(output: &str) -> Option<&str> {
+    let (head, _) = output.rsplit_once(CLOSE_TAG)?;
+    head.rsplit_once(OPEN_TAG).map(|(_, inner)| inner)
 }
 
 /// 先頭の `Title:` / `タイトル:`、先頭の `#` `*` `-`、前後の引用符・バッククォート・「」『』を外す。
@@ -111,8 +134,12 @@ fn is_refusal(title: &str) -> bool {
 mod tests {
     use super::*;
 
+    fn tagged(inner: &str) -> String {
+        format!("<title>{inner}</title>")
+    }
+
     fn run(output: &str) -> Verdict<String> {
-        TitleValidator::new(false).validate(output)
+        TitleValidator::new(false).validate(&tagged(output))
     }
 
     fn accepted(output: &str) -> String {
@@ -224,11 +251,11 @@ mod tests {
     fn a_japanese_conversation_retries_once_when_the_title_has_no_japanese() {
         let validator = TitleValidator::new(true);
         assert_eq!(
-            validator.validate("Axum auth middleware"),
+            validator.validate(&tagged("Axum auth middleware")),
             Verdict::Retry("Write the title in Japanese.".into())
         );
         assert_eq!(
-            validator.validate("Axum auth middleware"),
+            validator.validate(&tagged("Axum auth middleware")),
             Verdict::Reject("language")
         );
     }
@@ -242,7 +269,7 @@ mod tests {
             "こんにちは axum",
         ] {
             assert_eq!(
-                TitleValidator::new(true).validate(title),
+                TitleValidator::new(true).validate(&tagged(title)),
                 Verdict::Accept(title.to_owned()),
                 "{title}"
             );
@@ -253,11 +280,11 @@ mod tests {
     fn the_retry_is_followed_by_an_accepted_japanese_title() {
         let validator = TitleValidator::new(true);
         assert!(matches!(
-            validator.validate("English only"),
+            validator.validate(&tagged("English only")),
             Verdict::Retry(_)
         ));
         assert_eq!(
-            validator.validate("認証ミドルウェア"),
+            validator.validate(&tagged("認証ミドルウェア")),
             Verdict::Accept("認証ミドルウェア".into())
         );
     }
@@ -265,5 +292,73 @@ mod tests {
     #[test]
     fn other_languages_are_not_checked() {
         assert_eq!(accepted("Ein deutscher Titel"), "Ein deutscher Titel");
+    }
+
+    fn raw(output: &str) -> Verdict<String> {
+        TitleValidator::new(false).validate(output)
+    }
+
+    #[test]
+    fn only_the_last_closed_tag_is_used() {
+        for (output, expected) in [
+            (
+                "Japanese title, under 24 characters.\n\n<title>調査中断の原因確認</title>",
+                "調査中断の原因確認",
+            ),
+            ("<title>one</title> then <title>two</title>", "two"),
+            ("<title>one</title>\n<title>unclosed", "one"),
+            ("Put it in <title> tags: <title>two</title>", "two"),
+        ] {
+            assert_eq!(raw(output), Verdict::Accept(expected.into()), "{output}");
+        }
+    }
+
+    #[test]
+    fn output_without_tags_retries_once_and_then_fails_with_format() {
+        let validator = TitleValidator::new(false);
+        let first = "Japanese title, under 24 characters.\n\n調査の会話が途中で中断された原因";
+        match validator.validate(first) {
+            Verdict::Retry(hint) => assert!(hint.contains("<title>"), "{hint}"),
+            other => panic!("{other:?}"),
+        }
+        assert_eq!(
+            validator.validate(
+                "ありがとうございます。直接読めない処理は扱えないので、それも含めて整理しました"
+            ),
+            Verdict::Reject("format")
+        );
+        for output in ["", "<title>unclosed", "closed only</title>"] {
+            assert!(matches!(raw(output), Verdict::Retry(_)), "{output:?}");
+        }
+    }
+
+    #[test]
+    fn the_format_and_language_retries_share_one_chance() {
+        let validator = TitleValidator::new(true);
+        assert!(matches!(validator.validate("no tags"), Verdict::Retry(_)));
+        assert_eq!(
+            validator.validate(&tagged("English")),
+            Verdict::Reject("language")
+        );
+        let validator = TitleValidator::new(true);
+        assert!(matches!(
+            validator.validate(&tagged("English")),
+            Verdict::Retry(_)
+        ));
+        assert_eq!(validator.validate("no tags"), Verdict::Reject("format"));
+    }
+
+    #[test]
+    fn a_sentence_inside_the_tags_is_rejected() {
+        for output in [
+            "ありがとうございます。直接読めない処理は扱えないので、それも含めて整理しました",
+            "ありがとうございます",
+            "「ありがとうございます、確認します」",
+            "調査しました。結果を整理します",
+            "調査しました。結果を整理します。",
+        ] {
+            assert_eq!(run(output), Verdict::Reject("sentence"), "{output}");
+        }
+        assert_eq!(accepted("調査中断の原因確認。"), "調査中断の原因確認");
     }
 }

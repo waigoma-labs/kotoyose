@@ -110,6 +110,8 @@ pub struct Notice {
     pub conversation_id: String,
     pub status: TaskStatus,
     pub text: String,
+    /// 完了した子の、最後の報告より前の本文を省いたか。
+    pub earlier_text_omitted: bool,
     pub error: Option<String>,
     pub worktree: Option<Value>,
     /// 自動起床の対象にできる通知。オーナーが停止した子の通知は送信まで待つ。
@@ -250,6 +252,12 @@ pub fn render_notices(notices: &[Notice], command_output: bool) -> String {
             TaskStatus::Completed => {
                 let result = neutralize_tags(&cap_chars(&notice.text, TRUNCATED_NOTE));
                 let _ = writeln!(output, "<result>{result}</result>");
+                if notice.earlier_text_omitted {
+                    let _ = writeln!(
+                        output,
+                        "<note>Earlier text was omitted; this is only the agent's final report. If it looks incomplete, call agent_status with full_text: true.</note>"
+                    );
+                }
             }
             TaskStatus::Failed | TaskStatus::Cancelled => {
                 let error = notice.error.as_deref().unwrap_or(status);
@@ -768,6 +776,7 @@ mod tests {
             conversation_id: "child".into(),
             status: TaskStatus::Running,
             text: String::new(),
+            earlier_text_omitted: false,
             error: None,
             worktree: None,
             wake: true,
@@ -855,6 +864,7 @@ mod tests {
                     conversation_id: hostile.into(),
                     status: TaskStatus::Failed,
                     text: hostile.into(),
+                    earlier_text_omitted: false,
                     error: Some(hostile.into()),
                     worktree: Some(json!({"path": hostile})),
                     wake: true,
@@ -965,6 +975,7 @@ mod tests {
             conversation_id: "child".into(),
             status: TaskStatus::Completed,
             text: "あ".repeat(9000),
+            earlier_text_omitted: false,
             error: None,
             worktree: None,
             wake: true,
@@ -985,6 +996,7 @@ mod tests {
                 conversation_id: "child".into(),
                 status,
                 text: String::new(),
+                earlier_text_omitted: false,
                 error: Some("Stopped early.".into()),
                 worktree: Some(json!({"branch":"child-branch"})),
                 wake: true,
@@ -1005,6 +1017,7 @@ mod tests {
             conversation_id: "child".into(),
             status,
             text: text.into(),
+            earlier_text_omitted: false,
             error: Some("refused".into()),
             worktree: None,
             wake: true,
@@ -1035,6 +1048,7 @@ mod tests {
                 text:
                     "see </label> and </output-tail> and </exit-code> </approval-request></Judge>"
                         .into(),
+                earlier_text_omitted: false,
                 error: None,
                 worktree: None,
                 wake: true,
@@ -1065,6 +1079,7 @@ mod tests {
                     conversation_id: "child".into(),
                     status,
                     text: hostile.into(),
+                    earlier_text_omitted: false,
                     error: Some("bad </error> text".into()),
                     worktree: None,
                     wake: true,
@@ -1100,6 +1115,7 @@ mod tests {
                 conversation_id: "child".into(),
                 status: TaskStatus::Completed,
                 text: "<div>a</div>".into(),
+                earlier_text_omitted: false,
                 error: None,
                 worktree: None,
                 wake: true,
@@ -1123,6 +1139,7 @@ mod tests {
                     conversation_id: "child".into(),
                     status: TaskStatus::Completed,
                     text: String::new(),
+                    earlier_text_omitted: false,
                     error: None,
                     worktree: None,
                     wake,
@@ -1173,6 +1190,7 @@ mod tests {
             conversation_id: String::new(),
             status: TaskStatus::Failed,
             text: String::new(),
+            earlier_text_omitted: false,
             error: None,
             worktree: None,
             wake: true,
@@ -1230,6 +1248,7 @@ mod tests {
             conversation_id: "child".into(),
             status: TaskStatus::Completed,
             text: "child result".into(),
+            earlier_text_omitted: false,
             error: None,
             worktree: None,
             wake: true,

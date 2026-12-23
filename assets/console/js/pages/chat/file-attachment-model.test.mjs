@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   attachmentRoute, fileCard, fileRefusal, filesBlockedReason, GONE_TEXT, MAX_FILES_PER_MESSAGE, percent, PHASE, PROXY_TEXT, REFUSAL, savedFileItem, uploadEvent, uploadFailure, uploadState, uploadTarget, fileIds, isRefusal, mergeReturned,
+  viaHostNote, VIA_HOST_TEXT, VIA_HOST_TITLE,
 } from "./file-attachment-model.js";
 
 const KIB = 1024;
@@ -109,6 +110,18 @@ test("card: progress while sending, the reason when it fails, attach again on an
   // Switching back makes the same card usable again; an unknown machine moves nothing.
   assert.equal(fileCard(ready, current).status, "");
   assert.equal(fileCard(ready, { ...current, machine: null }).status, "");
+});
+
+test("via Host note: a card that fell back to the Host shows it while it goes and after; a failure's text wins", () => {
+  const sending = state([{ type: "progress", sent: 40 }]);
+  assert.equal(VIA_HOST_TEXT, "Sent through the Host");
+  assert.equal(VIA_HOST_TITLE, "Direct transfer was not available, so this file goes through the Host.");
+  assert.equal(viaHostNote(sending, true), VIA_HOST_TEXT);
+  assert.equal(viaHostNote(state([{ type: "ready" }]), true), VIA_HOST_TEXT);
+  assert.equal(viaHostNote(state([{ type: "delivering", sent: 10 }]), true), VIA_HOST_TEXT);
+  assert.equal(viaHostNote(sending, false), "", "a file that never tried a direct transfer shows nothing");
+  assert.equal(viaHostNote(sending, undefined), "");
+  assert.equal(viaHostNote(state([{ type: "failed", kind: "retry", message: "boom" }]), true), "");
 });
 
 test("blocked: files hold Send until every one is ready, on this machine, at most ten, for a model that takes them", () => {

@@ -19,6 +19,9 @@ pub(super) fn fill_context_window(stream: TurnStream, window: Option<u64>) -> Tu
             cost_usd,
             context_tokens,
             context_window: None,
+            generation_ms,
+            generation_tokens,
+            rate_source,
         } => TurnEvent::Usage {
             prompt_tokens,
             completion_tokens,
@@ -29,6 +32,9 @@ pub(super) fn fill_context_window(stream: TurnStream, window: Option<u64>) -> Tu
             cost_usd,
             context_tokens,
             context_window: Some(window),
+            generation_ms,
+            generation_tokens,
+            rate_source,
         },
         other => other,
     }))
@@ -49,6 +55,9 @@ mod tests {
             cost_usd: None,
             context_tokens: Some(5),
             context_window,
+            generation_ms: None,
+            generation_tokens: None,
+            rate_source: None,
         }
     }
 

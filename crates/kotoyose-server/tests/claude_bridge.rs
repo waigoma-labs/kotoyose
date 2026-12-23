@@ -70,15 +70,18 @@ impl AgentDriver for Recorder {
             .push(req.claude_disallowed_tools.clone());
         let release = self.release.clone();
         Ok(Box::pin(async_stream::stream! {
-            yield TurnEvent::TextDelta { text: "hi".into(), block: None };
-            yield TurnEvent::Usage {
-                prompt_tokens: 1, completion_tokens: 1, cache_read_tokens: 0,
-                input_includes_cache: false, cache_read_unknown: false, cache_write_tokens: 0,
-                cost_usd: None, context_tokens: Some(2), context_window: None,
-            };
-            release.notified().await;
-            yield TurnEvent::Done { runtime_session_id: None, finish_reason: "stop".into() };
-        }))
+                    yield TurnEvent::TextDelta { text: "hi".into(), block: None };
+                    yield TurnEvent::Usage {
+                        prompt_tokens: 1, completion_tokens: 1, cache_read_tokens: 0,
+                        input_includes_cache: false, cache_read_unknown: false, cache_write_tokens: 0,
+                        cost_usd: None, context_tokens: Some(2), context_window: None,
+         generation_ms: None,
+         generation_tokens: None,
+         rate_source: None,
+        };
+                    release.notified().await;
+                    yield TurnEvent::Done { runtime_session_id: None, finish_reason: "stop".into() };
+                }))
     }
 }
 

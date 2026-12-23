@@ -12,10 +12,19 @@ export function formatTtft(ms) {
 
 export const ESTIMATED_RATE_TITLE = "Estimated from characters (≈4 per token)";
 
+const MEASURED_RATE_TITLES = Object.freeze({
+  server: "Measured by the server",
+  measured: "Measured by Kotoyose",
+});
+
+export function rateSourceTitle({ gen_source: source, estimated } = {}) {
+  return estimated ? ESTIMATED_RATE_TITLE : MEASURED_RATE_TITLES[source] ?? null;
+}
+
 export function generationRateDisplay(item) {
-  const { tokens_per_second: rate, estimated } = item?.metrics ?? {};
-  const text = formatGenerationRate(rate, estimated);
-  return text === null ? null : { text, title: estimated ? ESTIMATED_RATE_TITLE : null };
+  const metrics = item?.metrics ?? {};
+  const text = formatGenerationRate(metrics.tokens_per_second, metrics.estimated);
+  return text === null ? null : { text, title: rateSourceTitle(metrics) };
 }
 
 export function sameTurnMetrics(left, right) {
@@ -26,5 +35,6 @@ export function sameTurnMetrics(left, right) {
     && left.tokens === right.tokens
     && left.estimated === right.estimated
     && left.tokens_per_second === right.tokens_per_second
+    && left.gen_source === right.gen_source
   );
 }

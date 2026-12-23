@@ -105,6 +105,19 @@ pub struct CommandAccess {
     /// 親 turn の承認の窓口。driver が `start_command` を許したときに残す札 (`record_command`) を、
     /// 起動の前に照合して消費する。承認が利用者への確認を経る方針 (`execute_asks`) では、札が無ければ断る。
     pub approvals: Option<Arc<kotoyose_runtime::TurnApprovals>>,
+    /// `set_working_folder` を出せる turn (Host の Local で、承認の上限が `Full`) だけが持つ。
+    pub folder: Option<FolderAccess>,
+}
+
+/// `set_working_folder` が、次の turn と同じ検査をして保存するための、turn の準備のときの値。
+#[derive(Clone)]
+pub struct FolderAccess {
+    /// この turn の alias (組み合わせなら展開した後)。作業フォルダの roots を持つ。
+    pub alias: Arc<kotoyose_domain::Alias>,
+    /// この turn が送ってきた cwd。
+    pub requested: Option<String>,
+    /// 会話の保存値がこのままなら、利用者は turn の間にフォルダを選び直していない。変えたら更新する。
+    pub expected: Arc<std::sync::Mutex<Option<String>>>,
 }
 
 /// 見張りの task が実行する場所。隔離は作業フォルダの書き込みの可否 (`Surface`) を持つ。

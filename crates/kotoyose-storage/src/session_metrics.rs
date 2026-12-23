@@ -2,7 +2,7 @@ use super::{InteractionRecord, SessionRepository};
 use crate::error::{Result, StorageError};
 use chrono::{DateTime, Utc};
 use kotoyose_domain::{
-    TurnEvent,
+    RateSource, TurnEvent,
     turn_metrics::{TurnMetrics, compute},
     turn_summary::{SUMMARY_EVENT_KINDS, TurnSummary, summarize},
 };
@@ -37,6 +37,8 @@ impl sqlx::FromRow<'_, PgRow> for InteractionRecord {
                 row.try_get("gen_ms")?,
                 row.try_get("gen_tokens")?,
                 row.try_get("gen_tokens_estimated")?,
+                row.try_get::<Option<&str>, _>("gen_source")?
+                    .and_then(RateSource::parse),
             )),
             turn_summary: parse_summary(row.try_get("turn_summary")?),
             prompt: row.try_get("prompt")?,

@@ -75,8 +75,8 @@ pub(crate) async fn put_session_settings(
     }
     validate_references(&state, &body.patch).await?;
     let settings = state
-        .sessions
-        .patch_session_settings(&body.conversation_key, &body.patch)
+        .folder_moves
+        .save_user_choice(&state.sessions, &body.conversation_key, &body.patch)
         .await?;
     Ok(Json(json!({ "settings": settings })))
 }

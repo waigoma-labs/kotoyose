@@ -1,8 +1,9 @@
 //! コマンドの起動と見張り。1 本のコマンドにつき 1 つの task が、終了・取消・時間切れ・drain を待つ。
 //!
-//! どの終わり方でも、最後にプロセスグループごと止める (`kill_tree`)。コマンドが残していった
-//! 背景のプロセスも止めるので、デーモン化 (`setsid`) しない限り孤児は残らない。
-use super::{Entry, RunPlace, Status, Stop};
+//! どの終わり方でも、最後にプロセスグループごと止め (`kill_tree`)、Linux では続けて環境にコマンドの印が
+//! あるプロセスも止める (`kill_marked`)。グループから離れた背景のプロセス (`timeout`・`setsid`・デーモン化) も残らない。
+//! 隔離していないコマンドが環境を消して起動したもの (`env -i`) は、グループから離れると残る。
+use super::{Entry, RunPlace, Status, Stop, ledger::kill_marked};
 use crate::work_gauge::WorkGuard;
 use kotoyose_runtime::isolation;
 use std::{
@@ -16,14 +17,14 @@ use tokio::{
 };
 
 /// 終了後に、パイプに残った出力を読み切るまで待つ上限。
-/// 止めたグループ以外 (`setsid` したもの) がパイプを握っていても、ここで見切る。
+/// 止められなかったプロセス (`env -i` でグループから離れたもの) がパイプを握っていても、ここで見切る。
 const FLUSH_GRACE: Duration = Duration::from_millis(500);
 
 /// 起動したコマンドと、その出力 (stdout と stderr を 1 本にしたもの) の読み口。
 pub(super) struct Spawned {
     child: Child,
     reader: Receiver,
-    /// 見張りの task が動き出す前に捨てられても (runtime の停止など)、プロセスグループを止める。
+    /// 見張りの task が動き出す前に捨てられても (runtime の停止など)、コマンドのプロセスを止める。
     guard: GroupGuard,
 }
 
@@ -60,7 +61,10 @@ pub(super) fn spawn(
     let child = cmd.spawn().map_err(|error| error.to_string())?;
     // 親が書き口を持ち続けると、コマンドが終わっても EOF にならない。
     drop(cmd);
-    let guard = GroupGuard(child.id());
+    let guard = GroupGuard {
+        pid: child.id(),
+        id: Some(id.to_owned()),
+    };
     Ok(Spawned {
         child,
         reader,
@@ -74,12 +78,19 @@ enum End {
     Timeout,
 }
 
-/// 捨てられたとき (見張りの task の終わり・途中での破棄) に、プロセスグループを止める。
-struct GroupGuard(Option<u32>);
+/// 捨てられたとき (見張りの task の終わり・途中での破棄) に、プロセスグループと印のあるプロセスを止める。
+/// 止め終えたものは `None` にする。
+struct GroupGuard {
+    pid: Option<u32>,
+    id: Option<String>,
+}
 
 impl Drop for GroupGuard {
     fn drop(&mut self) {
-        isolation::kill_tree(self.0.take());
+        isolation::kill_tree(self.pid.take());
+        if let Some(id) = self.id.take() {
+            kill_marked(&id);
+        }
     }
 }
 
@@ -96,7 +107,7 @@ pub(super) async fn supervise(
         mut reader,
         mut guard,
     } = spawned;
-    let pid = guard.0;
+    let pid = guard.pid;
     let deadline = Instant::now() + entry.timeout;
     // 割り込みの更新 (drain) を待つ。`false` に戻る (更新を取りやめた) 間は何もしない。
     let mut watching = true;
@@ -138,10 +149,18 @@ pub(super) async fn supervise(
     };
     // どの終わり方でもグループごと止める。正常に終わっても、背景に残したプロセスは残さない。
     isolation::kill_tree(pid);
-    guard.0 = None;
+    guard.pid = None;
     if !matches!(end, End::Exited(_)) {
         let _ = child.kill().await;
         let _ = child.wait().await;
+    }
+    // グループから離れたものは印で探して止める。
+    let id = entry.id.clone();
+    if tokio::task::spawn_blocking(move || kill_marked(&id))
+        .await
+        .is_ok()
+    {
+        guard.id = None;
     }
     if reading {
         // 止めたあとにパイプへ残っている分を読み切る。

@@ -9,6 +9,8 @@ import { fakeFile, fakeFileServer } from "./support/fake-file-server.mjs";
 installFakeDom();
 
 const uploads = await import("../assets/console/js/pages/chat/file-uploads.js");
+const chips = await import("../assets/console/js/pages/chat/file-attachments.js");
+const { VIA_HOST_TEXT, VIA_HOST_TITLE } = await import("../assets/console/js/pages/chat/file-attachment-model.js");
 const { canPlaceFiles, placedDetail } = await import("../assets/console/js/core/desktop-bridge.js");
 
 const settle = async (rounds = 20) => { for (let i = 0; i < rounds; i += 1) await flush(); };
@@ -341,4 +343,77 @@ test("a fallback on one computer does not keep another one from a direct transfe
   uploads.reattachUpload(upload, { body: { place: "win2" }, machine: "child:win2" });
   await settle();
   assert.equal(bodies(server).at(-1).direct, true);
+});
+
+/** The file card the composer draws for `upload` (the chat has no selection, so its target is unknown). */
+function cardOf(upload, name = "assets.zip") {
+  const chip = chips.fileChip({}, { kind: "file", name, size: 10, upload }, () => {}, null);
+  const part = (cls) => chip.node.children.find((node) => node.classList.contains(cls));
+  return { update: () => chip.update(), via: () => part("chat-attach-via"), reason: () => part("chat-attach-reason") };
+}
+
+test("a file that fell back to the Host says so on its card, and keeps saying so after it is with the Host", async (t) => {
+  const world = setup(t);
+  const started = await start();
+  const card = cardOf(started.upload);
+  card.update();
+  assert.equal(card.via().hidden, true, "while the app is still asked, nothing is said");
+  await world.app.emit({ id: world.app.id, ok: false, reason: "not_here" });
+  assert.equal(started.upload.viaHost, true);
+  card.update();
+  assert.equal(card.via().hidden, false);
+  assert.equal(card.via().textContent, VIA_HOST_TEXT);
+  assert.equal(card.via().getAttribute("title"), VIA_HOST_TITLE);
+  await viaHost(world, started);
+  card.update();
+  assert.equal(card.via().hidden, false, "still shown once the file is ready");
+});
+
+for (const [why, options] of [
+  ["a file the app never saw", { app: false }],
+  ["a Host that answers direct: false", { adopt: false }],
+]) {
+  test(`${why} shows no note on its card`, async (t) => {
+    const world = setup(t, options);
+    const started = await start();
+    await settle();
+    const card = cardOf(started.upload);
+    card.update();
+    assert.equal(started.upload.viaHost, undefined);
+    assert.equal(card.via().hidden, true);
+    assert.equal(card.via().textContent, "");
+  });
+}
+
+test("a failure's text wins over the note, and the note is back after Retry", async (t) => {
+  const world = setup(t);
+  world.server.fail("chunk", { status: 500, body: { detail: "disk full" } });
+  const started = await start();
+  const card = cardOf(started.upload);
+  await world.app.emit({ id: world.app.id, ok: false, reason: "not_here" });
+  card.update();
+  assert.equal(started.upload.state.phase, "failed");
+  assert.equal(started.upload.viaHost, true);
+  assert.equal(card.reason().textContent, "disk full");
+  assert.equal(card.via().hidden, true, "the failure's text is shown instead");
+  uploads.retryUpload(started.upload, WIN);
+  await settle();
+  card.update();
+  assert.equal(card.via().hidden, false, "a retried file still goes through the Host");
+  assert.equal(only(world.server)[1].chunks.join(""), CONTENT);
+});
+
+test("attaching the file again on another computer takes the note away, and on the same one keeps it", async (t) => {
+  const world = setup(t);
+  const started = await start();
+  const card = cardOf(started.upload);
+  await world.app.emit({ id: world.app.id, ok: false, reason: "not_here" });
+  uploads.reattachUpload(started.upload, WIN);
+  await settle();
+  assert.equal(started.upload.viaHost, true, "the same computer stays on the Host, so the note is still true");
+  uploads.reattachUpload(started.upload, { body: { place: "win2" }, machine: "child:win2" });
+  assert.equal(started.upload.viaHost, false);
+  card.update();
+  assert.equal(card.via().hidden, true);
+  await settle();
 });

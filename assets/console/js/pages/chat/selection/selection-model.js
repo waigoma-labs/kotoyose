@@ -1,7 +1,7 @@
 import { groupByTag } from "../../../core/tag-view.js";
 import { effortStepsFor, findModel, notOfferedNote } from "../../../core/model-catalog.js";
 import { effortLabel, modelLabel } from "../../../components/model-label.js";
-import { HOST, folderChipLabel, machineOf } from "./folder-model.js";
+import { HOST, folderChipLabel, machineOf, worktreeOf } from "./folder-model.js";
 import { workspaceUse } from "./workspace-model.js";
 
 export { effortStepsFor };
@@ -320,6 +320,9 @@ export function chipLabels(sel, catalog) {
   // A folder the model will not get shows as none; the choice stays in the selection for when the consent is given.
   const folderPath = use.kind === "withheld" && !use.sendCwd ? null
     : sel?.noFolder ? (use.kind === "normal" ? placeFolder : null) : sel?.folder ?? placeFolder;
+  // A worktree keeps its repository's name in the chip; its own name goes beside it.
+  const worktree = worktreeOf(folderPath);
+  const folderName = folderPath ? worktree?.folder ?? folderChipLabel(folderPath) : null;
   return {
     model: [label, effortLabel(sel?.effort)].filter(Boolean).join(" "),
     // Set when the selected model is no longer offered by its provider's CLI; the chat still opens on it.
@@ -330,11 +333,12 @@ export function chipLabels(sel, catalog) {
     place: sel?.place ?? "Choose place",
     folder: folderPath ?? "No folder",
     // The folder as the chip names it; null when there is none.
-    folderName: folderPath ? folderChipLabel(folderPath) : sel?.noFolder ? "No folder" : null,
+    folderName: folderName ?? (sel?.noFolder ? "No folder" : null),
+    worktree: sel?.place ? worktree?.name ?? null : null,
     approval: APPROVAL_NAMES[approval] ?? approval ?? "Default approval",
     // The whole folder chip: "No folder" stands alone (no place name appended), otherwise "folder · place".
     folderChip: !sel?.place ? "Choose folder" : !folderPath && (sel?.noFolder || use.kind === "withheld") ? "No folder"
-      : [folderPath ? folderChipLabel(folderPath) : null, sel.place].filter(Boolean).join(" · "),
+      : [folderName, sel.place].filter(Boolean).join(" · "),
   };
 }
 

@@ -1153,6 +1153,29 @@ details.chat-tool-row > .chat-tool-summary:hover {
 .chat-selection-chip.is-from-alias:not([aria-expanded="true"]) { color: var(--fx-3); }
 .chat-selection-chip.chat-approval-full { color: var(--warning, #d29922); }
 
+/* The git worktree of the folder beside it: a label, not a control. */
+.chat-worktree-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  box-sizing: border-box;
+  height: 28px;
+  max-width: 200px;
+  padding: 2px 6px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--fx-2);
+  font-family: var(--font-ui);
+  font-size: 13px;
+  line-height: 24px;
+  white-space: nowrap;
+  overflow: hidden;
+}
+.chat-worktree-tag > svg { flex: none; opacity: .75; }
+.chat-worktree-tag > span { overflow: hidden; text-overflow: ellipsis; }
+.chat-worktree-tag[hidden] { display: none; }
+
 /* The alias in use reads like the other controls, in full text colour, with × to clear it. */
 .chat-alias-tag {
   display: inline-flex;
@@ -1907,6 +1930,7 @@ details.chat-tool-row > .chat-tool-summary:hover {
    the look light (send, the view switch); the approval label shows its one-word form so one row fits at 360px. */
 @media (max-width: 640px) {
   .chat-selection-chip,
+  .chat-worktree-tag,
   .chat-alias-tag { height: 44px; line-height: 40px; }
   .chat-alias-tag .chat-attach-remove { min-width: 44px; height: 44px; padding: 0; }
   .chat-attach-file .chat-attach-action { height: 44px; padding: 0 12px; }

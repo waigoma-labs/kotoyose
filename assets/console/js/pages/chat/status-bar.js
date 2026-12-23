@@ -3,7 +3,7 @@
 
 import { el } from "../../core/dom.js";
 import { count } from "../../core/format.js";
-import { ESTIMATED_RATE_TITLE, formatGenerationRate, formatTtft } from "../../core/turn-metrics-model.js";
+import { formatGenerationRate, formatTtft, rateSourceTitle } from "../../core/turn-metrics-model.js";
 import { contextOccupancyTone, formatCompactTokens } from "./chat-metrics.js";
 
 function pluralize(n, singular, plural) {
@@ -72,7 +72,7 @@ export function buildStatusItems(metrics) {
     items.push({
       id: "speed",
       text: [ttft, rate].filter(Boolean).join(" · "),
-      title: estimated ? ESTIMATED_RATE_TITLE : "Last turn generation metrics",
+      title: (rate && rateSourceTitle({ gen_source: metrics.genSource, estimated })) || "Last turn generation metrics",
       priority: "secondary",
       ...(estimated ? { ttftText: ttft, rateText: rate } : {}),
     });

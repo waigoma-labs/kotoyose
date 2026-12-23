@@ -114,7 +114,23 @@ pub struct InteractionRecord {
     pub session_event: Option<String>,
     pub status: String,
     pub error_message: Option<String>,
+    #[serde(serialize_with = "serialize_metadata")]
     pub metadata: Value,
+}
+
+/// 行の直列化 (管理画面・API の応答) では、内部用の `ran_on_policy` を出さない。
+fn serialize_metadata<S: serde::Serializer>(
+    metadata: &Value,
+    serializer: S,
+) -> std::result::Result<S::Ok, S::Error> {
+    match metadata.as_object() {
+        Some(fields) if fields.contains_key(meta::RAN_ON_POLICY) => serializer.collect_map(
+            fields
+                .iter()
+                .filter(|(key, _)| key.as_str() != meta::RAN_ON_POLICY),
+        ),
+        _ => metadata.serialize(serializer),
+    }
 }
 impl Default for InteractionRecord {
     fn default() -> Self {

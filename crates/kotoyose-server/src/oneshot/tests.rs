@@ -999,21 +999,22 @@ fn counters_accumulate_codes_and_tokens() {
 
 #[tokio::test]
 async fn usage_events_feed_the_token_counters() {
-    let fake = Fake::new([Step::Events(vec![
-        text("ok"),
-        TurnEvent::Usage {
-            prompt_tokens: 12,
-            completion_tokens: 3,
-            cache_read_tokens: 0,
-            input_includes_cache: false,
-            cache_read_unknown: false,
-            cache_write_tokens: 0,
-            cost_usd: None,
-            context_tokens: None,
-            context_window: None,
-        },
-        done(),
-    ])]);
+    let usage = |completion_tokens| TurnEvent::Usage {
+        prompt_tokens: 12,
+        completion_tokens,
+        cache_read_tokens: 0,
+        input_includes_cache: false,
+        cache_read_unknown: false,
+        cache_write_tokens: 0,
+        cost_usd: None,
+        context_tokens: None,
+        context_window: None,
+        generation_ms: None,
+        generation_tokens: None,
+        rate_source: None,
+    };
+    // `Usage` は累計なので、出し直されても最後の値だけを数える。
+    let fake = Fake::new([Step::Events(vec![text("ok"), usage(2), usage(3), done()])]);
     let world = World::new(&[("a", "openai", "no_training", Some(fake))]);
     world.run(&["a"], NoTraining, accept).await.unwrap();
     let snapshot = world.counters.snapshot();

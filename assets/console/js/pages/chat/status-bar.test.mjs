@@ -12,5 +12,7 @@ test("status bar joins available metrics and labels server estimates", () => {
   const estimate = speed({ tokens_per_second: 20, estimated: true });
   assert.equal(estimate.text, "≈ 20 tok/s");
   assert.equal(estimate.title, "Estimated from characters (≈4 per token)");
+  assert.equal(speed({ tokens_per_second: 20, gen_source: "server" }).title, "Measured by the server");
+  assert.equal(speed({ tokens_per_second: 20, gen_source: "measured" }).title, "Measured by Kotoyose");
   assert.equal(speed(null), undefined);
 });

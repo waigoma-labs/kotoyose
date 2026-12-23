@@ -457,7 +457,8 @@ impl Drop for Leftover {
 
 #[tokio::test]
 async fn a_leftover_process_is_stopped_only_when_every_check_agrees() {
-    let id = "cmd_00000000000000aa";
+    // 印で `/proc` を探すので、同時に走るほかの試験と重ならない ID にする。
+    let id = &super::store::new_command_id();
     // 印も起動時刻も合う: 止める。
     let mut mine = Leftover::spawn(id, true);
     let row = mine.row(id);
@@ -478,7 +479,9 @@ async fn a_leftover_process_is_stopped_only_when_every_check_agrees() {
     rebooted.proc_token = Some(format!("other-boot:{}", token.rsplit(':').next().unwrap()));
     assert!(!ledger::stop_leftover(&rebooted));
     // 環境の印が別のコマンドのもの: 止めない。
-    assert!(!ledger::stop_leftover(&other.row("cmd_00000000000000bb")));
+    assert!(!ledger::stop_leftover(
+        &other.row(&super::store::new_command_id())
+    ));
     // 印も pgid も無い行は何もしない。
     let mut blank = other.row(id);
     blank.proc_token = None;
@@ -501,19 +504,46 @@ async fn a_leftover_process_is_stopped_only_when_every_check_agrees() {
     assert!(alive(other.pid()));
 
     // 環境の印が無い (Kotoyose が起動したものではない) プロセス: 起動時刻が合っても止めない。
+    // 行の ID はこのプロセスだけのものにする (同じ ID の印があるプロセスは、グループの外でも止まる)。
     let unmarked = Leftover::spawn(id, false);
-    assert!(!ledger::stop_leftover(&unmarked.row(id)));
+    assert!(!ledger::stop_leftover(
+        &unmarked.row(&super::store::new_command_id())
+    ));
     assert!(alive(unmarked.pid()));
+}
+
+#[tokio::test]
+async fn a_leftover_that_left_the_group_is_found_by_its_mark_after_the_leader_is_gone() {
+    let id = &super::store::new_command_id();
+    // 先頭が終わっていて、印の付いたプロセスが別のグループに残っている。
+    let mut leader = Leftover::spawn(id, true);
+    let row = leader.row(id);
+    let _ = leader.child.kill();
+    let _ = leader.child.wait();
+    let mut stray = Leftover::spawn(id, true);
+    let unrelated = Leftover::spawn(&super::store::new_command_id(), true);
+
+    let mut rebooted = row.clone();
+    rebooted.proc_token = Some("other-boot:1".into());
+    assert!(!ledger::stop_leftover(&rebooted));
+    let mut remote = row.clone();
+    remote.place = "child:laptop".into();
+    assert!(!ledger::stop_leftover(&remote));
+    assert!(alive(stray.pid()));
+
+    assert!(ledger::stop_leftover(&row));
+    let status = tokio::task::spawn_blocking(move || stray.child.wait().unwrap())
+        .await
+        .unwrap();
+    assert!(!status.success());
+    assert!(alive(unrelated.pid()));
 }
 
 #[tokio::test]
 async fn startup_recovery_loses_running_rows_stops_leftovers_and_stages_notices_without_waking() {
     let w = world();
-    let (running_id, done_id, read_id) = (
-        "cmd_00000000000000c1",
-        "cmd_00000000000000c2",
-        "cmd_00000000000000c3",
-    );
+    let running_id = &super::store::new_command_id();
+    let (done_id, read_id) = ("cmd_00000000000000c2", "cmd_00000000000000c3");
     let leftover = Leftover::spawn(running_id, true);
     let pid = leftover.pid();
     let sessions = &w.state.sessions;
@@ -556,7 +586,9 @@ async fn startup_recovery_loses_running_rows_stops_leftovers_and_stages_notices_
         .map(|notice| notice.task_id.as_str())
         .collect();
     ids.sort_unstable();
-    assert_eq!(ids, vec![running_id, done_id]);
+    let mut expected = vec![running_id.as_str(), done_id];
+    expected.sort_unstable();
+    assert_eq!(ids, expected);
     assert!(notices.iter().all(|notice| !notice.wake));
     // lost の通知は 1 件だけ (終わった行は exited のまま)。
     let statuses = |notices: &[Notice]| -> Vec<String> {

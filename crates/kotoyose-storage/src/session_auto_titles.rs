@@ -1,4 +1,4 @@
-//! 自動生成した会話タイトルの保存と、生成の対象になる最初の turn の検索。
+//! 自動生成した会話タイトルの保存と、生成の対象になる turn の検索。
 //!
 //! 手動タイトル (`session_titles`) とは別の表に持つので、手動が常に勝ち、手動を消せば自動が見える。
 //! 書き込みは「会話が残っているときだけ」の条件付き挿入で、削除と競合しても行は復活しない。
@@ -89,13 +89,18 @@ impl Memory {
     }
 }
 
-/// 自動タイトルの対象 turn か (admin 所有・子でない・wake でない・完了・応答が空でない)。
-fn eligible(row: &InteractionRecord, owner: &str) -> bool {
+/// 状態を問わない対象 turn か (削除されていない・admin 所有・子でない・wake でない)。
+fn own_turn(row: &InteractionRecord, owner: &str) -> bool {
     row.deleted_at.is_none()
         && row.api_key_name.as_deref() == Some(owner)
         && row.metadata["is_subagent"] != true
         && row.metadata["agent_origin"] != "subagent"
         && row.metadata[meta::TURN_ORIGIN].is_null()
+}
+
+/// 自動タイトルの対象 turn か (`own_turn` のうち、完了・応答が空でない)。
+fn eligible(row: &InteractionRecord, owner: &str) -> bool {
+    own_turn(row, owner)
         && row.status == "completed"
         && row.response.as_deref().is_some_and(session_list::non_blank)
 }
@@ -266,6 +271,47 @@ impl SessionRepository {
             .interactions
             .iter()
             .filter(|row| row.conversation_key.as_deref() == Some(key) && eligible(row, owner))
+            .min_by_key(|row| (row.received_at, row.id))
+            .cloned())
+    }
+
+    /// `before` より前にある、停止・失敗した対象 turn のうち最も古いもの。
+    /// 対象と順序は `first_eligible_turn` と同じで、状態が `failed` の行を見る。
+    pub async fn first_failed_turn_before(
+        &self,
+        key: &str,
+        owner: &str,
+        before: &InteractionRecord,
+    ) -> Result<Option<InteractionRecord>> {
+        if let Some(pool) = self.pool.postgres() {
+            let sql = format!(
+                "SELECT i.* FROM kotoyose.interactions i
+                 WHERE i.conversation_key=$1 AND i.deleted_at IS NULL AND i.api_key_name=$2
+                   AND COALESCE(i.metadata->>'is_subagent','false')<>'true'
+                   AND COALESCE(i.metadata->>'agent_origin','')<>'subagent'
+                   AND i.metadata->>'{}' IS NULL
+                   AND i.status='failed' AND (i.received_at, i.id) < ($3, $4)
+                 ORDER BY i.received_at ASC, i.id ASC LIMIT 1",
+                meta::TURN_ORIGIN
+            );
+            return Ok(sqlx::query_as(&sql)
+                .bind(key)
+                .bind(owner)
+                .bind(before.received_at)
+                .bind(before.id)
+                .fetch_optional(pool)
+                .await?);
+        }
+        let memory = self.memory.lock().map_err(|_| StorageError::Lock)?;
+        Ok(memory
+            .interactions
+            .iter()
+            .filter(|row| {
+                row.conversation_key.as_deref() == Some(key)
+                    && own_turn(row, owner)
+                    && row.status == "failed"
+                    && (row.received_at, row.id) < (before.received_at, before.id)
+            })
             .min_by_key(|row| (row.received_at, row.id))
             .cloned())
     }

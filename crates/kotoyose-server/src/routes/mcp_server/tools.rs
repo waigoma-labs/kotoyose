@@ -1,6 +1,7 @@
 //! `/v1/mcp` が公開するツール。委譲の 5 つと承認への答えの 2 つ (承認を省く)、バックグラウンドのコマンドの 3 つ
-//! (承認を省かない)。
+//! (承認を省かない)、この会話を変える道具 (承認を省く。中身は `conversation.rs`)。
 //! スキーマと説明は表で持ち、入力は型付きで読む。
+use super::conversation;
 use crate::{
     commands::tool as commands,
     delegation::{AgentCall, Caller, ToolError, Workspace},
@@ -23,11 +24,13 @@ enum Tool {
     StartCommand,
     CommandStatus,
     CancelCommand,
+    RenameConversation,
+    SetWorkingFolder,
 }
 
 impl Tool {
-    /// `tools/list` に並べる順。先頭の 7 つが `DELEGATION_TOOLS`、残りが `BACKGROUND_TOOLS`。
-    const ALL: [Self; 10] = [
+    /// `tools/list` に並べる順。`DELEGATION_TOOLS`、`BACKGROUND_TOOLS`、`CONVERSATION_TOOLS` の順。
+    const ALL: [Self; 12] = [
         Self::ListAgents,
         Self::AskAgent,
         Self::StartAgent,
@@ -38,6 +41,8 @@ impl Tool {
         Self::StartCommand,
         Self::CommandStatus,
         Self::CancelCommand,
+        Self::RenameConversation,
+        Self::SetWorkingFolder,
     ];
 
     fn name(self) -> &'static str {
@@ -52,6 +57,8 @@ impl Tool {
             Self::StartCommand => "start_command",
             Self::CommandStatus => "command_status",
             Self::CancelCommand => "cancel_command",
+            Self::RenameConversation => "rename_conversation",
+            Self::SetWorkingFolder => "set_working_folder",
         }
     }
 
@@ -66,7 +73,9 @@ impl Tool {
             Self::StartAgent => {
                 "Give a task to an agent without waiting. The agent belongs to this conversation and keeps running after your turn ends; in a Console conversation you are woken with its result when it finishes; otherwise read it with agent_status. The run limit is the toolset's background.timeout_minutes (60 if unset). Returns a task_id; agent_status reads the state."
             }
-            Self::AgentStatus => "Read the state and result of an agent started with start_agent.",
+            Self::AgentStatus => {
+                "Read the state and result of an agent started with start_agent, or of an ask_agent result that has a task_id. When earlier_text_omitted is true and the report looks incomplete, call again with full_text: true."
+            }
             Self::CancelAgent => "Cancel a running agent and return its final state.",
             Self::ListPendingApprovals => {
                 "List the permission requests from this conversation's agents that are waiting for your answer. You are normally told about each one when it arrives. Each has a request_id, the tool and its input, a reviewer's opinion, whether an allow can be given, and the seconds left."
@@ -75,13 +84,19 @@ impl Tool {
                 "Answer one waiting permission request from one of this conversation's agents: allow or deny that single tool call, with a short reason. Only the first answer counts. An allow is refused when the team limit or the request does not permit one; deny always works. Deny only when you know it is wrong; if you are not sure, leave it unanswered and the user is asked when the window ends."
             }
             Self::StartCommand => {
-                "Run a shell command in the background and return a command_id at once, without waiting. Use this instead of your own run_in_background for builds, tests and other long commands: the command keeps running after your turn ends and your turn does not stay open. It runs with sh -c, with no stdin and no terminal, in the conversation's working folder (cwd, if given, must be inside it), and stdout and stderr are merged into one output. On a Child machine it runs there: with PowerShell on Windows (sh -c elsewhere) and without a sandbox. It needs the same approval as a shell command. When the command ends, its process group is stopped; a process that detaches itself is stopped only when the command runs in a sandbox, which it does unless this conversation has full access. The command is stopped when the run limit passes (timeout_minutes, 60 if unset, at most 1440), when you cancel it, or when Kotoyose restarts. When it ends, this conversation is woken with its status and the end of its output (the output is left out for a connection whose data policy restricts it), unless you already read the result with command_status or cancelled it. Read the state and the end of the output with command_status."
+                "Run a shell command in the background and return a command_id at once, without waiting. Use this instead of your own run_in_background for builds, tests and other long commands: the command keeps running after your turn ends and your turn does not stay open. It runs with sh -c, with no stdin and no terminal, in the conversation's working folder (cwd, if given, must be inside it), and stdout and stderr are merged into one output. On a Child machine it runs there: with PowerShell on Windows (sh -c elsewhere) and without a sandbox. It needs the same approval as a shell command. When the command ends, its process group is stopped. On a Linux Host, processes that left the group (for example with timeout or setsid) are stopped too; one started with a cleared environment (such as with env -i) can survive unless the command runs in a sandbox, which it does unless this conversation has full access. On a Child machine, a process that detaches itself may keep running. The command is stopped when the run limit passes (timeout_minutes, 60 if unset, at most 1440), when you cancel it, or when Kotoyose restarts. When it ends, this conversation is woken with its status and the end of its output (the output is left out for a connection whose data policy restricts it), unless you already read the result with command_status or cancelled it. Read the state and the end of the output with command_status."
             }
             Self::CommandStatus => {
                 "Read the state of a command started with start_command: status (running, exited, killed, timeout or lost), exit_code, the end of the output (output_tail) and its total size. Without command_id, list this conversation's commands. Commands are kept for 24 hours after they end."
             }
             Self::CancelCommand => {
                 "Stop a command started with start_command (its whole process group) and return its final state."
+            }
+            Self::RenameConversation => {
+                "Rename this conversation. Use it when the user asks, or when the current name clearly does not match what the conversation is about. Do not change a name the user gave it themselves unless asked (previous_title in the result is the name set by hand that was replaced)."
+            }
+            Self::SetWorkingFolder => {
+                "Change the working folder of this conversation, for example to continue the work in a git worktree. It takes effect from your next turn: this turn, including the default folder of start_command, stays in the current folder. It moves the conversation away from the folder the user chose, so tell the user when you change it. It is refused if the folder is outside the allowed roots or the user picked another folder during this turn."
             }
         }
     }
@@ -93,7 +108,8 @@ impl Tool {
             Self::AgentStatus => json!({
                 "type": "object",
                 "properties": {
-                    "task_id": {"type": "string", "description": "The task_id returned by start_agent."},
+                    "task_id": {"type": "string", "description": "The task_id returned by start_agent or ask_agent."},
+                    "full_text": {"type": "boolean", "description": "Return all of a completed agent's text, not only its final report. Defaults to false."},
                     "wait_seconds": {"type": "integer", "description": "Wait up to this many seconds for the agent to finish before answering. A longer value is capped at 45; if the agent is still running the status is `running`, so call again. The result counts as delivered only once the turn that received it completes."},
                 },
                 "required": ["task_id"],
@@ -136,6 +152,16 @@ impl Tool {
                 "properties": {"command_id": {"type": "string", "description": "The command_id returned by start_command."}},
                 "required": ["command_id"],
             }),
+            Self::RenameConversation => json!({
+                "type": "object",
+                "properties": {"title": {"type": "string", "description": "The new name (at most 80 characters)."}},
+                "required": ["title"],
+            }),
+            Self::SetWorkingFolder => json!({
+                "type": "object",
+                "properties": {"path": {"type": "string", "description": "An existing folder inside the allowed roots: absolute, or relative to the current working folder."}},
+                "required": ["path"],
+            }),
         }
     }
 
@@ -150,6 +176,11 @@ impl Tool {
             self,
             Self::StartCommand | Self::CommandStatus | Self::CancelCommand
         )
+    }
+
+    /// この会話を変える道具か (`CONVERSATION_TOOLS`)。
+    fn is_conversation(self) -> bool {
+        matches!(self, Self::RenameConversation | Self::SetWorkingFolder)
     }
 
     fn from_name(name: &str) -> Option<Self> {
@@ -196,7 +227,15 @@ pub(super) async fn definitions(state: &crate::state::AppState, caller: &Caller)
     Tool::ALL
         .into_iter()
         .filter(|tool| match (caller, tool) {
-            (Caller::ApiKey { .. }, tool) => !tool.is_command() && !tool.is_approval(),
+            (Caller::ApiKey { .. }, tool) => {
+                !tool.is_command() && !tool.is_approval() && !tool.is_conversation()
+            }
+            (Caller::Grant(_), Tool::SetWorkingFolder) => {
+                conversation::folder_access(caller).is_ok()
+            }
+            (Caller::Grant(_), tool) if tool.is_conversation() => {
+                conversation::admin_grant(caller).is_ok()
+            }
             (Caller::Grant(_), tool) if tool.is_approval() => approvals_on,
             (Caller::Grant(grant), Tool::StartCommand) => {
                 crate::commands::tool::can_start(state, grant)
@@ -262,6 +301,18 @@ struct CommandIdArgs {
 }
 
 #[derive(Deserialize)]
+struct RenameArgs {
+    #[serde(default)]
+    title: String,
+}
+
+#[derive(Deserialize)]
+struct FolderArgs {
+    #[serde(default)]
+    path: String,
+}
+
+#[derive(Deserialize)]
 struct AnswerArgs {
     #[serde(default)]
     request_id: String,
@@ -275,6 +326,7 @@ struct AnswerArgs {
 struct StatusArgs {
     task_id: String,
     wait_seconds: Option<u64>,
+    full_text: Option<bool>,
 }
 
 impl AgentArgs {
@@ -356,13 +408,19 @@ impl ToolCall {
             }
             Tool::AgentStatus => {
                 let args = arguments::<StatusArgs>(self.arguments)?;
-                service
+                let mut value = service
                     .status(
                         caller,
                         &args.task_id,
                         args.wait_seconds.map(Duration::from_secs),
                     )
-                    .await
+                    .await?;
+                if args.full_text == Some(true) {
+                    service
+                        .restore_full_text(caller, &args.task_id, &mut value)
+                        .await;
+                }
+                Ok(value)
             }
             Tool::CancelAgent => {
                 service
@@ -406,6 +464,14 @@ impl ToolCall {
                 let args = arguments::<CommandIdArgs>(self.arguments)?;
                 commands::cancel(state, caller, args.command_id).await
             }
+            Tool::RenameConversation => {
+                let args = arguments::<RenameArgs>(self.arguments)?;
+                conversation::rename(state, caller, &args.title).await
+            }
+            Tool::SetWorkingFolder => {
+                let args = arguments::<FolderArgs>(self.arguments)?;
+                conversation::set_folder(state, caller, &args.path).await
+            }
         }
     }
 }
@@ -427,7 +493,7 @@ mod tests {
                 origin: crate::routes::chat_turn::TurnOrigin::Direct,
             })
             .unwrap();
-        // コマンドを動かせる grant には、10 個すべてを並べる。
+        // コマンドを動かせる grant には、すべてを並べる。
         assert!(grant.allow_commands(crate::commands::CommandAccess {
             cwd: Some("/tmp".into()),
             place: crate::commands::Place::Local,
@@ -439,6 +505,11 @@ mod tests {
             gated: true,
             secrets: Vec::new(),
             approvals: None,
+            folder: Some(crate::commands::FolderAccess {
+                alias: Default::default(),
+                requested: None,
+                expected: Default::default(),
+            }),
         }));
         let state_with = |config: kotoyose_domain::ConfigV2| {
             crate::state::AppState::new(
@@ -545,14 +616,20 @@ mod tests {
 #[cfg(test)]
 mod approval_free {
     use super::Tool;
-    use kotoyose_domain::delegation::{BACKGROUND_TOOLS, DELEGATION_TOOLS, background_tool_kind};
+    use kotoyose_domain::delegation::{
+        BACKGROUND_TOOLS, CONVERSATION_TOOLS, DELEGATION_TOOLS, background_tool_kind,
+    };
 
-    /// 承認を省く一覧は、委譲の 5 つと承認への答えの 2 つだけ。コマンドの道具は別の一覧で、省く一覧には入らない。
+    /// 委譲の承認を省く一覧は、委譲の 5 つと承認への答えの 2 つだけ。コマンドの道具は別の一覧で、省く一覧には
+    /// 入らない。会話を変える道具は `CONVERSATION_TOOLS` (こちらも承認を省く)。
     #[test]
     fn published_tools_are_the_approval_free_seven_plus_the_background_three() {
         let names: Vec<&str> = Tool::ALL.iter().map(|tool| tool.name()).collect();
         assert_eq!(names[..DELEGATION_TOOLS.len()], DELEGATION_TOOLS);
-        assert_eq!(names[DELEGATION_TOOLS.len()..], BACKGROUND_TOOLS);
+        assert_eq!(
+            names[DELEGATION_TOOLS.len()..],
+            [&BACKGROUND_TOOLS[..], &CONVERSATION_TOOLS[..]].concat()
+        );
         assert_eq!(DELEGATION_TOOLS.len(), 7);
         assert_eq!(
             DELEGATION_TOOLS[5..],

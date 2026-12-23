@@ -29,6 +29,7 @@ use std::{
 use tokio::sync::Notify;
 use tower::ServiceExt;
 
+mod folder;
 mod steer;
 
 const YAML: &str = "
@@ -582,6 +583,7 @@ async fn a_child_notice_is_prepended_to_the_queued_turn_and_no_wake_turn_runs() 
                 conversation_id: "child".into(),
                 status: TaskStatus::Completed,
                 text: "child result".into(),
+                earlier_text_omitted: false,
                 error: None,
                 worktree: None,
                 wake: true,
@@ -1651,6 +1653,7 @@ async fn a_wake_and_a_flush_racing_deliver_the_notice_and_the_queue_exactly_once
                 conversation_id: "child".into(),
                 status: TaskStatus::Completed,
                 text: "child result".into(),
+                earlier_text_omitted: false,
                 error: None,
                 worktree: None,
                 wake: true,

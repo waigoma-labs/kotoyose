@@ -543,7 +543,7 @@ async fn postgres_persists_generation_metrics_on_completion_and_failure() {
         let expected = match status {
             "imported" | "malformed" | "empty" => serde_json::Value::Null,
             _ => {
-                json!({"ttft_ms":100,"gen_ms":500,"tokens":3,"estimated":true,"tokens_per_second":6.0})
+                json!({"ttft_ms":100,"gen_ms":500,"tokens":3,"estimated":true,"tokens_per_second":6.0,"gen_source":"estimated"})
             }
         };
         match status {
@@ -635,6 +635,16 @@ async fn postgres_persists_generation_metrics_on_completion_and_failure() {
             .unwrap();
         assert_eq!(total, 1);
         assert_eq!(json!(page[0].metrics), expected, "{status}: paginated list");
+        // 出どころの無い古い行は、値を残したまま速度だけ出さない。
+        sqlx::query("UPDATE kotoyose.interactions SET gen_source=NULL WHERE id=$1")
+            .bind(id)
+            .execute(&pool)
+            .await
+            .unwrap();
+        if let Some(old) = repo.find_by_id(id).await.unwrap().unwrap().metrics {
+            assert_eq!((old.gen_ms, old.tokens), (Some(500), Some(3)));
+            assert_eq!(old.tokens_per_second, None);
+        }
         sqlx::query("DELETE FROM kotoyose.interactions WHERE id=$1")
             .bind(id)
             .execute(&pool)

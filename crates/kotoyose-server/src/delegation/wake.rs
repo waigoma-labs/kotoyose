@@ -383,6 +383,7 @@ mod tests {
             conversation_id: "child".into(),
             status: crate::delegation::TaskStatus::Completed,
             text: String::new(),
+            earlier_text_omitted: false,
             error: None,
             worktree: None,
             wake: true,

@@ -21,8 +21,8 @@
 | `effort` | 推論の強さ。カードの `efforts` にある値。 |
 | `worktree` | `true` で、`cwd` の git リポジトリに専用の作業コピーを作って動く。 |
 
-`agent_status` は `task_id` (必須) と `wait_seconds` (任意、最大 45)、`cancel_agent` は `task_id` (必須) を取ります。
-`task_id` は `start_agent` が返した値です。`wait_seconds` を 45 秒を超えて指定しても 45 秒で返ります。子が走っていれば `running` が返るので、もう一度呼びます。結果を受け取った turn が完了で終わるまで、通知は配送済みになりません。
+`agent_status` は `task_id` (必須)・`wait_seconds` (任意、最大 45)・`full_text` (任意。`true` で完了した子の全文)、`cancel_agent` は `task_id` (必須) を取ります。
+`task_id` は `start_agent` か `ask_agent` が返した値です。`wait_seconds` を 45 秒を超えて指定しても 45 秒で返ります。子が走っていれば `running` が返るので、もう一度呼びます。結果を受け取った turn が完了で終わるまで、通知は配送済みになりません。
 
 旧 `compose.engine` は `compose.model` に替わりました。`engine` だけを渡すと `compose.engine was replaced by compose.model: ...` で断られます。
 
@@ -31,6 +31,7 @@
 - `ask_agent`: `text`・`conversation_id`、取得できたときは `usage`、`worktree` を使ったときは `worktree`。`worktree` を使った依頼で子が失敗または取り消されたときは、エラーにならず、`status`・`conversation_id`・`worktree`・`error` を持つ通常の結果を返します。
 - `start_agent`: `task_id`・`conversation_id`。
 - `agent_status` / `cancel_agent`: `task_id`・`status`・`conversation_id`。終わっていれば、`completed` は `text`、それ以外は `error`。取得できたときは `usage` と `worktree` も付きます。
+- 完了した子の `text` は、最後に道具を使った後の本文だけです。それより前を省いたときは `earlier_text_omitted: true` が付き、`ask_agent` の結果には `task_id` も付きます。
 
 ## 断られたときの文
 
