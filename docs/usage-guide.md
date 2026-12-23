@@ -1275,7 +1275,7 @@ Console の Chat を、ブラウザのタブではなく専用の窓で開くア
 
 ### Child の設定画面との切り替え (v2.6.2)
 
-左上の `Kotoyose ▽` を押すとメニューが開きます。`Kotoyose Child` を選ぶと、同じ窓が、この PC の Child の設定画面に変わります。Child の画面では `Kotoyose Child ▽` から `Kotoyose Desktop` を選ぶと、元の Console の画面に戻ります。
+左上の `Kotoyose ⌄` を押すとメニューが開きます。`Kotoyose Child` を選ぶと、同じ窓が、この PC の Child の設定画面に変わります。Child の画面では `Kotoyose Child ⌄` から `Kotoyose Desktop` を選ぶと、元の Console の画面に戻ります。
 
 - Child が動いていなければ、自動で起動してから切り替えます。開けなかったときは、メニューに理由が出ます。
 - Child の画面を出している間は、新しい通知は出ません。
