@@ -1,5 +1,23 @@
 # Kotoyose の変更履歴
 
+## 2.6.3 (未公開)
+
+Child の不具合を調べるときに、Host の会話の agent が Child のログを直接読めるようにしました (Child ごとの許可が必要で、既定は off です)。裏で始めたプロセスが残り続ける問題も直しました。
+
+### 追加
+
+- Host の会話の agent が Child のログの末尾を読む `read_child_log` を、`kotoyose` MCP に足しました。Child の設定の `Share logs with the Host` を `Allow reading` にした Child だけが対象で、Child アプリの更新が必要です。読めるのは Child アプリとデスクトップアプリのログだけです。既知の形の秘密の値は伏せますが、フォルダのパスや Host の住所は含まれることがあります。
+- agent が `Read` で開いた画像ファイルを、Chat の道具の行を開くと見られるようにしました。表示するのは今のファイルの中身で、Place に許可したフォルダの中のものだけです。
+
+### 変更
+
+- Claude の turn が終わって CLI を閉じるとき、その CLI が裏で始めて残したプロセスも止めるようにしました (Linux の Host と Child)。**`nohup` や `setsid` でわざと残した開発サーバーなども止まります。** 長く動かすコマンドには `start_command` を使ってください。環境変数を消して起動したプロセス (`env -i` など) は見分けられず、残ることがあります。
+- Linux の Child でも、`start_command` のコマンドが終わったとき、別のプロセスグループに移って残ったプロセスを止めるようにしました (Child アプリの更新が必要です)。
+
+### Child を古い版へ戻すとき
+
+- 2.6.2 以前の Child は `policy.json` の `share_logs` を知らず、起動や Host への接続ができなくなります。戻す前に `Share logs with the Host` を `Do not allow (default)` に戻してください。
+
 ## 2.6.2 (2026-12-24)
 
 agent が作った画像とファイルを Chat でそのまま見られるようにし、会話一覧の未読と要対応の印を、ページを閉じている間の分まで出すようにしました。デスクトップアプリからは、同じ PC の Kotoyose Child の設定画面へ切り替えられます。Windows の Child が更新の途中で固まる問題も直しました。
