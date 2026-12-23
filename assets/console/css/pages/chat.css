@@ -119,7 +119,8 @@
   font-size: 10px;
   color: var(--text-2);
 }
-.chat-session-mark.is-warning { color: var(--warning); }
+.chat-session-mark.is-warning { color: var(--attention); }
+.chat-session-mark .dot.warning { background: var(--attention); }
 
 .chat-session-head .dot.ring-positive {
   animation: chat-dot-pulse 1.6s ease-in-out infinite;

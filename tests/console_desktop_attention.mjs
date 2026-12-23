@@ -1,5 +1,5 @@
 // The Console inside the desktop app: toasts go to the app (never twice, never with conversation text), a read
-// conversation is reported to the Host once, and the attention feed only runs inside the app's window.
+// conversation is reported to the Host once, and the attention feed reports to the app only inside its window.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
@@ -12,7 +12,8 @@ const load = (mod) => import(pathToFileURL(join(consoleDir, "js", mod)));
 const { api } = await load("core/api.js");
 const { notifications } = await load("pages/chat/notifications.js");
 const { turnStore } = await load("pages/chat/turn-store.js");
-const { startDesktopAttention } = await load("pages/chat/attention-link.js");
+const { startAttentionFeed } = await load("pages/chat/attention-link.js");
+const { conversationMarks } = await load("pages/chat/conversation-marks.js");
 const { ApiError } = await load("core/api.js");
 
 const flush = () => new Promise((resolve) => setImmediate(resolve));
@@ -45,7 +46,7 @@ function injectAppScript(win, toast) {
   win.addEventListener = (type, fn) => { (listeners[type] ??= []).push(fn); };
   win.removeEventListener = (type, fn) => { listeners[type] = (listeners[type] ?? []).filter((f) => f !== fn); };
   win.dispatchEvent = (event) => { for (const fn of listeners[event.type] ?? []) fn(event); };
-  new Function("window", `${initSource}("2.6.0", ${toast});`)(win);
+  new Function("window", `${initSource}("2.6.0", ${toast}, false);`)(win);
 }
 
 const frame = (id, payload) => `id: ${id}\ndata: ${typeof payload === "string" ? payload : JSON.stringify(payload)}\n\n`;
@@ -237,15 +238,32 @@ test("the_conversation_in_view_is_the_open_one_only_while_the_window_is_visible"
   });
 });
 
-test("the_attention_feed_does_nothing_in_a_browser", async () => {
+test("in_a_browser_the_attention_feed_fills_the_list_marks_and_sends_nothing_to_an_app", async () => {
   await withPage({ ipc: false }, async (env) => {
-    let reads = 0;
-    api.chatAttention = async () => { reads += 1; return { counts: { approvals: 0, questions: 0, unread: 0, total: 0 }, items: [] }; };
-    const stop = startDesktopAttention();
+    api.chatAttention = async () => ({
+      counts: { approvals: 0, questions: 0, unread: 1, total: 1 },
+      items: [{ kind: "unread", conversation_key: "chat:other", interaction_id: 8, status: "completed" }],
+    });
+    const stop = startAttentionFeed();
+    try {
+      await flush();
+      assert.equal(conversationMarks.get("chat:other")?.unread, 8);
+      assert.deepEqual(env.ipcMessages, []);
+    } finally {
+      stop();
+      conversationMarks.clear();
+    }
+  });
+});
+
+test("a_lapsed_session_clears_the_list_marks", async () => {
+  await withPage({ ipc: false }, async () => {
+    conversationMarks.update({ items: [{ kind: "unread", conversation_key: "chat:other", interaction_id: 8 }] });
+    api.chatAttention = async () => { throw new ApiError(401, "signed out"); };
+    const stop = startAttentionFeed();
     await flush();
     stop();
-    assert.equal(reads, 0);
-    assert.deepEqual(env.ipcMessages, []);
+    assert.equal(conversationMarks.get("chat:other"), null);
   });
 });
 
@@ -287,7 +305,7 @@ test("the_feed_marks_a_reply_read_only_up_to_what_the_page_shows_and_asks_for_th
     await flush();
     assert.deepEqual(env.seen, [["chat:open", 30]]);
 
-    const stop = startDesktopAttention({ setTimer: clock.setTimer, clearTimer: clock.clearTimer });
+    const stop = startAttentionFeed({ setTimer: clock.setTimer, clearTimer: clock.clearTimer });
     await flush();
     assert.deepEqual(requests, [{ redirectOnUnauthorized: false }], "a lapsed session must not redirect the page");
     assert.deepEqual(env.ipcMessages, [{
@@ -321,7 +339,7 @@ test("a_conversation_whose_history_is_not_loaded_is_never_reported_read", async 
   await withPage({ ipc: true, toast: true, hidden: false }, async (env) => {
     const clock = manualTimers();
     api.chatAttention = async () => attention([{ kind: "unread", conversation_key: "chat:open", interaction_id: 33, status: "completed" }]);
-    const stop = startDesktopAttention({ setTimer: clock.setTimer, clearTimer: clock.clearTimer });
+    const stop = startAttentionFeed({ setTimer: clock.setTimer, clearTimer: clock.clearTimer });
     await flush();
     // Opening it: nothing is shown until the history is read, and a failed read never calls noteHistory.
     turnStore.setOpenConversation("chat:open");
@@ -385,7 +403,7 @@ test("a_401_stops_the_feed_and_clears_the_badge_with_one_zero_message", async ()
       if (!signedIn) throw new ApiError(401, "Authentication required");
       return attention([{ kind: "approval", request_id: "r1", conversation_key: "chat:x" }], { approvals: 1, questions: 0, unread: 0, total: 1 });
     };
-    const stop = startDesktopAttention({ setTimer: clock.setTimer, clearTimer: clock.clearTimer });
+    const stop = startAttentionFeed({ setTimer: clock.setTimer, clearTimer: clock.clearTimer });
     await flush();
     assert.equal(env.ipcMessages.at(-1).counts.total, 1);
     signedIn = false;
@@ -510,7 +528,7 @@ async function withFailingToasts(body, { answer = "granted" } = {}) {
     const clock = manualTimers();
     env.startFeed = () => {
       api.chatAttention = async () => attention([]);
-      return startDesktopAttention({ setTimer: clock.setTimer, clearTimer: clock.clearTimer });
+      return startAttentionFeed({ setTimer: clock.setTimer, clearTimer: clock.clearTimer });
     };
     await body(env);
   });

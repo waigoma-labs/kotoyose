@@ -17,7 +17,8 @@ import {
 import { openChatPreferencesDialog } from "./chat-preferences-dialog.js";
 import { createFilterMenu } from "./filter-menu.js";
 import { panelBadge } from "./agents-model.js";
-import { isLiveTurnStatus, turnStore, TURN_STATUS_META } from "./turn-store.js";
+import { conversationMarks, rowState } from "./conversation-marks.js";
+import { turnStore } from "./turn-store.js";
 
 import {
   applyOrder, collapseKey, groupSessions, PROJECT_SESSIONS_SHOWN, PROJECT_SESSIONS_STEP, projectSelection, reorderNames,
@@ -408,10 +409,12 @@ export function mountSidebar(chat) {
     preservingFocus(listWrap, () => {
       function renderSession(item) {
         const selected = isOpenRow(item);
-        const liveStatus = liveStatuses.get(item);
-        const statusMeta = liveStatus ? TURN_STATUS_META[liveStatus] : null;
+        const key = item.conversation_key;
+        const { meta, running } = rowState(liveStatuses.get(item), conversationMarks.get(key), {
+          record: turnStore.get(key), inView: Boolean(key) && turnStore.visibleConversation() === key,
+        });
         const agentSummary = item.conversation_key ? agentSummaries[item.conversation_key] : null;
-        const mark = sessionMark(statusMeta?.badge ? statusMeta : null, agentSummary);
+        const mark = sessionMark(meta, agentSummary);
         const title = displayTitle(item, historyRules);
         const age = shortAge(item.last_seen_at);
         const origin = sourceBadge(item);
@@ -433,7 +436,7 @@ export function mountSidebar(chat) {
             event.preventDefault();
             openSessionContextMenu(event, link, {
               groups: sessionMenuGroups({
-                running: isLiveTurnStatus(liveStatus), projects, project: item.project, canCreateProject: Boolean(chat.catalog),
+                running, projects, project: item.project, canCreateProject: Boolean(chat.catalog),
               }),
               onAction: (entry) => void runMenuAction(entry, item, link),
             });
@@ -599,9 +602,11 @@ export function mountSidebar(chat) {
     }
   }
 
-  const unsubscribeStatuses = turnStore.onStatusChange(() => {
+  const redrawMarks = () => {
     if (chat.isAlive()) chat.renderSessionList();
-  });
+  };
+  const unsubscribeStatuses = turnStore.onStatusChange(redrawMarks);
+  const unsubscribeMarks = conversationMarks.onChange(redrawMarks);
 
   // `opener` is the control that was used; focus returns to it. A drawer control that has gone away with the
   // drawer hands focus to the header's Chats button instead.
@@ -692,6 +697,7 @@ export function mountSidebar(chat) {
     cachedSidebarScrollTop = listWrap.scrollTop;
     if (searchTimer) clearTimeout(searchTimer);
     unsubscribeStatuses();
+    unsubscribeMarks();
     projectDrag.destroy();
     filterMenu.close();
     drawer.cleanup();

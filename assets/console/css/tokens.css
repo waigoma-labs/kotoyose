@@ -19,6 +19,8 @@
   --accent-ink: #07080d;
   --positive: #4cc38a;
   --warning: #e5a54b;
+  /* Yellow of the "needs you" dot in the conversation list: apart from the amber of warnings and the red of failures. */
+  --attention: #f2d03b;
   --negative: #e5484d;
   /* The same red for small text on raised surfaces (row highlights, diff stats): 4.5:1 and up where --negative is 3.8:1. */
   --negative-text: #f2777b;
