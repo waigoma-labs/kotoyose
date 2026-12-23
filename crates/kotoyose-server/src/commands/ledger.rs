@@ -278,13 +278,104 @@ fn has_marker(pid: u32, id: &str) -> bool {
     })
 }
 
-/// Host の再起動の前に動いていた行のプロセスグループが、まだ生きていれば止める。止めたら真。
-/// 他人のプロセスを止めないよう、次の全部が合うときだけ止める。Child の上のコマンドの行 (`place` が `child:`) は
+/// `kill_marked` が `/proc` を見直す上限。止めている間の fork を拾う。
+#[cfg(target_os = "linux")]
+const MARKED_ROUNDS: usize = 5;
+
+/// 環境にこのコマンドの印があるプロセスを、プロセスグループに関係なく止める (`timeout` や `setsid` で離れたもの)。
+/// 見つからなくなるまで繰り返し (上限 `MARKED_ROUNDS`)、止めた数を返す。Host 自身と pid 1 以下は対象にしない。
+/// 環境を読めないプロセスと、環境を消して起動したプロセスは止めない。`/proc` を同期で読むので、async からは
+/// `spawn_blocking` で呼ぶ。
+#[cfg(target_os = "linux")]
+pub(super) fn kill_marked(id: &str) -> usize {
+    let me = std::process::id();
+    let mut stopped = std::collections::HashSet::new();
+    for _ in 0..MARKED_ROUNDS {
+        let Ok(entries) = std::fs::read_dir("/proc") else {
+            break;
+        };
+        let mut found = false;
+        for pid in entries
+            .flatten()
+            .filter_map(|entry| entry.file_name().to_str()?.parse::<u32>().ok())
+        {
+            if pid <= 1 || pid == me || !has_marker(pid, id) {
+                continue;
+            }
+            if let Some(start) = kill_if_marked(pid, id) {
+                found = true;
+                stopped.insert((pid, start));
+            }
+        }
+        if !found {
+            break;
+        }
+        // KILL が効くまで少し待ってから見直す。
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    if !stopped.is_empty() {
+        tracing::info!(
+            command = %id,
+            count = stopped.len(),
+            "stopped processes a command left outside its process group"
+        );
+    }
+    stopped.len()
+}
+
+#[cfg(not(target_os = "linux"))]
+pub(super) fn kill_marked(_: &str) -> usize {
+    0
+}
+
+/// 印を確かめ直して KILL を送る。送れたら、そのプロセスの起動時刻を返す。
+/// 確かめてから送るまでに pid が別のプロセスへ使い回されないよう、先に pidfd を開く。
+/// pidfd を使えないカーネルや seccomp では、送る直前に起動時刻を照合する。
+#[cfg(target_os = "linux")]
+fn kill_if_marked(pid: u32, id: &str) -> Option<u64> {
+    use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
+    let raw = libc::pid_t::try_from(pid).ok()?;
+    let start = read_stat(pid)?.start;
+    // SAFETY: 引数は pid と flags (0) だけで、メモリを渡さない。
+    let fd = unsafe { libc::syscall(libc::SYS_pidfd_open, raw, 0) };
+    let sent = if fd >= 0 {
+        // SAFETY: `pidfd_open` が返した、自分が所有する fd。
+        let fd = unsafe { OwnedFd::from_raw_fd(RawFd::try_from(fd).ok()?) };
+        has_marker(pid, id) && {
+            // SAFETY: 有効な pidfd へ signal を送る。siginfo は渡さない (null)。
+            let result = unsafe {
+                libc::syscall(
+                    libc::SYS_pidfd_send_signal,
+                    fd.as_raw_fd(),
+                    libc::SIGKILL,
+                    std::ptr::null::<libc::siginfo_t>(),
+                    0,
+                )
+            };
+            result == 0
+        }
+    } else {
+        matches!(
+            std::io::Error::last_os_error().raw_os_error(),
+            Some(libc::ENOSYS | libc::EPERM)
+        ) && has_marker(pid, id)
+            && read_stat(pid).is_some_and(|stat| stat.start == start)
+            // SAFETY: 1 より大きい pid への送信。直前に印と起動時刻を確かめた。
+            && unsafe { libc::kill(raw, libc::SIGKILL) } == 0
+    };
+    sent.then_some(start)
+}
+
+/// Host の再起動の前に動いていた行のプロセスが、まだ生きていれば止める。止めたら真。
+/// 元のプロセスグループは、他人のプロセスを止めないよう、次の全部が合うときだけ止める。Child の上のコマンドの行 (`place` が `child:`) は
 /// Host のプロセスではないので、常に止めない (Child は Host との接続が切れたときに自分で止める)。
 /// - 表に pgid と印がある (起動の直後に記録したもの)。pgid は 1 より大きい。
 /// - 今の `/proc/<pgid>` の印 (boot id と起動時刻) が、記録したものと同じ。
 /// - そのプロセスがプロセスグループの先頭 (`pgrp == pid`) である。
 /// - 環境に、この行の ID の印がある (`exec` しても残る)。
+///
+/// そのあと、行の boot id が今と同じなら、先頭が既に居なくても、この行の ID の印があるプロセスを止める
+/// (`kill_marked`)。ID は乱数 (UUID v4) なので、無関係のプロセスは持たない。
 #[cfg(target_os = "linux")]
 pub(crate) fn stop_leftover(row: &BackgroundCommand) -> bool {
     // Child の上のコマンドは Host のプロセスではない。pgid や印が (たまたま) 合っても、止めない。
@@ -306,7 +397,13 @@ pub(crate) fn stop_leftover(row: &BackgroundCommand) -> bool {
     if verified {
         kotoyose_runtime::isolation::kill_tree(Some(pid));
     }
-    verified
+    let same_boot = std::fs::read_to_string("/proc/sys/kernel/random/boot_id").is_ok_and(|boot| {
+        token
+            .split_once(':')
+            .is_some_and(|(recorded, _)| recorded == boot.trim())
+    });
+    let marked = if same_boot { kill_marked(&row.id) } else { 0 };
+    verified || marked > 0
 }
 
 #[cfg(not(target_os = "linux"))]

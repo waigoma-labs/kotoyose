@@ -76,6 +76,7 @@
 
 ### 2.6.2 の候補
 
+- [ ] Linux の Child でも、`start_command` の終了後に別の process group へ移ったプロセスを止める。2.6.1 で直したのは Host の上のコマンドだけ (Windows の Child は Job Object でまとめて止まる)。
 - [ ] 許可した Child のログを、Host の会話の agent が読めるようにする (読み取りだけ)。ファイルの直接渡しの調査では、`win` の `desktop.log` を利用者に貼ってもらうしかなかった。許可は Child ごとで、既定は off の案。
 
 ## v2.5 — 毎日使う Chat
