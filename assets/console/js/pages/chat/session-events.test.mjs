@@ -8,6 +8,7 @@ import {
   sidebarLiveStatuses,
 } from "./session-events.js";
 import { TURN_STATUS } from "./turn-status.js";
+import { groupSessions } from "./projects-model.js";
 
 test("createSessionEventsStore caches fetches, deduplicates inflight, and respects EVENT_FETCH_CONCURRENCY", async () => {
   assert.ok(EVENT_FETCH_CONCURRENCY >= 1 && EVENT_FETCH_CONCURRENCY <= 6);
@@ -175,6 +176,50 @@ test("mergeProvisionalSessions prepends active new conversations and deduplicate
   // Respects search query filter
   const filtered = mergeProvisionalSessions(serverSessions, liveRecords, "Old");
   assert.deepEqual(filtered.map((s) => s.conversation_key), ["chat:old"]);
+});
+
+const listedRow = (key, minute, extra = {}) => ({
+  conversation_key: key, title: key, last_seen_at: `2026-12-02T10:${minute}:00+00:00`, ...extra,
+});
+const sentAt = (key, minute) => ({ conversation_key: key, last_seen_at: `2026-12-02T10:${minute}:00.000Z` });
+const keysOf = (rows) => rows.map((row) => row.conversation_key);
+
+test("mergeProvisionalSessions moves a listed conversation with a newer turn up without touching the input", () => {
+  const rows = [listedRow("a", "30"), listedRow("b", "20"), listedRow("c", "10", { owners: ["admin"] })].map(Object.freeze);
+  Object.freeze(rows);
+  const merged = mergeProvisionalSessions(rows, [sentAt("c", "40")]);
+  assert.deepEqual(keysOf(merged), ["c", "a", "b"]);
+  assert.deepEqual(merged[0], { ...rows[2], last_seen_at: "2026-12-02T10:40:00.000Z" });
+  assert.equal(merged[0].provisional, undefined, "a listed row is not filtered again as an unsaved one");
+  assert.equal(merged[1], rows[0]);
+  // By time, not always to the top; and a search adds nothing for a listed conversation.
+  assert.deepEqual(keysOf(mergeProvisionalSessions(rows, [sentAt("c", "25")], "c")), ["a", "c", "b"]);
+});
+
+test("mergeProvisionalSessions moves only the newest row of a key that has several", () => {
+  const rows = [
+    listedRow("a", "30"), listedRow("b", "20", { runtime_session_id: "new" }),
+    listedRow("b", "10", { runtime_session_id: "old" }),
+  ];
+  const merged = mergeProvisionalSessions(rows, [sentAt("b", "40")]);
+  assert.deepEqual(merged.map((row) => row.runtime_session_id ?? row.conversation_key), ["new", "a", "old"]);
+  assert.equal(merged[2], rows[2]);
+});
+
+test("mergeProvisionalSessions keeps the server's list when no record is newer than its row", () => {
+  // Deliberately not in time order: nothing to move means nothing is sorted.
+  const rows = [listedRow("a", "10"), listedRow("b", "30"), listedRow("c", "20")];
+  for (const records of [[], [sentAt("b", "30")], [sentAt("c", "05")], [{ conversation_key: "c", last_seen_at: null }]]) {
+    assert.equal(mergeProvisionalSessions(rows, records), rows);
+  }
+});
+
+test("a sent message is above an older unsaved conversation and moves its project up", () => {
+  const rows = [listedRow("a", "20", { project: "one" }), listedRow("b", "10", { project: "two" })];
+  const merged = mergeProvisionalSessions(rows, [sentAt("unsaved", "30"), sentAt("b", "40")]);
+  assert.deepEqual(keysOf(merged), ["b", "unsaved", "a"]);
+  const { unpinned } = groupSessions(merged, [{ name: "one" }, { name: "two" }]);
+  assert.deepEqual(unpinned.slice(0, 2).map((group) => group.project.name), ["two", "one"]);
 });
 
 test("sidebar live status belongs to the newest row for each conversation", () => {

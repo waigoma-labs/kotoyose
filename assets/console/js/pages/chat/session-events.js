@@ -245,18 +245,24 @@ export function createSessionEventsStore({
   };
 }
 
+const seenAt = (item) => Date.parse(item?.last_seen_at) || -Infinity;
+
 /**
  * Prepend provisional sidebar entries for active/in-memory conversations that have not
- * yet been persisted into the server's `sessions` list.
+ * yet been persisted into the server's `sessions` list. A listed conversation whose record
+ * is newer than its first row gets a copy of that row, moved up to its place by time.
  */
 export function mergeProvisionalSessions(serverSessions = [], provisionalRecords = [], query = "") {
   const persisted = Array.isArray(serverSessions) ? serverSessions : [];
   const existingKeys = new Set(persisted.map((item) => item?.conversation_key).filter(Boolean));
+  const listedKeys = new Set(existingKeys);
   const needle = String(query || "").trim().toLowerCase();
 
   const additions = [];
+  const listed = [];
   for (const rec of provisionalRecords || []) {
     const key = rec?.conversation_key;
+    if (listedKeys.has(key)) listed.push(rec);
     if (!key || existingKeys.has(key)) continue;
     const title = rec.title || key;
     if (needle) {
@@ -275,7 +281,18 @@ export function mergeProvisionalSessions(serverSessions = [], provisionalRecords
     });
     existingKeys.add(key);
   }
-  return additions.length ? [...additions, ...persisted] : persisted;
+  let merged = additions.length ? [...additions, ...persisted] : persisted;
+  for (const rec of listed) {
+    const at = Date.parse(rec.last_seen_at);
+    const from = merged.findIndex((item) => item?.conversation_key === rec.conversation_key);
+    if (!(at > seenAt(merged[from]))) continue;
+    const next = merged.slice();
+    const [row] = next.splice(from, 1);
+    const older = next.findIndex((item) => seenAt(item) < at);
+    next.splice(older < 0 || older > from ? from : older, 0, { ...row, last_seen_at: rec.last_seen_at });
+    merged = next;
+  }
+  return merged;
 }
 
 export function sidebarLiveStatuses(sessions, statuses, getRecord) {

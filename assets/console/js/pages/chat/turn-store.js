@@ -273,7 +273,8 @@ function seedEntryFromTurn(item) {
     queued: item.queued ?? null,
       });
       applyTurnListItem(record, item);
-      const entry = createEntry(record);
+      // Kept like a sent turn after it ends, so the list row does not drop back before the list is read again.
+      const entry = createEntry(record, { provisional: true });
       trackReplayApprovals(entry, item.pending_approvals || [], item.last_seq);
       entries.set(key, entry);
     } else {
@@ -449,12 +450,14 @@ export const turnStore = {
       const live = isLiveTurnStatus(rec.status);
       if (!live && !entry.provisional) continue;
       const fallbackTitle = derivePromptTitle(rec.prompt) || key;
+      // Sent here: epoch ms. Picked up from the turn list: the Host's RFC 3339 string.
+      const startedAt = typeof rec.startedAt === "string" ? Date.parse(rec.startedAt) : rec.startedAt;
       list.push({
         conversation_key: key,
         title: rec.title || fallbackTitle,
         model: rec.resolvedModel || rec.model || null,
         ...(rec.project && { project: rec.project }),
-        last_seen_at: typeof rec.startedAt === "number" ? new Date(rec.startedAt).toISOString() : null,
+        last_seen_at: Number.isFinite(startedAt) ? new Date(startedAt).toISOString() : null,
         live_status: live ? rec.status : null,
         is_active: live,
       });

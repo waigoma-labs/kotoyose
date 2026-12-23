@@ -7,6 +7,7 @@ const realApi = { ...api };
 import { el } from "../assets/console/js/core/dom.js";
 import { mixedSessions, pageOf } from "./support/chat-sessions-fixture.mjs";
 import { mountSidebar, _resetForTest } from "../assets/console/js/pages/chat/sidebar.js";
+import { turnStore } from "../assets/console/js/pages/chat/turn-store.js";
 import {
   HISTORY_KIND_KEY, HISTORY_RULES_KEY, HISTORY_SOURCE_KEY, loadHistoryRules, loadSendKey,
 } from "../assets/console/js/pages/chat/chat-preferences.js";
@@ -643,4 +644,50 @@ test("late facets do nothing after the sheet closed itself", async (t) => {
   arrive();
   await flush();
   assert.equal(dialog.all("label").length, labelsBefore, "the detached sheet was not updated");
+});
+
+// Two listed rows; "older" is bot-owned, so only the server's answer (not the local Mine filter) keeps it listed.
+const twoRows = () => [
+  { conversation_key: "chat:newer", title: "newer", owners: ["admin"], last_seen_at: "2026-01-02T00:00:00+00:00" },
+  { conversation_key: "chat:older", title: "older", owners: ["briefing-bot"], last_seen_at: "2026-01-01T00:00:00+00:00" },
+];
+const shownOrder = (node) => rows(node).map((row) => row.all("span").find((s) => s.className === "chat-session-title").textContent);
+
+async function setupTurns(t) {
+  turnStore._resetForTest();
+  const view = await setup(t, { sessions: [] });
+  api.sessions = async () => ({ items: twoRows(), total: 2 });
+  await view.chat.loadSessions();
+  t.after(() => turnStore._resetForTest());
+  return view;
+}
+
+test("sending in a listed conversation moves it up at once", async (t) => {
+  const { node, chat } = await setupTurns(t);
+  api.chatStream = () => new Promise(() => {});
+  turnStore.start({ conversationKey: "chat:older", body: {}, prompt: "hi" });
+  chat.renderSessionList();
+  assert.deepEqual(shownOrder(node), ["older", "newer"]);
+});
+
+test("a turn picked up from the Host is placed by its start time and stays there after it ends", async (t) => {
+  const { node } = await setupTurns(t);
+  let finish;
+  api.attachTurn = () => new Promise((resolve) => {
+    finish = () => resolve(new Response("data: [DONE]\n\n", { headers: { "content-type": "text/event-stream" } }));
+  });
+  const turn = (startedAt) => ({
+    turn_id: `t-${startedAt}`, conversation_key: "chat:older", interaction_id: 7, status: "running", started_at: startedAt,
+  });
+  api.chatTurns = async () => ({ turns: [turn("2025-12-31T00:00:00Z")] });
+  await turnStore.syncActiveTurns();
+  assert.deepEqual(shownOrder(node), ["newer", "older"], "finding an old turn moves nothing");
+  turnStore.forget("chat:older");
+  api.chatTurns = async () => ({ turns: [turn("2026-01-03T00:00:00.123456789Z")] });
+  await turnStore.syncActiveTurns();
+  assert.deepEqual(shownOrder(node), ["older", "newer"]);
+  finish();
+  await flush();
+  assert.equal(turnStore.get("chat:older").status, "done_unread");
+  assert.deepEqual(shownOrder(node), ["older", "newer"], "the list has not been read again yet");
 });
