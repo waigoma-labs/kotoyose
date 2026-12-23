@@ -366,6 +366,9 @@ mod tests {
                 cost_usd: None,
                 context_tokens: None,
                 context_window: None,
+                generation_ms: None,
+                generation_tokens: None,
+                rate_source: None,
             },
             TurnEvent::TextDelta {
                 text: "value".into(),

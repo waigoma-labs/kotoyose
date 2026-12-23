@@ -52,37 +52,41 @@ impl AgentDriver for Mock {
         let dropped = self.dropped.clone();
         let first_poll = self.first_poll.clone();
         Ok(Box::pin(async_stream::stream! {
-            let _guard=Dropped(dropped);
-            first_poll.notify_one();
-            if req.model == "limited" {
-                yield TurnEvent::ThinkingDelta {text:"failed candidate prefix".into()};
-                yield TurnEvent::Error {code:"rate_limited".into(),message:"busy".into(),retryable:true};
-                return;
-            }
-            if req.model == "first-hang" { tokio::time::sleep(Duration::from_secs(5)).await; }
-            if approval {
-                let (event,pending)=req.approvals.as_ref().expect("approvals enabled").request("tool","Permission","read").unwrap();
-                yield event;
-                assert_eq!(pending.wait().await.unwrap(),kotoyose_domain::ApprovalDecision::AllowOnce);
-            }
-            if req.model == "tool-text" {
-                yield TurnEvent::TextDelta {text:"Here is the then report the result to you.".into(), block: Some("m:0".into())};
-                yield TurnEvent::ToolCall {id:"t".into(),name:"Read".into(),kind:"read".into(),title:"read".into(),status:"in_progress".into(),input:None};
-                yield TurnEvent::TextDelta {text:"and after the tool.".into(), block: Some("m:1".into())};
-                std::future::pending::<()>().await;
-            }
-            yield TurnEvent::ToolCall {id:"internal".into(),name:"Read".into(),kind:"read".into(),title:"read".into(),status:"completed".into(),input:Some(json!({"token":PRIVATE_TOKEN}))};
-            assert_ne!(req.model, "panic", "fake driver panicked after first event");
-            yield TurnEvent::TextDelta {text:"hello".into(), block: Some("first".into()) };
-            if req.model == "blocks" {
-                yield TurnEvent::TextDelta {text:" world".into(), block: Some("first".into()) };
-                yield TurnEvent::TextDelta {text:"Next message.".into(), block: Some("second".into()) };
-            }
-            if req.model=="ok" { tokio::time::sleep(Duration::from_millis(100)).await; }
-            if req.model=="hang" { std::future::pending::<()>().await; }
-            yield TurnEvent::Usage {prompt_tokens:3,completion_tokens:2,cache_read_tokens:0,input_includes_cache: false,cache_read_unknown: false,cache_write_tokens:0,cost_usd:None,context_tokens:None,context_window:None};
-            yield TurnEvent::Done {runtime_session_id:Some("native-id".into()),finish_reason:"stop".into()};
-        }))
+                    let _guard=Dropped(dropped);
+                    first_poll.notify_one();
+                    if req.model == "limited" {
+                        yield TurnEvent::ThinkingDelta {text:"failed candidate prefix".into()};
+                        yield TurnEvent::Error {code:"rate_limited".into(),message:"busy".into(),retryable:true};
+                        return;
+                    }
+                    if req.model == "first-hang" { tokio::time::sleep(Duration::from_secs(5)).await; }
+                    if approval {
+                        let (event,pending)=req.approvals.as_ref().expect("approvals enabled").request("tool","Permission","read").unwrap();
+                        yield event;
+                        assert_eq!(pending.wait().await.unwrap(),kotoyose_domain::ApprovalDecision::AllowOnce);
+                    }
+                    if req.model == "tool-text" {
+                        yield TurnEvent::TextDelta {text:"Here is the then report the result to you.".into(), block: Some("m:0".into())};
+                        yield TurnEvent::ToolCall {id:"t".into(),name:"Read".into(),kind:"read".into(),title:"read".into(),status:"in_progress".into(),input:None};
+                        yield TurnEvent::TextDelta {text:"and after the tool.".into(), block: Some("m:1".into())};
+                        std::future::pending::<()>().await;
+                    }
+                    yield TurnEvent::ToolCall {id:"internal".into(),name:"Read".into(),kind:"read".into(),title:"read".into(),status:"completed".into(),input:Some(json!({"token":PRIVATE_TOKEN}))};
+                    assert_ne!(req.model, "panic", "fake driver panicked after first event");
+                    yield TurnEvent::TextDelta {text:"hello".into(), block: Some("first".into()) };
+                    if req.model == "blocks" {
+                        yield TurnEvent::TextDelta {text:" world".into(), block: Some("first".into()) };
+                        yield TurnEvent::TextDelta {text:"Next message.".into(), block: Some("second".into()) };
+                    }
+                    if req.model=="ok" { tokio::time::sleep(Duration::from_millis(100)).await; }
+                    if req.model=="hang" { std::future::pending::<()>().await; }
+                    yield TurnEvent::Usage {prompt_tokens:3,completion_tokens:2,cache_read_tokens:0,input_includes_cache: false,cache_read_unknown: false,cache_write_tokens:0,cost_usd:None,context_tokens:None,context_window:None,
+         generation_ms: None,
+         generation_tokens: None,
+         rate_source: None,
+        };
+                    yield TurnEvent::Done {runtime_session_id:Some("native-id".into()),finish_reason:"stop".into()};
+                }))
     }
 }
 fn config() -> ConfigV2 {

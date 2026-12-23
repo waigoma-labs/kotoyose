@@ -47,23 +47,26 @@ impl AgentDriver for Asker {
         });
         let ask = self.ask;
         Ok(Box::pin(async_stream::stream! {
-            if ask
-                && let Some(approvals) = req.approvals.as_ref()
-                && !approvals.granted(ToolClass::Execute)
-            {
-                let (event, pending) = approvals.request("tool", "Permission", "execute").unwrap();
-                yield event;
-                if let Ok(kotoyose_domain::ApprovalDecision::AllowForSession) = pending.wait().await {
-                    approvals.grant(ToolClass::Execute);
-                }
-            }
-            yield TurnEvent::Usage {
-                prompt_tokens: 3, completion_tokens: 2, cache_read_tokens: 0,
-                input_includes_cache: false, cache_read_unknown: false, cache_write_tokens: 0,
-                cost_usd: None, context_tokens: Some(10), context_window: None,
-            };
-            yield TurnEvent::Done { runtime_session_id: None, finish_reason: "stop".into() };
-        }))
+                    if ask
+                        && let Some(approvals) = req.approvals.as_ref()
+                        && !approvals.granted(ToolClass::Execute)
+                    {
+                        let (event, pending) = approvals.request("tool", "Permission", "execute").unwrap();
+                        yield event;
+                        if let Ok(kotoyose_domain::ApprovalDecision::AllowForSession) = pending.wait().await {
+                            approvals.grant(ToolClass::Execute);
+                        }
+                    }
+                    yield TurnEvent::Usage {
+                        prompt_tokens: 3, completion_tokens: 2, cache_read_tokens: 0,
+                        input_includes_cache: false, cache_read_unknown: false, cache_write_tokens: 0,
+                        cost_usd: None, context_tokens: Some(10), context_window: None,
+         generation_ms: None,
+         generation_tokens: None,
+         rate_source: None,
+        };
+                    yield TurnEvent::Done { runtime_session_id: None, finish_reason: "stop".into() };
+                }))
     }
 }
 

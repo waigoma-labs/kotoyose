@@ -1,5 +1,6 @@
 use super::{
     PromptImage, PromptInput, ToolDecision, cap_tool_input, cap_tool_output, claude_mcp_tool,
+    claude_rate::GenerationClock,
     claude_steer::{AfterResult, ClaudeSteer, Expiry, add_usage},
     command_permission, is_reserved_delegation_tool, mounts, permission_decision, prompt_input,
     reserved_background_kind, text, tool_kind,
@@ -380,6 +381,7 @@ async fn converse(
     let mut turn_reference = None;
     // `result` ごとの使用量の合計。`result` が 1 回なら、その値そのまま。
     let mut usage_total = None;
+    let mut clock = GenerationClock::default();
     // 2 つ目の turn の本文の前に、1 つ目の本文との区切り (空行) を 1 つ入れる印。1 つ目に本文があったときだけ立ち、
     // 2 つ目が道具で始まるときは入れない (道具が区切りになる)。
     let mut gap_pending = false;
@@ -447,10 +449,12 @@ async fn converse(
                     process.send(json!({"type":"control_response","response":{"subtype":"error","request_id":v["request_id"],"error":"Unsupported control request"}})).await?;
                     continue;
                 }
+                let waiting = tokio::time::Instant::now();
                 if r["tool_name"] == "AskUserQuestion" {
                     let result = steer
                         .during(process, ask_user_question(req, tx, r))
                         .await??;
+                    clock.stalled(waiting.elapsed());
                     process.send(json!({"type":"control_response","response":{"subtype":"success","request_id":v["request_id"],"response":result}})).await?;
                     continue;
                 }
@@ -465,6 +469,7 @@ async fn converse(
                 } else {
                     ToolDecision::Deny { message: None }
                 };
+                clock.stalled(waiting.elapsed());
                 let result = if decision.allowed() {
                     json!({"behavior":"allow","updatedInput":r["input"]})
                 } else {
@@ -475,6 +480,9 @@ async fn converse(
             Some("stream_event") => {
                 let e = &v["event"];
                 let parent = v["parent_tool_use_id"].as_str();
+                if parent.is_none() {
+                    clock.observe(e, tokio::time::Instant::now());
+                }
                 if e["type"] == "message_start" {
                     text_streams.start(parent, e["message"]["id"].as_str());
                 } else if e["type"] == "message_stop" {
@@ -568,6 +576,7 @@ async fn converse(
                         *context_tokens = latest_context_tokens;
                         *context_window = result_context_window(&v, &req.model);
                     }
+                    clock.apply(&mut e);
                     let total = add_usage(usage_total.take(), e);
                     let _ = tx.send(total.clone()).await;
                     usage_total = Some(total);

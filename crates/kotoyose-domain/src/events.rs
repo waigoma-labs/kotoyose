@@ -91,6 +91,20 @@ pub enum TurnEvent {
         context_tokens: Option<u64>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         context_window: Option<u64>,
+        /// driver が測った生成時間。道具の実行と次の応答の待ちは含まない。`rate_source` とそろって付く。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        generation_ms: Option<u64>,
+        /// `generation_ms` の間に生成したトークン数。`completion_tokens` と範囲が違うときだけ付ける
+        /// (Claude は子の agent を除いた最上位の分)。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        generation_tokens: Option<u64>,
+        /// `generation_ms` の出どころ。知らない値は無いものとして読む。
+        #[serde(
+            default,
+            deserialize_with = "known_rate_source",
+            skip_serializing_if = "Option::is_none"
+        )]
+        rate_source: Option<RateSource>,
     },
     Done {
         runtime_session_id: Option<String>,
@@ -102,6 +116,42 @@ pub enum TurnEvent {
         retryable: bool,
     },
 }
+/// 生成速度の時間の出どころ。
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum RateSource {
+    /// モデルのサーバーが報告した生成時間。
+    Server,
+    /// Kotoyose の driver が測った生成時間。
+    Measured,
+    /// トークン数が返らず、文字数から見積もった。
+    Estimated,
+}
+
+impl RateSource {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Server => "server",
+            Self::Measured => "measured",
+            Self::Estimated => "estimated",
+        }
+    }
+
+    pub fn parse(value: &str) -> Option<Self> {
+        [Self::Server, Self::Measured, Self::Estimated]
+            .into_iter()
+            .find(|source| source.as_str() == value)
+    }
+}
+
+fn known_rate_source<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<RateSource>, D::Error> {
+    Ok(Option::<String>::deserialize(deserializer)?
+        .as_deref()
+        .and_then(RateSource::parse))
+}
+
 /// ツールの実行結果。取得できない詳細は省略する。
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
 pub struct ToolOutput {

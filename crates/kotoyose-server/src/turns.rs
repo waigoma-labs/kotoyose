@@ -195,6 +195,7 @@ impl TurnOutcome {
                     cost_usd,
                     context_tokens,
                     context_window,
+                    ..
                 } => {
                     usage = Some(TurnUsage {
                         prompt_tokens,
