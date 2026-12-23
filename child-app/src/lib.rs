@@ -519,6 +519,20 @@ fn runtime() -> std::io::Result<tokio::runtime::Runtime> {
         .build()
 }
 
+/// 終わるときに、裏のスレッドの片付きを待つ上限。書き込みの途中なら、この間に終わる。
+const SHUTDOWN_LIMIT: Duration = Duration::from_secs(5);
+
+/// `work` を最後まで動かし、上限つきで runtime を閉じる。
+///
+/// runtime をそのまま drop すると、動いている裏のスレッドを無期限に待つ。Windows の tokio は、子プロセスの
+/// 出力をそのスレッドで読むので、CLI の孫が出力を握ったまま残ると読み取りが戻らず、Child が終われない。
+fn block_on<T>(work: impl Future<Output = T>) -> std::io::Result<T> {
+    let runtime = runtime()?;
+    let result = tokio::task::LocalSet::new().block_on(&runtime, work);
+    runtime.shutdown_timeout(SHUTDOWN_LIMIT);
+    Ok(result)
+}
+
 fn tracing() {
     let level = std::env::var("RUST_LOG")
         .ok()
@@ -576,7 +590,7 @@ pub fn cli() -> std::process::ExitCode {
             if matches!(command, Command::Run { no_tray: false }) {
                 return tray::run(false);
             }
-            runtime()?.block_on(tokio::task::LocalSet::new().run_until(entry(command)))?;
+            block_on(entry(command))??;
         }
         Ok::<(), anyhow::Error>(())
     })();
@@ -621,6 +635,48 @@ fn linux_install_command(args: &[OsString]) -> Option<Result<()>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn leaving_does_not_wait_for_a_background_thread_that_never_ends() {
+        let started = std::time::Instant::now();
+        let (release, held) = std::sync::mpsc::channel::<()>();
+        block_on(async move {
+            let (running, runs) = tokio::sync::oneshot::channel();
+            drop(tokio::task::spawn_blocking(move || {
+                let _ = running.send(());
+                let _ = held.recv();
+            }));
+            runs.await.unwrap();
+        })
+        .unwrap();
+        assert!(started.elapsed() < SHUTDOWN_LIMIT * 3);
+        drop(release);
+    }
+
+    /// 出力を握ったまま残る孫がいても終われる。更新のときに Child が固まった場面。
+    #[cfg(windows)]
+    #[test]
+    fn leaving_does_not_wait_for_output_held_by_a_grandchild() {
+        use tokio::io::AsyncReadExt;
+        let started = std::time::Instant::now();
+        block_on(async {
+            let mut child = tokio::process::Command::new("cmd")
+                .args(["/c", "start /b ping -n 40 127.0.0.1"])
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::piped())
+                .kill_on_drop(true)
+                .spawn()
+                .unwrap();
+            let mut stdout = child.stdout.take().unwrap();
+            let mut buffer = [0; 4096];
+            let _ = tokio::time::timeout(Duration::from_secs(3), async {
+                while stdout.read(&mut buffer).await.unwrap() != 0 {}
+            })
+            .await;
+        })
+        .unwrap();
+        assert!(started.elapsed() < Duration::from_secs(20));
+    }
 
     #[test]
     fn no_arguments_selects_the_same_run_mode_as_run() {

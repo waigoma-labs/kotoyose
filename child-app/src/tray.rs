@@ -421,9 +421,7 @@ pub fn run(background: bool) -> Result<()> {
             .name("kotoyose-link".into())
             .spawn(move || {
                 let _wake = WorkerWake(mailbox.clone());
-                let runtime = crate::runtime()?;
-                let local = tokio::task::LocalSet::new();
-                runtime.block_on(local.run_until(async move {
+                crate::block_on(async move {
                     let _listener = listener.listen(commands.clone(), stop.clone())?;
                     if !background {
                         tokio::task::spawn_local(async move {
@@ -442,7 +440,7 @@ pub fn run(background: bool) -> Result<()> {
                         |notice| mailbox.post(Event::Notice(notice)),
                     )
                     .await
-                }))
+                })?
             })?
     };
     let result = pump(&tray, &home, &state, &commands, &mailbox.signal, receiver);
