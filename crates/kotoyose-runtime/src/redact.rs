@@ -396,6 +396,10 @@ impl OutputGuard {
         let tail = self.pending.split_off(cut);
         std::mem::replace(&mut self.pending, tail)
     }
+    /// 保留部分の末尾が、秘密値やトークンの途中ではあり得ないか。
+    pub fn ends_cleanly(&self) -> bool {
+        self.redactor.redact_truncated_suffix(&self.pending) == self.pending
+    }
     /// 終端で保留部分を秘匿化して返す。
     pub fn finish(&mut self) -> String {
         let mut ready = std::mem::take(&mut self.pending);
@@ -429,6 +433,11 @@ impl BlockOutputGuard {
         }
         let ready = self.guard.take_ready(delta);
         self.redact_ready(ready)
+    }
+
+    /// 保留部分の末尾が、秘密値やトークンの途中ではあり得ないか。
+    pub fn ends_cleanly(&self) -> bool {
+        self.guard.ends_cleanly()
     }
 
     /// 終端で保留部分を秘匿化し、ブロック別に返す。
