@@ -210,6 +210,11 @@ impl ClaudeDriver {
                 },
             );
         }
+        // 裏で始めた Bash は CLI とは別のプロセスグループで動くので、閉じるときにこの印で探して止める。
+        cmd.env(
+            isolation::CLI_ID_ENV,
+            uuid::Uuid::new_v4().simple().to_string(),
+        );
         Ok(cmd)
     }
 }

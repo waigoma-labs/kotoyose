@@ -1,4 +1,8 @@
-use crate::{RuntimeError, isolation::ProcessGuard};
+use crate::{
+    RuntimeError,
+    isolation::{CLI_ID_ENV, ProcessGuard},
+    marked::kill_marked,
+};
 use serde_json::{Value, json};
 use std::collections::VecDeque;
 use tokio::{
@@ -24,6 +28,9 @@ pub(super) struct JsonProcess {
     ahead_bytes: usize,
     /// `close` を済ませた。2 回目以降は何もしない (閉じた後に同じ pid へ kill を送らない)。
     closed: bool,
+    /// CLI の環境に付けた印 (`CLI_ID_ENV`) の値。別のプロセスグループへ移った子孫を、閉じるときに探して止める。
+    /// 止め終えたら `None`。
+    marker: Option<String>,
     next_id: u64,
     stderr: std::sync::Arc<std::sync::Mutex<Vec<u8>>>,
     stderr_task: tokio::task::JoinHandle<()>,
@@ -41,6 +48,11 @@ impl JsonProcess {
                     .flatten()
             })
             .collect();
+        let marker = command
+            .as_std()
+            .get_envs()
+            .find(|(key, _)| *key == CLI_ID_ENV)
+            .and_then(|(_, value)| Some(value?.to_str()?.to_owned()));
         let mut child = spawn_retrying_busy(&mut command)?;
         let pid = child.id();
         let stderr = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
@@ -68,6 +80,7 @@ impl JsonProcess {
             ahead: VecDeque::new(),
             ahead_bytes: 0,
             closed: false,
+            marker,
             guard: ProcessGuard(child, pid),
             next_id: 0,
         })
@@ -242,6 +255,13 @@ impl JsonProcess {
             return;
         }
         crate::isolation::teardown(&mut self.guard.0).await;
+        if let Some(id) = self.marker.clone()
+            && tokio::task::spawn_blocking(move || kill_marked(CLI_ID_ENV, &id))
+                .await
+                .is_ok()
+        {
+            self.marker = None;
+        }
         self.stderr_task.abort();
     }
 }
@@ -273,6 +293,11 @@ pub(super) fn response(v: &Value) -> Result<Value, RuntimeError> {
 impl Drop for JsonProcess {
     fn drop(&mut self) {
         self.stderr_task.abort();
+        // `close` を通らずに捨てられた (取消など)。印は CLI 自身にも付いているので、`guard` より先でもよい。
+        // Host の終了でも済ませられるよう、ここで終わるまで待つ。
+        if let Some(id) = self.marker.take() {
+            kill_marked(CLI_ID_ENV, &id);
+        }
     }
 }
 
@@ -392,6 +417,76 @@ mod tests {
             .unwrap_err();
         assert!(matches!(error, RuntimeError::ProcessFailed(_)), "{error:?}");
         process.close().await;
+    }
+    /// CLI とは別のセッションで動くプロセスを残す `sh`。残したプロセスの pid を最初の行で返す。
+    #[cfg(target_os = "linux")]
+    async fn leaves_a_detached_process(marked: bool) -> (JsonProcess, u32) {
+        let mut command = crate::isolation::command(
+            "sh",
+            &[
+                "-c".into(),
+                r#"setsid sh -c 'echo "{\"pid\":$$}"; exec sleep 25 >/dev/null 2>&1' & sleep 25"#
+                    .into(),
+            ],
+            None,
+        );
+        if marked {
+            command.env(CLI_ID_ENV, uuid::Uuid::new_v4().simple().to_string());
+        }
+        let mut process = JsonProcess::spawn(command).unwrap();
+        let line = tokio::time::timeout(std::time::Duration::from_secs(5), process.read())
+            .await
+            .unwrap()
+            .unwrap();
+        (
+            process,
+            u32::try_from(line["pid"].as_u64().unwrap()).unwrap(),
+        )
+    }
+    /// 動いているか (回収待ちの zombie は、終わったものとして扱う)。
+    #[cfg(target_os = "linux")]
+    fn running(pid: u32) -> bool {
+        std::fs::read_to_string(format!("/proc/{pid}/stat"))
+            .is_ok_and(|stat| !stat.rsplit_once(") ").unwrap().1.starts_with('Z'))
+    }
+    #[cfg(target_os = "linux")]
+    async fn stopped(pid: u32) -> bool {
+        for _ in 0..100 {
+            if !running(pid) {
+                return true;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        false
+    }
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn closing_stops_marked_processes_outside_the_group() {
+        let (mut process, pid) = leaves_a_detached_process(true).await;
+        let (mut other, other_pid) = leaves_a_detached_process(true).await;
+        process.close().await;
+        assert!(stopped(pid).await, "the detached process was left running");
+        // 別の CLI のものには触らない。
+        assert!(running(other_pid));
+        other.close().await;
+        assert!(stopped(other_pid).await);
+    }
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn dropping_without_close_stops_marked_processes_too() {
+        let (process, pid) = leaves_a_detached_process(true).await;
+        drop(process);
+        assert!(stopped(pid).await, "the detached process was left running");
+    }
+    /// 印の無い CLI (Claude 以外) の、グループの外のプロセスは今までどおり止めない。
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn an_unmarked_process_outside_the_group_is_left_alone() {
+        let (mut process, pid) = leaves_a_detached_process(false).await;
+        process.close().await;
+        assert!(running(pid));
+        // SAFETY: この試験が起動した、上で生きていると確かめたプロセス。
+        unsafe { libc::kill(i32::try_from(pid).unwrap(), libc::SIGKILL) };
     }
     #[test]
     fn rpc_limit_is_retryable() {

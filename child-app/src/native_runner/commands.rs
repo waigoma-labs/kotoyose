@@ -145,6 +145,7 @@ pub(super) async fn run(
         let _ = child.kill().await;
         let _ = child.wait().await;
     }
+    tree.sweep().await;
     if reading {
         let mut pending = Vec::new();
         let _ = tokio::time::timeout(FLUSH_GRACE, async {

@@ -1,6 +1,7 @@
 //! コマンドのプロセスの起動と、プロセスツリーごとの停止。Unix と Windows でここだけが違う。
 //!
-//! - Unix: `/bin/sh -c`。プロセスグループの先頭にして、`SIGKILL` をグループへ送る。
+//! - Unix: `/bin/sh -c`。プロセスグループの先頭にして、`SIGKILL` をグループへ送る。Linux では続けて、環境に付けた印
+//!   (`COMMAND_ID_ENV`) でグループの外へ移ったもの (`timeout`・`setsid` など) を探して止める。
 //! - Windows: `powershell.exe` (`-EncodedCommand`)。Job Object (`KILL_ON_JOB_CLOSE`) に入れ、ジョブごと止める。
 //!   Child の runner が突然終わっても、ハンドルが閉じてジョブの全プロセスが終わる。
 //!   **中断した状態で起動** (`CREATE_SUSPENDED`) し、ジョブへ入れてから動かし始める。シェルが最初の命令を実行する前に
@@ -31,6 +32,11 @@ impl Tree {
     pub(super) fn kill(&self) {
         imp::kill(self);
     }
+
+    /// ツリーの外へ移ったプロセスも止める。`kill` の後に呼ぶ。Windows はジョブから出られないので、何もしない。
+    pub(super) async fn sweep(&self) {
+        imp::sweep(self).await;
+    }
 }
 
 /// 終了コードとシグナル番号。
@@ -59,6 +65,7 @@ fn base_command(program: &str, cwd: &Path) -> Command {
 #[cfg(unix)]
 mod imp {
     use super::*;
+    use kotoyose_runtime::{isolation::COMMAND_ID_ENV, marked::kill_marked};
     use tokio::{io::AsyncReadExt, net::unix::pipe::Receiver};
 
     pub(in super::super) struct Reader(Receiver);
@@ -82,11 +89,28 @@ mod imp {
     pub(in super::super) struct Tree {
         pgid: Option<u32>,
         killed: std::sync::atomic::AtomicBool,
+        /// 環境に付けた印の値 (このコマンドだけの乱数)。
+        marker: String,
+        swept: std::sync::atomic::AtomicBool,
     }
 
     impl Drop for Tree {
         fn drop(&mut self) {
             kill(self);
+            if !self.swept.load(std::sync::atomic::Ordering::SeqCst) {
+                // runner の終了でも済ませられるよう、ここで終わるまで待つ。
+                kill_marked(COMMAND_ID_ENV, &self.marker);
+            }
+        }
+    }
+
+    pub(super) async fn sweep(tree: &Tree) {
+        let marker = tree.marker.clone();
+        if tokio::task::spawn_blocking(move || kill_marked(COMMAND_ID_ENV, &marker))
+            .await
+            .is_ok()
+        {
+            tree.swept.store(true, std::sync::atomic::Ordering::SeqCst);
         }
     }
 
@@ -110,8 +134,13 @@ mod imp {
             .into_blocking_fd()
             .context("could not create a pipe")?;
         let err = out.try_clone().context("could not create a pipe")?;
+        let mut id = [0u8; 16];
+        getrandom::fill(&mut id)
+            .map_err(|error| anyhow::anyhow!("could not create a command id: {error}"))?;
+        let marker: String = id.iter().map(|byte| format!("{byte:02x}")).collect();
         let mut cmd = base_command("/bin/sh", cwd);
         cmd.args(["-c", script])
+            .env(COMMAND_ID_ENV, &marker)
             .stdout(Stdio::from(out))
             .stderr(Stdio::from(err))
             .process_group(0);
@@ -121,6 +150,8 @@ mod imp {
         let tree = Tree {
             pgid: child.id(),
             killed: std::sync::atomic::AtomicBool::new(false),
+            marker,
+            swept: std::sync::atomic::AtomicBool::new(false),
         };
         Ok(Process {
             child,
@@ -180,6 +211,8 @@ mod imp {
         // SAFETY: ジョブのハンドルは `Tree` が持っていて有効。
         unsafe { TerminateJobObject(tree.0.as_raw_handle(), 1) };
     }
+
+    pub(super) async fn sweep(_: &Tree) {}
 
     fn job() -> std::io::Result<OwnedHandle> {
         // SAFETY: 名前も属性も無いジョブを作る。
