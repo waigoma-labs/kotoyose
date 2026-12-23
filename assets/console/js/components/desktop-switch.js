@@ -1,32 +1,73 @@
-// The icon at the top left of the desktop app that switches the window between the Console and this computer's
-// Kotoyose Child. It is an icon only, by the owner's design: its name is for screen readers and never shows as text.
-// Used by the Console (nav.js, the Chat sidebar) and by the Child's settings page.
+// The app name at the top left of the desktop app, as a menu that switches the window between the Console and this
+// computer's Kotoyose Child: `[mark] Kotoyose ▽`. Nothing in it says "start": choosing the Child starts it when needed.
+// Used by the Console (nav.js) and by the Child's settings page.
 
 import { el, svgEl } from "../core/dom.js";
 
-const SWAP = "M7 4L3.5 7.5L7 11M4 7.5H17M17 13L20.5 16.5L17 20M20 16.5H7";
+const drawing = (className, d) => svgEl("svg", { class: className, viewBox: "0 0 24 24", "aria-hidden": "true", focusable: "false" },
+  svgEl("path", { d, fill: "none", stroke: "currentColor", "stroke-width": 2, "stroke-linecap": "round", "stroke-linejoin": "round" }));
+const OPEN = "M5 8.5H19L12 17Z";
+const CHECK = "M5 12.5l4.5 4.5L19 7.5";
+const MENU_ID = "desktop-switch-menu";
 
 /**
- * @param {{ mark: Node, label: string, onSwitch: () => void }} options `mark` is the brand mark the button carries
- * @returns {HTMLButtonElement & { setBusy(busy: boolean): void, setFailed(reason: string|null): void }}
+ * @param {{ mark: Node, name: string, label: string, apps: { name: string, current?: boolean, onSelect?: () => void }[] }} options
+ *   `mark` and `name` are what the header shows, `label` names the menu, `apps` are its choices
+ * @returns {HTMLElement & { setBusy(busy: boolean): void, setFailed(reason: string|null): void }}
  */
-export function desktopSwitch({ mark, label, onSwitch }) {
-  const button = el("button", { type: "button", class: "desktop-switch", "aria-label": label }, mark,
-    svgEl("svg", { class: "desktop-switch-arrows", viewBox: "0 0 24 24", "aria-hidden": "true", focusable: "false" },
-      svgEl("path", { d: SWAP, fill: "none", stroke: "currentColor", "stroke-width": 2, "stroke-linecap": "round", "stroke-linejoin": "round" })));
-  button.setBusy = (busy) => {
-    button.classList.toggle("is-busy", busy);
-    button.setAttribute("aria-busy", String(busy));
+export function desktopSwitch({ mark, name, label, apps }) {
+  const trigger = el("button", {
+    type: "button", class: "desktop-switch-trigger", "aria-expanded": "false", "aria-controls": MENU_ID,
+    onclick: () => {
+      if (trigger.getAttribute("aria-busy") !== "true") setOpen(menu.hidden);
+    },
+  }, mark, el("span", { class: "desktop-switch-name" }, name), drawing("desktop-switch-open", OPEN));
+  const failure = el("p", { class: "desktop-switch-failure", role: "alert", hidden: true });
+  const menu = el("div", { class: "desktop-switch-menu", id: MENU_ID, role: "group", "aria-label": label, hidden: true },
+    apps.map((app) => el("button", {
+      type: "button", class: "nav-link desktop-switch-app", "aria-current": app.current ? "true" : null,
+      onclick: () => {
+        trigger.focus();
+        setOpen(false);
+        if (!app.current) app.onSelect();
+      },
+    }, el("span", {}, app.name), app.current ? drawing("desktop-switch-check", CHECK) : null)),
+    failure);
+  const node = el("div", {
+    class: "desktop-switch",
+    onfocusout: (event) => {
+      if (event.relatedTarget && !node.contains(event.relatedTarget)) setOpen(false);
+    },
+  }, trigger, menu);
+
+  function outside(event) {
+    if (!node.contains(event.target)) setOpen(false);
+  }
+  function escape(event) {
+    if (event.key !== "Escape") return;
+    event.preventDefault();
+    event.stopPropagation();
+    trigger.focus();
+    setOpen(false);
+  }
+  function setOpen(open) {
+    if (menu.hidden === !open) return;
+    menu.hidden = !open;
+    trigger.setAttribute("aria-expanded", String(open));
+    const listen = open ? "addEventListener" : "removeEventListener";
+    document[listen]("click", outside, true);
+    document[listen]("keydown", escape, true);
+  }
+
+  node.setBusy = (busy) => {
+    node.classList.toggle("is-busy", busy);
+    trigger.setAttribute("aria-busy", String(busy));
   };
-  /** Marks the icon after a failure; the reason is read out, and shows on hover. */
-  button.setFailed = (reason) => {
-    button.classList.toggle("is-failed", Boolean(reason));
-    button.setAttribute("aria-label", reason ? `${label} (${reason})` : label);
-    if (reason) button.setAttribute("title", reason);
-    else button.removeAttribute("title");
+  /** Opens the menu again with the reason the switch failed; null clears it. */
+  node.setFailed = (reason) => {
+    failure.textContent = reason || "";
+    failure.hidden = !reason;
+    if (reason) setOpen(true);
   };
-  button.addEventListener("click", () => {
-    if (button.getAttribute("aria-busy") !== "true") onSwitch();
-  });
-  return button;
+  return node;
 }

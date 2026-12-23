@@ -89,7 +89,7 @@ export function renderSidebar({
 
   const sidebar = el("aside", { class: "sidebar", "aria-label": "Console" },
     el("div", { class: "sidebar-bar" },
-      el("div", { class: "brand" }, childSwitch() ?? brandMark(), "Kotoyose"),
+      el("div", { class: "brand" }, childSwitch() ?? [brandMark(), "Kotoyose"]),
       toggleBtn),
     drawer,
   );
