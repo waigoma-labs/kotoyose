@@ -1,7 +1,8 @@
 // Zero-dependency, DOM-only Markdown renderer for Chat messages.
 // Never uses innerHTML; every string enters as a text node and only http(s) links are clickable.
 // A `file:` link is never an href: with an `onFileLink` hook it becomes a button-like link that calls the hook,
-// without one only its label shows.
+// without one only its label shows. `fileImage` and `fileCard` hooks may draw a file in place (pages/chat/reply-files.js).
+// An image on the web is never loaded by itself (that would tell its server the reply was read): it stays a link.
 
 import { el } from "../core/dom.js";
 import { parseFileUrl } from "./file-link.js";
@@ -30,6 +31,32 @@ function findClosingParen(source, from) {
   return -1;
 }
 
+/** `[label](target)` starting at `from`, with the index after it; null when there is none. */
+function linkAt(source, from) {
+  if (source[from] !== "[") return null;
+  const closeBracket = source.indexOf("]", from + 1);
+  if (closeBracket < 0 || source[closeBracket + 1] !== "(") return null;
+  const closeParen = findClosingParen(source, closeBracket + 2);
+  if (closeParen <= closeBracket + 2) return null;
+  return { label: source.slice(from + 1, closeBracket), target: source.slice(closeBracket + 2, closeParen), end: closeParen + 1 };
+}
+
+const isFileTarget = (target) => /^\s*file:/i.test(target);
+
+function webLink(href, label) {
+  return el("a", { class: "md-link", href, target: "_blank", rel: "noopener noreferrer" }, label);
+}
+
+/** The card of a line that is one file link and nothing else; null when it is not, or when the hook declines. */
+function lineCard(line, options, context) {
+  if (typeof options.fileCard !== "function") return null;
+  const source = line.trim();
+  const link = linkAt(source, 0);
+  if (!link?.label || link.end !== source.length || !isFileTarget(link.target)) return null;
+  const ref = parseFileUrl(link.target);
+  return ref ? options.fileCard(ref, link.label, context) : null;
+}
+
 function renderInline(text, options = {}) {
   const nodes = [];
   const source = String(text || "");
@@ -55,33 +82,31 @@ function renderInline(text, options = {}) {
       }
     }
 
+    // Image: ![alt](url)
+    const image = source[i] === "!" ? linkAt(source, i + 1) : null;
+    if (image) {
+      const ref = isFileTarget(image.target) ? parseFileUrl(image.target) : null;
+      const href = safeUrl(image.target);
+      if (ref || href) {
+        flushPlain();
+        if (ref && typeof options.fileImage === "function") nodes.push(options.fileImage(ref, image.label));
+        else if (ref) nodes.push(fileLink(ref, image.label || ref.path, options.onFileLink));
+        else nodes.push(webLink(href, image.label || href));
+        i = image.end;
+        continue;
+      }
+    }
+
     // Link: [label](url)
-    if (source[i] === "[") {
-      const closeBracket = source.indexOf("]", i + 1);
-      if (closeBracket > i + 1 && source[closeBracket + 1] === "(") {
-        const closeParen = findClosingParen(source, closeBracket + 2);
-        if (closeParen > closeBracket + 2) {
-          const label = source.slice(i + 1, closeBracket);
-          const target = source.slice(closeBracket + 2, closeParen);
-          if (/^\s*file:/i.test(target)) {
-            flushPlain();
-            nodes.push(fileLink(parseFileUrl(target), renderInline(label, options), options.onFileLink));
-            i = closeParen + 1;
-            continue;
-          }
-          const href = safeUrl(target);
-          if (href) {
-            flushPlain();
-            nodes.push(el("a", {
-              class: "md-link",
-              href,
-              target: "_blank",
-              rel: "noopener noreferrer",
-            }, renderInline(label, options)));
-            i = closeParen + 1;
-            continue;
-          }
-        }
+    const link = linkAt(source, i);
+    if (link?.label) {
+      const href = safeUrl(link.target);
+      if (isFileTarget(link.target) || href) {
+        flushPlain();
+        const label = renderInline(link.label, options);
+        nodes.push(href ? webLink(href, label) : fileLink(parseFileUrl(link.target), label, options.onFileLink));
+        i = link.end;
+        continue;
       }
     }
 
@@ -188,6 +213,10 @@ function isBlockStart(lines, idx) {
   return false;
 }
 
+function listItem(item, options) {
+  return el("li", {}, lineCard(item, options, { inList: true }) ?? renderInline(item, options));
+}
+
 function parseBlocks(text, options = {}) {
   const lines = String(text || "").replace(/\r\n?/g, "\n").split("\n");
   const blocks = [];
@@ -274,7 +303,7 @@ function parseBlocks(text, options = {}) {
         items.push(lines[i].replace(/^\s*[-*+]\s+/, ""));
         i += 1;
       }
-      blocks.push(el("ul", { class: "md-list" }, items.map((item) => el("li", {}, renderInline(item, options)))));
+      blocks.push(el("ul", { class: "md-list" }, items.map((item) => listItem(item, options))));
       continue;
     }
 
@@ -285,7 +314,7 @@ function parseBlocks(text, options = {}) {
         items.push(lines[i].replace(/^\s*\d+\.\s+/, ""));
         i += 1;
       }
-      blocks.push(el("ol", { class: "md-list" }, items.map((item) => el("li", {}, renderInline(item, options)))));
+      blocks.push(el("ol", { class: "md-list" }, items.map((item) => listItem(item, options))));
       continue;
     }
 
@@ -302,7 +331,9 @@ function parseBlocks(text, options = {}) {
     const content = [];
     paraLines.forEach((pLine, idx) => {
       if (idx > 0) content.push(el("br"));
-      content.push(...renderInline(pLine, options));
+      const card = lineCard(pLine, options);
+      if (card) content.push(card);
+      else content.push(...renderInline(pLine, options));
     });
     blocks.push(el("p", { class: "md-p" }, content));
   }
@@ -313,6 +344,8 @@ function parseBlocks(text, options = {}) {
 /**
  * Render markdown string into a container node without innerHTML.
  * `options.onFileLink(ref, event)` runs when a `file:` link is clicked (`ref` is `{ path, line }`, see file-link.js).
+ * `options.fileImage(ref, alt)` returns the node of a `file:` image, and `options.fileCard(ref, label, { inList })` the
+ * node of a file link that is alone on its line (or null to keep the link). Without them both are plain links.
  */
 export function renderMarkdown(text, options = {}) {
   return el("div", { class: "md-body" }, parseBlocks(text, options ?? {}));

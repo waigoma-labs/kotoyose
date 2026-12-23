@@ -433,6 +433,43 @@
   object-fit: cover;
 }
 
+/* Files a reply shows (reply-files.js): an image in place, and a card for a file to save. */
+.chat-reply-image { position: relative; display: inline-block; max-width: 100%; margin: 4px 0; vertical-align: top; }
+.chat-reply-image-open {
+  display: block;
+  max-width: 100%;
+  padding: 0;
+  border: 1px solid var(--hairline-soft);
+  border-radius: 8px;
+  background: var(--raised);
+  line-height: 0;
+  overflow: hidden;
+  cursor: zoom-in;
+}
+.chat-reply-image-img { display: block; max-width: 100%; max-height: 420px; min-width: 48px; min-height: 48px; object-fit: contain; }
+.chat-reply-image > .chat-reply-download { position: absolute; top: 8px; right: 8px; background: var(--card); opacity: 0; }
+.chat-reply-image:hover > .chat-reply-download,
+.chat-reply-image > .chat-reply-download:focus-visible { opacity: 1; }
+@media (hover: none) { .chat-reply-image > .chat-reply-download { opacity: 1; } }
+.chat-reply-file { display: inline-flex; flex-direction: column; gap: 4px; max-width: 100%; margin: 4px 0; vertical-align: top; }
+.chat-reply-file-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  padding: 4px 4px 4px 10px;
+  border: 1px solid var(--hairline-soft);
+  border-radius: 8px;
+  background: var(--raised);
+}
+.chat-reply-file-open { display: flex; align-items: center; gap: 8px; min-width: 0; padding: 4px 8px 4px 0; border: 0; background: transparent; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+.chat-reply-file-open:hover .chat-reply-file-name { text-decoration: underline; }
+.chat-reply-file-open .icon { flex: none; color: var(--text-3); }
+.chat-reply-file-name { min-width: 0; overflow-wrap: anywhere; }
+.chat-reply-file .chat-reply-download { flex: none; }
+.chat-reply-file-error { font-size: 12px; }
+.chat-reply-file-error[hidden] { display: none; }
+
 .chat-msg-meta {
   display: flex;
   align-items: center;

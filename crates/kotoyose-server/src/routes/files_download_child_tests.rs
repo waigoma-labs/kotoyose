@@ -208,6 +208,30 @@ async fn a_file_is_pulled_chunk_by_chunk_with_the_download_headers() {
 }
 
 #[tokio::test]
+async fn an_image_on_a_child_is_checked_before_it_is_shown() {
+    let world = world();
+    let mut desk = Desk::current(&world);
+    let mut png = b"\x89PNG\r\n\x1a\n".to_vec();
+    png.extend(body_of(100));
+    let request = get(&world.app, "file/image", "/w/a.png");
+    desk.serve(&png).await;
+    let response = request.await.unwrap();
+    assert_eq!(response.status(), 200);
+    assert_eq!(response.headers()["content-type"], "image/png");
+    assert_eq!(read_all(response).await.unwrap(), png);
+
+    let request = get(&world.app, "file/image", "/w/a.png");
+    desk.serve(b"<html>").await;
+    assert_eq!(request.await.unwrap().status(), 415);
+
+    let request = get(&world.app, "file/image", "/w/a.png");
+    desk.serve_with(&png, |result| result["size"] = json!(20 * 1024 * 1024 + 1))
+        .await;
+    assert_eq!(request.await.unwrap().status(), 413);
+    desk.quiet().await;
+}
+
+#[tokio::test]
 async fn the_child_waits_for_the_reader_and_stops_when_it_leaves() {
     let world = world();
     let mut desk = Desk::current(&world);

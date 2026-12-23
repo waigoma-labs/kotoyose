@@ -10,6 +10,7 @@ import { el } from "../../core/dom.js";
 import { icon } from "../../components/icons.js";
 import { renderMarkdown } from "../../components/markdown.js";
 import { languageForPath, tokenize, tokensByLine } from "../../components/syntax-highlight.js";
+import { saveFile } from "./file-download.js";
 import {
   EMPTY_TEXT, FILE_MODE, FILE_STATUS, applyFailed, applyLoaded, beginDownload, beginOpen, canDownload, endDownload, fileName, hasPreview,
   initialFileState, initialMode, sizeLabel, splitLines, clipLine, targetLine, truncatedNote, viewKind,
@@ -27,14 +28,6 @@ const BODY_NOTES = Object.freeze({
   binary: "Binary file — not shown",
   blank: "This file is empty.",
 });
-
-/** Hands the download to the browser; the server's `attachment` answer keeps the page where it is. */
-function saveFile(place, path) {
-  const link = el("a", { href: api.placeFileDownloadUrl(place, path), download: "" });
-  document.body.append(link);
-  link.click();
-  link.remove();
-}
 
 /**
  * All of these are injected only by tests: `load(place, path)` resolves with `{ path, size, truncated, binary, content }`,
@@ -159,6 +152,13 @@ export function mountFilePanel({
     return scrollArea("chat-file-scroll chat-file-preview", renderMarkdown(content));
   }
 
+  function imageView() {
+    const image = el("img", { class: "chat-file-image", src: api.placeFileImageUrl(state.place, state.path), alt: fileName(state.path) });
+    const view = scrollArea("chat-file-scroll chat-file-preview", image);
+    image.addEventListener("error", () => view.replaceChildren(el("p", { class: "hint chat-file-note" }, BODY_NOTES.binary)));
+    return view;
+  }
+
   /** Scrolls to the target line once the panel is laid out; a hidden panel has no height, so it waits for `shown()`. */
   function tryReveal() {
     if (!pendingReveal || !scroller || !scroller.clientHeight) return;
@@ -182,6 +182,8 @@ export function mountFilePanel({
     syncDownload();
     if (kind === "error") {
       parts.push(el("p", { class: "error chat-file-error", role: "alert" }, state.message));
+    } else if (kind === "image") {
+      parts.push(imageView());
     } else if (kind === "text") {
       const note = truncatedNote(state.data);
       if (note) parts.push(el("p", { class: "hint chat-file-note" }, note));

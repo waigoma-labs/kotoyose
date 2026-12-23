@@ -5,6 +5,7 @@ pub(crate) mod admin_provider_auth;
 mod handoff;
 pub(crate) mod health;
 mod import_fork;
+mod reply_files;
 mod rewind;
 pub(crate) mod session_settings;
 pub(crate) mod sessions;
