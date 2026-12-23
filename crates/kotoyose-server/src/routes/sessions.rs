@@ -800,11 +800,14 @@ fn client_session_turn(row: &InteractionRecord) -> Value {
 }
 
 fn export_item(row: &InteractionRecord) -> Value {
-    let metadata = if row.metadata.is_object() {
+    let mut metadata = if row.metadata.is_object() {
         row.metadata.clone()
     } else {
         json!({})
     };
+    if let Some(fields) = metadata.as_object_mut() {
+        fields.remove(kotoyose_storage::meta::RAN_ON_POLICY);
+    }
     json!({
         "id": row.id,
         "request_id": row.request_id,

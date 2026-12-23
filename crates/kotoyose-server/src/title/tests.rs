@@ -193,6 +193,8 @@ struct Turn {
     response: &'static str,
     /// 動かした接続の policy。
     policy: Option<DataPolicy>,
+    /// 行に残す接続の policy (`run_connection`)。失敗した turn の依頼を使うかの判定に使う。
+    recorded: Option<DataPolicy>,
 }
 
 impl Turn {
@@ -205,6 +207,7 @@ impl Turn {
             prompt: "How do I write axum middleware?",
             response: "Use a tower layer.",
             policy: Some(DataPolicy::NoTraining),
+            recorded: None,
         }
     }
 }
@@ -219,6 +222,11 @@ impl World {
         }
         if turn.wake {
             metadata[kotoyose_storage::meta::TURN_ORIGIN] = "wake".into();
+        }
+        if let Some(policy) = turn.recorded {
+            metadata["run_connection"] = serde_json::json!({
+                "connection": "source", "provider": "openai", "data_policy": policy,
+            });
         }
         let id = state
             .sessions
@@ -307,7 +315,7 @@ impl World {
 
 #[tokio::test]
 async fn the_first_completed_turn_gets_a_title() {
-    let titler = Titler::new([Reply::Text("Axum middleware")]);
+    let titler = Titler::new([Reply::Text("<title>Axum middleware</title>")]);
     let world = World::new(&[("titler", "no_training", titler.clone())]);
     world.complete(Turn::new()).await;
     world.settle().await;
@@ -326,7 +334,7 @@ async fn the_first_completed_turn_gets_a_title() {
 
 #[tokio::test]
 async fn the_state_is_pending_as_soon_as_the_trigger_returns_and_done_later() {
-    let titler = Titler::new([Reply::Text("Axum middleware")]);
+    let titler = Titler::new([Reply::Text("<title>Axum middleware</title>")]);
     let gate = titler.gated();
     let world = World::new(&[("titler", "no_training", titler.clone())]);
     world.complete(Turn::new()).await;
@@ -338,7 +346,7 @@ async fn the_state_is_pending_as_soon_as_the_trigger_returns_and_done_later() {
 
 #[tokio::test]
 async fn a_second_turn_does_not_call_the_model() {
-    let titler = Titler::new([Reply::Text("First")]);
+    let titler = Titler::new([Reply::Text("<title>First</title>")]);
     let world = World::new(&[("titler", "no_training", titler.clone())]);
     world.complete(Turn::new()).await;
     world.settle().await;
@@ -374,7 +382,7 @@ async fn wake_child_and_other_owner_turns_do_not_start_a_title() {
 
 #[tokio::test]
 async fn a_failed_turn_does_not_start_a_title_and_the_next_completed_one_is_the_first() {
-    let titler = Titler::new([Reply::Text("Second turn title")]);
+    let titler = Titler::new([Reply::Text("<title>Second turn title</title>")]);
     let world = World::new(&[("titler", "no_training", titler.clone())]);
     world
         .complete(Turn {
@@ -391,7 +399,7 @@ async fn a_failed_turn_does_not_start_a_title_and_the_next_completed_one_is_the_
 
 #[tokio::test]
 async fn a_wake_turn_before_the_real_first_turn_is_not_counted() {
-    let titler = Titler::new([Reply::Text("Title")]);
+    let titler = Titler::new([Reply::Text("<title>Title</title>")]);
     let world = World::new(&[("titler", "no_training", titler.clone())]);
     world
         .complete(Turn {
@@ -456,7 +464,7 @@ async fn a_connection_that_may_train_receives_nothing_for_a_conversation_that_ma
 
 #[tokio::test]
 async fn the_source_policy_decides_which_candidates_are_used() {
-    let strict = Titler::new([Reply::Text("Strict title")]);
+    let strict = Titler::new([Reply::Text("<title>Strict title</title>")]);
     let open = Titler::new([]);
     let world = World::new(&[
         ("open", "training_allowed", open.clone()),
@@ -471,7 +479,7 @@ async fn the_source_policy_decides_which_candidates_are_used() {
 
 #[tokio::test]
 async fn a_conversation_that_may_train_may_use_a_connection_that_may_train() {
-    let open = Titler::new([Reply::Text("Open title")]);
+    let open = Titler::new([Reply::Text("<title>Open title</title>")]);
     let world = World::new(&[("open", "training_allowed", open.clone())]);
     world
         .complete(Turn {
@@ -547,7 +555,7 @@ async fn forked_call_count(
     own: Option<DataPolicy>,
     titler_policy: &str,
 ) -> usize {
-    let titler = Titler::new([Reply::Text("Forked title")]);
+    let titler = Titler::new([Reply::Text("<title>Forked title</title>")]);
     let world = World::new(&[("titler", titler_policy, titler.clone())]);
     if let Some(record) = record {
         assert!(
@@ -636,7 +644,7 @@ async fn a_handoff_record_with_nothing_handed_over_counts_as_none() {
 
 #[tokio::test]
 async fn a_skip_for_a_missing_slot_is_never_made_up_later() {
-    let titler = Titler::new([Reply::Text("Late")]);
+    let titler = Titler::new([Reply::Text("<title>Late</title>")]);
     let world = World::new(&[("titler", "no_training", titler.clone())]);
     let held: Vec<_> = (0..CONCURRENCY)
         .map(|_| world.state.title_limits.try_acquire_slot().unwrap())
@@ -668,7 +676,7 @@ async fn an_exhausted_hourly_budget_skips_without_a_trace() {
 
 #[tokio::test]
 async fn a_second_job_for_the_same_conversation_is_not_started_while_one_runs() {
-    let titler = Titler::new([Reply::Text("One")]);
+    let titler = Titler::new([Reply::Text("<title>One</title>")]);
     let gate = titler.gated();
     let world = World::new(&[("titler", "no_training", titler.clone())]);
     world.complete(Turn::new()).await;
@@ -707,7 +715,7 @@ async fn failures_are_retried_on_the_next_turns_and_stop_after_three() {
 
 #[tokio::test]
 async fn a_retry_succeeds_using_the_first_turn_not_the_current_one() {
-    let titler = Titler::new([Reply::Fail, Reply::Text("Recovered")]);
+    let titler = Titler::new([Reply::Fail, Reply::Text("<title>Recovered</title>")]);
     let world = World::new(&[("titler", "no_training", titler.clone())]);
     world
         .complete(Turn {
@@ -735,7 +743,7 @@ async fn a_retry_succeeds_using_the_first_turn_not_the_current_one() {
 #[tokio::test]
 async fn a_retry_reuses_the_stored_source_policy_instead_of_recomputing_it() {
     let open = Titler::new([]);
-    let strict = Titler::new([Reply::Fail, Reply::Text("Strict")]);
+    let strict = Titler::new([Reply::Fail, Reply::Text("<title>Strict</title>")]);
     let world = World::new(&[
         ("open", "training_allowed", open.clone()),
         ("strict", "no_training", strict.clone()),
@@ -759,10 +767,10 @@ async fn a_retry_reuses_the_stored_source_policy_instead_of_recomputing_it() {
 async fn a_title_that_only_looks_like_a_token_is_a_normal_failure_counted_to_three() {
     // 英語の題に token の形 (`sk-learn`) が入っても、既知の値ではないので通常の失敗。3 回まで数える。
     let titler = Titler::new([
-        Reply::Text("Fix sk-learn import"),
-        Reply::Text("Fix sk-learn import"),
-        Reply::Text("Fix sk-learn import"),
-        Reply::Text("Never used"),
+        Reply::Text("<title>Fix sk-learn import</title>"),
+        Reply::Text("<title>Fix sk-learn import</title>"),
+        Reply::Text("<title>Fix sk-learn import</title>"),
+        Reply::Text("<title>Never used</title>"),
     ]);
     let world = World::new(&[("titler", "no_training", titler.clone())]);
     world.complete(Turn::new()).await;
@@ -792,8 +800,8 @@ async fn a_title_that_only_looks_like_a_token_is_a_normal_failure_counted_to_thr
 async fn a_known_secret_value_in_the_title_is_one_final_failure() {
     // Secret store の値が出力に出たら、同じ入力ではまた出るので 1 回で最終にする。
     let titler = Titler::new([
-        Reply::Text("Rotate very-private-store-value"),
-        Reply::Text("Never used"),
+        Reply::Text("<title>Rotate very-private-store-value</title>"),
+        Reply::Text("<title>Never used</title>"),
     ]);
     let world = World::with_secrets(
         &[("titler", "no_training", titler.clone())],
@@ -815,7 +823,7 @@ async fn a_known_secret_value_in_the_title_is_one_final_failure() {
 
 #[tokio::test]
 async fn a_redacted_word_in_the_title_does_not_end_the_conversation() {
-    let titler = Titler::new([Reply::Text("[REDACTED] in axum")]);
+    let titler = Titler::new([Reply::Text("<title>[REDACTED] in axum</title>")]);
     let world = World::new(&[("titler", "no_training", titler.clone())]);
     world.complete(Turn::new()).await;
     world.settle().await;
@@ -827,7 +835,9 @@ async fn a_redacted_word_in_the_title_does_not_end_the_conversation() {
 
 #[tokio::test]
 async fn a_literal_redacted_word_is_not_a_secret() {
-    let titler = Titler::new([Reply::Text("Why [REDACTED] shows up in logs")]);
+    let titler = Titler::new([Reply::Text(
+        "<title>Why [REDACTED] shows up in logs</title>",
+    )]);
     let world = World::new(&[("titler", "no_training", titler.clone())]);
     world.complete(Turn::new()).await;
     world.settle().await;
@@ -843,8 +853,8 @@ async fn a_literal_redacted_word_is_not_a_secret() {
 #[tokio::test]
 async fn a_japanese_conversation_gets_one_language_retry() {
     let titler = Titler::new([
-        Reply::Text("Axum middleware"),
-        Reply::Text("axum ミドルウェア"),
+        Reply::Text("<title>Axum middleware</title>"),
+        Reply::Text("<title>axum ミドルウェア</title>"),
     ]);
     let world = World::new(&[("titler", "no_training", titler.clone())]);
     world
@@ -862,9 +872,9 @@ async fn a_japanese_conversation_gets_one_language_retry() {
 #[tokio::test]
 async fn a_japanese_conversation_fails_with_language_when_the_retry_does_not_help() {
     let titler = Titler::new([
-        Reply::Text("Axum middleware"),
-        Reply::Text("Still English"),
-        Reply::Text("Axum"),
+        Reply::Text("<title>Axum middleware</title>"),
+        Reply::Text("<title>Still English</title>"),
+        Reply::Text("<title>Axum</title>"),
     ]);
     let world = World::new(&[("titler", "no_training", titler.clone())]);
     let turn = Turn {
@@ -883,7 +893,7 @@ async fn a_japanese_conversation_fails_with_language_when_the_retry_does_not_hel
 
 #[tokio::test]
 async fn an_english_conversation_is_not_language_checked() {
-    let titler = Titler::new([Reply::Text("Axum middleware")]);
+    let titler = Titler::new([Reply::Text("<title>Axum middleware</title>")]);
     let world = World::new(&[("titler", "no_training", titler.clone())]);
     world.complete(Turn::new()).await;
     world.settle().await;
@@ -894,7 +904,7 @@ async fn an_english_conversation_is_not_language_checked() {
 
 #[tokio::test]
 async fn attachments_and_notifications_are_not_sent() {
-    let titler = Titler::new([Reply::Text("Review a file")]);
+    let titler = Titler::new([Reply::Text("<title>Review a file</title>")]);
     let world = World::new(&[("titler", "no_training", titler.clone())]);
     world
         .complete(Turn {
@@ -913,7 +923,7 @@ async fn attachments_and_notifications_are_not_sent() {
 
 #[tokio::test]
 async fn the_system_prompt_is_fixed_and_no_tools_or_resume_are_requested() {
-    let titler = Titler::new([Reply::Text("Title")]);
+    let titler = Titler::new([Reply::Text("<title>Title</title>")]);
     let world = World::new(&[("titler", "no_training", titler.clone())]);
     world.complete(Turn::new()).await;
     world.settle().await;
@@ -928,7 +938,7 @@ async fn the_system_prompt_is_fixed_and_no_tools_or_resume_are_requested() {
 
 #[tokio::test]
 async fn deleting_the_conversation_while_the_title_is_generated_leaves_nothing() {
-    let titler = Titler::new([Reply::Text("Late title")]);
+    let titler = Titler::new([Reply::Text("<title>Late title</title>")]);
     let gate = titler.gated();
     let world = World::new(&[("titler", "no_training", titler.clone())]);
     world.complete(Turn::new()).await;
@@ -985,7 +995,10 @@ async fn a_failure_after_the_conversation_was_deleted_does_not_bring_back_the_sl
 
 #[tokio::test]
 async fn the_conversation_key_can_be_reused_after_a_delete() {
-    let titler = Titler::new([Reply::Text("Old"), Reply::Text("New")]);
+    let titler = Titler::new([
+        Reply::Text("<title>Old</title>"),
+        Reply::Text("<title>New</title>"),
+    ]);
     let world = World::new(&[("titler", "no_training", titler.clone())]);
     world.complete(Turn::new()).await;
     world.settle().await;
@@ -1023,16 +1036,181 @@ fn a_failed_handoff_lookup_is_treated_as_no_training() {
     // 記録が取れなければ、自分の接続が緩くても NoTraining。
     for own in [Some(TrainingAllowed), Some(Unknown), None] {
         assert_eq!(
-            decide_source_policy(own, Err(kotoyose_storage::StorageError::Lock)),
+            decide_source_policy(own, None, Err(kotoyose_storage::StorageError::Lock)),
             NoTraining
         );
     }
     // 取れて記録が無ければ、自分の接続だけで決める。
     assert_eq!(
-        decide_source_policy(Some(TrainingAllowed), Ok(None)),
+        decide_source_policy(Some(TrainingAllowed), None, Ok(None)),
         TrainingAllowed
     );
-    assert_eq!(decide_source_policy(None, Ok(None)), NoTraining);
+    assert_eq!(decide_source_policy(None, None, Ok(None)), NoTraining);
+}
+
+#[test]
+fn the_stricter_of_the_completed_and_the_failed_turn_decides_the_policy() {
+    use DataPolicy::{NoTraining, TrainingAllowed, Unknown};
+    for (own, failed, expected) in [
+        (Some(TrainingAllowed), Some(NoTraining), NoTraining),
+        (Some(NoTraining), Some(TrainingAllowed), NoTraining),
+        (Some(Unknown), Some(TrainingAllowed), TrainingAllowed),
+        (Some(TrainingAllowed), Some(Unknown), TrainingAllowed),
+        (Some(Unknown), Some(Unknown), Unknown),
+        (None, Some(Unknown), NoTraining),
+        (Some(TrainingAllowed), None, TrainingAllowed),
+    ] {
+        assert_eq!(
+            decide_source_policy(own, failed, Ok(None)),
+            expected,
+            "{own:?} {failed:?}"
+        );
+    }
+}
+
+// ---- 停止・失敗した最初の依頼 ----
+
+#[test]
+fn the_recorded_policy_is_the_stricter_of_both_keys() {
+    use DataPolicy::{NoTraining, TrainingAllowed};
+    let row = |metadata| InteractionRecord {
+        metadata,
+        ..Default::default()
+    };
+    let run = |policy| serde_json::json!({"provider": "openai", "data_policy": policy});
+    for (metadata, expected) in [
+        (serde_json::json!({}), None),
+        (serde_json::json!({"ran_on_policy": "broken"}), None),
+        (
+            serde_json::json!({"ran_on_policy": "training_allowed"}),
+            Some(TrainingAllowed),
+        ),
+        (
+            serde_json::json!({"run_connection": run(TrainingAllowed), "ran_on_policy": "no_training"}),
+            Some(NoTraining),
+        ),
+        (
+            serde_json::json!({"run_connection": run(NoTraining), "ran_on_policy": "training_allowed"}),
+            Some(NoTraining),
+        ),
+    ] {
+        assert_eq!(
+            recorded_policy(&row(metadata.clone())),
+            expected,
+            "{metadata}"
+        );
+    }
+}
+
+/// 失敗した最初の依頼。`recorded` は行に残った接続の policy。
+fn failed_first(recorded: Option<DataPolicy>) -> Turn {
+    Turn {
+        failed: true,
+        prompt: "ORIGINAL-REQUEST",
+        response: "",
+        recorded,
+        ..Turn::new()
+    }
+}
+
+fn follow_up(policy: DataPolicy) -> Turn {
+    Turn {
+        prompt: "WHY-DID-IT-STOP",
+        response: "COMPLETED-REPLY",
+        policy: Some(policy),
+        ..Turn::new()
+    }
+}
+
+#[tokio::test]
+async fn the_oldest_failed_request_replaces_the_follow_up_question() {
+    let titler = Titler::new([Reply::Text("<title>Original</title>")]);
+    let world = World::new(&[("titler", "no_training", titler.clone())]);
+    world
+        .complete(failed_first(Some(DataPolicy::NoTraining)))
+        .await;
+    world
+        .complete(Turn {
+            prompt: "SECOND-FAILURE",
+            ..failed_first(Some(DataPolicy::NoTraining))
+        })
+        .await;
+    world.complete(follow_up(DataPolicy::NoTraining)).await;
+    world.settle().await;
+    let sent = titler.input(0);
+    assert!(sent.contains("ORIGINAL-REQUEST"), "{sent}");
+    assert!(sent.contains("COMPLETED-REPLY"), "{sent}");
+    assert!(!sent.contains("WHY-DID-IT-STOP"), "{sent}");
+    assert!(!sent.contains("SECOND-FAILURE"), "{sent}");
+}
+
+#[tokio::test]
+async fn the_stricter_connection_of_the_two_turns_limits_the_candidates() {
+    use DataPolicy::{NoTraining, TrainingAllowed};
+    for (failed, completed) in [(NoTraining, TrainingAllowed), (TrainingAllowed, NoTraining)] {
+        let open = Titler::new([]);
+        let strict = Titler::new([Reply::Text("<title>Strict</title>")]);
+        let world = World::new(&[
+            ("open", "training_allowed", open.clone()),
+            ("strict", "no_training", strict.clone()),
+        ]);
+        world.complete(failed_first(Some(failed))).await;
+        world.complete(follow_up(completed)).await;
+        world.settle().await;
+        assert_eq!(open.calls(), 0, "{failed:?} {completed:?}");
+        assert!(strict.input(0).contains("ORIGINAL-REQUEST"));
+    }
+    let open = Titler::new([Reply::Text("<title>Open</title>")]);
+    let world = World::new(&[("open", "training_allowed", open.clone())]);
+    world.complete(failed_first(Some(TrainingAllowed))).await;
+    world.complete(follow_up(TrainingAllowed)).await;
+    world.settle().await;
+    assert!(open.input(0).contains("ORIGINAL-REQUEST"));
+}
+
+#[tokio::test]
+async fn a_failed_request_without_a_recorded_policy_is_not_used() {
+    let open = Titler::new([Reply::Text("<title>Open</title>")]);
+    let world = World::new(&[("open", "training_allowed", open.clone())]);
+    world.complete(failed_first(None)).await;
+    // 2 件目に記録があっても、一番古い 1 件で決められなければ使わない。
+    world
+        .complete(failed_first(Some(DataPolicy::TrainingAllowed)))
+        .await;
+    world.complete(follow_up(DataPolicy::TrainingAllowed)).await;
+    world.settle().await;
+    let sent = open.input(0);
+    assert!(sent.contains("WHY-DID-IT-STOP"), "{sent}");
+    assert!(!sent.contains("ORIGINAL-REQUEST"), "{sent}");
+}
+
+#[tokio::test]
+async fn a_retry_keeps_using_the_failed_request() {
+    let titler = Titler::new([Reply::Fail, Reply::Text("<title>Recovered</title>")]);
+    let world = World::new(&[("titler", "no_training", titler.clone())]);
+    world
+        .complete(failed_first(Some(DataPolicy::NoTraining)))
+        .await;
+    world.complete(follow_up(DataPolicy::NoTraining)).await;
+    world.settle().await;
+    world.complete(Turn::new()).await;
+    world.settle().await;
+    assert!(titler.input(1).contains("ORIGINAL-REQUEST"));
+}
+
+// ---- 出力の形式 ----
+
+#[tokio::test]
+async fn an_answer_without_tags_is_retried_and_the_tagged_title_is_stored() {
+    let titler = Titler::new([
+        Reply::Text("Japanese title, under 24 characters.\n\n調査の会話が途中で中断された原因"),
+        Reply::Text("Japanese title, under 24 characters.\n\n<title>調査中断の原因確認</title>"),
+    ]);
+    let world = World::new(&[("titler", "no_training", titler.clone())]);
+    world.complete(Turn::new()).await;
+    world.settle().await;
+    assert_eq!(titler.calls(), 2);
+    assert_eq!(world.view().await.0.as_deref(), Some("調査中断の原因確認"));
 }
 
 // ---- PostgreSQL (KOTOYOSE_TEST_DATABASE_URL の使い捨て DB だけ) ----
@@ -1045,7 +1223,7 @@ async fn the_whole_flow_runs_on_postgres() {
     };
     let pool = StoragePool::connect(Some(&url)).await.unwrap();
     let key = format!("title-{}", uuid::Uuid::new_v4());
-    let titler = Titler::new([Reply::Text("Postgres title")]);
+    let titler = Titler::new([Reply::Text("<title>Postgres title</title>")]);
     let world = World::on_pool(&[("titler", "no_training", titler.clone())], pool, &key);
 
     // 失敗した turn と wake の turn は数えない。最初の完了した turn で付く。
@@ -1094,7 +1272,7 @@ async fn a_delete_during_generation_leaves_no_row_on_postgres() {
     };
     let pool = StoragePool::connect(Some(&url)).await.unwrap();
     let key = format!("title-{}", uuid::Uuid::new_v4());
-    let titler = Titler::new([Reply::Text("Late title")]);
+    let titler = Titler::new([Reply::Text("<title>Late title</title>")]);
     let gate = titler.gated();
     let world = World::on_pool(&[("titler", "no_training", titler.clone())], pool, &key);
     world.complete(Turn::new()).await;

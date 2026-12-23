@@ -653,6 +653,130 @@ async fn first_eligible_turn_picks_the_earliest_qualifying_row() {
     .await;
 }
 
+#[tokio::test]
+async fn first_failed_turn_before_picks_the_oldest_earlier_failure() {
+    each_backend(async |repo, p| {
+        let key = format!("{p}-k");
+        let other = format!("{p}-other");
+        let base = |at: i64| Row {
+            key: &key,
+            at,
+            owner: Some("admin"),
+            prompt: "q",
+            fail: true,
+            ..Default::default()
+        };
+        let done = put(
+            &repo,
+            Row {
+                fail: false,
+                response: Some("answer"),
+                ..base(10)
+            },
+        )
+        .await;
+        let done = repo
+            .first_eligible_turn(&key, "admin")
+            .await
+            .unwrap()
+            .filter(|row| row.id == done)
+            .unwrap();
+        // 対象外の行。
+        for metadata in [
+            json!({"agent_origin": "subagent"}),
+            json!({"is_subagent": true}),
+            json!({"turn_origin": "wake"}),
+        ] {
+            put(
+                &repo,
+                Row {
+                    metadata,
+                    ..base(0)
+                },
+            )
+            .await;
+        }
+        put(
+            &repo,
+            Row {
+                owner: Some("client-key"),
+                ..base(0)
+            },
+        )
+        .await;
+        put(
+            &repo,
+            Row {
+                key: &other,
+                ..base(0)
+            },
+        )
+        .await;
+        put(
+            &repo,
+            Row {
+                fail: false,
+                ..base(0)
+            },
+        )
+        .await; // 実行中
+        put(
+            &repo,
+            Row {
+                runtime: Some("rt-gone"),
+                ..base(1)
+            },
+        )
+        .await;
+        repo.soft_delete_session(&key, Some("rt-gone"), None, Some("admin"))
+            .await
+            .unwrap();
+        put(&repo, base(11)).await; // 完了した turn より後
+        assert!(
+            repo.first_failed_turn_before(&key, "admin", &done)
+                .await
+                .unwrap()
+                .is_none()
+        );
+        put(
+            &repo,
+            Row {
+                prompt: "newer",
+                ..base(5)
+            },
+        )
+        .await;
+        put(
+            &repo,
+            Row {
+                prompt: "older",
+                ..base(4)
+            },
+        )
+        .await;
+        let found = repo
+            .first_failed_turn_before(&key, "admin", &done)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(found.prompt, "older");
+    })
+    .await;
+}
+
+#[test]
+fn the_recorded_policy_is_not_serialized_or_carried_into_a_handoff() {
+    let row = InteractionRecord {
+        metadata: json!({"ran_on_policy": "no_training", "origin_hint": "x"}),
+        ..Default::default()
+    };
+    assert_eq!(
+        serde_json::to_value(&row).unwrap()["metadata"],
+        json!({"origin_hint": "x"})
+    );
+    assert_eq!(KeptTurn::from(&row).metadata, json!({"origin_hint": "x"}));
+}
+
 /// 生成中に会話が削除されても、行が復活しない (PostgreSQL の `FOR SHARE` の競合)。
 #[tokio::test]
 async fn postgres_insert_waits_for_a_concurrent_delete_and_does_not_resurrect_the_row() {
