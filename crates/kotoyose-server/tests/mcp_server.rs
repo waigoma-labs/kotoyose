@@ -69,6 +69,18 @@ impl AgentDriver for Script {
             if task == "hang" || task == "fallback" {
                 yield TurnEvent::TextDelta { text: "working".into(), block: None };
                 futures_util::future::pending::<()>().await;
+            } else if task == "report" {
+                yield TurnEvent::TextDelta { text: "The report.".into(), block: None };
+                yield TurnEvent::ToolCall {
+                    id: "call".into(),
+                    name: "todo".into(),
+                    kind: "other".into(),
+                    title: "Update todos".into(),
+                    status: "completed".into(),
+                    input: None,
+                };
+                yield TurnEvent::TextDelta { text: "Done.".into(), block: None };
+                yield TurnEvent::Done { runtime_session_id: None, finish_reason: "stop".into() };
             } else if task == "echo-token" {
                 let token = token.expect("a token");
                 yield TurnEvent::ToolCall {
@@ -587,6 +599,56 @@ async fn tools_list_has_five_tools_with_schemas() {
     }
     assert_eq!(tools[3]["inputSchema"]["required"], json!(["task_id"]));
     assert_eq!(tools[4]["inputSchema"]["required"], json!(["task_id"]));
+}
+
+#[tokio::test]
+async fn agent_status_gives_back_the_text_omitted_from_a_childs_report() {
+    let h = harness();
+    let (_turn, token) = h.parent("conv-report");
+    let (_other, other) = h.parent("conv-other");
+    let (error, asked) = h
+        .call(
+            &token,
+            "ask_agent",
+            json!({"alias":"worker","task":"report"}),
+        )
+        .await;
+    assert!(!error, "{asked}");
+    assert_eq!(asked["text"], "Done.");
+    assert_eq!(asked["earlier_text_omitted"], true);
+    let task_id = asked["task_id"].as_str().expect("a way to read it again");
+
+    let (_, short) = h
+        .call(&token, "agent_status", json!({"task_id": task_id}))
+        .await;
+    assert_eq!(short["text"], "Done.", "{short}");
+    assert_eq!(short["earlier_text_omitted"], true);
+    let (error, full) = h
+        .call(
+            &token,
+            "agent_status",
+            json!({"task_id": task_id, "full_text": true}),
+        )
+        .await;
+    assert!(!error, "{full}");
+    assert_eq!(full["text"], "The report.Done.");
+    assert!(full.get("earlier_text_omitted").is_none(), "{full}");
+
+    let (error, refused) = h
+        .call(
+            &other,
+            "agent_status",
+            json!({"task_id": task_id, "full_text": true}),
+        )
+        .await;
+    assert!(error);
+    assert_eq!(refused, "Unknown task");
+
+    // 省いていない子には task_id を足さない。
+    let (_, plain) = h
+        .call(&token, "ask_agent", json!({"alias":"worker","task":"hi"}))
+        .await;
+    assert!(plain.get("task_id").is_none(), "{plain}");
 }
 
 #[tokio::test]

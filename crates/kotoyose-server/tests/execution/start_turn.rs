@@ -412,6 +412,7 @@ fn enqueue(state: &AppState, key: &str, id: &str) {
             conversation_id: "child".into(),
             status: kotoyose_server::delegation::TaskStatus::Completed,
             text: "child result".into(),
+            earlier_text_omitted: false,
             error: None,
             worktree: None,
             wake: true,

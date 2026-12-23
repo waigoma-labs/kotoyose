@@ -158,6 +158,8 @@ pub const MISSING_TERMINAL: &str = "turn ended without a terminal event";
 #[derive(Debug)]
 pub struct TurnOutcome {
     pub text: String,
+    /// 最後の道具の呼び出しより後の本文。それより前に省く本文があるときだけ Some (委譲の結果が使う)。
+    pub report: Option<String>,
     pub usage: Option<TurnUsage>,
     pub status: Status,
     pub error: Option<String>,
@@ -171,8 +173,17 @@ impl TurnOutcome {
         let mut text = String::new();
         let mut usage = None;
         let mut end = None;
+        let mut tools = std::collections::HashSet::new();
+        // 道具の呼び出しで区切った位置 (`text` のバイト位置)。
+        let mut boundaries = vec![0];
         for event in events {
             match event {
+                // 同じ id の再送は、本文の後に届いても区切りにしない。
+                TurnEvent::ToolCall { id, .. } => {
+                    if tools.insert(id) {
+                        boundaries.push(text.len());
+                    }
+                }
                 TurnEvent::TextDelta { text: delta, .. } => text.push_str(&delta),
                 TurnEvent::Usage {
                     prompt_tokens,
@@ -209,6 +220,7 @@ impl TurnOutcome {
         let (status, error, execution_limit_seconds) =
             end.unwrap_or((Status::Failed, Some(MISSING_TERMINAL.into()), None));
         Self {
+            report: report(&text, &boundaries),
             text,
             usage,
             status,
@@ -216,6 +228,19 @@ impl TurnOutcome {
             execution_limit_seconds,
         }
     }
+}
+
+/// 本文のある最後の区切り。最後の道具の後が空白だけなら遡る。それより前が空白だけなら、省くものは無い。
+fn report(text: &str, boundaries: &[usize]) -> Option<String> {
+    let mut end = text.len();
+    for &start in boundaries.iter().rev() {
+        let segment = &text[start..end];
+        if !segment.trim().is_empty() {
+            return (!text[..start].trim().is_empty()).then(|| segment.to_owned());
+        }
+        end = start;
+    }
+    None
 }
 
 #[derive(Default)]

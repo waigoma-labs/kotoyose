@@ -191,6 +191,7 @@ pub(crate) fn command_notice(row: &BackgroundCommand, wake: bool) -> Notice {
         conversation_id: String::new(),
         status,
         text: String::new(),
+        earlier_text_omitted: false,
         error: None,
         worktree: None,
         wake,

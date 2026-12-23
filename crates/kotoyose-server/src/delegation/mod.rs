@@ -282,6 +282,11 @@ impl Delegation {
                     "text": ended.text,
                     "conversation_id": task.conversation_key,
                 });
+                if ended.earlier_text_omitted {
+                    value["earlier_text_omitted"] = json!(true);
+                    // 全文を `agent_status` で取り直すための手がかり。
+                    value["task_id"] = json!(task.id);
+                }
                 if let Some(usage) = &ended.usage {
                     value["usage"] = json!(usage);
                 }
@@ -337,6 +342,37 @@ impl Delegation {
             self.claim_in(caller, task_id, started.elapsed()).await;
         }
         Ok(snapshot)
+    }
+
+    /// `status` が本文を省いて返した結果を、子の行の `response` の全文に置き換える。全文はメモリに持たない。
+    /// 行を読めないときは、省いたままの結果 (`earlier_text_omitted` 付き) を返す。
+    pub(crate) async fn restore_full_text(
+        &self,
+        caller: &Caller,
+        task_id: &str,
+        value: &mut Value,
+    ) {
+        if value["earlier_text_omitted"] != true {
+            return;
+        }
+        let record = match self.sessions.find_delegation(task_id).await {
+            Ok(record) => record,
+            Err(error) => {
+                tracing::error!(%error, "reading a delegation record failed");
+                return;
+            }
+        };
+        let scope = caller.scope();
+        let Some(text) = record
+            .filter(|record| record_matches(&scope, record) && record.status == "completed")
+            .and_then(|record| record.response)
+        else {
+            return;
+        };
+        value["text"] = json!(text);
+        if let Some(fields) = value.as_object_mut() {
+            fields.remove("earlier_text_omitted");
+        }
     }
 
     /// 子を取り消し、終了を待ってから状態を返す。終了済みの子は状態をそのまま返す。
@@ -621,7 +657,13 @@ pub(crate) fn snapshot_from_record(record: &InteractionRecord) -> Value {
         "status": status,
     });
     if status == TaskStatus::Completed {
-        value["text"] = json!(record.response.as_deref().unwrap_or_default());
+        // 省いた本文がある子だけが最後の報告を残す。無い行 (古い行を含む) は全文を返す。
+        if let Some(report) = record.metadata[meta::FINAL_TEXT].as_str() {
+            value["text"] = json!(report);
+            value["earlier_text_omitted"] = json!(true);
+        } else {
+            value["text"] = json!(record.response.as_deref().unwrap_or_default());
+        }
     } else {
         if let Some(error) = cancelled.or(record.error_message.as_deref()) {
             value["error"] = json!(error);
@@ -830,6 +872,7 @@ async fn follow(
         ended.reason.as_ref(),
         ended.usage.as_ref(),
         (ended.status != TaskStatus::Completed).then_some(ended.text.as_str()),
+        ended.earlier_text_omitted.then_some(ended.text.as_str()),
     )
     .await;
     let status = ended.status;
@@ -860,6 +903,7 @@ async fn follow(
                 conversation_id: task.conversation_key.clone(),
                 status,
                 text: ended.text.clone(),
+                earlier_text_omitted: ended.earlier_text_omitted,
                 error: ended
                     .reason
                     .as_ref()
@@ -891,6 +935,7 @@ async fn persist_child_result(
     reason: Option<&CancelReason>,
     usage: Option<&crate::turns::TurnUsage>,
     partial_text: Option<&str>,
+    final_text: Option<&str>,
 ) {
     let mut patch = serde_json::Map::new();
     // 失敗の行には本文が残らないので、再起動後の `agent_status` が返せるようここへ残す。
@@ -899,6 +944,10 @@ async fn persist_child_result(
             meta::PARTIAL_TEXT.into(),
             json!(notices::cap_chars(text, notices::PARTIAL_TRUNCATED_NOTE)),
         );
+    }
+    // `response` は全文のままなので、再起動後も同じ短い結果を返せるようここへ残す。
+    if let Some(text) = final_text {
+        patch.insert(meta::FINAL_TEXT.into(), json!(text));
     }
     if let Some(worktree) = worktree {
         patch.insert(meta::WORKTREE.into(), worktree.clone());
@@ -1112,6 +1161,7 @@ mod tests {
             ended.reason.as_ref(),
             None,
             None,
+            None,
         )
         .await;
         task.publish_end(ended);
@@ -1143,6 +1193,7 @@ mod tests {
             Some(&CancelReason::Tool),
             None,
             None,
+            None,
         )
         .await;
         let row = service.sessions.find_by_id(id).await.unwrap().unwrap();
@@ -1167,7 +1218,7 @@ mod tests {
             .unwrap()
             .id;
         let long = "あ".repeat(9000);
-        persist_child_result(&service.sessions, id, None, None, None, Some(&long)).await;
+        persist_child_result(&service.sessions, id, None, None, None, Some(&long), None).await;
         let parent = recorded_parent(&service, "alice");
         let status = service
             .status(&parent, "recorded-task", None)
@@ -1180,6 +1231,50 @@ mod tests {
             format!("{}\n[truncated]", "あ".repeat(8000))
         );
         assert!(status.get("text").is_none());
+    }
+
+    #[tokio::test]
+    async fn a_completed_child_returns_its_report_after_a_restart() {
+        let service = recorded_child("grant", None).await;
+        let parent = recorded_parent(&service, "alice");
+        // 最後の報告を残していない古い行は全文。
+        let status = service
+            .status(&parent, "recorded-task", None)
+            .await
+            .unwrap();
+        assert_eq!(status["text"], "result");
+        assert!(status.get("earlier_text_omitted").is_none());
+        let id = service
+            .sessions
+            .find_delegation("recorded-task")
+            .await
+            .unwrap()
+            .unwrap()
+            .id;
+        let report = "あ".repeat(9000);
+        persist_child_result(&service.sessions, id, None, None, None, None, Some(&report)).await;
+        let status = service
+            .status(&parent, "recorded-task", None)
+            .await
+            .unwrap();
+        assert_eq!(status["text"], report);
+        assert_eq!(status["earlier_text_omitted"], true);
+        // 台帳に無い (再起動後の) 子でも、全文は行の `response` から返る。ほかの会話には返さない。
+        let mut refused = status.clone();
+        service
+            .restore_full_text(
+                &recorded_parent(&service, "bob"),
+                "recorded-task",
+                &mut refused,
+            )
+            .await;
+        assert_eq!(refused, status);
+        let mut full = status;
+        service
+            .restore_full_text(&parent, "recorded-task", &mut full)
+            .await;
+        assert_eq!(full["text"], "result");
+        assert!(full.get("earlier_text_omitted").is_none());
     }
 
     #[tokio::test]
@@ -1198,7 +1293,7 @@ mod tests {
             .unwrap()
             .unwrap()
             .id;
-        persist_child_result(&service.sessions, id, None, None, None, Some("  \n")).await;
+        persist_child_result(&service.sessions, id, None, None, None, Some("  \n"), None).await;
         let status = service
             .status(&parent, "recorded-task", None)
             .await
