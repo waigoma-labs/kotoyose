@@ -2,8 +2,9 @@ use super::openai_http::{UpstreamError, send_chat};
 use crate::{AgentDriver, RuntimeError, TurnRequest, TurnStream};
 use async_trait::async_trait;
 use futures_util::StreamExt;
-use kotoyose_domain::{AuthConfig, TurnEvent};
+use kotoyose_domain::{AuthConfig, RateSource, TurnEvent};
 use serde_json::{Value, json};
+use tokio::time::Instant;
 
 /// OpenAI 互換 Chat Completions SSE 接続。
 pub struct OpenAiDriver {
@@ -74,6 +75,8 @@ impl AgentDriver for OpenAiDriver {
             let mut buffer = Vec::new();
             let mut finish = "stop".to_owned();
             let mut done = false;
+            let mut rate = StreamRate::default();
+            let mut reported = None;
             loop {
                 let chunk = match tokio::time::timeout_at(deadline, chunks.next()).await {
                     Ok(Some(chunk)) => chunk,
@@ -112,9 +115,24 @@ impl AgentDriver for OpenAiDriver {
                         yield RuntimeError::classify_provider(&value["error"]).event();
                         return;
                     }
+                    let timings_changed = rate.server_timing(&value);
                     if let Some(choices) = value["choices"].as_array() {
                         for choice in choices {
-                            if let Some(text) = choice["delta"]["content"].as_str() {
+                            let delta = &choice["delta"];
+                            // サーバーによって名前が違う。両方を送るサーバーでは二重に出さない。
+                            let reasoning = ["reasoning_content", "reasoning"]
+                                .into_iter()
+                                .find_map(|key| delta[key].as_str().filter(|text| !text.is_empty()));
+                            let text = delta["content"].as_str();
+                            rate.delta(
+                                reasoning.is_some(),
+                                text.is_some_and(|text| !text.is_empty())
+                                    || delta["tool_calls"].as_array().is_some_and(|calls| !calls.is_empty()),
+                            );
+                            if let Some(text) = reasoning {
+                                yield TurnEvent::ThinkingDelta { text: text.into() };
+                            }
+                            if let Some(text) = text {
                                 yield TurnEvent::TextDelta { text: text.into(), block: None };
                             }
                             if let Some(reason) = choice["finish_reason"].as_str() {
@@ -127,6 +145,12 @@ impl AgentDriver for OpenAiDriver {
                         if let TurnEvent::Usage { input_includes_cache, .. } = &mut usage {
                             *input_includes_cache = true;
                         }
+                        reported = Some(usage.clone());
+                        rate.apply(&mut usage, &value["usage"]);
+                        yield usage;
+                    } else if timings_changed && let Some(mut usage) = reported.clone() {
+                        // `timings` が usage より後に届いたときは、`Usage` を出し直す (受け手は最後を採る)。
+                        rate.apply(&mut usage, &Value::Null);
                         yield usage;
                     }
                 }
@@ -140,6 +164,75 @@ impl AgentDriver for OpenAiDriver {
         }))
     }
 }
+/// 生成速度の材料。差分が届いた区間と、サーバーが報告した生成時間。
+#[derive(Default)]
+struct StreamRate {
+    span: Option<(Instant, Instant)>,
+    reasoned: bool,
+    /// usage が、推論に使ったトークンがあると言っている。
+    hidden_reasoning: bool,
+    /// サーバーが報告した生成時間と、その間のトークン数 (分かるとき)。
+    server: Option<(u64, Option<u64>)>,
+}
+
+impl StreamRate {
+    fn delta(&mut self, reasoning: bool, output: bool) {
+        if reasoning || output {
+            let now = Instant::now();
+            self.span.get_or_insert((now, now)).1 = now;
+            self.reasoned |= reasoning;
+        }
+    }
+
+    /// llama.cpp の `timings` と vLLM の `metrics` を読む。値が変わったら true。
+    fn server_timing(&mut self, chunk: &Value) -> bool {
+        let timings = &chunk["timings"];
+        let next = [
+            (&timings["predicted_ms"], timings["predicted_n"].as_u64()),
+            (&chunk["metrics"]["generation_time_ms"], None),
+        ]
+        .into_iter()
+        .find_map(|(ms, tokens)| {
+            let ms = ms.as_f64().filter(|ms| *ms > 0.0)?;
+            Some((ms.round() as u64, tokens))
+        });
+        next.is_some() && std::mem::replace(&mut self.server, next) != next
+    }
+
+    fn apply(&mut self, event: &mut TurnEvent, usage: &Value) {
+        self.hidden_reasoning |= usage["completion_tokens_details"]["reasoning_tokens"]
+            .as_u64()
+            .is_some_and(|tokens| tokens > 0);
+        let measured = self.span.filter(|_| {
+            // 推論が流れてこないのに推論のトークンがあると、区間がトークン数より短く、速すぎる値になる。
+            self.reasoned || !self.hidden_reasoning
+        });
+        let timing = match (self.server, measured) {
+            (Some((ms, tokens)), _) => Some((ms, tokens, RateSource::Server)),
+            (None, Some((first, last))) => Some((
+                u64::try_from(last.duration_since(first).as_millis()).unwrap_or(u64::MAX),
+                None,
+                RateSource::Measured,
+            )),
+            (None, None) => None,
+        };
+        if let (
+            Some((ms, tokens, source)),
+            TurnEvent::Usage {
+                generation_ms,
+                generation_tokens,
+                rate_source,
+                ..
+            },
+        ) = (timing, event)
+        {
+            *generation_ms = Some(ms);
+            *generation_tokens = tokens;
+            *rate_source = Some(source);
+        }
+    }
+}
+
 fn http_error(error: reqwest::Error) -> RuntimeError {
     if error.is_timeout() {
         RuntimeError::Timeout

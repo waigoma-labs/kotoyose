@@ -1,5 +1,5 @@
 use crate::child_relay::{CommandStep, RelayStep};
-use kotoyose_domain::{ApprovalDecision, TurnEvent};
+use kotoyose_domain::{ApprovalDecision, RateSource, TurnEvent};
 use kotoyose_domain::{ApprovalMode, Surface, approval::TurnApproval};
 use kotoyose_protocol::{
     DataDriver, Frame, ProviderDeclaration, TurnDonePayload, TurnStartRequest,
@@ -1128,6 +1128,9 @@ impl ChildHub {
                             cost_usd: usage["cost_usd"].as_f64(),
                             context_tokens: None,
                             context_window: None,
+                            generation_ms: usage["generation_ms"].as_u64(),
+                            generation_tokens: usage["generation_tokens"].as_u64(),
+                            rate_source: usage["rate_source"].as_str().and_then(RateSource::parse),
                         })
                         .await
                         .map_err(|_| RuntimeError::Cancelled)?;

@@ -165,6 +165,9 @@ fn projects_every_turn_event_into_sse() {
             cost_usd: None,
             context_tokens: None,
             context_window: None,
+            generation_ms: None,
+            generation_tokens: None,
+            rate_source: None,
         },
         TurnEvent::Warning {
             message: "MCP 'docs' is not approved on this child".into(),
@@ -342,6 +345,9 @@ fn usage_frame_context_fields_optional() {
             cost_usd: None,
             context_tokens,
             context_window,
+            generation_ms: None,
+            generation_tokens: None,
+            rate_source: None,
         };
         let frame = data_json(&turn_event_to_sse("id", 1, "model", &event).unwrap());
         assert_eq!(

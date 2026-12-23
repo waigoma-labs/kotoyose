@@ -349,6 +349,9 @@ async fn assistant_message_usage_sets_context_tokens() {
             cost_usd: Some(0.01),
             context_tokens: Some(100),
             context_window: None,
+            generation_ms: None,
+            generation_tokens: None,
+            rate_source: None,
         }]
     );
 }
@@ -911,4 +914,58 @@ emit({'type':'result','session_id':'s','is_error':False})
         &collect(driver.run_turn(req).await.unwrap(), None).await,
         Some("s"),
     );
+}
+
+/// 道具の引数が長い応答、子の agent の stream、道具の実行の待ち、次の応答、2 回目の `result`。
+#[tokio::test]
+async fn generation_time_covers_top_level_responses_only() {
+    let dir = tempfile::tempdir().unwrap();
+    let binary = script(
+        dir.path(),
+        r#"
+import time
+v=read();emit({'type':'control_response','response':{'subtype':'success','request_id':v['request_id']}})
+read()
+def event(e, parent=None): emit({'type':'stream_event','event':e,'parent_tool_use_id':parent})
+def response(tokens, seconds, parent=None):
+ event({'type':'message_start','message':{'id':'m'}},parent)
+ event({'type':'content_block_start','index':0,'content_block':{'type':'tool_use','id':'w','name':'Write','input':{}}},parent)
+ time.sleep(seconds)
+ event({'type':'content_block_delta','index':0,'delta':{'type':'input_json_delta','partial_json':'{}'}},parent)
+ event({'type':'message_delta','usage':{'output_tokens':tokens}},parent)
+ event({'type':'message_stop'},parent)
+response(100,0.3)
+response(9000,0.1,'agent')
+time.sleep(2)
+response(20,0.3)
+emit({'type':'result','is_error':False,'session_id':'s','usage':{'input_tokens':2,'output_tokens':9120}})
+"#,
+    );
+    let driver = ClaudeDriver {
+        binary,
+        env: Default::default(),
+        auth: AuthConfig::Subscription {
+            config_dir: None,
+            home: None,
+        },
+    };
+    let events = collect(driver.run_turn(request()).await.unwrap(), None).await;
+    success(&events, Some("s"));
+    let Some(TurnEvent::Usage {
+        completion_tokens,
+        generation_ms: Some(ms),
+        generation_tokens,
+        rate_source: Some(source),
+        ..
+    }) = events
+        .iter()
+        .find(|event| matches!(event, TurnEvent::Usage { .. }))
+    else {
+        panic!("{events:?}");
+    };
+    // 請求用のトークン数は変えない。
+    assert_eq!(*completion_tokens, 9120);
+    assert_eq!(*generation_tokens, Some(120));
+    assert_eq!(source.as_str(), "measured");
+    assert!((600..2000).contains(ms), "{ms}");
 }

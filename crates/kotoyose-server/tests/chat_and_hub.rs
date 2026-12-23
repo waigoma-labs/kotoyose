@@ -107,24 +107,32 @@ impl AgentDriver for Mock {
         let approval = self.approval;
         let dropped = self.dropped.clone();
         Ok(Box::pin(async_stream::stream! {
-            let _guard=Dropped(dropped);
-            if approval {
-                let (event,pending)=req.approvals.as_ref().expect("approvals enabled").request("tool","Permission","read").unwrap();
-                yield event;
-                assert_eq!(pending.wait().await.unwrap(),kotoyose_domain::ApprovalDecision::AllowOnce);
-            }
-            yield TurnEvent::ToolCall {id:"internal".into(),name:"Read".into(),kind:"read".into(),title:"read".into(),status:"completed".into(),input:None};
-            if req.model=="batch-hang" {
-                for _ in 0..29 {
-                    yield TurnEvent::Usage {prompt_tokens:3,completion_tokens:2,cache_read_tokens:0,input_includes_cache: false,cache_read_unknown: false,cache_write_tokens:0,cost_usd:None,context_tokens:None,context_window:None};
-                }
-                std::future::pending::<()>().await;
-            }
-            yield TurnEvent::TextDelta {text:"hello".into(), block: None };
-            if req.model=="hang" { std::future::pending::<()>().await; }
-            yield TurnEvent::Usage {prompt_tokens:3,completion_tokens:2,cache_read_tokens:0,input_includes_cache: false,cache_read_unknown: false,cache_write_tokens:0,cost_usd:None,context_tokens:None,context_window:None};
-            yield TurnEvent::Done {runtime_session_id:Some("native-id".into()),finish_reason:"stop".into()};
-        }))
+                    let _guard=Dropped(dropped);
+                    if approval {
+                        let (event,pending)=req.approvals.as_ref().expect("approvals enabled").request("tool","Permission","read").unwrap();
+                        yield event;
+                        assert_eq!(pending.wait().await.unwrap(),kotoyose_domain::ApprovalDecision::AllowOnce);
+                    }
+                    yield TurnEvent::ToolCall {id:"internal".into(),name:"Read".into(),kind:"read".into(),title:"read".into(),status:"completed".into(),input:None};
+                    if req.model=="batch-hang" {
+                        for _ in 0..29 {
+                            yield TurnEvent::Usage {prompt_tokens:3,completion_tokens:2,cache_read_tokens:0,input_includes_cache: false,cache_read_unknown: false,cache_write_tokens:0,cost_usd:None,context_tokens:None,context_window:None,
+         generation_ms: None,
+         generation_tokens: None,
+         rate_source: None,
+        };
+                        }
+                        std::future::pending::<()>().await;
+                    }
+                    yield TurnEvent::TextDelta {text:"hello".into(), block: None };
+                    if req.model=="hang" { std::future::pending::<()>().await; }
+                    yield TurnEvent::Usage {prompt_tokens:3,completion_tokens:2,cache_read_tokens:0,input_includes_cache: false,cache_read_unknown: false,cache_write_tokens:0,cost_usd:None,context_tokens:None,context_window:None,
+         generation_ms: None,
+         generation_tokens: None,
+         rate_source: None,
+        };
+                    yield TurnEvent::Done {runtime_session_id:Some("native-id".into()),finish_reason:"stop".into()};
+                }))
     }
 }
 fn combo_candidates(models: &[&str]) -> Vec<ComboCandidate> {

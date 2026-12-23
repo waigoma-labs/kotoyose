@@ -131,7 +131,7 @@ impl SessionRepository {
             .map_err(|_| StorageError::Invalid("response too long"))?;
         let finished_at = Utc::now();
         if let Some(pool) = self.pool.postgres() {
-            Ok(sqlx::query("UPDATE kotoyose.interactions SET status='completed',response=$2,response_chars=$3,tokens_in=$4,tokens_out=$5,runtime_session_id=COALESCE($6,runtime_session_id),completed_at=$7,duration_ms=LEAST(2147483647,EXTRACT(EPOCH FROM ($7-received_at))*1000)::integer,ttft_ms=$8,gen_ms=$9,gen_tokens=$10,gen_tokens_estimated=$11,runtime_turn_ref=COALESCE($12,runtime_turn_ref),turn_summary=$13 WHERE id=$1").bind(id).bind(response).bind(chars).bind(tokens_in).bind(tokens_out).bind(runtime_session_id).bind(finished_at).bind(metrics.and_then(|m| m.ttft_ms)).bind(metrics.and_then(|m| m.gen_ms)).bind(metrics.and_then(|m| m.tokens)).bind(metrics.and_then(|m| m.estimated)).bind(runtime_turn_ref).bind(summary.map(scrub_nul_serialized).transpose()?.map(sqlx::types::Json)).execute(pool).await?.rows_affected()>0)
+            Ok(sqlx::query("UPDATE kotoyose.interactions SET status='completed',response=$2,response_chars=$3,tokens_in=$4,tokens_out=$5,runtime_session_id=COALESCE($6,runtime_session_id),completed_at=$7,duration_ms=LEAST(2147483647,EXTRACT(EPOCH FROM ($7-received_at))*1000)::integer,ttft_ms=$8,gen_ms=$9,gen_tokens=$10,gen_tokens_estimated=$11,runtime_turn_ref=COALESCE($12,runtime_turn_ref),turn_summary=$13,gen_source=$14 WHERE id=$1").bind(id).bind(response).bind(chars).bind(tokens_in).bind(tokens_out).bind(runtime_session_id).bind(finished_at).bind(metrics.and_then(|m| m.ttft_ms)).bind(metrics.and_then(|m| m.gen_ms)).bind(metrics.and_then(|m| m.tokens)).bind(metrics.and_then(|m| m.estimated)).bind(runtime_turn_ref).bind(summary.map(scrub_nul_serialized).transpose()?.map(sqlx::types::Json)).bind(metrics.and_then(|m| m.gen_source).map(|source| source.as_str())).execute(pool).await?.rows_affected()>0)
         } else {
             // PostgreSQL に書く場合と同じ内容にそろえる。
             let summary = summary.map(scrub_nul_typed).transpose()?;
@@ -213,7 +213,7 @@ impl SessionRepository {
             };
             let query = format!(
                 "UPDATE kotoyose.interactions SET status='failed',error_message=$2,completed_at=$3,
-                 ttft_ms=$4,gen_ms=$5,gen_tokens=$6,gen_tokens_estimated=$7,turn_summary=$8 WHERE {predicate}"
+                 ttft_ms=$4,gen_ms=$5,gen_tokens=$6,gen_tokens_estimated=$7,turn_summary=$8,gen_source=$9 WHERE {predicate}"
             );
             return Ok(sqlx::query(&query)
                 .bind(id)
@@ -228,6 +228,11 @@ impl SessionRepository {
                         .map(scrub_nul_serialized)
                         .transpose()?
                         .map(sqlx::types::Json),
+                )
+                .bind(
+                    metrics
+                        .and_then(|m| m.gen_source)
+                        .map(|source| source.as_str()),
                 )
                 .execute(pool)
                 .await?

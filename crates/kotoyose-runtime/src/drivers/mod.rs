@@ -1,6 +1,7 @@
 pub mod acp;
 pub mod acp_discovery;
 pub mod claude;
+mod claude_rate;
 mod claude_steer;
 pub mod cli_models;
 pub mod codex;
@@ -528,6 +529,9 @@ fn usage(v: &serde_json::Value) -> TurnEvent {
         cost_usd: None,
         context_tokens: None,
         context_window: None,
+        generation_ms: None,
+        generation_tokens: None,
+        rate_source: None,
     }
 }
 

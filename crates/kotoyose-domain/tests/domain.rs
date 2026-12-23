@@ -260,6 +260,9 @@ fn event_serialization_roundtrip() {
             cost_usd: Some(0.1),
             context_tokens: None,
             context_window: None,
+            generation_ms: None,
+            generation_tokens: None,
+            rate_source: None,
         },
         TurnEvent::Done {
             runtime_session_id: Some("session".into()),
