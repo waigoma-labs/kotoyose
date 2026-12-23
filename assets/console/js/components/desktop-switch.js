@@ -1,12 +1,12 @@
 // The app name at the top left of the desktop app, as a menu that switches the window between the Console and this
-// computer's Kotoyose Child: `[mark] Kotoyose ▽`. Nothing in it says "start": choosing the Child starts it when needed.
+// computer's Kotoyose Child: the mark, the name and a chevron. Nothing in it says "start": choosing the Child starts it when needed.
 // Used by the Console (nav.js) and by the Child's settings page.
 
 import { el, svgEl } from "../core/dom.js";
 
 const drawing = (className, d) => svgEl("svg", { class: className, viewBox: "0 0 24 24", "aria-hidden": "true", focusable: "false" },
   svgEl("path", { d, fill: "none", stroke: "currentColor", "stroke-width": 2, "stroke-linecap": "round", "stroke-linejoin": "round" }));
-const OPEN = "M5 8.5H19L12 17Z";
+const OPEN = "M6 9.5l6 6 6-6"; // the "chevron-down" of icons.js, which the Child does not ship
 const CHECK = "M5 12.5l4.5 4.5L19 7.5";
 const MENU_ID = "desktop-switch-menu";
 

@@ -117,7 +117,7 @@ a:hover { color: #6fd3c3; }
 }
 .desktop-switch-trigger:hover, .desktop-switch-trigger[aria-expanded="true"] { background: var(--raised); }
 .desktop-switch-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.desktop-switch-open { flex: none; width: 13px; height: 13px; margin-inline-start: -2px; color: var(--text-2); }
+.desktop-switch-open { flex: none; width: 16px; height: 16px; margin-inline-start: -2px; color: var(--text-2); }
 .desktop-switch-menu {
   position: absolute;
   top: calc(100% + 4px);
