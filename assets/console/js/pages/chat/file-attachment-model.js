@@ -169,6 +169,12 @@ export const CONSENT_FILES_NOTE = "With this consent the model cannot run comman
 /** 送り先の機械が変わったか (どちらかが分からなければ false)。 */
 export const movedAway = (state, machine) => Boolean(state.machine && machine && state.machine !== machine);
 
+export const VIA_HOST_TEXT = "Sent through the Host";
+export const VIA_HOST_TITLE = "Direct transfer was not available, so this file goes through the Host.";
+
+/** 直接渡しから Host 経由に切り替えた札の注記 (失敗の文があるときは出さず、失敗の文を優先する)。 */
+export const viaHostNote = (state, viaHost) => (viaHost === true && state.phase !== PHASE.failed ? VIA_HOST_TEXT : "");
+
 /**
  * 札の表示。`action` は押せるやり直し (`retry` は続きから、`reattach` は最初から)。
  * @param {object} state `uploadState` の状態
