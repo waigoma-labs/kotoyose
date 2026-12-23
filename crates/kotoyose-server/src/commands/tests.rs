@@ -939,3 +939,130 @@ async fn a_sandbox_subfolder_is_entered_inside_the_bound_root() {
     );
     assert!(root.join("a/b/here").exists());
 }
+
+/// 環境にこの ID の印があるプロセスだけを片付ける (試験が失敗しても残さない)。
+struct Strays {
+    id: String,
+    pids: Vec<u32>,
+}
+
+impl Drop for Strays {
+    fn drop(&mut self) {
+        let expected = format!(
+            "{}={}",
+            kotoyose_runtime::isolation::COMMAND_ID_ENV,
+            self.id
+        );
+        for &pid in &self.pids {
+            let marked = std::fs::read(format!("/proc/{pid}/environ"))
+                .is_ok_and(|env| env.split(|b| *b == 0).any(|v| v == expected.as_bytes()));
+            if marked && let Ok(pid) = i32::try_from(pid) {
+                // SAFETY: 印が完全に一致した、この試験が起動したプロセスだけに送る。
+                unsafe { libc::kill(pid, libc::SIGKILL) };
+            }
+        }
+    }
+}
+
+/// 元のプロセスグループから出るプロセスを 2 つ残す (`timeout` の別 group と `setsid`)。
+const ESCAPE: &str = "timeout 25 sh -c 'echo $$ > by-timeout; exec sleep 24' >/dev/null 2>&1 & \
+    setsid sh -c 'echo $$ > by-setsid; exec sleep 24' >/dev/null 2>&1 & \
+    while [ ! -s by-timeout ] || [ ! -s by-setsid ]; do sleep 0.02; done";
+
+async fn escaped(dir: &Path) -> [u32; 2] {
+    [
+        pid_in(&dir.join("by-timeout")).await,
+        pid_in(&dir.join("by-setsid")).await,
+    ]
+}
+
+/// 印が別の ID のプロセスと、印の無いプロセス。自分の子なので `Child` で片付ける。
+struct Bystanders([std::process::Child; 2]);
+
+impl Bystanders {
+    fn spawn() -> Self {
+        let mut other = std::process::Command::new("sleep");
+        other.arg("24").env(
+            kotoyose_runtime::isolation::COMMAND_ID_ENV,
+            store::new_command_id(),
+        );
+        let mut unmarked = std::process::Command::new("sleep");
+        unmarked
+            .arg("24")
+            .env_remove(kotoyose_runtime::isolation::COMMAND_ID_ENV);
+        Self([other.spawn().unwrap(), unmarked.spawn().unwrap()])
+    }
+
+    fn assert_alive(&self) {
+        for child in &self.0 {
+            assert!(alive(child.id()), "an unrelated process was stopped");
+        }
+    }
+}
+
+impl Drop for Bystanders {
+    fn drop(&mut self) {
+        for child in &mut self.0 {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+}
+
+#[tokio::test]
+async fn processes_that_left_the_group_are_stopped_when_the_command_exits() {
+    let f = fixture(small());
+    let others = Bystanders::spawn();
+    let id = f.start(ESCAPE);
+    let mut strays = Strays {
+        id: id.clone(),
+        pids: Vec::new(),
+    };
+    strays.pids = escaped(f.dir.path()).await.to_vec();
+    assert_eq!(f.finished(&id).await.status, Status::Exited);
+    for &pid in &strays.pids {
+        gone(pid).await;
+    }
+    others.assert_alive();
+}
+
+#[tokio::test]
+async fn processes_that_left_the_group_are_stopped_by_cancel() {
+    let f = fixture(small());
+    let others = Bystanders::spawn();
+    let id = f.start(&format!("{ESCAPE}; sleep 24"));
+    let mut strays = Strays {
+        id: id.clone(),
+        pids: Vec::new(),
+    };
+    strays.pids = escaped(f.dir.path()).await.to_vec();
+    assert!(strays.pids.iter().all(|&pid| alive(pid)));
+    let cancelled = f
+        .commands
+        .cancel(OWNER, KEY, &id, 0, Duration::from_secs(10))
+        .await
+        .unwrap();
+    assert_eq!(cancelled.status, Status::Killed);
+    for &pid in &strays.pids {
+        gone(pid).await;
+    }
+    others.assert_alive();
+}
+
+#[tokio::test]
+async fn dropping_an_unwatched_command_stops_processes_that_left_the_group() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let id = store::new_command_id();
+    let mut strays = Strays {
+        id: id.clone(),
+        pids: Vec::new(),
+    };
+    let command = format!("{ESCAPE}; sleep 24");
+    let spawned = run::spawn(&id, &command, &root, &root, RunPlace::Local).unwrap();
+    strays.pids = escaped(&root).await.to_vec();
+    drop(spawned);
+    for &pid in &strays.pids {
+        gone(pid).await;
+    }
+}
