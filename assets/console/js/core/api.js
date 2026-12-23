@@ -115,6 +115,17 @@ async function streamRequest(method, path, { headers = {}, body = undefined, sig
   return response;
 }
 
+/** Asks for `url` and drops the body: resolves when the server would send it, else throws the server's reason. */
+async function checkAnswer(url) {
+  const abort = new AbortController();
+  const response = await sendFetch("GET", url, { accept: "*/*", signal: abort.signal });
+  if (!response.ok) {
+    const data = await parseJsonSafe(response);
+    throw new ApiError(response.status, describeDetail(response.status, data), data);
+  }
+  abort.abort();
+}
+
 export const api = {
   session: () => request("GET", "/admin/session"),
   logout: () => request("POST", "/admin/logout"),
@@ -189,19 +200,12 @@ export const api = {
   placeFile: (place, path) => request("GET", `/admin/places/${enc(place)}/file?path=${enc(path)}`),
   /** The address that saves one file of a place; the server always sends it as an attachment. */
   placeFileDownloadUrl: (place, path) => `/admin/places/${enc(place)}/file/download?path=${enc(path)}`,
-  /**
-   * Asks for the download and drops the body: resolves when the file can be saved, else throws the server's reason,
-   * so a refusal is never saved as if it were the file.
-   */
-  checkPlaceFileDownload: async (place, path) => {
-    const abort = new AbortController();
-    const response = await sendFetch("GET", api.placeFileDownloadUrl(place, path), { accept: "*/*", signal: abort.signal });
-    if (!response.ok) {
-      const data = await parseJsonSafe(response);
-      throw new ApiError(response.status, describeDetail(response.status, data), data);
-    }
-    abort.abort();
-  },
+  /** The address that shows one PNG, JPEG, GIF or WebP of a place; the server refuses any other content. */
+  placeFileImageUrl: (place, path) => `/admin/places/${enc(place)}/file/image?path=${enc(path)}`,
+  /** Resolves when the file can be saved, so a refusal is never saved as if it were the file. */
+  checkPlaceFileDownload: (place, path) => checkAnswer(api.placeFileDownloadUrl(place, path)),
+  /** Rejects with the reason an image was not shown (an `<img>` does not tell). */
+  checkPlaceFileImage: (place, path) => checkAnswer(api.placeFileImageUrl(place, path)),
   // Attached files, sent in chunks. `body` is `{name, size}` plus exactly one of `place` and `alias`.
   createFile: (body) => request("POST", "/admin/files", body),
   putFileContent: (id, offset, bytes, { signal } = {}) =>

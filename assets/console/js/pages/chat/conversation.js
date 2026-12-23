@@ -362,6 +362,8 @@ export function mountConversation(chat) {
     pinnedToBottom = isNearBottom();
   }
   chat.messagesEl.addEventListener("scroll", syncPinnedFromScroll);
+  // An image in a reply gets its height only once it has loaded (`load` does not bubble, so listen on the way down).
+  chat.messagesEl.addEventListener("load", () => chat.scrollToBottomIfPinned(), true);
   // ページがスクローラのときは window の scroll が唯一の手がかり。
   const onPageScroll = () => {
     if (maxScrollTop() === 0) syncPinnedFromScroll();
@@ -727,6 +729,7 @@ export function mountConversation(chat) {
       catalog: chat.catalog,
       agents: chat.conversationAgents,
       onFileLink: (ref, event) => chat.openFileLink?.(ref, event, chat.placeForTurn?.(turn.model)),
+      filePlace: () => chat.placeForTurn?.(turn.model) ?? null,
     });
     const action = rewindButton(chat, turn);
     const userNode = rendered.find((node) => node.className?.includes("chat-msg--user"));

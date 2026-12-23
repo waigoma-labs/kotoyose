@@ -62,10 +62,13 @@ export function fileName(path) {
   return parts.length ? parts[parts.length - 1] : String(path ?? "");
 }
 
-/** What the body shows: "empty" | "loading" | "error" | "binary" | "blank" (a file with no text) | "text". */
+/** Names the image view is tried for; the server decides by the content. */
+const IMAGE_NAME = /\.(png|jpe?g|gif|webp)$/i;
+
+/** What the body shows: "empty" | "loading" | "error" | "binary" | "image" | "blank" (a file with no text) | "text". */
 export function viewKind(state) {
   if (state.status === FILE_STATUS.LOADED) {
-    if (state.data.binary) return "binary";
+    if (state.data.binary) return IMAGE_NAME.test(state.path) ? "image" : "binary";
     return typeof state.data.content === "string" && state.data.content !== "" ? "text" : "blank";
   }
   return state.status;

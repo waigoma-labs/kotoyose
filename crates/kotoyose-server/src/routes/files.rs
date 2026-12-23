@@ -1,4 +1,4 @@
-//! Place 上の 1 ファイルの読み取りと download。境界は Place の roots で、Host は runtime の files、Child は Child hub へ委ねる。
+//! Place 上の 1 ファイルの読み取りと download と画像の表示。境界は Place の roots で、Host は runtime の files、Child は Child hub へ委ねる。
 //! roots の内側でも Kotoyose の状態と資格情報の場所は、読み取りも download もさせない。
 use super::folders::{FolderSite, folder_site};
 use crate::{
@@ -35,11 +35,73 @@ const NOT_FOUND: &str = "file does not exist";
 const PROTECTED: &str = "This file is in a protected location and cannot be downloaded";
 const PROTECTED_READ: &str = "This file is in a protected location and cannot be opened";
 const TOO_LARGE: &str = "This file is larger than 2 GiB and cannot be downloaded";
+const IMAGE_TOO_LARGE: &str = "This image is larger than 20 MiB and is not shown";
+const NOT_AN_IMAGE: &str = "This file is not a PNG, JPEG, GIF or WebP image";
 
 /// download できる 1 ファイルの上限。upload の 1 ファイルの上限と同じ値。
 const DOWNLOAD_LIMIT: u64 = 2 * 1024 * 1024 * 1024;
 /// download で一度に読む大きさ。
 const DOWNLOAD_CHUNK: u64 = 64 * 1024;
+/// 画面に出す画像 1 枚の上限。Chat に添付できる画像の上限と同じ値。
+const IMAGE_LIMIT: u64 = 20 * 1024 * 1024;
+/// 画像の種類を見分けるのに要る先頭のバイト数。
+const IMAGE_HEAD: usize = 12;
+
+/// ファイルの渡し方。
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Serve {
+    /// 保存させる。中身は表示も実行もさせない。
+    Attachment,
+    /// 画面の中に出す。中身が決まった画像の形式のときだけ通す。
+    Image,
+}
+
+impl Serve {
+    fn check_size(self, size: u64) -> Result<(), AppError> {
+        let (limit, message) = match self {
+            Self::Attachment => (DOWNLOAD_LIMIT, TOO_LARGE),
+            Self::Image => (IMAGE_LIMIT, IMAGE_TOO_LARGE),
+        };
+        if size > limit {
+            return Err(AppError::new(StatusCode::PAYLOAD_TOO_LARGE, message));
+        }
+        Ok(())
+    }
+
+    /// `head` はファイルの先頭。名前や拡張子は種類の判断に使わない。
+    fn headers(
+        self,
+        name: &str,
+        size: u64,
+        head: &[u8],
+    ) -> Result<[(header::HeaderName, String); 7], AppError> {
+        let (content_type, disposition) = match self {
+            Self::Attachment => ("application/octet-stream", "attachment"),
+            Self::Image => (
+                image_type(head).ok_or_else(|| {
+                    AppError::new(StatusCode::UNSUPPORTED_MEDIA_TYPE, NOT_AN_IMAGE)
+                })?,
+                "inline",
+            ),
+        };
+        Ok(file_headers(content_type, disposition, name, size))
+    }
+}
+
+/// 先頭のバイト列から決める画像の種類。スクリプトを持てる SVG は扱わない。
+fn image_type(head: &[u8]) -> Option<&'static str> {
+    if head.starts_with(b"\x89PNG\r\n\x1a\n") {
+        Some("image/png")
+    } else if head.starts_with(b"\xff\xd8\xff") {
+        Some("image/jpeg")
+    } else if head.starts_with(b"GIF87a") || head.starts_with(b"GIF89a") {
+        Some("image/gif")
+    } else if head.len() >= IMAGE_HEAD && head.starts_with(b"RIFF") && &head[8..12] == b"WEBP" {
+        Some("image/webp")
+    } else {
+        None
+    }
+}
 
 pub async fn read(
     _admin: RequireAdmin,
@@ -60,18 +122,40 @@ pub async fn download(
     Query(query): Query<FileQuery>,
     parts: Parts,
 ) -> Response {
-    if let Err(response) = reject_foreign_origin(&parts) {
+    serve(&state, &place, query, &parts, Serve::Attachment).await
+}
+
+/// 返答の中の画像を出す。読める場所は download と同じで、画像でない中身は断る。
+pub async fn image(
+    _admin: RequireAdmin,
+    State(state): State<Arc<AppState>>,
+    Path(place): Path<String>,
+    Query(query): Query<FileQuery>,
+    parts: Parts,
+) -> Response {
+    serve(&state, &place, query, &parts, Serve::Image).await
+}
+
+async fn serve(
+    state: &AppState,
+    place: &str,
+    query: FileQuery,
+    parts: &Parts,
+    how: Serve,
+) -> Response {
+    if let Err(response) = reject_foreign_origin(parts) {
         return *response;
     }
-    download_file(&state, &place, query)
+    serve_file(state, place, query, how)
         .await
         .unwrap_or_else(IntoResponse::into_response)
 }
 
-async fn download_file(
+async fn serve_file(
     state: &AppState,
     place: &str,
     query: FileQuery,
+    how: Serve,
 ) -> Result<Response, AppError> {
     let path = required_path(query)?;
     let site = folder_site(&*state.config.read().await, place)?;
@@ -79,26 +163,34 @@ async fn download_file(
     let roots = match site {
         FolderSite::Host { roots } => roots,
         FolderSite::Child { name, roots } => {
-            return download_child::download(state, &name, roots, path).await;
+            return download_child::download(state, &name, roots, path, how).await;
         }
     };
     let path = PathBuf::from(path);
-    let opened = tokio::task::spawn_blocking(move || open_for_download(&path, &roots))
-        .await
-        .map_err(|_| AppError::new(StatusCode::INTERNAL_SERVER_ERROR, "file task failed"))??;
-    Ok(attachment(opened))
+    tokio::task::spawn_blocking(move || {
+        let mut opened = open_unprotected(&path, &roots, PROTECTED)?;
+        how.check_size(opened.size)?;
+        let head = head(&mut opened.file)
+            .map_err(|_| AppError::new(StatusCode::INTERNAL_SERVER_ERROR, "file read failed"))?;
+        response(opened, &head, how)
+    })
+    .await
+    .map_err(|_| AppError::new(StatusCode::INTERNAL_SERVER_ERROR, "file task failed"))?
+}
+
+/// 先頭を読み、読む位置を元に戻す。
+fn head(file: &mut std::fs::File) -> io::Result<Vec<u8>> {
+    use std::io::{Read, Seek};
+    let mut head = Vec::with_capacity(IMAGE_HEAD);
+    file.by_ref()
+        .take(IMAGE_HEAD as u64)
+        .read_to_end(&mut head)?;
+    file.rewind()?;
+    Ok(head)
 }
 
 /// 読み取りと同じ検査で開き、開いた fd の実パスが保護された場所なら渡さない。
 /// 判定の間に差し替わって別の場所へ解決される場合も断る。
-fn open_for_download(path: &std::path::Path, roots: &[PathBuf]) -> Result<OpenedFile, AppError> {
-    let opened = open_unprotected(path, roots, PROTECTED)?;
-    if opened.size > DOWNLOAD_LIMIT {
-        return Err(AppError::new(StatusCode::PAYLOAD_TOO_LARGE, TOO_LARGE));
-    }
-    Ok(opened)
-}
-
 fn open_unprotected(
     path: &std::path::Path,
     roots: &[PathBuf],
@@ -111,24 +203,29 @@ fn open_unprotected(
     Ok(opened)
 }
 
-/// Console の origin で中身が HTML などとして動かないよう、常に添付の octet-stream にする。
-fn attachment(opened: OpenedFile) -> Response {
+fn response(opened: OpenedFile, head: &[u8], how: Serve) -> Result<Response, AppError> {
     let name = opened
         .path
         .file_name()
         .map(|name| name.to_string_lossy().into_owned())
         .unwrap_or_else(|| "download".into());
-    let headers = attachment_headers(&name, opened.size);
-    (headers, exact_body(opened.file, opened.size)).into_response()
+    let headers = how.headers(&name, opened.size, head)?;
+    Ok((headers, exact_body(opened.file, opened.size)).into_response())
 }
 
-fn attachment_headers(name: &str, size: u64) -> [(header::HeaderName, String); 7] {
+/// Console の origin で中身が HTML などとして動かないよう、種類は `Serve` が決めたものに固定する。
+fn file_headers(
+    content_type: &str,
+    disposition: &str,
+    name: &str,
+    size: u64,
+) -> [(header::HeaderName, String); 7] {
     [
-        (header::CONTENT_TYPE, "application/octet-stream".to_owned()),
+        (header::CONTENT_TYPE, content_type.to_owned()),
         (header::CONTENT_LENGTH, size.to_string()),
         (
             header::CONTENT_DISPOSITION,
-            format!("attachment; filename*=UTF-8''{}", encode_file_name(name)),
+            format!("{disposition}; filename*=UTF-8''{}", encode_file_name(name)),
         ),
         (header::X_CONTENT_TYPE_OPTIONS, "nosniff".to_owned()),
         (
@@ -287,6 +384,23 @@ fn child_file_error(name: &str, error: ChildFolderError) -> AppError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_leading_bytes_decide_the_image_type() {
+        for (head, expected) in [
+            (&b"\x89PNG\r\n\x1a\n\0\0\0\r"[..], Some("image/png")),
+            (b"\xff\xd8\xff\xe0\0\x10JFIF\0\x01", Some("image/jpeg")),
+            (b"GIF89a\x01\0\x01\0\0\0", Some("image/gif")),
+            (b"RIFF\x10\0\0\0WEBP", Some("image/webp")),
+            (b"RIFF\x10\0\0\0WAVE", None),
+            (b"RIFF", None),
+            (b"<svg xmlns=", None),
+            (b"<!doctype ht", None),
+            (b"", None),
+        ] {
+            assert_eq!(image_type(head), expected, "{head:?}");
+        }
+    }
 
     #[test]
     fn child_failures_map_to_status_and_plain_sentence() {
