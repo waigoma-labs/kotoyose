@@ -416,7 +416,9 @@
 }
 /* A phone: the pane is a full-screen drawer from the right; the backdrop, Escape and focus rules are the list drawer's. */
 @media (max-width: 640px) {
-  .chat-side-pane { display: none; }
+  .chat-side-pane { display: none; transform: translateX(100%); }
+  /* The box, open or moving (drawer-motion.js sets the second one, the closing half included). */
+  .chat-side-pane[data-drawer-motion],
   .chat-side-pane[data-drawer-open] {
     display: flex;
     position: fixed;
@@ -426,6 +428,10 @@
     padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
     background: var(--card);
   }
+  .chat-side-pane[data-drawer-open] { transform: none; }
+  /* The closing pane is `hidden` already and still slides out (drawer-motion.js). */
+  .chat-side-pane[data-drawer-motion] { display: flex !important; }
+  .chat-side-pane[data-drawer-motion="drag"] { will-change: transform; }
   [data-chat-focus] .chat-side-pane[data-drawer-open] { background: var(--sidebar); }
   .chat-side-head { height: 56px; }
   /* Tabs, their close buttons, "+" and the pane's close are 44px high targets. Only the active tab has an x, so that a
@@ -453,6 +459,10 @@
   .chat-side-pane :is(.btn, a.btn) { min-width: 44px; min-height: 44px; height: auto; display: inline-flex; align-items: center; justify-content: center; }
   /* A child's name is a tap target too: the padding grows the area without moving the row. */
   .chat-side-pane .chat-agent-link { padding-block: 12px; margin-block: -12px; }
+}
+@media (max-width: 640px) and (prefers-reduced-motion: no-preference) {
+  .chat-side-pane[data-drawer-motion="slide"] { transition: transform 200ms cubic-bezier(0.22, 1, 0.36, 1); }
+  .chat-side-pane[data-drawer-motion="slide"][data-drawer-open] { transition-duration: 250ms; }
 }
 /* The narrowest phones (320px): thinner tabs keep all five on screen. */
 @media (max-width: 359px) {

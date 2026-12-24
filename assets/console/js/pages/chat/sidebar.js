@@ -856,5 +856,5 @@ export function mountSidebar(chat) {
     if (render && chat.isAlive()) chat.renderSessionList();
   }
 
-  return { node: sidebar, startNewChat, syncFocus, topControls, closeDrawer: drawer.close, openDrawer: drawer.open, isDrawerOpen: drawer.isOpen, drawerToggle: drawer.toggle, backdrop: drawer.backdrop, loadProjects, moveSession, setAgentSummaries, restore, cleanup };
+  return { node: sidebar, startNewChat, syncFocus, topControls, closeDrawer: drawer.close, openDrawer: drawer.open, isDrawerOpen: drawer.isOpen, dragDrawer: drawer.drag, resumeDrawer: drawer.resume, drawerToggle: drawer.toggle, backdrop: drawer.backdrop, loadProjects, moveSession, setAgentSummaries, restore, cleanup };
 }

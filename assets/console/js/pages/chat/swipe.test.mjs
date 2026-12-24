@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { scrollTaken, swipeAction, swipeAxis, swipeDirection, swipeStartAllowed } from "./swipe.js";
+import { dragCommits, releaseSpeed, scrollTaken, swipeAction, swipeAxis, swipeDirection, swipeStartAllowed } from "./swipe.js";
 
 test("a stroke starts anywhere but the edges, a field, a selection, an overlay or a zoomed page", () => {
   const at = (x, extra = {}) => swipeStartAllowed({ x, width: 360, ...extra });
@@ -49,4 +49,23 @@ test("a swipe closes the drawer in front, else opens the one on the other side",
   assert.equal(swipeAction("right", pane), "close-pane");
   assert.equal(swipeAction("left", pane), null);
   assert.equal(swipeAction(null, none), null);
+});
+
+test("the release speed is that of the last moments only", () => {
+  assert.equal(releaseSpeed([{ x: 0, at: 0 }, { x: 40, at: 50 }, { x: 80, at: 100 }]), 0.8);
+  assert.equal(releaseSpeed([{ x: 0, at: 0 }, { x: 200, at: 100 }, { x: 210, at: 400 }, { x: 210, at: 450 }]), 0, "stopped, then lifted");
+  assert.equal(releaseSpeed([{ x: 0, at: 0 }, { x: 200, at: 100 }, { x: 200, at: 600 }]), 0, "held still without a move event");
+  assert.equal(releaseSpeed([{ x: 0, at: 0 }, { x: 200, at: 300 }, { x: 170, at: 350 }]), -0.6, "pulled back at the end");
+  assert.equal(releaseSpeed([{ x: 10, at: 5 }]), 0);
+});
+
+test("a dragged drawer goes through when far enough or flicked, and slides back otherwise", () => {
+  const commits = (distance, speed = 0) => dragCommits({ distance, speed, width: 300 });
+  assert.equal(commits(120), true);
+  assert.equal(commits(119), false);
+  assert.equal(commits(40, 0.5), true, "a short flick");
+  assert.equal(commits(29, 2), false, "a twitch");
+  assert.equal(commits(280, -0.5), false, "flicked back from far out");
+  assert.equal(commits(280, -0.2), true, "drifting back slowly");
+  assert.equal(commits(0, 0), false);
 });

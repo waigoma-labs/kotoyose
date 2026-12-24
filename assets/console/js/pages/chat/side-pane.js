@@ -6,6 +6,7 @@
 import { icon } from "../../components/icons.js";
 import { el } from "../../core/dom.js";
 import { createBackgroundBlocker } from "./background-blocker.js";
+import { createDrawerMotion } from "./drawer-motion.js";
 import {
   SIDE_PANE_LIMITS, activateTab, clampWidth, closeTab, createSidePaneStorage, createTemporaryShowing, openTab, releaseAutomatic,
   summaryLabel, widthBounds, widthForKey,
@@ -87,6 +88,7 @@ export function mountSidePane({
     onclick: () => close({ restoreFocus: true }),
   });
   const blocker = createBackgroundBlocker(node, backdrop);
+  const motion = createDrawerMotion(node, backdrop, 1);
 
   // ── width ──
   /** Pane plus chat column in px, from their real boxes; 0 when the pane is not beside the chat (no limit applies). */
@@ -197,6 +199,12 @@ export function mountSidePane({
   const active = () => (tabState.active && byId(tabState.active) ? tabState.active : null);
 
   function render({ focus = false } = {}) {
+    const drawer = open && isNarrow();
+    if (drawer === wasDrawer) paint(focus);
+    else motion.slide(drawer, () => paint(focus));
+  }
+
+  function paint(focus) {
     node.hidden = !open;
     if (open) layoutEl?.setAttribute("data-side-open", "");
     else layoutEl?.removeAttribute("data-side-open");
@@ -305,6 +313,7 @@ export function mountSidePane({
     // A narrower window pulls the drawn width in; a wider one gives the chosen width back.
     if (open) paintWidth();
     syncViewport();
+    motion.sync();
     tabsStrip.syncOverflow();
   }
 
@@ -324,6 +333,12 @@ export function mountSidePane({
   return {
     node, toggle, backdrop,
     isOpen: () => open,
+    /** Hands the phone drawer to a swiping finger (see drawer-motion.js). */
+    drag() {
+      // A shut pane is not kept up to date, and it shows while the finger pulls it in.
+      if (!open) updateLauncher();
+      return motion.drag(open);
+    },
     current: () => (open ? active() : null),
     tabs: () => [...tabState.tabs],
     width: () => width,
@@ -379,6 +394,7 @@ export function mountSidePane({
     },
     cleanup() {
       blocker.restore();
+      motion.rest();
       tabsStrip.closeMenu();
       viewport?.removeEventListener?.("resize", onViewport);
       document.removeEventListener("keydown", onKeydown);
