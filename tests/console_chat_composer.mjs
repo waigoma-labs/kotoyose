@@ -117,6 +117,25 @@ test("engine_popup_keyboard_and_header_placement", async () => {
   }
 });
 
+test("on a touch device the model and folder popups open without focusing their search", async () => {
+  resetChatMocks();
+  const original = globalThis.matchMedia;
+  globalThis.matchMedia = (query) => ({ matches: query === "(pointer: coarse)" });
+  const cleanup = await renderChat(main, { config, rest: [] });
+  try {
+    await flush();
+    for (const picker of ["model", "folder"]) {
+      await chip(picker).fire("click");
+      const dialog = main.all("div").find((node) => node.getAttribute("role") === "dialog");
+      assert.equal(document.activeElement, dialog, picker);
+      await dialog.fire("keydown", { key: "Escape", preventDefault() {} });
+    }
+  } finally {
+    cleanup();
+    globalThis.matchMedia = original;
+  }
+});
+
 test("two_sends_in_fresh_chat_preserve_first_turn", async () => {
   resetChatMocks();
   let turnNum = 0;

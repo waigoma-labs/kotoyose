@@ -7,6 +7,7 @@ import { api } from "../../core/api.js";
 import { catalogRefs } from "../../core/model-catalog.js";
 import { icon } from "../../components/icons.js";
 import { el } from "../../core/dom.js";
+import { openingFocus } from "../../core/touch.js";
 import { effortLabel } from "../../components/model-label.js";
 import {
   AUTO_HINT, AUTO_PRESET, AUTO_UNSUPPORTED, autoSupported, chooseTrainingWorkspace, workspaceOf, clearAlias, allowedPresets, approvalShortLabel, chipLabels, chooseAlias, chooseApproval, chooseModel, chooseModelConnection, chooseModelEffort,
@@ -420,7 +421,9 @@ export function mountSelectionRow(chat, onChange, { attach, send, meter, onPopup
         closeSide();
         const drill = isSheet(panel);
         const { label, content, initialFocus } = build();
-        const node = el("div", { class: "chat-selection-side", id: `chat-selection-side-${++sideIds}`, role: "group", "aria-label": label },
+        const node = el("div", {
+          class: "chat-selection-side", id: `chat-selection-side-${++sideIds}`, role: "group", "aria-label": label, tabindex: "-1",
+        },
           drill && el("div", { class: "chat-selection-back" },
             el("button", { type: "button", onclick: () => closeSide(true) }, "‹ Back"),
             el("span", { "aria-hidden": "true" }, owner.option.children[0]?.textContent)),
@@ -438,7 +441,10 @@ export function mountSelectionRow(chat, onChange, { attach, send, meter, onPopup
         place();
         if (drill) focus = true;
       }
-      if (focus) (side.initialFocus ?? menuItems(side.node).find((item) => item.getAttribute("aria-checked") === "true") ?? menuItems(side.node)[0] ?? side.node).focus();
+      if (!focus) return;
+      const first = side.initialFocus ? openingFocus(side.initialFocus, side.node)
+        : menuItems(side.node).find((item) => item.getAttribute("aria-checked") === "true") ?? menuItems(side.node)[0] ?? side.node;
+      first.focus();
     }
 
     function attachSide(owner, build, label) {
@@ -561,7 +567,9 @@ export function mountSelectionRow(chat, onChange, { attach, send, meter, onPopup
     chip.setAttribute("aria-expanded", "true");
     onPopup(true);
     const enabled = menuItems(main);
-    (initialFocus ?? enabled.find((item) => item.getAttribute("aria-checked") === "true") ?? enabled[0] ?? panel).focus();
+    const first = initialFocus ? openingFocus(initialFocus, panel)
+      : enabled.find((item) => item.getAttribute("aria-checked") === "true") ?? enabled[0] ?? panel;
+    first.focus();
   }
 
   for (const key of Object.keys(TITLES)) {

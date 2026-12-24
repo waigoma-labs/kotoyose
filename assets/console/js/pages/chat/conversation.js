@@ -7,6 +7,7 @@ import { createRootedObserver } from "./rooted-observer.js";
 import { chatHref } from "../executions/routes.js";
 import { api } from "../../core/api.js";
 import { el } from "../../core/dom.js";
+import { openingFocus } from "../../core/touch.js";
 import { mountHeaderMenu } from "./header-menu.js";
 import { confirmDialog } from "../../components/confirm.js";
 import { errorLine } from "../../components/states.js";
@@ -845,7 +846,8 @@ export function mountConversation(chat) {
     void chat.syncHandoffBanner();
     chat.renderSessionList();
     chat.syncSendButton();
-    chat.textarea.focus();
+    // On touch the new chat opens without the keyboard.
+    openingFocus(chat.textarea)?.focus();
   };
 
 }

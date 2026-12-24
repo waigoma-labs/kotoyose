@@ -4,6 +4,7 @@
 import { icon } from "../../components/icons.js";
 import { loadingState } from "../../components/states.js";
 import { el, preservingFocus } from "../../core/dom.js";
+import { openingFocus } from "../../core/touch.js";
 import { SEND_KEY, shouldSubmitOnEnter } from "./enter-policy.js";
 import { DEFAULT_MEMO_KIND, MEMO_KINDS, MEMO_TEXT_MAX, memoSections, memoSummary } from "./memo-model.js";
 
@@ -57,7 +58,7 @@ export function mountMemoPanel({ onAdd, onUpdate, onRemove, onClearDone }) {
   // Not a <form>: Enter is handled above, and the composer stays the page's one form.
   const addRow = el("div", { class: "chat-memo-add", role: "group", "aria-label": "Add to memo" }, addKind, addInput, addButton);
   const list = el("div", { class: "chat-memo-list" });
-  const node = el("div", { class: "chat-memo-body" }, addRow, addError, list);
+  const node = el("div", { class: "chat-memo-body", tabindex: "-1" }, addRow, addError, list);
 
   async function add() {
     const typed = addInput.value;
@@ -112,7 +113,7 @@ export function mountMemoPanel({ onAdd, onUpdate, onRemove, onClearDone }) {
       || (!doneOpen && active.tagName !== "SUMMARY" && Boolean(active.closest?.("details")));
     if (!lost) return;
     const left = controls(name);
-    (left[Math.min(position, left.length - 1)] ?? addInput).focus();
+    (left[Math.min(position, left.length - 1)] ?? openingFocus(addInput, node)).focus();
   }
 
   // ── editing ──

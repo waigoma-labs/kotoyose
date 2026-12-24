@@ -3,6 +3,7 @@
 
 import { stripNotices } from "./agent-notice.js";
 import { api } from "../../core/api.js";
+import { isTouchInput } from "../../core/touch.js";
 import { icon } from "../../components/icons.js";
 import { el } from "../../core/dom.js";
 import { errorLine, loadingState } from "../../components/states.js";
@@ -35,6 +36,7 @@ import { mountStream } from "./stream.js";
 import { mountTabs } from "./tabs.js";
 import { mountTrajectory } from "./trajectory.js";
 import { createViewSwitch } from "./view-switch.js";
+import { mountSwipe } from "./swipe.js";
 import { isInProgressInteraction, partitionHistoryTurns } from "./turn-status.js";
 import { initialSelection, requestFields, storedConnection } from "./selection/selection-model.js";
 import { turnStore } from "./turn-store.js";
@@ -379,6 +381,17 @@ export async function renderChat(main, { config, rest, query = null }) {
   tabs.restore(chat.conversationKey);
   placeTabs();
   sidePane.bindLayout(layout, stage);
+  // Where the chat list and the side pane lie over the chat (chat.css), a swipe on a touch device moves them.
+  const stopSwipe = mountSwipe(layout, {
+    enabled: () => isTouchInput() && Boolean(globalThis.matchMedia?.("(max-width: 640px)")?.matches),
+    state: () => ({ listOpen: sidebar.isDrawerOpen(), paneOpen: sidePane.isOpen() }),
+    actions: {
+      "open-list": sidebar.openDrawer,
+      "close-list": sidebar.closeDrawer,
+      "open-pane": () => sidePane.show(null, { opener: sidePane.toggle }),
+      "close-pane": () => sidePane.close({ restoreFocus: true }),
+    },
+  });
   if (chat.restoreConversationDraft?.()) {
     chat.fitTextarea();
     chat.renderAttachments();
@@ -621,6 +634,7 @@ export async function renderChat(main, { config, rest, query = null }) {
     sideSync.cleanup();
     sidePanel.cleanup();
     sidePane.cleanup();
+    stopSwipe();
     sidebar.cleanup();
     chat.saveDraft?.();
     chat.rememberScroll?.();

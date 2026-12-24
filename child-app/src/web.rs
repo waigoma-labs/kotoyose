@@ -113,6 +113,10 @@ const CONSOLE_MODULES: &[(&str, &str)] = &[
         include_str!("../../assets/console/js/core/format.js"),
     ),
     (
+        "/js/console/core/touch.js",
+        include_str!("../../assets/console/js/core/touch.js"),
+    ),
+    (
         "/js/console/core/tag-view.js",
         include_str!("../../assets/console/js/core/tag-view.js"),
     ),
