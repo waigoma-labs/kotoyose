@@ -1347,10 +1347,21 @@ Console の `Enroll a child` で登録コードを発行します。住所欄を
 Host の Child 用ポートが無効 (`KOTOYOSE_CHILD_PORT` が未設定) のときは、その旨のヒントが出ます。
 住所が `localhost`、`127.0.0.0/8`、`::1` のときは、別のマシンの Child から届かないという警告が出ます。`KOTOYOSE_CHILD_ADDRESS` を Host に設定するか、住所欄に Child から届く住所 (例: `192.168.1.10:8443`) を入力してください。
 登録コードは既定で `kyc1.eyJo…Xk3Q` のように省略表示されます。`Show code` で全文を表示し、`Copy code` でコード、`Copy command` で Child 側でそのまま実行できる `kotoyose-child-app enroll <code> --name <name>` をコピーできます。コードは単回使用で、有効期限は 5 分です。
-住所は `名前:ポート` の形です (例: `my-host.example.ts.net:8443`)。`https://` は付けません。Child の回線は初めから TLS で暗号化し、Host と Child が互いの証明書を確かめるので、HTTPS を別に用意する必要はありません。
+住所は `名前:ポート` の形です (例: `my-host.example.ts.net:8443`)。Console の URL (`https://…`) を貼ると、この形に直してコードへ入れます。ポートは `KOTOYOSE_CHILD_PORT` (既定 8443) になり、URL に 80・443・Console のポート以外の番号を書いたときは、その番号を使います。直せない住所では、コードを発行せずに理由を表示します。Child の回線は初めから TLS で暗号化し、Host と Child が互いの証明書を確かめるので、HTTPS を別に用意する必要はありません。
 Console を HTTPS で開くためのリバースプロキシ (`tailscale serve`、Caddy、Cloudflare Tunnel の HTTP など) の URL は、Child には使えません。プロキシが TLS をほどくと Host の証明書が Child に届かず、`host certificate fingerprint mismatch` などで断られます。Child は `KOTOYOSE_CHILD_PORT` (8443) へ直接つなぎます。間に置けるのは、TLS をほどかずに TCP のまま流す中継だけです。
 Child が Host に接続できないときは、エラーに接続先 (`<host>:<port>`) が入ります。`connection refused` は Host の Child 用ポート (`KOTOYOSE_CHILD_PORT`、既定 8443) と住所のポートを照合し、`connection timed out` はファイアウォールと経路を確認してください。
 Host の alias 設定だけで子機ポリシーは拡張できません。
+
+### Host から Child を更新する (Child アプリの更新が必要)
+
+Machines › Children で、つながっている Child のアプリを新しい版へ更新できます。`Update to v…` は 1 台、`Update all` は更新できる Child 全部です。
+
+- 先に、それぞれの Child の設定の Updates で `Let the Host update this app` を `Allow` にして保存します。既定は off で、Host 側からは変えられません。Host の管理画面に入れる人が、そのマシンの Child アプリを更新できるようになります。
+- 2.6 以前の Child はこの機能を知らないので、`This child app is too old to update from here.` と出ます。一度だけ、そのマシンで更新してください。
+- 入るのは、Host の `Child updates` に公開されているパッケージだけです。Child は受け取ったものを照合し、動いている作業が終わるのを待ってから入れ替えて再起動します。作業には割り込みません。
+- 入れ替える前に許可を off に戻すと、更新を中止します。
+- 途中で Host を再起動したり接続が切れたりすると、入れ替えに入る前の更新は中止になります。つながり直してから、もう一度押してください。
+- Windows の Child では、更新の後に、そのマシンで設定画面が開きます。
 
 接続フォームの Machine で Child を選ぶと、Config directory と Home directory の Browse… は Child ユーザーのホームからフォルダを表示します。
 無効にするには、Child の `app.json` に `"home_folder_browse": false` を設定してください。

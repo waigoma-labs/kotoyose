@@ -1,5 +1,8 @@
 use super::chat::require_admin_csrf;
-use crate::{auth::RequireAdmin, child_registry::PurgeOutcome, error::AppError, state::AppState};
+use crate::{
+    auth::RequireAdmin, child_address, child_registry::PurgeOutcome, error::AppError,
+    state::AppState,
+};
 use axum::{
     Json,
     extract::{
@@ -67,51 +70,52 @@ pub async fn list(_admin: RequireAdmin, State(state): State<Arc<AppState>>) -> J
     }
     Json(json!({"children":children}))
 }
-const DEFAULT_CHILD_PORT: &str = "8443";
+/// Host ヘッダーのホスト名と、Console を開いているポート。
+fn console_authority(parts: &Parts) -> Option<axum::http::uri::Authority> {
+    parts
+        .headers
+        .get(axum::http::header::HOST)?
+        .to_str()
+        .ok()?
+        .parse()
+        .ok()
+}
+
+fn configured_child_port() -> u16 {
+    child_address::child_port(std::env::var("KOTOYOSE_CHILD_PORT").ok().as_deref())
+}
 
 /// 住所欄が空のときに登録コードへ入れる Child 接続先。
 /// `KOTOYOSE_CHILD_ADDRESS` があればそれを、なければ `<Host ヘッダーのホスト名>:<KOTOYOSE_CHILD_PORT>` を使う。
 fn default_address(parts: &Parts) -> String {
-    let host_header = parts
-        .headers
-        .get(axum::http::header::HOST)
-        .and_then(|value| value.to_str().ok());
     resolve_default_address(
         std::env::var("KOTOYOSE_CHILD_ADDRESS").ok().as_deref(),
-        std::env::var("KOTOYOSE_CHILD_PORT").ok().as_deref(),
-        host_header,
+        configured_child_port(),
+        console_authority(parts).as_ref(),
     )
 }
 
+/// `KOTOYOSE_CHILD_ADDRESS` が使えない形なら、そのまま返す (画面に出し、発行のときに断る)。
 fn resolve_default_address(
     configured: Option<&str>,
-    port: Option<&str>,
-    host_header: Option<&str>,
+    port: u16,
+    console: Option<&axum::http::uri::Authority>,
 ) -> String {
     if let Some(address) = configured.map(str::trim).filter(|value| !value.is_empty()) {
-        return address.to_owned();
+        let console_port = console.and_then(|authority| authority.port_u16());
+        return child_address::normalize(address, port, console_port)
+            .unwrap_or_else(|| address.to_owned());
     }
-    let port = port
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .unwrap_or(DEFAULT_CHILD_PORT);
-    let host = host_header
-        .and_then(|value| value.parse::<axum::http::uri::Authority>().ok())
-        .map(|authority| authority.host().to_owned())
-        .unwrap_or_else(|| "localhost".into());
+    let host = console.map_or("localhost", |authority| authority.host());
     format!("{host}:{port}")
 }
 
 /// 登録コードを発行する前に、住所欄が空のときの接続先と Child 用リスナーの有無を返す。
 pub async fn enrollment_defaults(_admin: RequireAdmin, parts: Parts) -> Json<Value> {
     let port = std::env::var("KOTOYOSE_CHILD_PORT").ok();
-    let child_port = port
-        .as_deref()
-        .and_then(|value| value.trim().parse::<u16>().ok())
-        .unwrap_or(8443);
     Json(json!({
         "default_address": default_address(&parts),
-        "child_port": child_port,
+        "child_port": configured_child_port(),
         "listening": port.is_some_and(|value| !value.trim().is_empty()),
     }))
 }
@@ -136,6 +140,9 @@ pub async fn enroll(
             .map(|address| address.trim().to_owned())
             .filter(|address| !address.is_empty())
             .unwrap_or_else(|| default_address(&parts));
+        let console_port = console_authority(&parts).and_then(|authority| authority.port_u16());
+        let address = child_address::normalize(&address, configured_child_port(), console_port)
+            .ok_or_else(|| AppError::new(StatusCode::BAD_REQUEST, child_address::INVALID))?;
         let (code, expires_at) = registry
             .issue(&address, Some(&body.name), Duration::from_secs(300))
             .map_err(|_| {
@@ -717,38 +724,39 @@ mod tests {
 
 #[cfg(test)]
 mod default_address_tests {
-    use super::resolve_default_address as resolve;
+    use super::resolve_default_address;
+
+    fn resolve(configured: Option<&str>, port: u16, console: Option<&str>) -> String {
+        let console = console.map(|value| value.parse().unwrap());
+        resolve_default_address(configured, port, console.as_ref())
+    }
 
     #[test]
     fn configured_address_wins_over_the_host_header() {
-        assert_eq!(
-            resolve(
-                Some("10.0.0.5:9000"),
-                Some("8443"),
-                Some("console.lan:8000")
-            ),
-            "10.0.0.5:9000"
-        );
+        for (configured, expected) in [
+            ("10.0.0.5:9000", "10.0.0.5:9000"),
+            ("https://host.tail.ts.net/", "host.tail.ts.net:8443"),
+            ("http://console.lan:8000", "console.lan:8443"),
+            // 直せないものは、画面で気づけるようにそのまま見せる。
+            ("not a host", "not a host"),
+        ] {
+            assert_eq!(
+                resolve(Some(configured), 8443, Some("console.lan:8000")),
+                expected
+            );
+        }
     }
 
     #[test]
     fn host_header_hostname_gets_the_child_port() {
         assert_eq!(
-            resolve(None, Some("9443"), Some("console.lan:8000")),
+            resolve(None, 9443, Some("console.lan:8000")),
             "console.lan:9443"
         );
         assert_eq!(
-            resolve(Some("  "), None, Some("192.168.1.4")),
+            resolve(Some("  "), 8443, Some("192.168.1.4")),
             "192.168.1.4:8443"
         );
-    }
-
-    #[test]
-    fn missing_or_bad_host_header_falls_back_to_localhost() {
-        assert_eq!(resolve(None, None, None), "localhost:8443");
-        assert_eq!(
-            resolve(None, Some(""), Some("not a host")),
-            "localhost:8443"
-        );
+        assert_eq!(resolve(None, 8443, None), "localhost:8443");
     }
 }

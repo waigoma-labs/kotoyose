@@ -6,6 +6,7 @@
 mod admin_sessions;
 mod agent_listing;
 mod auth;
+mod child_address;
 pub mod child_auto;
 mod child_auto_apply;
 mod child_delegation;

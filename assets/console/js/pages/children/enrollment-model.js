@@ -13,9 +13,9 @@ export function enrollCommand(code, name) {
   return `kotoyose-child-app enroll ${code} --name ${name}`;
 }
 
-/** Host part of `host:port`, `[v6]:port` or a bare host; lower-cased, without brackets. */
+/** Host part of `host:port`, `[v6]:port`, a bare host or a pasted URL; lower-cased, without brackets. */
 export function addressHost(address) {
-  const text = String(address ?? "").trim().toLowerCase();
+  const text = String(address ?? "").trim().toLowerCase().replace(/^[a-z]+:\/\//, "").split(/[/?#]/)[0];
   if (text.startsWith("[")) {
     const end = text.indexOf("]");
     return end > 0 ? text.slice(1, end) : "";

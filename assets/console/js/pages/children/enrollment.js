@@ -111,7 +111,7 @@ export function enrollmentCard() {
     title: "Enroll a child",
     body: el("div", { class: "form" },
       field("Child name", name, { hint: el("span", { class: "hint" }, "Letters, digits, dot, dash and underscore; used as the place name child:<name>.") }),
-      field("Address in the enrollment code", address, { hint: el("span", { class: "hint" }, "Where the child dials this host. Leave empty to use the address shown here.") }),
+      field("Address in the enrollment code", address, { hint: el("span", { class: "hint" }, "Where the child dials this host, as host:port. A pasted Console URL is turned into that form. Leave empty to use the address shown here.") }),
       defaultsNote,
       el("div", { class: "form-actions" }, status, issue),
       result),
