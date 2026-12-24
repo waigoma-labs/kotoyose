@@ -1,4 +1,4 @@
-// node tests/smoke/chat-shots.mjs <label> [--panes] [--focus] [--context <tokens>] [--project-dialog] [--menu filter] [--dpr 2] [--clip <selector>] [--rules <json>] [--kind mine|auto|all] [--source all|kotoyose|claude|codex|cursor|grok] [--extras] [--blocked] [--mine-first] [--default-alias <name>] [--out <dir>]
+// node tests/smoke/chat-shots.mjs <label> [--panes] [--side] [--focus] [--context <tokens>] [--project-dialog] [--menu filter] [--dpr 2] [--clip <selector>] [--rules <json>] [--kind mine|auto|all] [--source all|kotoyose|claude|codex|cursor|grok] [--extras] [--blocked] [--mine-first] [--default-alias <name>] [--out <dir>]
 import { execFileSync } from "node:child_process";
 import { mkdir, readFile, stat } from "node:fs/promises";
 import { createRequire } from "node:module";
@@ -9,7 +9,7 @@ import { FIXTURE_OWNERS, mixedSessions, pageOf } from "../support/chat-sessions-
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const { positionals, values } = parseArgs({
-  allowPositionals: true, options: { focus: { type: "boolean" }, out: { type: "string" }, rules: { type: "string" }, kind: { type: "string" }, source: { type: "string" }, extras: { type: "boolean" }, blocked: { type: "boolean" }, "mine-first": { type: "boolean" }, "default-alias": { type: "string" }, context: { type: "string" }, measure: { type: "boolean" }, panes: { type: "boolean" }, approval: { type: "boolean" }, "project-dialog": { type: "boolean" }, menu: { type: "string" }, dpr: { type: "string" }, clip: { type: "string" } },
+  allowPositionals: true, options: { focus: { type: "boolean" }, out: { type: "string" }, rules: { type: "string" }, kind: { type: "string" }, source: { type: "string" }, extras: { type: "boolean" }, blocked: { type: "boolean" }, "mine-first": { type: "boolean" }, "default-alias": { type: "string" }, context: { type: "string" }, measure: { type: "boolean" }, panes: { type: "boolean" }, side: { type: "boolean" }, approval: { type: "boolean" }, "project-dialog": { type: "boolean" }, menu: { type: "string" }, dpr: { type: "string" }, clip: { type: "string" } },
 });
 const [label] = positionals;
 if (positionals.length !== 1 || !label || label.includes("/") || [".", ".."].includes(label)) {
@@ -95,6 +95,48 @@ const served = values["mine-first"]
   : sessions;
 Object.assign(manual, { title: "読書メモを JSON で管理する", model: "daily-chat", turn_count: turns.length });
 
+// The side chat of the open conversation; --side swaps in one state per shot.
+const sideTurn = (id, question, response, extra = {}) => ({
+  interaction_id: 100 + id, request_id: `side-req-${id}`, question, response, status: "completed", error: null, ...extra,
+});
+const sideView = (extra = {}) => ({
+  conversation_key: manual.conversation_key, supported: true, reason: null, side_conversation_key: null, turn_id: null,
+  turns: [], ...extra,
+});
+const sideAnswers = [
+  sideTurn(1, "ここまでで決まった項目を一覧にしてください。", [
+    "決まったのは次の 2 つです。", "", "- `title`: 書名", "- `finished`: 読了日 (未読は `null`)", "",
+    "```json", '{ "title": "星空の散歩道", "author": "未定", "finished": null, "memo": "図書館で借りた本。返却は来週まで" }', "```",
+  ].join("\n")),
+  sideTurn(2, "Is there anything in the table that conflicts with an empty string?", [
+    "| Field | Rule |", "| --- | --- |", "| title | a non-empty string |", "| finished | `YYYY-MM-DD` or `null` |", "",
+    "An empty string is not allowed for either. See [the draft](file:docs/reading-list.md).",
+  ].join("\n")),
+];
+const sideStates = {
+  empty: sideView(),
+  replies: sideView({ side_conversation_key: "side-1", turns: sideAnswers }),
+  running: sideView({
+    side_conversation_key: "side-1", turn_id: "side-turn",
+    turns: [sideAnswers[0], sideTurn(3, "未読の本を日付順に並べるには？", null, { status: "in_progress" })],
+  }),
+  failed: sideView({
+    side_conversation_key: "side-1",
+    turns: [
+      sideTurn(4, "もう一度まとめて。", "途中まで書いた返答", { status: "failed", error: "turn cancelled" }),
+      sideTurn(5, "Summarize the rules.", null, { status: "failed", error: "The model provider is overloaded (529). Try again in a moment." }),
+    ],
+  }),
+  unavailable: sideView({
+    supported: false, reason: { code: "side_unsupported_child", message: "side chat is not available on a Child" },
+  }),
+  "unavailable-with-turns": sideView({
+    supported: false, reason: { code: "side_consent_required", message: "consent" }, side_conversation_key: "side-1",
+    turns: sideAnswers.slice(0, 1),
+  }),
+};
+let sideState = "empty";
+
 // Keyed by "METHOD /path". `reply` is a JSON value or a function receiving the URL.
 // `query` lists the query parameters the route reads; any other parameter is reported.
 const routes = new Map([
@@ -108,6 +150,7 @@ const routes = new Map([
   ["GET /admin/chat/turns", { reply: { turns: [] } }],
   ["GET /admin/push/subscriptions", { reply: { subscriptions: [] } }],
   [`GET /admin/chat/memo/${key}`, { reply: { items: [], open: 0 } }],
+  [`GET /admin/chat/side/${key}`, { reply: () => sideStates[sideState] }],
   ["GET /admin/chat/agents", { reply: { conversations: { [manual.conversation_key]: { running: 1, approvals: approvals.length, pending_notices: 0, parent_turn_id: null, last_wake: null } } } }],
   [`GET /admin/chat/conversation-agents/${key}`, { reply: { agents: [agent], pending_notices: 0, chain: { count: 0, limit: 30, stopped: false }, wake_error: null, parent_turn_id: null } }],
   [`GET /admin/sessions/${key}`, { reply: { ...manual, turns } }],
@@ -346,6 +389,47 @@ try {
           await page.getByRole("tab", { name: "Trajectory" }).click();
           await page.locator(".chat-traj-row").first().waitFor();
           await page.waitForTimeout(250);
+        });
+      }
+    }
+  }
+  // The Side chat tab at 360 and 1280, and at a phone with the soft keyboard up (the viewport left above it).
+  if (values.side) {
+    const frames = [
+      { object: "kotoyose.event", kind: "thinking_delta", text: "日付の形式と null の扱いを確認する。" },
+      { choices: [{ delta: { content: "`finished` が `null` の本を先に分けてから、残りを日付の文字列で並べます。`YYYY-MM-DD` はそのまま比較できます" } }] },
+    ].map((data, id) => `id: ${id}\ndata: ${JSON.stringify(data)}\n\n`).join("");
+    for (const [width, height, suffix] of [[360, 780, ""], [360, 420, "-keyboard"], [1280, 860, ""]]) {
+      for (const state of Object.keys(sideStates)) {
+        sideState = state;
+        let attaches = 0;
+        await shoot(`${width}-side-${state}${suffix}.png`, { width, height }, `#/chat/${key}`, async (page) => {
+          // The first attach sends what there is; the reconnect after it stays open, so the turn keeps running.
+          await page.route("**/admin/chat/turns/side-turn/events*", (route) => {
+            attaches += 1;
+            if (attaches === 1) return route.fulfill({ contentType: "text/event-stream", body: frames });
+            return undefined;
+          });
+          await page.getByRole("button", { name: /^Side panel/ }).click();
+          await page.locator(".chat-side-pane:not([hidden])").waitFor();
+          await page.locator('.chat-side-row[data-panel="side"]').click();
+          await page.locator(".chat-sidechat").waitFor();
+          if (state === "running") await page.getByRole("button", { name: "Stop", exact: true }).waitFor();
+          if (state === "empty") {
+            await page.getByRole("textbox", { name: "Side question" }).fill("この形式で足りないものはありますか？");
+          }
+          await page.waitForTimeout(400);
+          const problems = await page.evaluate(() => {
+            const found = [];
+            if (document.documentElement.scrollWidth > innerWidth) found.push("horizontal-scroll");
+            const pane = document.querySelector(".chat-side-pane").getBoundingClientRect();
+            for (const node of document.querySelectorAll(".chat-sidechat-box:not([hidden]), .chat-sidechat-head:not([hidden])")) {
+              const box = node.getBoundingClientRect();
+              if (box.bottom > innerHeight + 0.5 || box.right > pane.right + 0.5 || box.top < 0) found.push(`${node.className} offscreen`);
+            }
+            return found;
+          });
+          for (const problem of problems) console.error("WARN", problem, `${width}x${height} ${state}`);
         });
       }
     }

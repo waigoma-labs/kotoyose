@@ -337,6 +337,43 @@
 .chat-memo-done-summary { padding: 6px; border-radius: 8px; color: var(--text-3); font-size: 12px; font-weight: 600; cursor: pointer; }
 .chat-memo-clear { margin: 8px 6px 0; }
 
+/* Side chat: the questions and answers scroll, the small message box stays at the bottom. */
+.chat-sidechat { display: flex; flex: 1; flex-direction: column; min-height: 0; }
+.chat-sidechat-head { display: flex; flex: none; align-items: center; gap: 8px; padding: 6px 10px 6px 14px; border-bottom: 1px solid var(--hairline-soft); }
+.chat-sidechat-head[hidden] { display: none; }
+.chat-sidechat-context { flex: 1; min-width: 0; color: var(--fx-3); font-size: 12px; }
+.chat-sidechat-new { flex: none; }
+.chat-sidechat-log { display: flex; flex: 1; flex-direction: column; gap: 14px; min-height: 0; overflow: auto; padding: 12px 14px; }
+.chat-sidechat-log:focus-visible { outline: 1px solid var(--fx-ring); outline-offset: -1px; }
+.chat-sidechat-intro { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
+.chat-sidechat-intro:empty { display: none; }
+.chat-sidechat-intro > p, .chat-sidechat-reason { margin: 0; }
+.chat-sidechat-turns { display: flex; flex-direction: column; gap: 20px; }
+.chat-sidechat-turn { display: flex; flex: none; flex-direction: column; gap: 10px; min-width: 0; }
+.chat-sidechat .chat-segment--text { padding-right: 0; }
+.chat-sidechat .chat-msg-tail { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.chat-sidechat .chat-msg-tail:empty { display: none; }
+.chat-sidechat .chat-msg-tail > p { margin: 0; overflow-wrap: anywhere; }
+.chat-sidechat-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.chat-sidechat-actions[hidden] { display: none; }
+.chat-sidechat-foot { display: flex; flex: none; flex-direction: column; gap: 6px; padding: 6px 10px 10px; }
+.chat-sidechat-foot p { margin: 0; padding: 0 4px; font-size: 12px; overflow-wrap: anywhere; }
+.chat-sidechat-error:empty { display: none; }
+.chat-sidechat-box {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+  padding: 6px 8px;
+  border: 1px solid var(--hairline);
+  border-radius: 18px;
+  background: var(--raised);
+}
+.chat-sidechat-box:focus-within { border-color: var(--accent); }
+.chat-sidechat-box[hidden] { display: none; }
+.chat-sidechat-box .chat-input { flex: 1; min-width: 0; height: auto; max-height: 160px; align-self: center; }
+.chat-sidechat-send { display: inline-flex; flex: none; align-items: center; justify-content: center; width: 30px; height: 30px; padding: 0; border-radius: 15px; }
+.chat-sidechat-send svg { width: 16px; height: 16px; }
+
 /* The header's count of open items; not shown while nothing is open. */
 .chat-memo-toggle { gap: 6px; }
 /* The icon stands in for the word on a phone, where the header has no room to spare. */
