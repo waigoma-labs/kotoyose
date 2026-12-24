@@ -1,5 +1,11 @@
 // Thin wrapper over the existing admin API. Sends same-origin session cookies and CSRF header.
 
+import { keepsUnsaved } from "./unsaved.js";
+
+// Requests that change something and have no answer yet: closing the window now would lose what becomes of them.
+let writing = 0;
+keepsUnsaved(() => writing > 0);
+
 // Event views may render without a page context, so keep the most recently loaded catalog.
 export let latestComponentCatalog = null;
 
@@ -89,16 +95,22 @@ async function parseJsonSafe(response) {
 }
 
 async function request(method, path, body, options = {}) {
-  const response = await sendFetch(method, path, {
-    body,
-    raw: options.raw,
-    binary: options.binary,
-    signal: options.signal,
-    redirectOnUnauthorized: options.redirectOnUnauthorized,
-  });
-  const data = await parseJsonSafe(response);
-  if (!response.ok) throw new ApiError(response.status, describeDetail(response.status, data), data);
-  return data;
+  const write = method !== "GET" ? 1 : 0;
+  writing += write;
+  try {
+    const response = await sendFetch(method, path, {
+      body,
+      raw: options.raw,
+      binary: options.binary,
+      signal: options.signal,
+      redirectOnUnauthorized: options.redirectOnUnauthorized,
+    });
+    const data = await parseJsonSafe(response);
+    if (!response.ok) throw new ApiError(response.status, describeDetail(response.status, data), data);
+    return data;
+  } finally {
+    writing -= write;
+  }
 }
 
 async function streamRequest(method, path, { headers = {}, body = undefined, signal = null } = {}) {

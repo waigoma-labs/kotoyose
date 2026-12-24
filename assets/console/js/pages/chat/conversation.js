@@ -265,7 +265,7 @@ export function mountConversation(chat) {
     });
     const save = el("button", { type: "submit", class: "btn btn-sm btn-primary" }, "Save");
     const cancel = el("button", { type: "button", class: "btn btn-sm" }, "Cancel");
-    const form = el("form", { class: "chat-rename-form" }, input, save, cancel);
+    const form = el("form", { class: "chat-rename-form", "data-editing": true }, input, save, cancel);
     const restore = () => { chat.titleWrap.replaceChildren(titleNode, parentLink); };
     cancel.addEventListener("click", restore);
     form.addEventListener("submit", async (event) => {

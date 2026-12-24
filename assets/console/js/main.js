@@ -21,6 +21,7 @@ import {
   restoreTriggerFocus,
   wasPeekReused,
 } from "./components/peek.js";
+import { startDesktopUpdates } from "./components/update-notice.js";
 import { renderAliases } from "./pages/aliases/index.js";
 import { startAttentionFeed } from "./pages/chat/attention-link.js";
 import { renderChat } from "./pages/chat/index.js";
@@ -183,6 +184,8 @@ document.addEventListener("keydown", (event) => {
   if (!/^#\/settings(?:[/?]|$)/.test(location.hash)) location.hash = "#/settings/general";
 });
 
+// Before the first page is drawn, so that everything typed from here on is noted.
+startDesktopUpdates();
 refreshHost();
 // The desktop app always starts at the new chat: go on where its window was closed.
 if (hasDesktopIpc() && location.hash === "#/chat") history.replaceState(history.state, "", startupChatHash());

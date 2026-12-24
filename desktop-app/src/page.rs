@@ -90,6 +90,17 @@ pub fn toast_off_script(failed: Option<&Notification>) -> String {
     format!("window.__kotoyoseToastOff&&window.__kotoyoseToastOff({failed});")
 }
 
+/// 新しい版の有無を Console に伝えるイベントの名前。
+pub const UPDATE_EVENT: &str = "kotoyose:update";
+
+/// 新しい版が入ったことを Console に伝える (`ready` が false なら取り下げ)。`check` があるときは、失うものが
+/// 無ければ `update_idle` で答えてほしい。`failed` は再起動できなかったこと。このイベントを知らないページは
+/// 何もしない。
+pub fn update_script(ready: bool, check: Option<u64>, failed: bool) -> String {
+    let detail = serde_json::json!({ "ready": ready, "check": check, "failed": failed });
+    format!("window.dispatchEvent(new CustomEvent(\"{UPDATE_EVENT}\",{{detail:{detail}}}));")
+}
+
 /// Child の設定画面を開けなかったことを Console に伝える。理由は JSON 文字列として埋め込む。
 pub fn child_failed_script(reason: &str) -> String {
     let reason = serde_json::to_string(reason).expect("string serializes");
@@ -263,6 +274,15 @@ mod tests {
         // ipc が受け付ける本文と同じ。
         assert!(script.contains(r#"{"type":"open_setup"}"#));
         assert!(crate::ipc::parse(r#"{"type":"open_setup"}"#).is_ok());
+    }
+
+    #[test]
+    fn the_update_is_handed_to_the_page_as_data() {
+        assert_eq!(
+            update_script(true, Some(3), false),
+            "window.dispatchEvent(new CustomEvent(\"kotoyose:update\",{detail:{\"check\":3,\"failed\":false,\"ready\":true}}));"
+        );
+        assert!(update_script(false, None, false).contains("\"check\":null"));
     }
 
     #[test]

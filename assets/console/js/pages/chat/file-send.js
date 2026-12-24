@@ -3,6 +3,7 @@
 // ファイルの無い普通の送信には触れない。
 
 import { api } from "../../core/api.js";
+import { keepsUnsaved } from "../../core/unsaved.js";
 import { errorLine } from "../../components/states.js";
 import { conversationDraftKey, dropFromDrafts, loadDraft, saveDraft } from "./draft-store.js";
 import { fileIds, fileItems, isRefusal, mergeReturned, turnCarries, UNCONFIRMED_TEXT } from "./file-attachment-model.js";
@@ -18,6 +19,9 @@ const delayed = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 let openComposer = null;
 const confirming = new Set();
 let sleep = delayed;
+
+// 届いたかを確かめている送信は、届いていなければ入力欄へ戻す。
+keepsUnsaved(() => confirming.size > 0);
 
 /** 画面に出ている入力欄。送れなかった添付を戻す先にする。戻り値で外す。 */
 export function registerComposer(chat) {

@@ -245,6 +245,11 @@ impl Jobs {
         })
     }
 
+    /// 進行中の複写が無い。
+    pub fn is_idle(&self) -> bool {
+        self.0.active().is_empty()
+    }
+
     /// いまのページの世代。
     pub fn generation(&self) -> u64 {
         self.0.generation.load(Ordering::SeqCst)

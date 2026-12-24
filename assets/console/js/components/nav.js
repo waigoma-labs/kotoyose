@@ -4,6 +4,7 @@ import { el } from "../core/dom.js";
 import { renderAccountMenu } from "./account-menu.js";
 import { brandMark } from "./brand-mark.js";
 import { childSwitch } from "./child-switch.js";
+import { updateNotice } from "./update-notice.js";
 
 
 // `count` names a key of the config payload whose length is shown; "attention" is set by the dashboard.
@@ -92,6 +93,7 @@ export function renderSidebar({
       el("div", { class: "brand" }, childSwitch() ?? [brandMark(), "Kotoyose"]),
       toggleBtn),
     drawer,
+    updateNotice(),
   );
 
   const setMenuOpen = (open) => {

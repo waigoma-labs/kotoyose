@@ -15,17 +15,22 @@ pub mod page;
 pub mod place;
 pub mod policy;
 pub mod toast;
+pub mod update;
 
 #[cfg(windows)]
 pub mod app;
 #[cfg(windows)]
 mod autostart;
 #[cfg(windows)]
+mod foreground;
+#[cfg(windows)]
 mod instance;
 #[cfg(windows)]
 mod place_windows;
 #[cfg(windows)]
 mod properties;
+#[cfg(windows)]
+mod registry;
 #[cfg(windows)]
 mod shell;
 #[cfg(windows)]

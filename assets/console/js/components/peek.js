@@ -3,6 +3,7 @@
 import { dot } from "./badge.js";
 import { confirmDialog } from "./confirm.js";
 import { el } from "../core/dom.js";
+import { keepsUnsaved } from "../core/unsaved.js";
 
 const CLOSE_TRANSITION_MS = 220;
 const WIDTH_STORAGE_KEY = "kotoyose.console.peekWidth";
@@ -279,6 +280,8 @@ export function isPeekOpen() {
 export function isPeekDirty() {
   return Boolean(active && !active.closing && typeof active.isDirty === "function" && active.isDirty());
 }
+
+keepsUnsaved(isPeekDirty);
 
 /**
  * Ask whether the open peek's unsaved edits may be thrown away ("Discard changes" / "Keep editing").

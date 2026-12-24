@@ -190,3 +190,25 @@ export function placeFile(id, file, { signal, wait, onProgress }) {
     arm();
   });
 }
+
+// ---- Restarting after an update ----
+// The app watches for a newer installed version of itself (desktop-app/src/update.rs). Older apps never say anything.
+
+/** The app's word about a newer version (`detail`: see `updateDetail`). */
+export const UPDATE_EVENT = "kotoyose:update";
+
+/**
+ * The `detail` of a `kotoyose:update` event, `{ready, check, failed}`, or null for any other shape. A number in `check`
+ * asks the page to answer with `sendUpdateIdle` when nothing would be lost; `failed` says a restart did not happen.
+ */
+export function updateDetail(detail) {
+  if (!detail || typeof detail !== "object" || typeof detail.ready !== "boolean") return null;
+  const { ready, check, failed } = detail;
+  return { ready, check: isCount(check) ? check : null, failed: failed === true };
+}
+
+/** Answers the app's question `check`: closing now would lose nothing. */
+export const sendUpdateIdle = (check) => postToDesktop({ type: "update_idle", check });
+
+/** Asks the app to restart into the new version. */
+export const restartDesktop = () => postToDesktop({ type: "update_restart" });

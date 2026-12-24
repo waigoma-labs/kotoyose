@@ -8,6 +8,7 @@ import {
 import { api } from "../../core/api.js";
 import { icon } from "../../components/icons.js";
 import { el, svgEl } from "../../core/dom.js";
+import { keepsUnsaved } from "../../core/unsaved.js";
 import { errorLine } from "../../components/states.js";
 import { mountSelectionRow } from "./composer-row.js";
 import { mountContextMeter } from "./context-meter.js";
@@ -104,7 +105,10 @@ function buildAttachments(chat) {
     if (changed) chat.syncSendButton?.();
   });
   const unregister = registerComposer(chat);
+  const release = keepsUnsaved(() => Boolean(chat.isAlive?.() !== false
+    && (chat.textarea.value || chat.attachments.length || chat.rewindDraft || chat.forking)));
   chat.composerCleanup = () => {
+    release();
     chat.queue.cleanup();
     discardRewindUploads(chat);
     unsubscribeUploads();
@@ -380,7 +384,7 @@ export function mountComposer(chat) {
     },
   });
 
-  chat.composerForm = el("form", { class: "chat-composer" },
+  chat.composerForm = el("form", { class: "chat-composer", "data-unsaved": "own" },
     chat.sendNotice.node,
     chat.queue.node,
     el("div", { class: "chat-composer-box" },
