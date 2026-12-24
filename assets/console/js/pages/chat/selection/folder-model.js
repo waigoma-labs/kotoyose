@@ -137,18 +137,21 @@ export function sameFolder(a, b) {
 /**
  * The worktrees of the repository at `root` for the worktree popup, one row each: those among `recent` first, in its
  * order (newest first), then the other `listed` folders and the `current` one by name.
- * @param {{ root: string, recent?: string[], listed?: string[], current?: string }} sources folders; one inside a
- *   worktree stands for the worktree, and one of another repository is left out
- * @returns {{ name: string, path: string }[]} `path` is the worktree's top folder
+ * @param {{ root: string, recent?: string[], listed?: string[], current?: string, branches?: Map<string, string> }}
+ *   sources folders; one inside a worktree stands for the worktree, and one of another repository is left out.
+ *   `branches` holds the checked-out branch by the worktree's `comparable` folder
+ * @returns {{ name: string, path: string, branch?: string }[]} `path` is the worktree's top folder; `branch` is left
+ *   out when unknown or the same as `name`
  */
-export function worktreeChoices({ root, recent = [], listed = [], current }) {
+export function worktreeChoices({ root, recent = [], listed = [], current, branches = new Map() }) {
   const rows = new Map();
   const add = (paths) => paths.flatMap((path) => {
     const worktree = worktreeOf(path);
     if (!worktree || !sameFolder(worktree.root, root)) return [];
     const key = comparable(worktree.dir);
     if (rows.has(key)) return [];
-    rows.set(key, { name: worktree.name, path: worktree.dir });
+    const branch = branches.get(key);
+    rows.set(key, { name: worktree.name, path: worktree.dir, ...(branch && branch !== worktree.name && { branch }) });
     return [rows.get(key)];
   });
   const first = add(recent);

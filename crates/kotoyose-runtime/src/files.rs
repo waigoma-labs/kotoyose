@@ -145,6 +145,20 @@ fn opened_inside(file: &File, roots: &[PathBuf]) -> Option<PathBuf> {
     opened_path(file).filter(|resolved| inside(resolved, roots))
 }
 
+/// `path` そのものが通常ファイルで、開いた実体が `roots` の内側のときだけ開く。symlink はたどらない。
+/// `roots` は実パスで渡す。
+pub(crate) fn open_unlinked(path: &Path, roots: &[PathBuf]) -> Option<File> {
+    if !std::fs::symlink_metadata(path).ok()?.is_file() {
+        return None;
+    }
+    let file = open_regular(path).ok()?;
+    if !file.metadata().ok()?.is_file() {
+        return None;
+    }
+    opened_inside(&file, roots)?;
+    Some(file)
+}
+
 /// 検査を通して開いた、root 内の通常ファイル。
 #[derive(Debug)]
 pub struct OpenedFile {
@@ -237,7 +251,10 @@ fn windows_form(path: &str) -> WindowsForm {
 
 /// 開く前に断る UNC / device path か。Windows では UNC を開きに行くだけで相手の機械に認証するので、
 /// 触る前に字面で決める。`roots` に UNC があれば、その下は通す。
-fn refused_before_opening<'a>(path: &str, roots: impl IntoIterator<Item = &'a Path>) -> bool {
+pub(crate) fn refused_before_opening<'a>(
+    path: &str,
+    roots: impl IntoIterator<Item = &'a Path>,
+) -> bool {
     match windows_form(path) {
         WindowsForm::Local => false,
         WindowsForm::Device => true,

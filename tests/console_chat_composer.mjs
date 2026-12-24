@@ -2589,6 +2589,37 @@ composerTest("a late folder listing keeps the focused row, and Windows spellings
   assert.equal(document.activeElement.textContent, "Two");
 }, inWorktree("C:\\work\\app\\.worktrees\\two", "win"));
 
+const branchListing = (branches) => async (_place, path) => {
+  if (path !== `${wtRepo}/.worktrees`) throw new Error("not found");
+  return { directories: Object.entries(branches).map(([name, git_branch]) => ({ name, git_branch })) };
+};
+
+composerTest("worktree rows show their branch, and the search finds it", async () => {
+  recentOf({ host: [wt("v269")] });
+  api.placeFolders = branchListing({ v269: "feature/v269", v270: "fix/chip", same: "same", loose: undefined });
+  await openWorktrees();
+  assert.deepEqual(worktreeLines(),
+    ["app | Repository", "v269 | feature/v269", "loose", "same", "* v270 | fix/chip"]);
+  assert.ok(byTitle(popup(), wt("v269")), "the title stays the path");
+  assert.equal(chip("worktree").textContent, "v270");
+  assert.equal(chip("worktree").getAttribute("title"), `Git worktree: ${wt("v270")}`);
+  await typeIn(searchBox(popup(), "Search worktrees"), "FIX/");
+  assert.deepEqual(worktreeLines(), ["* v270 | fix/chip"]);
+}, inWorktree());
+
+composerTest("a late branch listing keeps the focused row", async () => {
+  recentOf({ host: [wt("v269")] });
+  let answer;
+  api.placeFolders = (_place, path) => path === `${wtRepo}/.worktrees`
+    ? new Promise((resolve) => { answer = resolve; }) : Promise.reject(new Error("not found"));
+  await openWorktrees();
+  byTitle(popup(), wt("v269")).focus();
+  answer({ directories: [{ name: "v269", git_branch: "feature/v269" }] });
+  await flush();
+  assert.equal(document.activeElement, byTitle(popup(), wt("v269")));
+  assert.match(document.activeElement.textContent, /feature\/v269/);
+}, inWorktree());
+
 test("while the selection loads, the worktree chip is off as the folder chip is", async () => {
   resetChatMocks();
   let answer;

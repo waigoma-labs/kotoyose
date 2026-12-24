@@ -211,3 +211,15 @@ test("placeHolding: the own place wins a tie, another holds the folder, or none"
   assert.equal(folderModel.placeHolding(places, "b", "/opt/app"), "c");
   assert.equal(folderModel.placeHolding(places, "b", "/home/app"), null);
 });
+
+test("worktree choices carry the branch of a listed, recent or current worktree", () => {
+  const root = "C:\\work\\app";
+  const at = (name) => `${root}\\.worktrees\\${name}`;
+  const branches = new Map([["One", "feature/one"], ["two", "two"], ["three", "fix/three"]]
+    .map(([name, branch]) => [folderModel.comparable(at(name)), branch]));
+  const rows = folderModel.worktreeChoices({
+    root, recent: ["c:/work/app/.worktrees/one/web"], listed: [at("two"), at("four")], current: at("three"), branches,
+  });
+  assert.deepEqual(rows.map(({ name, branch }) => [name, branch]),
+    [["one", "feature/one"], ["four", undefined], ["three", "fix/three"], ["two", undefined]]);
+});

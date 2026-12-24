@@ -97,8 +97,8 @@
   - `start_command` を使える会話だけ、CLI を `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1` で起動し、`start_command` と `command_status` を `anthropic/alwaysLoad` で最初から見せ、システムプロンプトに短い案内を足す。
   - CLI 2.1.357 で確かめた動き: `Bash` と `Agent` の `run_in_background` が消え、制限時間を超えた `Bash` は裏へ移らずに失敗する。`Monitor` と `Workflow` の裏実行は残る。
   - 残り: 委譲された子の turn には `start_command` が無く、子が裏で始めた試験は結果を待たずに終わる。Codex などの裏実行も別に調べる。
-- [x] 入力欄の上の worktree の名前を、隣と同じチップにして、そこで worktree を選び直せるようにする (2026-12-24 オーナー要望)。 (feature/v263)
-- [x] フォルダを選ぶ一覧の `Recent` で、リポジトリと worktree を 1 行にまとめる (2026-12-24 オーナー要望)。一覧の中のトグルは一度入れたが、入力欄の worktree のチップに一本化して消した。ブランチ名は API が返さないので出さない。フォルダを開いていく画面と Place の名前は変えない。 (feature/v263)
+- [x] 入力欄の上の worktree の名前を、隣と同じチップにして、そこで worktree を選び直せるようにする (2026-12-24 オーナー要望)。一覧には branch も出す。Host と Child が `.git` のファイルを直接読み、Place の roots の中にあるものだけを扱う。 (feature/v263)
+- [x] フォルダを選ぶ一覧の `Recent` で、リポジトリと worktree を 1 行にまとめる (2026-12-24 オーナー要望)。一覧の中のトグルは一度入れたが、入力欄の worktree のチップに一本化して消した。フォルダを開いていく画面と Place の名前は変えない。 (feature/v263)
 
 ### 2.6.x の候補
 

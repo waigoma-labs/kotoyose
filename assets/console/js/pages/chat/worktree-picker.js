@@ -29,7 +29,7 @@ export async function hasWorktrees(recentFolders, place, folder) {
  * The worktree popup, for a working folder that is a repository with worktrees or is inside one of them: a search, the
  * repository's own folder (when a place can use it) and its worktrees. These are the place's recent ones and the
  * folders found in the repository's worktree directories; a directory that cannot be listed adds nothing and reports
- * nothing.
+ * nothing. A row shows the branch a listing reports for its worktree, and the search matches it too.
  * @param {object} chat the chat page state
  * @param {object} ui the popup's apply / close
  * @param {{ recentFolders?: Map<string, Promise<string[]>>, repositories?: Map<string, boolean> }} [cache] kept between
@@ -43,6 +43,7 @@ export function worktreePicker(chat, ui, { recentFolders = new Map(), repositori
   const root = worktree?.root ?? current;
   let recent = [];
   const listed = [];
+  const branches = new Map();
 
   const search = searchField("Search worktrees");
   const list = el("div", { class: "chat-menu-list", role: "radiogroup", "aria-label": "Worktrees" });
@@ -76,11 +77,11 @@ export function worktreePicker(chat, ui, { recentFolders = new Map(), repositori
         },
       }));
     }
-    for (const { name, path } of worktreeChoices({ root, recent, listed, current })) {
-      if (!matches(name)) continue;
+    for (const { name, path, branch } of worktreeChoices({ root, recent, listed, current, branches })) {
+      if (!matches(name) && !(branch && matches(branch))) continue;
       const here = Boolean(worktree) && sameFolder(path, worktree.dir);
       rows.push(folderRow({
-        label: name, path, place: selection.place, checked: here,
+        label: name, detail: branch, path, place: selection.place, checked: here,
         // The current worktree keeps the folder as it is, which may be a subfolder of it.
         onSelect: () => here ? ui.close() : useFolder(ui, selection.place, path),
       }));
@@ -97,7 +98,11 @@ export function worktreePicker(chat, ui, { recentFolders = new Map(), repositori
   for (const container of worktreeContainers(root)) {
     void api.placeFolders(selection.place, container).then(({ directories = [] } = {}) => {
       // Joined to the root as written: the server answers with resolved paths, which may spell it another way.
-      listed.push(...directories.map(({ name }) => newFolderPath(container, name)));
+      for (const { name, git_branch: branch } of directories) {
+        const path = newFolderPath(container, name);
+        listed.push(path);
+        if (branch) branches.set(comparable(path), branch);
+      }
       redrawKeepingFocus(list, render);
     }, () => {});
   }

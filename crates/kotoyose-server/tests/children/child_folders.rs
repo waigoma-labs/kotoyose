@@ -45,6 +45,30 @@ async fn list_folders_roundtrip_with_mock_child() {
     .unwrap();
     let result = call.await.unwrap().unwrap();
     assert_eq!(result.directories[0].path, "/work/a");
+    // `git_branch` を送らない古い Child の応答。
+    assert_eq!(result.directories[0].git_branch, None);
+
+    let call = {
+        let hub = hub.clone();
+        let request = request.clone();
+        tokio::spawn(async move { hub.list_folders("desktop", request).await })
+    };
+    let sent = child.recv().await.unwrap();
+    hub.handle_incoming_frame(
+        "desktop",
+        Frame {
+            stream: sent.stream,
+            kind: "folder_list_result".into(),
+            payload: json!({"path":"/work","directories":[{"name":"a","path":"/work/a","git_branch":"feature/a"}],"truncated":false}),
+        },
+    )
+    .await
+    .unwrap();
+    let result = call.await.unwrap().unwrap();
+    assert_eq!(
+        result.directories[0].git_branch.as_deref(),
+        Some("feature/a")
+    );
 
     // Child 側の拒否は Rejected(message) になる。
     let call = {

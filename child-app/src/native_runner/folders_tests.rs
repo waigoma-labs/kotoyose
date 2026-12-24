@@ -356,3 +356,34 @@ async fn home_folder_listing_accepts_entries_returned_through_a_symlinked_home()
     assert_eq!(nested.envelope.kind, "home_folder_list_result");
     assert_eq!(nested.payload().unwrap()["path"], path);
 }
+
+#[tokio::test]
+async fn folder_list_carries_worktree_branches_but_the_home_listing_does_not() {
+    let tmp = tempfile::tempdir().unwrap();
+    let base = tmp.path().canonicalize().unwrap();
+    std::fs::create_dir_all(base.join("wt")).unwrap();
+    std::fs::create_dir_all(base.join("gitdir")).unwrap();
+    std::fs::write(base.join("wt/.git"), "gitdir: ../gitdir\n").unwrap();
+    std::fs::write(base.join("gitdir/HEAD"), "ref: refs/heads/feature/wt\n").unwrap();
+
+    let listed = run(
+        Operation::FolderList,
+        &policy(&[&base]),
+        json!({"path":base,"roots":[base]}),
+    )
+    .await
+    .unwrap()
+    .payload()
+    .unwrap();
+    assert_eq!(listed["directories"][1]["name"], "wt");
+    assert_eq!(listed["directories"][1]["git_branch"], "feature/wt");
+    assert!(listed["directories"][0].get("git_branch").is_none());
+
+    let settings: crate::state::Settings = serde_json::from_value(json!({})).unwrap();
+    let home = folders::home_list(1, &settings, &json!({}), || Some(base.clone()))
+        .await
+        .unwrap()
+        .payload()
+        .unwrap();
+    assert!(home["directories"][1].get("git_branch").is_none());
+}
