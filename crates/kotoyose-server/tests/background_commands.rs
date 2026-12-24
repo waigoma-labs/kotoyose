@@ -681,7 +681,7 @@ async fn tools_list_hides_start_command_when_it_cannot_run() {
         }
     };
     let list = |token: String| async move { names(&body(token).await) };
-    // 動かせる: 9 個 (判断役が無い設定では、承認への答えの 2 つは並べない)。
+    // 動かせる: 11 個 (判断役が無い設定では、承認への答えの 2 つは並べない)。
     let ok = body(h.grant("ok", Some(h.access(preset(PresetId::AskAll))))).await;
     assert!(names(&ok).contains(&"start_command".to_owned()));
     assert_eq!(preloaded(&ok), ["start_command", "command_status"]);
@@ -708,7 +708,7 @@ async fn tools_list_hides_start_command_when_it_cannot_run() {
     ] {
         assert!(preloaded(&body(token.clone()).await).is_empty(), "{label}");
         let names = list(token).await;
-        assert_eq!(names.len(), 8, "{label}: {names:?}");
+        assert_eq!(names.len(), 10, "{label}: {names:?}");
         assert!(!names.contains(&"start_command".to_owned()), "{label}");
         assert!(names.contains(&"command_status".to_owned()), "{label}");
         assert!(names.contains(&"cancel_command".to_owned()), "{label}");
