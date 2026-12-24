@@ -59,6 +59,16 @@ pub async fn run_with_turn_deadline<F: Future>(
     }
 }
 
+/// 道具を確実に消せない driver (codex・ACP) が、道具なしの turn を道具ありで走らせないための検査。
+fn require_tools(req: &TurnRequest) -> Result<(), crate::RuntimeError> {
+    if req.no_tools {
+        return Err(crate::RuntimeError::ProcessFailed(
+            "this driver cannot run a turn without tools".into(),
+        ));
+    }
+    Ok(())
+}
+
 /// 隔離実行で追加する読み取り専用 bind (skill の展開先)。
 fn mounts(req: &TurnRequest) -> Vec<(&std::path::Path, &std::path::Path)> {
     req.read_only_mounts
@@ -679,6 +689,9 @@ mod background_tasks_tests;
 
 #[cfg(test)]
 mod legacy_approval_tests;
+
+#[cfg(test)]
+mod no_tools_tests;
 
 #[cfg(test)]
 mod oneshot_args_tests;

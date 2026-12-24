@@ -34,6 +34,7 @@ fn request(dir: Option<&std::path::Path>) -> TurnRequest {
         claude_config_dir: dir.map(Into::into),
         session_restarted: Default::default(),
         oneshot: None,
+        no_tools: false,
         steer: None,
     }
 }

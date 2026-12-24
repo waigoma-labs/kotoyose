@@ -1,5 +1,7 @@
 //! HTTP を介さずにデタッチ turn を開始する入口。委譲された子 turn がこれを使う。
-use super::{chat::prepare, chat_execution::start_detached, chat_headers::Delivery};
+use super::{
+    chat::prepare, chat_execution::start_detached, chat_headers::Delivery, chat_side::SideTurn,
+};
 use crate::{error::AppError, state::AppState, turns::LiveTurn};
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use kotoyose_domain::ClientPolicy;
@@ -32,6 +34,8 @@ pub enum TurnOrigin {
         child: Option<String>,
         worktree: Value,
     },
+    /// 元の会話の脇の質問 (サイドチャット)。道具を持たず、元の会話に何も書かない。
+    Side(Arc<SideTurn>),
 }
 
 /// 子 turn を委譲した親の情報。子の interactions.metadata に残る。
@@ -71,9 +75,16 @@ impl TurnOrigin {
         self.delegated_from().is_some()
     }
 
+    pub(crate) fn side(&self) -> Option<&SideTurn> {
+        match self {
+            Self::Side(side) => Some(side),
+            _ => None,
+        }
+    }
+
     pub(crate) fn delegated_from(&self) -> Option<&DelegatedFrom> {
         match self {
-            Self::Direct | Self::Wake { .. } | Self::Queued { .. } => None,
+            Self::Direct | Self::Wake { .. } | Self::Queued { .. } | Self::Side(_) => None,
             Self::Delegated(from) | Self::DelegatedWorktree { from, .. } => Some(from),
         }
     }
@@ -87,6 +98,9 @@ impl TurnOrigin {
         }
         if let Self::Queued { count, .. } = self {
             return Some(json!({ (meta::QUEUED): count }));
+        }
+        if let Self::Side(side) = self {
+            return Some(side.metadata());
         }
         self.delegated_from().map(|from| {
             let mut metadata = json!({

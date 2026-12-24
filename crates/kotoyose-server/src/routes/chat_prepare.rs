@@ -155,7 +155,11 @@ pub(super) async fn prepare_candidate(
     }
     // 制限時は個別承認が surface を超える操作を許可できないよう、承認なしの読み取り専用に固定する。
     // 同意した turn は、ファイルの読み取りと編集だけ (コマンド実行は個別承認でも不可)。
-    let approval = if gated {
+    // サイドチャットは道具を持たない。alias の承認・skill・作業環境の案内は使わない。
+    let side = execution.origin.side();
+    let approval = if side.is_some() {
+        super::chat_side::deny_all()
+    } else if gated {
         restricted_approval(alias)
     } else if consented {
         consented_approval(alias)
@@ -275,43 +279,44 @@ pub(super) async fn prepare_candidate(
     )
     .await?;
     // 助言者の伏せに、子の接続の秘密 (鍵など) を使うので、`execution_secrets` の後で作る。
-    let approvals = (!gated && flag(headers, "x-kotoyose-approvals")).then(|| {
-        let turn = TurnApprovals::with_timeout(
-            state.approvals.clone(),
-            owner.to_owned(),
-            std::time::Duration::from_secs(approval_timeout),
-        );
-        // 保存済みのセッション許可は分類方式の turn だけが受け取る。
-        // 旧 alias は従来の種別単位の判定で、許可が上書きなしに承認を省く経路を作らない。
-        let turn = match approval {
-            TurnApproval::Legacy { .. } => turn.without_session_grants(),
-            TurnApproval::Policy(_) => turn.with_grants(session_grants.clone()),
-        };
-        // 委譲の子の turn にだけ、承認の助言者を付ける (利用者が直接動かす会話には付けない)。
-        let turn = match execution.origin.delegated_from() {
-            Some(from) => crate::delegation::advisory::attach(
-                state,
-                config,
-                from,
-                &approval,
-                on_child,
-                crate::delegation::advisory::ChildTurn {
-                    owner,
-                    source_policy: connection.data_policy,
-                    conversation_key: conversation,
-                    secrets: &output_secrets,
-                },
-                turn,
-            ),
-            None => turn,
-        };
-        // 非ストリーミングの turn は回答を受け取れないため、質問は即座に断る。
-        Arc::new(if body.stream {
-            turn
-        } else {
-            turn.without_questions()
-        })
-    });
+    let approvals =
+        (!gated && side.is_none() && flag(headers, "x-kotoyose-approvals")).then(|| {
+            let turn = TurnApprovals::with_timeout(
+                state.approvals.clone(),
+                owner.to_owned(),
+                std::time::Duration::from_secs(approval_timeout),
+            );
+            // 保存済みのセッション許可は分類方式の turn だけが受け取る。
+            // 旧 alias は従来の種別単位の判定で、許可が上書きなしに承認を省く経路を作らない。
+            let turn = match approval {
+                TurnApproval::Legacy { .. } => turn.without_session_grants(),
+                TurnApproval::Policy(_) => turn.with_grants(session_grants.clone()),
+            };
+            // 委譲の子の turn にだけ、承認の助言者を付ける (利用者が直接動かす会話には付けない)。
+            let turn = match execution.origin.delegated_from() {
+                Some(from) => crate::delegation::advisory::attach(
+                    state,
+                    config,
+                    from,
+                    &approval,
+                    on_child,
+                    crate::delegation::advisory::ChildTurn {
+                        owner,
+                        source_policy: connection.data_policy,
+                        conversation_key: conversation,
+                        secrets: &output_secrets,
+                    },
+                    turn,
+                ),
+                None => turn,
+            };
+            // 非ストリーミングの turn は回答を受け取れないため、質問は即座に断る。
+            Arc::new(if body.stream {
+                turn
+            } else {
+                turn.without_questions()
+            })
+        });
     // bridge の接続は鍵を持たず、turn ごとのトークンで Host の変換口へ入る。
     let mut bridge_lease = None;
     if !on_child
@@ -468,7 +473,12 @@ pub(super) async fn prepare_candidate(
         name,
         conversation,
         cwd.as_deref(),
-        existing,
+        // 分岐するサイドチャットの質問は、返答が 1 件も無い間は最初の質問と同じに扱う (失敗した行は数えない)。
+        if side.is_some() && body.rewind.is_some() {
+            &[]
+        } else {
+            existing
+        },
         strategy,
     )
     .await?;
@@ -508,7 +518,7 @@ pub(super) async fn prepare_candidate(
             )
             .await?;
         }
-    } else if allowed {
+    } else if allowed && side.is_none() {
         file_dirs = super::chat_files::shown(
             state,
             owner,
@@ -518,16 +528,19 @@ pub(super) async fn prepare_candidate(
         )
         .await?;
     }
-    let sandbox =
-        (cfg!(target_os = "linux") && isolated && !on_child && connection.driver != Driver::Openai)
-            .then(|| {
-                kotoyose_runtime::sandbox_prompt::execution_environment(
-                    cwd.as_deref(),
-                    surface,
-                    &host_skills.mounts,
-                    &file_dirs.dirs,
-                )
-            });
+    let sandbox = (cfg!(target_os = "linux")
+        && isolated
+        && !on_child
+        && side.is_none()
+        && connection.driver != Driver::Openai)
+        .then(|| {
+            kotoyose_runtime::sandbox_prompt::execution_environment(
+                cwd.as_deref(),
+                surface,
+                &host_skills.mounts,
+                &file_dirs.dirs,
+            )
+        });
     let context = context_breakdown(
         system.iter().chain(&handoff),
         if on_child {
@@ -598,6 +611,10 @@ pub(super) async fn prepare_candidate(
         gated || consented,
         issued.is_some(),
     );
+    let side_blocks: Vec<_> = side
+        .into_iter()
+        .flat_map(|side| side.system_blocks())
+        .collect();
     let system_prompt = if on_child {
         None
     } else {
@@ -606,6 +623,7 @@ pub(super) async fn prepare_candidate(
             .chain(&host_skills.blocks)
             .chain(&sandbox)
             .chain(&handoff)
+            .chain(&side_blocks)
             .map(String::as_str)
             .collect();
         (!blocks.is_empty()).then(|| blocks.join("\n\n"))
@@ -666,6 +684,7 @@ pub(super) async fn prepare_candidate(
         claude_config_dir,
         session_restarted: Default::default(),
         oneshot: None,
+        no_tools: side.is_some(),
         steer: None,
     };
     let (system, handoff) = if on_child {
