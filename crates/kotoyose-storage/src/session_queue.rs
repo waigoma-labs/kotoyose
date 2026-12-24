@@ -187,19 +187,20 @@ impl SessionRepository {
     pub async fn queue_snapshot(&self, key: &str) -> Result<QueueSnapshot> {
         if let Some(pool) = self.pool.postgres() {
             let mut tx = pool.begin().await?;
-            let items: Vec<QueuedRow> = sqlx::query_as(&format!(
-                "SELECT {COLUMNS} FROM kotoyose.session_queued_messages
-                 WHERE conversation_key=$1 ORDER BY id"
-            ))
-            .bind(key)
-            .fetch_all(&mut *tx)
-            .await?;
+            // 保留を先に読む。逆だと、間で消されたときに「文はあるのに保留は無い」と見える。
             let hold: Option<(String, DateTime<Utc>)> = sqlx::query_as(
                 "SELECT held_reason,held_at FROM kotoyose.session_queue_state
                  WHERE conversation_key=$1",
             )
             .bind(key)
             .fetch_optional(&mut *tx)
+            .await?;
+            let items: Vec<QueuedRow> = sqlx::query_as(&format!(
+                "SELECT {COLUMNS} FROM kotoyose.session_queued_messages
+                 WHERE conversation_key=$1 ORDER BY id"
+            ))
+            .bind(key)
+            .fetch_all(&mut *tx)
             .await?;
             tx.commit().await?;
             return Ok(QueueSnapshot {

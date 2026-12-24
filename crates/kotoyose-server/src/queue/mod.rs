@@ -221,6 +221,10 @@ async fn flush_now(state: &Arc<AppState>, key: &str, mode: Mode) -> Flush {
     if matches!(mode, Mode::Auto { .. }) && snapshot.hold.is_some() {
         return Flush::Held;
     }
+    // 数えた後に消されて空になっていたときも、同じ理由で予約しない。
+    if snapshot.items.is_empty() {
+        return Flush::Empty;
+    }
     // 取り出すと「未送信のキューがある会話」の保護が外れる。turn が始まるまでの間に期限の掃除が添付を
     // 消さないよう、先に使ったことにする。
     if let Err(error) = touch_queued_files(state, &snapshot).await {
