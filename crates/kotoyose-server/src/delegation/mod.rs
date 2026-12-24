@@ -15,6 +15,8 @@ mod notices;
 pub(crate) mod parent_approvals;
 mod recover;
 pub use recover::recover;
+mod resume;
+pub use resume::plan_resumes;
 mod wake;
 pub use wake::TurnSettings;
 mod target;
@@ -113,6 +115,7 @@ pub struct Delegation {
     // 配送済みの確認・子の登録と、削除時の配送抑止を直列化する。
     delivery_barrier: tokio::sync::Mutex<()>,
     wakes: Mutex<HashMap<(String, String), wake::WakeState>>,
+    resumes: resume::Resumes,
     /// 判断役が決めなかった子の承認の要求で、親 agent の答えを待っているもの (3e の段 ③)。
     parent_approvals: parent_approvals::ParentApprovals,
 }
@@ -133,6 +136,7 @@ impl Delegation {
             notices: Mutex::default(),
             delivery_barrier: tokio::sync::Mutex::default(),
             wakes: Mutex::default(),
+            resumes: resume::Resumes::default(),
             parent_approvals: parent_approvals::ParentApprovals::default(),
         }
     }

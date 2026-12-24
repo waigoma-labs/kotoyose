@@ -428,6 +428,7 @@ pub(crate) async fn delete_admin_session(
     let Ok(lease) = state.turns.reserve(ADMIN_OWNER, &conversation_key) else {
         return Ok(busy());
     };
+    state.delegation.cancel_resume(&conversation_key).await;
     // 台帳の行を消した後の後片付けは、接続が切れても最後まで行う (予約もそれまで持つ)。
     tokio::spawn(async move {
         let result = delete_reserved_session(&state, &conversation_key, &query).await;

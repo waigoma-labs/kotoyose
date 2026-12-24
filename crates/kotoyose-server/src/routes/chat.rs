@@ -194,6 +194,23 @@ pub(super) async fn prepare(
             "this conversation is a side chat; ask through /admin/chat/side",
         ));
     }
+    // 利用者がこの会話を操作したら、再起動で止まった turn の自動再開はやめる。
+    if policy.is_none()
+        && owner == crate::ADMIN_OWNER
+        && matches!(origin, TurnOrigin::Direct | TurnOrigin::Queued { .. })
+    {
+        let rewound = body
+            .rewind
+            .as_ref()
+            .and_then(|rewind| rewind["source_session"].as_str());
+        for conversation in configured_conversation
+            .as_deref()
+            .into_iter()
+            .chain(rewound)
+        {
+            state.delegation.cancel_resume(conversation).await;
+        }
+    }
     let session_grants = match (&policy, &configured_conversation) {
         (None, Some(conversation)) => {
             super::chat_context::load_session_grants(&state, conversation, requested_approval)

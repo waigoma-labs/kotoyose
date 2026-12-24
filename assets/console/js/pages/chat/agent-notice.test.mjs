@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { noticeDividerModel, stripNotices, wakeLimitDividerModel, wakeStatusDividerModel } from "./agent-notice.js";
+import { hasUserMessage } from "./rewind-model.js";
 
 const noticeXml = (id, agent, status, body = "Done") => [
   "<agent-notification>",
@@ -274,4 +275,19 @@ test("a block that holds a neutralized closing tag is stripped whole", () => {
   assert.equal(stripNotices(`${body}\n\nKeep this`), "Keep this");
   const model = noticeDividerModel({ turn_origin: "wake", prompt: `${body}\n\nKeep this` });
   assert.equal(model.text, "approval request from writer (auto-resumed)");
+});
+
+test("a turn resumed after a Host restart shows one line and no owner message", () => {
+  const prompt = "<restart-notification>\nThe Host restarted and interrupted your previous turn.\n</restart-notification>";
+  assert.equal(stripNotices(prompt), "");
+  assert.deepEqual(noticeDividerModel({ turn_origin: "resume", prompt }), {
+    text: "Resumed after a Host restart", wake: false, count: 0, tone: "neutral",
+  });
+  const carried = `<agent-notification>\n<task-id>7</task-id>\n<agent>writer</agent>\n<status>completed</status>\n</agent-notification>\n\n${prompt}`;
+  assert.equal(stripNotices(carried), "");
+  assert.equal(
+    noticeDividerModel({ turnOrigin: "resume", prompt: carried }).text,
+    "Resumed after a Host restart (writer completed)",
+  );
+  assert.equal(hasUserMessage({ turn_origin: "resume", prompt }), false);
 });

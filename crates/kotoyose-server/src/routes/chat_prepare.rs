@@ -24,6 +24,8 @@ use serde::Deserialize;
 use std::sync::Arc;
 
 pub(super) struct PreparedCandidate {
+    /// この実行の CLI セッションを、後の turn が開き直せる。
+    pub keeps_session: bool,
     pub request: TurnRequest,
     pub rewind_history: RewindHistory,
     pub approval_timeout_seconds: u64,
@@ -465,6 +467,11 @@ pub(super) async fn prepare_candidate(
         Vec::new()
     };
     use super::rewind::Input;
+    // 再起動後の再開は、止まった turn のセッションだけを開く。履歴の引き継ぎはしない。
+    let resumption = match &execution.origin {
+        super::chat_turn::TurnOrigin::Resume(resumption) => Some(resumption),
+        _ => None,
+    };
     let side_input = match side {
         Some(side) => {
             super::chat_side::input(
@@ -485,22 +492,28 @@ pub(super) async fn prepare_candidate(
         input,
     } = match side_input {
         Some(prepared) => prepared,
-        None => {
-            super::rewind::prepare(
-                execution,
-                name,
-                conversation,
-                cwd.as_deref(),
-                // 分岐するサイドチャットの質問は、返答が 1 件も無い間は最初の質問と同じに扱う (失敗した行は数えない)。
-                if side.is_some() && body.rewind.is_some() {
-                    &[]
-                } else {
-                    existing
-                },
-                strategy,
-            )
-            .await?
-        }
+        None => match resumption {
+            Some(resumption) => super::rewind::Prepared {
+                block: None,
+                input: Input::Resume(resumption.session.clone()),
+            },
+            None => {
+                super::rewind::prepare(
+                    execution,
+                    name,
+                    conversation,
+                    cwd.as_deref(),
+                    // 分岐するサイドチャットの質問は、返答が 1 件も無い間は最初の質問と同じに扱う (失敗した行は数えない)。
+                    if side.is_some() && body.rewind.is_some() {
+                        &[]
+                    } else {
+                        existing
+                    },
+                    strategy,
+                )
+                .await?
+            }
+        },
     };
     let (fork_from, resume, inherited, rewind_history) = match input {
         Input::None => (None, None, Vec::new(), RewindHistory::None),
@@ -716,6 +729,22 @@ pub(super) async fn prepare_candidate(
     {
         side.attach_reference(question);
     }
+    // 次の turn でも開けるセッションが残る接続だけ、途中で止まったら再開できる。
+    let keeps_session = connection.driver != Driver::Openai
+        && !store_full
+        && (!isolated
+            || on_child
+            || req.claude_config_dir.is_some()
+            || kotoyose_runtime::isolation::auth_directory(&connection.auth).is_some());
+    if resumption.is_some() {
+        if !keeps_session || req.resume_session_id.is_none() {
+            return Err(AppError::new(
+                StatusCode::CONFLICT,
+                "the interrupted CLI session cannot be resumed",
+            ));
+        }
+        req.session_restarted.require_resume();
+    }
     let (system, handoff) = if on_child {
         (system, handoff)
     } else {
@@ -738,6 +767,7 @@ pub(super) async fn prepare_candidate(
         bridge_lease,
         child_mcp_refs: child_mcps.map(|plan| plan.refs),
         host_mcps,
+        keeps_session,
     })
 }
 

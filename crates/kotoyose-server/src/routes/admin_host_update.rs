@@ -72,6 +72,31 @@ pub async fn apply(
     Ok(StatusCode::ACCEPTED)
 }
 
+pub async fn restart(
+    _admin: RequireAdmin,
+    State(state): State<Arc<AppState>>,
+    parts: Parts,
+    Json(body): Json<Apply>,
+) -> Result<StatusCode, AppError> {
+    super::chat::require_admin_csrf(&parts)?;
+    if !state.host_update.supervised() {
+        return Err(AppError::new(
+            StatusCode::CONFLICT,
+            "Nothing supervises this Host, so it would not come back after exiting.",
+        ));
+    }
+    state
+        .host_update
+        .start_restart(state.turns.clone(), state.work.clone(), body.interrupt)
+        .map_err(|_| {
+            AppError::new(
+                StatusCode::CONFLICT,
+                "An update or restart is already in progress.",
+            )
+        })?;
+    Ok(StatusCode::ACCEPTED)
+}
+
 pub async fn cancel(
     _admin: RequireAdmin,
     State(state): State<Arc<AppState>>,

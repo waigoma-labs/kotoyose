@@ -8,7 +8,7 @@ use tower_http::trace::TraceLayer;
 use crate::console;
 use crate::routes::{
     admin_api, admin_approval_judge, admin_auto_wake, admin_child_auto, admin_components,
-    admin_crud, admin_library, admin_login, admin_mcp, admin_providers, admin_push,
+    admin_crud, admin_library, admin_login, admin_mcp, admin_providers, admin_push, admin_resume,
     admin_skill_limits, admin_sources, admin_sources_settings, admin_title_generation,
     admin_turn_limit, chat, children, declaration_bump, files, files_upload, folders, health,
     host_import, mcp_server, projects, session_settings, sessions, sessions_continue, tags,
@@ -137,6 +137,10 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route(
             "/admin/host-update/apply",
             post(crate::routes::admin_host_update::apply),
+        )
+        .route(
+            "/admin/host-update/restart",
+            post(crate::routes::admin_host_update::restart),
         )
         .route(
             "/admin/host-update/cancel",
@@ -338,6 +342,10 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route(
             "/admin/settings/auto-wake",
             get(admin_auto_wake::get).put(admin_auto_wake::put),
+        )
+        .route(
+            "/admin/settings/resume-after-restart",
+            get(admin_resume::get).put(admin_resume::put),
         )
         .route(
             "/admin/settings/turn-timeout",

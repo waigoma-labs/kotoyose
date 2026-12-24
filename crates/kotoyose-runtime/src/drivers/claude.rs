@@ -266,7 +266,8 @@ impl AgentDriver for ClaudeDriver {
             // 隔離した会話の再開だけ、保存済みセッションが無いときに再開なしで 1 回やり直す。
             let can_restart = req.claude_config_dir.is_some()
                 && req.fork_from.is_none()
-                && req.resume_session_id.is_some();
+                && req.resume_session_id.is_some()
+                && !req.session_restarted.resume_required();
             let mut probe = StartupProbe::default();
             // 途中指示の受け口。None なら steer を受けない (従来どおり)。
             let mut steer = ClaudeSteer::new(req.steer.as_ref().and_then(|inbox| inbox.open()));
@@ -296,8 +297,7 @@ impl AgentDriver for ClaudeDriver {
                     tracing::warn!("saved Claude session not found; restarting without resume");
                     process.close().await;
                     process = JsonProcess::spawn(driver.command(&req, false, mcp.as_ref())?)?;
-                    req.session_restarted
-                        .store(true, std::sync::atomic::Ordering::SeqCst);
+                    req.session_restarted.mark_restarted();
                     resume = None;
                     probe = StartupProbe::default();
                 }
@@ -458,6 +458,17 @@ async fn converse(
         probe.note(&v);
         if let Some(id) = v["session_id"].as_str() {
             session = Some(id.into());
+            // 依頼がセッションに載った後の行だけで知らせる。分岐元の ID は再開先にしない。
+            if matches!(
+                v["type"].as_str(),
+                Some("system" | "stream_event" | "assistant" | "user")
+            ) && req
+                .fork_from
+                .as_ref()
+                .is_none_or(|fork| fork.session_id != id)
+            {
+                req.session_restarted.announce(id);
+            }
         }
         match v["type"].as_str() {
             Some("command_lifecycle") => {

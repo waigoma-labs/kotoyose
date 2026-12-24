@@ -29,6 +29,7 @@ async fn admin_host_update_requires_admin() {
         ("POST", "/admin/host-update/download"),
         ("POST", "/admin/host-update/apply"),
         ("POST", "/admin/host-update/cancel"),
+        ("POST", "/admin/host-update/restart"),
     ] {
         let response = app
             .clone()
@@ -53,7 +54,7 @@ async fn admin_host_update_requires_admin() {
 #[tokio::test]
 async fn admin_host_update_posts_require_csrf() {
     let app = build_router(state());
-    for action in ["check", "download", "apply", "cancel"] {
+    for action in ["check", "download", "apply", "cancel", "restart"] {
         let response = app
             .clone()
             .oneshot(
@@ -91,7 +92,7 @@ async fn attached_turn_refused_while_draining() {
     assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
     let bytes = response.into_body().collect().await.unwrap().to_bytes();
     let body: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
-    assert_eq!(body["detail"], "Kotoyose is restarting for an update.");
+    assert_eq!(body["detail"], "Kotoyose is restarting.");
 }
 
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]

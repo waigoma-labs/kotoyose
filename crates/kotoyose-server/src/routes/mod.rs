@@ -18,6 +18,7 @@ pub(crate) mod admin_components;
 pub(crate) mod admin_crud;
 pub(crate) mod admin_library;
 pub(crate) mod admin_mcp;
+pub(crate) mod admin_resume;
 pub(crate) mod admin_skill_limits;
 pub(crate) mod admin_sources;
 pub(crate) mod admin_sources_settings;

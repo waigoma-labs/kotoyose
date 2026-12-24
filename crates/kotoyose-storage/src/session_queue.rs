@@ -740,7 +740,43 @@ impl SessionRepository {
         Ok(true)
     }
 
-    /// キューが残っている全会話を、理由を上書きして保留にする。保留にした会話の数を返す。起動時に使う。
+    /// `reason` で保留になっているときだけ解く。解いたら true。ほかの理由の保留は変えない。
+    pub async fn release_queue_hold(&self, key: &str, reason: &str) -> Result<bool> {
+        reject_nul(key)?;
+        check_reason(reason)?;
+        if let Some(pool) = self.pool.postgres() {
+            let mut tx = pool.begin().await?;
+            lock_queue(&mut tx, key).await?;
+            let released = sqlx::query(
+                "DELETE FROM kotoyose.session_queue_state
+                 WHERE conversation_key=$1 AND held_reason=$2",
+            )
+            .bind(key)
+            .bind(reason)
+            .execute(&mut *tx)
+            .await?
+            .rows_affected()
+                > 0;
+            tx.commit().await?;
+            return Ok(released);
+        }
+        let mut memory = self.memory.lock().map_err(|_| StorageError::Lock)?;
+        let Some(queue) = memory.queue.get_mut(key) else {
+            return Ok(false);
+        };
+        if queue
+            .hold
+            .as_ref()
+            .is_some_and(|hold| hold.reason == reason)
+        {
+            queue.hold = None;
+            return Ok(true);
+        }
+        Ok(false)
+    }
+
+    /// キューが残っていて保留でない全会話を保留にする (すでに保留なら理由を変えない)。保留にした会話の数を返す。
+    /// 起動時に使う。
     pub async fn hold_all_queues(&self, reason: &str) -> Result<u64> {
         check_reason(reason)?;
         if let Some(pool) = self.pool.postgres() {
@@ -748,8 +784,7 @@ impl SessionRepository {
                 "INSERT INTO kotoyose.session_queue_state(conversation_key,held_reason)
                  SELECT DISTINCT conversation_key,$1::text
                  FROM kotoyose.session_queued_messages
-                 ON CONFLICT (conversation_key)
-                 DO UPDATE SET held_reason=EXCLUDED.held_reason, held_at=now()",
+                 ON CONFLICT (conversation_key) DO NOTHING",
             )
             .bind(reason)
             .execute(pool)
@@ -758,7 +793,11 @@ impl SessionRepository {
         }
         let mut memory = self.memory.lock().map_err(|_| StorageError::Lock)?;
         let mut held = 0;
-        for queue in memory.queue.values_mut().filter(|q| !q.items.is_empty()) {
+        for queue in memory
+            .queue
+            .values_mut()
+            .filter(|q| !q.items.is_empty() && q.hold.is_none())
+        {
             queue.hold = Some(QueueHold {
                 reason: reason.to_owned(),
                 held_at: Utc::now(),

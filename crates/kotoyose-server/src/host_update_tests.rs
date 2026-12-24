@@ -305,4 +305,88 @@ mod apply {
         assert!(work.enter().is_err());
         assert_eq!(fs::read(&update.executable).unwrap(), b"new");
     }
+
+    async fn requested(update: &HostUpdate) {
+        tokio::time::timeout(Duration::from_secs(5), update.restart_requested())
+            .await
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn restart_waits_for_work_and_does_not_swap() {
+        let (_temp, update, turns, work) = ready(true);
+        update.state.lock().unwrap().phase = Phase::UpToDate;
+        let attached = work.enter().unwrap();
+        update.start_restart(turns, work.clone(), false).unwrap();
+        let view = update.view(1).await;
+        assert_eq!(view["phase"], "waiting");
+        assert_eq!(view["restart_only"], true);
+        assert!(!*update.restart.borrow());
+        drop(attached);
+        requested(&update).await;
+        assert!(work.enter().is_err());
+        assert_eq!(fs::read(&update.executable).unwrap(), b"old");
+        assert_eq!(update.view(0).await["phase"], "restarting");
+    }
+
+    #[tokio::test]
+    async fn a_waiting_restart_can_be_cancelled_or_turned_into_an_interrupt() {
+        let (_temp, update, turns, work) = ready(true);
+        update.state.lock().unwrap().phase = Phase::Available;
+        let live = live(&turns);
+        update
+            .start_restart(turns.clone(), work.clone(), false)
+            .unwrap();
+        // 再起動を待つ間は、更新の操作を始められない。
+        assert!(
+            update
+                .start_apply(turns.clone(), work.clone(), true)
+                .is_err()
+        );
+        assert!(update.start_download().is_err());
+        assert!(update.cancel_wait(&work));
+        let view = update.view(1).await;
+        assert_eq!(view["phase"], "available");
+        assert_eq!(view["restart_only"], false);
+        assert!(!work.update_waiting());
+
+        update
+            .start_restart(turns.clone(), work.clone(), false)
+            .unwrap();
+        update.start_restart(turns, work.clone(), true).unwrap();
+        requested(&update).await;
+        assert!(!update.cancel_wait(&work));
+        tokio::time::timeout(Duration::from_secs(5), live.wait_end())
+            .await
+            .unwrap();
+        assert!(live.cancelled_for_update());
+    }
+
+    #[tokio::test]
+    async fn restart_is_refused_without_a_supervisor_or_during_an_update() {
+        let (_temp, update, turns, work) = ready(false);
+        assert!(
+            update
+                .start_restart(turns.clone(), work.clone(), true)
+                .is_err()
+        );
+        assert!(work.enter().is_ok());
+
+        let (_temp, update, turns, work) = ready(true);
+        for phase in [Phase::Checking, Phase::Downloading, Phase::Installing] {
+            update.state.lock().unwrap().phase = phase;
+            assert!(
+                update
+                    .start_restart(turns.clone(), work.clone(), true)
+                    .is_err()
+            );
+        }
+        // 適用を待っている間も、別の再起動は始められない。
+        update.state.lock().unwrap().phase = Phase::Ready;
+        let _attached = work.enter().unwrap();
+        update
+            .start_apply(turns.clone(), work.clone(), false)
+            .unwrap();
+        assert!(update.start_restart(turns, work, true).is_err());
+    }
 }

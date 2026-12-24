@@ -505,6 +505,9 @@ pub const MAX_TURN_TIMEOUT_SECONDS: u64 = 86_400;
 /// 連続の自動起床の全体の既定値 (`settings` のキー)。
 pub const AUTO_WAKE_DEFAULT_KEY: &str = "auto_wake_default";
 
+/// Host の再起動で止まった会話を起動後に再開するかの on/off (`settings` のキー)。
+pub const RESUME_AFTER_RESTART_KEY: &str = "resume_after_restart";
+
 /// Child の接続と place の自動作成の on/off (`settings` のキー)。
 pub const CHILD_AUTO_CONNECTIONS_KEY: &str = "child_auto_connections";
 
@@ -616,6 +619,31 @@ impl ConfigV2 {
             .unwrap_or(DEFAULT_AUTO_WAKE)
     }
 
+    /// `settings.resume_after_restart`。省略時は true。
+    pub fn resume_after_restart(&self) -> Result<bool, DomainError> {
+        self.settings
+            .get(RESUME_AFTER_RESTART_KEY)
+            .map(|value| {
+                value.as_bool().ok_or_else(|| {
+                    DomainError::Validation("resume_after_restart must be true or false".into())
+                })
+            })
+            .unwrap_or(Ok(true))
+    }
+
+    /// `settings.resume_after_restart` を書く。`None` は設定を外して既定 (on) に戻す。
+    pub fn set_resume_after_restart(&mut self, enabled: Option<bool>) {
+        match enabled {
+            Some(enabled) => {
+                self.settings
+                    .insert(RESUME_AFTER_RESTART_KEY.into(), enabled.into());
+            }
+            None => {
+                self.settings.remove(RESUME_AFTER_RESTART_KEY);
+            }
+        }
+    }
+
     /// `settings.child_auto_connections`。Child の hello から接続と place を自動で作るか。省略時は true。
     pub fn child_auto_connections(&self) -> Result<bool, DomainError> {
         match self.settings.get(CHILD_AUTO_CONNECTIONS_KEY) {
@@ -710,6 +738,7 @@ impl ConfigV2 {
         config.approval_timeout_seconds()?;
         config.turn_timeout_seconds()?;
         config.auto_wake_default()?;
+        config.resume_after_restart()?;
         config.child_auto_connections()?;
         config.title_generation()?;
         config.approval_judge()?;

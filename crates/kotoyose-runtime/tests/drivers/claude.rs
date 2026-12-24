@@ -1,5 +1,6 @@
 #![cfg(unix)]
 use super::common::*;
+use futures_util::StreamExt;
 use kotoyose_domain::{AuthConfig, McpServer, Surface};
 use kotoyose_runtime::{AgentDriver, ClaudeDriver, TurnEvent};
 use serde_json::json;
@@ -736,7 +737,7 @@ async fn config_dir_keeps_the_session_for_the_next_turn() {
         &collect(driver.run_turn(second).await.unwrap(), None).await,
         Some("sess-1"),
     );
-    assert!(!restarted.load(std::sync::atomic::Ordering::SeqCst));
+    assert!(!restarted.restarted());
 }
 
 #[tokio::test]
@@ -756,7 +757,7 @@ async fn missing_resume_target_restarts_once_without_resume() {
         &collect(driver.run_turn(req).await.unwrap(), None).await,
         Some("sess-1"),
     );
-    assert!(restarted.load(std::sync::atomic::Ordering::SeqCst));
+    assert!(restarted.restarted());
     let launches = std::fs::read_to_string(&log).unwrap();
     let launches: Vec<_> = launches.lines().collect();
     assert_eq!(launches.len(), 2, "{launches:?}");
@@ -787,7 +788,7 @@ async fn other_startup_failures_are_not_restarted() {
             .any(|e| matches!(e, TurnEvent::Error { code, .. } if code == "process_failed")),
         "{events:?}"
     );
-    assert!(!restarted.load(std::sync::atomic::Ordering::SeqCst));
+    assert!(!restarted.restarted());
     assert_eq!(std::fs::read_to_string(&log).unwrap(), "x");
 }
 
@@ -1029,4 +1030,57 @@ note={{'origin':{{'kind':'task-notification'}}}}
         run("lifecycle('started')\ntext('both')\nresult(3,**note)\nimport time;time.sleep(30)")
             .await;
     assert_eq!(answer(&events), "both");
+}
+
+#[tokio::test]
+async fn the_session_id_is_reported_while_the_turn_runs() {
+    let dir = tempfile::tempdir().unwrap();
+    let driver = session_driver(script(
+        dir.path(),
+        "v=read();emit({'type':'control_response','response':{'subtype':'success','request_id':v['request_id'],'response':{}}})
+read()
+emit({'type':'system','subtype':'init','session_id':'sess-mid'})
+emit({'type':'assistant','session_id':'sess-mid','message':{'content':[{'type':'text','text':'working'}]}})
+import time;time.sleep(60)",
+    ));
+    let mut req = session_request();
+    let (sink, mut session) = tokio::sync::watch::channel(None);
+    req.session_restarted.connect(std::sync::Arc::new(sink));
+    let mut stream = driver.run_turn(req).await.unwrap();
+    // 完了の前に知らせる。Host が途中で止まっても再開先が残る。
+    stream.next().await.unwrap();
+    let reported = tokio::time::timeout(
+        std::time::Duration::from_secs(10),
+        session.wait_for(Option::is_some),
+    )
+    .await
+    .unwrap()
+    .unwrap()
+    .clone();
+    assert_eq!(reported.as_deref(), Some("sess-mid"));
+}
+
+#[tokio::test]
+async fn a_required_resume_fails_instead_of_starting_over() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = tempfile::tempdir().unwrap();
+    let log = dir.path().join("launches.log");
+    let driver = session_driver(script(
+        dir.path(),
+        &format!("os.environ['LAUNCH_LOG']={:?}\n{SESSION_CLI}", log),
+    ));
+    let mut req = session_request();
+    req.claude_config_dir = Some(config.path().to_owned());
+    req.resume_session_id = Some("gone".into());
+    req.session_restarted.require_resume();
+    let failed = match driver.run_turn(req).await {
+        Ok(stream) => collect(stream, None)
+            .await
+            .iter()
+            .any(|event| matches!(event, TurnEvent::Error { .. })),
+        Err(_) => true,
+    };
+    assert!(failed);
+    let launches = std::fs::read_to_string(&log).unwrap();
+    assert_eq!(launches.lines().count(), 1, "{launches}");
 }

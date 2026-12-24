@@ -15,7 +15,15 @@ const actions = {
   apply: () => api.hostUpdateApply(false),
   interrupt: () => api.hostUpdateApply(true),
   cancel: () => api.hostUpdateCancel(),
+  restart: () => api.hostRestart(false),
+  restartInterrupt: () => api.hostRestart(true),
 };
+const updateStarts = new Set(["apply", "interrupt"]);
+const restartStarts = new Set(["restart", "restartInterrupt"]);
+
+function differs(before, after) {
+  return Boolean(before && after && before !== after);
+}
 
 export function renderUpdates(main, { title = "Updates", refreshHost } = {}) {
   const body = el("div", {}, card({ body: loadingState() }));
@@ -44,23 +52,24 @@ export function renderUpdates(main, { title = "Updates", refreshHost } = {}) {
     if (active) location.reload();
   }
 
-  function reconnect(previousVersion) {
+  function reconnect(previous) {
     healthController = new AbortController();
     let failed = false;
     async function probe() {
       let ok = false;
-      let version;
+      let health;
       try {
         const response = await fetch("/health", {
           cache: "no-store", credentials: "omit", signal: healthController.signal,
         });
         ok = response.ok;
-        if (ok) version = (await response.json?.())?.version;
+        if (ok) health = await response.json?.();
       } catch {
         // A disconnected host counts as a failed health probe.
       }
       if (!active || healthController.signal.aborted) return;
-      if (ok && (failed || (version && previousVersion && version !== previousVersion))) {
+      // A quick restart can fall between two probes, so a new process id counts too.
+      if (ok && (failed || differs(previous?.version, health?.version) || differs(previous?.instance, health?.instance))) {
         reload();
         return;
       }
@@ -83,13 +92,13 @@ export function renderUpdates(main, { title = "Updates", refreshHost } = {}) {
         redirectOnUnauthorized: !restartPending,
       });
       if (!active || controller.signal.aborted) return;
-      const previousVersion = previous?.running?.version;
-      const nextVersion = next.running?.version;
-      const versionChanged = previousVersion && nextVersion && previousVersion !== nextVersion;
+      const versionChanged = differs(previous?.running?.version, next.running?.version);
+      const restarted = differs(previous?.running?.instance, next.running?.instance);
       // Cancellation, swap failure, and an unsupervised install can resolve without a restart.
       const resolvedLocally = next.phase === "ready"
-        || next.phase === "failed" || (next.phase === "installed" && next.supervised === false);
-      if (versionChanged || (restartPending && !restartPhases.has(next.phase) && !resolvedLocally)) {
+        || next.phase === "failed" || (next.phase === "installed" && next.supervised === false)
+        || (previous?.restart_only && !restarted);
+      if (versionChanged || (restartPending && (restarted || (!restartPhases.has(next.phase) && !resolvedLocally)))) {
         reload();
         return;
       }
@@ -107,7 +116,7 @@ export function renderUpdates(main, { title = "Updates", refreshHost } = {}) {
     }
     if (view?.phase === "restarting" && view.supervised !== false) {
       draw();
-      reconnect(previous?.running?.version ?? view.running?.version);
+      reconnect(previous?.running ?? view.running);
       return;
     }
     if (action || (previous && previous.phase !== view?.phase)) void refreshHost?.();
@@ -129,7 +138,8 @@ export function renderUpdates(main, { title = "Updates", refreshHost } = {}) {
     try {
       await actions[action]();
       // The server can exit before the first follow-up snapshot.
-      if (action === "apply" || action === "interrupt") view = { ...view, phase: "waiting" };
+      if (updateStarts.has(action)) view = { ...view, phase: "waiting" };
+      if (restartStarts.has(action)) view = { ...view, phase: "waiting", restart_only: true };
     } catch (error) {
       actionError = error.message;
     } finally {

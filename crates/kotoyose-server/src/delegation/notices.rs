@@ -744,6 +744,16 @@ impl Delegation {
             }
         }
         // 溜めた追加メッセージが先。まとめて送れば、子の完了通知もその送信に前置されるので起床は要らない。
+        // 再開した turn が最後まで進んだので、再起動で止めたキューを流せる。ほかの理由の保留は残す。
+        if completed
+            && turn.meta.turn_origin == Some(crate::routes::chat_turn::Resumption::ORIGIN)
+            && let Err(error) = state
+                .sessions
+                .release_queue_hold(key, crate::queue::reason::HOST_RESTART)
+                .await
+        {
+            tracing::error!(conversation = %key, %error, "releasing the queue hold failed");
+        }
         let outcome = crate::queue::outcome_of(status, &turn);
         if crate::queue::settled(state, key, queue_guard, outcome).await {
             return;

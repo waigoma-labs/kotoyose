@@ -36,6 +36,24 @@ pub enum TurnOrigin {
     },
     /// 元の会話の脇の質問 (サイドチャット)。道具を持たず、元の会話に何も書かない。
     Side(Arc<SideTurn>),
+    /// Host の再起動で止まった親の turn の続き。通常の管理者の送信と違い、利用者の設定を書き換えない。
+    Resume(Resumption),
+}
+
+/// `TurnOrigin::Resume` が運ぶ値。
+#[derive(Debug, Clone)]
+pub struct Resumption {
+    /// 止まった turn の interaction ID。
+    pub interrupted: i64,
+    /// 続ける CLI のセッション。開けなければ新しい会話にせず、失敗にする。
+    pub session: String,
+    /// 止まった turn が実際に使った alias。組み合わせでも別の候補へは移らない。
+    pub candidate: String,
+    pub wake_chain: u32,
+}
+
+impl Resumption {
+    pub(crate) const ORIGIN: &str = "resume";
 }
 
 /// 子 turn を委譲した親の情報。子の interactions.metadata に残る。
@@ -84,7 +102,11 @@ impl TurnOrigin {
 
     pub(crate) fn delegated_from(&self) -> Option<&DelegatedFrom> {
         match self {
-            Self::Direct | Self::Wake { .. } | Self::Queued { .. } | Self::Side(_) => None,
+            Self::Direct
+            | Self::Wake { .. }
+            | Self::Queued { .. }
+            | Self::Side(_)
+            | Self::Resume(_) => None,
             Self::Delegated(from) | Self::DelegatedWorktree { from, .. } => Some(from),
         }
     }
@@ -95,6 +117,17 @@ impl TurnOrigin {
 
         if let Self::Wake { chain } = self {
             return Some(json!({ (meta::TURN_ORIGIN): "wake", (meta::WAKE_CHAIN): chain }));
+        }
+        if let Self::Resume(resumption) = self {
+            let mut metadata = json!({
+                (meta::TURN_ORIGIN): Resumption::ORIGIN,
+                (meta::RESUMED_FROM): resumption.interrupted,
+                (meta::RESUME_SESSION): resumption.session,
+            });
+            if resumption.wake_chain > 0 {
+                metadata[meta::WAKE_CHAIN] = json!(resumption.wake_chain);
+            }
+            return Some(metadata);
         }
         if let Self::Queued { count, .. } = self {
             return Some(json!({ (meta::QUEUED): count }));

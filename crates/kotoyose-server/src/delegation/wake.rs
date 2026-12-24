@@ -180,7 +180,12 @@ impl Delegation {
         owner: &str,
         key: &str,
     ) -> Option<tokio::task::JoinHandle<()>> {
-        if owner != ADMIN_OWNER || state.work.is_draining() || !self.should_wake(owner, key) {
+        // 再開を待つ会話の通知は、再開の turn が載せる。
+        if owner != ADMIN_OWNER
+            || state.work.is_draining()
+            || self.resume_pending(key)
+            || !self.should_wake(owner, key)
+        {
             return None;
         }
         let (delegation, state, owner, key) = (
@@ -209,7 +214,7 @@ impl Delegation {
         key: &str,
         lease: ConversationLease,
     ) {
-        if state.work.is_draining() || !self.should_wake(owner, key) {
+        if state.work.is_draining() || self.resume_pending(key) || !self.should_wake(owner, key) {
             tracing::info!(
                 conversation = %key,
                 draining = state.work.is_draining(),
@@ -344,13 +349,14 @@ impl Delegation {
     }
 }
 
-/// 保存した起床ターンだけが直前の連続回数を引き継ぐ。
+/// 保存した起床ターン (と、それを再開したターン) だけが直前の連続回数を引き継ぐ。
 pub(super) fn settings_from_record(
     row: &kotoyose_storage::InteractionRecord,
 ) -> Result<(TurnSettings, u32), String> {
     let settings = serde_json::from_value(row.metadata[meta::TURN_SETTINGS].clone())
         .map_err(|error| format!("Invalid parent turn settings: {error}"))?;
-    let chain = if row.metadata[meta::TURN_ORIGIN] == "wake" {
+    let origin = &row.metadata[meta::TURN_ORIGIN];
+    let chain = if origin == "wake" || origin == "resume" {
         row.metadata[meta::WAKE_CHAIN].as_u64().unwrap_or(0)
     } else {
         0
