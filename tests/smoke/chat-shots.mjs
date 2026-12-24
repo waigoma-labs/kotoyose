@@ -95,13 +95,31 @@ const served = values["mine-first"]
   : sessions;
 Object.assign(manual, { title: "読書メモを JSON で管理する", model: "daily-chat", turn_count: turns.length });
 
+// The models the side chat can be asked with; the last one is refused by the data policy.
+const sideOption = (provider, id, label, extra = {}) => ({
+  model: `${provider}/${id}`, provider, label, efforts: ["low", "medium", "high"], default_effort: "medium",
+  older: false, disabled: null, ...extra,
+});
+const sideModels = {
+  current: { model: "claude/sonnet", effort: "medium" },
+  main: { model: "claude/sonnet", effort: "medium" },
+  options: [
+    sideOption("claude", "sonnet", "Sonnet"), sideOption("claude", "opus", "Opus"),
+    sideOption("claude", "haiku", "Haiku", { efforts: [], default_effort: null }),
+    sideOption("claude", "sonnet-4-5", "Sonnet 4.5", { older: true }),
+    sideOption("openai", "gpt-5", "GPT-5"),
+    sideOption("openai", "gpt-5-mini", "GPT-5 mini", {
+      disabled: "Needs your consent to share this conversation, which side chat doesn't ask for.",
+    }),
+  ],
+};
 // The side chat of the open conversation; --side swaps in one state per shot.
 const sideTurn = (id, question, response, extra = {}) => ({
   interaction_id: 100 + id, request_id: `side-req-${id}`, question, response, status: "completed", error: null, ...extra,
 });
 const sideView = (extra = {}) => ({
   conversation_key: manual.conversation_key, supported: true, reason: null, side_conversation_key: null, turn_id: null,
-  turns: [], ...extra,
+  turns: [], model: sideModels, ...extra,
 });
 const sideAnswers = [
   sideTurn(1, "ここまでで決まった項目を一覧にしてください。", [
@@ -128,10 +146,10 @@ const sideStates = {
     ],
   }),
   unavailable: sideView({
-    supported: false, reason: { code: "side_unsupported_child", message: "side chat is not available on a Child" },
+    model: null, supported: false, reason: { code: "side_unsupported_child", message: "side chat is not available on a Child" },
   }),
   "unavailable-with-turns": sideView({
-    supported: false, reason: { code: "side_consent_required", message: "consent" }, side_conversation_key: "side-1",
+    model: null, supported: false, reason: { code: "side_consent_required", message: "consent" }, side_conversation_key: "side-1",
     turns: sideAnswers.slice(0, 1),
   }),
 };
@@ -248,8 +266,8 @@ try {
       }
     }
   }
-  const shoot = async (file, viewport, hash, act) => {
-    const page = await browser.newPage({ viewport, deviceScaleFactor: Number(values.dpr ?? 1) });
+  const shoot = async (file, viewport, hash, act, device = {}) => {
+    const page = await browser.newPage({ viewport, deviceScaleFactor: Number(values.dpr ?? 1), ...device });
     try {
       await page.route("**/*", intercept);
       if (values.rules) await page.addInitScript((rules) => localStorage.setItem("kotoyose.chat.historyRules", rules), values.rules);
@@ -399,6 +417,14 @@ try {
       { object: "kotoyose.event", kind: "thinking_delta", text: "日付の形式と null の扱いを確認する。" },
       { choices: [{ delta: { content: "`finished` が `null` の本を先に分けてから、残りを日付の文字列で並べます。`YYYY-MM-DD` はそのまま比較できます" } }] },
     ].map((data, id) => `id: ${id}\ndata: ${JSON.stringify(data)}\n\n`).join("");
+    // A phone is shot as a touch screen, so the coarse-pointer sizes apply.
+    const deviceOf = (width) => (width <= 640 ? { hasTouch: true, isMobile: true } : {});
+    const openSideChat = async (page) => {
+      await page.getByRole("button", { name: /^Side panel/ }).click();
+      await page.locator(".chat-side-pane:not([hidden])").waitFor();
+      await page.locator('.chat-side-row[data-panel="side"]').click();
+      await page.locator(".chat-sidechat").waitFor();
+    };
     for (const [width, height, suffix] of [[360, 780, ""], [360, 420, "-keyboard"], [1280, 860, ""]]) {
       for (const state of Object.keys(sideStates)) {
         sideState = state;
@@ -410,10 +436,7 @@ try {
             if (attaches === 1) return route.fulfill({ contentType: "text/event-stream", body: frames });
             return undefined;
           });
-          await page.getByRole("button", { name: /^Side panel/ }).click();
-          await page.locator(".chat-side-pane:not([hidden])").waitFor();
-          await page.locator('.chat-side-row[data-panel="side"]').click();
-          await page.locator(".chat-sidechat").waitFor();
+          await openSideChat(page);
           if (state === "running") await page.getByRole("button", { name: "Stop", exact: true }).waitFor();
           if (state === "empty") {
             await page.getByRole("textbox", { name: "Side question" }).fill("この形式で足りないものはありますか？");
@@ -430,8 +453,35 @@ try {
             return found;
           });
           for (const problem of problems) console.error("WARN", problem, `${width}x${height} ${state}`);
-        });
+          if (width <= 640) {
+            const small = await page.evaluate(() => [...document.querySelectorAll(".chat-sidechat button")]
+              .map((node) => [node.getAttribute("aria-label") || node.textContent, node.getBoundingClientRect()])
+              .filter(([, box]) => box.width > 0 && (box.width < 43.5 || box.height < 43.5))
+              .map(([name, box]) => `${name} ${Math.round(box.width)}x${Math.round(box.height)}`));
+            if (small.length) console.error("WARN small-target", `${width}x${height} ${state}`, small.join(", "));
+          }
+        }, deviceOf(width));
       }
+      // The model menu open, the hint after picking another model, and an answer copied into the composer.
+      sideState = "replies";
+      const openMenu = async (page) => {
+        await openSideChat(page);
+        await page.getByRole("button", { name: /^Side chat model/ }).click();
+        await page.locator(".chat-selection-popup--side-model").waitFor();
+        await page.waitForTimeout(300);
+        const box = await page.locator(".chat-selection-popup--side-model").boundingBox();
+        if (box.x < -0.5 || box.y < -0.5 || box.x + box.width > width + 0.5 || box.y + box.height > height + 0.5) {
+          console.error("WARN menu-offscreen", `${width}x${height}`, JSON.stringify(box));
+        }
+      };
+      await shoot(`${width}-side-menu${suffix}.png`, { width, height }, `#/chat/${key}`, openMenu, deviceOf(width));
+      await shoot(`${width}-side-switched${suffix}.png`, { width, height }, `#/chat/${key}`, async (page) => {
+        await openMenu(page);
+        await page.getByRole("radio", { name: /^Opus/ }).or(page.getByRole("menuitemradio", { name: /^Opus/ })).first().click();
+        await page.locator(".chat-sidechat-switch:not([hidden])").waitFor();
+        await page.getByRole("button", { name: "Add to message" }).first().click();
+        await page.waitForTimeout(200);
+      }, deviceOf(width));
     }
   }
   // Opens the sidebar first on a phone, where the history column is a drawer.

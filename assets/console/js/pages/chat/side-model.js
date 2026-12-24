@@ -19,6 +19,39 @@ const REASONS = Object.freeze({
   side_of_side: "A side chat can't have a side chat of its own.",
 });
 
+/*
+ * The model of a side chat. `model` is what the Host says: `{ current, main, options }`, where `current` and `main`
+ * (the main conversation's) are `{ model, effort }` and an option is `{ model, provider, label, efforts,
+ * default_effort, older, disabled }`. `choice` is what the owner picked and no question has used yet (null: none).
+ */
+
+export function sameSelection(a, b) {
+  return (a?.model ?? null) === (b?.model ?? null) && (a?.effort ?? null) === (b?.effort ?? null);
+}
+
+/** What the next question runs with. */
+export const sideSelection = (model, choice) => choice ?? model?.current ?? null;
+
+const offered = (model, ref) => model?.options?.find((option) => option.model === ref && !option.disabled);
+
+/**
+ * The choice after picking the model `ref` (and `effort`, when given). Without one, a model the side chat or the main
+ * conversation runs keeps their effort; another takes its own default. Null when it is what the side chat runs.
+ */
+export function pickSideModel(model, choice, ref, effort) {
+  const option = offered(model, ref);
+  if (!option) return choice;
+  const known = [sideSelection(model, choice), model.current, model.main].find((selection) => selection?.model === ref);
+  const picked = { model: ref, effort: effort !== undefined ? effort : known ? known.effort : option.default_effort ?? null };
+  return sameSelection(picked, model.current) ? null : picked;
+}
+
+/** A choice the Host now runs, or no longer offers, is dropped. */
+export function settleSideChoice(model, choice) {
+  if (!choice || !model) return choice;
+  return sameSelection(choice, model.current) || !offered(model, choice.model) ? null : choice;
+}
+
 export function sideReasonText(reason) {
   return REASONS[reason?.code] ?? (reason?.message || "Side chat isn't available for this conversation.");
 }

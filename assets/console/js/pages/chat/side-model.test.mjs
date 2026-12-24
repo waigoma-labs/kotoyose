@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { SIDE_TEXT_MAX_BYTES, isTooLong, mergeTurns, sideReasonText, turnFromServer } from "./side-model.js";
+import {
+  SIDE_TEXT_MAX_BYTES, isTooLong, mergeTurns, pickSideModel, settleSideChoice, sideReasonText, turnFromServer,
+} from "./side-model.js";
 
 const served = (request_id, extra = {}) => ({
   interaction_id: 1, request_id, question: `q ${request_id}`, response: "a", status: "completed", error: null, ...extra,
@@ -42,4 +44,29 @@ test("merging keeps the finished turn this tab streamed and otherwise takes the 
     ["a", "completed", "a"], ["b", "completed", "done"], ["c", "completed", "a"],
   ]);
   assert.deepEqual(mergeTurns([streamed], []), [], "a side chat deleted elsewhere is gone here");
+});
+
+const sel = (model, effort = null) => ({ model, effort });
+const option = (model, extra = {}) => ({ model, default_effort: null, disabled: null, ...extra });
+const models = {
+  current: sel("claude/other", "low"), main: sel("claude/main", "high"),
+  options: [option("claude/main", { default_effort: "medium" }), option("claude/other"),
+    option("claude/third", { default_effort: "medium" }), option("claude/no", { disabled: "why" })],
+};
+
+test("a picked model keeps the effort it runs with, else takes its own; the running one is no choice", () => {
+  assert.deepEqual(pickSideModel(models, null, "claude/main"), sel("claude/main", "high"));
+  assert.deepEqual(pickSideModel(models, null, "claude/third"), sel("claude/third", "medium"));
+  assert.deepEqual(pickSideModel(models, null, "claude/third", null), sel("claude/third"));
+  assert.equal(pickSideModel(models, sel("claude/third"), "claude/other"), null);
+  assert.deepEqual(pickSideModel(models, null, "claude/other", "high"), sel("claude/other", "high"));
+  assert.deepEqual(pickSideModel(models, sel("claude/third"), "claude/no"), sel("claude/third"), "a disabled row");
+});
+
+test("a choice that now runs, or is not offered, is dropped", () => {
+  assert.equal(settleSideChoice(models, sel("claude/other", "low")), null);
+  assert.equal(settleSideChoice(models, sel("claude/no")), null);
+  assert.equal(settleSideChoice(models, sel("claude/gone")), null);
+  assert.deepEqual(settleSideChoice(models, sel("claude/main")), sel("claude/main"));
+  assert.deepEqual(settleSideChoice(null, sel("claude/main")), sel("claude/main"), "nothing known yet");
 });

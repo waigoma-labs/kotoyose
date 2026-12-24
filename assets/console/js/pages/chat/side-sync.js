@@ -4,13 +4,15 @@
 
 import { api as consoleApi } from "../../core/api.js";
 import { keepsUnsaved } from "../../core/unsaved.js";
-import { isTooLong, mergeTurns } from "./side-model.js";
+import { isTooLong, mergeTurns, sameSelection, settleSideChoice } from "./side-model.js";
 import { applyResponseHeaders, applyTurnFrame, createTurnRecord } from "./turn-reducer.js";
 import { TURN_STATUS } from "./turn-status.js";
 import { turnStore } from "./turn-store.js";
 import { RECONNECT_DELAYS_MS, runTurnStream } from "./turn-transport.js";
 
 const DRAFT_PREFIX = "kotoyose.chat.sideDraft.";
+// The model picked and not yet used by a question, per conversation. A reload keeps it.
+const CHOICE_PREFIX = "kotoyose.chat.sideModel.";
 const STOP_ORIGIN = Object.freeze({ source: "side_chat" });
 // The answer did not come from the Host, so whether it has the question is unknown.
 const UNANSWERED = new Set([0, 502, 503, 504]);
@@ -55,8 +57,9 @@ function defaultStorage() {
 /**
  * `getKey`: the open conversation's key (null: a new chat). `getUnsavedKey`: the key of a conversation this page has just
  * made, which the Host does not have until its first turn starts. `onState` gets
- * `{ key, phase, supported, reason, sideKey, turns, running, stopping, resetting, draft, draftVersion, sendError, loadError }`
- * where `phase` is "none" (new chat), "unsaved", "loading" or "ready". `draftVersion` moves when the box must take `draft`.
+ * `{ key, phase, supported, reason, sideKey, turns, running, stopping, resetting, draft, draftVersion, sendError,
+ * loadError, model, choice }` where `phase` is "none" (new chat), "unsaved", "loading" or "ready". `draftVersion` moves
+ * when the box must take `draft`; `model` and `choice` are as side-model.js describes them.
  */
 export function createSideSync({
   api = consoleApi, store = turnStore, getKey, getUnsavedKey = () => null, onState, isAlive = () => true,
@@ -79,7 +82,7 @@ export function createSideSync({
   let draftVersion = 0;
   const state = {
     phase: "none", supported: false, reason: null, sideKey: null, turns: [], draft: "", stopping: false,
-    resetting: false, sendError: null, loadError: null,
+    resetting: false, sendError: null, loadError: null, model: null, choice: null,
   };
 
   function emit() {
@@ -116,6 +119,26 @@ export function createSideSync({
     }
   }
 
+  function readChoice() {
+    try {
+      const stored = JSON.parse((key && storage?.getItem(CHOICE_PREFIX + key)) || "null");
+      return typeof stored?.model === "string" ? stored : null;
+    } catch {
+      return null;
+    }
+  }
+
+  function setChoice(choice, target = key) {
+    if (target === key) state.choice = choice;
+    if (!target) return;
+    try {
+      if (choice) storage?.setItem(CHOICE_PREFIX + target, JSON.stringify(choice));
+      else storage?.removeItem(CHOICE_PREFIX + target);
+    } catch {
+      // Quota or private mode: the choice holds while the page does.
+    }
+  }
+
   /** Puts `text` into the box, over what the panel shows. */
   function replaceDraft(text) {
     setDraft(text);
@@ -129,8 +152,9 @@ export function createSideSync({
     state.stopping = false;
   }
 
-  const unsentTurn = ({ requestId, question }) => ({
-    id: requestId, requestId, question, response: "", status: "unsent", error: null, record: null,
+  // `selection` is the model sent with the question (null: whatever the side chat runs); a resend sends the same.
+  const unsentTurn = ({ requestId, question, selection = null }) => ({
+    id: requestId, requestId, question, selection, response: "", status: "unsent", error: null, record: null,
   });
 
   function forget(target, requestId) {
@@ -142,8 +166,9 @@ export function createSideSync({
   function apply(payload) {
     Object.assign(state, {
       phase: "ready", loadError: null, supported: Boolean(payload?.supported), reason: payload?.reason ?? null,
-      sideKey: payload?.side_conversation_key ?? null,
+      sideKey: payload?.side_conversation_key ?? null, model: payload?.model ?? null,
     });
+    setChoice(settleSideChoice(state.model, state.choice));
     if (stream) return emit();
     const local = state.turns;
     state.turns = mergeTurns(local, payload?.turns ?? []);
@@ -247,7 +272,9 @@ export function createSideSync({
   }
 
   async function post(target, entry, signal) {
-    const body = { text: entry.question, request_id: entry.requestId };
+    const body = {
+      text: entry.question, request_id: entry.requestId, ...(entry.selection && { selection: entry.selection }),
+    };
     for (let attempt = 0; ; attempt += 1) {
       try {
         return await api.askSideChat(target, body, { signal });
@@ -282,6 +309,11 @@ export function createSideSync({
       onHeaders: (response) => {
         if (sending) forget(target, entry.requestId);
         if (stream !== live) return;
+        // Accepted: the side chat now runs what was sent. A model picked meanwhile is for the next question.
+        if (sending && entry.selection) {
+          if (state.model) state.model = { ...state.model, current: entry.selection };
+          if (sameSelection(state.choice, entry.selection)) setChoice(null);
+        }
         applyResponseHeaders(reducer, response);
         state.sideKey = response.headers?.get?.("x-conversation-key") ?? state.sideKey;
         if (live.stopRequested) void cancel(live);
@@ -315,7 +347,8 @@ export function createSideSync({
   function ask(entry) {
     state.sendError = null;
     forget(key, entry.requestId);
-    pending.set(key, [...(pending.get(key) ?? []), { requestId: entry.requestId, question: entry.question }]);
+    const { requestId, question, selection } = entry;
+    pending.set(key, [...(pending.get(key) ?? []), { requestId, question, selection }]);
     follow(entry);
   }
 
@@ -351,9 +384,10 @@ export function createSideSync({
       gaveUp.clear();
       Object.assign(state, {
         phase: !key ? "none" : saved ? "loading" : "unsaved", supported: false, reason: null, sideKey: null, turns: [],
-        resetting: false, sendError: null, loadError: null,
+        resetting: false, sendError: null, loadError: null, model: null,
       });
       state.draft = readDraft();
+      state.choice = readChoice();
       draftVersion += 1;
       if (key) unsubscribe = store.subscribe(key, watchParent);
       emit();
@@ -373,6 +407,12 @@ export function createSideSync({
       return refresh();
     },
     setDraft,
+    /** The model for the next question and after (null: keep what the side chat runs). A running answer keeps its own. */
+    choose(choice) {
+      setChoice(choice);
+      state.sendError = null;
+      emit();
+    },
     /** Sends a question; false when it was not taken (nothing to say, not available, one is running, too long). */
     async send(text) {
       const question = String(text).trim();
@@ -383,7 +423,7 @@ export function createSideSync({
         return false;
       }
       replaceDraft("");
-      const entry = unsentTurn({ requestId: newRequestId(), question });
+      const entry = unsentTurn({ requestId: newRequestId(), question, selection: state.choice });
       state.turns = [...state.turns, entry];
       ask(entry);
       return true;
@@ -396,7 +436,7 @@ export function createSideSync({
         ask(found);
         return;
       }
-      const entry = unsentTurn({ requestId: newRequestId(), question: found.question });
+      const entry = unsentTurn({ requestId: newRequestId(), question: found.question, selection: state.choice });
       state.turns = [...state.turns, entry];
       ask(entry);
     },
@@ -421,9 +461,12 @@ export function createSideSync({
       try {
         await api.deleteSideChat(target);
         pending.delete(target);
+        // A new side chat starts from the main conversation's model again.
+        setChoice(null, target);
         if (asked !== epoch) return;
         state.turns = [];
         state.sideKey = null;
+        state.model = null;
       } catch (error) {
         if (asked !== epoch) return;
         state.sendError = `Could not start a new side chat: ${error.message}`;

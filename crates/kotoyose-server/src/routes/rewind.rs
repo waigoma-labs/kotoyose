@@ -101,6 +101,16 @@ fn plan(
         || (connection.driver == Driver::Openai
             && source.metadata["rewind_target"]["driver"].is_null()
             && source.provider.as_deref() == Some("openai"));
+    // サイドチャットでモデルを選んだ場合は、元の行が同じ接続で動いたなら、モデルが違っても分岐する。
+    let same_model = match execution.origin.side() {
+        Some(side) if side.switched() => {
+            source.metadata["run_target"]["connection"]
+                .as_str()
+                .or_else(|| source.metadata["run_connection"]["connection"].as_str())
+                == Some(alias.connection.as_str())
+        }
+        _ => same_model,
+    };
     let compatible =
         same_model && same_driver && source.metadata["rewind_target"]["cwd"].as_str() == cwd;
     let single_runtime = rows

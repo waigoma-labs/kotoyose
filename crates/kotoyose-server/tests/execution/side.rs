@@ -24,6 +24,8 @@ use std::{
 use tokio::sync::watch;
 use tower::ServiceExt;
 
+mod model;
+
 const MARKERS: i64 = 20;
 
 /// 依頼を記録する driver。最後の user の本文に `hold` があれば、道具を使った途中の状態で `release` まで待つ。

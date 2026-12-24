@@ -465,23 +465,43 @@ pub(super) async fn prepare_candidate(
         Vec::new()
     };
     use super::rewind::Input;
+    let side_input = match side {
+        Some(side) => {
+            super::chat_side::input(
+                execution,
+                side,
+                name,
+                conversation,
+                cwd.as_deref(),
+                existing,
+                strategy,
+            )
+            .await?
+        }
+        None => None,
+    };
     let super::rewind::Prepared {
         block: handoff,
         input,
-    } = super::rewind::prepare(
-        execution,
-        name,
-        conversation,
-        cwd.as_deref(),
-        // 分岐するサイドチャットの質問は、返答が 1 件も無い間は最初の質問と同じに扱う (失敗した行は数えない)。
-        if side.is_some() && body.rewind.is_some() {
-            &[]
-        } else {
-            existing
-        },
-        strategy,
-    )
-    .await?;
+    } = match side_input {
+        Some(prepared) => prepared,
+        None => {
+            super::rewind::prepare(
+                execution,
+                name,
+                conversation,
+                cwd.as_deref(),
+                // 分岐するサイドチャットの質問は、返答が 1 件も無い間は最初の質問と同じに扱う (失敗した行は数えない)。
+                if side.is_some() && body.rewind.is_some() {
+                    &[]
+                } else {
+                    existing
+                },
+                strategy,
+            )
+            .await?
+        }
+    };
     let (fork_from, resume, inherited, rewind_history) = match input {
         Input::None => (None, None, Vec::new(), RewindHistory::None),
         Input::Fork(fork) => (Some(fork), None, Vec::new(), RewindHistory::None),
@@ -648,7 +668,8 @@ pub(super) async fn prepare_candidate(
         turn_reference: Default::default(),
         resume_session_id: if store_full || fork_from.is_some() {
             None
-        } else if resume.is_some() {
+        } else if resume.is_some() || side.is_some() {
+            // サイドチャットの再開先は、接続を確かめて決めたものだけ。
             resume
         } else {
             state

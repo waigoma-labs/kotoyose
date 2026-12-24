@@ -40,6 +40,10 @@ const SHAPES = {
   copy: [["rect", { x: 8.5, y: 8.5, width: 12, height: 12, rx: 2 }], ["path", { d: "M15.5 8.5V5.5a2 2 0 0 0-2-2h-8a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h3" }]],
   check: [["path", { d: "M5 12.5l4.5 4.5L19 7.5" }]],
   download: [["path", { d: "M12 4v11M7.5 11l4.5 4.5 4.5-4.5M5 19.5h14" }]],
+  // Back into the message box, which is down and to the left of what is being copied.
+  insert: [["path", { d: "M19.5 5v5.5a3 3 0 0 1-3 3H5M9.5 9L5 13.5 9.5 18" }]],
+  retry: [["path", { d: "M19.5 12a7.5 7.5 0 1 1-2.2-5.3M18 3v4h-4" }]],
+  sync: [["path", { d: "M5 10a7.5 7.5 0 0 1 13-3.2L20 9M20 4.5V9h-4.5M19 14a7.5 7.5 0 0 1-13 3.2L4 15M4 19.5V15h4.5" }]],
 };
 
 export const ICON_NAMES = Object.freeze(Object.keys(SHAPES));
