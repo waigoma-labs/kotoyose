@@ -1157,6 +1157,7 @@ details.chat-tool-row > .chat-tool-summary:hover {
 }
 .chat-selection-row > .chat-selection-slot:has(> [data-selection="approval"]) { margin-inline-start: auto; }
 .chat-selection-slot { display: flex; flex: 0 1 auto; min-width: 0; }
+.chat-selection-slot[hidden] { display: none; }
 .chat-selection-top > .chat-selection-slot,
 .chat-selection-top > .chat-alias-tag { flex: none; }
 
@@ -1188,32 +1189,10 @@ details.chat-tool-row > .chat-tool-summary:hover {
 .chat-chip-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .chat-selection-chip[data-selection="folder"] { max-width: min(100%, 320px); }
 .chat-selection-chip[data-selection="model"] { max-width: min(47vw, 240px); }
+.chat-selection-chip[data-selection="worktree"] { max-width: 200px; }
 /* While an alias holds, the parts it fixes step back. */
 .chat-selection-chip.is-from-alias:not([aria-expanded="true"]) { color: var(--fx-3); }
 .chat-selection-chip.chat-approval-full { color: var(--warning, #d29922); }
-
-/* The git worktree of the folder beside it: a label, not a control. */
-.chat-worktree-tag {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  box-sizing: border-box;
-  height: 28px;
-  max-width: 200px;
-  padding: 2px 6px;
-  border: 0;
-  border-radius: 6px;
-  background: transparent;
-  color: var(--fx-2);
-  font-family: var(--font-ui);
-  font-size: 13px;
-  line-height: 24px;
-  white-space: nowrap;
-  overflow: hidden;
-}
-.chat-worktree-tag > svg { flex: none; opacity: .75; }
-.chat-worktree-tag > span { overflow: hidden; text-overflow: ellipsis; }
-.chat-worktree-tag[hidden] { display: none; }
 
 /* The alias in use reads like the other controls, in full text colour, with × to clear it. */
 .chat-alias-tag {
@@ -1276,7 +1255,8 @@ details.chat-tool-row > .chat-tool-summary:hover {
   box-sizing: border-box;
   min-width: min(180px, var(--chat-popup-width, 78vw));
   max-width: min(320px, var(--chat-popup-width, 78vw));
-  max-height: min(380px, 50vh);
+  --chat-popup-max: min(380px, 50vh);
+  max-height: var(--chat-popup-max);
   display: flex;
   flex-direction: column;
   border: 1px solid var(--hairline);
@@ -1288,7 +1268,10 @@ details.chat-tool-row > .chat-tool-summary:hover {
 }
 /* The model popup is narrow: its side panel (Effort / Connection) opens on its right. */
 .chat-selection-popup--model { width: min(248px, var(--chat-popup-width, 90vw)); }
-.chat-selection-popup--folder { width: min(280px, var(--chat-popup-width, 90vw)); }
+.chat-selection-popup--folder,
+.chat-selection-popup--worktree { width: min(280px, var(--chat-popup-width, 90vw)); }
+/* Recent folders and every machine: room for both. */
+.chat-selection-popup--folder { --chat-popup-max: min(520px, 70vh); }
 .chat-selection-main { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; }
 .chat-selection-popup[data-drilled] > .chat-selection-main { display: none; }
 
@@ -1330,10 +1313,13 @@ details.chat-tool-row > .chat-tool-summary:hover {
 .chat-menu-group:first-child > .chat-selection-group { padding-top: 4px; }
 .chat-menu-items { padding-inline-start: 0; }
 .chat-selection-popup [hidden] { display: none !important; }
-/* The folder popup's machines: a footer under the recent folders that scroll. */
-.chat-folder-machines { flex: none; }
+/* The folder popup's machines, under the recent folders. When both do not fit, each gives way by its size and scrolls,
+   so many machines cannot squeeze the recent folders out. At most the heading and five rows show, like the recent folders. */
+.chat-folder-machines { --row: 30px; flex: 0 1 auto; min-height: 0; max-height: calc(30px + 5 * var(--row)); overflow-y: auto; overscroll-behavior: contain; }
 .chat-folder-machines:empty { display: none; }
 .chat-selection-main > .chat-menu-list:not(:has(.chat-menu-row)) { display: none; }
+/* The worktree popup is only this list: it says "No matches" instead of going blank. */
+.chat-selection-popup--worktree .chat-selection-main > .chat-menu-list { display: block; }
 .chat-selection-main > .chat-menu-list + .chat-folder-machines { margin-top: 2px; padding-top: 2px; border-top: 1px solid var(--hairline-soft); }
 .chat-menu-items .chat-selection-subgroup { padding-top: 6px; }
 
@@ -1385,18 +1371,6 @@ details.chat-tool-row > .chat-tool-summary:hover {
 .chat-menu-detail { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .chat-menu-label { flex: 0 1 auto; }
 .chat-menu-detail { flex: 0 1000 auto; color: var(--text-3); }
-/* A repository with worktrees: its name, then a toggle over them that folds like the model list's providers. The toggle
-   says which worktree, so it keeps its width (up to half the row) while the detail and the name give way. */
-.chat-menu-worktrees { display: flex; flex: none; align-items: center; gap: 5px; box-sizing: border-box; max-width: 50%; padding: 0 8px; border: 0; border-radius: 6px; background: transparent; color: var(--text-2); font: inherit; cursor: pointer; }
-.chat-menu-worktrees:hover { color: var(--text); }
-.chat-menu-worktrees:focus-visible { outline: none; background: var(--raised); box-shadow: inset 0 0 0 1px var(--hairline); }
-.chat-menu-worktrees > .icon { flex: none; opacity: .75; }
-.chat-menu-worktrees > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.chat-menu-worktrees[aria-expanded="true"] > .icon:last-child { transform: rotate(90deg); }
-.chat-menu-row[data-current] > .chat-menu-worktrees[aria-expanded="false"]::after { content: "✓"; }
-/* The worktrees sit one step in. A worktree's name gives way only after the folder inside it is gone. */
-.chat-menu-worktree-rows { margin-inline-start: 21px; }
-.chat-menu-worktree-rows .chat-menu-detail { flex-shrink: 1000000; }
 
 .chat-menu-more {
   flex: none;
@@ -1749,9 +1723,12 @@ details.chat-tool-row > .chat-tool-summary:hover {
   .chat-selection-side .path-entry.path-nav,
   .chat-selection-side .path-entry.path-choose { min-height: 44px; }
   .chat-selection-option { align-items: center; }
-  .chat-menu-worktrees { min-width: 44px; min-height: 44px; }
+  .chat-folder-machines { --row: 44px; }
+  /* Tall enough for five recent folders and five machines. */
+  .chat-selection-popup--folder { max-height: min(85vh, 85dvh) !important; }
   .chat-selection-popup--model,
-  .chat-selection-popup--folder { width: 100%; }
+  .chat-selection-popup--folder,
+  .chat-selection-popup--worktree { width: 100%; }
   .chat-menu-more { width: 44px; }
   /* The side panel drills in: it takes the sheet's place, with a Back button. */
   .chat-selection-side,
@@ -2001,8 +1978,9 @@ details.chat-tool-row > .chat-tool-summary:hover {
    the look light (send, the view switch); the approval label shows its one-word form so one row fits at 360px. */
 @media (max-width: 640px) {
   .chat-selection-chip,
-  .chat-worktree-tag,
   .chat-alias-tag { height: 44px; line-height: 40px; }
+  /* The worktree chip stays on screen beside a long folder name. */
+  .chat-selection-top:has(> .chat-selection-slot:not([hidden]) > [data-selection="worktree"]) [data-selection="folder"] { max-width: 48vw; }
   .chat-alias-tag .chat-attach-remove { min-width: 44px; height: 44px; padding: 0; }
   .chat-attach-file .chat-attach-action { height: 44px; padding: 0 12px; }
   .chat-attach-file .chat-attach-remove { min-width: 44px; height: 44px; padding: 0; }

@@ -573,6 +573,9 @@ pub struct FolderListRequest {
 pub struct FolderEntry {
     pub name: String,
     pub path: String,
+    /// Git worktree のフォルダで checkout 中の branch。分からなければ無い (古い Child は送らない)。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub git_branch: Option<String>,
 }
 
 /// `folder_list_result`。`parent` は root の内側にあるときだけ返す。

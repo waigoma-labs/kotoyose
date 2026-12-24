@@ -157,7 +157,7 @@ pub(super) async fn home_list(
         {
             return Err(FolderError::OutsideRoots);
         }
-        folders::list_dir(Some(&path), &[home])
+        folders::browse_dir(Some(&path), &[home])
     })
     .await
     .context("folder task failed")?;

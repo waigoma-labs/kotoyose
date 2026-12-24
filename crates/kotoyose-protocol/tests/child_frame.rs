@@ -320,6 +320,7 @@ fn folder_frames_roundtrip() {
         directories: vec![FolderEntry {
             name: "b".into(),
             path: "/work/a/b".into(),
+            git_branch: Some("feature/b".into()),
         }],
         truncated: false,
     };
@@ -688,4 +689,30 @@ fn model_list_results_are_bounded_and_the_provider_may_be_omitted() {
     );
     // 空の id は捨て、次の件が続く。
     assert_eq!(bounded.models[1].id, "m0");
+}
+
+/// 新旧の Host / Child の 4 通り。旧側は `git_branch` を持たない型で表す。
+#[test]
+fn folder_entry_git_branch_is_compatible_both_ways() {
+    use kotoyose_protocol::FolderEntry;
+    #[derive(serde::Serialize, serde::Deserialize)]
+    struct Legacy {
+        name: String,
+        path: String,
+    }
+    let old = json!({"name": "b", "path": "/work/b"});
+    let new = json!({"name": "b", "path": "/work/b", "git_branch": "feature/b"});
+
+    // 旧 Child → 新 Host。
+    let entry: FolderEntry = serde_json::from_value(old.clone()).unwrap();
+    assert_eq!(entry.git_branch, None);
+    // 値が無ければ項目も送らないので、旧 Child → 旧 Host と同じ形になる。
+    assert_eq!(serde_json::to_value(&entry).unwrap(), old);
+    // 新 Child → 新 Host。
+    let entry: FolderEntry = serde_json::from_value(new.clone()).unwrap();
+    assert_eq!(entry.git_branch.as_deref(), Some("feature/b"));
+    assert_eq!(serde_json::to_value(&entry).unwrap(), new);
+    // 新 Child → 旧 Host。知らない項目は読み飛ばす。
+    let legacy: Legacy = serde_json::from_value(new).unwrap();
+    assert_eq!(serde_json::to_value(&legacy).unwrap(), old);
 }
