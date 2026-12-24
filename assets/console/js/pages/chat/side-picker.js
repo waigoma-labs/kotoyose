@@ -6,7 +6,7 @@ import { icon } from "../../components/icons.js";
 import { effortLabel, modelLabel, providerLabel } from "../../components/model-label.js";
 import { el } from "../../core/dom.js";
 import { openingFocus } from "../../core/touch.js";
-import { emptyLine, menuGroup, menuRow, searchField } from "./selection-menu.js";
+import { emptyLine, menuGroup, menuItems, menuRow, moveByArrow, searchField } from "./selection-menu.js";
 import { pickSideModel, sideSelection } from "./side-model.js";
 
 export const SWITCH_NOTE = "Switching models re-reads the context, so it uses more.";
@@ -27,8 +27,7 @@ export function mountSideModelPicker({ onPick }) {
   });
   const node = el("div", { class: "chat-selection-slot chat-sidechat-model" }, chip);
 
-  const items = () => [...open.panel.querySelectorAll("button")]
-    .filter((button) => button.getAttribute("data-menu-item") != null && !button.disabled);
+  const items = () => menuItems(open.panel);
 
   function close({ focus = false } = {}) {
     if (!open) return;
@@ -141,13 +140,7 @@ export function mountSideModelPicker({ onPick }) {
       close({ focus: true });
       return;
     }
-    if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
-    event.preventDefault();
-    const all = items();
-    if (!all.length) return;
-    const current = all.indexOf(document.activeElement);
-    const step = event.key === "ArrowDown" ? 1 : -1;
-    all[current < 0 ? (step > 0 ? 0 : all.length - 1) : (current + step + all.length) % all.length].focus();
+    moveByArrow(event, open.panel);
   }
 
   function show() {
