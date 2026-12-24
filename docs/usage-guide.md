@@ -110,6 +110,70 @@ DB だけでは足りません。次の 4 つを、Host を止めた状態で移
 - **Child**: `child/` を移し、Host の住所 (登録コードに入っていた名前か IP アドレスと、ポート) が変わらなければ、Child 側の作業は要りません。住所が変わるときは、各 Child を登録し直します。あとで移すつもりなら、登録のときに IP アドレスではなく、付け替えられる DNS 名を `KOTOYOSE_CHILD_ADDRESS` に設定しておくと楽です。
 - `child/` と `master.key` は秘密です。人に見えない経路で写し、移した後に古い Host を起動しないでください (同じ証明書の Host が 2 つになります)。
 
+#### 手順
+
+Linux の Host を、同じ版の Kotoyose を入れた新しいマシンへ移す例です。`/opt/kotoyose` (展開先)、`kotoyose` (サービス名と DB 名)、`dbuser`、`new-host` は自分の環境に読み替えてください。移す間、Kotoyose は止まります。
+
+**1. 新しいマシンの用意**
+
+PostgreSQL、provider の CLI、Kotoyose の配布版 (**古い Host と同じ版**) を入れます。Kotoyose はまだ起動しません。版を上げるのは、移し終えてからにします。空のデータベースを作っておきます。
+
+```sh
+createdb -h 127.0.0.1 -U dbuser kotoyose
+```
+
+**2. 古いマシンで止めて、書き出す**
+
+`pg_dump` は、PostgreSQL のサーバーと同じか新しい版を使います。
+
+```sh
+sudo systemctl disable --now kotoyose
+
+umask 077
+mkdir -p ~/kotoyose-move && cd ~/kotoyose-move
+pg_dump -h 127.0.0.1 -U dbuser --format=custom --no-owner --no-acl --schema=kotoyose --file=db.dump kotoyose
+tar -C ~ -czf state.tar.gz .local/share/kotoyose
+cp /opt/kotoyose/config.yml config.yml
+cp /opt/kotoyose/.env host.env
+sha256sum db.dump state.tar.gz config.yml host.env > SHA256SUMS
+```
+
+`config_dir` や `home` が `~/.local/share/kotoyose` の外を指す接続があれば、そのフォルダも同じように固めます。作業フォルダは、大きさに合わせて別に写します。
+
+**3. 写して、新しいマシンで戻す**
+
+```sh
+# 古いマシンで
+scp -rp ~/kotoyose-move new-host:
+
+# 新しいマシンで
+cd ~/kotoyose-move && sha256sum -c SHA256SUMS
+pg_restore -h 127.0.0.1 -U dbuser --no-owner --no-acl --exit-on-error -d kotoyose db.dump
+tar -C ~ -xpzf state.tar.gz
+install -m 600 config.yml /opt/kotoyose/config.yml
+install -m 600 host.env /opt/kotoyose/.env
+```
+
+`/opt/kotoyose/.env` の DB の接続先を、新しいデータベースに直します。ユーザー名やパスが変わったときは、`config.yml` の `cwd`・`roots`・`config_dir`・`home` も直します。プロジェクトと会話が覚えているフォルダは、画面で選び直します。
+
+**4. 名前を付け替えて、起動する**
+
+Child とブラウザが使っていた Host の名前 (DNS や Tailscale の機械名) か IP アドレスを、新しいマシンへ付け替えます。ファイアウォールは、Console のポートと Child のポート (8443) を開けます。
+
+```sh
+cd /opt/kotoyose && bin/kotoyose-cli validate --config config.yml
+sudo systemctl enable --now kotoyose
+```
+
+**5. 確かめる**
+
+- 会話の一覧に前の会話が出て、開いて続きを送れる。
+- `Machines › Children` の各 Child が `online` になる。Child 側の操作は要りません。Child のログに `host certificate fingerprint mismatch` と出るときは、`child/` が移っていません。
+- `Secrets` の値が読める。`master.key` が違うと、一覧には出ても使えません。
+- Providers で各 CLI のログインを確かめる。切れていれば、ログインし直します。
+
+問題があれば、新しい Host を止め、名前を戻して、古いマシンで `sudo systemctl enable --now kotoyose` とすれば元に戻ります (移した後の会話は、古い Host にはありません)。確かめ終えたら、両方のマシンの `~/kotoyose-move` を消します。鍵と DB の中身が入っています。
+
 ### ソースからビルドする
 
 Host と Child は Pure Rust です。
