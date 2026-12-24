@@ -808,7 +808,7 @@ async fn list_folders(
             .last()
             .filter(|root| root.is_absolute())
             .ok_or_else(|| folder_api_error(FolderError::NotAbsolute))?;
-        folders::list_dir(Some(&path), &[root.to_path_buf()]).map_err(folder_api_error)
+        folders::browse_dir(Some(&path), &[root.to_path_buf()]).map_err(folder_api_error)
     })
     .await
     .map_err(|_| ApiError::internal(messages::FOLDERS_TASK_FAILED))??;

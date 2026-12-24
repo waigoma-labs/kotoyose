@@ -1,10 +1,19 @@
 //! root 内のフォルダ一覧・作成。実パス (symlink 解決後) で root 内にあるものだけを扱う。
+use crate::files::{open_unlinked, refused_before_opening};
 use kotoyose_protocol::{FolderCreateResult, FolderEntry, FolderErrorReason, FolderListResult};
-use std::path::{Component, Path, PathBuf};
+use std::{
+    io::Read,
+    path::{Component, Path, PathBuf},
+};
 use thiserror::Error;
 
 /// 一覧に載せる上限。超えたら `truncated`。
 pub const MAX_ENTRIES: usize = 2000;
+
+/// `.git` と `HEAD` を読む上限。
+const GIT_FILE_LIMIT: u64 = 4096;
+/// 一覧に載せる branch 名の上限 (バイト)。
+const BRANCH_LIMIT: usize = 255;
 
 /// フォルダ操作の拒否理由。パスや OS のエラー本文は含めない。
 #[derive(Debug, Error, PartialEq, Eq)]
@@ -102,7 +111,46 @@ fn entry(name: String, path: &Path) -> FolderEntry {
     FolderEntry {
         name,
         path: shown(path),
+        git_branch: None,
     }
+}
+
+/// `.git` や `HEAD` の 1 行。通常ファイルでない、root 外、長すぎる、UTF-8 でないものは None。
+fn git_line(path: &Path, roots: &[PathBuf]) -> Option<String> {
+    let mut text = String::new();
+    open_unlinked(path, roots)?
+        .take(GIT_FILE_LIMIT + 1)
+        .read_to_string(&mut text)
+        .ok()?;
+    if text.len() as u64 > GIT_FILE_LIMIT {
+        return None;
+    }
+    Some(text.trim_end_matches(['\r', '\n']).to_owned())
+}
+
+/// linked worktree (`.git` がファイル) で checkout 中の branch。`git` は起動せず、
+/// `.git` の指す先は信用せずに、実パスが `roots` の内側のときだけ読む。
+fn worktree_branch(dir: &Path, roots: &[PathBuf]) -> Option<String> {
+    let link = git_line(&dir.join(".git"), roots)?;
+    let gitdir = dir.join(link.strip_prefix("gitdir: ")?);
+    // Windows では UNC を解決するだけで相手の機械に認証するので、触る前に断る。
+    if cfg!(windows)
+        && refused_before_opening(
+            &gitdir.to_string_lossy(),
+            roots.iter().map(PathBuf::as_path),
+        )
+    {
+        return None;
+    }
+    let gitdir = gitdir.canonicalize().ok()?;
+    if !inside(&gitdir, roots) {
+        return None;
+    }
+    let head = git_line(&gitdir.join("HEAD"), roots)?;
+    let branch = head.strip_prefix("ref: refs/heads/")?;
+    let usable =
+        !branch.is_empty() && branch.len() <= BRANCH_LIMIT && !branch.chars().any(char::is_control);
+    usable.then(|| branch.to_owned())
 }
 
 fn finish(mut dirs: Vec<FolderEntry>) -> (Vec<FolderEntry>, bool) {
@@ -118,7 +166,21 @@ fn finish(mut dirs: Vec<FolderEntry>) -> (Vec<FolderEntry>, bool) {
 }
 
 /// `path` 直下のディレクトリを返す。`None` は root 自体の一覧。
+/// 直下の linked worktree には branch 名を付ける。
 pub fn list_dir(path: Option<&Path>, roots: &[PathBuf]) -> Result<FolderListResult, FolderError> {
+    list(path, roots, true)
+}
+
+/// [`list_dir`] と同じ一覧で、branch は読まない。作業フォルダを選ぶだけの参照用。
+pub fn browse_dir(path: Option<&Path>, roots: &[PathBuf]) -> Result<FolderListResult, FolderError> {
+    list(path, roots, false)
+}
+
+fn list(
+    path: Option<&Path>,
+    roots: &[PathBuf],
+    branches: bool,
+) -> Result<FolderListResult, FolderError> {
     // FS に触れる前に字句検査を終える。
     if let Some(path) = path {
         check_lexical(path)?;
@@ -157,10 +219,11 @@ pub fn list_dir(path: Option<&Path>, roots: &[PathBuf]) -> Result<FolderListResu
             continue;
         };
         if resolved.is_dir() && inside(&resolved, &roots) {
-            dirs.push(entry(
-                item.file_name().to_string_lossy().into_owned(),
-                &resolved,
-            ));
+            let mut found = entry(item.file_name().to_string_lossy().into_owned(), &resolved);
+            if branches {
+                found.git_branch = worktree_branch(&resolved, &roots);
+            }
+            dirs.push(found);
         }
     }
     let (directories, truncated) = finish(dirs);
@@ -441,5 +504,186 @@ mod tests {
             Some(FolderErrorReason::Invalid)
         );
         assert_eq!(FolderError::Io.reason(), None);
+    }
+
+    fn branch_of(root: &Path, name: &str) -> Option<String> {
+        let result = list_dir(Some(root), &roots(root)).unwrap();
+        let found = result.directories.into_iter().find(|d| d.name == name);
+        found.expect("listed").git_branch
+    }
+
+    /// `<root>/wt/.git` が `link`、`<root>/gitdir/HEAD` が `head` のフォルダを作る。
+    fn fake_worktree(root: &Path, link: &[u8], head: &[u8]) {
+        fs::create_dir_all(root.join("wt")).unwrap();
+        fs::create_dir_all(root.join("gitdir")).unwrap();
+        fs::write(root.join("wt/.git"), link).unwrap();
+        fs::write(root.join("gitdir/HEAD"), head).unwrap();
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+    #[test]
+    fn worktree_branch_follows_absolute_and_relative_gitdirs() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().canonicalize().unwrap();
+        let absolute = format!(
+            "gitdir: {}\n",
+            shown(&root.join("gitdir")).replace('\\', "/")
+        );
+        for link in [
+            absolute.as_str(),
+            "gitdir: ../gitdir\n",
+            "gitdir: ../gitdir\r\n",
+        ] {
+            fake_worktree(&root, link.as_bytes(), b"ref: refs/heads/feature/v263\n");
+            assert_eq!(
+                branch_of(&root, "wt").as_deref(),
+                Some("feature/v263"),
+                "{link:?}"
+            );
+        }
+        let longest = "a".repeat(BRANCH_LIMIT);
+        fake_worktree(
+            &root,
+            b"gitdir: ../gitdir",
+            format!("ref: refs/heads/{longest}\n").as_bytes(),
+        );
+        assert_eq!(branch_of(&root, "wt"), Some(longest));
+        // 参照用の一覧は読まない。
+        let browsed = browse_dir(Some(&root), &roots(&root)).unwrap();
+        assert!(browsed.directories.iter().all(|d| d.git_branch.is_none()));
+    }
+
+    #[test]
+    fn worktree_branch_is_none_for_detached_broken_or_oversized_files() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let good: &[u8] = b"gitdir: ../gitdir\n";
+        let head: &[u8] = b"ref: refs/heads/main\n";
+        let long_name = format!("ref: refs/heads/{}\n", "a".repeat(BRANCH_LIMIT + 1));
+        let huge_head = [head, &[b'\n'; 5000]].concat();
+        let huge_link = [good, &[b'\n'; 5000]].concat();
+        for (link, head) in [
+            (
+                good,
+                b"0123456789012345678901234567890123456789\n".as_slice(),
+            ),
+            (good, b"ref: refs/remotes/origin/main\n"),
+            (good, b"ref: refs/heads/\n"),
+            (good, b"ref: refs/heads/a\x1b[31m\n"),
+            (good, b"ref: refs/heads/a\nb\n"),
+            (good, b"ref: refs/heads/\xff\n"),
+            (good, long_name.as_bytes()),
+            (good, huge_head.as_slice()),
+            (huge_link.as_slice(), head),
+            (b"".as_slice(), head),
+            (b"../gitdir\n", head),
+            (b"gitdir: \n", head),
+            (b"gitdir: ../missing\n", head),
+            (b"gitdir: ../gitdir\0\n", head),
+            (b"\xff\xfe", head),
+        ] {
+            fake_worktree(root, link, head);
+            assert_eq!(branch_of(root, "wt"), None, "{link:?} {head:?}");
+        }
+        // 本体のリポジトリ (`.git` がフォルダ) と普通のフォルダ。
+        fs::create_dir_all(root.join("repo/.git")).unwrap();
+        fs::write(root.join("repo/.git/HEAD"), head).unwrap();
+        fs::create_dir(root.join("plain")).unwrap();
+        assert_eq!(branch_of(root, "repo"), None);
+        assert_eq!(branch_of(root, "plain"), None);
+    }
+
+    #[test]
+    fn worktree_branch_ignores_a_gitdir_outside_the_roots() {
+        let tmp = tempfile::tempdir().unwrap();
+        let base = tmp.path().canonicalize().unwrap();
+        let root = base.join("root");
+        fs::create_dir_all(base.join("outside")).unwrap();
+        fs::write(base.join("outside/HEAD"), "ref: refs/heads/secret\n").unwrap();
+        let absolute = format!("gitdir: {}\n", shown(&base.join("outside")));
+        for link in [absolute.as_str(), "gitdir: ../../outside\n"] {
+            fake_worktree(&root, link.as_bytes(), b"");
+            assert_eq!(branch_of(&root, "wt"), None, "{link:?}");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn worktree_branch_does_not_follow_links_or_block_on_fifos() {
+        use std::os::unix::fs::symlink;
+        let tmp = tempfile::tempdir().unwrap();
+        let base = tmp.path().canonicalize().unwrap();
+        let root = base.join("root");
+        let head: &[u8] = b"ref: refs/heads/main\n";
+        fake_worktree(&root, b"gitdir: ../gitdir\n", head);
+        let git = root.join("wt/.git");
+        let head_path = root.join("gitdir/HEAD");
+
+        // `.git` / `HEAD` がリンクなら、指す先が root 内でも読まない。
+        for path in [&git, &head_path] {
+            let real = root.join("real");
+            fs::rename(path, &real).unwrap();
+            symlink(&real, path).unwrap();
+            assert_eq!(branch_of(&root, "wt"), None, "{path:?}");
+            fs::remove_file(path).unwrap();
+            fs::rename(&real, path).unwrap();
+        }
+        // gitdir がリンクで root 外へ出るもの。
+        fs::create_dir(base.join("outside")).unwrap();
+        fs::write(base.join("outside/HEAD"), head).unwrap();
+        symlink(base.join("outside"), root.join("escape")).unwrap();
+        fs::write(&git, "gitdir: ../escape\n").unwrap();
+        assert_eq!(branch_of(&root, "wt"), None);
+
+        fs::write(&git, "gitdir: ../gitdir\n").unwrap();
+        for path in [&head_path, &git] {
+            fs::remove_file(path).unwrap();
+            let made = std::process::Command::new("mkfifo")
+                .arg(path)
+                .status()
+                .unwrap();
+            assert!(made.success());
+            assert_eq!(branch_of(&root, "wt"), None, "{path:?}");
+        }
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+    #[test]
+    fn worktree_branch_reads_what_git_worktree_add_makes() {
+        let tmp = tempfile::tempdir().unwrap();
+        let repo = tmp.path().canonicalize().unwrap();
+        let git = |args: &[&str]| {
+            let done = std::process::Command::new("git")
+                .current_dir(&repo)
+                .env("GIT_CONFIG_GLOBAL", repo.join("no-config"))
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .args(["-c", "user.name=t", "-c", "user.email=t@example.com"])
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(done.status.success(), "{args:?}: {done:?}");
+        };
+        git(&["init", "-q"]);
+        git(&["commit", "-q", "--allow-empty", "-m", "first"]);
+        git(&[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "feature/v263",
+            ".worktrees/v263",
+        ]);
+        git(&["worktree", "add", "-q", "--detach", ".worktrees/loose"]);
+        let container = repo.join(".worktrees");
+        let listed = list_dir(Some(&container), &roots(&repo)).unwrap();
+        let branches: Vec<_> = listed
+            .directories
+            .iter()
+            .map(|d| (d.name.as_str(), d.git_branch.as_deref()))
+            .collect();
+        assert_eq!(branches, [("loose", None), ("v263", Some("feature/v263"))]);
+        // 本体が roots の外になる一覧では読まない。
+        let narrow = list_dir(Some(&container), &roots(&container)).unwrap();
+        assert!(narrow.directories.iter().all(|d| d.git_branch.is_none()));
     }
 }

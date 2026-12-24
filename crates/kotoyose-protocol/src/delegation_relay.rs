@@ -24,6 +24,9 @@ pub const MAX_HOST_MCP_TOKEN_BYTES: usize = 256;
 pub const HOST_MCP_TOKEN_PREFIX: &str = "kyh_";
 /// turn の payload で Host MCP の中継を渡す項目名。
 pub const HOST_MCPS_KEY: &str = "host_mcps";
+/// turn の payload で、Claude CLI 自身の裏実行を止めるよう伝える項目名 (値は true)。無ければ止めない。
+/// この項目を知らない Child は読み飛ばし、今までどおり動く。
+pub const DISABLE_BACKGROUND_TASKS_KEY: &str = "disable_background_tasks";
 /// `RelayRequest.method` の既定値と、Host が中継するもう 1 つのメソッド。
 pub const METHOD_POST: &str = "POST";
 pub const METHOD_DELETE: &str = "DELETE";

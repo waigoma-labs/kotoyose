@@ -5,6 +5,7 @@ use kotoyose_domain::{
     ApprovalMode, Surface,
     approval::{ApprovalPolicy, PresetId, TurnApproval},
 };
+use kotoyose_protocol::delegation_relay::DISABLE_BACKGROUND_TASKS_KEY;
 use serde_json::{Value, json};
 
 fn request(preset: Value) -> anyhow::Result<kotoyose_runtime::TurnRequest> {
@@ -115,4 +116,38 @@ fn request_carries_the_disallowed_claude_tools_the_host_sent() {
         vec!["Agent".to_string(), "Bash".to_string()]
     );
     assert!(disallowed_tools(json!({})).is_empty());
+}
+
+/// 裏実行を止めるのは、Host が指示し、`start_command` を届ける `delegation` がある turn だけ。
+/// 項目の無い旧 Host の要求は今までどおり。
+#[test]
+fn background_tasks_are_disabled_only_with_the_instruction_and_a_delegation() {
+    let home = tempfile::tempdir().unwrap();
+    let policy = Policy::parse(
+        &json!({"workspace_roots":[],"adapters":[],"mcp":{},"local_llm":{"local":{"url":"http://127.0.0.1:11434/v1","models":["m"]}}})
+            .to_string(),
+    )
+    .unwrap();
+    let delegation = json!({"token":"kyd_t"});
+    for (instruction, delegation, expected) in [
+        (Some(json!(true)), Some(delegation.clone()), true),
+        (Some(json!(true)), None, false),
+        (Some(json!(false)), Some(delegation.clone()), false),
+        (None, Some(delegation), false),
+        (None, None, false),
+    ] {
+        let mut payload = json!({
+            "route":{"driver":"openai.chat","model":"m"},
+            "connection":{"local_llm":"local"},
+            "prompt":{"text":"hello"},
+        });
+        if let Some(instruction) = instruction {
+            payload[DISABLE_BACKGROUND_TASKS_KEY] = instruction;
+        }
+        if let Some(delegation) = delegation {
+            payload["delegation"] = delegation;
+        }
+        let (_, request) = resolve_turn(home.path(), "host", &policy, &payload).unwrap();
+        assert_eq!(request.disable_background_tasks, expected, "{payload}");
+    }
 }

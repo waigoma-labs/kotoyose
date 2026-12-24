@@ -682,6 +682,10 @@ pub fn shell_command(
 /// `shell_command` が環境に足す、コマンドの ID の変数名。
 pub const COMMAND_ID_ENV: &str = "KOTOYOSE_COMMAND_ID";
 
+/// CLI の起動ごとの ID の変数名。CLI が裏で始めたプロセス (Claude の `run_in_background` など) を、
+/// CLI を閉じるときに見分けて止める。
+pub const CLI_ID_ENV: &str = "KOTOYOSE_CLI_ID";
+
 /// 所有する子プロセスとプロセスグループを回収する。
 pub async fn teardown(child: &mut Child) {
     kill_tree(child.id());

@@ -291,3 +291,98 @@ async fn folder_must_pass_the_next_turns_check() {
         .unwrap();
     assert_eq!(old, before);
 }
+
+// ---- Child の記録 --------------------------------------------------------------------------
+
+fn connect_child(
+    state: &AppState,
+    name: &str,
+    features: &[&str],
+) -> tokio::sync::mpsc::Receiver<kotoyose_protocol::Frame> {
+    let (tx, rx) = tokio::sync::mpsc::channel(16);
+    state.child_hub.register_child_with_info(
+        name,
+        tx,
+        Some(crate::child_hub::ChildHelloInfo {
+            features: features.iter().map(|f| (*f).to_owned()).collect(),
+            ..Default::default()
+        }),
+    );
+    rx
+}
+
+#[tokio::test]
+async fn child_logs_are_offered_only_to_the_owner_and_only_for_children_that_share_them() {
+    use kotoyose_protocol::child_log::FEATURE;
+    let state = state();
+    let admin = Caller::Grant(grant("admin"));
+    let mut closed = connect_child(&state, "closed", &["folders/1"]);
+    assert!(!listed(&state, &admin, "read_child_log").await);
+    let _open = connect_child(&state, "open", &[FEATURE]);
+    assert!(listed(&state, &admin, "read_child_log").await);
+    let children = call(&state, &admin, "read_child_log", json!({}))
+        .await
+        .unwrap();
+    assert_eq!(children, json!({"children": ["open"]}));
+
+    for caller in [Caller::Grant(grant("someone")), api_key()] {
+        assert!(!listed(&state, &caller, "read_child_log").await);
+        for arguments in [json!({}), json!({"child": "open"})] {
+            let refused = call(&state, &caller, "read_child_log", arguments)
+                .await
+                .unwrap_err();
+            assert!(refused.to_string().contains("owner's own"), "{refused}");
+        }
+    }
+    let refused = call(&state, &admin, "read_child_log", json!({"child": "closed"}))
+        .await
+        .unwrap_err();
+    assert!(refused.to_string().contains("Share logs"), "{refused}");
+    assert!(closed.try_recv().is_err(), "nothing is sent to that Child");
+    let offline = call(&state, &admin, "read_child_log", json!({"child": "gone"}))
+        .await
+        .unwrap_err();
+    assert!(offline.to_string().contains("not connected"), "{offline}");
+}
+
+#[tokio::test]
+async fn a_child_log_is_read_with_bounded_lines_and_masked_again() {
+    use kotoyose_protocol::child_log::{FEATURE, MAX_LINES, READ, READ_RESULT};
+    let state = state();
+    let admin = Caller::Grant(grant("admin"));
+    let mut child = connect_child(&state, "open", &[FEATURE]);
+    let token = concat!("sk-ant-", "api03-abcdefghijklmnopqrstuvwxyz");
+    let answer = {
+        let state = state.clone();
+        async move {
+            let frame = child.recv().await.unwrap();
+            assert_eq!(frame.kind, READ);
+            assert_eq!(frame.payload, json!({"log": "desktop", "lines": MAX_LINES}));
+            state
+                .child_hub
+                .handle_incoming_frame(
+                    "open",
+                    kotoyose_protocol::Frame {
+                        stream: frame.stream,
+                        kind: READ_RESULT.into(),
+                        payload: json!({"lines": ["started", format!("key {token}")], "truncated": true}),
+                    },
+                )
+                .await
+                .unwrap();
+        }
+    };
+    let (result, ()) = tokio::join!(
+        call(
+            &state,
+            &admin,
+            "read_child_log",
+            json!({"child": "open", "log": "desktop", "lines": 100_000}),
+        ),
+        answer
+    );
+    let result = result.unwrap();
+    assert_eq!(result["lines"][0], "started");
+    assert!(!result.to_string().contains(token), "{result}");
+    assert_eq!(result["truncated"], true);
+}

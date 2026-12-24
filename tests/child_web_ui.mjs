@@ -371,6 +371,34 @@ test('receiving files is saved only when chosen, and the default leaves it out o
   assert.equal('receive_files' in policy, false);
 });
 
+test('sharing logs is off unless chosen, and turning it off leaves it out of the policy', async () => {
+  let policy = { ...emptyPolicy, workspace_roots: ['/work'] };
+  const ui = await browser(({ path, method, body }) => {
+    if (path === '/api/session') return [200, { token: 'session-token' }];
+    if (path === '/api/components') return [200, emptyComponents];
+    if (path === '/api/status') return [200, status];
+    assert.equal(path, '/api/policy');
+    if (method === 'GET') return [200, policyRead(policy, 'original')];
+    policy = body.policy;
+    return [200, { revision: 'saved', warnings: [] }];
+  });
+  await flush();
+  ui.select('settings/sandbox');
+  await flush();
+  const choice = ui.elements.get('share-logs');
+  const save = async (value) => {
+    choice.value = value;
+    ui.elements.get('policy-form').fire('change');
+    ui.elements.get('policy-form').onsubmit({ preventDefault() {} });
+    await flush();
+  };
+  assert.equal(choice.value, '');
+  await save('on');
+  assert.equal(policy.share_logs, true);
+  await save('');
+  assert.equal('share_logs' in policy, false);
+});
+
 test('leaving_unsaved_policy_asks', async () => {
   const ui = await browser(({ path }) => {
     if (path === '/api/session') return [200, { token: 'session-token' }];

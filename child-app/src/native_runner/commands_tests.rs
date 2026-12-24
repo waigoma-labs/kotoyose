@@ -548,10 +548,14 @@ mod processes {
     async fn the_environment_is_cleared_to_the_safe_set_and_stdin_is_empty() {
         let t = tree();
         let policy = policy(&[&t.root]);
-        // `KOTOYOSE_*` などの自分の変数は引き継がない。stdin は閉じていて、読むと EOF。
+        // `KOTOYOSE_*` などの自分の変数は引き継がない (コマンドの印だけを新しく付ける)。stdin は閉じていて、読むと EOF。
         let run = run_to_end(
             &policy,
-            request(&t.root, "env | grep -c '^KOTOYOSE_' ; cat; echo eof", None),
+            request(
+                &t.root,
+                "env | grep '^KOTOYOSE_' | grep -vc '^KOTOYOSE_COMMAND_ID=' ; cat; echo eof",
+                None,
+            ),
         )
         .await;
         let output = String::from_utf8(run.output()).unwrap();
@@ -664,12 +668,45 @@ mod processes {
         assert!(gone(pid).await, "the background process was left running");
     }
 
+    /// `timeout` と `setsid` は別のプロセスグループへ移る。終わったら、それも止める。
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn processes_that_left_the_group_are_stopped_when_the_command_ends() {
+        let t = tree();
+        let policy = policy(&[&t.root]);
+        let script = "timeout 300 sh -c 'echo $$ > a; exec sleep 300' >/dev/null 2>&1 &\n\
+            setsid sh -c 'echo $$ > b; exec sleep 300' >/dev/null 2>&1 &\n\
+            while [ ! -s a ] || [ ! -s b ]; do sleep 0.02; done; cat a b";
+        for timeout in [None, Some(2)] {
+            let _ = std::fs::remove_file(t.root.join("a"));
+            let _ = std::fs::remove_file(t.root.join("b"));
+            let script = match timeout {
+                None => script.to_owned(),
+                Some(_) => format!("{script}; sleep 300"),
+            };
+            let mut payload = request(&t.root, &script, None);
+            if let Some(seconds) = timeout {
+                payload["timeout_seconds"] = json!(seconds);
+            }
+            let run = run_to_end(&policy, payload).await;
+            let pids: Vec<i32> = String::from_utf8(run.output())
+                .unwrap()
+                .lines()
+                .map(|line| line.trim().parse().unwrap())
+                .collect();
+            assert_eq!(pids.len(), 2);
+            for pid in pids {
+                assert!(gone(pid).await, "a detached process was left running");
+            }
+        }
+    }
+
     #[tokio::test]
     async fn dropping_the_run_as_a_cancel_or_runner_shutdown_kills_the_tree() {
         let t = tree();
         let policy = Arc::new(policy(&[&t.root]));
         let (tx, mut rx) = mpsc::channel(64);
-        let payload = request(&t.root, "sleep 300 & echo $!; wait", None);
+        let payload = request(&t.root, "setsid sleep 300 & echo $!; wait", None);
         let task = {
             let policy = policy.clone();
             tokio::spawn(async move { run(&tx, 9, &policy, &payload).await })

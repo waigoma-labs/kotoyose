@@ -85,15 +85,31 @@
 - [x] 会話一覧の未読と要対応の点を、Host の記録から付ける (2026-12-23 オーナー要望)。未読は塗りつぶした緑、承認待ちと質問待ちは黄。これまでは、そのタブが追っていた turn にしか点が付かなかった。 (feature/v262)
 - [x] Windows の Child が、更新や再起動の途中で固まることがあるのを直す (2026-12-23 に発生)。CLI の孫プロセスが出力を握ったまま残ると、終了時に裏のスレッドを無期限に待っていた。待つのを 5 秒までにする。 (feature/v262)
 
+### 2.6.3
+
+2.6 で残った運用の穴を埋める (2026-12-24 オーナー了承)。新しい体験は v2.7 に分ける。
+
+- [x] 許可した Child のログを、Host の会話の agent が読めるようにする (読み取りだけ)。Child の設定の `Share logs with the Host` で Child ごとに許し、既定は off。`kotoyose` MCP の `read_child_log` で、Child アプリとデスクトップアプリの記録の末尾を読む。秘密の値は Child と Host の両方で伏せる。 (feature/v263) 実機の Windows では未確認。
+- [x] Claude 自身の裏実行 (`run_in_background`) などで始めたプロセスを、CLI を閉じるときに止める。Bash は CLI と別の process group で動くので、環境に付けた印で探す (Linux だけ)。 (feature/v263)
+- [x] Linux の Child でも、`start_command` の終了後に別の process group へ移ったプロセスを止める。Host と同じ処理を共通にした。 (feature/v263)
+- [x] agent が `Read` で開いた画像ファイルを、道具の行から見られるようにする。 (feature/v263)
+- [x] 長い処理の裏実行を `start_command` に寄せる (2026-12-24 オーナー了承)。Claude 自身の裏実行は turn の終わりで止まり、Commands の一覧にも出ないため。上の「CLI を閉じるときに止める」は後始末で、こちらは始めさせない側。 (feature/v263)
+  - `start_command` を使える会話だけ、CLI を `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1` で起動し、`start_command` と `command_status` を `anthropic/alwaysLoad` で最初から見せ、システムプロンプトに短い案内を足す。
+  - CLI 2.1.357 で確かめた動き: `Bash` と `Agent` の `run_in_background` が消え、制限時間を超えた `Bash` は裏へ移らずに失敗する。`Monitor` と `Workflow` の裏実行は残る。
+  - 残り: 委譲された子の turn には `start_command` が無く、子が裏で始めた試験は結果を待たずに終わる。Codex などの裏実行も別に調べる。
+- [x] 入力欄の上の worktree の名前を、隣と同じチップにして、そこで worktree を選び直せるようにする (2026-12-24 オーナー要望)。一覧には branch も出す。Host と Child が `.git` のファイルを直接読み、Place の roots の中にあるものだけを扱う。 (feature/v263)
+- [x] フォルダを選ぶ一覧の `Recent` で、リポジトリと worktree を 1 行にまとめる (2026-12-24 オーナー要望)。一覧の中のトグルは一度入れたが、入力欄の worktree のチップに一本化して消した。フォルダを開いていく画面と Place の名前は変えない。 (feature/v263)
+
 ### 2.6.x の候補
 
-- [ ] agent の道具が返した画像 (スクリーンショットの `Read` など) を、道具の行から見られるようにする。今の画面では見られない。
-- [ ] Claude 自身の裏実行 (`run_in_background`) で始めたプロセスが、turn の終わりに CLI を閉じても Host に残ることがある。CLI を閉じるときに止める。
-- [ ] Linux の Child でも、`start_command` の終了後に別の process group へ移ったプロセスを止める。2.6.1 で直したのは Host の上のコマンドだけ (Windows の Child は Job Object でまとめて止まる)。
-- [ ] 許可した Child のログを、Host の会話の agent が読めるようにする (読み取りだけ)。ファイルの直接渡しの調査では、`win` の `desktop.log` を利用者に貼ってもらうしかなかった。許可は Child ごとで、既定は off の案。
+- [ ] 道具が返した画像のうち、ファイルの無いもの (ブラウザの MCP のスクリーンショットなど) を、道具の行から見られるようにする。今は画像の中身を記録に残していないので、置き場と消す時期を決めてから。
 
 ## v2.7 の候補
 
+Chat の体験を広げる版。上から順に作る (2026-12-24 オーナー了承)。`/v1` のツール中継 (「2.5.x の候補」の 2.5.10) は Chat と別の系統なので、v2.8 か独立した小さい版で扱う。
+
+- [ ] やることメモ (会話ごとの 1 枚)。内容は「Chat の追加案」を参照。
+- [ ] サイドチャット。内容と決めることは「Chat の追加案」を参照。
 - [ ] スマートフォンでは、今の Chat を PWA としてホーム画面に置く (2026-12-23 オーナー決定)。Host までの接続は利用者が Tailscale などで用意し、Kotoyose はポートの開放や中継を持たない。ホーム画面への追加と通知には HTTPS が要るので、`tailscale serve` などで証明書付きの URL を作る手順を載せる。作るもの: manifest とアイコン、最小の service worker、狭い画面の見直し、承認待ち・質問・完了の Web Push。実機の Android と iOS で確かめる。
 
 ## v2.5 — 毎日使う Chat

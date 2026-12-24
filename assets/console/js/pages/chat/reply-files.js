@@ -99,6 +99,8 @@ export function createReplyFiles({
   return {
     /** Call before each draw of the reply's text. */
     begin() { seen = new Map(); },
+    /** An image outside the reply's text (a tool row), which keeps its own node. */
+    standaloneImage: (path) => buildImage({ path }, ""),
     image: (ref, alt) => reuse(`image\0${ref.path}\0${alt}`, () => buildImage(ref, alt)),
     /**
      * The card of a link that is alone on its line, or null to leave it a plain link: a list of source files is

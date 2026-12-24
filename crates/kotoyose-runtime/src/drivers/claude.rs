@@ -17,6 +17,8 @@ use std::collections::{BTreeMap, HashMap};
 
 /// `--add-dir` で渡したディレクトリの CLAUDE.md を読ませる Claude Code の環境変数。
 const PROJECT_CLAUDE_MD_ENV: &str = "CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD";
+/// Bash と Agent の `run_in_background`、時間切れの Bash の自動の裏回しを無くす Claude Code の環境変数。
+const DISABLE_BACKGROUND_TASKS_ENV: &str = "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS";
 
 /// Claude stream-json CLI。テスト時は binary を差し替えられる。
 #[derive(Clone)]
@@ -162,6 +164,9 @@ impl ClaudeDriver {
         if project_docs.is_some() {
             cmd.env(PROJECT_CLAUDE_MD_ENV, "1");
         }
+        if req.disable_background_tasks {
+            cmd.env(DISABLE_BACKGROUND_TASKS_ENV, "1");
+        }
         match &self.auth {
             AuthConfig::Subscription { config_dir, .. } => {
                 if let Some(dir) = config_dir {
@@ -210,6 +215,11 @@ impl ClaudeDriver {
                 },
             );
         }
+        // 裏で始めた Bash は CLI とは別のプロセスグループで動くので、閉じるときにこの印で探して止める。
+        cmd.env(
+            isolation::CLI_ID_ENV,
+            uuid::Uuid::new_v4().simple().to_string(),
+        );
         Ok(cmd)
     }
 }

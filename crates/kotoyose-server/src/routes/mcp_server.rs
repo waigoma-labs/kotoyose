@@ -1,5 +1,6 @@
 //! `POST /v1/mcp`: 委譲のツールを MCP (Streamable HTTP、JSON 応答のみ) で公開する。
 //! 認証は `kyd_` の grant か `kys_` の API キー。管理セッションの Cookie は受け付けない。
+mod child_log;
 mod conversation;
 mod tools;
 

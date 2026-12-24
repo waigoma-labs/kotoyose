@@ -3,9 +3,12 @@
 //! どの終わり方でも、最後にプロセスグループごと止め (`kill_tree`)、Linux では続けて環境にコマンドの印が
 //! あるプロセスも止める (`kill_marked`)。グループから離れた背景のプロセス (`timeout`・`setsid`・デーモン化) も残らない。
 //! 隔離していないコマンドが環境を消して起動したもの (`env -i`) は、グループから離れると残る。
-use super::{Entry, RunPlace, Status, Stop, ledger::kill_marked};
+use super::{Entry, RunPlace, Status, Stop};
 use crate::work_gauge::WorkGuard;
-use kotoyose_runtime::isolation;
+use kotoyose_runtime::{
+    isolation::{self, COMMAND_ID_ENV},
+    marked::kill_marked,
+};
 use std::{
     path::Path,
     process::{ExitStatus, Stdio},
@@ -89,7 +92,7 @@ impl Drop for GroupGuard {
     fn drop(&mut self) {
         isolation::kill_tree(self.pid.take());
         if let Some(id) = self.id.take() {
-            kill_marked(&id);
+            kill_marked(COMMAND_ID_ENV, &id);
         }
     }
 }
@@ -156,7 +159,7 @@ pub(super) async fn supervise(
     }
     // グループから離れたものは印で探して止める。
     let id = entry.id.clone();
-    if tokio::task::spawn_blocking(move || kill_marked(&id))
+    if tokio::task::spawn_blocking(move || kill_marked(COMMAND_ID_ENV, &id))
         .await
         .is_ok()
     {

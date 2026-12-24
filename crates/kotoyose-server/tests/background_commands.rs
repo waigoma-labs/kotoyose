@@ -658,26 +658,38 @@ async fn tools_list_hides_start_command_when_it_cannot_run() {
             .map(|tool| tool["name"].as_str().unwrap().to_owned())
             .collect()
     };
-    let list = |token: String| {
+    // 道具の検索なしで最初から見せる道具 (`_meta` の `anthropic/alwaysLoad`)。
+    let preloaded = |body: &Value| -> Vec<String> {
+        body["result"]["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|tool| tool["_meta"]["anthropic/alwaysLoad"] == true)
+            .map(|tool| tool["name"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    let body = |token: String| {
         let h = &h;
         async move {
-            names(
-                &h.rpc(
-                    &token,
-                    json!({"jsonrpc":"2.0","id":1,"method":"tools/list"}),
-                )
-                .await,
+            h.rpc(
+                &token,
+                json!({"jsonrpc":"2.0","id":1,"method":"tools/list"}),
             )
+            .await
         }
     };
+    let list = |token: String| async move { names(&body(token).await) };
     // 動かせる: 9 個 (判断役が無い設定では、承認への答えの 2 つは並べない)。
-    let ok = list(h.grant("ok", Some(h.access(preset(PresetId::AskAll))))).await;
-    assert!(ok.contains(&"start_command".to_owned()));
+    let ok = body(h.grant("ok", Some(h.access(preset(PresetId::AskAll))))).await;
+    assert!(names(&ok).contains(&"start_command".to_owned()));
+    assert_eq!(preloaded(&ok), ["start_command", "command_status"]);
     // read-only / edit-auto・承認を取れない driver (Codex)・つながっていない Child・権限なし: start_command だけ出さない。
     let mut codex = h.access(preset(PresetId::Full));
     codex.gated = false;
     let mut child = h.access(preset(PresetId::Full));
     child.place = Place::Child("laptop".into());
+    let mut no_folder = h.access(preset(PresetId::Full));
+    no_folder.cwd = None;
     for (label, token) in [
         (
             "read-only",
@@ -690,7 +702,9 @@ async fn tools_list_hides_start_command_when_it_cannot_run() {
         ("codex", h.grant("c", Some(codex))),
         ("child", h.grant("d", Some(child))),
         ("no access", h.grant("e", None)),
+        ("no folder", h.grant("f", Some(no_folder))),
     ] {
+        assert!(preloaded(&body(token.clone()).await).is_empty(), "{label}");
         let names = list(token).await;
         assert_eq!(names.len(), 8, "{label}: {names:?}");
         assert!(!names.contains(&"start_command".to_owned()), "{label}");

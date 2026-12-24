@@ -1,9 +1,11 @@
-//! Child 上のフォルダ一覧・作成・ファイル読み取り。hello に `folders/1` (ファイルは `files/1`) が無い Child へは何も送らない。
+//! Child 上のフォルダ一覧・作成・ファイル読み取りと、記録の読み取り。hello に `folders/1` (ファイルは `files/1`、
+//! 記録は `log-read/1`) が無い Child へは何も送らない。
 use crate::child_hub::{ChildFeature, ChildHub};
 use kotoyose_protocol::{
     FILES_FEATURE, FOLDERS_FEATURE, FileReadRequest, FileReadResult, FolderCreateRequest,
     FolderCreateResult, FolderErrorPayload, FolderErrorReason, FolderListRequest, FolderListResult,
-    HOME_FOLDERS_FEATURE, HomeFolderListRequest, file_kinds, folder_kinds, home_folder_kinds,
+    HOME_FOLDERS_FEATURE, HomeFolderListRequest, child_log, file_kinds, folder_kinds,
+    home_folder_kinds,
 };
 use kotoyose_runtime::RuntimeError;
 use serde::{Serialize, de::DeserializeOwned};
@@ -62,7 +64,22 @@ const HOME_LIST: FolderCall = FolderCall {
     cancel: home_folder_kinds::LIST_CANCEL,
 };
 
+const LOG_READ: FolderCall = FolderCall {
+    feature: child_log::FEATURE,
+    kind: child_log::READ,
+    result: child_log::READ_RESULT,
+    cancel: child_log::READ_CANCEL,
+};
+
 impl ChildHub {
+    pub async fn read_log(
+        self: &Arc<Self>,
+        child: &str,
+        request: child_log::ReadRequest,
+    ) -> Result<child_log::ReadResult, ChildFolderError> {
+        self.folder_call(child, &LOG_READ, &request).await
+    }
+
     pub async fn list_home_folders(
         self: &Arc<Self>,
         child: &str,

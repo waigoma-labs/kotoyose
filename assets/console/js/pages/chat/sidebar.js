@@ -375,9 +375,8 @@ export function mountSidebar(chat) {
     }
     const scrollTop = listWrap.scrollTop;
     // Server rows are shown as returned (so total and Show more stay true); only unsaved ones need the local filter.
-    const loaded = new Set(sessions);
     const displaySessions = mergeProvisionalSessions(sessions, turnStore.provisionalSessions(), sidebarQuery)
-      .filter((item) => loaded.has(item) || filterSessions([item], historyKind, historyRules, historySource).length);
+      .filter((item) => !item.provisional || filterSessions([item], historyKind, historyRules, historySource).length);
     // Mine without saved rules hides only tool-started imports, so an empty list there still means "none yet".
     const filtered = historyKind === HISTORY_KIND.AUTO || historySource !== HISTORY_SOURCE.ALL
       || (historyKind === HISTORY_KIND.MINE && hasRules());

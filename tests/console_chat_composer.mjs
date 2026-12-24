@@ -215,7 +215,8 @@ function composerTest(name, run, settings = { model: "codex/sol", place: "host",
 
 composerTest("selection_row_renders_five_chips_and_send", async () => {
   assert.deepEqual(main.all("button").map((b) => b.getAttribute("data-selection")).filter(Boolean),
-    ["folder", "toolset", "model", "approval"]);
+    ["folder", "worktree", "toolset", "model", "approval"]);
+  assert.equal(chip("worktree").parentElement.hidden, true, "not in a worktree");
   assert.equal(send().getAttribute("aria-label"), "Send");
   assert.equal(send().getAttribute("title"), "Send");
   assert.equal(send().textContent, "↑");
@@ -1702,7 +1703,7 @@ test("both views share one layout: folder, alias and toolset above the text; + m
     await flush();
     const tag = main.all("span").find((node) => node.className === "chip chat-alias-tag");
     assert.equal(tag.parentElement, strip, "the alias sits in the strip between the folder and the toolset");
-    assert.equal(strip.children[1], tag);
+    assert.equal(strip.children[2], tag);
     assert.equal(main.all("button").some((node) => node.className === "chat-options-toggle"), false, "no Options toggle");
     assert.equal(main.all("form").at(-1).getAttribute("data-options"), null);
   } finally {
@@ -2291,4 +2292,458 @@ composerTest("pointing at a provider's toggle closes an open side panel", async 
   assert.ok(side());
   await hover(fold("Codex"));
   assert.equal(side(), undefined);
+});
+
+const searchBox = (root, label) => root.all("input").find((node) => node.getAttribute("aria-label") === label);
+const typeIn = async (input, value) => {
+  input.value = value;
+  await input.fire("input");
+};
+const byTitle = (root, path) => root.all("button").find((node) => node.getAttribute("title") === path);
+const recentGroup = (root) => root.all("div").find((node) => node.className === "chat-menu-group"
+  && node.children[0].textContent === "Recent");
+/** The Recent list as it reads: each row's name, with its muted detail when `details` is set. */
+const recentLines = (root, { details = false } = {}) => recentGroup(root)?.children[1].children.map((node) => {
+  assert.equal(node.all("button").length, 1, "a row is one button");
+  const [label, detail] = node.children[0].children;
+  return details && detail ? `${label.textContent} | ${detail.textContent}` : label.textContent;
+}) ?? [];
+const settingsPatches = () => {
+  const patches = [];
+  api.putSessionSettings = async (body) => { patches.push(body); };
+  return patches;
+};
+const recentOf = (byPlace) => { api.recentFolders = async (place) => ({ folders: byPlace[place] ?? [] }); };
+async function openFolders() {
+  await chip("folder").fire("click");
+  await flush();
+}
+
+const appRepo = "/custom/app";
+const appPaths = [`${appRepo}/.worktrees/v262`, `${appRepo}/.claude/worktrees/fix/web`, "/custom/plain", `${appRepo}/web`, appRepo];
+
+composerTest("a repository and its worktrees are one plain folder row, in the popup and the machine panel", async () => {
+  recentOf({ host: appPaths });
+  await openFolders();
+  for (const panel of [false, true]) {
+    if (panel) await more("Folders on this machine").fire("click");
+    const scope = panel ? side() : popup();
+    // The panel leads with the current folder, "/custom".
+    assert.deepEqual(recentLines(scope), [...(panel ? ["custom"] : []), "app", "plain", "web"]);
+    const app = byTitle(scope, appRepo);
+    assert.equal(app.getAttribute("role"), "radio");
+    assert.equal(app.getAttribute("aria-expanded"), null);
+    assert.equal(byTitle(scope, `${appRepo}/.worktrees/v262`), undefined, "no worktree rows");
+    assert.doesNotMatch(scope.textContent, /worktree/i);
+  }
+});
+
+composerTest("the repository's row uses the repository", async () => {
+  recentOf({ host: appPaths });
+  const patches = settingsPatches();
+  await openFolders();
+  await byTitle(popup(), appRepo).fire("click");
+  await flush();
+  assert.equal(patches.at(-1).cwd, appRepo);
+  await openFolders();
+  assert.equal(byTitle(popup(), appRepo).getAttribute("aria-checked"), "true");
+});
+
+composerTest("inside a worktree the repository's row is checked and closes without changing the folder", async () => {
+  recentOf({ host: appPaths });
+  const patches = settingsPatches();
+  await openFolders();
+  for (const panel of [false, true]) {
+    if (panel) {
+      await openFolders();
+      await more("Folders on this machine").fire("click");
+    }
+    const app = byTitle(panel ? side() : popup(), appRepo);
+    assert.equal(app.getAttribute("aria-checked"), "true");
+    await app.fire("click");
+    await flush();
+    assert.equal(popup(), undefined);
+    assert.deepEqual(patches, []);
+  }
+}, { model: "codex/sol", place: "host", cwd: `${appRepo}/.claude/worktrees/fix/web` });
+
+composerTest("a repository no place can use takes its newest used worktree", async () => {
+  const repo = "/elsewhere/app";
+  recentOf({ host: [`${repo}/.worktrees/b`, `${repo}/.worktrees/a`] });
+  const patches = settingsPatches();
+  await openFolders();
+  assert.deepEqual(recentLines(popup()), ["app"]);
+  const app = byTitle(popup(), `${repo}/.worktrees/b`);
+  assert.equal(app.getAttribute("role"), "radio");
+  await app.fire("click");
+  await flush();
+  assert.equal(patches.at(-1).cwd, `${repo}/.worktrees/b`);
+});
+
+composerTest("the repository's row uses it in the place that holds it", async () => {
+  const repo = "/srv/app";
+  recentOf({ host: [`${repo}/.worktrees/a`] });
+  const patches = settingsPatches();
+  await openFolders();
+  assert.equal(byTitle(popup(), repo).children[1].textContent, "tools", "the row names where it goes");
+  await byTitle(popup(), repo).fire("click");
+  await flush();
+  assert.deepEqual([patches.at(-1).place, patches.at(-1).cwd], ["tools", repo]);
+}, undefined, null, { ...catalog, places: [...catalog.places, { name: "tools", on: "host", browse: "host", cwd: "/srv/app", roots: ["/srv/app"] }] });
+
+composerTest("repositories of one name stay apart, and Windows paths gather", async () => {
+  const windows = "C:\\work\\app";
+  recentOf({ host: ["/custom/a/app/.worktrees/x", "/custom/b/app/.worktrees/y"], win: [`${windows}\\.worktrees\\hot\\ui`, windows] });
+  await openFolders();
+  assert.deepEqual(recentLines(popup()), ["app", "app", "app"]);
+  await typeIn(searchBox(popup(), "Search folders"), "hot");
+  assert.deepEqual(recentLines(popup(), { details: true }), ["hot | app"]);
+  assert.ok(byTitle(popup(), `${windows}\\.worktrees\\hot`));
+});
+
+composerTest("the recent limit counts rows, not paths", async () => {
+  const worktrees = Array.from({ length: 6 }, (_, i) => `/custom/app/.worktrees/w${i}`);
+  recentOf({ host: [...worktrees, ...Array.from({ length: 6 }, (_, i) => `/custom/r${i}`)] });
+  await openFolders();
+  assert.deepEqual(recentLines(popup()), ["app", "r0", "r1", "r2", "r3"]);
+});
+
+composerTest("a search lists a matched repository once, or else each worktree it names", async () => {
+  recentOf({ host: appPaths });
+  await openFolders();
+  for (const panel of [false, true]) {
+    if (panel) await more("Folders on this machine").fire("click");
+    const scope = () => panel ? side() : popup();
+    const search = searchBox(scope(), panel ? "Search this machine" : "Search folders");
+    const lines = async (typed) => {
+      await typeIn(search, typed);
+      return recentLines(scope(), { details: true });
+    };
+    assert.deepEqual(await lines("v262"), ["v262 | app"]);
+    assert.deepEqual(await lines(".claude"), ["fix | app"]);
+    assert.ok(byTitle(scope(), `${appRepo}/.claude/worktrees/fix`), "the worktree's own folder");
+    assert.deepEqual((await lines("app")).map((line) => line.split(" ")[0]), ["app", "web"], "one row for the repository");
+    await lines("web");
+    assert.ok(byTitle(scope(), `${appRepo}/.claude/worktrees/fix/web`), "a folder below a worktree is used as searched");
+    await typeIn(search, "");
+  }
+});
+
+composerTest("a searched worktree row uses that worktree", async () => {
+  recentOf({ host: appPaths });
+  const patches = settingsPatches();
+  await openFolders();
+  await typeIn(searchBox(popup(), "Search folders"), "v262");
+  await byTitle(popup(), `${appRepo}/.worktrees/v262`).fire("click");
+  await flush();
+  assert.equal(patches.at(-1).cwd, `${appRepo}/.worktrees/v262`);
+});
+
+test("late recent folders keep where the focus is", async () => {
+  resetChatMocks();
+  api.componentsCatalog = async () => catalog;
+  api.sessionDetail = async () => ({ turns: [], settings: { model: "codex/sol", place: "host", cwd: "/custom" } });
+  let answer;
+  const late = new Promise((resolve) => { answer = resolve; });
+  api.recentFolders = async (place) => place === "host" ? { folders: appPaths } : late;
+  const cleanup = await renderChat(main, { config, rest: ["chat:selection"] });
+  try {
+    await openFolders();
+    const before = byTitle(popup(), appRepo);
+    before.focus();
+    answer({ folders: ["C:/work/late"] });
+    await flush();
+    const after = byTitle(popup(), appRepo);
+    assert.notEqual(after, before, "the list was redrawn");
+    assert.ok(byTitle(popup(), "C:/work/late"));
+    assert.equal(document.activeElement, after);
+  } finally {
+    cleanup();
+  }
+});
+
+trainingTest("a locked place's repository and worktrees cannot be used", async () => {
+  recentOf({ host: [`${appRepo}/.worktrees/a`, appRepo] });
+  await openFolders();
+  const name = byTitle(popup(), appRepo);
+  assert.equal(name.disabled, true);
+  assert.match(name.textContent, /Allow sharing a folder first/);
+  await typeIn(searchBox(popup(), "Search folders"), "worktrees");
+  assert.equal(byTitle(popup(), `${appRepo}/.worktrees/a`).disabled, true);
+}, { settings: { model: "codex/sol", place: "win", cwd: "C:/work" } });
+
+const wtRepo = "/custom/app";
+const wt = (name) => `${wtRepo}/.worktrees/${name}`;
+const inWorktree = (cwd = wt("v270"), place = "host") => ({ model: "codex/sol", place, cwd });
+/** `listings` maps a directory to the names in it; any other directory fails, as a missing one does. */
+const foldersOf = (listings) => {
+  api.placeFolders = async (_place, path) => {
+    if (!listings[path]) throw new Error("not found");
+    return { directories: listings[path].map((name) => ({ name, path: `/resolved/${name}` })) };
+  };
+};
+const worktreeLines = () => popup().all("button").filter((node) => node.getAttribute("role") === "radio")
+  .map((node) => `${node.getAttribute("aria-checked") === "true" ? "* " : ""}${node.children.map((child) => child.textContent).join(" | ")}`);
+async function openWorktrees() {
+  await chip("worktree").fire("click");
+  await flush();
+}
+
+composerTest("the worktree chip opens a list: the repository, then recent worktrees, then the rest by name", async () => {
+  recentOf({ host: [wt("v269"), "/custom/plain", `${wt("v270")}/web`, "/custom/other/.worktrees/x"] });
+  foldersOf({ [`${wtRepo}/.worktrees`]: ["zeta", "v269", "alpha"], [`${wtRepo}/.claude/worktrees`]: ["mid"] });
+  const trigger = chip("worktree");
+  assert.equal(trigger.parentElement.hidden, false);
+  assert.equal(trigger.textContent, "v270");
+  assert.equal(trigger.getAttribute("aria-label"), "Worktree: v270");
+  assert.equal(trigger.getAttribute("title"), `Git worktree: ${wt("v270")}`);
+  assert.equal(trigger.getAttribute("aria-haspopup"), "dialog");
+  assert.equal(trigger.getAttribute("aria-expanded"), "false");
+  await openWorktrees();
+  assert.equal(trigger.getAttribute("aria-expanded"), "true");
+  assert.equal(document.activeElement.getAttribute("aria-label"), "Search worktrees");
+  assert.deepEqual(worktreeLines(), ["app | Repository", "v269", "* v270", "alpha", "mid", "zeta"]);
+  assert.ok(byTitle(popup(), `${wtRepo}/.claude/worktrees/mid`), "joined to the root, not the resolved path");
+}, inWorktree());
+
+composerTest("choosing a worktree uses its top folder, renames the chip and returns the focus to it", async () => {
+  recentOf({ host: [`${wt("v269")}/web`] });
+  foldersOf({});
+  const patches = settingsPatches();
+  await openWorktrees();
+  await byTitle(popup(), wt("v269")).fire("click");
+  await flush();
+  assert.equal(popup(), undefined);
+  assert.equal(patches.at(-1).cwd, wt("v269"));
+  assert.equal(chip("worktree").textContent, "v269");
+  assert.equal(document.activeElement, chip("worktree"));
+}, inWorktree());
+
+composerTest("the current worktree's row keeps a subfolder of it", async () => {
+  foldersOf({});
+  const patches = settingsPatches();
+  await openWorktrees();
+  await byTitle(popup(), wt("v270")).fire("click");
+  await flush();
+  assert.equal(popup(), undefined);
+  assert.deepEqual(patches, []);
+  assert.equal(chip("worktree").getAttribute("title"), `Git worktree: ${wt("v270")}/web/ui`);
+  assert.equal(document.activeElement, chip("worktree"));
+}, inWorktree(`${wt("v270")}/web/ui`));
+
+composerTest("choosing the repository keeps the worktree chip and the focus on it", async () => {
+  foldersOf({});
+  const patches = settingsPatches();
+  await openWorktrees();
+  await byTitle(popup(), wtRepo).fire("click");
+  await flush();
+  assert.equal(patches.at(-1).cwd, wtRepo);
+  assert.equal(chip("worktree").parentElement.hidden, false);
+  assert.equal(chip("worktree").textContent, "Worktrees");
+  assert.equal(document.activeElement, chip("worktree"));
+}, inWorktree());
+
+composerTest("a repository no place holds has no row, and a listing that fails leaves what is known", async () => {
+  recentOf({ host: ["/elsewhere/app/.worktrees/old"] });
+  foldersOf({});
+  await openWorktrees();
+  assert.deepEqual(worktreeLines(), ["old", "* v270"]);
+  assert.equal(popup().all("p").length, 0, "no error");
+}, inWorktree("/elsewhere/app/.worktrees/v270"));
+
+composerTest("the worktree search filters, and the arrows and Escape work as in the other popups", async () => {
+  recentOf({ host: [wt("v269")] });
+  foldersOf({});
+  await openWorktrees();
+  const search = searchBox(popup(), "Search worktrees");
+  await typeIn(search, "V26");
+  assert.deepEqual(worktreeLines(), ["v269"]);
+  await typeIn(search, "nothing");
+  assert.deepEqual(worktreeLines(), []);
+  assert.match(popup().textContent, /No matches/);
+  await typeIn(search, "");
+  await key(search, "ArrowDown");
+  assert.equal(document.activeElement, byTitle(popup(), wtRepo));
+  await key(document.activeElement, "ArrowUp");
+  assert.equal(document.activeElement, byTitle(popup(), wt("v270")), "wraps to the last row");
+  await popup().fire("keydown", { key: "Escape", preventDefault() {} });
+  assert.equal(popup(), undefined);
+  assert.equal(chip("worktree").getAttribute("aria-expanded"), "false");
+  assert.equal(document.activeElement, chip("worktree"));
+}, inWorktree());
+
+composerTest("a late folder listing keeps the focused row, and Windows spellings stay one row", async () => {
+  const root = "C:\\work\\app";
+  recentOf({ win: ["c:/work/app/.worktrees/One"] });
+  let answer;
+  api.placeFolders = (_place, path) => path === `${root}\\.worktrees`
+    ? new Promise((resolve) => { answer = resolve; }) : Promise.reject(new Error("child offline"));
+  await openWorktrees();
+  assert.deepEqual(worktreeLines(), ["app | Repository", "One", "* two"]);
+  const before = byTitle(popup(), `${root}\\.worktrees\\two`);
+  before.focus();
+  answer({ directories: [{ name: "one" }, { name: "Two" }, { name: "three" }] });
+  await flush();
+  assert.deepEqual(worktreeLines(), ["app | Repository", "One", "three", "* Two"]);
+  assert.notEqual(document.activeElement, before, "the list was redrawn");
+  assert.equal(document.activeElement.textContent, "Two");
+}, inWorktree("C:\\work\\app\\.worktrees\\two", "win"));
+
+const branchListing = (branches) => async (_place, path) => {
+  if (path !== `${wtRepo}/.worktrees`) throw new Error("not found");
+  return { directories: Object.entries(branches).map(([name, git_branch]) => ({ name, git_branch })) };
+};
+
+composerTest("worktree rows show their branch, and the search finds it", async () => {
+  recentOf({ host: [wt("v269")] });
+  api.placeFolders = branchListing({ v269: "feature/v269", v270: "fix/chip", same: "same", loose: undefined });
+  await openWorktrees();
+  assert.deepEqual(worktreeLines(),
+    ["app | Repository", "v269 | feature/v269", "loose", "same", "* v270 | fix/chip"]);
+  assert.ok(byTitle(popup(), wt("v269")), "the title stays the path");
+  assert.equal(chip("worktree").textContent, "v270");
+  assert.equal(chip("worktree").getAttribute("title"), `Git worktree: ${wt("v270")}`);
+  await typeIn(searchBox(popup(), "Search worktrees"), "FIX/");
+  assert.deepEqual(worktreeLines(), ["* v270 | fix/chip"]);
+}, inWorktree());
+
+composerTest("a late branch listing keeps the focused row", async () => {
+  recentOf({ host: [wt("v269")] });
+  let answer;
+  api.placeFolders = (_place, path) => path === `${wtRepo}/.worktrees`
+    ? new Promise((resolve) => { answer = resolve; }) : Promise.reject(new Error("not found"));
+  await openWorktrees();
+  byTitle(popup(), wt("v269")).focus();
+  answer({ directories: [{ name: "v269", git_branch: "feature/v269" }] });
+  await flush();
+  assert.equal(document.activeElement, byTitle(popup(), wt("v269")));
+  assert.match(document.activeElement.textContent, /feature\/v269/);
+}, inWorktree());
+
+test("while the selection loads, the worktree chip is off as the folder chip is", async () => {
+  resetChatMocks();
+  let answer;
+  api.componentsCatalog = () => new Promise((resolve) => { answer = resolve; });
+  const rendering = renderChat(main, { config, rest: [] });
+  await flush();
+  try {
+    assert.equal(chip("folder").disabled, true);
+    assert.equal(chip("worktree").disabled, true);
+  } finally {
+    answer(catalog);
+    (await rendering)();
+  }
+});
+
+/** A chat opened with the folder requests already answering, as the worktree chip asks them while it is drawn. */
+function repositoryTest(name, { recent = [], listings = {}, settings = inWorktree(wtRepo), placeFolders }, run) {
+  test(name, async () => {
+    resetChatMocks();
+    api.children = async () => ({ children: [] });
+    api.componentsCatalog = async () => catalog;
+    api.sessionDetail = async () => ({ turns: [], settings });
+    const calls = [];
+    recentOf({ host: recent });
+    foldersOf(listings);
+    const answer = placeFolders ?? api.placeFolders;
+    api.placeFolders = (place, path) => {
+      calls.push(path);
+      return answer(place, path);
+    };
+    const cleanup = await renderChat(main, { config, rest: ["chat:selection"] });
+    try {
+      await flush();
+      await run(calls);
+    } finally {
+      cleanup();
+    }
+  });
+}
+
+repositoryTest("a repository with a recent worktree offers the worktree chip", { recent: [wt("v269")] }, async (calls) => {
+  const trigger = chip("worktree");
+  assert.equal(trigger.parentElement.hidden, false);
+  assert.equal(trigger.textContent, "Worktrees");
+  assert.equal(trigger.getAttribute("aria-label"), "Worktree: none");
+  assert.equal(trigger.getAttribute("title"), "Choose a git worktree of this repository");
+  assert.deepEqual(calls, [], "the recent folders already say so");
+  const patches = settingsPatches();
+  await openWorktrees();
+  assert.deepEqual(worktreeLines(), ["* app | Repository", "v269"]);
+  await byTitle(popup(), wtRepo).fire("click");
+  await flush();
+  assert.equal(popup(), undefined);
+  assert.deepEqual(patches, []);
+  assert.equal(document.activeElement, trigger);
+  await openWorktrees();
+  await byTitle(popup(), wt("v269")).fire("click");
+  await flush();
+  assert.equal(patches.at(-1).cwd, wt("v269"));
+  assert.equal(trigger.textContent, "v269");
+  assert.equal(document.activeElement, trigger);
+});
+
+repositoryTest("a folder in a worktree directory offers the chip, asked once for the folder",
+  { listings: { [`${wtRepo}/.claude/worktrees`]: ["mid"] } }, async (calls) => {
+    assert.equal(chip("worktree").parentElement.hidden, false);
+    assert.equal(calls.length, 2);
+    await chip("approval").fire("click");
+    await popup().all("button").find((node) => node.textContent === "Read only").fire("click");
+    await flush();
+    assert.equal(chip("approval").getAttribute("aria-label"), "Approval: Read only", "the selection row was drawn again");
+    assert.equal(chip("worktree").parentElement.hidden, false);
+    assert.equal(calls.length, 2);
+  });
+
+repositoryTest("a plain folder has no worktree chip, and failed or empty listings report nothing",
+  { listings: { [`${wtRepo}/.worktrees`]: [] } }, async (calls) => {
+    assert.equal(calls.length, 2);
+    assert.equal(chip("worktree").parentElement.hidden, true);
+    assert.doesNotMatch(main.textContent, /not found/);
+  });
+
+let lateListing;
+repositoryTest("a late answer reveals the chip and leaves the open popup and the focus", {
+  placeFolders: () => new Promise((resolve) => { lateListing ??= []; lateListing.push(resolve); }),
+}, async () => {
+  assert.equal(chip("worktree").parentElement.hidden, true);
+  await chip("toolset").fire("click");
+  const open = popup();
+  const focused = document.activeElement;
+  for (const resolve of lateListing.splice(0)) resolve({ directories: [{ name: "a" }] });
+  await flush();
+  assert.equal(chip("worktree").parentElement.hidden, false);
+  assert.equal(popup(), open);
+  assert.equal(document.activeElement, focused);
+});
+
+let staleListing = [];
+repositoryTest("an answer for a folder that is no longer selected shows nothing", {
+  placeFolders: (_place, path) => path.startsWith(wtRepo)
+    ? new Promise((resolve) => { staleListing.push(resolve); }) : Promise.reject(new Error("not found")),
+}, async () => {
+  await openFolders();
+  await typeIn(searchBox(popup(), "Search folders"), "/custom/other");
+  await button("Use /custom/other").fire("click");
+  await flush();
+  for (const resolve of staleListing.splice(0)) resolve({ directories: [{ name: "a" }] });
+  await flush();
+  assert.match(chip("folder").textContent, /other/);
+  assert.equal(chip("worktree").parentElement.hidden, true);
+});
+
+const grown = {};
+repositoryTest("a folder that had no worktree is asked about again when it comes up again", { listings: grown }, async () => {
+  const use = async (path) => {
+    await openFolders();
+    await typeIn(searchBox(popup(), "Search folders"), path);
+    await button(`Use ${path}`).fire("click");
+    await flush();
+  };
+  assert.equal(chip("worktree").parentElement.hidden, true);
+  grown[`${wtRepo}/.worktrees`] = ["new"];
+  await use("/custom/other");
+  assert.equal(chip("worktree").parentElement.hidden, true);
+  await use(wtRepo);
+  assert.equal(chip("worktree").parentElement.hidden, false);
 });

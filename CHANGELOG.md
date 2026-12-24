@@ -1,5 +1,28 @@
 # Kotoyose の変更履歴
 
+## 2.6.3 (2026-12-24)
+
+Child の不具合を調べるときに、Host の会話の agent が Child のログを直接読めるようにしました (Child ごとの許可が必要で、既定は off です)。裏で始めたプロセスが残り続ける問題も直しました。Chat では、入力欄の上のチップで worktree を選び直せます。
+
+### 追加
+
+- Host の会話の agent が Child のログの末尾を読む `read_child_log` を、`kotoyose` MCP に足しました。Child の設定の `Share logs with the Host` を `Allow reading` にした Child だけが対象で、Child アプリの更新が必要です。読めるのは Child アプリとデスクトップアプリのログだけです。既知の形の秘密の値は伏せますが、フォルダのパスや Host の住所は含まれることがあります。
+- agent が `Read` で開いた画像ファイルを、Chat の道具の行を開くと見られるようにしました。表示するのは今のファイルの中身で、Place に許可したフォルダの中のものだけです。
+
+### 変更
+
+- フォルダを選ぶ一覧の `Recent` で、リポジトリとその worktree を 1 行にまとめました。worktree は、隣の worktree のチップで選びます。
+- フォルダを選ぶ一覧を縦に広げ、つないだ Child が多いときも `Recent` が狭くならないようにしました。`Workspaces` も `Recent` と同じ 5 件分の高さにし、続きはスクロールで見られます。
+- 入力欄の上の worktree の名前を、押せるチップにしました。押すと、リポジトリ本体と worktree の一覧が開き、そこから選び直せます。まだ使っていない worktree も並びます。リポジトリ本体で作業しているときも、worktree があれば `Worktrees` と出ます。一覧には、worktree ごとに今の branch も出ます (Child のフォルダでは、Child アプリの更新が必要です)。
+- Claude の turn が終わって CLI を閉じるとき、その CLI が裏で始めて残したプロセスも止めるようにしました (Linux の Host と Child)。**`nohup` や `setsid` でわざと残した開発サーバーなども止まります。** 長く動かすコマンドには `start_command` を使ってください。環境変数を消して起動したプロセス (`env -i` など) は見分けられず、残ることがあります。
+- `start_command` を使える Claude の会話では、Claude 自身の裏実行 (`run_in_background`) を止め、長いコマンドを `start_command` に任せるようにしました。**制限時間 (最大 10 分) を超えた `Bash` は、裏へ移らずに失敗します。** `start_command` を使えない会話は今までどおりです。Child の会話では、Child アプリの更新が必要です。
+- Linux の Child でも、`start_command` のコマンドが終わったとき、別のプロセスグループに移って残ったプロセスを止めるようにしました (Child アプリの更新が必要です)。
+- Chat の左の一覧で、既にある会話にメッセージを送っても順番が変わらず、別の会話を開くまで古い位置に残っていた不具合を直しました。送った時点で、新しい順の位置へ動きます。
+
+### Child を古い版へ戻すとき
+
+- 2.6.2 以前の Child は `policy.json` の `share_logs` を知らず、起動や Host への接続ができなくなります。戻す前に `Share logs with the Host` を `Do not allow (default)` に戻してください。
+
 ## 2.6.2 (2026-12-24)
 
 agent が作った画像とファイルを Chat でそのまま見られるようにし、会話一覧の未読と要対応の印を、ページを閉じている間の分まで出すようにしました。デスクトップアプリからは、同じ PC の Kotoyose Child の設定画面へ切り替えられます。Windows の Child が更新の途中で固まる問題も直しました。

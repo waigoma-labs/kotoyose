@@ -10,6 +10,7 @@ mod host_acp;
 pub mod installer;
 pub mod isolation;
 pub mod login;
+pub mod marked;
 pub mod mcp_bridge;
 pub mod quota;
 pub mod rate_limits;

@@ -42,14 +42,41 @@ export function folderChipLabel(path) {
 }
 
 /**
- * The repository folder and worktree name of a path inside `<repo>/.worktrees/<name>` or `<repo>/.claude/worktrees/<name>`,
- * or null for any other path. Read from the path alone, so it works for a Child's folder too.
+ * The parts of a path inside `<repo>/.worktrees/<name>` or `<repo>/.claude/worktrees/<name>`, or null for any other
+ * path: the folder's name (`folder`), the worktree's `name` and directory (`dir`), the repository's path (`root`) and
+ * the path below the worktree (`inside`, null at its top). Read from the path alone, so it works for a Child's folder too.
  */
 export function worktreeOf(path) {
-  const found = /^(.*[^\\/])[\\/]+(?:\.worktrees|\.claude[\\/]+worktrees)[\\/]+([^\\/]+)(?:[\\/]+(.*))?$/.exec(String(path ?? ""));
+  const found = /^((.*[^\\/])[\\/]+(?:\.worktrees|\.claude[\\/]+worktrees)[\\/]+([^\\/]+))(?:[\\/]+(.*))?$/.exec(String(path ?? ""));
   if (!found) return null;
-  const inside = found[3]?.replace(/[\\/]+$/, "");
-  return { folder: folderChipLabel(inside || found[1]), name: found[2] };
+  const [, dir, root, name, below] = found;
+  const inside = below?.replace(/[\\/]+$/, "") || null;
+  return { folder: folderChipLabel(inside || root), name, dir, root, inside };
+}
+
+/**
+ * Recent folders with a repository and its worktrees gathered into one row, in the order of each row's newest path.
+ * A repository is told by its place and path, so a folder of it outside every worktree keeps a row of its own.
+ * @param {{ place: string, path: string }[]} entries newest first
+ * @returns {{ place: string, root: string, main: string|null,
+ *   worktrees: ({ path: string } & ReturnType<typeof worktreeOf>)[] }[]} `root` is the repository's (or the plain
+ *   folder's) path, `main` that path when it is one of the entries
+ */
+export function groupWorktrees(entries = []) {
+  const keyOf = (place, path) => JSON.stringify([place, comparable(path)]);
+  const read = entries.map(({ place, path }) => ({ place, path, worktree: worktreeOf(path) }));
+  const repositories = new Set(read.filter(({ worktree }) => worktree).map(({ place, worktree }) => keyOf(place, worktree.root)));
+  const rows = new Map();
+  for (const { place, path, worktree } of read) {
+    const root = worktree?.root ?? path;
+    const repository = keyOf(place, root);
+    const key = repositories.has(repository) ? repository : JSON.stringify([place, path]);
+    if (!rows.has(key)) rows.set(key, { place, root, main: null, worktrees: [] });
+    const row = rows.get(key);
+    if (worktree) row.worktrees.push({ path, ...worktree });
+    else row.main ??= path;
+  }
+  return [...rows.values()];
 }
 
 /** True when a search reads as an absolute path ("/srv", "~/work", "C:\\work", "\\\\host\\share"), so it can be used as typed. */
@@ -96,8 +123,44 @@ export function folderMachines(places = [], children = []) {
   return [...machines.values()];
 }
 
+/** Where a repository keeps its worktrees, as paths below its root (the two places `worktreeOf` reads). */
+const WORKTREE_CONTAINERS = [[".worktrees"], [".claude", "worktrees"]];
+
+export function worktreeContainers(root) {
+  return WORKTREE_CONTAINERS.map((parts) => parts.reduce(newFolderPath, root));
+}
+
+export function sameFolder(a, b) {
+  return comparable(a) === comparable(b);
+}
+
+/**
+ * The worktrees of the repository at `root` for the worktree popup, one row each: those among `recent` first, in its
+ * order (newest first), then the other `listed` folders and the `current` one by name.
+ * @param {{ root: string, recent?: string[], listed?: string[], current?: string, branches?: Map<string, string> }}
+ *   sources folders; one inside a worktree stands for the worktree, and one of another repository is left out.
+ *   `branches` holds the checked-out branch by the worktree's `comparable` folder
+ * @returns {{ name: string, path: string, branch?: string }[]} `path` is the worktree's top folder; `branch` is left
+ *   out when unknown or the same as `name`
+ */
+export function worktreeChoices({ root, recent = [], listed = [], current, branches = new Map() }) {
+  const rows = new Map();
+  const add = (paths) => paths.flatMap((path) => {
+    const worktree = worktreeOf(path);
+    if (!worktree || !sameFolder(worktree.root, root)) return [];
+    const key = comparable(worktree.dir);
+    if (rows.has(key)) return [];
+    const branch = branches.get(key);
+    rows.set(key, { name: worktree.name, path: worktree.dir, ...(branch && branch !== worktree.name && { branch }) });
+    return [rows.get(key)];
+  });
+  const first = add(recent);
+  const rest = add([...listed, current]).sort((a, b) => a.name.localeCompare(b.name) || a.path.localeCompare(b.path));
+  return [...first, ...rest];
+}
+
 // Paths are compared as written: separators unified, a trailing one dropped, drive letters case-folded.
-function comparable(path) {
+export function comparable(path) {
   const unified = String(path ?? "").trim().replace(/\\/g, "/").replace(/\/+$/, "") || "/";
   return /^[A-Za-z]:/.test(unified) ? unified.toLowerCase() : unified;
 }
@@ -122,6 +185,15 @@ export function placeForFolder(places = [], machine, path) {
     }
   }
   return best;
+}
+
+/**
+ * The name of the place to use a repository's folder in when it was not opened itself: `own` (where its worktrees
+ * are) wins a tie. Null when no place on that machine holds it.
+ */
+export function placeHolding(places, own, path) {
+  const first = places.find(({ name }) => name === own);
+  return placeForFolder([first, ...places.filter((place) => place !== first)], machineOf(first), path)?.name ?? null;
 }
 
 /**

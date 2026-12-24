@@ -2,6 +2,7 @@
 //! 実行や永続化は持たず、配送形式と宣言の検証だけを担当する。
 
 mod child_frame;
+pub mod child_log;
 pub mod command;
 pub mod delegation_relay;
 pub mod file_adopt;

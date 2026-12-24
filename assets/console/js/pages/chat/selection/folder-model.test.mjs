@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import * as folderModel from "./folder-model.js";
-import { folderChipLabel, folderMenu, worktreeOf } from "./folder-model.js";
+import { folderChipLabel, folderMenu, groupWorktrees, worktreeOf } from "./folder-model.js";
 
 test("folder_model_has_no_client_within_roots", () => {
   // B21: no client withinRoots — server decides root containment.
@@ -136,10 +136,90 @@ test("new_folder_is_created_then_chosen", async () => {
 });
 
 test("a worktree path names its repository and its worktree", () => {
-  assert.deepEqual(worktreeOf("/srv/app/.worktrees/v261"), { folder: "app", name: "v261" });
-  assert.deepEqual(worktreeOf("/srv/app/.claude/worktrees/fix/"), { folder: "app", name: "fix" });
-  assert.deepEqual(worktreeOf("C:\\src\\app\\.worktrees\\fix\\web\\ui"), { folder: "ui", name: "fix" });
+  assert.deepEqual(worktreeOf("/srv/app/.worktrees/v261"),
+    { folder: "app", name: "v261", dir: "/srv/app/.worktrees/v261", root: "/srv/app", inside: null });
+  assert.deepEqual(worktreeOf("/srv/app/.claude/worktrees/fix/"),
+    { folder: "app", name: "fix", dir: "/srv/app/.claude/worktrees/fix", root: "/srv/app", inside: null });
+  assert.deepEqual(worktreeOf("C:\\src\\app\\.worktrees\\fix\\web\\ui"),
+    { folder: "ui", name: "fix", dir: "C:\\src\\app\\.worktrees\\fix", root: "C:\\src\\app", inside: "web\\ui" });
   for (const path of ["/srv/app", "/srv/app/.worktrees", "/srv/worktrees/x", "", null]) {
     assert.equal(worktreeOf(path), null, String(path));
   }
+});
+
+const on = (place, ...paths) => paths.map((path) => ({ place, path }));
+const shape = (rows) => rows.map(({ place, root, main, worktrees }) => ({ place, root, main, worktrees: worktrees.map(({ path }) => path) }));
+
+test("a repository and its worktrees are one row, placed by its newest path", () => {
+  const rows = groupWorktrees(on("host",
+    "/srv/app/.worktrees/b", "/srv/other", "/srv/app", "/srv/app/web", "/srv/app/.claude/worktrees/a", "/srv/app/.worktrees/b/web"));
+  assert.deepEqual(shape(rows), [
+    { place: "host", root: "/srv/app", main: "/srv/app",
+      worktrees: ["/srv/app/.worktrees/b", "/srv/app/.claude/worktrees/a", "/srv/app/.worktrees/b/web"] },
+    { place: "host", root: "/srv/other", main: "/srv/other", worktrees: [] },
+    // A subfolder of the repository itself cannot be told from any other folder by its path.
+    { place: "host", root: "/srv/app/web", main: "/srv/app/web", worktrees: [] },
+  ]);
+});
+
+test("repositories of one name at different paths, or in different places, stay apart", () => {
+  const rows = groupWorktrees([
+    ...on("host", "/a/app/.worktrees/x", "/b/app/.worktrees/x"),
+    ...on("win", "/a/app/.worktrees/y", "/a/app"),
+  ]);
+  assert.deepEqual(rows.map(({ place, root, main }) => [place, root, main]),
+    [["host", "/a/app", null], ["host", "/b/app", null], ["win", "/a/app", "/a/app"]]);
+});
+
+test("Windows separators and drive case name the same repository", () => {
+  const rows = groupWorktrees(on("win", "C:\\src\\app\\.worktrees\\v1", "c:/src/app", "C:/src/app/.claude/worktrees/v2"));
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].main, "c:/src/app");
+  assert.deepEqual(rows[0].worktrees.map(({ name }) => name), ["v1", "v2"]);
+});
+
+test("worktree choices: recent ones newest first, then the rest by name, one row each", () => {
+  const { worktreeChoices } = folderModel;
+  const rows = worktreeChoices({
+    root: "/srv/app",
+    recent: ["/srv/app/.worktrees/b/web", "/srv/app", "/srv/other/.worktrees/x", "/srv/app/.claude/worktrees/a", "/srv/app/.worktrees/b"],
+    listed: ["/srv/app/.worktrees/d", "/srv/app/.worktrees/b", "/srv/app/.worktrees/c"],
+    current: "/srv/app/.worktrees/e/src",
+  });
+  assert.deepEqual(rows.map(({ path }) => path), [
+    "/srv/app/.worktrees/b", "/srv/app/.claude/worktrees/a",
+    "/srv/app/.worktrees/c", "/srv/app/.worktrees/d", "/srv/app/.worktrees/e",
+  ]);
+  assert.deepEqual(rows.map(({ name }) => name), ["b", "a", "c", "d", "e"]);
+});
+
+test("worktree choices read Windows separators and drive case as the same folder", () => {
+  const { sameFolder, worktreeChoices, worktreeContainers } = folderModel;
+  const root = "C:\\src\\app";
+  assert.deepEqual(worktreeContainers(root), [`${root}\\.worktrees`, `${root}\\.claude\\worktrees`]);
+  assert.deepEqual(worktreeContainers("/srv/app"), ["/srv/app/.worktrees", "/srv/app/.claude/worktrees"]);
+  const rows = worktreeChoices({
+    root, recent: ["c:/src/app/.worktrees/V1"], listed: [`${root}\\.worktrees\\v1`], current: `${root}\\.worktrees\\v1`,
+  });
+  assert.deepEqual(rows, [{ name: "V1", path: "c:/src/app/.worktrees/V1" }]);
+  assert.equal(sameFolder(rows[0].path, `${root}\\.worktrees\\v1\\`), true);
+});
+
+test("placeHolding: the own place wins a tie, another holds the folder, or none", () => {
+  const places = [{ name: "a", roots: ["/srv"] }, { name: "b", roots: ["/srv"] }, { name: "c", roots: ["/opt"] }];
+  assert.equal(folderModel.placeHolding(places, "b", "/srv/app"), "b");
+  assert.equal(folderModel.placeHolding(places, "b", "/opt/app"), "c");
+  assert.equal(folderModel.placeHolding(places, "b", "/home/app"), null);
+});
+
+test("worktree choices carry the branch of a listed, recent or current worktree", () => {
+  const root = "C:\\work\\app";
+  const at = (name) => `${root}\\.worktrees\\${name}`;
+  const branches = new Map([["One", "feature/one"], ["two", "two"], ["three", "fix/three"]]
+    .map(([name, branch]) => [folderModel.comparable(at(name)), branch]));
+  const rows = folderModel.worktreeChoices({
+    root, recent: ["c:/work/app/.worktrees/one/web"], listed: [at("two"), at("four")], current: at("three"), branches,
+  });
+  assert.deepEqual(rows.map(({ name, branch }) => [name, branch]),
+    [["one", "feature/one"], ["four", undefined], ["three", "fix/three"], ["two", undefined]]);
 });

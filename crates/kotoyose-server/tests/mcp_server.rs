@@ -696,6 +696,64 @@ async fn orchestrator_turn_gets_kotoyose_mcp_with_kyd_header() {
     assert_eq!(names, ["lead", "worker"]);
 }
 
+/// CLI 自身の裏実行を止めて `start_command` に寄せるのは、`start_command` を使える claude の会話だけ。
+#[tokio::test]
+async fn only_a_claude_conversation_that_can_start_commands_is_moved_off_background_tasks() {
+    let work = tempfile::tempdir().unwrap();
+    let yaml = format!(
+        "
+version: 2
+connections:
+  cli: {{driver: claude, auth: {{kind: subscription}}, data_policy: no_training}}
+  cx: {{driver: codex, auth: {{kind: subscription}}, data_policy: no_training}}
+aliases:
+  worker: {{connection: cli, model: m, cwd: '{work}'}}
+  writer: {{connection: cli, model: m, cwd: '{work}', approval_preset: full, delegates: [worker]}}
+  asker: {{connection: cli, model: m, cwd: '{work}', approval_preset: ask-all, delegates: [worker]}}
+  reader: {{connection: cli, model: m, cwd: '{work}', approval_preset: read-only, delegates: [worker]}}
+  codex: {{connection: cx, model: m, cwd: '{work}', approval_preset: full, delegates: [worker]}}
+",
+        work = work.path().display()
+    );
+    let script = Arc::new(Script::default());
+    let drivers: HashMap<String, Arc<dyn AgentDriver>> = ["cli", "cx"]
+        .map(|name| (name.to_owned(), script.clone() as Arc<dyn AgentDriver>))
+        .into();
+    let state = AppState::with_drivers(
+        ConfigV2::from_yaml_str(&yaml).unwrap(),
+        None,
+        StoragePool::memory(),
+        AdminAuthConfig::new("admin", None),
+        None,
+        drivers,
+    );
+    state.set_self_url("0.0.0.0:7777".parse().unwrap());
+    let h = Harness {
+        app: build_router(state.clone()),
+        state,
+        script,
+    };
+    // worker は委譲先を持たないので grant が無く、`start_command` も無い。
+    // asker のコマンドは隔離して動くので、`bwrap` の無い Host では CLI の裏実行を残す。
+    for (alias, usable) in [
+        ("writer", true),
+        ("asker", kotoyose_runtime::isolation::bwrap_available()),
+        ("reader", false),
+        ("codex", false),
+        ("worker", false),
+    ] {
+        h.orchestrate(alias, "go", &format!("conv-{alias}")).await;
+        let request = h.until_requested(alias).await;
+        assert_eq!(request.disable_background_tasks, usable, "{alias}");
+        let prompt = request.system_prompt.unwrap_or_default();
+        assert_eq!(
+            prompt.contains("start_command"),
+            usable,
+            "{alias}: {prompt}"
+        );
+    }
+}
+
 #[tokio::test]
 async fn failed_parent_turn_revokes_its_grant() {
     let h = harness();
