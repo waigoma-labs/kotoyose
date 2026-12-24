@@ -7,7 +7,7 @@ import { errorLine } from "../../components/states.js";
 import { placeBody } from "../library-components/component-model.js";
 import {
   HOST, createAndChooseFolder, folderChipLabel, folderDetail, folderMachines, folderMenu, groupWorktrees, looksLikePath, machineOf,
-  placeForFolder, placeNameFor, shortenPath,
+  placeForFolder, placeHolding, placeNameFor, shortenPath,
 } from "./selection/folder-model.js";
 import { emptyLine, menuGroup, menuRow, searchField } from "./selection-menu.js";
 import { chooseFolder, chooseNoFolder, choosePlace, folderLock } from "./selection/selection-model.js";
@@ -22,7 +22,7 @@ let worktreeListIds = 0;
  * Redraw a list when a late answer arrives, with focus kept on the same button (told by `data-row`). The old rows
  * stay while focus is on something the new ones would not hold.
  */
-function redrawKeepingFocus(slot, draw) {
+export function redrawKeepingFocus(slot, draw) {
   const focused = document.activeElement;
   if (!slot.contains(focused)) return draw();
   const mark = focused.getAttribute("data-row");
@@ -32,6 +32,21 @@ function redrawKeepingFocus(slot, draw) {
   const next = [...slot.querySelectorAll("button")].find((node) => node.getAttribute("data-row") === mark);
   if (!next) slot.replaceChildren(...before);
   (next ?? focused).focus({ preventScroll: true });
+}
+
+/** Use `path` in `place` for the chat: the one way a popup sets the working folder. */
+export function useFolder(ui, place, path) {
+  return ui.apply((sel, all) => chooseFolder(choosePlace(sel, all, place), all, path));
+}
+
+/** A place's recent folders, asked once and kept in `cache`; a failed request is asked again the next time. */
+export function recentFoldersOf(cache, place) {
+  if (!cache.has(place)) {
+    cache.set(place, api.recentFolders(place)
+      .then(({ folders: paths }) => folderMenu({ recent: paths }).recent)
+      .catch(() => { cache.delete(place); return []; }));
+  }
+  return cache.get(place);
 }
 
 function onEnter(input, action) {
@@ -142,7 +157,7 @@ export function folderPicker(chat, ui, { recentFolders = new Map(), children = a
   const recent = new Map();
   let machines = folderMachines(places);
   let refreshSide = null;
-  const choose = (place, path) => ui.apply((sel, all) => chooseFolder(choosePlace(sel, all, place), all, path));
+  const choose = (place, path) => useFolder(ui, place, path);
   const isCurrent = (place, path) => selection.place === place && selection.folder === path;
   // The Host's folders are off while the model would not get them (consent first, or never); a Child is not restricted.
   const lockOf = (placeName) => folderLock(selection, catalog, placeName);
@@ -214,12 +229,6 @@ export function folderPicker(chat, ui, { recentFolders = new Map(), children = a
   const folds = new Map();
   const searchFolds = new Map();
 
-  /** The place to use a repository in when it was not opened itself: its worktrees' place wins a tie. Null when none holds it. */
-  function placeHolding(own, path) {
-    const first = places.find(({ name }) => name === own);
-    return placeForFolder([first, ...places.filter((place) => place !== first)], machineOf(first), path)?.name ?? null;
-  }
-
   /**
    * One Recent row. A repository with worktrees gets a toggle over them: its name uses the repository's own folder, or
    * opens the worktrees when no place can use that folder. `found` are the worktrees a search matched.
@@ -228,7 +237,7 @@ export function folderPicker(chat, ui, { recentFolders = new Map(), children = a
   function recentRow({ key, place, root, main, count, worktrees }, { list, typed, found, detailOf }) {
     const path = main ?? root;
     const label = folderChipLabel(path);
-    const holder = main ? place : placeHolding(place, path);
+    const holder = main ? place : placeHolding(places, place, path);
     const lockedIn = lockOf(place) ? place : holder;
     const row = menuRow({
       label, detail: detailOf(lockedIn ?? place, path), title: path, icon: "folder", action: !holder,
@@ -460,12 +469,7 @@ export function folderPicker(chat, ui, { recentFolders = new Map(), children = a
     if (!machinesSlot.contains(document.activeElement) && !hasOpenRow(machinesSlot)) renderMachines();
   });
   for (const place of places) {
-    if (!recentFolders.has(place.name)) {
-      recentFolders.set(place.name, api.recentFolders(place.name)
-        .then(({ folders: paths }) => folderMenu({ recent: paths }).recent)
-        .catch(() => { recentFolders.delete(place.name); return []; }));
-    }
-    recentFolders.get(place.name).then((paths) => {
+    recentFoldersOf(recentFolders, place.name).then((paths) => {
       recent.set(place.name, paths);
       // Keep focus (and an open side panel) while requests complete.
       redrawKeepingFocus(recentSlot, renderRecent);

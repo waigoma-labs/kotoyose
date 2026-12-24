@@ -1,5 +1,6 @@
 // 入力欄の選択チップとポップオーバー。
 import { folderPicker } from "./folder-picker.js";
+import { worktreePicker } from "./worktree-picker.js";
 import { modelConnectionMemory, modelEffortMemory, modelGroupMemory } from "./selection/model-efforts.js";
 import { emptyLine, menuGroup, menuRow, searchField } from "./selection-menu.js";
 import { api } from "../../core/api.js";
@@ -15,7 +16,7 @@ import {
 const HOVER_INTENT_MS = 120;
 /** The saved aliases' key in the group memory; not a provider id, so the two never meet. */
 const SAVED_GROUP = "@saved";
-const TITLES = { folder: "Folder", toolset: "Toolset", model: "Model", approval: "Approval" };
+const TITLES = { folder: "Folder", worktree: "Worktree", toolset: "Toolset", model: "Model", approval: "Approval" };
 const FLAT_ALIAS_NOTE = "Changing a part starts from the model only; this alias's own prompts and tools are not carried over.";
 
 const AUTH_LABELS = { subscription: "Subscription", api_key: "API key" };
@@ -217,6 +218,7 @@ const PICKERS = {
       }))]);
   },
   folder: folderPicker,
+  worktree: worktreePicker,
   approval({ catalog, selection }, ui) {
     return radioPicker(TITLES.approval, allowedPresets(catalog).map(({ id, label }) => {
       // Auto is listed for every target; it is only chosen where the provider has its own auto mode.
@@ -241,7 +243,7 @@ const menuItems = (pane) => [...pane.querySelectorAll("button"), ...pane.querySe
   .filter((node) => node.getAttribute("data-menu-item") != null && !node.disabled && !hiddenIn(node, pane));
 
 /** Leading icon of each chip; the model chip has none. */
-const CHIP_ICONS = { folder: "folder", toolset: "wrench", approval: "shield" };
+const CHIP_ICONS = { folder: "folder", worktree: "branch", toolset: "wrench", approval: "shield" };
 
 /**
  * The composer's selection controls. `top` (folder, alias, toolset) sits above the text and `row` (+, model, approval,
@@ -254,8 +256,6 @@ const CHIP_ICONS = { folder: "folder", toolset: "wrench", approval: "shield" };
 export function mountSelectionRow(chat, onChange, { attach, send, meter, onPopup = () => {} }) {
   const row = el("div", { class: "chat-selection-row" });
   const top = el("div", { class: "chat-selection-top" });
-  // The git worktree the folder is in; it is changed from the folder chip.
-  const worktreeTag = el("span", { class: "chip chat-worktree-tag", hidden: true });
   const aliasTag = el("span", { class: "chip chat-alias-tag", hidden: true });
   const aliasLabel = el("span", { class: "chat-alias-name" });
   aliasTag.append(icon("person", { size: 14 }), aliasLabel, el("button", {
@@ -582,8 +582,7 @@ export function mountSelectionRow(chat, onChange, { attach, send, meter, onPopup
     slots[key] = slot;
   }
   // The strip above the text never wraps (it scrolls sideways when full); Send closes the row below it.
-  slots.folder.append(worktreeTag);
-  top.append(slots.folder, aliasTag, slots.toolset);
+  top.append(slots.folder, slots.worktree, aliasTag, slots.toolset);
   row.append(attach, slots.model, slots.approval, meter, send);
   chat.closeSelectionPopup = close;
   chat.syncSelectionRow = () => {
@@ -611,12 +610,13 @@ export function mountSelectionRow(chat, onChange, { attach, send, meter, onPopup
     chat.syncHeaderModel?.();
     const noPlace = !chat.selection.place;
     const folderText = labels.folderChip;
-    worktreeTag.hidden = !labels.worktree;
-    worktreeTag.setAttribute("title", `Git worktree: ${labels.folder}`);
-    worktreeTag.replaceChildren(...(labels.worktree ? [icon("branch", { size: 14 }), el("span", {}, labels.worktree)] : []));
+    // Hiding the focused chip would drop the focus to the page: it moves to a chip that stays.
+    const focusLeaves = !labels.worktree && document.activeElement === chips.worktree;
+    slots.worktree.hidden = !labels.worktree;
     for (const [key, chip] of Object.entries(chips)) {
       // A folder the model would not get cannot be chosen on the Host: the chip says No folder and waits for the consent.
-      const locked = key === "folder" ? use.locked : null;
+      const folderChoice = key === "folder" || key === "worktree";
+      const locked = folderChoice ? use.locked : null;
       chip.disabled = Boolean(chat.loadingSelection || !PICKERS[key] || locked);
       const label = key === "folder" ? folderText : labels[key];
       const billing = key === "model" ? labels.billing : null;
@@ -633,11 +633,14 @@ export function mountSelectionRow(chat, onChange, { attach, send, meter, onPopup
       const full = billing ? `${labels[key]} · ${billing}` : labels[key];
       chip.setAttribute("aria-label", `${TITLES[key]}: ${key === "folder" ? (noPlace ? "none" : `${labels.folder} · ${labels.place}`) : full}`);
       const warning = key === "model" ? labels.modelWarning : null;
-      chip.setAttribute("title", locked ?? (key === "folder" && noPlace ? "Choose a folder to work in" : warning ? `${full} · ${warning}` : full));
+      const hint = key === "worktree" ? `Git worktree: ${labels.folder}`
+        : key === "folder" && noPlace ? "Choose a folder to work in" : warning ? `${full} · ${warning}` : full;
+      chip.setAttribute("title", locked ?? hint);
       chip.classList.toggle("is-not-offered", Boolean(warning));
       // An alias fixes the model, toolset and approval: those chips step back while it holds.
-      chip.classList.toggle("is-from-alias", mode === "alias" && key !== "folder");
+      chip.classList.toggle("is-from-alias", mode === "alias" && !folderChoice);
     }
+    if (focusLeaves) [chips.folder, chips.model].find((chip) => !chip.disabled)?.focus();
     syncOverflow();
   };
   // The strip fades at its right edge only while chips wait off screen.

@@ -1157,6 +1157,7 @@ details.chat-tool-row > .chat-tool-summary:hover {
 }
 .chat-selection-row > .chat-selection-slot:has(> [data-selection="approval"]) { margin-inline-start: auto; }
 .chat-selection-slot { display: flex; flex: 0 1 auto; min-width: 0; }
+.chat-selection-slot[hidden] { display: none; }
 .chat-selection-top > .chat-selection-slot,
 .chat-selection-top > .chat-alias-tag { flex: none; }
 
@@ -1188,32 +1189,10 @@ details.chat-tool-row > .chat-tool-summary:hover {
 .chat-chip-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .chat-selection-chip[data-selection="folder"] { max-width: min(100%, 320px); }
 .chat-selection-chip[data-selection="model"] { max-width: min(47vw, 240px); }
+.chat-selection-chip[data-selection="worktree"] { max-width: 200px; }
 /* While an alias holds, the parts it fixes step back. */
 .chat-selection-chip.is-from-alias:not([aria-expanded="true"]) { color: var(--fx-3); }
 .chat-selection-chip.chat-approval-full { color: var(--warning, #d29922); }
-
-/* The git worktree of the folder beside it: a label, not a control. */
-.chat-worktree-tag {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  box-sizing: border-box;
-  height: 28px;
-  max-width: 200px;
-  padding: 2px 6px;
-  border: 0;
-  border-radius: 6px;
-  background: transparent;
-  color: var(--fx-2);
-  font-family: var(--font-ui);
-  font-size: 13px;
-  line-height: 24px;
-  white-space: nowrap;
-  overflow: hidden;
-}
-.chat-worktree-tag > svg { flex: none; opacity: .75; }
-.chat-worktree-tag > span { overflow: hidden; text-overflow: ellipsis; }
-.chat-worktree-tag[hidden] { display: none; }
 
 /* The alias in use reads like the other controls, in full text colour, with × to clear it. */
 .chat-alias-tag {
@@ -1288,7 +1267,8 @@ details.chat-tool-row > .chat-tool-summary:hover {
 }
 /* The model popup is narrow: its side panel (Effort / Connection) opens on its right. */
 .chat-selection-popup--model { width: min(248px, var(--chat-popup-width, 90vw)); }
-.chat-selection-popup--folder { width: min(280px, var(--chat-popup-width, 90vw)); }
+.chat-selection-popup--folder,
+.chat-selection-popup--worktree { width: min(280px, var(--chat-popup-width, 90vw)); }
 .chat-selection-main { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; }
 .chat-selection-popup[data-drilled] > .chat-selection-main { display: none; }
 
@@ -1334,6 +1314,8 @@ details.chat-tool-row > .chat-tool-summary:hover {
 .chat-folder-machines { flex: none; }
 .chat-folder-machines:empty { display: none; }
 .chat-selection-main > .chat-menu-list:not(:has(.chat-menu-row)) { display: none; }
+/* The worktree popup is only this list: it says "No matches" instead of going blank. */
+.chat-selection-popup--worktree .chat-selection-main > .chat-menu-list { display: block; }
 .chat-selection-main > .chat-menu-list + .chat-folder-machines { margin-top: 2px; padding-top: 2px; border-top: 1px solid var(--hairline-soft); }
 .chat-menu-items .chat-selection-subgroup { padding-top: 6px; }
 
@@ -1751,7 +1733,8 @@ details.chat-tool-row > .chat-tool-summary:hover {
   .chat-selection-option { align-items: center; }
   .chat-menu-worktrees { min-width: 44px; min-height: 44px; }
   .chat-selection-popup--model,
-  .chat-selection-popup--folder { width: 100%; }
+  .chat-selection-popup--folder,
+  .chat-selection-popup--worktree { width: 100%; }
   .chat-menu-more { width: 44px; }
   /* The side panel drills in: it takes the sheet's place, with a Back button. */
   .chat-selection-side,
@@ -1992,8 +1975,9 @@ details.chat-tool-row > .chat-tool-summary:hover {
    the look light (send, the view switch); the approval label shows its one-word form so one row fits at 360px. */
 @media (max-width: 640px) {
   .chat-selection-chip,
-  .chat-worktree-tag,
   .chat-alias-tag { height: 44px; line-height: 40px; }
+  /* The worktree chip stays on screen beside a long folder name. */
+  .chat-selection-top:has(> .chat-selection-slot:not([hidden]) > [data-selection="worktree"]) [data-selection="folder"] { max-width: 48vw; }
   .chat-alias-tag .chat-attach-remove { min-width: 44px; height: 44px; padding: 0; }
   .chat-attach-file .chat-attach-action { height: 44px; padding: 0 12px; }
   .chat-attach-file .chat-attach-remove { min-width: 44px; height: 44px; padding: 0; }

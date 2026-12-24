@@ -179,3 +179,37 @@ test("Windows separators and drive case name the same repository", () => {
   assert.equal(rows[0].main, "c:/src/app");
   assert.deepEqual(rows[0].worktrees.map(({ name }) => name), ["v1", "v2"]);
 });
+
+test("worktree choices: recent ones newest first, then the rest by name, one row each", () => {
+  const { worktreeChoices } = folderModel;
+  const rows = worktreeChoices({
+    root: "/srv/app",
+    recent: ["/srv/app/.worktrees/b/web", "/srv/app", "/srv/other/.worktrees/x", "/srv/app/.claude/worktrees/a", "/srv/app/.worktrees/b"],
+    listed: ["/srv/app/.worktrees/d", "/srv/app/.worktrees/b", "/srv/app/.worktrees/c"],
+    current: "/srv/app/.worktrees/e/src",
+  });
+  assert.deepEqual(rows.map(({ path }) => path), [
+    "/srv/app/.worktrees/b", "/srv/app/.claude/worktrees/a",
+    "/srv/app/.worktrees/c", "/srv/app/.worktrees/d", "/srv/app/.worktrees/e",
+  ]);
+  assert.deepEqual(rows.map(({ name }) => name), ["b", "a", "c", "d", "e"]);
+});
+
+test("worktree choices read Windows separators and drive case as the same folder", () => {
+  const { sameFolder, worktreeChoices, worktreeContainers } = folderModel;
+  const root = "C:\\src\\app";
+  assert.deepEqual(worktreeContainers(root), [`${root}\\.worktrees`, `${root}\\.claude\\worktrees`]);
+  assert.deepEqual(worktreeContainers("/srv/app"), ["/srv/app/.worktrees", "/srv/app/.claude/worktrees"]);
+  const rows = worktreeChoices({
+    root, recent: ["c:/src/app/.worktrees/V1"], listed: [`${root}\\.worktrees\\v1`], current: `${root}\\.worktrees\\v1`,
+  });
+  assert.deepEqual(rows, [{ name: "V1", path: "c:/src/app/.worktrees/V1" }]);
+  assert.equal(sameFolder(rows[0].path, `${root}\\.worktrees\\v1\\`), true);
+});
+
+test("placeHolding: the own place wins a tie, another holds the folder, or none", () => {
+  const places = [{ name: "a", roots: ["/srv"] }, { name: "b", roots: ["/srv"] }, { name: "c", roots: ["/opt"] }];
+  assert.equal(folderModel.placeHolding(places, "b", "/srv/app"), "b");
+  assert.equal(folderModel.placeHolding(places, "b", "/opt/app"), "c");
+  assert.equal(folderModel.placeHolding(places, "b", "/home/app"), null);
+});

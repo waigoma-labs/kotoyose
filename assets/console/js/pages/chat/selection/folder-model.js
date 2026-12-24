@@ -123,8 +123,41 @@ export function folderMachines(places = [], children = []) {
   return [...machines.values()];
 }
 
+/** Where a repository keeps its worktrees, as paths below its root (the two places `worktreeOf` reads). */
+const WORKTREE_CONTAINERS = [[".worktrees"], [".claude", "worktrees"]];
+
+export function worktreeContainers(root) {
+  return WORKTREE_CONTAINERS.map((parts) => parts.reduce(newFolderPath, root));
+}
+
+export function sameFolder(a, b) {
+  return comparable(a) === comparable(b);
+}
+
+/**
+ * The worktrees of the repository at `root` for the worktree popup, one row each: those among `recent` first, in its
+ * order (newest first), then the other `listed` folders and the `current` one by name.
+ * @param {{ root: string, recent?: string[], listed?: string[], current?: string }} sources folders; one inside a
+ *   worktree stands for the worktree, and one of another repository is left out
+ * @returns {{ name: string, path: string }[]} `path` is the worktree's top folder
+ */
+export function worktreeChoices({ root, recent = [], listed = [], current }) {
+  const rows = new Map();
+  const add = (paths) => paths.flatMap((path) => {
+    const worktree = worktreeOf(path);
+    if (!worktree || !sameFolder(worktree.root, root)) return [];
+    const key = comparable(worktree.dir);
+    if (rows.has(key)) return [];
+    rows.set(key, { name: worktree.name, path: worktree.dir });
+    return [rows.get(key)];
+  });
+  const first = add(recent);
+  const rest = add([...listed, current]).sort((a, b) => a.name.localeCompare(b.name) || a.path.localeCompare(b.path));
+  return [...first, ...rest];
+}
+
 // Paths are compared as written: separators unified, a trailing one dropped, drive letters case-folded.
-function comparable(path) {
+export function comparable(path) {
   const unified = String(path ?? "").trim().replace(/\\/g, "/").replace(/\/+$/, "") || "/";
   return /^[A-Za-z]:/.test(unified) ? unified.toLowerCase() : unified;
 }
@@ -149,6 +182,15 @@ export function placeForFolder(places = [], machine, path) {
     }
   }
   return best;
+}
+
+/**
+ * The name of the place to use a repository's folder in when it was not opened itself: `own` (where its worktrees
+ * are) wins a tie. Null when no place on that machine holds it.
+ */
+export function placeHolding(places, own, path) {
+  const first = places.find(({ name }) => name === own);
+  return placeForFolder([first, ...places.filter((place) => place !== first)], machineOf(first), path)?.name ?? null;
 }
 
 /**
