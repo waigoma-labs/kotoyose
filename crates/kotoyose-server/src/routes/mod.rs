@@ -56,6 +56,7 @@ pub(crate) use chat_prepare::{expand_home, host_cwd};
 mod chat_response;
 mod chat_selection;
 mod chat_settings;
+pub(crate) mod chat_side;
 pub(crate) mod chat_start;
 pub(crate) use chat_start::expand_host_auth_paths;
 pub(crate) mod attention;

@@ -448,42 +448,64 @@ async fn delete_reserved_session(
     query: &DetailQuery,
 ) -> Result<Response, AppError> {
     let selection = query.selection(SessionScope::All);
-    let handoffs = if selection.runtime.is_some()
+    // 消している途中に、この会話のサイドチャットを新しく作らせない。
+    let _side = state.side_locks.lock(conversation_key).await;
+    if selection.runtime.is_some()
         || selection.provider.is_some()
         || query.include_subagents.is_some()
     {
-        state
+        let handoffs = state
             .sessions
             .delete_session_selection_with_handoffs(conversation_key, selection)
             .await?
-            .1
-    } else {
-        // その会話のコマンドを止めて、出力の置き場を消す (表の行は、下の削除の中で消える)。
-        state.commands.forget_conversation(conversation_key);
-        state
-            .delegation
-            .forget_conversation(state, ADMIN_OWNER, conversation_key)
-            .await?;
-        let deleted = state
-            .sessions
-            .delete_session_with_files(conversation_key)
-            .await?;
-        // どの会話にも結び付かなくなった添付の実体を消す。
-        state.files.remove(&state.sessions, &deleted.files).await;
-        for key in deleted.keys {
-            state.runtime.sessions.remove(&key);
+            .1;
+        for record in handoffs {
+            super::handoff::remove_file(state, conversation_key, &record).await;
         }
-        crate::claude_sessions::forget(&state.claude_sessions_dir, conversation_key);
-        // 削除した会話の保持中ターンを残すと、Console が存在しない interaction を取得しに行く。
-        state.turns.forget_finished(ADMIN_OWNER, conversation_key);
-        // 実行中のタイトル生成の結果が、削除した会話へ反映されないようにする。
-        state.title_jobs.forget(conversation_key);
-        deleted.handoffs
-    };
-    for record in handoffs {
-        super::handoff::remove_file(state, conversation_key, &record).await;
+        // 部分削除で元の会話が空になったら、サイドチャットも残さない。
+        let left = state
+            .sessions
+            .session_history(conversation_key, None, None, &[Some(ADMIN_OWNER)])
+            .await?;
+        if left.is_empty() {
+            super::chat_side::remove(state, conversation_key).await?;
+        }
+    } else {
+        super::chat_side::remove(state, conversation_key).await?;
+        delete_conversation(state, conversation_key).await?;
     }
     Ok(StatusCode::NO_CONTENT.into_response())
+}
+
+/// 会話を 1 つ丸ごと消して、付随する状態とファイルを片付ける。呼び出し側が会話を予約している。
+pub(super) async fn delete_conversation(
+    state: &Arc<AppState>,
+    conversation_key: &str,
+) -> Result<(), AppError> {
+    // その会話のコマンドを止めて、出力の置き場を消す (表の行は、下の削除の中で消える)。
+    state.commands.forget_conversation(conversation_key);
+    state
+        .delegation
+        .forget_conversation(state, ADMIN_OWNER, conversation_key)
+        .await?;
+    let deleted = state
+        .sessions
+        .delete_session_with_files(conversation_key)
+        .await?;
+    // どの会話にも結び付かなくなった添付の実体を消す。
+    state.files.remove(&state.sessions, &deleted.files).await;
+    for key in deleted.keys {
+        state.runtime.sessions.remove(&key);
+    }
+    crate::claude_sessions::forget(&state.claude_sessions_dir, conversation_key);
+    // 削除した会話の保持中ターンを残すと、Console が存在しない interaction を取得しに行く。
+    state.turns.forget_finished(ADMIN_OWNER, conversation_key);
+    // 実行中のタイトル生成の結果が、削除した会話へ反映されないようにする。
+    state.title_jobs.forget(conversation_key);
+    for record in deleted.handoffs {
+        super::handoff::remove_file(state, conversation_key, &record).await;
+    }
+    Ok(())
 }
 
 pub async fn put_session_title(

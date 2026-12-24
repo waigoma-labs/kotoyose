@@ -171,6 +171,7 @@ impl AgentDriver for AcpDriver {
         AcpDriver::discover(self, isolated).await
     }
     async fn run_turn(&self, req: TurnRequest) -> Result<TurnStream, RuntimeError> {
+        super::require_tools(&req)?;
         // 途中指示 (steer) には対応しない。送り手はキューへ戻す。
         if let Some(steer) = &req.steer {
             steer.decide(crate::Steerable::No(crate::NotSteerable::Unsupported));

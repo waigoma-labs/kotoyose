@@ -1,0 +1,178 @@
+//! 道具なしの turn (`no_tools`。サイドチャット) の起動と応答。1 回呼び出し (`oneshot`) と違い、セッションは残り、
+//! 作業フォルダの CLAUDE.md は元の会話と同じに読む。
+use super::*;
+use crate::{AgentDriver, OneShotControl};
+use claude::ClaudeDriver;
+use kotoyose_domain::{
+    AuthConfig,
+    approval::{ApprovalPolicy, PresetId, TurnApproval},
+};
+use kotoyose_protocol::rewind::ForkFrom;
+
+fn request(no_tools: bool) -> TurnRequest {
+    TurnRequest {
+        conversation_key: "side".into(),
+        alias_name: "a".into(),
+        model: "m".into(),
+        messages: Vec::new(),
+        cwd: Some("/srv/work".into()),
+        reasoning_effort: Some("high".into()),
+        // 承認の preset が auto でも、道具なしの turn は provider の auto モードを使わない。
+        approval: TurnApproval::Policy(ApprovalPolicy::preset(PresetId::Auto)),
+        timeout_seconds: 30,
+        fork_from: None,
+        turn_reference: Default::default(),
+        resume_session_id: None,
+        system_prompt: Some("sys".into()),
+        mcps: Default::default(),
+        resolved_secret: Some("key".into()),
+        approvals: None,
+        isolated: false,
+        read_only_mounts: Vec::new(),
+        file_dirs: Default::default(),
+        rate_limits: None,
+        // 呼び出し側が何を足しても、道具なしが勝つ。
+        claude_tools: Some(vec!["Bash".into()]),
+        claude_disallowed_tools: Vec::new(),
+        disable_background_tasks: false,
+        claude_config_dir: None,
+        session_restarted: Default::default(),
+        oneshot: None,
+        no_tools,
+        steer: None,
+    }
+}
+
+fn args(req: &TurnRequest, mcp: Option<&tempfile::NamedTempFile>) -> Vec<String> {
+    let driver = ClaudeDriver::new(AuthConfig::Subscription {
+        config_dir: None,
+        home: None,
+    });
+    driver
+        .command(req, true, mcp)
+        .unwrap()
+        .as_std()
+        .get_args()
+        .map(|arg| arg.to_string_lossy().into_owned())
+        .collect()
+}
+
+fn value_of<'a>(args: &'a [String], flag: &str) -> Option<&'a str> {
+    let at = args.iter().position(|arg| arg == flag)?;
+    args.get(at + 1).map(String::as_str)
+}
+
+fn has(args: &[String], flag: &str) -> bool {
+    args.iter().any(|arg| arg == flag)
+}
+
+#[test]
+fn a_turn_without_tools_launches_with_no_tools_but_keeps_its_session() {
+    let mcp = tempfile::NamedTempFile::new().unwrap();
+    let mut req = request(true);
+    req.fork_from = Some(ForkFrom {
+        session_id: "parent".into(),
+        at: Some("turn-1".into()),
+    });
+    // MCP を渡されても使わせない。
+    let launched = args(&req, Some(&mcp));
+    assert_eq!(value_of(&launched, "--tools"), Some(""));
+    assert!(has(&launched, "--disable-slash-commands"));
+    assert!(has(&launched, "--strict-mcp-config"));
+    assert!(!has(&launched, "--mcp-config"));
+    assert!(!has(&launched, "--permission-mode"));
+    assert!(!has(&launched, "--no-session-persistence"));
+    assert!(has(&launched, "--fork-session"));
+    assert_eq!(value_of(&launched, "--resume"), Some("parent"));
+    assert_eq!(value_of(&launched, "--effort"), Some("high"));
+    // 元の会話と同じ作業フォルダの CLAUDE.md を読む (oneshot は読まない)。
+    assert_eq!(value_of(&launched, "--add-dir"), Some("/srv/work"));
+
+    let mut oneshot = request(false);
+    oneshot.oneshot = Some(OneShotControl);
+    let oneshot = args(&oneshot, None);
+    assert!(has(&oneshot, "--no-session-persistence"));
+    assert!(!has(&oneshot, "--add-dir"));
+
+    // 指定しない turn の引数は変わらない。
+    let usual = args(&request(false), Some(&mcp));
+    assert_eq!(value_of(&usual, "--tools"), Some("Bash"));
+    assert!(has(&usual, "--mcp-config"));
+    assert_eq!(value_of(&usual, "--permission-mode"), Some("auto"));
+    assert!(!has(&usual, "--disable-slash-commands"));
+}
+
+/// 万一 CLI が道具の許可や質問を求めても、その場で断る (承認の窓は出さない)。
+#[cfg(unix)]
+#[tokio::test]
+async fn a_tool_request_in_a_turn_without_tools_is_denied() {
+    use futures_util::StreamExt;
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = tempfile::tempdir().unwrap();
+    let log = dir.path().join("answers.jsonl");
+    let script = dir.path().join("fake-claude.sh");
+    // 標準入力の行を残しながら、道具の許可と質問を 1 件ずつ求めてから終わる CLI の代わり。
+    std::fs::write(
+        &script,
+        format!(
+            r#"#!/bin/sh
+read -r init
+printf '%s\n' '{{"type":"control_response","response":{{"subtype":"success","request_id":"init"}}}}'
+read -r prompt
+printf '%s\n' '{{"type":"control_request","request_id":"r1","request":{{"subtype":"can_use_tool","tool_name":"Read","tool_use_id":"t1","input":{{"file_path":"/etc/passwd"}}}}}}'
+read -r first
+printf '%s\n' "$first" >> '{log}'
+printf '%s\n' '{{"type":"control_request","request_id":"r2","request":{{"subtype":"can_use_tool","tool_name":"AskUserQuestion","tool_use_id":"t2","input":{{"questions":[]}}}}}}'
+read -r second
+printf '%s\n' "$second" >> '{log}'
+printf '%s\n' '{{"type":"result","subtype":"success","is_error":false,"session_id":"s"}}'
+"#,
+            log = log.display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let mut driver = ClaudeDriver::new(AuthConfig::Subscription {
+        config_dir: None,
+        home: None,
+    });
+    driver.binary = script.to_string_lossy().into_owned();
+    let mut req = request(true);
+    req.cwd = None;
+    req.messages = vec![kotoyose_protocol::ChatMessage {
+        role: "user".into(),
+        content: kotoyose_protocol::MessageContent::Text("q".into()),
+    }];
+    let events: Vec<_> = driver.run_turn(req).await.unwrap().collect().await;
+    let answers = std::fs::read_to_string(&log).unwrap_or_default();
+    let answers: Vec<serde_json::Value> = answers
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert_eq!(answers.len(), 2, "{events:?}");
+    for answer in answers {
+        assert_eq!(
+            answer["response"]["response"]["behavior"], "deny",
+            "{answer}"
+        );
+    }
+    assert!(
+        !events
+            .iter()
+            .any(|event| matches!(event, kotoyose_domain::TurnEvent::PermissionRequest { .. })),
+        "{events:?}"
+    );
+}
+
+/// 道具を確実に消せない driver は、黙って道具ありで走らせない。
+#[tokio::test]
+async fn drivers_that_cannot_remove_tools_refuse_the_turn() {
+    let auth = || AuthConfig::Subscription {
+        config_dir: None,
+        home: None,
+    };
+    let codex = codex::CodexDriver::new(auth());
+    let error = codex.run_turn(request(true)).await.err().expect("refused");
+    assert!(error.to_string().contains("without tools"), "{error}");
+}

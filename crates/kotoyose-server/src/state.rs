@@ -88,6 +88,8 @@ pub struct AppState {
     pub commands: Arc<crate::commands::Commands>,
     /// 追加メッセージのキューが、turn の終わりと挿入の競合を見分けるための目印 (メモリだけ)。
     pub(crate) queue: crate::queue::QueueRuntime,
+    /// サイドチャットの作成と削除を、元の会話ごとに順番にする。
+    pub(crate) side_locks: crate::routes::chat_side::SideLocks,
     /// 子 turn の CLI が自分へ届く `/v1/mcp` の URL。待ち受けが決まってから 1 度だけ設定する。
     /// 未設定なら orchestrator の turn に `kotoyose` MCP を渡さない。
     self_url: std::sync::OnceLock<String>,
@@ -352,6 +354,7 @@ impl AppState {
             delegation: Arc::new(crate::delegation::Delegation::new(sessions.clone())),
             folder_moves: Default::default(),
             queue: Default::default(),
+            side_locks: Default::default(),
             self_url: std::sync::OnceLock::new(),
             bound: std::sync::OnceLock::new(),
             bridge_grants: Arc::default(),

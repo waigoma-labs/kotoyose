@@ -122,6 +122,9 @@ pub(super) async fn prepare(
     }
     let mut config = state.config.read().await.clone();
     super::chat_prepare::apply_delegated_place(&mut config, &origin, &body);
+    if let Some(side) = origin.side() {
+        side.install(&mut config);
+    }
     // 管理 API の組み合わせは、保存されない一時 alias として複製した設定にだけ加える。
     let composition = match policy {
         None => super::chat_selection::apply(&mut config, &mut body)?,
@@ -180,6 +183,17 @@ pub(super) async fn prepare(
         &config,
         names.first().map(String::as_str),
     );
+    // サイドチャットの会話へ道具のある turn を足させない。
+    if policy.is_none()
+        && origin.side().is_none()
+        && let Some(conversation) = &configured_conversation
+        && state.sessions.side_parent(conversation).await?.is_some()
+    {
+        return Err(AppError::new(
+            StatusCode::CONFLICT,
+            "this conversation is a side chat; ask through /admin/chat/side",
+        ));
+    }
     let session_grants = match (&policy, &configured_conversation) {
         (None, Some(conversation)) => {
             super::chat_context::load_session_grants(&state, conversation, requested_approval)

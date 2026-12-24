@@ -429,6 +429,7 @@ async fn call_model(
         claude_config_dir: None,
         session_restarted: Default::default(),
         oneshot: Some(OneShotControl),
+        no_tools: false,
         steer: None,
     };
     req.counters.call();

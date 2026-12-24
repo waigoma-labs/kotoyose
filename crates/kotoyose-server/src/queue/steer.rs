@@ -464,6 +464,13 @@ pub(crate) async fn post(
             "A delegated turn cannot be steered.",
         ));
     }
+    if live.meta.turn_origin == Some(crate::routes::chat_side::TURN_ORIGIN) {
+        return Err(api::coded(
+            StatusCode::CONFLICT,
+            "not_steerable",
+            "A side chat turn cannot be steered.",
+        ));
+    }
     loop {
         match state.queue.steers.claim(&turn_id, &body.request_id) {
             Claim::Waiter(mut slot) => {

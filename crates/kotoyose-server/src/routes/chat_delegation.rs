@@ -71,6 +71,7 @@ pub(super) fn orchestrator_site(
 fn orchestrates(alias: &Alias, origin: &TurnOrigin, delivery: Delivery, restricted: bool) -> bool {
     (!alias.delegates.is_empty() || alias.team.is_some())
         && !origin.is_child()
+        && origin.side().is_none()
         && delivery == Delivery::Detached
         && !restricted
 }

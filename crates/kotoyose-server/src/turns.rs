@@ -326,6 +326,11 @@ impl LiveTurn {
         self.progress.lock().unwrap().cancel_origin == Some(CancelOrigin::HostUpdate)
     }
 
+    /// ここまでに公開した (伏せ字を通った) イベント。
+    pub(crate) fn published(&self) -> Vec<TurnEvent> {
+        self.progress.lock().unwrap().events.clone()
+    }
+
     pub(crate) fn set_resolved_model(&self, model: String) {
         let _ = self.resolved_model.set(model);
     }
@@ -782,7 +787,12 @@ impl TurnRegistry {
             .lock()
             .unwrap()
             .values()
-            .filter(|turn| turn.meta.owner == owner && !turn.meta.origin_child)
+            // サイドチャットは会話として数えない (一覧・注意件数・ブラウザ通知)。
+            .filter(|turn| {
+                turn.meta.owner == owner
+                    && !turn.meta.origin_child
+                    && turn.meta.turn_origin != Some(crate::routes::chat_side::TURN_ORIGIN)
+            })
             .map(|turn| turn.summary(&self.approvals))
             .collect();
         turns.sort_unstable_by_key(|turn| (turn.started_at, turn.turn_id.clone()));
@@ -813,6 +823,28 @@ impl TurnRegistry {
                     })
             })
             .collect()
+    }
+
+    /// 指定の会話で実行中のターンを返す。委譲の子の会話も含む。
+    pub(crate) fn live_conversation(&self, owner: &str, key: &str) -> Option<Arc<LiveTurn>> {
+        self.turns
+            .lock()
+            .unwrap()
+            .values()
+            .find(|turn| {
+                turn.meta.owner == owner && turn.meta.conversation_key == key && !turn.is_terminal()
+            })
+            .cloned()
+    }
+
+    /// 保持している中で、この interaction の行を実行したターン。
+    pub(crate) fn by_interaction(&self, owner: &str, id: i64) -> Option<Arc<LiveTurn>> {
+        self.turns
+            .lock()
+            .unwrap()
+            .values()
+            .find(|turn| turn.meta.owner == owner && turn.meta.interaction_id == id)
+            .cloned()
     }
 
     /// 指定の会話で実行中の親ターンを返す。

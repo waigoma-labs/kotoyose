@@ -89,7 +89,7 @@ impl SessionRepository {
                      FROM kotoyose.interactions i
                      WHERE i.api_key_name = $1 AND i.id > $2
                        AND i.deleted_at IS NULL AND i.conversation_key IS NOT NULL
-                       AND i.status IN ('completed', 'failed') AND NOT i.is_subagent
+                       AND i.status IN ('completed', 'failed') AND NOT i.is_subagent AND NOT i.is_side
                        AND i.source IS DISTINCT FROM 'import'
                        AND (i.status = 'completed' OR i.error_message IS DISTINCT FROM $3)
                      ORDER BY i.id DESC
@@ -127,6 +127,7 @@ impl SessionRepository {
                     && row.deleted_at.is_none()
                     && is_finished(&row.status)
                     && !is_subagent(&row.metadata)
+                    && !super::side::is_side(&row.metadata)
                     && row.source.as_deref() != Some("import")
                     && !(row.status == "failed"
                         && row.error_message.as_deref() == Some(CANCELLED_REASON))

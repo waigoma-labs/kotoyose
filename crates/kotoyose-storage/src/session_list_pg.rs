@@ -36,7 +36,7 @@ fn grouping_base(search: bool, extra: &str) -> String {
             r"row_hits AS (
   SELECT id AS hid, conversation_key AS hkey FROM kotoyose.interactions
   WHERE deleted_at IS NULL AND conversation_key IS NOT NULL
-    AND ($1::text IS NULL OR api_key_name = $1) AND ($2::bool OR NOT is_subagent)
+    AND ($1::text IS NULL OR api_key_name = $1) AND ($2::bool OR NOT is_subagent) AND NOT is_side
     AND COALESCE({ROW_MATCH}, false)
 ), cand AS (
   SELECT hkey AS conversation_key FROM row_hits
@@ -60,7 +60,7 @@ fn grouping_base(search: bool, extra: &str) -> String {
     }
     sql += "
   WHERE i.deleted_at IS NULL AND i.conversation_key IS NOT NULL
-    AND ($1::text IS NULL OR i.api_key_name = $1) AND ($2::bool OR NOT i.is_subagent)";
+    AND ($1::text IS NULL OR i.api_key_name = $1) AND ($2::bool OR NOT i.is_subagent) AND NOT i.is_side";
     sql += extra;
     if search {
         sql += "\n    AND i.conversation_key IN (SELECT conversation_key FROM cand)";

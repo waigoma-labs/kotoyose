@@ -159,6 +159,19 @@ pub(super) async fn add(
     after_check: impl Future<Output = ()>,
 ) -> Result<Response, Rejection> {
     check_key(key)?;
+    if state
+        .sessions
+        .side_parent(key)
+        .await
+        .map_err(storage)?
+        .is_some()
+    {
+        return Err(coded(
+            StatusCode::CONFLICT,
+            "side_chat",
+            "Messages cannot be queued in a side chat.",
+        ));
+    }
     let ready = if body.files.is_empty() {
         prepare(&body)?
     } else {

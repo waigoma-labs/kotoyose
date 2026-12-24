@@ -4,6 +4,7 @@ pub use delegation_records::meta;
 mod events;
 mod export;
 mod imports;
+mod side;
 pub use export::InteractionExportPage;
 pub use imports::SessionImport;
 mod stats;

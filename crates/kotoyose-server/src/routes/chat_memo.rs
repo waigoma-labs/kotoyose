@@ -48,6 +48,12 @@ fn missing_conversation() -> AppError {
 
 async fn write(state: &AppState, key: &str, change: MemoChange) -> Result<Json<Value>, AppError> {
     check_key(key)?;
+    if state.sessions.side_parent(key).await?.is_some() {
+        return Err(AppError::new(
+            StatusCode::CONFLICT,
+            "a side chat has no memo",
+        ));
+    }
     let items = state
         .sessions
         .change_memo(key, MemoWriter::User, change)

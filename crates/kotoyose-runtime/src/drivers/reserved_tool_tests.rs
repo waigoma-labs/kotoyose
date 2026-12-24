@@ -47,6 +47,7 @@ pub(super) fn bare(approval: TurnApproval, approvals: Option<Arc<TurnApprovals>>
         claude_config_dir: None,
         session_restarted: Default::default(),
         oneshot: None,
+        no_tools: false,
         steer: None,
     }
 }

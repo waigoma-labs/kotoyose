@@ -70,6 +70,15 @@ pub(super) struct Launched {
 }
 
 impl Launched {
+    /// 開始済みのターンへの購読し直し。
+    pub(super) fn resumed(turn: Arc<LiveTurn>) -> Self {
+        Self {
+            turn,
+            session_event: "resumed",
+            resolved_header: None,
+        }
+    }
+
     pub(super) fn into_response(self, events: EventFrames) -> Response {
         let id = self.turn.turn_id.parse().expect("UUID header");
         let mut response = subscription(self.turn, INITIAL_CURSOR, events);
@@ -124,6 +133,10 @@ pub(super) async fn launch<F: Future<Output = Result<Selected, TurnEvent>> + Sen
             Some("delegated")
         } else if record.metadata[kotoyose_storage::meta::TURN_ORIGIN] == "wake" {
             Some("wake")
+        } else if record.metadata[kotoyose_storage::meta::TURN_ORIGIN]
+            == super::chat_side::TURN_ORIGIN
+        {
+            Some(super::chat_side::TURN_ORIGIN)
         } else {
             None
         },

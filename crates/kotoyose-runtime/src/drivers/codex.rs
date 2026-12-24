@@ -245,6 +245,7 @@ fn thread_config(mcps: serde_json::Map<String, Value>) -> Value {
 #[async_trait]
 impl AgentDriver for CodexDriver {
     async fn run_turn(&self, req: TurnRequest) -> Result<TurnStream, RuntimeError> {
+        super::require_tools(&req)?;
         let input = prompt_input(&req);
         let mcps = codex_mcp_servers(&req)?;
         let auth_dir = match &self.auth {

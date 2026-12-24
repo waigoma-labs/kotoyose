@@ -317,13 +317,22 @@ ALTER TABLE kotoyose.interactions
         OR COALESCE(metadata->'agent_origin' = '"subagent"'::jsonb, false)) STORED,
     ADD COLUMN IF NOT EXISTS import_by_tool BOOLEAN GENERATED ALWAYS AS (
         CASE WHEN jsonb_typeof(metadata->'import_by_tool') = 'boolean'
-             THEN (metadata->>'import_by_tool')::boolean END) STORED;
+             THEN (metadata->>'import_by_tool')::boolean END) STORED,
+    -- サイドチャット (元の会話の脇の質問) の行。会話の一覧・検索・未読・エクスポートから外す。
+    ADD COLUMN IF NOT EXISTS is_side BOOLEAN GENERATED ALWAYS AS (
+        COALESCE(jsonb_typeof(metadata->'side_of') = 'string', false)) STORED;
+-- 元の会話からサイドチャットを引く。
+CREATE INDEX IF NOT EXISTS idx_interactions_side
+    ON kotoyose.interactions ((metadata->>'side_of'), id DESC)
+    WHERE is_side AND deleted_at IS NULL;
 -- prompt と metadata を読まずに会話を集計できるよう、一覧に必要な列を索引へ含める。
-CREATE INDEX IF NOT EXISTS idx_interactions_session_list
+-- 含める列を変えるときは名前を変える。`IF NOT EXISTS` は、既にある同じ名前の索引の定義を変えないため。
+CREATE INDEX IF NOT EXISTS idx_interactions_session_list_v2
     ON kotoyose.interactions (conversation_key, received_at DESC, id DESC)
     INCLUDE (provider, runtime_session_id, claude_session_id, model, api_key_name, source,
-             tokens_in, tokens_out, is_subagent, import_by_tool)
+             tokens_in, tokens_out, is_subagent, import_by_tool, is_side)
     WHERE deleted_at IS NULL AND conversation_key IS NOT NULL;
+DROP INDEX IF EXISTS kotoyose.idx_interactions_session_list;
 
 -- バックグラウンドのコマンド (予約 MCP の start_command)。command・label・output_tail は伏せ済みの文字列。
 -- Host の再起動でプロセスは止まるので、起動時に running の行を lost にする。pgid と proc_token は、

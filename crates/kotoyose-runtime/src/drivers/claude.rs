@@ -76,7 +76,7 @@ impl ClaudeDriver {
         } else if resume && let Some(id) = &req.resume_session_id {
             args.extend(["--resume".into(), id.clone()]);
         }
-        if req.approval.provider_auto() {
+        if req.approval.provider_auto() && !req.no_tools {
             args.extend(["--permission-mode".into(), "auto".into()]);
         }
         if let Some(effort) = &req.reasoning_effort {
@@ -101,7 +101,9 @@ impl ClaudeDriver {
             })?;
             args.extend(["--add-dir".into(), dir.to_owned()]);
         }
-        if oneshot {
+        // 道具なしの turn は MCP の設定も渡さない (`--strict-mcp-config` と合わせて MCP が 0 になる)。
+        let mcp = mcp.filter(|_| !req.no_tools);
+        if oneshot || req.no_tools {
             // `--tools ""` は道具なし。`claude_tools` の `Some(空)` (= 既定の道具) とは別の指定。
             args.extend([
                 "--tools".into(),
@@ -228,7 +230,7 @@ impl ClaudeDriver {
 impl AgentDriver for ClaudeDriver {
     async fn run_turn(&self, req: TurnRequest) -> Result<TurnStream, RuntimeError> {
         let input = claude_user_content(prompt_input(&req))?;
-        let mcp = if req.mcps.is_empty() {
+        let mcp = if req.mcps.is_empty() || req.no_tools {
             None
         } else {
             let mut file = tempfile::NamedTempFile::new()?;
@@ -462,6 +464,13 @@ async fn converse(
                 let r = &v["request"];
                 if r["subtype"] != "can_use_tool" {
                     process.send(json!({"type":"control_response","response":{"subtype":"error","request_id":v["request_id"],"error":"Unsupported control request"}})).await?;
+                    continue;
+                }
+                // 道具なしの turn に道具の求めが来ても、利用者に聞かずに断る。
+                if req.no_tools {
+                    let result =
+                        json!({"behavior":"deny","message":"This conversation has no tools."});
+                    process.send(json!({"type":"control_response","response":{"subtype":"success","request_id":v["request_id"],"response":result}})).await?;
                     continue;
                 }
                 let waiting = tokio::time::Instant::now();

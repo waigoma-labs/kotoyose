@@ -15,6 +15,8 @@ pub mod meta {
     pub const DELIVERED_AT: &str = "delivered_at";
     pub const WORKTREE: &str = "worktree";
     pub const TURN_ORIGIN: &str = "turn_origin";
+    /// サイドチャットの行が持つ、元の会話キー。サーバーだけが書く。
+    pub const SIDE_OF: &str = "side_of";
     pub const WAKE_CHAIN: &str = "wake_chain";
     /// 連続の自動起床が上限に達して起こさなかった印。`{limit, count}`。親の最後の turn に残す。
     pub const WAKE_LIMIT_REACHED: &str = "wake_limit_reached";

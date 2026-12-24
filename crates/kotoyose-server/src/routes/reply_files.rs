@@ -14,7 +14,10 @@ pub(super) fn guidance(
     cwd: Option<&str>,
 ) -> Option<String> {
     let cwd = cwd.filter(|_| {
-        delivery == Delivery::Detached && !origin.is_child() && driver != Driver::Openai
+        delivery == Delivery::Detached
+            && !origin.is_child()
+            && origin.side().is_none()
+            && driver != Driver::Openai
     })?;
     Some(format!(
         "# Showing files to the user\n\
