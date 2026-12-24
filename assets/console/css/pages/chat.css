@@ -1314,8 +1314,8 @@ details.chat-tool-row > .chat-tool-summary:hover {
 .chat-menu-items { padding-inline-start: 0; }
 .chat-selection-popup [hidden] { display: none !important; }
 /* The folder popup's machines, under the recent folders. When both do not fit, each gives way by its size and scrolls,
-   so many machines cannot squeeze the recent folders out. */
-.chat-folder-machines { flex: 0 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+   so many machines cannot squeeze the recent folders out. At most the heading and five rows show, like the recent folders. */
+.chat-folder-machines { --row: 30px; flex: 0 1 auto; min-height: 0; max-height: calc(30px + 5 * var(--row)); overflow-y: auto; overscroll-behavior: contain; }
 .chat-folder-machines:empty { display: none; }
 .chat-selection-main > .chat-menu-list:not(:has(.chat-menu-row)) { display: none; }
 /* The worktree popup is only this list: it says "No matches" instead of going blank. */
@@ -1723,6 +1723,9 @@ details.chat-tool-row > .chat-tool-summary:hover {
   .chat-selection-side .path-entry.path-nav,
   .chat-selection-side .path-entry.path-choose { min-height: 44px; }
   .chat-selection-option { align-items: center; }
+  .chat-folder-machines { --row: 44px; }
+  /* Tall enough for five recent folders and five machines. */
+  .chat-selection-popup--folder { max-height: min(85vh, 85dvh) !important; }
   .chat-selection-popup--model,
   .chat-selection-popup--folder,
   .chat-selection-popup--worktree { width: 100%; }
