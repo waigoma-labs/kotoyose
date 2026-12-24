@@ -6,7 +6,7 @@
 
 import { api } from "../../core/api.js";
 import { computeSessionMetrics, mergeUsage } from "./chat-metrics.js";
-import { TURN_STATUS, isLiveTurnStatus, isTurnOwnedByLiveRecord, normalizeSessionLiveStatus } from "./turn-status.js";
+import { TURN_STATUS, isInProgressInteraction, isLiveTurnStatus, isTurnOwnedByLiveRecord, normalizeSessionLiveStatus } from "./turn-status.js";
 import { turnStore } from "./turn-store.js";
 
 /** Maximum concurrent GET /admin/interactions/{id}/events requests per session. */
@@ -54,6 +54,8 @@ export function createSessionEventsStore({
   let generation = 0;
   const cache = new Map();
   const inflight = new Map();
+  // Turns that had finished when their events were asked for: only those lists are complete.
+  const complete = new Set();
   const listeners = new Set();
   const summaryMemo = new WeakMap();
 
@@ -85,6 +87,7 @@ export function createSessionEventsStore({
     turns = [];
     totals = null;
     cache.clear();
+    complete.clear();
     inflight.clear();
     notify();
   }
@@ -113,6 +116,8 @@ export function createSessionEventsStore({
     }
 
     const gen = generation;
+    const asked = turns.find((turn) => turn.id === turnId);
+    if (asked && !isInProgressInteraction(asked)) complete.add(turnId);
     let rawPromise;
     try {
       rawPromise = Promise.resolve(fetchEvents(turnId));
@@ -141,6 +146,21 @@ export function createSessionEventsStore({
 
     inflight.set(turnId, promise);
     return promise;
+  }
+
+  /** The complete event lists of `turnIds`, to be given to `seedEvents` when the conversation is opened again. */
+  function completeEvents(turnIds) {
+    return new Map(turnIds
+      .filter((id) => complete.has(id) && cache.get(id)?.status === TURN_EVENTS_STATE.LOADED)
+      .map((id) => [id, cache.get(id)]));
+  }
+
+  function seedEvents(entries) {
+    for (const [id, entry] of entries) {
+      if (cache.has(id)) continue;
+      cache.set(id, entry);
+      complete.add(id);
+    }
   }
 
   /** Reads the events of the loaded turns (or of `turnIds`): the tabs that show events call it when they open. */
@@ -237,6 +257,8 @@ export function createSessionEventsStore({
     reset,
     getTurnEventsState,
     loadTurnEvents,
+    completeEvents,
+    seedEvents,
     ensureAllEvents,
     getLoadError,
     getSessionTurns,

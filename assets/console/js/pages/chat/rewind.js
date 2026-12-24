@@ -105,7 +105,7 @@ async function loadEveryTurn(chat) {
  */
 export async function forkConversation(chat) {
   if (chat.loadingEveryTurn) return undefined;
-  if (forkBlocker({ turns: chat.turns, running: chat.isStreaming() })) return false;
+  if (chat.loadingSelection || forkBlocker({ turns: chat.turns, running: chat.isStreaming() })) return false;
   const source = chat.conversationKey;
   if (!await loadEveryTurn(chat)) return chat.isAlive() && chat.conversationKey === source ? null : undefined;
   if (forkBlocker({ turns: chat.turns, running: chat.isStreaming() })) return false;
@@ -134,7 +134,8 @@ export function rewindButton(chat, turn) {
   rewindButtons.get(chat).add(button);
   button.disabled = Boolean(chat.loadingEveryTurn);
   button.addEventListener("click", async () => {
-    if (!canRewind(turn, options()) || chat.loadingEveryTurn) return;
+    // While a reopened conversation shows its last known state, its settings are not here yet.
+    if (!canRewind(turn, options()) || chat.loadingEveryTurn || chat.loadingSelection) return;
     if (!await loadEveryTurn(chat)) return;
     if (!chat.isAlive() || chat.conversationKey !== source || !canRewind(turn, options())) return;
     const draft = rewindDraft({

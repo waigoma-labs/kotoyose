@@ -57,6 +57,9 @@ let cachedSidebarScrollTop = 0;
 // The project list survives remounts too: opening another chat redraws the page, and starting from an empty list
 // would draw every row ungrouped until the projects arrived again (the list visibly jumps on each click).
 let cachedProjects = [];
+// The marks of background agents and commands survive remounts for the same reason: they come from a poll that starts
+// only after the conversation has loaded, and a chat with work under way must not look idle until then.
+let cachedAgentSummaries = {};
 // Whether the projects ever loaded in this page session: New project then starts enabled instead of blinking from dim.
 let projectsLoaded = false;
 // How many extra chats each project shows after Show more (by collapse key); kept across redraws, not reloads.
@@ -69,8 +72,12 @@ export function _resetForTest() {
   cachedSidebarKey = "";
   cachedSidebarScrollTop = 0;
   cachedProjects = [];
+  cachedAgentSummaries = {};
   projectsLoaded = false;
 }
+
+/** The last known background work of a conversation (null: none, or not asked yet). */
+export const lastAgentSummary = (key) => (key ? cachedAgentSummaries[key] ?? null : null);
 
 function chatHref(session) {
   const key = session.conversation_key || "";
@@ -265,7 +272,7 @@ export function mountSidebar(chat) {
   let listKnown = false;
   let sessionsTotal = 0;
   let sessions = [];
-  let agentSummaries = {};
+  let agentSummaries = cachedAgentSummaries;
   let sidebarFetchSeq = 0;
   let historyKind = loadHistoryKind();
   let historySource = loadHistorySource();
@@ -294,6 +301,7 @@ export function mountSidebar(chat) {
 
   function setAgentSummaries(nextSummaries = {}) {
     const next = nextSummaries && typeof nextSummaries === "object" ? nextSummaries : {};
+    cachedAgentSummaries = next;
     if (agentBadgesEqual(agentSummaries, next)) return;
     agentSummaries = next;
     if (chat.isAlive()) chat.renderSessionList();

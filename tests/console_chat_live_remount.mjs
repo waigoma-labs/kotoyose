@@ -330,7 +330,7 @@ test("G7_remount_during_second_live_turn_keeps_prior_history_and_one_live_bubble
 
   assert.deepEqual(assistantBubbleTexts(main), ["First answer", "Streaming second"]);
   assert.deepEqual(userBubbleTexts(main), ["First question", "Second question"]);
-  assert.deepEqual(fetchedEventIds, [42], "Must fetch events only for completed history turn 42, not live turn 44");
+  assert.deepEqual(fetchedEventIds, [], "Turn 42 keeps the events read before; live turn 44 must not be fetched");
 
   stream.push({ choices: [{ delta: { content: " answer" } }] }, 2);
   stream.push("[DONE]", 3);
