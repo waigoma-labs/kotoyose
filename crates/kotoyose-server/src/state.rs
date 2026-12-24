@@ -52,6 +52,8 @@ pub struct AppState {
     /// GitHub Release から Child パッケージを取り込む。
     pub(crate) child_update_fetch: Arc<crate::child_update_fetch::ChildUpdateFetch>,
     pub child_hub: Arc<ChildHub>,
+    /// Host から頼む Child アプリの更新の状態。
+    pub(crate) child_updates: crate::child_remote_update::RemoteUpdates,
     /// Host MCP の一覧 (`host_mcp_catalog`) と、Child ごとの送信済みの印。
     pub(crate) host_mcp_catalogs: Arc<crate::host_mcp_catalog::HostMcpCatalogs>,
     /// TLS リスナーと管理 API が共有する v1 永続レジストリ。
@@ -327,6 +329,7 @@ impl AppState {
             update_dir: crate::child_update::directory(),
             child_update_fetch: Arc::new(crate::child_update_fetch::ChildUpdateFetch::from_env()),
             child_hub,
+            child_updates: Default::default(),
             host_mcp_catalogs: Arc::new(crate::host_mcp_catalog::HostMcpCatalogs::new(&config)),
             child_registry: std::sync::RwLock::new(None),
             child_auto_notes: Default::default(),

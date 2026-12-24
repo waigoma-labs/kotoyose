@@ -381,6 +381,7 @@ function renderPolicy(policy) {
   byId('receive-files').value =
     policy.receive_files == null ? '' : policy.receive_files ? 'on' : 'off';
   byId('share-logs').value = policy.share_logs ? 'on' : '';
+  byId('host-app-update').value = policy.host_app_update ? 'on' : '';
   renderSessionImportSources(policy.session_import_sources);
   byId('session-import-origin-hint').value = policy.session_import_origin_hint ?? '';
   policyEdits.markClean();
@@ -422,6 +423,8 @@ function readPolicy() {
   else delete next.receive_files;
   if (byId('share-logs').value) next.share_logs = true;
   else delete next.share_logs;
+  if (byId('host-app-update').value) next.host_app_update = true;
+  else delete next.host_app_update;
   return next;
 }
 

@@ -119,6 +119,10 @@ pub fn build_router(state: Arc<AppState>) -> Router {
             post(crate::routes::admin_child_updates::fetch),
         )
         .route(
+            "/admin/child-updates/apply",
+            post(children::update_all_apps),
+        )
+        .route(
             "/admin/host-update",
             get(crate::routes::admin_host_update::view),
         )
@@ -260,6 +264,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
             get(children::enrollment_defaults),
         )
         .route("/admin/children/{name}", delete(children::delete))
+        .route("/admin/children/{name}/update", post(children::update_app))
         .route(
             "/admin/children/{name}/auto/recreate",
             post(children::recreate_auto),

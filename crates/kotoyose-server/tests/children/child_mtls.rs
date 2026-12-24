@@ -674,7 +674,7 @@ async fn legacy_stream_payloads_preserve_mtls_connection() {
 }
 
 #[cfg(unix)]
-fn publish_update(host: &TestHost, version: &str, build: &str, bytes: &[u8]) -> Value {
+pub(crate) fn publish_update(host: &TestHost, version: &str, build: &str, bytes: &[u8]) -> Value {
     let root = host.state.update_dir.join("windows-x64");
     let snapshot = root.join(format!(".release-{version}"));
     std::fs::create_dir_all(&snapshot).unwrap();

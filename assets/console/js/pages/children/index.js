@@ -1,9 +1,10 @@
 // Children: machines enrolled to this host. List with state, detail in a side peek, and the enrollment-code flow.
 
 import { api, encodeSegment } from "../../core/api.js";
-import { el } from "../../core/dom.js";
+import { el, preservingFocus } from "../../core/dom.js";
 import { statusChip } from "../../components/badge.js";
 import { card } from "../../components/card.js";
+import { confirmDialog } from "../../components/confirm.js";
 import { listRow } from "../../components/list.js";
 import { pageHeader } from "../../components/page.js";
 import { openPeek } from "../../components/peek.js";
@@ -12,8 +13,10 @@ import { childPresenceBadge } from "../../components/provider-badges.js";
 import { childPeekBody, childPlatform, childState, mcpNames } from "./detail.js";
 import { enrollmentCard } from "./enrollment.js";
 import { childUpdatesCard } from "./updates.js";
+import { appUpdate, applySummary, childCount, hasActiveUpdate, readyCount } from "./app-update-model.js";
 
 const BACK = "#/children";
+const POLL_MS = 1500;
 
 export const childHash = (name) => `${BACK}/${encodeSegment(name)}`;
 
@@ -32,10 +35,26 @@ function childRow(child, selected) {
     titleMono: true,
     sub: [platform, child.version || "no hello"].filter(Boolean).join(" · "),
     chips: [...(child.adapters || []), ...mcpNames(child)],
-    meta: statusChip(childChip(child)),
+    meta: [statusChip(appUpdate(child).chip), statusChip(childChip(child))],
     href: childHash(child.name),
     selected,
+    className: "child-row",
   });
+}
+
+/** Under a row: what can be done about its app, how far it got, or why it cannot. Null when there is nothing to say. */
+function updateDetail(child, { sending, onUpdate }) {
+  const { percent, action, failure, note } = appUpdate(child);
+  const parts = [];
+  if (percent !== null) parts.push(el("progress", { max: "100", value: String(percent), "aria-label": `${child.name} download` }));
+  if (failure) parts.push(el("p", { class: "error" }, failure));
+  if (action) {
+    const button = el("button", { class: "btn btn-sm", type: "button", disabled: sending }, action);
+    button.addEventListener("click", () => onUpdate(child.name));
+    parts.push(button);
+  }
+  if (note) parts.push(el("p", { class: "hint" }, note));
+  return parts.length ? el("div", { class: "row-detail child-update", "data-focus-key": child.name }, parts) : null;
 }
 
 export async function renderChildren(main, { refresh = async () => {}, rest = [] } = {}) {
@@ -51,27 +70,98 @@ export async function renderChildren(main, { refresh = async () => {}, rest = []
     childUpdatesCard(),
   );
 
-  let children;
-  try {
-    children = (await api.children()).children || [];
-  } catch (error) {
-    if (!main.isConnected) return;
-    list.replaceChildren(card({ title: "Children", flush: true, body: errorState(error.message) }));
-    return;
+  let children = null;
+  let summary = "";
+  let failure = "";
+  let shown = "";
+  let timer = null;
+  let reads = 0;
+  const sending = new Set();
+
+  function draw() {
+    const next = JSON.stringify([children, summary, failure, [...sending]]);
+    if (next === shown) return;
+    shown = next;
+    const all = el("button", {
+      class: "btn btn-sm", type: "button", disabled: !readyCount(children) || sending.size > 0,
+    }, "Update all");
+    all.addEventListener("click", updateAll);
+    const rows = children.flatMap((child) => [
+      childRow(child, child.name === selected),
+      updateDetail(child, { sending: sending.size > 0, onUpdate: updateOne }),
+    ]).filter(Boolean);
+    const messages = summary || failure
+      ? el("div", { class: "card-body" },
+        summary ? el("p", { class: "hint", role: "status" }, summary) : null,
+        failure ? el("p", { class: "error", role: "alert" }, failure) : null)
+      : null;
+    preservingFocus(list, () => list.replaceChildren(card({
+      title: "Children",
+      count: children.length,
+      actions: children.length ? all : null,
+      flush: true,
+      ariaLabel: "Children list",
+      body: el("div", {}, messages, children.length
+        ? el("div", { class: "rows" }, rows)
+        : emptyState("No children enrolled. Issue an enrollment code above, then enter it on the child.")),
+    })));
   }
-  if (!main.isConnected) return;
 
-  list.replaceChildren(card({
-    title: "Children",
-    count: children.length,
-    flush: true,
-    ariaLabel: "Children list",
-    body: children.length
-      ? el("div", { class: "rows" }, children.map((child) => childRow(child, child.name === selected)))
-      : emptyState("No children enrolled. Issue an enrollment code above, then enter it on the child."),
-  }));
+  async function load() {
+    clearTimeout(timer);
+    const read = ++reads;
+    let found;
+    let error = null;
+    try {
+      found = (await api.children()).children || [];
+    } catch (caught) {
+      error = caught;
+    }
+    // A newer read is on its way, or the page is gone.
+    if (read !== reads || !main.isConnected) return false;
+    if (error) {
+      if (!children) {
+        list.replaceChildren(card({ title: "Children", flush: true, body: errorState(error.message) }));
+        return false;
+      }
+      failure = error.message;
+    } else {
+      children = found;
+    }
+    draw();
+    if (hasActiveUpdate(children)) timer = setTimeout(load, POLL_MS);
+    return true;
+  }
 
-  if (!selected) return;
+  async function send(keys, request) {
+    for (const key of keys) sending.add(key);
+    summary = "";
+    failure = "";
+    draw();
+    try {
+      await request();
+    } catch (error) {
+      failure = error.message;
+    }
+    sending.clear();
+    await load();
+  }
+
+  const updateOne = (name) => send([name], () => api.updateChildApp(name));
+
+  async function updateAll() {
+    const count = readyCount(children);
+    const confirmed = await confirmDialog({
+      title: `Update ${childCount(count)}?`,
+      message: "Each one waits for its active work to finish, then restarts on the new version.",
+      confirmLabel: "Update",
+      tone: "primary",
+    });
+    if (!confirmed || !main.isConnected) return;
+    await send(["*"], async () => { summary = applySummary(await api.updateAllChildApps()); });
+  }
+
+  if (!await load() || !selected) return;
   const child = children.find((item) => item.name === selected);
   openPeek({
     title: selected,

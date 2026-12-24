@@ -4,6 +4,7 @@ import { el } from "../../core/dom.js";
 import { confirmButton } from "../../components/confirm.js";
 import { formSection } from "../../components/form.js";
 import { workspacePolicyFields, workspaceWarnings } from "../../components/child-workspace.js";
+import { appUpdate } from "./app-update-model.js";
 import { autoConnections, autoPlaceName, dismissedItems, noteLabel, showsRemovedList, visibleNotes } from "./auto-model.js";
 
 export const childState = (child) => child.state || child.child_state;
@@ -138,7 +139,7 @@ export function childPeekBody(child, context) {
     section("Status", kv([
       ["Version", child.version || "no hello"],
       ["Build", child.build_id],
-      ["Update", child.update_offer ? `${child.update_offer.version} (${child.update_offer.build_id}) available` : null],
+      ["App update", appUpdate(child).action ? `v${child.update.target} available` : appUpdate(child).chip?.label],
       ["Last heartbeat", child.last_heartbeat],
     ])),
     section("Platform",

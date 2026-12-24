@@ -16,7 +16,7 @@ const sectionPages = {
 };
 const mainPages = new Set(['overview', 'providers', 'mcp', 'folders']);
 // One shared policy document: switching between these pages keeps unsaved edits.
-const policyPages = new Set(['mcp', 'folders', 'settings/sandbox', 'settings/local-llms', 'settings/session-history']);
+const policyPages = new Set(['mcp', 'folders', 'settings/updates', 'settings/sandbox', 'settings/local-llms', 'settings/session-history']);
 // Page keys from before Folders and MCP servers moved to the main navigation.
 const renamedPages = { 'settings/mcp': 'mcp', 'settings/folders': 'folders' };
 
