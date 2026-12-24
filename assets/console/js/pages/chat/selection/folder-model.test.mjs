@@ -160,7 +160,6 @@ test("a repository and its worktrees are one row, placed by its newest path", ()
     // A subfolder of the repository itself cannot be told from any other folder by its path.
     { place: "host", root: "/srv/app/web", main: "/srv/app/web", worktrees: [] },
   ]);
-  assert.equal(rows[0].count, 2, "a folder inside a worktree is not another worktree");
 });
 
 test("repositories of one name at different paths, or in different places, stay apart", () => {
@@ -170,7 +169,6 @@ test("repositories of one name at different paths, or in different places, stay 
   ]);
   assert.deepEqual(rows.map(({ place, root, main }) => [place, root, main]),
     [["host", "/a/app", null], ["host", "/b/app", null], ["win", "/a/app", "/a/app"]]);
-  assert.equal(new Set(rows.map(({ key }) => key)).size, 3);
 });
 
 test("Windows separators and drive case name the same repository", () => {

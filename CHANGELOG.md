@@ -11,8 +11,8 @@ Child の不具合を調べるときに、Host の会話の agent が Child の�
 
 ### 変更
 
-- フォルダを選ぶ一覧の `Recent` で、同じリポジトリの worktree を 1 行にまとめました。行の右の枝の印を押すと worktree の一覧が開き、そこから選べます。選んでいる worktree の名前は、閉じた行にも出ます。
-- 入力欄の上の worktree の名前を、押せるチップにしました。押すと、リポジトリ本体と worktree の一覧が開き、そこから選び直せます。まだ使っていない worktree も並びます。
+- フォルダを選ぶ一覧の `Recent` で、リポジトリとその worktree を 1 行にまとめました。worktree は、隣の worktree のチップで選びます。
+- 入力欄の上の worktree の名前を、押せるチップにしました。押すと、リポジトリ本体と worktree の一覧が開き、そこから選び直せます。まだ使っていない worktree も並びます。リポジトリ本体で作業しているときも、worktree があれば `Worktrees` と出ます。
 - Claude の turn が終わって CLI を閉じるとき、その CLI が裏で始めて残したプロセスも止めるようにしました (Linux の Host と Child)。**`nohup` や `setsid` でわざと残した開発サーバーなども止まります。** 長く動かすコマンドには `start_command` を使ってください。環境変数を消して起動したプロセス (`env -i` など) は見分けられず、残ることがあります。
 - `start_command` を使える Claude の会話では、Claude 自身の裏実行 (`run_in_background`) を止め、長いコマンドを `start_command` に任せるようにしました。**制限時間 (最大 10 分) を超えた `Bash` は、裏へ移らずに失敗します。** `start_command` を使えない会話は今までどおりです。Child の会話では、Child アプリの更新が必要です。
 - Linux の Child でも、`start_command` のコマンドが終わったとき、別のプロセスグループに移って残ったプロセスを止めるようにしました (Child アプリの更新が必要です)。

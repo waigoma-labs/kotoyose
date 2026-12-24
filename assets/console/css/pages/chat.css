@@ -1367,18 +1367,6 @@ details.chat-tool-row > .chat-tool-summary:hover {
 .chat-menu-detail { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .chat-menu-label { flex: 0 1 auto; }
 .chat-menu-detail { flex: 0 1000 auto; color: var(--text-3); }
-/* A repository with worktrees: its name, then a toggle over them that folds like the model list's providers. The toggle
-   says which worktree, so it keeps its width (up to half the row) while the detail and the name give way. */
-.chat-menu-worktrees { display: flex; flex: none; align-items: center; gap: 5px; box-sizing: border-box; max-width: 50%; padding: 0 8px; border: 0; border-radius: 6px; background: transparent; color: var(--text-2); font: inherit; cursor: pointer; }
-.chat-menu-worktrees:hover { color: var(--text); }
-.chat-menu-worktrees:focus-visible { outline: none; background: var(--raised); box-shadow: inset 0 0 0 1px var(--hairline); }
-.chat-menu-worktrees > .icon { flex: none; opacity: .75; }
-.chat-menu-worktrees > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.chat-menu-worktrees[aria-expanded="true"] > .icon:last-child { transform: rotate(90deg); }
-.chat-menu-row[data-current] > .chat-menu-worktrees[aria-expanded="false"]::after { content: "✓"; }
-/* The worktrees sit one step in. A worktree's name gives way only after the folder inside it is gone. */
-.chat-menu-worktree-rows { margin-inline-start: 21px; }
-.chat-menu-worktree-rows .chat-menu-detail { flex-shrink: 1000000; }
 
 .chat-menu-more {
   flex: none;
@@ -1731,7 +1719,6 @@ details.chat-tool-row > .chat-tool-summary:hover {
   .chat-selection-side .path-entry.path-nav,
   .chat-selection-side .path-entry.path-choose { min-height: 44px; }
   .chat-selection-option { align-items: center; }
-  .chat-menu-worktrees { min-width: 44px; min-height: 44px; }
   .chat-selection-popup--model,
   .chat-selection-popup--folder,
   .chat-selection-popup--worktree { width: 100%; }

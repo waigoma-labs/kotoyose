@@ -1,13 +1,12 @@
 import { placePathPicker } from "../../components/path-picker.js";
-import { icon as svgIcon } from "../../components/icons.js";
 import { placeFolderLoader } from "../../components/place-folder-loader.js";
 import { api } from "../../core/api.js";
 import { el } from "../../core/dom.js";
 import { errorLine } from "../../components/states.js";
 import { placeBody } from "../library-components/component-model.js";
 import {
-  HOST, createAndChooseFolder, folderChipLabel, folderDetail, folderMachines, folderMenu, groupWorktrees, looksLikePath, machineOf,
-  placeForFolder, placeHolding, placeNameFor, shortenPath,
+  HOST, comparable, createAndChooseFolder, folderChipLabel, folderDetail, folderMachines, folderMenu, groupWorktrees, looksLikePath,
+  machineOf, placeForFolder, placeHolding, placeNameFor, sameFolder, shortenPath, worktreeOf,
 } from "./selection/folder-model.js";
 import { emptyLine, menuGroup, menuRow, searchField } from "./selection-menu.js";
 import { chooseFolder, chooseNoFolder, choosePlace, folderLock } from "./selection/selection-model.js";
@@ -16,7 +15,6 @@ import { chooseFolder, chooseNoFolder, choosePlace, folderLock } from "./selecti
 const RECENT_LIMIT = 5;
 const fill = (slot, node) => slot.replaceChildren(...(node ? [node] : []));
 const machineWords = (machine) => machine.id === HOST ? "this machine" : machine.label;
-let worktreeListIds = 0;
 
 /**
  * Redraw a list when a late answer arrives, with focus kept on the same button (told by `data-row`). The old rows
@@ -224,77 +222,53 @@ export function folderPicker(chat, ui, { recentFolders = new Map(), children = a
     return entries;
   }
 
-  // Which repositories the person opened or closed, for as long as the popup is open. A click during a search only
-  // lasts until the search text changes, so clearing it brings back what was chosen without one.
-  const folds = new Map();
-  const searchFolds = new Map();
-
   /**
-   * One Recent row. A repository with worktrees gets a toggle over them: its name uses the repository's own folder, or
-   * opens the worktrees when no place can use that folder. `found` are the worktrees a search matched.
-   * @returns {HTMLElement[]} the row, and under a repository its worktree rows
+   * One Recent row: a folder, or a repository with its worktrees gathered into it. It uses the repository's own folder,
+   * or the newest used worktree when no place can use that folder, and changes nothing from inside a worktree of it.
    */
-  function recentRow({ key, place, root, main, count, worktrees }, { list, typed, found, detailOf }) {
+  function recentRow({ place, root, main, worktrees }, detailOf) {
     const path = main ?? root;
-    const label = folderChipLabel(path);
     const holder = main ? place : placeHolding(places, place, path);
-    const lockedIn = lockOf(place) ? place : holder;
+    const [usedPlace, used] = holder ? [holder, path] : [place, worktrees[0].dir];
+    const lockedIn = lockOf(place) ? place : usedPlace;
+    const here = worktreeOf(selection.folder);
+    const inWorktree = Boolean(here) && selection.place === place && sameFolder(here.root, root);
     const row = menuRow({
-      label, detail: detailOf(lockedIn ?? place, path), title: path, icon: "folder", action: !holder,
-      disabled: Boolean(holder && lockOf(lockedIn)), checked: Boolean(holder) && isCurrent(holder, path),
-      onSelect: () => holder ? choose(holder, path) : toggle.click(),
+      label: folderChipLabel(path), detail: detailOf(lockedIn, path), title: used, icon: "folder",
+      disabled: Boolean(lockOf(lockedIn)), checked: inWorktree || isCurrent(usedPlace, path),
+      onSelect: () => inWorktree ? ui.close() : choose(usedPlace, used),
     });
     row.option.setAttribute("data-row", JSON.stringify(["name", place, path]));
-    if (!worktrees.length) return [row.node];
+    return row.node;
+  }
 
-    const mine = worktrees.find((worktree) => isCurrent(place, worktree.path));
-    const state = typed ? searchFolds : folds;
-    const stateKey = JSON.stringify([list, key]);
-    const open = state.get(stateKey) ?? found.length > 0;
-    const id = `chat-worktrees-${++worktreeListIds}`;
-    const rows = el("div", { class: "chat-menu-worktree-rows", id, hidden: !open }, (found.length ? found : worktrees).map((worktree) => {
-      const child = menuRow({
-        label: worktree.name, detail: worktree.inside, title: worktree.path, icon: "folder", disabled: Boolean(lockOf(place)),
-        checked: isCurrent(place, worktree.path), onSelect: () => choose(place, worktree.path),
-      });
-      child.option.setAttribute("data-row", JSON.stringify(["worktree", place, worktree.path]));
-      return child.node;
-    }));
-    const text = mine?.name ?? `${count} ${count === 1 ? "worktree" : "worktrees"}`;
-    const toggles = holder ? [] : [row.option];
-    const toggle = el("button", {
-      type: "button", class: "chat-menu-worktrees", "data-menu-item": "", "data-row": JSON.stringify(["toggle", key]),
-      "aria-label": mine ? `${label} worktree: ${text}` : `${label}: ${text}`, "aria-expanded": String(open), "aria-controls": id,
-      onclick: () => {
-        rows.hidden = !rows.hidden;
-        state.set(stateKey, !rows.hidden);
-        for (const node of [toggle, ...toggles]) node.setAttribute("aria-expanded", String(!rows.hidden));
-      },
-    }, svgIcon("branch", { size: 14 }), el("span", {}, text), svgIcon("chevron-right", { size: 12 }));
-    for (const node of toggles) {
-      node.setAttribute("aria-expanded", String(open));
-      node.setAttribute("aria-controls", id);
-    }
-    // The choice is among the worktrees: the closed row says so, and an open one leaves the mark to the worktree.
-    if (mine) row.node.setAttribute("data-current", "");
-    row.node.append(toggle);
-    return [row.node, rows];
+  /** A search's row for one worktree, shown with its repository's name. */
+  function worktreeRow({ place, root }, { name, folder }) {
+    const row = menuRow({
+      label: name, detail: lockOf(place) ?? folderChipLabel(root), title: folder, icon: "folder",
+      disabled: Boolean(lockOf(place)), checked: isCurrent(place, folder), onSelect: () => choose(place, folder),
+    });
+    row.option.setAttribute("data-row", JSON.stringify(["worktree", place, folder]));
+    return row.node;
   }
 
   /**
    * The Recent rows of the popup (`list` "popup", which also searches place names and stops at `limit` rows) and of a
-   * machine's panel. A search that matches worktrees opens their repository on just those; one that matches the
-   * repository leaves it closed.
+   * machine's panel. A search that matches a repository lists its one row; one that matches only worktrees lists those.
    */
   function recentRows(entries, { list, typed, limit, detailOf }) {
     const hit = (...values) => values.some((value) => value?.toLowerCase().includes(typed.toLowerCase()));
-    const matched = groupWorktrees(entries).flatMap((group) => {
-      const repository = hit(group.root, group.main, list === "popup" ? group.place : null);
-      const found = typed ? group.worktrees.filter(({ name, inside, path }) => hit(name, inside) || (!repository && hit(path))) : [];
-      return repository || found.length ? [{ group, found }] : [];
+    const rows = groupWorktrees(entries).flatMap((group) => {
+      if (hit(group.root, group.main, list === "popup" ? group.place : null)) return [recentRow(group, detailOf)];
+      const found = new Map();
+      for (const { name, dir, path } of group.worktrees) {
+        // A folder inside a worktree is used itself only when the search names something below the worktree.
+        const folder = hit(name, dir) ? dir : hit(path) ? path : null;
+        if (folder) found.set(comparable(folder), { name, folder });
+      }
+      return [...found.values()].map((worktree) => worktreeRow(group, worktree));
     });
-    return matched.slice(0, typed ? undefined : limit)
-      .flatMap(({ group, found }) => recentRow(group, { list, typed, found, detailOf }));
+    return rows.slice(0, typed ? undefined : limit);
   }
 
   /** The browser's one primary action on the current folder: Use or Add, with what it would do as its note. */
@@ -354,10 +328,7 @@ export function folderPicker(chat, ui, { recentFolders = new Map(), children = a
       const groups = [useSlot.children.length ? useSlot : null, menuGroup("Places", placeRows), menuGroup("Recent", folderRows)].filter(Boolean);
       items.replaceChildren(...(groups.length ? groups : [emptyLine(typed ? "No matches" : "No folders opened here yet")]));
     };
-    own.input.addEventListener("input", () => {
-      searchFolds.clear();
-      render();
-    });
+    own.input.addEventListener("input", render);
     render();
     refreshSide = (name) => {
       if (machine.places.some((place) => place.name === name)) redrawKeepingFocus(items, render);
@@ -458,10 +429,7 @@ export function folderPicker(chat, ui, { recentFolders = new Map(), children = a
     renderRecent();
     renderMachines();
   }
-  search.input.addEventListener("input", () => {
-    searchFolds.clear();
-    render();
-  });
+  search.input.addEventListener("input", render);
   render();
   void children().then((list) => {
     machines = folderMachines(places, list);

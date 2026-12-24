@@ -1,6 +1,6 @@
 // 入力欄の選択チップとポップオーバー。
 import { folderPicker } from "./folder-picker.js";
-import { worktreePicker } from "./worktree-picker.js";
+import { hasWorktrees, repositoryKey, worktreePicker } from "./worktree-picker.js";
 import { modelConnectionMemory, modelEffortMemory, modelGroupMemory } from "./selection/model-efforts.js";
 import { emptyLine, menuGroup, menuRow, searchField } from "./selection-menu.js";
 import { api } from "../../core/api.js";
@@ -269,6 +269,7 @@ export function mountSelectionRow(chat, onChange, { attach, send, meter, onPopup
   // each opening, since they connect and drop at any time.
   const folderCache = {
     recentFolders: new Map(),
+    repositories: new Map(),
     children: () => api.children().then(({ children } = {}) => children ?? [], () => []),
   };
   const chips = {};
@@ -276,6 +277,8 @@ export function mountSelectionRow(chat, onChange, { attach, send, meter, onPopup
   let active = null;
   let sideIds = 0;
   let pruned = false;
+  /** The `repositoryKey` of the current folder when it is outside every worktree; a late answer is for this one only. */
+  let shownRepository = null;
 
   function isSheet(panel) {
     return globalThis.getComputedStyle?.(panel)?.getPropertyValue("--chat-popup-sheet").trim() === "1";
@@ -610,15 +613,24 @@ export function mountSelectionRow(chat, onChange, { attach, send, meter, onPopup
     chat.syncHeaderModel?.();
     const noPlace = !chat.selection.place;
     const folderText = labels.folderChip;
+    const repository = chat.selection.place && !labels.worktree && labels.folder !== "No folder"
+      ? repositoryKey(chat.selection.place, labels.folder) : null;
+    const settled = chat.loadingSelection ? null : repository;
+    const arrived = settled !== shownRepository;
+    shownRepository = settled;
+    if (settled && arrived) findWorktrees(settled, chat.selection.place, labels.folder);
+    const worktreeShown = Boolean(labels.worktree) || folderCache.repositories.get(repository) === true;
     // Hiding the focused chip would drop the focus to the page: it moves to a chip that stays.
-    const focusLeaves = !labels.worktree && document.activeElement === chips.worktree;
-    slots.worktree.hidden = !labels.worktree;
+    const focusLeaves = !worktreeShown && document.activeElement === chips.worktree;
+    slots.worktree.hidden = !worktreeShown;
     for (const [key, chip] of Object.entries(chips)) {
       // A folder the model would not get cannot be chosen on the Host: the chip says No folder and waits for the consent.
       const folderChoice = key === "folder" || key === "worktree";
       const locked = folderChoice ? use.locked : null;
       chip.disabled = Boolean(chat.loadingSelection || !PICKERS[key] || locked);
-      const label = key === "folder" ? folderText : labels[key];
+      // Outside every worktree the worktree chip names the choice it offers.
+      const noWorktree = key === "worktree" && !labels.worktree;
+      const label = key === "folder" ? folderText : noWorktree ? "Worktrees" : labels[key];
       const billing = key === "model" ? labels.billing : null;
       const short = key === "approval" ? approvalShortLabel(chat.selection.approval ?? chat.catalog?.default_preset, label) : null;
       chip.replaceChildren(...[
@@ -630,10 +642,11 @@ export function mountSelectionRow(chat, onChange, { attach, send, meter, onPopup
         key === "model" && labels.modelWarning && el("span", { class: "chat-chip-note" }, "· not offered"),
         icon("chevron-down", { size: 14 }),
       ].filter(Boolean));
-      const full = billing ? `${labels[key]} · ${billing}` : labels[key];
+      const full = noWorktree ? "none" : billing ? `${labels[key]} · ${billing}` : labels[key];
       chip.setAttribute("aria-label", `${TITLES[key]}: ${key === "folder" ? (noPlace ? "none" : `${labels.folder} · ${labels.place}`) : full}`);
       const warning = key === "model" ? labels.modelWarning : null;
-      const hint = key === "worktree" ? `Git worktree: ${labels.folder}`
+      const hint = noWorktree ? "Choose a git worktree of this repository"
+        : key === "worktree" ? `Git worktree: ${labels.folder}`
         : key === "folder" && noPlace ? "Choose a folder to work in" : warning ? `${full} · ${warning}` : full;
       chip.setAttribute("title", locked ?? hint);
       chip.classList.toggle("is-not-offered", Boolean(warning));
@@ -643,6 +656,22 @@ export function mountSelectionRow(chat, onChange, { attach, send, meter, onPopup
     if (focusLeaves) [chips.folder, chips.model].find((chip) => !chip.disabled)?.focus();
     syncOverflow();
   };
+  /**
+   * Asks each time a folder comes up until worktrees are found: one may be added meanwhile, or its Child come back.
+   * A late answer only reveals the chip, leaving popups and focus as they are.
+   */
+  function findWorktrees(repository, place, folder) {
+    if (folderCache.repositories.get(repository)) return;
+    void hasWorktrees(folderCache.recentFolders, place, folder).then((found) => {
+      if (!found) return;
+      folderCache.repositories.set(repository, true);
+      if (shownRepository !== repository) return;
+      slots.worktree.hidden = false;
+      syncOverflow();
+      // The toolset chip moved aside: its open popup follows it.
+      if (active?.slot === slots.toolset) onResize();
+    });
+  }
   // The strip fades at its right edge only while chips wait off screen.
   function syncOverflow() {
     const more = top.scrollWidth > top.clientWidth + 1 && top.scrollLeft + top.clientWidth < top.scrollWidth - 1;

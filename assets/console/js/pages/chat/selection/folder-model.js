@@ -58,9 +58,9 @@ export function worktreeOf(path) {
  * Recent folders with a repository and its worktrees gathered into one row, in the order of each row's newest path.
  * A repository is told by its place and path, so a folder of it outside every worktree keeps a row of its own.
  * @param {{ place: string, path: string }[]} entries newest first
- * @returns {{ key: string, place: string, root: string, main: string|null, count: number,
+ * @returns {{ place: string, root: string, main: string|null,
  *   worktrees: ({ path: string } & ReturnType<typeof worktreeOf>)[] }[]} `root` is the repository's (or the plain
- *   folder's) path, `main` that path when it is one of the entries, `count` the number of worktrees
+ *   folder's) path, `main` that path when it is one of the entries
  */
 export function groupWorktrees(entries = []) {
   const keyOf = (place, path) => JSON.stringify([place, comparable(path)]);
@@ -71,12 +71,12 @@ export function groupWorktrees(entries = []) {
     const root = worktree?.root ?? path;
     const repository = keyOf(place, root);
     const key = repositories.has(repository) ? repository : JSON.stringify([place, path]);
-    if (!rows.has(key)) rows.set(key, { key, place, root, main: null, worktrees: [] });
+    if (!rows.has(key)) rows.set(key, { place, root, main: null, worktrees: [] });
     const row = rows.get(key);
     if (worktree) row.worktrees.push({ path, ...worktree });
     else row.main ??= path;
   }
-  return [...rows.values()].map((row) => ({ ...row, count: new Set(row.worktrees.map(({ dir }) => comparable(dir))).size }));
+  return [...rows.values()];
 }
 
 /** True when a search reads as an absolute path ("/srv", "~/work", "C:\\work", "\\\\host\\share"), so it can be used as typed. */
