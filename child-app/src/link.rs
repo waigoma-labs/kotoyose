@@ -11,6 +11,7 @@ use std::{
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use futures_util::{SinkExt, StreamExt};
+use kotoyose_protocol::app_update_remote::Permission;
 use rustls::{
     CertificateError, ClientConfig, DigitallySignedStruct, SignatureScheme,
     client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier},
@@ -579,10 +580,13 @@ pub(crate) async fn hello_frame(
         }
         features.push(kotoyose_protocol::HOST_MCP_RELAY_FEATURE);
     }
+    // Host から更新を頼める版であること。許しているかは `app_update` で別に知らせる (「古い」と「許可なし」を分けるため)。
+    features.push(kotoyose_protocol::app_update_remote::FEATURE);
     let mut body = json!({
         "protocol":2, "version":VERSION, "adapters":catalog.adapters, "mcp":catalog.mcp,
         "features":features, "platform":platform, "build_id":crate::update::build_id(),
         "quota_providers":catalog.quota_providers,
+        "app_update": Permission { allowed: catalog.host_app_update },
     });
     if !catalog.providers.is_empty() {
         body["providers"] = json!(catalog.providers);
@@ -609,11 +613,22 @@ fn host_version(payload: &serde_json::Value) -> Option<String> {
         .map(str::to_owned)
 }
 
-pub async fn hello(
-    host: &Host,
-    identity: Identity,
-    hello: Frame,
-) -> Result<(Socket, Duration, Option<String>)> {
+/// Host が更新の状態を受け取れるか。古い Host には、知らない frame を送らない。
+fn host_accepts_update_status(payload: &serde_json::Value) -> bool {
+    payload["features"].as_array().is_some_and(|features| {
+        features
+            .iter()
+            .any(|f| f == kotoyose_protocol::app_update_remote::FEATURE)
+    })
+}
+
+pub struct Welcome {
+    pub interval: Duration,
+    pub host_version: Option<String>,
+    pub update_status: bool,
+}
+
+pub async fn hello(host: &Host, identity: Identity, hello: Frame) -> Result<(Socket, Welcome)> {
     let hint = identity.validity_hint(time::OffsetDateTime::now_utc().unix_timestamp());
     let (mut ws, _) = connect(&host.address, &host.fingerprint, Some(&identity))
         .await
@@ -641,7 +656,12 @@ pub async fn hello(
                     .is_some()
         })
         .ok_or_else(|| anyhow!("invalid host heartbeat interval"))?;
-    Ok((ws, interval, host_version(&payload)))
+    let welcome = Welcome {
+        interval,
+        host_version: host_version(&payload),
+        update_status: host_accepts_update_status(&payload),
+    };
+    Ok((ws, welcome))
 }
 
 #[cfg(test)]

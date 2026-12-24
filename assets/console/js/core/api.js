@@ -157,6 +157,8 @@ export const api = {
   children: () => request("GET", "/admin/children"),
   childUpdates: () => request("GET", "/admin/child-updates"),
   childUpdatesFetch: () => request("POST", "/admin/child-updates/fetch"),
+  updateChildApp: (name) => request("POST", `/admin/children/${enc(name)}/update`, {}),
+  updateAllChildApps: () => request("POST", "/admin/child-updates/apply", {}),
   secrets: () => request("GET", "/admin/secrets"),
   providerDeclarations: () => request("GET", "/admin/provider-declarations"),
   refreshAllConnections: ({ async: asyncMode = false } = {}) =>

@@ -126,7 +126,7 @@ test('settings_sections_show_only_their_controls', async () => {
   await flush();
   const sections = [
     ['connection', 'Connection', 'settings-connection-card'],
-    ['updates', 'Updates', 'update-card'],
+    ['updates', 'Updates', 'update-card', 'host-app-update'],
     ['startup', 'Startup', 'idle-form', 'autostart-form'],
     ['sandbox', 'Sandbox', 'codex-sandbox'],
     ['folders', 'Workspaces', 'roots'],
@@ -142,7 +142,8 @@ test('settings_sections_show_only_their_controls', async () => {
     assert.equal(ui.elements.get('settings-title').textContent, title);
     assert.ok(ui.elements.get('settings-lead').textContent.length > 0);
     assert.deepEqual(controls.filter(ui.visible), visibleIds, title);
-    assert.equal(ui.visible('save-policy'), sections.slice(3, 8).some(([key]) => key === section));
+    const policySections = [...sections.slice(3, 8), sections[1]];
+    assert.equal(ui.visible('save-policy'), policySections.some(([key]) => key === section));
   }
 });
 
@@ -369,6 +370,38 @@ test('receiving files is saved only when chosen, and the default leaves it out o
   assert.equal(await save('on'), true);
   assert.equal(await save(''), undefined);
   assert.equal('receive_files' in policy, false);
+});
+
+test('updates from the Host are off unless chosen on the Updates page, and off leaves them out of the policy', async () => {
+  let policy = { ...emptyPolicy, workspace_roots: ['/work'] };
+  const ui = await browser(({ path, method, body }) => {
+    if (path === '/api/session') return [200, { token: 'session-token' }];
+    if (path === '/api/components') return [200, emptyComponents];
+    if (path === '/api/status') return [200, status];
+    if (path === '/api/settings') return [200, { revision: 'settings' }];
+    assert.equal(path, '/api/policy');
+    if (method === 'GET') return [200, policyRead(policy, 'one')];
+    assert.equal(body.revision, 'one');
+    policy = body.policy;
+    return [200, { revision: 'one', warnings: [] }];
+  });
+  await flush();
+  ui.select('settings/updates');
+  await flush();
+  const choice = ui.elements.get('host-app-update');
+  const save = async (value) => {
+    choice.value = value;
+    ui.elements.get('policy-form').fire('change');
+    ui.elements.get('policy-form').onsubmit({ preventDefault() {} });
+    await flush();
+    return policy.host_app_update;
+  };
+  assert.equal(choice.value, '');
+  assert.equal(await save(''), undefined);
+  assert.equal('host_app_update' in policy, false);
+  assert.equal(await save('on'), true);
+  assert.equal(await save(''), undefined);
+  assert.equal('host_app_update' in policy, false);
 });
 
 test('sharing logs is off unless chosen, and turning it off leaves it out of the policy', async () => {

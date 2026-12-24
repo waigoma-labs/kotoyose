@@ -16,6 +16,7 @@ mod child_hub_skills;
 pub mod child_mtls;
 pub mod child_registry;
 mod child_relay;
+mod child_remote_update;
 mod child_update;
 mod child_update_fetch;
 mod claude_bridge;

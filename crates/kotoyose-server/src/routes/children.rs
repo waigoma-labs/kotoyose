@@ -22,6 +22,7 @@ pub struct Enrollment {
 pub async fn list(_admin: RequireAdmin, State(state): State<Arc<AppState>>) -> Json<Value> {
     let online = state.child_hub.names();
     let auto_enabled = crate::child_auto_apply::auto_enabled(&*state.config.read().await);
+    let offers = crate::child_remote_update::offers(&state).await;
     let mut children = state.registered_children();
     for name in &online {
         if !children.iter().any(|child| child["name"] == *name) {
@@ -52,6 +53,13 @@ pub async fn list(_admin: RequireAdmin, State(state): State<Arc<AppState>>) -> J
                 .and_then(|name| state.child_hub.child_info(name))
         {
             child["info"] = json!({"platform": info.platform, "features": info.features, "providers": info.providers, "workspace_roots": info.workspace_roots});
+        }
+        if child["revoked"] != true
+            && let Some(name) = child["name"].as_str().map(str::to_owned)
+        {
+            child["update"] = state
+                .child_updates
+                .view(&name, &offers, std::time::Instant::now());
         }
         // 自動作成の状態。`children.json` の記録のうち、hash は出さない。
         child["auto"] = crate::child_auto_apply::view_for(&state, child, auto_enabled);
@@ -199,11 +207,72 @@ pub async fn delete(
         }
     };
     state.child_hub.remove(&name);
+    state.child_updates.forget(&name);
     if purging {
         crate::child_auto_apply::forget(&state, &name);
         return Ok(Json(json!({"status":status,"auto_notes":auto_notes})));
     }
     Ok(Json(json!({"status":status})))
+}
+
+/// `POST /admin/children/{name}/update` — 今の公開パッケージへの更新を、その Child に頼む。
+/// 本文は読まない (何を入れるかは Host の公開だけで決まる)。頼めないときは 409 と `reason`。
+pub async fn update_app(
+    _admin: RequireAdmin,
+    State(state): State<Arc<AppState>>,
+    Path(name): Path<String>,
+    parts: Parts,
+) -> Result<(StatusCode, Json<Value>), AppError> {
+    require_admin_csrf(&parts)?;
+    if !update_targets(&state).contains(&name) {
+        return Err(AppError::new(StatusCode::NOT_FOUND, "child not found"));
+    }
+    Ok(
+        match crate::child_remote_update::start(&state, &name).await {
+            Ok(version) => (
+                StatusCode::ACCEPTED,
+                Json(json!({"status":"requested","version":version})),
+            ),
+            Err(reason) => (
+                StatusCode::CONFLICT,
+                Json(json!({"detail":reason.message(),"reason":reason})),
+            ),
+        },
+    )
+}
+
+/// `POST /admin/child-updates/apply` — 頼める Child の全部に頼み、残りは理由ごとに返す。
+pub async fn update_all_apps(
+    _admin: RequireAdmin,
+    State(state): State<Arc<AppState>>,
+    parts: Parts,
+) -> Result<Json<Value>, AppError> {
+    require_admin_csrf(&parts)?;
+    let mut requested = Vec::new();
+    let mut skipped = Vec::new();
+    for name in update_targets(&state) {
+        match crate::child_remote_update::start(&state, &name).await {
+            Ok(version) => requested.push(json!({"name":name,"version":version})),
+            Err(reason) => skipped.push(json!({"name":name,"reason":reason})),
+        }
+    }
+    Ok(Json(json!({"requested":requested,"skipped":skipped})))
+}
+
+/// 失効していない登録済みの Child と、接続中の Child (名前順)。
+fn update_targets(state: &AppState) -> std::collections::BTreeSet<String> {
+    let registered = state.registered_children();
+    let revoked = |name: &str| {
+        registered
+            .iter()
+            .any(|child| child["name"] == name && child["revoked"] == true)
+    };
+    registered
+        .iter()
+        .filter_map(|child| child["name"].as_str().map(str::to_owned))
+        .chain(state.child_hub.names())
+        .filter(|name| !revoked(name))
+        .collect()
 }
 
 /// `POST /admin/children/{name}/auto/recreate` — 手で消した接続・place の扱い (dismissed) を外し、

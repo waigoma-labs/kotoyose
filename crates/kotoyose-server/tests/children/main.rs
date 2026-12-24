@@ -1,3 +1,4 @@
+mod child_app_update;
 mod child_auto;
 mod child_delegation;
 mod child_folders;
