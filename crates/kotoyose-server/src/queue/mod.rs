@@ -87,7 +87,7 @@ pub(crate) fn outcome_of(status: Status, turn: &LiveTurn) -> Outcome {
     if matches!(status, Status::Completed) {
         return Outcome::Completed;
     }
-    if turn.cancelled_for_update() {
+    if turn.stopped_by_restart() {
         return Outcome::Held(reason::HOST_RESTART);
     }
     Outcome::Held(match turn.terminal_error_code().as_deref() {

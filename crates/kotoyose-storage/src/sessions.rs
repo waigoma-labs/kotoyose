@@ -1,6 +1,6 @@
 #[path = "delegation_records.rs"]
 mod delegation_records;
-pub use delegation_records::meta;
+pub use delegation_records::{HOST_RESTART_CAUSE, auto_resume, meta};
 mod events;
 mod export;
 mod imports;

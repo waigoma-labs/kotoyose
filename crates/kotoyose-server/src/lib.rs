@@ -64,6 +64,7 @@ pub use child_hub_skills::ChildSkillError;
 pub use console::console_version;
 pub use router::build_router;
 pub use routes::admin_providers::warm_provider_cache;
+pub use routes::health::instance_id;
 /// 起動時に 1 度呼ぶ。ACP 接続と subscription CLI のモデル探索を裏で始める (待たない)。
 pub async fn warm_agent_models(state: std::sync::Arc<AppState>) {
     state.model_listing.cli.enable();

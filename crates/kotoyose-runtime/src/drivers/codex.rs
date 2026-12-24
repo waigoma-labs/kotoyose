@@ -377,6 +377,7 @@ impl AgentDriver for CodexDriver {
                     if v["id"] == start_id && v.get("method").is_none() {
                         let r = super::transport::response(&v)?;
                         turn_id = text(&r["turn"], "id");
+                        req.session_restarted.announce(&thread_id);
                         // `turn_id` が決まれば、`turn/started` の前でも steer できる (実機で確認済み)。
                         set_steer(steer.as_ref(), steer_state(&turn_id, pinned));
                         continue;

@@ -477,7 +477,7 @@ impl std::fmt::Display for StartError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Draining => {
-                f.write_str("Kotoyose is restarting for an update; try again afterwards")
+                f.write_str("Kotoyose is restarting; try again afterwards")
             }
             Self::UpdateWaiting => f.write_str(
                 "Kotoyose is waiting to apply a Host update and does not start new commands until it has restarted; try again afterwards",

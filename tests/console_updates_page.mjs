@@ -252,5 +252,57 @@ test("unsupported_platform_shows_release_link", async (t) => {
   const { body } = await mount(t, { supported: false, latest: null });
   assert.match(body.textContent, /Updates from the Console are available on Linux x64 hosts\./);
   assert.equal(body.all("a")[0].getAttribute("href"), "https://github.com/waigoma/kotoyose/releases");
-  assert.equal(body.all("button").length, 0);
+  // Nothing to update from here; restarting does not depend on the platform.
+  assert.deepEqual(body.all("button").map((b) => b.textContent), ["Restart when idle", "Interrupt and restart"]);
+});
+
+test("restart_without_an_update_waits_and_can_be_cancelled", async (t) => {
+  let reloads = 0;
+  globalThis.location = { reload: () => { reloads += 1; } };
+  const { body, view, calls } = await mount(t, {
+    phase: "up_to_date", running_turns: 1, running: { version: "2.4.0", instance: "a" },
+  });
+  t.mock.method(api, "hostRestart", async (interrupt) => {
+    calls.push(["Restart", interrupt]);
+    Object.assign(view, { phase: "waiting", restart_only: true, interrupting: interrupt });
+  });
+  t.mock.method(api, "hostUpdateCancel", async () => {
+    Object.assign(view, { phase: "up_to_date", restart_only: false });
+  });
+  await click(body, "Restart when idle");
+  assert.deepEqual(calls.find(([name]) => name === "Restart"), ["Restart", false]);
+  assert.match(body.textContent, /Waiting for 1 turn to finish…/);
+  assert.doesNotMatch(body.textContent, /Download and verify/);
+  await click(body, "Cancel");
+  // The same process answered, so the page stays.
+  assert.equal(reloads, 0);
+  assert.match(body.textContent, /Restart when idle/);
+});
+
+test("interrupt_and_restart_without_an_update_reloads_on_the_new_process", async (t) => {
+  let reloads = 0;
+  globalThis.location = { reload: () => { reloads += 1; } };
+  t.mock.method(globalThis, "fetch", async () => ({
+    ok: true, json: async () => ({ version: "2.4.0", instance: "b" }),
+  }));
+  const { body, view, calls } = await mount(t, {
+    phase: "idle", latest: null, running: { version: "2.4.0", instance: "a" },
+  });
+  t.mock.method(api, "hostRestart", async (interrupt) => {
+    calls.push(["Restart", interrupt]);
+    Object.assign(view, { phase: "restarting", restart_only: true });
+  });
+  await click(body, "Interrupt and restart");
+  await flush();
+  assert.deepEqual(calls.find(([name]) => name === "Restart"), ["Restart", true]);
+  // The restart fell between two probes; the new process id is enough.
+  assert.equal(reloads, 1);
+});
+
+test("restart_is_disabled_without_a_supervisor", async (t) => {
+  const { body } = await mount(t, { phase: "up_to_date", supervised: false });
+  const restart = body.all("button").filter((b) => /Restart|Interrupt/.test(b.textContent));
+  assert.equal(restart.length, 2);
+  assert.ok(restart.every((b) => b.disabled));
+  assert.match(body.textContent, /nothing supervises this Host/);
 });

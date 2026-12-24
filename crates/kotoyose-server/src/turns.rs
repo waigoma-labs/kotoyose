@@ -2,7 +2,10 @@
 use std::{
     collections::{HashMap, HashSet},
     panic::AssertUnwindSafe,
-    sync::{Arc, Mutex, OnceLock},
+    sync::{
+        Arc, Mutex, OnceLock,
+        atomic::{AtomicBool, Ordering},
+    },
     time::Duration,
 };
 
@@ -277,9 +280,33 @@ pub struct LiveTurn {
     /// 実行中の driver へ途中指示 (steer) を送る口。driver に受け口を渡したときだけ Some。
     steer: Mutex<Option<SteerHandle>>,
     signal_hook: Arc<OnceLock<SignalHook>>,
+    /// driver が turn の途中で知らせる CLI のセッション ID。
+    session: Arc<watch::Sender<Option<String>>>,
+    shutting_down: Arc<AtomicBool>,
+    /// 失敗の原因が Host の再起動だと、失敗を記録した時点で決めた印。
+    restart_stopped: OnceLock<()>,
 }
 
 impl LiveTurn {
+    pub(crate) fn session_sink(&self) -> Arc<watch::Sender<Option<String>>> {
+        self.session.clone()
+    }
+
+    /// 失敗を記録するときに呼び、この turn が Host の再起動で止まったかを決める。
+    /// 停止中の Host では CLI も止まるので、利用者が止めていない失敗は再起動によるもの。
+    pub(crate) fn note_failure(&self) -> bool {
+        let restart = self.cancelled_for_update()
+            || (self.shutting_down.load(Ordering::SeqCst) && self.stopped_at.get().is_none());
+        if restart {
+            let _ = self.restart_stopped.set(());
+        }
+        restart
+    }
+
+    pub(crate) fn stopped_by_restart(&self) -> bool {
+        self.restart_stopped.get().is_some() || self.cancelled_for_update()
+    }
+
     /// driver に渡す途中指示の受け口を作り、この turn の送り口として結び付ける。`TurnRequest.steer` に載せる。
     /// 候補を作り直すたびに呼んでよい。前の受け口の steer は渡せなかったことになる (キューへ戻る)。
     pub fn steer_inbox(&self) -> SteerInbox {
@@ -615,6 +642,7 @@ pub struct TurnRegistry {
     last_wakes: Mutex<HashMap<ConversationKey, LastWake>>,
     release_hook: Arc<OnceLock<ReleaseHook>>,
     signal_hook: Arc<OnceLock<SignalHook>>,
+    shutting_down: Arc<AtomicBool>,
 }
 
 /// 管理者の会話の予約が解放されたときに、会話キーを渡して呼ぶ。
@@ -723,6 +751,9 @@ impl TurnRegistry {
             metrics: OnceLock::new(),
             steer: Mutex::new(None),
             signal_hook: self.signal_hook.clone(),
+            session: Arc::new(watch::channel(None).0),
+            shutting_down: self.shutting_down.clone(),
+            restart_stopped: OnceLock::new(),
         });
         self.turns
             .lock()
@@ -787,6 +818,15 @@ impl TurnRegistry {
             turn.stopped_at.get_or_init(chrono::Utc::now);
             turn.cancel.send(true).is_ok()
         })
+    }
+
+    /// Host の停止が始まった。以後の失敗は再起動によるものとして記録する。
+    pub(crate) fn begin_shutdown(&self) {
+        self.shutting_down.store(true, Ordering::SeqCst);
+    }
+
+    pub(crate) fn is_shutting_down(&self) -> bool {
+        self.shutting_down.load(Ordering::SeqCst)
     }
 
     /// 全所有者の未終了ターン数を返す。

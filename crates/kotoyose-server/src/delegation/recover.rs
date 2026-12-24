@@ -1,6 +1,8 @@
 //! 起動時に未配送の委譲結果を復元し、親の会話を起こす。
 use super::{
-    CancelReason, Notice, TaskStatus, snapshot_from_record,
+    CancelReason, Notice, TaskStatus,
+    resume::{Attempt, CONCURRENT_STARTS, resume},
+    snapshot_from_record,
     wake::{effective_auto_wake, parent_child_machine, settings_from_record},
 };
 use crate::{ADMIN_OWNER, AppState, child_hub::ChildFeature};
@@ -10,12 +12,12 @@ use kotoyose_storage::{InteractionRecord, sessions::meta};
 use std::{collections::BTreeMap, sync::Arc, time::Duration};
 use tokio::{sync::Semaphore, time::Instant};
 
-const LOOKBACK: chrono::Duration = chrono::Duration::days(7);
+pub(super) const LOOKBACK: chrono::Duration = chrono::Duration::days(7);
 const RECONNECT_WAIT: Duration = Duration::from_secs(10 * 60);
 const RECONNECT_POLL: Duration = Duration::from_secs(5);
 const CONCURRENT_WAKES: usize = 4;
 
-/// HTTP と Child の受け口の起動後に、管理者の未配送通知を復元する。
+/// HTTP と Child の受け口の起動後に、管理者の未配送通知を復元し、止まった turn を再開する。
 pub async fn recover(state: Arc<AppState>) {
     recover_with_slots(&state, &Semaphore::new(CONCURRENT_WAKES)).await;
 }
@@ -27,9 +29,10 @@ async fn recover_with_slots(state: &Arc<AppState>, slots: &Semaphore) {
         .await
     {
         Ok(rows) => rows,
+        // 再開待ちの会話は失敗を隠しているので、通知を読めなくても再開は進める。
         Err(error) => {
             tracing::error!(%error, "loading undelivered delegation records failed");
-            return;
+            Vec::new()
         }
     };
     let mut conversations = BTreeMap::<String, Vec<_>>::new();
@@ -38,23 +41,54 @@ async fn recover_with_slots(state: &Arc<AppState>, slots: &Semaphore) {
             conversations.entry(key.into()).or_default().push(row);
         }
     }
-    let mut staged = Vec::new();
+    let mut staged = BTreeMap::new();
     for (key, rows) in conversations {
         match stage_parent(state, &key, &rows).await {
-            Ok(Some(parent)) => staged.push((key, rows, parent)),
+            Ok(Some(parent)) => {
+                staged.insert(key, (rows, parent));
+            }
             Ok(None) => {}
             Err(error) => tracing::error!(%error, "staging delegation notices failed"),
         }
     }
+    // 再開する会話は、溜まった通知を再開の turn に載せる。再開できなかったときだけ起こす。
+    let resume_slots = Semaphore::new(CONCURRENT_STARTS);
+    let resume_slots = &resume_slots;
+    let mut resumes: FuturesUnordered<_> = state
+        .delegation
+        .pending_resumes()
+        .into_iter()
+        .map(|key| {
+            let parent = staged.remove(&key);
+            async move {
+                match (resume(state, resume_slots, &key).await, parent) {
+                    (Attempt::Refused, Some((rows, parent))) => {
+                        recover_parent(state, slots, key, rows, parent).await
+                    }
+                    _ => Ok(()),
+                }
+            }
+        })
+        .collect();
     let mut jobs: FuturesUnordered<_> = staged
         .into_iter()
-        .map(|(key, rows, parent)| recover_parent(state, slots, key, rows, parent))
+        .map(|(key, (rows, parent))| recover_parent(state, slots, key, rows, parent))
         .collect();
-    while let Some(result) = jobs.next().await {
-        if let Err(error) = result {
-            tracing::error!(%error, "restoring delegation notices failed");
+    let resumed = async {
+        while let Some(result) = resumes.next().await {
+            if let Err(error) = result {
+                tracing::error!(%error, "restoring delegation notices failed");
+            }
         }
-    }
+    };
+    let woken = async {
+        while let Some(result) = jobs.next().await {
+            if let Err(error) = result {
+                tracing::error!(%error, "restoring delegation notices failed");
+            }
+        }
+    };
+    futures_util::future::join(resumed, woken).await;
 }
 
 /// 会話予約を待たずに、次の送信で通知を渡せる状態にする。
@@ -145,7 +179,7 @@ async fn recover_parent(
 }
 
 /// 会話予約の保持中に、削除や別の親ターンが割り込んでいないか確かめる。
-async fn same_parent(
+pub(super) async fn same_parent(
     state: &AppState,
     key: &str,
     id: i64,
@@ -187,7 +221,7 @@ fn child_is_offline(state: &AppState, child: &str) -> bool {
         == ChildFeature::Offline
 }
 
-async fn wait_for_child(state: &AppState, child: &str) -> bool {
+pub(super) async fn wait_for_child(state: &AppState, child: &str) -> bool {
     let deadline = Instant::now() + RECONNECT_WAIT;
     while child_is_offline(state, child) {
         let now = Instant::now();

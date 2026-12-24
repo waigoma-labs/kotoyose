@@ -223,8 +223,13 @@ impl AgentDriver for AcpDriver {
                         })
                     })
                 });
-                let resumed = req.resume_session_id.is_some()
-                    && init["agentCapabilities"]["loadSession"] == true;
+                let loads_sessions = init["agentCapabilities"]["loadSession"] == true;
+                let resumed = req.resume_session_id.is_some() && loads_sessions;
+                if req.session_restarted.resume_required() && !resumed {
+                    return Err(RuntimeError::ProtocolError(
+                        "the ACP agent cannot load the saved session".into(),
+                    ));
+                }
                 let cwd = req.cwd.clone().unwrap_or(if req.isolated {
                     "/tmp".into()
                 } else {
@@ -308,6 +313,9 @@ impl AgentDriver for AcpDriver {
                         json!({"sessionId":session,"prompt":blocks}),
                     )
                     .await?;
+                if loads_sessions {
+                    req.session_restarted.announce(&session);
+                }
                 let mut context_usage = ContextUsage::default();
                 let mut refused = Vec::new();
                 loop {

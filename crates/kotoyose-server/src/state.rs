@@ -157,6 +157,13 @@ impl AppState {
         self.host_mcp_catalogs.sends()
     }
 
+    /// 停止の合図を受けたら呼ぶ。新しい作業を断り (死んだ CLI の後始末が turn を起こさないように)、
+    /// 以後に失敗する turn を再起動で止まったものとして記録する。
+    pub fn begin_shutdown(&self) {
+        self.turns.begin_shutdown();
+        self.work.drain(true);
+    }
+
     /// 待ち受けアドレスから、同じ機械の CLI が使う `/v1/mcp` の URL を決める。2 回目以降の設定は無視する。
     pub fn set_self_url(&self, bound: std::net::SocketAddr) {
         let _ = self.self_url.set(crate::routes::mcp_server::mcp_url(bound));

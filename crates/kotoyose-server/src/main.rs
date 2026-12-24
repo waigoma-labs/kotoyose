@@ -37,7 +37,7 @@ async fn main() -> anyhow::Result<()> {
                 .unwrap_or_else(|_| "kotoyose_server=info,tower_http=info".into()),
         )
         .init();
-    let instance = uuid::Uuid::new_v4();
+    let instance = kotoyose_server::instance_id();
     let state = bootstrap(started_at).await?;
     tokio::spawn(kotoyose_server::warm_provider_cache(state.clone()));
     tokio::spawn(kotoyose_server::warm_agent_models(state.clone()));
@@ -65,11 +65,13 @@ async fn main() -> anyhow::Result<()> {
     state.commands.spawn_sweeper();
     let restart = update.clone();
     let commands = state.commands.clone();
+    let stopping = state.clone();
     let shutdown = async move {
         tokio::select! {
             () = shutdown_signal() => {}
             () = restart.restart_requested() => {}
         }
+        stopping.begin_shutdown();
         // バックグラウンドのコマンドは再起動をまたいで生かさない。孤児を残さずに止める。
         commands.stop_all();
     }
@@ -91,6 +93,8 @@ async fn main() -> anyhow::Result<()> {
     kotoyose_server::hold_queues_on_startup(&state)
         .await
         .context("holding the queued messages after the restart failed")?;
+    // 再起動で止まった turn を、起床や一覧より先に「再開予定」にする。
+    kotoyose_server::delegation::plan_resumes(&state).await;
     // 前の実行で動いていたコマンドは再起動で止まっている。受け付ける前に `lost` にして、残りを止める。
     kotoyose_server::commands::recover(&state).await;
     // 前の実行の受け取り途中と、行の無い添付の実体を消す。

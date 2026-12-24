@@ -101,6 +101,10 @@ async fn ended(weak: &Weak<AppState>, key: &str, interaction_id: i64) {
     else {
         return;
     };
+    // 停止中の失敗は、起動後に再開するかを決めてから未読に出す。
+    if conversation.status == "failed" && state.turns.is_shutting_down() {
+        return;
+    }
     let kind = if conversation.status == "failed" {
         "failed"
     } else {

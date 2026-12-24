@@ -18,8 +18,55 @@ use std::{
 /// 完了時に取得した CLI のターン位置。配信する TurnEvent から独立して保持する。
 pub type TurnReference = Arc<std::sync::OnceLock<String>>;
 
-/// 再開できずにセッションを作り直したかの印。driver が書き、呼び出し側が turn の記録に残す。
-pub type SessionRestarted = Arc<std::sync::atomic::AtomicBool>;
+/// driver が使っているセッションの事情を、turn の途中で呼び出し側へ返す口。clone は同じ状態を指す。
+/// 既定値は知らせ先なし。
+#[derive(Clone, Default)]
+pub struct SessionReport {
+    restarted: Arc<std::sync::atomic::AtomicBool>,
+    sink: Option<Arc<tokio::sync::watch::Sender<Option<String>>>>,
+    resume_required: bool,
+}
+
+impl SessionReport {
+    /// 保存済みのセッションを再開できず、作り直した。
+    pub fn mark_restarted(&self) {
+        self.restarted
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    pub fn restarted(&self) -> bool {
+        self.restarted.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    pub fn connect(&mut self, sink: Arc<tokio::sync::watch::Sender<Option<String>>>) {
+        self.sink = Some(sink);
+    }
+
+    /// `resume_session_id` を再開できなければ、作り直さずに失敗させる。続きを頼む文だけを新しい
+    /// セッションへ送ると、何の続きか分からないまま動くため。
+    pub fn require_resume(&mut self) {
+        self.resume_required = true;
+    }
+
+    pub fn resume_required(&self) -> bool {
+        self.resume_required
+    }
+
+    /// CLI のセッション ID を知らせる。完了を待つと、Host が途中で止まったときに再開先が残らないため、
+    /// driver は依頼を CLI へ渡した後に呼ぶ。
+    pub fn announce(&self, id: &str) {
+        let Some(sink) = self.sink.as_ref().filter(|_| !id.is_empty()) else {
+            return;
+        };
+        sink.send_if_modified(|current| {
+            let changed = current.as_deref() != Some(id);
+            if changed {
+                *current = Some(id.to_owned());
+            }
+            changed
+        });
+    }
+}
 
 /// Host から 1 回だけモデルを呼ぶ実行 (`RuntimeDispatcher::run_oneshot`) の印。
 /// 1 回呼び出しは常に道具ゼロで、セッションを残さず、作業フォルダの文書も読ませない。
@@ -67,8 +114,10 @@ pub struct TurnRequest {
     /// 隔離した claude driver が `CLAUDE_CONFIG_DIR` として使う、会話ごとの永続ディレクトリ。
     /// 認証ディレクトリを持たない接続だけに設定される。隔離実行ではこのパスだけを書込可能で公開する。
     pub claude_config_dir: Option<std::path::PathBuf>,
-    /// 保存済みセッションの再開に失敗して、再開なしでやり直した turn で立つ (claude driver が書く)。
-    pub session_restarted: SessionRestarted,
+    /// claude・codex・ACP (`loadSession` を持つ agent) の driver が、使っているセッションと、再開に失敗して
+    /// 作り直したことを知らせる。名前は作り直しの印だけを持っていた頃のもので、変えると Child の実行器も
+    /// 変わるので残す。
+    pub session_restarted: SessionReport,
     /// 1 回呼び出しのときだけ Some。claude driver はセッションを保存せず (`--no-session-persistence`)、
     /// 道具と作業フォルダの文書を出さない。通常の turn は None で、引数は変わらない。
     pub oneshot: Option<OneShotControl>,

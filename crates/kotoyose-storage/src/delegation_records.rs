@@ -36,6 +36,30 @@ pub mod meta {
     /// detached の turn の依頼が渡った接続のうち、最も厳しい `data_policy` (自動タイトルの判定だけに使う)。
     /// 引き継ぎが読む `run_connection` とは別の名前にし、応答と書き出しには出さない。
     pub const RAN_ON_POLICY: &str = "ran_on_policy";
+    /// turn が自分の終わりでなく外から止められた記録 `{cause, at}`。なぜ止まったかだけを持つ。
+    pub const STOPPED: &str = "stopped";
+    /// 自動の再開をどうするか。`pending` / `done` の行は失敗を知らせない (再開した turn の終わりが知らせる)。
+    pub const AUTO_RESUME: &str = "auto_resume";
+    /// 再開先になる CLI のセッション ID。turn の途中で保存する。
+    pub const RESUME_SESSION: &str = "resume_session";
+    /// 実行中の turn が定期的に書く時刻。異常終了で止まった時刻の見積もりに使う。
+    pub const ALIVE_AT: &str = "alive_at";
+    /// 再開の対象にできる turn (管理者の画面からの親の turn) の印。
+    pub const RESUMABLE: &str = "restart_resumable";
+    /// 利用者が停止を求めた turn。保存の前に Host が落ちても再開しない。
+    pub const STOP_REQUESTED: &str = "stop_requested";
+    /// 再開した turn が引き継いだ、止まった turn の interaction ID。
+    pub const RESUMED_FROM: &str = "resumed_from";
+}
+
+/// `STOPPED` の `cause`: Host の再起動。
+pub const HOST_RESTART_CAUSE: &str = "host_restart";
+
+/// `AUTO_RESUME` の値。
+pub mod auto_resume {
+    pub const PENDING: &str = "pending";
+    pub const DONE: &str = "done";
+    pub const SKIPPED: &str = "skipped";
 }
 
 impl SessionRepository {
@@ -69,6 +93,71 @@ impl SessionRepository {
             }
         }
         Ok(())
+    }
+
+    /// Host の再起動で止まり、再開するかがまだ決まっていない turn。`since` より後に受け付けたもの。
+    pub async fn interrupted_turns(
+        &self,
+        owner: &str,
+        since: DateTime<Utc>,
+    ) -> Result<Vec<InteractionRecord>> {
+        if let Some(pool) = self.storage().postgres() {
+            return Ok(sqlx::query_as(
+                "SELECT i.* FROM kotoyose.interactions i
+                 WHERE api_key_name = $1 AND received_at >= $2 AND deleted_at IS NULL
+                   AND status = 'failed' AND metadata->'stopped'->>'cause' = $3
+                   AND COALESCE(metadata->>'auto_resume', $4) = $4
+                 ORDER BY received_at, id",
+            )
+            .bind(owner)
+            .bind(since)
+            .bind(HOST_RESTART_CAUSE)
+            .bind(auto_resume::PENDING)
+            .fetch_all(pool)
+            .await?);
+        }
+        let memory = self.memory.lock().map_err(|_| StorageError::Lock)?;
+        Ok(memory
+            .interactions
+            .iter()
+            .filter(|row| {
+                row.api_key_name.as_deref() == Some(owner)
+                    && row.received_at >= since
+                    && row.deleted_at.is_none()
+                    && row.status == "failed"
+                    && row.metadata[meta::STOPPED]["cause"] == HOST_RESTART_CAUSE
+                    && row.metadata[meta::AUTO_RESUME]
+                        .as_str()
+                        .is_none_or(|state| state == auto_resume::PENDING)
+            })
+            .cloned()
+            .collect())
+    }
+
+    /// 処理中のまま残った行が、最後に動いていたと分かる時刻を `STOPPED` に残す。
+    pub(super) async fn mark_stopped_by_restart(&self, id: i64) -> Result<()> {
+        let Some(row) = self.find_by_id(id).await? else {
+            return Ok(());
+        };
+        let alive = row.metadata[meta::ALIVE_AT]
+            .as_str()
+            .and_then(|at| DateTime::parse_from_rfc3339(at).ok())
+            .map(|at| at.with_timezone(&Utc));
+        let last_event = self
+            .list_events(id)
+            .await?
+            .iter()
+            .map(|event| event.ts)
+            .max();
+        let at = [alive, last_event]
+            .into_iter()
+            .flatten()
+            .fold(row.received_at, DateTime::max);
+        self.merge_interaction_metadata(
+            id,
+            &json!({ (meta::STOPPED): {"cause": HOST_RESTART_CAUSE, "at": at} }),
+        )
+        .await
     }
 
     /// `key` の会話が委譲の子なら、委譲した親の会話のキー。
