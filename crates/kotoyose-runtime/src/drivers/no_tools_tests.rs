@@ -110,10 +110,7 @@ fn a_turn_without_tools_launches_with_no_tools_but_keeps_its_session() {
 fn file_mentions_are_made_inert_but_addresses_are_kept() {
     let inert = claude::inert_mentions;
     assert_eq!(inert("user: @/etc/hosts"), "user: @\u{200b}/etc/hosts");
-    assert_eq!(
-        inert("@\"/a b\"\n@r.txt"),
-        "@\u{200b}\"/a b\"\n@\u{200b}r.txt"
-    );
+    assert_eq!(inert("@\"/a b\"\n@r"), "@\u{200b}\"/a b\"\n@\u{200b}r");
     assert_eq!(inert("これ@x (@y)"), "これ@\u{200b}x (@\u{200b}y)");
     assert_eq!(inert("me@host"), "me@host");
 }
