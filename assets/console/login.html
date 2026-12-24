@@ -34,7 +34,7 @@
         <input type="hidden" name="next" value="__NEXT__">
         <label class="field">
           <span class="field-label">Username</span>
-          <input class="input" type="text" name="username" autocomplete="username" value="__USERNAME__" required autofocus>
+          <input class="input" type="text" name="username" autocomplete="username" value="__USERNAME__" required>
         </label>
         <label class="field">
           <span class="field-label">Password</span>
@@ -51,6 +51,8 @@
   var field = document.querySelector('input[name="next"]');
   if (field && location.hash && field.value.indexOf("#") < 0) field.value += location.hash;
 })();
+// A touch screen would open its keyboard over the page, so only other devices start in the first field.
+if (!(window.matchMedia && matchMedia("(pointer: coarse)").matches)) document.querySelector('input[name="username"]').focus();
 </script>
 </body>
 </html>

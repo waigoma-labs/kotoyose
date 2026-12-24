@@ -1,5 +1,5 @@
-// The tab strip in the side pane's head: one tab per open panel (icon, name, a small count, a close button) and a "+"
-// button with a menu of the panels. It draws what the pane tells it and reports what the owner did; it keeps no state.
+// The tab strip in the side pane's head: one tab per open panel (icon and close button; the name is its tooltip and
+// accessible name) and a "+" button with a menu of the panels. It draws what the pane tells it and reports what the owner did; it keeps no state.
 
 import { icon } from "../../components/icons.js";
 import { el } from "../../core/dom.js";
@@ -40,10 +40,10 @@ export function mountSidePaneTabs({ panels, onSelect, onClose, onOpen, onTouch =
   function buildTab(panel) {
     const tab = el("button", {
       type: "button", class: "chat-side-tab", role: "tab", id: tabId(panel.id), "data-panel": panel.id,
-      "aria-controls": tabpanelId(panel.id),
+      "aria-controls": tabpanelId(panel.id), title: panel.label,
       onclick: () => onSelect(panel.id),
       onkeydown: (event) => keyOnTab(event, panel.id),
-    }, el("span", { class: "chat-side-tab-icon" }, icon(panel.icon)), el("span", { class: "chat-side-tab-name" }, panel.label));
+    }, el("span", { class: "chat-side-tab-icon" }, icon(panel.icon)));
     // The x is part of the tab visually but not an element of its own: a button inside a tab (or in a tablist) is invalid
     // ARIA, so it is a pointer-only, hidden-from-AT target. The keyboard closes the tab with Delete (see keyOnTab).
     const close = el("span", {
@@ -56,6 +56,15 @@ export function mountSidePaneTabs({ panels, onSelect, onClose, onOpen, onTouch =
     tab.append(close);
     // The wrapper only carries the look (hover, active, dot); it is not part of the tab semantics.
     const wrap = el("div", { class: "chat-side-tab-item", role: "presentation", "data-panel": panel.id }, tab);
+    // A middle click closes the tab; its mousedown is cancelled so the browser does not start autoscroll.
+    wrap.addEventListener("mousedown", (event) => {
+      if (event.button === 1) event.preventDefault();
+    });
+    wrap.addEventListener("auxclick", (event) => {
+      if (event.button !== 1) return;
+      event.preventDefault();
+      onClose(panel.id);
+    });
     return { wrap, tab, signature: null };
   }
 
@@ -103,7 +112,7 @@ export function mountSidePaneTabs({ panels, onSelect, onClose, onOpen, onTouch =
       const next = JSON.stringify(parts);
       if (next === item.signature) continue;
       item.signature = next;
-      // A tab shows only its name (and a dot when something needs the owner); counts live in the menu and the list.
+      // A tab shows only its icon (and a dot when something needs the owner); counts live in the menu and the list.
       if (parts.some((part) => part.tone === "warning")) item.wrap.setAttribute("data-attention", "");
       else item.wrap.removeAttribute("data-attention");
       item.tab.setAttribute("aria-label", summaryLabel(panel.label, parts));

@@ -2,6 +2,7 @@ import { api } from "../../core/api.js";
 import { dot } from "../../components/badge.js";
 import { icon } from "../../components/icons.js";
 import { el, preservingFocus } from "../../core/dom.js";
+import { openingFocus } from "../../core/touch.js";
 import { emptyState, errorLine } from "../../components/states.js";
 import { count, timeLabel } from "../../core/format.js";
 import { chatHash, enc, replaceChatHash } from "./helpers.js";
@@ -775,7 +776,7 @@ export function mountSidebar(chat) {
       const forked = await forkConversation(chat);
       if (forked) {
         drawer.close();
-        chat.textarea.focus();
+        openingFocus(chat.textarea)?.focus();
       }
       else if (forked === null) drawer.close();
       else if (forked === false) flash("This conversation cannot be forked right now.");
@@ -855,5 +856,5 @@ export function mountSidebar(chat) {
     if (render && chat.isAlive()) chat.renderSessionList();
   }
 
-  return { node: sidebar, startNewChat, syncFocus, topControls, closeDrawer: drawer.close, drawerToggle: drawer.toggle, backdrop: drawer.backdrop, loadProjects, moveSession, setAgentSummaries, restore, cleanup };
+  return { node: sidebar, startNewChat, syncFocus, topControls, closeDrawer: drawer.close, openDrawer: drawer.open, isDrawerOpen: drawer.isOpen, drawerToggle: drawer.toggle, backdrop: drawer.backdrop, loadProjects, moveSession, setAgentSummaries, restore, cleanup };
 }

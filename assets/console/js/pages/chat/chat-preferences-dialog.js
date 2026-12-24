@@ -1,4 +1,5 @@
 import { el } from "../../core/dom.js";
+import { openingFocus } from "../../core/touch.js";
 import { dialog } from "./project-dialog.js";
 import { pushSettingsSection } from "./push-settings.js";
 import { dialogActions, dialogBody, settingRow, settingSection } from "./settings-form.js";
@@ -131,7 +132,7 @@ export function openChatPreferencesDialog(root, {
   if (section === "history") {
     // showModal focused the first field; move to History's own so Tab continues from there.
     history.scrollIntoView?.({ block: "start" });
-    history.querySelector("input")?.focus();
+    openingFocus(history.querySelector("input"))?.focus();
   }
   const close = () => panel.close();
   close.setFacets = (late) => {

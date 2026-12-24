@@ -4,6 +4,7 @@ import { newProjectPosition } from "./projects-model.js";
 import { allowedPresets } from "./selection/selection-model.js";
 import { api } from "../../core/api.js";
 import { el } from "../../core/dom.js";
+import { isTouchInput } from "../../core/touch.js";
 import { pathPicker } from "../../components/path-picker.js";
 import { placeFolderLoader } from "../../components/place-folder-loader.js";
 import { dialogActions, dialogBody, settingRow } from "./settings-form.js";
@@ -21,8 +22,15 @@ export function dialog(title, trigger, content, { className = "", onClose } = {}
     close,
     open(root) {
       root.append(node);
+      // showModal() would focus the first field; on touch the dialog itself takes the focus instead.
+      const frame = isTouchInput();
+      if (frame) {
+        node.setAttribute("tabindex", "-1");
+        node.setAttribute("autofocus", "");
+      }
       if (node.showModal) node.showModal();
       else node.setAttribute("open", "");
+      if (frame) node.focus();
     },
   };
 }

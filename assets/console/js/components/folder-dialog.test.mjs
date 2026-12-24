@@ -119,16 +119,16 @@ test("choosing is disabled on the roots listing until a folder is open", async (
   assert.deepEqual(chosen, ["/work"]);
 });
 
-test("the dialog focuses the path field only for a fine pointer", async () => {
+test("the dialog focuses the path field only without touch input", async () => {
   const { body, document } = installFakeDom();
   const original = globalThis.matchMedia;
   try {
-    for (const fine of [false, true]) {
-      globalThis.matchMedia = (query) => ({ matches: fine && query === "(pointer: fine)" });
+    for (const touch of [true, false]) {
+      globalThis.matchMedia = (query) => ({ matches: touch && query === "(pointer: coarse)" });
       const pending = openFolderDialog({ loader, title: "Choose" });
       await flush();
       const dialog = body.querySelector("dialog");
-      assert.equal(document.activeElement === dialog.querySelector("input"), fine);
+      assert.equal(document.activeElement === dialog.querySelector("input"), !touch);
       await button(dialog, "Cancel").fire("click");
       assert.equal(await pending, null);
     }

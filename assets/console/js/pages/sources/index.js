@@ -3,6 +3,7 @@
 import { api, encodeSegment } from "../../core/api.js";
 import { el } from "../../core/dom.js";
 import { timeLabel } from "../../core/format.js";
+import { openingFocus } from "../../core/touch.js";
 import { card } from "../../components/card.js";
 import { listRow } from "../../components/list.js";
 import { pageHeader } from "../../components/page.js";
@@ -69,7 +70,9 @@ export async function renderSources(main, { rest = [], refresh = async () => {},
 
   const FOCUS_TARGETS = {
     check: (host) => findControl(host, "data-source-action", "check"),
-    draft: (host) => findControl(host, "data-source-draft-input") || findControl(host, "data-source-action", "check"),
+    // The next draft's name field, after one was enabled or discarded: not on touch, where it raises the keyboard.
+    draft: (host) => openingFocus(findControl(host, "data-source-draft-input"))
+      || findControl(host, "data-source-action", "check"),
     none: () => null,
   };
 

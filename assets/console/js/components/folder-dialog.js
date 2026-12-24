@@ -1,4 +1,5 @@
 import { el } from "../core/dom.js";
+import { openingFocus } from "../core/touch.js";
 import { folderBrowser } from "./folder-browser.js";
 
 /**
@@ -52,10 +53,8 @@ export function openFolderDialog({
     document.body.append(dialog);
     if (dialog.showModal) dialog.showModal();
     else dialog.setAttribute("open", "");
-    // A touch screen raises the keyboard on the path field, so only a fine pointer starts there.
-    const fine = globalThis.matchMedia?.("(pointer: fine)")?.matches ?? true;
-    if (fine) browser.focus();
-    else browser.node.focus();
+    // The browser's own focus() is its path field.
+    openingFocus(browser, browser.node).focus();
   });
 }
 

@@ -2,6 +2,7 @@ import { placePathPicker } from "../../components/path-picker.js";
 import { placeFolderLoader } from "../../components/place-folder-loader.js";
 import { api } from "../../core/api.js";
 import { el } from "../../core/dom.js";
+import { openingFocus } from "../../core/touch.js";
 import { errorLine } from "../../components/states.js";
 import { placeBody } from "../library-components/component-model.js";
 import {
@@ -343,7 +344,7 @@ export function folderPicker(chat, ui, { recentFolders = new Map(), children = a
       onclick: () => {
         if (toggle?.getAttribute("aria-expanded") === "true") toggle.click();
         else browsing(false);
-        own.input.focus();
+        openingFocus(own.input, toggle).focus();
       },
     }, "‹ Places");
     const browsing = (on) => {

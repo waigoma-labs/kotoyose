@@ -22,7 +22,7 @@
 /* The drag handle: a thin hit area over the gap between the chat and the pane, with a line that lights on use. */
 .chat-side-handle {
   position: absolute;
-  z-index: 2;
+  z-index: 3;
   top: 0;
   bottom: 0;
   left: -8px;
@@ -48,6 +48,9 @@
 
 .chat-side-head {
   position: relative;
+  /* A size container is a stacking context: without a z-index the panels would paint over the "+" menu. */
+  z-index: 2;
+  container: chat-side-head / inline-size;
   display: flex;
   flex: none;
   align-items: center;
@@ -61,7 +64,7 @@
 .chat-side-close:focus-visible, .chat-side-add:focus-visible { outline: 1px solid var(--fx-ring); outline-offset: 0; }
 .chat-side-close { margin-left: auto; flex: none; }
 
-/* Tabs: icon, name, a short count and a small close. Only the strip of tabs scrolls; the "+" stays after the last one. */
+/* Tabs: an icon and a small close. Only the strip of tabs scrolls; the "+" stays after the last one. */
 .chat-side-tabs { display: flex; flex: 0 1 auto; align-items: center; min-width: 0; gap: 2px; }
 .chat-side-tablist { display: flex; align-items: center; min-width: 0; gap: 2px; overflow-x: auto; flex: 0 1 auto; scrollbar-width: none; }
 .chat-side-tablist::-webkit-scrollbar { display: none; }
@@ -81,36 +84,32 @@
   display: flex;
   align-items: center;
   height: 32px;
-  gap: 6px;
-  padding: 0 0 0 10px;
+  padding: 0 0 0 6px;
   border: 0;
   border-radius: 8px;
   background: transparent;
   color: inherit;
-  font: inherit;
-  font-size: 13px;
-  white-space: nowrap;
   cursor: pointer;
 }
 .chat-side-tab { flex: none; }
-.chat-side-tab-icon { display: inline-flex; flex: none; color: var(--fx-3); }
-.chat-side-tab-name { white-space: nowrap; }
-.chat-side-tab-item[data-attention] .chat-side-tab-name::after {
+.chat-side-tab-icon { position: relative; display: inline-flex; flex: none; color: var(--fx-3); }
+.chat-side-tab-item[data-active] .chat-side-tab-icon { color: inherit; }
+.chat-side-tab-item[data-attention] .chat-side-tab-icon::after {
   content: "";
-  display: inline-block;
+  position: absolute;
+  top: -3px;
+  right: -3px;
   width: 6px;
   height: 6px;
-  margin-left: 6px;
   border-radius: 3px;
   background: var(--warning);
-  vertical-align: 1px;
 }
 .chat-side-tab-close {
   display: inline-flex;
   flex: none;
   align-items: center;
   justify-content: center;
-  width: 24px;
+  width: 18px;
   height: 32px;
   padding: 0;
   border: 0;
@@ -124,6 +123,11 @@
 .chat-side-tab-item:hover .chat-side-tab-close, .chat-side-tab-item[data-active] .chat-side-tab-close { opacity: 1; }
 .chat-side-tab-close:hover { color: var(--fx-1); }
 .chat-side-tab:focus-visible { outline: 1px solid var(--fx-ring); outline-offset: -1px; }
+/* Too narrow for every tab to carry its x (five of them need 288px here): only the active one keeps it. */
+@container chat-side-head (max-width: 287px) {
+  .chat-side-tab-item:not([data-active]) .chat-side-tab { padding: 0 8px; }
+  .chat-side-tab-item:not([data-active]) .chat-side-tab-close { display: none; }
+}
 
 /* The "+" menu hangs from the head, as wide as the pane allows, so it never leaves the pane whatever the tabs take. */
 .chat-side-add-wrap { display: contents; }
@@ -399,10 +403,14 @@
   }
   [data-chat-focus] .chat-side-pane[data-drawer-open] { background: var(--sidebar); }
   .chat-side-head { height: 56px; }
-  /* Tabs, their close buttons, "+" and the pane's close are 44px targets; a long strip scrolls sideways. */
+  /* Tabs, their close buttons, "+" and the pane's close are 44px high targets. Only the active tab has an x, so that a
+     tap on another one cannot close it and all five fit a 360px screen. */
   .chat-side-tab-item, .chat-side-tab, .chat-side-tab-close { height: 44px; }
-  .chat-side-tab-close { width: 44px; }
+  .chat-side-tab { padding: 0 6px 0 12px; }
+  .chat-side-tab-close { width: 36px; }
   .chat-side-tab-close svg { width: 12px; height: 12px; }
+  .chat-side-tab-item:not([data-active]) .chat-side-tab { padding: 0 12px; }
+  .chat-side-tab-item:not([data-active]) .chat-side-tab-close { display: none; }
   .chat-side-add, .chat-side-close { min-width: 44px; min-height: 44px; }
   .chat-side-menu-item { min-height: 44px; }
   .chat-side-row, .chat-change-row { min-height: 44px; height: auto; }
@@ -420,4 +428,9 @@
   .chat-side-pane :is(.btn, a.btn) { min-width: 44px; min-height: 44px; height: auto; display: inline-flex; align-items: center; justify-content: center; }
   /* A child's name is a tap target too: the padding grows the area without moving the row. */
   .chat-side-pane .chat-agent-link { padding-block: 12px; margin-block: -12px; }
+}
+/* The narrowest phones (320px): thinner tabs keep all five on screen. */
+@media (max-width: 359px) {
+  .chat-side-tab-item .chat-side-tab,
+  .chat-side-tab-item:not([data-active]) .chat-side-tab { padding: 0 7px; }
 }

@@ -1,5 +1,6 @@
 import { icon } from "../../components/icons.js";
 import { el } from "../../core/dom.js";
+import { openingFocus } from "../../core/touch.js";
 import { createBackgroundBlocker } from "./background-blocker.js";
 
 export function createSidebarDrawer() {
@@ -33,7 +34,7 @@ export function createSidebarDrawer() {
     backdrop.hidden = !open;
     toggle.setAttribute("aria-expanded", String(open));
     if (open) {
-      search.focus();
+      openingFocus(search, closeButton).focus();
       blocker.block();
     } else {
       blocker.restore();
@@ -65,5 +66,9 @@ export function createSidebarDrawer() {
     document.removeEventListener("keydown", escape);
   }
 
-  return { toggle, closeButton, backdrop, close, bind, cleanup };
+  const openDrawer = () => {
+    if (!open) setOpen(true);
+  };
+
+  return { toggle, closeButton, backdrop, open: openDrawer, isOpen: () => open, close, bind, cleanup };
 }

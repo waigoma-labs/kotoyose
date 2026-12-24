@@ -1865,6 +1865,11 @@ details.chat-tool-row > .chat-tool-summary:hover {
 .chat-project-dialog .hint:empty { display: none; }
 .chat-drawer-toggle, .chat-drawer-backdrop { display: none; }
 
+/* A sideways swipe moves the drawers here (swipe.js): the browser must not also take it as Back or Forward. */
+@media (max-width: 640px) and (pointer: coarse) {
+  html:has(.chat-layout), html:has(.chat-layout) body { overscroll-behavior-x: none; }
+}
+
 @media (max-width: 640px) {
   .chat-drawer-toggle { display: inline-flex; }
   .chat-drawer-backdrop:not([hidden]) {

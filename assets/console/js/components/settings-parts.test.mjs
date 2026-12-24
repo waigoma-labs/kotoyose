@@ -243,6 +243,23 @@ test("searchMenu closes on Escape and returns focus", async () => {
   assert.equal(document.activeElement, anchor);
 });
 
+test("searchMenu opens on its panel, not its search, on a touch device", async () => {
+  const { body, document } = installFakeDom();
+  const { searchMenu } = await parts();
+  const anchor = el("button");
+  body.append(anchor);
+  const original = globalThis.matchMedia;
+  globalThis.matchMedia = (query) => ({ matches: query === "(pointer: coarse)" });
+  try {
+    const { node, close } = searchMenu({ anchor, options, onPick() {} });
+    assert.equal(document.activeElement, node);
+    assert.equal(node.getAttribute("tabindex"), "-1");
+    close();
+  } finally {
+    globalThis.matchMedia = original;
+  }
+});
+
 test("searchMenu preserves focus on an outside input when closing", async () => {
   const { body, document } = installFakeDom();
   const { searchMenu } = await parts();
