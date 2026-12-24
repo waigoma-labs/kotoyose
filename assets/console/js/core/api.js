@@ -323,6 +323,12 @@ export const api = {
   // 会話のバックグラウンドのコマンド (agent が start_command で始めたもの)。一覧と取消だけ。
   chatCommands: (key) => request("GET", `/admin/chat/commands/${enc(key)}`),
   cancelChatCommand: (key, id) => request("POST", `/admin/chat/commands/${enc(key)}/${enc(id)}/cancel`),
+  // 会話ごとのやることメモ。書き込みの応答も、更新後の全体 ({ items, open })。
+  chatMemo: (key) => request("GET", `/admin/chat/memo/${enc(key)}`),
+  addMemoItem: (key, item) => request("POST", `/admin/chat/memo/${enc(key)}`, item),
+  updateMemoItem: (key, id, change) => request("PATCH", `/admin/chat/memo/${enc(key)}/${enc(id)}`, change),
+  deleteMemoItem: (key, id) => request("DELETE", `/admin/chat/memo/${enc(key)}/${enc(id)}`),
+  clearDoneMemo: (key) => request("DELETE", `/admin/chat/memo/${enc(key)}/done`),
   // 委譲の子の承認を、判断役・親 agent・利用者のどの段が決めたかの記録 (新しい順)。`conversation` は子・親どちらのキーにも当たる。
   approvalDecisions: ({ conversation, task, limit } = {}) => {
     const query = new URLSearchParams();

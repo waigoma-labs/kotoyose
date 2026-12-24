@@ -2261,7 +2261,7 @@ details.chat-tool-row > .chat-tool-summary:hover {
   .chat-header::after { content: ""; order: 5; flex: 1 1 0; min-width: 0; }
   .chat-title { padding-inline: 4px; }
   .chat-header .chat-focus-new { display: inline-flex; order: 6; }
-  .chat-header-settings, .chat-exec-link, .chat-agents-toggle { order: 6; }
+  .chat-header-settings, .chat-exec-link, .chat-agents-toggle, .chat-memo-toggle { order: 6; }
   .chat-side-toggle { order: 7; }
   /* No conversation yet: the menu still carries the phone's extras (Executions, Agents, the other view). */
   .chat-header-menu[data-bare] { display: block; }
