@@ -17,6 +17,8 @@ import { noteHasFiles } from "./file-attachments.js";
 import { mountFilePanel } from "./file-panel.js";
 import { mountMemoPanel, mountMemoToggle } from "./memo-panel.js";
 import { createMemoSync } from "./memo-sync.js";
+import { mountSideChatPanel } from "./side-panel.js";
+import { createSideSync } from "./side-sync.js";
 import { applyStoredFocusMode, setFocusMode, trackScrollbarWidth } from "./focus-mode.js";
 import { newestInteractionId, parseRoute, preferredModel } from "./helpers.js";
 import { mountSidePane } from "./side-pane.js";
@@ -137,11 +139,38 @@ export async function renderChat(main, { config, rest, query = null }) {
     },
   });
 
+  // A side answer taken into the message box: after what is typed there, and never sent.
+  chat.appendToMessage = (text) => {
+    const box = chat.textarea;
+    box.value = box.value.trim() ? `${box.value.replace(/\n+$/, "")}\n\n${text}` : text;
+    box.dispatchEvent(new Event("input"));
+  };
+  const sidePanel = mountSideChatPanel({
+    onSend: (text) => void sideSync.send(text),
+    onStop: () => void sideSync.stop(),
+    onRetry: (id) => void sideSync.retry(id),
+    onReconnect: () => void sideSync.reconnect(),
+    onReload: () => void sideSync.refresh(),
+    onNew: () => void sideSync.reset(),
+    onDraft: (text) => sideSync.setDraft(text),
+    onAdd: (text) => chat.appendToMessage(text),
+  });
+  const sideSync = createSideSync({
+    getKey: () => chat.conversationKey,
+    getUnsavedKey: () => chat.unsavedKey,
+    isAlive: chat.isAlive,
+    onState: (state) => {
+      sidePanel.update(state);
+      sidePane?.refresh();
+    },
+  });
+
   let tabs;
   chat.refreshInsights = () => {
     if (!chat.isAlive() && main.children.length === 0) return;
-    // Every change of conversation ends up here; the memo follows it.
+    // Every change of conversation ends up here; the memo and the side chat follow it.
     memoSync.sync();
+    sideSync.sync();
     const metrics = chat.sessionEvents.getMetrics(chat.conversationKey);
     statusBar.update(metrics);
     chat.updateContextMeter?.(metrics.context);
@@ -275,6 +304,7 @@ export async function renderChat(main, { config, rest, query = null }) {
         node: tasksPanelNode({ agents: agentsPanel.node, commands: commandsPanel.node }) },
       { id: "file", label: "File", icon: "file", node: filePanel.node, summary: () => filePanel.summary() },
       { id: "memo", label: "Memo", icon: "list", node: memoPanel.node, summary: () => memoPanel.summary() },
+      { id: "side", label: "Side chat", icon: "chat", node: sidePanel.node, summary: () => sidePanel.summary() },
     ],
     getKey: () => chat.conversationKey,
     // One drawer at a time on a phone: the chat list makes way for the pane.
@@ -291,6 +321,7 @@ export async function renderChat(main, { config, rest, query = null }) {
       memoToggle.setShowing(memo);
       if (memo && !memoShown) void memoSync.refresh();
       memoShown = memo;
+      sideSync.setShown(open && panel === "side");
       if (open) chat.ensureInsightEvents?.();
       chat.refreshInsights?.();
     },
@@ -587,6 +618,8 @@ export async function renderChat(main, { config, rest, query = null }) {
     unsubscribeCompletedTurns();
     agentsSync.cleanup();
     memoSync.cleanup();
+    sideSync.cleanup();
+    sidePanel.cleanup();
     sidePane.cleanup();
     sidebar.cleanup();
     chat.saveDraft?.();

@@ -329,6 +329,11 @@ export const api = {
   updateMemoItem: (key, id, change) => request("PATCH", `/admin/chat/memo/${enc(key)}/${enc(id)}`, change),
   deleteMemoItem: (key, id) => request("DELETE", `/admin/chat/memo/${enc(key)}/${enc(id)}`),
   clearDoneMemo: (key) => request("DELETE", `/admin/chat/memo/${enc(key)}/done`),
+  // サイドチャット (会話の文脈を引き継ぎ、道具なしで答える別の会話)。`key` は元の会話。質問の応答は SSE。
+  sideChat: (key) => request("GET", `/admin/chat/side/${enc(key)}`),
+  askSideChat: (key, body, { signal = null } = {}) =>
+    streamRequest("POST", `/admin/chat/side/${enc(key)}`, { headers: { "X-Kotoyose-Events": "1" }, body, signal }),
+  deleteSideChat: (key) => request("DELETE", `/admin/chat/side/${enc(key)}`),
   // 委譲の子の承認を、判断役・親 agent・利用者のどの段が決めたかの記録 (新しい順)。`conversation` は子・親どちらのキーにも当たる。
   approvalDecisions: ({ conversation, task, limit } = {}) => {
     const query = new URLSearchParams();
