@@ -84,7 +84,7 @@ test("download_shows_progress_then_ready", async (t) => {
 
 test("ready_with_running_turns_offers_wait_or_interrupt", async (t) => {
   const { body, calls } = await mount(t, { phase: "ready", running_turns: 2 });
-  assert.match(body.textContent, /2 turns are running\. Restart waits until they finish, or interrupt them now\./);
+  assert.match(body.textContent, /2 turns or commands are running\. Restart waits until they finish, or interrupt them now\./);
   assert.match(body.textContent, /Interrupt and restart/);
   await click(body, "Restart when idle");
   assert.deepEqual(calls.find(([name]) => name === "Apply"), ["Apply", false]);
@@ -92,7 +92,7 @@ test("ready_with_running_turns_offers_wait_or_interrupt", async (t) => {
 
 test("waiting_offers_interrupt_and_cancel", async (t) => {
   const { body, calls } = await mount(t, { phase: "waiting", running_turns: 2 });
-  assert.match(body.textContent, /Waiting for 2 turns to finish…/);
+  assert.match(body.textContent, /Waiting for 2 turns or commands to finish…/);
   assert.ok(body.all("button").some((button) => button.textContent === "Interrupt and restart"));
   await click(body, "Cancel");
   assert.ok(calls.some(([name]) => name === "Cancel"));
@@ -269,9 +269,10 @@ test("restart_without_an_update_waits_and_can_be_cancelled", async (t) => {
   t.mock.method(api, "hostUpdateCancel", async () => {
     Object.assign(view, { phase: "up_to_date", restart_only: false });
   });
+  assert.match(body.textContent, /1 turn or command is running\./, "said before anything is pressed");
   await click(body, "Restart when idle");
   assert.deepEqual(calls.find(([name]) => name === "Restart"), ["Restart", false]);
-  assert.match(body.textContent, /Waiting for 1 turn to finish…/);
+  assert.match(body.textContent, /Waiting for 1 turn or command to finish…/);
   assert.doesNotMatch(body.textContent, /Download and verify/);
   await click(body, "Cancel");
   // The same process answered, so the page stays.

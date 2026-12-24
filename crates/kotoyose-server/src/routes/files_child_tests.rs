@@ -1320,7 +1320,6 @@ async fn files_stay_with_the_computer_they_were_attached_to() {
                 approval: Default::default(),
             },
             Default::default(),
-            Default::default(),
             Some(DESK),
         )
         .await;

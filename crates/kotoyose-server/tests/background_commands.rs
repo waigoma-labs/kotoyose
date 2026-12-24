@@ -1170,6 +1170,15 @@ async fn the_console_lists_and_cancels_a_conversations_commands() {
     h.start(&other, json!({"command": "sleep 55", "timeout_minutes": 1}))
         .await;
 
+    // 会話の一覧に印を出すための数。終わったものは数えない。
+    let (_, summary) = h.admin("GET", "/admin/chat/agents", false).await;
+    for key in ["team:p/t", "other"] {
+        assert_eq!(
+            summary["conversations"][key]["commands"], 1,
+            "{key}: {summary}"
+        );
+    }
+
     // 一覧 (キーの / は %2F)。ほかの会話のものは混ざらず、出力の末尾は付かない。
     let list_path = "/admin/chat/commands/team%3Ap%2Ft";
     let (status, body) = h.admin("GET", list_path, false).await;

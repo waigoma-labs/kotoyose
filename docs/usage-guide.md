@@ -99,7 +99,8 @@ systemd の `Restart=on-failure` (`kotoyose.service.example` の設定) があ�
 Settings › Updates の `Restart without updating` で、版を入れ替えずに Host を起動し直せます。ディスク上の実行ファイルが使われるので、自分でビルドして置き換えた版への切り替えにも使えます。
 
 - `Restart when idle`: 動いている turn とコマンドが終わるのを待ちます。`Cancel` で取り消せます。
-- `Interrupt and restart`: 待たずに、動いている turn を止めて再起動します。
+- `Interrupt and restart`: 待たずに、動いている turn とコマンドを止めて再起動します。止まったコマンドは再開しません。
+- 動いている turn とコマンドがあるときは、その数がボタンの上に出ます。どの会話かは、Chat の左の一覧の動作中の印で分かります。
 - 見張り役がない Host では、終了したまま戻らないのでボタンを押せません。
 
 ### 再起動で止まった会話の自動再開

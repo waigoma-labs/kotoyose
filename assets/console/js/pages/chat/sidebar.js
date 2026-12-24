@@ -79,7 +79,7 @@ function chatHref(session) {
 }
 
 /**
- * 行の左の字下げに出す印。turn の状態 (`turn` は印を出す状態の定義、無ければ null) と、裏で動く子の数を 1 つにまとめる。
+ * 行の左の字下げに出す印。turn の状態 (`turn` は印を出す状態の定義、無ければ null) と、裏で動く子とコマンドの数を 1 つにまとめる。
  * 出すものが無ければ null。意味は title と読み上げ用の文 (`text`) に残す (色だけに頼らない)。
  */
 function sessionMark(turn, agentSummary) {
@@ -90,7 +90,8 @@ function sessionMark(turn, agentSummary) {
   const tone = waiting || turn?.tone === "warning" ? "warning" : turn?.tone ?? "ring-positive";
   const parts = [
     turn?.label,
-    count ? `${count} background ${count === 1 ? "agent" : "agents"} ${waiting ? "awaiting approval" : "running"}` : null,
+    agents?.agents ? `${agents.agents} background ${agents.agents === 1 ? "agent" : "agents"} ${waiting ? "awaiting approval" : "running"}` : null,
+    agents?.commands ? `${agents.commands} background ${agents.commands === 1 ? "command" : "commands"} running` : null,
   ].filter(Boolean);
   const node = el("span", {
     class: `chat-session-mark${tone === "warning" ? " is-warning" : ""}`, title: parts.join(" · "), "aria-hidden": "true",
@@ -286,7 +287,7 @@ export function mountSidebar(chat) {
     for (const k of keysA) {
       const ba = panelBadge(a[k]);
       const bb = panelBadge(b[k]);
-      if (ba.count !== bb.count || ba.tone !== bb.tone) return false;
+      if (ba.agents !== bb.agents || ba.commands !== bb.commands || ba.tone !== bb.tone) return false;
     }
     return true;
   }

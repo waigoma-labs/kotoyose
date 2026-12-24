@@ -32,8 +32,13 @@ struct Control {
 struct TurnMailbox {
     tx: mpsc::Sender<TurnEvent>,
     has_text: bool,
-    reference: kotoyose_runtime::TurnReference,
-    session: kotoyose_runtime::SessionReport,
+    reports: TurnReports,
+}
+/// Child が turn の途中と終わりに知らせる、CLI のセッションの情報の届け先。
+#[derive(Clone, Default)]
+pub(crate) struct TurnReports {
+    pub reference: kotoyose_runtime::TurnReference,
+    pub session: kotoyose_runtime::SessionReport,
 }
 /// hello で通知された Child の実行環境。未通知の配列は空にする。
 #[derive(Debug, Clone, Default, serde::Deserialize)]
@@ -699,7 +704,6 @@ impl ChildHub {
             approvals,
             approval,
             Default::default(),
-            Default::default(),
             None,
         )
         .await
@@ -711,8 +715,7 @@ impl ChildHub {
         mut request: TurnStartRequest,
         approvals: Option<Arc<TurnApprovals>>,
         approval: TurnApproval,
-        reference: kotoyose_runtime::TurnReference,
-        session: kotoyose_runtime::SessionReport,
+        reports: TurnReports,
         // 添付の id を確かめた相手。別の機械に替わっていれば送らない。
         identity: Option<&str>,
     ) -> Result<TurnStream, RuntimeError> {
@@ -726,8 +729,7 @@ impl ChildHub {
             TurnMailbox {
                 tx,
                 has_text: false,
-                reference,
-                session,
+                reports,
             },
         );
         let guard = TurnGuard {
@@ -1069,11 +1071,11 @@ impl ChildHub {
             if matches!(frame.kind.as_str(), "result" | "done")
                 && let Some(reference) = frame.payload["runtime_turn_ref"].as_str()
             {
-                let _ = mailbox.reference.set(reference.to_owned());
+                let _ = mailbox.reports.reference.set(reference.to_owned());
             }
             if frame.kind == kotoyose_protocol::TURN_SESSION {
                 if let Some(id) = frame.payload["runtime_session_id"].as_str() {
-                    mailbox.session.announce(id);
+                    mailbox.reports.session.announce(id);
                 }
                 return Ok(());
             }

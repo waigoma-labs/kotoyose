@@ -42,19 +42,23 @@ function releaseLink(url, label) {
   return el("a", { href }, label);
 }
 
+/** What a restart waits for or stops: turns and background commands are counted together. */
+function workCount(count) {
+  return `${count} ${count === 1 ? "turn or command" : "turns or commands"}`;
+}
+
 function steps(view, button) {
   const { phase, progress, running_turns: turns } = view;
-  const turnCount = `${turns} ${turns === 1 ? "turn" : "turns"}`;
   const interrupt = () => button("Interrupt and restart", "interrupt");
   const restart = {
     ready: () => turns > 0
-      ? [notice(`${turnCount} ${turns === 1 ? "is" : "are"} running. Restart waits until they finish, or interrupt them now.`),
+      ? [notice(`${workCount(turns)} ${turns === 1 ? "is" : "are"} running. Restart waits until they finish, or interrupt them now.`),
         el("div", { class: "updates-inline" }, button("Restart when idle", "apply", true), interrupt())]
       : button("Restart now", "apply", true),
     waiting: () => view.interrupting
       ? el("p", { role: "status" }, "Interrupting turns…")
       : [
-        el("p", { role: "status" }, `Waiting for ${turnCount} to finish…`),
+        el("p", { role: "status" }, `Waiting for ${workCount(turns)} to finish…`),
         el("div", { class: "updates-inline" }, interrupt(), button("Cancel", "cancel")),
       ],
     installing: () => el("p", { role: "status" }, "Installing the update…"),
@@ -87,7 +91,7 @@ function restartContent(view, button) {
   }
   if (restartOnly && phase === "waiting") {
     return interrupting ? el("p", { role: "status" }, "Interrupting turns…") : [
-      el("p", { role: "status" }, `Waiting for ${turns} ${turns === 1 ? "turn" : "turns"} to finish…`),
+      el("p", { role: "status" }, `Waiting for ${workCount(turns)} to finish…`),
       el("div", { class: "updates-inline" },
         button("Interrupt and restart", "restartInterrupt"), button("Cancel", "cancel")),
     ];
@@ -99,6 +103,9 @@ function restartContent(view, button) {
   }
   const unsupervised = supervised === false;
   return [
+    turns > 0
+      ? notice(`${workCount(turns)} ${turns === 1 ? "is" : "are"} running. Interrupting stops them. Chats can continue after the restart, commands do not.`)
+      : null,
     el("div", { class: "updates-inline" },
       button("Restart when idle", "restart", false, unsupervised),
       button("Interrupt and restart", "restartInterrupt", false, unsupervised)),

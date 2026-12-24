@@ -67,7 +67,7 @@ use kotoyose_runtime::redact::Redactor;
 use output::Output;
 use serde_json::{Value, json};
 use std::{
-    collections::HashMap,
+    collections::{BTreeMap, HashMap},
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex, OnceLock, Weak,
@@ -915,6 +915,17 @@ impl Commands {
             .values()
             .filter(|entry| entry.status() == Status::Running)
             .count()
+    }
+
+    /// 実行中のコマンドがある会話と、その数。
+    pub(crate) fn running_by_conversation(&self, owner: &str) -> BTreeMap<String, usize> {
+        let mut conversations = BTreeMap::new();
+        for entry in self.book.lock().unwrap().values() {
+            if entry.owner == owner && entry.status() == Status::Running {
+                *conversations.entry(entry.key.clone()).or_default() += 1;
+            }
+        }
+        conversations
     }
 
     fn find(&self, owner: &str, key: &str, id: &str) -> Option<Arc<Entry>> {
