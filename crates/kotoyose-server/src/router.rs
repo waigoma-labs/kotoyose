@@ -36,6 +36,10 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         )
         .route("/admin/login/console.css", get(console::login_css))
         .route("/admin/login/favicon.svg", get(console::login_favicon))
+        // ホーム画面への追加に使うファイル。認証なしで配るのはこの 3 経路だけ。
+        .route("/admin/manifest.webmanifest", get(console::web_manifest))
+        .route("/admin/sw.js", get(console::service_worker))
+        .route("/admin/icons/{name}", get(console::app_icon))
         .route("/admin/logout", post(console::logout))
         .route("/admin/session", get(console::session_info))
         .route("/admin/ui", get(console::admin_ui))

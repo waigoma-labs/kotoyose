@@ -88,6 +88,34 @@ pub async fn login_favicon() -> Response {
     }
 }
 
+pub async fn web_manifest() -> Response {
+    public_app_file("pwa/manifest.webmanifest", "application/manifest+json")
+}
+
+/// `/admin/` 配下を scope にできるよう、版付き URL ではなく `/admin/sw.js` で配る。
+pub async fn service_worker() -> Response {
+    public_app_file("pwa/sw.js", "application/javascript")
+}
+
+pub async fn app_icon(Path(name): Path<String>) -> Response {
+    let path = format!("pwa/icons/{name}");
+    if !asset_path_allowed(&path) {
+        return json_error(StatusCode::NOT_FOUND, "asset not found");
+    }
+    public_app_file(&path, "image/png")
+}
+
+/// ホーム画面への追加に使うファイル。ブラウザは Cookie を付けずに読むことがあるので認証なしで配る。
+/// URL に版が無いので、毎回確かめ直させる。
+fn public_app_file(path: &str, kind: &str) -> Response {
+    let Some(file) = ConsoleAssets::get(path) else {
+        return json_error(StatusCode::NOT_FOUND, "asset not found");
+    };
+    let mut response = asset_response(&file.data, kind);
+    insert_header(&mut response, CACHE_CONTROL, "no-cache");
+    response
+}
+
 /// `console.css` の `@import url("...");` 行を参照先の本文で置き換えた 1 ファイル。
 ///
 /// ログイン画面は認証前に読まれ、`css/` 配下の個別ファイルは認証付きの版付き URL でしか配信しないため、
