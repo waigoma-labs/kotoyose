@@ -316,7 +316,7 @@ export function mountSelectionRow(chat, onChange, { attach, send, meter, onPopup
     const { width, height } = panel.getBoundingClientRect();
     const openBelow = (active.placement === "roomiest" || height > above) && below > above;
     const availableHeight = openBelow ? below : above;
-    panel.style.maxHeight = `min(380px, 50vh, ${Math.max(0, availableHeight)}px)`;
+    panel.style.maxHeight = `min(var(--chat-popup-max), ${Math.max(0, availableHeight)}px)`;
     panel.style.top = openBelow ? `${anchor.bottom + 8}px` : "auto";
     panel.style.bottom = openBelow ? "auto" : `${viewport.clientHeight - anchor.top + 8}px`;
     const preferredLeft = anchor.left + width > rightBound ? anchor.right - width : anchor.left;

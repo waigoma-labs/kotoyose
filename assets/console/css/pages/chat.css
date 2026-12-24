@@ -1255,7 +1255,8 @@ details.chat-tool-row > .chat-tool-summary:hover {
   box-sizing: border-box;
   min-width: min(180px, var(--chat-popup-width, 78vw));
   max-width: min(320px, var(--chat-popup-width, 78vw));
-  max-height: min(380px, 50vh);
+  --chat-popup-max: min(380px, 50vh);
+  max-height: var(--chat-popup-max);
   display: flex;
   flex-direction: column;
   border: 1px solid var(--hairline);
@@ -1269,6 +1270,8 @@ details.chat-tool-row > .chat-tool-summary:hover {
 .chat-selection-popup--model { width: min(248px, var(--chat-popup-width, 90vw)); }
 .chat-selection-popup--folder,
 .chat-selection-popup--worktree { width: min(280px, var(--chat-popup-width, 90vw)); }
+/* Recent folders and every machine: room for both. */
+.chat-selection-popup--folder { --chat-popup-max: min(520px, 70vh); }
 .chat-selection-main { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; }
 .chat-selection-popup[data-drilled] > .chat-selection-main { display: none; }
 
@@ -1310,8 +1313,9 @@ details.chat-tool-row > .chat-tool-summary:hover {
 .chat-menu-group:first-child > .chat-selection-group { padding-top: 4px; }
 .chat-menu-items { padding-inline-start: 0; }
 .chat-selection-popup [hidden] { display: none !important; }
-/* The folder popup's machines: a footer under the recent folders that scroll. */
-.chat-folder-machines { flex: none; }
+/* The folder popup's machines, under the recent folders. When both do not fit, each gives way by its size and scrolls,
+   so many machines cannot squeeze the recent folders out. */
+.chat-folder-machines { flex: 0 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
 .chat-folder-machines:empty { display: none; }
 .chat-selection-main > .chat-menu-list:not(:has(.chat-menu-row)) { display: none; }
 /* The worktree popup is only this list: it says "No matches" instead of going blank. */
