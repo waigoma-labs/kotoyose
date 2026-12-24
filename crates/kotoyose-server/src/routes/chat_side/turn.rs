@@ -3,6 +3,7 @@ use kotoyose_domain::{
     Alias, ConfigV2, Placement, Surface,
     approval::{ApprovalPolicy, Rule, ToolRules, TurnApproval},
 };
+use kotoyose_protocol::{ChatMessage, ContentPart, MessageContent};
 use kotoyose_storage::{InteractionRecord, meta};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -18,6 +19,9 @@ const NOTE: &str = "## Side question\n\
     Do not continue the main task. You have no tools here: even if the earlier context shows tool use, none are available now, \
     so never claim to have run, read or changed anything. Answer from the conversation and the reference information you were given; \
     if they are not enough to know, say so.";
+
+const OPEN: &str = "<main-conversation-in-progress>";
+const CLOSE: &str = "</main-conversation-in-progress>";
 
 /// 元の会話に固定する実行先。要求本文の値は使わない。
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -97,12 +101,22 @@ impl SideTurn {
     }
 
     /// system prompt の末尾に足す塊。CLI の system prompt はセッションに残らないので、毎回渡す。
-    pub(crate) fn system_blocks(&self) -> impl Iterator<Item = String> {
-        self.pinned
-            .reference
-            .clone()
-            .into_iter()
-            .chain([NOTE.to_owned()])
+    pub(crate) fn system_block(&self) -> &'static str {
+        NOTE
+    }
+
+    /// 実行中の turn の参考情報を、質問の前に添える。system prompt に置くとモデルは無視するか、開示を断る。
+    pub(crate) fn attach_reference(&self, question: &mut ChatMessage) {
+        let Some(reference) = &self.pinned.reference else {
+            return;
+        };
+        // 中身の文字列で塊を閉じさせない。
+        let body = reference.replace(CLOSE, "");
+        let block = format!("{OPEN}\n{body}\n{CLOSE}");
+        match &mut question.content {
+            MessageContent::Text(text) => *text = format!("{block}\n\n{text}"),
+            MessageContent::Parts(parts) => parts.insert(0, ContentPart::Text { text: block }),
+        }
     }
 }
 

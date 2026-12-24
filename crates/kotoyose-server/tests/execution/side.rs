@@ -63,6 +63,15 @@ fn last_text(req: &TurnRequest) -> String {
     }
 }
 
+/// 質問の前に添えた参考情報を除いた本文。
+fn question_text(req: &TurnRequest) -> String {
+    let text = last_text(req);
+    match text.split_once("</main-conversation-in-progress>\n\n") {
+        Some((_, question)) => question.to_owned(),
+        None => text,
+    }
+}
+
 #[async_trait]
 impl AgentDriver for Recorder {
     async fn run_turn(&self, req: TurnRequest) -> Result<TurnStream, RuntimeError> {
@@ -71,7 +80,7 @@ impl AgentDriver for Recorder {
             requests.push(req.clone());
             requests.len()
         };
-        let text = last_text(&req);
+        let text = question_text(&req);
         let session = req
             .resume_session_id
             .clone()
@@ -573,17 +582,25 @@ async fn a_running_turn_is_shown_as_reference_without_tool_payloads() {
     let first = world.driver.last();
     assert_eq!(first.fork_from, None);
     assert_eq!(first.resume_session_id, None);
-    let system = first.system_prompt.clone().unwrap();
+    let sent = last_text(&first);
+    assert!(sent.starts_with("<main-conversation-in-progress>\n"));
+    assert!(sent.ends_with("</main-conversation-in-progress>\n\nwhat are you doing?"));
+    assert!(
+        !first
+            .system_prompt
+            .unwrap()
+            .contains("Looking at the logs.")
+    );
     for expected in [
         "hold: use [REDACTED] to check",
         "Looking at the logs.",
         "Bash",
         "Found the cause.",
     ] {
-        assert!(system.contains(expected), "{expected}: {system}");
+        assert!(sent.contains(expected), "{expected}: {sent}");
     }
     for hidden in ["HIDDEN-TOOL", "REDACTMEREDACTME"] {
-        assert!(!system.contains(hidden), "{hidden}: {system}");
+        assert!(!sent.contains(hidden), "{hidden}: {sent}");
     }
     // 保存する本文には参考情報を混ぜない。
     let rows = world.rows(&side_key).await;
@@ -593,15 +610,10 @@ async fn a_running_turn_is_shown_as_reference_without_tool_payloads() {
     // 元の turn は止まらない。
     assert_eq!(world.rows("work").await[0].status, "in_progress");
 
-    // 2 問目にも、最初の質問で添えた内容を渡す (system prompt はセッションに残らないため)。
+    // 2 問目は同じセッションを再開するので、最初の質問に添えた分がそのまま残っている。
     world.question("work", "how long?", "q2").await;
     let second = world.driver.last();
-    assert!(
-        second
-            .system_prompt
-            .unwrap()
-            .contains("Looking at the logs.")
-    );
+    assert_eq!(last_text(&second), "how long?");
     assert_eq!(second.resume_session_id.as_deref(), Some("session-2"));
 
     world.driver.release();
@@ -618,12 +630,12 @@ async fn the_reference_keeps_the_newest_16_kib() {
     let world = world();
     let held = world.hold("work", "hold long: start").await;
     world.question("work", "status?", "q1").await;
-    let system = world.driver.last().system_prompt.unwrap();
-    assert!(system.contains("Found the cause."));
+    let sent = last_text(&world.driver.last());
+    assert!(sent.contains("Found the cause."));
     // 古い方 (利用者の発言) は落ちる。
-    assert!(!system.contains("hold long: start"), "{}", &system[..400]);
-    assert!(system.len() < 16 * 1024 + 2_000, "{}", system.len());
-    assert!(system.len() > 15 * 1024, "{}", system.len());
+    assert!(!sent.contains("hold long: start"), "{}", sent.len());
+    assert!(sent.len() < 16 * 1024 + 500, "{}", sent.len());
+    assert!(sent.len() > 15 * 1024, "{}", sent.len());
     world.driver.release();
     text_body(held).await;
 }

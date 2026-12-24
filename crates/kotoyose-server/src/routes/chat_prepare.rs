@@ -611,10 +611,6 @@ pub(super) async fn prepare_candidate(
         gated || consented,
         issued.is_some(),
     );
-    let side_blocks: Vec<_> = side
-        .into_iter()
-        .flat_map(|side| side.system_blocks())
-        .collect();
     let system_prompt = if on_child {
         None
     } else {
@@ -623,8 +619,8 @@ pub(super) async fn prepare_candidate(
             .chain(&host_skills.blocks)
             .chain(&sandbox)
             .chain(&handoff)
-            .chain(&side_blocks)
             .map(String::as_str)
+            .chain(side.map(|side| side.system_block()))
             .collect();
         (!blocks.is_empty()).then(|| blocks.join("\n\n"))
     };
@@ -633,7 +629,7 @@ pub(super) async fn prepare_candidate(
     } else {
         body.messages.clone()
     };
-    let req = TurnRequest {
+    let mut req = TurnRequest {
         conversation_key: cache_key.to_owned(),
         alias_name: name.to_owned(),
         model: alias.model.clone(),
@@ -687,6 +683,13 @@ pub(super) async fn prepare_candidate(
         no_tools: side.is_some(),
         steer: None,
     };
+    // 再開する CLI のセッションには、最初の質問に添えた分が残っている。openai は毎回組み直すので毎回添える。
+    if let Some(side) = side
+        && (connection.driver == Driver::Openai || req.resume_session_id.is_none())
+        && let Some(question) = req.messages.last_mut()
+    {
+        side.attach_reference(question);
+    }
     let (system, handoff) = if on_child {
         (system, handoff)
     } else {
