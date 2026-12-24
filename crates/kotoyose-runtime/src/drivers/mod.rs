@@ -207,7 +207,7 @@ pub(crate) fn is_reserved_delegation_tool(req: &TurnRequest, server: &str, tool:
     use kotoyose_domain::delegation::{CONVERSATION_TOOLS, DELEGATION_TOOLS, RESERVED_MCP};
     // 利用者は予約名の MCP を定義できないので、この名前の MCP があればサーバーが足したもの。
     // 道具名は `DELEGATION_TOOLS` (委譲の 5 つと承認への答えの 2 つ) か `CONVERSATION_TOOLS`
-    // (会話の名前と作業フォルダ) に完全一致したときだけ許可する。
+    // (会話の名前、作業フォルダ、やることメモ) に完全一致したときだけ許可する。
     server == RESERVED_MCP
         && req.mcps.contains_key(RESERVED_MCP)
         && (DELEGATION_TOOLS.contains(&tool) || CONVERSATION_TOOLS.contains(&tool))

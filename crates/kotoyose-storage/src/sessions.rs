@@ -66,8 +66,14 @@ pub use files::{DeleteFile, FileRecord, FileState, HOST_MACHINE};
 #[path = "session_delete.rs"]
 mod session_delete;
 pub use session_delete::DeletedSession;
+#[path = "session_memo.rs"]
+mod session_memo;
 #[path = "session_queue.rs"]
 mod session_queue;
+pub use session_memo::{
+    MEMO_CHANGES_MAX, MEMO_DONE_MAX, MEMO_OPEN_MAX, MEMO_TEXT_MAX_CHARS, MemoAdd, MemoAuthor,
+    MemoChange, MemoItem, MemoKind, MemoOutcome, MemoRejection, MemoStatus, MemoUpdate, MemoWriter,
+};
 #[path = "session_reads.rs"]
 mod session_reads;
 pub use session_queue::{
@@ -274,6 +280,8 @@ struct Memory {
     /// 会話ごとの追加メッセージのキューと保留 (PostgreSQL の `session_queued_messages` / `session_queue_state`)。
     queue: BTreeMap<String, session_queue::MemoryQueue>,
     next_queue_id: i64,
+    /// 会話ごとのやることメモ (PostgreSQL の `session_memo_items`)。作成順。
+    memo: BTreeMap<String, Vec<MemoItem>>,
     /// バックグラウンドのコマンド (PostgreSQL の `background_commands`)。
     commands: BTreeMap<String, BackgroundCommand>,
     /// 委譲の子の承認の判断の記録 (PostgreSQL の `approval_decisions`)。id の昇順 = 古い順。

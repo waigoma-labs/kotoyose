@@ -913,3 +913,24 @@ async fn generation_metrics_are_in_admin_replay_and_history_but_absent_from_v1()
     // 管理画面向けの要約は API キー側へ出さない。
     assert!(history["turns"][0].get("turn_summary").is_none());
 }
+
+#[tokio::test]
+async fn the_memo_can_be_written_during_the_first_turn() {
+    let h = harness();
+    let turn_id = h.orchestrate("boss", "hang", "conv-memo").await;
+    let token = token_of(&h.until_requested("boss").await);
+    let (error, value) = h
+        .call(
+            &token,
+            "update_memo",
+            json!({"add": [{"kind": "decision", "text": "which branch?"}]}),
+        )
+        .await;
+    assert!(!error, "{value}");
+    assert_eq!(value["items"][0]["author"], "agent");
+    assert_eq!(value["items"][0]["turn_id"], turn_id);
+    let (error, read) = h.call(&token, "read_memo", json!({})).await;
+    assert!(!error, "{read}");
+    assert_eq!(read, value);
+    h.state.turns.cancel(&turn_id);
+}

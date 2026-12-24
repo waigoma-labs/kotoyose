@@ -270,7 +270,9 @@ async fn tools_list_publishes_the_three_command_tools_after_the_delegation_tools
             "start_command",
             "command_status",
             "cancel_command",
-            "rename_conversation"
+            "rename_conversation",
+            "read_memo",
+            "update_memo"
         ]
     );
     for tool in body["result"]["tools"].as_array().unwrap() {

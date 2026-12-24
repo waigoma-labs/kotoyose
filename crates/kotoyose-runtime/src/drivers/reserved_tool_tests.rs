@@ -85,7 +85,7 @@ fn approvals_modes() -> Vec<(&'static str, TurnApproval)> {
     ]
 }
 
-/// 会話の名前と作業フォルダの道具は、どの driver でも承認なしで通る (予約 MCP のものに限る)。
+/// 会話の名前・作業フォルダ・やることメモの道具は、どの driver でも承認なしで通る (予約 MCP のものに限る)。
 #[tokio::test]
 async fn conversation_tools_are_approval_free_in_every_driver() {
     use kotoyose_domain::delegation::CONVERSATION_TOOLS;

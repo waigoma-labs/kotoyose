@@ -412,3 +412,18 @@ CREATE INDEX IF NOT EXISTS idx_interactions_unread
     ON kotoyose.interactions (api_key_name, id)
     WHERE deleted_at IS NULL AND conversation_key IS NOT NULL AND api_key_name IS NOT NULL
       AND status IN ('completed', 'failed') AND NOT is_subagent;
+-- 会話ごとのやることメモ。agent と利用者が同じ項目を書き換える。seq は作成順の並びに使う。
+CREATE TABLE IF NOT EXISTS kotoyose.session_memo_items (
+    conversation_key text NOT NULL,
+    seq bigserial,
+    id text NOT NULL,
+    kind text NOT NULL,
+    status text NOT NULL,
+    text text NOT NULL,
+    author text NOT NULL,
+    turn_id text,
+    created_at timestamptz NOT NULL,
+    updated_at timestamptz NOT NULL,
+    done_at timestamptz,
+    PRIMARY KEY (conversation_key, id)
+);

@@ -77,6 +77,7 @@ impl SessionRepository {
                 "session_queued_messages",
                 "session_queue_state",
                 "session_reads",
+                "session_memo_items",
             ] {
                 sqlx::query(&format!(
                     "DELETE FROM kotoyose.{table} WHERE conversation_key=$1"
@@ -114,6 +115,7 @@ impl SessionRepository {
         memory.auto_titles.remove(key);
         memory.settings.remove(key);
         memory.queue.remove(key);
+        memory.memo.remove(key);
         memory.delete_commands_of(key);
         memory.delete_decisions_of(key);
         memory

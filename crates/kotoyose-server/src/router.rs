@@ -168,6 +168,19 @@ pub fn build_router(state: Arc<AppState>) -> Router {
             post(crate::routes::chat_commands::cancel),
         )
         .route(
+            "/admin/chat/memo/{key}",
+            get(crate::routes::chat_memo::list).post(crate::routes::chat_memo::add),
+        )
+        .route(
+            "/admin/chat/memo/{key}/done",
+            axum::routing::delete(crate::routes::chat_memo::clear_done),
+        )
+        .route(
+            "/admin/chat/memo/{key}/{id}",
+            axum::routing::patch(crate::routes::chat_memo::patch)
+                .delete(crate::routes::chat_memo::remove),
+        )
+        .route(
             "/admin/chat/queue/{key}",
             get(crate::queue::list)
                 .post(crate::queue::post)
