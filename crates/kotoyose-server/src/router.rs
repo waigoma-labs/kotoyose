@@ -8,10 +8,10 @@ use tower_http::trace::TraceLayer;
 use crate::console;
 use crate::routes::{
     admin_api, admin_approval_judge, admin_auto_wake, admin_child_auto, admin_components,
-    admin_crud, admin_library, admin_login, admin_mcp, admin_providers, admin_skill_limits,
-    admin_sources, admin_sources_settings, admin_title_generation, admin_turn_limit, chat,
-    children, declaration_bump, files, files_upload, folders, health, host_import, mcp_server,
-    projects, session_settings, sessions, sessions_continue, tags,
+    admin_crud, admin_library, admin_login, admin_mcp, admin_providers, admin_push,
+    admin_skill_limits, admin_sources, admin_sources_settings, admin_title_generation,
+    admin_turn_limit, chat, children, declaration_bump, files, files_upload, folders, health,
+    host_import, mcp_server, projects, session_settings, sessions, sessions_continue, tags,
 };
 use crate::state::AppState;
 
@@ -19,6 +19,7 @@ use crate::state::AppState;
 pub fn build_router(state: Arc<AppState>) -> Router {
     // 弱い参照を持つので、`Arc::get_mut` で状態を組み立て終えたあと (ここ) で付ける。
     crate::queue::install_release_hook(&state);
+    crate::push::install(&state);
     // コマンドの終わりを、表と親の会話の通知へ流す (同じく弱い参照。2 度目以降は何もしない)。
     state.commands.attach(&state);
     Router::new()
@@ -99,6 +100,16 @@ pub fn build_router(state: Arc<AppState>) -> Router {
             delete(admin_api::delete_declaration),
         )
         .route("/admin/machine", get(admin_api::machine))
+        .route("/admin/push/key", get(admin_push::public_key))
+        .route(
+            "/admin/push/subscriptions",
+            get(admin_push::list).post(admin_push::register),
+        )
+        .route("/admin/push/subscriptions/{id}", delete(admin_push::remove))
+        .route(
+            "/admin/push/subscriptions/{id}/test",
+            post(admin_push::test),
+        )
         .route(
             "/admin/child-updates",
             get(crate::routes::admin_child_updates::view),

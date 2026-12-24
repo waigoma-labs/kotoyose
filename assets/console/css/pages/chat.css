@@ -1980,6 +1980,14 @@ details.chat-tool-row > .chat-tool-summary:hover {
 .chat-dialog-actions .btn-ghost { background: transparent; border-color: transparent; color: var(--text-2); }
 .chat-dialog-actions .btn-ghost:hover:not(:disabled) { color: var(--text); background: var(--raised); }
 .chat-preferences-group { display: grid; gap: 2px; margin: 0; padding: 0; border: 0; min-width: 0; }
+.chat-push-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.chat-push-status { margin: 0; }
+.chat-push-devices { display: grid; gap: 4px; margin: 0; padding: 0; list-style: none; min-width: 0; }
+.chat-push-devices li { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; }
+.chat-push-devices li > span { min-width: 0; overflow-wrap: anywhere; }
+.chat-push-devices li > span > .hint { display: block; }
+.chat-push-devices .btn { flex: none; }
+@media (pointer: coarse) { .chat-push-actions .btn, .chat-push-devices .btn { min-height: 44px; } }
 .chat-project-dialog .chat-preferences-choice { display: flex; align-items: center; gap: 8px; min-height: 28px; }
 .chat-preferences-choice input { width: 16px; height: 16px; flex: none; }
 @media (pointer: coarse) { .chat-project-dialog .chat-preferences-choice { min-height: 44px; } }

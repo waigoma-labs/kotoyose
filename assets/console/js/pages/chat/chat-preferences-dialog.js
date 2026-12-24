@@ -1,5 +1,6 @@
 import { el } from "../../core/dom.js";
 import { dialog } from "./project-dialog.js";
+import { pushSettingsSection } from "./push-settings.js";
 import { dialogActions, dialogBody, settingRow, settingSection } from "./settings-form.js";
 import { CONSOLE_OWNER } from "./history-model.js";
 import { SEND_KEY } from "./enter-policy.js";
@@ -123,7 +124,8 @@ export function openChatPreferencesDialog(root, {
       });
       panel.close();
     },
-  }, dialogBody(newChats, typing, history), dialogActions({ save, cancel }));
+  // Its buttons act at once; Save and Cancel do not cover them. The desktop app gets none.
+  }, dialogBody(newChats, typing, pushSettingsSection(), history), dialogActions({ save, cancel }));
   const panel = dialog("Chat settings", trigger, form, { className: "chat-settings-dialog", onClose });
   panel.open(root);
   if (section === "history") {

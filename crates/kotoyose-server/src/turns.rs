@@ -276,6 +276,7 @@ pub struct LiveTurn {
     pub(crate) stopped_at: OnceLock<chrono::DateTime<chrono::Utc>>,
     /// 実行中の driver へ途中指示 (steer) を送る口。driver に受け口を渡したときだけ Some。
     steer: Mutex<Option<SteerHandle>>,
+    signal_hook: Arc<OnceLock<SignalHook>>,
 }
 
 impl LiveTurn {
@@ -355,6 +356,7 @@ impl LiveTurn {
     }
 
     fn publish(&self, event: TurnEvent, lease: &mut Option<ConversationLease>) {
+        let signal = TurnSignal::of(&event);
         let mut progress = self.progress.lock().unwrap();
         Self::track(&mut progress, &event, false);
         if progress.terminal.is_some() {
@@ -365,6 +367,15 @@ impl LiveTurn {
             self.steer.lock().unwrap().take();
         }
         self.append(&mut progress, event);
+        drop(progress);
+        self.signal(signal);
+    }
+
+    /// 進捗のロックを外してから呼ぶ。
+    fn signal(&self, signal: Option<TurnSignal>) {
+        if let (Some(signal), Some(hook)) = (signal, self.signal_hook.get()) {
+            hook(self, signal);
+        }
     }
 
     /// 実行中のターンへ、ランタイム以外が作った非終端イベントを次の seq で追加する。
@@ -384,8 +395,11 @@ impl LiveTurn {
         {
             return recorder.send(event).is_ok();
         }
+        let signal = TurnSignal::of(&event);
         Self::track(&mut progress, &event, true);
         self.append(&mut progress, event);
+        drop(progress);
+        self.signal(signal);
         true
     }
 
@@ -543,6 +557,28 @@ impl LiveTurn {
     }
 }
 
+/// 利用者の対応が要るかもしれない状態の変化 (Web Push の通知のきっかけ)。
+pub(crate) enum TurnSignal {
+    /// 承認か質問の要求 (`request_id`) が出た。
+    Waiting(String),
+    /// turn が終わった。
+    Ended,
+}
+
+impl TurnSignal {
+    fn of(event: &TurnEvent) -> Option<Self> {
+        match event {
+            TurnEvent::PermissionRequest { request_id, .. } => {
+                Some(Self::Waiting(request_id.clone()))
+            }
+            _ => is_terminal(event).then_some(Self::Ended),
+        }
+    }
+}
+
+/// turn の進行の中から呼ぶので、待つ処理はしない。
+type SignalHook = Box<dyn Fn(&LiveTurn, TurnSignal) + Send + Sync>;
+
 fn is_terminal(event: &TurnEvent) -> bool {
     matches!(event, TurnEvent::Done { .. } | TurnEvent::Error { .. })
 }
@@ -573,6 +609,7 @@ pub struct TurnRegistry {
     turns: Arc<Mutex<HashMap<String, Arc<LiveTurn>>>>,
     last_wakes: Mutex<HashMap<ConversationKey, LastWake>>,
     release_hook: Arc<OnceLock<ReleaseHook>>,
+    signal_hook: Arc<OnceLock<SignalHook>>,
 }
 
 /// 管理者の会話の予約が解放されたときに、会話キーを渡して呼ぶ。
@@ -643,6 +680,14 @@ impl TurnRegistry {
         let _ = self.release_hook.set(Box::new(hook));
     }
 
+    /// turn の状態の変化を受け取る関数を 1 度だけ設定する。
+    pub(crate) fn set_signal_hook(
+        &self,
+        hook: impl Fn(&LiveTurn, TurnSignal) + Send + Sync + 'static,
+    ) {
+        let _ = self.signal_hook.set(Box::new(hook));
+    }
+
     /// 会話の実行枠が埋まっているか (確保はしない)。
     pub(crate) fn is_reserved(&self, owner: &str, key: &str) -> bool {
         self.active
@@ -672,6 +717,7 @@ impl TurnRegistry {
             stopped_at: OnceLock::new(),
             metrics: OnceLock::new(),
             steer: Mutex::new(None),
+            signal_hook: self.signal_hook.clone(),
         });
         self.turns
             .lock()

@@ -6,8 +6,9 @@ import { api } from "./core/api.js";
 import { hasDesktopIpc } from "./core/desktop-bridge.js";
 import { el } from "./core/dom.js";
 import { lastChatHash, rememberChat, startupChatHash } from "./core/last-chat.js";
+import { push } from "./core/push.js";
 import { createRouter } from "./core/router.js";
-import { registerServiceWorker } from "./core/service-worker.js";
+import { listenForNotificationClicks, registerServiceWorker } from "./core/service-worker.js";
 import { refreshNavCounts, renderSidebar } from "./components/nav.js";
 import {
   beginPeekRender,
@@ -62,6 +63,8 @@ const PAGES = {
 };
 
 async function handleSignOut() {
+  // While the session still holds: a signed out device must get no more notifications.
+  await push.signOut();
   try {
     await api.logout();
   } catch (error) {
@@ -187,3 +190,5 @@ router.start();
 // What needs the owner: the marks in the conversation list and, inside the desktop app, its badge.
 startAttentionFeed();
 registerServiceWorker();
+listenForNotificationClicks();
+void push.reconcile();

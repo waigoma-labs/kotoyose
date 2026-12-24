@@ -20,8 +20,8 @@ pub struct PoolRuntimeState {
 use kotoyose_domain::ConfigV2;
 use kotoyose_protocol::ProviderDeclaration;
 use kotoyose_storage::{
-    ApiKeyStore, LibraryStore, ProjectStore, SecretStore, SessionRepository, SourceStore,
-    StoragePool, TagStore,
+    ApiKeyStore, LibraryStore, ProjectStore, PushSubscriptionStore, SecretStore, SessionRepository,
+    SourceStore, StoragePool, TagStore,
 };
 use tokio::sync::RwLock;
 
@@ -119,6 +119,8 @@ pub struct AppState {
     pub secrets: Arc<RwLock<Option<SecretStore>>>,
     pub auth: Arc<AdminAuthConfig>,
     pub admin_sessions: Arc<AdminSessionStore>,
+    /// Web Push の購読と送信。
+    pub(crate) push: Arc<crate::push::Push>,
     pub declarations_dir: PathBuf,
     pub declarations: Arc<RwLock<Vec<ProviderDeclaration>>>,
 }
@@ -370,6 +372,9 @@ impl AppState {
             skill_cache_dir: skill_cache_dir(),
             claude_sessions_dir: crate::claude_sessions::default_dir(),
             files,
+            push: Arc::new(crate::push::Push::new(PushSubscriptionStore::new(
+                pool.clone(),
+            ))),
             api_keys: Arc::new(ApiKeyStore::new(pool)),
             secrets: Arc::new(RwLock::new(secrets)),
             auth: Arc::new(auth),

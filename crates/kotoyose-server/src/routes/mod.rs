@@ -2,6 +2,7 @@ pub(crate) mod admin_api;
 pub(crate) mod admin_child_updates;
 pub(crate) mod admin_host_update;
 pub(crate) mod admin_provider_auth;
+pub(crate) mod admin_push;
 mod handoff;
 pub(crate) mod health;
 mod import_fork;

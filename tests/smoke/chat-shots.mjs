@@ -106,6 +106,7 @@ const routes = new Map([
   ["GET /admin/projects", { reply: { projects: [] } }],
   ["GET /admin/children", { reply: { children: [] } }],
   ["GET /admin/chat/turns", { reply: { turns: [] } }],
+  ["GET /admin/push/subscriptions", { reply: { subscriptions: [] } }],
   ["GET /admin/chat/agents", { reply: { conversations: { [manual.conversation_key]: { running: 1, approvals: approvals.length, pending_notices: 0, parent_turn_id: null, last_wake: null } } } }],
   [`GET /admin/chat/conversation-agents/${key}`, { reply: { agents: [agent], pending_notices: 0, chain: { count: 0, limit: 30, stopped: false }, wake_error: null, parent_turn_id: null } }],
   [`GET /admin/sessions/${key}`, { reply: { ...manual, turns } }],

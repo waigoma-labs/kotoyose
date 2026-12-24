@@ -39,6 +39,7 @@ mod model_listing;
 mod model_unavailable;
 mod oneshot;
 mod openrouter_key;
+mod push;
 mod queue;
 mod router;
 mod routes;
@@ -82,6 +83,10 @@ pub fn spawn_child_update_fetch(state: &std::sync::Arc<AppState>) {
 pub async fn start_file_inbox(state: &std::sync::Arc<AppState>) {
     state.files.recover(&state.sessions).await;
     state.files.spawn_sweeper(state.sessions.clone());
+}
+/// 起動時に 1 度呼ぶ。保存済みの Web Push の購読を数える。
+pub async fn start_push(state: &std::sync::Arc<AppState>) {
+    state.push.load().await;
 }
 pub use key_usage::{KeyStatus, KeyUsage};
 pub use queue::hold_on_startup as hold_queues_on_startup;

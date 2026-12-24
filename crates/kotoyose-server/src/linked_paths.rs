@@ -74,6 +74,7 @@ pub(crate) fn validate(path: &Path) -> Result<PathBuf, AppError> {
         "KOTOYOSE_CHILD_HOME",
         "KOTOYOSE_CHILD_UPDATES_DIR",
         "KOTOYOSE_ADMIN_SESSIONS_PATH",
+        "KOTOYOSE_VAPID_KEY_PATH",
     ] {
         if let Some(path) = std::env::var_os(name).filter(|v| !v.is_empty()) {
             denied.push(PathBuf::from(path));

@@ -344,6 +344,12 @@ export const api = {
   steerChatTurn: (turnId, body) => request("POST", `/admin/chat/turns/${enc(turnId)}/steer`, body),
   // まだモデルに渡っていない途中指示を取り下げる。200 は `{ withdrawn, text }`。
   withdrawSteer: (turnId, steerId) => request("DELETE", `/admin/chat/turns/${enc(turnId)}/steer/${enc(steerId)}`),
+  // Web Push: the Host's public key and the registered devices. Neither endpoints nor keys come back.
+  webPushKey: () => request("GET", "/admin/push/key"),
+  webPushDevices: (options) => request("GET", "/admin/push/subscriptions", undefined, options),
+  webPushSubscribe: (subscription) => request("POST", "/admin/push/subscriptions", subscription),
+  webPushRemove: (id, options) => request("DELETE", `/admin/push/subscriptions/${enc(id)}`, undefined, options),
+  webPushTest: (id) => request("POST", `/admin/push/subscriptions/${enc(id)}/test`),
   // Background reads and writes of the read position: a lapsed session must not pull the page to the login screen.
   chatAttention: (options) => request("GET", "/admin/chat/attention", undefined, options),
   markChatSeen: (conversationKey, interactionId, options) =>

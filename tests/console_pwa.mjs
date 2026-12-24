@@ -1,5 +1,5 @@
 // The Console as a home screen app: the manifest and its icons, the head tags that point at them, a service worker
-// that leaves every request alone, when it is registered, and the safe areas of what touches the screen's edges.
+// that leaves every request alone (its Web Push handlers are covered by console_push.mjs), when it is registered, and the safe areas of what touches the screen's edges.
 import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import { afterEach, test } from "node:test";
@@ -76,7 +76,7 @@ test("the service worker installs and activates, and never touches a request or 
   };
   // No `fetch`, `caches` or `importScripts` exist here: using one throws.
   vm.runInNewContext(source, { self });
-  assert.deepEqual([...listeners.keys()].sort(), ["activate", "install"]);
+  assert.deepEqual([...listeners.keys()].sort(), ["activate", "install", "notificationclick", "push", "pushsubscriptionchange"]);
   const waits = [];
   const event = { waitUntil: (promise) => waits.push(promise) };
   listeners.get("install")(event);
