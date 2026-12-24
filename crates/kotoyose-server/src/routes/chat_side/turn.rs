@@ -1,4 +1,6 @@
-//! サイドチャットの turn が持つ指定。元の会話の実行先を最初の質問で固定し、道具を持たない一時 alias にする。
+//! サイドチャットの turn が持つ指定。実行先は元の会話の値で始め、選ばれたモデルを以後の質問へ写す。
+//! どの指定も、道具を持たない一時 alias にする。
+use super::context::{Session, TEXT_THROUGH};
 use kotoyose_domain::{
     Alias, ConfigV2, Placement, Surface,
     approval::{ApprovalPolicy, Rule, ToolRules, TurnApproval},
@@ -22,10 +24,10 @@ const NOTE: &str = "## Side question\n\
 
 const TAG: &str = "main-conversation-in-progress";
 
-/// 元の会話に固定する実行先。要求本文の値は使わない。
+/// 質問が使う実行先。作業フォルダと場所は元の会話の値で、要求から受け取らない。
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub(super) struct PinnedRun {
-    /// 元の会話の行の `model` (alias 名)。同じ名前で行を残し、Usage と再開の判定を元の会話に揃える。
+    /// 行の `model` に残す alias 名。元の会話と同じ指定ならその行の名前、選んだモデルならその一時名。
     pub alias: String,
     pub connection: String,
     pub model: String,
@@ -34,7 +36,7 @@ pub(super) struct PinnedRun {
     pub place: Placement,
 }
 
-/// 最初の質問で決め、以後の質問の行へ写す値。
+/// 最初の質問で決め、以後の質問の行へ写す値。`run` だけは、選び直すと変わる。
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub(super) struct Pinned {
     #[serde(rename = "side_run")]
@@ -83,6 +85,11 @@ pub struct SideTurn {
     pub(super) parent: String,
     pub(super) request_id: String,
     pub(super) pinned: Pinned,
+    pub(super) session: Session,
+    /// 接続かモデルが、元の会話のいまの指定と違う。
+    pub(super) switched: bool,
+    /// 行に残す接続の記録 (`run_connection`)。往復を別の接続へ渡すときの判定に使う。
+    pub(super) run_connection: Value,
 }
 
 impl SideTurn {
@@ -92,7 +99,19 @@ impl SideTurn {
         metadata[meta::SIDE_OF] = json!(self.parent);
         metadata[meta::TURN_ORIGIN] = json!(TURN_ORIGIN);
         metadata[REQUEST_ID] = json!(self.request_id);
+        metadata["run_connection"] = self.run_connection.clone();
+        if let Some(through) = self.session.text_through() {
+            metadata[TEXT_THROUGH] = json!(through);
+        }
         metadata
+    }
+
+    pub(super) fn session(&self) -> &Session {
+        &self.session
+    }
+
+    pub(crate) fn switched(&self) -> bool {
+        self.switched
     }
 
     pub(crate) fn install(&self, config: &mut ConfigV2) {
@@ -159,6 +178,9 @@ mod tests {
                 )),
                 reference_row: None,
             },
+            session: Session::Start,
+            switched: false,
+            run_connection: Value::Null,
         };
         let mut question = ChatMessage {
             role: "user".into(),

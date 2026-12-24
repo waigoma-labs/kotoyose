@@ -519,6 +519,108 @@ nodeTest("a failed read says so and can be read again; cleanup stops listening",
   assert.deepEqual(f.store.listening(), []);
 });
 
+// ── the model ──
+
+const sel = (model, effort = null) => ({ model, effort });
+const option = (model, extra = {}) => ({
+  model, provider: model.split("/")[0], label: model.split("/")[1], efforts: ["low", "high"], default_effort: null,
+  older: false, disabled: null, ...extra,
+});
+const models = (current = sel("claude/main", "high")) => ({
+  current, main: sel("claude/main", "high"),
+  options: [option("claude/main"), option("claude/other"), option("claude/blocked", { disabled: "Needs your consent." }),
+    option("claude/old", { older: true }), option("openai/open", { efforts: [] })],
+});
+const sentSelections = (f) => f.calls.filter(([kind]) => kind === "post").map(([, , body]) => body.selection);
+
+nodeTest("a picked model is sent with the question, kept over a reload, and dropped once it runs", async () => {
+  const f = fixture();
+  f.read = async () => view({ model: models() });
+  await f.open();
+  f.sync.choose(sel("claude/other", "high"));
+  assert.deepEqual(f.last().choice, sel("claude/other", "high"));
+
+  f.sync.cleanup();
+  f.sync = f.make();
+  await f.open();
+  assert.deepEqual(f.last().choice, sel("claude/other", "high"), "a reload keeps what was picked");
+
+  const sse = controlledSse();
+  f.ask = async () => sse.response;
+  void f.sync.send("why?");
+  await settle();
+  assert.deepEqual(sentSelections(f), [sel("claude/other", "high")]);
+  assert.deepEqual([f.last().choice, f.last().model.current], [null, sel("claude/other", "high")]);
+  sse.text("so");
+  sse.done();
+  await settle();
+  void f.sync.send("and?");
+  await settle();
+  assert.equal(sentSelections(f)[1], undefined, "the Host keeps the model from here");
+});
+
+nodeTest("a model picked while an answer runs is for the next question", async () => {
+  const f = fixture();
+  f.read = async () => view({ model: models() });
+  const first = controlledSse();
+  const posted = deferred();
+  f.ask = () => posted.promise;
+  await f.open();
+  void f.sync.send("why?");
+  await settle();
+  f.sync.choose(sel("openai/open"));
+  posted.resolve(first.response);
+  await settle();
+  assert.deepEqual(sentSelections(f), [undefined]);
+  assert.deepEqual(f.last().choice, sel("openai/open"));
+  first.done();
+  await settle();
+  const second = controlledSse();
+  f.ask = async () => second.response;
+  void f.sync.send("and?");
+  await settle();
+  assert.deepEqual(sentSelections(f)[1], sel("openai/open"));
+});
+
+nodeTest("an unconfirmed question is sent again with the same model; a refused one keeps the choice", async () => {
+  const f = fixture();
+  f.read = async () => view({ model: models() });
+  f.ask = async () => { throw new ApiError(0, "Could not reach the server."); };
+  await f.open();
+  f.sync.choose(sel("claude/other", "low"));
+  void f.sync.send("why?");
+  await settle();
+  f.sync.choose(sel("openai/open"));
+  const sse = controlledSse();
+  f.ask = async () => sse.response;
+  void f.sync.retry(f.last().turns[0].id);
+  await settle();
+  assert.deepEqual(sentSelections(f).at(-1), sel("claude/other", "low"), "the same request, the same body");
+  assert.deepEqual(f.last().choice, sel("openai/open"));
+  sse.done();
+  await settle();
+
+  f.ask = async () => { throw new ApiError(403, "needs consent", { error: { code: "side_consent_required" } }); };
+  void f.sync.send("again");
+  await settle();
+  assert.deepEqual([f.last().draft, f.last().choice], ["again", sel("openai/open")]);
+});
+
+nodeTest("New side chat goes back to the main conversation's model; a choice no longer offered is dropped", async () => {
+  const f = fixture();
+  f.read = async () => view({ model: models(sel("claude/other", "low")), side_conversation_key: "side-1" });
+  await f.open();
+  f.sync.choose(sel("openai/open"));
+  f.read = async () => view({ model: models() });
+  await f.sync.reset();
+  await settle();
+  assert.deepEqual([f.last().choice, f.last().model.current], [null, sel("claude/main", "high")]);
+
+  f.sync.choose(sel("claude/gone"));
+  await f.sync.refresh();
+  assert.equal(f.last().choice, null);
+});
+
 // ── panel ──
 
 const turn = (id, extra = {}) => ({
@@ -530,7 +632,7 @@ function panelFixture(extra = {}) {
   const act = (name) => (...args) => { calls.push([name, ...args]); };
   const panel = mountSideChatPanel({
     onSend: act("send"), onStop: act("stop"), onRetry: act("retry"), onReconnect: act("reconnect"),
-    onReload: act("reload"), onNew: act("new"), onDraft: act("draft"), onAdd: act("add"),
+    onReload: act("reload"), onNew: act("new"), onDraft: act("draft"), onChoose: act("choose"), onAdd: act("add"),
     confirm: async () => { calls.push(["confirm"]); return panelState.confirmed; },
   });
   const panelState = { confirmed: true };
@@ -633,12 +735,20 @@ nodeTest("answers are Markdown in order, with Copy and Add to message", async ()
   const f = panelFixture({ turns: [turn("a"), turn("b")], sideKey: "s" });
   assert.deepEqual(f.all("strong").map((node) => node.textContent), ["a", "b"]);
   assert.ok(f.text().indexOf("q a") < f.text().indexOf("q b"));
-  const copy = f.all("button").filter((node) => node.textContent === "Copy");
+  const named = (label) => f.all("button").filter((node) => node.getAttribute("aria-label") === label);
+  const copy = named("Copy");
   assert.equal(copy.length, 2);
+  assert.deepEqual([copy[1].textContent, copy[1].getAttribute("title")], ["", "Copy"], "an icon, named");
+  const plain = copy[1].all("path").length + copy[1].all("rect").length;
   await copy[1].fire("click");
   await flush();
   assert.deepEqual(copied, ["a **b**"]);
-  await f.all("button").find((node) => node.textContent === "Add to message").fire("click");
+  // The icon changes and the words go to a screen reader, then both come back.
+  assert.equal(copy[1].getAttribute("data-done"), "ok");
+  assert.notEqual(copy[1].all("path").length + copy[1].all("rect").length, plain);
+  const said = f.all("span").filter((node) => node.getAttribute("role") === "status").map((node) => node.textContent);
+  assert.deepEqual(said, ["", "Copied"]);
+  await named("Add to message")[0].fire("click");
   assert.deepEqual(f.calls, [["add", "a **a**"]]);
   const log = f.all("div").find((node) => node.getAttribute("role") === "log");
   assert.equal(log.getAttribute("aria-live"), "off", "as the conversation does");
@@ -683,6 +793,106 @@ nodeTest("New side chat asks once when there is an answer to lose", async () => 
   await f.button("New side chat").fire("click");
   await flush();
   assert.deepEqual(f.calls, [["new"]], "nothing to lose, nothing asked");
+});
+
+const isChip = (node) => node.className.includes("chat-sidechat-model-chip");
+const chipOf = (f) => f.all("button").find(isChip);
+const menuRowOf = (f, label) => f.all("button").find((node) => node.getAttribute("data-menu-item") != null
+  && node.all("span")[0]?.textContent === label);
+const effortRows = (f) => f.all("div").find((node) => node.className.includes("chat-sidechat-efforts"))?.all("button") ?? [];
+
+nodeTest("the model chip names what runs; its popup offers the models, the efforts and the cost of changing", async () => {
+  const f = panelFixture({ model: models(), choice: null });
+  const chip = chipOf(f);
+  assert.equal(chip.textContent, "main High");
+  assert.equal(chip.getAttribute("aria-label"), "Side chat model: main High");
+  await chip.fire("click");
+  assert.equal(chip.getAttribute("aria-expanded"), "true");
+  assert.match(f.text(), /re-reads the context, so it uses more/);
+  assert.equal(menuRowOf(f, "main").getAttribute("aria-checked"), "true");
+  assert.match(menuRowOf(f, "main").textContent, /Main conversation/);
+  assert.equal(menuRowOf(f, "blocked").disabled, true);
+  assert.match(menuRowOf(f, "blocked").textContent, /consent/);
+  assert.equal(menuRowOf(f, "old"), undefined, "older models are folded");
+  await menuRowOf(f, "other").fire("click");
+  assert.deepEqual(f.calls, [["choose", sel("claude/other", null)]]);
+  assert.equal(chip.getAttribute("aria-expanded"), "false");
+
+  await chip.fire("click");
+  // A model with no effort of its own can also run with none.
+  assert.deepEqual(effortRows(f).map((node) => node.textContent), ["Default", "Low", "High"]);
+  await effortRows(f)[1].fire("click");
+  assert.deepEqual(f.calls.at(-1), ["choose", sel("claude/main", "low")]);
+
+  // Picking what the side chat already runs is no choice at all.
+  await chip.fire("click");
+  await menuRowOf(f, "main").fire("click");
+  assert.deepEqual(f.calls.at(-1), ["choose", null]);
+
+  const named = models();
+  named.options[0].default_effort = "high";
+  f.show({ model: named });
+  await chip.fire("click");
+  assert.deepEqual(effortRows(f).map((node) => node.textContent), ["Low", "High"]);
+});
+
+nodeTest("Escape closes the model popup only; a picked model says it will re-read", async () => {
+  const f = panelFixture({ model: models(), choice: null, turns: [turn("a")], sideKey: "s" });
+  const chip = chipOf(f);
+  await chip.fire("click");
+  const popup = f.all("div").find((node) => node.getAttribute("role") === "dialog");
+  const event = { key: "Escape", preventDefault() { this.defaultPrevented = true; } };
+  await popup.fire("keydown", event);
+  assert.equal(event.defaultPrevented, true);
+  assert.equal(f.all("div").some((node) => node.getAttribute("role") === "dialog"), false);
+  assert.doesNotMatch(f.text(), /The next question re-reads/);
+
+  f.show({ choice: sel("claude/other", "high") });
+  assert.equal(chip.textContent, "other High");
+  assert.match(f.text(), /The next question re-reads/);
+  f.show({ choice: sel("claude/main", "low") });
+  assert.doesNotMatch(f.text(), /The next question re-reads/, "another effort keeps the context");
+
+  f.show({ supported: false, model: null, choice: null });
+  assert.equal(visible(chipOf(f)), false);
+});
+
+nodeTest("on touch, the model popup and New side chat do not focus a text field", async () => {
+  const saved = globalThis.matchMedia;
+  const many = models();
+  many.options.push(...Array.from({ length: 6 }, (_, i) => option(`claude/extra-${i}`)));
+  try {
+    for (const touch of [false, true]) {
+      globalThis.matchMedia = () => ({ matches: touch });
+      const f = panelFixture({ model: many, choice: null });
+      await chipOf(f).fire("click");
+      const search = f.all("input")[0];
+      assert.ok(search, "a long list has a search box");
+      assert.equal(document.activeElement, touch ? menuRowOf(f, "main") : search);
+      document.activeElement = null;
+      await f.button("New side chat").fire("click");
+      await flush();
+      assert.equal(document.activeElement, touch ? null : f.textarea());
+    }
+  } finally {
+    globalThis.matchMedia = saved;
+  }
+});
+
+nodeTest("every button of the side chat is an icon with a name", () => {
+  const f = panelFixture({
+    model: models(), choice: null, sideKey: "s",
+    turns: [turn("a"), turn("f", { status: "failed", response: "" }), turn("l", { status: "lost", response: "" })],
+  });
+  const buttons = f.all("button").filter((node) => !isChip(node));
+  for (const button of buttons) {
+    assert.equal(button.textContent, "", button.getAttribute("aria-label"));
+    assert.ok(button.getAttribute("aria-label") && button.getAttribute("title"));
+  }
+  const names = new Set(buttons.map((button) => button.getAttribute("aria-label")));
+  for (const name of ["New side chat", "Copy", "Add to message", "Try again", "Reconnect", "Send question"]) {
+    assert.ok(names.has(name), name);
+  }
 });
 
 nodeTest("the draft of each conversation is put into the box, and typing is not overwritten", () => {
@@ -748,7 +958,7 @@ test("the Side chat tab reads only when shown, and Add to message appends withou
   const message = box("Message");
   message.value = "already typed";
   await message.fire("input");
-  await pane().all("button").find((node) => node.textContent === "Add to message").fire("click");
+  await pane().all("button").find((node) => node.getAttribute("aria-label") === "Add to message").fire("click");
   assert.equal(message.value, "already typed\n\na a");
   cleanup();
 });

@@ -343,10 +343,10 @@
 
 /* Side chat: the questions and answers scroll, the small message box stays at the bottom. */
 .chat-sidechat { display: flex; flex: 1; flex-direction: column; min-height: 0; }
-.chat-sidechat-head { display: flex; flex: none; align-items: center; gap: 8px; padding: 6px 10px 6px 14px; border-bottom: 1px solid var(--hairline-soft); }
+.chat-sidechat-head { display: flex; flex: none; align-items: center; gap: 8px; padding: 2px 6px 2px 14px; border-bottom: 1px solid var(--hairline-soft); }
 .chat-sidechat-head[hidden] { display: none; }
-.chat-sidechat-context { flex: 1; min-width: 0; color: var(--fx-3); font-size: 12px; }
-.chat-sidechat-new { flex: none; }
+/* Two short lines are no taller than the button beside them. */
+.chat-sidechat-context { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; flex: 1; min-width: 0; overflow: hidden; color: var(--fx-3); font-size: 12px; line-height: 1.3; }
 .chat-sidechat-log { display: flex; flex: 1; flex-direction: column; gap: 14px; min-height: 0; overflow: auto; padding: 12px 14px; }
 .chat-sidechat-log:focus-visible { outline: 1px solid var(--fx-ring); outline-offset: -1px; }
 .chat-sidechat-intro { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
@@ -358,15 +358,16 @@
 .chat-sidechat .chat-msg-tail { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
 .chat-sidechat .chat-msg-tail:empty { display: none; }
 .chat-sidechat .chat-msg-tail > p { margin: 0; overflow-wrap: anywhere; }
-.chat-sidechat-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+/* The icons line up with the answer's text. */
+.chat-sidechat-actions { display: flex; flex-wrap: wrap; gap: 2px; margin-inline-start: -7px; }
 .chat-sidechat-actions[hidden] { display: none; }
 .chat-sidechat-foot { display: flex; flex: none; flex-direction: column; gap: 6px; padding: 6px 10px 10px; }
 .chat-sidechat-foot p { margin: 0; padding: 0 4px; font-size: 12px; overflow-wrap: anywhere; }
 .chat-sidechat-error:empty { display: none; }
 .chat-sidechat-box {
   display: flex;
-  align-items: flex-end;
-  gap: 8px;
+  flex-direction: column;
+  gap: 4px;
   padding: 6px 8px;
   border: 1px solid var(--hairline);
   border-radius: 18px;
@@ -374,7 +375,31 @@
 }
 .chat-sidechat-box:focus-within { border-color: var(--accent); }
 .chat-sidechat-box[hidden] { display: none; }
-.chat-sidechat-box .chat-input { flex: 1; min-width: 0; height: auto; max-height: 160px; align-self: center; }
+.chat-sidechat-box .chat-input { width: 100%; min-width: 0; height: auto; max-height: 160px; }
+/* Under the text, as in the composer: the model on the left, Send on the right. */
+.chat-sidechat-controls { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.chat-sidechat-model { flex: 0 1 auto; }
+.chat-sidechat-model-chip { max-width: min(100%, 260px); }
+.chat-sidechat-controls .chat-sidechat-send { margin-inline-start: auto; }
+.chat-selection-popup--side-model { width: min(260px, calc(100vw - 16px)); }
+.chat-selection-popup--side-model .chat-menu-note { margin-top: 4px; white-space: normal; }
+/* The efforts stay under the list, side by side, while the models scroll. */
+.chat-sidechat-efforts { flex: none; border-top: 1px solid var(--hairline-soft); }
+.chat-sidechat-efforts > .chat-menu-items { display: flex; flex-wrap: wrap; }
+.chat-sidechat-efforts .chat-menu-row { flex: 0 0 auto; }
+/* Side by side, a trailing check mark reads as the next one's; the chosen effort is filled instead. */
+.chat-sidechat-efforts .chat-selection-option[aria-checked="true"] { background: var(--raised); box-shadow: inset 0 0 0 1px var(--hairline); }
+.chat-sidechat-efforts .chat-selection-option[aria-checked="true"]::after { content: none; }
+/* The composer's phone sheet is the full width. */
+@media (max-width: 640px) { .chat-selection-popup--side-model { width: 100%; } }
+@media (pointer: coarse) {
+  .chat-sidechat .chat-quiet-icon { width: 44px; height: 44px; }
+  .chat-sidechat .chat-selection-chip,
+  .chat-sidechat .chat-selection-option { min-height: 44px; }
+  .chat-sidechat .chat-menu-older { min-height: 44px; }
+  /* A 32px round button inside a 44px target. */
+  .chat-sidechat .chat-sidechat-send { width: 44px; height: 44px; border: 6px solid transparent; border-radius: 22px; background-clip: padding-box; }
+}
 .chat-sidechat-send { display: inline-flex; flex: none; align-items: center; justify-content: center; width: 30px; height: 30px; padding: 0; border-radius: 15px; }
 .chat-sidechat-send svg { width: 16px; height: 16px; }
 

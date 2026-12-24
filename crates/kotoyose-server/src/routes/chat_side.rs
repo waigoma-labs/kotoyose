@@ -1,7 +1,9 @@
 //! サイドチャット (`/admin/chat/side/{key}`)。元の会話を止めずに、その文脈を引き継いだ別の会話で脇の質問に答える。
 //!
-//! 元の会話 1 つに、生きているサイドチャットは 1 本。道具は持たず、モデル・接続・effort・作業フォルダは
-//! 元の会話に固定する。質問と返答は元の会話に入らない。
+//! 元の会話 1 つに、生きているサイドチャットは 1 本。道具は持たず、作業フォルダと場所は元の会話に固定する。
+//! モデルと effort は元の会話の値で始め、選び直せる。質問と返答は元の会話に入らない。
+mod context;
+mod model;
 mod reference;
 mod turn;
 
@@ -18,7 +20,9 @@ use axum::{
     http::{HeaderMap, HeaderValue, StatusCode, request::Parts},
     response::{IntoResponse, Response},
 };
-use kotoyose_domain::{ConfigV2, Driver, Placement};
+use context::Session;
+pub(super) use context::input;
+use kotoyose_domain::{ConfigV2, Connection, Driver, Placement, SourceRun};
 use kotoyose_protocol::ChatCompletionRequest;
 use kotoyose_storage::{InteractionRecord, StorageError, meta};
 use serde_json::{Value, json};
@@ -294,14 +298,8 @@ async fn pin(state: &AppState, config: &ConfigV2, side: &Side) -> Result<Pinned,
     })
 }
 
-/// 道具を確実に消せる実行先で、元の会話の内容を承諾なしで渡せるか。
-async fn check(
-    state: &AppState,
-    config: &ConfigV2,
-    side: &Side,
-    pinned: &Pinned,
-) -> Result<(), Failure> {
-    let run = &pinned.run;
+/// 道具を確実に消せる実行先か。
+fn usable<'a>(config: &'a ConfigV2, run: &PinnedRun) -> Result<&'a Connection, Failure> {
     let connection = config.connections.get(&run.connection).ok_or_else(|| {
         Refusal::new(
             StatusCode::CONFLICT,
@@ -325,25 +323,58 @@ async fn check(
         )
         .into());
     }
-    // 分岐も参考情報も無ければ、渡る内容は無い。
-    if !pinned.fork && pinned.reference.is_none() {
-        return Ok(());
+    Ok(connection)
+}
+
+/// 行に残す接続の記録。
+fn run_connection(name: &str, connection: &Connection) -> Value {
+    json!({
+        "connection": name,
+        "provider": SourceRun::of(connection).provider,
+        "data_policy": connection.data_policy,
+    })
+}
+
+/// 質問と一緒に接続へ渡る行の全部: 元の会話の分 (分岐点と参考情報まで) と、サイドチャットの往復。
+async fn shared_rows(
+    state: &AppState,
+    config: &ConfigV2,
+    side: &Side,
+    pinned: &Pinned,
+) -> Result<Vec<InteractionRecord>, Failure> {
+    let mut shared = Vec::new();
+    // 分岐も参考情報も無ければ、元の会話から渡る内容は無い。
+    if pinned.fork || pinned.reference.is_some() {
+        // 分岐点も参考情報の行も無い引き継ぎの会話は、全部の行で判定する。
+        let last = pinned.cut.max(pinned.reference_row);
+        let rows: Vec<_> = side
+            .parent_rows
+            .iter()
+            .filter(|row| last.is_none_or(|last| row.id <= last))
+            .cloned()
+            .collect();
+        if !rows.is_empty() {
+            shared = handoff::chain_from(state, &side.parent, rows).await?.rows;
+        }
     }
-    // 分岐点 (と参考情報の行) までが、渡る内容。どちらも無い引き継ぎの会話は、全部の行で判定する。
-    let last = pinned.cut.max(pinned.reference_row);
-    let rows: Vec<_> = side
-        .parent_rows
-        .iter()
-        .filter(|row| last.is_none_or(|last| row.id <= last))
-        .cloned()
-        .collect();
-    if rows.is_empty() {
-        return Ok(());
-    }
-    let shared = handoff::chain_from(state, &side.parent, rows).await?;
+    shared.extend(side.rows.iter().cloned().map(|mut row| {
+        // 前の版の行には接続の記録が無い。固定していた接続が受け取った行として扱う。
+        if row.metadata.get("run_connection").is_none()
+            && let Some(name) = row.metadata["side_run"]["connection"].as_str()
+            && let Some(connection) = config.connections.get(name)
+        {
+            row.metadata["run_connection"] = run_connection(name, connection);
+        }
+        row
+    }));
+    Ok(shared)
+}
+
+/// 渡る行を、選んだ接続へ承諾なしで渡せるか。
+fn consent(config: &ConfigV2, pinned: &Pinned, rows: &[InteractionRecord]) -> Result<(), Failure> {
     let mut config = config.clone();
     pinned.install(&mut config);
-    if let Some(block) = handoff::blocked(&config, &run.alias, &shared.rows, false) {
+    if let Some(block) = handoff::blocked(&config, &pinned.run.alias, rows, false) {
         return Err(Refusal::new(
             StatusCode::FORBIDDEN,
             "side_consent_required",
@@ -355,6 +386,32 @@ async fn check(
         .into());
     }
     Ok(())
+}
+
+/// `pinned` で質問できるか。渡る行を返す。
+async fn check(
+    state: &AppState,
+    config: &ConfigV2,
+    side: &Side,
+    pinned: &Pinned,
+) -> Result<Vec<InteractionRecord>, Failure> {
+    usable(config, &pinned.run)?;
+    let rows = shared_rows(state, config, side, pinned).await?;
+    consent(config, pinned, &rows)?;
+    Ok(rows)
+}
+
+/// 元の会話のいまの指定。サイドチャットが無ければ、次の質問の指定と同じ。
+async fn main_run(
+    state: &AppState,
+    config: &ConfigV2,
+    side: &Side,
+    pinned: &Pinned,
+) -> Result<Option<PinnedRun>, AppError> {
+    if side.rows.is_empty() {
+        return Ok(Some(pinned.run.clone()));
+    }
+    parent_run(state, config, &side.parent_rows).await
 }
 
 fn turn_view(row: &InteractionRecord) -> Value {
@@ -382,7 +439,7 @@ pub(crate) async fn get(
     }
 }
 
-async fn status(state: &AppState, parent: &str) -> Result<Value, Failure> {
+async fn status(state: &Arc<AppState>, parent: &str) -> Result<Value, Failure> {
     let mut view = json!({
         "conversation_key": parent,
         "supported": false,
@@ -390,6 +447,7 @@ async fn status(state: &AppState, parent: &str) -> Result<Value, Failure> {
         "side_conversation_key": null,
         "turn_id": null,
         "turns": [],
+        "model": null,
     });
     let side = match load(state, parent).await {
         Ok(side) => side,
@@ -409,11 +467,20 @@ async fn status(state: &AppState, parent: &str) -> Result<Value, Failure> {
     let config = state.config.read().await.clone();
     let supported = async {
         let pinned = pin(state, &config, &side).await?;
-        check(state, &config, &side, &pinned).await
+        let rows = check(state, &config, &side, &pinned).await?;
+        let main = main_run(state, &config, &side, &pinned).await?;
+        let api_models = crate::model_listing::cached_api_models(state).await;
+        let mut pins = vec![&pinned.run];
+        pins.extend(&main);
+        let targets = model::targets(&config, &api_models, &pins, &rows);
+        Ok(model::view(&config, &targets, &pinned.run, main.as_ref()))
     }
     .await;
     match supported {
-        Ok(()) => view["supported"] = json!(true),
+        Ok(models) => {
+            view["supported"] = json!(true);
+            view["model"] = models;
+        }
         Err(Failure::Refused(refusal)) => view["reason"] = refusal.view(),
         Err(error) => return Err(error),
     }
@@ -423,9 +490,10 @@ async fn status(state: &AppState, parent: &str) -> Result<Value, Failure> {
 struct Ask {
     text: String,
     request_id: String,
+    choice: Option<model::Choice>,
 }
 
-/// 質問の本文。モデルや作業フォルダなど、ほかの項目は読まない (元の会話に固定するため)。
+/// 質問の本文。モデルと effort の選択 (`selection`) のほかは読まない。作業フォルダ・場所・道具は元のまま。
 fn parse(body: &Value) -> Result<Ask, Refusal> {
     if body.get("files").is_some_and(|files| {
         !files.is_null() && files.as_array().is_none_or(|files| !files.is_empty())
@@ -447,6 +515,7 @@ fn parse(body: &Value) -> Result<Ask, Refusal> {
     Ok(Ask {
         text: text.to_owned(),
         request_id: request_id.to_owned(),
+        choice: model::Choice::parse(body)?,
     })
 }
 
@@ -518,8 +587,32 @@ async fn start(
         }
     }
     let config = state.config.read().await.clone();
-    let pinned = pin(&state, &config, &side).await?;
-    check(&state, &config, &side, &pinned).await?;
+    let base = pin(&state, &config, &side).await?;
+    // 新しいサイドチャットは、元の会話の実行先のままで使える場合にだけ始める (選択で使える会話を広げない)。
+    if side.rows.is_empty() {
+        check(&state, &config, &side, &base).await?;
+    } else {
+        usable(&config, &base.run)?;
+    }
+    let main = main_run(&state, &config, &side, &base).await?;
+    let rows = shared_rows(&state, &config, &side, &base).await?;
+    let run = match &ask.choice {
+        Some(choice) => {
+            let api_models = crate::model_listing::cached_api_models(&state).await;
+            let mut pins = vec![&base.run];
+            pins.extend(&main);
+            let targets = model::targets(&config, &api_models, &pins, &rows);
+            model::resolve(&config, &targets, &base.run, main.as_ref(), choice)?
+        }
+        None => base.run.clone(),
+    };
+    let pinned = Pinned { run, ..base };
+    let connection = usable(&config, &pinned.run)?;
+    consent(&config, &pinned, &rows)?;
+    let switched = main.is_some_and(|main| {
+        main.connection != pinned.run.connection || main.model != pinned.run.model
+    });
+    let run_connection = run_connection(&pinned.run.connection, connection);
     let key = side
         .key
         .clone()
@@ -527,16 +620,19 @@ async fn start(
     let answered = side.rows.iter().any(|row| row.status == "completed");
     let fork =
         pinned.fork && !answered && state.sessions.handoff(&key, ADMIN_OWNER).await?.is_none();
+    // 分岐する質問が何を引き継ぐかは、分岐の記録が決める。
+    let session = if fork {
+        Session::Start
+    } else {
+        Session::of(&side.rows, &pinned.run, connection.driver)
+    };
     let mut request = json!({
         "model": pinned.run.alias,
         "stream": true,
         "messages": [{"role": "user", "content": ask.text}],
     });
     // 制限のある接続には作業フォルダを渡さない (承諾は求めない)。
-    if config.connections[&pinned.run.connection]
-        .data_policy
-        .allows_capabilities()
-    {
+    if connection.data_policy.allows_capabilities() {
         request["cwd"] = json!(pinned.run.cwd);
     }
     if fork {
@@ -563,6 +659,9 @@ async fn start(
         parent: parent.to_owned(),
         request_id: ask.request_id,
         pinned,
+        session,
+        switched,
+        run_connection,
     }));
     let execution = super::chat::prepare(
         state.clone(),

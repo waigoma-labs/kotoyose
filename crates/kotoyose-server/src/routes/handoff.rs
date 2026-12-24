@@ -37,7 +37,7 @@ pub(super) fn newest(turns: &[String], limit: usize) -> &[String] {
     &turns[start..]
 }
 
-fn build_tail(turns: &[String]) -> Tail {
+pub(super) fn build_tail(turns: &[String]) -> Tail {
     let included = newest(turns, TAIL_LIMIT);
     if included.is_empty()
         && let Some(last) = turns.last()
