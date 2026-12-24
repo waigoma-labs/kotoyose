@@ -1,4 +1,9 @@
+import { keepsUnsaved } from "../../core/unsaved.js";
 import { attachmentRoute } from "./file-attachment-model.js";
+
+// 中身を読んでいる最中の添付は、まだどの札にも下書きにも無い。
+let reading = 0;
+keepsUnsaved(() => reading > 0);
 
 export function formatBytes(bytes) {
   if (bytes < 1024) return `${bytes} B`;
@@ -50,6 +55,15 @@ export function composeOutgoingContent(rawText, attachments) {
  * `onFile` (ファイル添付) に渡す。
  */
 export async function readAttachments(fileList, getAttachments, onFile) {
+  reading += 1;
+  try {
+    await readEach(fileList, getAttachments, onFile);
+  } finally {
+    reading -= 1;
+  }
+}
+
+async function readEach(fileList, getAttachments, onFile) {
   let totalTextBytes = getAttachments()
     .filter((item) => item.kind === "text")
     .reduce((sum, item) => sum + item.size, 0);

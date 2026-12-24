@@ -86,6 +86,23 @@ a:hover { color: #6fd3c3; }
   overflow-y: auto;
 }
 
+/* The desktop app's "Update ready" (components/update-notice.js): the foot of the sidebar, or a row of the top band. */
+.update-notice {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 6px 6px 12px;
+  border: 1px solid var(--hairline);
+  border-radius: 8px;
+  background: var(--card);
+  font-size: 12px;
+  line-height: 16px;
+}
+.update-notice-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.update-notice-restart { flex: none; }
+
 .brand {
   display: flex;
   align-items: center;
@@ -252,6 +269,9 @@ a:hover { color: #6fd3c3; }
   }
   .sidebar-drawer {
     display: none;
+  }
+  .update-notice {
+    margin-top: 8px;
   }
   .sidebar.is-menu-open .sidebar-drawer {
     display: flex;

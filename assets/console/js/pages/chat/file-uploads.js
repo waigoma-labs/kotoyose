@@ -7,6 +7,7 @@
 
 import { api } from "../../core/api.js";
 import { canPlaceFiles, placeFile } from "../../core/desktop-bridge.js";
+import { keepsUnsaved } from "../../core/unsaved.js";
 import { childName, needsReattach, uploadEvent, uploadFailure, uploadState, GONE_TEXT } from "./file-attachment-model.js";
 
 const MAX_ACTIVE = 3;
@@ -24,6 +25,8 @@ const listeners = new Set();
 const running = new Set(); // 進行中の job。同時数の上限はここで数える。
 const following = new Set(); // Child への転送を見ている upload (上限の枠は使わない)。
 let sleep = abortableSleep;
+
+keepsUnsaved(() => running.size > 0 || pending.length > 0);
 
 function abortableSleep(ms, signal) {
   return new Promise((resolve) => {

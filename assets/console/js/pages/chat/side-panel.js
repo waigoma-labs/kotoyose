@@ -70,7 +70,7 @@ export function mountSideChatPanel({
   });
   const sendButton = el("button", { type: "button", class: "btn btn-primary chat-sidechat-send" });
   // Not a <form>: Enter is handled here, and the composer stays the page's one form.
-  const box = el("div", { class: "chat-sidechat-box", hidden: true }, input, sendButton);
+  const box = el("div", { class: "chat-sidechat-box", hidden: true, "data-unsaved": "own" }, input, sendButton);
   const foot = el("div", { class: "chat-sidechat-foot" }, reasonLine, sendError, note, box);
   const node = el("div", { class: "chat-sidechat" }, head, log, foot);
 

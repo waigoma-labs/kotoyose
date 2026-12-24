@@ -39,6 +39,8 @@ export function mountMemoPanel({ onAdd, onUpdate, onRemove, onClearDone }) {
   let signature = null;
 
   const addKind = kindSelect("Kind of new item", DEFAULT_MEMO_KIND);
+  // A kind picked alone is nothing to lose; the text beside it is.
+  addKind.setAttribute("data-unsaved", "own");
   const addInput = textField("New memo item", {
     placeholder: "Add an item",
     onkeydown: (event) => {
@@ -131,6 +133,7 @@ export function mountMemoPanel({ onAdd, onUpdate, onRemove, onClearDone }) {
     });
     editor.node = el("div", {
       class: "chat-memo-editor",
+      "data-editing": true,
       onkeydown: (event) => {
         if (event.key !== "Escape" || isComposingKey(event)) return;
         // Also keeps the phone drawer around the panel from closing.

@@ -2,13 +2,13 @@
 //! `attention` / `config` の純粋な関数に寄せてある。
 
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     fs,
     path::{Path, PathBuf},
-    process::ExitCode,
+    process::{Command, ExitCode},
     rc::Rc,
     sync::{Arc, Mutex},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use tao::{
@@ -19,9 +19,14 @@ use tao::{
     window::{Icon, Window, WindowBuilder},
 };
 use webview2_com::{
-    Microsoft::Web::WebView2::Win32::COREWEBVIEW2_WEB_ERROR_STATUS_OPERATION_CANCELED,
-    NavigationCompletedEventHandler,
+    DownloadStartingEventHandler,
+    Microsoft::Web::WebView2::Win32::{
+        COREWEBVIEW2_DOWNLOAD_STATE, COREWEBVIEW2_DOWNLOAD_STATE_IN_PROGRESS,
+        COREWEBVIEW2_WEB_ERROR_STATUS_OPERATION_CANCELED, ICoreWebView2_4,
+    },
+    NavigationCompletedEventHandler, StateChangedEventHandler,
 };
+use windows_core::Interface;
 use wry::{NewWindowResponse, WebContext, WebView, WebViewBuilder, WebViewExtWindows};
 
 use crate::{
@@ -30,14 +35,15 @@ use crate::{
     child::{self, ChildPage, OpenError},
     config::{self, Config, Persistence, Rect, WindowMemory, WindowState},
     console_url::ConsoleUrl,
-    inbox,
+    foreground, inbox,
     instance::{self, Start},
     ipc::{self, Message, Mode},
     launch, local_log, page,
     place::{self, Jobs, Outcome, Report},
-    place_windows, policy, properties, shell, taskbar,
+    place_windows, policy, properties, registry, shell, taskbar,
     toast::{NoopNotifier, Notification, Notifier, ToastEvent},
     toast_windows::{Events, WindowsToast},
+    update::{self, Asks, Restart, Watch},
 };
 
 /// 状態フォルダが決められない。
@@ -57,15 +63,29 @@ enum UserEvent {
     Toast(ToastEvent),
     /// ファイルの複写の進みと結果。
     Place(Report),
+    /// 記録を読んだ結果 ([`update::newer`])。
+    Recorded(Option<String>),
 }
 
 pub fn run() -> ExitCode {
-    let instance = match instance::acquire() {
-        Start::AlreadyRunning => {
-            instance::activate_existing();
-            return ExitCode::SUCCESS;
-        }
-        Start::First(guard) => guard,
+    let restart = Restart::parse(std::env::args_os().skip(1));
+    // 更新で起動し直されたときだけ、前のプロセスが終わるのを待つ。
+    let limit = match restart {
+        Some(_) => update::PREVIOUS_EXIT_LIMIT,
+        None => Duration::ZERO,
+    };
+    let first = update::wait_for(
+        limit,
+        Duration::from_millis(100),
+        || match instance::acquire() {
+            Start::First(guard) => Some(guard),
+            Start::AlreadyRunning => None,
+        },
+        std::thread::sleep,
+    );
+    let Some(instance) = first else {
+        instance::activate_existing();
+        return ExitCode::SUCCESS;
     };
     shell::set_app_user_model_id();
     let Some(home) = config::state_home(|key| std::env::var(key).ok(), true) else {
@@ -74,7 +94,7 @@ pub fn run() -> ExitCode {
     };
     local_log::install_panic_hook(home.clone());
     let force_setup = std::env::args_os().skip(1).any(|arg| arg == "--setup");
-    match start(&home, force_setup, instance) {
+    match start(&home, force_setup, instance, restart.unwrap_or_default()) {
         Ok(never) => match never {},
         Err(error) => {
             local_log::record(&home, &format!("start failed: {error}"));
@@ -90,6 +110,7 @@ fn start(
     home: &Path,
     force_setup: bool,
     instance: instance::Guard,
+    restarted: Restart,
 ) -> Result<std::convert::Infallible, Box<dyn std::error::Error>> {
     // 読めない (一時的なエラーなど) 間は保存しない。本物の設定を既定値で上書きしないため。
     let (mut config, persistence) = Config::load_or_recover(home);
@@ -125,8 +146,13 @@ fn start(
         }
         builder = builder.with_maximized(saved.maximized);
     }
-    let window = builder.build(&event_loop)?;
+    // 自動の再起動は、利用者がいま使っている窓から前面を奪わない。
+    let in_front = restarted.quiet.then(foreground::current);
+    let window = builder.with_focused(!restarted.quiet).build(&event_loop)?;
     instance::mark_window(window.hwnd());
+    if let Some(before) = in_front {
+        foreground::hand_back(window.hwnd(), before);
+    }
 
     // インストーラーで入れた配置なら、固定の場所の起動 exe がある (開発中の build には無い)。
     let launcher: Option<PathBuf> = std::env::current_exe()
@@ -167,6 +193,7 @@ fn start(
     let mode = Rc::new(RefCell::new(mode));
     let builder = WebViewBuilder::new_with_web_context(&mut context)
         .with_devtools(false)
+        .with_focused(!restarted.quiet)
         .with_general_autofill_enabled(false)
         .with_initialization_script(page::init_script(
             env!("CARGO_PKG_VERSION"),
@@ -207,6 +234,10 @@ fn start(
         });
     let webview = builder.build(&window)?;
     watch_load_failures(&webview, proxy.clone())?;
+    let downloads = Rc::new(Cell::new(0u32));
+    if let Err(error) = watch_downloads(&webview, downloads.clone()) {
+        local_log::record(home, &format!("cannot watch downloads: {error}"));
+    }
 
     // 受け口は、最初のページを読み込む前に足す (ページの `kotoyoseDesktop.files` が読み込みと競わないように)。
     let jobs = Jobs::default();
@@ -223,7 +254,10 @@ fn start(
         local_log::record(home, &format!("direct file transfer is off: {error}"));
     }
     match &*mode.borrow() {
-        Mode::Console(console) => webview.load_url(&console.start_url())?,
+        Mode::Console(console) => match restarted.page_on(console) {
+            Some(page) => webview.load_url(page)?,
+            None => webview.load_url(&console.start_url())?,
+        },
         Mode::Child { .. } => unreachable!("the window never starts on the Child"),
         Mode::Setup => webview.load_html(&page::setup_html(
             None,
@@ -232,7 +266,19 @@ fn start(
         ))?,
     }
 
+    if restarted.minimized {
+        window.set_minimized(true);
+    }
+    if let Some(before) = in_front {
+        foreground::hand_back(window.hwnd(), before);
+    }
+    if let Some(launcher) = &launcher {
+        watch_updates(launcher, proxy.clone());
+    }
+
     let home = home.to_path_buf();
+    let mut watch = Watch::default();
+    let mut asks = Asks::default();
     let mut attention = Attention::default();
     // 途中でトーストを出せなくなった。読み込み直したページにも、下ろしたことを伝える。
     let mut toast_broken = false;
@@ -243,6 +289,8 @@ fn start(
     event_loop.run(move |event, _, control_flow| {
         let _keep = &instance;
         *control_flow = ControlFlow::Wait;
+        // この回で再起動するなら、自動かどうか。
+        let mut restart = None;
         match event {
             Event::UserEvent(UserEvent::Ipc(message)) => match message {
                 Message::Attention { counts, new_items } => {
@@ -292,6 +340,23 @@ fn start(
                     }
                 }
                 Message::OpenConsole {} => return_to_console(&mode, &webview),
+                Message::UpdateIdle { check } => {
+                    // 尋ねたあとに前面へ戻った、複写が始まった、などは答えより優先する。
+                    let busy = asking_child || !jobs.is_idle() || downloads.get() > 0;
+                    if asks.answer(check, Instant::now())
+                        && !busy
+                        && may_restart_alone(&window, &mode.borrow(), &watch, &config, persistence)
+                    {
+                        restart = Some(true);
+                    }
+                }
+                Message::UpdateRestart {} => {
+                    if watch.ready().is_some() {
+                        restart = Some(false);
+                    } else {
+                        tell_update(&webview, &mode.borrow(), false, None, false);
+                    }
+                }
                 Message::PlaceFileCancel { id } => {
                     // 札を外したときのほか、応答が届かずページが待つのをやめたときも来る。
                     local_log::record(&home, "direct file transfer stopped by the page");
@@ -363,6 +428,29 @@ fn start(
                 if toast_broken {
                     let _ = webview.evaluate_script(&page::toast_off_script(None));
                 }
+                // 読み込み直したページにも伝える。
+                if watch.ready().is_some() {
+                    tell_update(&webview, &mode.borrow(), true, None, false);
+                }
+            }
+            Event::UserEvent(UserEvent::Recorded(found)) => {
+                let changed = watch.observe(found);
+                if changed {
+                    let line = match watch.ready() {
+                        Some(version) => format!("update installed: {version}"),
+                        None => "update withdrawn".to_owned(),
+                    };
+                    local_log::record(&home, &line);
+                }
+                if watch.ready().is_some() {
+                    let busy = asking_child || !jobs.is_idle() || downloads.get() > 0;
+                    let alone = !busy
+                        && may_restart_alone(&window, &mode.borrow(), &watch, &config, persistence);
+                    let check = alone.then(|| asks.ask(Instant::now()));
+                    tell_update(&webview, &mode.borrow(), true, check, false);
+                } else if changed {
+                    tell_update(&webview, &mode.borrow(), false, None, false);
+                }
             }
             Event::UserEvent(UserEvent::Place(report)) => {
                 match &report.outcome {
@@ -407,13 +495,9 @@ fn start(
                 }
                 WindowEvent::Focused(true) => taskbar::stop_flash(&window),
                 WindowEvent::CloseRequested => {
-                    config.window = memory.to_save(window.is_maximized());
                     // 保存できなくても終了は止めない。
-                    if persistence == Persistence::Writable
-                        && let Err(error) = config.save(&home)
-                    {
-                        local_log::record(&home, &format!("cannot save desktop.json: {error}"));
-                    }
+                    let maximized = window.is_maximized();
+                    save_window(&home, &mut config, persistence, &memory, maximized);
                     if launcher.is_some() {
                         properties::clear_relaunch(window.hwnd());
                     }
@@ -423,7 +507,121 @@ fn start(
             },
             _ => {}
         }
+        if let Some(quiet) = restart
+            && let (Some(launcher), Some(version)) = (&launcher, watch.ready())
+        {
+            let minimized = window.is_minimized();
+            let maximized = window.is_maximized()
+                || (minimized && foreground::restores_to_maximized(window.hwnd()));
+            if quiet {
+                config.auto_restarted_for = Some(version.to_owned());
+            }
+            let saved = save_window(&home, &mut config, persistence, &memory, maximized);
+            // 自動の再起動は、試したことを残せないと繰り返しを止められないので、しない。
+            if quiet && !saved {
+                return;
+            }
+            jobs.shutdown(Duration::from_secs(2));
+            let next = Restart {
+                quiet,
+                minimized,
+                page: mode.borrow().console().and_then(|console| {
+                    let current = webview.url().ok();
+                    current.filter(|current| console.is_console_page(current))
+                }),
+            };
+            match relaunch(launcher, &next) {
+                Ok(()) => {
+                    local_log::record(&home, "restarting for the update");
+                    properties::clear_relaunch(window.hwnd());
+                    *control_flow = ControlFlow::Exit;
+                }
+                Err(error) => {
+                    local_log::record(&home, &format!("cannot restart for the update: {error}"));
+                    tell_update(&webview, &mode.borrow(), true, None, true);
+                }
+            }
+        }
     })
+}
+
+/// 窓の位置と大きさを `desktop.json` に残す。書けたら true。
+fn save_window(
+    home: &Path,
+    config: &mut Config,
+    persistence: Persistence,
+    memory: &WindowMemory,
+    maximized: bool,
+) -> bool {
+    config.window = memory.to_save(maximized);
+    if persistence != Persistence::Writable {
+        return false;
+    }
+    config
+        .save(home)
+        .inspect_err(|error| {
+            local_log::record(home, &format!("cannot save desktop.json: {error}"));
+        })
+        .is_ok()
+}
+
+/// 版の記録を [`update::CHECK_EVERY`] ごとに読む。開発中の build (起動 exe や版のフォルダが無い) では何もしない。
+fn watch_updates(launcher: &Path, proxy: EventLoopProxy<UserEvent>) {
+    let (Some(root), Ok(exe)) = (launcher.parent(), std::env::current_exe()) else {
+        return;
+    };
+    let Some(own) = update::own_folder(&exe).map(str::to_owned) else {
+        return;
+    };
+    let root = root.to_path_buf();
+    std::thread::spawn(move || {
+        loop {
+            std::thread::sleep(update::CHECK_EVERY);
+            let recorded = registry::installed_folder();
+            let found = update::newer(&root, &own, recorded.as_deref(), |app| app.is_file());
+            if proxy.send_event(UserEvent::Recorded(found)).is_err() {
+                break;
+            }
+        }
+    });
+}
+
+/// 新しい版の有無を Console のページに伝える。Child の設定画面と入力画面には伝えない。
+fn tell_update(webview: &WebView, mode: &Mode, ready: bool, check: Option<u64>, failed: bool) {
+    if matches!(mode, Mode::Console(_)) {
+        let _ = webview.evaluate_script(&page::update_script(ready, check, failed));
+    }
+}
+
+/// アプリの側から見て、自動で再起動してよい場面か (このほかに、ページの答えが要る)。
+fn may_restart_alone(
+    window: &Window,
+    mode: &Mode,
+    watch: &Watch,
+    config: &Config,
+    persistence: Persistence,
+) -> bool {
+    matches!(mode, Mode::Console(_))
+        && persistence == Persistence::Writable
+        && watch.ready().is_some_and(|version| {
+            update::not_yet_tried(version, config.auto_restarted_for.as_deref())
+        })
+        && !foreground::is_in_front(window.hwnd())
+}
+
+/// 固定の場所の起動 exe を開く。起動 exe が今の版の本体を開き、引数をそのまま渡す。
+fn relaunch(launcher: &Path, restart: &Restart) -> std::io::Result<()> {
+    let mut command = Command::new(launcher);
+    command.args(restart.args());
+    // 版のフォルダを作業フォルダにしたままにしない。
+    if let Some(root) = launcher.parent() {
+        command.current_dir(root);
+    }
+    let child = command.spawn()?;
+    if !restart.quiet {
+        foreground::allow(child.id());
+    }
+    Ok(())
 }
 
 /// いま設定されている Console の origin (入力欄の初期値)。
@@ -544,5 +742,45 @@ fn watch_load_failures(
         Ok(())
     }));
     unsafe { core.add_NavigationCompleted(&handler, &mut token)? };
+    Ok(())
+}
+
+/// 進行中のダウンロードを数える (自動の再起動で途中のものを切らないため)。WebView2 の既定の画面は変えない。
+fn watch_downloads(
+    webview: &WebView,
+    running: Rc<Cell<u32>>,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let core: ICoreWebView2_4 = webview.webview().cast()?;
+    let mut token = 0i64;
+    let handler = DownloadStartingEventHandler::create(Box::new(move |_, args| {
+        let Some(args) = args else {
+            return Ok(());
+        };
+        let operation = unsafe { args.DownloadOperation()? };
+        running.set(running.get() + 1);
+        let running = running.clone();
+        // 中断のあとに再開することがあるので、状態が替わったときだけ数え直す。
+        let counted = Cell::new(true);
+        let changed = StateChangedEventHandler::create(Box::new(move |operation, _| {
+            let Some(operation) = operation else {
+                return Ok(());
+            };
+            let mut state = COREWEBVIEW2_DOWNLOAD_STATE::default();
+            unsafe { operation.State(&mut state)? };
+            let busy = state == COREWEBVIEW2_DOWNLOAD_STATE_IN_PROGRESS;
+            if counted.replace(busy) != busy {
+                running.set(if busy {
+                    running.get() + 1
+                } else {
+                    running.get().saturating_sub(1)
+                });
+            }
+            Ok(())
+        }));
+        let mut token = 0i64;
+        unsafe { operation.add_StateChanged(&changed, &mut token)? };
+        Ok(())
+    }));
+    unsafe { core.add_DownloadStarting(&handler, &mut token)? };
     Ok(())
 }

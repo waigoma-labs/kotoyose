@@ -3,6 +3,7 @@
 
 import { api } from "../../core/api.js";
 import { seenTracker } from "../../core/seen.js";
+import { keepsUnsaved } from "../../core/unsaved.js";
 import { derivePromptTitle } from "./helpers.js";
 import { notifications } from "./notifications.js";
 import {
@@ -38,6 +39,9 @@ let openConversationKey = null;
 const publishedStatuses = new Map();
 let unwatchVisibility = null;
 let completionSeq = 0;
+
+// A turn sent and not yet accepted: the Host has no id for it, so it may not have the message either.
+keepsUnsaved(() => [...entries.values()].some(({ record }) => !record.turnId && isLiveTurnStatus(record.status)));
 
 function createEntry(record, overrides = {}) {
   return {

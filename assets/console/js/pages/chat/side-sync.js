@@ -3,6 +3,7 @@
 // store, so a side turn moves no list row, unread mark, notification or title. Nothing is polled.
 
 import { api as consoleApi } from "../../core/api.js";
+import { keepsUnsaved } from "../../core/unsaved.js";
 import { isTooLong, mergeTurns } from "./side-model.js";
 import { applyResponseHeaders, applyTurnFrame, createTurnRecord } from "./turn-reducer.js";
 import { TURN_STATUS } from "./turn-status.js";
@@ -17,6 +18,16 @@ const WAITS_FOR_PARENT = new Set(["side_parent_not_ready", "side_parent_not_foun
 // Questions sent and not yet accepted, a list per conversation key. They outlive the page's view of a conversation, so
 // that a send with no answer is asked again under the same request id and never twice.
 const unconfirmed = new Map();
+
+// Closing the window drops those questions and every conversation's side draft (both live in the tab).
+keepsUnsaved(() => {
+  if (unconfirmed.size) return true;
+  const storage = defaultStorage();
+  for (let index = 0; index < (storage?.length ?? 0); index += 1) {
+    if (storage.key(index)?.startsWith(DRAFT_PREFIX)) return true;
+  }
+  return false;
+});
 
 const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 

@@ -15,6 +15,20 @@
 
 /* The --fx-* text levels now live in chat.css on .main--chat, so the console view shares them. */
 
+/* The sidebar is hidden here, so while an update waits it becomes a thin row above the chat that holds only that. */
+[data-chat-focus] .shell:has(.update-notice:not([hidden])) { grid-template-rows: auto minmax(0, 1fr); height: 100dvh; }
+[data-chat-focus] .shell > .sidebar:has(> .update-notice:not([hidden])) {
+  display: flex;
+  position: static;
+  height: auto;
+  padding: calc(4px + env(safe-area-inset-top)) 8px 4px;
+  border-right: 0;
+  border-bottom: 1px solid var(--hairline);
+}
+[data-chat-focus] .shell > .sidebar > :not(.update-notice) { display: none; }
+[data-chat-focus] .shell > .sidebar > .update-notice { align-self: flex-end; max-width: 100%; margin: 0; }
+[data-chat-focus] .shell:has(.update-notice:not([hidden])) .main--chat { height: auto; max-height: none; min-height: 0; }
+
 /* Markup for the focus view only: the send arrow icon (the console shows its glyph) and the age. */
 .fx-icon, .chat-session-age { display: none; }
 [data-chat-focus] .fx-icon { display: inline-flex; align-items: center; justify-content: center; flex: none; }
