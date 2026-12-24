@@ -94,6 +94,22 @@ systemd の `Restart=on-failure` (`kotoyose.service.example` の設定) があ�
 そのディレクトリに、更新の作業用に `.kotoyose-update` フォルダーを作り、元の実行ファイルは `kotoyose-server.previous` として残します。
 元に戻すには、`kotoyose-server.previous` を `kotoyose-server` へ戻して再起動します。
 
+### Host を別のマシンへ移す
+
+DB だけでは足りません。次の 4 つを、Host を止めた状態で移します。マシンごとの UUID などには結び付いていないので、同じユーザー名とパスに置くと、設定を直さずに済みます。
+
+| 移すもの | 入っているもの | 無いとどうなるか |
+| --- | --- | --- |
+| PostgreSQL のデータベース | 会話、プロジェクト、メモ、API キー、暗号化した Secrets | 会話と設定が消えます |
+| `~/.local/share/kotoyose/` | `child/` (Host の証明書と Child の登録簿)、`master.key` (Secrets の鍵)、`vapid.key` (通知の鍵)、`inbox/` (受け取ったファイル) など | Child をすべて登録し直し、Secrets を入れ直し、通知を入れ直すことになります |
+| `config.yml` | 接続、alias、place | 作り直しになります |
+| `.env` | DB の接続先、管理用の token など | 書き直しになります |
+
+- **CLI のログインと会話の記録**: 接続の `config_dir` と `home` のフォルダにあります。`~/.local/share/kotoyose/` の外 (`~/.claude` など) を使っている接続は、そのフォルダも移します。移しても、CLI によってはログインし直しが要ることがあります。CLI の会話の記録が無いと、履歴は読めますが、CLI の会話の続きからは再開できません。
+- **作業フォルダ**: 会話とプロジェクトはパスで覚えています。中身は別に移し、同じパスに置いてください。
+- **Child**: `child/` を移し、Host の住所 (登録コードに入っていた名前か IP アドレスと、ポート) が変わらなければ、Child 側の作業は要りません。住所が変わるときは、各 Child を登録し直します。あとで移すつもりなら、登録のときに IP アドレスではなく、付け替えられる DNS 名を `KOTOYOSE_CHILD_ADDRESS` に設定しておくと楽です。
+- `child/` と `master.key` は秘密です。人に見えない経路で写し、移した後に古い Host を起動しないでください (同じ証明書の Host が 2 つになります)。
+
 ### ソースからビルドする
 
 Host と Child は Pure Rust です。
