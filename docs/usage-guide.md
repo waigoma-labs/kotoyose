@@ -1283,6 +1283,8 @@ Console の `Enroll a child` で登録コードを発行します。住所欄を
 Host の Child 用ポートが無効 (`KOTOYOSE_CHILD_PORT` が未設定) のときは、その旨のヒントが出ます。
 住所が `localhost`、`127.0.0.0/8`、`::1` のときは、別のマシンの Child から届かないという警告が出ます。`KOTOYOSE_CHILD_ADDRESS` を Host に設定するか、住所欄に Child から届く住所 (例: `192.168.1.10:8443`) を入力してください。
 登録コードは既定で `kyc1.eyJo…Xk3Q` のように省略表示されます。`Show code` で全文を表示し、`Copy code` でコード、`Copy command` で Child 側でそのまま実行できる `kotoyose-child-app enroll <code> --name <name>` をコピーできます。コードは単回使用で、有効期限は 5 分です。
+住所は `名前:ポート` の形です (例: `my-host.example.ts.net:8443`)。`https://` は付けません。Child の回線は初めから TLS で暗号化し、Host と Child が互いの証明書を確かめるので、HTTPS を別に用意する必要はありません。
+Console を HTTPS で開くためのリバースプロキシ (`tailscale serve`、Caddy、Cloudflare Tunnel の HTTP など) の URL は、Child には使えません。プロキシが TLS をほどくと Host の証明書が Child に届かず、`host certificate fingerprint mismatch` などで断られます。Child は `KOTOYOSE_CHILD_PORT` (8443) へ直接つなぎます。間に置けるのは、TLS をほどかずに TCP のまま流す中継だけです。
 Child が Host に接続できないときは、エラーに接続先 (`<host>:<port>`) が入ります。`connection refused` は Host の Child 用ポート (`KOTOYOSE_CHILD_PORT`、既定 8443) と住所のポートを照合し、`connection timed out` はファイアウォールと経路を確認してください。
 Host の alias 設定だけで子機ポリシーは拡張できません。
 
