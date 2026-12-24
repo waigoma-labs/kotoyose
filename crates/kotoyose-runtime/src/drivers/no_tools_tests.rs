@@ -115,7 +115,7 @@ fn file_mentions_are_made_inert_but_addresses_are_kept() {
         "@\u{200b}\"/a b\"\n@\u{200b}r.txt"
     );
     assert_eq!(inert("これ@x (@y)"), "これ@\u{200b}x (@\u{200b}y)");
-    assert_eq!(inert("me@example.com"), "me@example.com");
+    assert_eq!(inert("me@host"), "me@host");
 }
 
 /// 万一 CLI が道具の許可や質問を求めても、その場で断る (承認の窓は出さない)。
