@@ -42,6 +42,11 @@ impl SessionReport {
         self.sink = Some(sink);
     }
 
+    /// この実行で知らされた、開き直せるセッションの ID。
+    pub fn announced(&self) -> Option<String> {
+        self.sink.as_ref()?.borrow().clone()
+    }
+
     /// `resume_session_id` を再開できなければ、作り直さずに失敗させる。続きを頼む文だけを新しい
     /// セッションへ送ると、何の続きか分からないまま動くため。
     pub fn require_resume(&mut self) {
@@ -52,8 +57,9 @@ impl SessionReport {
         self.resume_required
     }
 
-    /// CLI のセッション ID を知らせる。完了を待つと、Host が途中で止まったときに再開先が残らないため、
-    /// driver は依頼を CLI へ渡した後に呼ぶ。
+    /// CLI のセッション ID を知らせる。完了を待つと、途中で止まったときに再開先が残らない。
+    /// driver は、そのセッションを開き直せると分かった後 (モデルの出力が始まってから) に呼ぶ。CLI は依頼を
+    /// 受けた直後にはまだ会話を保存しておらず、その時点の ID は再開できない (実機で確認済み)。
     pub fn announce(&self, id: &str) {
         let Some(sink) = self.sink.as_ref().filter(|_| !id.is_empty()) else {
             return;

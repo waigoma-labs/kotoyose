@@ -142,6 +142,38 @@ impl RecordedRoute {
             .await?;
         Ok(())
     }
+
+    /// 会話の次の turn が続ける CLI のセッションを残す。
+    async fn keep_session(&self, state: &AppState, runtime: &str) -> Result<(), StorageError> {
+        state
+            .sessions
+            .upsert_session(SessionRecord {
+                conversation_key: self.cache_key.clone(),
+                claude_session_id: runtime.into(),
+                runtime_session_id: Some(runtime.into()),
+                provider: self.provider.clone(),
+                model: self.model.clone(),
+                metadata: json!({}),
+            })
+            .await?;
+        state
+            .runtime
+            .sessions
+            .insert(self.cache_key.clone(), runtime.into());
+        Ok(())
+    }
+}
+
+/// 停止・失敗した turn のセッションも残す。残さないと、最初の turn を止めた会話の続きが、前の内容を知らない
+/// 新しいセッションで始まる。
+async fn keep_unfinished_session(
+    state: &AppState,
+    route: Option<&RecordedRoute>,
+) -> Result<(), StorageError> {
+    match route.and_then(|route| Some((route, route.session_restarted.announced()?))) {
+        Some((route, runtime)) => route.keep_session(state, &runtime).await,
+        None => Ok(()),
+    }
 }
 
 /// attached は最初のイベントで保存する。detached の行は turn の開始時に確保済み。
@@ -203,21 +235,7 @@ async fn persist(
             } => {
                 completed = !text.trim().is_empty();
                 if let (Some(runtime), Some(route)) = (&runtime_session_id, route) {
-                    state
-                        .sessions
-                        .upsert_session(SessionRecord {
-                            conversation_key: route.cache_key.clone(),
-                            claude_session_id: runtime.clone(),
-                            runtime_session_id: Some(runtime.clone()),
-                            provider: route.provider.clone(),
-                            model: route.model.clone(),
-                            metadata: json!({}),
-                        })
-                        .await?;
-                    state
-                        .runtime
-                        .sessions
-                        .insert(route.cache_key.clone(), runtime.clone());
+                    route.keep_session(state, runtime).await?;
                 }
                 state
                     .sessions
@@ -236,12 +254,14 @@ async fn persist(
                     .await?
             }
             Outcome::Failed(message, finished_at) => {
+                keep_unfinished_session(state, route).await?;
                 state
                     .sessions
                     .record_failed_at(id, &message, finished_at)
                     .await?
             }
             Outcome::Dropped => {
+                keep_unfinished_session(state, route).await?;
                 let now = chrono::Utc::now();
                 let message = if detached && state.turns.is_shutting_down() {
                     state

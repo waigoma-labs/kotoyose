@@ -749,7 +749,6 @@ impl Candidates {
             let mut prepared = prepared;
             let (attempt, reference, session_restarted, cwd, effort, resumed) = loop {
                 let reference = prepared.request.turn_reference.clone();
-                let session_restarted = prepared.request.session_restarted.clone();
                 let cwd = prepared.request.cwd.clone();
                 let effort = prepared.request.reasoning_effort.clone();
                 // 受け口は起動 1 回ごとに 1 つ、dispatch の直前に作る (再準備のあとも同じ)。
@@ -759,14 +758,16 @@ impl Candidates {
                     .as_ref()
                     .filter(|_| execution.origin.side().is_none())
                     .map(|live| live.steer_inbox());
-                // CLI がセッション ID を知らせたら保存し、turn の途中で Host が止まっても再開できるようにする。
-                if let Some(live) = &self.live {
-                    let sink = live.session_sink();
-                    sink.send_replace(None);
-                    if prepared.keeps_session {
-                        prepared.request.session_restarted.connect(sink);
-                    }
+                // CLI がセッション ID を知らせたら保存し、turn が途中で止まっても続けられるようにする。
+                let sink = self
+                    .live
+                    .as_ref()
+                    .map_or_else(Default::default, |live| live.session_sink());
+                sink.send_replace(None);
+                if prepared.keeps_session {
+                    prepared.request.session_restarted.connect(sink);
                 }
+                let session_restarted = prepared.request.session_restarted.clone();
                 let resumed = prepared
                     .keeps_session
                     .then(|| prepared.request.resume_session_id.clone())

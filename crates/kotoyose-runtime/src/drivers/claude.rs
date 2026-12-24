@@ -458,10 +458,10 @@ async fn converse(
         probe.note(&v);
         if let Some(id) = v["session_id"].as_str() {
             session = Some(id.into());
-            // 依頼がセッションに載った後の行だけで知らせる。分岐元の ID は再開先にしない。
+            // `system` (init) の時点では、CLI は会話をまだ保存していない。分岐元の ID は再開先にしない。
             if matches!(
                 v["type"].as_str(),
-                Some("system" | "stream_event" | "assistant" | "user")
+                Some("stream_event" | "assistant" | "user")
             ) && req
                 .fork_from
                 .as_ref()

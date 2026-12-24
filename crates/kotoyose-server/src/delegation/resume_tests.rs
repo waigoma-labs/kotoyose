@@ -310,6 +310,42 @@ async fn an_update_interrupt_resumes_and_keeps_other_holds() {
     assert_eq!(world.requests().len(), 2);
 }
 
+/// 最初の turn が完了していない会話でも、次の送信は同じ CLI のセッションを続ける。
+#[tokio::test]
+async fn a_message_after_a_stopped_or_failed_first_turn_continues_its_session() {
+    for (first, code) in [("hang", "cancelled"), ("die", "process_failed")] {
+        let world = World::new();
+        let turn = world.send("boss", first).await;
+        until(async || world.latest().await.metadata[meta::RESUME_SESSION] == "sess-1").await;
+        if first == "hang" {
+            assert!(world.state.turns.cancel(&turn.turn_id));
+        } else {
+            world.script.die.notify_one();
+        }
+        assert_eq!(world.settled().await.status, "failed", "{code}");
+        // Host を起動し直した後も同じ (メモリの記憶には頼らない)。
+        world.state.runtime.sessions.remove(KEY);
+        world.send("boss", "continue").await;
+        let requests = world.requests();
+        assert_eq!(
+            requests[1].resume_session_id.as_deref(),
+            Some("sess-1"),
+            "{code}"
+        );
+    }
+}
+
+/// 出力が始まる前に止めた turn のセッションは、CLI が保存していないので再開先にしない。
+#[tokio::test]
+async fn a_session_that_was_never_reported_is_not_resumed() {
+    let world = World::new();
+    let turn = world.send("boss", "silent").await;
+    assert!(world.state.turns.cancel(&turn.turn_id));
+    world.settled().await;
+    world.send("boss", "continue").await;
+    assert_eq!(world.requests()[1].resume_session_id, None);
+}
+
 #[tokio::test]
 async fn a_turn_the_owner_stopped_is_not_resumed() {
     let world = World::new();

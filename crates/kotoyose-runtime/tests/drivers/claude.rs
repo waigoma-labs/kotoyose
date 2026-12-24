@@ -1084,3 +1084,20 @@ async fn a_required_resume_fails_instead_of_starting_over() {
     let launches = std::fs::read_to_string(&log).unwrap();
     assert_eq!(launches.lines().count(), 1, "{launches}");
 }
+
+/// CLI は init を出した時点では会話を保存していないので、そのセッションは再開できない。
+#[tokio::test]
+async fn init_alone_does_not_report_the_session() {
+    let dir = tempfile::tempdir().unwrap();
+    let driver = session_driver(script(
+        dir.path(),
+        "v=read();emit({'type':'control_response','response':{'subtype':'success','request_id':v['request_id'],'response':{}}})
+read()
+emit({'type':'system','subtype':'init','session_id':'sess-early'})",
+    ));
+    let mut req = session_request();
+    let (sink, session) = tokio::sync::watch::channel(None);
+    req.session_restarted.connect(std::sync::Arc::new(sink));
+    collect(driver.run_turn(req).await.unwrap(), None).await;
+    assert_eq!(*session.borrow(), None);
+}

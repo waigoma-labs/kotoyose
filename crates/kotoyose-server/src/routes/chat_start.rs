@@ -173,6 +173,7 @@ pub(super) async fn start_candidate(
                     req.approvals.clone(),
                     req.approval,
                     req.turn_reference.clone(),
+                    req.session_restarted.clone(),
                     // ファイルの id は、照合した身元の接続にだけ届ける。
                     turn_identity.as_deref(),
                 )

@@ -596,3 +596,34 @@ emit({'jsonrpc':'2.0','method':'turn/completed','params':{'turn':{'id':'turn-id'
     let events = collect(driver.run_turn(req).await.unwrap(), None).await;
     success(&events, Some("thread-id"));
 }
+
+/// thread は `turn/start` の応答の時点ではまだ保存されていない。
+#[tokio::test]
+async fn the_thread_is_reported_only_after_the_prompt_is_recorded() {
+    for (item, reported) in [
+        (("item/started", "userMessage"), None),
+        (("item/completed", "userMessage"), Some("t")),
+        (("item/started", "reasoning"), Some("t")),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let (method, kind) = item;
+        let binary = script(
+            dir.path(),
+            &format!(
+                "v=read();reply(v,{{}})\nread()\nv=read();reply(v,{{'thread':{{'id':'t'}}}})\nv=read();reply(v,{{'turn':{{'id':'u'}}}})\nemit({{'jsonrpc':'2.0','method':'{method}','params':{{'item':{{'type':'{kind}','id':'i'}}}}}})\n"
+            ),
+        );
+        let driver = CodexDriver {
+            binary,
+            auth: AuthConfig::Subscription {
+                config_dir: None,
+                home: None,
+            },
+        };
+        let mut req = request();
+        let (sink, session) = tokio::sync::watch::channel(None);
+        req.session_restarted.connect(std::sync::Arc::new(sink));
+        collect(driver.run_turn(req).await.unwrap(), None).await;
+        assert_eq!(session.borrow().as_deref(), reported, "{item:?}");
+    }
+}

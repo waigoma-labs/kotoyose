@@ -196,6 +196,15 @@ pub(super) enum Strategy {
     Carry,
 }
 
+/// 分岐した会話の turn が動いていた CLI のセッション。途中で止まった turn は、知らされた分だけを使う。
+fn continued_session(row: &InteractionRecord) -> Option<&str> {
+    if row.status == "completed" {
+        row.runtime()
+    } else {
+        row.metadata[kotoyose_storage::meta::RESUME_SESSION].as_str()
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Prepared {
     pub block: Option<String>,
@@ -255,12 +264,11 @@ pub(super) async fn prepare(
                     .rev()
                     .filter(|row| {
                         row.model == name
-                            && row.status == "completed"
                             && row.metadata["rewind_target"]["cwd"].as_str() == cwd
                             && row.metadata["rewind_target"]["driver"] == serde_json::json!(driver)
                             && row.metadata["rewind_target"]["model"] == alias.model
                     })
-                    .find_map(InteractionRecord::runtime)
+                    .find_map(continued_session)
             {
                 return Ok(Prepared {
                     input: Input::Resume(session_id.into()),

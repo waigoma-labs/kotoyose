@@ -94,6 +94,27 @@ systemd の `Restart=on-failure` (`kotoyose.service.example` の設定) があ�
 そのディレクトリに、更新の作業用に `.kotoyose-update` フォルダーを作り、元の実行ファイルは `kotoyose-server.previous` として残します。
 元に戻すには、`kotoyose-server.previous` を `kotoyose-server` へ戻して再起動します。
 
+### 画面から再起動する
+
+Settings › Updates の `Restart without updating` で、版を入れ替えずに Host を起動し直せます。ディスク上の実行ファイルが使われるので、自分でビルドして置き換えた版への切り替えにも使えます。
+
+- `Restart when idle`: 動いている turn とコマンドが終わるのを待ちます。`Cancel` で取り消せます。
+- `Interrupt and restart`: 待たずに、動いている turn を止めて再起動します。
+- 見張り役がない Host では、終了したまま戻らないのでボタンを押せません。
+
+### 再起動で止まった会話の自動再開
+
+再起動で止まった会話は、Host の起動後に、同じ CLI のセッションから自動で続きます。履歴には `Resumed after a Host restart` と出ます。Settings › General の `Resume interrupted chats after a restart` で切り替えます (既定は on)。
+
+- 対象は、Chat で始めた会話の最後の turn です。委譲した子、サイドチャット、API キーでの利用は再開しません。子が止まったことは親の会話に伝わります。
+- `Stop` で止めた turn は再開しません。
+- 止まってから 1 時間以内で、続けて 2 回までです。それを超えると失敗のまま残ります。
+- 途中だったコマンドや編集は切れているので、再開した agent に、状態を確かめてから続けるよう伝えます。答えていなかった承認と質問は、許可されなかったものとして扱います。
+- 再開の前に自分でメッセージを送ると、そちらを優先し、自動の再開はやめます。
+- 再起動で保留になった送信待ちは、再開した turn が正常に終わると流れます。
+- 再開できないのは、CLI の出力が始まる前に止まった turn、OpenAI 互換の API で直接動く会話、会話を PostgreSQL に保存していない Host です。
+- Child の会話では、最初の turn の再開に Child アプリの更新が必要です。
+
 ### Host を別のマシンへ移す
 
 DB だけでは足りません。次の 4 つを、Host を止めた状態で移します。マシンごとの UUID などには結び付いていないので、同じユーザー名とパスに置くと、設定を直さずに済みます。

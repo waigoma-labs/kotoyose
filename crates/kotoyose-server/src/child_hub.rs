@@ -33,6 +33,7 @@ struct TurnMailbox {
     tx: mpsc::Sender<TurnEvent>,
     has_text: bool,
     reference: kotoyose_runtime::TurnReference,
+    session: kotoyose_runtime::SessionReport,
 }
 /// hello で通知された Child の実行環境。未通知の配列は空にする。
 #[derive(Debug, Clone, Default, serde::Deserialize)]
@@ -698,6 +699,7 @@ impl ChildHub {
             approvals,
             approval,
             Default::default(),
+            Default::default(),
             None,
         )
         .await
@@ -710,6 +712,7 @@ impl ChildHub {
         approvals: Option<Arc<TurnApprovals>>,
         approval: TurnApproval,
         reference: kotoyose_runtime::TurnReference,
+        session: kotoyose_runtime::SessionReport,
         // 添付の id を確かめた相手。別の機械に替わっていれば送らない。
         identity: Option<&str>,
     ) -> Result<TurnStream, RuntimeError> {
@@ -724,6 +727,7 @@ impl ChildHub {
                 tx,
                 has_text: false,
                 reference,
+                session,
             },
         );
         let guard = TurnGuard {
@@ -1066,6 +1070,12 @@ impl ChildHub {
                 && let Some(reference) = frame.payload["runtime_turn_ref"].as_str()
             {
                 let _ = mailbox.reference.set(reference.to_owned());
+            }
+            if frame.kind == kotoyose_protocol::TURN_SESSION {
+                if let Some(id) = frame.payload["runtime_session_id"].as_str() {
+                    mailbox.session.announce(id);
+                }
+                return Ok(());
             }
             (mailbox.tx.clone(), had_text)
         };

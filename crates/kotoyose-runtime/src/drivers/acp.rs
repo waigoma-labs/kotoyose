@@ -313,13 +313,13 @@ impl AgentDriver for AcpDriver {
                         json!({"sessionId":session,"prompt":blocks}),
                     )
                     .await?;
-                if loads_sessions {
-                    req.session_restarted.announce(&session);
-                }
                 let mut context_usage = ContextUsage::default();
                 let mut refused = Vec::new();
                 loop {
                     let v = process.read_rpc().await?;
+                    if loads_sessions && v["method"] == "session/update" {
+                        req.session_restarted.announce(&session);
+                    }
                     if v["id"] == prompt_id && v.get("method").is_none() {
                         // 応答 (エラー応答も) を受けた時点で prompt は終わっている。
                         answered = true;
