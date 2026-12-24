@@ -2,16 +2,19 @@ import { icon } from "../../components/icons.js";
 import { el } from "../../core/dom.js";
 import { openingFocus } from "../../core/touch.js";
 import { createBackgroundBlocker } from "./background-blocker.js";
+import { createDrawerMotion } from "./drawer-motion.js";
 
 export function createSidebarDrawer() {
   let sidebar;
   let search;
   let open = false;
   let blocker = null;
+  let motion = null;
   const viewport = globalThis.window;
 
   function onViewportChange() {
     if (open && viewport.getComputedStyle(toggle).display === "none") setOpen(false, false);
+    motion.sync();
   }
 
   const toggle = el("button", {
@@ -28,6 +31,10 @@ export function createSidebarDrawer() {
   });
 
   function setOpen(next, restoreFocus = true) {
+    motion.slide(next, () => apply(next, restoreFocus));
+  }
+
+  function apply(next, restoreFocus) {
     open = next;
     if (open) sidebar.setAttribute("data-drawer-open", "");
     else sidebar.removeAttribute("data-drawer-open");
@@ -56,12 +63,14 @@ export function createSidebarDrawer() {
     sidebar = node;
     search = input;
     blocker = createBackgroundBlocker(node, backdrop);
+    motion = createDrawerMotion(node, backdrop, -1);
     document.addEventListener("keydown", escape);
     viewport?.addEventListener?.("resize", onViewportChange);
   }
 
   function cleanup() {
     blocker?.restore();
+    motion?.dispose();
     viewport?.removeEventListener?.("resize", onViewportChange);
     document.removeEventListener("keydown", escape);
   }
@@ -70,5 +79,8 @@ export function createSidebarDrawer() {
     if (!open) setOpen(true);
   };
 
-  return { toggle, closeButton, backdrop, open: openDrawer, isOpen: () => open, close, bind, cleanup };
+  return {
+    toggle, closeButton, backdrop, open: openDrawer, isOpen: () => open, close, bind, cleanup,
+    drag: () => motion.drag(open), resume: () => motion.resume(),
+  };
 }

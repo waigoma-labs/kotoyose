@@ -1872,14 +1872,21 @@ details.chat-tool-row > .chat-tool-summary:hover {
 
 @media (max-width: 640px) {
   .chat-drawer-toggle { display: inline-flex; }
-  .chat-drawer-backdrop:not([hidden]) {
+  .chat-drawer-backdrop:not([hidden]),
+  .chat-drawer-backdrop[data-drawer-motion] {
     display: block;
     position: fixed;
     inset: 0;
     z-index: 49; /* above the sticky site header (base.css, z-index 40) */
     background: rgb(0 0 0 / 45%);
   }
-  .chat-sidebar { display: none; }
+  /* A closed drawer's backdrop, still fading or under a finger: it must not take the next tap. `!important` is what it
+     takes to beat `[hidden]` in base.css. */
+  .chat-drawer-backdrop[hidden][data-drawer-motion] { display: block !important; opacity: 0; pointer-events: none; }
+  /* A transform only while closed or moving: at rest it would become the box that `position: fixed` inside measures by. */
+  .chat-sidebar { display: none; transform: translateX(-100%); }
+  /* The box, open or moving (drawer-motion.js sets the second one, the closing half included). */
+  .chat-sidebar[data-drawer-motion],
   .chat-sidebar[data-drawer-open] {
     display: flex;
     position: fixed;
@@ -1891,6 +1898,19 @@ details.chat-tool-row > .chat-tool-summary:hover {
     background: var(--card);
     box-shadow: 0 8px 32px rgb(0 0 0 / 30%);
   }
+  .chat-sidebar[data-drawer-open] { transform: none; }
+  .chat-sidebar[data-drawer-motion="drag"] { will-change: transform; }
+}
+
+/* The drawers slide and the backdrop fades; the durations are DRAWER_MS in drawer-motion.js. */
+@media (max-width: 640px) and (prefers-reduced-motion: no-preference) {
+  .chat-sidebar[data-drawer-motion="slide"] { transition: transform 200ms cubic-bezier(0.22, 1, 0.36, 1); }
+  .chat-sidebar[data-drawer-motion="slide"][data-drawer-open] { transition-duration: 250ms; }
+  .chat-drawer-backdrop[data-drawer-motion="slide"] { transition: opacity 200ms cubic-bezier(0.22, 1, 0.36, 1); }
+  .chat-drawer-backdrop[data-drawer-motion="slide"]:not([hidden]) { transition-duration: 250ms; }
+  /* Every `--chat-popup-sheet` popup comes up from the bottom edge; it closes at once. */
+  .chat-selection-popup { animation: chat-sheet-in 200ms cubic-bezier(0.22, 1, 0.36, 1); }
+  @keyframes chat-sheet-in { from { transform: translateY(100%); } }
 }
 
 .chat-delegate-item {

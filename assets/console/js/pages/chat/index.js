@@ -260,8 +260,9 @@ export async function renderChat(main, { config, rest, query = null }) {
       if (focus === focusOn) return;
       sidebar.closeDrawer();
       toggleFocus();
-      // On a phone the switch is inside the closed drawer: its toggle takes the focus instead.
-      if (viewSwitch.node.offsetParent === null && sidebar.drawerToggle.offsetParent !== null) sidebar.drawerToggle.focus();
+      // On a phone the switch is inside the closed (or still closing) drawer: its toggle takes the focus instead.
+      const unreachable = viewSwitch.node.offsetParent === null || Boolean(viewSwitch.node.closest?.("[inert]"));
+      if (unreachable && sidebar.drawerToggle.offsetParent !== null) sidebar.drawerToggle.focus();
       else viewSwitch.focusCurrent();
     },
   });
@@ -382,6 +383,7 @@ export async function renderChat(main, { config, rest, query = null }) {
   tabs.restore(chat.conversationKey);
   placeTabs();
   sidePane.bindLayout(layout, stage);
+  sidebar.resumeDrawer();
   // Where the chat list and the side pane lie over the chat (chat.css), a swipe on a touch device moves them.
   const stopSwipe = mountSwipe(layout, {
     enabled: () => isTouchInput() && Boolean(globalThis.matchMedia?.("(max-width: 640px)")?.matches),
@@ -392,6 +394,7 @@ export async function renderChat(main, { config, rest, query = null }) {
       "open-pane": () => sidePane.show(null, { opener: sidePane.toggle }),
       "close-pane": () => sidePane.close({ restoreFocus: true }),
     },
+    drag: (action) => (action.endsWith("-list") ? sidebar.dragDrawer() : sidePane.drag()),
   });
   if (chat.restoreConversationDraft?.()) {
     chat.fitTextarea();

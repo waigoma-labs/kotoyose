@@ -347,5 +347,6 @@
 
   [data-chat-focus] .chat-layout,
   [data-chat-focus] .chat-layout[data-side-open] { grid-template-columns: minmax(0, 1fr); }
-  [data-chat-focus] .chat-side-pane[data-drawer-open] { border: 0; max-height: none; }
+  /* Also while it slides shut, when `data-drawer-open` is gone already. */
+  [data-chat-focus] .chat-side-pane { border: 0; max-height: none; }
 }
