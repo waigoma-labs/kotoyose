@@ -563,7 +563,10 @@ async fn a_parent_without_a_fork_point_is_carried_as_text() {
 async fn a_running_turn_is_shown_as_reference_without_tool_payloads() {
     let world = world();
     let held = world
-        .hold("work", "hold: use sk-ant-REDACTMEREDACTME12345 to check")
+        .hold(
+            "work",
+            concat!("hold: use sk-", "ant-REDACTMEREDACTME12345 to check"),
+        )
         .await;
     // 最初の turn が実行中でも使える。完了した turn が無いので分岐はしない。
     let (side_key, _) = world.question("work", "what are you doing?", "q1").await;
