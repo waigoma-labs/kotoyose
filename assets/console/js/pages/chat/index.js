@@ -15,6 +15,8 @@ import { mountChangesPanel } from "./changes-panel.js";
 import { mountContextPanel } from "./context-panel.js";
 import { noteHasFiles } from "./file-attachments.js";
 import { mountFilePanel } from "./file-panel.js";
+import { mountMemoPanel, mountMemoToggle } from "./memo-panel.js";
+import { createMemoSync } from "./memo-sync.js";
 import { applyStoredFocusMode, setFocusMode, trackScrollbarWidth } from "./focus-mode.js";
 import { newestInteractionId, parseRoute, preferredModel } from "./helpers.js";
 import { mountSidePane } from "./side-pane.js";
@@ -116,9 +118,30 @@ export async function renderChat(main, { config, rest, query = null }) {
     },
   });
 
+  let memoShown = false;
+  const memoToggle = mountMemoToggle({ onToggle: (opener) => sidePane.togglePanel("memo", opener) });
+  const memoPanel = mountMemoPanel({
+    onAdd: (item) => memoSync.add(item),
+    onUpdate: (id, change) => memoSync.update(id, change),
+    onRemove: (id) => memoSync.remove(id),
+    onClearDone: () => memoSync.clearDone(),
+  });
+  const memoSync = createMemoSync({
+    getKey: () => chat.conversationKey,
+    getUnsavedKey: () => chat.unsavedKey,
+    isAlive: chat.isAlive,
+    onState: (state) => {
+      memoPanel.update(state);
+      memoToggle.update(state.open);
+      sidePane?.refresh();
+    },
+  });
+
   let tabs;
   chat.refreshInsights = () => {
     if (!chat.isAlive() && main.children.length === 0) return;
+    // Every change of conversation ends up here; the memo follows it.
+    memoSync.sync();
     const metrics = chat.sessionEvents.getMetrics(chat.conversationKey);
     statusBar.update(metrics);
     chat.updateContextMeter?.(metrics.context);
@@ -244,13 +267,14 @@ export async function renderChat(main, { config, rest, query = null }) {
   chat.openContext = () => tabs.select("context");
 
   const headerMain = el("div", { class: "chat-header-main" }, chat.titleWrap, chat.headerModel);
-  const headerRight = el("div", { class: "chat-header-right" }, chat.execLink, agentsToggle.node);
+  const headerRight = el("div", { class: "chat-header-right" }, chat.execLink, agentsToggle.node, memoToggle.node);
   sidePane = mountSidePane({
     panels: [
       { id: "changes", label: "Changes", icon: "diff", node: changesPanel.node, summary: () => changesPanel.summary(), touchOnScroll: true },
       { id: "agents", label: "Background tasks", icon: "agents", summary: () => agentsPanel.summary(),
         node: tasksPanelNode({ agents: agentsPanel.node, commands: commandsPanel.node }) },
       { id: "file", label: "File", icon: "file", node: filePanel.node, summary: () => filePanel.summary() },
+      { id: "memo", label: "Memo", icon: "list", node: memoPanel.node, summary: () => memoPanel.summary() },
     ],
     getKey: () => chat.conversationKey,
     // One drawer at a time on a phone: the chat list makes way for the pane.
@@ -263,6 +287,10 @@ export async function renderChat(main, { config, rest, query = null }) {
       const shown = open && panel === "agents";
       if (shown && !tasksShown) agentsSync?.refreshNow();
       tasksShown = shown;
+      const memo = open && panel === "memo";
+      memoToggle.setShowing(memo);
+      if (memo && !memoShown) void memoSync.refresh();
+      memoShown = memo;
       if (open) chat.ensureInsightEvents?.();
       chat.refreshInsights?.();
     },
@@ -436,6 +464,8 @@ export async function renderChat(main, { config, rest, query = null }) {
       await chat.syncHandoffBanner();
       chat.renderSessionList();
       chat.syncSendButton();
+      // A turn this page did not stream has ended (the open itself is read by the change of conversation).
+      if (!initial) void memoSync.refresh();
       return true;
     } catch (err) {
       if (initial) {
@@ -556,6 +586,7 @@ export async function renderChat(main, { config, rest, query = null }) {
     unsubscribeSessionEvents();
     unsubscribeCompletedTurns();
     agentsSync.cleanup();
+    memoSync.cleanup();
     sidePane.cleanup();
     sidebar.cleanup();
     chat.saveDraft?.();

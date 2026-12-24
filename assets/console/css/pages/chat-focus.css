@@ -129,7 +129,7 @@
 [data-chat-focus] .chat-header::after { content: ""; order: 5; flex: 1 1 0; min-width: 0; }
 [data-chat-focus] .chat-header-menu { flex: none; }
 [data-chat-focus] .chat-focus-new { order: 6; }
-[data-chat-focus] .chat-exec-link { order: 6; }
+[data-chat-focus] :is(.chat-exec-link, .chat-memo-toggle) { order: 6; }
 [data-chat-focus] .chat-title { font-size: 14px; font-weight: 500; color: var(--fx-2); max-width: none; line-height: 22px; }
 [data-chat-focus] .chat-title-wrap { flex: 0 1 auto; min-width: 0; }
 [data-chat-focus] .chat-stage[data-new] .chat-header .chat-title-wrap {

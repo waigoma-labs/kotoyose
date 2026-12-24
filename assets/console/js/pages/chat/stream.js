@@ -113,6 +113,7 @@ async function runForkTurn(chat, rawText) {
     }
 
     const key = newConversationKey();
+    chat.unsavedKey = key;
     const content = composeOutgoingContent(rawText, attachments);
     const title = derivePromptTitle(rawText) || key;
     chat.attachments = chat.attachments.filter((item) => !attachments.includes(item));
@@ -515,6 +516,7 @@ export function mountStream(chat) {
     chat.lastRunTarget = runTarget(chat.selection);
     if (!chat.conversationKey) {
       chat.conversationKey = newConversationKey();
+      chat.unsavedKey = chat.conversationKey;
       chat.saveFolderFlags();
       chat.resetSettingsBaseline();
       savePreferredModel(chat.lastRunTarget.name);

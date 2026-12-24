@@ -296,6 +296,54 @@
 .chat-side-pane .chat-approval { border: 0; border-radius: 8px; }
 .chat-side-pane .chat-agents-empty { margin: 8px 6px 0; text-align: left; }
 
+/* Memo: the add row, then the open items by kind and the done ones folded away. */
+.chat-memo-body { display: flex; flex: 1; flex-direction: column; gap: 10px; min-height: 0; overflow: auto; padding: 12px 8px; }
+.chat-memo-add, .chat-memo-editor-actions { display: flex; flex: none; align-items: center; gap: 6px; }
+.chat-memo-add { padding: 0 6px; }
+.chat-memo-add .chat-memo-kind, .chat-memo-editor-actions .chat-memo-kind { flex: none; width: auto; padding: 0 6px; }
+.chat-memo-add .chat-memo-input { flex: 1; }
+.chat-memo-body > div > .chat-memo-error { padding: 0 6px; }
+.chat-memo-list { display: flex; flex-direction: column; gap: 18px; }
+.chat-memo-list > .hint, .chat-memo-list > .empty-line, .chat-memo-list > .chat-memo-error { padding: 0 6px; }
+.chat-memo-items { margin: 0; padding: 0; list-style: none; }
+.chat-memo-item { display: flex; align-items: flex-start; gap: 2px; padding: 2px 0; border-bottom: 1px solid var(--hairline-soft); }
+.chat-memo-item:last-child { border-bottom: 0; }
+.chat-memo-tick { display: flex; flex: none; align-items: center; justify-content: center; width: 30px; height: 32px; cursor: pointer; }
+.chat-memo-check { width: 16px; height: 16px; margin: 0; accent-color: var(--accent); cursor: pointer; }
+.chat-memo-main { flex: 1; min-width: 0; }
+.chat-memo-text {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 32px;
+  padding: 6px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--fx-1);
+  font: inherit;
+  font-size: 13px;
+  line-height: 20px;
+  text-align: left;
+  overflow-wrap: anywhere;
+  cursor: text;
+}
+.chat-memo-text:hover { background: var(--fx-hover); }
+.chat-memo-text:focus-visible, .chat-memo-done-summary:focus-visible { outline: 1px solid var(--fx-ring); outline-offset: 0; }
+.chat-memo-item[data-status="done"] .chat-memo-text { color: var(--fx-3); text-decoration: line-through; }
+.chat-memo-author { display: block; padding: 0 6px 4px; color: var(--fx-3); font-size: 11px; }
+.chat-memo-main > :is(.hint, .chat-memo-error) { padding: 0 6px 4px; }
+.chat-memo-editor { display: flex; flex-direction: column; gap: 6px; padding: 0 0 6px; }
+.chat-memo-done-summary { padding: 6px; border-radius: 8px; color: var(--text-3); font-size: 12px; font-weight: 600; cursor: pointer; }
+.chat-memo-clear { margin: 8px 6px 0; }
+
+/* The header's count of open items; not shown while nothing is open. */
+.chat-memo-toggle { gap: 6px; }
+/* The icon stands in for the word on a phone, where the header has no room to spare. */
+.chat-memo-toggle svg { display: none; }
+.chat-memo-toggle[hidden] { display: none; }
+.chat-memo-toggle[aria-expanded="true"] { border-color: var(--accent); color: var(--text); }
+
 @media (max-width: 900px) {
   .chat-side-pane { max-height: 300px; }
   .chat-side-handle { display: none; }
@@ -322,6 +370,15 @@
   .chat-side-menu-item { min-height: 44px; }
   .chat-side-row, .chat-change-row { min-height: 44px; height: auto; }
   .chat-side-row { height: 44px; }
+  .chat-memo-add .input, .chat-memo-editor .input { height: 44px; }
+  .chat-memo-tick { width: 44px; height: 44px; }
+  .chat-memo-check { width: 20px; height: 20px; }
+  .chat-memo-text, .chat-memo-done-summary { min-height: 44px; }
+  .chat-memo-text { padding-block: 12px; }
+  .chat-memo-done-summary { box-sizing: border-box; line-height: 32px; }
+  .chat-header .chat-memo-toggle { min-width: 44px; justify-content: center; gap: 2px; padding: 0 4px; }
+  .chat-memo-toggle svg { display: block; flex: none; width: 17px; height: 17px; }
+  .chat-memo-toggle-label { display: none; }
   /* Stop, Allow, Reject: every button in the pane is a full tap target. */
   .chat-side-pane :is(.btn, a.btn) { min-width: 44px; min-height: 44px; height: auto; display: inline-flex; align-items: center; justify-content: center; }
   /* A child's name is a tap target too: the padding grows the area without moving the row. */
