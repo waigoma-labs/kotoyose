@@ -1930,6 +1930,23 @@ details.chat-tool-row > .chat-tool-summary:hover {
 .chat-model-list > .chat-menu-group + .chat-menu-group { margin-top: 4px; padding-top: 2px; border-top: 1px solid var(--hairline-soft); }
 .chat-chip-note { flex: none; color: var(--text-3); }
 
+/* A form's model select (model-select.js): a field like the inputs around it that opens the composer's model list. */
+.model-select { min-width: 0; }
+.model-select-trigger { display: flex; align-items: center; gap: 8px; text-align: start; cursor: pointer; }
+.model-select-trigger:disabled { cursor: default; opacity: .55; }
+.model-select-name,
+.model-select-provider { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.model-select-name { flex: 0 1 auto; min-width: 0; }
+.model-select-provider { flex: 0 1000 auto; min-width: 0; color: var(--text-3); font-size: 12px; }
+.model-select-note { flex: none; color: var(--warning); font-size: 12px; }
+.model-select-trigger .icon { flex: none; margin-inline-start: auto; opacity: .75; }
+.model-select-scrim { display: none; }
+/* Beside its field the popup takes the field's width; as a phone's sheet it takes the window's. */
+@media (min-width: 641px) { .model-select-popup { max-width: calc(100vw - 16px); } }
+@media (max-width: 640px) {
+  .model-select-scrim { display: block; position: fixed; inset: 0; z-index: 19; }
+}
+
 /* The range text rides on the Show more row's title; the status element stays in the DOM but is never shown. */
 .chat-history-range { display: none; }
 /* Chat settings and New project: label + help on the left, the control on the right */

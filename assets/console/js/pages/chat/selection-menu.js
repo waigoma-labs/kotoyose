@@ -57,3 +57,25 @@ export function menuGroup(title, rows, { sub = false, radio = false } = {}) {
 }
 
 export const emptyLine = (text) => el("p", { class: "chat-menu-empty" }, text);
+
+/** Whether `node` or an ancestor below `pane` is hidden. */
+function hiddenIn(node, pane) {
+  for (let at = node; at && at !== pane; at = at.parentElement) if (at.hidden) return true;
+  return false;
+}
+
+/** The rows, toggles and links of a popup that ↑/↓ can reach, in order. */
+export const menuItems = (pane) => [...pane.querySelectorAll("button"), ...pane.querySelectorAll("a")]
+  .filter((node) => node.getAttribute("data-menu-item") != null && !node.disabled && !hiddenIn(node, pane));
+
+/** Moves the focus to the next or previous item of `pane` on ↓ / ↑, wrapping around; other keys are left alone. */
+export function moveByArrow(event, pane) {
+  if (!["ArrowDown", "ArrowUp"].includes(event.key)) return;
+  const items = menuItems(pane);
+  if (!items.length) return;
+  event.preventDefault();
+  const current = items.indexOf(document.activeElement);
+  const forward = event.key === "ArrowDown";
+  const index = current < 0 ? (forward ? 0 : items.length - 1) : current + (forward ? 1 : -1);
+  items[(index + items.length) % items.length].focus();
+}

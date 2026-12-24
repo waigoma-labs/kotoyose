@@ -2,7 +2,8 @@
 import { folderPicker } from "./folder-picker.js";
 import { hasWorktrees, repositoryKey, worktreePicker } from "./worktree-picker.js";
 import { modelConnectionMemory, modelEffortMemory, modelGroupMemory } from "./selection/model-efforts.js";
-import { emptyLine, menuGroup, menuRow, searchField } from "./selection-menu.js";
+import { menuGroup, menuRow, moveByArrow, menuItems, searchField } from "./selection-menu.js";
+import { modelList } from "./model-list.js";
 import { api } from "../../core/api.js";
 import { catalogRefs } from "../../core/model-catalog.js";
 import { icon } from "../../components/icons.js";
@@ -11,7 +12,7 @@ import { openingFocus } from "../../core/touch.js";
 import { effortLabel } from "../../components/model-label.js";
 import {
   AUTO_HINT, AUTO_PRESET, AUTO_UNSUPPORTED, autoSupported, chooseTrainingWorkspace, workspaceOf, clearAlias, allowedPresets, approvalShortLabel, chipLabels, chooseAlias, chooseApproval, chooseModel, chooseModelConnection, chooseModelEffort,
-  chooseToolset, COMBOS_GROUP, connectionsAt, effectiveConnection, effortStepsFor, modelGroups, providerLabel, savedGroups,
+  chooseToolset, connectionsAt, effectiveConnection, effortStepsFor, modelGroups, savedGroups,
 } from "./selection/selection-model.js";
 
 const HOVER_INTENT_MS = 120;
@@ -60,7 +61,6 @@ function modelPicker(chat, ui) {
     connection: ref === selection.model ? selection.connection : chat.modelConnections.get(ref),
   }, catalog)?.name ?? null;
   const search = searchField("Search models");
-  const list = el("div", { class: "chat-menu-list chat-model-list", role: "radiogroup", "aria-label": "Models" });
   // Picking a model (or a model's effort) here is what counts as using that effort.
   const pick = (choose) => ui.apply((sel, all) => {
     const next = choose(sel, all);
@@ -95,81 +95,9 @@ function modelPicker(chat, ui) {
     return row.node;
   }
 
-  // Per provider, what the person chose by hand while this menu is open (it is gone when the menu closes).
-  const olderChoice = new Map();
-  const olderOpen = (provider, older, query) => query !== ""
-    || (olderChoice.get(provider) ?? older.some(({ name }) => selection.mode !== "alias" && selection.model === name));
-  function olderToggle(provider, open) {
-    return el("button", {
-      type: "button", class: "chat-menu-older", "data-menu-item": "", "data-older": provider,
-      "aria-expanded": String(open),
-      onclick: () => {
-        const query = search.input.value.trim().toLowerCase();
-        // 検索中は一致が見えるよう常に開いている。そのときの操作は選択として覚えない。
-        if (query === "") olderChoice.set(provider, !olderOpen(provider, olderRows(provider), query));
-        render();
-        // The rows are rebuilt: keep the keyboard on the toggle that was used.
-        Array.from(list.querySelectorAll("button")).find((node) => node.getAttribute("data-older") === provider)?.focus();
-      },
-    }, el("span", { class: "chat-menu-older-label" }, "Older"), icon("chevron-right", { size: 12 }));
-  }
-  // The older models of a provider that match nothing in particular: only their selection matters for the default.
-  const olderRows = (provider) => (modelGroups(catalog, selection.place).find((group) => group.provider === provider)?.models ?? [])
-    .filter((item) => item.older);
-
   const isCurrent = ({ name }) => selection.mode !== "alias" && selection.model === name;
-  /**
-   * One foldable group: a toggle with the number of rows, and the rows one step in while it is open. A search opens
-   * every group with a match; otherwise the person's last choice counts, then `openByDefault`. A closed group that
-   * holds the current choice names it, so the choice is never out of sight.
-   */
-  function foldingGroup({ id, title, count, rows, openByDefault, current }, query) {
-    if (!count) return null;
-    const saved = chat.modelGroups.get(id);
-    const open = query !== "" || (saved ? saved === "open" : openByDefault);
-    const toggle = el("button", {
-      type: "button", class: "chat-selection-group chat-menu-fold", "data-menu-item": "", "data-group": id,
-      "aria-expanded": String(open),
-      onclick: () => {
-        // As with Older: a search keeps every group open, and a click during it is not remembered.
-        if (search.input.value.trim() === "") chat.modelGroups.remember(id, open ? "closed" : "open");
-        render();
-        Array.from(list.querySelectorAll("button")).find((node) => node.getAttribute("data-group") === id)?.focus();
-      },
-    }, icon("chevron-right", { size: 12 }), el("span", { class: "chat-menu-fold-label" }, title),
-    !open && current ? el("span", { class: "chat-menu-fold-current" }, current) : null,
-    el("span", { class: "chat-menu-fold-count" }, String(count)));
-    return el("div", { class: "chat-menu-group" }, toggle,
-      open ? el("div", { class: "chat-menu-items" }, rows().filter(Boolean)) : null);
-  }
-
-  function render() {
-    const query = search.input.value.trim().toLowerCase();
-    const matches = (...values) => values.some((value) => value?.toLowerCase().includes(query));
-    const providers = modelGroups(catalog, selection.place);
-    const models = providers.map(({ provider, models: items }) => {
-      const shown = items.filter(({ name, label }) => matches(name, label, provider));
-      const latest = shown.filter((item) => !item.older);
-      const older = shown.filter((item) => item.older);
-      // Older models of a family sit behind a small toggle under the current ones (closed unless a search, or the
-      // chosen model, needs them). A family with only older models shows them plainly.
-      const rows = () => {
-        if (!latest.length) return older.map(modelRow);
-        const open = olderOpen(provider, older, query);
-        return [
-          ...latest.map(modelRow),
-          older.length ? olderToggle(provider, open) : null,
-          // Indented under the toggle so they read as part of this provider, not a group of their own.
-          open && older.length ? el("div", { class: "chat-menu-older-rows" }, older.map(modelRow)) : null,
-        ];
-      };
-      const current = items.find(isCurrent)?.label;
-      return foldingGroup({
-        id: provider, title: providerLabel(provider), count: shown.length, rows, current,
-        // Combos, like Saved, are the person's own short list: only the providers' catalogs start closed.
-        openByDefault: Boolean(current) || providers.length === 1 || provider === COMBOS_GROUP,
-      }, query);
-    });
+  /** The saved aliases, folded like a provider and grouped by their tags. */
+  function savedGroup(matches, group) {
     const tagged = savedGroups(catalog, tags);
     const aliasRows = (items, tag) => items.filter(({ name }) => matches(name, tag)).map(({ name }) => menuRow({
       label: name, checked: selection.mode === "alias" && selection.alias === name,
@@ -178,25 +106,17 @@ function modelPicker(chat, ui) {
     // Sub headings only say something when there is more than one tag.
     const saved = tagged.length === 1 ? aliasRows(tagged[0].items, tagged[0].tag)
       : tagged.map(({ tag, items }) => menuGroup(tag, aliasRows(items, tag), { sub: true }));
-    const savedGroup = foldingGroup({
+    return [group({
       id: SAVED_GROUP, title: "Saved", rows: () => saved, openByDefault: true,
       count: tagged.reduce((sum, { tag, items }) => sum + items.filter(({ name }) => matches(name, tag)).length, 0),
       current: selection.mode === "alias" ? selection.alias : null,
-    }, query);
-    const groups = [...models, savedGroup].filter(Boolean);
-    list.replaceChildren(...(groups.length ? groups : [emptyLine("No matches")]));
+    })];
   }
-  search.input.addEventListener("input", render);
-  render();
+  const { list, reveal } = modelList({
+    search: search.input, groups: () => modelGroups(catalog, selection.place), row: modelRow, isCurrent,
+    memory: chat.modelGroups, trailing: savedGroup,
+  });
   const flatAlias = selection.mode === "alias" && catalog.aliases?.some(({ name, form }) => name === selection.alias && form === "flat");
-  /** Brings the chosen model (or alias) to the middle of the list, so it is in sight without scrolling. */
-  const reveal = () => {
-    const row = Array.from(list.querySelectorAll("button")).find((node) => node.getAttribute("aria-checked") === "true");
-    if (!row?.getBoundingClientRect || !list.getBoundingClientRect) return;
-    const rowBox = row.getBoundingClientRect();
-    const listBox = list.getBoundingClientRect();
-    list.scrollTop += rowBox.top - listBox.top - (list.clientHeight - rowBox.height) / 2;
-  };
   return { initialFocus: search.input, reveal, content: [
     search.node,
     flatAlias && el("p", { class: "chat-menu-note", title: FLAT_ALIAS_NOTE }, "Editing drops this alias's prompts and tools."),
@@ -233,15 +153,6 @@ const PICKERS = {
     }));
   },
 };
-
-/** Whether `node` or an ancestor below `pane` is hidden. */
-function hiddenIn(node, pane) {
-  for (let at = node; at && at !== pane; at = at.parentElement) if (at.hidden) return true;
-  return false;
-}
-
-const menuItems = (pane) => [...pane.querySelectorAll("button"), ...pane.querySelectorAll("a")]
-  .filter((node) => node.getAttribute("data-menu-item") != null && !node.disabled && !hiddenIn(node, pane));
 
 /** Leading icon of each chip; the model chip has none. */
 const CHIP_ICONS = { folder: "folder", worktree: "branch", toolset: "wrench", approval: "shield" };
@@ -527,14 +438,7 @@ export function mountSelectionRow(chat, onChange, { attach, send, meter, onPopup
         closeSide(true);
         return;
       }
-      if (!["ArrowDown", "ArrowUp"].includes(event.key)) return;
-      const items = menuItems(inSide ? side.node : main);
-      if (!items.length) return;
-      event.preventDefault();
-      const current = items.indexOf(document.activeElement);
-      const forward = event.key === "ArrowDown";
-      const index = current < 0 ? (forward ? 0 : items.length - 1) : current + (forward ? 1 : -1);
-      items[(index + items.length) % items.length].focus();
+      moveByArrow(event, inSide ? side.node : main);
     });
     return { attachSide, closeSide, syncSide };
   }
