@@ -43,6 +43,29 @@ const catalog = {
   places: [{ name: "local", on: "host", cwd: "/workspace", roots: ["/workspace"] }],
   presets: [{ id: "read-only", label: "Read only" }], default_preset: "read-only",
 };
+// --side compares the composer's model popup with the side chat's, so both get the same, longer list of models.
+const connections = {
+  "local": "subscription", "claude-key": "api_key", "openai-key": "api_key", "openai-sub": "subscription",
+};
+const shotModels = [
+  ["claude", "sonnet", "Sonnet", ["local", "claude-key"]],
+  ["claude", "opus", "Opus", ["local", "claude-key"]],
+  ["claude", "haiku", "Haiku", ["local"], { efforts: [] }],
+  ["claude", "sonnet-4-5", "Sonnet 4.5", ["local"], { older: true }],
+  ["openai", "gpt-5", "GPT-5", ["openai-sub", "openai-key"]],
+  ["openai", "gpt-5-mini", "GPT-5 mini", ["openai-key"], { disabled: true }],
+  ["openrouter", "qwen", "Qwen 3 Coder", ["openai-key"]],
+].map(([provider, id, label, names, extra = {}]) => ({
+  ref: `${provider}/${id}`, provider, label, names, efforts: extra.efforts ?? ["low", "medium", "high"],
+  older: extra.older === true, disabled: extra.disabled === true,
+}));
+if (values.side) {
+  catalog.models = shotModels.map(({ ref, provider, label, names, efforts, older }) => ({
+    model_ref: ref, label, provider, efforts, latest_in_family: !older,
+    connections: names.map((name) => ({ name, auth: connections[name], places: ["local"] })),
+    places: { local: { connection: names[0] } },
+  }));
+}
 
 const sessions = mixedSessions({ now: Date.now() });
 const manual = sessions.find(item => item.origin_owner === FIXTURE_OWNERS.console);
@@ -95,23 +118,18 @@ const served = values["mine-first"]
   : sessions;
 Object.assign(manual, { title: "読書メモを JSON で管理する", model: "daily-chat", turn_count: turns.length });
 
-// The models the side chat can be asked with; the last one is refused by the data policy.
-const sideOption = (provider, id, label, extra = {}) => ({
-  model: `${provider}/${id}`, provider, label, efforts: ["low", "medium", "high"], default_effort: "medium",
-  older: false, disabled: null, ...extra,
-});
+// The models the side chat can be asked with; the data policy refuses some of them.
+const CONSENT = "Needs your consent to share this conversation, which side chat doesn't ask for.";
+const sideCurrent = { model: "claude/sonnet", effort: "medium", connection: "local" };
 const sideModels = {
-  current: { model: "claude/sonnet", effort: "medium" },
-  main: { model: "claude/sonnet", effort: "medium" },
-  options: [
-    sideOption("claude", "sonnet", "Sonnet"), sideOption("claude", "opus", "Opus"),
-    sideOption("claude", "haiku", "Haiku", { efforts: [], default_effort: null }),
-    sideOption("claude", "sonnet-4-5", "Sonnet 4.5", { older: true }),
-    sideOption("openai", "gpt-5", "GPT-5"),
-    sideOption("openai", "gpt-5-mini", "GPT-5 mini", {
-      disabled: "Needs your consent to share this conversation, which side chat doesn't ask for.",
-    }),
-  ],
+  current: sideCurrent,
+  main: sideCurrent,
+  options: shotModels.map(({ ref, provider, label, names, efforts, older, disabled }) => ({
+    model: ref, provider, label, efforts, default_effort: efforts.length ? "medium" : null, older,
+    disabled: disabled ? CONSENT : null,
+    connections: names.map((name) => ({ name, auth: connections[name], disabled: disabled ? CONSENT : null })),
+    default_connection: names[0],
+  })),
 };
 // The side chat of the open conversation; --side swaps in one state per shot.
 const sideTurn = (id, question, response, extra = {}) => ({
@@ -467,9 +485,9 @@ try {
       const openMenu = async (page) => {
         await openSideChat(page);
         await page.getByRole("button", { name: /^Side chat model/ }).click();
-        await page.locator(".chat-selection-popup--side-model").waitFor();
+        await page.locator(".chat-sidechat .chat-selection-popup").waitFor();
         await page.waitForTimeout(300);
-        const box = await page.locator(".chat-selection-popup--side-model").boundingBox();
+        const box = await page.locator(".chat-sidechat .chat-selection-popup").boundingBox();
         if (box.x < -0.5 || box.y < -0.5 || box.x + box.width > width + 0.5 || box.y + box.height > height + 0.5) {
           console.error("WARN menu-offscreen", `${width}x${height}`, JSON.stringify(box));
         }
@@ -482,6 +500,54 @@ try {
         await page.getByRole("button", { name: "Add to message" }).first().click();
         await page.waitForTimeout(200);
       }, deviceOf(width));
+    }
+    // The composer's model popup and the side chat's, side by side: the list, a row's settings panel and a search.
+    for (const [width, height] of [[1280, 860], [360, 780]]) {
+      const surfaces = {
+        main: { hash: "#/chat", scope: ".chat-selection-row", open: (page) => page.locator('[data-selection="model"]').click() },
+        side: {
+          hash: `#/chat/${key}`, scope: ".chat-sidechat",
+          open: async (page) => {
+            await openSideChat(page);
+            await page.getByRole("button", { name: /^Side chat model/ }).click();
+          },
+        },
+      };
+      for (const [surface, { hash, scope, open }] of Object.entries(surfaces)) {
+        for (const view of ["list", "panel", "search"]) {
+          sideState = "replies";
+          await shoot(`${width}-picker-${surface}-${view}.png`, { width, height }, hash, async (page) => {
+            await open(page);
+            const popup = page.locator(`${scope} .chat-selection-popup`);
+            await popup.waitFor();
+            if (view === "panel") {
+              const more = popup.locator(".chat-menu-row", { hasText: "Sonnet" }).first().locator(".chat-menu-more");
+              if (await more.count()) await more.click();
+            }
+            const search = popup.getByRole("searchbox");
+            if (view === "search" && await search.count()) await search.fill("o");
+            await page.waitForTimeout(300);
+            // Nothing of the popup or its panel may be off screen, clipped by the pane or covered.
+            const problems = await page.evaluate((selector) => {
+              const found = [];
+              if (document.documentElement.scrollWidth > innerWidth) found.push("horizontal-scroll");
+              for (const node of document.querySelectorAll(`${selector} :is(.chat-selection-popup, .chat-selection-side)`)) {
+                const box = node.getBoundingClientRect();
+                if (box.left < -0.5 || box.top < -0.5 || box.right > innerWidth + 0.5 || box.bottom > innerHeight + 0.5) {
+                  found.push(`${node.className} offscreen`);
+                }
+                const xs = [box.left + 6, box.right - 6];
+                const ys = [box.top + 6, box.bottom - 6];
+                if (xs.some((x) => ys.some((y) => !node.closest(".chat-selection-popup").contains(document.elementFromPoint(x, y))))) {
+                  found.push(`${node.className} clipped or covered`);
+                }
+              }
+              return found;
+            }, scope);
+            for (const problem of problems) console.error("WARN", problem, `${width} ${surface} ${view}`);
+          }, deviceOf(width));
+        }
+      }
     }
   }
   // Opens the sidebar first on a phone, where the history column is a drawer.

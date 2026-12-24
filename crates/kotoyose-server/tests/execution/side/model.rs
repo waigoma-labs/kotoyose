@@ -409,7 +409,7 @@ async fn the_choice_is_shown_after_a_reload_until_a_new_side_chat() {
     let view = world.side("work").await;
     assert_eq!(
         view["model"]["current"],
-        json!({"model": "claude/model-main", "effort": "high"})
+        json!({"model": "claude/model-main", "effort": "high", "connection": "claude"})
     );
     assert_eq!(view["model"]["main"], view["model"]["current"]);
     let options = view["model"]["options"].as_array().unwrap();
@@ -448,11 +448,11 @@ async fn the_choice_is_shown_after_a_reload_until_a_new_side_chat() {
     let view = world.side("work").await;
     assert_eq!(
         view["model"]["current"],
-        json!({"model": "claude/model-other", "effort": "low"})
+        json!({"model": "claude/model-other", "effort": "low", "connection": "claude"})
     );
     assert_eq!(
         view["model"]["main"],
-        json!({"model": "claude/model-main", "effort": "high"})
+        json!({"model": "claude/model-main", "effort": "high", "connection": "claude"})
     );
 
     assert_eq!(
@@ -461,7 +461,7 @@ async fn the_choice_is_shown_after_a_reload_until_a_new_side_chat() {
     );
     assert_eq!(
         world.side("work").await["model"]["current"],
-        json!({"model": "claude/model-main", "effort": "high"})
+        json!({"model": "claude/model-main", "effort": "high", "connection": "claude"})
     );
 }
 
@@ -526,7 +526,7 @@ async fn a_request_cannot_move_the_folder_place_or_tools() {
                 "text": "q", "request_id": "q1", "cwd": "/tmp", "place": "child:box", "tools": ["Bash"],
                 "model": "claude/model-second", "reasoning_effort": "low",
                 "selection": {
-                    "model": "claude/model-other", "connection": "claude2", "cwd": "/tmp",
+                    "model": "claude/model-other", "cwd": "/tmp",
                     "place": "elsewhere", "toolset": "all", "approval": "full", "mcps": ["tracker"],
                 },
             }),
@@ -598,4 +598,237 @@ async fn a_row_from_the_previous_version_goes_on() {
     assert_eq!(switched.model, "model-other");
     assert_eq!(switched.resume_session_id.as_deref(), Some("old-session"));
     assert!(!system(&switched).contains("Earlier side questions"));
+}
+
+/// `claude/model-shared` を 2 つの claude 接続・学習されうる接続・Child の接続が提供する設定。
+fn shared_world() -> World {
+    let mut config = model_config();
+    let mut keyed = connection(Driver::Claude, DataPolicy::NoTraining);
+    keyed.auth = serde_json::from_value(json!({"kind": "api_key", "env": "SIDE_KEY"})).unwrap();
+    config.connections.insert("keyed".into(), keyed);
+    config.connections.insert(
+        "remote".into(),
+        Connection {
+            on: Placement::Child("box".into()),
+            ..connection(Driver::Claude, DataPolicy::NoTraining)
+        },
+    );
+    config.models.insert(
+        "claude/model-shared".into(),
+        ModelOverride {
+            connections: ["claude", "keyed", "learning", "remote"]
+                .map(String::from)
+                .into(),
+            efforts: vec!["low".into(), "high".into()],
+            ..ModelOverride::default()
+        },
+    );
+    config.validate().expect("fixture config");
+    let driver = Recorder::new(true);
+    let shared: Arc<dyn AgentDriver> = driver.clone();
+    let drivers: HashMap<String, Arc<dyn AgentDriver>> = [
+        "claude", "claude2", "codex", "keyed", "learning", "local", "remote",
+    ]
+    .map(|name| (name.to_owned(), shared.clone()))
+    .into();
+    let state = AppState::with_drivers(
+        config,
+        None,
+        StoragePool::memory(),
+        AdminAuthConfig::new("admin", None),
+        None,
+        drivers,
+    );
+    World {
+        app: build_router(state.clone()),
+        state,
+        driver,
+    }
+}
+
+impl World {
+    async fn connect(&self, id: &str, connection: Value) -> axum::response::Response {
+        self.ask(
+            "work",
+            json!({"text": "q", "request_id": id, "selection": {
+                "model": "claude/model-shared", "effort": "low", "connection": connection,
+            }}),
+        )
+        .await
+    }
+
+    /// 直近の質問の行に残った接続。
+    async fn ran_on(&self) -> String {
+        let key = self.side("work").await["side_conversation_key"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let rows = self.rows(&key).await;
+        rows.last().unwrap().metadata["run_connection"]["connection"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    }
+}
+
+#[tokio::test]
+async fn the_status_lists_a_models_connections_without_secrets_or_urls() {
+    let world = shared_world();
+    world.turn("main", "work", "start").await;
+    let view = world.side("work").await;
+    let option = |reference: &str| {
+        view["model"]["options"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|option| option["model"] == reference)
+            .cloned()
+            .unwrap()
+    };
+    let shared = option("claude/model-shared");
+    // Child の接続は挙げない。
+    let offered: Vec<_> = shared["connections"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|offered| {
+            (
+                offered["name"].as_str().unwrap(),
+                offered["auth"].as_str().unwrap(),
+                offered["disabled"].is_null(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        offered,
+        [
+            ("claude", "subscription", true),
+            ("keyed", "api_key", true),
+            ("learning", "subscription", false),
+        ]
+    );
+    assert_eq!(shared["default_connection"], "claude");
+    assert_eq!(shared["disabled"], Value::Null);
+    let open = option("openai/model-open");
+    assert_eq!(
+        open["connections"],
+        json!([{"name": "local", "auth": "other", "disabled": null}])
+    );
+    let text = view.to_string();
+    for hidden in ["SIDE_KEY", "localhost:9"] {
+        assert!(!text.contains(hidden), "{hidden}: {text}");
+    }
+}
+
+#[tokio::test]
+async fn a_chosen_connection_runs_the_question_and_a_change_of_it_alone_starts_a_new_session() {
+    let world = shared_world();
+    world.turn("main", "work", "investigate the failure").await;
+
+    let response = world.connect("q1", json!("keyed")).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    text_body(response).await;
+    assert_eq!(world.ran_on().await, "keyed");
+    assert_eq!(
+        world.side("work").await["model"]["current"],
+        json!({"model": "claude/model-shared", "effort": "low", "connection": "keyed"})
+    );
+    // 指定の無い次の質問も同じ接続で、同じセッションを再開する。
+    world.question("work", "and then?", "q2").await;
+    assert_eq!(world.ran_on().await, "keyed");
+    assert_eq!(
+        world.driver.last().resume_session_id.as_deref(),
+        Some("session-2")
+    );
+
+    // 接続だけを替える。再開せず、元の会話と往復を文章で渡し直す。
+    let response = world.connect("q3", json!("claude")).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    text_body(response).await;
+    assert_eq!(world.ran_on().await, "claude");
+    let moved = world.driver.last();
+    assert_eq!(moved.model, "model-shared");
+    assert_eq!(
+        (moved.fork_from.as_ref(), moved.resume_session_id.as_deref()),
+        (None, None)
+    );
+    for once in ["User: investigate the failure", "User: and then?"] {
+        assert_eq!(count(&system(&moved), once), 1, "{once}");
+    }
+
+    // 指定しなければ、前と同じようにいま使っている接続を選ぶ。
+    world
+        .choose_with("work", "same", "q4", "claude/model-shared", json!("low"))
+        .await;
+    assert_eq!(world.ran_on().await, "claude");
+
+    // 前に使った接続へ戻っても、その時のセッションは続けない (間の往復を知らない)。
+    let response = world.connect("q5", json!("keyed")).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    text_body(response).await;
+    let back = world.driver.last();
+    assert_eq!(
+        (back.fork_from.as_ref(), back.resume_session_id.as_deref()),
+        (None, None)
+    );
+    for once in ["User: investigate the failure", "User: same"] {
+        assert_eq!(count(&system(&back), once), 1, "{once}");
+    }
+}
+
+#[tokio::test]
+async fn without_a_connection_the_server_picks_one_as_before() {
+    let world = shared_world();
+    world.turn("main", "work", "start").await;
+    let response = world.connect("q1", Value::Null).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    text_body(response).await;
+    assert_eq!(world.ran_on().await, "claude");
+}
+
+#[tokio::test]
+async fn a_connection_that_cannot_run_the_model_is_refused_without_a_turn() {
+    let world = shared_world();
+    world.turn("main", "work", "start").await;
+    world.question("work", "q", "q1").await;
+    let before = world.driver.requests().len();
+    for (connection, status, code) in [
+        // 設定にあるが、このモデルを提供しない (CLI の接続を含む)。
+        (
+            json!("codex"),
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "side_model_unavailable",
+        ),
+        (
+            json!("claude2"),
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "side_model_unavailable",
+        ),
+        // Child の接続は、提供していても使わない。
+        (
+            json!("remote"),
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "side_model_unavailable",
+        ),
+        (
+            json!("no-such"),
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "side_model_unavailable",
+        ),
+        (
+            json!("learning"),
+            StatusCode::FORBIDDEN,
+            "side_consent_required",
+        ),
+        (
+            json!(1),
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "side_invalid_request",
+        ),
+    ] {
+        let response = world.connect("bad", connection.clone()).await;
+        assert_eq!(response.status(), status, "{connection}");
+        assert_eq!(json_body(response).await["error"]["code"], code);
+    }
+    assert_eq!(world.driver.requests().len(), before);
 }

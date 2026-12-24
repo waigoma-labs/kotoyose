@@ -21,35 +21,56 @@ const REASONS = Object.freeze({
 
 /*
  * The model of a side chat. `model` is what the Host says: `{ current, main, options }`, where `current` and `main`
- * (the main conversation's) are `{ model, effort }` and an option is `{ model, provider, label, efforts,
- * default_effort, older, disabled }`. `choice` is what the owner picked and no question has used yet (null: none).
+ * (the main conversation's) are `{ model, effort, connection }` and an option is `{ model, provider, label, efforts,
+ * default_effort, older, disabled, connections, default_connection }`; a connection is `{ name, auth, disabled }`.
+ * `choice` is what the owner picked and no question has used yet (null: none).
  */
 
 export function sameSelection(a, b) {
-  return (a?.model ?? null) === (b?.model ?? null) && (a?.effort ?? null) === (b?.effort ?? null);
+  return ["model", "effort", "connection"].every((key) => (a?.[key] ?? null) === (b?.[key] ?? null));
 }
 
 /** What the next question runs with. */
 export const sideSelection = (model, choice) => choice ?? model?.current ?? null;
 
 const offered = (model, ref) => model?.options?.find((option) => option.model === ref && !option.disabled);
+const connects = (option, name) => Boolean(option.connections?.some((one) => one.name === name && !one.disabled));
 
 /**
- * The choice after picking the model `ref` (and `effort`, when given). Without one, a model the side chat or the main
- * conversation runs keeps their effort; another takes its own default. Null when it is what the side chat runs.
+ * The effort and connection `ref` would run with: what the side chat or the main conversation runs it with, else the
+ * model's own defaults.
  */
-export function pickSideModel(model, choice, ref, effort) {
+export function sideSetting(model, choice, ref) {
+  const option = model?.options?.find((item) => item.model === ref);
+  const known = [sideSelection(model, choice), model?.current, model?.main].find((selection) => selection?.model === ref);
+  return {
+    effort: known ? known.effort : option?.default_effort ?? null,
+    connection: known && option && connects(option, known.connection) ? known.connection : option?.default_connection ?? null,
+  };
+}
+
+/**
+ * The choice after picking the model `ref` (with `effort` or `connection`, when given; else `sideSetting`'s).
+ * Null when it is what the side chat runs.
+ */
+export function pickSideModel(model, choice, ref, effort, connection) {
   const option = offered(model, ref);
-  if (!option) return choice;
-  const known = [sideSelection(model, choice), model.current, model.main].find((selection) => selection?.model === ref);
-  const picked = { model: ref, effort: effort !== undefined ? effort : known ? known.effort : option.default_effort ?? null };
+  if (!option || (connection !== undefined && !connects(option, connection))) return choice;
+  const setting = sideSetting(model, choice, ref);
+  const picked = {
+    model: ref,
+    effort: effort !== undefined ? effort : setting.effort,
+    connection: connection ?? setting.connection,
+  };
   return sameSelection(picked, model.current) ? null : picked;
 }
 
 /** A choice the Host now runs, or no longer offers, is dropped. */
 export function settleSideChoice(model, choice) {
   if (!choice || !model) return choice;
-  return sameSelection(choice, model.current) || !offered(model, choice.model) ? null : choice;
+  const option = offered(model, choice.model);
+  const gone = !option || (choice.connection && !connects(option, choice.connection));
+  return sameSelection(choice, model.current) || gone ? null : choice;
 }
 
 export function sideReasonText(reason) {
