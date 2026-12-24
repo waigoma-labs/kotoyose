@@ -362,7 +362,7 @@
 .chat-sidechat-actions { display: flex; flex-wrap: wrap; gap: 2px; margin-inline-start: -7px; }
 .chat-sidechat-actions[hidden] { display: none; }
 .chat-sidechat-foot { display: flex; flex: none; flex-direction: column; gap: 6px; padding: 6px 10px 10px; }
-.chat-sidechat-foot p { margin: 0; padding: 0 4px; font-size: 12px; overflow-wrap: anywhere; }
+.chat-sidechat-foot > p, .chat-sidechat-error > p { margin: 0; padding: 0 4px; font-size: 12px; overflow-wrap: anywhere; }
 .chat-sidechat-error:empty { display: none; }
 .chat-sidechat-box {
   display: flex;
@@ -381,22 +381,13 @@
 .chat-sidechat-model { flex: 0 1 auto; }
 .chat-sidechat-model-chip { max-width: min(100%, 260px); }
 .chat-sidechat-controls .chat-sidechat-send { margin-inline-start: auto; }
-.chat-selection-popup--side-model { width: min(260px, calc(100vw - 16px)); }
-.chat-selection-popup--side-model .chat-menu-note { margin-top: 4px; white-space: normal; }
-/* The efforts stay under the list, side by side, while the models scroll. */
-.chat-sidechat-efforts { flex: none; border-top: 1px solid var(--hairline-soft); }
-.chat-sidechat-efforts > .chat-menu-items { display: flex; flex-wrap: wrap; }
-.chat-sidechat-efforts .chat-menu-row { flex: 0 0 auto; }
-/* Side by side, a trailing check mark reads as the next one's; the chosen effort is filled instead. */
-.chat-sidechat-efforts .chat-selection-option[aria-checked="true"] { background: var(--raised); box-shadow: inset 0 0 0 1px var(--hairline); }
-.chat-sidechat-efforts .chat-selection-option[aria-checked="true"]::after { content: none; }
-/* The composer's phone sheet is the full width. */
-@media (max-width: 640px) { .chat-selection-popup--side-model { width: 100%; } }
+/* A little wider than the composer's, so "Main conversation" is read whole. A phone's sheet is the full width. */
+@media (min-width: 641px) { .chat-sidechat .chat-selection-popup--model { width: min(272px, var(--chat-popup-width, 90vw)); } }
+/* Under the list, over "Manage models"; small, so the popup reads as the composer's. */
+.chat-sidechat .chat-selection-main > .chat-menu-note { margin-top: 4px; font-size: 11px; }
 @media (pointer: coarse) {
   .chat-sidechat .chat-quiet-icon { width: 44px; height: 44px; }
-  .chat-sidechat .chat-selection-chip,
-  .chat-sidechat .chat-selection-option { min-height: 44px; }
-  .chat-sidechat .chat-menu-older { min-height: 44px; }
+  .chat-sidechat .chat-selection-chip { min-height: 44px; }
   /* A 32px round button inside a 44px target. */
   .chat-sidechat .chat-sidechat-send { width: 44px; height: 44px; border: 6px solid transparent; border-radius: 22px; background-clip: padding-box; }
 }
@@ -413,6 +404,8 @@
 @media (max-width: 900px) {
   .chat-side-pane { max-height: 300px; }
   .chat-side-handle { display: none; }
+  /* The pane is short here, so the model popup reaches up to the app's sticky header: it goes over it. */
+  .chat-sidechat .chat-selection-popup { z-index: 41; }
 }
 /* A phone: the pane is a full-screen drawer from the right; the backdrop, Escape and focus rules are the list drawer's. */
 @media (max-width: 640px) {

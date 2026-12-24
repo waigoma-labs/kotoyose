@@ -521,10 +521,11 @@ nodeTest("a failed read says so and can be read again; cleanup stops listening",
 
 // ── the model ──
 
-const sel = (model, effort = null) => ({ model, effort });
+const sel = (model, effort = null, connection = "local") => ({ model, effort, connection });
+const connection = (name, auth = "subscription", disabled = null) => ({ name, auth, disabled });
 const option = (model, extra = {}) => ({
   model, provider: model.split("/")[0], label: model.split("/")[1], efforts: ["low", "high"], default_effort: null,
-  older: false, disabled: null, ...extra,
+  older: false, disabled: null, connections: [connection("local")], default_connection: "local", ...extra,
 });
 const models = (current = sel("claude/main", "high")) => ({
   current, main: sel("claude/main", "high"),
@@ -797,31 +798,49 @@ nodeTest("New side chat asks once when there is an answer to lose", async () => 
 
 const isChip = (node) => node.className.includes("chat-sidechat-model-chip");
 const chipOf = (f) => f.all("button").find(isChip);
-const menuRowOf = (f, label) => f.all("button").find((node) => node.getAttribute("data-menu-item") != null
+const popupOf = (f) => f.all("div").find((node) => node.getAttribute("role") === "dialog");
+const sidePanelOf = (f) => f.all("div").find((node) => node.className === "chat-selection-side");
+const menuRowOf = (f, label) => popupOf(f)?.all("button").find((node) => node.getAttribute("data-menu-item") != null
   && node.all("span")[0]?.textContent === label);
-const effortRows = (f) => f.all("div").find((node) => node.className.includes("chat-sidechat-efforts"))?.all("button") ?? [];
+const foldOf = (f, title) => popupOf(f).all("button").find((node) => node.getAttribute("data-group") === title);
+const rightArrow = (target) => ({ key: "ArrowRight", target, preventDefault() {} });
+/** Opens the settings panel of the row, as → on it does, and lists a group's choices. */
+async function choicesOf(f, label, group) {
+  await popupOf(f).fire("keydown", rightArrow(menuRowOf(f, label)));
+  const heading = sidePanelOf(f)?.all("div").find((node) => node.className === "chat-menu-group"
+    && node.children[0].textContent === group);
+  return heading?.all("button") ?? [];
+}
+const labels = (rows) => rows.map((node) => node.all("span")[0].textContent);
 
-nodeTest("the model chip names what runs; its popup offers the models, the efforts and the cost of changing", async () => {
+nodeTest("the model chip names what runs; its popup is the composer's, with the cost of changing", async () => {
   const f = panelFixture({ model: models(), choice: null });
   const chip = chipOf(f);
   assert.equal(chip.textContent, "main High");
   assert.equal(chip.getAttribute("aria-label"), "Side chat model: main High");
   await chip.fire("click");
   assert.equal(chip.getAttribute("aria-expanded"), "true");
+  assert.ok(popupOf(f).className.includes("chat-selection-popup--model"));
   assert.match(f.text(), /re-reads the context, so it uses more/);
+  assert.match(f.text(), /Manage models/);
+  assert.doesNotMatch(f.text(), /Saved/, "aliases are not offered here");
   assert.equal(menuRowOf(f, "main").getAttribute("aria-checked"), "true");
   assert.match(menuRowOf(f, "main").textContent, /Main conversation/);
   assert.equal(menuRowOf(f, "blocked").disabled, true);
   assert.match(menuRowOf(f, "blocked").textContent, /consent/);
   assert.equal(menuRowOf(f, "old"), undefined, "older models are folded");
+  assert.equal(menuRowOf(f, "open"), undefined, "another provider starts closed");
+  assert.equal(foldOf(f, "openai").getAttribute("aria-expanded"), "false");
   await menuRowOf(f, "other").fire("click");
   assert.deepEqual(f.calls, [["choose", sel("claude/other", null)]]);
   assert.equal(chip.getAttribute("aria-expanded"), "false");
 
   await chip.fire("click");
   // A model with no effort of its own can also run with none.
-  assert.deepEqual(effortRows(f).map((node) => node.textContent), ["Default", "Low", "High"]);
-  await effortRows(f)[1].fire("click");
+  const efforts = await choicesOf(f, "main", "Effort");
+  assert.deepEqual(labels(efforts), ["Default", "Low", "High"]);
+  assert.deepEqual(await choicesOf(f, "main", "Connection"), [], "one connection is no choice");
+  await efforts[1].fire("click");
   assert.deepEqual(f.calls.at(-1), ["choose", sel("claude/main", "low")]);
 
   // Picking what the side chat already runs is no choice at all.
@@ -833,18 +852,37 @@ nodeTest("the model chip names what runs; its popup offers the models, the effor
   named.options[0].default_effort = "high";
   f.show({ model: named });
   await chip.fire("click");
-  assert.deepEqual(effortRows(f).map((node) => node.textContent), ["Low", "High"]);
+  assert.deepEqual(labels(await choicesOf(f, "main", "Effort")), ["Low", "High"]);
 });
 
-nodeTest("Escape closes the model popup only; a picked model says it will re-read", async () => {
+nodeTest("a model with two connections offers them; one the data policy refuses cannot be picked", async () => {
+  const two = models();
+  two.options[0].connections = [connection("local"), connection("work", "api_key"), connection("free", "local_llm", "Needs your consent.")];
+  const f = panelFixture({ model: two, choice: null });
+  await chipOf(f).fire("click");
+  const rows = await choicesOf(f, "main", "Connection");
+  assert.deepEqual(labels(rows), ["Subscription · local", "API key · work", "free"]);
+  assert.deepEqual(rows.map((node) => node.getAttribute("aria-checked")), ["true", "false", "false"]);
+  assert.deepEqual([rows[2].disabled, /consent/.test(rows[2].textContent)], [true, true]);
+  await rows[1].fire("click");
+  assert.deepEqual(f.calls, [["choose", sel("claude/main", "high", "work")]]);
+  f.show({ choice: sel("claude/main", "high", "work") });
+  await chipOf(f).fire("click");
+  assert.equal((await choicesOf(f, "main", "Connection"))[1].getAttribute("aria-checked"), "true");
+});
+
+nodeTest("Escape closes the side panel, then the model popup only; a picked model says it will re-read", async () => {
   const f = panelFixture({ model: models(), choice: null, turns: [turn("a")], sideKey: "s" });
   const chip = chipOf(f);
   await chip.fire("click");
-  const popup = f.all("div").find((node) => node.getAttribute("role") === "dialog");
-  const event = { key: "Escape", preventDefault() { this.defaultPrevented = true; } };
-  await popup.fire("keydown", event);
-  assert.equal(event.defaultPrevented, true);
-  assert.equal(f.all("div").some((node) => node.getAttribute("role") === "dialog"), false);
+  await choicesOf(f, "main", "Effort");
+  const event = () => ({ key: "Escape", preventDefault() { this.defaultPrevented = true; } });
+  await popupOf(f).fire("keydown", event());
+  assert.deepEqual([sidePanelOf(f), Boolean(popupOf(f))], [undefined, true]);
+  const second = event();
+  await popupOf(f).fire("keydown", second);
+  assert.equal(second.defaultPrevented, true);
+  assert.equal(popupOf(f), undefined);
   assert.doesNotMatch(f.text(), /The next question re-reads/);
 
   f.show({ choice: sel("claude/other", "high") });
@@ -852,6 +890,8 @@ nodeTest("Escape closes the model popup only; a picked model says it will re-rea
   assert.match(f.text(), /The next question re-reads/);
   f.show({ choice: sel("claude/main", "low") });
   assert.doesNotMatch(f.text(), /The next question re-reads/, "another effort keeps the context");
+  f.show({ choice: sel("claude/main", "high", "work") });
+  assert.match(f.text(), /re-reads the context with this connection/);
 
   f.show({ supported: false, model: null, choice: null });
   assert.equal(visible(chipOf(f)), false);
@@ -859,16 +899,14 @@ nodeTest("Escape closes the model popup only; a picked model says it will re-rea
 
 nodeTest("on touch, the model popup and New side chat do not focus a text field", async () => {
   const saved = globalThis.matchMedia;
-  const many = models();
-  many.options.push(...Array.from({ length: 6 }, (_, i) => option(`claude/extra-${i}`)));
   try {
     for (const touch of [false, true]) {
       globalThis.matchMedia = () => ({ matches: touch });
-      const f = panelFixture({ model: many, choice: null });
+      const f = panelFixture({ model: models(), choice: null });
       await chipOf(f).fire("click");
       const search = f.all("input")[0];
-      assert.ok(search, "a long list has a search box");
-      assert.equal(document.activeElement, touch ? menuRowOf(f, "main") : search);
+      assert.equal(search.getAttribute("aria-label"), "Search models");
+      assert.ok(document.activeElement === (touch ? popupOf(f) : search), "as the composer's popup");
       document.activeElement = null;
       await f.button("New side chat").fire("click");
       await flush();

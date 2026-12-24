@@ -1,7 +1,7 @@
 //! サイドチャット (`/admin/chat/side/{key}`)。元の会話を止めずに、その文脈を引き継いだ別の会話で脇の質問に答える。
 //!
 //! 元の会話 1 つに、生きているサイドチャットは 1 本。道具は持たず、作業フォルダと場所は元の会話に固定する。
-//! モデルと effort は元の会話の値で始め、選び直せる。質問と返答は元の会話に入らない。
+//! モデル・effort・接続は元の会話の値で始め、選び直せる。質問と返答は元の会話に入らない。
 mod context;
 mod model;
 mod reference;
@@ -493,7 +493,7 @@ struct Ask {
     choice: Option<model::Choice>,
 }
 
-/// 質問の本文。モデルと effort の選択 (`selection`) のほかは読まない。作業フォルダ・場所・道具は元のまま。
+/// 質問の本文。モデル・effort・接続の選択 (`selection`) のほかは読まない。作業フォルダ・場所・道具は元のまま。
 fn parse(body: &Value) -> Result<Ask, Refusal> {
     if body.get("files").is_some_and(|files| {
         !files.is_null() && files.as_array().is_none_or(|files| !files.is_empty())

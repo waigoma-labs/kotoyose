@@ -704,6 +704,11 @@ pub(super) async fn prepare_candidate(
         no_tools: side.is_some(),
         steer: None,
     };
+    // runtime は再開先の指定が無いと、同じ会話と alias の直前のセッションを続ける。サイドチャットは接続を
+    // 替えても alias 名が同じになり得るので、始め直すと決めた turn ではその記憶を消す。
+    if side.is_some() && req.resume_session_id.is_none() {
+        state.runtime.sessions.remove(&req.conversation_key);
+    }
     // 再開する CLI のセッションには、最初の質問に添えた分が残っている。openai は毎回組み直すので毎回添える。
     if let Some(side) = side
         && (connection.driver == Driver::Openai || req.resume_session_id.is_none())

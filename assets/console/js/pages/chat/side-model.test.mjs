@@ -46,8 +46,11 @@ test("merging keeps the finished turn this tab streamed and otherwise takes the 
   assert.deepEqual(mergeTurns([streamed], []), [], "a side chat deleted elsewhere is gone here");
 });
 
-const sel = (model, effort = null) => ({ model, effort });
-const option = (model, extra = {}) => ({ model, default_effort: null, disabled: null, ...extra });
+const sel = (model, effort = null, connection = "local") => ({ model, effort, connection });
+const offering = (...names) => names.map((name) => ({ name, auth: "subscription", disabled: null }));
+const option = (model, extra = {}) => ({
+  model, default_effort: null, disabled: null, connections: offering("local"), default_connection: "local", ...extra,
+});
 const models = {
   current: sel("claude/other", "low"), main: sel("claude/main", "high"),
   options: [option("claude/main", { default_effort: "medium" }), option("claude/other"),
@@ -61,6 +64,25 @@ test("a picked model keeps the effort it runs with, else takes its own; the runn
   assert.equal(pickSideModel(models, sel("claude/third"), "claude/other"), null);
   assert.deepEqual(pickSideModel(models, null, "claude/other", "high"), sel("claude/other", "high"));
   assert.deepEqual(pickSideModel(models, sel("claude/third"), "claude/no"), sel("claude/third"), "a disabled row");
+});
+
+test("a connection stays with the model that runs on it; only an offered one can be picked", () => {
+  const two = offering("local", "work");
+  const running = {
+    current: sel("claude/a", "low", "work"), main: sel("claude/a", "low"),
+    options: [
+      option("claude/a", { connections: two }),
+      option("claude/b", { connections: [...two, { name: "free", disabled: "why" }], default_connection: "work" }),
+    ],
+  };
+  assert.deepEqual(pickSideModel(running, null, "claude/b"), sel("claude/b", null, "work"), "the model's default");
+  assert.equal(pickSideModel(running, null, "claude/a"), null, "the running model keeps its connection");
+  assert.deepEqual(pickSideModel(running, null, "claude/a", undefined, "local"), sel("claude/a", "low"));
+  for (const refused of ["free", "gone"]) {
+    assert.equal(pickSideModel(running, null, "claude/b", undefined, refused), null, refused);
+  }
+  assert.equal(settleSideChoice(running, sel("claude/b", null, "free")), null);
+  assert.equal(settleSideChoice(running, sel("claude/b", null, "gone")), null);
 });
 
 test("a choice that now runs, or is not offered, is dropped", () => {

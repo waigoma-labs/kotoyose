@@ -282,10 +282,13 @@ export function mountSideChatPanel({
       model: state.supported ? state.model : null, choice: state.choice ?? null, disabled: Boolean(state.resetting),
     });
     const current = state.model?.current;
-    const switching = Boolean(state.supported && state.sideKey && current
-      && sideSelection(state.model, state.choice)?.model !== current.model);
+    const next = sideSelection(state.model, state.choice);
+    // Another connection cannot resume the session either, so it re-reads too.
+    const switched = !current || !next ? null : next.model !== current.model ? "model"
+      : next.connection && current.connection && next.connection !== current.connection ? "connection" : null;
+    const switching = Boolean(state.supported && state.sideKey && switched);
     switchNote.hidden = !switching;
-    switchNote.textContent = switching ? "The next question re-reads the context with this model, so it uses more." : "";
+    switchNote.textContent = switching ? `The next question re-reads the context with this ${switched}, so it uses more.` : "";
     // A running answer can always be stopped.
     box.hidden = !(ready && (state.supported || state.running));
     input.setAttribute("title", sendKeyHint(loadSendKey()));
