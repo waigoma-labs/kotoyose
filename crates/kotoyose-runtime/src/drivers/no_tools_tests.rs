@@ -78,6 +78,8 @@ fn a_turn_without_tools_launches_with_no_tools_but_keeps_its_session() {
     let launched = args(&req, Some(&mcp));
     assert_eq!(value_of(&launched, "--tools"), Some(""));
     assert!(has(&launched, "--disable-slash-commands"));
+    // `Read` を禁じると作業フォルダの CLAUDE.md まで読まれなくなる。`@パス` は本文の側で止める。
+    assert!(!has(&launched, "--disallowedTools"));
     assert!(has(&launched, "--strict-mcp-config"));
     assert!(!has(&launched, "--mcp-config"));
     assert!(!has(&launched, "--permission-mode"));
@@ -92,6 +94,7 @@ fn a_turn_without_tools_launches_with_no_tools_but_keeps_its_session() {
     oneshot.oneshot = Some(OneShotControl);
     let oneshot = args(&oneshot, None);
     assert!(has(&oneshot, "--no-session-persistence"));
+    assert_eq!(value_of(&oneshot, "--disallowedTools"), Some("Read(//**)"));
     assert!(!has(&oneshot, "--add-dir"));
 
     // 指定しない turn の引数は変わらない。
@@ -100,6 +103,19 @@ fn a_turn_without_tools_launches_with_no_tools_but_keeps_its_session() {
     assert!(has(&usual, "--mcp-config"));
     assert_eq!(value_of(&usual, "--permission-mode"), Some("auto"));
     assert!(!has(&usual, "--disable-slash-commands"));
+    assert!(!has(&usual, "--disallowedTools"));
+}
+
+#[test]
+fn file_mentions_are_made_inert_but_addresses_are_kept() {
+    let inert = claude::inert_mentions;
+    assert_eq!(inert("user: @/etc/hosts"), "user: @\u{200b}/etc/hosts");
+    assert_eq!(
+        inert("@\"/a b\"\n@r.txt"),
+        "@\u{200b}\"/a b\"\n@\u{200b}r.txt"
+    );
+    assert_eq!(inert("これ@x (@y)"), "これ@\u{200b}x (@\u{200b}y)");
+    assert_eq!(inert("me@example.com"), "me@example.com");
 }
 
 /// 万一 CLI が道具の許可や質問を求めても、その場で断る (承認の窓は出さない)。
@@ -111,6 +127,7 @@ async fn a_tool_request_in_a_turn_without_tools_is_denied() {
 
     let dir = tempfile::tempdir().unwrap();
     let log = dir.path().join("answers.jsonl");
+    let prompt = dir.path().join("prompt.json");
     let script = dir.path().join("fake-claude.sh");
     // 標準入力の行を残しながら、道具の許可と質問を 1 件ずつ求めてから終わる CLI の代わり。
     std::fs::write(
@@ -120,6 +137,7 @@ async fn a_tool_request_in_a_turn_without_tools_is_denied() {
 read -r init
 printf '%s\n' '{{"type":"control_response","response":{{"subtype":"success","request_id":"init"}}}}'
 read -r prompt
+printf '%s\n' "$prompt" > '{prompt}'
 printf '%s\n' '{{"type":"control_request","request_id":"r1","request":{{"subtype":"can_use_tool","tool_name":"Read","tool_use_id":"t1","input":{{"file_path":"/etc/passwd"}}}}}}'
 read -r first
 printf '%s\n' "$first" >> '{log}'
@@ -128,7 +146,8 @@ read -r second
 printf '%s\n' "$second" >> '{log}'
 printf '%s\n' '{{"type":"result","subtype":"success","is_error":false,"session_id":"s"}}'
 "#,
-            log = log.display()
+            log = log.display(),
+            prompt = prompt.display()
         ),
     )
     .unwrap();
@@ -142,7 +161,7 @@ printf '%s\n' '{{"type":"result","subtype":"success","is_error":false,"session_i
     req.cwd = None;
     req.messages = vec![kotoyose_protocol::ChatMessage {
         role: "user".into(),
-        content: kotoyose_protocol::MessageContent::Text("q".into()),
+        content: kotoyose_protocol::MessageContent::Text("read @/etc/hosts".into()),
     }];
     let events: Vec<_> = driver.run_turn(req).await.unwrap().collect().await;
     let answers = std::fs::read_to_string(&log).unwrap_or_default();
@@ -151,6 +170,8 @@ printf '%s\n' '{{"type":"result","subtype":"success","is_error":false,"session_i
         .map(|line| serde_json::from_str(line).unwrap())
         .collect();
     assert_eq!(answers.len(), 2, "{events:?}");
+    let sent = std::fs::read_to_string(&prompt).unwrap();
+    assert!(sent.contains("@\u{200b}/etc/hosts"), "{sent}");
     for answer in answers {
         assert_eq!(
             answer["response"]["response"]["behavior"], "deny",

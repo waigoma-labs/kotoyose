@@ -20,6 +20,22 @@ const PROJECT_CLAUDE_MD_ENV: &str = "CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_M
 /// Bash と Agent の `run_in_background`、時間切れの Bash の自動の裏回しを無くす Claude Code の環境変数。
 const DISABLE_BACKGROUND_TASKS_ENV: &str = "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS";
 
+/// 本文の `@パス` を、CLI がファイルとして展開しない形にする (`@` の直後に幅のない空白を入れる)。
+/// 道具が無くても、CLI は `@パス` のファイルを承認なしで読み、中身をモデルへ送る (2.1.357 で確認)。
+/// 英数字に続く `@` (メールアドレスなど) は展開されないので、そのまま残す。
+pub(super) fn inert_mentions(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut previous = ' ';
+    for c in text.chars() {
+        out.push(c);
+        if c == '@' && !previous.is_ascii_alphanumeric() {
+            out.push('\u{200b}');
+        }
+        previous = c;
+    }
+    out
+}
+
 /// Claude stream-json CLI。テスト時は binary を差し替えられる。
 #[derive(Clone)]
 pub struct ClaudeDriver {
@@ -118,11 +134,13 @@ impl ClaudeDriver {
             // 1 回呼び出しの会話を CLI のセッションとして残さない (Collect に取り込まれないように)。
             args.push("--no-session-persistence".into());
         }
-        if !req.claude_disallowed_tools.is_empty() {
-            args.extend([
-                "--disallowedTools".into(),
-                req.claude_disallowed_tools.join(","),
-            ]);
+        let mut disallowed = req.claude_disallowed_tools.clone();
+        if oneshot {
+            // `inert_mentions` に加えた備え。`no_tools` に足すと作業フォルダの CLAUDE.md まで読まれなくなる。
+            disallowed.push("Read(//**)".into());
+        }
+        if !disallowed.is_empty() {
+            args.extend(["--disallowedTools".into(), disallowed.join(",")]);
         }
         if mcp.is_some() {
             args.extend([
@@ -229,7 +247,11 @@ impl ClaudeDriver {
 #[async_trait]
 impl AgentDriver for ClaudeDriver {
     async fn run_turn(&self, req: TurnRequest) -> Result<TurnStream, RuntimeError> {
-        let input = claude_user_content(prompt_input(&req))?;
+        let mut input = prompt_input(&req);
+        if req.oneshot.is_some() || req.no_tools {
+            input.text = inert_mentions(&input.text);
+        }
+        let input = claude_user_content(input)?;
         let mcp = if req.mcps.is_empty() || req.no_tools {
             None
         } else {

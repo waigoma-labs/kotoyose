@@ -98,6 +98,8 @@ fn a_oneshot_is_always_toolless_and_passes_the_three_flags_and_no_project_docs()
         "",
         "--disable-slash-commands",
         "--no-session-persistence",
+        "--disallowedTools",
+        "Read(//**)",
     ]));
     assert_eq!(args, expected);
     assert!(!args.iter().any(|arg| arg == "--add-dir"));
