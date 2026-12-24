@@ -6,7 +6,7 @@
 
 [data-chat-focus] .main--chat {
   max-width: none;
-  padding: 0;
+  padding: env(safe-area-inset-top) 0 0;
   gap: 0;
   height: 100dvh;
   max-height: 100dvh;

@@ -423,6 +423,96 @@ async fn console_assets_use_content_hash() {
     assert!(location.starts_with("/admin/login?next="), "{location}");
 }
 
+fn get_without_credentials(path: &str) -> Request<Body> {
+    Request::builder()
+        .uri(format!("http://localhost{path}"))
+        .body(Body::empty())
+        .expect("request")
+}
+
+/// manifest、アイコン、service worker は、ブラウザが Cookie を送らなくても読める。
+#[tokio::test]
+async fn home_screen_files_are_readable_before_sign_in() {
+    let app = router(app_state(ConfigV2::default(), None));
+    for (path, kind) in [
+        ("/admin/manifest.webmanifest", "application/manifest+json"),
+        ("/admin/sw.js", "application/javascript"),
+        ("/admin/icons/icon-192.png", "image/png"),
+        ("/admin/icons/icon-512.png", "image/png"),
+        ("/admin/icons/icon-maskable-512.png", "image/png"),
+        ("/admin/icons/apple-touch-icon.png", "image/png"),
+    ] {
+        let response = send(&app, get_without_credentials(path)).await;
+        assert_eq!(response.status(), StatusCode::OK, "{path}");
+        assert_eq!(response.headers()["content-type"], kind, "{path}");
+        assert_eq!(response.headers()["cache-control"], "no-cache", "{path}");
+        assert!(!response.headers().contains_key("set-cookie"), "{path}");
+        assert!(!body_bytes(response).await.is_empty(), "{path}");
+    }
+
+    let manifest =
+        body_json(send(&app, get_without_credentials("/admin/manifest.webmanifest")).await).await;
+    for icon in manifest["icons"].as_array().expect("icons") {
+        let path = icon["src"].as_str().expect("src");
+        let response = send(&app, get_without_credentials(path)).await;
+        assert_eq!(response.status(), StatusCode::OK, "{path}");
+    }
+}
+
+/// 公開するのは上のファイルだけで、画面とその他の静的ファイルはログインが要る。
+#[tokio::test]
+async fn nothing_else_becomes_public_with_the_home_screen_files() {
+    let app = router(app_state(ConfigV2::default(), None));
+    let version = console_version();
+    for path in [
+        format!("/admin/ui/console/{version}/js/main.js"),
+        format!("/admin/ui/console/{version}/pwa/manifest.webmanifest"),
+        "/admin/session".to_owned(),
+        "/admin/config".to_owned(),
+    ] {
+        let response = send(&app, get_without_credentials(&path)).await;
+        assert_eq!(response.status(), StatusCode::UNAUTHORIZED, "{path}");
+    }
+    for path in [
+        "/admin/icons/missing.png",
+        "/admin/icons/..%2F..%2Findex.html",
+        "/admin/icons/..%2Fmanifest.webmanifest",
+    ] {
+        let response = send(&app, get_without_credentials(path)).await;
+        assert_eq!(response.status(), StatusCode::NOT_FOUND, "{path}");
+    }
+}
+
+/// ホーム画面から開いてログインが切れていても、ログイン後は Chat に戻る。
+/// 303 の先の fragment は、ログイン画面のスクリプトが `next` に足したもの。
+#[tokio::test]
+async fn signing_in_from_the_home_screen_returns_to_chat() {
+    let app = router(app_state(ConfigV2::default(), None));
+    let opened = send(&app, get_without_credentials("/admin/ui")).await;
+    assert_eq!(opened.status(), StatusCode::FOUND);
+    // Location に fragment が無いので、ブラウザは start_url の `#/chat` を引き継ぐ。
+    assert_eq!(opened.headers()["location"], "/admin/login?next=/admin/ui");
+
+    let page =
+        body_text(send(&app, get_without_credentials("/admin/login?next=/admin/ui")).await).await;
+    assert!(page.contains(r#"name="next" value="/admin/ui""#), "{page}");
+    assert!(page.contains("field.value += location.hash"), "{page}");
+
+    let form = format!("next=%2Fadmin%2Fui%23%2Fchat&username={USER}&password={PASS}");
+    let signed_in = send(
+        &app,
+        Request::builder()
+            .method("POST")
+            .uri("http://localhost/admin/login")
+            .header("content-type", "application/x-www-form-urlencoded")
+            .body(Body::from(form))
+            .expect("request"),
+    )
+    .await;
+    assert_eq!(signed_in.status(), StatusCode::SEE_OTHER);
+    assert_eq!(signed_in.headers()["location"], "/admin/ui#/chat");
+}
+
 #[tokio::test]
 async fn client_api_key_scopes_models_and_sessions() {
     let state = app_state(fixture(), None);

@@ -1,0 +1,15 @@
+{
+  "id": "/admin/ui",
+  "name": "Kotoyose",
+  "short_name": "Kotoyose",
+  "start_url": "/admin/ui#/chat",
+  "scope": "/admin/",
+  "display": "standalone",
+  "theme_color": "#07080d",
+  "background_color": "#0b0d14",
+  "icons": [
+    { "src": "/admin/icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/admin/icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "/admin/icons/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

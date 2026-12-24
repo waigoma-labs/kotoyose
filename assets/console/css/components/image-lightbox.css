@@ -21,6 +21,6 @@
 
 .image-lightbox-close {
   position: absolute;
-  top: 16px;
-  inset-inline-end: 16px;
+  top: max(16px, env(safe-area-inset-top));
+  inset-inline-end: max(16px, env(safe-area-inset-right));
 }
