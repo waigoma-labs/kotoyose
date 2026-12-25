@@ -1661,6 +1661,17 @@ filesystem・認証情報・PID・IPC は隔離しますが、provider API へ H
 
 ## 開発時の検証
 
+### リリース前の Host を手元で試す
+
+リリースしていない Host を、この機械で動いている Host と入れ替えて試せます。会話と設定はそのまま使います。
+
+```sh
+./scripts/update-local.sh             # ビルドし、起動を確かめてから入れ替える
+./scripts/update-local.sh --rollback  # 入れ替える前の実行ファイルに戻す
+```
+
+どちらも再起動はしません。Settings › Updates の `Restart when idle` を押すと切り替わります。Host が動いているのとは別の作業ツリーで実行してください。入れ替える先は systemd の `harness.service` か `kotoyose.service` から探し、`KOTOYOSE_EXECUTABLE` で指定もできます。
+
 ```sh
 cargo test --workspace
 cargo clippy --workspace --all-targets -- -D warnings
