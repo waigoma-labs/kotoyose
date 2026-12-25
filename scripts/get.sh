@@ -133,6 +133,9 @@ UNIT
   mv -f "$unit.new" "$unit"
 }
 
+# 同じ機械のほかの利用者からも開けるので、最初からパスワードを付ける。Secrets もこれが無いと使えない。
+new_password() { od -An -N 16 -tx1 /dev/urandom | tr -d ' \n'; }
+
 write_host_env() {
   (
     umask 077
@@ -140,8 +143,9 @@ write_host_env() {
 # Settings of the Kotoyose host. After a change: systemctl --user restart kotoyose.service
 PORT=$2
 
-# Password of the Console. Set it before you open the Console to other machines.
-# KOTOYOSE_TOKEN=
+# Password of the Console (user name: admin).
+KOTOYOSE_TOKEN=$3
+# Listen on every network interface instead of this machine only.
 # HOST=0.0.0.0
 
 # Port for child machines (Machines > Children).
@@ -158,9 +162,14 @@ configured_port() {
   sed -n 's/^PORT=\([0-9]\{1,5\}\)[[:space:]]*$/\1/p' "$1" | tail -n 1
 }
 
+say_login() {
+  [[ -z $1 ]] || say "User name: admin  Password: $1"
+  say "The password is kept in ~/.config/kotoyose/env"
+}
+
 install_host() {
   local app=$HOME/.local/lib/kotoyose config=$HOME/.config/kotoyose
-  local unit=$HOME/.config/systemd/user/kotoyose.service running=false systemd=false file current
+  local unit=$HOME/.config/systemd/user/kotoyose.service running=false systemd=false file current password=""
   if has_user_systemd; then
     systemd=true
     if systemctl --user is-active --quiet kotoyose.service; then running=true; fi
@@ -182,13 +191,17 @@ install_host() {
   done
   rm -rf -- "$app/licenses"
   cp -R "$package/licenses" "$package/LICENSE" "$app/"
-  [[ -e $config/env ]] || write_host_env "$config/env" "$port"
+  if [[ ! -e $config/env ]]; then
+    password=$(new_password)
+    write_host_env "$config/env" "$port" "$password"
+  fi
   say "Installed Kotoyose $version."
 
   if ! $systemd; then
     say "This machine has no systemd user session, so start Kotoyose yourself:"
-    say "  cd ~/.config/kotoyose && PORT=$port ~/.local/lib/kotoyose/bin/kotoyose-server"
+    say "  cd ~/.config/kotoyose && set -a && . ./env && set +a && ~/.local/lib/kotoyose/bin/kotoyose-server"
     say "Then open http://localhost:$port/admin/ui"
+    say_login "$password"
     return
   fi
   write_host_unit "$unit"
@@ -205,6 +218,7 @@ install_host() {
     if curl -fs --max-time 2 -o /dev/null "http://127.0.0.1:$port/health"; then
       keep_running_after_logout
       say "Kotoyose is running. Open http://localhost:$port/admin/ui"
+      say_login "$password"
       return
     fi
     sleep 1

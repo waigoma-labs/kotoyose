@@ -113,6 +113,8 @@ check "最新版を問い合わせて、その版を取得する" called "/v9.8.
 check "サーバーを置く" test -x "$TMP/user/.local/lib/kotoyose/bin/kotoyose-server"
 check "ポートを env に書く" grep -qx "PORT=$PORT" "$TMP/user/.config/kotoyose/env"
 check "env は本人だけが読める" test "$(stat -c %a "$TMP/user/.config/kotoyose/env")" = 600
+password=$(sed -n 's/^KOTOYOSE_TOKEN=//p' "$TMP/user/.config/kotoyose/env")
+check "Console のパスワードを作って示す" eval '[[ $password =~ ^[0-9a-f]{32}$ ]] && says "Password: $password"'
 check "入れたときの PATH をサービスへ渡す" grep -qF "Environment=\"PATH=$TMP/fake:" "$unit"
 check "サービスを起動する" called "systemctl --user restart kotoyose.service"
 check "開く URL を示す" says "http://localhost:$PORT/admin/ui"
@@ -121,13 +123,14 @@ check "作業用のフォルダを残さない" test -z "$(ls -A "$TMP/user/.cac
 echo 'KOTOYOSE_CHILD_PORT=8443' >> "$TMP/user/.config/kotoyose/env"
 check "動いている Host へ入れ直せる" run FAKE_INACTIVE=0 -- host
 check "動いている Host を勝手に再起動しない" not called "restart kotoyose.service"
+check "入れ直してもパスワードは変えない" grep -qx "KOTOYOSE_TOKEN=$password" "$TMP/user/.config/kotoyose/env"
 check "書き足した設定を残す" grep -qx "KOTOYOSE_CHILD_PORT=8443" "$TMP/user/.config/kotoyose/env"
 check "決まっているポートと違う指定は断る" not run -- --port 1
 check "手で作った unit は上書きしない" eval 'echo "[Unit]" > "$unit"; ! run -- host && says "was not made by this installer"'
 
 fresh
 check "systemd が無ければ、起動の仕方を示す" run FAKE_NO_SYSTEMD=1 -- host --port "$PORT"
-check "起動の行を出す" says "PORT=$PORT ~/.local/lib/kotoyose/bin/kotoyose-server"
+check "起動の行を出す" says ". ./env && set +a && ~/.local/lib/kotoyose/bin/kotoyose-server"
 check "unit は作らない" test ! -e "$unit"
 fresh
 check "起動しなければ失敗にする" eval '! run FAKE_HEALTH=7 -- host --port "$PORT" && says "did not start"'
