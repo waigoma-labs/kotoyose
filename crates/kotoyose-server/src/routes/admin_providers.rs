@@ -8,7 +8,9 @@ use axum::{
     http::{StatusCode, request::Parts},
 };
 use futures_util::future::join_all;
-use kotoyose_domain::{AuthConfig, ConfigV2, Connection, Driver, Placement};
+use kotoyose_domain::{
+    AuthConfig, ConfigV2, Connection, Driver, Isolation, Machine, Place, Placement,
+};
 use kotoyose_protocol::LoginState;
 use serde::{Deserialize, Deserializer, de::Error as _};
 use serde_json::{Value, json};
@@ -857,6 +859,27 @@ fn parse_connection(mut body: Value) -> Result<Connection, AppError> {
     serde_json::from_value(body)
         .map_err(|_| AppError::new(StatusCode::UNPROCESSABLE_ENTITY, "invalid connection"))
 }
+/// place が 1 つも無いと、接続を足しても Chat が始められない。この Host で動く接続なら `host` の place も作る。
+fn add_first_place(config: &mut ConfigV2, on: &Placement) {
+    let isolation = match on {
+        Placement::Local => Isolation::Local,
+        Placement::Isolated => Isolation::Isolated,
+        Placement::Child(_) => return,
+    };
+    if config.places.is_empty() {
+        config.places.insert(
+            "host".into(),
+            Place {
+                on: Machine::Host,
+                isolation,
+                cwd: None,
+                roots: vec!["~".into()],
+                description: None,
+            },
+        );
+    }
+}
+
 /// v2 と Console フォームを受理し、検証・永続化後に表示用接続を返す。
 pub async fn put_connection(
     _admin: RequireAdmin,
@@ -883,6 +906,7 @@ pub async fn put_connection(
         }
         let mut next = guard.clone();
         next.connections.insert(name.clone(), conn.clone());
+        add_first_place(&mut next, &conn.on);
         // v2 の認証型にない subscription secret は、移行ツールと同じ参照領域で保持する。
         // 実行時認証の保証には使わず、プローブはファイル・環境変数で判定する。
         let metadata_key = "migration_v1_subscription_secrets";

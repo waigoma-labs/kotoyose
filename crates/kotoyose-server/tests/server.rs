@@ -1521,6 +1521,33 @@ async fn deleting_a_pinned_connection_unpins_models_in_the_same_write() {
 }
 
 #[tokio::test]
+async fn the_first_connection_of_this_host_also_makes_a_place() {
+    let state = app_state(ConfigV2::from_yaml_str("version: 2\n").unwrap(), None);
+    let app = router(state.clone());
+    let add = async |name: &str, on: &str| {
+        let body = json!({"driver": "claude", "auth": {"kind": "subscription"}, "on": on});
+        let path = format!("/admin/connections/{name}");
+        let response = send(&app, admin("PUT", &path, Some(body), true)).await;
+        assert_eq!(response.status(), StatusCode::OK);
+    };
+    add("away", "child:laptop").await;
+    assert!(state.config.read().await.places.is_empty());
+    add("here", "local").await;
+    let place = state.config.read().await.places["host"].clone();
+    assert_eq!(place.roots, ["~"]);
+    // 既にある place には触れない。
+    state.config.write().await.places.clear();
+    state
+        .config
+        .write()
+        .await
+        .places
+        .insert("mine".into(), place);
+    add("more", "local").await;
+    assert_eq!(state.config.read().await.places.len(), 1);
+}
+
+#[tokio::test]
 async fn deleting_a_connection_drops_it_from_the_title_candidates_without_refusing() {
     let mut config = ConfigV2::default();
     for name in ["demo", "other"] {
