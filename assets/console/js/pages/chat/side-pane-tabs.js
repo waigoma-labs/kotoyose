@@ -1,4 +1,4 @@
-// The tab strip in the side pane's head: one tab per open panel (icon and close button; the name is its tooltip and
+// The tab strip in the side pane's head: one tab per open panel (icon, count and close button; the name is its tooltip and
 // accessible name) and a "+" button with a menu of the panels. It draws what the pane tells it and reports what the owner did; it keeps no state.
 
 import { icon } from "../../components/icons.js";
@@ -14,7 +14,7 @@ export function paintParts(target, parts) {
 }
 
 /**
- * `panels`: `[{ id, label, icon, summary }]`.
+ * `panels`: `[{ id, label, icon, summary }]`; `summary()` is null or `{ parts, count, live }` (`live`: the count is work running now).
  * `handlers`: `onSelect(id)`, `onClose(id)`, `onOpen(id)` (a panel chosen in the "+" menu), `onTouch()` (the "+" button was used).
  */
 export function mountSidePaneTabs({ panels, onSelect, onClose, onOpen, onTouch = () => {} }) {
@@ -38,12 +38,14 @@ export function mountSidePaneTabs({ panels, onSelect, onClose, onOpen, onTouch =
   }
 
   function buildTab(panel) {
+    // The tab's accessible name already says what is counted.
+    const count = el("span", { class: "chat-side-tab-count mono", "aria-hidden": "true", hidden: true });
     const tab = el("button", {
       type: "button", class: "chat-side-tab", role: "tab", id: tabId(panel.id), "data-panel": panel.id,
       "aria-controls": tabpanelId(panel.id), title: panel.label,
       onclick: () => onSelect(panel.id),
       onkeydown: (event) => keyOnTab(event, panel.id),
-    }, el("span", { class: "chat-side-tab-icon" }, icon(panel.icon)));
+    }, el("span", { class: "chat-side-tab-icon" }, icon(panel.icon)), count);
     // The x is part of the tab visually but not an element of its own: a button inside a tab (or in a tablist) is invalid
     // ARIA, so it is a pointer-only, hidden-from-AT target. The keyboard closes the tab with Delete (see keyOnTab).
     const close = el("span", {
@@ -65,7 +67,7 @@ export function mountSidePaneTabs({ panels, onSelect, onClose, onOpen, onTouch =
       event.preventDefault();
       onClose(panel.id);
     });
-    return { wrap, tab, signature: null };
+    return { wrap, tab, count, signature: null };
   }
 
   function keyOnTab(event, id) {
@@ -108,11 +110,15 @@ export function mountSidePaneTabs({ panels, onSelect, onClose, onOpen, onTouch =
   function paintCounts() {
     for (const [id, item] of items) {
       const panel = byId(id);
-      const parts = summaryOf(panel);
-      const next = JSON.stringify(parts);
+      const { parts = [], count = 0, live = false } = panel.summary?.() ?? {};
+      const next = JSON.stringify([parts, count, live]);
       if (next === item.signature) continue;
       item.signature = next;
-      // A tab shows only its icon (and a dot when something needs the owner); counts live in the menu and the list.
+      // Next to the icon: a bare number, and a dot when something needs the owner. The menu and the list say it in words.
+      item.count.textContent = count > 99 ? "99+" : count > 0 ? String(count) : "";
+      item.count.hidden = count <= 0;
+      item.count.className = `chat-side-tab-count mono${live ? " is-live" : ""}`;
+      item.tab.setAttribute("title", summaryLabel(panel.label, parts));
       if (parts.some((part) => part.tone === "warning")) item.wrap.setAttribute("data-attention", "");
       else item.wrap.removeAttribute("data-attention");
       item.tab.setAttribute("aria-label", summaryLabel(panel.label, parts));

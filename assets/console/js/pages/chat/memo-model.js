@@ -30,7 +30,7 @@ export function memoSections(items) {
 
 /** The side pane's summary of the memo; no tone, since an open item is not an alert. */
 export function memoSummary(open) {
-  return open > 0 ? { parts: [{ text: `${open} open`, tone: "" }] } : null;
+  return open > 0 ? { parts: [{ text: `${open} open`, tone: "" }], count: open } : null;
 }
 
 // The memo tools as each driver names them: bare, Claude's `mcp__kotoyose__x`, ACP's `x (kotoyose MCP Server)`.

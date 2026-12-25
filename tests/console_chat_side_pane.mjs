@@ -268,16 +268,24 @@ test("the plus menu has menu semantics, shows counts, focuses an open panel inst
   cleanup();
 });
 
-test("a tab is an icon named by its tooltip and accessible name, and Agents shows a dot when an approval waits", async () => {
+test("a tab is an icon and a count, named by its tooltip and accessible name, and Agents shows a dot when an approval waits", async () => {
   reset({ events: toolEvents });
   agents = [agent([approval])];
   const cleanup = await renderChat(main, { config, rest: [KEY] });
   await flush();
   await plus().fire("click");
   await menuItem("changes").fire("click");
-  assert.equal(tab("changes").textContent, "", "no words on the tab");
-  assert.equal(tab("changes").getAttribute("title"), "Changes");
-  assert.equal(tab("agents").getAttribute("title"), "Background tasks");
+  assert.equal(tab("changes").textContent, "2", "only the number of changed files, no words");
+  assert.equal(tab("agents").textContent, "1", "the running tasks");
+  const count = (id) => tab(id).all("span").find((node) => node.className.includes("chat-side-tab-count"));
+  assert.ok(count("agents").className.includes("is-live"));
+  assert.ok(!count("changes").className.includes("is-live"));
+  assert.match(tab("changes").getAttribute("title"), /^Changes: /);
+  assert.equal(tab("agents").getAttribute("title"), "Background tasks: 1 agent running, needs approval");
+  await plus().fire("click");
+  await menuItem("file").fire("click");
+  assert.equal(count("file").hidden, true, "nothing to count, no number");
+  await plus().fire("click");
   assert.match(menuItem("changes").textContent, /\+3/);
   const item = (id) => pane().all("div").find((d) => d.getAttribute("data-panel") === id && d.className.includes("chat-side-tab-item"));
   assert.equal(item("agents").getAttribute("data-attention"), "");

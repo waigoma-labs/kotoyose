@@ -130,7 +130,7 @@ export function mountChangesPanel() {
       render();
     },
     summary() {
-      return changes.files.length === 0 ? null : { parts: statParts(changes) };
+      return changes.files.length === 0 ? null : { parts: statParts(changes), count: changes.files.length };
     },
   };
 }

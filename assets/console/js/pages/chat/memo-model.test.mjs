@@ -19,7 +19,7 @@ test("a payload without items reads as an empty memo, and only an open count giv
   assert.deepEqual(normalizeMemo(null), { items: [], open: 0 });
   assert.deepEqual(normalizeMemo({ items: [item("a", "todo")], open: 1 }).open, 1);
   assert.equal(memoSummary(0), null);
-  assert.deepEqual(memoSummary(3), { parts: [{ text: "3 open", tone: "" }] });
+  assert.deepEqual(memoSummary(3), { parts: [{ text: "3 open", tone: "" }], count: 3 });
 });
 
 test("memo tool calls are recognised under the prefixes of each driver", () => {
