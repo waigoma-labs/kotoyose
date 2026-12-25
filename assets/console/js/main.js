@@ -9,8 +9,8 @@ import { lastChatHash, rememberChat, startupChatHash } from "./core/last-chat.js
 import { lazyPage, prefetchPages } from "./core/lazy-page.js";
 import { push } from "./core/push.js";
 import { createRouter } from "./core/router.js";
-import { listenForNotificationClicks, registerServiceWorker } from "./core/service-worker.js";
-import { watchEdits } from "./core/unsaved.js";
+import { forgetProgram, listenForNewProgram, listenForNotificationClicks, registerServiceWorker } from "./core/service-worker.js";
+import { hasUnsavedWork, watchEdits } from "./core/unsaved.js";
 import { refreshNavCounts, renderSidebar } from "./components/nav.js";
 import {
   beginPeekRender,
@@ -56,6 +56,7 @@ const PAGES = {
 async function handleSignOut() {
   // While the session still holds: a signed out device must get no more notifications.
   await push.signOut();
+  await forgetProgram();
   try {
     await api.logout();
   } catch (error) {
@@ -196,5 +197,6 @@ startAttentionFeed({
 });
 registerServiceWorker();
 listenForNotificationClicks();
+listenForNewProgram({ unsaved: hasUnsavedWork });
 void push.reconcile();
 prefetchPages(() => import("./pages/dashboard/index.js"));

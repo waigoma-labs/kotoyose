@@ -64,26 +64,132 @@ for (const page of ["index.html", "login.html"]) {
   });
 }
 
-test("the service worker installs and activates, and never touches a request or a cache", async () => {
-  const source = read("pwa/sw.js");
+const ORIGIN = "https://host.example";
+
+/** The service worker with a Host whose page names the files of `version`, and a cache kept in memory. */
+function worker() {
+  const host = { version: "v1", signedOut: false, offline: false, asked: [] };
   const listeners = new Map();
-  let skipped = 0;
-  let claimed = 0;
+  const told = [];
+  const store = new Map();
+  const pathOf = (request) => new URL(typeof request === "string" ? request : request.url, ORIGIN).pathname;
+  const cache = {
+    match: async (request) => store.get(pathOf(request))?.clone(),
+    put: async (request, response) => { store.set(pathOf(request), response.clone()); },
+    addAll: async (paths) => { for (const path of paths) store.set(path, await fetch(path)); },
+    keys: async () => [...store.keys()].map((path) => ({ url: `${ORIGIN}${path}` })),
+    delete: async (request) => store.delete(pathOf(request)),
+  };
+  async function fetch(request) {
+    const path = pathOf(request);
+    host.asked.push(path);
+    if (host.offline) throw new TypeError("offline");
+    if (path === "/admin/ui") {
+      if (host.signedOut) return { ok: false, type: "opaqueredirect", clone() { return this; } };
+      return new Response(`<link href="/admin/ui/console/${host.version}/bundle.css"><script src="/admin/ui/console/${host.version}/js/bundle/app.js">`);
+    }
+    return new Response(path, { status: path.includes(`/${host.version}/`) ? 200 : 404 });
+  }
   const self = {
     addEventListener: (type, listener) => listeners.set(type, listener),
-    skipWaiting: async () => { skipped += 1; },
-    clients: { claim: async () => { claimed += 1; } },
+    skipWaiting: async () => { told.push("skipped"); },
+    location: new URL(`${ORIGIN}/admin/sw.js`),
+    clients: { claim: async () => { told.push("claimed"); }, get: async () => ({ postMessage: ({ type }) => told.push(type) }) },
   };
-  // No `fetch`, `caches` or `importScripts` exist here: using one throws.
-  vm.runInNewContext(source, { self });
-  assert.deepEqual([...listeners.keys()].sort(), ["activate", "install", "notificationclick", "push", "pushsubscriptionchange"]);
+  vm.runInNewContext(read("pwa/sw.js"), {
+    self, fetch, URL, caches: { open: async () => cache, delete: async () => { store.clear(); } },
+  });
+  /** The answer's text, or null when the worker leaves the request alone. */
+  async function request(path, { mode = "cors", method = "GET", origin = ORIGIN } = {}) {
+    const waits = [];
+    let answer = null;
+    listeners.get("fetch")({
+      request: { url: `${origin}${path}`, mode, method }, resultingClientId: "window",
+      respondWith: (promise) => { answer = promise; }, waitUntil: (promise) => waits.push(promise),
+    });
+    const text = answer && await (await answer).text();
+    await Promise.all(waits);
+    return text;
+  }
+  return { host, listeners, told, store, request, open: () => request("/admin/ui", { mode: "navigate" }) };
+}
+
+test("the service worker installs and activates at once, and keeps the program for the next opening", async () => {
+  const { listeners, told, host, open } = worker();
+  assert.deepEqual([...listeners.keys()].sort(), ["activate", "fetch", "install", "notificationclick", "push", "pushsubscriptionchange"]);
   const waits = [];
-  const event = { waitUntil: (promise) => waits.push(promise) };
-  listeners.get("install")(event);
-  listeners.get("activate")(event);
+  for (const type of ["install", "activate"]) listeners.get(type)({ waitUntil: (promise) => waits.push(promise) });
   await Promise.all(waits);
-  assert.deepEqual([skipped, claimed], [1, 1]);
-  assert.doesNotMatch(source, /onfetch|caches\b|importScripts/);
+  assert.deepEqual(told, ["skipped", "claimed"]);
+  host.offline = true;
+  assert.match(await open(), /v1/);
+});
+
+test("the service worker leaves everything but the program alone and keeps nothing else", async () => {
+  const { request, store, open } = worker();
+  await open();
+  for (const [path, options] of [
+    ["/admin/config"], ["/admin/sessions/chat%3Aa"], ["/admin/chat/turns"], ["/admin/login", { mode: "navigate" }],
+    ["/admin/ui", {}], ["/admin/ui?x=1", { mode: "navigate" }], ["/admin/ui/console/v1/x.js", { method: "POST" }],
+    ["/admin/ui/console/v1/x.js", { origin: "https://other.example" }],
+  ]) assert.equal(await request(path, options), null, path);
+  assert.deepEqual([...store.keys()].sort(), ["/admin/ui", "/admin/ui/console/v1/bundle.css", "/admin/ui/console/v1/js/bundle/app.js"]);
+});
+
+test("the kept program opens without the Host, and a newer one replaces it whole", async () => {
+  const { host, told, store, request, open } = worker();
+  await open();
+  host.offline = true;
+  assert.match(await open(), /v1/);
+  assert.equal(await request("/admin/ui/console/v1/js/bundle/app.js"), "/admin/ui/console/v1/js/bundle/app.js");
+
+  host.offline = false;
+  await open();
+  assert.deepEqual(told, [], "the same program: nothing to tell");
+  host.version = "v2";
+  assert.match(await open(), /v1/, "the kept one opens at once");
+  assert.deepEqual(told, ["kotoyose:program"]);
+  assert.match(await open(), /v2/);
+  assert.ok([...store.keys()].every((path) => !path.includes("/v1/")));
+});
+
+test("a window that got the older program is told even when something else kept the newer one meanwhile", async () => {
+  const { host, listeners, told, open } = worker();
+  await open();
+  host.version = "v2";
+  const waits = [];
+  const opened = open();
+  listeners.get("activate")({ waitUntil: (promise) => waits.push(promise) });
+  const text = await opened;
+  await Promise.all(waits);
+  if (text.includes("v1")) assert.ok(told.includes("kotoyose:program"));
+  assert.match(await open(), /v2/);
+});
+
+test("a program with a missing file, or of an owner who signed out, is not opened from the device", async () => {
+  const { host, store, open } = worker();
+  await open();
+  store.delete("/admin/ui/console/v1/bundle.css");
+  host.version = "v2";
+  assert.match(await open(), /v2/);
+  host.signedOut = true;
+  await open();
+  assert.equal(store.size, 0);
+});
+
+test("a window that has just opened loads the newer program, unless something is typed", async () => {
+  const { listenForNewProgram } = await registration();
+  for (const [at, unsaved, reloads] of [[1000, false, 1], [1000, true, 0], [60_000, false, 0]]) {
+    let listener;
+    let count = 0;
+    listenForNewProgram({
+      env: { navigator: { serviceWorker: { addEventListener: (_, value) => { listener = value; } } } },
+      now: () => at, unsaved: () => unsaved, reload: () => { count += 1; },
+    });
+    listener({ data: { type: "other" } });
+    listener({ data: { type: "kotoyose:program" } });
+    assert.equal(count, reloads);
+  }
 });
 
 const registration = () => import("../assets/console/js/core/service-worker.js");

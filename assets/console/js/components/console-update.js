@@ -4,6 +4,7 @@
 
 import { el } from "../core/dom.js";
 import { hasUnsavedWork } from "../core/unsaved.js";
+import { forgetProgram } from "../core/service-worker.js";
 import { confirmDialog } from "./confirm.js";
 
 const TRIED_KEY = "kotoyose.consoleReload";
@@ -20,7 +21,7 @@ function defaultStorage() {
 const loadedVersion = (url) => /\/admin\/ui\/console\/([^/]+)\//.exec(url)?.[1] ?? null;
 
 export function createConsoleUpdate({
-  isHidden, onVisibilityChange, reload = () => globalThis.location.reload(), unsaved = hasUnsavedWork, confirm = confirmDialog,
+  isHidden, onVisibilityChange, reload = () => forgetProgram().then(() => globalThis.location.reload()), unsaved = hasUnsavedWork, confirm = confirmDialog,
   running = loadedVersion(import.meta.url), storage = defaultStorage(),
 }) {
   let served = null;

@@ -2,6 +2,7 @@
 // wait for them.
 
 import { el } from "./dom.js";
+import { forgetProgram } from "./service-worker.js";
 
 const LOADING_AFTER_MS = 300;
 
@@ -20,7 +21,7 @@ export function lazyPage(load, name) {
         // No connection, or the Host was updated and no longer has the files of this Console.
         main.replaceChildren(el("div", { role: "alert" },
           el("p", { class: "error" }, "Could not load this page. Check the connection, then reload."),
-          el("button", { type: "button", class: "btn btn-sm", onclick: () => location.reload() }, "Reload")));
+          el("button", { type: "button", class: "btn btn-sm", onclick: () => forgetProgram().then(() => location.reload()) }, "Reload")));
         return undefined;
       } finally {
         clearTimeout(slow);
