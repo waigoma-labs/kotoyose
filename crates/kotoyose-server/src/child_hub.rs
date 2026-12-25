@@ -128,57 +128,6 @@ pub(crate) fn provider_catalog(rows: &[ProviderDeclaration], features: &[String]
     json!({"offers":offers})
 }
 
-#[cfg(test)]
-mod catalog_tests {
-    use super::*;
-
-    #[test]
-    fn catalog_filters_each_platform_and_driver_for_legacy_children() {
-        let bundled = kotoyose_protocol::bundled_declarations();
-        let acp = bundled.iter().find(|row| row.id == "cursor-cli").unwrap();
-        let native = bundled.iter().find(|row| row.id == "claude-cli").unwrap();
-        let mut pinned = acp.clone();
-        pinned.id = "pinned-acp".into();
-        for platform in &mut pinned.platforms {
-            platform.official_installer = None;
-        }
-        let mut print = pinned.clone();
-        print.id = "pinned-print".into();
-        print.driver = DataDriver::CliPrint;
-        let mut mixed = pinned.clone();
-        mixed.id = "mixed".into();
-        mixed.platforms[1].official_installer = acp.platforms[1].official_installer.clone();
-        let mut missing_pin = pinned.clone();
-        missing_pin.id = "missing-pin".into();
-        missing_pin.platforms[1].install = None;
-        let mut pinned_native = pinned.clone();
-        pinned_native.id = "pinned-native".into();
-        pinned_native.driver = native.driver;
-        let rows = [
-            native.clone(),
-            pinned,
-            print,
-            mixed,
-            missing_pin,
-            pinned_native,
-        ];
-        let legacy = provider_catalog(&rows, &["provider-data/1".into()]);
-        assert_eq!(
-            legacy["offers"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .map(|offer| offer["id"].as_str().unwrap())
-                .collect::<Vec<_>>(),
-            ["pinned-acp", "pinned-print"]
-        );
-        let updated = provider_catalog(
-            &rows,
-            &["provider-data/1".into(), "provider-data-official/1".into()],
-        );
-        assert_eq!(updated["offers"].as_array().unwrap().len(), rows.len());
-    }
-}
 /// 接続中の Child と turn の配送を管理する。全登録はプロセス内限定。
 #[derive(Default)]
 pub struct ChildHub {
@@ -1321,5 +1270,57 @@ impl Drop for ControlGuard {
             .lock()
             .expect("controls")
             .remove(&(self.name.clone(), self.stream));
+    }
+}
+
+#[cfg(test)]
+mod catalog_tests {
+    use super::*;
+
+    #[test]
+    fn catalog_filters_each_platform_and_driver_for_legacy_children() {
+        let bundled = kotoyose_protocol::bundled_declarations();
+        let acp = bundled.iter().find(|row| row.id == "cursor-cli").unwrap();
+        let native = bundled.iter().find(|row| row.id == "claude-cli").unwrap();
+        let mut pinned = acp.clone();
+        pinned.id = "pinned-acp".into();
+        for platform in &mut pinned.platforms {
+            platform.official_installer = None;
+        }
+        let mut print = pinned.clone();
+        print.id = "pinned-print".into();
+        print.driver = DataDriver::CliPrint;
+        let mut mixed = pinned.clone();
+        mixed.id = "mixed".into();
+        mixed.platforms[1].official_installer = acp.platforms[1].official_installer.clone();
+        let mut missing_pin = pinned.clone();
+        missing_pin.id = "missing-pin".into();
+        missing_pin.platforms[1].install = None;
+        let mut pinned_native = pinned.clone();
+        pinned_native.id = "pinned-native".into();
+        pinned_native.driver = native.driver;
+        let rows = [
+            native.clone(),
+            pinned,
+            print,
+            mixed,
+            missing_pin,
+            pinned_native,
+        ];
+        let legacy = provider_catalog(&rows, &["provider-data/1".into()]);
+        assert_eq!(
+            legacy["offers"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|offer| offer["id"].as_str().unwrap())
+                .collect::<Vec<_>>(),
+            ["pinned-acp", "pinned-print"]
+        );
+        let updated = provider_catalog(
+            &rows,
+            &["provider-data/1".into(), "provider-data-official/1".into()],
+        );
+        assert_eq!(updated["offers"].as_array().unwrap().len(), rows.len());
     }
 }

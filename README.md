@@ -26,6 +26,10 @@
 Kotoyose は、公式の AI CLI (Claude Code、Codex、Grok Build、Antigravity、Cursor) と OpenAI 互換の接続先を、ひとつの Web チャットと API にまとめるセルフホストサーバーです。
 サブスクリプションも含めて、各 CLI のログインをそのまま使えます。端末を開いたままにする必要も、CLI ごとに skill や MCP を設定し直す必要もありません。
 
+紹介動画 (1 分 27 秒):
+
+https://github.com/user-attachments/assets/a4189e99-e0af-464f-827a-c97a5d1cea21
+
 ## できること
 
 - **どのモデルも、ひとつのチャットで。** モデル・フォルダ・マシン・承認の強さを会話ごとに選べます。ブラウザを閉じても作業は続きます。
