@@ -13,6 +13,11 @@ export function enrollCommand(code, name) {
   return `kotoyose-child-app enroll ${code} --name ${name}`;
 }
 
+/** One line for a Linux machine without the app: install the host's version of the child, then enroll it. */
+export function installCommand(installer, code, name) {
+  return `curl -fsSL ${installer.url} | bash -s -- child --version ${installer.version} --enroll ${code} --name ${name}`;
+}
+
 /** Host part of `host:port`, `[v6]:port`, a bare host or a pasted URL; lower-cased, without brackets. */
 export function addressHost(address) {
   const text = String(address ?? "").trim().toLowerCase().replace(/^[a-z]+:\/\//, "").split(/[/?#]/)[0];

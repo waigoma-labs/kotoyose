@@ -891,6 +891,15 @@ async fn enrollment_defaults_report_the_address_enroll_would_use() {
     )
     .await;
     assert_eq!(issued["address"], defaults["default_address"]);
+    // 1 行インストールは、Host と同じ版のスクリプトとパッケージを指す。
+    let version = env!("CARGO_PKG_VERSION");
+    assert_eq!(issued["installer"]["version"], version);
+    assert_eq!(
+        issued["installer"]["url"],
+        format!(
+            "https://raw.githubusercontent.com/waigoma-labs/kotoyose/v{version}/scripts/get.sh"
+        )
+    );
 
     // Console の URL を貼っても、Child が受ける `名前:ポート` のコードになる。
     let pasted = admin(
