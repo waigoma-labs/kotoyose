@@ -58,6 +58,7 @@ mod run {
 pub(crate) mod console;
 pub(crate) mod tool;
 
+pub(crate) use ledger::command_notice;
 pub use ledger::recover;
 
 use crate::{child_hub::ChildHub, state::AppState, work_gauge::WorkGauge};

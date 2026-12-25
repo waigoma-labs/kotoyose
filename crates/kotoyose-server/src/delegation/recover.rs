@@ -1,4 +1,4 @@
-//! 起動時に未配送の委譲結果を復元し、親の会話を起こす。
+//! 起動時に、未配送の委譲結果と裏のコマンドの終わりを復元し、親の会話を起こす。
 use super::{
     CancelReason, Notice, TaskStatus,
     resume::{Attempt, CONCURRENT_STARTS, resume},
@@ -8,14 +8,24 @@ use super::{
 use crate::{ADMIN_OWNER, AppState, child_hub::ChildFeature};
 use chrono::Utc;
 use futures_util::stream::{FuturesUnordered, StreamExt};
-use kotoyose_storage::{InteractionRecord, sessions::meta};
+use kotoyose_storage::{BackgroundCommand, HOST_RESTART_CAUSE, InteractionRecord, sessions::meta};
 use std::{collections::BTreeMap, sync::Arc, time::Duration};
 use tokio::{sync::Semaphore, time::Instant};
 
 pub(super) const LOOKBACK: chrono::Duration = chrono::Duration::days(7);
+/// 裏のコマンドの終わりで起こすのは、終わってからこの時間まで。過ぎたものは次の送信に添える。
+const COMMAND_WAKE_AGE: chrono::Duration = chrono::Duration::hours(1);
 const RECONNECT_WAIT: Duration = Duration::from_secs(10 * 60);
 const RECONNECT_POLL: Duration = Duration::from_secs(5);
 const CONCURRENT_WAKES: usize = 4;
+
+/// 1 つの会話の、親へ渡っていないもの。
+#[derive(Default)]
+struct Undelivered {
+    children: Vec<InteractionRecord>,
+    /// 裏のコマンドの ID。
+    commands: Vec<String>,
+}
 
 /// HTTP と Child の受け口の起動後に、管理者の未配送通知を復元し、止まった turn を再開する。
 pub async fn recover(state: Arc<AppState>) {
@@ -35,11 +45,29 @@ async fn recover_with_slots(state: &Arc<AppState>, slots: &Semaphore) {
             Vec::new()
         }
     };
-    let mut conversations = BTreeMap::<String, Vec<_>>::new();
+    let mut conversations = BTreeMap::<String, Undelivered>::new();
     for row in rows {
         if let Some(key) = row.metadata["parent_conversation_key"].as_str() {
-            conversations.entry(key.into()).or_default().push(row);
+            let key = key.to_owned();
+            conversations.entry(key).or_default().children.push(row);
         }
+    }
+    match state
+        .sessions
+        .undelivered_commands(ADMIN_OWNER, Utc::now() - COMMAND_WAKE_AGE)
+        .await
+    {
+        // 起こさない終わり (取消) は、`commands::recover` が次の送信用に積んである。
+        Ok(rows) => {
+            for row in rows.into_iter().filter(ended_by_itself) {
+                conversations
+                    .entry(row.conversation_key)
+                    .or_default()
+                    .commands
+                    .push(row.id);
+            }
+        }
+        Err(error) => tracing::error!(%error, "loading undelivered commands failed"),
     }
     let mut staged = BTreeMap::new();
     for (key, rows) in conversations {
@@ -95,7 +123,7 @@ async fn recover_with_slots(state: &Arc<AppState>, slots: &Semaphore) {
 async fn stage_parent(
     state: &AppState,
     key: &str,
-    children: &[InteractionRecord],
+    rows: &Undelivered,
 ) -> kotoyose_storage::error::Result<Option<InteractionRecord>> {
     let delegation = &state.delegation;
     let _barrier = delegation.delivery_barrier.lock().await;
@@ -105,7 +133,7 @@ async fn stage_parent(
     let Some(parent) = state.sessions.latest_parent_turn(ADMIN_OWNER, key).await? else {
         return Ok(None);
     };
-    let notices = undelivered_notices(state, children).await?;
+    let notices = undelivered_notices(state, key, rows, &parent).await?;
     if notices.is_empty() {
         return Ok(None);
     }
@@ -120,7 +148,7 @@ async fn recover_parent(
     state: &Arc<AppState>,
     slots: &Semaphore,
     key: String,
-    children: Vec<InteractionRecord>,
+    rows: Undelivered,
     parent: InteractionRecord,
 ) -> kotoyose_storage::error::Result<()> {
     let delegation = &state.delegation;
@@ -148,8 +176,8 @@ async fn recover_parent(
     if !same_parent(state, &key, parent.id).await? {
         return Ok(());
     }
-    let notices = undelivered_notices(state, &children).await?;
-    if notices.is_empty() {
+    let notices = undelivered_notices(state, &key, &rows, &parent).await?;
+    if !notices.iter().any(|notice| notice.wake) {
         return Ok(());
     }
     match settings {
@@ -197,10 +225,19 @@ pub(super) async fn same_parent(
 /// 待機中に受け渡した結果を再配送しないよう、元の行と配送時刻を照合する。
 async fn undelivered_notices(
     state: &AppState,
-    children: &[InteractionRecord],
+    key: &str,
+    rows: &Undelivered,
+    parent: &InteractionRecord,
 ) -> kotoyose_storage::error::Result<Vec<Notice>> {
     let mut notices = Vec::new();
-    for child in children {
+    for id in &rows.commands {
+        let row = state.sessions.get_command(ADMIN_OWNER, key, id).await?;
+        if let Some(row) = row.filter(|row| row.delivered_at.is_none()) {
+            let wake = !settled_with(parent, id);
+            notices.push(crate::commands::command_notice(&row, wake));
+        }
+    }
+    for child in &rows.children {
         let Some(id) = child.metadata[meta::TASK_ID].as_str() else {
             continue;
         };
@@ -212,6 +249,22 @@ async fn undelivered_notices(
         }
     }
     Ok(notices)
+}
+
+/// 利用者や agent が止めたのではない終わりか。`lost` は Host の再起動か Child の切断で切れたもの。
+fn ended_by_itself(row: &BackgroundCommand) -> bool {
+    matches!(row.status.as_str(), "exited" | "timeout" | "lost")
+}
+
+/// 親の最後の turn がこの通知を受け取ったうえで、停止か失敗で終わったか。次の送信まで待つ約束なので、
+/// 再起動を理由に起こさない。Host の再起動で切れた turn は、受け取れていないので数えない。
+fn settled_with(parent: &InteractionRecord, id: &str) -> bool {
+    let carried = parent.metadata[meta::NOTICES]
+        .as_array()
+        .is_some_and(|notices| notices.iter().any(|notice| notice["task_id"] == id));
+    carried
+        && (parent.metadata[meta::STOP_REQUESTED] == true
+            || parent.metadata[meta::STOPPED]["cause"] != HOST_RESTART_CAUSE)
 }
 
 fn child_is_offline(state: &AppState, child: &str) -> bool {

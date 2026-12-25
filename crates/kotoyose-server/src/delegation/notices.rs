@@ -162,6 +162,12 @@ fn render_command(notice: &Notice, command: &CommandNotice, with_output: bool) -
             "<stop-note>The user stopped this command from the Console. Do not run it again unless asked.</stop-note>"
         );
     }
+    if command.status == "lost" {
+        let _ = writeln!(
+            output,
+            "<stop-note>This command was cut off before it finished: the Host restarted or the connection to the Child was lost. It is not started again for you. Check what it already did before you decide to run it again.</stop-note>"
+        );
+    }
     if !with_output {
         // 出力は、この turn の接続のデータポリシーが許さないので入れない。状態だけを渡す。
         let _ = writeln!(
