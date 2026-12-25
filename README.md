@@ -7,7 +7,7 @@
 
 <h1 align="center">Kotoyose</h1>
 
-<p align="center"><strong>いつもの AI CLI も、skill や MCP も、ひとつの Chat に。自分のマシンで動きます。</strong></p>
+<p align="center"><strong>いつもの AI CLI も、skill や MCP も、ひとつの Web チャットに。自分のマシンで動きます。</strong></p>
 
 <p align="center">
   <a href="https://github.com/waigoma-labs/kotoyose/releases/latest"><img alt="Release" src="https://img.shields.io/github/v/release/waigoma-labs/kotoyose?style=flat-square"></a>
@@ -18,25 +18,27 @@
 <p align="center">日本語 | <a href="README.en.md">English</a></p>
 
 <p align="center">
-  <img alt="ひとつの Chat が Linux と Windows の 3 つのモデルに仕事を任せ、スマートフォンに承認の依頼が出ている画面" src="docs/images/chat.webp" width="900">
+  <img alt="ひとつのチャットが Linux と Windows の 3 つのモデルに仕事を任せ、スマートフォンに承認の依頼が出ている画面" src="docs/images/chat.webp" width="900">
+  <br>
+  <sub>左: Linux と Windows の 3 つのモデルに並行して任せる。右: 終わると自動で再開し、スマートフォンで承認を待つ。</sub>
 </p>
 
-Kotoyose は、公式の AI CLI (Claude Code、Codex、Grok Build、Antigravity、Cursor) と OpenAI 互換の接続先を、ひとつの Web チャットとひとつの API から使えるようにするセルフホストサーバーです。
-ログインは各 CLI のものをそのまま使います。Kotoyose は、選んだマシンでその CLI を動かします。
+Kotoyose は、公式の AI CLI (Claude Code、Codex、Grok Build、Antigravity、Cursor) と OpenAI 互換の接続先を、ひとつの Web チャットと API にまとめるセルフホストサーバーです。
+サブスクリプションも含めて、各 CLI のログインをそのまま使えます。端末を開いたままにする必要も、CLI ごとに skill や MCP を設定し直す必要もありません。
 
 ## できること
 
-- **どのモデルも、ひとつの Chat で。** モデル・フォルダ・マシン・承認の強さを会話ごとに選べます。ブラウザを閉じても作業は続きます。
-- **skill・prompt・MCP の登録は 1 回だけ。** toolset に束ねて、どの CLI でも使えます。
-- **エージェントが、別のエージェントに任せる。** 会話から別のモデルやマシンの会話を始め、終わると自動で続きに戻ります。
-- **ほかのマシンでも動く。** Windows や Linux の PC を *Child* として足すと、mTLS 経由でそのマシンで実行できます。
-- **スマートフォンから。** ホーム画面に置いて、通知を受け取り、承認に答えられます。
-- **OpenAI 互換 API。** 既存のクライアントを `/v1/chat/completions` に向け、作った設定を名前で呼び出せます。
+- **どのモデルも、ひとつのチャットで。** モデル・フォルダ・マシン・承認の強さを会話ごとに選べます。ブラウザを閉じても作業は続きます。
+- **skill・prompt・MCP の登録は 1 回だけ。** ツールセットにまとめて、どの CLI でも使えます。
+- **エージェントが、別のエージェントに任せる。** 別のモデルや別のマシンに作業を振り分け、終わると結果を受け取って自動で再開します。
+- **ほかのマシンでも動く。** Windows や Linux の PC を子機 (Child) として足すと、その PC の CLI とフォルダを使えます。通信は mTLS で守ります。
+- **スマートフォンから。** ホーム画面に置いて、通知を受け取り、承認に答えられます (Tailscale などで HTTPS の URL を用意します)。
+- **OpenAI 互換 API。** 既存のクライアントを `/v1/chat/completions` に向け、モデルや道具を組み合わせた設定 (Alias) を `model` の名前で呼び出せます。
 - **動かすのが簡単。** Web 画面を内蔵した Rust のバイナリです。Kotoyose 自体に Node や Python は要りません。
 
 ## クイックスタート
 
-Linux x64 と、そこに入った AI CLI が 1 つ以上必要です。
+Linux x64 のマシンと、そこでログイン済みの AI CLI が 1 つ以上必要です。Windows の PC は、後から Child としてつなげます。
 
 ```sh
 version=2.7.0
@@ -45,27 +47,31 @@ url="https://github.com/waigoma-labs/kotoyose/releases/download/v${version}"
 curl -fLO "$url/$name" -O "$url/$name.sha256"
 sha256sum -c "$name.sha256" && tar -xzf "$name" && cd "kotoyose-${version}"
 
-echo 'version: 2' > config.yml
+cat > config.yml <<'YAML'
+version: 2
+places:
+  host: { on: host, roots: ["~"] }
+YAML
 bin/kotoyose-server
 ```
 
-<http://localhost:8000/admin/ui> を開き、**Models › Providers** で接続を足してから、**Chat** を始めます。
+<http://localhost:8000/admin/ui> を開き、**Models › Providers** で接続を足してから、**Chat** を始めます。`roots` は、チャットで選べるフォルダの範囲です。
 
 > [!IMPORTANT]
-> これは試すための構成です。`DATABASE_URL` (PostgreSQL) を設定するまで会話はメモリにだけ残り、`KOTOYOSE_TOKEN` を設定するまでパスワードがありません。普段使いにする前や、ほかのマシンから開けるようにする前に、両方を設定してください。
+> これは試すための構成です。`DATABASE_URL` (PostgreSQL) を設定するまで会話はメモリにだけ残り、`KOTOYOSE_TOKEN` を設定するまでパスワードがありません。普段使いにする前や、ほかのマシンから開けるようにする前に、両方を環境変数で設定してください (`.env` は自動では読み込みません)。
 
 systemd での常駐、Child の追加、Windows のデスクトップアプリ、ソースからのビルドは [利用ガイド](docs/usage-guide.md) にあります。
 
 ## 安全性
 
-**`place: local` のエージェントは、Kotoyose を動かすユーザーと同じ権限でマシンに触れます。**
-承認の設定はサンドボックスの代わりになりません。信頼できない入力やコードを扱うときは `place: isolated` (Linux、`bwrap` が必要) を使ってください。制限するのはファイルシステムで、ネットワークは共有のままです。
+**エージェントは、既定では Kotoyose を動かすユーザーと同じ権限でマシンに触れます。**
+承認の設定はサンドボックスの代わりになりません。信頼できない入力やコードを扱うときは隔離実行 (`isolated`。Linux だけ、`bwrap` が必要) を使ってください。ファイル・認証情報・プロセスを分けますが、ネットワークは共有のままです。
 
-Host を外から開けるようにする前に [SECURITY.md](SECURITY.md) を読んでください。脆弱性の報告方法もそこにあります。
+サーバー (Host) を外から開けるようにする前に [SECURITY.md](SECURITY.md) を読んでください。脆弱性の報告方法もそこにあります。
 
 ## 文書
 
-[利用ガイド](docs/usage-guide.md) · [provider の追加](docs/adding-a-provider.md) · [ロードマップ](docs/ROADMAP.md) · [変更履歴](CHANGELOG.md)
+[利用ガイド](docs/usage-guide.md) · [Provider の追加](docs/adding-a-provider.md) · [ロードマップ](docs/ROADMAP.md) · [変更履歴](CHANGELOG.md)
 
 ## 参加する
 
