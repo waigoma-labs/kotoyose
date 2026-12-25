@@ -412,10 +412,12 @@ impl<'a> Mux<'a> {
             .work
             .get_mut(&id)
             .context("runner replied to unknown stream")?;
-        let terminal = work
-            .operation
-            .output(kind)
-            .context("invalid runner output kind")?;
+        let Some(terminal) = work.operation.output(kind) else {
+            // 表 (`Operation::output`) への足し忘れで、動いているほかの作業まで止めない。
+            // 終わりを表す frame だったなら、`runner_stream_done` の検査が止める。
+            tracing::warn!("dropped a runner frame of unknown kind {kind}");
+            return Ok(());
+        };
         if work.cancel_by.is_some() {
             return Ok(());
         }
@@ -468,10 +470,12 @@ impl<'a> Mux<'a> {
     }
 
     fn failed(&mut self, error: &anyhow::Error) -> Result<()> {
-        tracing::warn!("runner failure: {}", local_log::diagnostic(error));
+        let reason = local_log::diagnostic(error);
+        tracing::warn!("runner failure: {reason}");
         if self.monitor {
-            local_log::record(self.home, LogEvent::RunnerFailure);
+            local_log::record(self.home, LogEvent::RunnerFailure(&reason));
         }
+        let message = format!("child runner failed: {reason}");
         let stopping = self
             .runner
             .as_ref()
@@ -485,16 +489,10 @@ impl<'a> Mux<'a> {
                 }
                 if !work.terminal && work.cancel_by.is_none() {
                     // Previously queued output from this stream stays ahead of its terminal.
-                    let error = work
-                        .operation
-                        .error(id, "child runner failed", &work.partial);
+                    let error = work.operation.error(id, &message, &work.partial);
                     if !self.host.push(error) {
                         self.host.discard(id);
-                        self.host_priority(work.operation.error(
-                            id,
-                            "child runner failed",
-                            &work.partial,
-                        ))?;
+                        self.host_priority(work.operation.error(id, &message, &work.partial))?;
                     }
                 }
             }
@@ -516,6 +514,16 @@ impl<'a> Mux<'a> {
             }
             Ok(Event::Read(Ok(None))) => Err(anyhow::anyhow!("unexpected runner EOF")),
             Ok(Event::Read(Err(_))) => Err(anyhow::anyhow!("invalid or truncated runner record")),
+            // 頼んだ停止の後は、出力が閉じて終わる。
+            Err(_)
+                if self
+                    .runner
+                    .as_ref()
+                    .is_some_and(|r| r.phase == Phase::Stopped) =>
+            {
+                self.close_runner("link_closed");
+                Ok(())
+            }
             Err(error) => Err(error),
         };
         if let Err(error) = result {
@@ -917,6 +925,54 @@ mod tests {
             assert!(mux.work[&2].cancel_by.is_some());
             assert_eq!(mux.pipe.next().await.envelope.kind, cancel);
         }
+    }
+
+    #[tokio::test]
+    async fn a_turns_session_reaches_the_host_and_an_unknown_kind_stops_nothing() {
+        let mut mux = Mux::new(Path::new("."), Duration::ZERO);
+        mux.pipe.enable_data(true);
+        mux.host_frame(Frame::new(1, "turn", json!({}))).unwrap();
+        assert_eq!(mux.pipe.next().await.envelope.kind, "turn");
+        for kind in [kotoyose_protocol::TURN_SESSION, "from_the_future", "result"] {
+            mux.forward(Frame::new(1, kind, json!({}))).unwrap();
+        }
+        assert_eq!(
+            mux.host.next().await.envelope.kind,
+            kotoyose_protocol::TURN_SESSION
+        );
+        assert_eq!(mux.host.next().await.envelope.kind, "result");
+        assert!(mux.work[&1].terminal);
+    }
+
+    #[tokio::test]
+    async fn an_idle_stop_is_not_recorded_as_a_failure() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let home = tempfile::tempdir().unwrap();
+                let mut mux = Mux::new(home.path(), Duration::ZERO);
+                mux.runner = Some(
+                    Runner::start(
+                        home.path(),
+                        None,
+                        &mux.pipe,
+                        true,
+                        "",
+                        mux.auth_failures.clone(),
+                        mux.files.clone(),
+                    )
+                    .unwrap(),
+                );
+                while mux.runner.is_some() {
+                    let event = runner::next(mux.runner.as_mut()).await;
+                    mux.runner_event(event).unwrap();
+                    mux.update(Instant::now()).unwrap();
+                }
+                mux.closing.take().unwrap().await.unwrap();
+                let log = local_log::tail(home.path()).unwrap().join("\n");
+                assert!(log.contains("reason=idle"), "{log}");
+                assert!(!log.contains("runner failed"), "{log}");
+            })
+            .await;
     }
 
     #[test]
