@@ -1964,7 +1964,9 @@ details.chat-tool-row > .chat-tool-summary:hover {
 /* Beside its field the popup takes the field's width; as a phone's sheet it takes the window's. */
 @media (min-width: 641px) { .model-select-popup { max-width: calc(100vw - 16px); } }
 @media (max-width: 640px) {
-  .model-select-scrim { display: block; position: fixed; inset: 0; z-index: 19; }
+  /* Above the sticky site header (base.css, z-index 40). */
+  .model-select-scrim { display: block; position: fixed; inset: 0; z-index: 41; }
+  .chat-selection-popup.model-select-popup { z-index: 42; }
 }
 
 /* The range text rides on the Show more row's title; the status element stays in the DOM but is never shown. */

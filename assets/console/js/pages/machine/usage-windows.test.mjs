@@ -64,3 +64,18 @@ test("the status line says why nothing was sent", () => {
   assert.match(statusText({ problem: "other" }, "always"), /could not be sent/);
   assert.equal(statusText({ next_at: "2026-12-25T00:00:00Z" }, "off"), "");
 });
+
+test("the model comes from the list Chat uses, and a saved one the list lacks is kept", async () => {
+  let sent = null;
+  const setting = (model) => ({ mode: "always", model });
+  const node = await mount([row("claude", { setting: setting("gone") })], async (value) => { sent = value; return { host_time: "", connections: [] }; });
+  const trigger = node.all("button").find((item) => item.className.includes("model-select-trigger"));
+  assert.match(trigger.textContent, /gone.*Not available/);
+  await submit(node);
+  assert.equal(sent.claude.model, "gone");
+  const again = await mount([row("claude", { setting: setting("haiku") })], async (value) => { sent = value; return { host_time: "", connections: [] }; });
+  await again.all("button").find((item) => item.className.includes("model-select-trigger")).click();
+  await again.all("button").find((item) => item.getAttribute("role") === "radio" && /opus/i.test(item.textContent)).click();
+  await submit(again);
+  assert.equal(sent.claude.model, "opus");
+});

@@ -25,6 +25,7 @@
   - 会話の履歴などの応答も圧縮します。スマートフォンでは、過去のツールの記録を、画面に近づいたときに読みます。
   - スマートフォンでは外部のフォントを読まず、端末のフォントで表示します。
 - **`DATABASE_URL` が無い Host は、メモリではなく SQLite に保存します。** `DATABASE_URL` を設定している Host は今までどおりです。何も残したくないときは `KOTOYOSE_STORAGE=memory` を設定してください。
+- Settings › General の `Safety check for sources`・`Approval judge`・`Conversation titles`・`Usage windows` のモデル選択を、Chat と同じ一覧にしました。提供元ごとに折りたたみ、検索できます。
 - 設定ファイルが無くても起動するようにしました。Secrets の鍵も、無ければ自動で作ります。
 - 裏のコマンドが Host の再起動で止まったとき、起動後に会話を自動で起こすようにしました。これまでは、次に送信するまで agent に伝わりませんでした。コマンドは自動では動かし直しません。
 - 場所 (`places`) が無い設定で最初の接続を足すと、Host の場所も一緒に作るようにしました。これまでは Chat が `Choose a place` で止まりました。

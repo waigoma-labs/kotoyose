@@ -149,6 +149,8 @@
 - [x] 9. 遅い回線のスマートフォンで、Console を早く開けるようにする (2026-12-25 オーナーの声)。JS と CSS を起動時に Host がまとめて圧縮する (`console/bundle.rs`)。Chat 以外のページは、開いたときに読む。画面のプログラムは service worker が端末に残し (会話と API の応答は残さない)、最初の読み取りはプログラムと同時に始め、定期の確認は 1 回の往復にまとめる。
 - [ ] 5. Windows だけで使う人のために、Host を Windows に入れられるようにする。
   - 今の状態: 配布しているのは Child とデスクトップアプリだけ。`cargo check -p kotoyose-server --target x86_64-pc-windows-gnu` は通る (2026-12-25、警告 7 件)。起動と動作は未確認。
+  - Wine で確認 (2026-12-26): `HOME` を渡せば起動し、OpenAI 互換の会話・続き・追加メッセージ・フォルダとファイルの表示・SQLite の保存とバックアップが動いた。Windows の実機と、Claude・Codex の CLI は未確認。
+  - 直すもの: Windows には `HOME` が無いので、そのままでは起動しない (`USERPROFILE` を使う)。裏のコマンド (`start_command`) は Unix だけ。Host の更新と再起動は Linux だけ。
   - 要るもの: インストーラーで Host を選べるようにする、常駐と自動起動、実機の確認、Unix 専用の機能の扱い (`place: isolated` は `bwrap` を使うので Linux だけ)。1 の SQLite が先にあると、PostgreSQL を入れずに済む。
 - [x] 利用ガイドの入り口を、初めての人が順に進める形に書き直す (README は v2.7.0 で書き直した)。
 

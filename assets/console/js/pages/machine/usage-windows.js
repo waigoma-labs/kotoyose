@@ -7,7 +7,7 @@ import { timeLabel } from "../../core/format.js";
 import { card } from "../../components/card.js";
 import { checkbox, checkRow, field, fieldGroup, selectInput, textInput } from "../../components/form.js";
 import { errorLine, errorState, loadingState } from "../../components/states.js";
-import { explainDetails, loadModelCatalog, modelOptions } from "./title-generation.js";
+import { explainDetails, loadModelCatalog, modelChooser, modelOptions } from "./title-generation.js";
 
 const INTRO = "A 5-hour window starts with your first message. Kotoyose can send a short one (\"Reply only: OK\") for you, so the window is already counting down when you start to work.";
 const EXPLAIN = [
@@ -57,21 +57,28 @@ export function parseTimes(raw) {
   return times.includes(null) ? null : [...new Set(times)].sort();
 }
 
-/** Small models first: any model starts the window. */
-function modelChoices(catalog, name) {
-  const small = ({ value }) => (/haiku|mini|nano|luna|spark/i.test(value) ? 0 : 1);
-  return modelOptions(catalog, [{ name, eligible: true }])
-    .map(({ model, label }) => ({ value: model, label }))
-    .sort((a, b) => small(a) - small(b));
+/** The model of one row: from the composer's list, or typed without a catalog. `read()` is the id that gets saved. */
+function modelInput(catalog, name, current) {
+  const label = `Model for ${name}`;
+  const options = modelOptions(catalog, [{ name, eligible: true }]);
+  if (!options.length) {
+    const input = textInput(current, { "aria-label": label, autocomplete: "off" });
+    return { node: field("Model", input), read: () => input.value.trim() };
+  }
+  // Any model starts the window: a small one is suggested.
+  const suggested = options.find(({ model }) => /haiku|mini|nano|luna|spark/i.test(model)) ?? options[0];
+  const saved = options.find(({ model }) => model === current);
+  const picker = modelChooser({ options, label, value: current ? saved?.value ?? current : suggested.value });
+  return {
+    // Not a <label>: a press in the open list would press the field again.
+    node: fieldGroup("Model", picker.node),
+    read: () => options.find(({ value }) => value === picker.input.value)?.model ?? picker.input.value,
+  };
 }
 
 function windowRow(item, catalog, hostTime) {
   const { setting } = item;
-  const choices = modelChoices(catalog, item.name);
-  const known = choices.length > 0;
-  const model = known
-    ? selectInput(setting.model || choices[0].value, choices, { "aria-label": `Model for ${item.name}` })
-    : textInput(setting.model, { "aria-label": `Model for ${item.name}`, autocomplete: "off" });
+  const model = modelInput(catalog, item.name, setting.model);
   const mode = selectInput(setting.mode, MODES, { "aria-label": `When to start ${item.name}` });
   const times = textInput((setting.times ?? []).join(", "), {
     "aria-label": `Times for ${item.name}`, placeholder: "07:00, 12:00", autocomplete: "off",
@@ -79,7 +86,7 @@ function windowRow(item, catalog, hostTime) {
   const days = new Map(DAYS.map(([value]) => [value, checkbox(!setting.days?.length || setting.days.includes(value))]));
   const status = el("p", { class: "small muted", role: "status" }, statusText(item.status, setting.mode));
   const start = el("button", { class: "btn btn-sm", type: "button", hidden: setting.mode === "off", "aria-label": `Check ${item.name} now` }, "Check now");
-  const modelField = field("Model", model);
+  const modelField = model.node;
   const schedule = el("div", { class: "usage-window-schedule" },
     field("Times", times, { hint: el("span", { class: "hint" }, `Host clock, now ${hostTime}.`) }),
     fieldGroup("Days", el("div", { class: "usage-window-days" }, DAYS.map(([value, label]) => checkRow(days.get(value), label)))));
@@ -114,8 +121,8 @@ function windowRow(item, catalog, hostTime) {
         if (!parsed?.length) return { error: `${item.name}: enter times like 07:00, 12:00.` };
         if (!ticked.length) return { error: `${item.name}: choose at least one day.` };
       }
-      if (mode.value !== "off" && !model.value.trim()) return { error: `${item.name}: choose a model.` };
-      return { mode: mode.value, model: model.value.trim(), times: parsed ?? [], days: ticked.length === DAYS.length ? [] : ticked };
+      if (mode.value !== "off" && !model.read()) return { error: `${item.name}: choose a model.` };
+      return { mode: mode.value, model: model.read(), times: parsed ?? [], days: ticked.length === DAYS.length ? [] : ticked };
     },
   };
 }

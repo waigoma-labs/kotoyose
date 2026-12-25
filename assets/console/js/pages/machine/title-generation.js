@@ -5,9 +5,8 @@ import { api } from "../../core/api.js";
 import { el } from "../../core/dom.js";
 import { card } from "../../components/card.js";
 import { checkbox, checkRow, field, fieldGroup, textInput } from "../../components/form.js";
-import { modelLabel, providerLabel } from "../../components/model-label.js";
-import { pickerButton } from "../../components/settings-parts.js";
 import { errorLine, errorState, loadingState } from "../../components/states.js";
+import { modelSelect } from "../chat/model-select.js";
 
 const TITLES = {
   title: "Conversation titles",
@@ -45,19 +44,23 @@ function connectionOptions(connections, current) {
 
 const OTHER_MODEL = { value: "__other__", label: "Other…" };
 
-/** The catalog's models that an eligible connection can run: what the picker offers. */
+/** The catalog's models that an eligible connection can run: what the picker offers. `entry` is the catalog's own. */
 export function modelOptions(catalog, connections) {
   const eligible = new Set(connections.filter((item) => item.eligible).map(({ name }) => name));
   return (catalog?.models ?? []).map((entry) => ({
+    entry,
     value: entry.model_ref,
-    label: modelLabel(entry),
-    group: providerLabel(entry.provider ?? entry.model_ref.split("/")[0]),
     model: entry.model ?? entry.model_ref.slice(entry.model_ref.indexOf("/") + 1),
     // The server's order of preference first, then the rest that can run it.
     connections: [...new Set([...(entry.connections ?? []).map(({ name }) => name), ...(entry.connection_options ?? [])])]
       .filter((name) => eligible.has(name)),
   })).filter((option) => option.connections.length);
 }
+
+/** The composer's model list, holding `options` only. */
+export const modelChooser = ({ options, ...rest }) => modelSelect({
+  catalog: { models: options.map(({ entry }) => entry) }, placeholder: "Choose a model", ...rest,
+});
 
 /**
  * One model and the connection it runs on. With the catalog the model is picked from a list and the connections narrow to
@@ -79,30 +82,27 @@ export function candidateRow(candidate, connections, bounds, onRemove, catalog =
 
   const runBy = (option) => connections.filter(({ name }) => option.connections.includes(name));
   const saved = options.find((option) => option.model === candidate.model && option.connections.includes(candidate.connection));
-  const picker = pickerButton({
-    label: "Choose model", value: saved?.value ?? (candidate.model ? OTHER_MODEL.value : ""), options: [...options, OTHER_MODEL],
-    onChange: (value) => {
-      const option = options.find((item) => item.value === value);
-      model.hidden = Boolean(option);
-      select.hidden = false;
-      model.value = option?.model ?? "";
-      if (option) {
-        showConnections(runBy(option), option.connections.includes(select.value) ? select.value : option.connections[0]);
-      } else {
-        showConnections(connections, select.value);
-        model.focus?.();
-      }
-    },
-    render: ({ label, group }) => [label, group ? el("small", { class: "picker-button-detail" }, group) : null],
+  const picker = modelChooser({
+    options, label: "Model", other: OTHER_MODEL,
+    value: saved?.value ?? (candidate.model ? OTHER_MODEL.value : ""),
+  });
+  picker.input.addEventListener("change", () => {
+    const option = options.find((item) => item.value === picker.input.value);
+    model.hidden = Boolean(option);
+    select.hidden = false;
+    model.value = option?.model ?? "";
+    if (option) {
+      showConnections(runBy(option), option.connections.includes(select.value) ? select.value : option.connections[0]);
+    } else {
+      showConnections(connections, select.value);
+      model.focus?.();
+    }
   });
   if (saved) showConnections(runBy(saved), candidate.connection);
   // Nothing chosen yet: the connection follows from the model.
-  if (!picker.value) {
-    picker.children[0].textContent = "Choose a model";
-    select.hidden = true;
-  }
-  model.hidden = picker.value !== OTHER_MODEL.value;
-  return { node: el("div", { class: "model-candidate" }, picker, model, select, remove), select, model };
+  select.hidden = !picker.input.value;
+  model.hidden = picker.input.value !== OTHER_MODEL.value;
+  return { node: el("div", { class: "model-candidate" }, picker.node, model, select, remove), select, model };
 }
 
 /** The candidate rows under their label, with "Add model" below them. */
