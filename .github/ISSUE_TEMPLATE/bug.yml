@@ -1,0 +1,46 @@
+name: Bug report
+description: Something does not work as it should. 日本語でも書けます。
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you saw and what you expected. A few sentences in your own words. Remove secrets from logs.
+    validations: { required: true }
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: From a state we can set up ourselves.
+      placeholder: "1.\n2.\n3."
+    validations: { required: true }
+  - type: input
+    id: version
+    attributes:
+      label: Kotoyose version
+      description: Settings › Updates shows it.
+      placeholder: 2.7.0
+    validations: { required: true }
+  - type: input
+    id: environment
+    attributes:
+      label: Where it happened
+      description: Host or Child, its OS, the AI CLI and its version, and the browser if it is about the UI.
+    validations: { required: true }
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant log lines
+      render: text
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before you send
+      options:
+        - label: I saw this happen myself, on the version above.
+          required: true
+        - label: I searched the existing issues.
+          required: true
+        - label: I followed the AI policy (AI_POLICY.md). The text is mine, not pasted model output.
+          required: true

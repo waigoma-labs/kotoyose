@@ -1,0 +1,27 @@
+name: Idea
+description: A problem Kotoyose could solve. 日本語でも書けます。
+labels: [idea]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: The problem
+      description: What are you trying to do, and what gets in the way today?
+    validations: { required: true }
+  - type: textarea
+    id: proposal
+    attributes:
+      label: What you would like
+      description: Short. We decide on the design together before any code.
+    validations: { required: true }
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before you send
+      options:
+        - label: I searched the existing issues.
+          required: true
+        - label: I need this myself, and I followed the AI policy (AI_POLICY.md).
+          required: true
+        - label: I will wait for the `accepted` label before I open a pull request.
+          required: true
