@@ -167,7 +167,7 @@ test("managed prompt: memory warning, content save with dirty tracking, used-by 
   api.putPrompt = async (...args) => puts.push(args);
   await mount(renderPrompts, promptConfig, ["notes"]);
   const view = panel();
-  assert.match(view.textContent, /Content is kept in memory only — configure PostgreSQL to persist it\./);
+  assert.match(view.textContent, /Content is kept in memory only \(KOTOYOSE_STORAGE=memory\)\./);
   assert.deepEqual(view.all("a").map((link) => link.attributes.href), ["#/aliases/reviewer", "#/aliases/writer"]);
   const header = view.all("form")[0].children[0];
   assert.equal(header.className, "editor-header");

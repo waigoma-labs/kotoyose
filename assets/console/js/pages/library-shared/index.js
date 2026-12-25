@@ -35,8 +35,8 @@ function modeChip(entry) {
   return el("span", { class: "chip" }, modeLabel(entry));
 }
 
-const MEMORY_WARNING = "Content is kept in memory only — configure PostgreSQL to persist it.";
-const MEMORY_PAGE_WARNING = "Managed content is kept in memory only and is lost when the server restarts — configure PostgreSQL to persist it.";
+const MEMORY_WARNING = "Content is kept in memory only (KOTOYOSE_STORAGE=memory).";
+const MEMORY_PAGE_WARNING = "Managed content is kept in memory only and is lost when the server restarts (KOTOYOSE_STORAGE=memory).";
 const BUSY_WITH_EDITS = "Save or revert your changes first.";
 
 /**

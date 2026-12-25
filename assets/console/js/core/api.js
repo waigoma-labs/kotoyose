@@ -173,6 +173,10 @@ export const api = {
   saveAutoWakeSettings: (body) => request("PUT", "/admin/settings/auto-wake", body),
   resumeSettings: () => request("GET", "/admin/settings/resume-after-restart"),
   saveResumeSettings: (body) => request("PUT", "/admin/settings/resume-after-restart", body),
+  storageSettings: () => request("GET", "/admin/settings/storage"),
+  /** `{ kind: "sqlite"|"postgres"|null, url, copy }`; null cancels the planned switch. */
+  planStorage: (body) => request("PUT", "/admin/settings/storage", body),
+  backUpStorage: () => request("POST", "/admin/settings/storage/backup"),
   childAutoSettings: () => request("GET", "/admin/settings/child-auto-connections"),
   saveChildAutoSettings: (body) => request("PUT", "/admin/settings/child-auto-connections", body),
   titleGenerationSettings: () => request("GET", "/admin/settings/title-generation"),
