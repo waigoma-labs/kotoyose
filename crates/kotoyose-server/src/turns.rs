@@ -2,7 +2,10 @@
 use std::{
     collections::{HashMap, HashSet},
     panic::AssertUnwindSafe,
-    sync::{Arc, Mutex, OnceLock},
+    sync::{
+        Arc, Mutex, OnceLock,
+        atomic::{AtomicBool, Ordering},
+    },
     time::Duration,
 };
 
@@ -276,9 +279,34 @@ pub struct LiveTurn {
     pub(crate) stopped_at: OnceLock<chrono::DateTime<chrono::Utc>>,
     /// 実行中の driver へ途中指示 (steer) を送る口。driver に受け口を渡したときだけ Some。
     steer: Mutex<Option<SteerHandle>>,
+    signal_hook: Arc<OnceLock<SignalHook>>,
+    /// driver が turn の途中で知らせる CLI のセッション ID。
+    session: Arc<watch::Sender<Option<String>>>,
+    shutting_down: Arc<AtomicBool>,
+    /// 失敗の原因が Host の再起動だと、失敗を記録した時点で決めた印。
+    restart_stopped: OnceLock<()>,
 }
 
 impl LiveTurn {
+    pub(crate) fn session_sink(&self) -> Arc<watch::Sender<Option<String>>> {
+        self.session.clone()
+    }
+
+    /// 失敗を記録するときに呼び、この turn が Host の再起動で止まったかを決める。
+    /// 停止中の Host では CLI も止まるので、利用者が止めていない失敗は再起動によるもの。
+    pub(crate) fn note_failure(&self) -> bool {
+        let restart = self.cancelled_for_update()
+            || (self.shutting_down.load(Ordering::SeqCst) && self.stopped_at.get().is_none());
+        if restart {
+            let _ = self.restart_stopped.set(());
+        }
+        restart
+    }
+
+    pub(crate) fn stopped_by_restart(&self) -> bool {
+        self.restart_stopped.get().is_some() || self.cancelled_for_update()
+    }
+
     /// driver に渡す途中指示の受け口を作り、この turn の送り口として結び付ける。`TurnRequest.steer` に載せる。
     /// 候補を作り直すたびに呼んでよい。前の受け口の steer は渡せなかったことになる (キューへ戻る)。
     pub fn steer_inbox(&self) -> SteerInbox {
@@ -326,6 +354,11 @@ impl LiveTurn {
         self.progress.lock().unwrap().cancel_origin == Some(CancelOrigin::HostUpdate)
     }
 
+    /// ここまでに公開した (伏せ字を通った) イベント。
+    pub(crate) fn published(&self) -> Vec<TurnEvent> {
+        self.progress.lock().unwrap().events.clone()
+    }
+
     pub(crate) fn set_resolved_model(&self, model: String) {
         let _ = self.resolved_model.set(model);
     }
@@ -355,6 +388,7 @@ impl LiveTurn {
     }
 
     fn publish(&self, event: TurnEvent, lease: &mut Option<ConversationLease>) {
+        let signal = TurnSignal::of(&event);
         let mut progress = self.progress.lock().unwrap();
         Self::track(&mut progress, &event, false);
         if progress.terminal.is_some() {
@@ -365,6 +399,15 @@ impl LiveTurn {
             self.steer.lock().unwrap().take();
         }
         self.append(&mut progress, event);
+        drop(progress);
+        self.signal(signal);
+    }
+
+    /// 進捗のロックを外してから呼ぶ。
+    fn signal(&self, signal: Option<TurnSignal>) {
+        if let (Some(signal), Some(hook)) = (signal, self.signal_hook.get()) {
+            hook(self, signal);
+        }
     }
 
     /// 実行中のターンへ、ランタイム以外が作った非終端イベントを次の seq で追加する。
@@ -384,8 +427,11 @@ impl LiveTurn {
         {
             return recorder.send(event).is_ok();
         }
+        let signal = TurnSignal::of(&event);
         Self::track(&mut progress, &event, true);
         self.append(&mut progress, event);
+        drop(progress);
+        self.signal(signal);
         true
     }
 
@@ -543,6 +589,28 @@ impl LiveTurn {
     }
 }
 
+/// 利用者の対応が要るかもしれない状態の変化 (Web Push の通知のきっかけ)。
+pub(crate) enum TurnSignal {
+    /// 承認か質問の要求 (`request_id`) が出た。
+    Waiting(String),
+    /// turn が終わった。
+    Ended,
+}
+
+impl TurnSignal {
+    fn of(event: &TurnEvent) -> Option<Self> {
+        match event {
+            TurnEvent::PermissionRequest { request_id, .. } => {
+                Some(Self::Waiting(request_id.clone()))
+            }
+            _ => is_terminal(event).then_some(Self::Ended),
+        }
+    }
+}
+
+/// turn の進行の中から呼ぶので、待つ処理はしない。
+type SignalHook = Box<dyn Fn(&LiveTurn, TurnSignal) + Send + Sync>;
+
 fn is_terminal(event: &TurnEvent) -> bool {
     matches!(event, TurnEvent::Done { .. } | TurnEvent::Error { .. })
 }
@@ -573,6 +641,8 @@ pub struct TurnRegistry {
     turns: Arc<Mutex<HashMap<String, Arc<LiveTurn>>>>,
     last_wakes: Mutex<HashMap<ConversationKey, LastWake>>,
     release_hook: Arc<OnceLock<ReleaseHook>>,
+    signal_hook: Arc<OnceLock<SignalHook>>,
+    shutting_down: Arc<AtomicBool>,
 }
 
 /// 管理者の会話の予約が解放されたときに、会話キーを渡して呼ぶ。
@@ -643,6 +713,14 @@ impl TurnRegistry {
         let _ = self.release_hook.set(Box::new(hook));
     }
 
+    /// turn の状態の変化を受け取る関数を 1 度だけ設定する。
+    pub(crate) fn set_signal_hook(
+        &self,
+        hook: impl Fn(&LiveTurn, TurnSignal) + Send + Sync + 'static,
+    ) {
+        let _ = self.signal_hook.set(Box::new(hook));
+    }
+
     /// 会話の実行枠が埋まっているか (確保はしない)。
     pub(crate) fn is_reserved(&self, owner: &str, key: &str) -> bool {
         self.active
@@ -672,6 +750,10 @@ impl TurnRegistry {
             stopped_at: OnceLock::new(),
             metrics: OnceLock::new(),
             steer: Mutex::new(None),
+            signal_hook: self.signal_hook.clone(),
+            session: Arc::new(watch::channel(None).0),
+            shutting_down: self.shutting_down.clone(),
+            restart_stopped: OnceLock::new(),
         });
         self.turns
             .lock()
@@ -738,6 +820,15 @@ impl TurnRegistry {
         })
     }
 
+    /// Host の停止が始まった。以後の失敗は再起動によるものとして記録する。
+    pub(crate) fn begin_shutdown(&self) {
+        self.shutting_down.store(true, Ordering::SeqCst);
+    }
+
+    pub(crate) fn is_shutting_down(&self) -> bool {
+        self.shutting_down.load(Ordering::SeqCst)
+    }
+
     /// 全所有者の未終了ターン数を返す。
     pub fn running_count(&self) -> usize {
         self.turns
@@ -782,7 +873,12 @@ impl TurnRegistry {
             .lock()
             .unwrap()
             .values()
-            .filter(|turn| turn.meta.owner == owner && !turn.meta.origin_child)
+            // サイドチャットは会話として数えない (一覧・注意件数・ブラウザ通知)。
+            .filter(|turn| {
+                turn.meta.owner == owner
+                    && !turn.meta.origin_child
+                    && turn.meta.turn_origin != Some(crate::routes::chat_side::TURN_ORIGIN)
+            })
             .map(|turn| turn.summary(&self.approvals))
             .collect();
         turns.sort_unstable_by_key(|turn| (turn.started_at, turn.turn_id.clone()));
@@ -813,6 +909,28 @@ impl TurnRegistry {
                     })
             })
             .collect()
+    }
+
+    /// 指定の会話で実行中のターンを返す。委譲の子の会話も含む。
+    pub(crate) fn live_conversation(&self, owner: &str, key: &str) -> Option<Arc<LiveTurn>> {
+        self.turns
+            .lock()
+            .unwrap()
+            .values()
+            .find(|turn| {
+                turn.meta.owner == owner && turn.meta.conversation_key == key && !turn.is_terminal()
+            })
+            .cloned()
+    }
+
+    /// 保持している中で、この interaction の行を実行したターン。
+    pub(crate) fn by_interaction(&self, owner: &str, id: i64) -> Option<Arc<LiveTurn>> {
+        self.turns
+            .lock()
+            .unwrap()
+            .values()
+            .find(|turn| turn.meta.owner == owner && turn.meta.interaction_id == id)
+            .cloned()
     }
 
     /// 指定の会話で実行中の親ターンを返す。

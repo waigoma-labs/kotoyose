@@ -1868,6 +1868,43 @@ sleep 30
         script
     }
 
+    /// CLI のセッションは、完了を待たずに Host へ知らせる (途中で止まった turn を続けるため)。
+    #[tokio::test]
+    async fn a_running_turn_reports_its_session_to_the_host() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let home = setup();
+                let script = fake_claude(home.path(), &home.path().join("unused"));
+                crate::test_script::write_script(
+                    &script,
+                    r#"#!/usr/bin/env python3
+import json,sys,time
+def emit(v): print(json.dumps(v),flush=True)
+v=json.loads(sys.stdin.readline())
+emit({'type':'control_response','response':{'subtype':'success','request_id':v['request_id'],'response':{}}})
+sys.stdin.readline()
+emit({'type':'system','subtype':'init','session_id':'s'})
+emit({'type':'assistant','session_id':'s','message':{'content':[{'type':'text','text':'working'}]}})
+time.sleep(30)
+"#,
+                );
+                let (pipe, mut events, task) = start(home.path()).await;
+                assert!(pipe.push(Frame::new(1, "turn", turn(home.path()))));
+                let frame = loop {
+                    let frame = next(&mut events).await;
+                    assert_ne!(frame.envelope.kind, "runner_stream_done");
+                    if frame.envelope.kind == kotoyose_protocol::TURN_SESSION {
+                        break frame;
+                    }
+                };
+                assert_eq!(frame.payload().unwrap()["runtime_session_id"], "s");
+                assert!(pipe.priority(Frame::new(1, "turn_cancel", json!({}))));
+                while next(&mut events).await.envelope.kind != "runner_stream_done" {}
+                stop(pipe, events, task).await;
+            })
+            .await;
+    }
+
     /// 許可済みの Host MCP が、`execute` の plan → resolve → attach の順で CLI の MCP 設定に入る。
     /// claude / codex の driver は Read の turn でも MCP を渡すので、read のまま確かめられる。
     #[tokio::test]

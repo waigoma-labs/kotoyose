@@ -1,6 +1,6 @@
 # Kotoyose Chat 設計案 — v2.5
 
-2026-12-12 ｜ 対象 waigoma/kotoyose v2.4.3 ｜ 実装前の提案 ｜ [ロードマップ](./ROADMAP.md)
+2026-12-12 ｜ 対象 waigoma-labs/kotoyose v2.4.3 ｜ 実装前の提案 ｜ [ロードマップ](./ROADMAP.md)
 
 ## 0. Claude への初回依頼
 
@@ -16,7 +16,7 @@
 
 ### 既存コードの地図
 
-以下は GitHub 上で読んだ実装。フロントの相対パスは [assets/console/js/pages/chat/](https://github.com/waigoma/kotoyose/tree/HEAD/assets/console/js/pages/chat) 起点。変更前に該当バージョンで再確認する。
+以下は GitHub 上で読んだ実装。フロントの相対パスは [assets/console/js/pages/chat/](https://github.com/waigoma-labs/kotoyose/tree/HEAD/assets/console/js/pages/chat) 起点。変更前に該当バージョンで再確認する。
 
 | ファイル | 現行の役割 | 変更方針 |
 | --- | --- | --- |
@@ -29,7 +29,7 @@
 | turn-store.js | api と通知への依存、実行一覧、再接続、取消、承認 | 通信と通知を注入可能にする。管理用 singleton の共有を避ける |
 | turn-transport.js | DOM 非依存の SSE ループ。再試行間隔 0/50/200/500/1000 ms。400/404/409 は再試行対象外 | 再利用優先。長いスリープ後は一覧と履歴を再照合 |
 
-[router.rs](https://github.com/waigoma/kotoyose/blob/HEAD/crates/kotoyose-server/src/router.rs) と [routes/chat.rs](https://github.com/waigoma/kotoyose/blob/HEAD/crates/kotoyose-server/src/routes/chat.rs) が設計の分岐点。現行 POST /v1/chat/completions は selection・handoff・rewind を消し、Client の policy と key.name で Attached 実行する。管理側は CSRF 検証後に ADMIN_OWNER とヘッダー指定の delivery を使う。一般向け画面から管理 API を呼ぶ方式は採用しない。既存 /v1 の挙動も変更しない。
+[router.rs](https://github.com/waigoma-labs/kotoyose/blob/HEAD/crates/kotoyose-server/src/router.rs) と [routes/chat.rs](https://github.com/waigoma-labs/kotoyose/blob/HEAD/crates/kotoyose-server/src/routes/chat.rs) が設計の分岐点。現行 POST /v1/chat/completions は selection・handoff・rewind を消し、Client の policy と key.name で Attached 実行する。管理側は CSRF 検証後に ADMIN_OWNER とヘッダー指定の delivery を使う。一般向け画面から管理 API を呼ぶ方式は採用しない。既存 /v1 の挙動も変更しない。
 
 ## 2. 画面仕様（M1 で検証、M3 で提供）
 
@@ -132,6 +132,23 @@ M1 は現行の素の JS と CSS で作る。M3 も最初は既存 ES modules �
 - 既読にするのは、会話が開いていて画面が前面にあり、その返答を画面に表示した場合だけ。前面の判定は、ブラウザでは `document.hidden`、デスクトップアプリではそれに加えて `document.hasFocus()` を使う (窓が裏に回っても `hidden` にならないことがあるため)。
 - サイドバーの `Unread` の表示は turn ごとの状態で、今までどおりタブの `sessionStorage` に持つ。Host の未読とは別で、ブラウザのサイドバーが他の端末の既読で消えるわけではない。
 - デスクトップアプリの通知は、種類ごとの固定の文言と会話のタイトルだけにする。題名の代わりに使っている今回の依頼の文は送らない。
+
+### やることメモとサイドチャット (v2.7)
+
+- メモは `session_memo_items` に会話ごとに保存する。書くのは利用者と親の agent だけで、委譲の子には道具を出さない。毎 turn の文脈には入れない (キャッシュを崩さず、古い内容を指示と取り違えさせないため)。
+- サイドチャットは、元の会話から分岐した別の会話 (`metadata.side_of`)。元の会話 1 つに 1 本で、続けて話せる。会話一覧・未読・通知・タイトル生成の対象から外す。
+- 作業フォルダと場所は、元の会話の値で固定する。モデル・effort・接続は元の会話の値で始め、質問ごとに選び直せる。要求から読むのはこの 3 つだけで、接続は、設定がそのモデルに挙げるもの (と、記録に残るいまの接続) に限る。指定が無ければサーバーが選ぶ。データポリシーは、選んだ接続に対し、渡る行の全部 (元の会話とサイドチャットの往復) で毎回確かめる。
+- 接続が同じなら、CLI のセッションを分岐・再開したままモデルだけ替える。接続が変わるときは、記録を文章で渡して始め直す。
+- 元の会話のままの指定でサイドチャットを始められない会話は、モデルを選んでも始められない (選択で対象を広げない)。
+- 道具は CLI の起動引数 (`--tools ""`) と承認の全拒否の両方で止める。CLI は道具が無くても本文の `@パス` を読んで送るので、`@` の直後に幅のない空白を入れて止める (`Read` を禁じると、作業フォルダの CLAUDE.md まで読まれなくなる)。
+- 実行中の turn の途中経過は、質問の前の塊で渡す。system prompt に置くと、モデルが無視するか開示を断った (2026-12-24 に Claude Haiku 5.5 で確認)。続きの質問は同じセッションを再開するので、塊は最初の質問だけに付ける。`openai` driver は毎回組み直すので毎回付ける。
+- 学習されうる接続では、同意を聞く画面をサイドチャットに持たせず、断る。
+
+### ホーム画面と Web Push (v2.7)
+
+- manifest と service worker は `/admin/` に置き、下の M4 の案の `/chat/` からは変えた。service worker は通知の表示だけを受け持ち、通信の横取りとキャッシュはしない。
+- Push の宛先は既知の push サービスのホスト名に限る (登録を使って Host から任意の先へ要求を送らせないため)。
+- 送る前に、まだ要対応か未読かを確かめる。中身は固定の文言と会話のタイトルだけ。
 
 ### M4 の PWA と端末データ
 

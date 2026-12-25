@@ -2,7 +2,7 @@ use std::{cell::Cell, collections::HashMap, path::Path, rc::Rc, time::Duration};
 
 use anyhow::{Context, Result, bail, ensure};
 use futures_util::{SinkExt, StreamExt};
-use kotoyose_protocol::file_transfer::MAX_DOWNLOADS;
+use kotoyose_protocol::{app_update_remote as update_remote, file_transfer::MAX_DOWNLOADS};
 use serde_json::json;
 use tokio::{
     sync::{Notify, oneshot, watch},
@@ -612,6 +612,8 @@ pub(crate) struct Params<'a> {
     pub home: &'a Path,
     pub idle: Duration,
     pub interval: Duration,
+    /// Host が更新の状態を受け取れるか。
+    pub update_status: bool,
     pub control: Option<&'a Control>,
     pub applied: Changes,
     pub delegation: Option<crate::delegation_relay::Connection>,
@@ -626,6 +628,7 @@ pub(crate) async fn run(
         home,
         idle,
         interval,
+        update_status,
         control,
         applied,
         mut delegation,
@@ -672,6 +675,8 @@ pub(crate) async fn run(
     let mut installer = None;
     let mut transfer = update::Transfer::default();
     let update = control.map(|control| &control.update);
+    let mut reporter = update::Reporter::default();
+    let mut update_allowed = update::host_update_allowed(home);
     let result = async {
         let mut send_at = Instant::now();
         let mut receive_by = send_at + interval * 3;
@@ -680,6 +685,17 @@ pub(crate) async fn run(
             let now = Instant::now();
             let next = control::current(&mut changes);
             mux.observe_changes(next, applied);
+            // 設定を保存したら、許可を読み直す。切られていれば、Host が頼んだ更新はここで捨てる。
+            if next.policy != seen.policy {
+                update_allowed = update::host_update_allowed(home);
+                if let Some(update) = update
+                    && !update_allowed
+                    && update.remote_pending()
+                {
+                    update.revoke_remote();
+                    transfer.abort();
+                }
+            }
             if let Some((_, idle)) = next.idle
                 && next.idle != seen.idle
             {
@@ -694,10 +710,27 @@ pub(crate) async fn run(
                 if let Some(request) = transfer.request(update, home, now) {
                     mux.host_priority(request)?;
                 }
-                mux.draining_update = update.draining();
-                if update.install(mux.ready_to_install(writing.0.get())) {
+                if update.install(home, mux.ready_to_install(writing.0.get())) {
                     installer = transfer.take_verified();
+                    if update_status {
+                        reporter.report(&update.view(), update_allowed, |frame| {
+                            mux.host.priority(frame)
+                        });
+                        // 入れ替えで回線を閉じる前に、「入れ替え中」を送り切る。
+                        let _ = timeout(CANCEL_TIMEOUT, async {
+                            while !mux.host.is_empty() || writing.0.get() {
+                                writing.1.notified().await;
+                            }
+                        })
+                        .await;
+                    }
                     return Ok(());
+                }
+                mux.draining_update = update.draining();
+                if update_status {
+                    reporter.report(&update.view(), update_allowed, |frame| {
+                        mux.host.priority(frame)
+                    });
                 }
             }
             if !mux.draining_update && (mux.applying_policy || mux.refreshing_components) && !mux.saving_policy && mux.work.is_empty() && mux.runner.is_none()
@@ -784,6 +817,25 @@ pub(crate) async fn run(
                                     tracing::warn!(
                                         "provider catalog was not stored: invalid provider catalog"
                                     );
+                                }
+                            }
+                        } else if frame.envelope.kind == update_remote::INSTALL {
+                            if let Some(update) = update {
+                                update_allowed = update::host_update_allowed(home);
+                                let payload = frame.payload_as::<update_remote::Install>();
+                                let outcome = payload
+                                    .map_err(|_| update::Refusal::Invalid)
+                                    .and_then(|install| update.request_remote(home, &install.sha256));
+                                match outcome {
+                                    // 受けたことを、取得を始める前に知らせる。
+                                    Ok(()) => reporter.report(&update.view(), update_allowed, |frame| {
+                                        mux.host.priority(frame)
+                                    }),
+                                    Err(reason) => mux.host_priority(Frame::new(
+                                        0,
+                                        update_remote::REFUSED,
+                                        json!(update_remote::Refused { reason }),
+                                    ))?,
                                 }
                             }
                         } else if frame.envelope.kind.starts_with("app_update_") {
@@ -1260,5 +1312,172 @@ mod tests {
             }
         }
         assert_eq!(exit.unwrap()["dropped_bytes"], 5 + lost);
+    }
+
+    /// 偽の Host (TLS WebSocket)。Child の session を本物の回線で動かし、Host 側の送受信口を渡す。
+    async fn with_fake_host(
+        home: &Path,
+        update_status: bool,
+        host: impl AsyncFnOnce(
+            &mut tokio_tungstenite::WebSocketStream<
+                tokio_rustls::server::TlsStream<tokio::net::TcpStream>,
+            >,
+        ),
+    ) {
+        let identity = rcgen::generate_simple_self_signed(vec!["localhost".into()]).unwrap();
+        let config = rustls::ServerConfig::builder_with_provider(std::sync::Arc::new(
+            rustls::crypto::ring::default_provider(),
+        ))
+        .with_safe_default_protocol_versions()
+        .unwrap()
+        .with_no_client_auth()
+        .with_single_cert(
+            vec![identity.cert.der().clone()],
+            rustls::pki_types::PrivateKeyDer::try_from(identity.signing_key.serialize_der())
+                .unwrap(),
+        )
+        .unwrap();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap().to_string();
+        let pin = link::fingerprint(identity.cert.der());
+        let accept = async {
+            let (tcp, _) = listener.accept().await.unwrap();
+            let tls = tokio_rustls::TlsAcceptor::from(std::sync::Arc::new(config))
+                .accept(tcp)
+                .await
+                .unwrap();
+            tokio_tungstenite::accept_async(tls).await.unwrap()
+        };
+        let (mut server, connected) = tokio::join!(accept, link::connect(&address, &pin, None));
+        let (socket, _) = connected.unwrap();
+        let control = Control::new(|| {});
+        let (stop, mut stopping) = watch::channel(false);
+        let session = run(
+            (socket, pin),
+            &mut stopping,
+            Params {
+                home,
+                idle: Duration::from_secs(60),
+                interval: Duration::from_secs(60),
+                update_status,
+                control: Some(&control),
+                applied: Changes::default(),
+                delegation: None,
+            },
+        );
+        let script = async {
+            host(&mut server).await;
+            stop.send(true).unwrap();
+        };
+        let (ended, ()) = tokio::join!(session, script);
+        ended.result.unwrap();
+        assert!(ended.installer.is_none());
+    }
+
+    type FakeHost =
+        tokio_tungstenite::WebSocketStream<tokio_rustls::server::TlsStream<tokio::net::TcpStream>>;
+
+    async fn tell(host: &mut FakeHost, kind: &str, payload: serde_json::Value) {
+        let body = Frame::new(0, kind, payload).body;
+        host.send(Message::Text(body.into())).await.unwrap();
+    }
+
+    /// heartbeat を除く、次の frame。
+    async fn heard(host: &mut FakeHost) -> (String, serde_json::Value) {
+        loop {
+            let message = timeout(Duration::from_secs(5), host.next())
+                .await
+                .unwrap()
+                .unwrap()
+                .unwrap();
+            let Message::Text(body) = message else {
+                continue;
+            };
+            let frame = link::parse_host_text(&body).unwrap();
+            if frame.envelope.kind != "heartbeat" {
+                return (frame.envelope.kind.clone(), frame.payload().unwrap());
+            }
+        }
+    }
+
+    fn offer() -> serde_json::Value {
+        json!({"version": crate::VERSION, "build_id": "a".repeat(40), "size": 3, "sha256": "b".repeat(64)})
+    }
+
+    async fn silent(host: &mut FakeHost) {
+        assert!(
+            timeout(Duration::from_millis(200), heard(host))
+                .await
+                .is_err()
+        );
+    }
+
+    fn home_with_policy(permission: Option<bool>) -> tempfile::TempDir {
+        let home = tempfile::tempdir().unwrap();
+        let mut policy: serde_json::Value =
+            serde_json::from_str(crate::state::EMPTY_POLICY).unwrap();
+        if let Some(permission) = permission {
+            policy["host_app_update"] = permission.into();
+        }
+        std::fs::write(home.path().join("policy.json"), policy.to_string()).unwrap();
+        home
+    }
+
+    #[tokio::test]
+    async fn a_host_request_downloads_nothing_unless_the_owner_allowed_it() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let sha256 = "b".repeat(64);
+                // 無指定と off は同じ。許可ありでも、入れ替えられない入れ方なら断る。
+                for (permission, reason) in [
+                    (None, "not_allowed"),
+                    (Some(false), "not_allowed"),
+                    (Some(true), "unsupported"),
+                ] {
+                    let home = home_with_policy(permission);
+                    with_fake_host(home.path(), true, async |host| {
+                        let (kind, status) = heard(host).await;
+                        assert_eq!(kind, "app_update_status");
+                        assert_eq!(status["allowed"], permission == Some(true));
+                        assert_eq!(status["phase"], "idle");
+                        tell(host, "app_update_offer", offer()).await;
+                        tell(host, "app_update_install", json!({"sha256": sha256})).await;
+                        assert_eq!(
+                            heard(host).await,
+                            ("app_update_refused".into(), json!({"reason": reason}))
+                        );
+                        // URL や割り込みを足した要求は、形ごと受けない。
+                        tell(
+                            host,
+                            "app_update_install",
+                            json!({"sha256": sha256, "url": "https://example.invalid", "interrupt": true}),
+                        )
+                        .await;
+                        assert_eq!(
+                            heard(host).await,
+                            ("app_update_refused".into(), json!({"reason": "invalid"}))
+                        );
+                        // `app_update_get` は来ない。
+                        silent(host).await;
+                    })
+                    .await;
+                    assert_eq!(home.path().read_dir().unwrap().count(), 1);
+                }
+            })
+            .await;
+    }
+
+    #[tokio::test]
+    async fn an_old_host_receives_no_update_status() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let home = home_with_policy(Some(true));
+                with_fake_host(home.path(), false, async |host| {
+                    tell(host, "app_update_offer", offer()).await;
+                    silent(host).await;
+                })
+                .await;
+            })
+            .await;
     }
 }

@@ -19,7 +19,7 @@ use tokio::{
 
 use crate::{turns::TurnRegistry, work_gauge::WorkGauge};
 
-pub(crate) const REPOSITORY: &str = "waigoma/kotoyose";
+pub(crate) const REPOSITORY: &str = "waigoma-labs/kotoyose";
 const LIMIT: u64 = 256 * 1024 * 1024;
 const INTERRUPT_WAIT: Duration = Duration::from_secs(30);
 
@@ -49,11 +49,23 @@ struct State {
     error: Option<String>,
     check_error: Option<String>,
     wait: Option<Arc<Wait>>,
+    /// 入れ替えなしの再起動を始めた後。
+    restart_only: bool,
 }
 
-#[derive(Default)]
 struct Wait {
     interrupt: std::sync::atomic::AtomicBool,
+    goal: Goal,
+}
+
+/// 作業が終わるのを待った後にすること。
+#[derive(Clone, Copy)]
+enum Goal {
+    Update,
+    /// 入れ替えずに起動し直す。取り消したら `previous` に戻す。
+    Restart {
+        previous: Phase,
+    },
 }
 
 /// 現在の更新操作が要求と両立しない。
@@ -107,13 +119,21 @@ impl HostUpdate {
         cfg!(all(target_os = "linux", target_arch = "x86_64"))
     }
 
+    /// 終了した Host を起動し直す見張りがいる。
+    pub fn supervised(&self) -> bool {
+        self.supervised
+    }
+
     /// 管理 API の状態スナップショットを返す。
     pub async fn view(&self, running_turns: usize) -> Value {
         let state = self.state.lock().unwrap();
         json!({
             "supported": Self::supported(), "supervised": self.supervised,
             "running": {"version": env!("CARGO_PKG_VERSION"), "hostname": hostname(),
-                "platform": std::env::consts::OS, "arch": std::env::consts::ARCH},
+                "platform": std::env::consts::OS, "arch": std::env::consts::ARCH,
+                "instance": crate::instance_id()},
+            "restart_only": state.wait.as_ref().is_some_and(|wait| matches!(wait.goal, Goal::Restart { .. }))
+                || state.restart_only,
             "latest": state.latest.as_ref().map(|r| json!({
                 "version": r.version.to_string(), "url": r.html_url, "published_at": r.published_at
             })),
@@ -317,7 +337,10 @@ impl HostUpdate {
         use std::sync::atomic::Ordering::Relaxed;
         let mut state = self.state.lock().unwrap();
         if let Some(wait) = &state.wait {
-            return if interrupt && !wait.interrupt.swap(true, Relaxed) {
+            return if matches!(wait.goal, Goal::Update)
+                && interrupt
+                && !wait.interrupt.swap(true, Relaxed)
+            {
                 work.drain(true);
                 Ok(())
             } else {
@@ -327,11 +350,69 @@ impl HostUpdate {
         if !Self::supported() || state.phase != Phase::Ready {
             return Err(Busy);
         }
+        self.begin_wait(&mut state, turns, work, interrupt, Goal::Update);
+        Ok(())
+    }
+
+    /// 入れ替えずに起動し直す。作業を待つ・割り込む・取り消す扱いは適用と同じ。
+    /// 見張りがいなければ終了したまま戻らないので断る。
+    pub fn start_restart(
+        self: &Arc<Self>,
+        turns: Arc<TurnRegistry>,
+        work: Arc<WorkGauge>,
+        interrupt: bool,
+    ) -> Result<(), Busy> {
+        use std::sync::atomic::Ordering::Relaxed;
+        let mut state = self.state.lock().unwrap();
+        if let Some(wait) = &state.wait {
+            return if matches!(wait.goal, Goal::Restart { .. })
+                && interrupt
+                && !wait.interrupt.swap(true, Relaxed)
+            {
+                work.drain(true);
+                Ok(())
+            } else {
+                Err(Busy)
+            };
+        }
+        let previous = state.phase;
+        if !self.supervised
+            || matches!(
+                previous,
+                Phase::Checking
+                    | Phase::Downloading
+                    | Phase::Waiting
+                    | Phase::Installing
+                    | Phase::Restarting
+                    | Phase::Installed
+            )
+        {
+            return Err(Busy);
+        }
+        self.begin_wait(
+            &mut state,
+            turns,
+            work,
+            interrupt,
+            Goal::Restart { previous },
+        );
+        Ok(())
+    }
+
+    fn begin_wait(
+        self: &Arc<Self>,
+        state: &mut State,
+        turns: Arc<TurnRegistry>,
+        work: Arc<WorkGauge>,
+        interrupt: bool,
+        goal: Goal,
+    ) {
         if interrupt {
             work.drain(true);
         }
         let wait = Arc::new(Wait {
             interrupt: interrupt.into(),
+            goal,
         });
         state.wait = Some(wait.clone());
         state.phase = Phase::Waiting;
@@ -340,7 +421,6 @@ impl HostUpdate {
         tokio::spawn(async move {
             update.apply(turns, work, wait).await;
         });
-        Ok(())
     }
 
     async fn apply(&self, turns: Arc<TurnRegistry>, work: Arc<WorkGauge>, wait: Arc<Wait>) {
@@ -366,6 +446,12 @@ impl HostUpdate {
                     work.drain(true);
                     work.set_update_waiting(false);
                     state.wait = None;
+                    if matches!(wait.goal, Goal::Restart { .. }) {
+                        state.restart_only = true;
+                        state.phase = Phase::Restarting;
+                        self.restart.send_replace(true);
+                        return;
+                    }
                     state.phase = Phase::Installing;
                     break;
                 }
@@ -415,18 +501,22 @@ impl HostUpdate {
         };
     }
 
-    /// 待機中の適用を取り消し、ステージ済みの状態に戻す。
+    /// 待機中の適用か再起動を取り消し、待つ前の状態に戻す。
     pub fn cancel_wait(&self, work: &WorkGauge) -> bool {
         let mut state = self.state.lock().unwrap();
-        if !state
+        let Some(wait) = state
             .wait
             .as_ref()
-            .is_some_and(|wait| !wait.interrupt.load(std::sync::atomic::Ordering::Relaxed))
-        {
+            .filter(|wait| !wait.interrupt.load(std::sync::atomic::Ordering::Relaxed))
+        else {
             return false;
-        }
+        };
+        let previous = match wait.goal {
+            Goal::Update => Phase::Ready,
+            Goal::Restart { previous } => previous,
+        };
         state.wait = None;
-        state.phase = Phase::Ready;
+        state.phase = previous;
         work.set_update_waiting(false);
         true
     }

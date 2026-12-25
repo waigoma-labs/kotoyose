@@ -45,6 +45,9 @@ export function connectionLogin(conn, onSuccess = () => {}) {
     start.disabled = Boolean(hint) || busy || ACTIVE.has(snapshot?.status);
     if (!snapshot) return;
     const active = ACTIVE.has(snapshot.status);
+    // A sign-in under way is finished in another window: the desktop app must not reload this one meanwhile.
+    if (active) node.setAttribute("data-editing", "");
+    else node.removeAttribute("data-editing");
     const parts = [el("p", { role: "status", "aria-live": "polite" }, LABELS[snapshot.status] || "Unknown login status")];
     if (snapshot.message) parts.push(el("p", { class: "small" }, snapshot.message));
     if (snapshot.error) parts.push(el("p", { class: "error", role: "alert" }, snapshot.error));

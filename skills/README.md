@@ -35,7 +35,7 @@ skills/<bundle-name>/
 Claude Code 自身で使う場合の入れ方です。
 
 ```sh
-claude plugin marketplace add waigoma/kotoyose
+claude plugin marketplace add waigoma-labs/kotoyose
 claude plugin install kotoyose-config-bundle@kotoyose
 claude plugin install kotoyose-delegation-bundle@kotoyose
 claude plugin install kotoyose-skills-bundle@kotoyose
@@ -49,7 +49,7 @@ Console の Sources 画面から、このリポジトリを取り込み元とし
 
 1. Console の Sources を開き、`Add source` を選びます。
 2. `Source kind` で `Claude marketplace` を選び、`Catalog location` を `GitHub` にします。
-3. `Repository` に `waigoma/kotoyose` (または GitHub の URL) を入れます。公開リポジトリなので `Token secret` は `None (public repository)` のままです。
+3. `Repository` に `waigoma-labs/kotoyose` (または GitHub の URL) を入れます。公開リポジトリなので `Token secret` は `None (public repository)` のままです。
 4. `Load plugins` で plugin の一覧を読み、取り込む plugin を選びます。
 5. `Preview` で、取り込まれる skill、名前の衝突、ファイル数を確かめます。不要な skill は外し、名前は変えられます。
 6. `Install` で取り込みます。

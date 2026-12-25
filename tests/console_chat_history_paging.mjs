@@ -158,7 +158,7 @@ test("reaching_the_top_loads_the_next_page_and_keeps_the_scroll_position", async
   await topReached();
   await flush();
   assert.deepEqual(userTexts(), ids(1, 100));
-  assert.equal(olderRow(), undefined);
+  assert.ok(!olderRow());
   assert.deepEqual(eventCalls.sort((a, b) => a - b), numbers(1, 100), "each page's events are read once, with the page");
   cleanup();
 });
@@ -245,9 +245,10 @@ test("rewind_stops_and_says_so_when_the_older_turns_cannot_be_read", async () =>
   const rewind = main.all("button").filter((b) => b.className.includes("chat-rewind-action")).at(-1);
   await rewind.fire("click");
   await flush();
-  assert.equal(document.body.all("div").find((n) => n.attributes.role === "alertdialog"), undefined, "no confirmation");
+  // A boolean: a failed comparison of a DOM node prints the whole (cyclic) tree and runs out of memory.
+  assert.ok(!document.body.all("div").some((n) => n.attributes.role === "alertdialog"), "no confirmation");
   assert.ok(main.all("p").some((p) => p.className.includes("error") && p.textContent.includes("nothing was changed")));
-  assert.equal(main.all("div").find((n) => n.className === "chat-rewind-context"), undefined);
+  assert.ok(!main.all("div").some((n) => n.className === "chat-rewind-context"));
   assert.equal(rewind.disabled, false, "the button is usable again");
   cleanup();
 });
@@ -335,7 +336,7 @@ test("a read of older turns that finishes after the conversation was left change
   release();
   await flush();
   assert.deepEqual(userTexts(), [], "no turn of the left conversation comes back");
-  assert.equal(olderRow(), undefined);
+  assert.ok(!olderRow());
   cleanup();
 });
 
@@ -653,7 +654,8 @@ test("a conversation opened again shows the place the reader left, even when it 
     layout.size();
     const again = await reopening;
     await flush();
-    assert.deepEqual(calls.map(({ before }) => before), [undefined, 61], "the older page with that turn is read");
+    // The kept page is on screen first, so the older page may be asked for before the newest one is read again.
+    assert.deepEqual(calls.map(({ before }) => before ?? "newest").sort(), [61, "newest"], "the older page with that turn is read");
     assert.equal(topRow(), left);
     assert.equal(messagesEl().scrollTop % 100, 30, "to the pixel");
 

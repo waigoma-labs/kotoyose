@@ -270,7 +270,9 @@ async fn tools_list_publishes_the_three_command_tools_after_the_delegation_tools
             "start_command",
             "command_status",
             "cancel_command",
-            "rename_conversation"
+            "rename_conversation",
+            "read_memo",
+            "update_memo"
         ]
     );
     for tool in body["result"]["tools"].as_array().unwrap() {
@@ -679,7 +681,7 @@ async fn tools_list_hides_start_command_when_it_cannot_run() {
         }
     };
     let list = |token: String| async move { names(&body(token).await) };
-    // 動かせる: 9 個 (判断役が無い設定では、承認への答えの 2 つは並べない)。
+    // 動かせる: 11 個 (判断役が無い設定では、承認への答えの 2 つは並べない)。
     let ok = body(h.grant("ok", Some(h.access(preset(PresetId::AskAll))))).await;
     assert!(names(&ok).contains(&"start_command".to_owned()));
     assert_eq!(preloaded(&ok), ["start_command", "command_status"]);
@@ -706,7 +708,7 @@ async fn tools_list_hides_start_command_when_it_cannot_run() {
     ] {
         assert!(preloaded(&body(token.clone()).await).is_empty(), "{label}");
         let names = list(token).await;
-        assert_eq!(names.len(), 8, "{label}: {names:?}");
+        assert_eq!(names.len(), 10, "{label}: {names:?}");
         assert!(!names.contains(&"start_command".to_owned()), "{label}");
         assert!(names.contains(&"command_status".to_owned()), "{label}");
         assert!(names.contains(&"cancel_command".to_owned()), "{label}");
@@ -1167,6 +1169,15 @@ async fn the_console_lists_and_cancels_a_conversations_commands() {
     let other = h.grant("other", Some(h.access(preset(PresetId::Full))));
     h.start(&other, json!({"command": "sleep 55", "timeout_minutes": 1}))
         .await;
+
+    // 会話の一覧に印を出すための数。終わったものは数えない。
+    let (_, summary) = h.admin("GET", "/admin/chat/agents", false).await;
+    for key in ["team:p/t", "other"] {
+        assert_eq!(
+            summary["conversations"][key]["commands"], 1,
+            "{key}: {summary}"
+        );
+    }
 
     // 一覧 (キーの / は %2F)。ほかの会話のものは混ざらず、出力の末尾は付かない。
     let list_path = "/admin/chat/commands/team%3Ap%2Ft";

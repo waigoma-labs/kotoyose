@@ -67,7 +67,7 @@ use kotoyose_runtime::redact::Redactor;
 use output::Output;
 use serde_json::{Value, json};
 use std::{
-    collections::HashMap,
+    collections::{BTreeMap, HashMap},
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex, OnceLock, Weak,
@@ -477,7 +477,7 @@ impl std::fmt::Display for StartError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Draining => {
-                f.write_str("Kotoyose is restarting for an update; try again afterwards")
+                f.write_str("Kotoyose is restarting; try again afterwards")
             }
             Self::UpdateWaiting => f.write_str(
                 "Kotoyose is waiting to apply a Host update and does not start new commands until it has restarted; try again afterwards",
@@ -915,6 +915,17 @@ impl Commands {
             .values()
             .filter(|entry| entry.status() == Status::Running)
             .count()
+    }
+
+    /// 実行中のコマンドがある会話と、その数。
+    pub(crate) fn running_by_conversation(&self, owner: &str) -> BTreeMap<String, usize> {
+        let mut conversations = BTreeMap::new();
+        for entry in self.book.lock().unwrap().values() {
+            if entry.owner == owner && entry.status() == Status::Running {
+                *conversations.entry(entry.key.clone()).or_default() += 1;
+            }
+        }
+        conversations
     }
 
     fn find(&self, owner: &str, key: &str, id: &str) -> Option<Arc<Entry>> {

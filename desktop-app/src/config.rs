@@ -29,6 +29,9 @@ pub struct Config {
     /// `https://host[:port]`。未設定なら初回の入力画面を出す。
     pub console_url: Option<String>,
     pub window: Option<WindowState>,
+    /// 更新で自動の再起動を試した版のフォルダ名。同じ版へは繰り返さない。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub auto_restarted_for: Option<String>,
 }
 
 /// 窓の位置と大きさ (物理ピクセル)。位置は外枠の左上、大きさは内側。
@@ -271,6 +274,7 @@ mod tests {
                 height: 820,
                 maximized: true,
             }),
+            auto_restarted_for: Some("2.7.0-0123abc".into()),
         };
         config.save(home.path()).unwrap();
         assert_eq!(Config::load(home.path()).unwrap(), config);
@@ -287,13 +291,13 @@ mod tests {
         let home = root.path().join("nested").join("kotoyose-child");
         Config {
             console_url: Some("https://a.example.com".into()),
-            window: None,
+            ..Config::default()
         }
         .save(&home)
         .unwrap();
         Config {
             console_url: Some("https://b.example.com".into()),
-            window: None,
+            ..Config::default()
         }
         .save(&home)
         .unwrap();
@@ -338,7 +342,7 @@ mod tests {
     fn a_saved_url_that_no_longer_validates_is_reported() {
         let config = Config {
             console_url: Some("http://example.com".into()),
-            window: None,
+            ..Config::default()
         };
         assert_eq!(
             config.console().unwrap().unwrap_err(),

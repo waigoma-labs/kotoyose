@@ -281,6 +281,10 @@ impl SessionRepository {
         let now = Utc::now();
         let mut count = 0;
         for id in ids {
+            // 失敗にする前に印を付ける (途中で落ちても、次の起動が同じ行を処理し直す)。
+            if reason == RESTART_REASON {
+                self.mark_stopped_by_restart(id).await?;
+            }
             let done = self.completed_turn(id, None, true).await;
             count += u64::from(
                 self.save_failure(

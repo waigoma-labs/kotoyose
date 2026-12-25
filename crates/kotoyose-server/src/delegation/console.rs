@@ -21,6 +21,8 @@ use std::{
 pub(crate) struct ConversationSummary {
     running: usize,
     approvals: usize,
+    /// 実行中のバックグラウンドのコマンド。turn が終わっても動いているので、一覧で見分けられるようにする。
+    commands: usize,
     pending_notices: usize,
     parent_turn_id: Option<String>,
     last_wake: Option<LastWake>,
@@ -103,7 +105,7 @@ impl Delegation {
         }))
     }
 
-    /// 実行中の子と未配送の通知を数え、直近の自動起動も添える。
+    /// 実行中の子とコマンド、未配送の通知を数え、直近の自動起動も添える。
     pub(crate) fn agents_summary(&self, state: &AppState) -> BTreeMap<String, ConversationSummary> {
         let owner = ADMIN_OWNER;
         let mut conversations = BTreeMap::<String, ConversationSummary>::new();
@@ -133,6 +135,9 @@ impl Delegation {
                     .or_default()
                     .pending_notices = notices.len();
             }
+        }
+        for (key, running) in state.commands.running_by_conversation(owner) {
+            conversations.entry(key).or_default().commands = running;
         }
         for (key, wake) in state.turns.recent_wakes(owner) {
             conversations.entry(key).or_default().last_wake = Some(wake);

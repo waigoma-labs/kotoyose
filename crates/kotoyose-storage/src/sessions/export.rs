@@ -39,7 +39,7 @@ impl SessionRepository {
                  WHERE deleted_at IS NULL AND completed_at IS NOT NULL
                    AND api_key_name IS NOT DISTINCT FROM $1
                    AND ($2::timestamptz IS NULL OR (completed_at, id) > ($2, $3))
-                   AND ($4 OR NOT is_subagent)
+                   AND ($4 OR NOT is_subagent) AND NOT is_side
                  ORDER BY completed_at, id LIMIT $5",
             )
             .bind(scope)
@@ -63,6 +63,7 @@ impl SessionRepository {
                     && r.completed_at
                         .is_some_and(|t| cursor.is_none_or(|c| (t, r.id) > c))
                     && subagents.includes(r)
+                    && !super::side::is_side(&r.metadata)
             })
             .collect();
         let key = |r: &&InteractionRecord| (r.completed_at, r.id);

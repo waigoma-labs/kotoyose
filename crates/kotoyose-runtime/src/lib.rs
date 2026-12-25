@@ -40,7 +40,7 @@ pub use steer::{
     SteerReceiver, SteerRequest, SteerTicket, Steerable,
 };
 pub use types::{
-    AgentDriver, FileDirs, OneShotControl, RuntimeDispatcher, SessionRestarted, SessionStateCache,
+    AgentDriver, FileDirs, OneShotControl, RuntimeDispatcher, SessionReport, SessionStateCache,
     TurnReference, TurnRequest, TurnStream,
 };
 

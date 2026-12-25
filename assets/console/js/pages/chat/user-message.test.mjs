@@ -50,8 +50,9 @@ test("clicking a thumbnail opens the lightbox; Esc, the backdrop and Close dismi
 
   await thumb.fire("click");
   overlay = body.children.find((child) => child.className.includes("image-lightbox"));
+  overlay.getBoundingClientRect = () => ({ left: 0, top: 0, width: 400, height: 300 });
   await overlay.all("img")[0].fire("click", { target: overlay.all("img")[0] });
-  assert.ok(body.children.includes(overlay), "a click on the image keeps it open");
+  assert.ok(body.children.includes(overlay), "a click on the image zooms instead of closing");
   await overlay.fire("click", { target: overlay });
   assert.equal(body.children.includes(overlay), false, "a click outside the image closes");
 

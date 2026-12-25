@@ -24,6 +24,8 @@ use serde::Deserialize;
 use std::sync::Arc;
 
 pub(super) struct PreparedCandidate {
+    /// この実行の CLI セッションを、後の turn が開き直せる。
+    pub keeps_session: bool,
     pub request: TurnRequest,
     pub rewind_history: RewindHistory,
     pub approval_timeout_seconds: u64,
@@ -155,7 +157,11 @@ pub(super) async fn prepare_candidate(
     }
     // 制限時は個別承認が surface を超える操作を許可できないよう、承認なしの読み取り専用に固定する。
     // 同意した turn は、ファイルの読み取りと編集だけ (コマンド実行は個別承認でも不可)。
-    let approval = if gated {
+    // サイドチャットの道具は決まった一覧だけ。alias の承認・skill・作業環境の案内は使わない。
+    let side = execution.origin.side();
+    let approval = if side.is_some() {
+        super::chat_side::deny_all()
+    } else if gated {
         restricted_approval(alias)
     } else if consented {
         consented_approval(alias)
@@ -275,43 +281,44 @@ pub(super) async fn prepare_candidate(
     )
     .await?;
     // 助言者の伏せに、子の接続の秘密 (鍵など) を使うので、`execution_secrets` の後で作る。
-    let approvals = (!gated && flag(headers, "x-kotoyose-approvals")).then(|| {
-        let turn = TurnApprovals::with_timeout(
-            state.approvals.clone(),
-            owner.to_owned(),
-            std::time::Duration::from_secs(approval_timeout),
-        );
-        // 保存済みのセッション許可は分類方式の turn だけが受け取る。
-        // 旧 alias は従来の種別単位の判定で、許可が上書きなしに承認を省く経路を作らない。
-        let turn = match approval {
-            TurnApproval::Legacy { .. } => turn.without_session_grants(),
-            TurnApproval::Policy(_) => turn.with_grants(session_grants.clone()),
-        };
-        // 委譲の子の turn にだけ、承認の助言者を付ける (利用者が直接動かす会話には付けない)。
-        let turn = match execution.origin.delegated_from() {
-            Some(from) => crate::delegation::advisory::attach(
-                state,
-                config,
-                from,
-                &approval,
-                on_child,
-                crate::delegation::advisory::ChildTurn {
-                    owner,
-                    source_policy: connection.data_policy,
-                    conversation_key: conversation,
-                    secrets: &output_secrets,
-                },
-                turn,
-            ),
-            None => turn,
-        };
-        // 非ストリーミングの turn は回答を受け取れないため、質問は即座に断る。
-        Arc::new(if body.stream {
-            turn
-        } else {
-            turn.without_questions()
-        })
-    });
+    let approvals =
+        (!gated && side.is_none() && flag(headers, "x-kotoyose-approvals")).then(|| {
+            let turn = TurnApprovals::with_timeout(
+                state.approvals.clone(),
+                owner.to_owned(),
+                std::time::Duration::from_secs(approval_timeout),
+            );
+            // 保存済みのセッション許可は分類方式の turn だけが受け取る。
+            // 旧 alias は従来の種別単位の判定で、許可が上書きなしに承認を省く経路を作らない。
+            let turn = match approval {
+                TurnApproval::Legacy { .. } => turn.without_session_grants(),
+                TurnApproval::Policy(_) => turn.with_grants(session_grants.clone()),
+            };
+            // 委譲の子の turn にだけ、承認の助言者を付ける (利用者が直接動かす会話には付けない)。
+            let turn = match execution.origin.delegated_from() {
+                Some(from) => crate::delegation::advisory::attach(
+                    state,
+                    config,
+                    from,
+                    &approval,
+                    on_child,
+                    crate::delegation::advisory::ChildTurn {
+                        owner,
+                        source_policy: connection.data_policy,
+                        conversation_key: conversation,
+                        secrets: &output_secrets,
+                    },
+                    turn,
+                ),
+                None => turn,
+            };
+            // 非ストリーミングの turn は回答を受け取れないため、質問は即座に断る。
+            Arc::new(if body.stream {
+                turn
+            } else {
+                turn.without_questions()
+            })
+        });
     // bridge の接続は鍵を持たず、turn ごとのトークンで Host の変換口へ入る。
     let mut bridge_lease = None;
     if !on_child
@@ -460,18 +467,54 @@ pub(super) async fn prepare_candidate(
         Vec::new()
     };
     use super::rewind::Input;
+    // 再起動後の再開は、止まった turn のセッションだけを開く。履歴の引き継ぎはしない。
+    let resumption = match &execution.origin {
+        super::chat_turn::TurnOrigin::Resume(resumption) => Some(resumption),
+        _ => None,
+    };
+    let side_input = match side {
+        Some(side) => {
+            super::chat_side::input(
+                execution,
+                side,
+                name,
+                conversation,
+                cwd.as_deref(),
+                existing,
+                strategy,
+            )
+            .await?
+        }
+        None => None,
+    };
     let super::rewind::Prepared {
         block: handoff,
         input,
-    } = super::rewind::prepare(
-        execution,
-        name,
-        conversation,
-        cwd.as_deref(),
-        existing,
-        strategy,
-    )
-    .await?;
+    } = match side_input {
+        Some(prepared) => prepared,
+        None => match resumption {
+            Some(resumption) => super::rewind::Prepared {
+                block: None,
+                input: Input::Resume(resumption.session.clone()),
+            },
+            None => {
+                super::rewind::prepare(
+                    execution,
+                    name,
+                    conversation,
+                    cwd.as_deref(),
+                    // 分岐するサイドチャットの質問は、返答が 1 件も無い間は最初の質問と同じに扱う (失敗した行は数えない)。
+                    if side.is_some() && body.rewind.is_some() {
+                        &[]
+                    } else {
+                        existing
+                    },
+                    strategy,
+                )
+                .await?
+            }
+        },
+    };
     let (fork_from, resume, inherited, rewind_history) = match input {
         Input::None => (None, None, Vec::new(), RewindHistory::None),
         Input::Fork(fork) => (Some(fork), None, Vec::new(), RewindHistory::None),
@@ -508,7 +551,7 @@ pub(super) async fn prepare_candidate(
             )
             .await?;
         }
-    } else if allowed {
+    } else if allowed && side.is_none() {
         file_dirs = super::chat_files::shown(
             state,
             owner,
@@ -518,16 +561,19 @@ pub(super) async fn prepare_candidate(
         )
         .await?;
     }
-    let sandbox =
-        (cfg!(target_os = "linux") && isolated && !on_child && connection.driver != Driver::Openai)
-            .then(|| {
-                kotoyose_runtime::sandbox_prompt::execution_environment(
-                    cwd.as_deref(),
-                    surface,
-                    &host_skills.mounts,
-                    &file_dirs.dirs,
-                )
-            });
+    let sandbox = (cfg!(target_os = "linux")
+        && isolated
+        && !on_child
+        && side.is_none()
+        && connection.driver != Driver::Openai)
+        .then(|| {
+            kotoyose_runtime::sandbox_prompt::execution_environment(
+                cwd.as_deref(),
+                surface,
+                &host_skills.mounts,
+                &file_dirs.dirs,
+            )
+        });
     let context = context_breakdown(
         system.iter().chain(&handoff),
         if on_child {
@@ -598,6 +644,10 @@ pub(super) async fn prepare_candidate(
         gated || consented,
         issued.is_some(),
     );
+    let only_tools = side.map(|side| side.tools(connection, cwd.as_deref()));
+    let side_note = side
+        .zip(only_tools.as_deref())
+        .map(|(side, tools)| side.system_block(tools));
     let system_prompt = if on_child {
         None
     } else {
@@ -606,6 +656,7 @@ pub(super) async fn prepare_candidate(
             .chain(&host_skills.blocks)
             .chain(&sandbox)
             .chain(&handoff)
+            .chain(&side_note)
             .map(String::as_str)
             .collect();
         (!blocks.is_empty()).then(|| blocks.join("\n\n"))
@@ -615,7 +666,7 @@ pub(super) async fn prepare_candidate(
     } else {
         body.messages.clone()
     };
-    let req = TurnRequest {
+    let mut req = TurnRequest {
         conversation_key: cache_key.to_owned(),
         alias_name: name.to_owned(),
         model: alias.model.clone(),
@@ -634,7 +685,8 @@ pub(super) async fn prepare_candidate(
         turn_reference: Default::default(),
         resume_session_id: if store_full || fork_from.is_some() {
             None
-        } else if resume.is_some() {
+        } else if resume.is_some() || side.is_some() {
+            // サイドチャットの再開先は、接続を確かめて決めたものだけ。
             resume
         } else {
             state
@@ -666,8 +718,37 @@ pub(super) async fn prepare_candidate(
         claude_config_dir,
         session_restarted: Default::default(),
         oneshot: None,
+        only_tools,
         steer: None,
     };
+    // runtime は再開先の指定が無いと、同じ会話と alias の直前のセッションを続ける。サイドチャットは接続を
+    // 替えても alias 名が同じになり得るので、始め直すと決めた turn ではその記憶を消す。
+    if side.is_some() && req.resume_session_id.is_none() {
+        state.runtime.sessions.remove(&req.conversation_key);
+    }
+    // 再開する CLI のセッションには、前の質問に添えた分が残っている。openai は毎回組み直すので毎回添える。
+    if let Some(side) = side
+        && let Some(question) = req.messages.last_mut()
+    {
+        let fresh = connection.driver == Driver::Openai || req.resume_session_id.is_none();
+        side.attach_reference(question, fresh);
+    }
+    // 次の turn でも開けるセッションが残る接続だけ、途中で止まったら再開できる。
+    let keeps_session = connection.driver != Driver::Openai
+        && !store_full
+        && (!isolated
+            || on_child
+            || req.claude_config_dir.is_some()
+            || kotoyose_runtime::isolation::auth_directory(&connection.auth).is_some());
+    if resumption.is_some() {
+        if !keeps_session || req.resume_session_id.is_none() {
+            return Err(AppError::new(
+                StatusCode::CONFLICT,
+                "the interrupted CLI session cannot be resumed",
+            ));
+        }
+        req.session_restarted.require_resume();
+    }
     let (system, handoff) = if on_child {
         (system, handoff)
     } else {
@@ -690,6 +771,7 @@ pub(super) async fn prepare_candidate(
         bridge_lease,
         child_mcp_refs: child_mcps.map(|plan| plan.refs),
         host_mcps,
+        keeps_session,
     })
 }
 

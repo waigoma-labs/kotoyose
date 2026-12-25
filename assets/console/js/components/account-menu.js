@@ -42,7 +42,8 @@ export function renderAccountMenu({ host, session, onSignOut }) {
     const version = displayVersion(running?.version);
     const platform = running?.platform;
     const system = [platform && (platform[0].toUpperCase() + platform.slice(1)), running?.arch].filter(Boolean).join(" ");
-    const available = view?.supported !== false && updatePhases.has(view?.phase) && view.latest?.version;
+    // Waiting for a restart alone installs nothing.
+    const available = view?.supported !== false && !view?.restart_only && updatePhases.has(view?.phase) && view.latest?.version;
     tile.textContent = name[0].toUpperCase();
     identity.textContent = "";
     append(identity, [name, version && el("span", { class: "small muted" }, `Running · ${version}`)]);

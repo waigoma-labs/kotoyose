@@ -37,7 +37,7 @@ pub(super) fn newest(turns: &[String], limit: usize) -> &[String] {
     &turns[start..]
 }
 
-fn build_tail(turns: &[String]) -> Tail {
+pub(super) fn build_tail(turns: &[String]) -> Tail {
     let included = newest(turns, TAIL_LIMIT);
     if included.is_empty()
         && let Some(last) = turns.last()
@@ -729,16 +729,22 @@ pub(super) async fn save_record(
         return Ok(None);
     }
     let file_key = file_key(key, record.created_at);
-    match write_file(
-        state,
-        alias,
-        connection,
-        cwd,
-        &file_key,
-        transcript(&record, &format_turns(rows)),
-    )
-    .await
-    {
+    // サイドチャットは道具が無く読めないので、作業フォルダへ何も書かない。
+    let written = match execution.origin.side() {
+        Some(_) => Err("side chat has no file tools".into()),
+        None => {
+            write_file(
+                state,
+                alias,
+                connection,
+                cwd,
+                &file_key,
+                transcript(&record, &format_turns(rows)),
+            )
+            .await
+        }
+    };
+    match written {
         Ok(file) => record.file = Some(file),
         Err(reason) => {
             tracing::warn!(%reason, "handoff file skipped");

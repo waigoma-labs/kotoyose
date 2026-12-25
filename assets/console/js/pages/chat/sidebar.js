@@ -2,6 +2,7 @@ import { api } from "../../core/api.js";
 import { dot } from "../../components/badge.js";
 import { icon } from "../../components/icons.js";
 import { el, preservingFocus } from "../../core/dom.js";
+import { openingFocus } from "../../core/touch.js";
 import { emptyState, errorLine } from "../../components/states.js";
 import { count, timeLabel } from "../../core/format.js";
 import { chatHash, enc, replaceChatHash } from "./helpers.js";
@@ -56,6 +57,9 @@ let cachedSidebarScrollTop = 0;
 // The project list survives remounts too: opening another chat redraws the page, and starting from an empty list
 // would draw every row ungrouped until the projects arrived again (the list visibly jumps on each click).
 let cachedProjects = [];
+// The marks of background agents and commands survive remounts for the same reason: they come from a poll that starts
+// only after the conversation has loaded, and a chat with work under way must not look idle until then.
+let cachedAgentSummaries = {};
 // Whether the projects ever loaded in this page session: New project then starts enabled instead of blinking from dim.
 let projectsLoaded = false;
 // How many extra chats each project shows after Show more (by collapse key); kept across redraws, not reloads.
@@ -68,8 +72,12 @@ export function _resetForTest() {
   cachedSidebarKey = "";
   cachedSidebarScrollTop = 0;
   cachedProjects = [];
+  cachedAgentSummaries = {};
   projectsLoaded = false;
 }
+
+/** The last known background work of a conversation (null: none, or not asked yet). */
+export const lastAgentSummary = (key) => (key ? cachedAgentSummaries[key] ?? null : null);
 
 function chatHref(session) {
   const key = session.conversation_key || "";
@@ -78,7 +86,7 @@ function chatHref(session) {
 }
 
 /**
- * 行の左の字下げに出す印。turn の状態 (`turn` は印を出す状態の定義、無ければ null) と、裏で動く子の数を 1 つにまとめる。
+ * 行の左の字下げに出す印。turn の状態 (`turn` は印を出す状態の定義、無ければ null) と、裏で動く子とコマンドの数を 1 つにまとめる。
  * 出すものが無ければ null。意味は title と読み上げ用の文 (`text`) に残す (色だけに頼らない)。
  */
 function sessionMark(turn, agentSummary) {
@@ -89,7 +97,8 @@ function sessionMark(turn, agentSummary) {
   const tone = waiting || turn?.tone === "warning" ? "warning" : turn?.tone ?? "ring-positive";
   const parts = [
     turn?.label,
-    count ? `${count} background ${count === 1 ? "agent" : "agents"} ${waiting ? "awaiting approval" : "running"}` : null,
+    agents?.agents ? `${agents.agents} background ${agents.agents === 1 ? "agent" : "agents"} ${waiting ? "awaiting approval" : "running"}` : null,
+    agents?.commands ? `${agents.commands} background ${agents.commands === 1 ? "command" : "commands"} running` : null,
   ].filter(Boolean);
   const node = el("span", {
     class: `chat-session-mark${tone === "warning" ? " is-warning" : ""}`, title: parts.join(" · "), "aria-hidden": "true",
@@ -263,7 +272,7 @@ export function mountSidebar(chat) {
   let listKnown = false;
   let sessionsTotal = 0;
   let sessions = [];
-  let agentSummaries = {};
+  let agentSummaries = cachedAgentSummaries;
   let sidebarFetchSeq = 0;
   let historyKind = loadHistoryKind();
   let historySource = loadHistorySource();
@@ -285,13 +294,14 @@ export function mountSidebar(chat) {
     for (const k of keysA) {
       const ba = panelBadge(a[k]);
       const bb = panelBadge(b[k]);
-      if (ba.count !== bb.count || ba.tone !== bb.tone) return false;
+      if (ba.agents !== bb.agents || ba.commands !== bb.commands || ba.tone !== bb.tone) return false;
     }
     return true;
   }
 
   function setAgentSummaries(nextSummaries = {}) {
     const next = nextSummaries && typeof nextSummaries === "object" ? nextSummaries : {};
+    cachedAgentSummaries = next;
     if (agentBadgesEqual(agentSummaries, next)) return;
     agentSummaries = next;
     if (chat.isAlive()) chat.renderSessionList();
@@ -775,7 +785,7 @@ export function mountSidebar(chat) {
       const forked = await forkConversation(chat);
       if (forked) {
         drawer.close();
-        chat.textarea.focus();
+        openingFocus(chat.textarea)?.focus();
       }
       else if (forked === null) drawer.close();
       else if (forked === false) flash("This conversation cannot be forked right now.");
@@ -855,5 +865,5 @@ export function mountSidebar(chat) {
     if (render && chat.isAlive()) chat.renderSessionList();
   }
 
-  return { node: sidebar, startNewChat, syncFocus, topControls, closeDrawer: drawer.close, drawerToggle: drawer.toggle, backdrop: drawer.backdrop, loadProjects, moveSession, setAgentSummaries, restore, cleanup };
+  return { node: sidebar, startNewChat, syncFocus, topControls, closeDrawer: drawer.close, openDrawer: drawer.open, isDrawerOpen: drawer.isOpen, dragDrawer: drawer.drag, resumeDrawer: drawer.resume, drawerToggle: drawer.toggle, backdrop: drawer.backdrop, loadProjects, moveSession, setAgentSummaries, restore, cleanup };
 }

@@ -3,6 +3,7 @@
 
 import { stripNotices } from "./agent-notice.js";
 import { api } from "../../core/api.js";
+import { isTouchInput } from "../../core/touch.js";
 import { icon } from "../../components/icons.js";
 import { el } from "../../core/dom.js";
 import { errorLine, loadingState } from "../../components/states.js";
@@ -15,13 +16,18 @@ import { mountChangesPanel } from "./changes-panel.js";
 import { mountContextPanel } from "./context-panel.js";
 import { noteHasFiles } from "./file-attachments.js";
 import { mountFilePanel } from "./file-panel.js";
+import { mountMemoPanel, mountMemoToggle } from "./memo-panel.js";
+import { createMemoSync } from "./memo-sync.js";
+import { mountSideChatPanel } from "./side-panel.js";
+import { createSideSync } from "./side-sync.js";
 import { applyStoredFocusMode, setFocusMode, trackScrollbarWidth } from "./focus-mode.js";
 import { newestInteractionId, parseRoute, preferredModel } from "./helpers.js";
 import { mountSidePane } from "./side-pane.js";
 import { forkConversation } from "./rewind.js";
-import { mountSidebar } from "./sidebar.js";
+import { lastAgentSummary, mountSidebar } from "./sidebar.js";
 import { mountComposer } from "./composer.js";
 import { mountConversation } from "./conversation.js";
+import { forgetConversation, keepConversation, keptConversation, sameTurns, shownPage } from "./conversation-cache.js";
 import { activeDraftKey, draftKey, loadDraft } from "./draft-store.js";
 import { HISTORY_PAGE_SIZE } from "./history-paging.js";
 import { createHistoryLoader } from "./history-loader.js";
@@ -31,6 +37,7 @@ import { mountStream } from "./stream.js";
 import { mountTabs } from "./tabs.js";
 import { mountTrajectory } from "./trajectory.js";
 import { createViewSwitch } from "./view-switch.js";
+import { mountSwipe } from "./swipe.js";
 import { isInProgressInteraction, partitionHistoryTurns } from "./turn-status.js";
 import { initialSelection, requestFields, storedConnection } from "./selection/selection-model.js";
 import { turnStore } from "./turn-store.js";
@@ -51,6 +58,8 @@ export async function renderChat(main, { config, rest, query = null }) {
   let lastEventsError = null;
   let reloadSeq = 0;
   let initialLoadInFlight = null;
+  // The newest page last read from the Host, for the conversation cache.
+  let lastRead = null;
   const knownTurnIds = new Set();
 
   chat.conversationKey = initialRoute.conversationKey;
@@ -116,9 +125,59 @@ export async function renderChat(main, { config, rest, query = null }) {
     },
   });
 
+  let memoShown = false;
+  const memoToggle = mountMemoToggle({ onToggle: (opener) => sidePane.togglePanel("memo", opener) });
+  const memoPanel = mountMemoPanel({
+    onAdd: (item) => memoSync.add(item),
+    onUpdate: (id, change) => memoSync.update(id, change),
+    onRemove: (id) => memoSync.remove(id),
+    onClearDone: () => memoSync.clearDone(),
+  });
+  const memoSync = createMemoSync({
+    getKey: () => chat.conversationKey,
+    getUnsavedKey: () => chat.unsavedKey,
+    isAlive: chat.isAlive,
+    onState: (state) => {
+      memoPanel.update(state);
+      memoToggle.update(state.open);
+      sidePane?.refresh();
+    },
+  });
+
+  // A side answer taken into the message box: after what is typed there, and never sent.
+  chat.appendToMessage = (text) => {
+    const box = chat.textarea;
+    box.value = box.value.trim() ? `${box.value.replace(/\n+$/, "")}\n\n${text}` : text;
+    box.dispatchEvent(new Event("input"));
+  };
+  const sidePanel = mountSideChatPanel({
+    onSend: (text) => void sideSync.send(text),
+    onStop: () => void sideSync.stop(),
+    onRetry: (id) => void sideSync.retry(id),
+    onReconnect: () => void sideSync.reconnect(),
+    onReload: () => void sideSync.refresh(),
+    onNew: () => void sideSync.reset(),
+    onDraft: (text) => sideSync.setDraft(text),
+    onChoose: (choice) => sideSync.choose(choice),
+    onWeb: (on) => sideSync.setWeb(on),
+    onAdd: (text) => chat.appendToMessage(text),
+  });
+  const sideSync = createSideSync({
+    getKey: () => chat.conversationKey,
+    getUnsavedKey: () => chat.unsavedKey,
+    isAlive: chat.isAlive,
+    onState: (state) => {
+      sidePanel.update(state);
+      sidePane?.refresh();
+    },
+  });
+
   let tabs;
   chat.refreshInsights = () => {
     if (!chat.isAlive() && main.children.length === 0) return;
+    // Every change of conversation ends up here; the memo and the side chat follow it.
+    memoSync.sync();
+    sideSync.sync();
     const metrics = chat.sessionEvents.getMetrics(chat.conversationKey);
     statusBar.update(metrics);
     chat.updateContextMeter?.(metrics.context);
@@ -205,8 +264,9 @@ export async function renderChat(main, { config, rest, query = null }) {
       if (focus === focusOn) return;
       sidebar.closeDrawer();
       toggleFocus();
-      // On a phone the switch is inside the closed drawer: its toggle takes the focus instead.
-      if (viewSwitch.node.offsetParent === null && sidebar.drawerToggle.offsetParent !== null) sidebar.drawerToggle.focus();
+      // On a phone the switch is inside the closed (or still closing) drawer: its toggle takes the focus instead.
+      const unreachable = viewSwitch.node.offsetParent === null || Boolean(viewSwitch.node.closest?.("[inert]"));
+      if (unreachable && sidebar.drawerToggle.offsetParent !== null) sidebar.drawerToggle.focus();
       else viewSwitch.focusCurrent();
     },
   });
@@ -244,13 +304,15 @@ export async function renderChat(main, { config, rest, query = null }) {
   chat.openContext = () => tabs.select("context");
 
   const headerMain = el("div", { class: "chat-header-main" }, chat.titleWrap, chat.headerModel);
-  const headerRight = el("div", { class: "chat-header-right" }, chat.execLink, agentsToggle.node);
+  const headerRight = el("div", { class: "chat-header-right" }, chat.execLink, agentsToggle.node, memoToggle.node);
   sidePane = mountSidePane({
     panels: [
       { id: "changes", label: "Changes", icon: "diff", node: changesPanel.node, summary: () => changesPanel.summary(), touchOnScroll: true },
       { id: "agents", label: "Background tasks", icon: "agents", summary: () => agentsPanel.summary(),
         node: tasksPanelNode({ agents: agentsPanel.node, commands: commandsPanel.node }) },
       { id: "file", label: "File", icon: "file", node: filePanel.node, summary: () => filePanel.summary() },
+      { id: "memo", label: "Memo", icon: "list", node: memoPanel.node, summary: () => memoPanel.summary() },
+      { id: "side", label: "Side chat", icon: "chat", node: sidePanel.node, summary: () => sidePanel.summary() },
     ],
     getKey: () => chat.conversationKey,
     // One drawer at a time on a phone: the chat list makes way for the pane.
@@ -263,6 +325,11 @@ export async function renderChat(main, { config, rest, query = null }) {
       const shown = open && panel === "agents";
       if (shown && !tasksShown) agentsSync?.refreshNow();
       tasksShown = shown;
+      const memo = open && panel === "memo";
+      memoToggle.setShowing(memo);
+      if (memo && !memoShown) void memoSync.refresh();
+      memoShown = memo;
+      sideSync.setShown(open && panel === "side");
       if (open) chat.ensureInsightEvents?.();
       chat.refreshInsights?.();
     },
@@ -320,6 +387,19 @@ export async function renderChat(main, { config, rest, query = null }) {
   tabs.restore(chat.conversationKey);
   placeTabs();
   sidePane.bindLayout(layout, stage);
+  sidebar.resumeDrawer();
+  // Where the chat list and the side pane lie over the chat (chat.css), a swipe on a touch device moves them.
+  const stopSwipe = mountSwipe(layout, {
+    enabled: () => isTouchInput() && Boolean(globalThis.matchMedia?.("(max-width: 640px)")?.matches),
+    state: () => ({ listOpen: sidebar.isDrawerOpen(), paneOpen: sidePane.isOpen() }),
+    actions: {
+      "open-list": sidebar.openDrawer,
+      "close-list": sidebar.closeDrawer,
+      "open-pane": () => sidePane.show(null, { opener: sidePane.toggle }),
+      "close-pane": () => sidePane.close({ restoreFocus: true }),
+    },
+    drag: (action) => (action.endsWith("-list") ? sidebar.dragDrawer() : sidePane.drag()),
+  });
   if (chat.restoreConversationDraft?.()) {
     chat.fitTextarea();
     chat.renderAttachments();
@@ -349,15 +429,55 @@ export async function renderChat(main, { config, rest, query = null }) {
     chat.syncSendButton();
   });
 
+  // Draws what this conversation showed when it was last open, until the Host's answer arrives. It is only a view:
+  // sending, Rewind and Fork wait for the answer (`loadingSelection`), and nothing is reported as read.
+  function showKept(key) {
+    const kept = keptConversation(key);
+    if (!kept) return false;
+    const { detail } = kept;
+    chat.catalog = kept.catalog;
+    chat.sessionEvents.seedEvents(kept.events);
+    const latest = chat.history.applyLatest(detail, { fresh: true });
+    chat.handoff = detail.handoff ?? latest.legacyHandoff;
+    chat.rewindContext = detail.rewind_context ?? [];
+    chat.showDelegatedFrom(latest.delegatedFrom);
+    chat.turns = partitionHistoryTurns(latest.turns, turnStore.get(key)).historicalTurns;
+    chat.sessionEvents.setTurns(chat.turns, { totals: detail.totals ?? null });
+    chat.sessionTitle = detail.title || null;
+    chat.sessionCustomTitle = detail.custom_title || null;
+    chat.sessionAutoTitle = detail.auto_title || null;
+    chat.sessionLastModel = chat.turns.findLast((turn) => turn.model)?.model ?? null;
+    chat.selection = chat.initialSelection(detail.settings, chat.turns);
+    chat.syncSelectionRow();
+    chat.updateHeader();
+    chat.renderTurns();
+    chat.bindLiveTurn(key);
+    void chat.restoreScroll();
+    return true;
+  }
+
+  function keepShown() {
+    const key = chat.conversationKey;
+    if (!key || lastRead?.key !== key) return;
+    const detail = shownPage(lastRead.detail, chat.turns);
+    const ids = (detail?.turns ?? []).map((turn) => turn.id).filter((id) => id != null);
+    keepConversation(key, {
+      detail: detail && {
+        ...detail, title: chat.sessionTitle, custom_title: chat.sessionCustomTitle, auto_title: chat.sessionAutoTitle,
+      },
+      events: chat.sessionEvents.completeEvents(ids),
+      catalog: chat.catalog,
+    });
+  }
+
   // `fresh` reads the conversation again from its newest page and drops the older turns loaded before (the server
   // no longer knew the cursor); otherwise the newest page is joined onto what is loaded.
   async function reloadConversation({ initial = false, fresh = false } = {}) {
     const key = chat.conversationKey;
     if (!key || !chat.isAlive()) return false;
     const seq = ++reloadSeq;
-    if (initial) {
-      chat.messagesEl.replaceChildren(loadingState("Loading conversation…"));
-    }
+    const keptShown = initial && showKept(key);
+    if (initial && !keptShown) chat.messagesEl.replaceChildren(loadingState("Loading conversation…"));
     try {
       const [detail] = await Promise.all([
         api.sessionDetail(key, {
@@ -371,7 +491,9 @@ export async function renderChat(main, { config, rest, query = null }) {
         await activeTurnsPromise;
         if (!chat.isAlive() || chat.conversationKey !== key || seq !== reloadSeq) return false;
       }
-      const latest = chat.history.applyLatest(detail, { fresh: initial || fresh });
+      const latest = chat.history.applyLatest(detail, { fresh: (initial && !keptShown) || fresh });
+      lastRead = { key, detail };
+      const contextBefore = JSON.stringify([chat.handoff ?? null, chat.rewindContext]);
       noteHasFiles(chat, key, detail?.has_files);
       const rawTurns = latest.turns;
       chat.handoff = detail?.handoff;
@@ -400,7 +522,13 @@ export async function renderChat(main, { config, rest, query = null }) {
           liveRecord.attachedFiles = firstOwned.metadata.attached_files;
         }
       }
-      chat.turns = historicalTurns;
+      // The kept view already shows exactly this: it stays, with the reader's scroll position and opened rows.
+      const unchanged = keptShown && chat.turns.length > 0 && sameTurns(chat.turns, historicalTurns)
+        && contextBefore === JSON.stringify([chat.handoff ?? null, chat.rewindContext]);
+      if (!unchanged) {
+        if (keptShown) chat.rememberScroll();
+        chat.turns = historicalTurns;
+      }
       // What the page now shows is read: tell the Host (in view; otherwise when the window comes back).
       turnStore.noteHistory(key, newestInteractionId(rawTurns));
       // The turns and the server's totals change together: each turn says whether the totals hold it already.
@@ -428,19 +556,24 @@ export async function renderChat(main, { config, rest, query = null }) {
         chat.renderAttachments();
       }
       chat.updateHeader();
-      chat.renderTurns();
+      if (!unchanged) chat.renderTurns();
       chat.bindLiveTurn(key);
-      if (initial) void chat.restoreScroll();
+      if (initial && !unchanged) void chat.restoreScroll();
       chat.refreshInsights();
       chat.ensureInsightEvents();
       await chat.syncHandoffBanner();
       chat.renderSessionList();
       chat.syncSendButton();
+      // A turn this page did not stream has ended (the open itself is read by the change of conversation).
+      if (!initial) void memoSync.refresh();
       return true;
     } catch (err) {
       if (initial) {
         await catalogReady;
         if (chat.isAlive() && chat.conversationKey === key && seq === reloadSeq) {
+          forgetConversation(key);
+          chat.turns = [];
+          chat.sessionEvents.setTurns([]);
           chat.selection = chat.initialSelection();
           chat.loadingSelection = false;
           chat.syncSelectionRow();
@@ -523,6 +656,10 @@ export async function renderChat(main, { config, rest, query = null }) {
     isAlive: chat.isAlive,
   });
 
+  // The poll starts after the conversation has loaded: until then the Tasks button shows the last known work.
+  agentsPanel.updateSummary(lastAgentSummary(chat.conversationKey));
+  syncAgentsCue();
+
   const tasks = [
     catalogReady,
     sessionsPromise,
@@ -556,10 +693,15 @@ export async function renderChat(main, { config, rest, query = null }) {
     unsubscribeSessionEvents();
     unsubscribeCompletedTurns();
     agentsSync.cleanup();
+    memoSync.cleanup();
+    sideSync.cleanup();
+    sidePanel.cleanup();
     sidePane.cleanup();
+    stopSwipe();
     sidebar.cleanup();
     chat.saveDraft?.();
     chat.rememberScroll?.();
+    keepShown();
     chat.composerCleanup?.();
     chat.conversationCleanup?.();
     chat.closeSelectionPopup?.();

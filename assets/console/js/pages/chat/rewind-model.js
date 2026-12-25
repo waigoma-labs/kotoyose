@@ -30,7 +30,8 @@ function hasUserContentInMessages(messages) {
 
 export function hasUserMessage(turn) {
   if (!turn || typeof turn !== "object") return false;
-  if ((turn.turn_origin ?? turn.metadata?.turn_origin) === "wake") return false;
+  const origin = turn.turn_origin ?? turn.metadata?.turn_origin;
+  if (origin === "wake" || origin === "resume") return false;
   return Boolean(
     stripNotices(turn.prompt)
     || turn.attachments?.length

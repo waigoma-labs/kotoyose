@@ -274,6 +274,18 @@
           <p id="policy-warnings" role="status" class="hint"></p>
           <form id="policy-form" class="form" autocomplete="off" novalidate>
             <fieldset class="form" id="policy-inputs" disabled>
+              <section data-section="settings/updates" class="form" hidden>
+                <div class="card card-body sandbox-card">
+                  <label class="field">
+                    <span class="field-label" data-text="hostUpdate"></span>
+                    <select id="host-app-update" class="input">
+                      <option value="" selected data-text="hostUpdateOff"></option>
+                      <option value="on" data-text="hostUpdateOn"></option>
+                    </select>
+                    <span class="hint" data-text="hostUpdateHint"></span>
+                  </label>
+                </div>
+              </section>
               <section data-section="settings/sandbox" class="form" hidden>
                 <div class="card card-body sandbox-card">
                   <label class="field">

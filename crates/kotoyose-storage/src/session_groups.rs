@@ -299,8 +299,12 @@ impl SessionRepository {
                 Vec::new()
             };
             if deleted > 0 {
-                // 未削除の interaction が 1 件も無くなったら、会話は無い。積んだ分も一緒に消す。
-                for table in ["session_queued_messages", "session_queue_state"] {
+                // 未削除の interaction が 1 件も無くなったら、会話は無い。積んだ分とメモも一緒に消す。
+                for table in [
+                    "session_queued_messages",
+                    "session_queue_state",
+                    "session_memo_items",
+                ] {
                     sqlx::query(&format!(
                         "DELETE FROM kotoyose.{table} WHERE conversation_key=$1
                          AND NOT EXISTS (SELECT 1 FROM kotoyose.interactions
@@ -334,6 +338,7 @@ impl SessionRepository {
         if !ids.is_empty() {
             if !memory.has_live_interaction(key) {
                 memory.queue.remove(key);
+                memory.memo.remove(key);
             }
             let owners: BTreeSet<_> = memory
                 .interactions

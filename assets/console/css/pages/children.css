@@ -12,3 +12,9 @@
   min-width: 0;
 }
 .enroll-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+
+/* App update under a child's row (js/pages/children/index.js). */
+.child-row .row-status { flex-wrap: wrap; }
+.child-update { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
+.child-update > p { margin: 0; min-width: 0; }
+.child-update progress { width: min(100%, 320px); accent-color: var(--accent); }

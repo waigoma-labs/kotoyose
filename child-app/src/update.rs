@@ -10,6 +10,8 @@ use std::{
 
 use anyhow::{Result, ensure};
 use base64::{Engine, engine::general_purpose::STANDARD};
+use kotoyose_protocol::app_update_remote as remote;
+pub use remote::{Failure as Error, Phase, Refusal};
 use ring::digest::{Context, SHA256};
 use serde::{Deserialize, Serialize};
 use tempfile::{Builder, NamedTempFile, TempPath};
@@ -90,30 +92,6 @@ impl Offer {
     }
 }
 
-#[derive(Clone, Copy, Debug, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Error {
-    Download,
-    Disconnect,
-    Timeout,
-    Verify,
-    Storage,
-    Setup,
-}
-
-#[derive(Clone, Copy, Default, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Phase {
-    #[default]
-    Idle,
-    Requested,
-    Downloading,
-    Verifying,
-    Waiting,
-    Deferred,
-    Installing,
-}
-
 #[derive(Clone, Default, Serialize)]
 pub struct View {
     pub offer: Option<Offer>,
@@ -131,6 +109,8 @@ struct Progress {
     retry_at: Option<Instant>,
     defer: bool,
     interrupt: bool,
+    /// Host が頼んだ更新か。許可が切れたら、入れ替える前に捨てる。
+    remote: bool,
 }
 
 pub struct Update {
@@ -236,15 +216,78 @@ impl Update {
         {
             return false;
         }
+        self.begin(&mut state, defer, false);
+        true
+    }
+
+    fn begin(&self, state: &mut Progress, defer: bool, remote: bool) {
         state.defer = defer;
         state.interrupt = false;
+        state.remote = remote;
         state.view.error = None;
         state.retry_at = None;
         state.view.received = 0;
         state.view.phase = Phase::Requested;
-        self.publish(&state);
+        self.publish(state);
         self.changed.notify_one();
-        true
+    }
+
+    /// Host の要求を受ける。渡せるのは、今の offer の sha256 だけ。作業が終わるのを待ち、割り込まない。
+    pub fn request_remote(&self, home: &Path, sha256: &str) -> Result<(), Refusal> {
+        if !host_update_allowed(home) {
+            return Err(Refusal::NotAllowed);
+        }
+        if !can_update() {
+            return Err(Refusal::Unsupported);
+        }
+        self.accept_remote(sha256)?;
+        let _ = std::fs::remove_file(home.join(ERROR_FILE));
+        Ok(())
+    }
+
+    fn accept_remote(&self, sha256: &str) -> Result<(), Refusal> {
+        let mut state = self.progress.lock().expect("update state");
+        if state.view.phase != Phase::Idle
+            || state
+                .retry_at
+                .is_some_and(|deadline| Instant::now() < deadline)
+        {
+            return Err(Refusal::Busy);
+        }
+        if state
+            .view
+            .offer
+            .as_ref()
+            .is_none_or(|offer| offer.sha256 != sha256)
+        {
+            return Err(Refusal::NoOffer);
+        }
+        self.begin(&mut state, false, true);
+        Ok(())
+    }
+
+    /// Host が頼んだ更新が、まだ取りやめられる段階にあるか。
+    pub fn remote_pending(&self) -> bool {
+        let state = self.progress.lock().expect("update state");
+        state.remote && !matches!(state.view.phase, Phase::Idle | Phase::Installing)
+    }
+
+    /// Host が頼んだ更新を捨てる。offer は残し、利用者はこの画面からは更新できる。
+    pub fn revoke_remote(&self) {
+        let mut state = self.progress.lock().expect("update state");
+        if state.remote && !matches!(state.view.phase, Phase::Idle | Phase::Installing) {
+            self.revoke(&mut state);
+        }
+    }
+
+    fn revoke(&self, state: &mut Progress) {
+        state.remote = false;
+        state.view.offer = state.latest.clone();
+        state.view.phase = Phase::Idle;
+        state.view.received = 0;
+        state.view.error = Some(Error::NotAllowed);
+        self.publish(state);
+        self.changed.notify_one();
     }
 
     pub fn activate(&self, interrupt: bool) -> bool {
@@ -295,9 +338,14 @@ impl Update {
         self.progress.lock().expect("update state").view.phase == Phase::Waiting
     }
 
-    pub fn install(&self, idle: bool) -> bool {
+    /// 入れ替えに進む唯一の口。Host が頼んだ更新は、ここで許可を読み直す。
+    pub fn install(&self, home: &Path, idle: bool) -> bool {
         let mut state = self.progress.lock().expect("update state");
         if state.view.phase != Phase::Waiting || !(state.interrupt || idle) {
+            return false;
+        }
+        if state.remote && !host_update_allowed(home) {
+            self.revoke(&mut state);
             return false;
         }
         state.view.phase = Phase::Installing;
@@ -338,6 +386,7 @@ impl Update {
         state.view.offer = None;
         state.retry_at = None;
         if state.view.phase != Phase::Idle {
+            state.remote = false;
             state.view.phase = Phase::Idle;
             state.view.received = 0;
             state.view.error = Some(Error::Disconnect);
@@ -543,6 +592,47 @@ impl Transfer {
 
     pub fn take_verified(&mut self) -> Option<Package> {
         self.verified.take()
+    }
+
+    /// 途中の取得と、取得済みのパッケージを捨てる (一時ファイルも消える)。
+    pub fn abort(&mut self) {
+        self.receiving = None;
+        self.verified = None;
+    }
+}
+
+/// 利用者が Host からの更新を許しているか。`policy.json` を読めないときは許さない。
+pub fn host_update_allowed(home: &Path) -> bool {
+    std::fs::read_to_string(home.join("policy.json"))
+        .ok()
+        .and_then(|source| state::Policy::parse(&source).ok())
+        .is_some_and(|policy| policy.allows_host_update())
+}
+
+/// Host へ知らせる更新の状態。変わったときだけ frame を作る。
+#[derive(Default)]
+pub struct Reporter(Option<(remote::Status, u64)>);
+
+impl Reporter {
+    /// 受信量は 5% 刻みで知らせる。`send` が受け取れなかった状態は、次の呼び出しで送り直す。
+    pub fn report(&mut self, view: &View, allowed: bool, send: impl FnOnce(Frame) -> bool) {
+        let step = view
+            .offer
+            .as_ref()
+            .map_or(0, |offer| view.received * 20 / offer.size.max(1));
+        let status = remote::Status {
+            allowed,
+            phase: view.phase,
+            error: view.error,
+            received: view.received,
+        };
+        let changed = self.0.is_none_or(|(last, last_step)| {
+            (last.allowed, last.phase, last.error, last_step)
+                != (status.allowed, status.phase, status.error, step)
+        });
+        if changed && send(Frame::new(0, remote::STATUS, serde_json::json!(status))) {
+            self.0 = Some((status, step));
+        }
     }
 }
 
@@ -856,7 +946,7 @@ mod tests {
         transfer
             .frame(&update, Frame::new(0, "app_update_end", json!({})))
             .await;
-        assert!(update.install(true));
+        assert!(update.install(home.path(), true));
 
         for (phase, received) in [
             ("downloading", 1),
@@ -881,7 +971,7 @@ mod tests {
         transfer
             .frame(&update, Frame::new(0, "app_update_end", json!({})))
             .await;
-        assert!(update.install(true));
+        assert!(update.install(home.path(), true));
         update.disconnected();
         update.acknowledge_shutdown();
         let mut views = update.views();
@@ -1082,16 +1172,19 @@ mod tests {
                 .frame(&update, Frame::new(0, "app_update_end", json!({})))
                 .await;
             assert_eq!(update.draining(), !defer);
-            assert!(!update.install(false));
+            assert!(!update.install(home.path(), false));
             if defer {
-                assert!(!update.install(true), "deferred setup requires Restart");
+                assert!(
+                    !update.install(home.path(), true),
+                    "deferred setup requires Restart"
+                );
                 assert!(update.activate(false));
-                assert!(!update.install(false));
+                assert!(!update.install(home.path(), false));
             }
             if interrupt {
                 assert!(update.activate(true));
             }
-            assert!(update.install(!interrupt));
+            assert!(update.install(home.path(), !interrupt));
             let installer = transfer.take_verified().unwrap();
             assert_eq!(std::fs::read(&installer._path).unwrap(), b"abc");
             #[cfg(windows)]
@@ -1102,6 +1195,119 @@ mod tests {
                 assert!(installer.verify(|_| Ok(())).is_ok());
             }
         }
+    }
+
+    fn allow(home: &Path, allowed: bool) {
+        std::fs::write(
+            home.join("policy.json"),
+            json!({"adapters":[],"mcp":{},"workspace_roots":[],"host_app_update":allowed})
+                .to_string(),
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn host_updates_are_off_unless_the_policy_says_so() {
+        let home = tempfile::tempdir().unwrap();
+        assert!(!host_update_allowed(home.path()), "no policy file");
+        for raw in [
+            "broken",
+            state::EMPTY_POLICY,
+            r#"{"adapters":[],"mcp":{},"workspace_roots":[],"host_app_update":null}"#,
+            r#"{"adapters":[],"mcp":{},"workspace_roots":[],"host_app_update":"true"}"#,
+        ] {
+            std::fs::write(home.path().join("policy.json"), raw).unwrap();
+            assert!(!host_update_allowed(home.path()), "{raw}");
+        }
+        // 無指定は書き出さない (この項目を知らない版でも読めるように)。
+        let saved = serde_json::to_value(state::Policy::default()).unwrap();
+        assert!(saved.get("host_app_update").is_none());
+        allow(home.path(), true);
+        assert!(host_update_allowed(home.path()));
+    }
+
+    #[tokio::test]
+    async fn a_host_request_is_tied_to_the_current_offer_and_an_idle_child() {
+        let update = Update::default();
+        assert_eq!(update.accept_remote(ABC), Err(Refusal::NoOffer));
+        Transfer::default().frame(&update, offer(3, ABC)).await;
+        assert_eq!(update.accept_remote(&"0".repeat(64)), Err(Refusal::NoOffer));
+        assert!(update.view().phase == Phase::Idle);
+        assert_eq!(update.accept_remote(ABC), Ok(()));
+        assert!(update.remote_pending());
+        assert_eq!(update.accept_remote(ABC), Err(Refusal::Busy));
+    }
+
+    async fn downloaded_for_the_host(home: &Path) -> (Update, Transfer) {
+        let update = Update::default();
+        let mut transfer = Transfer::default();
+        transfer.frame(&update, offer(3, ABC)).await;
+        update.accept_remote(ABC).unwrap();
+        transfer.request(&update, home, Instant::now()).unwrap();
+        transfer.frame(&update, chunk(0, "YWJj")).await;
+        transfer
+            .frame(&update, Frame::new(0, "app_update_end", json!({})))
+            .await;
+        (update, transfer)
+    }
+
+    #[tokio::test]
+    async fn a_host_request_waits_for_work_and_installs_only_while_still_allowed() {
+        let home = tempfile::tempdir().unwrap();
+        allow(home.path(), true);
+        let (update, first) = downloaded_for_the_host(home.path()).await;
+        assert!(update.draining());
+        assert!(!update.install(home.path(), false), "never interrupts");
+        assert!(update.install(home.path(), true));
+        drop(first);
+
+        let (update, mut transfer) = downloaded_for_the_host(home.path()).await;
+        allow(home.path(), false);
+        assert!(!update.install(home.path(), true));
+        let view = update.view();
+        assert!(view.phase == Phase::Idle && matches!(view.error, Some(Error::NotAllowed)));
+        assert!(view.offer.is_some(), "the owner can still update here");
+        transfer.abort();
+        assert_eq!(home.path().read_dir().unwrap().count(), 1);
+
+        // この画面で始めた更新は、Host 向けの許可に左右されない。
+        assert!(update.request_download(ABC, false));
+        transfer
+            .request(&update, home.path(), Instant::now())
+            .unwrap();
+        transfer.frame(&update, chunk(0, "YWJj")).await;
+        transfer
+            .frame(&update, Frame::new(0, "app_update_end", json!({})))
+            .await;
+        update.revoke_remote();
+        assert!(update.install(home.path(), true));
+    }
+
+    #[test]
+    fn status_is_reported_on_changes_and_resent_until_accepted() {
+        let mut reporter = Reporter::default();
+        let mut view = View {
+            offer: Some(offer(1000, ABC).payload_as().unwrap()),
+            ..View::default()
+        };
+        let mut sent = Vec::new();
+        let mut report = |view: &View, accept: bool| {
+            reporter.report(view, true, |frame| {
+                if accept {
+                    sent.push(frame.payload().unwrap()["received"].as_u64().unwrap());
+                }
+                accept
+            });
+        };
+        report(&view, false);
+        report(&view, true);
+        report(&view, true);
+        view.phase = Phase::Downloading;
+        for received in [1, 10, 49, 50, 99, 100] {
+            view.received = received;
+            report(&view, true);
+        }
+        assert_eq!(sent, [0, 1, 50, 100]);
     }
 
     #[test]

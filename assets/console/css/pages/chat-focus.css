@@ -6,7 +6,7 @@
 
 [data-chat-focus] .main--chat {
   max-width: none;
-  padding: 0;
+  padding: env(safe-area-inset-top) 0 0;
   gap: 0;
   height: 100dvh;
   max-height: 100dvh;
@@ -14,6 +14,20 @@
 }
 
 /* The --fx-* text levels now live in chat.css on .main--chat, so the console view shares them. */
+
+/* The sidebar is hidden here, so while an update waits it becomes a thin row above the chat that holds only that. */
+[data-chat-focus] .shell:has(.update-notice:not([hidden])) { grid-template-rows: auto minmax(0, 1fr); height: 100dvh; }
+[data-chat-focus] .shell > .sidebar:has(> .update-notice:not([hidden])) {
+  display: flex;
+  position: static;
+  height: auto;
+  padding: calc(4px + env(safe-area-inset-top)) 8px 4px;
+  border-right: 0;
+  border-bottom: 1px solid var(--hairline);
+}
+[data-chat-focus] .shell > .sidebar > :not(.update-notice) { display: none; }
+[data-chat-focus] .shell > .sidebar > .update-notice { align-self: flex-end; max-width: 100%; margin: 0; }
+[data-chat-focus] .shell:has(.update-notice:not([hidden])) .main--chat { height: auto; max-height: none; min-height: 0; }
 
 /* Markup for the focus view only: the send arrow icon (the console shows its glyph) and the age. */
 .fx-icon, .chat-session-age { display: none; }
@@ -129,7 +143,7 @@
 [data-chat-focus] .chat-header::after { content: ""; order: 5; flex: 1 1 0; min-width: 0; }
 [data-chat-focus] .chat-header-menu { flex: none; }
 [data-chat-focus] .chat-focus-new { order: 6; }
-[data-chat-focus] .chat-exec-link { order: 6; }
+[data-chat-focus] :is(.chat-exec-link, .chat-memo-toggle) { order: 6; }
 [data-chat-focus] .chat-title { font-size: 14px; font-weight: 500; color: var(--fx-2); max-width: none; line-height: 22px; }
 [data-chat-focus] .chat-title-wrap { flex: 0 1 auto; min-width: 0; }
 [data-chat-focus] .chat-stage[data-new] .chat-header .chat-title-wrap {
@@ -333,5 +347,6 @@
 
   [data-chat-focus] .chat-layout,
   [data-chat-focus] .chat-layout[data-side-open] { grid-template-columns: minmax(0, 1fr); }
-  [data-chat-focus] .chat-side-pane[data-drawer-open] { border: 0; max-height: none; }
+  /* Also while it slides shut, when `data-drawer-open` is gone already. */
+  [data-chat-focus] .chat-side-pane { border: 0; max-height: none; }
 }

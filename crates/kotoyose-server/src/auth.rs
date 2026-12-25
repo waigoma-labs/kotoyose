@@ -22,9 +22,6 @@ use subtle::ConstantTimeEq;
 
 use crate::state::AppState;
 
-/// Cookie の Max-Age。絶対期限と同じ 7 日。
-pub const SESSION_MAX_AGE: i64 = 7 * 24 * 3600;
-
 /// 管理ログインの資格情報。`admin_token` が `None` のとき管理 API は認証なし。
 pub struct AdminAuthConfig {
     pub basic_user: String,

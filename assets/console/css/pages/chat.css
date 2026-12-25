@@ -9,7 +9,7 @@
   flex-direction: column;
   height: calc(100vh - 24px);
   max-height: calc(100vh - 24px);
-  padding-bottom: 12px;
+  padding-bottom: max(12px, env(safe-area-inset-bottom));
 }
 
 .chat-layout {
@@ -1317,7 +1317,7 @@ details.chat-tool-row > .chat-tool-summary:hover {
    so many machines cannot squeeze the recent folders out. At most the heading and five rows show, like the recent folders. */
 .chat-folder-machines { --row: 30px; flex: 0 1 auto; min-height: 0; max-height: calc(30px + 5 * var(--row)); overflow-y: auto; overscroll-behavior: contain; }
 .chat-folder-machines:empty { display: none; }
-.chat-selection-main > .chat-menu-list:not(:has(.chat-menu-row)) { display: none; }
+.chat-selection-main > .chat-menu-list:not(.chat-model-list, :has(.chat-menu-row)) { display: none; }
 /* The worktree popup is only this list: it says "No matches" instead of going blank. */
 .chat-selection-popup--worktree .chat-selection-main > .chat-menu-list { display: block; }
 .chat-selection-main > .chat-menu-list + .chat-folder-machines { margin-top: 2px; padding-top: 2px; border-top: 1px solid var(--hairline-soft); }
@@ -1865,26 +1865,52 @@ details.chat-tool-row > .chat-tool-summary:hover {
 .chat-project-dialog .hint:empty { display: none; }
 .chat-drawer-toggle, .chat-drawer-backdrop { display: none; }
 
+/* A sideways swipe moves the drawers here (swipe.js): the browser must not also take it as Back or Forward. */
+@media (max-width: 640px) and (pointer: coarse) {
+  html:has(.chat-layout), html:has(.chat-layout) body { overscroll-behavior-x: none; }
+}
+
 @media (max-width: 640px) {
   .chat-drawer-toggle { display: inline-flex; }
-  .chat-drawer-backdrop:not([hidden]) {
+  .chat-drawer-backdrop:not([hidden]),
+  .chat-drawer-backdrop[data-drawer-motion] {
     display: block;
     position: fixed;
     inset: 0;
     z-index: 49; /* above the sticky site header (base.css, z-index 40) */
     background: rgb(0 0 0 / 45%);
   }
-  .chat-sidebar { display: none; }
+  /* A closed drawer's backdrop, still fading or under a finger: it must not take the next tap. `!important` is what it
+     takes to beat `[hidden]` in base.css. */
+  .chat-drawer-backdrop[hidden][data-drawer-motion] { display: block !important; opacity: 0; pointer-events: none; }
+  /* A transform only while closed or moving: at rest it would become the box that `position: fixed` inside measures by. */
+  .chat-sidebar { display: none; transform: translateX(-100%); }
+  /* The box, open or moving (drawer-motion.js sets the second one, the closing half included). */
+  .chat-sidebar[data-drawer-motion],
   .chat-sidebar[data-drawer-open] {
     display: flex;
     position: fixed;
     inset: 0 auto 0 0;
     width: min(340px, 86vw);
+    padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom) env(safe-area-inset-left);
     max-height: none;
     z-index: 50;
     background: var(--card);
     box-shadow: 0 8px 32px rgb(0 0 0 / 30%);
   }
+  .chat-sidebar[data-drawer-open] { transform: none; }
+  .chat-sidebar[data-drawer-motion="drag"] { will-change: transform; }
+}
+
+/* The drawers slide and the backdrop fades; the durations are DRAWER_MS in drawer-motion.js. */
+@media (max-width: 640px) and (prefers-reduced-motion: no-preference) {
+  .chat-sidebar[data-drawer-motion="slide"] { transition: transform 200ms cubic-bezier(0.22, 1, 0.36, 1); }
+  .chat-sidebar[data-drawer-motion="slide"][data-drawer-open] { transition-duration: 250ms; }
+  .chat-drawer-backdrop[data-drawer-motion="slide"] { transition: opacity 200ms cubic-bezier(0.22, 1, 0.36, 1); }
+  .chat-drawer-backdrop[data-drawer-motion="slide"]:not([hidden]) { transition-duration: 250ms; }
+  /* Every `--chat-popup-sheet` popup comes up from the bottom edge; it closes at once. */
+  .chat-selection-popup { animation: chat-sheet-in 200ms cubic-bezier(0.22, 1, 0.36, 1); }
+  @keyframes chat-sheet-in { from { transform: translateY(100%); } }
 }
 
 .chat-delegate-item {
@@ -1924,6 +1950,23 @@ details.chat-tool-row > .chat-tool-summary:hover {
 .chat-model-list > .chat-menu-group + .chat-menu-group { margin-top: 4px; padding-top: 2px; border-top: 1px solid var(--hairline-soft); }
 .chat-chip-note { flex: none; color: var(--text-3); }
 
+/* A form's model select (model-select.js): a field like the inputs around it that opens the composer's model list. */
+.model-select { min-width: 0; }
+.model-select-trigger { display: flex; align-items: center; gap: 8px; text-align: start; cursor: pointer; }
+.model-select-trigger:disabled { cursor: default; opacity: .55; }
+.model-select-name,
+.model-select-provider { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.model-select-name { flex: 0 1 auto; min-width: 0; }
+.model-select-provider { flex: 0 1000 auto; min-width: 0; color: var(--text-3); font-size: 12px; }
+.model-select-note { flex: none; color: var(--warning); font-size: 12px; }
+.model-select-trigger .icon { flex: none; margin-inline-start: auto; opacity: .75; }
+.model-select-scrim { display: none; }
+/* Beside its field the popup takes the field's width; as a phone's sheet it takes the window's. */
+@media (min-width: 641px) { .model-select-popup { max-width: calc(100vw - 16px); } }
+@media (max-width: 640px) {
+  .model-select-scrim { display: block; position: fixed; inset: 0; z-index: 19; }
+}
+
 /* The range text rides on the Show more row's title; the status element stays in the DOM but is never shown. */
 .chat-history-range { display: none; }
 /* Chat settings and New project: label + help on the left, the control on the right */
@@ -1956,6 +1999,14 @@ details.chat-tool-row > .chat-tool-summary:hover {
 .chat-dialog-actions .btn-ghost { background: transparent; border-color: transparent; color: var(--text-2); }
 .chat-dialog-actions .btn-ghost:hover:not(:disabled) { color: var(--text); background: var(--raised); }
 .chat-preferences-group { display: grid; gap: 2px; margin: 0; padding: 0; border: 0; min-width: 0; }
+.chat-push-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.chat-push-status { margin: 0; }
+.chat-push-devices { display: grid; gap: 4px; margin: 0; padding: 0; list-style: none; min-width: 0; }
+.chat-push-devices li { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; }
+.chat-push-devices li > span { min-width: 0; overflow-wrap: anywhere; }
+.chat-push-devices li > span > .hint { display: block; }
+.chat-push-devices .btn { flex: none; }
+@media (pointer: coarse) { .chat-push-actions .btn, .chat-push-devices .btn { min-height: 44px; } }
 .chat-project-dialog .chat-preferences-choice { display: flex; align-items: center; gap: 8px; min-height: 28px; }
 .chat-preferences-choice input { width: 16px; height: 16px; flex: none; }
 @media (pointer: coarse) { .chat-project-dialog .chat-preferences-choice { min-height: 44px; } }
@@ -2230,7 +2281,7 @@ details.chat-tool-row > .chat-tool-summary:hover {
   .chat-header::after { content: ""; order: 5; flex: 1 1 0; min-width: 0; }
   .chat-title { padding-inline: 4px; }
   .chat-header .chat-focus-new { display: inline-flex; order: 6; }
-  .chat-header-settings, .chat-exec-link, .chat-agents-toggle { order: 6; }
+  .chat-header-settings, .chat-exec-link, .chat-agents-toggle, .chat-memo-toggle { order: 6; }
   .chat-side-toggle { order: 7; }
   /* No conversation yet: the menu still carries the phone's extras (Executions, Agents, the other view). */
   .chat-header-menu[data-bare] { display: block; }

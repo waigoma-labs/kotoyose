@@ -33,6 +33,12 @@ pub(super) async fn start_candidate(
     match &alias.place {
         Placement::Child(child) => {
             use kotoyose_domain::{AuthConfig, DataPolicy};
+            // Child への依頼には道具なしの指定が無く、黙って道具ありで走るので送らない。
+            if req.only_tools.is_some() {
+                return Err(RuntimeError::ProcessFailed(
+                    "a Child cannot run a turn without tools".into(),
+                ));
+            }
             // Child 経由では途中指示を届けられない。送り手はキューへ戻す。
             if let Some(steer) = &req.steer {
                 steer.decide(kotoyose_runtime::Steerable::No(
@@ -166,7 +172,10 @@ pub(super) async fn start_candidate(
                     start,
                     req.approvals.clone(),
                     req.approval,
-                    req.turn_reference.clone(),
+                    crate::child_hub::TurnReports {
+                        reference: req.turn_reference.clone(),
+                        session: req.session_restarted.clone(),
+                    },
                     // ファイルの id は、照合した身元の接続にだけ届ける。
                     turn_identity.as_deref(),
                 )

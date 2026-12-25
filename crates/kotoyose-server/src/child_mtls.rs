@@ -6,7 +6,7 @@ use crate::{
 };
 use anyhow::{Context, Result, ensure};
 use futures_util::{SinkExt, StreamExt};
-use kotoyose_protocol::{Frame, decode_frame, encode_frame};
+use kotoyose_protocol::{Frame, app_update_remote as remote, decode_frame, encode_frame};
 use rustls::{
     DigitallySignedStruct, DistinguishedName, SignatureScheme,
     client::danger::HandshakeSignatureValid,
@@ -20,7 +20,7 @@ use std::{
     future::Future,
     path::{Path, PathBuf},
     sync::Arc,
-    time::Duration,
+    time::{Duration, Instant},
 };
 use tokio::{
     net::{TcpListener, TcpStream},
@@ -208,6 +208,9 @@ struct Registration {
 impl Drop for Registration {
     fn drop(&mut self) {
         self.state.child_hub.disconnect(&self.name, &self.id);
+        self.state
+            .child_updates
+            .disconnected(&self.name, &self.id, Instant::now());
     }
 }
 
@@ -306,12 +309,19 @@ async fn connection(
                 .unwrap_or_default(),
                 mcp: crate::child_hub::ChildHelloInfo::mcp_names(&first.payload),
             }),
-            identity,
+            identity.clone(),
         ),
         name: name.clone(),
         state: state.clone(),
     };
-    send(&mut ws, 0, "hello_ok", &json!({"generation":record["generation"].as_u64().unwrap_or(1),"heartbeat_interval":HEARTBEAT.as_secs(),"protocol_version":PROTOCOL_VERSION,"host_fingerprint":registry.host_fingerprint,"host_version":env!("CARGO_PKG_VERSION"),"features":[]})).await?;
+    state.child_updates.connected(
+        &name,
+        &registration.id,
+        &identity,
+        &first.payload,
+        Instant::now(),
+    );
+    send(&mut ws, 0, "hello_ok", &json!({"generation":record["generation"].as_u64().unwrap_or(1),"heartbeat_interval":HEARTBEAT.as_secs(),"protocol_version":PROTOCOL_VERSION,"host_fingerprint":registry.host_fingerprint,"host_version":env!("CARGO_PKG_VERSION"),"features":[remote::FEATURE]})).await?;
     if features.iter().any(|f| f == "provider-data/1") {
         let payload = {
             let rows = state.declarations.read().await;
@@ -332,10 +342,7 @@ async fn connection(
         .hello(&state.child_hub, &name, &registry.host_fingerprint);
     // adapter から接続と place を自動で作る (裏で実行する。mTLS のループは止めない)。
     crate::child_auto_apply::spawn_hello(&state, &name, &registration.id, &first.payload);
-    let update_platform = match first.payload.get("platform") {
-        None => "windows-x64",
-        Some(value) => value.as_str().unwrap_or(""),
-    };
+    let update_platform = crate::child_remote_update::hello_platform(&first.payload);
     let update_build = first.payload["build_id"]
         .as_str()
         .filter(|b| !b.is_empty())
@@ -351,6 +358,7 @@ async fn connection(
         update_platform,
         update_build,
         &mut offered,
+        false,
     )
     .await?;
     let mut relays = crate::child_delegation::Connection::default();
@@ -367,6 +375,10 @@ async fn connection(
                 if let Err(error) = encode_frame(frame.stream, &frame.kind, &frame.payload) {
                     tracing::warn!(stream = frame.stream, %error, "skipping invalid outbound Child frame");
                     continue;
+                }
+                // 頼む offer を Child が持っているように、直前に送り直す (失敗の後、Child は offer を捨てる)。
+                if frame.kind == remote::INSTALL {
+                    refresh_update(&mut ws, &state.update_dir, update_platform, update_build, &mut offered, true).await?;
                 }
                 send(&mut ws, frame.stream, &frame.kind, &frame.payload).await?;
             }
@@ -386,6 +398,14 @@ async fn connection(
                             transfer = Some(publication.stream());
                         }
                         _ => send(&mut ws, 0, "app_update_error", &json!({})).await?,
+                    }
+                } else if frame.stream == 0 && frame.kind == remote::STATUS {
+                    if let Ok(status) = serde_json::from_value(frame.payload) {
+                        state.child_updates.status(&name, &registration.id, status, Instant::now());
+                    }
+                } else if frame.stream == 0 && frame.kind == remote::REFUSED {
+                    if let Ok(refused) = serde_json::from_value::<remote::Refused>(frame.payload) {
+                        state.child_updates.refused(&name, &registration.id, refused.reason);
                     }
                 } else if relays.accept(&state, &name, &registration.id, &frame)? {
                     continue;
@@ -411,7 +431,7 @@ async fn connection(
                 if !state.child_hub.is_current(&name, &registration.id) || last_heartbeat.elapsed() > HEARTBEAT * 3 { break; }
                 registry.authenticate(fingerprint.as_deref().expect("authenticated"))?;
                 send(&mut ws, 0, "heartbeat", &json!({})).await?;
-                refresh_update(&mut ws, &state.update_dir, update_platform, update_build, &mut offered).await?;
+                refresh_update(&mut ws, &state.update_dir, update_platform, update_build, &mut offered, false).await?;
             }
         }
     }
@@ -424,6 +444,7 @@ async fn refresh_update(
     platform: &str,
     build: Option<&str>,
     offered: &mut Option<crate::child_update::Publication>,
+    resend: bool,
 ) -> Result<()> {
     let Some(build) = build else {
         return Ok(());
@@ -431,7 +452,7 @@ async fn refresh_update(
     let current = crate::child_update::Publication::current(root, platform)
         .await
         .filter(|p| p.offer.build_id != build);
-    if *offered != current {
+    if resend || *offered != current {
         let payload = current
             .as_ref()
             .map(|p| serde_json::to_value(&p.offer))

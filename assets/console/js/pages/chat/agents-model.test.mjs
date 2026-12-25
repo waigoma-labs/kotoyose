@@ -74,9 +74,10 @@ test("agentRows marks an agent waiting for approval", () => {
 });
 
 test("panelBadge turns attention when approvals are pending", () => {
-  assert.deepEqual(panelBadge(null), { count: 0, tone: "neutral" });
-  assert.deepEqual(panelBadge({ running: 2, approvals: 0 }), { count: 2, tone: "neutral" });
-  assert.deepEqual(panelBadge({ running: 2, approvals: 1 }), { count: 2, tone: "attention" });
+  assert.deepEqual(panelBadge(null), { agents: 0, commands: 0, count: 0, tone: "neutral" });
+  assert.deepEqual(panelBadge({ running: 2, approvals: 0 }), { agents: 2, commands: 0, count: 2, tone: "neutral" });
+  assert.deepEqual(panelBadge({ running: 2, approvals: 1 }), { agents: 2, commands: 0, count: 2, tone: "attention" });
+  assert.deepEqual(panelBadge({ running: 1, commands: 2 }), { agents: 1, commands: 2, count: 3, tone: "neutral" });
 });
 
 test("shouldAutoOpen only fires when approvals appear", () => {

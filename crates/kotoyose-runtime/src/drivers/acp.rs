@@ -171,6 +171,7 @@ impl AgentDriver for AcpDriver {
         AcpDriver::discover(self, isolated).await
     }
     async fn run_turn(&self, req: TurnRequest) -> Result<TurnStream, RuntimeError> {
+        super::require_tools(&req)?;
         // 途中指示 (steer) には対応しない。送り手はキューへ戻す。
         if let Some(steer) = &req.steer {
             steer.decide(crate::Steerable::No(crate::NotSteerable::Unsupported));
@@ -222,8 +223,13 @@ impl AgentDriver for AcpDriver {
                         })
                     })
                 });
-                let resumed = req.resume_session_id.is_some()
-                    && init["agentCapabilities"]["loadSession"] == true;
+                let loads_sessions = init["agentCapabilities"]["loadSession"] == true;
+                let resumed = req.resume_session_id.is_some() && loads_sessions;
+                if req.session_restarted.resume_required() && !resumed {
+                    return Err(RuntimeError::ProtocolError(
+                        "the ACP agent cannot load the saved session".into(),
+                    ));
+                }
                 let cwd = req.cwd.clone().unwrap_or(if req.isolated {
                     "/tmp".into()
                 } else {
@@ -311,6 +317,9 @@ impl AgentDriver for AcpDriver {
                 let mut refused = Vec::new();
                 loop {
                     let v = process.read_rpc().await?;
+                    if loads_sessions && v["method"] == "session/update" {
+                        req.session_restarted.announce(&session);
+                    }
                     if v["id"] == prompt_id && v.get("method").is_none() {
                         // 応答 (エラー応答も) を受けた時点で prompt は終わっている。
                         answered = true;

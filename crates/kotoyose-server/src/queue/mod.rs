@@ -87,7 +87,7 @@ pub(crate) fn outcome_of(status: Status, turn: &LiveTurn) -> Outcome {
     if matches!(status, Status::Completed) {
         return Outcome::Completed;
     }
-    if turn.cancelled_for_update() {
+    if turn.stopped_by_restart() {
         return Outcome::Held(reason::HOST_RESTART);
     }
     Outcome::Held(match turn.terminal_error_code().as_deref() {
@@ -220,6 +220,10 @@ async fn flush_now(state: &Arc<AppState>, key: &str, mode: Mode) -> Flush {
     // `turn_in_progress` で断らせないようにする。
     if matches!(mode, Mode::Auto { .. }) && snapshot.hold.is_some() {
         return Flush::Held;
+    }
+    // 数えた後に消されて空になっていたときも、同じ理由で予約しない。
+    if snapshot.items.is_empty() {
+        return Flush::Empty;
     }
     // 取り出すと「未送信のキューがある会話」の保護が外れる。turn が始まるまでの間に期限の掃除が添付を
     // 消さないよう、先に使ったことにする。

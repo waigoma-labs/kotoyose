@@ -180,10 +180,13 @@ function newestFirst(rows) {
 
 /** ヘッダーボタンやサイドバーに出す実行中人数と強調トーンを返す。 */
 export function panelBadge(summaryEntry) {
-  const count = Math.max(0, Number(summaryEntry?.running) || 0);
+  const agents = Math.max(0, Number(summaryEntry?.running) || 0);
+  const commands = Math.max(0, Number(summaryEntry?.commands) || 0);
   const approvals = Math.max(0, Number(summaryEntry?.approvals) || 0);
   return {
-    count,
+    agents,
+    commands,
+    count: agents + commands,
     tone: approvals > 0 ? "attention" : "neutral",
   };
 }
@@ -208,11 +211,12 @@ export function agentsButtonLabel(badge) {
   return `Background tasks (${state.filter(Boolean).join(", ")})`;
 }
 
-/** Side pane launcher text for Background tasks: "N agents running" (commands are read only while it is on screen) and the approval state, or null when there is nothing to say. */
+/** Side pane launcher text for Background tasks: the agents and commands running and the approval state, or null when there is nothing to say. */
 export function launcherSummary(summaryEntry) {
   const badge = panelBadge(summaryEntry);
   const parts = [];
-  if (badge.count > 0) parts.push({ text: `${badge.count} ${badge.count === 1 ? "agent" : "agents"} running`, tone: "" });
+  if (badge.agents > 0) parts.push({ text: `${badge.agents} ${badge.agents === 1 ? "agent" : "agents"} running`, tone: "" });
+  if (badge.commands > 0) parts.push({ text: `${badge.commands} ${badge.commands === 1 ? "command" : "commands"} running`, tone: "" });
   if (badge.tone === "attention") parts.push({ text: "needs approval", tone: "warning" });
   return parts.length ? { parts } : null;
 }

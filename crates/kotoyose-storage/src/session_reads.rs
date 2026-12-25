@@ -8,6 +8,8 @@
 //! - 取り込み (`source = 'import'`) ではない。
 //! - 利用者が止めた turn (`failed` で `error_message = CANCELLED_REASON`) ではない。失敗と、再起動で打ち切られた
 //!   turn (`RESTART_REASON`) は数える。
+//! - 再起動の後に自動で再開する (した) turn ではない (`auto_resume` が `pending` か `done`)。再開した turn の
+//!   終わりが知らせる。
 //! - `id` が、基準 (持ち主ごとの `session_read_baselines`) と、その会話の既読の位置の両方より大きい。
 //!
 //! 数える範囲は、上の条件を満たす turn のうち新しい `UNREAD_RECENT_TURNS` 件まで。履歴が増えても 1 回の費用は
@@ -89,9 +91,11 @@ impl SessionRepository {
                      FROM kotoyose.interactions i
                      WHERE i.api_key_name = $1 AND i.id > $2
                        AND i.deleted_at IS NULL AND i.conversation_key IS NOT NULL
-                       AND i.status IN ('completed', 'failed') AND NOT i.is_subagent
+                       AND i.status IN ('completed', 'failed') AND NOT i.is_subagent AND NOT i.is_side
                        AND i.source IS DISTINCT FROM 'import'
                        AND (i.status = 'completed' OR i.error_message IS DISTINCT FROM $3)
+                       AND (i.status = 'completed'
+                            OR COALESCE(i.metadata->>'auto_resume', '') NOT IN ('pending', 'done'))
                      ORDER BY i.id DESC
                      LIMIT $4)
                  SELECT r.conversation_key,
@@ -127,9 +131,14 @@ impl SessionRepository {
                     && row.deleted_at.is_none()
                     && is_finished(&row.status)
                     && !is_subagent(&row.metadata)
+                    && !super::side::is_side(&row.metadata)
                     && row.source.as_deref() != Some("import")
                     && !(row.status == "failed"
-                        && row.error_message.as_deref() == Some(CANCELLED_REASON))
+                        && (row.error_message.as_deref() == Some(CANCELLED_REASON)
+                            || matches!(
+                                row.metadata["auto_resume"].as_str(),
+                                Some("pending" | "done")
+                            )))
             })
             .collect();
         let mut unread: Vec<UnreadConversation> = Vec::new();

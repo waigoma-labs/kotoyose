@@ -342,6 +342,8 @@ async fn execute(
             }
             let provider = auth_failures::turn_provider(&payload);
             let turn_reference = request.turn_reference.clone();
+            let (session, mut session_changes) = tokio::sync::watch::channel(None);
+            request.session_restarted.connect(Arc::new(session));
             let mut stream = match runtime.run_with_driver(driver.as_ref(), request).await {
                 Ok(stream) => stream,
                 Err(
@@ -360,7 +362,21 @@ async fn execute(
             };
             let mut terminal = false;
             let mut text = String::new();
-            while let Some(event) = stream.next().await {
+            loop {
+                let event = tokio::select! {
+                    biased;
+                    Ok(()) = session_changes.changed() => {
+                        let session = session_changes.borrow_and_update().clone();
+                        if let Some(session) = session {
+                            emit(sender, Frame::new(id, kotoyose_protocol::TURN_SESSION, json!({"runtime_session_id": session}))).await?;
+                        }
+                        continue;
+                    }
+                    event = stream.next() => match event {
+                        Some(event) => event,
+                        None => break,
+                    },
+                };
                 let (kind, mut body) = event_frame(event, &mut text)?;
                 if kind == "result"
                     && let Some(reference) = turn_reference.get()

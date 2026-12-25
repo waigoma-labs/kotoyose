@@ -22,7 +22,7 @@
 /* The drag handle: a thin hit area over the gap between the chat and the pane, with a line that lights on use. */
 .chat-side-handle {
   position: absolute;
-  z-index: 2;
+  z-index: 3;
   top: 0;
   bottom: 0;
   left: -8px;
@@ -48,6 +48,9 @@
 
 .chat-side-head {
   position: relative;
+  /* A size container is a stacking context: without a z-index the panels would paint over the "+" menu. */
+  z-index: 2;
+  container: chat-side-head / inline-size;
   display: flex;
   flex: none;
   align-items: center;
@@ -61,7 +64,7 @@
 .chat-side-close:focus-visible, .chat-side-add:focus-visible { outline: 1px solid var(--fx-ring); outline-offset: 0; }
 .chat-side-close { margin-left: auto; flex: none; }
 
-/* Tabs: icon, name, a short count and a small close. Only the strip of tabs scrolls; the "+" stays after the last one. */
+/* Tabs: an icon and a small close. Only the strip of tabs scrolls; the "+" stays after the last one. */
 .chat-side-tabs { display: flex; flex: 0 1 auto; align-items: center; min-width: 0; gap: 2px; }
 .chat-side-tablist { display: flex; align-items: center; min-width: 0; gap: 2px; overflow-x: auto; flex: 0 1 auto; scrollbar-width: none; }
 .chat-side-tablist::-webkit-scrollbar { display: none; }
@@ -81,36 +84,32 @@
   display: flex;
   align-items: center;
   height: 32px;
-  gap: 6px;
-  padding: 0 0 0 10px;
+  padding: 0 0 0 6px;
   border: 0;
   border-radius: 8px;
   background: transparent;
   color: inherit;
-  font: inherit;
-  font-size: 13px;
-  white-space: nowrap;
   cursor: pointer;
 }
 .chat-side-tab { flex: none; }
-.chat-side-tab-icon { display: inline-flex; flex: none; color: var(--fx-3); }
-.chat-side-tab-name { white-space: nowrap; }
-.chat-side-tab-item[data-attention] .chat-side-tab-name::after {
+.chat-side-tab-icon { position: relative; display: inline-flex; flex: none; color: var(--fx-3); }
+.chat-side-tab-item[data-active] .chat-side-tab-icon { color: inherit; }
+.chat-side-tab-item[data-attention] .chat-side-tab-icon::after {
   content: "";
-  display: inline-block;
+  position: absolute;
+  top: -3px;
+  right: -3px;
   width: 6px;
   height: 6px;
-  margin-left: 6px;
   border-radius: 3px;
   background: var(--warning);
-  vertical-align: 1px;
 }
 .chat-side-tab-close {
   display: inline-flex;
   flex: none;
   align-items: center;
   justify-content: center;
-  width: 24px;
+  width: 18px;
   height: 32px;
   padding: 0;
   border: 0;
@@ -124,6 +123,11 @@
 .chat-side-tab-item:hover .chat-side-tab-close, .chat-side-tab-item[data-active] .chat-side-tab-close { opacity: 1; }
 .chat-side-tab-close:hover { color: var(--fx-1); }
 .chat-side-tab:focus-visible { outline: 1px solid var(--fx-ring); outline-offset: -1px; }
+/* Too narrow for every tab to carry its x (five of them need 288px here): only the active one keeps it. */
+@container chat-side-head (max-width: 287px) {
+  .chat-side-tab-item:not([data-active]) .chat-side-tab { padding: 0 8px; }
+  .chat-side-tab-item:not([data-active]) .chat-side-tab-close { display: none; }
+}
 
 /* The "+" menu hangs from the head, as wide as the pane allows, so it never leaves the pane whatever the tabs take. */
 .chat-side-add-wrap { display: contents; }
@@ -259,6 +263,7 @@
 .chat-file-code { padding: 0 12px 0 10px; color: var(--fx-1); white-space: pre-wrap; overflow-wrap: anywhere; }
 .chat-file-preview { padding: 4px 14px 12px; }
 .chat-file-image { display: block; max-width: 100%; height: auto; }
+.chat-file-image-open { display: block; padding: 0; border: 0; background: none; cursor: zoom-in; }
 
 /* Syntax colours (dark theme only), muted so the text stays the main thing. */
 .chat-file-code .tok-comment { color: #7d8799; font-style: italic; }
@@ -296,33 +301,167 @@
 .chat-side-pane .chat-approval { border: 0; border-radius: 8px; }
 .chat-side-pane .chat-agents-empty { margin: 8px 6px 0; text-align: left; }
 
+/* Memo: the add row, then the open items by kind and the done ones folded away. */
+.chat-memo-body { display: flex; flex: 1; flex-direction: column; gap: 10px; min-height: 0; overflow: auto; padding: 12px 8px; }
+.chat-memo-add, .chat-memo-editor-actions { display: flex; flex: none; align-items: center; gap: 6px; }
+.chat-memo-add { padding: 0 6px; }
+.chat-memo-add .chat-memo-kind, .chat-memo-editor-actions .chat-memo-kind { flex: none; width: auto; padding: 0 6px; }
+.chat-memo-add .chat-memo-input { flex: 1; }
+.chat-memo-body > div > .chat-memo-error { padding: 0 6px; }
+.chat-memo-list { display: flex; flex-direction: column; gap: 18px; }
+.chat-memo-list > .hint, .chat-memo-list > .empty-line, .chat-memo-list > .chat-memo-error { padding: 0 6px; }
+.chat-memo-items { margin: 0; padding: 0; list-style: none; }
+.chat-memo-item { display: flex; align-items: flex-start; gap: 2px; padding: 2px 0; border-bottom: 1px solid var(--hairline-soft); }
+.chat-memo-item:last-child { border-bottom: 0; }
+.chat-memo-tick { display: flex; flex: none; align-items: center; justify-content: center; width: 30px; height: 32px; cursor: pointer; }
+.chat-memo-check { width: 16px; height: 16px; margin: 0; accent-color: var(--accent); cursor: pointer; }
+.chat-memo-main { flex: 1; min-width: 0; }
+.chat-memo-text {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 32px;
+  padding: 6px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--fx-1);
+  font: inherit;
+  font-size: 13px;
+  line-height: 20px;
+  text-align: left;
+  overflow-wrap: anywhere;
+  cursor: text;
+}
+.chat-memo-text:hover { background: var(--fx-hover); }
+.chat-memo-text:focus-visible, .chat-memo-done-summary:focus-visible { outline: 1px solid var(--fx-ring); outline-offset: 0; }
+.chat-memo-item[data-status="done"] .chat-memo-text { color: var(--fx-3); text-decoration: line-through; }
+.chat-memo-author { display: block; padding: 0 6px 4px; color: var(--fx-3); font-size: 11px; }
+.chat-memo-main > :is(.hint, .chat-memo-error) { padding: 0 6px 4px; }
+.chat-memo-editor { display: flex; flex-direction: column; gap: 6px; padding: 0 0 6px; }
+.chat-memo-done-summary { padding: 6px; border-radius: 8px; color: var(--text-3); font-size: 12px; font-weight: 600; cursor: pointer; }
+.chat-memo-clear { margin: 8px 6px 0; }
+
+/* Side chat: the questions and answers scroll, the small message box stays at the bottom. */
+.chat-sidechat { display: flex; flex: 1; flex-direction: column; min-height: 0; }
+.chat-sidechat-head { display: flex; flex: none; align-items: center; gap: 8px; padding: 2px 6px 2px 14px; border-bottom: 1px solid var(--hairline-soft); }
+.chat-sidechat-head[hidden] { display: none; }
+/* Two short lines are no taller than the button beside them. */
+.chat-sidechat-context { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; flex: 1; min-width: 0; overflow: hidden; color: var(--fx-3); font-size: 12px; line-height: 1.3; }
+.chat-sidechat-log { display: flex; flex: 1; flex-direction: column; gap: 14px; min-height: 0; overflow: auto; padding: 12px 14px; }
+.chat-sidechat-log:focus-visible { outline: 1px solid var(--fx-ring); outline-offset: -1px; }
+.chat-sidechat-intro { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
+.chat-sidechat-intro:empty { display: none; }
+.chat-sidechat-intro > p, .chat-sidechat-reason { margin: 0; }
+.chat-sidechat-turns { display: flex; flex-direction: column; gap: 20px; }
+.chat-sidechat-turn { display: flex; flex: none; flex-direction: column; gap: 10px; min-width: 0; }
+.chat-sidechat .chat-segment--text { padding-right: 0; }
+.chat-sidechat .chat-msg-tail { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.chat-sidechat .chat-msg-tail:empty { display: none; }
+.chat-sidechat .chat-msg-tail > p { margin: 0; overflow-wrap: anywhere; }
+/* The icons line up with the answer's text. */
+.chat-sidechat-actions { display: flex; flex-wrap: wrap; gap: 2px; margin-inline-start: -7px; }
+.chat-sidechat-actions[hidden] { display: none; }
+.chat-sidechat-foot { display: flex; flex: none; flex-direction: column; gap: 6px; padding: 6px 10px 10px; }
+.chat-sidechat-foot > p, .chat-sidechat-error > p { margin: 0; padding: 0 4px; font-size: 12px; overflow-wrap: anywhere; }
+.chat-sidechat-error:empty { display: none; }
+.chat-sidechat-box {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px 8px;
+  border: 1px solid var(--hairline);
+  border-radius: 18px;
+  background: var(--raised);
+}
+.chat-sidechat-box:focus-within { border-color: var(--accent); }
+.chat-sidechat-box[hidden] { display: none; }
+.chat-sidechat-box .chat-input { width: 100%; min-width: 0; height: auto; max-height: 160px; }
+/* Under the text, as in the composer: the model on the left, Send on the right. */
+.chat-sidechat-controls { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.chat-sidechat-model { flex: 0 1 auto; }
+.chat-sidechat-model-chip { max-width: min(100%, 260px); }
+.chat-sidechat-web { margin-inline-start: -4px; }
+.chat-sidechat-web[aria-pressed="true"] { color: var(--accent); }
+.chat-sidechat-controls .chat-sidechat-send { margin-inline-start: auto; }
+/* A little wider than the composer's, so "Main conversation" is read whole. A phone's sheet is the full width. */
+@media (min-width: 641px) { .chat-sidechat .chat-selection-popup--model { width: min(272px, var(--chat-popup-width, 90vw)); } }
+/* Under the list, over "Manage models"; small, so the popup reads as the composer's. */
+.chat-sidechat .chat-selection-main > .chat-menu-note { margin-top: 4px; font-size: 11px; }
+@media (pointer: coarse) {
+  .chat-sidechat .chat-quiet-icon { width: 44px; height: 44px; }
+  .chat-sidechat .chat-selection-chip { min-height: 44px; }
+  /* A 32px round button inside a 44px target. */
+  .chat-sidechat .chat-sidechat-send { width: 44px; height: 44px; border: 6px solid transparent; border-radius: 22px; background-clip: padding-box; }
+}
+.chat-sidechat-send { display: inline-flex; flex: none; align-items: center; justify-content: center; width: 30px; height: 30px; padding: 0; border-radius: 15px; }
+.chat-sidechat-send svg { width: 16px; height: 16px; }
+
+/* The header's count of open items; not shown while nothing is open. */
+.chat-memo-toggle { gap: 6px; }
+/* The icon stands in for the word on a phone, where the header has no room to spare. */
+.chat-memo-toggle svg { display: none; }
+.chat-memo-toggle[hidden] { display: none; }
+.chat-memo-toggle[aria-expanded="true"] { border-color: var(--accent); color: var(--text); }
+
 @media (max-width: 900px) {
   .chat-side-pane { max-height: 300px; }
   .chat-side-handle { display: none; }
+  /* The pane is short here, so the model popup reaches up to the app's sticky header: it goes over it. */
+  .chat-sidechat .chat-selection-popup { z-index: 41; }
 }
 /* A phone: the pane is a full-screen drawer from the right; the backdrop, Escape and focus rules are the list drawer's. */
 @media (max-width: 640px) {
-  .chat-side-pane { display: none; }
+  .chat-side-pane { display: none; transform: translateX(100%); }
+  /* The box, open or moving (drawer-motion.js sets the second one, the closing half included). */
+  .chat-side-pane[data-drawer-motion],
   .chat-side-pane[data-drawer-open] {
     display: flex;
     position: fixed;
     inset: 0;
     z-index: 50;
     max-height: none;
+    padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
     background: var(--card);
   }
+  .chat-side-pane[data-drawer-open] { transform: none; }
+  /* The closing pane is `hidden` already and still slides out (drawer-motion.js). */
+  .chat-side-pane[data-drawer-motion] { display: flex !important; }
+  .chat-side-pane[data-drawer-motion="drag"] { will-change: transform; }
   [data-chat-focus] .chat-side-pane[data-drawer-open] { background: var(--sidebar); }
   .chat-side-head { height: 56px; }
-  /* Tabs, their close buttons, "+" and the pane's close are 44px targets; a long strip scrolls sideways. */
+  /* Tabs, their close buttons, "+" and the pane's close are 44px high targets. Only the active tab has an x, so that a
+     tap on another one cannot close it and all five fit a 360px screen. */
   .chat-side-tab-item, .chat-side-tab, .chat-side-tab-close { height: 44px; }
-  .chat-side-tab-close { width: 44px; }
+  .chat-side-tab { padding: 0 6px 0 12px; }
+  .chat-side-tab-close { width: 36px; }
   .chat-side-tab-close svg { width: 12px; height: 12px; }
+  .chat-side-tab-item:not([data-active]) .chat-side-tab { padding: 0 12px; }
+  .chat-side-tab-item:not([data-active]) .chat-side-tab-close { display: none; }
   .chat-side-add, .chat-side-close { min-width: 44px; min-height: 44px; }
   .chat-side-menu-item { min-height: 44px; }
   .chat-side-row, .chat-change-row { min-height: 44px; height: auto; }
   .chat-side-row { height: 44px; }
+  .chat-memo-add .input, .chat-memo-editor .input { height: 44px; }
+  .chat-memo-tick { width: 44px; height: 44px; }
+  .chat-memo-check { width: 20px; height: 20px; }
+  .chat-memo-text, .chat-memo-done-summary { min-height: 44px; }
+  .chat-memo-text { padding-block: 12px; }
+  .chat-memo-done-summary { box-sizing: border-box; line-height: 32px; }
+  .chat-header .chat-memo-toggle { min-width: 44px; justify-content: center; gap: 2px; padding: 0 4px; }
+  .chat-memo-toggle svg { display: block; flex: none; width: 17px; height: 17px; }
+  .chat-memo-toggle-label { display: none; }
   /* Stop, Allow, Reject: every button in the pane is a full tap target. */
   .chat-side-pane :is(.btn, a.btn) { min-width: 44px; min-height: 44px; height: auto; display: inline-flex; align-items: center; justify-content: center; }
   /* A child's name is a tap target too: the padding grows the area without moving the row. */
   .chat-side-pane .chat-agent-link { padding-block: 12px; margin-block: -12px; }
+}
+@media (max-width: 640px) and (prefers-reduced-motion: no-preference) {
+  .chat-side-pane[data-drawer-motion="slide"] { transition: transform 200ms cubic-bezier(0.22, 1, 0.36, 1); }
+  .chat-side-pane[data-drawer-motion="slide"][data-drawer-open] { transition-duration: 250ms; }
+}
+/* The narrowest phones (320px): thinner tabs keep all five on screen. */
+@media (max-width: 359px) {
+  .chat-side-tab-item .chat-side-tab,
+  .chat-side-tab-item:not([data-active]) .chat-side-tab { padding: 0 7px; }
 }

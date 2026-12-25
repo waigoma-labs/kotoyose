@@ -3,7 +3,7 @@
 Host と Child は単一 Cargo workspace の Pure Rust 実装です。
 Python ランタイムと OpenSSL は不要で、TLS は `rustls` を使います。
 
-- [クイックスタートと構成](../README.md)
+- [概要とクイックスタート](../README.md)
 - [利用ガイド](usage-guide.md): Config v2、Console、quota、Child、安全性、検証。
 - [provider の追加](adding-a-provider.md): Rust 実装と provider 宣言。
 - [ロードマップ](ROADMAP.md): v2.0.0 の到達点と提供範囲。

@@ -562,6 +562,38 @@ async fn a_stopped_turn_is_not_unread_but_failures_and_restarts_are() {
 }
 
 #[tokio::test]
+async fn a_failed_turn_that_is_resumed_is_not_reported() {
+    each_backend(async |sessions, owner, _pool| {
+        pin(&sessions, &owner).await;
+        let mut ids = Vec::new();
+        for state in ["pending", "done", "skipped"] {
+            let key = format!("{owner}-{state}");
+            Turn::new(&owner, &key)
+                .end(End::Restarted)
+                .add(&sessions)
+                .await;
+            let row = sessions
+                .latest_parent_turn(&owner, &key)
+                .await
+                .unwrap()
+                .unwrap();
+            sessions
+                .merge_interaction_metadata(row.id, &json!({"auto_resume": state}))
+                .await
+                .unwrap();
+            ids.push(key);
+        }
+        let unread = unread_keys(&sessions, &owner).await;
+        assert!(!unread.contains(&ids[0]) && !unread.contains(&ids[1]));
+        assert!(
+            unread.contains(&ids[2]),
+            "one that is not resumed is reported"
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn only_the_most_recent_turns_are_counted() {
     each_backend(async |sessions, owner, _pool| {
         pin(&sessions, &owner).await;

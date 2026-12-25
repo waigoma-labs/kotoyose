@@ -15,6 +15,8 @@
 //! {"type":"open_child"}                                  // Console から Child の設定画面へ切り替える
 //! {"type":"open_console"}                                // Child の設定画面から Console へ戻る
 //! {"type":"place_file_cancel","id":"<uuid>"}             // ファイルの複写をやめる (`place`)
+//! {"type":"update_idle","check":3}                       // 更新の問い合わせに「失うものは無い」と答える (`update`)
+//! {"type":"update_restart"}                              // 知らせの Restart を押した
 //! ```
 //!
 //! `notify` の本文には会話の内容を入れない (Console が汎用の文言を渡す)。トーストに出るのは、種類ごとの固定の文言と
@@ -89,6 +91,12 @@ pub enum Message {
     PlaceFileCancel {
         id: String,
     },
+    /// 新しい版があるときの問い合わせ `check` に、ページが「失うものは無い」と答えた。
+    UpdateIdle {
+        check: u64,
+    },
+    /// 利用者が知らせの Restart を押した (失うものがあれば、ページが確かめたあと)。
+    UpdateRestart {},
 }
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
@@ -160,7 +168,9 @@ pub fn parse(body: &str) -> Result<Message, IpcError> {
         Message::SetAutostart { .. }
         | Message::OpenSetup {}
         | Message::OpenChild {}
-        | Message::OpenConsole {} => {}
+        | Message::OpenConsole {}
+        | Message::UpdateIdle { .. }
+        | Message::UpdateRestart {} => {}
     }
     Ok(message)
 }
@@ -218,7 +228,8 @@ pub fn accepts_origin(mode: &Mode, page_uri: &str) -> bool {
 /// メッセージを受け付けてよいか (送り元の確認も含む)。
 ///
 /// - 入力画面: `set_console_url` と `set_autostart` だけ。
-/// - Console: `attention`、`notify`、`open_setup`、`open_child`、`place_file_cancel` だけ。
+/// - Console: `attention`、`notify`、`open_setup`、`open_child`、`place_file_cancel`、`update_idle`、
+///   `update_restart` だけ。
 /// - Child の設定画面: `open_console` だけ。
 pub fn authorize(mode: &Mode, page_uri: &str, message: &Message) -> bool {
     accepts_origin(mode, page_uri)
@@ -234,6 +245,8 @@ pub fn authorize(mode: &Mode, page_uri: &str, message: &Message) -> bool {
                     | Message::OpenSetup {}
                     | Message::OpenChild {}
                     | Message::PlaceFileCancel { .. }
+                    | Message::UpdateIdle { .. }
+                    | Message::UpdateRestart {}
             ) | (Mode::Child { .. }, Message::OpenConsole {})
         )
 }
@@ -453,6 +466,38 @@ mod tests {
             parse(&format!(r#"{{"type":"place_file","id":"{id}"}}"#)),
             Err(IpcError::Malformed)
         );
+    }
+
+    #[test]
+    fn only_a_console_page_can_answer_about_the_update_or_ask_to_restart() {
+        let idle = parse(r#"{"type":"update_idle","check":7}"#).unwrap();
+        assert_eq!(idle, Message::UpdateIdle { check: 7 });
+        let restart = parse(r#"{"type":"update_restart"}"#).unwrap();
+        let console = ConsoleUrl::parse("https://harness.example.com").unwrap();
+        let child = Mode::Child {
+            page: ChildPage::parse("http://127.0.0.1:4321/#code").unwrap(),
+            back: console.start_url(),
+            console,
+        };
+        for message in [&idle, &restart] {
+            assert!(authorize(&console_mode(), PAGE, message));
+            assert!(!authorize(
+                &console_mode(),
+                "https://evil.example.com/admin/ui",
+                message
+            ));
+            assert!(!authorize(&Mode::Setup, "null", message));
+            assert!(!authorize(&child, "http://127.0.0.1:4321/", message));
+            assert!(!authorize(&child, PAGE, message));
+        }
+        for body in [
+            r#"{"type":"update_idle"}"#,
+            r#"{"type":"update_idle","check":-1}"#,
+            r#"{"type":"update_idle","check":"7"}"#,
+            r#"{"type":"update_restart","page":"https://evil.example.com"}"#,
+        ] {
+            assert_eq!(parse(body), Err(IpcError::Malformed), "{body}");
+        }
     }
 
     #[test]

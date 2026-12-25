@@ -674,7 +674,7 @@ async fn legacy_stream_payloads_preserve_mtls_connection() {
 }
 
 #[cfg(unix)]
-fn publish_update(host: &TestHost, version: &str, build: &str, bytes: &[u8]) -> Value {
+pub(crate) fn publish_update(host: &TestHost, version: &str, build: &str, bytes: &[u8]) -> Value {
     let root = host.state.update_dir.join("windows-x64");
     let snapshot = root.join(format!(".release-{version}"));
     std::fs::create_dir_all(&snapshot).unwrap();
@@ -872,7 +872,7 @@ async fn oversized_outbound_frame_does_not_disconnect_child() {
 async fn enrollment_defaults_report_the_address_enroll_would_use() {
     let host = TestHost::start(None).await;
     let defaults = admin(&host, "GET", "/admin/children/enrollment", json!({})).await;
-    // `KOTOYOSE_CHILD_ADDRESS` が環境にあるときは、それがそのまま既定になる。
+    // `KOTOYOSE_CHILD_ADDRESS` が環境にあるときは、それが既定になる。
     let address = defaults["default_address"].as_str().unwrap();
     match std::env::var("KOTOYOSE_CHILD_ADDRESS") {
         Ok(configured) => assert_eq!(address, configured.trim()),
@@ -891,6 +891,30 @@ async fn enrollment_defaults_report_the_address_enroll_would_use() {
     )
     .await;
     assert_eq!(issued["address"], defaults["default_address"]);
+
+    // Console の URL を貼っても、Child が受ける `名前:ポート` のコードになる。
+    let pasted = admin(
+        &host,
+        "POST",
+        "/admin/children/enroll",
+        json!({"name":"lan-box","address":"https://host.tail.ts.net/#/children"}),
+    )
+    .await;
+    assert_eq!(
+        pasted["address"],
+        format!("host.tail.ts.net:{}", defaults["child_port"])
+    );
+    // 使えない住所では、コードを発行しない。
+    let (status, refused) = admin_with_status(
+        &host,
+        "POST",
+        "/admin/children/enroll",
+        json!({"name":"lan-box","address":"two words:8443"}),
+    )
+    .await;
+    assert_eq!(status, axum::http::StatusCode::BAD_REQUEST);
+    assert!(refused.get("code").is_none());
+    assert!(refused["detail"].as_str().unwrap().contains(":8443"));
 }
 
 fn win_config() -> ConfigV2 {

@@ -245,6 +245,7 @@ fn thread_config(mcps: serde_json::Map<String, Value>) -> Value {
 #[async_trait]
 impl AgentDriver for CodexDriver {
     async fn run_turn(&self, req: TurnRequest) -> Result<TurnStream, RuntimeError> {
+        super::require_tools(&req)?;
         let input = prompt_input(&req);
         let mcps = codex_mcp_servers(&req)?;
         let auth_dir = match &self.auth {
@@ -390,6 +391,12 @@ impl AgentDriver for CodexDriver {
                             process.send(json!({"jsonrpc":"2.0","id":id,"error":{"code":-32602,"message":"Wrong turn"}})).await?;
                         }
                         continue;
+                    }
+                    // `turn/start` の応答の時点では thread がまだ保存されていない。依頼そのものの item の後で知らせる。
+                    if method.starts_with("item/")
+                        && (method == "item/completed" || p["item"]["type"] != "userMessage")
+                    {
+                        req.session_restarted.announce(&thread_id);
                     }
                     if v.get("id").is_some() && method == "item/tool/requestUserInput" {
                         let questions = codex_questions(p);

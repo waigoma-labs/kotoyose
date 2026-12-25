@@ -655,6 +655,39 @@ impl World {
     }
 }
 
+/// Child は完了の前に止まった turn のセッションも知らせる。次の turn はそこから続ける。
+#[tokio::test]
+async fn a_child_turn_that_failed_midway_is_continued_in_its_session() {
+    let world = world(FileLimits::default()).await;
+    let mut desk = Desk::connect(&world, BOTH);
+    let key = key();
+    let run = world.chat(&key, json!({"model": "away"}));
+    let turn = desk.next("turn").await;
+    assert!(
+        turn.payload
+            .get("resume_session_id")
+            .is_none_or(Value::is_null)
+    );
+    desk.reply(
+        &turn,
+        kotoyose_protocol::TURN_SESSION,
+        json!({"runtime_session_id": "midway"}),
+    )
+    .await;
+    desk.reply(
+        &turn,
+        "error",
+        json!({"code": "process_failed", "message": "x"}),
+    )
+    .await;
+    run.await.unwrap();
+    until_free(&world.state, &key).await;
+    let next = world
+        .answered(&mut desk, &key, json!({"model": "away"}))
+        .await;
+    assert_eq!(next["resume_session_id"], "midway", "{next}");
+}
+
 async fn until_free(state: &AppState, key: &str) {
     for _ in 0..1000 {
         if !state.turns.is_reserved(ADMIN_OWNER, key) {

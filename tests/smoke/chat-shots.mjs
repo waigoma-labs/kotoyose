@@ -1,4 +1,4 @@
-// node tests/smoke/chat-shots.mjs <label> [--panes] [--focus] [--context <tokens>] [--project-dialog] [--menu filter] [--dpr 2] [--clip <selector>] [--rules <json>] [--kind mine|auto|all] [--source all|kotoyose|claude|codex|cursor|grok] [--extras] [--blocked] [--mine-first] [--default-alias <name>] [--out <dir>]
+// node tests/smoke/chat-shots.mjs <label> [--panes] [--side] [--focus] [--context <tokens>] [--project-dialog] [--menu filter] [--dpr 2] [--clip <selector>] [--rules <json>] [--kind mine|auto|all] [--source all|kotoyose|claude|codex|cursor|grok] [--extras] [--blocked] [--mine-first] [--default-alias <name>] [--out <dir>]
 import { execFileSync } from "node:child_process";
 import { mkdir, readFile, stat } from "node:fs/promises";
 import { createRequire } from "node:module";
@@ -9,7 +9,7 @@ import { FIXTURE_OWNERS, mixedSessions, pageOf } from "../support/chat-sessions-
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const { positionals, values } = parseArgs({
-  allowPositionals: true, options: { focus: { type: "boolean" }, out: { type: "string" }, rules: { type: "string" }, kind: { type: "string" }, source: { type: "string" }, extras: { type: "boolean" }, blocked: { type: "boolean" }, "mine-first": { type: "boolean" }, "default-alias": { type: "string" }, context: { type: "string" }, measure: { type: "boolean" }, panes: { type: "boolean" }, approval: { type: "boolean" }, "project-dialog": { type: "boolean" }, menu: { type: "string" }, dpr: { type: "string" }, clip: { type: "string" } },
+  allowPositionals: true, options: { focus: { type: "boolean" }, out: { type: "string" }, rules: { type: "string" }, kind: { type: "string" }, source: { type: "string" }, extras: { type: "boolean" }, blocked: { type: "boolean" }, "mine-first": { type: "boolean" }, "default-alias": { type: "string" }, context: { type: "string" }, measure: { type: "boolean" }, panes: { type: "boolean" }, side: { type: "boolean" }, approval: { type: "boolean" }, "project-dialog": { type: "boolean" }, menu: { type: "string" }, dpr: { type: "string" }, clip: { type: "string" } },
 });
 const [label] = positionals;
 if (positionals.length !== 1 || !label || label.includes("/") || [".", ".."].includes(label)) {
@@ -43,6 +43,29 @@ const catalog = {
   places: [{ name: "local", on: "host", cwd: "/workspace", roots: ["/workspace"] }],
   presets: [{ id: "read-only", label: "Read only" }], default_preset: "read-only",
 };
+// --side compares the composer's model popup with the side chat's, so both get the same, longer list of models.
+const connections = {
+  "local": "subscription", "claude-key": "api_key", "openai-key": "api_key", "openai-sub": "subscription",
+};
+const shotModels = [
+  ["claude", "sonnet", "Sonnet", ["local", "claude-key"]],
+  ["claude", "opus", "Opus", ["local", "claude-key"]],
+  ["claude", "haiku", "Haiku", ["local"], { efforts: [] }],
+  ["claude", "sonnet-4-5", "Sonnet 4.5", ["local"], { older: true }],
+  ["openai", "gpt-5", "GPT-5", ["openai-sub", "openai-key"]],
+  ["openai", "gpt-5-mini", "GPT-5 mini", ["openai-key"], { disabled: true }],
+  ["openrouter", "qwen", "Qwen 3 Coder", ["openai-key"]],
+].map(([provider, id, label, names, extra = {}]) => ({
+  ref: `${provider}/${id}`, provider, label, names, efforts: extra.efforts ?? ["low", "medium", "high"],
+  older: extra.older === true, disabled: extra.disabled === true,
+}));
+if (values.side) {
+  catalog.models = shotModels.map(({ ref, provider, label, names, efforts, older }) => ({
+    model_ref: ref, label, provider, efforts, latest_in_family: !older,
+    connections: names.map((name) => ({ name, auth: connections[name], places: ["local"] })),
+    places: { local: { connection: names[0] } },
+  }));
+}
 
 const sessions = mixedSessions({ now: Date.now() });
 const manual = sessions.find(item => item.origin_owner === FIXTURE_OWNERS.console);
@@ -95,6 +118,61 @@ const served = values["mine-first"]
   : sessions;
 Object.assign(manual, { title: "読書メモを JSON で管理する", model: "daily-chat", turn_count: turns.length });
 
+// The models the side chat can be asked with; the data policy refuses some of them.
+const CONSENT = "Needs your consent to share this conversation, which side chat doesn't ask for.";
+const sideCurrent = { model: "claude/sonnet", effort: "medium", connection: "local" };
+const sideModels = {
+  current: sideCurrent,
+  main: sideCurrent,
+  options: shotModels.map(({ ref, provider, label, names, efforts, older, disabled }) => ({
+    model: ref, provider, label, efforts, default_effort: efforts.length ? "medium" : null, older,
+    disabled: disabled ? CONSENT : null,
+    connections: names.map((name) => ({ name, auth: connections[name], disabled: disabled ? CONSENT : null })),
+    default_connection: names[0],
+  })),
+};
+// The side chat of the open conversation; --side swaps in one state per shot.
+const sideTurn = (id, question, response, extra = {}) => ({
+  interaction_id: 100 + id, request_id: `side-req-${id}`, question, response, status: "completed", error: null, ...extra,
+});
+const sideView = (extra = {}) => ({
+  conversation_key: manual.conversation_key, supported: true, reason: null, side_conversation_key: null, turn_id: null,
+  turns: [], model: sideModels, ...extra,
+});
+const sideAnswers = [
+  sideTurn(1, "ここまでで決まった項目を一覧にしてください。", [
+    "決まったのは次の 2 つです。", "", "- `title`: 書名", "- `finished`: 読了日 (未読は `null`)", "",
+    "```json", '{ "title": "星空の散歩道", "author": "未定", "finished": null, "memo": "図書館で借りた本。返却は来週まで" }', "```",
+  ].join("\n")),
+  sideTurn(2, "Is there anything in the table that conflicts with an empty string?", [
+    "| Field | Rule |", "| --- | --- |", "| title | a non-empty string |", "| finished | `YYYY-MM-DD` or `null` |", "",
+    "An empty string is not allowed for either. See [the draft](file:docs/reading-list.md).",
+  ].join("\n")),
+];
+const sideStates = {
+  empty: sideView(),
+  replies: sideView({ side_conversation_key: "side-1", turns: sideAnswers }),
+  running: sideView({
+    side_conversation_key: "side-1", turn_id: "side-turn",
+    turns: [sideAnswers[0], sideTurn(3, "未読の本を日付順に並べるには？", null, { status: "in_progress" })],
+  }),
+  failed: sideView({
+    side_conversation_key: "side-1",
+    turns: [
+      sideTurn(4, "もう一度まとめて。", "途中まで書いた返答", { status: "failed", error: "turn cancelled" }),
+      sideTurn(5, "Summarize the rules.", null, { status: "failed", error: "The model provider is overloaded (529). Try again in a moment." }),
+    ],
+  }),
+  unavailable: sideView({
+    model: null, supported: false, reason: { code: "side_unsupported_child", message: "side chat is not available on a Child" },
+  }),
+  "unavailable-with-turns": sideView({
+    model: null, supported: false, reason: { code: "side_consent_required", message: "consent" }, side_conversation_key: "side-1",
+    turns: sideAnswers.slice(0, 1),
+  }),
+};
+let sideState = "empty";
+
 // Keyed by "METHOD /path". `reply` is a JSON value or a function receiving the URL.
 // `query` lists the query parameters the route reads; any other parameter is reported.
 const routes = new Map([
@@ -106,6 +184,9 @@ const routes = new Map([
   ["GET /admin/projects", { reply: { projects: [] } }],
   ["GET /admin/children", { reply: { children: [] } }],
   ["GET /admin/chat/turns", { reply: { turns: [] } }],
+  ["GET /admin/push/subscriptions", { reply: { subscriptions: [] } }],
+  [`GET /admin/chat/memo/${key}`, { reply: { items: [], open: 0 } }],
+  [`GET /admin/chat/side/${key}`, { reply: () => sideStates[sideState] }],
   ["GET /admin/chat/agents", { reply: { conversations: { [manual.conversation_key]: { running: 1, approvals: approvals.length, pending_notices: 0, parent_turn_id: null, last_wake: null } } } }],
   [`GET /admin/chat/conversation-agents/${key}`, { reply: { agents: [agent], pending_notices: 0, chain: { count: 0, limit: 30, stopped: false }, wake_error: null, parent_turn_id: null } }],
   [`GET /admin/sessions/${key}`, { reply: { ...manual, turns } }],
@@ -203,8 +284,8 @@ try {
       }
     }
   }
-  const shoot = async (file, viewport, hash, act) => {
-    const page = await browser.newPage({ viewport, deviceScaleFactor: Number(values.dpr ?? 1) });
+  const shoot = async (file, viewport, hash, act, device = {}) => {
+    const page = await browser.newPage({ viewport, deviceScaleFactor: Number(values.dpr ?? 1), ...device });
     try {
       await page.route("**/*", intercept);
       if (values.rules) await page.addInitScript((rules) => localStorage.setItem("kotoyose.chat.historyRules", rules), values.rules);
@@ -345,6 +426,127 @@ try {
           await page.locator(".chat-traj-row").first().waitFor();
           await page.waitForTimeout(250);
         });
+      }
+    }
+  }
+  // The Side chat tab at 360 and 1280, and at a phone with the soft keyboard up (the viewport left above it).
+  if (values.side) {
+    const frames = [
+      { object: "kotoyose.event", kind: "thinking_delta", text: "日付の形式と null の扱いを確認する。" },
+      { choices: [{ delta: { content: "`finished` が `null` の本を先に分けてから、残りを日付の文字列で並べます。`YYYY-MM-DD` はそのまま比較できます" } }] },
+    ].map((data, id) => `id: ${id}\ndata: ${JSON.stringify(data)}\n\n`).join("");
+    // A phone is shot as a touch screen, so the coarse-pointer sizes apply.
+    const deviceOf = (width) => (width <= 640 ? { hasTouch: true, isMobile: true } : {});
+    const openSideChat = async (page) => {
+      await page.getByRole("button", { name: /^Side panel/ }).click();
+      await page.locator(".chat-side-pane:not([hidden])").waitFor();
+      await page.locator('.chat-side-row[data-panel="side"]').click();
+      await page.locator(".chat-sidechat").waitFor();
+    };
+    for (const [width, height, suffix] of [[360, 780, ""], [360, 420, "-keyboard"], [1280, 860, ""]]) {
+      for (const state of Object.keys(sideStates)) {
+        sideState = state;
+        let attaches = 0;
+        await shoot(`${width}-side-${state}${suffix}.png`, { width, height }, `#/chat/${key}`, async (page) => {
+          // The first attach sends what there is; the reconnect after it stays open, so the turn keeps running.
+          await page.route("**/admin/chat/turns/side-turn/events*", (route) => {
+            attaches += 1;
+            if (attaches === 1) return route.fulfill({ contentType: "text/event-stream", body: frames });
+            return undefined;
+          });
+          await openSideChat(page);
+          if (state === "running") await page.getByRole("button", { name: "Stop", exact: true }).waitFor();
+          if (state === "empty") {
+            await page.getByRole("textbox", { name: "Side question" }).fill("この形式で足りないものはありますか？");
+          }
+          await page.waitForTimeout(400);
+          const problems = await page.evaluate(() => {
+            const found = [];
+            if (document.documentElement.scrollWidth > innerWidth) found.push("horizontal-scroll");
+            const pane = document.querySelector(".chat-side-pane").getBoundingClientRect();
+            for (const node of document.querySelectorAll(".chat-sidechat-box:not([hidden]), .chat-sidechat-head:not([hidden])")) {
+              const box = node.getBoundingClientRect();
+              if (box.bottom > innerHeight + 0.5 || box.right > pane.right + 0.5 || box.top < 0) found.push(`${node.className} offscreen`);
+            }
+            return found;
+          });
+          for (const problem of problems) console.error("WARN", problem, `${width}x${height} ${state}`);
+          if (width <= 640) {
+            const small = await page.evaluate(() => [...document.querySelectorAll(".chat-sidechat button")]
+              .map((node) => [node.getAttribute("aria-label") || node.textContent, node.getBoundingClientRect()])
+              .filter(([, box]) => box.width > 0 && (box.width < 43.5 || box.height < 43.5))
+              .map(([name, box]) => `${name} ${Math.round(box.width)}x${Math.round(box.height)}`));
+            if (small.length) console.error("WARN small-target", `${width}x${height} ${state}`, small.join(", "));
+          }
+        }, deviceOf(width));
+      }
+      // The model menu open, the hint after picking another model, and an answer copied into the composer.
+      sideState = "replies";
+      const openMenu = async (page) => {
+        await openSideChat(page);
+        await page.getByRole("button", { name: /^Side chat model/ }).click();
+        await page.locator(".chat-sidechat .chat-selection-popup").waitFor();
+        await page.waitForTimeout(300);
+        const box = await page.locator(".chat-sidechat .chat-selection-popup").boundingBox();
+        if (box.x < -0.5 || box.y < -0.5 || box.x + box.width > width + 0.5 || box.y + box.height > height + 0.5) {
+          console.error("WARN menu-offscreen", `${width}x${height}`, JSON.stringify(box));
+        }
+      };
+      await shoot(`${width}-side-menu${suffix}.png`, { width, height }, `#/chat/${key}`, openMenu, deviceOf(width));
+      await shoot(`${width}-side-switched${suffix}.png`, { width, height }, `#/chat/${key}`, async (page) => {
+        await openMenu(page);
+        await page.getByRole("radio", { name: /^Opus/ }).or(page.getByRole("menuitemradio", { name: /^Opus/ })).first().click();
+        await page.locator(".chat-sidechat-switch:not([hidden])").waitFor();
+        await page.getByRole("button", { name: "Add to message" }).first().click();
+        await page.waitForTimeout(200);
+      }, deviceOf(width));
+    }
+    // The composer's model popup and the side chat's, side by side: the list, a row's settings panel and a search.
+    for (const [width, height] of [[1280, 860], [360, 780]]) {
+      const surfaces = {
+        main: { hash: "#/chat", scope: ".chat-selection-row", open: (page) => page.locator('[data-selection="model"]').click() },
+        side: {
+          hash: `#/chat/${key}`, scope: ".chat-sidechat",
+          open: async (page) => {
+            await openSideChat(page);
+            await page.getByRole("button", { name: /^Side chat model/ }).click();
+          },
+        },
+      };
+      for (const [surface, { hash, scope, open }] of Object.entries(surfaces)) {
+        for (const view of ["list", "panel", "search"]) {
+          sideState = "replies";
+          await shoot(`${width}-picker-${surface}-${view}.png`, { width, height }, hash, async (page) => {
+            await open(page);
+            const popup = page.locator(`${scope} .chat-selection-popup`);
+            await popup.waitFor();
+            if (view === "panel") {
+              const more = popup.locator(".chat-menu-row", { hasText: "Sonnet" }).first().locator(".chat-menu-more");
+              if (await more.count()) await more.click();
+            }
+            const search = popup.getByRole("searchbox");
+            if (view === "search" && await search.count()) await search.fill("o");
+            await page.waitForTimeout(300);
+            // Nothing of the popup or its panel may be off screen, clipped by the pane or covered.
+            const problems = await page.evaluate((selector) => {
+              const found = [];
+              if (document.documentElement.scrollWidth > innerWidth) found.push("horizontal-scroll");
+              for (const node of document.querySelectorAll(`${selector} :is(.chat-selection-popup, .chat-selection-side)`)) {
+                const box = node.getBoundingClientRect();
+                if (box.left < -0.5 || box.top < -0.5 || box.right > innerWidth + 0.5 || box.bottom > innerHeight + 0.5) {
+                  found.push(`${node.className} offscreen`);
+                }
+                const xs = [box.left + 6, box.right - 6];
+                const ys = [box.top + 6, box.bottom - 6];
+                if (xs.some((x) => ys.some((y) => !node.closest(".chat-selection-popup").contains(document.elementFromPoint(x, y))))) {
+                  found.push(`${node.className} clipped or covered`);
+                }
+              }
+              return found;
+            }, scope);
+            for (const problem of problems) console.error("WARN", problem, `${width} ${surface} ${view}`);
+          }, deviceOf(width));
+        }
       }
     }
   }

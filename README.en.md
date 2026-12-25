@@ -1,140 +1,90 @@
-# Kotoyose v2.6.3 (Pure Rust)
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/brand/kotoyose-mark-dark.svg">
+    <img alt="Kotoyose" src="assets/brand/kotoyose-mark-light.svg" width="96">
+  </picture>
+</p>
 
-**Bring your AI tools together with a single alias.**
+<h1 align="center">Kotoyose</h1>
 
-[日本語](README.md) · [Apache-2.0](LICENSE)
+<p align="center"><strong>Every AI CLI you use, with your skills and MCP servers, in one chat. On your own machines.</strong></p>
 
-Kotoyose is a self-hosted server that combines official AI CLIs and OpenAI-compatible endpoints behind named aliases.
-An alias selects a connection, model, prompts, skills, MCP servers, execution location and permission surface.
-Clients use the OpenAI-compatible chat API while operators manage connections and sessions in the Console UI.
+<p align="center">
+  <a href="https://github.com/waigoma-labs/kotoyose/releases/latest"><img alt="Release" src="https://img.shields.io/github/v/release/waigoma-labs/kotoyose?style=flat-square"></a>
+  <a href="https://github.com/waigoma-labs/kotoyose/actions/workflows/public-ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/waigoma-labs/kotoyose/public-ci.yml?branch=main&style=flat-square&label=ci"></a>
+  <a href="LICENSE"><img alt="License: Apache-2.0" src="https://img.shields.io/badge/license-Apache--2.0-blue?style=flat-square"></a>
+</p>
 
-## Architecture
+<p align="center"><a href="README.md">日本語</a> | English</p>
 
-v2 is a single Cargo workspace. The runtime is 100% Pure Rust: running `kotoyose-server` or `kotoyose-child-app` requires no Python at all.
-The optional build and release packaging scripts (`scripts/*.py`, `child-app/installer/`) use only the Python 3.11+ standard library.
-There are zero OpenSSL dependencies; TLS uses `rustls`.
-Provider CLIs may have their own installation requirements.
+<p align="center">
+  <img alt="One chat hands work to three models on Linux and Windows; a phone shows the approval request" src="docs/images/chat.webp" width="900">
+  <br>
+  <sub>Left: handing work to three models on Linux and Windows. Right: resumed when they finished, now waiting for approval on a phone.</sub>
+</p>
 
-| Crate | Responsibility |
-| --- | --- |
-| `kotoyose-server` | axum HTTP API, administration, embedded Console UI, Child mTLS |
-| `kotoyose-cli` | Configuration file validation |
-| `kotoyose-child-app` | Native Windows and Linux Child agent (`child-app/`) |
-| `kotoyose-runtime` | Claude, Codex, ACP and OpenAI-compatible drivers, quota, isolation |
-| `kotoyose-storage` | PostgreSQL persistence, session imports, encrypted secrets and API keys |
-| `kotoyose-protocol` | API, SSE, provider declarations and Host/Child wire types |
-| `kotoyose-domain` | Config v2, validation, placement and permission policies |
+Kotoyose is a self-hosted server that puts the official AI CLIs (Claude Code, Codex, Grok Build, Antigravity, Cursor) and any OpenAI-compatible endpoint behind one web chat and one API.
+Keep using each CLI's own login, subscriptions included. No terminal to leave open, and no setting up skills and MCP servers again for every CLI.
+
+Intro video (1:27, in Japanese):
+
+https://github.com/user-attachments/assets/a4189e99-e0af-464f-827a-c97a5d1cea21
+
+## Highlights
+
+- **One chat for every model.** Pick the model, folder, machine and approval level per conversation. Close the browser and the work goes on.
+- **Set up skills, prompts and MCP servers once.** Bundle them into a toolset and use it with any CLI.
+- **Agents that hand work to other agents.** An agent can split work across other models and machines, and resumes with the results when they finish.
+- **Your other machines too.** Add a Windows or Linux PC as a Child to use its CLIs and folders, over mTLS.
+- **From your phone.** Install the chat on your home screen, get notified, and answer approvals (needs an HTTPS URL, for example through Tailscale).
+- **An OpenAI-compatible API.** Point existing clients at `/v1/chat/completions` and call an Alias, your own mix of model and tools, by its `model` name.
+- **Easy to run.** Rust binaries with the web UI built in. Kotoyose itself needs no Node or Python.
 
 ## Quickstart
 
-### Use the Linux x64 binaries
-
-Install the provider CLIs you use on the machines that will run them.
-The static musl binaries cannot resolve mDNS `.local` names or LDAP/SSSD users through NSS. Use an IP address or a DNS name for endpoints.
-Install `bwrap` for isolated execution (`place: isolated`) on Linux.
-PostgreSQL is optional. The Host uses in-memory storage when PostgreSQL is unconfigured.
-
-Download `kotoyose-<version>-linux-x64.tar.gz` and its matching `.sha256` file from the public repository’s GitHub Releases page into the same directory.
-Replace `2.6.3` with the downloaded version. Extract the archive only after the checksum passes.
+You need a Linux x64 machine with at least one AI CLI installed and signed in. Windows PCs can join later as a Child.
 
 ```sh
-version=2.6.3
-archive="kotoyose-${version}-linux-x64.tar.gz"
-sha256sum -c "${archive}.sha256" && tar -xzf "$archive" && cd "kotoyose-${version}"
+version=2.7.0
+name="kotoyose-${version}-linux-x64.tar.gz"
+url="https://github.com/waigoma-labs/kotoyose/releases/download/v${version}"
+curl -fLO "$url/$name" -O "$url/$name.sha256"
+sha256sum -c "$name.sha256" && tar -xzf "$name" && cd "kotoyose-${version}"
+
+cat > config.yml <<'YAML'
+version: 2
+places:
+  host: { on: host, roots: ["~"] }
+YAML
+bin/kotoyose-server
 ```
 
-Copy the sample files in the extracted directory.
+Open <http://localhost:8000/admin/ui>, add a connection under **Models › Providers**, then start a **Chat**. `roots` sets which folders a chat can use.
 
-```sh
-cp config.example.yml config.yml
-cp .env.example .env
-```
+> [!IMPORTANT]
+> This is a trial setup. Conversations are kept in memory until you set `DATABASE_URL` (PostgreSQL), and there is no password until you set `KOTOYOSE_TOKEN`. Set both as environment variables before you rely on it or make it reachable from other machines (`.env` is not loaded automatically).
 
-Edit the connections, models and workspace roots in `config.yml` and set the required environment variables in `.env`.
-Set `KOTOYOSE_TOKEN` before exposing administration outside local development.
-The Host does not automatically load `.env`. For a terminal launch, use shell-compatible assignments in `.env` and export them before starting the server.
-
-```sh
-set -a
-. ./.env
-set +a
-bin/kotoyose-cli validate --config config.yml && bin/kotoyose-server
-```
-
-For a persistent systemd service, adapt the bundled `kotoyose.service.example`.
-Replace `/opt/kotoyose` with the extraction directory, `__DEPLOY_USER__` with the service account name, `__DEPLOY_UID__` with its UID and `__SERVICE_PATH__` with the PATH that includes the provider CLIs and other required tools.
-The unit loads `.env` from the extraction directory as an `EnvironmentFile`.
-
-### Build from source
-
-Use the Rust toolchain required by [Cargo.toml](Cargo.toml) and a C/C++ build toolchain for native dependencies.
-Run these commands from the repository root:
-
-```sh
-cargo build --release -p kotoyose-server -p kotoyose-cli
-cp config.example.yml config.yml
-cp .env.example .env
-target/release/kotoyose-cli validate --config config.yml
-# Export the variables configured in .env before starting the binary.
-target/release/kotoyose-server
-```
-
-The sample contains illustrative connections, models and workspace roots. Adjust them to the installed provider CLIs and permitted workspaces before sending a turn.
-The server reads process environment variables; it does not automatically load `.env`.
-Set `KOTOYOSE_TOKEN` before exposing administration outside local development. Open `/admin/ui` on the configured HTTP endpoint (default port `8000`).
-The v2-native Console UI is embedded from `assets/console/`; no separate frontend build or Python service is needed.
-Use Console to configure connections, aliases, clients and Client API keys. `/v1/*` uses Client Bearer keys, separate from admin authentication.
-
-Alternatively, `./dev.sh` starts the server through Cargo. For systemd, adapt [the service template](infra/systemd/harness.service.in), which loads `.env` and runs the release binary.
-
-## Providers and quota
-
-Rust drivers support Claude, Codex, ACP CLIs and OpenAI-compatible services.
-Pure Rust quota probes cover Claude, Codex, Grok Build and Antigravity on both Host and Child; Child requests travel over mTLS.
-Cursor supports status probing; do not treat status as a measured quota balance.
-Provider availability and supported operations depend on the installed CLI, declaration and Child policy.
-
-## Library
-
-Prompts and skills can be managed (the body is stored by Kotoyose; the default) or linked to an external file that stays the source of truth.
-The Console edits bodies and skill files such as `references/`.
-By default a skill is delivered as an index of its name, description and `SKILL.md` location, and the agent reads it on demand (`skills_mode: index`); `inline` injects the body instead.
-MCP headers and env values can reference Secrets with `secret:NAME`, and the Console can check a server and move plain values to Secrets.
-
-## Windows and Linux Child
-
-`kotoyose-child-app` v2.6.3 is Pure Rust, with a 18 MB Windows installer and zero bundled Python.
-Enable the Host mTLS WebSocket listener with `KOTOYOSE_CHILD_PORT=8443`, enroll the Child and approve its providers and workspaces locally.
-The link supports `Operation::Turn`, `Operation::Status`, `Operation::Quota` and `Operation::SessionCollect`, plus auto-update via `app-update/1`.
-Session collection requires explicit Child policy permission; sensitive content is sanitized before transmission.
+See the [usage guide](docs/usage-guide.md) (in Japanese) to run it as a systemd service, add a Child, install the Windows desktop app, or build from source.
 
 ## Security
 
-**`place: local` is not a filesystem or network trust boundary.**
-The CLI runs with the privileges of the server user, and `surface` and approval settings do not replace OS-level isolation.
-For untrusted input or code, or any work that needs a sandbox, use `place: isolated`, which runs under `bwrap` on Linux.
-`isolated` mainly restricts the filesystem. It shares the Host network, so restrict network access separately.
-Isolated CLIs never see the user's own CLI home; give isolated connections a Kotoyose-only `config_dir` and sign in with the official CLI.
+**By default, an agent has the same access to your machine as the user running Kotoyose.**
+Approval settings are not a sandbox. For untrusted input or code, use isolated execution (`isolated`, Linux only, needs `bwrap`). It separates files, credentials and processes, but still shares the network.
 
-Linux isolated execution uses `bwrap` with `--unshare-all --share-net --cap-drop ALL` and strict read-only binary/tool binds that exclude host secrets.
-Full access requires explicit `Surface::Full` authorization; Child unrestricted execution also requires Child approval.
-`/admin/browse` and `/admin/imports/run` enforce allowed roots. Responses of `GET /admin/config` and `PUT /admin/settings/provider-order` mask secret values, and `output_guard` redacts output secrets.
-Configure permissions and authentication before use; see [the guide](docs/usage-guide.md) and [security policy](SECURITY.md).
-
-## Validation
-
-```sh
-cargo test --workspace
-cargo clippy --workspace --all-targets -- -D warnings
-node --test tests/*.mjs 'assets/console/js/**/*.test.mjs'
-```
-
-The end-to-end smoke test against a running Host is `tests/smoke/e2e-v2.mjs`; see [the guide](docs/usage-guide.md).
+Read [SECURITY.md](SECURITY.md) before exposing the server (Host), and use it to report vulnerabilities privately.
 
 ## Documentation
 
-- [Documentation index](docs/README.md)
-- [Usage guide](docs/usage-guide.md)
-- [Adding a provider](docs/adding-a-provider.md)
-- [Roadmap](docs/ROADMAP.md)
-- [Changelog](CHANGELOG.md)
+[Usage guide](docs/usage-guide.md) · [Adding a provider](docs/adding-a-provider.md) · [Roadmap](docs/ROADMAP.md) · [Changelog](CHANGELOG.md)
+
+Most documents are in Japanese for now.
+
+## Contributing
+
+Bug reports and ideas are welcome, in English or Japanese.
+Send bug fixes, documentation and small improvements as a pull request right away. For new features and large changes, open an issue first.
+AI-assisted work is fine if you understand it and have tested it. See [CONTRIBUTING.en.md](CONTRIBUTING.en.md) and the [AI policy](AI_POLICY.md#english).
+
+## License
+
+[Apache-2.0](LICENSE)

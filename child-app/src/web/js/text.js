@@ -141,6 +141,10 @@ export const text = {
   updateInstalling: (version) => `Installing ${version}…`,
   updateHandoff: (version) => `${text.updateInstalling(version)} Kotoyose Child will restart and open Settings in a new window. This tab cannot reconnect. You can close it.`,
   updateInterrupt: "Interrupt and update",
+  hostUpdate: "Let the Host update this app",
+  hostUpdateOff: "Do not allow (default)",
+  hostUpdateOn: "Allow",
+  hostUpdateHint: "Someone who manages the Host can start this app’s update from its Console. Only the package offered above is installed, after active and queued work finishes. Only this screen can change the permission.",
   updateRetry: (seconds) => `The host is busy. Try again in ${seconds} s.`,
   updateError: (code) => ({
     download: "The host could not send this update. Try again or ask the host operator to check the publication.",
@@ -149,6 +153,7 @@ export const text = {
     verify: "The download did not match the offered installer. Ask the host operator to check the publication.",
     storage: "The installer could not be saved in the child state folder.",
     setup: "The app update failed. The previous build is still installed. Open the log folder to check repair.log.",
+    not_allowed: "The update the Host asked for was cancelled because the Host is no longer allowed to update this app.",
   })[code],
   recentLogs: "Recent logs",
   openLogFolder: "Open log folder",

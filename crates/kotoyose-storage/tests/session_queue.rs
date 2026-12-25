@@ -484,7 +484,7 @@ async fn racing_enqueues_never_exceed_the_limit() {
 }
 
 #[tokio::test]
-async fn holding_everything_at_startup_overwrites_the_reason_for_non_empty_queues() {
+async fn holding_everything_at_startup_holds_open_queues_and_keeps_earlier_reasons() {
     each_backend_alone(async |sessions, prefix| {
         let (a, b, empty) = (
             format!("{prefix}-a"),
@@ -495,18 +495,31 @@ async fn holding_everything_at_startup_overwrites_the_reason_for_non_empty_queue
         add(&sessions, &b, "two").await;
         sessions.hold_queue(&b, "failed").await.unwrap();
         sessions.hold_all_queues("host_restart").await.unwrap();
-        for key in [&a, &b] {
-            assert_eq!(
-                sessions
-                    .queue_snapshot(key)
-                    .await
-                    .unwrap()
-                    .hold
-                    .unwrap()
-                    .reason,
-                "host_restart"
-            );
-        }
+        let reason = async |key: &str| {
+            sessions
+                .queue_snapshot(key)
+                .await
+                .unwrap()
+                .hold
+                .map(|hold| hold.reason)
+        };
+        assert_eq!(reason(&a).await.as_deref(), Some("host_restart"));
+        assert_eq!(reason(&b).await.as_deref(), Some("failed"));
+        // 解くのは指定した理由の保留だけ。
+        assert!(
+            !sessions
+                .release_queue_hold(&b, "host_restart")
+                .await
+                .unwrap()
+        );
+        assert_eq!(reason(&b).await.as_deref(), Some("failed"));
+        assert!(
+            sessions
+                .release_queue_hold(&a, "host_restart")
+                .await
+                .unwrap()
+        );
+        assert_eq!(reason(&a).await, None);
         assert!(
             sessions
                 .queue_snapshot(&empty)

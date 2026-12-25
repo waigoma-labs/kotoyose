@@ -1,9 +1,10 @@
-import { selectInput } from "../../components/form.js";
-import { modelChoices, modelEffortInput } from "../../components/model-label.js";
+import { modelEffortInput } from "../../components/model-label.js";
+import { modelSelect } from "./model-select.js";
 import { newProjectPosition } from "./projects-model.js";
 import { allowedPresets } from "./selection/selection-model.js";
 import { api } from "../../core/api.js";
 import { el } from "../../core/dom.js";
+import { isTouchInput } from "../../core/touch.js";
 import { pathPicker } from "../../components/path-picker.js";
 import { placeFolderLoader } from "../../components/place-folder-loader.js";
 import { dialogActions, dialogBody, settingRow } from "./settings-form.js";
@@ -21,8 +22,15 @@ export function dialog(title, trigger, content, { className = "", onClose } = {}
     close,
     open(root) {
       root.append(node);
+      // showModal() would focus the first field; on touch the dialog itself takes the focus instead.
+      const frame = isTouchInput();
+      if (frame) {
+        node.setAttribute("tabindex", "-1");
+        node.setAttribute("autofocus", "");
+      }
       if (node.showModal) node.showModal();
       else node.setAttribute("open", "");
+      if (frame) node.focus();
     },
   };
 }
@@ -41,8 +49,8 @@ export function openProjectDialog(root, { catalog, project, projects = [], trigg
   const place = projectSelect("Place", catalog.places ?? [], project?.place ?? catalog.places?.[0]?.name, "Choose a place");
   place.required = true;
   const folder = el("input", { class: "input", "aria-label": "Folder", required: true, value: project?.folder });
-  const model = selectInput(project?.model ?? "", [{ value: "", label: "Default" }, ...modelChoices(catalog)],
-    { "aria-label": "Default model" });
+  const picker = modelSelect({ catalog, value: project?.model, label: "Default model" });
+  const model = picker.input;
   const effort = modelEffortInput(catalog, model, project?.effort);
   const toolset = projectSelect("Default toolset", catalog.toolsets ?? [], project?.toolset);
   const approval = projectSelect("Default approval", allowedPresets(catalog)
@@ -97,7 +105,7 @@ export function openProjectDialog(root, { catalog, project, projects = [], trigg
       });
       onSave(result.project);
       status.textContent = result.created ? `Folder created: ${result.project.folder}` : "Project saved";
-      for (const field of [name, label, place, folder, model, effort, toolset, approval, ...browse.querySelectorAll("button")]) field.disabled = true;
+      for (const field of [name, label, place, folder, picker.trigger, effort, toolset, approval, ...browse.querySelectorAll("button")]) field.disabled = true;
       cancel.focus();
     } catch (err) {
       status.textContent = err.message;
@@ -109,7 +117,7 @@ export function openProjectDialog(root, { catalog, project, projects = [], trigg
   const row = (title, control, field = control) => settingRow({ label: title, control, field });
   const names = el("div", { class: "chat-setting-grid" }, row("Name", name), row("Label", label));
   const defaults = el("div", { class: "chat-setting-grid" },
-    row("Default model", model), row("Effort", effort), row("Default toolset", toolset), row("Default approval", approval));
+    row("Default model", picker.node, picker.trigger), row("Effort", effort), row("Default toolset", toolset), row("Default approval", approval));
   const form = el("form", { class: "chat-settings-form chat-project-form chat-settings-stacked", onsubmit: submit },
     dialogBody(names, row("Place", place), row("Folder", browse, folder), defaults, status), dialogActions({ save, cancel }));
   const panel = dialog(project ? "Edit project" : "New project", trigger, form, { className: "chat-settings-dialog" });

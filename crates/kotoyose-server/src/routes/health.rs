@@ -10,10 +10,18 @@ use crate::error::AppError;
 use crate::routes::chat::{expand_host_alias_paths, policy_for_place};
 use crate::state::AppState;
 
+/// このプロセスの id。同じ版で起動し直したことを、画面が見分けるのに使う。
+pub fn instance_id() -> &'static str {
+    static INSTANCE: std::sync::LazyLock<String> =
+        std::sync::LazyLock::new(|| uuid::Uuid::new_v4().to_string());
+    &INSTANCE
+}
+
 pub async fn health() -> Json<Value> {
     Json(json!({
         "status": "ok",
         "version": env!("CARGO_PKG_VERSION"),
+        "instance": instance_id(),
     }))
 }
 

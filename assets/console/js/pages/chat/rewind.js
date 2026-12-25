@@ -1,5 +1,6 @@
 import { confirmDialog } from "../../components/confirm.js";
 import { el } from "../../core/dom.js";
+import { openingFocus } from "../../core/touch.js";
 import { errorLine } from "../../components/states.js";
 import { turnStore } from "./turn-store.js";
 import { replaceChatHash } from "./helpers.js";
@@ -24,8 +25,11 @@ function rewindConfirmOptions(attachmentsMissing) {
   };
 }
 
-/** Replaces the open conversation with a new, unsent one prepared from `draft` (rewind and fork share it). */
-export function startDraftConversation(chat, draft) {
+/**
+ * Replaces the open conversation with a new, unsent one prepared from `draft` (rewind and fork share it). `typing` says
+ * the owner asked for the message box's text to edit it (rewind): the box takes the focus on touch too.
+ */
+export function startDraftConversation(chat, draft, { typing = false } = {}) {
   chat.rewindDraft = draft;
   chat.rewindContext = draft.kept;
   chat.conversationKey = null;
@@ -55,7 +59,7 @@ export function startDraftConversation(chat, draft) {
   chat.fitTextarea?.();
   chat.syncSendButton();
   replaceChatHash();
-  chat.textarea.focus();
+  (typing ? chat.textarea : openingFocus(chat.textarea))?.focus();
   // 期限で Host から消えた札は「添付し直し」になる。
   for (const item of chat.attachments) if (item.upload) void verifyUpload(item.upload);
 }
@@ -101,7 +105,7 @@ async function loadEveryTurn(chat) {
  */
 export async function forkConversation(chat) {
   if (chat.loadingEveryTurn) return undefined;
-  if (forkBlocker({ turns: chat.turns, running: chat.isStreaming() })) return false;
+  if (chat.loadingSelection || forkBlocker({ turns: chat.turns, running: chat.isStreaming() })) return false;
   const source = chat.conversationKey;
   if (!await loadEveryTurn(chat)) return chat.isAlive() && chat.conversationKey === source ? null : undefined;
   if (forkBlocker({ turns: chat.turns, running: chat.isStreaming() })) return false;
@@ -130,7 +134,8 @@ export function rewindButton(chat, turn) {
   rewindButtons.get(chat).add(button);
   button.disabled = Boolean(chat.loadingEveryTurn);
   button.addEventListener("click", async () => {
-    if (!canRewind(turn, options()) || chat.loadingEveryTurn) return;
+    // While a reopened conversation shows its last known state, its settings are not here yet.
+    if (!canRewind(turn, options()) || chat.loadingEveryTurn || chat.loadingSelection) return;
     if (!await loadEveryTurn(chat)) return;
     if (!chat.isAlive() || chat.conversationKey !== source || !canRewind(turn, options())) return;
     const draft = rewindDraft({
@@ -141,7 +146,7 @@ export function rewindButton(chat, turn) {
     // Cancelled: the turns read for it stay without their events; each bubble reads its own when it comes near.
     if (!await confirmDialog(rewindConfirmOptions(draft.attachmentsMissing))) return;
     if (!chat.isAlive() || chat.conversationKey !== source || !canRewind(turn, options())) return;
-    startDraftConversation(chat, draft);
+    startDraftConversation(chat, draft, { typing: true });
   });
   return button;
 }

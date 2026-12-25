@@ -1,6 +1,7 @@
 // Endpoint: the one-time dialog that shows a new API key.
 
 import { el } from "../../core/dom.js";
+import { openingFocus } from "../../core/touch.js";
 import { field, textInput } from "../../components/form.js";
 
 /** Show `result.key` once; `onClose` runs after the dialog is dismissed. */
@@ -37,6 +38,7 @@ export function showCreatedKeyDialog(result, onClose) {
 
   document.body.append(dialog);
   dialog.showModal();
-  secretInput.focus();
-  secretInput.select();
+  const first = openingFocus(secretInput, copy);
+  first.focus();
+  if (first === secretInput) secretInput.select();
 }

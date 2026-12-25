@@ -5,6 +5,7 @@ import { el } from "../../core/dom.js";
 import { errorLine } from "../../components/states.js";
 import { field, secretInput, textInput } from "../../components/form.js";
 import { closePeek, createDirtyTracker, openPeek } from "../../components/peek.js";
+import { openingFocus } from "../../core/touch.js";
 
 /**
  * @param {object} options
@@ -67,5 +68,6 @@ export function openSecretPeek({ title, subtitle = null, name = "", purpose = ""
   tracker.attach(form);
 
   openPeek({ title, subtitle, body: form, isDirty: tracker.isDirty });
-  (name ? valueInput : nameInput).focus();
+  // On touch the panel keeps the focus openPeek() gave it.
+  openingFocus(name ? valueInput : nameInput)?.focus();
 }

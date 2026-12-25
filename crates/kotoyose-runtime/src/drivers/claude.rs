@@ -20,6 +20,22 @@ const PROJECT_CLAUDE_MD_ENV: &str = "CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_M
 /// Bash と Agent の `run_in_background`、時間切れの Bash の自動の裏回しを無くす Claude Code の環境変数。
 const DISABLE_BACKGROUND_TASKS_ENV: &str = "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS";
 
+/// 本文の `@パス` を、CLI がファイルとして展開しない形にする (`@` の直後に幅のない空白を入れる)。
+/// 道具が無くても、CLI は `@パス` のファイルを承認なしで読み、中身をモデルへ送る (2.1.357 で確認)。
+/// 英数字に続く `@` (メールアドレスなど) は展開されないので、そのまま残す。
+pub(super) fn inert_mentions(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut previous = ' ';
+    for c in text.chars() {
+        out.push(c);
+        if c == '@' && !previous.is_ascii_alphanumeric() {
+            out.push('\u{200b}');
+        }
+        previous = c;
+    }
+    out
+}
+
 /// Claude stream-json CLI。テスト時は binary を差し替えられる。
 #[derive(Clone)]
 pub struct ClaudeDriver {
@@ -76,7 +92,7 @@ impl ClaudeDriver {
         } else if resume && let Some(id) = &req.resume_session_id {
             args.extend(["--resume".into(), id.clone()]);
         }
-        if req.approval.provider_auto() {
+        if req.approval.provider_auto() && req.only_tools.is_none() {
             args.extend(["--permission-mode".into(), "auto".into()]);
         }
         if let Some(effort) = &req.reasoning_effort {
@@ -101,11 +117,14 @@ impl ClaudeDriver {
             })?;
             args.extend(["--add-dir".into(), dir.to_owned()]);
         }
-        if oneshot {
+        // 道具を絞った turn は MCP の設定も渡さない (`--strict-mcp-config` と合わせて MCP が 0 になる)。
+        let mcp = mcp.filter(|_| req.only_tools.is_none());
+        if oneshot || req.only_tools.is_some() {
             // `--tools ""` は道具なし。`claude_tools` の `Some(空)` (= 既定の道具) とは別の指定。
+            let only = req.only_tools.as_deref().filter(|_| !oneshot);
             args.extend([
                 "--tools".into(),
-                String::new(),
+                only.unwrap_or_default().join(","),
                 "--disable-slash-commands".into(),
             ]);
         } else if let Some(tools) = req.claude_tools.as_ref().filter(|tools| !tools.is_empty()) {
@@ -116,11 +135,13 @@ impl ClaudeDriver {
             // 1 回呼び出しの会話を CLI のセッションとして残さない (Collect に取り込まれないように)。
             args.push("--no-session-persistence".into());
         }
-        if !req.claude_disallowed_tools.is_empty() {
-            args.extend([
-                "--disallowedTools".into(),
-                req.claude_disallowed_tools.join(","),
-            ]);
+        let mut disallowed = req.claude_disallowed_tools.clone();
+        if oneshot {
+            // `inert_mentions` に加えた備え。`only_tools` に足すと作業フォルダの CLAUDE.md まで読まれなくなる。
+            disallowed.push("Read(//**)".into());
+        }
+        if !disallowed.is_empty() {
+            args.extend(["--disallowedTools".into(), disallowed.join(",")]);
         }
         if mcp.is_some() {
             args.extend([
@@ -227,8 +248,12 @@ impl ClaudeDriver {
 #[async_trait]
 impl AgentDriver for ClaudeDriver {
     async fn run_turn(&self, req: TurnRequest) -> Result<TurnStream, RuntimeError> {
-        let input = claude_user_content(prompt_input(&req))?;
-        let mcp = if req.mcps.is_empty() {
+        let mut input = prompt_input(&req);
+        if req.oneshot.is_some() || req.only_tools.is_some() {
+            input.text = inert_mentions(&input.text);
+        }
+        let input = claude_user_content(input)?;
+        let mcp = if req.mcps.is_empty() || req.only_tools.is_some() {
             None
         } else {
             let mut file = tempfile::NamedTempFile::new()?;
@@ -242,7 +267,8 @@ impl AgentDriver for ClaudeDriver {
             // 隔離した会話の再開だけ、保存済みセッションが無いときに再開なしで 1 回やり直す。
             let can_restart = req.claude_config_dir.is_some()
                 && req.fork_from.is_none()
-                && req.resume_session_id.is_some();
+                && req.resume_session_id.is_some()
+                && !req.session_restarted.resume_required();
             let mut probe = StartupProbe::default();
             // 途中指示の受け口。None なら steer を受けない (従来どおり)。
             let mut steer = ClaudeSteer::new(req.steer.as_ref().and_then(|inbox| inbox.open()));
@@ -272,8 +298,7 @@ impl AgentDriver for ClaudeDriver {
                     tracing::warn!("saved Claude session not found; restarting without resume");
                     process.close().await;
                     process = JsonProcess::spawn(driver.command(&req, false, mcp.as_ref())?)?;
-                    req.session_restarted
-                        .store(true, std::sync::atomic::Ordering::SeqCst);
+                    req.session_restarted.mark_restarted();
                     resume = None;
                     probe = StartupProbe::default();
                 }
@@ -434,6 +459,17 @@ async fn converse(
         probe.note(&v);
         if let Some(id) = v["session_id"].as_str() {
             session = Some(id.into());
+            // `system` (init) の時点では、CLI は会話をまだ保存していない。分岐元の ID は再開先にしない。
+            if matches!(
+                v["type"].as_str(),
+                Some("stream_event" | "assistant" | "user")
+            ) && req
+                .fork_from
+                .as_ref()
+                .is_none_or(|fork| fork.session_id != id)
+            {
+                req.session_restarted.announce(id);
+            }
         }
         match v["type"].as_str() {
             Some("command_lifecycle") => {
@@ -462,6 +498,16 @@ async fn converse(
                 let r = &v["request"];
                 if r["subtype"] != "can_use_tool" {
                     process.send(json!({"type":"control_response","response":{"subtype":"error","request_id":v["request_id"],"error":"Unsupported control request"}})).await?;
+                    continue;
+                }
+                // 道具を絞った turn は、利用者に聞かずに一覧だけで決める。
+                if let Some(only) = &req.only_tools {
+                    let result = if only.iter().any(|tool| r["tool_name"] == tool.as_str()) {
+                        json!({"behavior":"allow","updatedInput":r["input"]})
+                    } else {
+                        json!({"behavior":"deny","message":"This tool is not available in this conversation."})
+                    };
+                    process.send(json!({"type":"control_response","response":{"subtype":"success","request_id":v["request_id"],"response":result}})).await?;
                     continue;
                 }
                 let waiting = tokio::time::Instant::now();

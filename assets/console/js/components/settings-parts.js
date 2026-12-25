@@ -1,6 +1,7 @@
 // Shared settings editor headers, property rows, pickers and editable item lists.
 
 import { el } from "../core/dom.js";
+import { openingFocus } from "../core/touch.js";
 import { distinctTags, groupByTag, tagColor, UNTAGGED } from "../core/tag-view.js";
 import { confirmButton } from "./confirm.js";
 import { textArea, textInput } from "./form.js";
@@ -150,7 +151,8 @@ export function searchMenu({ anchor, options, selected = [], multiple = false, o
   const chosen = new Set(selected);
   const input = textInput("", { placeholder: "Search…", "aria-label": "Search options" }, { mono: false });
   const results = el("div");
-  const node = el("div", { class: "search-menu search-menu--picker", role: "group", "aria-label": "Options" }, input, results);
+  const node = el("div", { class: "search-menu search-menu--picker", role: "group", "aria-label": "Options", tabindex: "-1" },
+    input, results);
   const byValue = new Map(options.map((option) => [option.value, option]));
   const tags = Object.fromEntries(options.map(({ value, tag }) => [value, tag ? [tag] : []]));
   const tagged = distinctTags(tags).length > 0;
@@ -216,7 +218,7 @@ export function searchMenu({ anchor, options, selected = [], multiple = false, o
     target.scrollIntoView?.({ block: "nearest" });
   });
   render();
-  menu = openMenu(anchor, node, input, onClose);
+  menu = openMenu(anchor, node, openingFocus(input, node), onClose);
   return { node, close: menu.close };
 }
 

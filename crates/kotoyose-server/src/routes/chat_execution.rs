@@ -20,7 +20,7 @@ use crate::{
 use axum::{http::StatusCode, response::Response};
 use futures_util::StreamExt;
 use kotoyose_domain::{
-    AuthConfig, ClientPolicy, TurnEvent, alias_model_ref, policy::authorize_alias,
+    AuthConfig, ClientPolicy, Placement, TurnEvent, alias_model_ref, policy::authorize_alias,
 };
 use kotoyose_runtime::TurnStream;
 use kotoyose_storage::InteractionRecord;
@@ -116,6 +116,14 @@ impl Candidates {
                 .map(|entry| (entry.name.clone(), entry.key.clone()))
                 .collect(),
             None => names.into_iter().map(|name| (name, None)).collect(),
+        };
+        // 再開は止まった turn のモデルのセッションなので、別の候補へは移らない。
+        let names: Vec<_> = match &execution.origin {
+            super::chat_turn::TurnOrigin::Resume(resumption) => names
+                .into_iter()
+                .filter(|(name, _)| *name == resumption.candidate)
+                .collect(),
+            _ => names,
         };
         let command_output_allowed = super::chat_candidates::candidates_allow_capabilities(
             &execution.config,
@@ -267,6 +275,7 @@ async fn admit(
 ) -> Result<Launched, StartFailure> {
     let recheck = (execution.owner == crate::ADMIN_OWNER
         && !execution.origin.is_child()
+        && execution.origin.side().is_none()
         && !matches!(execution.origin, TurnOrigin::Wake { .. }))
     .then(|| (execution.state.clone(), execution.conversation()));
     let result = admit_reserving(execution, candidates, lease).await;
@@ -321,8 +330,20 @@ async fn admit_locked(
     lease: crate::turns::ConversationLease,
 ) -> Result<Launched, StartFailure> {
     let state = execution.state.clone();
-    let is_parent = execution.owner == crate::ADMIN_OWNER && !execution.origin.is_child();
+    // サイドチャットは元の会話の脇の質問。通知・キュー・起床・作業フォルダに触れない。
+    let is_side = execution.origin.side().is_some();
+    let is_parent =
+        execution.owner == crate::ADMIN_OWNER && !execution.origin.is_child() && !is_side;
     let is_wake = matches!(execution.origin, TurnOrigin::Wake { .. });
+    let is_resume = matches!(execution.origin, TurnOrigin::Resume(_));
+    // 始められない再開は記録しない。止まった turn の失敗がそのまま残る。
+    if is_resume && first.is_none() {
+        return Err(AppError::new(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "the model of the interrupted turn is not available",
+        )
+        .into());
+    }
     // 起動失敗時は通知を復元してから会話の予約を解放する。
     let settlement_lease = is_parent.then(|| lease.clone());
     let taken = is_parent.then(|| {
@@ -339,7 +360,8 @@ async fn admit_locked(
     let notices = taken.as_ref().map_or(&[][..], |taken| taken.notices());
     // agent が作業フォルダを変えた後は、画面や前の turn の古い cwd で戻さない。
     if is_parent && execution.policy.is_none() {
-        let server_built = is_wake || matches!(execution.origin, TurnOrigin::Queued { .. });
+        let server_built =
+            is_wake || is_resume || matches!(execution.origin, TurnOrigin::Queued { .. });
         state
             .folder_moves
             .refresh(
@@ -368,7 +390,7 @@ async fn admit_locked(
             .prepare(&execution, &session, Strategy::PreferNative)
             .await;
         if let Err(error) = &prepared
-            && error.status.is_client_error()
+            && (is_resume || error.status.is_client_error())
         {
             return Err(AppError::new(error.status, &error.detail).into());
         }
@@ -407,8 +429,9 @@ async fn admit_locked(
                 .collect::<Vec<_>>()
         );
     }
-    // 起床と、溜めた文のまとめ送り (保存済みの設定から組むので、書き戻すと古い値が残る) は保存しない。
-    if !is_wake && !matches!(execution.origin, TurnOrigin::Queued { .. }) {
+    // 起床・再開と、溜めた文のまとめ送り (保存済みの設定から組むので、書き戻すと古い値が残る) は保存しない。
+    if !is_wake && !is_resume && !is_side && !matches!(execution.origin, TurnOrigin::Queued { .. })
+    {
         super::chat_settings::save_console_settings(
             &state,
             execution.policy.as_ref(),
@@ -422,8 +445,9 @@ async fn admit_locked(
     candidates.fixed_conversation = Some(conversation.clone());
     let owner = execution.owner.clone();
     let parent_settings = is_parent.then(|| execution.turn_settings());
-    let chain = match execution.origin {
-        TurnOrigin::Wake { chain } => chain,
+    let chain = match &execution.origin {
+        TurnOrigin::Wake { chain } => *chain,
+        TurnOrigin::Resume(resumption) => resumption.wake_chain,
         _ => 0,
     };
     let admission = Admission {
@@ -723,12 +747,31 @@ impl Candidates {
                 Err(error) => return Err(error.into()),
             };
             let mut prepared = prepared;
-            let (attempt, reference, session_restarted, cwd) = loop {
+            let (attempt, reference, session_restarted, cwd, effort, resumed) = loop {
                 let reference = prepared.request.turn_reference.clone();
-                let session_restarted = prepared.request.session_restarted.clone();
                 let cwd = prepared.request.cwd.clone();
+                let effort = prepared.request.reasoning_effort.clone();
                 // 受け口は起動 1 回ごとに 1 つ、dispatch の直前に作る (再準備のあとも同じ)。
-                prepared.request.steer = self.live.as_ref().map(|live| live.steer_inbox());
+                // サイドチャットは途中指示を受けない。
+                prepared.request.steer = self
+                    .live
+                    .as_ref()
+                    .filter(|_| execution.origin.side().is_none())
+                    .map(|live| live.steer_inbox());
+                // CLI がセッション ID を知らせたら保存し、turn が途中で止まっても続けられるようにする。
+                let sink = self
+                    .live
+                    .as_ref()
+                    .map_or_else(Default::default, |live| live.session_sink());
+                sink.send_replace(None);
+                if prepared.keeps_session {
+                    prepared.request.session_restarted.connect(sink);
+                }
+                let session_restarted = prepared.request.session_restarted.clone();
+                let resumed = prepared
+                    .keeps_session
+                    .then(|| prepared.request.resume_session_id.clone())
+                    .flatten();
                 let (_, policy) = ran_on(&execution.config, &candidate.name);
                 self.strictest_sent = Some(match self.strictest_sent {
                     Some(sent) if kotoyose_domain::policy_allows(policy, sent) => sent,
@@ -738,7 +781,7 @@ impl Candidates {
                     .try_start(execution, prepared, self.selection, self.cancel.clone())
                     .await?;
                 if !matches!(attempt, Attempt::Carry) {
-                    break (attempt, reference, session_restarted, cwd);
+                    break (attempt, reference, session_restarted, cwd, effort, resumed);
                 }
                 prepared = candidate
                     .prepare(execution, &session, Strategy::Carry)
@@ -764,7 +807,7 @@ impl Candidates {
                     let session_event = session.event();
                     let alias = &execution.config.aliases[&candidate.name];
                     let (connection_name, data_policy) = ran_on(&execution.config, &candidate.name);
-                    let route = RecordedRoute {
+                    let mut route = RecordedRoute {
                         reference,
                         session_restarted,
                         cache_key: session.cache_key,
@@ -778,8 +821,15 @@ impl Candidates {
                             "driver": execution.config.connections[&alias.connection].driver,
                             "model": alias.model,
                             "cwd": cwd,
+                            // サイドチャットが元の会話の実行先を固定するのに使う。
+                            "effort": effort,
+                            "place": alias.place,
                         }),
                     };
+                    // Child は turn の途中で ID を知らせないので、引き継いだセッションを残す。
+                    if let (Placement::Child(_), Some(session)) = (&alias.place, resumed) {
+                        route.target["child_session"] = json!(session);
+                    }
                     // 実行する候補が決まった時点で 1 回だけ知らせる。以降の購読と付け直しでも同じ位置で再生される。
                     let stream: TurnStream = if execution.policy.is_none() {
                         Box::pin(
@@ -946,7 +996,7 @@ impl ExecutionContext {
                 .expect("object")
                 .extend(origin.as_object().expect("object").clone());
         }
-        if !self.origin.is_child() {
+        if !self.origin.is_child() && self.origin.side().is_none() {
             metadata[kotoyose_storage::meta::TURN_SETTINGS] = json!(self.turn_settings());
         }
         // 画面が札を戻すのはこの一覧だけ (本文の `<attached_file>` は打てるので信用しない)。

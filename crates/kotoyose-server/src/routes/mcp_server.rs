@@ -2,6 +2,7 @@
 //! 認証は `kyd_` の grant か `kys_` の API キー。管理セッションの Cookie は受け付けない。
 mod child_log;
 mod conversation;
+mod memo;
 mod tools;
 
 use self::tools::ToolCall;

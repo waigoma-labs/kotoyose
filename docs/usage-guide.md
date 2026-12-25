@@ -52,7 +52,7 @@ PostgreSQL は任意です。未設定の場合、Host はインメモリで動�
 SHA-256 の照合に成功すると展開に進みます。
 
 ```sh
-version=2.6.0
+version=2.7.0
 archive="kotoyose-${version}-linux-x64.tar.gz"
 sha256sum -c "${archive}.sha256" && tar -xzf "$archive" && cd "kotoyose-${version}"
 ```
@@ -93,6 +93,126 @@ systemd の `Restart=on-failure` (`kotoyose.service.example` の設定) があ�
 実行ユーザーは、`kotoyose-server` を置いたディレクトリに書き込める必要があります。
 そのディレクトリに、更新の作業用に `.kotoyose-update` フォルダーを作り、元の実行ファイルは `kotoyose-server.previous` として残します。
 元に戻すには、`kotoyose-server.previous` を `kotoyose-server` へ戻して再起動します。
+
+#### 2.6.3 以前から更新する
+
+リポジトリを `waigoma-labs/kotoyose` へ移したため、2.6.3 以前の Host は画面からの取得に失敗します。一度だけ、次の手順で入れ替えてください。`/opt/kotoyose` は実際の展開先に置き換えます。
+
+1. 動いている会話を終わらせます。
+2. [GitHub Releases](https://github.com/waigoma-labs/kotoyose/releases) から新しい版をダウンロードし、上の手順で照合と展開までを行います (`config.yml` と `.env` は今のものを使うので、コピーしません)。
+3. 展開したフォルダで、今の実行ファイルを控えてから入れ替えます。
+
+   ```sh
+   for name in kotoyose-server kotoyose-cli; do
+     cp -p "/opt/kotoyose/bin/$name" "/opt/kotoyose/bin/$name.previous"
+     install -m 755 "bin/$name" "/opt/kotoyose/bin/$name.new"
+     mv -f "/opt/kotoyose/bin/$name.new" "/opt/kotoyose/bin/$name"
+   done
+   ```
+
+4. Host を再起動します (systemd なら `sudo systemctl restart kotoyose`)。
+
+### 画面から再起動する
+
+Settings › Updates の `Restart without updating` で、版を入れ替えずに Host を起動し直せます。ディスク上の実行ファイルが使われるので、自分でビルドして置き換えた版への切り替えにも使えます。
+
+- `Restart when idle`: 動いている turn とコマンドが終わるのを待ちます。`Cancel` で取り消せます。
+- `Interrupt and restart`: 待たずに、動いている turn とコマンドを止めて再起動します。止まったコマンドは再開しません。
+- 動いている turn とコマンドがあるときは、その数がボタンの上に出ます。どの会話かは、Chat の左の一覧の動作中の印で分かります。
+- 見張り役がない Host では、終了したまま戻らないのでボタンを押せません。
+
+### 再起動で止まった会話の自動再開
+
+再起動で止まった会話は、Host の起動後に、同じ CLI のセッションから自動で続きます。履歴には `Resumed after a Host restart` と出ます。Settings › General の `Resume interrupted chats after a restart` で切り替えます (既定は on)。
+
+- 対象は、Chat で始めた会話の最後の turn です。委譲した子、サイドチャット、API キーでの利用は再開しません。子が止まったことは親の会話に伝わります。
+- `Stop` で止めた turn は再開しません。
+- 止まってから 1 時間以内で、続けて 2 回までです。それを超えると失敗のまま残ります。
+- 途中だったコマンドや編集は切れているので、再開した agent に、状態を確かめてから続けるよう伝えます。答えていなかった承認と質問は、許可されなかったものとして扱います。
+- 再開の前に自分でメッセージを送ると、そちらを優先し、自動の再開はやめます。
+- 再起動で保留になった送信待ちは、再開した turn が正常に終わると流れます。
+- 再開できないのは、CLI の出力が始まる前に止まった turn、OpenAI 互換の API で直接動く会話、会話を PostgreSQL に保存していない Host です。
+- Child の会話では、最初の turn の再開に Child アプリの更新が必要です。
+
+### Host を別のマシンへ移す
+
+DB だけでは足りません。次の 4 つを、Host を止めた状態で移します。マシンごとの UUID などには結び付いていないので、同じユーザー名とパスに置くと、設定を直さずに済みます。
+
+| 移すもの | 入っているもの | 無いとどうなるか |
+| --- | --- | --- |
+| PostgreSQL のデータベース | 会話、プロジェクト、メモ、API キー、暗号化した Secrets | 会話と設定が消えます |
+| `~/.local/share/kotoyose/` | `child/` (Host の証明書と Child の登録簿)、`master.key` (Secrets の鍵)、`vapid.key` (通知の鍵)、`inbox/` (受け取ったファイル) など | Child をすべて登録し直し、Secrets を入れ直し、通知を入れ直すことになります |
+| `config.yml` | 接続、alias、place | 作り直しになります |
+| `.env` | DB の接続先、管理用の token など | 書き直しになります |
+
+- **CLI のログインと会話の記録**: 接続の `config_dir` と `home` のフォルダにあります。`~/.local/share/kotoyose/` の外 (`~/.claude` など) を使っている接続は、そのフォルダも移します。移しても、CLI によってはログインし直しが要ることがあります。CLI の会話の記録が無いと、履歴は読めますが、CLI の会話の続きからは再開できません。
+- **作業フォルダ**: 会話とプロジェクトはパスで覚えています。中身は別に移し、同じパスに置いてください。
+- **Child**: `child/` を移し、Host の住所 (登録コードに入っていた名前か IP アドレスと、ポート) が変わらなければ、Child 側の作業は要りません。住所が変わるときは、各 Child を登録し直します。あとで移すつもりなら、登録のときに IP アドレスではなく、付け替えられる DNS 名を `KOTOYOSE_CHILD_ADDRESS` に設定しておくと楽です。
+- `child/` と `master.key` は秘密です。人に見えない経路で写し、移した後に古い Host を起動しないでください (同じ証明書の Host が 2 つになります)。
+
+#### 手順
+
+Linux の Host を、同じ版の Kotoyose を入れた新しいマシンへ移す例です。`/opt/kotoyose` (展開先)、`kotoyose` (サービス名と DB 名)、`dbuser`、`new-host` は自分の環境に読み替えてください。移す間、Kotoyose は止まります。
+
+**1. 新しいマシンの用意**
+
+PostgreSQL、provider の CLI、Kotoyose の配布版 (**古い Host と同じ版**) を入れます。Kotoyose はまだ起動しません。版を上げるのは、移し終えてからにします。空のデータベースを作っておきます。
+
+```sh
+createdb -h 127.0.0.1 -U dbuser kotoyose
+```
+
+**2. 古いマシンで止めて、書き出す**
+
+`pg_dump` は、PostgreSQL のサーバーと同じか新しい版を使います。
+
+```sh
+sudo systemctl disable --now kotoyose
+
+umask 077
+mkdir -p ~/kotoyose-move && cd ~/kotoyose-move
+pg_dump -h 127.0.0.1 -U dbuser --format=custom --no-owner --no-acl --schema=kotoyose --file=db.dump kotoyose
+tar -C ~ -czf state.tar.gz .local/share/kotoyose
+cp /opt/kotoyose/config.yml config.yml
+cp /opt/kotoyose/.env host.env
+sha256sum db.dump state.tar.gz config.yml host.env > SHA256SUMS
+```
+
+`config_dir` や `home` が `~/.local/share/kotoyose` の外を指す接続があれば、そのフォルダも同じように固めます。作業フォルダは、大きさに合わせて別に写します。
+
+**3. 写して、新しいマシンで戻す**
+
+```sh
+# 古いマシンで
+scp -rp ~/kotoyose-move new-host:
+
+# 新しいマシンで
+cd ~/kotoyose-move && sha256sum -c SHA256SUMS
+pg_restore -h 127.0.0.1 -U dbuser --no-owner --no-acl --exit-on-error -d kotoyose db.dump
+tar -C ~ -xpzf state.tar.gz
+install -m 600 config.yml /opt/kotoyose/config.yml
+install -m 600 host.env /opt/kotoyose/.env
+```
+
+`/opt/kotoyose/.env` の DB の接続先を、新しいデータベースに直します。ユーザー名やパスが変わったときは、`config.yml` の `cwd`・`roots`・`config_dir`・`home` も直します。プロジェクトと会話が覚えているフォルダは、画面で選び直します。
+
+**4. 名前を付け替えて、起動する**
+
+Child とブラウザが使っていた Host の名前 (DNS や Tailscale の機械名) か IP アドレスを、新しいマシンへ付け替えます。ファイアウォールは、Console のポートと Child のポート (8443) を開けます。
+
+```sh
+cd /opt/kotoyose && bin/kotoyose-cli validate --config config.yml
+sudo systemctl enable --now kotoyose
+```
+
+**5. 確かめる**
+
+- 会話の一覧に前の会話が出て、開いて続きを送れる。
+- `Machines › Children` の各 Child が `online` になる。Child 側の操作は要りません。Child のログに `host certificate fingerprint mismatch` と出るときは、`child/` が移っていません。
+- `Secrets` の値が読める。`master.key` が違うと、一覧には出ても使えません。
+- Providers で各 CLI のログインを確かめる。切れていれば、ログインし直します。
+
+問題があれば、新しい Host を止め、名前を戻して、古いマシンで `sudo systemctl enable --now kotoyose` とすれば元に戻ります (移した後の会話は、古い Host にはありません)。確かめ終えたら、両方のマシンの `~/kotoyose-move` を消します。鍵と DB の中身が入っています。
 
 ### ソースからビルドする
 
@@ -488,6 +608,7 @@ v2 ネイティブ Console UI は [assets/console](../assets/console/) からサ
 未設定では管理認証が省略されるため、ローカル開発以外では起動前に設定してください。
 管理ユーザー名は `KOTOYOSE_BASIC_USER` で変更できます。
 ログインは Host を再起動しても切れません。最後に使ってから 12 時間、またはログインから 7 日で切れます。
+ログイン画面の `Keep me signed in on this device` を選ぶと、最後に使ってから 30 日、またはログインから 90 日になります。ホーム画面に置いたアプリでは、はじめから選ばれています。共用の端末では外してください。
 `KOTOYOSE_TOKEN` を変えて再起動すると、すべてのログインが無効になります。
 セッションは `~/.local/share/kotoyose/admin-sessions.json` (`KOTOYOSE_ADMIN_SESSIONS_PATH` で変更可) に保存します。生のセッション ID は書かないので、このファイルから Cookie は作れません。
 再起動の直後は、12 時間の期限が最大 5 分早く切れることがあります。
@@ -538,14 +659,75 @@ Console の **Chat** (`#/chat`) は、alias や combo を選んで対話・ツ�
 ### 集中表示と右パネル (v2.5)
 
 - **集中表示**: 会話一覧の左上にある 2 つのアイコンで、Console 表示 (管理ナビ付き) と集中表示 (Claude や ChatGPT のデスクトップアプリに近い全画面のチャット) を切り替えます。集中表示を選ばない限り、Console の画面は変わりません。選んだ表示はブラウザごとに保存します。
-- **右パネル**: ヘッダー右端のパネルのアイコンで開け閉めします。開いているパネルはタブで並び、`+` から `Changes`・`Background tasks`・`File` を開きます。タブをすべて閉じると、パネルの一覧が出ます。
+- **右パネル**: ヘッダー右端のパネルのアイコンで開け閉めします。開いているパネルはアイコンのタブで並び (マウスを載せると名前が出ます)、`+` から `Changes`・`Background tasks`・`File`・`Memo`・`Side chat` を開きます。タブは `×` かマウスの中央クリックで閉じます。すべて閉じると、パネルの一覧が出ます。
   - `Changes`: この会話でツールが変更したファイルの差分を、ファイルごとにまとめて表示します (`+追加 −削除`)。会話が進むと自動で増えます。
   - `Background tasks`: 裏で動いているものを、`Agents` と `Commands` の見出しに分けて出します。動いているものは、行の右端の `■` で止めます。
     - `Agents`: 委譲した子エージェントの一覧・承認・停止です。子の名前を押すと、その子の会話を開きます。PC では承認待ちが出るとパネルが自動で開き、承認が済むと閉じます (途中でパネルを操作した場合は開いたまま)。スマホ幅では自動で開かず、アイコンと `⋯` の点で知らせます。
     - `Commands`: この会話で裏で動かしているコマンドと、終わって間もないコマンドの一覧です。
   - PC ではチャットとの境目をドラッグして幅を変えられます (キーボードの ← → でも可)。幅・開いているタブ・開閉の状態はブラウザごとに保存します。スマホ幅では右から全画面で開きます。
+  - スマホ幅では、画面を右へスワイプすると会話一覧、左へスワイプすると右パネルが開き、逆向きのスワイプで閉じます。パネルは指に付いてきて、幅の 4 割ほど引くか、素早く弾くと切り替わります。端末の設定で動きを減らしているときは、すぐ切り替わります。横にスクロールする表やコード、入力欄の上と、画面の左右の端 (OS の「戻る」) から始めたスワイプは対象外です。
   - New chat や別の会話へ移ると、タブは残したまま中身が新しい会話のものに替わります。
 - **狭い Console 表示**: Console 表示でチャット欄が狭いときは、`Executions` と `Tasks` をヘッダーの `⋯` メニューにまとめます。
+
+### やることメモ (v2.7)
+
+会話ごとに 1 枚のメモを、右パネルの `Memo` に置きます。agent とあなたが同じ 1 枚を書き換えるので、いつ開いても今の状態が見えます。別の端末でも同じものを見ます。
+
+- 項目は `Waiting for you` (判断待ち)、`To do`、`Good to know` に分かれます。未完了の件数が Chat のヘッダーのボタンに出ます。
+- 自分でも追加・編集・完了・削除ができます。agent は、あなたが書いた項目の完了と未完了だけを変えられ、文の変更と削除はできません。
+- agent が書くのは、`kotoyose` MCP の `read_memo` と `update_memo` を通してです。**この道具は、委譲を許した会話 (toolset または alias に `delegates` か `team` がある) の agent だけに出ます。** それ以外の会話でも、自分で書くメモとしては使えます。委譲した子は、親のメモに書けません。
+- メモの内容は、毎回の文脈には入りません。agent は必要なときに道具で読みます。
+- 1 項目は 500 文字まで、未完了は 100 件までです。完了した項目は新しい 50 件を残します。
+
+### サイドチャット (v2.7)
+
+右パネルの `Side chat` で、今の会話の文脈を引き継いだまま、本筋を止めずに別の質問ができます。質問と返答は元の会話に入りません。
+
+- 質問するたびに、その時点までの元の会話を踏まえて答えます。続きの質問には、前の質問の後に終わった turn (依頼と返答) と、動いている turn の途中経過 (依頼、途中の発言、使った道具の名前) を、それぞれ新しい方から 16 KiB まで添えます。道具の入力と結果は伝えません。
+- 使える道具は、ファイルの読み取り (`Read`・`Grep`・`Glob`) と Web 検索だけです。確認なしで動きます。ファイルの変更、コマンドの実行、MCP は使えません。
+  - 使えるのは `claude` の driver のモデルです。読み取りは、元の会話に作業フォルダがあるときに使えます。隔離実行でない会話では、作業フォルダの外のファイルも読めます。`openai` の driver では、会話の内容だけから答えます。
+  - Web 検索は、入力欄の下の地球のアイコンで切り替えます (既定は on で、ブラウザごとに覚えます)。検索語に会話やファイルの内容が含まれることがあるので、外に出したくないときは off にしてください。変換口 (bridge) の接続では使えません。
+- モデル・effort・接続は元の会話と同じもので始まり、入力欄の下で選び直せます。選択画面はメインの入力欄と同じで、モデルの右の `›` から effort と接続を選びます。選んだものは、そのサイドチャットの以後の質問に使います。`New side chat` でやり直すと、元の会話のモデルに戻ります。元の会話のモデルは変わりません。
+- モデルを変えた次の質問では、それまでの文脈を読み直すので、使用量が多くなります。別の接続のモデルに変えたときは、会話の記録を文章にして渡します (長い会話では古い部分を省きます)。
+- 作業フォルダは元の会話と同じです。元の alias のプロンプトは渡りません。
+- 続けて質問できます。最初からやり直すときは `New side chat` を使います (それまでの質問と返答は消えます)。
+- 返答の下のアイコンで、返答のコピーと、元の会話の入力欄への書き写し (`Add to message`) ができます。
+- 最初の質問では会話を読み直すので、長い会話ほど使用量が多くなります。
+- 使えるのは、Host で動く `claude` と `openai` の driver の会話です。Codex などの CLI の会話、Child の会話、学習されうる接続の会話では使えません。モデルの一覧にも、この条件に合うものだけが出ます。会話の内容を渡すのに同意が要るモデルは、理由を付けて選べない状態で出ます。
+- 会話一覧、未読と要対応の件数、通知には出ません。元の会話を消すと一緒に消えます。Claude CLI 自身の記録は通常の会話と同じように残り、`This host` の取り込みで会話として戻ることがあります。
+- 止めた返答の途中の文章は、画面を読み込み直すと残りません。
+
+### ホーム画面に置く・通知を受け取る (v2.7)
+
+スマートフォンでは、Chat をアプリのようにホーム画面に置き、閉じている間も承認・質問・完了の通知を受け取れます。Kotoyose はポートの開放や中継をしないので、スマートフォンから Host までの接続は自分で用意します。
+
+**1. HTTPS の URL を用意する**
+
+ホーム画面への追加と通知には HTTPS が必要です。Tailscale を使う例です。Host とスマートフォンを同じ tailnet に入れ、管理画面で MagicDNS と HTTPS Certificates を有効にしてから、Host で実行します (番号は Host の `PORT`)。
+
+```sh
+tailscale serve --bg 8000
+tailscale serve status
+```
+
+表示された `https://<機械の名前>.<tailnet の名前>.ts.net` を開きます。見えるのは tailnet の中だけです。インターネットに公開する `tailscale funnel` は使わないでください。管理パスワード (`KOTOYOSE_TOKEN`) も必ず設定します。ほかのリバースプロキシを使うときは、`Host` をそのまま渡し、`X-Forwarded-Proto: https` を付けてください。無いと送信などが `CSRF origin mismatch` で断られます。
+
+**2. ホーム画面に追加する**
+
+- Android (Chrome): メニューの「ホーム画面に追加」または「アプリをインストール」。
+- iPhone / iPad (Safari): 共有ボタンの「ホーム画面に追加」。通知には iOS 16.4 以降が必要で、追加したアイコンから開いたときだけ使えます。
+
+オフラインでは動きません。会話や画面を端末に保存しないためです。
+
+**3. 通知を入れる**
+
+Chat の設定の `Notifications on this device` で `Turn on` を押し、`Send test notification` で確かめます。端末ごとに設定し、20 台まで登録できます。
+
+- 通知は、承認待ち・質問待ちは 5 秒後、返答の完了は 10 秒後に、まだ見ていなければ送ります。
+- 出すのは、種類ごとの固定の文言と会話のタイトルだけです。返答・質問・道具の内容は出しません。タイトルには最初の依頼の先頭の文が使われることがあります。
+- 通知は Google・Mozilla・Apple・Microsoft の push サービスを通ります。中身は端末だけが読める形に暗号化します。Host からこれらへ HTTPS でつながる必要があります。
+- その端末でログアウトすると、通知も止まります。ログインの期限が切れただけでは止まりません。手元に無い端末は、別の端末から `Devices` の `Remove` で消してください。
+- 署名の鍵は `~/.local/share/kotoyose/vapid.key` に作ります (場所は `KOTOYOSE_VAPID_KEY_PATH` で変更)。Host を移すときは一緒に移してください。失うと、各端末で通知を入れ直す必要があります。
 
 ### デタッチ実行と Stop の動作
 
@@ -604,6 +786,8 @@ Console の Settings › Limits の「Turn run time」でも分単位 (1〜1440)
 ### 会話の削除
 
 Chat ヘッダーの `Delete` → `Confirm delete`（`DELETE /admin/sessions/{conversation_key}`）を実行すると、**所有者をまたいでその会話全体と関連するランタイムセッションのキャッシュを完全に削除します（物理削除のため元に戻せません）**。同じ会話でターンが実行中の間は削除できず `409` (`turn_in_progress`) を返すため、先に `Stop` してから削除してください。
+
+会話のやることメモとサイドチャットも一緒に消えます。サイドチャットが答えている途中なら、止めてから消します。
 
 会話に結び付いた添付ファイルも、ほかの会話が使っていなければ一緒に消します。`provider` などで範囲を絞った削除では消しません。
 
@@ -787,7 +971,7 @@ Claude Code から取り込んだ会話 (`host:claude:<session id>`) は、次�
 
 サイドバーは会話をプロジェクトごとにまとめます。ピン留めしたプロジェクトは上の `Pinned` に出ます。`New project` で作り、各プロジェクトのメニューから `Edit`、`Pin` / `Unpin`、`Move up` / `Move down` ができます。
 
-- プロジェクトは、名前 (英数字と `-` `_` `.`)、ラベル、place、フォルダ、既定のモデル (effort 付き)・toolset・承認を持ちます。プロジェクトを選んだ会話は、これらを初期値として使います。
+- プロジェクトは、名前 (英数字と `-` `_` `.`)、ラベル、place、フォルダ、既定のモデル (effort 付き)・toolset・承認を持ちます。プロジェクトを選んだ会話は、これらを初期値として使います。`Default model` は、Chat の入力欄と同じ一覧 (提供元ごとの折りたたみと検索) から選びます。
 - フォルダが存在しなければ、保存時に place の `roots` の内側に作ります。`roots` の外や、`roots` のない place では保存できません。Child の place では、Child が接続中のときだけ保存できます。
 - ヘッダーの `⋯` メニューの `Move to project` で、会話を別のプロジェクトへ移せます。プロジェクトを削除しても会話は消えず、プロジェクトから外れます。
 - 検索欄 (`Search`) で会話を絞り込めます。横の絞り込みアイコンで `Mine` (自分で始めた会話)・`Automated` (指定した呼び出し元の会話と、取り込んだ会話のうちツールが始めたもの)・`All` を切り替えます。`Mine` 以外を選んでいる間はアイコンに点が付きます。絞り込みは Host 側で行うので、`Mine` や `Automated` でも条件に合う会話だけが新しい順に並び、`Show more` で続きを読み込みます。まだ読み込んでいない会話があるときだけ、一覧の下に `50 of 120` のように件数を表示します。`Chat settings` の振り分け候補の件数は、読み込み済みの会話ではなく全履歴から数えます。
@@ -922,8 +1106,9 @@ alias に `delegates` か `team` があると、デタッチ実行 (Console の 
 - `start_agent` (非同期) の子は、親の会話に属し、親の turn をまたいで動き続けます。どの turn の親からも、同じ会話の子を `agent_status` / `cancel_agent` で扱えます。親の turn を止めても、非同期の子は止まりません。止めるには Console のパネルか `cancel_agent` を使います。
 - 親の会話を削除すると、その会話の非同期の子もすべて取り消します。
 - 委譲の道具のほかに、`kotoyose` MCP には長いコマンドを裏で動かす `start_command` / `command_status` / `cancel_command` があります。詳しくは「バックグラウンドのコマンド (v2.6)」を見てください。
-- 会話そのものを変える道具もあります (v2.6.1)。どちらも承認なしで動き、API キーの呼び出しと委譲された子には出しません。
+- 会話そのものを変える道具もあります (v2.6.1)。いずれも承認なしで動き、API キーの呼び出しと委譲された子には出しません。
   - `rename_conversation`: `title` (80 文字まで) を、手で付けた名前と同じ扱いで保存します。
+  - `read_memo` / `update_memo` (v2.7): この会話のやることメモを読み書きします。詳しくは「やることメモ (v2.7)」を見てください。
   - `set_working_folder`: `path` のフォルダを、次の turn からの作業フォルダにします。Host で直接動き、承認の上限が Full の turn だけに出し、その場所で許可されたフォルダの外は断ります。turn の間に利用者が別のフォルダを選んだときは変えません。変えた後に Host を再起動すると、開いたままの画面からの送信や自動起床で、前のフォルダに戻ることがあります。
 - Child のログを読む `read_child_log` もあります (v2.6.3)。Child の不具合を agent に調べさせるときに使います。
   - Child の設定画面の `Share logs with the Host` を `Allow reading` にした Child だけが読めます (既定は off。`policy.json` では `share_logs: true`)。Child アプリの更新が必要です。許した Child がつながっていないときは、道具を出しません。
@@ -1205,8 +1390,21 @@ Console の `Enroll a child` で登録コードを発行します。住所欄を
 Host の Child 用ポートが無効 (`KOTOYOSE_CHILD_PORT` が未設定) のときは、その旨のヒントが出ます。
 住所が `localhost`、`127.0.0.0/8`、`::1` のときは、別のマシンの Child から届かないという警告が出ます。`KOTOYOSE_CHILD_ADDRESS` を Host に設定するか、住所欄に Child から届く住所 (例: `192.168.1.10:8443`) を入力してください。
 登録コードは既定で `kyc1.eyJo…Xk3Q` のように省略表示されます。`Show code` で全文を表示し、`Copy code` でコード、`Copy command` で Child 側でそのまま実行できる `kotoyose-child-app enroll <code> --name <name>` をコピーできます。コードは単回使用で、有効期限は 5 分です。
+住所は `名前:ポート` の形です (例: `my-host.example.ts.net:8443`)。Console の URL (`https://…`) を貼ると、この形に直してコードへ入れます。ポートは `KOTOYOSE_CHILD_PORT` (既定 8443) になり、URL に 80・443・Console のポート以外の番号を書いたときは、その番号を使います。直せない住所では、コードを発行せずに理由を表示します。Child の回線は初めから TLS で暗号化し、Host と Child が互いの証明書を確かめるので、HTTPS を別に用意する必要はありません。
+Console を HTTPS で開くためのリバースプロキシ (`tailscale serve`、Caddy、Cloudflare Tunnel の HTTP など) の URL は、Child には使えません。プロキシが TLS をほどくと Host の証明書が Child に届かず、`host certificate fingerprint mismatch` などで断られます。Child は `KOTOYOSE_CHILD_PORT` (8443) へ直接つなぎます。間に置けるのは、TLS をほどかずに TCP のまま流す中継だけです。
 Child が Host に接続できないときは、エラーに接続先 (`<host>:<port>`) が入ります。`connection refused` は Host の Child 用ポート (`KOTOYOSE_CHILD_PORT`、既定 8443) と住所のポートを照合し、`connection timed out` はファイアウォールと経路を確認してください。
 Host の alias 設定だけで子機ポリシーは拡張できません。
+
+### Host から Child を更新する (Child アプリの更新が必要)
+
+Machines › Children で、つながっている Child のアプリを新しい版へ更新できます。`Update to v…` は 1 台、`Update all` は更新できる Child 全部です。
+
+- 先に、それぞれの Child の設定の Updates で `Let the Host update this app` を `Allow` にして保存します。既定は off で、Host 側からは変えられません。Host の管理画面に入れる人が、そのマシンの Child アプリを更新できるようになります。
+- 2.6 以前の Child はこの機能を知らないので、`This child app is too old to update from here.` と出ます。一度だけ、そのマシンで更新してください。
+- 入るのは、Host の `Child updates` に公開されているパッケージだけです。Child は受け取ったものを照合し、動いている作業が終わるのを待ってから入れ替えて再起動します。作業には割り込みません。
+- 入れ替える前に許可を off に戻すと、更新を中止します。
+- 途中で Host を再起動したり接続が切れたりすると、入れ替えに入る前の更新は中止になります。つながり直してから、もう一度押してください。
+- Windows の Child では、更新の後に、そのマシンで設定画面が開きます。
 
 接続フォームの Machine で Child を選ぶと、Config directory と Home directory の Browse… は Child ユーザーのホームからフォルダを表示します。
 無効にするには、Child の `app.json` に `"home_folder_browse": false` を設定してください。
@@ -1265,7 +1463,7 @@ Host に登録した HTTP MCP は、Child に登録し直さなくても、そ�
 
 ### Child の更新を配る
 
-Host は起動後に裏で、自分と同じバージョンの Child パッケージを GitHub Release (既定は `waigoma/kotoyose`) から取り込み、Child へ配る場所 (`KOTOYOSE_CHILD_UPDATES_DIR`、既定は `~/.local/share/kotoyose/child-updates/<platform>/current`) に公開します。手で公開する手順は要りません。
+Host は起動後に裏で、自分と同じバージョンの Child パッケージを GitHub Release (既定は `waigoma-labs/kotoyose`) から取り込み、Child へ配る場所 (`KOTOYOSE_CHILD_UPDATES_DIR`、既定は `~/.local/share/kotoyose/child-updates/<platform>/current`) に公開します。手で公開する手順は要りません。
 
 - 取り込むのは Host 自身のバージョンだけです。`.sha256` で検証してから公開し、検証に失敗したものは公開せず、今の公開を変えません。Child はこれまでどおり mTLS の Child 回線だけで受け取り、インターネットへ出る必要はありません。
 - 失敗したときは 1 分、5 分、30 分、以後 1 時間ごとに再試行します。公開済みの版が Host より新しいときは下げません。
@@ -1293,7 +1491,12 @@ Console の Chat を、ブラウザのタブではなく専用の窓で開くア
 
 - Child のインストーラーの `Desktop app` にチェックを入れます。Windows 11 x64 と Microsoft Edge WebView2 Runtime が必要です。
 - 初回の既定は、WebView2 が見つかれば on、見つからなければ off です。一度入れた選択は、再インストールと Child の更新で引き継ぎます。
-- 更新: Child を更新すると、デスクトップアプリも一緒に新しくなります。更新のときに開いている窓はそのまま動き続け、次に開いたときに新しい版になります。Chat などの画面は Host から読むので、Host を更新して窓を開き直せば変わります。
+- 更新: Child を更新すると、デスクトップアプリも一緒に新しくなります。開いている窓は、次のように新しい版へ切り替わります (v2.7)。
+  - 窓が前面に無く、書きかけの文・添付・送信の途中・開いているダイアログなどが無ければ、自動で再起動します。見ていたページと窓の位置に戻り、前面には出ません。更新が入ってから 30 秒ほどかかります。
+  - それ以外のときは `Update ready` と `Restart` が出ます。書きかけがあるときに押すと、確認が出ます。
+  - 実行中の turn は Host で動いているので、再起動しても止まりません。同じ版への自動の再起動は 1 回だけです。
+  - 2.6 以前のデスクトップアプリにはこの機能がありません。2.7 へ更新したときは、一度だけ手で閉じて開き直してください。
+- Chat などの画面は Host から読みます。Host の更新の後は、開いたままの窓も新しい画面へ自分で切り替わります (2.7 の画面から)。前面に無く、書きかけなどが無いときは自動で読み込み直し、それ以外は `Console updated` と `Reload` が出ます。ブラウザでも同じです。
 - 静かなインストール (`/S`) では `/DESKTOP=1` を指定すると入り、`/DESKTOP=0` を指定すると外れます。
 - アンインストールすると、アプリ、Start メニューの `Kotoyose`、サインイン時の起動の登録が消えます。アンインストールで `Settings and logs` を選ぶと、設定と保存されたログイン (WebView2 のプロファイル) も消えます。タスクバーに自分でピン留めしたアイコンは、手で外してください。
 - 2.5.9 のインストーラーで上書きしてからアンインストールすると、`KotoyoseDesktop.exe` とサインイン時の起動の登録が残ります。登録は次のサインインのときに何も表示せずに消えます。残った exe と Start メニューの `Kotoyose` は手で消してください。

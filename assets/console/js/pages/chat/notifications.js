@@ -3,6 +3,7 @@
 import {
   desktopToastEnabled, hasDesktopIpc, NOTIFY_KINDS, NOTIFY_TITLES, notifyMessage, postToDesktop,
 } from "../../core/desktop-bridge.js";
+import { pushShowsHere } from "../../core/push.js";
 import { chatHash } from "./helpers.js";
 
 const READ_TURNS_STORAGE_KEY = "kotoyose.chat.readTurns";
@@ -127,7 +128,7 @@ export const notifications = {
    * `Notification` is not used (a second toast would appear), and `title` and `options.body` are not sent: they may
    * quote the conversation, so the app gets the fixed text of the kind, the conversation's title and the conversation
    * to open when the toast is pressed. Without a known `kind` the app cannot show it, so the browser's notification
-   * is used as before.
+   * is used as before. A device that receives Web Push gets nothing from the page: the push would be a second one.
    */
   show(title, options = {}) {
     const { kind, conversationKey, conversationTitle, ...rest } = options || {};
@@ -139,6 +140,7 @@ export const notifications = {
         return null;
       }
     }
+    if (pushShowsHere()) return null;
     return showInBrowser(title, rest);
   },
 

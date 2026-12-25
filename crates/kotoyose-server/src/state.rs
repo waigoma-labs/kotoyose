@@ -20,8 +20,8 @@ pub struct PoolRuntimeState {
 use kotoyose_domain::ConfigV2;
 use kotoyose_protocol::ProviderDeclaration;
 use kotoyose_storage::{
-    ApiKeyStore, LibraryStore, ProjectStore, SecretStore, SessionRepository, SourceStore,
-    StoragePool, TagStore,
+    ApiKeyStore, LibraryStore, ProjectStore, PushSubscriptionStore, SecretStore, SessionRepository,
+    SourceStore, StoragePool, TagStore,
 };
 use tokio::sync::RwLock;
 
@@ -52,6 +52,8 @@ pub struct AppState {
     /// GitHub Release から Child パッケージを取り込む。
     pub(crate) child_update_fetch: Arc<crate::child_update_fetch::ChildUpdateFetch>,
     pub child_hub: Arc<ChildHub>,
+    /// Host から頼む Child アプリの更新の状態。
+    pub(crate) child_updates: crate::child_remote_update::RemoteUpdates,
     /// Host MCP の一覧 (`host_mcp_catalog`) と、Child ごとの送信済みの印。
     pub(crate) host_mcp_catalogs: Arc<crate::host_mcp_catalog::HostMcpCatalogs>,
     /// TLS リスナーと管理 API が共有する v1 永続レジストリ。
@@ -88,6 +90,8 @@ pub struct AppState {
     pub commands: Arc<crate::commands::Commands>,
     /// 追加メッセージのキューが、turn の終わりと挿入の競合を見分けるための目印 (メモリだけ)。
     pub(crate) queue: crate::queue::QueueRuntime,
+    /// サイドチャットの作成と削除を、元の会話ごとに順番にする。
+    pub(crate) side_locks: crate::routes::chat_side::SideLocks,
     /// 子 turn の CLI が自分へ届く `/v1/mcp` の URL。待ち受けが決まってから 1 度だけ設定する。
     /// 未設定なら orchestrator の turn に `kotoyose` MCP を渡さない。
     self_url: std::sync::OnceLock<String>,
@@ -119,6 +123,8 @@ pub struct AppState {
     pub secrets: Arc<RwLock<Option<SecretStore>>>,
     pub auth: Arc<AdminAuthConfig>,
     pub admin_sessions: Arc<AdminSessionStore>,
+    /// Web Push の購読と送信。
+    pub(crate) push: Arc<crate::push::Push>,
     pub declarations_dir: PathBuf,
     pub declarations: Arc<RwLock<Vec<ProviderDeclaration>>>,
 }
@@ -151,6 +157,13 @@ impl AppState {
     #[doc(hidden)]
     pub fn host_mcp_catalog_sends(&self) -> u64 {
         self.host_mcp_catalogs.sends()
+    }
+
+    /// 停止の合図を受けたら呼ぶ。新しい作業を断り (死んだ CLI の後始末が turn を起こさないように)、
+    /// 以後に失敗する turn を再起動で止まったものとして記録する。
+    pub fn begin_shutdown(&self) {
+        self.turns.begin_shutdown();
+        self.work.drain(true);
     }
 
     /// 待ち受けアドレスから、同じ機械の CLI が使う `/v1/mcp` の URL を決める。2 回目以降の設定は無視する。
@@ -323,6 +336,7 @@ impl AppState {
             update_dir: crate::child_update::directory(),
             child_update_fetch: Arc::new(crate::child_update_fetch::ChildUpdateFetch::from_env()),
             child_hub,
+            child_updates: Default::default(),
             host_mcp_catalogs: Arc::new(crate::host_mcp_catalog::HostMcpCatalogs::new(&config)),
             child_registry: std::sync::RwLock::new(None),
             child_auto_notes: Default::default(),
@@ -352,6 +366,7 @@ impl AppState {
             delegation: Arc::new(crate::delegation::Delegation::new(sessions.clone())),
             folder_moves: Default::default(),
             queue: Default::default(),
+            side_locks: Default::default(),
             self_url: std::sync::OnceLock::new(),
             bound: std::sync::OnceLock::new(),
             bridge_grants: Arc::default(),
@@ -370,6 +385,9 @@ impl AppState {
             skill_cache_dir: skill_cache_dir(),
             claude_sessions_dir: crate::claude_sessions::default_dir(),
             files,
+            push: Arc::new(crate::push::Push::new(PushSubscriptionStore::new(
+                pool.clone(),
+            ))),
             api_keys: Arc::new(ApiKeyStore::new(pool)),
             secrets: Arc::new(RwLock::new(secrets)),
             auth: Arc::new(auth),

@@ -126,7 +126,7 @@ test("the opener is a Side panel button that opens and closes a pane, and names 
   assert.equal(opener().getAttribute("aria-expanded"), "true");
   assert.equal(layoutOf().getAttribute("data-side-open"), "");
   assert.equal(title(), "Panels", "with no panel chosen the pane is the launcher");
-  assert.deepEqual(pane().all("button").filter((b) => b.className.includes("chat-side-row")).map((b) => b.getAttribute("data-panel")), ["changes", "agents", "file"]);
+  assert.deepEqual(pane().all("button").filter((b) => b.className.includes("chat-side-row")).map((b) => b.getAttribute("data-panel")), ["changes", "agents", "file", "memo", "side"]);
   await opener().fire("click");
   assert.equal(pane().hidden, true);
   assert.equal(opener().getAttribute("aria-expanded"), "false");
@@ -244,7 +244,7 @@ test("the plus menu has menu semantics, shows counts, focuses an open panel inst
   await plus().fire("click");
   assert.equal(menuOf().hidden, false);
   assert.equal(plus().getAttribute("aria-expanded"), "true");
-  assert.deepEqual(menuOf().all("button").map((b) => b.getAttribute("data-panel")), ["changes", "agents", "file"]);
+  assert.deepEqual(menuOf().all("button").map((b) => b.getAttribute("data-panel")), ["changes", "agents", "file", "memo", "side"]);
   assert.equal(menuOf().all("button")[0].getAttribute("role"), "menuitem");
   assert.equal(document.activeElement, menuItem("changes"), "the first item has the focus");
   assert.match(menuItem("changes").textContent, /\+3/);
@@ -268,19 +268,45 @@ test("the plus menu has menu semantics, shows counts, focuses an open panel inst
   cleanup();
 });
 
-test("a tab shows only its name (the totals stay in the menu), and Agents shows a dot when an approval waits", async () => {
+test("a tab is an icon named by its tooltip and accessible name, and Agents shows a dot when an approval waits", async () => {
   reset({ events: toolEvents });
   agents = [agent([approval])];
   const cleanup = await renderChat(main, { config, rest: [KEY] });
   await flush();
   await plus().fire("click");
   await menuItem("changes").fire("click");
-  assert.equal(tab("changes").textContent, "Changes");
+  assert.equal(tab("changes").textContent, "", "no words on the tab");
+  assert.equal(tab("changes").getAttribute("title"), "Changes");
+  assert.equal(tab("agents").getAttribute("title"), "Background tasks");
   assert.match(menuItem("changes").textContent, /\+3/);
   const item = (id) => pane().all("div").find((d) => d.getAttribute("data-panel") === id && d.className.includes("chat-side-tab-item"));
   assert.equal(item("agents").getAttribute("data-attention"), "");
   assert.equal(item("changes").getAttribute("data-attention"), null);
   assert.equal(tab("agents").getAttribute("aria-label"), "Background tasks: 1 agent running, needs approval");
+  cleanup();
+});
+
+test("a middle click closes a tab and starts no autoscroll; other buttons do not", async () => {
+  reset();
+  const cleanup = await renderChat(main, { config, rest: [KEY] });
+  await flush();
+  await opener().fire("click");
+  await launcherRow("changes").fire("click");
+  await plus().fire("click");
+  await menuItem("file").fire("click");
+  const item = (id) => pane().all("div").find((d) => d.getAttribute("data-panel") === id && d.className.includes("chat-side-tab-item"));
+  const press = async (name, button) => {
+    let prevented = false;
+    await item("changes").fire(name, { button, preventDefault() { prevented = true; } });
+    return prevented;
+  };
+  assert.equal(await press("mousedown", 0), false);
+  assert.equal(await press("auxclick", 2), false);
+  assert.deepEqual(tabIds(), ["changes", "file"]);
+  assert.equal(await press("mousedown", 1), true, "autoscroll is cancelled");
+  assert.equal(await press("auxclick", 1), true);
+  assert.deepEqual(tabIds(), ["file"]);
+  assert.equal(pane().hidden, false);
   cleanup();
 });
 
@@ -600,7 +626,7 @@ test("New chat keeps the tabs but empties them: Changes and Agents show nothing 
   assert.equal(selectedTab(), "changes");
   assert.ok(!wrapper("agents").textContent.includes("reviewer"), "no leftover agents");
   assert.ok(wrapper("changes").textContent.includes("No file changes in this chat yet."), "no leftover changes");
-  assert.equal(tab("changes").textContent, "Changes", "no leftover totals");
+  assert.equal(tab("changes").getAttribute("aria-label"), "Changes", "no leftover totals");
   assert.equal(agentsButton().getAttribute("aria-expanded"), "false");
   cleanup();
 });

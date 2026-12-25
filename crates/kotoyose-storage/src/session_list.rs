@@ -240,6 +240,7 @@ impl Memory {
             row.deleted_at.is_none()
                 && owner.is_none_or(|owner| row.api_key_name.as_deref() == Some(owner))
                 && subagents.includes(row)
+                && !super::side::is_side(&row.metadata)
         }))
     }
 }

@@ -1,5 +1,11 @@
 // Thin wrapper over the existing admin API. Sends same-origin session cookies and CSRF header.
 
+import { keepsUnsaved } from "./unsaved.js";
+
+// Requests that change something and have no answer yet: closing the window now would lose what becomes of them.
+let writing = 0;
+keepsUnsaved(() => writing > 0);
+
 // Event views may render without a page context, so keep the most recently loaded catalog.
 export let latestComponentCatalog = null;
 
@@ -89,16 +95,22 @@ async function parseJsonSafe(response) {
 }
 
 async function request(method, path, body, options = {}) {
-  const response = await sendFetch(method, path, {
-    body,
-    raw: options.raw,
-    binary: options.binary,
-    signal: options.signal,
-    redirectOnUnauthorized: options.redirectOnUnauthorized,
-  });
-  const data = await parseJsonSafe(response);
-  if (!response.ok) throw new ApiError(response.status, describeDetail(response.status, data), data);
-  return data;
+  const write = method !== "GET" ? 1 : 0;
+  writing += write;
+  try {
+    const response = await sendFetch(method, path, {
+      body,
+      raw: options.raw,
+      binary: options.binary,
+      signal: options.signal,
+      redirectOnUnauthorized: options.redirectOnUnauthorized,
+    });
+    const data = await parseJsonSafe(response);
+    if (!response.ok) throw new ApiError(response.status, describeDetail(response.status, data), data);
+    return data;
+  } finally {
+    writing -= write;
+  }
 }
 
 async function streamRequest(method, path, { headers = {}, body = undefined, signal = null } = {}) {
@@ -138,6 +150,7 @@ export const api = {
   hostUpdateDownload: () => request("POST", "/admin/host-update/download"),
   hostUpdateApply: (interrupt = false) => request("POST", "/admin/host-update/apply", { interrupt }),
   hostUpdateCancel: () => request("POST", "/admin/host-update/cancel"),
+  hostRestart: (interrupt = false) => request("POST", "/admin/host-update/restart", { interrupt }),
   poolState: () => request("GET", "/admin/pools/state"),
   apiKeys: () => request("GET", "/admin/api-keys"),
   clients: () => request("GET", "/admin/clients"),
@@ -145,6 +158,8 @@ export const api = {
   children: () => request("GET", "/admin/children"),
   childUpdates: () => request("GET", "/admin/child-updates"),
   childUpdatesFetch: () => request("POST", "/admin/child-updates/fetch"),
+  updateChildApp: (name) => request("POST", `/admin/children/${enc(name)}/update`, {}),
+  updateAllChildApps: () => request("POST", "/admin/child-updates/apply", {}),
   secrets: () => request("GET", "/admin/secrets"),
   providerDeclarations: () => request("GET", "/admin/provider-declarations"),
   refreshAllConnections: ({ async: asyncMode = false } = {}) =>
@@ -156,6 +171,8 @@ export const api = {
   saveTurnTimeout: (body) => request("PUT", "/admin/settings/turn-timeout", body),
   autoWakeSettings: () => request("GET", "/admin/settings/auto-wake"),
   saveAutoWakeSettings: (body) => request("PUT", "/admin/settings/auto-wake", body),
+  resumeSettings: () => request("GET", "/admin/settings/resume-after-restart"),
+  saveResumeSettings: (body) => request("PUT", "/admin/settings/resume-after-restart", body),
   childAutoSettings: () => request("GET", "/admin/settings/child-auto-connections"),
   saveChildAutoSettings: (body) => request("PUT", "/admin/settings/child-auto-connections", body),
   titleGenerationSettings: () => request("GET", "/admin/settings/title-generation"),
@@ -323,6 +340,17 @@ export const api = {
   // 会話のバックグラウンドのコマンド (agent が start_command で始めたもの)。一覧と取消だけ。
   chatCommands: (key) => request("GET", `/admin/chat/commands/${enc(key)}`),
   cancelChatCommand: (key, id) => request("POST", `/admin/chat/commands/${enc(key)}/${enc(id)}/cancel`),
+  // 会話ごとのやることメモ。書き込みの応答も、更新後の全体 ({ items, open })。
+  chatMemo: (key) => request("GET", `/admin/chat/memo/${enc(key)}`),
+  addMemoItem: (key, item) => request("POST", `/admin/chat/memo/${enc(key)}`, item),
+  updateMemoItem: (key, id, change) => request("PATCH", `/admin/chat/memo/${enc(key)}/${enc(id)}`, change),
+  deleteMemoItem: (key, id) => request("DELETE", `/admin/chat/memo/${enc(key)}/${enc(id)}`),
+  clearDoneMemo: (key) => request("DELETE", `/admin/chat/memo/${enc(key)}/done`),
+  // サイドチャット (会話の文脈を引き継ぎ、道具なしで答える別の会話)。`key` は元の会話。質問の応答は SSE。
+  sideChat: (key) => request("GET", `/admin/chat/side/${enc(key)}`),
+  askSideChat: (key, body, { signal = null } = {}) =>
+    streamRequest("POST", `/admin/chat/side/${enc(key)}`, { headers: { "X-Kotoyose-Events": "1" }, body, signal }),
+  deleteSideChat: (key) => request("DELETE", `/admin/chat/side/${enc(key)}`),
   // 委譲の子の承認を、判断役・親 agent・利用者のどの段が決めたかの記録 (新しい順)。`conversation` は子・親どちらのキーにも当たる。
   approvalDecisions: ({ conversation, task, limit } = {}) => {
     const query = new URLSearchParams();
@@ -344,6 +372,12 @@ export const api = {
   steerChatTurn: (turnId, body) => request("POST", `/admin/chat/turns/${enc(turnId)}/steer`, body),
   // まだモデルに渡っていない途中指示を取り下げる。200 は `{ withdrawn, text }`。
   withdrawSteer: (turnId, steerId) => request("DELETE", `/admin/chat/turns/${enc(turnId)}/steer/${enc(steerId)}`),
+  // Web Push: the Host's public key and the registered devices. Neither endpoints nor keys come back.
+  webPushKey: () => request("GET", "/admin/push/key"),
+  webPushDevices: (options) => request("GET", "/admin/push/subscriptions", undefined, options),
+  webPushSubscribe: (subscription) => request("POST", "/admin/push/subscriptions", subscription),
+  webPushRemove: (id, options) => request("DELETE", `/admin/push/subscriptions/${enc(id)}`, undefined, options),
+  webPushTest: (id) => request("POST", `/admin/push/subscriptions/${enc(id)}/test`),
   // Background reads and writes of the read position: a lapsed session must not pull the page to the login screen.
   chatAttention: (options) => request("GET", "/admin/chat/attention", undefined, options),
   markChatSeen: (conversationKey, interactionId, options) =>

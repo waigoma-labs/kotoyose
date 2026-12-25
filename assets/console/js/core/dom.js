@@ -29,15 +29,15 @@ export function append(node, children) {
 }
 
 /**
- * Replace the contents of `container` without losing keyboard focus: the link, button, or summary
- * that had it is matched again by its target, class, and provider section.
+ * Replace the contents of `container` without losing keyboard focus: the link, button, or field
+ * that had it is matched again by its target, class, and provider section (or `data-focus-key` row).
  */
 export function preservingFocus(container, replace) {
-  const focusables = () => ["a", "button", "summary", "input", "textarea"].flatMap((tag) =>
+  const focusables = () => ["a", "button", "summary", "input", "textarea", "select"].flatMap((tag) =>
     Array.from(container.querySelectorAll(tag), (node) => {
       let provider = "";
       for (let parent = node; parent && parent !== container && !provider; parent = parent.parentNode) {
-        provider = parent.getAttribute?.("data-provider") || "";
+        provider = parent.getAttribute?.("data-provider") || parent.getAttribute?.("data-focus-key") || "";
       }
       // A field is told apart by its name and label as well: its class is shared by its siblings.
       const field = tag === "input" || tag === "textarea"

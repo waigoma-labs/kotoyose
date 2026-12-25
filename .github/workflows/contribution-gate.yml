@@ -1,0 +1,26 @@
+name: contribution-gate
+# pull_request_target has a token that can write, so this job must never check out or run the pull request's code.
+on:
+  pull_request_target:
+    types: [opened, edited, synchronize]
+permissions:
+  contents: read
+  issues: write
+  pull-requests: write
+concurrency:
+  group: contribution-gate-${{ github.event.pull_request.number }}
+jobs:
+  gate:
+    if: github.event.repository.private == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          sparse-checkout: .github/scripts
+          persist-credentials: false
+      - run: node .github/scripts/contribution-gate.mjs
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          PULL_NUMBER: ${{ github.event.pull_request.number }}

@@ -92,7 +92,7 @@ impl Drop for WorkGuard {
 }
 
 impl Draining {
-    pub(crate) const MESSAGE: &'static str = "Kotoyose is restarting for an update.";
+    pub(crate) const MESSAGE: &'static str = "Kotoyose is restarting.";
 
     pub(crate) fn http(self) -> crate::error::AppError {
         crate::error::AppError::new(axum::http::StatusCode::SERVICE_UNAVAILABLE, Self::MESSAGE)

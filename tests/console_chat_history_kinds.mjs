@@ -218,12 +218,12 @@ test("preferences dialog offers Send with (Auto by default) and saves the choice
   assert.equal(hinted, 1, "the composer is told so its hint updates without a reload");
 });
 
-test("the dialog is titled Chat settings, with New chats, Typing and History sections", async (t) => {
+test("the dialog is titled Chat settings, with New chats, Typing, notifications and History sections", async (t) => {
   const { node } = await setup(t, { rules: null });
   await preferencesButton(node).click();
   const dialog = document.body.all("dialog")[0];
   assert.equal(dialog.getAttribute("aria-label"), "Chat settings");
-  assert.deepEqual(dialog.all("section").map((section) => section.getAttribute("aria-label")), ["New chats", "Typing", "History"]);
+  assert.deepEqual(dialog.all("section").map((section) => section.getAttribute("aria-label")), ["New chats", "Typing", "Notifications on this device", "History"]);
   assert.match(dialog.textContent, /Name automated chats by/);
   assert.match(dialog.textContent, /For JSON titles, show this field instead, e\.g\. edition_label\./);
   dialog.remove();

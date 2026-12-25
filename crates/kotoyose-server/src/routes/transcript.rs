@@ -4,7 +4,8 @@ use futures_util::StreamExt;
 use kotoyose_domain::{TurnEvent, turn_metrics::TurnMetrics};
 use kotoyose_runtime::TurnStream;
 use kotoyose_storage::{
-    InteractionEventRow, InteractionRecord, SessionRecord, SessionRepository, StorageError,
+    HOST_RESTART_CAUSE, InteractionEventRow, InteractionRecord, RESTART_REASON, SessionRecord,
+    SessionRepository, StorageError, meta,
 };
 use serde_json::json;
 use std::{
@@ -18,9 +19,13 @@ const FLUSH_EVENT_COUNT: usize = 25;
 const FLUSH_INTERVAL: Duration = Duration::from_millis(250);
 const CANCELLED: &str = "turn cancelled or incomplete";
 const INCOMPLETE: &str = "runtime stream ended without completion";
+/// 再開の対象になる turn が、生きている時刻を残す間隔。
+const ALIVE_INTERVAL: Duration = Duration::from_secs(60);
 
 enum Write {
     Event(InteractionEventRow),
+    /// 行の metadata に、turn の途中で足す分。
+    Metadata(serde_json::Value),
     Finish(Outcome),
 }
 
@@ -31,6 +36,13 @@ enum Outcome {
         runtime_session_id: Option<String>,
     },
     Failed(String, chrono::DateTime<chrono::Utc>),
+    /// 終端が来ないまま送り手がいなくなった。
+    Dropped,
+}
+
+/// turn が Host の再起動で止まった、という行の印。
+fn stopped_by_restart(at: chrono::DateTime<chrono::Utc>) -> serde_json::Value {
+    json!({ (meta::STOPPED): {"cause": HOST_RESTART_CAUSE, "at": at} })
 }
 
 async fn flush_pending(
@@ -68,13 +80,18 @@ async fn write_events(
                     flush_pending(sessions, id, &mut events, resolved, route_saved).await?;
                 }
             }
+            Some(Write::Metadata(patch)) => {
+                // 走った候補の記録を先に残し、再開先だけがある行を作らない。
+                flush_pending(sessions, id, &mut events, resolved, route_saved).await?;
+                sessions.merge_interaction_metadata(id, &patch).await?;
+            }
             Some(Write::Finish(outcome)) => {
                 flush_pending(sessions, id, &mut events, resolved, route_saved).await?;
                 return Ok(outcome);
             }
             None => {
                 flush_pending(sessions, id, &mut events, resolved, route_saved).await?;
-                return Ok(Outcome::Failed(CANCELLED.into(), chrono::Utc::now()));
+                return Ok(Outcome::Dropped);
             }
         }
 
@@ -97,7 +114,7 @@ async fn write_events(
 pub(super) struct RecordedRoute {
     pub reference: kotoyose_runtime::TurnReference,
     /// 保存済みセッションを再開できず、再開なしでやり直した turn。
-    pub session_restarted: kotoyose_runtime::SessionRestarted,
+    pub session_restarted: kotoyose_runtime::SessionReport,
     pub cache_key: String,
     pub provider: String,
     pub model: String,
@@ -124,6 +141,38 @@ impl RecordedRoute {
             )
             .await?;
         Ok(())
+    }
+
+    /// 会話の次の turn が続ける CLI のセッションを残す。
+    async fn keep_session(&self, state: &AppState, runtime: &str) -> Result<(), StorageError> {
+        state
+            .sessions
+            .upsert_session(SessionRecord {
+                conversation_key: self.cache_key.clone(),
+                claude_session_id: runtime.into(),
+                runtime_session_id: Some(runtime.into()),
+                provider: self.provider.clone(),
+                model: self.model.clone(),
+                metadata: json!({}),
+            })
+            .await?;
+        state
+            .runtime
+            .sessions
+            .insert(self.cache_key.clone(), runtime.into());
+        Ok(())
+    }
+}
+
+/// 停止・失敗した turn のセッションも残す。残さないと、最初の turn を止めた会話の続きが、前の内容を知らない
+/// 新しいセッションで始まる。
+async fn keep_unfinished_session(
+    state: &AppState,
+    route: Option<&RecordedRoute>,
+) -> Result<(), StorageError> {
+    match route.and_then(|route| Some((route, route.session_restarted.announced()?))) {
+        Some((route, runtime)) => route.keep_session(state, &runtime).await,
+        None => Ok(()),
     }
 }
 
@@ -186,21 +235,7 @@ async fn persist(
             } => {
                 completed = !text.trim().is_empty();
                 if let (Some(runtime), Some(route)) = (&runtime_session_id, route) {
-                    state
-                        .sessions
-                        .upsert_session(SessionRecord {
-                            conversation_key: route.cache_key.clone(),
-                            claude_session_id: runtime.clone(),
-                            runtime_session_id: Some(runtime.clone()),
-                            provider: route.provider.clone(),
-                            model: route.model.clone(),
-                            metadata: json!({}),
-                        })
-                        .await?;
-                    state
-                        .runtime
-                        .sessions
-                        .insert(route.cache_key.clone(), runtime.clone());
+                    route.keep_session(state, runtime).await?;
                 }
                 state
                     .sessions
@@ -219,17 +254,28 @@ async fn persist(
                     .await?
             }
             Outcome::Failed(message, finished_at) => {
+                keep_unfinished_session(state, route).await?;
                 state
                     .sessions
                     .record_failed_at(id, &message, finished_at)
                     .await?
             }
+            Outcome::Dropped => {
+                keep_unfinished_session(state, route).await?;
+                let now = chrono::Utc::now();
+                let message = if detached && state.turns.is_shutting_down() {
+                    state
+                        .sessions
+                        .merge_interaction_metadata(id, &stopped_by_restart(now))
+                        .await?;
+                    RESTART_REASON
+                } else {
+                    CANCELLED
+                };
+                state.sessions.record_failed_at(id, message, now).await?
+            }
         };
-        if route.is_some_and(|route| {
-            route
-                .session_restarted
-                .load(std::sync::atomic::Ordering::SeqCst)
-        }) {
+        if route.is_some_and(|route| route.session_restarted.restarted()) {
             // 印の保存に失敗しても turn の結果は変えない。
             if let Err(error) = state
                 .sessions
@@ -268,6 +314,23 @@ impl Drop for ApprovalOwners {
         let mut owners = self.state.approval_owners.lock().expect("approval owners");
         for id in &self.ids {
             owners.remove(id);
+        }
+    }
+}
+
+/// CLI が新しいセッション ID を知らせるまで待つ。
+async fn announced_session(
+    session: &mut Option<tokio::sync::watch::Receiver<Option<String>>>,
+) -> Option<String> {
+    let Some(session) = session else {
+        return std::future::pending().await;
+    };
+    loop {
+        if session.changed().await.is_err() {
+            return std::future::pending().await;
+        }
+        if let Some(id) = session.borrow_and_update().clone() {
+            return Some(id);
         }
     }
 }
@@ -326,10 +389,25 @@ pub(super) fn record_stream(
         let mut text = String::new();
         let mut tokens = (None, None);
         let mut stream = AssertUnwindSafe(stream).catch_unwind();
+        // 再開の対象になる turn だけが、CLI のセッションと生きている時刻を途中で残す。
+        let mut session = live
+            .as_ref()
+            .filter(|turn| turn.meta.turn_settings.is_some())
+            .map(|turn| turn.session_sink().subscribe());
+        let mut alive = tokio::time::interval(ALIVE_INTERVAL);
         loop {
+            let resumable = session.is_some();
             let event = tokio::select! {
                 biased;
                 Some(event) = injected.recv() => event,
+                Some(id) = announced_session(&mut session) => {
+                    let _ = send.send(Write::Metadata(json!({ (meta::RESUME_SESSION): id })));
+                    continue;
+                }
+                _ = alive.tick(), if resumable => {
+                    let _ = send.send(Write::Metadata(json!({ (meta::ALIVE_AT): chrono::Utc::now() })));
+                    continue;
+                }
                 next = stream.next() => match next {
                     Some(next) => next.unwrap_or_else(|_| {
                         tracing::error!("turn execution panicked");
@@ -379,7 +457,17 @@ pub(super) fn record_stream(
                         crate::turns::CANCELLED_CODE => stopped_at.unwrap_or_else(chrono::Utc::now),
                         _ => chrono::Utc::now(),
                     };
-                    Some(Outcome::Failed(message.clone(), finished_at))
+                    let restart = live.as_ref().is_some_and(|turn| turn.note_failure());
+                    if restart {
+                        let _ = send.send(Write::Metadata(stopped_by_restart(finished_at)));
+                    }
+                    // 更新の割り込みは「取消」のまま残し、CLI が先に落ちた失敗は再起動によるものと書く。
+                    let message = if restart && code != crate::turns::CANCELLED_CODE {
+                        RESTART_REASON.into()
+                    } else {
+                        message.clone()
+                    };
+                    Some(Outcome::Failed(message, finished_at))
                 }
 
                 _ => None,
@@ -638,7 +726,7 @@ mod tests {
         let outcome = write_events(&sessions, id, queue, first, None, &mut route_saved)
             .await
             .unwrap();
-        assert!(matches!(outcome, Outcome::Failed(reason, _) if reason == CANCELLED));
+        assert!(matches!(outcome, Outcome::Dropped));
         let rows = sessions.list_events(id).await.unwrap();
         assert_eq!(rows.iter().map(|row| row.seq).collect::<Vec<_>>(), [0, 1]);
         assert!(rows.iter().all(|row| row.interaction_id == id));

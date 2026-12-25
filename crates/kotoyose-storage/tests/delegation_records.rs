@@ -270,3 +270,50 @@ async fn child_queries_exclude_other_owners_and_deleted_rows() {
     })
     .await;
 }
+
+#[tokio::test]
+async fn interrupted_turns_are_the_undecided_ones_a_host_restart_stopped() {
+    each_backend(async |repo, owner| {
+        let since = Utc::now() - Duration::days(7);
+        let stopped = json!({"cause": "host_restart", "at": Utc::now()});
+        let fail = async |metadata: Value| {
+            let id = insert(&repo, &owner, metadata, false).await;
+            repo.record_failed(id, "cancelled").await.unwrap();
+            id
+        };
+        let undecided = fail(json!({"stopped": stopped})).await;
+        let pending = fail(json!({"stopped": stopped, "auto_resume": "pending"})).await;
+        fail(json!({"stopped": stopped, "auto_resume": "done"})).await;
+        fail(json!({"stopped": stopped, "auto_resume": "skipped"})).await;
+        fail(json!({"stopped": {"cause": "other"}})).await;
+        fail(json!({})).await;
+        insert(&repo, &owner, json!({"stopped": stopped}), true).await;
+        let ids: Vec<_> = repo
+            .interrupted_turns(&owner, since)
+            .await
+            .unwrap()
+            .iter()
+            .map(|row| row.id)
+            .collect();
+        assert_eq!(ids, [undecided, pending]);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_turn_left_running_is_marked_as_stopped_by_the_restart() {
+    // この処理は DB 全体の実行中の行に効くので、共有しないメモリ版だけで流す。
+    let repo = SessionRepository::new(StoragePool::memory());
+    let alive = Utc::now() + Duration::minutes(5);
+    let id = insert(&repo, "owner", json!({"alive_at": alive}), false).await;
+    repo.fail_stale_in_progress(
+        Utc::now() + Duration::minutes(10),
+        kotoyose_storage::RESTART_REASON,
+    )
+    .await
+    .unwrap();
+    let row = repo.find_by_id(id).await.unwrap().unwrap();
+    assert_eq!(row.metadata["stopped"]["cause"], "host_restart");
+    let at = row.metadata["stopped"]["at"].as_str().unwrap();
+    assert_eq!(chrono::DateTime::parse_from_rfc3339(at).unwrap(), alive);
+}

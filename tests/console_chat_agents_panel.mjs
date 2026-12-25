@@ -143,13 +143,15 @@ test("agents panel auto-opens on approval, forwards stop and approval decisions,
     items: [
       { conversation_key: "chat:agents-live", title: "Parent chat", model: "local-claude" },
       { conversation_key: "chat:other-busy", title: "Other busy", model: "local-claude" },
+      { conversation_key: "chat:building", title: "Only a command", model: "local-claude" },
     ],
-    total: 2,
+    total: 3,
   });
   api.agentsSummary = async () => ({
     conversations: {
       "chat:agents-live": { running: 1, approvals: 1, pending_notices: 0, parent_turn_id: null, last_wake: null },
       "chat:other-busy": { running: 2, approvals: 0, pending_notices: 0, parent_turn_id: null, last_wake: null },
+      "chat:building": { running: 0, approvals: 0, commands: 1, pending_notices: 0, parent_turn_id: null, last_wake: null },
     },
   });
   api.conversationAgents = async () => ({
@@ -201,6 +203,11 @@ test("agents panel auto-opens on approval, forwards stop and approval decisions,
   assert.equal(markOf(otherLink).getAttribute("title"), "2 background agents running");
   assert.ok(markOf(otherLink).all("span").some((s) => s.className.includes("dot ring-positive")), "running mark");
   assert.equal(otherLink.all("span").find((s) => s.className === "sr-only").textContent, " (2 background agents running)");
+
+  // No turn and no agent, but a background command is still running: the chat must not look idle.
+  const buildingLink = sidebarLinks.find((a) => a.textContent.includes("Only a command"));
+  assert.equal(markOf(buildingLink).getAttribute("title"), "1 background command running");
+  assert.ok(markOf(buildingLink).all("span").some((s) => s.className.includes("dot ring-positive")), "running mark");
 
   // Approval card inside panel
   const allowBtn = panel.all("button").find((b) => b.textContent === "Allow once");

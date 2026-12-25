@@ -190,7 +190,7 @@ export function mountQueue(chat) {
     const cancel = button("Cancel", "btn btn-sm btn-quiet", stopEditing);
     const entry = {
       sig: "editing", editing: true, field, save, cancel,
-      node: el("li", { class: "chat-queue-row is-editing" }, field, el("span", { class: "chat-queue-actions" }, save, cancel)),
+      node: el("li", { class: "chat-queue-row is-editing", "data-editing": true }, field, el("span", { class: "chat-queue-actions" }, save, cancel)),
     };
     rows.set(id, entry);
     return entry;

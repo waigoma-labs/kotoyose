@@ -2,9 +2,14 @@
 // 画像は base64 で大きいので sessionStorage には載せず、このタブの間だけ保持する。
 // ファイル添付の札は、写しても同じ upload の入れ物を指す (進み具合はどの写しからも同じに見える)。
 
+import { keepsUnsaved } from "../../core/unsaved.js";
+
 const PLAIN_KEY = "new:";
 const drafts = new Map();
 let activeKey = PLAIN_KEY;
+
+// 画面に無い会話の下書きも、窓を閉じると消える。
+keepsUnsaved(() => [...drafts.values()].some((draft) => draft.text || draft.attachments.length));
 
 /** 下書きの鍵。プロジェクトごとに別の下書きを持つ。 */
 export function draftKey(project) {

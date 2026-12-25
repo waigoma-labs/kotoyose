@@ -151,7 +151,7 @@ function sessionActions({ session, keySubtitle, isAlive, onRename }) {
     const reset = el("button", { type: "button", class: "btn btn-sm" }, "Reset");
     const cancel = el("button", { type: "button", class: "btn btn-sm" }, "Cancel");
     const status = el("span", { "aria-live": "polite" });
-    const form = el("form", {}, input, save, reset, cancel, status);
+    const form = el("form", { "data-editing": true }, input, save, reset, cancel, status);
     let saving = false;
     const setDisabled = (disabled) => { save.disabled = reset.disabled = cancel.disabled = input.disabled = disabled; };
     const persist = async (nextTitle) => {

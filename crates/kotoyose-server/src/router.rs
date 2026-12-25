@@ -8,10 +8,10 @@ use tower_http::trace::TraceLayer;
 use crate::console;
 use crate::routes::{
     admin_api, admin_approval_judge, admin_auto_wake, admin_child_auto, admin_components,
-    admin_crud, admin_library, admin_login, admin_mcp, admin_providers, admin_skill_limits,
-    admin_sources, admin_sources_settings, admin_title_generation, admin_turn_limit, chat,
-    children, declaration_bump, files, files_upload, folders, health, host_import, mcp_server,
-    projects, session_settings, sessions, sessions_continue, tags,
+    admin_crud, admin_library, admin_login, admin_mcp, admin_providers, admin_push, admin_resume,
+    admin_skill_limits, admin_sources, admin_sources_settings, admin_title_generation,
+    admin_turn_limit, chat, children, declaration_bump, files, files_upload, folders, health,
+    host_import, mcp_server, projects, session_settings, sessions, sessions_continue, tags,
 };
 use crate::state::AppState;
 
@@ -19,6 +19,7 @@ use crate::state::AppState;
 pub fn build_router(state: Arc<AppState>) -> Router {
     // 弱い参照を持つので、`Arc::get_mut` で状態を組み立て終えたあと (ここ) で付ける。
     crate::queue::install_release_hook(&state);
+    crate::push::install(&state);
     // コマンドの終わりを、表と親の会話の通知へ流す (同じく弱い参照。2 度目以降は何もしない)。
     state.commands.attach(&state);
     Router::new()
@@ -36,6 +37,10 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         )
         .route("/admin/login/console.css", get(console::login_css))
         .route("/admin/login/favicon.svg", get(console::login_favicon))
+        // ホーム画面への追加に使うファイル。認証なしで配るのはこの 3 経路だけ。
+        .route("/admin/manifest.webmanifest", get(console::web_manifest))
+        .route("/admin/sw.js", get(console::service_worker))
+        .route("/admin/icons/{name}", get(console::app_icon))
         .route("/admin/logout", post(console::logout))
         .route("/admin/session", get(console::session_info))
         .route("/admin/ui", get(console::admin_ui))
@@ -95,6 +100,16 @@ pub fn build_router(state: Arc<AppState>) -> Router {
             delete(admin_api::delete_declaration),
         )
         .route("/admin/machine", get(admin_api::machine))
+        .route("/admin/push/key", get(admin_push::public_key))
+        .route(
+            "/admin/push/subscriptions",
+            get(admin_push::list).post(admin_push::register),
+        )
+        .route("/admin/push/subscriptions/{id}", delete(admin_push::remove))
+        .route(
+            "/admin/push/subscriptions/{id}/test",
+            post(admin_push::test),
+        )
         .route(
             "/admin/child-updates",
             get(crate::routes::admin_child_updates::view),
@@ -102,6 +117,10 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route(
             "/admin/child-updates/fetch",
             post(crate::routes::admin_child_updates::fetch),
+        )
+        .route(
+            "/admin/child-updates/apply",
+            post(children::update_all_apps),
         )
         .route(
             "/admin/host-update",
@@ -118,6 +137,10 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route(
             "/admin/host-update/apply",
             post(crate::routes::admin_host_update::apply),
+        )
+        .route(
+            "/admin/host-update/restart",
+            post(crate::routes::admin_host_update::restart),
         )
         .route(
             "/admin/host-update/cancel",
@@ -168,6 +191,19 @@ pub fn build_router(state: Arc<AppState>) -> Router {
             post(crate::routes::chat_commands::cancel),
         )
         .route(
+            "/admin/chat/memo/{key}",
+            get(crate::routes::chat_memo::list).post(crate::routes::chat_memo::add),
+        )
+        .route(
+            "/admin/chat/memo/{key}/done",
+            axum::routing::delete(crate::routes::chat_memo::clear_done),
+        )
+        .route(
+            "/admin/chat/memo/{key}/{id}",
+            axum::routing::patch(crate::routes::chat_memo::patch)
+                .delete(crate::routes::chat_memo::remove),
+        )
+        .route(
             "/admin/chat/queue/{key}",
             get(crate::queue::list)
                 .post(crate::queue::post)
@@ -183,6 +219,12 @@ pub fn build_router(state: Arc<AppState>) -> Router {
             axum::routing::patch(crate::queue::patch_item)
                 .delete(crate::queue::delete_item)
                 .layer(DefaultBodyLimit::max(CHAT_BODY_LIMIT)),
+        )
+        .route(
+            "/admin/chat/side/{key}",
+            get(crate::routes::chat_side::get)
+                .post(crate::routes::chat_side::post)
+                .delete(crate::routes::chat_side::delete),
         )
         .route("/admin/chat/attention", get(crate::routes::attention::list))
         .route("/admin/chat/seen", post(crate::routes::attention::seen))
@@ -226,6 +268,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
             get(children::enrollment_defaults),
         )
         .route("/admin/children/{name}", delete(children::delete))
+        .route("/admin/children/{name}/update", post(children::update_app))
         .route(
             "/admin/children/{name}/auto/recreate",
             post(children::recreate_auto),
@@ -299,6 +342,10 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route(
             "/admin/settings/auto-wake",
             get(admin_auto_wake::get).put(admin_auto_wake::put),
+        )
+        .route(
+            "/admin/settings/resume-after-restart",
+            get(admin_resume::get).put(admin_resume::put),
         )
         .route(
             "/admin/settings/turn-timeout",

@@ -70,6 +70,15 @@ pub(super) struct Launched {
 }
 
 impl Launched {
+    /// 開始済みのターンへの購読し直し。
+    pub(super) fn resumed(turn: Arc<LiveTurn>) -> Self {
+        Self {
+            turn,
+            session_event: "resumed",
+            resolved_header: None,
+        }
+    }
+
     pub(super) fn into_response(self, events: EventFrames) -> Response {
         let id = self.turn.turn_id.parse().expect("UUID header");
         let mut response = subscription(self.turn, INITIAL_CURSOR, events);
@@ -108,6 +117,10 @@ pub(super) async fn launch<F: Future<Output = Result<Selected, TurnEvent>> + Sen
     if let Some(context) = &context {
         record.metadata["context_breakdown"] = json!(context);
     }
+    // 親の turn の設定を持つ行だけが、再起動の後の再開の対象になる。
+    if turn_settings.is_some() {
+        record.metadata[kotoyose_storage::meta::RESUMABLE] = json!(true);
+    }
     let meta = TurnMeta {
         owner: record.api_key_name.clone().expect("detached turn owner"),
         conversation_key: record
@@ -124,6 +137,14 @@ pub(super) async fn launch<F: Future<Output = Result<Selected, TurnEvent>> + Sen
             Some("delegated")
         } else if record.metadata[kotoyose_storage::meta::TURN_ORIGIN] == "wake" {
             Some("wake")
+        } else if record.metadata[kotoyose_storage::meta::TURN_ORIGIN]
+            == super::chat_turn::Resumption::ORIGIN
+        {
+            Some(super::chat_turn::Resumption::ORIGIN)
+        } else if record.metadata[kotoyose_storage::meta::TURN_ORIGIN]
+            == super::chat_side::TURN_ORIGIN
+        {
+            Some(super::chat_side::TURN_ORIGIN)
         } else {
             None
         },
@@ -270,6 +291,17 @@ pub(crate) async fn cancel(
     let turn = state.turns.get(ADMIN_OWNER, &id).ok_or_else(not_found)?;
     // 本文を待たず、本文に左右されないように、先に止める。
     let cancelled = state.delegation.cancel_child_turn(&id) || state.turns.cancel(&id);
+    // 保存の前に Host が落ちても、利用者が止めた turn は再開しない。
+    if cancelled && turn.meta.turn_settings.is_some() {
+        let patch = json!({ (kotoyose_storage::meta::STOP_REQUESTED): true });
+        if let Err(error) = state
+            .sessions
+            .merge_interaction_metadata(turn.meta.interaction_id, &patch)
+            .await
+        {
+            tracing::error!(%error, "recording the stop request failed");
+        }
+    }
     if cancelled {
         let turn_ms = (chrono::Utc::now() - turn.started_at).num_milliseconds();
         let body = axum::body::to_bytes(body, STOP_BODY_LIMIT)

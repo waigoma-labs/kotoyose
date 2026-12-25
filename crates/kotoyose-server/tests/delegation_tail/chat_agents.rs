@@ -326,7 +326,7 @@ async fn summary_counts_running_agents_and_approvals() {
     assert_eq!(
         body["conversations"]["counts"],
         json!({
-            "running": 2, "approvals": 1, "pending_notices": 0,
+            "running": 2, "approvals": 1, "commands": 0, "pending_notices": 0,
             "parent_turn_id": parent.turn.turn_id, "last_wake": null
         })
     );

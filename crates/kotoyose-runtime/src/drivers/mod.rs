@@ -59,6 +59,16 @@ pub async fn run_with_turn_deadline<F: Future>(
     }
 }
 
+/// 道具を確実に絞れない driver (codex・ACP) が、道具を絞った turn をいつもの道具で走らせないための検査。
+fn require_tools(req: &TurnRequest) -> Result<(), crate::RuntimeError> {
+    if req.only_tools.is_some() {
+        return Err(crate::RuntimeError::ProcessFailed(
+            "this driver cannot limit the tools of a turn".into(),
+        ));
+    }
+    Ok(())
+}
+
 /// 隔離実行で追加する読み取り専用 bind (skill の展開先)。
 fn mounts(req: &TurnRequest) -> Vec<(&std::path::Path, &std::path::Path)> {
     req.read_only_mounts
@@ -207,7 +217,7 @@ pub(crate) fn is_reserved_delegation_tool(req: &TurnRequest, server: &str, tool:
     use kotoyose_domain::delegation::{CONVERSATION_TOOLS, DELEGATION_TOOLS, RESERVED_MCP};
     // 利用者は予約名の MCP を定義できないので、この名前の MCP があればサーバーが足したもの。
     // 道具名は `DELEGATION_TOOLS` (委譲の 5 つと承認への答えの 2 つ) か `CONVERSATION_TOOLS`
-    // (会話の名前と作業フォルダ) に完全一致したときだけ許可する。
+    // (会話の名前、作業フォルダ、やることメモ) に完全一致したときだけ許可する。
     server == RESERVED_MCP
         && req.mcps.contains_key(RESERVED_MCP)
         && (DELEGATION_TOOLS.contains(&tool) || CONVERSATION_TOOLS.contains(&tool))
@@ -679,6 +689,9 @@ mod background_tasks_tests;
 
 #[cfg(test)]
 mod legacy_approval_tests;
+
+#[cfg(test)]
+mod no_tools_tests;
 
 #[cfg(test)]
 mod oneshot_args_tests;
