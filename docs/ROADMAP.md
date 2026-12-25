@@ -121,11 +121,11 @@
 ### v2.7.0 のリリースと公表の準備
 
 - [ ] 実機の確認を終える (やることメモの `[確認]`)。
-- [ ] リポジトリを `waigoma-labs/kotoyose` へ移す (オーナーが GitHub で行う)。
-- [ ] 配布元の名前を `waigoma-labs/kotoyose` に変える: Host と Child の更新の取得元、Updates 画面のリンク、`.env.example`、文書、skill の plugin。
+- [x] リポジトリを `waigoma-labs/kotoyose` へ移す (オーナーが GitHub で行う)。 ✅ 2026-12-25
+- [x] 配布元の名前を `waigoma-labs/kotoyose` に変える: Host と Child の更新の取得元、Updates 画面のリンク、`.env.example`、文書、skill の plugin。 ✅ 2026-12-25 (feature/v270) 2.6.3 以前の Host は画面から更新できないので、手で入れ替える手順を利用ガイドに載せた。
 - [ ] 全履歴に `Co-authored-by` を足し、Gmail が出ている 2 件の作者を `users.noreply` に直す。履歴を書き換えるので、バックアップを取り、開いている worktree をまとめてから強制 push する。
 - [ ] GitHub の設定: `accepted` ラベル、PR の同時数の上限、脆弱性の非公開報告。`contribution-gate` を試しの PR で確かめる。
-- [ ] 版を 2.7.0 に上げてリリースし、2.6.3 から更新できることを確かめる。
+- [ ] 版を 2.7.0 に上げてリリースし、2.6.3 から手順どおりに入れ替えられることを確かめる。
 - [ ] 紹介動画 (`feat/promo-video`) の最後の URL が移転先になっていることを確かめて公表する。
 
 ## v2.7.1 — 初めての人が使い始められるようにする

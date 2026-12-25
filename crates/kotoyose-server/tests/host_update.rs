@@ -126,7 +126,7 @@ mod release {
         let folder = if matches!(asset, Asset::WrongUrl) {
             format!("/releases/waigoma/another-project/releases/download/v{version}")
         } else {
-            format!("/releases/waigoma/kotoyose/releases/download/v{version}")
+            format!("/releases/waigoma-labs/kotoyose/releases/download/v{version}")
         };
         let name = format!("kotoyose-{version}-linux-x64.tar.gz");
         // gzip ustar with one regular file, kotoyose-999.0.0/bin/kotoyose-server.
@@ -149,7 +149,7 @@ mod release {
         });
         let router = Router::new()
             .route(
-                "/github/repos/waigoma/kotoyose/releases/latest",
+                "/github/repos/waigoma-labs/kotoyose/releases/latest",
                 get(move || async move { Json(latest) }),
             )
             .route(
@@ -165,7 +165,7 @@ mod release {
         let update = HostUpdate::new(
             temp.path().join("kotoyose-server"),
             SourceHttp::new(Endpoints::loopback(&base.parse().unwrap()), Limits::DEFAULT),
-            "waigoma/kotoyose".into(),
+            "waigoma-labs/kotoyose".into(),
             true,
         )
         .with_download_base(download_base);

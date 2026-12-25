@@ -279,7 +279,7 @@ mod policy_tests {
         }
     }
 
-    const BASE: &str = "https://github.com/waigoma/kotoyose/releases/download/v2.5.2/";
+    const BASE: &str = "https://github.com/waigoma-labs/kotoyose/releases/download/v2.5.2/";
 
     #[test]
     fn github_hosts_are_https_and_exact() {
@@ -308,24 +308,25 @@ mod policy_tests {
     fn asset_urls_must_be_this_releases_download_folder() {
         let source = Source::github();
         let name = "pkg.tar.gz";
-        let check = |link: &str| source.asset_url("waigoma/kotoyose", "2.5.2", &asset(name, link));
+        let check =
+            |link: &str| source.asset_url("waigoma-labs/kotoyose", "2.5.2", &asset(name, link));
         assert!(check(&format!("{BASE}{name}")).is_ok());
         for bad in [
             // 別のリポジトリ、バージョン、ホスト、スキーム
             "https://github.com/evil/kotoyose/releases/download/v2.5.2/pkg.tar.gz",
-            "https://github.com/waigoma/kotoyose/releases/download/v2.5.1/pkg.tar.gz",
-            "https://evil.example/waigoma/kotoyose/releases/download/v2.5.2/pkg.tar.gz",
-            "http://github.com/waigoma/kotoyose/releases/download/v2.5.2/pkg.tar.gz",
-            "https://github.com@evil.example/waigoma/kotoyose/releases/download/v2.5.2/pkg.tar.gz",
+            "https://github.com/waigoma-labs/kotoyose/releases/download/v2.5.1/pkg.tar.gz",
+            "https://evil.example/waigoma-labs/kotoyose/releases/download/v2.5.2/pkg.tar.gz",
+            "http://github.com/waigoma-labs/kotoyose/releases/download/v2.5.2/pkg.tar.gz",
+            "https://github.com@evil.example/waigoma-labs/kotoyose/releases/download/v2.5.2/pkg.tar.gz",
             // フォルダの外へ出す、またはエンコードで隠す
-            "https://github.com/waigoma/kotoyose/releases/download/v2.5.2/../v2.5.1/pkg.tar.gz",
-            "https://github.com/waigoma/kotoyose/releases/download/v2.5.2/%2e%2e/v2.5.1/pkg.tar.gz",
-            "https://github.com/waigoma/kotoyose/releases/download/v2.5.2/%2E%2E%2Fpkg.tar.gz",
-            "https://github.com/waigoma/kotoyose/releases/download/v2.5.2/sub/pkg.tar.gz",
-            "https://github.com/waigoma/kotoyose/releases/download/v2.5.2/pkg.tar.gz?x=1",
-            "https://github.com/waigoma/kotoyose/releases/download/v2.5.2/pkg.tar.gz#frag",
+            "https://github.com/waigoma-labs/kotoyose/releases/download/v2.5.2/../v2.5.1/pkg.tar.gz",
+            "https://github.com/waigoma-labs/kotoyose/releases/download/v2.5.2/%2e%2e/v2.5.1/pkg.tar.gz",
+            "https://github.com/waigoma-labs/kotoyose/releases/download/v2.5.2/%2E%2E%2Fpkg.tar.gz",
+            "https://github.com/waigoma-labs/kotoyose/releases/download/v2.5.2/sub/pkg.tar.gz",
+            "https://github.com/waigoma-labs/kotoyose/releases/download/v2.5.2/pkg.tar.gz?x=1",
+            "https://github.com/waigoma-labs/kotoyose/releases/download/v2.5.2/pkg.tar.gz#frag",
             // 資産名と一致しない
-            "https://github.com/waigoma/kotoyose/releases/download/v2.5.2/other.tar.gz",
+            "https://github.com/waigoma-labs/kotoyose/releases/download/v2.5.2/other.tar.gz",
             "not a url",
         ] {
             assert!(check(bad).is_err(), "{bad}");
@@ -333,7 +334,7 @@ mod policy_tests {
         assert!(
             source
                 .asset_url(
-                    "waigoma/kotoyose",
+                    "waigoma-labs/kotoyose",
                     "2.5.2",
                     &asset("..", &format!("{BASE}.."))
                 )

@@ -18,7 +18,7 @@ use std::{
     time::Duration,
 };
 
-pub(crate) const DEFAULT_REPO: &str = "waigoma/kotoyose";
+pub(crate) const DEFAULT_REPO: &str = "waigoma-labs/kotoyose";
 const RETRY_SECONDS: [u64; 4] = [60, 300, 1800, 3600];
 /// 資産がまだ Release に無いだけのときに再確認する回数 (1 分、5 分、30 分)。
 const WAITING_RECHECKS: usize = 3;

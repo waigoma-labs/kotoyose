@@ -4,7 +4,7 @@ import { api, ApiError } from "../assets/console/js/core/api.js";
 import { renderSettings } from "../assets/console/js/pages/settings/index.js";
 import { flush, installFakeDom } from "./support/fake-dom.mjs";
 
-const release = "https://github.com/waigoma/kotoyose/releases/tag/v2.4.1";
+const release = "https://github.com/waigoma-labs/kotoyose/releases/tag/v2.4.1";
 const click = (root, label) => root.all("button").find((button) => button.textContent === label).click();
 
 async function mount(t, state = {}) {
@@ -41,7 +41,7 @@ async function mount(t, state = {}) {
 test("shows_running_and_latest_versions", async (t) => {
   const { body } = await mount(t, { checked_at: new Date(Date.now() - 180000).toISOString(), check_error: "Check unavailable" });
   assert.match(body.textContent, /Runningv2\.4\.0Latestv2\.4\.1Availablechecked 3 min ago/);
-  assert.match(body.textContent, /GitHub Releases · waigoma\/kotoyose/);
+  assert.match(body.textContent, /GitHub Releases · waigoma-labs\/kotoyose/);
   assert.equal(body.all("a").find((a) => a.textContent === "Release notes").getAttribute("href"), release);
   assert.equal(body.all("p").find((p) => p.textContent === "Check unavailable").className, "hint");
 });
@@ -251,7 +251,7 @@ test("failed_shows_error_and_retry", async (t) => {
 test("unsupported_platform_shows_release_link", async (t) => {
   const { body } = await mount(t, { supported: false, latest: null });
   assert.match(body.textContent, /Updates from the Console are available on Linux x64 hosts\./);
-  assert.equal(body.all("a")[0].getAttribute("href"), "https://github.com/waigoma/kotoyose/releases");
+  assert.equal(body.all("a")[0].getAttribute("href"), "https://github.com/waigoma-labs/kotoyose/releases");
   // Nothing to update from here; restarting does not depend on the platform.
   assert.deepEqual(body.all("button").map((b) => b.textContent), ["Restart when idle", "Interrupt and restart"]);
 });

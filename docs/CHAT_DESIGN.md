@@ -1,6 +1,6 @@
 # Kotoyose Chat 設計案 — v2.5
 
-2026-12-12 ｜ 対象 waigoma/kotoyose v2.4.3 ｜ 実装前の提案 ｜ [ロードマップ](./ROADMAP.md)
+2026-12-12 ｜ 対象 waigoma-labs/kotoyose v2.4.3 ｜ 実装前の提案 ｜ [ロードマップ](./ROADMAP.md)
 
 ## 0. Claude への初回依頼
 
@@ -16,7 +16,7 @@
 
 ### 既存コードの地図
 
-以下は GitHub 上で読んだ実装。フロントの相対パスは [assets/console/js/pages/chat/](https://github.com/waigoma/kotoyose/tree/HEAD/assets/console/js/pages/chat) 起点。変更前に該当バージョンで再確認する。
+以下は GitHub 上で読んだ実装。フロントの相対パスは [assets/console/js/pages/chat/](https://github.com/waigoma-labs/kotoyose/tree/HEAD/assets/console/js/pages/chat) 起点。変更前に該当バージョンで再確認する。
 
 | ファイル | 現行の役割 | 変更方針 |
 | --- | --- | --- |
@@ -29,7 +29,7 @@
 | turn-store.js | api と通知への依存、実行一覧、再接続、取消、承認 | 通信と通知を注入可能にする。管理用 singleton の共有を避ける |
 | turn-transport.js | DOM 非依存の SSE ループ。再試行間隔 0/50/200/500/1000 ms。400/404/409 は再試行対象外 | 再利用優先。長いスリープ後は一覧と履歴を再照合 |
 
-[router.rs](https://github.com/waigoma/kotoyose/blob/HEAD/crates/kotoyose-server/src/router.rs) と [routes/chat.rs](https://github.com/waigoma/kotoyose/blob/HEAD/crates/kotoyose-server/src/routes/chat.rs) が設計の分岐点。現行 POST /v1/chat/completions は selection・handoff・rewind を消し、Client の policy と key.name で Attached 実行する。管理側は CSRF 検証後に ADMIN_OWNER とヘッダー指定の delivery を使う。一般向け画面から管理 API を呼ぶ方式は採用しない。既存 /v1 の挙動も変更しない。
+[router.rs](https://github.com/waigoma-labs/kotoyose/blob/HEAD/crates/kotoyose-server/src/router.rs) と [routes/chat.rs](https://github.com/waigoma-labs/kotoyose/blob/HEAD/crates/kotoyose-server/src/routes/chat.rs) が設計の分岐点。現行 POST /v1/chat/completions は selection・handoff・rewind を消し、Client の policy と key.name で Attached 実行する。管理側は CSRF 検証後に ADMIN_OWNER とヘッダー指定の delivery を使う。一般向け画面から管理 API を呼ぶ方式は採用しない。既存 /v1 の挙動も変更しない。
 
 ## 2. 画面仕様（M1 で検証、M3 で提供）
 

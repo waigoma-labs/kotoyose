@@ -14,7 +14,7 @@ use tower::ServiceExt;
 use url::Url;
 
 const VERSION: &str = "2.5.2";
-const REPO: &str = "waigoma/kotoyose";
+const REPO: &str = "waigoma-labs/kotoyose";
 const COMMIT: &str = "c0ffee0123456789c0ffee0123456789c0ffee01";
 
 enum Reply {

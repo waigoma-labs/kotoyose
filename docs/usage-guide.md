@@ -94,6 +94,24 @@ systemd の `Restart=on-failure` (`kotoyose.service.example` の設定) があ�
 そのディレクトリに、更新の作業用に `.kotoyose-update` フォルダーを作り、元の実行ファイルは `kotoyose-server.previous` として残します。
 元に戻すには、`kotoyose-server.previous` を `kotoyose-server` へ戻して再起動します。
 
+#### 2.6.3 以前から更新する
+
+リポジトリを `waigoma-labs/kotoyose` へ移したため、2.6.3 以前の Host は画面からの取得に失敗します。一度だけ、次の手順で入れ替えてください。`/opt/kotoyose` は実際の展開先に置き換えます。
+
+1. 動いている会話を終わらせます。
+2. [GitHub Releases](https://github.com/waigoma-labs/kotoyose/releases) から新しい版をダウンロードし、上の手順で照合と展開までを行います (`config.yml` と `.env` は今のものを使うので、コピーしません)。
+3. 展開したフォルダで、今の実行ファイルを控えてから入れ替えます。
+
+   ```sh
+   for name in kotoyose-server kotoyose-cli; do
+     cp -p "/opt/kotoyose/bin/$name" "/opt/kotoyose/bin/$name.previous"
+     install -m 755 "bin/$name" "/opt/kotoyose/bin/$name.new"
+     mv -f "/opt/kotoyose/bin/$name.new" "/opt/kotoyose/bin/$name"
+   done
+   ```
+
+4. Host を再起動します (systemd なら `sudo systemctl restart kotoyose`)。
+
 ### 画面から再起動する
 
 Settings › Updates の `Restart without updating` で、版を入れ替えずに Host を起動し直せます。ディスク上の実行ファイルが使われるので、自分でビルドして置き換えた版への切り替えにも使えます。
@@ -1443,7 +1461,7 @@ Host に登録した HTTP MCP は、Child に登録し直さなくても、そ�
 
 ### Child の更新を配る
 
-Host は起動後に裏で、自分と同じバージョンの Child パッケージを GitHub Release (既定は `waigoma/kotoyose`) から取り込み、Child へ配る場所 (`KOTOYOSE_CHILD_UPDATES_DIR`、既定は `~/.local/share/kotoyose/child-updates/<platform>/current`) に公開します。手で公開する手順は要りません。
+Host は起動後に裏で、自分と同じバージョンの Child パッケージを GitHub Release (既定は `waigoma-labs/kotoyose`) から取り込み、Child へ配る場所 (`KOTOYOSE_CHILD_UPDATES_DIR`、既定は `~/.local/share/kotoyose/child-updates/<platform>/current`) に公開します。手で公開する手順は要りません。
 
 - 取り込むのは Host 自身のバージョンだけです。`.sha256` で検証してから公開し、検証に失敗したものは公開せず、今の公開を変えません。Child はこれまでどおり mTLS の Child 回線だけで受け取り、インターネットへ出る必要はありません。
 - 失敗したときは 1 分、5 分、30 分、以後 1 時間ごとに再試行します。公開済みの版が Host より新しいときは下げません。

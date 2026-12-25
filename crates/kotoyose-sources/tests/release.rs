@@ -17,22 +17,22 @@ use sha2::{Digest, Sha256};
 use support::{FakeUpstream, tgz};
 use tempfile::tempdir;
 
-const REPOSITORY: &str = "waigoma/kotoyose";
+const REPOSITORY: &str = "waigoma-labs/kotoyose";
 const ARCHIVE: &str = "kotoyose-2.4.0-linux-x64.tar.gz";
 const INNER: &str = "kotoyose-2.4.0/bin/kotoyose-server";
 const BINARY: &[u8] = b"server binary";
 
 async fn metadata(tag: &'static str) -> Result<kotoyose_sources::release::Release, SourceError> {
     let upstream = FakeUpstream::start(Router::new().route(
-        "/github/repos/waigoma/kotoyose/releases/latest",
+        "/github/repos/waigoma-labs/kotoyose/releases/latest",
         get(move || async move {
             Json(json!({
                 "tag_name": tag,
-                "html_url": "https://github.com/waigoma/kotoyose/releases/tag/v2.4.0",
+                "html_url": "https://github.com/waigoma-labs/kotoyose/releases/tag/v2.4.0",
                 "published_at": "2026-12-08T00:00:00Z",
                 "assets": [{
                     "name": ARCHIVE,
-                    "browser_download_url": "https://github.com/waigoma/kotoyose/releases/download/v2.4.0/kotoyose-2.4.0-linux-x64.tar.gz",
+                    "browser_download_url": "https://github.com/waigoma-labs/kotoyose/releases/download/v2.4.0/kotoyose-2.4.0-linux-x64.tar.gz",
                     "size": 42,
                 }]
             }))

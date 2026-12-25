@@ -5,8 +5,8 @@
   "author": {
     "name": "waigoma"
   },
-  "homepage": "https://github.com/waigoma/kotoyose",
-  "repository": "https://github.com/waigoma/kotoyose",
+  "homepage": "https://github.com/waigoma-labs/kotoyose",
+  "repository": "https://github.com/waigoma-labs/kotoyose",
   "license": "Apache-2.0",
   "keywords": ["kotoyose", "delegation", "mcp"]
 }

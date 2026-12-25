@@ -19,7 +19,7 @@ use tokio::{
 
 use crate::{turns::TurnRegistry, work_gauge::WorkGauge};
 
-pub(crate) const REPOSITORY: &str = "waigoma/kotoyose";
+pub(crate) const REPOSITORY: &str = "waigoma-labs/kotoyose";
 const LIMIT: u64 = 256 * 1024 * 1024;
 const INTERRUPT_WAIT: Duration = Duration::from_secs(30);
 

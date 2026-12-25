@@ -3,7 +3,7 @@ import { statusChip } from "../../components/badge.js";
 import { card } from "../../components/card.js";
 import { errorLine, notice } from "../../components/states.js";
 
-const repository = "waigoma/kotoyose";
+const repository = "waigoma-labs/kotoyose";
 const releases = `https://github.com/${repository}/releases`;
 
 const phases = {
