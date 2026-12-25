@@ -2,6 +2,7 @@ use std::sync::Arc;
 
 use axum::Router;
 use axum::extract::DefaultBodyLimit;
+use axum::response::Redirect;
 use axum::routing::{MethodRouter, delete, get, post, put};
 use tower_http::compression::{
     CompressionLayer,
@@ -48,6 +49,8 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/admin/icons/{name}", get(console::app_icon))
         .route("/admin/logout", post(console::logout))
         .route("/admin/session", get(console::session_info))
+        // ポートまでのアドレスを開いた人を画面へ送る。
+        .route("/", get(|| async { Redirect::temporary("/admin/ui") }))
         .route("/admin/ui", get(console::admin_ui))
         .route(
             "/admin/ui/console/{version}/{*path}",

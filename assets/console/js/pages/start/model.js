@@ -2,6 +2,7 @@
 import { canonicalProviderId } from "../../components/provider-names.js";
 
 const SKIPPED_KEY = "kotoyose.start.skipped";
+const NEXT_KEY = "kotoyose.start.next";
 const DRIVERS = { claude: "claude", codex: "codex" };
 /** The place the guide makes: this machine, not isolated. */
 export const HOST_PLACE = "host";
@@ -20,14 +21,28 @@ export function skipGuide(storage = globalThis.localStorage) {
   try { storage?.setItem(SKIPPED_KEY, "1"); } catch { /* It is offered again next time. */ }
 }
 
+/** "What's next" shows on the Dashboard of the browser that went through the guide, until it is dismissed. */
+export function nextStepsWanted(storage = globalThis.localStorage) {
+  try { return storage?.getItem(NEXT_KEY) === "show"; } catch { return false; }
+}
+
+export function setNextSteps(value, storage = globalThis.localStorage) {
+  try {
+    if (value === "dismissed" || storage?.getItem(NEXT_KEY) === null) storage?.setItem(NEXT_KEY, value);
+  } catch { /* Only a hint is lost. */ }
+}
+
+/** The step to look at now: the first one that is not done. */
+export const currentStep = (done) => done.findIndex((value) => !value);
+
 /** One row per tool: installed ones first, each with the connection on this machine that uses it. */
 export function toolRows(tools, connections) {
   const found = Object.entries(tools ?? {}).sort(([a], [b]) => ORDER.indexOf(a) - ORDER.indexOf(b));
-  return found.map(([provider, { installed }]) => {
+  return found.map(([provider, { installed, install }]) => {
     const own = (connections ?? []).filter((conn) =>
       canonicalProviderId(conn.provider) === provider && conn.on === "local" && conn.kind === "subscription");
     const connection = own.find(usable) ?? own[0] ?? null;
-    return { provider, installed: Boolean(installed), connection, ready: usable(connection) };
+    return { provider, installed: Boolean(installed), install: install ?? null, connection, ready: usable(connection) };
   }).sort((a, b) => Number(b.installed || Boolean(b.connection)) - Number(a.installed || Boolean(a.connection)));
 }
 

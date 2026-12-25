@@ -345,7 +345,19 @@ async fn console_crud_settings_machine_and_tools_contracts() {
             setup["tools"][provider]["installed"].is_boolean(),
             "{provider}"
         );
+        #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+        assert!(
+            setup["tools"][provider]["install"]
+                .as_str()
+                .is_some_and(|command| command.starts_with("curl -fsSL 'https://")),
+            "{provider}"
+        );
     }
+    let (status, root) = request(&app, "GET", "/", json!({}), false).await;
+    assert_eq!(
+        (status, root),
+        (StatusCode::TEMPORARY_REDIRECT, Value::Null)
+    );
     let (status, machine) = request(&app, "GET", "/admin/machine", json!({}), false).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(machine["platform"], std::env::consts::OS);

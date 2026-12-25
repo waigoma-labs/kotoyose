@@ -2,6 +2,7 @@
 // chosen here is saved as ordinary connections and places, so the other pages show and change the same things.
 
 import { api } from "../../core/api.js";
+import { writeClipboard } from "../../core/clipboard.js";
 import { connectionPoller } from "../../core/connection-poll.js";
 import { el } from "../../core/dom.js";
 import { statusChip } from "../../components/badge.js";
@@ -15,11 +16,11 @@ import { preferredModel, savePreferredModel } from "../chat/helpers.js";
 import { pushSettingsSection } from "../chat/push-settings.js";
 import { NEW_CONNECTION } from "../providers/helpers.js";
 import { connectionLogin } from "../providers/login-ui.js";
-import { HOST_PLACE, connectionFor, firstModel, placeFor, skipGuide, toolRows } from "./model.js";
+import { HOST_PLACE, connectionFor, currentStep, firstModel, placeFor, setNextSteps, skipGuide, toolRows } from "./model.js";
 
-/** One numbered step; `setDone` turns its number into a check mark. */
+/** One step; `setDone` turns its number into a check mark. Without a number it is optional. */
 function step(number, title, help, body) {
-  const mark = el("span", { class: "start-mark", "aria-hidden": "true" }, String(number));
+  const mark = el("span", { class: "start-mark", "aria-hidden": "true" }, number ? String(number) : "+");
   const state = el("span", { class: "sr-only" });
   const node = el("li", { class: "card start-step" },
     mark,
@@ -29,6 +30,7 @@ function step(number, title, help, body) {
       body));
   return {
     node,
+    isDone: () => node.classList.contains("is-done"),
     setDone(done) {
       node.classList.toggle("is-done", done);
       mark.textContent = done ? "✓" : String(number);
@@ -37,15 +39,43 @@ function step(number, title, help, body) {
   };
 }
 
+/** How to add a tool that is missing: the vendor's own command, to run in a terminal. */
+function installHelp(product, command) {
+  const status = el("span", { class: "hint", role: "status" });
+  const copy = el("button", { class: "btn btn-sm", type: "button", "aria-label": `Copy the install command of ${product}`, onclick: async () => {
+    status.textContent = await writeClipboard(command) ? "Copied" : "Could not copy. Select the command instead.";
+  } }, "Copy");
+  return el("details", { class: "raw-details" },
+    el("summary", {}, "How to install"),
+    el("div", { class: "start-install" }, el("code", { class: "mono small" }, command), copy, status));
+}
+
 function toolsStep(ctx) {
   const list = el("div", { class: "start-tools" });
+  const missing = el("div", { class: "start-tools" });
+  const missingLabel = el("summary", {});
+  const others = el("details", { class: "raw-details start-others" }, missingLabel,
+    el("p", { class: "hint" }, "Run the command in a terminal on the machine where Kotoyose runs, then press Check again."), missing);
+  const again = el("button", { class: "btn btn-sm", type: "button", onclick: async () => {
+    again.disabled = true;
+    error.textContent = "";
+    try {
+      ctx.tools = (await api.setup()).tools;
+      await ctx.reload();
+    } catch (failure) {
+      error.textContent = failure.message;
+    } finally {
+      again.disabled = false;
+    }
+  } }, "Check again");
   const error = errorLine();
   const logins = new Map();
   const view = step(1, "Choose your AI tools",
     "Kotoyose runs the AI command line tools of this machine, with the subscriptions you already have.", [
-      list, error,
-      el("p", { class: "hint" }, "No subscription? ",
-        el("a", { href: connectionHash(NEW_CONNECTION, "openai_compat") }, "Use an API key or a local model"), "."),
+      list, others, error,
+      el("div", { class: "start-tools-foot" },
+        el("p", { class: "hint" }, "No subscription? ",
+          el("a", { href: connectionHash(NEW_CONNECTION, "openai_compat") }, "Use an API key or a local model"), "."), again),
     ]);
   let shown = "";
 
@@ -55,6 +85,7 @@ function toolsStep(ctx) {
     try {
       const { name, body } = connectionFor(provider, ctx.connections.map(({ id }) => id));
       await api.putConnection(name, body);
+      setNextSteps("show");
       await ctx.savePlace(null);
       await ctx.reload();
     } catch (failure) {
@@ -63,7 +94,7 @@ function toolsStep(ctx) {
     }
   }
 
-  function row({ provider, installed, connection, ready }) {
+  function row({ provider, installed, install, connection, ready }) {
     const { product, vendor } = providerName(provider);
     const checking = connection?.state?.checking === true;
     let login = null;
@@ -83,6 +114,7 @@ function toolsStep(ctx) {
         el("span", { class: "start-tool-name" }, product, vendor ? el("span", { class: "small muted" }, ` ${vendor}`) : null),
         connection ? statusChip(ready ? { tone: "positive", label: "Ready" } : connectionAuthBadge(connection))
           : installed ? useButton : el("span", { class: "small muted" }, "Not installed")),
+      !connection && !installed && install ? installHelp(product, install) : null,
       login?.node);
   }
 
@@ -92,14 +124,17 @@ function toolsStep(ctx) {
       const rows = toolRows(ctx.tools, ctx.connections);
       const signature = JSON.stringify(rows.map(({ provider, installed, connection, ready }) =>
         [provider, installed, connection?.id, connection?.state?.auth, connection?.state?.checking, ready]));
-      view.setDone(rows.some(({ ready }) => ready));
+      view.setDone(ctx.canChat());
       if (signature === shown) return;
       shown = signature;
-      list.replaceChildren(...rows.map(row));
-      if (!rows.some(({ installed, connection }) => installed || connection)) {
-        list.prepend(el("p", { class: "hint" },
-          "None was found. Install one of these tools on this machine, then reload this page."));
-      }
+      const found = rows.filter(({ installed, connection }) => installed || connection);
+      const absent = rows.filter((item) => !found.includes(item));
+      list.replaceChildren(...found.map(row));
+      list.hidden = !found.length;
+      missing.replaceChildren(...absent.map(row));
+      others.hidden = !absent.length;
+      missingLabel.textContent = found.length ? `Not installed (${absent.length})` : "No AI tool was found on this machine. Install one of these";
+      if (!found.length) others.open = true;
     },
     teardown: () => { for (const login of logins.values()) login.teardown(); },
   };
@@ -120,6 +155,7 @@ function folderStep(ctx) {
     try {
       await ctx.savePlace(folder);
       view.setDone(true);
+      ctx.redraw();
     } catch (error) {
       status.textContent = error.message;
     } finally {
@@ -152,6 +188,9 @@ export async function renderStart(main, { config, isCurrent = () => true }) {
   }
   if (!isCurrent() || !main.isConnected) return undefined;
 
+  ctx.canChat = () => toolRows(ctx.tools, ctx.connections).some((row) => row.ready)
+    || ctx.connections.some((conn) => conn.kind !== "subscription");
+
   /** Makes the place a chat runs in; with a folder, chats start there. */
   ctx.savePlace = async (folder) => {
     if (!folder && ctx.places[HOST_PLACE]) return;
@@ -168,27 +207,35 @@ export async function renderStart(main, { config, isCurrent = () => true }) {
   };
   const chat = el("a", { class: "btn btn-primary", href: "#/chat", onclick: async (event) => {
     event.preventDefault();
+    setNextSteps("show");
     await suggestModel().catch(() => {});
     location.hash = "#/chat";
   } }, "Start a chat");
   const chatHint = el("p", { class: "hint", role: "status" });
   const tools = toolsStep(ctx);
   const push = pushSettingsSection();
-  const steps = [
+  const numbered = [
     tools, folderStep(ctx),
-    push && step(3, "Get notified on this device",
-      "Optional. Open Kotoyose on your phone and turn this on there too: approvals and replies reach you when you are away.", push),
-    step(push ? 4 : 3, "Start your first chat", "Pick a model under the message box, and ask for something in your folder.",
+    step(3, "Start your first chat", "Ask for something in your folder. The model can be changed under the message box.",
       el("div", { class: "start-chat" }, chat, chatHint)),
-  ].filter(Boolean);
+  ];
+  const optional = push && step(null, "Get notified on this device",
+    "Optional, and can wait. Open Kotoyose on your phone and turn this on there too: approvals and replies reach you when you are away.", push);
 
   const draw = () => {
     tools.draw();
-    const ready = toolRows(ctx.tools, ctx.connections).some((row) => row.ready)
-      || ctx.connections.some((conn) => conn.kind !== "subscription");
+    const ready = ctx.canChat();
     chatHint.textContent = ready ? "" : "Choose a tool and log in first.";
     chat.classList.toggle("is-waiting", !ready);
+    // One step stands out at a time, so the eye goes to what is left.
+    const current = currentStep(numbered.map((item) => item.isDone()));
+    numbered.forEach(({ node }, index) => {
+      node.classList.toggle("is-current", index === current);
+      if (index === current) node.setAttribute("aria-current", "step");
+      else node.removeAttribute("aria-current");
+    });
   };
+  ctx.redraw = draw;
   const poller = connectionPoller(main, {
     apply(response) {
       ctx.connections = response?.connections ?? [];
@@ -198,7 +245,7 @@ export async function renderStart(main, { config, isCurrent = () => true }) {
   ctx.reload = async () => poller.update(await api.connections({ cached: true }));
 
   wait.replaceWith(body);
-  body.append(...steps.map(({ node }) => node));
+  body.append(...[...numbered, optional].filter(Boolean).map(({ node }) => node));
   draw();
   poller.watch(ctx.connections);
   return () => {

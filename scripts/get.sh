@@ -109,7 +109,10 @@ write_host_unit() {
   fi
   [[ $PATH != *$'\n'* ]] || fail "PATH contains a line break."
   # 今の PATH を残す。systemd の既定の PATH には、ホームの下に入れた AI CLI が含まれない。
-  path=${PATH//\\/\\\\}
+  # AI CLI の公式インストーラーはここへ入れる。後から入れても見つかるように、まだ無くても足す。
+  path=$PATH
+  [[ :$path: == *":$HOME/.local/bin:"* ]] || path+=":$HOME/.local/bin"
+  path=${path//\\/\\\\}
   path=${path//\"/\\\"}
   path=${path//%/%%}
   mkdir -p "$(dirname "$unit")"

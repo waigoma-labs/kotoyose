@@ -1,5 +1,6 @@
 import { isFresh } from "../start/model.js";
 import { stripNotices, wakeStatusDividerModel } from "./agent-notice.js";
+import { firstChatIdeas } from "./first-chat.js";
 import { rewindButton, rewindContextView } from "./rewind.js";
 import { handoffDivider } from "./handoff-divider.js";
 import { OLDER_RESULT } from "./history-loader.js";
@@ -458,7 +459,14 @@ export function mountConversation(chat) {
     chat.syncSendButton();
   };
 
-  chat.onSessionsRendered = () => chat.syncTitle();
+  chat.onSessionsRendered = () => {
+    chat.syncTitle();
+    // The list arrives after the page: the first chat ever gets something to start from.
+    const first = chat.hasNoConversations?.() === true && !isFresh(chat.config);
+    if (first === (chat.firstChat ?? false)) return;
+    chat.firstChat = first;
+    chat.refreshWelcome();
+  };
 
   chat.renderWelcome = function() {
     // A gone default is fixed in Preferences; with no default saved, the same dialog offers one.
@@ -469,7 +477,13 @@ export function mountConversation(chat) {
       isFresh(chat.config) && el("a", { class: "chat-empty-link", href: "#/start" }, "Set up Kotoyose first"),
       prefsLabel && el("button", {
         type: "button", class: "chat-empty-link", onclick: (event) => chat.openPreferences(event?.currentTarget),
-      }, prefsLabel)));
+      }, prefsLabel),
+      chat.firstChat && firstChatIdeas((text) => {
+        chat.textarea.value = text;
+        chat.fitTextarea?.();
+        chat.syncSendButton();
+        chat.textarea.focus();
+      })));
     chat.refreshInsights?.();
   };
 

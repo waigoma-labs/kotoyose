@@ -252,6 +252,10 @@
 .chat-older-row .empty-line,
 .chat-older-row .error-state { padding: 0; }
 
+.chat-ideas { display: flex; flex-direction: column; align-items: stretch; gap: 8px; margin-top: 8px; }
+.chat-ideas .hint { margin: 0 0 4px; }
+.chat-idea { height: auto; min-height: 40px; padding-block: 8px; text-align: left; }
+
 .chat-empty-title {
   margin: 0 0 6px;
   font-size: 16px;

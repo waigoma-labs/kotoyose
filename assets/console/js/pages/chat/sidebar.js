@@ -378,6 +378,11 @@ export function mountSidebar(chat) {
     },
   });
 
+  /** True once the list is read and nothing is in it, whatever the filter. */
+  chat.hasNoConversations = () => listKnown && !reloading && !loadFailed && !sessions.length && !sidebarQuery.trim()
+    && historyKind !== HISTORY_KIND.AUTO && historySource === HISTORY_SOURCE.ALL && !hasRules()
+    && !turnStore.provisionalSessions().length;
+
   chat.renderSessionList = function() {
     if (projectDrag.active()) {
       renderDeferred = true;
