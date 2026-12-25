@@ -149,6 +149,9 @@
 - [x] 9. 遅い回線のスマートフォンで、Console を早く開けるようにする (2026-12-25 オーナーの声)。JS と CSS を起動時に Host がまとめて圧縮する (`console/bundle.rs`)。Chat 以外のページは、開いたときに読む。画面のプログラムは service worker が端末に残し (会話と API の応答は残さない)、最初の読み取りはプログラムと同時に始め、定期の確認は 1 回の往復にまとめる。
 - [x] 10. 入れた後の画面の流れを見直す (2026-12-26 オーナー提案)。何も無い Host で、案内 → 最初の会話 → Dashboard を PC とスマートフォンの幅で通して確認した。次の手順だけを目立たせ、任意の通知は会話の後ろへ移した。AI CLI が無いときは公式のコマンドを出す。最初の Chat に頼み方の例、Dashboard に `What's next` を出す。Settings › General は General / Automation / System に分けた。
   - 5 時間枠の開始に Antigravity を足した。未確認: 実際の Antigravity のサブスクへの送信。
+- [x] 11. Child で動かす会話でも、Chat に利用枠を出す (2026-12-26 オーナー要望)。`show_quota` が off の接続では、Host が Child に残量を聞いていなかった。Chat で選んでいる接続だけは聞く。
+  - 未確認: Child の `Share quota with host` は、今は hello に載るだけで、off でも残量を返す。off を守ると、今見えている人の表示が消えるので、扱いを決めてから直す。
+- [x] 12. agent が自分で移った worktree を、入力欄の worktree のチップに出す (2026-12-26 オーナー要望)。道具の記録から画面側で判断し、会話のフォルダは変えない。
 - [ ] 5. Windows だけで使う人のために、Host を Windows に入れられるようにする。
   - 今の状態: 配布しているのは Child とデスクトップアプリだけ。`cargo check -p kotoyose-server --target x86_64-pc-windows-gnu` は通る (2026-12-25、警告 7 件)。起動と動作は未確認。
   - Wine で確認 (2026-12-26): `HOME` を渡せば起動し、OpenAI 互換の会話・続き・追加メッセージ・フォルダとファイルの表示・SQLite の保存とバックアップが動いた。Windows の実機と、Claude・Codex の CLI は未確認。
