@@ -227,7 +227,15 @@ impl Operation {
 
     pub fn output(self, kind: &str) -> Option<bool> {
         match (self, kind) {
-            (Self::Turn, "delta" | "event" | "turn_event" | "tool_call" | "permission_request")
+            (
+                Self::Turn,
+                "delta"
+                | "event"
+                | "turn_event"
+                | "tool_call"
+                | "permission_request"
+                | kotoyose_protocol::TURN_SESSION,
+            )
             | (Self::Login, "login_output")
             | (Self::SessionCollect, "session_collect_batch")
             | (Self::Command, command::STATUS | command::OUTPUT) => Some(false),

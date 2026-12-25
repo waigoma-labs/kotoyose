@@ -1893,6 +1893,14 @@ time.sleep(30)
                 let frame = loop {
                     let frame = next(&mut events).await;
                     assert_ne!(frame.envelope.kind, "runner_stream_done");
+                    // Host へ渡す側 (`Mux::forward`) が受け付ける種類であること。
+                    assert!(
+                        crate::frame::Operation::Turn
+                            .output(&frame.envelope.kind)
+                            .is_some(),
+                        "{}",
+                        frame.envelope.kind
+                    );
                     if frame.envelope.kind == kotoyose_protocol::TURN_SESSION {
                         break frame;
                     }

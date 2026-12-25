@@ -20,7 +20,7 @@ pub enum Event<'a> {
         pid: u32,
         reason: &'static str,
     },
-    RunnerFailure,
+    RunnerFailure(&'a str),
     PolicySaved,
     IdleSaved,
     LoginFailed {
@@ -111,7 +111,7 @@ pub fn record(home: &Path, event: Event<'_>) {
         Event::Stopped(None) => "connection stopped".into(),
         Event::RunnerStart(pid) => format!("runner started pid={pid}"),
         Event::RunnerStop { pid, reason } => format!("runner stopped pid={pid} reason={reason}"),
-        Event::RunnerFailure => "runner failed".into(),
+        Event::RunnerFailure(reason) => format!("runner failed: {reason}"),
         Event::PolicySaved => "policy saved".into(),
         Event::IdleSaved => "runner idle timeout saved".into(),
         Event::LoginFailed { provider, reason } => {
