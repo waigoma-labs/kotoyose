@@ -4,6 +4,7 @@ import { hasWorktrees, repositoryKey, worktreePicker } from "./worktree-picker.j
 import { modelConnectionMemory, modelEffortMemory, modelGroupMemory } from "./selection/model-efforts.js";
 import { menuGroup, menuRow } from "./selection-menu.js";
 import { modelMenu } from "./model-menu.js";
+import { mountQuotaMeter } from "./quota-meter.js";
 import { selectionPopups } from "./selection-popup.js";
 import { api } from "../../core/api.js";
 import { catalogRefs } from "../../core/model-catalog.js";
@@ -118,7 +119,7 @@ const PICKERS = {
 const CHIP_ICONS = { folder: "folder", worktree: "branch", toolset: "wrench", approval: "shield" };
 
 /**
- * The composer's selection controls. `top` (folder, alias, toolset) sits above the text and `row` (+, model, approval,
+ * The composer's selection controls. `top` (folder, alias, toolset) sits above the text and `row` (+, model, quota, approval,
  * context ring, Send) below it; both views share this layout and only spacing differs (chat.css).
  * @param {object} chat the chat page state
  * @param {(selection: object) => unknown} onChange applies a new selection
@@ -173,7 +174,9 @@ export function mountSelectionRow(chat, onChange, { attach, send, meter, onPopup
   }
   // The strip above the text never wraps (it scrolls sideways when full); Send closes the row below it.
   top.append(slots.folder, slots.worktree, aliasTag, slots.toolset);
-  row.append(attach, slots.model, slots.approval, meter, send);
+  const quota = mountQuotaMeter(chat, popups);
+  chat.syncQuota = quota.sync;
+  row.append(attach, slots.model, quota.node, slots.approval, meter, send);
   chat.closeSelectionPopup = popups.close;
   chat.syncSelectionRow = () => {
     popups.close();
@@ -240,6 +243,7 @@ export function mountSelectionRow(chat, onChange, { attach, send, meter, onPopup
       // An alias fixes the model, toolset and approval: those chips step back while it holds.
       chip.classList.toggle("is-from-alias", mode === "alias" && !folderChoice);
     }
+    quota.sync();
     if (focusLeaves) [chips.folder, chips.model].find((chip) => !chip.disabled)?.focus();
     syncOverflow();
   };
@@ -267,5 +271,5 @@ export function mountSelectionRow(chat, onChange, { attach, send, meter, onPopup
   }
   top.addEventListener("scroll", syncOverflow);
   if (typeof ResizeObserver === "function") new ResizeObserver(syncOverflow).observe(top);
-  return { top, row };
+  return { top, row, teardown: quota.teardown };
 }

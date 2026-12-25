@@ -265,6 +265,7 @@ fn router(web: Web) -> Router {
                         include_str!("../../assets/console/css/pages/chat-side-pane.css"),
                         include_str!("../../assets/console/css/pages/chat-focus.css"),
                         include_str!("../../assets/console/css/pages/chat-question.css"),
+                        include_str!("../../assets/console/css/pages/chat-quota.css"),
                         include_str!("../../assets/console/css/pages/library.css"),
                         include_str!("../../assets/console/css/pages/sources.css"),
                         include_str!("../../assets/console/css/pages/updates.css"),

@@ -176,6 +176,8 @@ function buildMessageInput(chat, addFiles) {
 
   chat.syncSendButton = function() {
     syncFileConsent(chat);
+    // Runs when a turn starts and ends, which is when the subscription's usage moves.
+    chat.syncQuota?.();
     for (const action of chat.messagesEl?.querySelectorAll(".chat-rewind-action") ?? []) {
       action.hidden = chat.isStreaming();
     }
@@ -376,13 +378,19 @@ export function mountComposer(chat) {
   // The ring opens the Context tab; the page root wires `chat.openContext` (the Context tab, in both views).
   const meter = mountContextMeter(() => chat.openContext?.());
   chat.updateContextMeter = (context) => meter.update(context, { show: Boolean(chat.conversationKey) });
-  const { top, row } = mountSelectionRow(chat, choose, {
+  const { top, row, teardown: stopRow } = mountSelectionRow(chat, choose, {
     attach: attachments.button, send: sendBtn, meter: meter.node,
     onPopup: (open) => {
       chat.selectionPopupOpen = open;
       chat.syncSendButton();
     },
   });
+
+  const cleanup = chat.composerCleanup;
+  chat.composerCleanup = () => {
+    stopRow();
+    cleanup();
+  };
 
   chat.composerForm = el("form", { class: "chat-composer", "data-unsaved": "own" },
     chat.sendNotice.node,
