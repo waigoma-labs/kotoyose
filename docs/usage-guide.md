@@ -52,7 +52,7 @@ PostgreSQL は任意です。未設定の場合、Host はインメモリで動�
 SHA-256 の照合に成功すると展開に進みます。
 
 ```sh
-version=2.7.0
+version=2.7.1
 archive="kotoyose-${version}-linux-x64.tar.gz"
 sha256sum -c "${archive}.sha256" && tar -xzf "$archive" && cd "kotoyose-${version}"
 ```
