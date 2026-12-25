@@ -32,7 +32,7 @@ async-stream = "0.3"
 async-trait = "0.1"
 axum = { version = "0.8.9", default-features = false, features = ["json", "http1", "tokio", "query", "ws"] }
 tower = { version = "0.5.3", features = ["util"] }
-tower-http = { version = "0.6", features = ["trace", "limit", "fs"] }
+tower-http = { version = "0.6", features = ["trace", "limit", "fs", "compression-br", "compression-gzip"] }
 reqwest = { version = "0.12", default-features = false, features = ["json", "stream", "rustls-tls"] }
 sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "tls-rustls-ring-webpki", "postgres", "sqlite", "json", "chrono", "uuid", "macros"] }
 chrono = { version = "0.4", features = ["serde"] }
@@ -53,6 +53,7 @@ bytes = "1"
 semver = "1"
 zip = { version = "2", default-features = false, features = ["deflate"] }
 flate2 = "1"
+brotli = "8"
 tar = { version = "0.4.46", default-features = false }
 zstd = "0.13"
 rusqlite = { version = "0.32", features = ["bundled"] }

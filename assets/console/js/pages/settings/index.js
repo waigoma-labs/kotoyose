@@ -1,15 +1,11 @@
-import { renderEndpoint } from "../endpoint/index.js";
-import { renderLimits } from "../limits/index.js";
-import { renderMachine } from "../machine/index.js";
-import { renderSecrets } from "../secrets/index.js";
-import { renderUpdates } from "../updates/index.js";
+import { lazyPage } from "../../core/lazy-page.js";
 
 export const SETTINGS_SECTIONS = [
-  { key: "general", label: "General", render: renderMachine },
-  { key: "updates", label: "Updates", render: renderUpdates },
-  { key: "endpoint", label: "Endpoint", render: renderEndpoint },
-  { key: "secrets", label: "Secrets", render: renderSecrets },
-  { key: "limits", label: "Limits", render: renderLimits },
+  { key: "general", label: "General", render: lazyPage(() => import("../machine/index.js"), "renderMachine") },
+  { key: "updates", label: "Updates", render: lazyPage(() => import("../updates/index.js"), "renderUpdates") },
+  { key: "endpoint", label: "Endpoint", render: lazyPage(() => import("../endpoint/index.js"), "renderEndpoint") },
+  { key: "secrets", label: "Secrets", render: lazyPage(() => import("../secrets/index.js"), "renderSecrets") },
+  { key: "limits", label: "Limits", render: lazyPage(() => import("../limits/index.js"), "renderLimits") },
 ];
 
 export function settingsSection(key) {

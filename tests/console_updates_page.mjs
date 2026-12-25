@@ -32,7 +32,7 @@ async function mount(t, state = {}) {
       view.phase = phase;
     });
   }
-  const cleanup = renderSettings(body, { rest: ["updates"], refreshHost: () => calls.push(["refresh"]) });
+  const cleanup = await renderSettings(body, { rest: ["updates"], refreshHost: () => calls.push(["refresh"]) });
   t.after(cleanup);
   await flush();
   return { body, calls, view, cleanup, tick: async (ms = 1000) => { t.mock.timers.tick(ms); await flush(); } };

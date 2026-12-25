@@ -101,6 +101,7 @@ async fn main() -> anyhow::Result<()> {
     // 前の実行の受け取り途中と、行の無い添付の実体を消す。
     kotoyose_server::start_file_inbox(&state).await;
     kotoyose_server::start_push(&state).await;
+    kotoyose_server::warm_console();
     let router = build_router(state.clone());
     let http = tokio::spawn(async move {
         axum::serve(

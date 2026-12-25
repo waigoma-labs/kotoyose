@@ -6,6 +6,7 @@ import { api } from "./core/api.js";
 import { hasDesktopIpc } from "./core/desktop-bridge.js";
 import { el } from "./core/dom.js";
 import { lastChatHash, rememberChat, startupChatHash } from "./core/last-chat.js";
+import { lazyPage, prefetchPages } from "./core/lazy-page.js";
 import { push } from "./core/push.js";
 import { createRouter } from "./core/router.js";
 import { listenForNotificationClicks, registerServiceWorker } from "./core/service-worker.js";
@@ -24,48 +25,32 @@ import {
 } from "./components/peek.js";
 import { startConsoleUpdate } from "./components/console-update.js";
 import { startDesktopUpdates } from "./components/update-notice.js";
-import { renderAliases } from "./pages/aliases/index.js";
 import { startAttentionFeed } from "./pages/chat/attention-link.js";
 import { renderChat } from "./pages/chat/index.js";
 import { notifications } from "./pages/chat/notifications.js";
 import { clearFocusUnlessChat } from "./pages/chat/focus-mode.js";
-import { renderChildren } from "./pages/children/index.js";
-import { renderCombos } from "./pages/combos/index.js";
-import { renderDashboard } from "./pages/dashboard/index.js";
-import { renderModels } from "./pages/models/index.js";
-import { renderExecutions } from "./pages/executions/index.js";
-import { renderImports } from "./pages/imports/index.js";
-import { renderMcps } from "./pages/mcps/index.js";
-import { renderPlaces } from "./pages/places/index.js";
-import { renderPrompts } from "./pages/prompts/index.js";
-import { renderProviders } from "./pages/providers/index.js";
-import { renderStart } from "./pages/start/index.js";
 import { renderSettings, settingsSection, SETTINGS_SECTIONS } from "./pages/settings/index.js";
-import { renderSkills } from "./pages/skills/index.js";
-import { renderToolsets } from "./pages/toolsets/index.js";
-import { renderSources } from "./pages/sources/index.js";
-import { renderUsage } from "./pages/usage/index.js";
 
 const PAGES = {
-  dashboard: renderDashboard,
+  dashboard: lazyPage(() => import("./pages/dashboard/index.js"), "renderDashboard"),
   settings: renderSettings,
-  start: renderStart,
+  start: lazyPage(() => import("./pages/start/index.js"), "renderStart"),
   chat: renderChat,
-  providers: renderProviders,
-  children: renderChildren,
-  combos: renderCombos,
-  aliases: renderAliases,
-  models: renderModels,
+  providers: lazyPage(() => import("./pages/providers/index.js"), "renderProviders"),
+  children: lazyPage(() => import("./pages/children/index.js"), "renderChildren"),
+  combos: lazyPage(() => import("./pages/combos/index.js"), "renderCombos"),
+  aliases: lazyPage(() => import("./pages/aliases/index.js"), "renderAliases"),
+  models: lazyPage(() => import("./pages/models/index.js"), "renderModels"),
   engines: () => { location.replace("#/models"); },
-  toolsets: renderToolsets,
-  places: renderPlaces,
-  prompts: renderPrompts,
-  skills: renderSkills,
-  mcps: renderMcps,
-  sources: renderSources,
-  usage: renderUsage,
-  imports: renderImports,
-  executions: renderExecutions,
+  toolsets: lazyPage(() => import("./pages/toolsets/index.js"), "renderToolsets"),
+  places: lazyPage(() => import("./pages/places/index.js"), "renderPlaces"),
+  prompts: lazyPage(() => import("./pages/prompts/index.js"), "renderPrompts"),
+  skills: lazyPage(() => import("./pages/skills/index.js"), "renderSkills"),
+  mcps: lazyPage(() => import("./pages/mcps/index.js"), "renderMcps"),
+  sources: lazyPage(() => import("./pages/sources/index.js"), "renderSources"),
+  usage: lazyPage(() => import("./pages/usage/index.js"), "renderUsage"),
+  imports: lazyPage(() => import("./pages/imports/index.js"), "renderImports"),
+  executions: lazyPage(() => import("./pages/executions/index.js"), "renderExecutions"),
 };
 
 async function handleSignOut() {
@@ -212,3 +197,4 @@ startAttentionFeed({
 registerServiceWorker();
 listenForNotificationClicks();
 void push.reconcile();
+prefetchPages(() => import("./pages/dashboard/index.js"));

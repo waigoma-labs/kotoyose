@@ -3,6 +3,10 @@ use std::sync::Arc;
 use axum::Router;
 use axum::extract::DefaultBodyLimit;
 use axum::routing::{MethodRouter, delete, get, post, put};
+use tower_http::compression::{
+    CompressionLayer,
+    predicate::{Predicate, SizeAbove},
+};
 use tower_http::trace::TraceLayer;
 
 use crate::console;
@@ -517,7 +521,23 @@ pub fn build_router(state: Arc<AppState>) -> Router {
                 .layer(library_body_limit()),
         )
         .layer(TraceLayer::new_for_http())
+        // 会話の一覧や履歴の JSON は、圧縮すると数分の 1 になる。流れてくる応答 (SSE) と、すでに圧縮した画面のファイルは触らない。
+        .layer(CompressionLayer::new().compress_when(SizeAbove::new(COMPRESS_FROM).and(is_json)))
         .with_state(state)
+}
+
+/// 小さな応答は 1 回で届くので、圧縮しても速くならない。
+const COMPRESS_FROM: u16 = 1024;
+
+fn is_json(
+    _: axum::http::StatusCode,
+    _: axum::http::Version,
+    headers: &axum::http::HeaderMap,
+    _: &axum::http::Extensions,
+) -> bool {
+    headers
+        .get(axum::http::header::CONTENT_TYPE)
+        .is_some_and(|kind| kind.as_bytes().starts_with(b"application/json"))
 }
 
 /// チャット API の本文上限。base64 の画像 (1 枚 20 MiB まで、最大 20 枚) を載せるため 64 MiB とする。

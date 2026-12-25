@@ -66,7 +66,7 @@ pub use auth::AdminAuthConfig;
 pub use child_hub::ChildHub;
 pub use child_hub_folders::ChildFolderError;
 pub use child_hub_skills::ChildSkillError;
-pub use console::console_version;
+pub use console::{console_version, warm_console};
 pub use router::build_router;
 pub use routes::admin_providers::warm_provider_cache;
 pub use routes::health::instance_id;

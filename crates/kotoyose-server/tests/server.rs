@@ -1648,3 +1648,56 @@ async fn deleting_a_connection_without_title_settings_leaves_them_unset() {
             .contains_key("title_generation")
     );
 }
+
+/// 画面は、まとめて圧縮した少ない数のファイルで開く。遅い回線ではファイルごとの往復が効く。
+#[tokio::test]
+async fn the_console_opens_with_a_few_compressed_files() {
+    let app = router(app_state(ConfigV2::default(), None));
+    let base = format!("/admin/ui/console/{}", console_version());
+    let get = |path: String, coding: &str| {
+        Request::builder()
+            .uri(format!("http://localhost{path}"))
+            .header("authorization", basic(USER, PASS))
+            .header("accept-encoding", coding)
+            .body(Body::empty())
+            .expect("request")
+    };
+    let html = body_text(send(&app, get("/admin/ui".into(), "")).await).await;
+    assert!(html.contains(&format!("{base}/js/bundle/app.js")), "{html}");
+    assert!(html.contains(&format!("{base}/bundle.css")), "{html}");
+    assert!(!html.contains("js/main.js"), "{html}");
+
+    let mut opening = 0;
+    for path in ["js/bundle/app.js", "bundle.css"] {
+        let plain = send(&app, get(format!("{base}/{path}"), "br;q=0")).await;
+        assert!(!plain.headers().contains_key("content-encoding"));
+        let plain = body_bytes(plain).await.len();
+        for coding in ["br", "gzip"] {
+            let packed = send(
+                &app,
+                get(format!("{base}/{path}"), &format!("deflate, {coding}")),
+            )
+            .await;
+            assert_eq!(packed.status(), StatusCode::OK);
+            assert_eq!(packed.headers()["content-encoding"], coding);
+            assert_eq!(packed.headers()["vary"], "accept-encoding");
+            let packed = body_bytes(packed).await.len();
+            assert!(packed * 3 < plain, "{path} {coding}: {packed} of {plain}");
+            if coding == "br" {
+                opening += packed;
+            }
+        }
+    }
+    // 増えすぎたら、最初の画面に要らないものが `app.js` に入っていないかを確かめる。
+    assert!(
+        opening < 320_000,
+        "opening the Console takes {opening} bytes"
+    );
+
+    let refused = send(
+        &app,
+        get_without_credentials(&format!("{base}/js/bundle/pages.js")),
+    )
+    .await;
+    assert_eq!(refused.status(), StatusCode::UNAUTHORIZED);
+}

@@ -7,7 +7,8 @@ let writing = 0;
 keepsUnsaved(() => writing > 0);
 
 // Event views may render without a page context, so keep the most recently loaded catalog.
-export let latestComponentCatalog = null;
+let latestComponentCatalog = null;
+export const loadedComponentCatalog = () => latestComponentCatalog;
 
 export class ApiError extends Error {
   constructor(status, message, data = null) {
