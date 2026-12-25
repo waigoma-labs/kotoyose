@@ -25,6 +25,7 @@ pub mod title_generation;
 pub mod toolset_refs;
 pub mod turn_metrics;
 pub mod turn_summary;
+pub mod usage_windows;
 mod validation;
 pub use approval_judge::{
     ApprovalJudge, JUDGE_DEFAULT_PARENT_WINDOW, JUDGE_DEFAULT_PER_HOUR, JUDGE_KEY,
@@ -63,3 +64,4 @@ pub use title_generation::{
     TITLE_MODEL_MAX_CHARS, TitleCandidate, TitleGeneration,
 };
 pub use toolset_refs::{ToolsetRef, remove_toolset_refs, rewrite_toolset_refs};
+pub use usage_windows::{StartMode, USAGE_WINDOW_MAX_TIMES, USAGE_WINDOWS_KEY, WindowStart};

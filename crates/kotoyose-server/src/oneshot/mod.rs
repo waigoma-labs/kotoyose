@@ -391,6 +391,60 @@ async fn attempt<T>(
     }
 }
 
+/// 固定の短い文を 1 通だけ送る。サブスクの 5 時間枠を始めるために使い、返事の中身は見ない。
+///
+/// 送る文は固定で、読ませる内容も無いので、候補に選べない codex の接続でも使える (承認は deny-all、作業
+/// フォルダは空の一時フォルダ)。失敗の理由コードを返す。
+pub(crate) async fn ping(
+    state: &AppState,
+    name: &str,
+    model: &str,
+    limits: &Limits,
+    counters: &Counters,
+) -> Result<(), &'static str> {
+    if !limits.try_consume() {
+        return Err("budget");
+    }
+    let config = state.config.read().await.clone();
+    let mut connection = config.connections.get(name).cloned().ok_or("missing")?;
+    let isolated = needs_isolation(&connection);
+    if isolated
+        && !state.drivers.contains_key(name)
+        && !kotoyose_runtime::isolation::bwrap_available()
+    {
+        return Err("isolation");
+    }
+    expand_host_auth_paths(&mut connection.auth);
+    let (resolved_secret, secrets) = execution_secrets(state, &config, &connection, name, None)
+        .await
+        .map_err(|_| "secret_store")?;
+    let prepared = Prepared {
+        name: name.to_owned(),
+        model: model.to_owned(),
+        connection,
+        resolved_secret,
+        secrets,
+        isolated,
+        timeout: CLI_TIMEOUT,
+    };
+    let req = OneShotRequest {
+        purpose: "usage_window",
+        candidates: &[],
+        source_policy: DataPolicy::NoTraining,
+        system: "Reply with OK only. Do not use tools.",
+        input: "Reply only: OK",
+        max_output_chars: 2_000,
+        limits,
+        counters,
+        timeout: None,
+    };
+    match call_model(state, &req, &prepared, req.input).await {
+        // 返事が崩れていても、モデルは答えたので枠は始まっている。
+        Ok(_) | Err(CallError::Fatal(_) | CallError::Failed("empty")) => Ok(()),
+        Err(CallError::Cool(code, _) | CallError::Failed(code)) => Err(code),
+    }
+}
+
 /// モデルを 1 回呼び、出力の全文を返す。
 async fn call_model(
     state: &AppState,

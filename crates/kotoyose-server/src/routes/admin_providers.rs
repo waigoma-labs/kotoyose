@@ -546,6 +546,27 @@ async fn probe_status(state: &AppState, id: &str, conn: &Connection, on: &Placem
     status
 }
 
+/// 接続の状態を今すぐ読む。残量を画面に出さない設定でも読む。接続が無ければ `None`。
+pub(crate) async fn fresh_status(state: &AppState, id: &str) -> Option<Value> {
+    let config = state.config.read().await.clone();
+    let conn = config.connections.get(id)?;
+    let on = place(&config, id, conn);
+    if !conn.show_quota {
+        let mut conn = conn.clone();
+        conn.show_quota = true;
+        return Some(probe_status(state, id, &conn, &on).await);
+    }
+    let ticket = state.provider_cache.read().await.ticket(id);
+    let status = probe_status(state, id, conn, &on).await;
+    let key = cache_key(state, id, conn, &on);
+    state
+        .provider_cache
+        .write()
+        .await
+        .store(ticket, id, key, status.clone());
+    Some(status)
+}
+
 async fn row(
     state: &AppState,
     config: &ConfigV2,

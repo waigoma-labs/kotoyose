@@ -10,9 +10,9 @@ use crate::routes::{
     admin_api, admin_approval_judge, admin_auto_wake, admin_child_auto, admin_components,
     admin_crud, admin_library, admin_login, admin_mcp, admin_providers, admin_push, admin_resume,
     admin_setup, admin_skill_limits, admin_source_inspection, admin_sources,
-    admin_sources_settings, admin_storage, admin_title_generation, admin_turn_limit, chat,
-    children, declaration_bump, files, files_upload, folders, health, host_import, mcp_server,
-    projects, session_settings, sessions, sessions_continue, tags,
+    admin_sources_settings, admin_storage, admin_title_generation, admin_turn_limit,
+    admin_usage_windows, chat, children, declaration_bump, files, files_upload, folders, health,
+    host_import, mcp_server, projects, session_settings, sessions, sessions_continue, tags,
 };
 use crate::state::AppState;
 
@@ -432,6 +432,14 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route(
             "/admin/settings/source-inspection",
             get(admin_source_inspection::get).put(admin_source_inspection::put),
+        )
+        .route(
+            "/admin/settings/usage-windows",
+            get(admin_usage_windows::get).put(admin_usage_windows::put),
+        )
+        .route(
+            "/admin/settings/usage-windows/{connection}/start",
+            post(admin_usage_windows::start),
         )
         .route("/admin/sources/inspect", post(admin_sources::inspect))
         .route("/admin/sources/check", post(admin_sources::check_all))

@@ -12,11 +12,13 @@
 - 会話の保存先に SQLite を足し、既定にしました。PostgreSQL の用意が要りません。Settings › General の `Storage` で PostgreSQL と切り替えられ、今のデータも写せます。SQLite のバックアップも同じ場所で取れます。
 - Chat のモデル名の近くに、その接続の利用枠を出すようにしました。
 - Sources から skill や plugin を取り込む前に、中身を調べて危険度と理由を出すようにしました。Settings › General の `Safety check for sources` でモデルを選ぶと、AI も中身を読みます。危険と出たときは、理由を確認するまで取り込めません。
+- サブスクの 5 時間枠を、短い文を 1 通送って先に始められるようにしました。Settings › General の `Usage windows` で、Claude と Codex の接続ごとに「切れるたびに始める」か「決めた時刻に始める」を選びます。既定は off です。
 
 ### 変更
 
 - **`DATABASE_URL` が無い Host は、メモリではなく SQLite に保存します。** `DATABASE_URL` を設定している Host は今までどおりです。何も残したくないときは `KOTOYOSE_STORAGE=memory` を設定してください。
 - 設定ファイルが無くても起動するようにしました。Secrets の鍵も、無ければ自動で作ります。
+- 場所 (`places`) が無い設定で最初の接続を足すと、Host の場所も一緒に作るようにしました。これまでは Chat が `Choose a place` で止まりました。
 
 ## 2.7.0 (未公開)
 

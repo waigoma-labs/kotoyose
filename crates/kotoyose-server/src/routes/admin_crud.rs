@@ -422,7 +422,12 @@ pub async fn delete_connection(
     if !judge_candidates_removed.is_empty() {
         next.set_approval_judge(Some(&judge_settings))?;
     }
-    // So are the source inspection's.
+    // A new connection that reuses the name must not inherit its automatic messages.
+    let mut usage_windows = next.usage_windows()?;
+    if usage_windows.remove(&name).is_some() {
+        next.set_usage_windows(&usage_windows)?;
+    }
+    // The source inspection's candidates are handled the same way.
     let mut inspection_settings = next.source_inspection()?;
     let mut inspection_candidates_removed = Vec::new();
     inspection_settings.candidates.retain(|candidate| {

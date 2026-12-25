@@ -1,0 +1,39 @@
+/* Settings > General, "Usage windows": js/pages/machine/usage-windows.js */
+
+.usage-window {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 12px 14px;
+  border: 1px solid var(--hairline);
+  border-radius: 8px;
+  min-width: 0;
+}
+.usage-window-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 28px;
+}
+.usage-window-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr));
+  gap: 12px;
+}
+.usage-window-schedule:not([hidden]) {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.usage-window-days {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+}
+.usage-window > p {
+  margin: 0;
+}
+.usage-window > p:empty {
+  display: none;
+}

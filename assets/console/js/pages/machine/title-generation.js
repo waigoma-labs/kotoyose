@@ -46,7 +46,7 @@ function connectionOptions(connections, current) {
 const OTHER_MODEL = { value: "__other__", label: "Other…" };
 
 /** The catalog's models that an eligible connection can run: what the picker offers. */
-function modelOptions(catalog, connections) {
+export function modelOptions(catalog, connections) {
   const eligible = new Set(connections.filter((item) => item.eligible).map(({ name }) => name));
   return (catalog?.models ?? []).map((entry) => ({
     value: entry.model_ref,

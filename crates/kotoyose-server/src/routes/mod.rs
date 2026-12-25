@@ -27,6 +27,7 @@ pub(crate) mod admin_sources_settings;
 pub(crate) mod admin_storage;
 pub(crate) mod admin_title_generation;
 pub(crate) mod admin_turn_limit;
+pub(crate) mod admin_usage_windows;
 pub(crate) mod chat;
 pub(crate) mod children;
 pub(crate) mod files;

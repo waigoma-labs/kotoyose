@@ -270,6 +270,7 @@ fn router(web: Web) -> Router {
                         include_str!("../../assets/console/css/pages/sources.css"),
                         include_str!("../../assets/console/css/pages/updates.css"),
                         include_str!("../../assets/console/css/pages/start.css"),
+                        include_str!("../../assets/console/css/pages/usage-windows.css"),
                         include_str!("../../assets/console/css/pages/children.css"),
                         include_str!("../../assets/console/css/pages/imports.css"),
                     ),

@@ -52,6 +52,7 @@ mod state;
 pub mod storage_choice;
 mod title;
 pub mod turns;
+pub mod usage_windows;
 pub mod work_gauge;
 
 /// 委譲など、HTTP を介さない turn の開始口。

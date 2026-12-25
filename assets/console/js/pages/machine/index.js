@@ -13,6 +13,7 @@ import { approvalJudgeCard } from "./approval-judge.js";
 import { storageCard } from "./storage.js";
 import { sourceInspectionCard } from "./source-inspection.js";
 import { titleGenerationCard } from "./title-generation.js";
+import { usageWindowsCard } from "./usage-windows.js";
 
 const ISOLATION = [
   { key: "bwrap", title: "Bubblewrap (bwrap)", sub: "Sandbox that runs the isolated place", yes: "Available", no: "Not installed" },
@@ -86,7 +87,7 @@ export async function renderMachine(main, { title = "Machine" } = {}) {
       subtitle: "What this host offers the agents. Reload config re-reads the configuration file from disk.",
       actions: [reloadStatus, reload],
     }),
-    el("div", { class: "page-stack" }, body, storageCard(), resumeCard(), childAutoCard(), titleGenerationCard(), approvalJudgeCard(), sourceInspectionCard()),
+    el("div", { class: "page-stack" }, body, storageCard(), resumeCard(), childAutoCard(), titleGenerationCard(), approvalJudgeCard(), sourceInspectionCard(), usageWindowsCard()),
   );
 
   const load = async () => {

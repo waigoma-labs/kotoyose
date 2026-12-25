@@ -82,6 +82,8 @@ pub struct AppState {
     pub(crate) judge_breaker: crate::delegation::judge::Breaker,
     /// 取り込み前の検査の枠・カウンタ・直近の結果 (メモリだけ)。
     pub(crate) inspections: crate::sources::inspection::Inspections,
+    /// サブスクの 5 時間枠を先に始める仕組みの状況 (メモリだけ)。
+    pub(crate) usage_windows: crate::usage_windows::UsageWindows,
     /// ブラウザー接続から独立したターンを保持する。
     pub turns: Arc<crate::turns::TurnRegistry>,
     /// 委譲の grant・子 turn・作業フォルダの排他。
@@ -367,6 +369,7 @@ impl AppState {
             judge_counters: Default::default(),
             judge_breaker: Default::default(),
             inspections: Default::default(),
+            usage_windows: Default::default(),
             turns: Arc::new(crate::turns::TurnRegistry::with_approvals(approvals)),
             delegation: Arc::new(crate::delegation::Delegation::new(sessions.clone())),
             folder_moves: Default::default(),
