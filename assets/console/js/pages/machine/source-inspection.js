@@ -1,4 +1,4 @@
-// Machine: the "Safety check for sources" card on Settings > General. The model picked here reads a skill or plugin before it is imported.
+// The "Safety check for sources" card on Settings > Automation. The model picked here reads a skill or plugin before it is imported.
 
 import { api } from "../../core/api.js";
 import { modelSettingCard } from "./title-generation.js";

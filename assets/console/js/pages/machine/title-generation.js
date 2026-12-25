@@ -1,4 +1,4 @@
-// Machine: the "Conversation titles" card on Settings > General. A small model call names each new conversation;
+// The "Conversation titles" card on Settings > Automation. A small model call names each new conversation;
 // the candidate models are tried in order, and the connections that cannot be used here are shown with the reason.
 
 import { api } from "../../core/api.js";
@@ -105,9 +105,29 @@ export function candidateRow(candidate, connections, bounds, onRemove, catalog =
   return { node: el("div", { class: "model-candidate" }, picker.node, model, select, remove), select, model };
 }
 
-/** The candidate rows under their label, with "Add model" below them. */
-export const candidatesField = (rowsBox, addButton) => fieldGroup("Models, tried in order",
-  el("div", { class: "model-candidates" }, rowsBox, el("div", {}, addButton)));
+const LEFT_OUT = [
+  ["driver", "Codex and tools that connect over ACP (Cursor, Antigravity, Grok): their own tools cannot be switched off, and the text they would read may come from others"],
+  ["child", "it runs on a child, not on this host"],
+  ["bridge", "bridge connection"],
+  ["auth", "this kind of login is not supported here"],
+  ["isolation", "isolation is unavailable on this host"],
+];
+
+/** Why some connections are missing from the model list; null when all of them can be used. */
+export function leftOutDetails(connections = []) {
+  const groups = LEFT_OUT.map(([reason, text]) => [text, connections.filter((item) => !item.eligible && item.reason === reason)])
+    .filter(([, items]) => items.length);
+  if (!groups.length) return null;
+  const total = groups.reduce((sum, [, items]) => sum + items.length, 0);
+  return el("details", { class: "raw-details" },
+    el("summary", {}, `Why ${total} ${total === 1 ? "connection is" : "connections are"} not offered`),
+    groups.map(([text, items]) => el("p", { class: "hint" },
+      el("span", { class: "mono" }, items.map(({ name }) => name).join(", ")), ` — ${text}.`)));
+}
+
+/** The candidate rows under their label, with "Add model" below them and what the list leaves out. */
+export const candidatesField = (rowsBox, addButton, connections) => fieldGroup("Models, tried in order",
+  el("div", { class: "model-candidates" }, rowsBox, el("div", {}, addButton), leftOutDetails(connections)));
 
 /** What only matters once: folded, so the card stays short. */
 export const explainDetails = (lines) => el("details", { class: "raw-details" },
@@ -188,7 +208,7 @@ function settingForm(copy, data, { message = "", onSaved, catalog }) {
 
   return el("form", { class: "card-body form", onsubmit: submit },
     el("div", { class: "field-stack" }, checkRow(enabled, copy.label), el("p", { class: "hint" }, copy.sent)),
-    candidatesField(rowsBox, addButton),
+    candidatesField(rowsBox, addButton, connections),
     el("div", { class: "form-numbers" },
       field(copy.perHour, perHour, {
         hint: el("span", { class: "hint" }, `Allowed ${perHourRange.min} to ${perHourRange.max}.`),
@@ -209,7 +229,7 @@ export const loadModelCatalog = () => api.componentsCatalog().catch(() => null);
 
 /**
  * Card for a setting that calls a small model: on/off, the models tried in order, and calls per hour. `copy` holds its
- * texts and its API calls. It loads its own value so a failure here does not hide the rest of the Machine page.
+ * texts and its API calls. It loads its own value so a failure here does not hide the rest of the page.
  */
 export function modelSettingCard(copy) {
   const body = el("div", {}, loadingState());

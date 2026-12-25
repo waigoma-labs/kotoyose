@@ -1,4 +1,4 @@
-// The "Conversation titles" card on Settings > General, exercised through the fake DOM.
+// The "Conversation titles" card on Settings > Automation, exercised through the fake DOM.
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -87,7 +87,8 @@ test("the card shows the saved settings, the counters and the notes", async () =
     assert.equal(rowModels(node)[0].value, "claude-haiku-4-5");
     assert.match(node.textContent, /Calls: 4 · Successes: 3 · Last error: timeout/);
     const notes = node.all("p").filter((item) => item.className === "hint").map((item) => item.textContent);
-    assert.deepEqual(notes, EXPLAIN);
+    assert.deepEqual(notes.filter((text) => EXPLAIN.includes(text)), EXPLAIN);
+    assert.match(node.textContent, /Why 2 connections are not offered/);
   } finally {
     env.restore();
   }
@@ -400,4 +401,16 @@ test("a saved id the catalog does not list stays as typed text, and Other takes 
   } finally {
     env.restore();
   }
+});
+
+test("connections missing from the model list are explained once per reason", async () => {
+  const { leftOutDetails } = await card();
+  const node = leftOutDetails([
+    connection("claude-local", true), connection("codex", false, "driver"),
+    connection("grok", false, "driver"), connection("child-win", false, "child"),
+  ]);
+  assert.match(node.textContent, /Why 3 connections are not offered/);
+  assert.match(node.textContent, /codex, grok — Codex and tools that connect over ACP/);
+  assert.match(node.textContent, /child-win — it runs on a child/);
+  assert.equal(leftOutDetails([connection("claude-local", true)]), null);
 });

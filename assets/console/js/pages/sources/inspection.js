@@ -3,7 +3,7 @@
 import { el } from "../../core/dom.js";
 import { statusChip } from "../../components/badge.js";
 
-const SETTINGS_LINK = "#/settings/general";
+const SETTINGS_LINK = "#/settings/automation";
 const FOUND = {
   danger: { tone: "negative", label: "Dangerous" },
   caution: { tone: "warning", label: "Needs a look" },

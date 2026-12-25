@@ -41,7 +41,7 @@ function childAutoForm(initial) {
     el("div", { class: "form-actions" }, note));
 }
 
-/** Card element; it loads its own value so a failure here does not hide the rest of the Machine page. */
+/** Card element; it loads its own value so a failure here does not hide the rest of the page. */
 export function childAutoCard() {
   const body = el("div", {}, loadingState());
   const root = card({ title: "Child connections", ariaLabel: "Child connections setting", flush: true, body });

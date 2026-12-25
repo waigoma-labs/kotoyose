@@ -129,7 +129,7 @@ const router = createRouter({
   pages: PAGES,
   fallback: "dashboard",
   redirects: {
-    machine: "settings/general",
+    machine: "settings/system",
     endpoint: "settings/endpoint",
     secrets: "settings/secrets",
     limits: "settings/limits",

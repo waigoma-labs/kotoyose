@@ -13,7 +13,7 @@ export function declarationCatalogNotices(catalog) {
       el("h3", {}, "Configuration warnings"),
       el("ul", {}, warnings.map((warning) => el("li", {}, warning))),
       el("p", {}, "Review skipped entries and configuration advisories listed above. After editing config.yml, use ",
-        el("a", { href: "#/settings/general" }, "Reload config.yml in Settings → General"), ".")) : null,
+        el("a", { href: "#/settings/system" }, "Reload config.yml in Settings › System"), ".")) : null,
   ].filter(Boolean);
 }
 

@@ -1,4 +1,4 @@
-// Machine: what this host offers the agents (platform, process isolation, agent CLIs), and a config reload.
+// Settings > System: what this host offers the agents (platform, process isolation, agent CLIs), and a config reload.
 
 import { api } from "../../core/api.js";
 import { el } from "../../core/dom.js";
@@ -7,13 +7,6 @@ import { card } from "../../components/card.js";
 import { dataTable, listRow, pathText } from "../../components/list.js";
 import { pageHeader } from "../../components/page.js";
 import { emptyState, errorState, loadingState } from "../../components/states.js";
-import { childAutoCard } from "./child-auto.js";
-import { resumeCard } from "./resume.js";
-import { approvalJudgeCard } from "./approval-judge.js";
-import { storageCard } from "./storage.js";
-import { sourceInspectionCard } from "./source-inspection.js";
-import { titleGenerationCard } from "./title-generation.js";
-import { usageWindowsCard } from "./usage-windows.js";
 
 const ISOLATION = [
   { key: "bwrap", title: "Bubblewrap (bwrap)", sub: "Sandbox that runs the isolated place", yes: "Available", no: "Not installed" },
@@ -65,7 +58,7 @@ function driversCard(drivers = {}) {
   });
 }
 
-export async function renderMachine(main, { title = "Machine" } = {}) {
+export async function renderMachine(main, { title = "System" } = {}) {
   const reloadStatus = el("p", { class: "hint", role: "status" });
   const reload = el("button", { class: "btn", type: "button", onclick: async () => {
     if (reload.disabled) return;
@@ -87,7 +80,7 @@ export async function renderMachine(main, { title = "Machine" } = {}) {
       subtitle: "What this host offers the agents. Reload config re-reads the configuration file from disk.",
       actions: [reloadStatus, reload],
     }),
-    el("div", { class: "page-stack" }, body, storageCard(), resumeCard(), childAutoCard(), titleGenerationCard(), approvalJudgeCard(), sourceInspectionCard(), usageWindowsCard()),
+    body,
   );
 
   const load = async () => {

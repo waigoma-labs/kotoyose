@@ -1,4 +1,4 @@
-// The "Approval judge" card on Settings > General, exercised through the fake DOM.
+// The "Approval judge" card on Settings > Automation, exercised through the fake DOM.
 
 import assert from "node:assert/strict";
 import { test } from "node:test";

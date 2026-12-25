@@ -1,4 +1,4 @@
-// Machine: the "Approval judge" card on Settings > General. Before a delegated agent's tool call is put to you, a model
+// The "Approval judge" card on Settings > Automation. Before a delegated agent's tool call is put to you, a model
 // may allow or deny it itself and, if it is unsure, the parent agent is asked. The judge models are tried in order, like the
 // title models, and the connections that cannot be used here are shown with the reason.
 
@@ -103,7 +103,7 @@ function judgeForm(data, { message = "", onSaved, catalog }) {
 
   return el("form", { class: "card-body form", onsubmit: submit },
     el("div", { class: "field-stack" }, checkRow(enabled, LABEL), el("p", { class: "hint" }, FLOW)),
-    candidatesField(rowsBox, addButton),
+    candidatesField(rowsBox, addButton, connections),
     el("div", { class: "form-numbers" },
       field("Judge calls per hour", perHour, {
         hint: el("span", { class: "hint" }, `Allowed ${perHourRange.min} to ${perHourRange.max}.`),
@@ -116,7 +116,7 @@ function judgeForm(data, { message = "", onSaved, catalog }) {
     el("div", { class: "form-actions" }, countersLine(data.counters), el("div", { class: "form-actions-end" }, note, save)));
 }
 
-/** Card element; it loads its own value so a failure here does not hide the rest of the Machine page. */
+/** Card element; it loads its own value so a failure here does not hide the rest of the page. */
 export function approvalJudgeCard() {
   const body = el("div", {}, loadingState());
   const root = card({ title: "Approval judge", ariaLabel: "Approval judge setting", flush: true, body });

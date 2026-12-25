@@ -164,7 +164,7 @@ test("Console entry point and Settings navigation", async (t) => {
     assert.equal(backLink().getAttribute("href"), "#/dashboard");
     assert.ok(sidebar().all("span").some((node) => node.textContent === "Host"));
     assert.deepEqual(sidebar().all("a").filter((node) => node.getAttribute("data-nav")).map((node) => node.textContent),
-      ["General", "Updates", "Endpoint", "Secrets", "Limits"]);
+      ["General", "Automation", "Updates", "Endpoint", "Secrets", "Limits", "System"]);
     assert.equal(app.all("h1")[0].textContent, "Updates");
   });
 
@@ -194,7 +194,7 @@ test("Console entry point and Settings navigation", async (t) => {
   await t.test("old_hashes_redirect_to_settings_routes_keeping_sub_paths", async () => {
     for (const [legacy, canonical] of [
       ["endpoint/clients/a%20b?probe=1", "endpoint/clients/a%20b?probe=1"],
-      ["machine", "general"], ["secrets", "secrets"], ["limits", "limits"],
+      ["machine", "system"], ["secrets", "secrets"], ["limits", "limits"],
     ]) {
       await navigate(`#/${legacy}`);
       assert.equal(location.hash, `#/settings/${canonical}`);
