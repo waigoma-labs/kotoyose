@@ -1,11 +1,53 @@
-# Kotoyose v2.6.0 利用ガイド
+# Kotoyose 利用ガイド
 
-## v2.2 の新しい画面と設定の地図
+## はじめて使う
+
+Linux x64 の PC やサーバーに入れて、最初の会話を始めるまでの手順です。ここだけ読めば使い始められます。
+
+**1. AI の CLI を用意する**
+
+Claude Code、Codex、Grok、Cursor、Antigravity のうち、使うものを 1 つ以上入れておきます。Kotoyose は CLI を入れません。ログインは、あとで画面からもできます。
+
+**2. Kotoyose を入れる**
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/waigoma-labs/kotoyose/main/scripts/get.sh | bash
+```
+
+終わると、開く URL と、ユーザー名 `admin`、パスワードが出ます。**パスワードが出るのは 1 回だけです。** 忘れたときは `~/.config/kotoyose/env` の `KOTOYOSE_TOKEN` を見てください。
+
+**3. 案内に沿って進める**
+
+URL を開くと `Get started` の画面になります。
+
+| 段 | すること |
+| --- | --- |
+| AI | 入っている CLI を選び、ログインします。CLI がすでにログイン済みなら、そのまま使えます |
+| フォルダ | AI に読み書きを許すフォルダを選びます |
+| 通知 | 終わったときや承認を待っているときに、この端末へ知らせます。あとでもできます |
+
+終えると Chat が開きます。案内を飛ばしたときは、`#/start` を開くと戻れます。
+
+**4. 話しかける**
+
+入力欄の下でモデルを、上でフォルダを選びます。モデル名の近くには、その接続の利用枠の残りが出ます ([利用枠](#利用枠の表示-v271))。AI がファイルを変えたりコマンドを動かしたりする前にどこまで確認するかは、盾のアイコンで選びます ([承認](#承認プリセットとこのセッション中は許可))。
+
+**次にすること**
+
+| やりたいこと | 読むところ |
+| --- | --- |
+| スマートフォンから使う | [ホーム画面に置く・通知を受け取る](#ホーム画面に置く通知を受け取る-v27) |
+| ほかの PC でも動かす | [Windows / Linux Child](#windows--linux-child) |
+| skill や MCP を足す | [Library](#library-promptskillmcp) |
+| 新しい版にする | [Host を更新する](#host-を更新する) |
+| データの場所を知る、バックアップする | [保存先](#保存先-sqlite-と-postgresql-v271) |
+
+## 画面と設定の地図
 
 | やりたいこと | 場所 | 詳細 |
 | --- | --- | --- |
-| Chat の入力欄でフォルダ・場所・モデル・承認を選ぶ | Console の Chat、入力欄 | [入力欄](#入力欄-v22)、[承認プリセット](#承認プリセットと「このセッション中は許可」) |
-| モデル・toolset・place を設定で定義する | `config.yml` の `models` / `toolsets` / `places` / `pools` と alias の `compose` | [部品と compose](#部品-models--toolsets--places--combos-と-compose-v22) |
+| Chat の入力欄でフォルダ・場所・モデル・承認を選ぶ | Console の Chat、入力欄 | [入力欄](#入力欄-v22)、[承認プリセット](#承認プリセットとこのセッション中は許可) |
+| モデル・toolset・place を設定で定義する | `config.yml` の `models` / `toolsets` / `places` / `pools` と alias の `compose` | [部品と compose](#部品-models--toolsets--places--pools-と-compose-v22) |
 | モデルの一覧、上限に当たったときの控え (Combos) を整える | Console の Models › Providers / Models / Combos | [モデルと Combos](#モデルと-combos-v22) |
 | 部品を画面で編集し、タグで整理する | Console の Models / Combos / Toolsets / Places | [部品のページとタグ](#部品のページ-models--combos--toolsets--places-とタグ) |
 | Console のメニューの並び | サイドバー | [メニューの地図](#console-のメニューの地図-v24) |
@@ -13,6 +55,8 @@
 | 取り込み元から prompt・skill・MCP を同期する | Console の Library、Sources | [Sources](#sources-取り込み元) |
 | 親のエージェントから子のエージェントへ仕事を任せる | toolset の `delegates` / `team`、`kotoyose` MCP | [委譲](#委譲-v22) |
 | 実行中の turn に追加の指示を送る、送った文を後でまとめて送る | Chat の入力欄 | [途中指示 (steer)](#実行中の途中指示-steer-v26)、[キュー](#実行中の追加メッセージ-キュー-v26) |
+| データの保存先を選ぶ、バックアップする | Settings › General の `Storage` | [保存先](#保存先-sqlite-と-postgresql-v271) |
+| skill や plugin を取り込む前に AI に調べさせる | Settings › General の `Safety check for sources` | [取り込む前の検査](#取り込む前の検査-v271) |
 | 会話のタイトルを自動で付ける | Settings › General の `Conversation titles` | [タイトルの自動生成](#会話のタイトルの自動生成-v26) |
 | Child を入れたらすぐ使う、Host の MCP を Child で使う | Settings › General の `Child connections`、Child の設定画面 | [接続の自動作成](#接続の自動作成)、[Host の MCP](#host-の-mcp-を-child-の-turn-で使う-child-アプリの更新が必要) |
 | ブラウザを閉じても turn を続け、後から付け直す | Chat (自動) | [デタッチ実行と Stop](#デタッチ実行と-stop-の動作) |
@@ -40,33 +84,48 @@ Executions は委譲したターンと記録済みの親会話・親ターンを
 
 ## 導入と起動
 
-### Linux x64 向けの配布バイナリを使う
+### 1 行で入れる (v2.7.1)
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/waigoma-labs/kotoyose/main/scripts/get.sh | bash
+```
+
+GitHub Releases の最新版を取得し、SHA-256 を確かめてから、今のユーザーのホームの下に入れます。`sudo` は使いません。`bash` の後ろに `-s -- --port 9000` (ポート) や `-s -- --version 2.7.1` (版) を足せます。
+
+| 場所 | 中身 |
+| --- | --- |
+| `~/.local/lib/kotoyose/` | 実行ファイル |
+| `~/.config/kotoyose/config.yml` | 設定。画面で変えたときに作られます |
+| `~/.config/kotoyose/env` | ポートとパスワードなどの環境変数。変えたら再起動します |
+| `~/.config/systemd/user/kotoyose.service` | 常駐の設定。変えるときは `systemctl --user edit kotoyose.service` |
+| `~/.local/share/kotoyose/` | 会話の DB、鍵、受け取ったファイル |
+
+- はじめは、このマシンのブラウザからだけ開けます。ほかの機械からも開くには、`env` の `HOST=0.0.0.0` の行頭の `#` を外して再起動します。インターネットへ直接は出さず、[SECURITY.md](../SECURITY.md) を先に読んでください。
+- 状態は `systemctl --user status kotoyose`、ログは `journalctl --user -u kotoyose`、再起動は `systemctl --user restart kotoyose` です。
+- もう一度実行すると、実行ファイルだけを新しい版に入れ替えます。設定とデータは残ります。動いている Host は止めないので、終わりに出る案内に沿って再起動してください。ふだんの更新は Settings › Updates からできます。
+- systemd のユーザーセッションが無い環境 (コンテナなど) では、起動するコマンドだけを案内します。
+- **外す**: `systemctl --user disable --now kotoyose` の後、`~/.local/lib/kotoyose` と `~/.config/systemd/user/kotoyose.service` を消します。設定とデータも要らなければ、`~/.config/kotoyose` と `~/.local/share/kotoyose` も消します。後の 2 つを消すと、会話は戻せません。
+
+### 配布バイナリを手で入れる (Linux x64)
 
 実行先に、利用する provider CLI を導入してください。
 Linux の配布バイナリ (Host / Child) は musl で静的リンクしており、NSS モジュールによる mDNS の `.local` 名や LDAP / SSSD のユーザーを解決できません。Child の接続先や Local LLM の `base_url` には IP アドレスまたは DNS で解決できる名前を指定してください。
 Linux で隔離実行 (`place: isolated`) を使う場合は `bwrap` が必要です。
-PostgreSQL は任意です。未設定の場合、Host はインメモリで動作します。
 
-公開リポジトリの GitHub Releases から `kotoyose-<版>-linux-x64.tar.gz` と対応する `.sha256` を同じディレクトリにダウンロードします。
-以下の `2.6.0` は、ダウンロードした版に置き換えてください。
-SHA-256 の照合に成功すると展開に進みます。
+公開リポジトリの GitHub Releases から `kotoyose-<版>-linux-x64.tar.gz` と対応する `.sha256` を同じディレクトリにダウンロードし、照合して展開します。
+以下の `2.7.1` は、ダウンロードした版に置き換えてください。
 
 ```sh
-version=2.6.0
+version=2.7.1
 archive="kotoyose-${version}-linux-x64.tar.gz"
 sha256sum -c "${archive}.sha256" && tar -xzf "$archive" && cd "kotoyose-${version}"
+bin/kotoyose-server
 ```
 
-展開先で設定見本をコピーします。
-
-```sh
-cp config.example.yml config.yml
-cp .env.example .env
-```
-
-`config.yml` の接続、モデル、作業ルートを利用環境に合わせて編集し、`.env` に必要な環境変数を設定します。
-管理機能をローカル開発環境の外で公開する場合は、起動前に `KOTOYOSE_TOKEN` を設定してください。
-Host は `.env` を自動で読み込まないため、端末から起動する場合は `.env` をシェルで読める形式で記述し、変数をエクスポートします。
+設定ファイルが無くても起動します。設定ファイルは、`KOTOYOSE_CONFIG` の指定、起動したフォルダの `config.yml`、`~/.config/kotoyose/config.yml` の順に探します。
+手で書くときは、同梱の `config.example.yml` を `config.yml` に、`.env.example` を `.env` にコピーして始めます。
+ほかのマシンや、同じマシンのほかの利用者から開ける環境では、起動前に `KOTOYOSE_TOKEN` (パスワード) を設定してください。未設定では認証がなく、Secrets も使えません。
+Host は `.env` を自動で読み込まないため、端末から起動する場合は変数をエクスポートします。
 
 ```sh
 set -a
@@ -140,7 +199,7 @@ DB だけでは足りません。次の 4 つを、Host を止めた状態で移
 
 | 移すもの | 入っているもの | 無いとどうなるか |
 | --- | --- | --- |
-| PostgreSQL のデータベース | 会話、プロジェクト、メモ、API キー、暗号化した Secrets | 会話と設定が消えます |
+| PostgreSQL のデータベース (SQLite なら次の行に含まれます) | 会話、プロジェクト、メモ、API キー、暗号化した Secrets | 会話と設定が消えます |
 | `~/.local/share/kotoyose/` | `child/` (Host の証明書と Child の登録簿)、`master.key` (Secrets の鍵)、`vapid.key` (通知の鍵)、`inbox/` (受け取ったファイル) など | Child をすべて登録し直し、Secrets を入れ直し、通知を入れ直すことになります |
 | `config.yml` | 接続、alias、place | 作り直しになります |
 | `.env` | DB の接続先、管理用の token など | 書き直しになります |
@@ -149,6 +208,8 @@ DB だけでは足りません。次の 4 つを、Host を止めた状態で移
 - **作業フォルダ**: 会話とプロジェクトはパスで覚えています。中身は別に移し、同じパスに置いてください。
 - **Child**: `child/` を移し、Host の住所 (登録コードに入っていた名前か IP アドレスと、ポート) が変わらなければ、Child 側の作業は要りません。住所が変わるときは、各 Child を登録し直します。あとで移すつもりなら、登録のときに IP アドレスではなく、付け替えられる DNS 名を `KOTOYOSE_CHILD_ADDRESS` に設定しておくと楽です。
 - `child/` と `master.key` は秘密です。人に見えない経路で写し、移した後に古い Host を起動しないでください (同じ証明書の Host が 2 つになります)。
+
+SQLite を使い、1 行で入れた Host なら、`~/.local/share/kotoyose/` と `~/.config/kotoyose/` を止めた状態で写し、新しいマシンで同じ版を入れて起動します。次の手順は、PostgreSQL と `/opt/kotoyose` を使う場合です。
 
 #### 手順
 
@@ -214,6 +275,18 @@ sudo systemctl enable --now kotoyose
 
 問題があれば、新しい Host を止め、名前を戻して、古いマシンで `sudo systemctl enable --now kotoyose` とすれば元に戻ります (移した後の会話は、古い Host にはありません)。確かめ終えたら、両方のマシンの `~/kotoyose-move` を消します。鍵と DB の中身が入っています。
 
+### 保存先 (SQLite と PostgreSQL, v2.7.1)
+
+会話や設定の記録は、既定では SQLite のファイル `~/.local/share/kotoyose/kotoyose.db` に残ります。用意は要りません。`DATABASE_URL` (または `POSTGRES_*`) を設定していた Host は、これまでどおり PostgreSQL を使います。
+
+Settings › General の `Storage` で切り替えられます。
+
+- 選んだ保存先は、次の起動から使います。`Copy the current data` を選ぶと、起動のときに今のデータを写します。写す先の PostgreSQL は空である必要があります。
+- 元のデータは消しません。切り替えに失敗したときは元の保存先のまま起動し、理由を `Storage` に出します。
+- SQLite のバックアップは `Back up now` で取れます。`~/.local/share/kotoyose/backups/` に入ります。動いている間に DB のファイルを直接写さないでください。
+- 同じ SQLite のファイルを、2 つの Host で同時には使えません。何人かで使うときや、すでに PostgreSQL を運用しているときは、PostgreSQL を選んでください。
+- 別の場所に置くには `KOTOYOSE_SQLITE_PATH` を設定します。`KOTOYOSE_STORAGE=memory` にすると何も残しません (試験用)。
+
 ### ソースからビルドする
 
 Host と Child は Pure Rust です。
@@ -224,15 +297,10 @@ provider CLI は実行先ごとに導入します。
 
 ```sh
 cargo build --release -p kotoyose-server -p kotoyose-cli
-cp config.example.yml config.yml
-cp .env.example .env
-target/release/kotoyose-cli validate --config config.yml
-# 起動前に .env で設定した変数をプロセス環境へ読み込む。
 target/release/kotoyose-server
 ```
 
-サーバーは `config.yml` を読みます。
-別の設定ファイルには `KOTOYOSE_CONFIG` を使います。
+設定ファイルの探し方と環境変数は、配布バイナリと同じです。
 バイナリと `./dev.sh` は `.env` を自動で読み込まないため、必要な変数をプロセス環境へ設定します。
 `./dev.sh` は Cargo 経由で起動します。
 常駐運用では [systemd テンプレート](../infra/systemd/harness.service.in) を展開します。
@@ -533,7 +601,7 @@ prompt と skill は 2 種類の持ち方があります。
 | リンク型 | `path` を書く | 指定したファイル (skill はディレクトリまたは `SKILL.md`) |
 
 Console の Prompts / Skills から本文と skill のファイル (`references/` 等) を編集でき、リンク型は「Import into Kotoyose」で管理型に取り込めます。
-PostgreSQL を設定していない場合、管理型の本文はメモリにだけ保持され、再起動で失われます。
+管理型の本文は、選んだ[保存先](#保存先-sqlite-と-postgresql-v271)に保存します。
 リンク型の `path` に Kotoyose 自身のデータ領域、同じ機械の Child の状態と受け取り場、`/proc`、資格情報のディレクトリは指定できません。
 
 alias の `skills_mode` で skill の渡し方を選びます。
@@ -573,7 +641,20 @@ Console の `Sources` (`#/sources`) で、外部の skill や plugin を Library
 - **手動登録した MCP の出所**: MCP の詳細で npm または GitHub の出所を宣言すると、同じ `Check` で更新を確認できます。宣言だけで、MCP の定義は書き換えません。
 - **取り込まないもの**: plugin の commands、agents、hooks、output styles、LSP servers、依存パッケージの導入は行いません。プレビューに対象外として表示します。
 - **忘れる**: `Forget source` は取り込み元の記録を消すだけで、取り込んだ skill や有効化した MCP は残ります (管理型の skill として使い続けられます)。
-- **保存先**: 記録は PostgreSQL の `kotoyose.library_sources` に保存します。PostgreSQL を設定していないとメモリにだけ保持され、再起動で失われます。
+- **保存先**: 記録は、選んだ[保存先](#保存先-sqlite-と-postgresql-v271)の `library_sources` に保存します。
+
+#### 取り込む前の検査 (v2.7.1)
+
+skill や plugin は、AI への指示と、AI が動かしうるスクリプトです。`Preview` と `Update` の画面に `Safety check` を出し、危険度と理由、該当するファイルを見せます。
+
+- **規則**: いつも調べます。見えない文字、符号化して隠した命令、別のマシンへのシェル、鍵やログイン情報の送信、`curl … | sh`、利用者に黙っているよう求める文などです。
+- **AI**: Settings › General の `Safety check for sources` でモデルを選ぶと、ファイルをそのモデルに読ませます。道具は渡さず、何も実行しません。設定が空の間は規則だけです。
+- **表示**: `Dangerous` のときは、理由を読んだと確認するまで取り込めません。`Needs a look` は、読んでほしい点があるという意味で、止めません。`No problems found` は、AI がすべてのファイルを読んで何も見つけなかったときだけ出ます。失敗したとき、大きすぎて一部しか読めなかったとき、規則だけのときは `Not fully checked` です。
+- **やり直し**: 結果は内容に結び付いています。1 文字でも変われば調べ直し、同じ内容なら前の結果を使います。取り込んだ後は、取り込み元の詳細で見られます。この機能より前に取り込んだものは `Not checked` と出て、次の更新のときに調べます。
+- **送り先**: ローカルフォルダと、token を使って取得する取り込み元の内容は、学習に使われうる接続へは送りません。
+- **使う量**: 1 回の検査で、大きさに合わせて 1〜4 回呼びます。1 時間あたりの上限は設定で変えられます (既定 60 回)。
+
+**検査は見落とすことがあります。** 「問題なし」は安全の保証ではないので、信頼できる相手のものだけを取り込んでください。
 
 ### skill のサイズ上限 (Settings › Limits)
 
@@ -858,12 +939,12 @@ agent が返答に書いた `file://` リンクを押すと、右パネルの Fi
 |---|---|
 | `Another Kotoyose Host is using the upload folder.` | 別の Host が同じフォルダを使っています。止めればそのまま使えます |
 | `The upload folder is not empty and was not created by Kotoyose.` | 目印の無いフォルダに中身があります。目印は、空のフォルダにだけ作ります |
-| `The upload folder belongs to a different Kotoyose database.` | 目印の id が今のデータベースに無いか、メモリ保存の Host と `DATABASE_URL` のある Host を取り違えています。データベースを作り直した場合も、この文になります |
+| `The upload folder belongs to a different Kotoyose database.` | 目印の id が今のデータベースに無いか、`KOTOYOSE_STORAGE=memory` の Host とそうでない Host を取り違えています。データベースを作り直した場合も、この文になります |
 | `The upload folder cannot be used.` | 権限・持ち主・symlink・壊れた目印などです。理由は Host のログに出ます |
 - **名前**: パスの区切り・制御文字・`"<>:|?*` を除き、末尾の `.` と空白を落とします。Windows の予約名、`.` で始まる名前、`CLAUDE.md`・`CLAUDE.local.md`・`AGENTS.md`・`GEMINI.md` には先頭に `_` を付けます。長さは UTF-16 で 100 文字かつ 255 バイトまでで、拡張子は残します。
 - **上限**: 1 ファイル 2 GiB (`KOTOYOSE_FILES_MAX_BYTES`)、合計 10 GiB (`KOTOYOSE_FILES_TOTAL_BYTES`、受け取り中は宣言した大きさで数えます)、同時に 3 件 (`KOTOYOSE_FILES_MAX_UPLOADS`) です。2 分間次の chunk が来ない受け取りは、同時数に数えません。chunk の本文は、2 分間何も届かなければ `408` で打ち切ります。
 - **期限**: 最後に使ってから 7 日 (`KOTOYOSE_FILES_RETENTION_DAYS`) で消します。どの会話にも結び付かないものは 24 時間で消します。未送信のキューがある会話のファイルは、期限が来ても残します。掃除は起動時と 1 時間ごとで、自分の置き場が対象です。起動時に置き場が使えなければ、初めて開けた時に行います。別の Host で会話を消した場合、実体は持ち主の Host の次の掃除で消えます。
-- **再起動**: 受け取り途中のものは再開できず、起動時に消します。`DATABASE_URL` が無い (メモリ保存の) Host は、再起動で台帳が消えます。置き場に残った分は合計の上限に数え、保持の日数が過ぎてから消します。
+- **再起動**: 受け取り途中のものは再開できず、起動時に消します。`KOTOYOSE_STORAGE=memory` の Host は、再起動で台帳が消えます。置き場に残った分は合計の上限に数え、保持の日数が過ぎてから消します。
 - **前段のプロキシ**: 1 要求の上限は 5 MB 以上にしてください (nginx の既定の 1 MB では送れません)。
 
 #### 添付を agent に渡す
@@ -928,6 +1009,10 @@ TTFT はターンの受信から最初のテキスト・思考の差分、また
 - **Fork & Send**: モデル (alias を選んでいる場合は alias)・place のどれかを変えて送ると、`Send` が `Fork & Send` に変わり、元の会話から直近のターンを最大 48 KiB まで引き継ぎ、新しい会話としてストリーミングで実行します。Chat の区切りを開くと、引き継いだ内容を確認できます。引き継ぎは各ターンのシステムプロンプトに追加されます。対応する作業フォルダでは最大 4 MiB の履歴を `.kotoyose/handoff/` に書き出し、Git の除外規則を `.git/info/exclude` に登録します。Child 側で履歴ファイルを作るには `handoff-file/1` に対応したバージョンが必要です。旧バージョンの Child では引き継ぎブロックがスキルより先に入り、履歴ファイルは作成されません。会話を削除すると履歴ファイルも削除されます (Child がオフラインの場合はファイルが残ります)。toolset、承認、effort、フォルダの変更では fork せず、同じ会話の次のターンから反映します。
 - **フォルダの範囲**: 一覧をたどれるのは place の `roots` の内側だけです。`roots` のない place では、一覧と作成が使えません。Child の place では、Child 側の `workspace_roots` との共通部分だけをたどれます。Child が古くてフォルダ参照に対応しないときは `Update the Child to browse folders` と表示し、パスの手入力を使います。
 
+### 利用枠の表示 (v2.7.1)
+
+モデル名の近くに、選んだモデルが使う接続の利用枠を出します。数字は Dashboard の Quota と同じもので、残りがいちばん少ない枠の使用率です。押すと、すべての枠と、戻る時刻が出ます。スマートフォンの幅では、70% を超えたときだけ細い棒を出します。利用枠が分からない接続では何も出しません。
+
 ### Rewind
 
 Chat の過去のユーザーメッセージで **Rewind** を選ぶと、そのメッセージの直前までを引き継ぐ新しいチャットが開きます。選んだメッセージの本文は入力欄で編集できます。**Send** を押すと新しい会話が保存され、元の会話はサイドバーに残ります。古いターンが未読み込みのときは、先に残りをすべて読んでから開きます。
@@ -976,7 +1061,7 @@ Claude Code から取り込んだ会話 (`host:claude:<session id>`) は、次�
 - 一覧の上の段は、左に表示の切り替え (Console 表示 / 集中表示)、右に歯車 (`Chat settings`) です。その下に `New chat`、`New project`、`Search` が並び、Console 表示と集中表示で同じ並びです。続きは一覧の下の `Show more` で読み込みます。
 - `Chat settings` では、新しいチャットの既定 alias (`Start new chats with`)、送信キー (`Send message with`)、Automated に振り分ける呼び出し元と表示名に使う JSON の項目 (`History`) を選びます。これらはブラウザごとに保存します。
 
-プロジェクト、タグ、最近使ったフォルダ、セッションごとの選択は PostgreSQL に保存します (未構成のインメモリでは再起動で消えます)。`models` / `toolsets` / `places` / `pools` は `config.yml` の設定です。
+プロジェクト、タグ、最近使ったフォルダ、セッションごとの選択は、選んだ保存先に保存します。`models` / `toolsets` / `places` / `pools` は `config.yml` の設定です。
 
 ### 会話のタイトルの自動生成 (v2.6)
 
@@ -1378,13 +1463,14 @@ Child の設定画面の Providers から Claude、Codex、Grok、Cursor、Antig
 Windows では Antigravity のログインを疑似コンソール (ConPTY) で実行します。
 画面でログインに失敗した場合や、CLI が画面からのログインに対応しない場合は、端末で実行するコマンドを表示します。
 
-`kotoyose-child-app` v2.6.0 は Pure Rust の子機です。
+`kotoyose-child-app` は Pure Rust の子機です。
 Windows インストーラーは約 18 MB で (デスクトップアプリを含みます)、Python の同梱はありません。
 Host に `KOTOYOSE_CHILD_PORT=8443` を設定すると、`:8443` の mTLS WebSocket リスナーが有効になります。
 必要に応じて `KOTOYOSE_CHILD_BIND` で bind 先を制限します。
 Console から登録し、Child 側で provider、workspace、実行権限を承認します。
 
 Console の `Enroll a child` で登録コードを発行します。住所欄を空にすると、コードには `KOTOYOSE_CHILD_ADDRESS` があればその値、なければ Console を開いている URL のホスト名に `KOTOYOSE_CHILD_PORT` (既定 8443) を付けた住所が入ります。この既定の住所は発行前に住所欄の入力例として表示され、発行後は `Child connects to:` に、コードへ入った住所が表示されます。
+Linux の機械には、`Copy Linux install command` でコピーした 1 行を貼るだけで、導入と登録がまとめて終わります (v2.7.1)。`sudo` は使いません。Child はユーザーの systemd サービスとして動きます。
 Host の Child 用ポートが無効 (`KOTOYOSE_CHILD_PORT` が未設定) のときは、その旨のヒントが出ます。
 住所が `localhost`、`127.0.0.0/8`、`::1` のときは、別のマシンの Child から届かないという警告が出ます。`KOTOYOSE_CHILD_ADDRESS` を Host に設定するか、住所欄に Child から届く住所 (例: `192.168.1.10:8443`) を入力してください。
 登録コードは既定で `kyc1.eyJo…Xk3Q` のように省略表示されます。`Show code` で全文を表示し、`Copy code` でコード、`Copy command` で Child 側でそのまま実行できる `kotoyose-child-app enroll <code> --name <name>` をコピーできます。コードは単回使用で、有効期限は 5 分です。
@@ -1522,9 +1608,8 @@ Console の Chat を、ブラウザのタブではなく専用の窓で開くア
 
 ## 保存と取り込み
 
-PostgreSQL は `DATABASE_URL` または互換の `POSTGRES_*` 変数で構成します。
-未構成ではインメモリのため、再起動をまたぐ永続化はありません。
-secret store は `KOTOYOSE_SECRETS_KEY` または `KOTOYOSE_MASTER_KEY_FILE` と、必要に応じて `KOTOYOSE_SECRETS_PATH` を設定します。
+保存先は[保存先](#保存先-sqlite-と-postgresql-v271)を参照してください。PostgreSQL は `DATABASE_URL` または互換の `POSTGRES_*` 変数でも指定できます。
+Secrets の鍵は、はじめて起動したときに `~/.local/share/kotoyose/master.key` へ作ります。自分で決めるときは `KOTOYOSE_SECRETS_KEY` か `KOTOYOSE_MASTER_KEY_FILE` を設定します。鍵を失うと、登録した Secrets は読めません。
 実際の鍵や接続情報は公開ファイルに保存しません。
 
 Console の Imports から会話を取り込めます。

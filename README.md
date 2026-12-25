@@ -36,25 +36,17 @@ Kotoyose は、公式の AI CLI (Claude Code、Codex、Grok Build、Antigravity�
 
 ## クイックスタート
 
-Linux x64 と、そこに入った AI CLI が 1 つ以上必要です。
+Linux x64 と、そこに入った AI CLI (Claude Code、Codex など) が 1 つ以上必要です。
 
 ```sh
-version=2.7.0
-name="kotoyose-${version}-linux-x64.tar.gz"
-url="https://github.com/waigoma-labs/kotoyose/releases/download/v${version}"
-curl -fLO "$url/$name" -O "$url/$name.sha256"
-sha256sum -c "$name.sha256" && tar -xzf "$name" && cd "kotoyose-${version}"
-
-echo 'version: 2' > config.yml
-bin/kotoyose-server
+curl -fsSL https://raw.githubusercontent.com/waigoma-labs/kotoyose/main/scripts/get.sh | bash
 ```
 
-<http://localhost:8000/admin/ui> を開き、**Models › Providers** で接続を足してから、**Chat** を始めます。
+終わると、画面の URL、ユーザー名、パスワードが出ます。開くと案内が始まり、CLI のログイン、フォルダ、通知を順に選んで、最初の会話まで進めます。設定ファイルを書く必要はありません。
 
-> [!IMPORTANT]
-> これは試すための構成です。`DATABASE_URL` (PostgreSQL) を設定するまで会話はメモリにだけ残り、`KOTOYOSE_TOKEN` を設定するまでパスワードがありません。普段使いにする前や、ほかのマシンから開けるようにする前に、両方を設定してください。
+`sudo` は使わず、自分のホームの下だけに入れます。会話は SQLite のファイルに残ります。PostgreSQL を使いたいときは、あとから設定画面で切り替えられます。
 
-systemd での常駐、Child の追加、Windows のデスクトップアプリ、ソースからのビルドは [利用ガイド](docs/usage-guide.md) にあります。
+Child の追加、Windows のデスクトップアプリ、手動での導入、ソースからのビルドは [利用ガイド](docs/usage-guide.md) にあります。
 
 ## 安全性
 

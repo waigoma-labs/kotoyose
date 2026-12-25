@@ -36,25 +36,17 @@ You sign in with each CLI's own login. Kotoyose starts the CLI for you, on the m
 
 ## Quickstart
 
-You need Linux x64 and at least one AI CLI installed on it.
+You need Linux x64 and at least one AI CLI (Claude Code, Codex, …) installed on it.
 
 ```sh
-version=2.7.0
-name="kotoyose-${version}-linux-x64.tar.gz"
-url="https://github.com/waigoma-labs/kotoyose/releases/download/v${version}"
-curl -fLO "$url/$name" -O "$url/$name.sha256"
-sha256sum -c "$name.sha256" && tar -xzf "$name" && cd "kotoyose-${version}"
-
-echo 'version: 2' > config.yml
-bin/kotoyose-server
+curl -fsSL https://raw.githubusercontent.com/waigoma-labs/kotoyose/main/scripts/get.sh | bash
 ```
 
-Open <http://localhost:8000/admin/ui>, add a connection under **Models › Providers**, then start a **Chat**.
+It ends by printing the address of the Console, a user name and a password. Open it, and the first-run guide takes you through the CLI login, a folder and notifications to your first chat. There is no config file to write.
 
-> [!IMPORTANT]
-> This is a trial setup. Conversations are kept in memory until you set `DATABASE_URL` (PostgreSQL), and there is no password until you set `KOTOYOSE_TOKEN`. Set both before you rely on it or make it reachable from other machines.
+It does not use `sudo` and installs under your home folder only. Conversations are kept in an SQLite file; you can switch to PostgreSQL later in Settings.
 
-Next steps, in the [usage guide](docs/usage-guide.md) (Japanese): run it as a systemd service, add a Child, install the Windows desktop app, build from source.
+In the [usage guide](docs/usage-guide.md) (Japanese): add a Child, install the Windows desktop app, install by hand, build from source.
 
 ## Security
 
