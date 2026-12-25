@@ -158,9 +158,10 @@ test("the MCP tools toggle sits at its label's width, not the card's", () => {
   assert.match(rule(components, ".probe-toggle"), /align-self: flex-start;/);
 });
 
-test("split panes contain absolutely positioned accessible row labels at every width", () => {
+// An absolute label escapes a scrolling list (the side chat, split panes) and makes the whole page taller.
+test("accessible labels cannot stretch the page, and split panes contain positioned parts at every width", () => {
   const globalRules = base.slice(0, base.indexOf("@media (min-width: 960px)"));
-  assert.match(rule(globalRules, ".sr-only"), /position: absolute;/);
+  assert.match(rule(globalRules, ".sr-only"), /position: fixed;/);
   for (const pane of [".entity-list-pane", ".entity-detail-pane"]) {
     assert.match(rule(globalRules, pane), /position: relative;/);
   }
