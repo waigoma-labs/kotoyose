@@ -26,6 +26,10 @@
 Kotoyose is a self-hosted server that puts the official AI CLIs (Claude Code, Codex, Grok Build, Antigravity, Cursor) and any OpenAI-compatible endpoint behind one web chat and one API.
 Keep using each CLI's own login, subscriptions included. No terminal to leave open, and no setting up skills and MCP servers again for every CLI.
 
+Intro video (1:27, in Japanese):
+
+https://github.com/user-attachments/assets/a4189e99-e0af-464f-827a-c97a5d1cea21
+
 ## Highlights
 
 - **One chat for every model.** Pick the model, folder, machine and approval level per conversation. Close the browser and the work goes on.
