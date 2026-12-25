@@ -140,8 +140,10 @@ jobs:
         run: |
           sudo apt-get update -q
           sudo apt-get install -y -q nsis gcc-mingw-w64-x86-64 wine wine64 xvfb
-          rustup toolchain install stable --profile minimal --no-self-update
-          rustup default stable
+          # Rust 1.101 and later need GNU Binutils 2.44 for windows-gnu, and Ubuntu 24.04 has 2.41.
+          # With the older linker the programs crash at startup on Windows (but not under Wine).
+          rustup toolchain install 1.100.0 --profile minimal --no-self-update
+          rustup default 1.100.0
           rustup target add x86_64-pc-windows-gnu
       - name: Build artifacts from the release tag
         env:
