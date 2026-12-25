@@ -39,6 +39,7 @@ build=("$cargo" build --locked --release --target "$target" --target-dir "$cargo
 mkdir -p "$stage/bin" "$stage/licenses"
 cp "$cargo_target/$target/release/"{kotoyose-child-app,kotoyose-child-background,kotoyose-desktop,kotoyose-desktop-launcher}.exe \
     "$stage/bin/"
+python3 child-app/installer/check_relocations.py "$stage/bin/"*.exe
 x86_64-w64-mingw32-gcc -Os -s -Wall -Wextra -Werror -municode \
     child-app/installer/stop_child.c -o "$stage/stop-child.exe" -ladvapi32 -lole32 -luuid
 cp LICENSE "$stage/licenses/Kotoyose.txt"
