@@ -263,6 +263,7 @@
 .chat-file-code { padding: 0 12px 0 10px; color: var(--fx-1); white-space: pre-wrap; overflow-wrap: anywhere; }
 .chat-file-preview { padding: 4px 14px 12px; }
 .chat-file-image { display: block; max-width: 100%; height: auto; }
+.chat-file-image-open { display: block; padding: 0; border: 0; background: none; cursor: zoom-in; }
 
 /* Syntax colours (dark theme only), muted so the text stays the main thing. */
 .chat-file-code .tok-comment { color: #7d8799; font-style: italic; }

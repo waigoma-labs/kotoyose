@@ -22,6 +22,10 @@ use crate::auth::json_error;
 
 const IDLE: ChronoDuration = ChronoDuration::hours(12);
 const ABSOLUTE: ChronoDuration = ChronoDuration::days(7);
+/// ログイン画面で `Keep me signed in` を選んだ端末の期限。ホーム画面に置いた Chat は毎日は開かれず、
+/// 通知から開いたときに切れていると、承認に答えられない。
+const REMEMBERED_IDLE: ChronoDuration = ChronoDuration::days(30);
+const REMEMBERED_ABSOLUTE: ChronoDuration = ChronoDuration::days(90);
 /// これより先の時刻を持つ行は捨てる。時計が少し戻った分は許す。
 const CLOCK_SKEW: ChronoDuration = ChronoDuration::minutes(5);
 /// 最終利用時刻だけの変化は、前の書き込みからこの時間がたつまで書かない。
@@ -39,6 +43,28 @@ struct AdminSession {
     user: String,
     created_at: DateTime<Utc>,
     last_seen_at: DateTime<Utc>,
+    /// 前の版のファイルには無い。前の版は読み飛ばし、短い期限で扱う。
+    #[serde(default)]
+    remembered: bool,
+}
+
+impl AdminSession {
+    fn limits(&self) -> (ChronoDuration, ChronoDuration) {
+        if self.remembered {
+            (REMEMBERED_IDLE, REMEMBERED_ABSOLUTE)
+        } else {
+            (IDLE, ABSOLUTE)
+        }
+    }
+}
+
+/// Cookie の Max-Age (秒)。セッションの絶対期限と同じ。
+pub(crate) fn cookie_max_age(remembered: bool) -> i64 {
+    if remembered {
+        REMEMBERED_ABSOLUTE.num_seconds()
+    } else {
+        ABSOLUTE.num_seconds()
+    }
 }
 
 #[derive(Serialize, Deserialize)]
@@ -113,7 +139,11 @@ impl AdminSessionStore {
 
     /// セッション ID と失効時刻。ID はこの戻り値のときだけ平文で渡す。
     /// ファイルへ書けなくてもログインは成功させる。
-    pub fn create(&self, user: &str) -> Result<(String, DateTime<Utc>), Box<Response>> {
+    pub fn create(
+        &self,
+        user: &str,
+        remembered: bool,
+    ) -> Result<(String, DateTime<Utc>), Box<Response>> {
         let mut bytes = [0u8; 32];
         SystemRandom::new()
             .fill(&mut bytes)
@@ -124,6 +154,7 @@ impl AdminSessionStore {
             user: user.to_owned(),
             created_at: now,
             last_seen_at: now,
+            remembered,
         };
         let expires = expires_at(&session);
         {
@@ -319,18 +350,18 @@ fn prune(sessions: &mut HashMap<String, AdminSession>, now: DateTime<Utc>, limit
 }
 
 fn expires_at(session: &AdminSession) -> DateTime<Utc> {
-    let idle = session.last_seen_at + IDLE;
-    let absolute = session.created_at + ABSOLUTE;
-    idle.min(absolute)
+    let (idle, absolute) = session.limits();
+    (session.last_seen_at + idle).min(session.created_at + absolute)
 }
 
 /// 期限内で、時刻が未来でない。ファイルの値は範囲外もあり得るので、足し算は `now` の側で行う。
 fn usable(session: &AdminSession, now: DateTime<Utc>) -> bool {
     let latest = now + CLOCK_SKEW;
+    let (idle, absolute) = session.limits();
     session.created_at <= latest
         && session.last_seen_at <= latest
-        && session.created_at > now - ABSOLUTE
-        && session.last_seen_at > now - IDLE
+        && session.created_at > now - absolute
+        && session.last_seen_at > now - idle
 }
 
 fn internal(detail: &str) -> Box<Response> {

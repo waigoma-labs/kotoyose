@@ -341,6 +341,29 @@ async fn login_page_has_the_mark_as_its_favicon_before_sign_in() {
 }
 
 #[tokio::test]
+async fn login_cookie_lasts_longer_only_when_asked_to_stay_signed_in() {
+    let app = router(app_state(ConfigV2::default(), None));
+    for (extra, max_age) in [("", 7), ("&remember=on", 90), ("&remember=off", 7)] {
+        let login = send(
+            &app,
+            Request::builder()
+                .method("POST")
+                .uri("http://localhost/admin/login")
+                .header("content-type", "application/x-www-form-urlencoded")
+                .body(Body::from(format!(
+                    "username={USER}&password={PASS}{extra}"
+                )))
+                .expect("request"),
+        )
+        .await;
+        assert_eq!(login.status(), StatusCode::SEE_OTHER);
+        let cookie = login.headers()["set-cookie"].to_str().expect("cookie");
+        let expected = format!("Max-Age={}", max_age * 24 * 3600);
+        assert!(cookie.contains(&expected), "{extra}: {expected}");
+    }
+}
+
+#[tokio::test]
 async fn console_assets_use_content_hash() {
     let app = router(app_state(ConfigV2::default(), None));
     let login = send(

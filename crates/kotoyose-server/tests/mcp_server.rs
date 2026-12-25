@@ -409,7 +409,7 @@ async fn missing_or_admin_cookie_auth_is_401() {
     let (session, _) = h
         .state
         .admin_sessions
-        .create("admin")
+        .create("admin", false)
         .map_err(|_| ())
         .unwrap();
     let mut request = mcp_request(None, &ping);

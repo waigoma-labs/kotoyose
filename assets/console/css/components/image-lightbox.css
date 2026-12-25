@@ -8,7 +8,11 @@
   justify-content: center;
   padding: 24px;
   background: rgba(1, 4, 9, 0.82);
-  cursor: zoom-out;
+  cursor: default;
+  overflow: hidden;
+  /* The overlay pinches and drags the image itself. */
+  touch-action: none;
+  overscroll-behavior: contain;
 }
 
 .image-lightbox-img {
@@ -16,11 +20,27 @@
   max-height: 100%;
   object-fit: contain;
   border-radius: 6px;
-  cursor: default;
+  cursor: zoom-in;
+  user-select: none;
+  -webkit-user-drag: none;
 }
+.image-lightbox.is-zoomed .image-lightbox-img { cursor: grab; border-radius: 0; }
+.image-lightbox.is-zoomed .image-lightbox-img:active { cursor: grabbing; }
 
 .image-lightbox-close {
   position: absolute;
   top: max(16px, env(safe-area-inset-top));
   inset-inline-end: max(16px, env(safe-area-inset-right));
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 50%;
+  /* It lies over the image once zoomed, so it brings its own background. */
+  background: rgba(1, 4, 9, 0.72);
+  color: var(--text);
+  cursor: pointer;
 }
+.image-lightbox-close:hover { background: var(--raised); }

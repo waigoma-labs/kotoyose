@@ -4,6 +4,7 @@
 // by the server: pressing Download shows its reason under the header.
 // The data comes from the place's file endpoint (see core/api.js); the state rules are in file-panel-model.js.
 
+import { openImageLightbox } from "../../components/image-lightbox.js";
 import { api } from "../../core/api.js";
 import { writeClipboard } from "../../core/clipboard.js";
 import { el } from "../../core/dom.js";
@@ -154,7 +155,11 @@ export function mountFilePanel({
 
   function imageView() {
     const image = el("img", { class: "chat-file-image", src: api.placeFileImageUrl(state.place, state.path), alt: fileName(state.path) });
-    const view = scrollArea("chat-file-scroll chat-file-preview", image);
+    const open = el("button", {
+      type: "button", class: "chat-file-image-open", "aria-label": `Enlarge ${image.getAttribute("alt")}`,
+      onclick: () => openImageLightbox(image.getAttribute("src"), image.getAttribute("alt")),
+    }, image);
+    const view = scrollArea("chat-file-scroll chat-file-preview", open);
     image.addEventListener("error", () => view.replaceChildren(el("p", { class: "hint chat-file-note" }, BODY_NOTES.binary)));
     return view;
   }

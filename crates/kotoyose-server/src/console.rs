@@ -18,9 +18,10 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
+use crate::admin_sessions::cookie_max_age;
 use crate::auth::{
-    RequireAdmin, SESSION_MAX_AGE, authenticate_admin, clear_cookie_header, cookie_header,
-    cookie_value, enforce_csrf, json_error, request_is_https,
+    RequireAdmin, authenticate_admin, clear_cookie_header, cookie_header, cookie_value,
+    enforce_csrf, json_error, request_is_https,
 };
 use crate::state::AppState;
 
@@ -195,14 +196,17 @@ pub async fn login_submit(State(state): State<Arc<AppState>>, request: Request) 
             false,
         );
     }
-    let (session_id, expires_at) = match state.admin_sessions.create(&state.auth.basic_user) {
+    let (session_id, expires_at) = match state
+        .admin_sessions
+        .create(&state.auth.basic_user, form.remember)
+    {
         Ok(created) => created,
         Err(response) => return *response,
     };
     let cookie = cookie_header(
         &state.auth.cookie_name,
         &session_id,
-        SESSION_MAX_AGE,
+        cookie_max_age(form.remember),
         secure,
     );
     let mut response = if wants_json {
@@ -308,6 +312,7 @@ struct LoginForm {
     username: String,
     password: String,
     next: Option<String>,
+    remember: bool,
 }
 
 fn parse_json_login(bytes: &[u8]) -> Result<LoginForm, Box<Response>> {
@@ -334,6 +339,7 @@ fn parse_json_login(bytes: &[u8]) -> Result<LoginForm, Box<Response>> {
             .get("next")
             .and_then(Value::as_str)
             .map(str::to_owned),
+        remember: object.get("remember").and_then(Value::as_bool) == Some(true),
     })
 }
 
@@ -348,6 +354,7 @@ fn parse_form(body: &str) -> LoginForm {
             "username" => form.username = percent_decode(value),
             "password" => form.password = percent_decode(value),
             "next" => form.next = Some(percent_decode(value)),
+            "remember" => form.remember = percent_decode(value) == "on",
             _ => {}
         }
     }

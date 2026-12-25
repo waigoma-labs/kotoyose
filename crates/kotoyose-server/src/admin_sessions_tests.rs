@@ -62,7 +62,7 @@ impl World {
 }
 
 fn create(store: &AdminSessionStore) -> String {
-    store.create("admin").map_err(|_| ()).unwrap().0
+    store.create("admin", false).map_err(|_| ()).unwrap().0
 }
 
 fn alive(store: &AdminSessionStore, id: &str) -> bool {
@@ -144,6 +144,32 @@ fn idle_and_absolute_limits_survive_rebuild() {
 }
 
 #[test]
+fn a_remembered_device_lasts_longer_and_older_files_keep_the_short_limits() {
+    let world = World::new();
+    let store = world.open();
+    let id = store.create("admin", true).map_err(|_| ()).unwrap().0;
+    let short = create(&store);
+    world.clock.advance(Duration::days(29));
+    let reopened = world.open();
+    assert!(alive(&reopened, &id));
+    assert!(!alive(&reopened, &short));
+    // 使い続けても、作成から 90 日で切れる。
+    for _ in 0..2 {
+        world.clock.advance(Duration::days(29));
+        assert!(alive(&reopened, &id));
+    }
+    world.clock.advance(Duration::days(3));
+    assert!(!alive(&world.open(), &id));
+
+    let old = r#"{"user":"admin","created_at":"2026-12-01T00:00:00Z","last_seen_at":"2026-12-01T00:00:00Z"}"#;
+    assert!(
+        !serde_json::from_str::<AdminSession>(old)
+            .unwrap()
+            .remembered
+    );
+}
+
+#[test]
 fn expired_and_future_rows_are_dropped_on_load() {
     let world = World::new();
     let now = world.clock.now();
@@ -153,6 +179,7 @@ fn expired_and_future_rows_are_dropped_on_load() {
             user: "admin".into(),
             created_at: created,
             last_seen_at: seen,
+            remembered: false,
         },
     };
     world.write_rows(vec![

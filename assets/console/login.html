@@ -40,6 +40,10 @@
           <span class="field-label">Password</span>
           <input class="input" type="password" name="password" autocomplete="current-password" required>
         </label>
+        <label class="check">
+          <input type="checkbox" name="remember" value="on">
+          <span>Keep me signed in on this device</span>
+        </label>
         <button type="submit" class="btn btn-primary login-submit">Sign in</button>
       </form>
     </div>
@@ -51,6 +55,8 @@
   var field = document.querySelector('input[name="next"]');
   if (field && location.hash && field.value.indexOf("#") < 0) field.value += location.hash;
 })();
+// The installed app belongs to one person's device and opens days apart, from a notification.
+if (navigator.standalone || (window.matchMedia && matchMedia("(display-mode: standalone)").matches)) document.querySelector('input[name="remember"]').checked = true;
 // A touch screen would open its keyboard over the page, so only other devices start in the first field.
 if (!(window.matchMedia && matchMedia("(pointer: coarse)").matches)) document.querySelector('input[name="username"]').focus();
 </script>

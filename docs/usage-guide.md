@@ -590,6 +590,7 @@ v2 ネイティブ Console UI は [assets/console](../assets/console/) からサ
 未設定では管理認証が省略されるため、ローカル開発以外では起動前に設定してください。
 管理ユーザー名は `KOTOYOSE_BASIC_USER` で変更できます。
 ログインは Host を再起動しても切れません。最後に使ってから 12 時間、またはログインから 7 日で切れます。
+ログイン画面の `Keep me signed in on this device` を選ぶと、最後に使ってから 30 日、またはログインから 90 日になります。ホーム画面に置いたアプリでは、はじめから選ばれています。共用の端末では外してください。
 `KOTOYOSE_TOKEN` を変えて再起動すると、すべてのログインが無効になります。
 セッションは `~/.local/share/kotoyose/admin-sessions.json` (`KOTOYOSE_ADMIN_SESSIONS_PATH` で変更可) に保存します。生のセッション ID は書かないので、このファイルから Cookie は作れません。
 再起動の直後は、12 時間の期限が最大 5 分早く切れることがあります。
