@@ -30,7 +30,7 @@ URL を開くと `Get started` の画面になります。
 
 **4. 話しかける**
 
-はじめは頼み方の例が出ます。選ぶと入力欄に入り、送る前に直せます。入力欄の下でモデルを、上でフォルダを選びます。モデル名の近くには、その接続の利用枠の残りが出ます ([利用枠](#利用枠の表示-v271))。AI がファイルを変えたりコマンドを動かしたりする前にどこまで確認するかは、盾のアイコンで選びます ([承認](#承認プリセットとこのセッション中は許可))。
+はじめは頼み方の例が出ます。選ぶと入力欄に入り、送る前に直せます。入力欄の下でモデルを、上でフォルダを選びます。モデル名の近くには、その接続の利用枠の残りが出ます ([利用枠](#利用枠の表示-v272))。AI がファイルを変えたりコマンドを動かしたりする前にどこまで確認するかは、盾のアイコンで選びます ([承認](#承認プリセットとこのセッション中は許可))。
 
 **次にすること**
 
@@ -42,7 +42,7 @@ Dashboard の `What's next` にも、次にできることが出ます (`Dismiss
 | ほかの PC でも動かす | [Windows / Linux Child](#windows--linux-child) |
 | skill や MCP を足す | [Library](#library-promptskillmcp) |
 | 新しい版にする | [Host を更新する](#host-を更新する) |
-| データの場所を知る、バックアップする | [保存先](#保存先-sqlite-と-postgresql-v271) |
+| データの場所を知る、バックアップする | [保存先](#保存先-sqlite-と-postgresql-v272) |
 
 ## 画面と設定の地図
 
@@ -57,9 +57,9 @@ Dashboard の `What's next` にも、次にできることが出ます (`Dismiss
 | 取り込み元から prompt・skill・MCP を同期する | Console の Library、Sources | [Sources](#sources-取り込み元) |
 | 親のエージェントから子のエージェントへ仕事を任せる | toolset の `delegates` / `team`、`kotoyose` MCP | [委譲](#委譲-v22) |
 | 実行中の turn に追加の指示を送る、送った文を後でまとめて送る | Chat の入力欄 | [途中指示 (steer)](#実行中の途中指示-steer-v26)、[キュー](#実行中の追加メッセージ-キュー-v26) |
-| データの保存先を選ぶ、バックアップする | Settings › General の `Storage` | [保存先](#保存先-sqlite-と-postgresql-v271) |
-| skill や plugin を取り込む前に AI に調べさせる | Settings › Automation の `Safety check for sources` | [取り込む前の検査](#取り込む前の検査-v271) |
-| サブスクの 5 時間枠を、仕事の前に始めておく | Settings › Automation の `Usage windows` | [5 時間枠を先に始める](#5-時間枠を先に始める-v271) |
+| データの保存先を選ぶ、バックアップする | Settings › General の `Storage` | [保存先](#保存先-sqlite-と-postgresql-v272) |
+| skill や plugin を取り込む前に AI に調べさせる | Settings › Automation の `Safety check for sources` | [取り込む前の検査](#取り込む前の検査-v272) |
+| サブスクの 5 時間枠を、仕事の前に始めておく | Settings › Automation の `Usage windows` | [5 時間枠を先に始める](#5-時間枠を先に始める-v272) |
 | 会話のタイトルを自動で付ける | Settings › Automation の `Conversation titles` | [タイトルの自動生成](#会話のタイトルの自動生成-v26) |
 | Child を入れたらすぐ使う、Host の MCP を Child で使う | Settings › General の `Child connections`、Child の設定画面 | [接続の自動作成](#接続の自動作成)、[Host の MCP](#host-の-mcp-を-child-の-turn-で使う-child-アプリの更新が必要) |
 | ブラウザを閉じても turn を続け、後から付け直す | Chat (自動) | [デタッチ実行と Stop](#デタッチ実行と-stop-の動作) |
@@ -87,13 +87,13 @@ Executions は委譲したターンと記録済みの親会話・親ターンを
 
 ## 導入と起動
 
-### 1 行で入れる (v2.7.1)
+### 1 行で入れる (v2.7.2)
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/waigoma-labs/kotoyose/main/scripts/get.sh | bash
 ```
 
-GitHub Releases の最新版を取得し、SHA-256 を確かめてから、今のユーザーのホームの下に入れます。`sudo` は使いません。`bash` の後ろに `-s -- --port 9000` (ポート) や `-s -- --version 2.7.1` (版) を足せます。
+GitHub Releases の最新版を取得し、SHA-256 を確かめてから、今のユーザーのホームの下に入れます。`sudo` は使いません。`bash` の後ろに `-s -- --port 9000` (ポート) や `-s -- --version 2.7.2` (版) を足せます。
 
 | 場所 | 中身 |
 | --- | --- |
@@ -278,7 +278,7 @@ sudo systemctl enable --now kotoyose
 
 問題があれば、新しい Host を止め、名前を戻して、古いマシンで `sudo systemctl enable --now kotoyose` とすれば元に戻ります (移した後の会話は、古い Host にはありません)。確かめ終えたら、両方のマシンの `~/kotoyose-move` を消します。鍵と DB の中身が入っています。
 
-### 保存先 (SQLite と PostgreSQL, v2.7.1)
+### 保存先 (SQLite と PostgreSQL, v2.7.2)
 
 会話や設定の記録は、既定では SQLite のファイル `~/.local/share/kotoyose/kotoyose.db` に残ります。用意は要りません。`DATABASE_URL` (または `POSTGRES_*`) を設定していた Host は、これまでどおり PostgreSQL を使います。
 
@@ -604,7 +604,7 @@ prompt と skill は 2 種類の持ち方があります。
 | リンク型 | `path` を書く | 指定したファイル (skill はディレクトリまたは `SKILL.md`) |
 
 Console の Prompts / Skills から本文と skill のファイル (`references/` 等) を編集でき、リンク型は「Import into Kotoyose」で管理型に取り込めます。
-管理型の本文は、選んだ[保存先](#保存先-sqlite-と-postgresql-v271)に保存します。
+管理型の本文は、選んだ[保存先](#保存先-sqlite-と-postgresql-v272)に保存します。
 リンク型の `path` に Kotoyose 自身のデータ領域、同じ機械の Child の状態と受け取り場、`/proc`、資格情報のディレクトリは指定できません。
 
 alias の `skills_mode` で skill の渡し方を選びます。
@@ -644,9 +644,9 @@ Console の `Sources` (`#/sources`) で、外部の skill や plugin を Library
 - **手動登録した MCP の出所**: MCP の詳細で npm または GitHub の出所を宣言すると、同じ `Check` で更新を確認できます。宣言だけで、MCP の定義は書き換えません。
 - **取り込まないもの**: plugin の commands、agents、hooks、output styles、LSP servers、依存パッケージの導入は行いません。プレビューに対象外として表示します。
 - **忘れる**: `Forget source` は取り込み元の記録を消すだけで、取り込んだ skill や有効化した MCP は残ります (管理型の skill として使い続けられます)。
-- **保存先**: 記録は、選んだ[保存先](#保存先-sqlite-と-postgresql-v271)の `library_sources` に保存します。
+- **保存先**: 記録は、選んだ[保存先](#保存先-sqlite-と-postgresql-v272)の `library_sources` に保存します。
 
-#### 取り込む前の検査 (v2.7.1)
+#### 取り込む前の検査 (v2.7.2)
 
 skill や plugin は、AI への指示と、AI が動かしうるスクリプトです。`Preview` と `Update` の画面に `Safety check` を出し、危険度と理由、該当するファイルを見せます。
 
@@ -801,7 +801,7 @@ tailscale serve status
 - Android (Chrome): メニューの「ホーム画面に追加」または「アプリをインストール」。
 - iPhone / iPad (Safari): 共有ボタンの「ホーム画面に追加」。通知には iOS 16.4 以降が必要で、追加したアイコンから開いたときだけ使えます。
 
-オフラインでは動きません。早く開けるように画面のプログラムだけを端末に残し (v2.7.1)、会話は端末に保存しないためです。サインアウトすると、残したプログラムも消えます。
+オフラインでは動きません。早く開けるように画面のプログラムだけを端末に残し (v2.7.2)、会話は端末に保存しないためです。サインアウトすると、残したプログラムも消えます。
 
 **3. 通知を入れる**
 
@@ -1014,7 +1014,7 @@ TTFT はターンの受信から最初のテキスト・思考の差分、また
 - **Fork & Send**: モデル (alias を選んでいる場合は alias)・place のどれかを変えて送ると、`Send` が `Fork & Send` に変わり、元の会話から直近のターンを最大 48 KiB まで引き継ぎ、新しい会話としてストリーミングで実行します。Chat の区切りを開くと、引き継いだ内容を確認できます。引き継ぎは各ターンのシステムプロンプトに追加されます。対応する作業フォルダでは最大 4 MiB の履歴を `.kotoyose/handoff/` に書き出し、Git の除外規則を `.git/info/exclude` に登録します。Child 側で履歴ファイルを作るには `handoff-file/1` に対応したバージョンが必要です。旧バージョンの Child では引き継ぎブロックがスキルより先に入り、履歴ファイルは作成されません。会話を削除すると履歴ファイルも削除されます (Child がオフラインの場合はファイルが残ります)。toolset、承認、effort、フォルダの変更では fork せず、同じ会話の次のターンから反映します。
 - **フォルダの範囲**: 一覧をたどれるのは place の `roots` の内側だけです。`roots` のない place では、一覧と作成が使えません。Child の place では、Child 側の `workspace_roots` との共通部分だけをたどれます。Child が古くてフォルダ参照に対応しないときは `Update the Child to browse folders` と表示し、パスの手入力を使います。
 
-### 利用枠の表示 (v2.7.1)
+### 利用枠の表示 (v2.7.2)
 
 モデル名の近くに、選んだモデルが使う接続の利用枠を出します。数字は Dashboard の Quota と同じもので、残りがいちばん少ない枠の使用率です。押すと、すべての枠と、戻る時刻が出ます。スマートフォンの幅では、70% を超えたときだけ細い棒を出します。利用枠が分からない接続では何も出しません。
 
@@ -1026,7 +1026,7 @@ Child で動かす接続の利用枠は、Child に聞いて出します。接�
 
 これは表示だけです。次の文は、今までどおり会話のフォルダから始まります。その worktree から始めたいときは、チップを押して一覧から選びます (`Agent is working here` の行)。自分で worktree を選んだ会話では、選んだものを出し続けます。
 
-### 5 時間枠を先に始める (v2.7.1)
+### 5 時間枠を先に始める (v2.7.2)
 
 サブスクの 5 時間枠は、最初の 1 通を送ったときから数え始めます。Settings › Automation の `Usage windows` で、短い文を代わりに 1 通送り、先に数え始めておけます。Host で動く Claude・Codex・Antigravity のサブスク接続が対象で、接続ごとに選びます。既定は off です。Antigravity の枠はモデルの系列 (Gemini、Claude と GPT) ごとに分かれ、選んだモデルの系列だけを始めます。Grok は週の枠だけ、Cursor は枠を読めないため、対象にしていません。
 
@@ -1439,7 +1439,7 @@ Console では、次の 2 か所に結果が出ます。
 
 - Host の通常の更新は、動いているコマンドが終わるのを待ちます。待っている間、新しいコマンドは断ります。割り込みの更新 (すぐ止める更新) と再起動では、動いているコマンドは止まり、`lost` になります。
 - Host が起動すると、前の Host で `running` のままだった記録を `lost` に直します。**再起動で `lost` になった通知には出力が付きません** (Child が切れた場合や、割り込みの更新で止めた場合は、そこまでの出力と理由が付きます)。 リーダーが死んだプロセスグループは、再起動の後始末で止められません。残ったプロセスが無いか、必要に応じて確かめてください。
-- Host の起動後、まだ親に渡っていないコマンドの終わり (`exited`・`timeout`・`lost`) があれば、会話ごとに 1 回、親を自動で起こします (v2.7.1)。コマンドは自動では動かし直しません。途中まで進んだ処理を二重に動かさないよう、agent が状態を確かめてから決めます。
+- Host の起動後、まだ親に渡っていないコマンドの終わり (`exited`・`timeout`・`lost`) があれば、会話ごとに 1 回、親を自動で起こします (v2.7.2)。コマンドは自動では動かし直しません。途中まで進んだ処理を二重に動かさないよう、agent が状態を確かめてから決めます。
   - 終わってから 1 時間を過ぎたものと、止めたもの (`killed`) では起こしません。次の送信に添えます。連続の回数の上限 (Auto-wake limit) にも数えます。
   - 止まった turn も再開する会話では、その turn に通知を載せるので、二重には起こしません。
 - 会話を削除すると、その会話のコマンドを止め、記録と出力も消します。
@@ -1500,7 +1500,7 @@ Host に `KOTOYOSE_CHILD_PORT=8443` を設定すると、`:8443` の mTLS WebSoc
 Console から登録し、Child 側で provider、workspace、実行権限を承認します。
 
 Console の `Enroll a child` で登録コードを発行します。住所欄を空にすると、コードには `KOTOYOSE_CHILD_ADDRESS` があればその値、なければ Console を開いている URL のホスト名に `KOTOYOSE_CHILD_PORT` (既定 8443) を付けた住所が入ります。この既定の住所は発行前に住所欄の入力例として表示され、発行後は `Child connects to:` に、コードへ入った住所が表示されます。
-Linux の機械には、`Copy Linux install command` でコピーした 1 行を貼るだけで、導入と登録がまとめて終わります (v2.7.1)。`sudo` は使いません。Child はユーザーの systemd サービスとして動きます。
+Linux の機械には、`Copy Linux install command` でコピーした 1 行を貼るだけで、導入と登録がまとめて終わります (v2.7.2)。`sudo` は使いません。Child はユーザーの systemd サービスとして動きます。
 Host の Child 用ポートが無効 (`KOTOYOSE_CHILD_PORT` が未設定) のときは、その旨のヒントが出ます。
 住所が `localhost`、`127.0.0.0/8`、`::1` のときは、別のマシンの Child から届かないという警告が出ます。`KOTOYOSE_CHILD_ADDRESS` を Host に設定するか、住所欄に Child から届く住所 (例: `192.168.1.10:8443`) を入力してください。
 登録コードは既定で `kyc1.eyJo…Xk3Q` のように省略表示されます。`Show code` で全文を表示し、`Copy code` でコード、`Copy command` で Child 側でそのまま実行できる `kotoyose-child-app enroll <code> --name <name>` をコピーできます。コードは単回使用で、有効期限は 5 分です。
@@ -1638,7 +1638,7 @@ Console の Chat を、ブラウザのタブではなく専用の窓で開くア
 
 ## 保存と取り込み
 
-保存先は[保存先](#保存先-sqlite-と-postgresql-v271)を参照してください。PostgreSQL は `DATABASE_URL` または互換の `POSTGRES_*` 変数でも指定できます。
+保存先は[保存先](#保存先-sqlite-と-postgresql-v272)を参照してください。PostgreSQL は `DATABASE_URL` または互換の `POSTGRES_*` 変数でも指定できます。
 Secrets の鍵は、はじめて起動したときに `~/.local/share/kotoyose/master.key` へ作ります。自分で決めるときは `KOTOYOSE_SECRETS_KEY` か `KOTOYOSE_MASTER_KEY_FILE` を設定します。鍵を失うと、登録した Secrets は読めません。
 実際の鍵や接続情報は公開ファイルに保存しません。
 
