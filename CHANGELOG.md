@@ -8,11 +8,12 @@
 
 - 1 行のコマンドで Host を入れられるようにしました。`sudo` は使わず、パスワードも自動で付けます。手順は利用ガイドの「はじめて使う」にあります。
 - Machines › Children の `Enroll a child` で、Linux の機械に貼るだけで Child の導入と登録が終わる 1 行をコピーできるようにしました。
-- はじめて開いたときに、CLI のログイン、フォルダ、通知を順に選んで最初の会話まで進む `Get started` を足しました。
+- はじめて開いたときに、AI ツールのログインとフォルダを順に選び、最初の会話まで進む `Get started` を足しました。次にする手順だけを目立たせます。入っていない AI ツールには、公式のインストールコマンドを出します。
+- 会話がまだ無い Chat に、はじめの頼み方の例を出すようにしました。選ぶと入力欄に入り、送る前に直せます。`Get started` を通ったブラウザの Dashboard には、次にできることを `What's next` に出します。`Dismiss` で消せます。
 - 会話の保存先に SQLite を足し、既定にしました。PostgreSQL の用意が要りません。Settings › General の `Storage` で PostgreSQL と切り替えられ、今のデータも写せます。SQLite のバックアップも同じ場所で取れます。
 - Chat のモデル名の近くに、その接続の利用枠を出すようにしました。
-- Sources から skill や plugin を取り込む前に、中身を調べて危険度と理由を出すようにしました。Settings › General の `Safety check for sources` でモデルを選ぶと、AI も中身を読みます。危険と出たときは、理由を確認するまで取り込めません。
-- サブスクの 5 時間枠を、短い文を 1 通送って先に始められるようにしました。Settings › General の `Usage windows` で、Claude と Codex の接続ごとに「切れるたびに始める」か「決めた時刻に始める」を選びます。既定は off です。
+- Sources から skill や plugin を取り込む前に、中身を調べて危険度と理由を出すようにしました。Settings › Automation の `Safety check for sources` でモデルを選ぶと、AI も中身を読みます。危険と出たときは、理由を確認するまで取り込めません。
+- サブスクの 5 時間枠を、短い文を 1 通送って先に始められるようにしました。Settings › Automation の `Usage windows` で、Claude・Codex・Antigravity の接続ごとに「切れるたびに始める」か「決めた時刻に始める」を選びます。既定は off です。
 - Chat の右パネルのタブに数を出すようにしました。Background tasks は動いている agent とコマンドの数、`Memo` は残っている項目の数、`Changes` は変わったファイルの数です。
 
 ### 変更
@@ -25,7 +26,10 @@
   - 会話の履歴などの応答も圧縮します。スマートフォンでは、過去のツールの記録を、画面に近づいたときに読みます。
   - スマートフォンでは外部のフォントを読まず、端末のフォントで表示します。
 - **`DATABASE_URL` が無い Host は、メモリではなく SQLite に保存します。** `DATABASE_URL` を設定している Host は今までどおりです。何も残したくないときは `KOTOYOSE_STORAGE=memory` を設定してください。
-- Settings › General の `Safety check for sources`・`Approval judge`・`Conversation titles`・`Usage windows` のモデル選択を、Chat と同じ一覧にしました。提供元ごとに折りたたみ、検索できます。
+- Settings › Automation の `Safety check for sources`・`Approval judge`・`Conversation titles`・`Usage windows` のモデル選択を、Chat と同じ一覧にしました。提供元ごとに折りたたみ、検索できます。
+- Settings › General を 3 つに分けました。General には保存先・再起動・Child の接続、Automation にはモデルに任せる小さな作業 (`Conversation titles`・`Approval judge`・`Safety check for sources`・`Usage windows`)、System には Host の情報と `Reload config` があります。設定の内容は変わりません。
+- モデルの候補に出ない接続と、その理由を、Automation の `Why … not offered` で読めるようにしました。
+- `http://<Host>:<ポート>/` を開くと、画面 (`/admin/ui`) へ移るようにしました。これまでは 404 でした。
 - 設定ファイルが無くても起動するようにしました。Secrets の鍵も、無ければ自動で作ります。
 - 裏のコマンドが Host の再起動で止まったとき、起動後に会話を自動で起こすようにしました。これまでは、次に送信するまで agent に伝わりませんでした。コマンドは自動では動かし直しません。
 - 場所 (`places`) が無い設定で最初の接続を足すと、Host の場所も一緒に作るようにしました。これまでは Chat が `Choose a place` で止まりました。

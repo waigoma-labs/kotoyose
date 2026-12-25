@@ -22,17 +22,19 @@ URL を開くと `Get started` の画面になります。
 
 | 段 | すること |
 | --- | --- |
-| AI | 入っている CLI を選び、ログインします。CLI がすでにログイン済みなら、そのまま使えます |
+| AI | 入っている CLI を選び、ログインします。CLI がすでにログイン済みなら、そのまま使えます。無いときは `How to install` のコマンドを Host のマシンの端末で動かし、`Check again` を押します |
 | フォルダ | AI に読み書きを許すフォルダを選びます |
-| 通知 | 終わったときや承認を待っているときに、この端末へ知らせます。あとでもできます |
+| 最初の会話 | `Start a chat` を押すと Chat が開きます |
 
-終えると Chat が開きます。案内を飛ばしたときは、`#/start` を開くと戻れます。
+次にする段が枠の色で目立ちます。その下の通知 (終わったときや承認を待っているときに、この端末へ知らせる) は任意で、あとでもできます。案内を飛ばしたときは、`#/start` を開くと戻れます。
 
 **4. 話しかける**
 
-入力欄の下でモデルを、上でフォルダを選びます。モデル名の近くには、その接続の利用枠の残りが出ます ([利用枠](#利用枠の表示-v271))。AI がファイルを変えたりコマンドを動かしたりする前にどこまで確認するかは、盾のアイコンで選びます ([承認](#承認プリセットとこのセッション中は許可))。
+はじめは頼み方の例が出ます。選ぶと入力欄に入り、送る前に直せます。入力欄の下でモデルを、上でフォルダを選びます。モデル名の近くには、その接続の利用枠の残りが出ます ([利用枠](#利用枠の表示-v271))。AI がファイルを変えたりコマンドを動かしたりする前にどこまで確認するかは、盾のアイコンで選びます ([承認](#承認プリセットとこのセッション中は許可))。
 
 **次にすること**
+
+Dashboard の `What's next` にも、次にできることが出ます (`Dismiss` で消せます)。
 
 | やりたいこと | 読むところ |
 | --- | --- |
@@ -56,9 +58,9 @@ URL を開くと `Get started` の画面になります。
 | 親のエージェントから子のエージェントへ仕事を任せる | toolset の `delegates` / `team`、`kotoyose` MCP | [委譲](#委譲-v22) |
 | 実行中の turn に追加の指示を送る、送った文を後でまとめて送る | Chat の入力欄 | [途中指示 (steer)](#実行中の途中指示-steer-v26)、[キュー](#実行中の追加メッセージ-キュー-v26) |
 | データの保存先を選ぶ、バックアップする | Settings › General の `Storage` | [保存先](#保存先-sqlite-と-postgresql-v271) |
-| skill や plugin を取り込む前に AI に調べさせる | Settings › General の `Safety check for sources` | [取り込む前の検査](#取り込む前の検査-v271) |
-| サブスクの 5 時間枠を、仕事の前に始めておく | Settings › General の `Usage windows` | [5 時間枠を先に始める](#5-時間枠を先に始める-v271) |
-| 会話のタイトルを自動で付ける | Settings › General の `Conversation titles` | [タイトルの自動生成](#会話のタイトルの自動生成-v26) |
+| skill や plugin を取り込む前に AI に調べさせる | Settings › Automation の `Safety check for sources` | [取り込む前の検査](#取り込む前の検査-v271) |
+| サブスクの 5 時間枠を、仕事の前に始めておく | Settings › Automation の `Usage windows` | [5 時間枠を先に始める](#5-時間枠を先に始める-v271) |
+| 会話のタイトルを自動で付ける | Settings › Automation の `Conversation titles` | [タイトルの自動生成](#会話のタイトルの自動生成-v26) |
 | Child を入れたらすぐ使う、Host の MCP を Child で使う | Settings › General の `Child connections`、Child の設定画面 | [接続の自動作成](#接続の自動作成)、[Host の MCP](#host-の-mcp-を-child-の-turn-で使う-child-アプリの更新が必要) |
 | ブラウザを閉じても turn を続け、後から付け直す | Chat (自動) | [デタッチ実行と Stop](#デタッチ実行と-stop-の動作) |
 | 互換 API (プロキシ・ゲートウェイ) に向ける | `connections` の `auth.base_url` | [互換 API に向ける](#互換-api-に向ける-base_url) |
@@ -77,7 +79,7 @@ URL を開くと `Get started` の画面になります。
 | Monitor | Usage、Imports、Executions |
 | 左下の Host 名メニュー | Settings、更新がある場合は `Update to v<版>`、サインイン中は Sign out |
 
-Host 名メニューから Settings を開くと、General (Host 情報)、Updates、Endpoint、Secrets、Limits (skill のサイズ上限、ターンの時間上限、自動起床の上限) を選べます。
+Host 名メニューから Settings を開くと、General (データの保存先、再起動、Child の接続)、Automation (AI に任せる小さな作業)、Updates、Endpoint、Secrets、Limits (skill のサイズ上限、ターンの時間上限、自動起床の上限)、System (Host 情報、隔離、driver、設定ファイルの再読み込み) を選べます。
 
 Executions は委譲したターンと記録済みの親会話・親ターンを既定で表示し、Show delegated のチェックを外すと委譲行を非表示にできます。
 
@@ -649,7 +651,7 @@ Console の `Sources` (`#/sources`) で、外部の skill や plugin を Library
 skill や plugin は、AI への指示と、AI が動かしうるスクリプトです。`Preview` と `Update` の画面に `Safety check` を出し、危険度と理由、該当するファイルを見せます。
 
 - **規則**: いつも調べます。見えない文字、符号化して隠した命令、別のマシンへのシェル、鍵やログイン情報の送信、`curl … | sh`、利用者に黙っているよう求める文などです。
-- **AI**: Settings › General の `Safety check for sources` でモデルを選ぶと、ファイルをそのモデルに読ませます。道具は渡さず、何も実行しません。設定が空の間は規則だけです。
+- **AI**: Settings › Automation の `Safety check for sources` でモデルを選ぶと、ファイルをそのモデルに読ませます。道具は渡さず、何も実行しません。設定が空の間は規則だけです。
 - **表示**: `Dangerous` のときは、理由を読んだと確認するまで取り込めません。`Needs a look` は、読んでほしい点があるという意味で、止めません。`No problems found` は、AI がすべてのファイルを読んで何も見つけなかったときだけ出ます。失敗したとき、大きすぎて一部しか読めなかったとき、規則だけのときは `Not fully checked` です。
 - **やり直し**: 結果は内容に結び付いています。1 文字でも変われば調べ直し、同じ内容なら前の結果を使います。取り込んだ後は、取り込み元の詳細で見られます。この機能より前に取り込んだものは `Not checked` と出て、次の更新のときに調べます。
 - **送り先**: ローカルフォルダと、token を使って取得する取り込み元の内容は、学習に使われうる接続へは送りません。
@@ -1018,7 +1020,7 @@ TTFT はターンの受信から最初のテキスト・思考の差分、また
 
 ### 5 時間枠を先に始める (v2.7.1)
 
-サブスクの 5 時間枠は、最初の 1 通を送ったときから数え始めます。Settings › General の `Usage windows` で、短い文を代わりに 1 通送り、先に数え始めておけます。Host で動く Claude と Codex のサブスク接続が対象で、接続ごとに選びます。既定は off です。
+サブスクの 5 時間枠は、最初の 1 通を送ったときから数え始めます。Settings › Automation の `Usage windows` で、短い文を代わりに 1 通送り、先に数え始めておけます。Host で動く Claude・Codex・Antigravity のサブスク接続が対象で、接続ごとに選びます。既定は off です。Antigravity の枠はモデルの系列 (Gemini、Claude と GPT) ごとに分かれ、選んだモデルの系列だけを始めます。Grok は週の枠だけ、Cursor は枠を読めないため、対象にしていません。
 
 - **`Start again whenever it ends`**: 枠が切れたら、すぐ次の枠を始めます。
 - **`Start at set times`**: 決めた曜日と時刻に始めます。時刻は Host の時計です。その時刻に前の枠がまだ動いていれば、何も送りません。Host が止まっていて遅れたときは、30 分以内なら送ります。
@@ -1085,10 +1087,10 @@ Claude Code から取り込んだ会話 (`host:claude:<session id>`) は、次�
 最初の返答が終わった会話に、安いモデルで短い題を付けます。既定では動きません。Settings › General の「Conversation titles」で `Generate titles for new conversations` を入れ、モデルを 1 つ以上追加して `Save` すると動き始めます。カードには `Calls`、`Successes`、`Last error` の数と理由が出ます。
 
 - **候補の選び方**: `Models, tried in order` の欄に、モデルを最大 3 件まで並べます (`Add model` で追加、`Remove` で削除)。モデルは一覧から選び、動かす接続はそのモデルを使えるものに自動で決まります (複数あれば選び直せます)。一覧に無いモデルは `Other…` で名前を入れます。上から順に試し、使えない候補は飛ばします。`Titles per hour` で 1 時間あたりの呼び出し数を 1〜600 の範囲で決めます (既定は 60 件)。
-- **使えない接続と理由**: 次の接続は選べません。理由は接続名の後ろに表示されます。
+- **使えない接続と理由**: 次の接続は選べません。候補の下の `Why … not offered` に、接続の名前と理由が出ます。モデルには他の人が書いたかもしれない文を読ませるので、道具を完全に外せる接続だけを使います。
   - `runs on a child`: Child で動く接続
   - `bridge connection`: bridge の接続
-  - `codex / ACP not supported`: Codex と ACP の接続
+  - `codex / ACP not supported`: Codex と、ACP でつなぐ道具 (Cursor、Antigravity、Grok) の接続。モデルだけを呼ぶ方法が無く、CLI が自分の道具を使えてしまうためです
   - `unsupported auth for this driver`: その driver で対応していない認証 (Claude は subscription と API key、OpenAI 互換は API key と local LLM だけ)
   - `isolation unavailable on this host`: 隔離実行が必要な接続 (`on: isolated`、または `data_policy` が `NoTraining` 以外の Claude の接続) を、隔離実行のできない Host で使おうとしている場合
 - **送る内容**: 最初の依頼と返答の先頭 1,000 文字ずつを送ります。添付と委譲の通知は外し、秘密の値は伏せます。
