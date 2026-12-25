@@ -11,7 +11,7 @@ const NAMES = { sqlite: "SQLite", postgres: "PostgreSQL", memory: "Memory" };
 
 function location(choice, size = null) {
   const where = choice.kind === "sqlite" ? choice.path : choice.address;
-  return el("p", {}, NAMES[choice.kind], " ",
+  return el("p", { class: "storage-location" }, NAMES[choice.kind], " ",
     where ? el("span", { class: "mono small muted" }, where) : null,
     size == null ? null : el("span", { class: "small muted" }, ` · ${bytesLabel(size)}`));
 }
@@ -84,7 +84,7 @@ function storageForm(initial) {
       view.pending ? planned(view, change) : picker,
       ...(view.pending ? [] : [urlField, copyRow]),
       status,
-      el("div", { class: "form-actions" }, note, backup, view.pending ? null : save));
+      el("div", { class: "form-actions" }, note, el("div", { class: "form-actions-end" }, backup, view.pending ? null : save)));
     if (view.backup) note.textContent = `Saved to ${view.backup}`;
   };
   draw(initial);
