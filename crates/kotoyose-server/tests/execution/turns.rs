@@ -394,6 +394,9 @@ impl std::io::Write for Logs {
 
 #[tokio::test]
 async fn cancel_stops_whatever_the_body_is_and_logs_who_asked() {
+    // 受け手が 1 つだけだと、並列に走る別の試験が先に通った記録の場所を tracing が「不要」と覚え、
+    // ここへ届かなくなる。2 つ目を持っておくと、受け手ごとに確かめるようになる。
+    let _second = tracing::Dispatch::new(tracing_subscriber::registry());
     let logs = Logs::default();
     let writer = logs.clone();
     let _guard = tracing::subscriber::set_default(
