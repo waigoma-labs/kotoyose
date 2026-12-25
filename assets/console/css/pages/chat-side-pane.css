@@ -381,6 +381,8 @@
 .chat-sidechat-controls { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .chat-sidechat-model { flex: 0 1 auto; }
 .chat-sidechat-model-chip { max-width: min(100%, 260px); }
+.chat-sidechat-web { margin-inline-start: -4px; }
+.chat-sidechat-web[aria-pressed="true"] { color: var(--accent); }
 .chat-sidechat-controls .chat-sidechat-send { margin-inline-start: auto; }
 /* A little wider than the composer's, so "Main conversation" is read whole. A phone's sheet is the full width. */
 @media (min-width: 641px) { .chat-sidechat .chat-selection-popup--model { width: min(272px, var(--chat-popup-width, 90vw)); } }

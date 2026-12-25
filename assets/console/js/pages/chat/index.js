@@ -159,6 +159,7 @@ export async function renderChat(main, { config, rest, query = null }) {
     onNew: () => void sideSync.reset(),
     onDraft: (text) => sideSync.setDraft(text),
     onChoose: (choice) => sideSync.choose(choice),
+    onWeb: (on) => sideSync.setWeb(on),
     onAdd: (text) => chat.appendToMessage(text),
   });
   const sideSync = createSideSync({

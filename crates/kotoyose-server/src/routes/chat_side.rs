@@ -1,6 +1,6 @@
 //! サイドチャット (`/admin/chat/side/{key}`)。元の会話を止めずに、その文脈を引き継いだ別の会話で脇の質問に答える。
 //!
-//! 元の会話 1 つに、生きているサイドチャットは 1 本。道具は持たず、作業フォルダと場所は元の会話に固定する。
+//! 元の会話 1 つに、生きているサイドチャットは 1 本。使える道具は読み取り系と Web 検索だけで、作業フォルダと場所は元の会話に固定する。
 //! モデル・effort・接続は元の会話の値で始め、選び直せる。質問と返答は元の会話に入らない。
 mod context;
 mod model;
@@ -258,7 +258,10 @@ async fn pin(state: &AppState, config: &ConfigV2, side: &Side) -> Result<Pinned,
         )
     };
     if let Some(row) = side.rows.last() {
-        return Ok(Pinned::from_row(row).ok_or_else(not_ready)?);
+        let mut pinned = Pinned::from_row(row).ok_or_else(not_ready)?;
+        let since = Since::of(state, side, pinned.cut);
+        pinned.reference_row = pinned.reference_row.max(since.last_row());
+        return Ok(pinned);
     }
     let run = parent_run(state, config, &side.parent_rows)
         .await?
@@ -275,30 +278,89 @@ async fn pin(state: &AppState, config: &ConfigV2, side: &Side) -> Result<Pinned,
         .handoff(&side.parent, ADMIN_OWNER)
         .await?
         .is_some_and(|record| record.turns_total > 0);
-    let live = state.turns.live_conversation(ADMIN_OWNER, &side.parent);
-    let running = live.as_ref().and_then(|turn| {
-        side.parent_rows
-            .iter()
-            .find(|row| row.id == turn.meta.interaction_id)
-            .map(|row| (turn, row))
-    });
-    let reference = match running {
-        Some((turn, row)) => {
-            let secrets = super::admin_provider_auth::stored_secret_values(state).await?;
-            Some(reference::build(&row.prompt, &turn.published(), &secrets))
-        }
-        None => None,
-    };
     Ok(Pinned {
         run,
         fork: cut.is_some() || carried,
         cut,
-        reference,
-        reference_row: running.map(|(_, row)| row.id),
+        reference: None,
+        reference_row: Since::of(state, side, cut).last_row(),
+        seen: None,
     })
 }
 
-/// 道具を確実に消せる実行先か。
+/// 元の会話の、ある行より後の様子。
+struct Since<'a> {
+    finished: Vec<&'a InteractionRecord>,
+    running: Option<(Arc<crate::turns::LiveTurn>, &'a InteractionRecord)>,
+}
+
+impl<'a> Since<'a> {
+    fn of(state: &AppState, side: &'a Side, after: Option<i64>) -> Self {
+        let live = state.turns.live_conversation(ADMIN_OWNER, &side.parent);
+        let running = live.and_then(|turn| {
+            side.parent_rows
+                .iter()
+                .find(|row| row.id == turn.meta.interaction_id)
+                .map(|row| (turn, row))
+        });
+        let finished = side
+            .parent_rows
+            .iter()
+            .filter(|row| after.is_none_or(|after| row.id > after))
+            .filter(|row| running.as_ref().is_none_or(|(_, live)| live.id != row.id))
+            .filter(|row| row.response.as_deref().is_some_and(|text| !text.is_empty()))
+            .collect();
+        Self { finished, running }
+    }
+
+    fn last_row(&self) -> Option<i64> {
+        let finished = self.finished.last().map(|row| row.id);
+        finished.max(self.running.as_ref().map(|(_, row)| row.id))
+    }
+
+    async fn text(&self, state: &AppState) -> Result<Option<String>, AppError> {
+        if self.finished.is_empty() && self.running.is_none() {
+            return Ok(None);
+        }
+        let secrets = super::admin_provider_auth::stored_secret_values(state).await?;
+        let mut parts: Vec<_> = reference::finished(&self.finished, &secrets)
+            .into_iter()
+            .collect();
+        if let Some((turn, row)) = &self.running {
+            parts.push(reference::build(&row.prompt, &turn.published(), &secrets));
+        }
+        Ok(Some(parts.join("\n\n")))
+    }
+}
+
+/// この質問に添える、元の会話の様子を決める。再開するセッションには、まだ伝えていない分だけを渡す。
+/// 戻り値は、前の質問から変わったか。
+async fn refresh(
+    state: &AppState,
+    side: &Side,
+    pinned: &mut Pinned,
+    session: &Session,
+    driver: Driver,
+) -> Result<bool, AppError> {
+    let known = side
+        .rows
+        .iter()
+        .rev()
+        .find(|row| row.status == "completed")
+        .and_then(Pinned::from_row)
+        .filter(|_| matches!(session, Session::Resume { .. }) && driver != Driver::Openai);
+    let seen = known.as_ref().and_then(|known| known.seen).max(pinned.cut);
+    let since = Since::of(state, side, seen);
+    pinned.reference = since.text(state).await?;
+    pinned.seen = seen.max(since.finished.last().map(|row| row.id));
+    Ok(match known {
+        // 進んでいない turn の様子は、もう一度渡さない。
+        Some(known) => known.reference != pinned.reference,
+        None => true,
+    })
+}
+
+/// 道具を確実に絞れる実行先か。
 fn usable<'a>(config: &'a ConfigV2, run: &PinnedRun) -> Result<&'a Connection, Failure> {
     let connection = config.connections.get(&run.connection).ok_or_else(|| {
         Refusal::new(
@@ -319,7 +381,7 @@ fn usable<'a>(config: &'a ConfigV2, run: &PinnedRun) -> Result<&'a Connection, F
         return Err(Refusal::new(
             StatusCode::CONFLICT,
             "side_unsupported_driver",
-            "side chat needs a claude or openai model; this agent cannot run without tools",
+            "side chat needs a claude or openai model; this agent cannot be limited to reading",
         )
         .into());
     }
@@ -344,7 +406,7 @@ async fn shared_rows(
 ) -> Result<Vec<InteractionRecord>, Failure> {
     let mut shared = Vec::new();
     // 分岐も参考情報も無ければ、元の会話から渡る内容は無い。
-    if pinned.fork || pinned.reference.is_some() {
+    if pinned.fork || pinned.reference_row.is_some() {
         // 分岐点も参考情報の行も無い引き継ぎの会話は、全部の行で判定する。
         let last = pinned.cut.max(pinned.reference_row);
         let rows: Vec<_> = side
@@ -491,9 +553,10 @@ struct Ask {
     text: String,
     request_id: String,
     choice: Option<model::Choice>,
+    web: bool,
 }
 
-/// 質問の本文。モデル・effort・接続の選択 (`selection`) のほかは読まない。作業フォルダ・場所・道具は元のまま。
+/// 質問の本文。モデル・effort・接続の選択 (`selection`) と Web 検索の許可 (`web_search`) のほかは読まない。作業フォルダ・場所・道具は元のまま。
 fn parse(body: &Value) -> Result<Ask, Refusal> {
     if body.get("files").is_some_and(|files| {
         !files.is_null() && files.as_array().is_none_or(|files| !files.is_empty())
@@ -516,6 +579,7 @@ fn parse(body: &Value) -> Result<Ask, Refusal> {
         text: text.to_owned(),
         request_id: request_id.to_owned(),
         choice: model::Choice::parse(body)?,
+        web: body["web_search"] == true,
     })
 }
 
@@ -606,7 +670,7 @@ async fn start(
         }
         None => base.run.clone(),
     };
-    let pinned = Pinned { run, ..base };
+    let mut pinned = Pinned { run, ..base };
     let connection = usable(&config, &pinned.run)?;
     consent(&config, &pinned, &rows)?;
     let switched = main.is_some_and(|main| {
@@ -626,6 +690,7 @@ async fn start(
     } else {
         Session::of(&side.rows, &pinned.run, connection.driver)
     };
+    let news = refresh(&state, &side, &mut pinned, &session, connection.driver).await?;
     let mut request = json!({
         "model": pinned.run.alias,
         "stream": true,
@@ -662,6 +727,8 @@ async fn start(
         session,
         switched,
         run_connection,
+        news,
+        web: ask.web,
     }));
     let execution = super::chat::prepare(
         state.clone(),

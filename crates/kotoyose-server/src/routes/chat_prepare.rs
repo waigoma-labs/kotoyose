@@ -157,7 +157,7 @@ pub(super) async fn prepare_candidate(
     }
     // 制限時は個別承認が surface を超える操作を許可できないよう、承認なしの読み取り専用に固定する。
     // 同意した turn は、ファイルの読み取りと編集だけ (コマンド実行は個別承認でも不可)。
-    // サイドチャットは道具を持たない。alias の承認・skill・作業環境の案内は使わない。
+    // サイドチャットの道具は決まった一覧だけ。alias の承認・skill・作業環境の案内は使わない。
     let side = execution.origin.side();
     let approval = if side.is_some() {
         super::chat_side::deny_all()
@@ -644,6 +644,10 @@ pub(super) async fn prepare_candidate(
         gated || consented,
         issued.is_some(),
     );
+    let only_tools = side.map(|side| side.tools(connection, cwd.as_deref()));
+    let side_note = side
+        .zip(only_tools.as_deref())
+        .map(|(side, tools)| side.system_block(tools));
     let system_prompt = if on_child {
         None
     } else {
@@ -652,8 +656,8 @@ pub(super) async fn prepare_candidate(
             .chain(&host_skills.blocks)
             .chain(&sandbox)
             .chain(&handoff)
+            .chain(&side_note)
             .map(String::as_str)
-            .chain(side.map(|side| side.system_block()))
             .collect();
         (!blocks.is_empty()).then(|| blocks.join("\n\n"))
     };
@@ -714,7 +718,7 @@ pub(super) async fn prepare_candidate(
         claude_config_dir,
         session_restarted: Default::default(),
         oneshot: None,
-        no_tools: side.is_some(),
+        only_tools,
         steer: None,
     };
     // runtime は再開先の指定が無いと、同じ会話と alias の直前のセッションを続ける。サイドチャットは接続を
@@ -722,12 +726,12 @@ pub(super) async fn prepare_candidate(
     if side.is_some() && req.resume_session_id.is_none() {
         state.runtime.sessions.remove(&req.conversation_key);
     }
-    // 再開する CLI のセッションには、最初の質問に添えた分が残っている。openai は毎回組み直すので毎回添える。
+    // 再開する CLI のセッションには、前の質問に添えた分が残っている。openai は毎回組み直すので毎回添える。
     if let Some(side) = side
-        && (connection.driver == Driver::Openai || req.resume_session_id.is_none())
         && let Some(question) = req.messages.last_mut()
     {
-        side.attach_reference(question);
+        let fresh = connection.driver == Driver::Openai || req.resume_session_id.is_none();
+        side.attach_reference(question, fresh);
     }
     // 次の turn でも開けるセッションが残る接続だけ、途中で止まったら再開できる。
     let keeps_session = connection.driver != Driver::Openai

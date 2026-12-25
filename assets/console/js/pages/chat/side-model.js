@@ -10,7 +10,7 @@ import { isCancelledError } from "./turn-status.js";
 export const SIDE_TEXT_MAX_BYTES = 32 * 1024;
 
 const REASONS = Object.freeze({
-  side_unsupported_driver: "Side chat needs a Claude or OpenAI-compatible model; this agent can't run without tools.",
+  side_unsupported_driver: "Side chat needs a Claude or OpenAI-compatible model; this agent can't be limited to reading.",
   side_unsupported_child: "Side chat isn't available for conversations that run on a Child.",
   side_consent_required: "Sharing this conversation with its model needs your consent, which side chat doesn't ask for.",
   side_connection_missing: "The connection this conversation used is no longer configured.",
@@ -22,7 +22,8 @@ const REASONS = Object.freeze({
 /*
  * The model of a side chat. `model` is what the Host says: `{ current, main, options }`, where `current` and `main`
  * (the main conversation's) are `{ model, effort, connection }` and an option is `{ model, provider, label, efforts,
- * default_effort, older, disabled, connections, default_connection }`; a connection is `{ name, auth, disabled }`.
+ * default_effort, older, disabled, connections, default_connection }`; a connection is `{ name, auth, disabled, files,
+ * web_search }`, the last two saying which tools a question on it can have.
  * `choice` is what the owner picked and no question has used yet (null: none).
  */
 
@@ -35,6 +36,15 @@ export const sideSelection = (model, choice) => choice ?? model?.current ?? null
 
 const offered = (model, ref) => model?.options?.find((option) => option.model === ref && !option.disabled);
 const connects = (option, name) => Boolean(option.connections?.some((one) => one.name === name && !one.disabled));
+
+/** The tools the next question can have: reading the work folder, searching the web. */
+export function sideTools(model, choice) {
+  const selected = sideSelection(model, choice);
+  const option = model?.options?.find((item) => item.model === selected?.model);
+  const name = selected?.connection ?? option?.default_connection;
+  const connection = option?.connections?.find((one) => one.name === name);
+  return { files: Boolean(connection?.files), web: Boolean(connection?.web_search) };
+}
 
 /**
  * The effort and connection `ref` would run with: what the side chat or the main conversation runs it with, else the

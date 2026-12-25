@@ -13,7 +13,7 @@ import { sendKeyHint, shouldSubmitOnEnter, softKeyboardVisible } from "./enter-p
 import { buildLiveIndicator } from "./live-indicator.js";
 import { buildSegmentView } from "./segment-view.js";
 import { textOnlySegments } from "./segments.js";
-import { sideReasonText, sideSelection } from "./side-model.js";
+import { sideReasonText, sideSelection, sideTools } from "./side-model.js";
 import { mountSideModelPicker } from "./side-picker.js";
 import { buildTurnTail } from "./turn-tail.js";
 import { buildUserMessage } from "./user-message.js";
@@ -51,10 +51,10 @@ function actionButton(name, label, status, run) {
 
 /**
  * `onSend(text)`, `onStop()`, `onRetry(turnId)`, `onReconnect()`, `onReload()`, `onNew()`, `onDraft(text)`,
- * `onChoose(choice)` (the model of the next question) and `onAdd(text)` (an answer for the main message box).
+ * `onChoose(choice)` (the model of the next question), `onWeb(on)` (whether it may search the web) and `onAdd(text)` (an answer for the main message box).
  */
 export function mountSideChatPanel({
-  onSend, onStop, onRetry, onReconnect, onReload, onNew, onDraft, onChoose, onAdd, confirm = confirmDialog,
+  onSend, onStop, onRetry, onReconnect, onReload, onNew, onDraft, onChoose, onWeb, onAdd, confirm = confirmDialog,
 }) {
   let state = { key: null, phase: "none", turns: [], running: false };
   let drawnDraft = null;
@@ -63,10 +63,10 @@ export function mountSideChatPanel({
   const views = new Map();
 
   const newButton = iconButton("plus", "New side chat", () => startNew(), {
-    title: "New side chat: delete this one and start from the conversation as it is now",
+    title: "New side chat: delete this one and start again",
     extra: "chat-sidechat-new",
   });
-  const context = "Knows the conversation up to your first question.";
+  const context = "Follows the main conversation.";
   const head = el("div", { class: "chat-sidechat-head", hidden: true },
     el("span", { class: "chat-sidechat-context", title: context }, context), newButton);
 
@@ -85,11 +85,12 @@ export function mountSideChatPanel({
   });
   const sendButton = el("button", { type: "button", class: "btn btn-primary chat-sidechat-send" });
   const picker = mountSideModelPicker({ onPick: (choice) => onChoose(choice) });
+  const webButton = iconButton("globe", "Web search", () => onWeb(!state.web), { extra: "chat-sidechat-web" });
   // Shown while the picked model is not the one that answered so far.
   const switchNote = el("p", { class: "hint chat-sidechat-switch", role: "status", hidden: true });
   // Not a <form>: Enter is handled here, and the composer stays the page's one form.
   const box = el("div", { class: "chat-sidechat-box", hidden: true, "data-unsaved": "own" }, input,
-    el("div", { class: "chat-sidechat-controls" }, picker.node, sendButton));
+    el("div", { class: "chat-sidechat-controls" }, picker.node, webButton, sendButton));
   const foot = el("div", { class: "chat-sidechat-foot" }, reasonLine, sendError, note, switchNote, box);
   const node = el("div", { class: "chat-sidechat" }, head, log, foot);
 
@@ -252,7 +253,7 @@ export function mountSideChatPanel({
       nodes.push(loadingState());
     } else if (state.supported && !state.turns.length) {
       nodes.push(el("p", { class: "hint" }, "Ask about the current conversation without interrupting it."),
-        el("p", { class: "hint" }, "No tools, no file changes, and nothing is added to the main conversation."));
+        el("p", { class: "hint" }, `${sideTools(state.model, state.choice).files ? "It can read files but not change them" : "It cannot read or change files"}, and nothing is added to the main conversation.`));
     }
     return nodes;
   }
@@ -262,7 +263,7 @@ export function mountSideChatPanel({
     const count = list.children.length;
     head.hidden = !(state.turns.length || state.sideKey);
     newButton.disabled = Boolean(state.resetting);
-    const signature = JSON.stringify([state.phase, state.loadError, state.supported, state.turns.length === 0]);
+    const signature = JSON.stringify([state.phase, state.loadError, state.supported, state.turns.length === 0, sideTools(state.model, state.choice)]);
     if (signature !== introSignature) {
       introSignature = signature;
       intro.replaceChildren(...introNodes());
@@ -281,6 +282,9 @@ export function mountSideChatPanel({
     picker.update({
       model: state.supported ? state.model : null, choice: state.choice ?? null, disabled: Boolean(state.resetting),
     });
+    webButton.hidden = !(state.supported && sideTools(state.model, state.choice).web);
+    webButton.setAttribute("aria-pressed", String(Boolean(state.web)));
+    webButton.setAttribute("title", state.web ? "Web search is on" : "Web search is off");
     const current = state.model?.current;
     const next = sideSelection(state.model, state.choice);
     // Another connection cannot resume the session either, so it re-reads too.

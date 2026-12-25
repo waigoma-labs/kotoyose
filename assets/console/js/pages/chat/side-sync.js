@@ -4,7 +4,8 @@
 
 import { api as consoleApi } from "../../core/api.js";
 import { keepsUnsaved } from "../../core/unsaved.js";
-import { isTooLong, mergeTurns, sameSelection, settleSideChoice } from "./side-model.js";
+import { loadSideWeb, saveSideWeb } from "./chat-preferences.js";
+import { isTooLong, mergeTurns, sameSelection, settleSideChoice, sideTools } from "./side-model.js";
 import { applyResponseHeaders, applyTurnFrame, createTurnRecord } from "./turn-reducer.js";
 import { TURN_STATUS } from "./turn-status.js";
 import { turnStore } from "./turn-store.js";
@@ -58,8 +59,9 @@ function defaultStorage() {
  * `getKey`: the open conversation's key (null: a new chat). `getUnsavedKey`: the key of a conversation this page has just
  * made, which the Host does not have until its first turn starts. `onState` gets
  * `{ key, phase, supported, reason, sideKey, turns, running, stopping, resetting, draft, draftVersion, sendError,
- * loadError, model, choice }` where `phase` is "none" (new chat), "unsaved", "loading" or "ready". `draftVersion` moves
- * when the box must take `draft`; `model` and `choice` are as side-model.js describes them.
+ * loadError, model, choice, web }` where `phase` is "none" (new chat), "unsaved", "loading" or "ready". `draftVersion` moves
+ * when the box must take `draft`; `model` and `choice` are as side-model.js describes them; `web` is
+ * whether questions may search the web where their model can.
  */
 export function createSideSync({
   api = consoleApi, store = turnStore, getKey, getUnsavedKey = () => null, onState, isAlive = () => true,
@@ -83,6 +85,7 @@ export function createSideSync({
   const state = {
     phase: "none", supported: false, reason: null, sideKey: null, turns: [], draft: "", stopping: false,
     resetting: false, sendError: null, loadError: null, model: null, choice: null,
+    web: loadSideWeb(),
   };
 
   function emit() {
@@ -152,9 +155,10 @@ export function createSideSync({
     state.stopping = false;
   }
 
-  // `selection` is the model sent with the question (null: whatever the side chat runs); a resend sends the same.
-  const unsentTurn = ({ requestId, question, selection = null }) => ({
-    id: requestId, requestId, question, selection, response: "", status: "unsent", error: null, record: null,
+  // `selection` is the model sent with the question (null: whatever the side chat runs) and `web` whether it may search
+  // the web; a resend sends the same.
+  const unsentTurn = ({ requestId, question, selection = null, web = false }) => ({
+    id: requestId, requestId, question, selection, web, response: "", status: "unsent", error: null, record: null,
   });
 
   function forget(target, requestId) {
@@ -274,6 +278,7 @@ export function createSideSync({
   async function post(target, entry, signal) {
     const body = {
       text: entry.question, request_id: entry.requestId, ...(entry.selection && { selection: entry.selection }),
+      ...(entry.web && { web_search: true }),
     };
     for (let attempt = 0; ; attempt += 1) {
       try {
@@ -342,13 +347,16 @@ export function createSideSync({
     });
   }
 
+  const newQuestion = (question) => unsentTurn({
+    requestId: newRequestId(), question, selection: state.choice, web: state.web && sideTools(state.model, state.choice).web,
+  });
   const canAsk = () => Boolean(key) && state.phase === "ready" && state.supported && !stream && !state.resetting;
 
   function ask(entry) {
     state.sendError = null;
     forget(key, entry.requestId);
-    const { requestId, question, selection } = entry;
-    pending.set(key, [...(pending.get(key) ?? []), { requestId, question, selection }]);
+    const { requestId, question, selection, web } = entry;
+    pending.set(key, [...(pending.get(key) ?? []), { requestId, question, selection, web }]);
     follow(entry);
   }
 
@@ -413,6 +421,12 @@ export function createSideSync({
       state.sendError = null;
       emit();
     },
+    /** Allows web search for the next questions, in every conversation of this browser. */
+    setWeb(on) {
+      state.web = on;
+      saveSideWeb(on);
+      emit();
+    },
     /** Sends a question; false when it was not taken (nothing to say, not available, one is running, too long). */
     async send(text) {
       const question = String(text).trim();
@@ -423,7 +437,7 @@ export function createSideSync({
         return false;
       }
       replaceDraft("");
-      const entry = unsentTurn({ requestId: newRequestId(), question, selection: state.choice });
+      const entry = newQuestion(question);
       state.turns = [...state.turns, entry];
       ask(entry);
       return true;
@@ -436,7 +450,7 @@ export function createSideSync({
         ask(found);
         return;
       }
-      const entry = unsentTurn({ requestId: newRequestId(), question: found.question, selection: state.choice });
+      const entry = newQuestion(found.question);
       state.turns = [...state.turns, entry];
       ask(entry);
     },

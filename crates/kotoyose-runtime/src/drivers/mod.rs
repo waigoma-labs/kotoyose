@@ -59,11 +59,11 @@ pub async fn run_with_turn_deadline<F: Future>(
     }
 }
 
-/// 道具を確実に消せない driver (codex・ACP) が、道具なしの turn を道具ありで走らせないための検査。
+/// 道具を確実に絞れない driver (codex・ACP) が、道具を絞った turn をいつもの道具で走らせないための検査。
 fn require_tools(req: &TurnRequest) -> Result<(), crate::RuntimeError> {
-    if req.no_tools {
+    if req.only_tools.is_some() {
         return Err(crate::RuntimeError::ProcessFailed(
-            "this driver cannot run a turn without tools".into(),
+            "this driver cannot limit the tools of a turn".into(),
         ));
     }
     Ok(())
