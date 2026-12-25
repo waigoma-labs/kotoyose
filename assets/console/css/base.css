@@ -32,8 +32,9 @@ a:hover { color: #6fd3c3; }
 .secondary { color: var(--text-2); }
 .small { font-size: 12px; line-height: 16px; }
 .loading { padding: 32px; color: var(--text-3); }
+/* Fixed, not absolute: inside a scrolling list an absolute one escapes the list and makes the whole page taller. */
 .sr-only {
-  position: absolute;
+  position: fixed;
   width: 1px;
   height: 1px;
   padding: 0;
