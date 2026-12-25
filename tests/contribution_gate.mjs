@@ -1,12 +1,13 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { ACCEPTED, GATED, closingIssues, decide } from "../.github/scripts/contribution-gate.mjs";
+import { ACCEPTED, GATED, SMALL, closingIssues, decide } from "../.github/scripts/contribution-gate.mjs";
 
 const labels = (...names) => names.map((name) => ({ name }));
 const accepted = { state: "open", labels: labels(ACCEPTED) };
-const open = { state: "open", labels: [] };
-const gated = { state: "closed", merged: false, labels: labels(GATED) };
+const large = { changed_files: SMALL.files + 1, additions: 1, deletions: 0 };
+const open = { state: "open", labels: [], ...large };
+const gated = { state: "closed", merged: false, labels: labels(GATED), ...large };
 
 test("reads the issues a description closes, not the template's hints", () => {
   assert.deepEqual(closingIssues("Fixes #12, closes: #3 and resolves #12"), [12, 3]);
@@ -17,7 +18,7 @@ test("reads the issues a description closes, not the template's hints", () => {
   assert.deepEqual(closingIssues(template.replace("Fixes #", "Fixes #7")), [7]);
 });
 
-test("an outside pull request needs an open accepted issue", () => {
+test("a large pull request from a newcomer needs an open accepted issue", () => {
   const of = (...issues) => decide({ pull: open, permission: "read", issues });
   assert.equal(of(), "close");
   assert.equal(of({ state: "open", labels: labels("bug") }), "close");
@@ -26,9 +27,17 @@ test("an outside pull request needs an open accepted issue", () => {
   assert.equal(of(accepted), null);
 });
 
+test("small pull requests, and people with merged work, need no issue", () => {
+  const of = (extra) => decide({ pull: { ...open, ...extra }, permission: "read", issues: [] });
+  assert.equal(of({ changed_files: SMALL.files, additions: SMALL.lines - 1, deletions: 1 }), null);
+  assert.equal(of({ changed_files: 1, additions: SMALL.lines, deletions: 1 }), "close");
+  assert.equal(of({ author_association: "CONTRIBUTOR" }), null);
+  assert.equal(of({ author_association: "FIRST_TIME_CONTRIBUTOR" }), "close");
+});
+
 test("maintainers, and pull requests a maintainer labeled, pass", () => {
   for (const permission of ["admin", "maintain", "write"]) assert.equal(decide({ pull: open, permission, issues: [] }), null);
-  assert.equal(decide({ pull: { state: "open", labels: labels(ACCEPTED) }, permission: "read", issues: [] }), null);
+  assert.equal(decide({ pull: { ...open, labels: labels(ACCEPTED) }, permission: "read", issues: [] }), null);
 });
 
 test("only what the gate closed is reopened", () => {

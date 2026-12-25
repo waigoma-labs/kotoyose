@@ -1,5 +1,5 @@
-<!-- `accepted` ラベルの付いた Issue の番号を書いてください。無いものは自動で閉じます。
-     The issue must be open and labeled `accepted`, or this pull request is closed automatically. -->
+<!-- 関係する Issue があれば番号を。10 ファイルか 300 行を超える変更には、`accepted` ラベルの付いた Issue が必要です。
+     The related issue, if any. Changes over 10 files or 300 lines need one labeled `accepted`. -->
 Fixes #
 
 ## 何を、なぜ / What and why

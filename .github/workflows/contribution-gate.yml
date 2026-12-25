@@ -2,7 +2,7 @@ name: contribution-gate
 # pull_request_target has a token that can write, so this job must never check out or run the pull request's code.
 on:
   pull_request_target:
-    types: [opened, edited]
+    types: [opened, edited, synchronize]
 permissions:
   contents: read
   issues: write

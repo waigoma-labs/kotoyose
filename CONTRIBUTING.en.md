@@ -2,7 +2,7 @@
 
 [日本語](CONTRIBUTING.md) | English
 
-Kotoyose is maintained by very few people. Clear bug reports help the most. Code is welcome once we have agreed on the change.
+Kotoyose is maintained by very few people. Bug reports, fixes and documentation are all welcome. Only large changes need a word with us before you write them.
 
 ## Issues
 
@@ -14,17 +14,22 @@ An issue without steps we can follow may be closed. Add the details and we will 
 
 ## Pull requests
 
-1. **Get the issue accepted.** Open an issue, or pick one, and wait until a maintainer adds the `accepted` label. This includes small fixes and documentation: for a typo, the issue alone is enough.
-2. **Say you are taking it** in a comment, so that two people do not do the same work.
-3. **Open the pull request** with `Fixes #123` in the description.
+**Send it right away:** bug fixes, documentation, typos and small improvements. No issue needed (up to about 10 files and 300 lines).
 
-A pull request without an open, `accepted` issue is closed automatically. Nothing is lost: once the issue is accepted, edit the description and the pull request reopens.
+**Talk to us first:** new features, large changes to the UI or configuration, and anything over that size.
+
+1. Open an issue with the problem and your idea, and wait until a maintainer adds the `accepted` label.
+2. Open the pull request with `Fixes #123` in the description.
+
+A pull request over that size without an `accepted` issue is closed automatically. Nothing is lost: once the issue is accepted, edit the description and it reopens. This does not apply to people who already have a merged pull request.
+
+Not sure where to start? See [`good first issue`](https://github.com/waigoma-labs/kotoyose/labels/good%20first%20issue) and [`help wanted`](https://github.com/waigoma-labs/kotoyose/labels/help%20wanted). You need no permission for those; leave a comment when you start, so that two people do not do the same work.
 
 To keep reviews possible:
 
-- One pull request at a time until your first one is merged.
+- At most three open pull requests at a time. Finishing the first one is the fastest way to the next.
 - One change per pull request. No drive-by refactoring, reformatting or dependency bumps.
-- Add a test that fails without the change. For UI changes, add before and after screenshots.
+- For a bug fix, add a test that fails without the change, or say how you checked it if a test is hard. For UI changes, add before and after screenshots.
 - Pull requests with no answer to a review for 14 days may be closed.
 
 Read the [AI policy](AI_POLICY.md) if you use AI in any part of the work.

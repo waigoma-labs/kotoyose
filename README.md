@@ -70,7 +70,7 @@ Host を外から開けるようにする前に [SECURITY.md](SECURITY.md) を�
 ## 参加する
 
 不具合の報告と提案は、日本語でも英語でも歓迎です。
-**Pull request には、先に `accepted` ラベルの付いた Issue が必要です。** 無いものは自動で閉じます。
+不具合の修正・文書・小さな改善は、そのまま Pull request を出せます。新しい機能と大きな変更は、先に Issue で相談してください。
 AI を使うのは自由ですが、内容を自分で理解し、動かして確かめたものに限ります。[CONTRIBUTING.md](CONTRIBUTING.md) と [AI policy](AI_POLICY.md) を読んでください。
 
 ## ライセンス

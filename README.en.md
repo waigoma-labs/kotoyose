@@ -72,7 +72,7 @@ Most documents are in Japanese for now.
 ## Contributing
 
 Bug reports and ideas are welcome, in English or Japanese.
-**Pull requests need an issue labeled `accepted` first**; others are closed automatically.
+Send bug fixes, documentation and small improvements as a pull request right away. For new features and large changes, open an issue first.
 AI-assisted work is fine if you understand it and have tested it. See [CONTRIBUTING.md](CONTRIBUTING.en.md) and the [AI policy](AI_POLICY.md).
 
 ## License
