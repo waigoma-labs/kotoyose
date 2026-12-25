@@ -1,57 +1,57 @@
-# Contributing to Kotoyose
+# Kotoyose に参加する
 
-Kotoyose is maintained by very few people. Clear bug reports help the most. Code is welcome once we have agreed on the change.
+日本語 | [English](CONTRIBUTING.en.md)
 
-**日本語でも書けます。** PR を出す前に Issue を立て、`accepted` ラベルが付くのを待ってください。付いていない Issue への PR は自動で閉じます。
+Kotoyose はごく少人数で保守しています。いちばん助かるのは、分かりやすい不具合の報告です。コードは、変更の内容に合意してから受け取ります。
 
-## Issues
+## Issue
 
-- **Bug:** use the form. Include the version, the steps, what happened and what you expected. Search first.
-- **Idea:** describe the problem you have, not only the solution. We may say no to a good idea, because every feature has to be maintained.
-- **Vulnerability:** never in a public issue. Follow [SECURITY.md](SECURITY.md).
+- **不具合**: フォームを使い、版、手順、実際の結果、期待した結果を書いてください。先に既存の Issue を検索してください。
+- **提案**: 解決方法だけでなく、困っていることを書いてください。どの機能も保守し続ける必要があるので、良い案でも断ることがあります。
+- **脆弱性**: 公開の Issue には書かず、[SECURITY.md](SECURITY.md) の方法で知らせてください。
 
-An issue without steps we can follow may be closed. Add the details and we will reopen it.
+こちらで試せる手順の無い Issue は、閉じることがあります。情報を足してもらえれば開き直します。
 
-## Pull requests
+## Pull request
 
-1. **Get the issue accepted.** Open an issue, or pick one, and wait until a maintainer adds the `accepted` label. This includes small fixes and documentation: for a typo, the issue alone is enough.
-2. **Say you are taking it** in a comment, so that two people do not do the same work.
-3. **Open the pull request** with `Fixes #123` in the description.
+1. **Issue の合意を得る。** Issue を立てるか既存のものを選び、メンテナーが `accepted` ラベルを付けるまで待ちます。小さな修正と文書も同じです。誤字は Issue だけで十分です。
+2. **取りかかることをコメントする。** 同じ作業が重なるのを防ぎます。
+3. **説明欄に `Fixes #123` を書いて** Pull request を出します。
 
-A pull request without an open, `accepted` issue is closed automatically. Nothing is lost: once the issue is accepted, edit the description and the pull request reopens.
+`accepted` の付いた、開いている Issue が無い Pull request は自動で閉じます。中身は失われません。Issue に合意した後で説明欄を直せば、自動で開き直します。
 
-To keep reviews possible:
+確認しきれる量に保つためのお願いです。
 
-- One pull request at a time until your first one is merged.
-- One change per pull request. No drive-by refactoring, reformatting or dependency bumps.
-- Add a test that fails without the change. For UI changes, add before and after screenshots.
-- Pull requests with no answer to a review for 14 days may be closed.
+- 最初の Pull request がマージされるまでは、同時に 1 つまで。
+- 1 つの Pull request に変更は 1 つ。ついでの整理、書式の変更、依存の更新は含めない。
+- その変更が無いと失敗する試験を足す。画面の変更には、前と後の画像を付ける。
+- レビューへの返事が 14 日間無いものは、閉じることがあります。
 
-Read the [AI policy](AI_POLICY.md) if you use AI in any part of the work.
-Contributions are licensed under [Apache-2.0](LICENSE).
+作業のどこかで AI を使ったら、[AI policy](AI_POLICY.md) を読んでください。
+提供された変更は [Apache-2.0](LICENSE) で公開します。
 
-## Development
+## 開発
 
-You need the Rust version in [Cargo.toml](Cargo.toml), a C/C++ toolchain and Node 22 (for the Console tests only).
+[Cargo.toml](Cargo.toml) が求める版の Rust、C/C++ のツールチェーン、Node 22 (Console の試験だけに使います) が必要です。
 
 ```sh
-cp config.example.yml config.yml   # then adjust connections and folders
+cp config.example.yml config.yml   # 接続とフォルダを自分の環境に合わせる
 ./dev.sh                           # http://localhost:8000/admin/ui
 ```
 
-| Path | What it holds |
+| 場所 | 中身 |
 | --- | --- |
-| `crates/kotoyose-server` | HTTP API, administration, Child connections |
-| `crates/kotoyose-runtime` | Claude, Codex, ACP and OpenAI-compatible drivers, isolation |
-| `crates/kotoyose-storage` | PostgreSQL, session imports, secrets, API keys |
-| `crates/kotoyose-protocol` | Types shared by the API, Host and Child |
-| `crates/kotoyose-domain` | Configuration, validation, permission policies |
-| `assets/console` | The web UI: plain ES modules, no build step |
-| `child-app`, `desktop-app` | The Child for Windows and Linux, the Windows desktop app |
+| `crates/kotoyose-server` | HTTP API、管理機能、Child との接続 |
+| `crates/kotoyose-runtime` | Claude・Codex・ACP・OpenAI 互換の driver、隔離 |
+| `crates/kotoyose-storage` | PostgreSQL、会話の取り込み、secret、API key |
+| `crates/kotoyose-protocol` | API・Host・Child が共有する型 |
+| `crates/kotoyose-domain` | 設定、検証、権限のポリシー |
+| `assets/console` | Web 画面。素の ES modules で、ビルドは不要 |
+| `child-app`、`desktop-app` | Windows / Linux の Child、Windows のデスクトップアプリ |
 
-### Checks
+### 検査
 
-All of the following must pass (the same as CI):
+次のすべてが通る必要があります (CI と同じです)。
 
 ```sh
 cargo fmt --check
@@ -61,24 +61,18 @@ node --test tests/*.mjs 'assets/console/js/**/*.test.mjs'
 scripts/public-tree.sh /tmp/kotoyose-public && python3 scripts/check-public.py /tmp/kotoyose-public
 ```
 
-Install the pre-push hook once per clone so the leak check also runs before every push:
+clone ごとに 1 回 pre-push フックを入れると、push の前にも漏えいの検査が走ります。
 
 ```sh
 git config core.hooksPath scripts/hooks
 ```
 
-### Hygiene
+### 公開してはいけないもの
 
-- Never commit real configuration, secrets, certificates or databases.
-  `config.yml`, `.env` and `secrets.json` are ignored; commit only the `*.example` files.
-- Use documentation addresses (`192.0.2.x`) and neutral paths (`/srv/...`) in examples,
-  tests and documentation. A test value that must look like a private address goes in
-  `release/public-fake-ips.txt`.
-- Build secret-looking test values from pieces (`concat!`, string joins) so the leak check
-  does not mistake them for real ones.
+- 本物の設定、秘密の値、証明書、データベースを commit しない。`config.yml`、`.env`、`secrets.json` は除外済みです。commit するのは `*.example` だけです。
+- 例・試験・文書では、文書用のアドレス (`192.0.2.x`) と中立なパス (`/srv/...`) を使う。private アドレスに見える必要がある試験の値は `release/public-fake-ips.txt` に書く。
+- 秘密に見える試験の値は、分けた文字列から組み立てる (`concat!` や文字列の連結)。検査が本物と間違えないようにするためです。
 
-### Private notes
+### 非公開のメモ
 
-Maintainers keep design notes and operational material in a separate private repository,
-cloned as `internal/` inside the working tree. `/internal/` is ignored here, so nothing in it
-can be committed to this repository by accident.
+メンテナーの設計メモと運用の資料は、別の非公開リポジトリにあり、作業ツリーの `internal/` に clone します。`/internal/` はこのリポジトリでは無視するので、誤って commit されることはありません。

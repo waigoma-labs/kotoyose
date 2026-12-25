@@ -1,27 +1,27 @@
-name: Idea
-description: A problem Kotoyose could solve. 日本語でも書けます。
+name: 提案 / Idea
+description: Kotoyose で解決したいこと。 A problem Kotoyose could solve.
 labels: [idea]
 body:
   - type: textarea
     id: problem
     attributes:
-      label: The problem
-      description: What are you trying to do, and what gets in the way today?
+      label: 困っていること / The problem
+      description: 何をしたくて、今は何が妨げになっていますか。 What are you trying to do, and what gets in the way today?
     validations: { required: true }
   - type: textarea
     id: proposal
     attributes:
-      label: What you would like
-      description: Short. We decide on the design together before any code.
+      label: どうなるとよいか / What you would like
+      description: 短く。設計はコードの前に一緒に決めます。 Short. We decide on the design together before any code.
     validations: { required: true }
   - type: checkboxes
     id: checks
     attributes:
-      label: Before you send
+      label: 送る前に / Before you send
       options:
-        - label: I searched the existing issues.
+        - label: 既存の Issue を検索しました。 / I searched the existing issues.
           required: true
-        - label: I need this myself, and I followed the AI policy (AI_POLICY.md).
+        - label: 自分に必要なもので、AI policy を守りました。 / I need this myself, and I followed the AI policy (AI_POLICY.md).
           required: true
-        - label: I will wait for the `accepted` label before I open a pull request.
+        - label: Pull request は `accepted` ラベルが付いてから出します。 / I will wait for the `accepted` label before I open a pull request.
           required: true

@@ -7,7 +7,7 @@
 
 <h1 align="center">Kotoyose</h1>
 
-<p align="center"><strong>Every AI CLI you use, with your skills and MCP servers, in one chat. On your own machines.</strong></p>
+<p align="center"><strong>いつもの AI CLI も、skill や MCP も、ひとつの Chat に。自分のマシンで動きます。</strong></p>
 
 <p align="center">
   <a href="https://github.com/waigoma-labs/kotoyose/releases/latest"><img alt="Release" src="https://img.shields.io/github/v/release/waigoma-labs/kotoyose?style=flat-square"></a>
@@ -15,28 +15,28 @@
   <a href="LICENSE"><img alt="License: Apache-2.0" src="https://img.shields.io/badge/license-Apache--2.0-blue?style=flat-square"></a>
 </p>
 
-<p align="center">English | <a href="README.ja.md">日本語</a></p>
+<p align="center">日本語 | <a href="README.en.md">English</a></p>
 
 <p align="center">
-  <img alt="One chat hands work to three models on Linux and Windows; a phone shows the approval request" src="docs/images/chat.webp" width="900">
+  <img alt="ひとつの Chat が Linux と Windows の 3 つのモデルに仕事を任せ、スマートフォンに承認の依頼が出ている画面" src="docs/images/chat.webp" width="900">
 </p>
 
-Kotoyose is a self-hosted server that runs the official AI CLIs (Claude Code, Codex, Grok Build, Antigravity, Cursor) and any OpenAI-compatible endpoint behind one web chat and one API.
-You sign in with each CLI's own login. Kotoyose starts the CLI for you, on the machine you choose.
+Kotoyose は、公式の AI CLI (Claude Code、Codex、Grok Build、Antigravity、Cursor) と OpenAI 互換の接続先を、ひとつの Web チャットとひとつの API から使えるようにするセルフホストサーバーです。
+ログインは各 CLI のものをそのまま使います。Kotoyose は、選んだマシンでその CLI を動かします。
 
-## Highlights
+## できること
 
-- **One chat for every model.** Pick the model, folder, machine and approval level per conversation. Close the browser and the work goes on.
-- **Set up skills, prompts and MCP servers once.** Bundle them into a toolset and use it with any CLI.
-- **Agents that hand work to other agents.** One conversation can start others on different models and machines, and resumes when they finish.
-- **Your other machines too.** Add a Windows or Linux PC as a *Child* and run turns there over mTLS.
-- **From your phone.** Install the chat on your home screen, get notified, and answer approvals.
-- **An OpenAI-compatible API.** Point existing clients at `/v1/chat/completions` and call your setups by name.
-- **Small to run.** Rust binaries with the web UI built in. Kotoyose itself needs no Node or Python.
+- **どのモデルも、ひとつの Chat で。** モデル・フォルダ・マシン・承認の強さを会話ごとに選べます。ブラウザを閉じても作業は続きます。
+- **skill・prompt・MCP の登録は 1 回だけ。** toolset に束ねて、どの CLI でも使えます。
+- **エージェントが、別のエージェントに任せる。** 会話から別のモデルやマシンの会話を始め、終わると自動で続きに戻ります。
+- **ほかのマシンでも動く。** Windows や Linux の PC を *Child* として足すと、mTLS 経由でそのマシンで実行できます。
+- **スマートフォンから。** ホーム画面に置いて、通知を受け取り、承認に答えられます。
+- **OpenAI 互換 API。** 既存のクライアントを `/v1/chat/completions` に向け、作った設定を名前で呼び出せます。
+- **動かすのが簡単。** Web 画面を内蔵した Rust のバイナリです。Kotoyose 自体に Node や Python は要りません。
 
-## Quickstart
+## クイックスタート
 
-You need Linux x64 and at least one AI CLI installed on it.
+Linux x64 と、そこに入った AI CLI が 1 つ以上必要です。
 
 ```sh
 version=2.7.0
@@ -49,32 +49,30 @@ echo 'version: 2' > config.yml
 bin/kotoyose-server
 ```
 
-Open <http://localhost:8000/admin/ui>, add a connection under **Models › Providers**, then start a **Chat**.
+<http://localhost:8000/admin/ui> を開き、**Models › Providers** で接続を足してから、**Chat** を始めます。
 
 > [!IMPORTANT]
-> This is a trial setup. Conversations are kept in memory until you set `DATABASE_URL` (PostgreSQL), and there is no password until you set `KOTOYOSE_TOKEN`. Set both before you rely on it or make it reachable from other machines.
+> これは試すための構成です。`DATABASE_URL` (PostgreSQL) を設定するまで会話はメモリにだけ残り、`KOTOYOSE_TOKEN` を設定するまでパスワードがありません。普段使いにする前や、ほかのマシンから開けるようにする前に、両方を設定してください。
 
-Next steps, in the [usage guide](docs/usage-guide.md) (Japanese): run it as a systemd service, add a Child, install the Windows desktop app, build from source.
+systemd での常駐、Child の追加、Windows のデスクトップアプリ、ソースからのビルドは [利用ガイド](docs/usage-guide.md) にあります。
 
-## Security
+## 安全性
 
-**An agent on `place: local` has the same access to your machine as the user running Kotoyose.**
-Approval settings are not a sandbox. For untrusted input or code, use `place: isolated` (Linux, needs `bwrap`), which limits the filesystem but still shares the network.
+**`place: local` のエージェントは、Kotoyose を動かすユーザーと同じ権限でマシンに触れます。**
+承認の設定はサンドボックスの代わりになりません。信頼できない入力やコードを扱うときは `place: isolated` (Linux、`bwrap` が必要) を使ってください。制限するのはファイルシステムで、ネットワークは共有のままです。
 
-Read [SECURITY.md](SECURITY.md) before exposing a Host, and use it to report vulnerabilities privately.
+Host を外から開けるようにする前に [SECURITY.md](SECURITY.md) を読んでください。脆弱性の報告方法もそこにあります。
 
-## Documentation
+## 文書
 
-[Usage guide](docs/usage-guide.md) · [Adding a provider](docs/adding-a-provider.md) · [Roadmap](docs/ROADMAP.md) · [Changelog](CHANGELOG.md)
+[利用ガイド](docs/usage-guide.md) · [provider の追加](docs/adding-a-provider.md) · [ロードマップ](docs/ROADMAP.md) · [変更履歴](CHANGELOG.md)
 
-Most documents are in Japanese for now.
+## 参加する
 
-## Contributing
+不具合の報告と提案は、日本語でも英語でも歓迎です。
+**Pull request には、先に `accepted` ラベルの付いた Issue が必要です。** 無いものは自動で閉じます。
+AI を使うのは自由ですが、内容を自分で理解し、動かして確かめたものに限ります。[CONTRIBUTING.md](CONTRIBUTING.md) と [AI policy](AI_POLICY.md) を読んでください。
 
-Bug reports and ideas are welcome, in English or Japanese.
-**Pull requests need an issue labeled `accepted` first**; others are closed automatically.
-AI-assisted work is fine if you understand it and have tested it. See [CONTRIBUTING.md](CONTRIBUTING.md) and the [AI policy](AI_POLICY.md).
-
-## License
+## ライセンス
 
 [Apache-2.0](LICENSE)

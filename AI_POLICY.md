@@ -1,5 +1,23 @@
 # AI policy
 
+[English](#english)
+
+Kotoyose は AI のエージェントを動かす道具で、AI を使って作っています。ここで AI を使うことは歓迎します。
+受け取れないのは、誰も確かめていない成果物です。作るのは 1 分でも、確認には 1 時間かかります。
+
+外部からの Issue、Pull request、コメント、脆弱性の報告に、次の決まりを適用します。
+
+1. **作者はあなたです。** 出すものは 1 行ずつ理解し、モデルに聞かずに説明できるようにしてください。
+2. **動かしてください。** 変更をビルドして使い、見た結果を書いてください。「試験は通るはずです」は結果ではありません。
+3. **使ったことを書いてください。** 道具の名前と、任せた範囲を 1 行で書けば十分です。
+4. **自分で書いてください。** Issue、説明、返事は、自分の言葉で短く。モデルの出力をそのまま返事に貼らないでください。自分の文の翻訳は構いません。
+5. **人のいない agent は受け付けません。** 出すかどうかを人が決め、先に読み、レビューにも人が答えてください。
+
+守られていないものは、詳しく見ずに閉じます。繰り返す場合はブロックします。
+メンテナーは自分の判断で AI を使い、結果に責任を持ちます。
+
+## English
+
 Kotoyose is a tool for running AI agents, and it is built with them. Using AI is welcome here.
 What we cannot take is work that nobody has checked: it costs you a minute to generate and a maintainer an hour to review.
 
@@ -13,7 +31,5 @@ These rules apply to issues, pull requests, comments and security reports from o
 
 Work that ignores these rules is closed without a detailed review. Repeated cases are blocked.
 Maintainers use AI at their own judgment and answer for the result.
-
-**日本語の要約:** AI の利用は歓迎します。ただし、内容を自分で理解し、実際に動かして確かめ、使った道具を 1 行で書いてください。文章は自分の言葉で短く書き、モデルの出力をそのまま貼らないでください (自分の文の翻訳は構いません)。人が確認せずに agent が出した Issue と PR は閉じます。
 
 <sub>Informed by the policies of [Ghostty](https://github.com/ghostty-org/ghostty/blob/main/AI_POLICY.md) and [Zed](https://github.com/zed-industries/zed/blob/main/CONTRIBUTING.md#ai-policy).</sub>

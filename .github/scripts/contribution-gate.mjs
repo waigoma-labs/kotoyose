@@ -8,11 +8,11 @@ export const GATED = "needs-accepted-issue";
 const TRUSTED = new Set(["admin", "maintain", "write"]);
 const MAX_ISSUES = 10;
 
-export const COMMENT = `Thanks for the pull request. It is closed for now because it does not name an open issue labeled \`${ACCEPTED}\`.
+export const COMMENT = `\`${ACCEPTED}\` ラベルの付いた、開いている Issue が書かれていないため、いったん閉じました。
 
-Open an issue (or find the existing one) and wait for the label. Then put \`Fixes #<number>\` in this description, and the pull request reopens by itself. [CONTRIBUTING.md](../blob/HEAD/CONTRIBUTING.md) explains why.
+Issue を立てる (または既存のものを探す) → ラベルが付くのを待つ → この説明欄に \`Fixes #<番号>\` を書く、の順で進めると、自動で開き直します。理由は [CONTRIBUTING.md](../blob/HEAD/CONTRIBUTING.md) にあります。
 
-\`${ACCEPTED}\` ラベルの付いた Issue が書かれていないため、いったん閉じました。ラベルが付いた後に説明欄へ \`Fixes #<番号>\` を書くと、自動で開き直します。`;
+Thanks for the pull request. It is closed for now because it does not name an open issue labeled \`${ACCEPTED}\`. Open or find an issue, wait for the label, then put \`Fixes #<number>\` in this description, and it reopens by itself. See [CONTRIBUTING.en.md](../blob/HEAD/CONTRIBUTING.en.md).`;
 
 /** The issue numbers a description says it closes. HTML comments (the template's hints) do not count. */
 export function closingIssues(body) {
