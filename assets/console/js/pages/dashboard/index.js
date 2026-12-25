@@ -14,9 +14,16 @@ import { emptyState, errorLine, errorState, loadingState } from "../../component
 import { dataTable, rowMeta } from "../../components/list.js";
 import { count, timeLabel } from "../../core/format.js";
 import { connectionAuthBadge, connectionAttention, connectionHash, connectionProviderId } from "../../components/provider-connections.js";
+import { guideSkipped, isFresh } from "../start/model.js";
 import { quotaSignature, renderCompactQuota, renderQuotaRows } from "../../components/provider-quota.js";
 
 const ACTIVITY_LIMIT = 10;
+/** Shown until something can answer a chat; the guide itself opens only on the first visit. */
+const SETUP_ITEM = {
+  tone: "warning", title: "Nothing is set up yet", detail: ["Choose an AI tool and a folder to start your first chat."],
+  action: { label: "Get started", href: "#/start" },
+};
+
 const UPDATE_OFFERS = new Map([
   ["available", { title: "Update available", detail: "Download and install it from Updates." }],
   ["ready", { title: "Update ready", detail: "Downloaded and verified. Install it from Updates." }],
@@ -197,6 +204,10 @@ function activityTable(items) {
 }
 
 export async function renderDashboard(main, { config, counts }) {
+  if (isFresh(config) && !guideSkipped()) {
+    location.replace("#/start");
+    return undefined;
+  }
   const stamp = new Date().toLocaleString("en-US", { hour12: false });
   const attention = attentionCard();
   const quota = quotaCard();
@@ -242,6 +253,7 @@ export async function renderDashboard(main, { config, counts }) {
       }
     }
     if (updateItem) items.push(updateItem);
+    if (isFresh(config)) items.unshift(SETUP_ITEM);
     if (hasPools || updateItem) {
       counts.attention = items.length;
       setNavCount("dashboard", items.length);

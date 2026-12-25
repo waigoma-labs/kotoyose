@@ -338,6 +338,14 @@ async fn console_crud_settings_machine_and_tools_contracts() {
         json!(saved.settings["provider_order"]),
         order["provider_order"]
     );
+    let (status, setup) = request(&app, "GET", "/admin/setup", json!({}), false).await;
+    assert_eq!(status, StatusCode::OK);
+    for provider in ["claude", "codex", "cursor", "grok", "antigravity"] {
+        assert!(
+            setup["tools"][provider]["installed"].is_boolean(),
+            "{provider}"
+        );
+    }
     let (status, machine) = request(&app, "GET", "/admin/machine", json!({}), false).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(machine["platform"], std::env::consts::OS);

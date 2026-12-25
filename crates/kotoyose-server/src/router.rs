@@ -9,7 +9,7 @@ use crate::console;
 use crate::routes::{
     admin_api, admin_approval_judge, admin_auto_wake, admin_child_auto, admin_components,
     admin_crud, admin_library, admin_login, admin_mcp, admin_providers, admin_push, admin_resume,
-    admin_skill_limits, admin_sources, admin_sources_settings, admin_storage,
+    admin_setup, admin_skill_limits, admin_sources, admin_sources_settings, admin_storage,
     admin_title_generation, admin_turn_limit, chat, children, declaration_bump, files,
     files_upload, folders, health, host_import, mcp_server, projects, session_settings, sessions,
     sessions_continue, tags,
@@ -101,6 +101,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
             delete(admin_api::delete_declaration),
         )
         .route("/admin/machine", get(admin_api::machine))
+        .route("/admin/setup", get(admin_setup::show))
         .route("/admin/push/key", get(admin_push::public_key))
         .route(
             "/admin/push/subscriptions",

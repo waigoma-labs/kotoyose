@@ -47,6 +47,7 @@ mod router;
 mod routes;
 mod session_folder;
 mod sources;
+pub mod startup;
 mod state;
 pub mod storage_choice;
 mod title;

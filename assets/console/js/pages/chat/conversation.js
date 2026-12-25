@@ -1,3 +1,4 @@
+import { isFresh } from "../start/model.js";
 import { stripNotices, wakeStatusDividerModel } from "./agent-notice.js";
 import { rewindButton, rewindContextView } from "./rewind.js";
 import { handoffDivider } from "./handoff-divider.js";
@@ -464,6 +465,7 @@ export function mountConversation(chat) {
       : !loadDefaultAlias() && chat.catalog.aliases?.length ? "Choose a default alias" : null;
     chat.messagesEl.replaceChildren(el("div", { class: "chat-empty" },
       el("h2", { class: "chat-empty-title" }, "Start a conversation"),
+      isFresh(chat.config) && el("a", { class: "chat-empty-link", href: "#/start" }, "Set up Kotoyose first"),
       prefsLabel && el("button", {
         type: "button", class: "chat-empty-link", onclick: (event) => chat.openPreferences(event?.currentTarget),
       }, prefsLabel)));

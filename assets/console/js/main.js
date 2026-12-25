@@ -36,6 +36,7 @@ import { renderMcps } from "./pages/mcps/index.js";
 import { renderPlaces } from "./pages/places/index.js";
 import { renderPrompts } from "./pages/prompts/index.js";
 import { renderProviders } from "./pages/providers/index.js";
+import { renderStart } from "./pages/start/index.js";
 import { renderSettings, settingsSection, SETTINGS_SECTIONS } from "./pages/settings/index.js";
 import { renderSkills } from "./pages/skills/index.js";
 import { renderToolsets } from "./pages/toolsets/index.js";
@@ -45,6 +46,7 @@ import { renderUsage } from "./pages/usage/index.js";
 const PAGES = {
   dashboard: renderDashboard,
   settings: renderSettings,
+  start: renderStart,
   chat: renderChat,
   providers: renderProviders,
   children: renderChildren,

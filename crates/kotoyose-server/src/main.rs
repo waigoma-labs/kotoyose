@@ -132,22 +132,30 @@ async fn main() -> anyhow::Result<()> {
 }
 
 async fn bootstrap(started_at: DateTime<Utc>) -> anyhow::Result<std::sync::Arc<AppState>> {
-    let explicit = std::env::var_os("KOTOYOSE_CONFIG").is_some();
-    let config_path = std::env::var("KOTOYOSE_CONFIG")
-        .ok()
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("config.yml"));
-    let (config, stored_path) = if config_path.exists() {
+    let explicit = std::env::var_os("KOTOYOSE_CONFIG").is_some_and(|path| !path.is_empty());
+    let config_path = kotoyose_server::startup::config_path(
+        std::env::var_os("KOTOYOSE_CONFIG"),
+        std::path::Path::new(""),
+        std::env::var_os("XDG_CONFIG_HOME"),
+        std::env::var_os("HOME"),
+    );
+    let config = if config_path.exists() {
         let text = tokio::fs::read_to_string(&config_path)
             .await
             .with_context(|| format!("failed to read {}", config_path.display()))?;
-        let config = ConfigV2::from_yaml_str(&text).context("invalid KOTOYOSE_CONFIG")?;
-        (config, Some(config_path))
+        ConfigV2::from_yaml_str(&text)
+            .with_context(|| format!("invalid configuration in {}", config_path.display()))?
     } else if explicit {
         anyhow::bail!("{} does not exist", config_path.display());
     } else {
-        tracing::warn!("config.yml not found; starting with an empty config");
-        (ConfigV2::default(), None)
+        // 画面で最初に保存するときに、ここへファイルを作る。
+        if let Some(folder) = config_path.parent().filter(|p| !p.as_os_str().is_empty())
+            && let Err(error) = std::fs::create_dir_all(folder)
+        {
+            tracing::warn!(%error, path = %folder.display(), "could not create the configuration folder");
+        }
+        tracing::info!(path = %config_path.display(), "starting without a configuration; the Console creates it");
+        ConfigV2::default()
     };
     let (pool, storage) = kotoyose_server::storage_choice::start().await?;
     if pool.kind() != StorageKind::Memory {
@@ -161,12 +169,12 @@ async fn bootstrap(started_at: DateTime<Utc>) -> anyhow::Result<std::sync::Arc<A
     tracing::info!(
         storage = pool.kind().as_str(),
         secrets_enabled = secrets.is_some(),
-        config = ?stored_path,
+        config = %config_path.display(),
         "kotoyose bootstrap complete"
     );
     let mut state = AppState::new(
         config,
-        stored_path,
+        Some(config_path),
         pool,
         AdminAuthConfig::from_env(),
         secrets,
@@ -179,23 +187,29 @@ async fn bootstrap(started_at: DateTime<Utc>) -> anyhow::Result<std::sync::Arc<A
 }
 
 async fn load_secrets(pool: &StoragePool) -> anyhow::Result<Option<SecretStore>> {
-    let key_file = std::env::var("KOTOYOSE_MASTER_KEY_FILE")
+    let named_key = std::env::var("KOTOYOSE_MASTER_KEY_FILE")
         .ok()
         .filter(|v| !v.is_empty())
-        .map(PathBuf::from)
-        .or_else(|| {
-            std::env::var_os("HOME")
-                .map(|h| PathBuf::from(h).join(".local/share/kotoyose/master.key"))
-        });
+        .map(PathBuf::from);
+    let default_key =
+        std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/share/kotoyose/master.key"));
+    let named = named_key.is_some();
+    let key_file = named_key.or(default_key);
     let has_env = std::env::var("KOTOYOSE_SECRETS_KEY")
         .ok()
         .is_some_and(|v| !v.is_empty());
-    if !has_env && !key_file.as_ref().is_some_and(|f| f.is_file()) {
-        return Ok(None);
-    }
     let path = std::env::var("KOTOYOSE_SECRETS_PATH")
         .ok()
         .filter(|v| !v.trim().is_empty());
+    if !has_env && !key_file.as_ref().is_some_and(|f| f.is_file()) {
+        // 場所を指定した鍵が無いのは設定の間違いなので、代わりを作らない。
+        return match key_file {
+            Some(key) if !named && path.is_none() => {
+                kotoyose_server::startup::create_secrets(pool, &key, "secrets.json".as_ref()).await
+            }
+            _ => Ok(None),
+        };
+    }
     let file = key_file.unwrap_or_default();
     let open = || {
         SecretStore::from_env_or_file(
