@@ -968,7 +968,8 @@ emit({'type':'result','is_error':False,'session_id':'s','usage':{'input_tokens':
     assert_eq!(*completion_tokens, 9120);
     assert_eq!(*generation_tokens, Some(120));
     assert_eq!(source.as_str(), "measured");
-    assert!((600..2000).contains(ms), "{ms}");
+    // 受け取る側の時計で測るので、待ち時間の合計 (600 ms) をわずかに下回ることがある。
+    assert!((550..2000).contains(ms), "{ms}");
 }
 
 /// 前の turn の裏の作業が残っていると、再開した CLI は先にその通知だけの turn を走らせ、空の `result` を返す
