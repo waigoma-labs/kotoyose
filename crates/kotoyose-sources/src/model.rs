@@ -196,6 +196,9 @@ pub struct SourceRecord {
     /// 前回の取り込み・更新で選ばれなかった候補。次の更新の初期選択に使う。
     #[serde(default, skip_serializing_if = "Declined::is_empty")]
     pub declined: Declined,
+    /// 取り込んだ内容の検査の結果。検査の機能より前に取り込んだものには無い。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub inspection: Option<crate::inspect::Inspection>,
 }
 
 /// 取り込み・更新で選ばれなかった候補。スキルは取り込み元での位置 (`source_path`)、MCP 下書きは名前で持つ。

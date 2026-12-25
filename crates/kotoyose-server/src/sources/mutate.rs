@@ -4,15 +4,17 @@
 use std::collections::BTreeMap;
 
 use axum::http::StatusCode;
+use kotoyose_domain::DataPolicy;
 use kotoyose_sources::{
     bundle::Bundle,
     check::CheckMemo,
+    inspect::Inspection,
     model::{CheckResult, ItemRef, Provenance, Resolved, SourceRecord, SourceSpec, UpdateState},
 };
 
 use super::{
     apply::{self, LocalChanges, Selection},
-    fetch_credential, find, listing, load_all, save, scrub, source_error,
+    fetch_credential, find, inspection, listing, load_all, save, scrub, source_error,
     view::{CheckView, SourceView},
 };
 use crate::{error::AppError, state::AppState};
@@ -29,6 +31,26 @@ async fn fetch_bundle(
         .fetch(origin, resolved, token.as_ref(), &local)
         .await
         .map_err(|err| source_error(err, &secrets))
+}
+
+/// プレビューした版を取得し、モデルにも読ませる。
+pub(crate) async fn inspect(
+    state: &AppState,
+    origin: &SourceSpec,
+    resolved: &Resolved,
+) -> Result<Inspection, AppError> {
+    let bundle = fetch_bundle(state, origin, resolved).await?;
+    // 認証を使う取得元と手元のフォルダーは公開されていない前提で、学習されうる接続へ送らない。
+    let (token, _) = fetch_credential(state, origin, resolved).await?;
+    let local = [origin, &resolved.concrete]
+        .iter()
+        .any(|spec| matches!(spec, SourceSpec::Local(_)));
+    let policy = if token.is_some() || local {
+        DataPolicy::NoTraining
+    } else {
+        DataPolicy::Unknown
+    };
+    inspection::inspect(state, &bundle, policy).await
 }
 
 pub(crate) async fn install(
@@ -302,6 +324,7 @@ mod tests {
             items: vec![],
             drafts: vec![],
             last_check: None,
+            inspection: None,
             declined: Default::default(),
         };
         let err = run_check(&state, &record, &CheckMemo::new())

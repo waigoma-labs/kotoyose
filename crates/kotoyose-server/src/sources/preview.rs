@@ -10,7 +10,7 @@ use kotoyose_sources::{
 
 use super::{
     apply::modified_skills,
-    credential, fetch_credential, find, limited_tools, load_all, source_error,
+    credential, fetch_credential, find, inspection, limited_tools, load_all, source_error,
     transaction::library_files,
     view::{PreviewContext, PreviewView, preview_view},
 };
@@ -84,5 +84,6 @@ pub(crate) async fn preview(
             modified: &modified,
             orphans: &orphans,
         },
+        inspection::initial(state, &config, &bundle),
     ))
 }

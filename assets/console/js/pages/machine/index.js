@@ -11,6 +11,7 @@ import { childAutoCard } from "./child-auto.js";
 import { resumeCard } from "./resume.js";
 import { approvalJudgeCard } from "./approval-judge.js";
 import { storageCard } from "./storage.js";
+import { sourceInspectionCard } from "./source-inspection.js";
 import { titleGenerationCard } from "./title-generation.js";
 
 const ISOLATION = [
@@ -85,7 +86,7 @@ export async function renderMachine(main, { title = "Machine" } = {}) {
       subtitle: "What this host offers the agents. Reload config re-reads the configuration file from disk.",
       actions: [reloadStatus, reload],
     }),
-    el("div", { class: "page-stack" }, body, storageCard(), resumeCard(), childAutoCard(), titleGenerationCard(), approvalJudgeCard()),
+    el("div", { class: "page-stack" }, body, storageCard(), resumeCard(), childAutoCard(), titleGenerationCard(), approvalJudgeCard(), sourceInspectionCard()),
   );
 
   const load = async () => {

@@ -8,6 +8,7 @@ import { confirmButton } from "../../components/confirm.js";
 import { field, formSection, textInput, validateName } from "../../components/form.js";
 import { listRow } from "../../components/list.js";
 import { errorLine, notice } from "../../components/states.js";
+import { inspectionChip, inspectionDetails } from "./inspection.js";
 import { itemRoute, mcpServerSummary, sourceLabel, updateBadge } from "./model.js";
 
 const FORGET_HINT = "Keeps the skills and MCP servers; only the link to the source is removed.";
@@ -29,6 +30,21 @@ function itemHref(item) {
   if (item?.present === false) return null;
   const route = itemRoute(item?.kind);
   return route && item?.name ? `#/${route}/${encodeSegment(item.name)}` : null;
+}
+
+/** What the check found when this version was imported. Sources from before the check existed have no result. */
+function inspectionSection(source) {
+  if (source.kind === "declared") return null;
+  const { inspection } = source;
+  return formSection({
+    title: "Safety check",
+    fields: [
+      el("div", {}, inspectionChip(inspection)),
+      ...(inspection
+        ? inspectionDetails(inspection)
+        : [el("p", { class: "hint" }, "Imported before this check existed. It runs on the next update.")]),
+    ],
+  });
 }
 
 function metadataBlock(source) {
@@ -209,6 +225,7 @@ export function sourceDetailBody(source, callbacks = {}) {
     noticeText ? notice(noticeText, { tone: "info" }) : null,
     metadataBlock(source),
     actionsBlock(source, callbacks),
+    inspectionSection(source),
     itemsSection(source),
     draftsSection(source, callbacks));
 }

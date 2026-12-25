@@ -180,6 +180,8 @@ export const api = {
   backUpStorage: () => request("POST", "/admin/settings/storage/backup"),
   childAutoSettings: () => request("GET", "/admin/settings/child-auto-connections"),
   saveChildAutoSettings: (body) => request("PUT", "/admin/settings/child-auto-connections", body),
+  sourceInspectionSettings: () => request("GET", "/admin/settings/source-inspection"),
+  saveSourceInspectionSettings: (body) => request("PUT", "/admin/settings/source-inspection", body),
   titleGenerationSettings: () => request("GET", "/admin/settings/title-generation"),
   saveTitleGenerationSettings: (body) => request("PUT", "/admin/settings/title-generation", body),
   approvalJudgeSettings: () => request("GET", "/admin/settings/approval-judge"),
@@ -404,6 +406,7 @@ export const api = {
   sourceCatalog: (location) => request("POST", "/admin/sources/catalog", { location }),
   previewSource: (origin, sourceId = null) =>
     request("POST", "/admin/sources/preview", sourceId ? { origin, source_id: sourceId } : { origin }),
+  inspectSource: (origin, resolved) => request("POST", "/admin/sources/inspect", { origin, resolved }),
   installSource: (body) => request("POST", "/admin/sources", body),
   updateSource: (id, body) => request("POST", `/admin/sources/${enc(id)}/update`, body),
   checkSource: (id) => request("POST", `/admin/sources/${enc(id)}/check`, {}),

@@ -170,6 +170,21 @@
   color: var(--text-2);
   overflow-wrap: anywhere;
 }
+.source-inspection-details {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.source-finding-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding-inline-start: 18px;
+  overflow-wrap: anywhere;
+}
+.source-finding-danger { font-weight: 600; }
+.source-finding-place { display: block; }
 .source-local-choices {
   display: flex;
   flex-direction: column;

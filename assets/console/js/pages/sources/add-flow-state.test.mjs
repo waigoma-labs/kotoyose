@@ -11,6 +11,7 @@ import {
   applyCatalogFailed,
   applyCatalogLoaded,
   applyPreviewFailed,
+  applyInspection,
   applyPreviewLoaded,
   applySubmitFailed,
   applySubmitSucceeded,
@@ -33,6 +34,7 @@ import {
   setKind,
   setLocalChanges,
   setSkillIncluded,
+  setRiskAccepted,
   setSkillName,
   skillConflictReasons,
   startCatalogLoad,
@@ -370,4 +372,36 @@ test("stale preview and catalog responses are dropped on edit, kind switch, or c
   assert.equal(state.previewLoading, false);
   state = applyPreviewLoaded(state, oldPreview, p1Token);
   assert.equal(state.preview, null);
+});
+
+const inspected = (risk, gap = null) => ({ digest: "d", risk, gap, findings: [], model: gap ? null : "m" });
+const previewed = (over) => {
+  const state = startPreview(createAddState());
+  return applyPreviewLoaded(state, samplePreview(over), state.previewToken);
+};
+
+test("a dangerous source needs a confirmation, and an ordinary one does not", () => {
+  const danger = previewed({ inspection: inspected("danger", "no_model") });
+  assert.equal(canSubmit(danger), false);
+  assert.equal(canSubmit(setRiskAccepted(danger, true)), true);
+  assert.equal(canSubmit(previewed({ inspection: inspected("caution", "no_model") })), true);
+});
+
+test("going ahead during the check is allowed, but a danger found later asks again", () => {
+  const checking = previewed({ inspection: inspected("low", "no_model"), inspection_pending: true });
+  assert.equal(canSubmit(checking), false);
+  const early = setRiskAccepted(checking, true);
+  assert.equal(canSubmit(early), true);
+  const token = early.previewToken;
+  assert.equal(canSubmit(applyInspection(early, inspected("danger"), token)), false);
+  assert.equal(canSubmit(applyInspection(checking, inspected("low"), token)), true);
+  assert.equal(applyInspection(checking, inspected("low"), token - 1), checking);
+});
+
+test("a request that fails keeps the rule result and is marked as failed", () => {
+  const checking = previewed({ inspection: inspected("low", "no_model"), inspection_pending: true });
+  const failed = applyInspection(checking, null, checking.previewToken);
+  assert.equal(failed.inspection.gap, "failed");
+  assert.equal(failed.inspecting, false);
+  assert.equal(canSubmit(failed), true);
 });

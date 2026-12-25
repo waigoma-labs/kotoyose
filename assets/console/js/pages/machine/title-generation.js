@@ -9,13 +9,20 @@ import { modelLabel, providerLabel } from "../../components/model-label.js";
 import { pickerButton } from "../../components/settings-parts.js";
 import { errorLine, errorState, loadingState } from "../../components/states.js";
 
-const LABEL = "Generate titles for new conversations";
-const SENT = "The first request and reply of each new conversation (up to 1,000 characters each, attachments removed, secrets masked) are sent to the selected model.";
-const EXPLAIN = [
-  "Models whose connection may use data for training are skipped for conversations on connections that do not.",
-  "Subscription connections count against your plan's usage.",
-  "No title is generated until you add a model.",
-];
+const TITLES = {
+  title: "Conversation titles",
+  label: "Generate titles for new conversations",
+  perHour: "Titles per hour",
+  empty: "Saved, but no titles are generated yet: add a model.",
+  load: () => api.titleGenerationSettings(),
+  save: (body) => api.saveTitleGenerationSettings(body),
+  sent: "The first request and reply of each new conversation (up to 1,000 characters each, attachments removed, secrets masked) are sent to the selected model.",
+  explain: [
+    "Models whose connection may use data for training are skipped for conversations on connections that do not.",
+    "Subscription connections count against your plan's usage.",
+    "No title is generated until you add a model.",
+  ],
+};
 const REASONS = {
   child: "runs on a child",
   bridge: "bridge connection",
@@ -109,13 +116,13 @@ export const explainDetails = (lines) => el("details", { class: "raw-details" },
 export const countersLine = (counters) => el("p", { class: "small muted" },
   `Calls: ${counters?.calls ?? 0} · Successes: ${counters?.successes ?? 0} · Last error: ${counters?.last_error ?? "none"}`);
 
-function titleForm(data, { message = "", onSaved, catalog }) {
+function settingForm(copy, data, { message = "", onSaved, catalog }) {
   const { bounds, connections = [] } = data;
   const maxRows = bounds.max_candidates;
   const perHourRange = bounds.max_per_hour;
   const enabled = checkbox(data.enabled === true);
   const perHour = textInput(String(data.max_per_hour), {
-    "aria-label": "Titles per hour", inputmode: "numeric", autocomplete: "off",
+    "aria-label": copy.perHour, inputmode: "numeric", autocomplete: "off",
   });
   const rowsBox = el("div", { class: "field-stack" });
   const rows = [];
@@ -166,7 +173,7 @@ function titleForm(data, { message = "", onSaved, catalog }) {
     }
     save.disabled = true;
     try {
-      const saved = await api.saveTitleGenerationSettings({
+      const saved = await copy.save({
         enabled: enabled.checked,
         max_per_hour: maxPerHour,
         candidates: rows.map((row) => ({ connection: row.select.value, model: row.model.value.trim() })),
@@ -180,41 +187,44 @@ function titleForm(data, { message = "", onSaved, catalog }) {
   };
 
   return el("form", { class: "card-body form", onsubmit: submit },
-    el("div", { class: "field-stack" }, checkRow(enabled, LABEL), el("p", { class: "hint" }, SENT)),
+    el("div", { class: "field-stack" }, checkRow(enabled, copy.label), el("p", { class: "hint" }, copy.sent)),
     candidatesField(rowsBox, addButton),
     el("div", { class: "form-numbers" },
-      field("Titles per hour", perHour, {
+      field(copy.perHour, perHour, {
         hint: el("span", { class: "hint" }, `Allowed ${perHourRange.min} to ${perHourRange.max}.`),
       })),
-    explainDetails(EXPLAIN),
+    explainDetails(copy.explain),
     status,
     el("div", { class: "form-actions" }, countersLine(data.counters), el("div", { class: "form-actions-end" }, note, save)));
 }
 
 /** An enabled setting without a model does nothing, so the confirmation says so. */
-function savedText(saved) {
+function savedText(copy, saved) {
   return saved.enabled && !(saved.candidates ?? []).length
-    ? "Saved, but no titles are generated yet: add a model." : "Saved.";
+    ? copy.empty : "Saved.";
 }
 
 /** The model catalog for the pickers; without it the rows take a typed id. */
 export const loadModelCatalog = () => api.componentsCatalog().catch(() => null);
 
-/** Card element; it loads its own value so a failure here does not hide the rest of the Machine page. */
-export function titleGenerationCard() {
+/**
+ * Card for a setting that calls a small model: on/off, the models tried in order, and calls per hour. `copy` holds its
+ * texts and its API calls. It loads its own value so a failure here does not hide the rest of the Machine page.
+ */
+export function modelSettingCard(copy) {
   const body = el("div", {}, loadingState());
-  const root = card({ title: "Conversation titles", ariaLabel: "Conversation titles setting", flush: true, body });
+  const root = card({ title: copy.title, ariaLabel: `${copy.title} setting`, flush: true, body });
   let catalog = null;
   const mount = (data, message = "") => {
-    body.replaceChildren(titleForm(data, {
+    body.replaceChildren(settingForm(copy, data, {
       message,
       catalog,
-      onSaved: (saved) => { if (root.isConnected) mount(saved, savedText(saved)); },
+      onSaved: (saved) => { if (root.isConnected) mount(saved, savedText(copy, saved)); },
     }));
   };
   const load = () => {
     body.replaceChildren(loadingState());
-    Promise.all([api.titleGenerationSettings(), loadModelCatalog()]).then(([data, models]) => {
+    Promise.all([copy.load(), loadModelCatalog()]).then(([data, models]) => {
       if (!root.isConnected) return;
       catalog = models;
       mount(data);
@@ -227,3 +237,5 @@ export function titleGenerationCard() {
   load();
   return root;
 }
+
+export const titleGenerationCard = () => modelSettingCard(TITLES);

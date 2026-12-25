@@ -1,6 +1,7 @@
 mod auto_wake_api;
 mod resume_api;
 mod skill_limits_api;
+mod source_inspection_api;
 mod sources_api;
 mod sources_common;
 mod sources_mutations_api;

@@ -86,6 +86,9 @@ const baseState = () => ({
   localChanges: null,
   previewLoading: false,
   previewError: null,
+  inspection: null,
+  inspecting: false,
+  riskAccepted: false,
   submitting: false,
   submitError: null,
   dirty: false,
@@ -100,6 +103,9 @@ const clearPreview = (state) => ({
   localChanges: null,
   previewLoading: false,
   previewError: null,
+  inspection: null,
+  inspecting: false,
+  riskAccepted: false,
   submitError: null,
 });
 
@@ -256,8 +262,33 @@ export function applyPreviewLoaded(state, preview, token) {
     localChanges: null,
     previewLoading: false,
     previewError: null,
+    inspection: preview?.inspection ?? null,
+    inspecting: Boolean(preview?.inspection_pending),
+    riskAccepted: false,
     submitError: null,
   };
+}
+
+/** 失敗した検査をやり直す。 */
+export const restartInspection = (state) => ({ ...state, inspecting: true });
+
+/**
+ * プレビューと同じトークンの検査結果だけを反映する。待たずに進む承諾は、危険と分かった時点で取り消す。
+ * `inspection` が null (取得の失敗) なら、規則だけの結果のまま「AI の検査は失敗」にする。
+ */
+export function applyInspection(state, inspection, token) {
+  if (token !== state.previewToken || !state.inspecting) return state;
+  const next = inspection ?? (state.inspection && { ...state.inspection, gap: "failed" });
+  const worse = next?.risk === "danger" && state.inspection?.risk !== "danger";
+  return { ...state, inspection: next, inspecting: false, riskAccepted: worse ? false : state.riskAccepted };
+}
+
+export const setRiskAccepted = (state, accepted) => ({ ...state, riskAccepted: Boolean(accepted) });
+
+/** 進む前に確認が要る理由 (`danger` / `checking`)。無ければ null。 */
+export function riskGate(state) {
+  if (state.inspection?.risk === "danger") return "danger";
+  return state.inspecting ? "checking" : null;
 }
 
 /** トークンが最新のプレビュー失敗だけを反映する。 */
@@ -352,6 +383,7 @@ export function canSubmit(state) {
   if (!state.preview || state.previewLoading || state.submitting) return false;
   if (selectionConflicts(state.selection, state.preview).length > 0) return false;
   if (requiresLocalChangesChoice(state) && !state.localChanges) return false;
+  if (riskGate(state) && !state.riskAccepted) return false;
   return true;
 }
 

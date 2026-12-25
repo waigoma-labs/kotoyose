@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use kotoyose_domain::{ConfigV2, McpServer};
 use kotoyose_sources::{
     bundle::{Bundle, Ignored, Layout, SkillCandidate},
+    inspect::Inspection,
     marketplace::{Catalog, PluginSource},
     model::{
         CheckResult, Declined, DraftWarning, ItemKind, ItemRef, McpDraft, Pin, Provenance,
@@ -76,6 +77,7 @@ pub(crate) struct SourceView {
     items: Vec<ItemStatus>,
     drafts: Vec<DraftView>,
     check: Option<CheckView>,
+    inspection: Option<Inspection>,
 }
 
 /// Skills / MCPs 一覧に出す、項目から見た取り込み元の要約。
@@ -183,6 +185,7 @@ pub(crate) fn source_view(
             .collect(),
         drafts: record.drafts.iter().map(draft_view).collect(),
         check: record.last_check.as_ref().map(CheckView::from),
+        inspection: record.inspection.clone(),
     }
 }
 
@@ -382,6 +385,9 @@ pub(crate) struct PreviewView {
     ignored: Vec<Note>,
     skipped: Vec<Note>,
     existing_source_id: Option<String>,
+    inspection: Inspection,
+    /// 続けて `POST /admin/sources/inspect` でモデルに読ませるか。
+    inspection_pending: bool,
 }
 
 fn ignored_note(item: &Ignored) -> Note {
@@ -403,6 +409,7 @@ pub(crate) fn preview_view(
     resolved: Resolved,
     bundle: &Bundle,
     ctx: &PreviewContext<'_>,
+    (inspection, inspection_pending): (Inspection, bool),
 ) -> PreviewView {
     let identity = origin.identity();
     let existing_source_id = ctx
@@ -451,6 +458,8 @@ pub(crate) fn preview_view(
         ignored: bundle.ignored.iter().map(ignored_note).collect(),
         skipped: bundle.skipped.iter().map(skipped_note).collect(),
         existing_source_id,
+        inspection,
+        inspection_pending,
     }
 }
 
@@ -506,6 +515,7 @@ mod tests {
             items,
             drafts: vec![],
             last_check: None,
+            inspection: None,
             declined: Default::default(),
         }
     }
@@ -734,7 +744,13 @@ mod tests {
             },
             catalog_pin: None,
         };
-        let view = json!(preview_view(origin(), resolved.clone(), &bundle, &ctx));
+        let view = json!(preview_view(
+            origin(),
+            resolved.clone(),
+            &bundle,
+            &ctx,
+            (Inspection::from_rules(&bundle), false)
+        ));
         let selected = |list: &str| -> Vec<(String, bool)> {
             view[list]
                 .as_array()
@@ -763,7 +779,13 @@ mod tests {
 
         // 新規追加のプレビューは、すべて選んだ状態で始める。
         let ctx = PreviewContext { own: None, ..ctx };
-        let view = json!(preview_view(origin(), resolved, &bundle, &ctx));
+        let view = json!(preview_view(
+            origin(),
+            resolved,
+            &bundle,
+            &ctx,
+            (Inspection::from_rules(&bundle), false)
+        ));
         assert_eq!(view["skills"][1]["selected"], true);
         assert_eq!(view["mcp_drafts"][1]["selected"], true);
     }

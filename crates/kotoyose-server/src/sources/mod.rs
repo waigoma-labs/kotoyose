@@ -4,6 +4,7 @@ mod apply_tests;
 mod declared;
 mod drafts;
 mod error_map;
+pub(crate) mod inspection;
 pub(crate) mod listing;
 pub(crate) mod mutate;
 pub(crate) mod preview;

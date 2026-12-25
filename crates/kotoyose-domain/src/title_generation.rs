@@ -24,6 +24,25 @@ pub struct TitleCandidate {
     pub model: String,
 }
 
+/// 1 回呼び出しの候補の形の問題 (無ければ `None`)。候補を持つ設定が共通で使う。
+pub(crate) fn candidates_problem(candidates: &[TitleCandidate]) -> Option<&'static str> {
+    if candidates.len() > TITLE_MAX_CANDIDATES {
+        return Some("candidates must have at most 3 entries");
+    }
+    candidates.iter().find_map(|candidate| {
+        if candidate.connection.trim().is_empty() {
+            return Some("candidate connection must not be empty");
+        }
+        let model = &candidate.model;
+        let malformed = model.is_empty()
+            || model.chars().count() > TITLE_MODEL_MAX_CHARS
+            || model.chars().any(|c| c.is_whitespace() || c.is_control());
+        malformed.then_some(
+            "candidate model must be 1 to 200 characters without whitespace or control characters",
+        )
+    })
+}
+
 /// `settings.title_generation` の検証済みの値。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct TitleGeneration {
@@ -61,24 +80,7 @@ impl TitleGeneration {
         if !TITLE_MAX_PER_HOUR_RANGE.contains(&self.max_per_hour) {
             return Err(invalid("max_per_hour must be an integer from 1 to 600"));
         }
-        if self.candidates.len() > TITLE_MAX_CANDIDATES {
-            return Err(invalid("candidates must have at most 3 entries"));
-        }
-        for candidate in &self.candidates {
-            if candidate.connection.trim().is_empty() {
-                return Err(invalid("candidate connection must not be empty"));
-            }
-            let model = &candidate.model;
-            if model.is_empty()
-                || model.chars().count() > TITLE_MODEL_MAX_CHARS
-                || model.chars().any(|c| c.is_whitespace() || c.is_control())
-            {
-                return Err(invalid(
-                    "candidate model must be 1 to 200 characters without whitespace or control characters",
-                ));
-            }
-        }
-        Ok(())
+        candidates_problem(&self.candidates).map_or(Ok(()), |what| Err(invalid(what)))
     }
 
     /// 動かしうるか。無効、または候補が空なら何もしない。

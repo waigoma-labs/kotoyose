@@ -422,10 +422,23 @@ pub async fn delete_connection(
     if !judge_candidates_removed.is_empty() {
         next.set_approval_judge(Some(&judge_settings))?;
     }
+    // So are the source inspection's.
+    let mut inspection_settings = next.source_inspection()?;
+    let mut inspection_candidates_removed = Vec::new();
+    inspection_settings.candidates.retain(|candidate| {
+        let keep = candidate.connection != name;
+        if !keep {
+            inspection_candidates_removed.push(candidate.model.clone());
+        }
+        keep
+    });
+    if !inspection_candidates_removed.is_empty() {
+        next.set_source_inspection(&inspection_settings)?;
+    }
     *guard = state.commit_config(next).await?;
     state.provider_cache.write().await.clear();
     Ok(Json(
-        json!({"status":"ok","unpinned":unpinned,"unrestricted":unrestricted,"title_candidates_removed":title_candidates_removed,"judge_candidates_removed":judge_candidates_removed}),
+        json!({"status":"ok","unpinned":unpinned,"unrestricted":unrestricted,"title_candidates_removed":title_candidates_removed,"judge_candidates_removed":judge_candidates_removed,"inspection_candidates_removed":inspection_candidates_removed}),
     ))
 }
 

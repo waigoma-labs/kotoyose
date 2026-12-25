@@ -184,6 +184,7 @@ pub(crate) async fn install(
     bundle: Bundle,
     selection: Selection,
 ) -> Result<SourceRecord, AppError> {
+    let inspection = super::inspection::recorded(state, &bundle);
     let mut config = state.config.write().await;
     let identity = origin.identity();
     if load_all(state).await?.iter().any(|record| {
@@ -232,6 +233,7 @@ pub(crate) async fn install(
         drafts,
         last_check: None,
         declined,
+        inspection: Some(inspection),
     };
     commit(
         state,
@@ -293,6 +295,7 @@ pub(crate) async fn update(
     selection: Selection,
     local: Option<LocalChanges>,
 ) -> Result<(SourceRecord, Vec<ItemRef>), AppError> {
+    let inspection = super::inspection::recorded(state, &bundle);
     let mut config = state.config.write().await;
     let previous = find(state, id).await?;
     if !matches!(previous.provenance, Provenance::Imported { .. }) {
@@ -367,6 +370,7 @@ pub(crate) async fn update(
         drafts,
         last_check: None,
         declined,
+        inspection: Some(inspection),
         ..previous.clone()
     };
     commit(

@@ -7,6 +7,7 @@ pub mod check;
 pub mod error;
 pub mod github;
 pub mod http;
+pub mod inspect;
 pub mod local;
 pub mod marketplace;
 pub mod mcp_json;

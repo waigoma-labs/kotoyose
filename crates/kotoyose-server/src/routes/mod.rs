@@ -21,6 +21,7 @@ pub(crate) mod admin_mcp;
 pub(crate) mod admin_resume;
 pub(crate) mod admin_setup;
 pub(crate) mod admin_skill_limits;
+pub(crate) mod admin_source_inspection;
 pub(crate) mod admin_sources;
 pub(crate) mod admin_sources_settings;
 pub(crate) mod admin_storage;
