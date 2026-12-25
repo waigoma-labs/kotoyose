@@ -1,4 +1,4 @@
-// The "Usage windows" card on Settings > General, exercised through the fake DOM.
+// The "Usage windows" card on Settings > Automation, exercised through the fake DOM.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { installFakeDom, flush } from "../../../../../tests/support/fake-dom.mjs";
@@ -54,8 +54,8 @@ test("set times need a time, and the days that run are sent", async () => {
 });
 
 test("connections that cannot be used are named with the reason", async () => {
-  const node = await mount([row("grok", { reason: "provider" })]);
-  assert.match(node.textContent, /Not available: grok \(only Claude and Codex/);
+  const node = await mount([row("grok", { reason: "provider", provider: "grok" }), row("x", { reason: "provider", provider: "acp" })]);
+  assert.match(node.textContent, /Not available: grok \(Grok reports only a weekly limit\), x \(no 5-hour window is known/);
   assert.equal(node.all("button").filter((item) => item.textContent === "Save").length, 0);
 });
 

@@ -15,7 +15,7 @@ const LATER: &str = "2026-12-25T03:00:00Z";
 const WEEK: &str = "2026-12-30T00:00:00Z";
 
 fn reading(quota: Vec<Value>) -> Reading {
-    read(&json!({"auth": "ok", "quota": quota}), at(NOW), None)
+    read(&json!({"auth": "ok", "quota": quota}), "m", at(NOW), None)
 }
 
 #[test]
@@ -34,7 +34,7 @@ fn a_running_window_is_left_alone_and_a_missing_one_is_started() {
     );
     assert_eq!(reading(vec![]), Reading::Idle { visible: false });
     assert_eq!(
-        read(&json!({"auth": "login_required"}), at(NOW), None),
+        read(&json!({"auth": "login_required"}), "m", at(NOW), None),
         Reading::Failed("login")
     );
 }
@@ -43,12 +43,12 @@ fn a_running_window_is_left_alone_and_a_missing_one_is_started() {
 fn an_unused_window_that_always_ends_in_five_hours_is_not_running() {
     let sliding = json!({"auth": "ok", "quota": [window("5h", 0.0, "2026-12-25T05:00:00Z")]});
     assert_eq!(
-        read(&sliding, at(NOW), None),
+        read(&sliding, "m", at(NOW), None),
         Reading::Idle { visible: true }
     );
     // 送った直後なら、同じ値でも動き始めた枠。
     assert_eq!(
-        read(&sliding, at(NOW), Some(at("2026-12-24T23:59:50Z"))),
+        read(&sliding, "m", at(NOW), Some(at("2026-12-24T23:59:50Z"))),
         Reading::Running(at("2026-12-25T05:00:00Z"))
     );
 }
@@ -67,6 +67,21 @@ fn a_used_up_week_stops_sending_but_one_model_does_not() {
         reading(vec![window("Current week (Fable)", 100.0, WEEK)]),
         Reading::Idle { visible: true }
     );
+}
+
+#[test]
+fn antigravity_looks_only_at_the_windows_of_the_chosen_models_family() {
+    let bucket = |label: &str, used: f64, resets: &str| json!({"window": "id", "label": label, "used_percent": used, "resets_at": resets, "source": "agy_cli_usage"});
+    let status = json!({"auth": "ok", "quota": [
+        bucket("Gemini · Session (5h)", 20.0, LATER),
+        bucket("Gemini · Weekly", 40.0, WEEK),
+        bucket("Claude & GPT · Weekly", 100.0, WEEK),
+        bucket("Argon · Weekly", 10.0, WEEK),
+    ]});
+    let of = |model| read(&status, model, at(NOW), None);
+    assert_eq!(of("gemini-4-hydrogen-high"), Reading::Running(at(LATER)));
+    assert_eq!(of("claude-opus"), Reading::Exhausted(at(WEEK)));
+    assert_eq!(of("gemini-4-argon"), Reading::Idle { visible: true });
 }
 
 #[test]
@@ -116,9 +131,14 @@ impl kotoyose_runtime::AgentDriver for Echo {
 async fn a_codex_connection_gets_one_fixed_message_without_any_permission() {
     let echo = Arc::new(Echo::default());
     let config = ConfigV2::from_yaml_str(
-        "version: 2\nconnections:\n  codex: {driver: codex, on: local, auth: {kind: subscription}}\n  child: {driver: claude, on: 'child:pc', auth: {kind: subscription}}\n",
+        "version: 2\nconnections:\n  codex: {driver: codex, on: local, auth: {kind: subscription}}\n  child: {driver: claude, on: 'child:pc', auth: {kind: subscription}}\n  agy: {driver: acp, provider: agy-cli, on: local, auth: {kind: subscription}}\n  grok: {driver: acp, provider: grok, on: local, auth: {kind: subscription}}\n",
     )
     .unwrap();
+    assert_eq!(ineligible(&config, "agy", &config.connections["agy"]), None);
+    assert_eq!(
+        ineligible(&config, "grok", &config.connections["grok"]),
+        Some("provider")
+    );
     assert_eq!(
         ineligible(&config, "codex", &config.connections["codex"]),
         None

@@ -1,4 +1,4 @@
-// Machine: the "Usage windows" card on Settings > General. A subscription's 5-hour window starts with the first message,
+// The "Usage windows" card on Settings > Automation. A subscription's 5-hour window starts with the first message,
 // so a short one can be sent early: whenever the last window ended, or at set times. One row per subscription.
 
 import { api } from "../../core/api.js";
@@ -14,6 +14,7 @@ const EXPLAIN = [
   "Nothing is sent while a window is running or the weekly limit is used up.",
   "Each message uses a little of your weekly limit. Pick a small model.",
   "At a set time, a window that is still running is left alone.",
+  "Antigravity counts each model family (Gemini, Claude and GPT) on its own. Only the window of the model you pick is started.",
   "Check now looks at the window and sends the message only if none is running.",
   "The message does not appear in Chat or Usage.",
   "Plan limits are meant for ordinary, individual use. Check your provider's terms before you turn this on.",
@@ -25,9 +26,15 @@ const MODES = [
 ];
 const DAYS = [["mon", "Mon"], ["tue", "Tue"], ["wed", "Wed"], ["thu", "Thu"], ["fri", "Fri"], ["sat", "Sat"], ["sun", "Sun"]];
 const REASONS = {
-  child: "it runs on a child",
-  provider: "only Claude and Codex have a 5-hour window here",
+  child: "it runs on a child, not on this host",
 };
+/** Why a tool has nothing to start. */
+const NO_WINDOW = {
+  grok: "Grok reports only a weekly limit",
+  cursor: "Cursor does not report its limits",
+};
+const reasonText = ({ reason, provider }) => (reason === "provider"
+  ? NO_WINDOW[provider] ?? "no 5-hour window is known for it" : REASONS[reason] ?? reason);
 const PROBLEMS = {
   login: "Not started: sign in to this connection again.",
   auth: "Not started: sign in to this connection again.",
@@ -158,9 +165,9 @@ function windowsForm(data, catalog, onSaved, message) {
   };
   return el("form", { class: "card-body form", onsubmit: submit },
     el("p", { class: "hint" }, INTRO),
-    rows.length ? rows.map((row) => row.node) : el("p", { class: "hint" }, "No Claude or Codex subscription is connected on this host."),
+    rows.length ? rows.map((row) => row.node) : el("p", { class: "hint" }, "No Claude, Codex or Antigravity subscription is connected on this host."),
     others.length ? el("p", { class: "small muted" },
-      `Not available: ${others.map(({ name, reason }) => `${name} (${REASONS[reason] ?? reason})`).join(", ")}.`) : null,
+      `Not available: ${others.map((item) => `${item.name} (${reasonText(item)})`).join(", ")}.`) : null,
     explainDetails(EXPLAIN),
     error,
     rows.length ? el("div", { class: "form-actions" }, note, el("div", { class: "form-actions-end" }, save)) : null);

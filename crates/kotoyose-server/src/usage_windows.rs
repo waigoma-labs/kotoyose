@@ -41,9 +41,10 @@ pub(crate) fn ineligible(config: &ConfigV2, id: &str, conn: &Connection) -> Opti
     ) {
         return Some("child");
     }
+    // 5 時間枠を読める CLI だけ。Grok は週の枠だけ、Cursor は枠を読めない。
     let known = matches!(
         (conn.driver, provider(conn)),
-        (Driver::Claude, "claude") | (Driver::Codex, "codex")
+        (Driver::Claude, "claude") | (Driver::Codex, "codex") | (Driver::Acp, "antigravity")
     );
     (!known).then_some("provider")
 }
@@ -103,14 +104,41 @@ enum Reading {
     Idle { visible: bool },
 }
 
-fn read(status: &Value, now: DateTime<Utc>, sent_at: Option<DateTime<Utc>>) -> Reading {
+/// Antigravity の枠はモデルの系列ごとに分かれる。`model` が使う系列の名前 (`quota.rs` が付ける label の前半)。
+fn antigravity_group(model: &str) -> &'static str {
+    let model = model.to_ascii_lowercase();
+    if model.contains("argon") {
+        "Argon"
+    } else if model.contains("claude") || model.contains("gpt") {
+        "Claude & GPT"
+    } else {
+        "Gemini"
+    }
+}
+
+fn read(
+    status: &Value,
+    model: &str,
+    now: DateTime<Utc>,
+    sent_at: Option<DateTime<Utc>>,
+) -> Reading {
     if !matches!(status["auth"].as_str(), Some("ok" | "expiring")) {
         return Reading::Failed("login");
     }
     let mut session = None;
     let quota = status["quota"].as_array().map_or(&[][..], Vec::as_slice);
     for window in quota {
-        let name = window["window"].as_str().unwrap_or_default();
+        let mut name = window["window"].as_str().unwrap_or_default();
+        if window["source"] == "agy_cli_usage" {
+            let label = window["label"].as_str().unwrap_or_default();
+            match label.split_once(" · ") {
+                Some((group, kind)) if group == antigravity_group(model) => {
+                    name = if kind == "Session (5h)" { "5h" } else { "7d" };
+                }
+                // ほかの系列の枠は、このモデルの枠と関係がない。
+                _ => continue,
+            }
+        }
         let used = window["used_percent"].as_f64().unwrap_or(0.0);
         let Some(resets) = window["resets_at"]
             .as_str()
@@ -183,7 +211,7 @@ async fn check(state: &AppState, id: &str, setting: &WindowStart, mut status: St
     let _running = state.usage_windows.running.lock().await;
     let now = Utc::now();
     let mut reading = match fresh_status(state, id).await {
-        Some(live) => read(&live, now, status.sent_at),
+        Some(live) => read(&live, &setting.model, now, status.sent_at),
         None => return Status::default(),
     };
     status.problem = None;
@@ -195,7 +223,7 @@ async fn check(state: &AppState, id: &str, setting: &WindowStart, mut status: St
                 tracing::info!(connection = %id, "started a usage window");
                 status.sent_at = Some(Utc::now());
                 if let Some(live) = fresh_status(state, id).await {
-                    reading = match read(&live, Utc::now(), status.sent_at) {
+                    reading = match read(&live, &setting.model, Utc::now(), status.sent_at) {
                         // 送った直後に読めなくても、送れてはいる。
                         Reading::Failed(_) => Reading::Idle { visible: false },
                         read => read,
