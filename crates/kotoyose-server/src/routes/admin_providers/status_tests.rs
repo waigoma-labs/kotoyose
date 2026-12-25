@@ -133,3 +133,50 @@ async fn saved_bridge_returns_inherited_fields() {
     assert_eq!(row["profile"], "nvidia");
     assert_eq!(row["data_policy"], "trains");
 }
+
+/// Dashboard に出さない接続でも、Chat が選んでいれば Child に残量を聞く。
+#[tokio::test]
+async fn selected_connection_reads_the_quota_it_hides_from_the_dashboard() {
+    let state = memory_state();
+    let mut config = ConfigV2::default();
+    config.connections.insert(
+        "claude-desktop".into(),
+        serde_json::from_value(json!({
+            "driver": "claude", "on": "child:desktop", "show_quota": false,
+            "auth": {"kind": "subscription"}
+        }))
+        .unwrap(),
+    );
+    *state.config.write().await = config;
+    let (tx, mut rx) = tokio::sync::mpsc::channel(4);
+    state.child_hub.register_child("desktop", tx);
+    let first = cached_rows(&state, Some("claude-desktop")).await;
+    assert_eq!(first["connections"][0]["state"]["checking"], true);
+    let frame = rx.recv().await.unwrap();
+    assert_eq!(frame.kind, "quota");
+    state
+        .child_hub
+        .handle_incoming_frame(
+            "desktop",
+            kotoyose_protocol::Frame {
+                stream: frame.stream,
+                kind: "quota_result".into(),
+                payload: json!({"auth": "ok", "quota": [{"label": "5h", "used_percent": 40}]}),
+            },
+        )
+        .await
+        .unwrap();
+    let row = loop {
+        let rows = cached_rows(&state, Some("claude-desktop")).await;
+        if rows["connections"][0]["state"]["checking"] == false {
+            break rows["connections"][0].clone();
+        }
+        tokio::task::yield_now().await;
+    };
+    assert_eq!(row["state"]["quota"][0]["used_percent"], 40);
+    assert_eq!(row["show_quota"], false, "the setting itself is unchanged");
+
+    // ほかの画面の読み方では、今までどおり状態だけを聞く。
+    cached_rows(&state, None).await;
+    assert_eq!(rx.recv().await.unwrap().kind, "status");
+}

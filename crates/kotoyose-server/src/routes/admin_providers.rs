@@ -742,21 +742,30 @@ async fn probed_rows(state: &AppState) -> Value {
     json!({"connections":rows})
 }
 
-async fn cached_rows(state: &Arc<AppState>) -> Value {
+/// `quota_of` の接続は、残量を Dashboard に出さない設定でも読む。
+async fn cached_rows(state: &Arc<AppState>, quota_of: Option<&str>) -> Value {
     let config = state.config.read().await.clone();
-    let rows = join_all(
-        config
-            .connections
-            .iter()
-            .map(|(id, conn)| cached_view(state, &config, id, conn)),
-    )
+    let rows = join_all(config.connections.iter().map(|(id, conn)| {
+        let config = &config;
+        async move {
+            if conn.show_quota || quota_of != Some(id.as_str()) {
+                return cached_view(state, config, id, conn).await;
+            }
+            let mut read = conn.clone();
+            read.show_quota = true;
+            let mut row = cached_view(state, config, id, &read).await;
+            // 変えたのは読み方だけなので、設定の値はそのまま返す。
+            row["show_quota"] = json!(false);
+            row
+        }
+    }))
     .await;
     json!({"connections":rows})
 }
 
 /// 全接続の状態確認を裏で始める。確認の完了は待たない。
 pub async fn warm_provider_cache(state: Arc<AppState>) {
-    cached_rows(&state).await;
+    cached_rows(&state, None).await;
 }
 
 fn query_flag<'de, D: Deserializer<'de>>(deserializer: D) -> Result<bool, D::Error> {
@@ -772,6 +781,9 @@ pub struct ConnectionsQuery {
     /// probe を待たず、キャッシュと確認中の状態を返す。
     #[serde(default, deserialize_with = "query_flag")]
     pub cached: bool,
+    /// `cached` のとき、`show_quota` が off でも残量を読む接続 (Chat で選んでいるもの)。
+    #[serde(default)]
+    pub quota_of: Option<String>,
 }
 
 #[derive(Deserialize, Default)]
@@ -789,7 +801,7 @@ pub async fn connections(
     Query(query): Query<ConnectionsQuery>,
 ) -> Json<Value> {
     Json(if query.cached {
-        cached_rows(&state).await
+        cached_rows(&state, query.quota_of.as_deref()).await
     } else {
         probed_rows(&state).await
     })
@@ -1045,7 +1057,7 @@ pub async fn refresh(
     crate::cli_listing::recheck(&state, None).await;
     Ok(Json(if query.async_mode {
         state.provider_cache.write().await.mark_stale();
-        cached_rows(&state).await
+        cached_rows(&state, None).await
     } else {
         state.provider_cache.write().await.clear();
         probed_rows(&state).await

@@ -21,10 +21,14 @@ export function mountQuotaMeter(chat, popups) {
   const node = el("div", { class: "chat-selection-slot chat-quota-slot", hidden: true }, button);
   let connections = [];
   let readAt = null;
+  let readOf = null;
   let shown = "";
 
+  const selected = () => selectedConnection(chat.selection, chat.catalog, chat.config);
+  // A connection kept off the Dashboard still shows its usage here, where it is the one in use.
+  const read = () => api.connections({ cached: true, quotaOf: selected() });
   const current = () => {
-    const name = selectedConnection(chat.selection, chat.catalog, chat.config);
+    const name = selected();
     return name ? connections.find(({ id }) => id === name) ?? null : null;
   };
 
@@ -57,6 +61,7 @@ export function mountQuotaMeter(chat, popups) {
   }
 
   const poller = connectionPoller(node, {
+    read,
     apply(response) {
       connections = response?.connections ?? [];
       draw();
@@ -66,12 +71,14 @@ export function mountQuotaMeter(chat, popups) {
   /** Called on every change of the selection and of the turn: redraws, and reads the numbers again when they are old. */
   function sync() {
     draw();
-    if (chat.loadingSelection || !selectedConnection(chat.selection, chat.catalog, chat.config)) return;
+    const name = selected();
+    if (chat.loadingSelection || !name) return;
     const now = Date.now();
-    if (readAt !== null && now - readAt < REREAD_MS) return;
+    if (readAt !== null && readOf === name && now - readAt < REREAD_MS) return;
     readAt = now;
+    readOf = name;
     // Without the numbers the meter is only absent; the Dashboard is where a failure is explained.
-    api.connections({ cached: true }).then((response) => poller.update(response), () => {});
+    read().then((response) => { if (selected() === name) poller.update(response); }, () => {});
   }
   return { node, sync, teardown: poller.teardown };
 }

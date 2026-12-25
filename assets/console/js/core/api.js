@@ -203,8 +203,11 @@ export const api = {
   approvalJudgeSettings: () => request("GET", "/admin/settings/approval-judge"),
   saveApprovalJudgeSettings: (body) => request("PUT", "/admin/settings/approval-judge", body),
   saveProviderOrder: (providerOrder) => request("PUT", "/admin/settings/provider-order", { provider_order: providerOrder }),
-  connections: ({ cached = false } = {}) =>
-    request("GET", cached ? "/admin/connections?cached=1" : "/admin/connections"),
+  /** `quotaOf` names a connection whose quota is read even when it is kept off the Dashboard (the Chat's meter). */
+  connections: ({ cached = false, quotaOf = null } = {}) => {
+    const query = [cached && "cached=1", quotaOf && `quota_of=${enc(quotaOf)}`].filter(Boolean).join("&");
+    return request("GET", `/admin/connections${query ? `?${query}` : ""}`);
+  },
   putConnection: (name, body) => request("PUT", `/admin/connections/${enc(name)}`, body),
   deleteConnection: (name) => request("DELETE", `/admin/connections/${enc(name)}`),
   aliases: () => request("GET", "/admin/aliases"),

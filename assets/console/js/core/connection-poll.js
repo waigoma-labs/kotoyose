@@ -12,9 +12,9 @@ export function anyChecking(connections) {
 /**
  * `apply(response)` で画面を更新する。描画を後回しにした場合は false を返すと読み直す。
  * `watch` は表示済みの一覧から、`update` は新しい応答を反映してから監視を続ける。
- * `root` が画面から外れると止まる。画面遷移では `teardown` を呼ぶ。
+ * `read` は一覧の読み方。`root` が画面から外れると止まる。画面遷移では `teardown` を呼ぶ。
  */
-export function connectionPoller(root, { apply, onError = () => {} }) {
+export function connectionPoller(root, { apply, onError = () => {}, read = () => api.connections({ cached: true }) }) {
   let timer = null;
   let disposed = false;
   let revision = 0;
@@ -34,7 +34,7 @@ export function connectionPoller(root, { apply, onError = () => {} }) {
       if (!alive() || current !== revision) return;
       let response;
       try {
-        response = await api.connections({ cached: true });
+        response = await read();
       } catch (error) {
         if (!alive() || current !== revision) return;
         if (++failures < MAX_FAILURES) schedule();
