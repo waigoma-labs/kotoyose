@@ -42,7 +42,7 @@ export function worktreePicker(chat, ui, { recentFolders = new Map(), repositori
   const worktree = worktreeOf(current);
   const root = worktree?.root ?? current;
   let recent = [];
-  const listed = [];
+  const listed = chat.workingWorktree ? [chat.workingWorktree] : [];
   const branches = new Map();
 
   const search = searchField("Search worktrees");
@@ -81,7 +81,7 @@ export function worktreePicker(chat, ui, { recentFolders = new Map(), repositori
       if (!matches(name) && !(branch && matches(branch))) continue;
       const here = Boolean(worktree) && sameFolder(path, worktree.dir);
       rows.push(folderRow({
-        label: name, detail: branch, path, place: selection.place, checked: here,
+        label: name, detail: sameFolder(path, chat.workingWorktree) ? "Agent is working here" : branch, path, place: selection.place, checked: here,
         // The current worktree keeps the folder as it is, which may be a subfolder of it.
         onSelect: () => here ? ui.close() : useFolder(ui, selection.place, path),
       }));

@@ -183,6 +183,7 @@ export async function renderChat(main, { config, rest, query = null }) {
     const metrics = chat.sessionEvents.getMetrics(chat.conversationKey);
     statusBar.update(metrics);
     chat.updateContextMeter?.(metrics.context);
+    chat.syncWorkingWorktree?.(metrics.turnSummaries);
     const older = { olderNotLoaded: chat.history.hasOlder(), turnOffset: chat.history.olderCount() };
     if (tabs?.activeTab() === "trajectory") trajectory.update(metrics.turnSummaries, older);
     if (tabs?.activeTab() === "context") contextPanel.update(metrics);
