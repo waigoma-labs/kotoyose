@@ -181,6 +181,8 @@ export function createSessionEventsStore({
       queue.push(id);
     }
     if (!queue.length) return;
+    // The owner is at the newest turn, so it comes first.
+    queue.reverse();
 
     let cursor = 0;
     const workerCount = Math.min(EVENT_FETCH_CONCURRENCY, queue.length);

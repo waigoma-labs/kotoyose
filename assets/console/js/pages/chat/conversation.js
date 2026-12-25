@@ -7,6 +7,7 @@ import { createOlderRow } from "./older-row.js";
 import { createRootedObserver } from "./rooted-observer.js";
 import { chatHref } from "../executions/routes.js";
 import { api } from "../../core/api.js";
+import { isTouchInput } from "../../core/touch.js";
 import { el } from "../../core/dom.js";
 import { openingFocus } from "../../core/touch.js";
 import { mountHeaderMenu } from "./header-menu.js";
@@ -481,7 +482,7 @@ export function mountConversation(chat) {
   const scrollRoot = () => (maxScrollTop() > 0 ? chat.messagesEl : null);
   const olderRow = createOlderRow({ onLoad: () => void chat.history?.loadOlder(), getRoot: scrollRoot });
 
-  // Older turns that came in without their events (read for Rewind or Fork): each bubble reads its own turn's events
+  // Turns that came in without their events (on a phone, or read for Rewind or Fork): each bubble reads its own turn's events
   // when it comes near the screen, and the bubble is filled in then (see hydrateHistoricalTurns).
   const bubbleTurnIds = new Map();
   const bubbleObserver = createRootedObserver({
@@ -496,6 +497,13 @@ export function mountConversation(chat) {
       }
     },
   });
+  function observeBubbles(entries) {
+    for (const { turn, assistantNode } of entries) {
+      if (turn.id == null || !assistantNode?.hydrateEvents || assistantNode.isHydrated?.()) continue;
+      bubbleTurnIds.set(assistantNode, turn.id);
+      bubbleObserver.observe(assistantNode);
+    }
+  }
   // The window changed size: the scroller (list or page) may be the other one now.
   const onWindowResize = () => {
     olderRow.reselect();
@@ -769,12 +777,7 @@ export function mountConversation(chat) {
     // anchors the scroll by itself does not add its own shift on top).
     box.scrollTop = topBefore + (box.scrollHeight - heightBefore);
     if (page) page.scrollTop = pageTopBefore + (page.scrollHeight - pageHeightBefore);
-    // Bubbles that came without their events read them when they come near the screen.
-    for (const { turn, assistantNode } of entries) {
-      if (turn.id == null || !assistantNode?.hydrateEvents || assistantNode.isHydrated?.()) continue;
-      bubbleTurnIds.set(assistantNode, turn.id);
-      bubbleObserver.observe(assistantNode);
-    }
+    observeBubbles(entries);
   };
 
   chat.renderTurns = function() {
@@ -803,6 +806,7 @@ export function mountConversation(chat) {
     chat.ensureWakeFooter();
     syncWakeLimitLine();
     scheduleScrollToBottom();
+    if (isTouchInput()) observeBubbles(entries);
     chat.refreshInsights?.();
   };
 

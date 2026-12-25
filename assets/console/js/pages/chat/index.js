@@ -200,7 +200,8 @@ export async function renderChat(main, { config, rest, query = null }) {
   };
 
   // The events of the turns loaded (never of older pages not read yet) give each past turn its steps, Thinking rows,
-  // Activity label and run target, and feed the Trajectory and Changes. Read at open, with each older page, and by the tabs.
+  // Activity label and run target, and feed the Trajectory and Changes. Read at open and with each older page
+  // (on a phone when a turn comes near the screen), and by the tabs.
   chat.ensureInsightEvents = () => {
     if (chat.isAlive()) void chat.sessionEvents.ensureAllEvents();
   };
@@ -560,7 +561,8 @@ export async function renderChat(main, { config, rest, query = null }) {
       chat.bindLiveTurn(key);
       if (initial && !unchanged) void chat.restoreScroll();
       chat.refreshInsights();
-      chat.ensureInsightEvents();
+      // A phone, often on a slow line, reads the events of a turn when it comes near the screen (see renderTurns).
+      if (!isTouchInput()) chat.ensureInsightEvents();
       await chat.syncHandoffBanner();
       chat.renderSessionList();
       chat.syncSendButton();
