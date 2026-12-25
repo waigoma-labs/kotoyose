@@ -9,9 +9,10 @@ use crate::console;
 use crate::routes::{
     admin_api, admin_approval_judge, admin_auto_wake, admin_child_auto, admin_components,
     admin_crud, admin_library, admin_login, admin_mcp, admin_providers, admin_push, admin_resume,
-    admin_skill_limits, admin_sources, admin_sources_settings, admin_title_generation,
-    admin_turn_limit, chat, children, declaration_bump, files, files_upload, folders, health,
-    host_import, mcp_server, projects, session_settings, sessions, sessions_continue, tags,
+    admin_skill_limits, admin_sources, admin_sources_settings, admin_storage,
+    admin_title_generation, admin_turn_limit, chat, children, declaration_bump, files,
+    files_upload, folders, health, host_import, mcp_server, projects, session_settings, sessions,
+    sessions_continue, tags,
 };
 use crate::state::AppState;
 
@@ -338,6 +339,14 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route(
             "/admin/approval-decisions",
             get(admin_approval_judge::decisions),
+        )
+        .route(
+            "/admin/settings/storage",
+            get(admin_storage::get).put(admin_storage::put),
+        )
+        .route(
+            "/admin/settings/storage/backup",
+            post(admin_storage::backup),
         )
         .route(
             "/admin/settings/auto-wake",

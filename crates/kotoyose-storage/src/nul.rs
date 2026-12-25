@@ -15,7 +15,7 @@
 //! JSON・タイトルなど、中身だけ。
 
 use crate::error::{Result, StorageError};
-use serde::{Serialize, de::DeserializeOwned};
+use serde::Serialize;
 use serde_json::{Map, Value};
 use std::borrow::Cow;
 
@@ -142,52 +142,11 @@ pub fn scrub_nul_json_opt(value: &mut Option<Value>) {
     }
 }
 
-/// `jsonb` の列に型のまま書く値 (`Json<T>`) 用。NUL を含まなければ元の値をそのまま書く。
-pub enum Scrubbed<'a, T> {
-    Clean(&'a T),
-    Replaced(Value),
-}
-
-impl<T: Serialize> Serialize for Scrubbed<'_, T> {
-    fn serialize<S: serde::Serializer>(
-        &self,
-        serializer: S,
-    ) -> std::result::Result<S::Ok, S::Error> {
-        match self {
-            Self::Clean(value) => value.serialize(serializer),
-            Self::Replaced(value) => value.serialize(serializer),
-        }
-    }
-}
-
-/// 直列化した結果に `\u0000` が無ければそのまま使い、あるときだけ JSON として読み直して置き換える。
-pub fn scrub_nul_serialized<T: Serialize>(value: &T) -> serde_json::Result<Scrubbed<'_, T>> {
-    let text = serde_json::to_string(value)?;
-    if !text.contains("\\u0000") {
-        return Ok(Scrubbed::Clean(value));
-    }
-    let mut replaced: Value = serde_json::from_str(&text)?;
-    scrub_nul_json_mut(&mut replaced);
-    Ok(Scrubbed::Replaced(replaced))
-}
-
-/// 型つきの値そのものを直す (メモリの保存用)。NUL が無ければ借用のまま返す。
-pub fn scrub_nul_typed<T: Serialize + DeserializeOwned + Clone>(
-    value: &T,
-) -> serde_json::Result<Cow<'_, T>> {
-    match scrub_nul_serialized(value)? {
-        Scrubbed::Clean(value) => Ok(Cow::Borrowed(value)),
-        Scrubbed::Replaced(replaced) => Ok(Cow::Owned(serde_json::from_value(replaced)?)),
-    }
-}
-
-/// 所有している型つきの値を直す。NUL が無ければそのまま返す (メモリの保存用)。
-pub fn scrub_nul_owned<T: Serialize + DeserializeOwned + Clone>(value: T) -> serde_json::Result<T> {
-    let replaced = match scrub_nul_typed(&value)? {
-        Cow::Owned(replaced) => Some(replaced),
-        Cow::Borrowed(_) => None,
-    };
-    Ok(replaced.unwrap_or(value))
+/// 型つきの値を JSON の列に書く値にする。
+pub fn scrub_nul_serialized<T: Serialize>(value: &T) -> serde_json::Result<Value> {
+    let mut value = serde_json::to_value(value)?;
+    scrub_nul_json_mut(&mut value);
+    Ok(value)
 }
 
 #[cfg(test)]
@@ -258,24 +217,10 @@ mod tests {
     }
 
     #[test]
-    fn serialized_values_are_only_rebuilt_when_they_contain_nul() {
-        let clean = json!({"a": ["b"]});
-        assert!(matches!(
-            scrub_nul_serialized(&clean).unwrap(),
-            Scrubbed::Clean(_)
-        ));
-        let dirty = json!({"a\u{0}": ["b\u{0}"]});
-        let Scrubbed::Replaced(value) = scrub_nul_serialized(&dirty).unwrap() else {
-            panic!("a value with NUL is rebuilt");
-        };
-        assert_eq!(value, json!({"a\u{2400}": ["b\u{2400}"]}));
-        assert!(matches!(
-            scrub_nul_typed(&String::from("plain")).unwrap(),
-            Cow::Borrowed(_)
-        ));
+    fn a_serialized_value_has_no_nul() {
         assert_eq!(
-            scrub_nul_typed(&String::from("a\u{0}")).unwrap().as_ref(),
-            "a\u{2400}"
+            scrub_nul_serialized(&json!({"a\u{0}": ["b\u{0}"]})).unwrap(),
+            json!({"a\u{2400}": ["b\u{2400}"]})
         );
     }
 

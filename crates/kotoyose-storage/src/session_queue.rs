@@ -2,11 +2,12 @@
 //!
 //! 保存層は中身を解釈しない。`content` (`MessageContent` の JSON) と `settings` (積んだ時点の `TurnSettings`) は
 //! そのまま持つ。件数と合計サイズの上限、取り出しと削除、保留の判定は、競合しても二重に送らず・取りこぼさないよう
-//! 会話ごとの advisory lock (PG) かメモリのロックの中で行う。
+//! 会話ごとの錠 (`lock_queue`) の中で行う。
 
-use super::{Memory, SessionRepository};
+use super::SessionRepository;
 use crate::error::{Result, StorageError};
 use crate::nul::{reject_nul, scrub_nul_json};
+use crate::sql::{Dialect, Tx, scalar, sql};
 use chrono::{DateTime, Utc};
 use serde::Serialize;
 use serde_json::Value;
@@ -140,119 +141,76 @@ impl From<QueuedRow> for QueuedMessage {
     }
 }
 
+/// 本文の JSON の中の画像の枚数。`image_count` の SQL 版。
+fn images_in_content(dialect: Dialect) -> &'static str {
+    match dialect {
+        Dialect::Postgres => {
+            "(SELECT COUNT(*) FROM jsonb_array_elements(
+                CASE WHEN jsonb_typeof(content) = 'array' THEN content ELSE '[]'::jsonb END) part
+              WHERE part->>'type' = 'image_url')"
+        }
+        Dialect::Sqlite => {
+            "(SELECT COUNT(*) FROM json_each(content) part WHERE json_type(content) = 'array'
+              AND CASE WHEN part.type = 'object' THEN part.value->>'type' END = 'image_url')"
+        }
+    }
+}
+
 const COLUMNS: &str = "id,conversation_key,content,settings,size_bytes,created_at,edited_at";
 
 /// 会話ごとの変更を直列にする。トランザクションの終わりで外れる。会話の削除も同じ錠を取る。
-pub(super) async fn lock_queue(tx: &mut sqlx::PgConnection, key: &str) -> Result<()> {
-    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended('kotoyose-queue:' || $1, 0))")
-        .bind(key)
-        .execute(tx)
-        .await?;
-    Ok(())
-}
-
-/// 1 会話ぶんのメモリ上のキュー。
-#[derive(Default)]
-pub(super) struct MemoryQueue {
-    items: Vec<QueuedMessage>,
-    hold: Option<QueueHold>,
-}
-
-impl MemoryQueue {
-    /// 未送信の項目があるか。
-    pub(super) fn has_items(&self) -> bool {
-        !self.items.is_empty()
-    }
-}
-
-impl Memory {
-    fn queue_mut(&mut self, key: &str) -> &mut MemoryQueue {
-        self.queue.entry(key.to_owned()).or_default()
-    }
-
-    /// 空になった会話の行を残さない。
-    fn prune_queue(&mut self, key: &str) {
-        if self
-            .queue
-            .get(key)
-            .is_some_and(|queue| queue.items.is_empty())
-        {
-            self.queue.remove(key);
-        }
-    }
+pub(super) async fn lock_queue(tx: &mut Tx, key: &str) -> Result<()> {
+    tx.lock(&format!("kotoyose-queue:{key}")).await
 }
 
 impl SessionRepository {
     /// 会話のキュー (id の昇順) と保留の状態。
     pub async fn queue_snapshot(&self, key: &str) -> Result<QueueSnapshot> {
-        if let Some(pool) = self.pool.postgres() {
-            let mut tx = pool.begin().await?;
-            // 保留を先に読む。逆だと、間で消されたときに「文はあるのに保留は無い」と見える。
-            let hold: Option<(String, DateTime<Utc>)> = sqlx::query_as(
-                "SELECT held_reason,held_at FROM kotoyose.session_queue_state
+        let mut tx = self.pool.begin_read().await?;
+        // 保留を先に読む。逆だと、間で消されたときに「文はあるのに保留は無い」と見える。
+        let hold: Option<(String, DateTime<Utc>)> = sql(
+            "SELECT held_reason,held_at FROM kotoyose.session_queue_state
                  WHERE conversation_key=$1",
-            )
-            .bind(key)
-            .fetch_optional(&mut *tx)
-            .await?;
-            let items: Vec<QueuedRow> = sqlx::query_as(&format!(
-                "SELECT {COLUMNS} FROM kotoyose.session_queued_messages
+        )
+        .bind(key)
+        .optional(&mut tx)
+        .await?;
+        let items: Vec<QueuedRow> = sql(format!(
+            "SELECT {COLUMNS} FROM kotoyose.session_queued_messages
                  WHERE conversation_key=$1 ORDER BY id"
-            ))
-            .bind(key)
-            .fetch_all(&mut *tx)
-            .await?;
-            tx.commit().await?;
-            return Ok(QueueSnapshot {
-                items: items.into_iter().map(Into::into).collect(),
-                hold: hold.map(|(reason, held_at)| QueueHold { reason, held_at }),
-            });
-        }
-        let memory = self.memory.lock().map_err(|_| StorageError::Lock)?;
-        Ok(memory
-            .queue
-            .get(key)
-            .map(|queue| QueueSnapshot {
-                items: queue.items.clone(),
-                hold: queue.hold.clone(),
-            })
-            .unwrap_or_default())
+        ))
+        .bind(key)
+        .all(&mut tx)
+        .await?;
+        tx.commit().await?;
+        Ok(QueueSnapshot {
+            items: items.into_iter().map(Into::into).collect(),
+            hold: hold.map(|(reason, held_at)| QueueHold { reason, held_at }),
+        })
     }
 
     /// 溜まっている件数 (本文は読まない)。`flush` が空の会話で予約もトランザクションも張らないための確認。
     pub async fn queued_count(&self, key: &str) -> Result<usize> {
-        if let Some(pool) = self.pool.postgres() {
-            let count: i64 = sqlx::query_scalar(
-                "SELECT COUNT(*) FROM kotoyose.session_queued_messages WHERE conversation_key=$1",
-            )
-            .bind(key)
-            .fetch_one(pool)
-            .await?;
-            return Ok(usize::try_from(count).unwrap_or(usize::MAX));
-        }
-        let memory = self.memory.lock().map_err(|_| StorageError::Lock)?;
-        Ok(memory.queue.get(key).map_or(0, |queue| queue.items.len()))
+        let count: i64 = scalar(
+            "SELECT COUNT(*) FROM kotoyose.session_queued_messages WHERE conversation_key=$1",
+        )
+        .bind(key)
+        .one(self.pool.db())
+        .await?;
+        Ok(usize::try_from(count).unwrap_or(usize::MAX))
     }
 
     /// 1 件。
     pub async fn get_queued_message(&self, key: &str, id: i64) -> Result<Option<QueuedMessage>> {
-        if let Some(pool) = self.pool.postgres() {
-            let row: Option<QueuedRow> = sqlx::query_as(&format!(
-                "SELECT {COLUMNS} FROM kotoyose.session_queued_messages
+        let row: Option<QueuedRow> = sql(format!(
+            "SELECT {COLUMNS} FROM kotoyose.session_queued_messages
                  WHERE conversation_key=$1 AND id=$2"
-            ))
-            .bind(key)
-            .bind(id)
-            .fetch_optional(pool)
-            .await?;
-            return Ok(row.map(Into::into));
-        }
-        let memory = self.memory.lock().map_err(|_| StorageError::Lock)?;
-        Ok(memory
-            .queue
-            .get(key)
-            .and_then(|queue| queue.items.iter().find(|item| item.id == id))
-            .cloned())
+        ))
+        .bind(key)
+        .bind(id)
+        .optional(self.pool.db())
+        .await?;
+        Ok(row.map(Into::into))
     }
 
     /// 末尾に積む。件数・合計サイズの上限を超えるときと、会話が無い (削除された) ときは積まない。
@@ -310,121 +268,71 @@ impl SessionRepository {
         let (content, settings) = (&*content, &*settings);
         let size = size_of_item(content, settings)?;
         let images = image_count(content);
-        if let Some(pool) = self.pool.postgres() {
-            let mut tx = pool.begin().await?;
-            lock_queue(&mut tx, key).await?;
-            // 会話の削除は同じ錠の中で interactions とキューを消す。錠を取った後に確かめるので、削除の後に行は残らない。
-            let exists: bool = sqlx::query_scalar(
-                "SELECT EXISTS (SELECT 1 FROM kotoyose.interactions
+
+        let mut tx = self.pool.begin().await?;
+        lock_queue(&mut tx, key).await?;
+        // 会話の削除は同じ錠の中で interactions とキューを消す。錠を取った後に確かめるので、削除の後に行は残らない。
+        let exists: bool = scalar(
+            "SELECT EXISTS (SELECT 1 FROM kotoyose.interactions
                                 WHERE conversation_key=$1 AND deleted_at IS NULL)",
-            )
-            .bind(key)
-            .fetch_one(&mut *tx)
-            .await?;
-            if !exists {
-                return Ok(EnqueueOutcome::ConversationGone);
-            }
-            let (count, total, queued_images): (i64, i64, i64) = sqlx::query_as(
-                "SELECT COUNT(*), COALESCE(SUM(size_bytes), 0)::bigint,
-                        COALESCE(SUM((SELECT COUNT(*) FROM jsonb_array_elements(
-                            CASE WHEN jsonb_typeof(content) = 'array' THEN content ELSE '[]'::jsonb END) part
-                            WHERE part->>'type' = 'image_url')), 0)::bigint
-                 FROM kotoyose.session_queued_messages WHERE conversation_key=$1",
-            )
-            .bind(key)
-            .fetch_one(&mut *tx)
-            .await?;
-            if usize::try_from(count).unwrap_or(usize::MAX) >= limits.max_items {
-                return Ok(EnqueueOutcome::TooMany);
-            }
-            if total.saturating_add(size) > limits.max_bytes {
-                return Ok(EnqueueOutcome::TooLarge);
-            }
-            if usize::try_from(queued_images)
-                .unwrap_or(usize::MAX)
-                .saturating_add(images)
-                > limits.max_images
-            {
-                return Ok(EnqueueOutcome::TooManyImages);
-            }
-            let row: QueuedRow = sqlx::query_as(&format!(
-                "INSERT INTO kotoyose.session_queued_messages
-                     (conversation_key,content,settings,size_bytes)
-                 VALUES ($1,$2,$3,$4) RETURNING {COLUMNS}"
-            ))
-            .bind(key)
-            .bind(Json(content))
-            .bind(Json(settings))
-            .bind(size)
-            .fetch_one(&mut *tx)
-            .await?;
-            if let Some(reason) = hold {
-                sqlx::query(
-                    "INSERT INTO kotoyose.session_queue_state(conversation_key,held_reason)
-                     VALUES ($1,$2) ON CONFLICT (conversation_key) DO NOTHING",
-                )
-                .bind(key)
-                .bind(reason)
-                .execute(&mut *tx)
-                .await?;
-            }
-            // 錠の順はキュー、ファイル (会話の削除と同じ)。
-            if !files.is_empty()
-                && !super::files::link_files_in(&mut tx, key, files, Utc::now()).await?
-            {
-                return Ok(EnqueueOutcome::FileGone);
-            }
-            tx.commit().await?;
-            return Ok(EnqueueOutcome::Added(row.into()));
-        }
-        let mut memory = self.memory.lock().map_err(|_| StorageError::Lock)?;
-        if !memory.has_live_interaction(key) {
+        )
+        .bind(key)
+        .one(&mut tx)
+        .await?;
+        if !exists {
             return Ok(EnqueueOutcome::ConversationGone);
         }
-        let (count, total, queued_images) = memory.queue.get(key).map_or((0, 0, 0), |queue| {
-            (
-                queue.items.len(),
-                queue.items.iter().map(|item| item.size_bytes).sum::<i64>(),
-                queue
-                    .items
-                    .iter()
-                    .map(|item| image_count(&item.content))
-                    .sum::<usize>(),
-            )
-        });
-        if count >= limits.max_items {
+        let (count, total, queued_images): (i64, i64, i64) = sql(format!(
+            "SELECT COUNT(*), COALESCE(SUM(size_bytes), 0)::bigint,
+                    COALESCE(SUM({}), 0)::bigint
+             FROM kotoyose.session_queued_messages WHERE conversation_key=$1",
+            images_in_content(self.pool.dialect())
+        ))
+        .bind(key)
+        .one(&mut tx)
+        .await?;
+        if usize::try_from(count).unwrap_or(usize::MAX) >= limits.max_items {
             return Ok(EnqueueOutcome::TooMany);
         }
         if total.saturating_add(size) > limits.max_bytes {
             return Ok(EnqueueOutcome::TooLarge);
         }
-        if queued_images.saturating_add(images) > limits.max_images {
+        if usize::try_from(queued_images)
+            .unwrap_or(usize::MAX)
+            .saturating_add(images)
+            > limits.max_images
+        {
             return Ok(EnqueueOutcome::TooManyImages);
         }
-        if !memory.link_files(key, files, Utc::now()) {
+        let row: QueuedRow = sql(format!(
+            "INSERT INTO kotoyose.session_queued_messages
+                     (conversation_key,content,settings,size_bytes)
+                 VALUES ($1,$2,$3,$4) RETURNING {COLUMNS}"
+        ))
+        .bind(key)
+        .bind(content)
+        .bind(settings)
+        .bind(size)
+        .one(&mut tx)
+        .await?;
+        if let Some(reason) = hold {
+            sql(
+                "INSERT INTO kotoyose.session_queue_state(conversation_key,held_reason)
+                     VALUES ($1,$2) ON CONFLICT (conversation_key) DO NOTHING",
+            )
+            .bind(key)
+            .bind(reason)
+            .execute(&mut tx)
+            .await?;
+        }
+        // 錠の順はキュー、ファイル (会話の削除と同じ)。
+        if !files.is_empty()
+            && !super::files::link_files_in(&mut tx, key, files, Utc::now()).await?
+        {
             return Ok(EnqueueOutcome::FileGone);
         }
-        memory.next_queue_id += 1;
-        let item = QueuedMessage {
-            id: memory.next_queue_id,
-            conversation_key: key.to_owned(),
-            content: content.clone(),
-            settings: settings.clone(),
-            size_bytes: size,
-            created_at: Utc::now(),
-            edited_at: None,
-        };
-        let queue = memory.queue_mut(key);
-        queue.items.push(item.clone());
-        if let Some(reason) = hold
-            && queue.hold.is_none()
-        {
-            queue.hold = Some(QueueHold {
-                reason: reason.to_owned(),
-                held_at: Utc::now(),
-            });
-        }
-        Ok(EnqueueOutcome::Added(item))
+        tx.commit().await?;
+        Ok(EnqueueOutcome::Added(row.into()))
     }
 
     /// 本文を差し替える。`settings` が Some なら設定も差し替える。合計が `max_bytes` を超えるなら変えない。
@@ -441,187 +349,123 @@ impl SessionRepository {
         let content = &*content;
         let settings = settings.map(scrub_nul_json);
         let settings = settings.as_deref();
-        if let Some(pool) = self.pool.postgres() {
-            let mut tx = pool.begin().await?;
-            lock_queue(&mut tx, key).await?;
-            let current: Option<Json<Value>> = sqlx::query_scalar(
-                "SELECT settings FROM kotoyose.session_queued_messages
+
+        let mut tx = self.pool.begin().await?;
+        lock_queue(&mut tx, key).await?;
+        let current: Option<Json<Value>> = scalar(
+            "SELECT settings FROM kotoyose.session_queued_messages
                  WHERE conversation_key=$1 AND id=$2",
-            )
-            .bind(key)
-            .bind(id)
-            .fetch_optional(&mut *tx)
-            .await?;
-            let Some(current) = current else {
-                return Ok(UpdateOutcome::NotFound);
-            };
-            let size = size_of_item(content, settings.unwrap_or(&current.0))?;
-            let others: i64 = sqlx::query_scalar(
-                "SELECT COALESCE(SUM(size_bytes), 0)::bigint
+        )
+        .bind(key)
+        .bind(id)
+        .optional(&mut tx)
+        .await?;
+        let Some(current) = current else {
+            return Ok(UpdateOutcome::NotFound);
+        };
+        let size = size_of_item(content, settings.unwrap_or(&current.0))?;
+        let others: i64 = scalar(
+            "SELECT COALESCE(SUM(size_bytes), 0)::bigint
                  FROM kotoyose.session_queued_messages WHERE conversation_key=$1 AND id<>$2",
-            )
-            .bind(key)
-            .bind(id)
-            .fetch_one(&mut *tx)
-            .await?;
-            if others.saturating_add(size) > max_bytes {
-                return Ok(UpdateOutcome::TooLarge);
-            }
-            let row: QueuedRow = sqlx::query_as(&format!(
-                "UPDATE kotoyose.session_queued_messages
-                 SET content=$3, size_bytes=$4, settings=COALESCE($5, settings), edited_at=now()
-                 WHERE conversation_key=$1 AND id=$2 RETURNING {COLUMNS}"
-            ))
-            .bind(key)
-            .bind(id)
-            .bind(Json(content))
-            .bind(size)
-            .bind(settings.map(Json))
-            .fetch_one(&mut *tx)
-            .await?;
-            tx.commit().await?;
-            return Ok(UpdateOutcome::Updated(row.into()));
-        }
-        let mut memory = self.memory.lock().map_err(|_| StorageError::Lock)?;
-        let Some(queue) = memory.queue.get_mut(key) else {
-            return Ok(UpdateOutcome::NotFound);
-        };
-        let Some(existing) = queue.items.iter().find(|item| item.id == id) else {
-            return Ok(UpdateOutcome::NotFound);
-        };
-        let size = size_of_item(content, settings.unwrap_or(&existing.settings))?;
-        let others: i64 = queue
-            .items
-            .iter()
-            .filter(|item| item.id != id)
-            .map(|item| item.size_bytes)
-            .sum();
+        )
+        .bind(key)
+        .bind(id)
+        .one(&mut tx)
+        .await?;
         if others.saturating_add(size) > max_bytes {
             return Ok(UpdateOutcome::TooLarge);
         }
-        let item = queue
-            .items
-            .iter_mut()
-            .find(|item| item.id == id)
-            .expect("checked above");
-        item.content = content.clone();
-        item.size_bytes = size;
-        if let Some(settings) = settings {
-            item.settings = settings.clone();
-        }
-        item.edited_at = Some(Utc::now());
-        Ok(UpdateOutcome::Updated(item.clone()))
+        let row: QueuedRow = sql(format!(
+            "UPDATE kotoyose.session_queued_messages
+                 SET content=$3, size_bytes=$4, settings=COALESCE($5, settings), edited_at=now()
+                 WHERE conversation_key=$1 AND id=$2 RETURNING {COLUMNS}"
+        ))
+        .bind(key)
+        .bind(id)
+        .bind(content)
+        .bind(size)
+        .bind(settings)
+        .one(&mut tx)
+        .await?;
+        tx.commit().await?;
+        Ok(UpdateOutcome::Updated(row.into()))
     }
 
     /// 1 件を消す。最後の 1 件なら保留の印も消す。消したら true。
     pub async fn delete_queued_message(&self, key: &str, id: i64) -> Result<bool> {
-        if let Some(pool) = self.pool.postgres() {
-            let mut tx = pool.begin().await?;
-            lock_queue(&mut tx, key).await?;
-            let deleted = sqlx::query(
-                "DELETE FROM kotoyose.session_queued_messages WHERE conversation_key=$1 AND id=$2",
-            )
-            .bind(key)
-            .bind(id)
-            .execute(&mut *tx)
-            .await?
-            .rows_affected()
+        let mut tx = self.pool.begin().await?;
+        lock_queue(&mut tx, key).await?;
+        let deleted =
+            sql("DELETE FROM kotoyose.session_queued_messages WHERE conversation_key=$1 AND id=$2")
+                .bind(key)
+                .bind(id)
+                .execute(&mut tx)
+                .await?
                 > 0;
-            sqlx::query(
-                "DELETE FROM kotoyose.session_queue_state WHERE conversation_key=$1
+        sql(
+            "DELETE FROM kotoyose.session_queue_state WHERE conversation_key=$1
                  AND NOT EXISTS (SELECT 1 FROM kotoyose.session_queued_messages
                                  WHERE conversation_key=$1)",
-            )
-            .bind(key)
-            .execute(&mut *tx)
-            .await?;
-            tx.commit().await?;
-            return Ok(deleted);
-        }
-        let mut memory = self.memory.lock().map_err(|_| StorageError::Lock)?;
-        let Some(queue) = memory.queue.get_mut(key) else {
-            return Ok(false);
-        };
-        let before = queue.items.len();
-        queue.items.retain(|item| item.id != id);
-        let deleted = queue.items.len() != before;
-        memory.prune_queue(key);
+        )
+        .bind(key)
+        .execute(&mut tx)
+        .await?;
+        tx.commit().await?;
         Ok(deleted)
     }
 
     /// 全件と保留の印を消す。消した件数を返す。
     pub async fn clear_queued_messages(&self, key: &str) -> Result<u64> {
-        if let Some(pool) = self.pool.postgres() {
-            let mut tx = pool.begin().await?;
-            lock_queue(&mut tx, key).await?;
-            let deleted = sqlx::query(
-                "DELETE FROM kotoyose.session_queued_messages WHERE conversation_key=$1",
-            )
+        let mut tx = self.pool.begin().await?;
+        lock_queue(&mut tx, key).await?;
+        let deleted = sql("DELETE FROM kotoyose.session_queued_messages WHERE conversation_key=$1")
             .bind(key)
-            .execute(&mut *tx)
-            .await?
-            .rows_affected();
-            sqlx::query("DELETE FROM kotoyose.session_queue_state WHERE conversation_key=$1")
-                .bind(key)
-                .execute(&mut *tx)
-                .await?;
-            tx.commit().await?;
-            return Ok(deleted);
-        }
-        let mut memory = self.memory.lock().map_err(|_| StorageError::Lock)?;
-        Ok(memory
-            .queue
-            .remove(key)
-            .map_or(0, |queue| queue.items.len() as u64))
+            .execute(&mut tx)
+            .await?;
+        sql("DELETE FROM kotoyose.session_queue_state WHERE conversation_key=$1")
+            .bind(key)
+            .execute(&mut tx)
+            .await?;
+        tx.commit().await?;
+        Ok(deleted)
     }
 
     /// 全件を取り出して消す (1 トランザクション。二重に送らない)。保留の印も消す。
     /// `respect_hold` で保留中なら何もしない。
     pub async fn take_queued_messages(&self, key: &str, respect_hold: bool) -> Result<TakeOutcome> {
-        if let Some(pool) = self.pool.postgres() {
-            let mut tx = pool.begin().await?;
-            lock_queue(&mut tx, key).await?;
-            if respect_hold {
-                let held: bool = sqlx::query_scalar(
-                    "SELECT EXISTS (SELECT 1 FROM kotoyose.session_queue_state
+        let mut tx = self.pool.begin().await?;
+        lock_queue(&mut tx, key).await?;
+        if respect_hold {
+            let held: bool = scalar(
+                "SELECT EXISTS (SELECT 1 FROM kotoyose.session_queue_state
                                     WHERE conversation_key=$1)",
-                )
-                .bind(key)
-                .fetch_one(&mut *tx)
-                .await?;
-                if held {
-                    return Ok(TakeOutcome::Held);
-                }
-            }
-            let mut rows: Vec<QueuedRow> = sqlx::query_as(&format!(
-                "DELETE FROM kotoyose.session_queued_messages
-                 WHERE conversation_key=$1 RETURNING {COLUMNS}"
-            ))
+            )
             .bind(key)
-            .fetch_all(&mut *tx)
+            .one(&mut tx)
             .await?;
-            sqlx::query("DELETE FROM kotoyose.session_queue_state WHERE conversation_key=$1")
-                .bind(key)
-                .execute(&mut *tx)
-                .await?;
-            tx.commit().await?;
-            if rows.is_empty() {
-                return Ok(TakeOutcome::Empty);
+            if held {
+                return Ok(TakeOutcome::Held);
             }
-            rows.sort_by_key(|row| row.id);
-            return Ok(TakeOutcome::Taken(
-                rows.into_iter().map(Into::into).collect(),
-            ));
         }
-        let mut memory = self.memory.lock().map_err(|_| StorageError::Lock)?;
-        let Some(queue) = memory.queue.get(key) else {
+        let mut rows: Vec<QueuedRow> = sql(format!(
+            "DELETE FROM kotoyose.session_queued_messages
+                 WHERE conversation_key=$1 RETURNING {COLUMNS}"
+        ))
+        .bind(key)
+        .all(&mut tx)
+        .await?;
+        sql("DELETE FROM kotoyose.session_queue_state WHERE conversation_key=$1")
+            .bind(key)
+            .execute(&mut tx)
+            .await?;
+        tx.commit().await?;
+        if rows.is_empty() {
             return Ok(TakeOutcome::Empty);
-        };
-        if respect_hold && queue.hold.is_some() {
-            return Ok(TakeOutcome::Held);
         }
-        let queue = memory.queue.remove(key).expect("checked above");
-        Ok(TakeOutcome::Taken(queue.items))
+        rows.sort_by_key(|row| row.id);
+        Ok(TakeOutcome::Taken(
+            rows.into_iter().map(Into::into).collect(),
+        ))
     }
 
     /// 送れなかった分を元の id のまま戻す。`hold` があれば保留にする。
@@ -639,67 +483,44 @@ impl SessionRepository {
         if items.is_empty() {
             return Ok(true);
         }
-        if let Some(pool) = self.pool.postgres() {
-            let mut tx = pool.begin().await?;
-            lock_queue(&mut tx, key).await?;
-            let exists: bool = sqlx::query_scalar(
-                "SELECT EXISTS (SELECT 1 FROM kotoyose.interactions
+
+        let mut tx = self.pool.begin().await?;
+        lock_queue(&mut tx, key).await?;
+        let exists: bool = scalar(
+            "SELECT EXISTS (SELECT 1 FROM kotoyose.interactions
                                 WHERE conversation_key=$1 AND deleted_at IS NULL)",
-            )
-            .bind(key)
-            .fetch_one(&mut *tx)
-            .await?;
-            if !exists {
-                return Ok(false);
-            }
-            for item in items {
-                sqlx::query(
-                    "INSERT INTO kotoyose.session_queued_messages
-                         (conversation_key,id,content,settings,size_bytes,created_at,edited_at)
-                     VALUES ($1,$2,$3,$4,$5,$6,$7) ON CONFLICT DO NOTHING",
-                )
-                .bind(key)
-                .bind(item.id)
-                .bind(Json(&item.content))
-                .bind(Json(&item.settings))
-                .bind(item.size_bytes)
-                .bind(item.created_at)
-                .bind(item.edited_at)
-                .execute(&mut *tx)
-                .await?;
-            }
-            if let Some(reason) = hold {
-                sqlx::query(
-                    "INSERT INTO kotoyose.session_queue_state(conversation_key,held_reason)
-                     VALUES ($1,$2) ON CONFLICT (conversation_key) DO NOTHING",
-                )
-                .bind(key)
-                .bind(reason)
-                .execute(&mut *tx)
-                .await?;
-            }
-            tx.commit().await?;
-            return Ok(true);
-        }
-        let mut memory = self.memory.lock().map_err(|_| StorageError::Lock)?;
-        if !memory.has_live_interaction(key) {
+        )
+        .bind(key)
+        .one(&mut tx)
+        .await?;
+        if !exists {
             return Ok(false);
         }
-        let queue = memory.queue_mut(key);
         for item in items {
-            if !queue.items.iter().any(|existing| existing.id == item.id) {
-                queue.items.push(item.clone());
-            }
+            sql("INSERT INTO kotoyose.session_queued_messages
+                         (conversation_key,id,content,settings,size_bytes,created_at,edited_at)
+                     VALUES ($1,$2,$3,$4,$5,$6,$7) ON CONFLICT DO NOTHING")
+            .bind(key)
+            .bind(item.id)
+            .bind(&item.content)
+            .bind(&item.settings)
+            .bind(item.size_bytes)
+            .bind(item.created_at)
+            .bind(item.edited_at)
+            .execute(&mut tx)
+            .await?;
         }
-        queue.items.sort_by_key(|item| item.id);
-        if let Some(reason) = hold
-            && queue.hold.is_none()
-        {
-            queue.hold = Some(QueueHold {
-                reason: reason.to_owned(),
-                held_at: Utc::now(),
-            });
+        if let Some(reason) = hold {
+            sql(
+                "INSERT INTO kotoyose.session_queue_state(conversation_key,held_reason)
+                     VALUES ($1,$2) ON CONFLICT (conversation_key) DO NOTHING",
+            )
+            .bind(key)
+            .bind(reason)
+            .execute(&mut tx)
+            .await?;
         }
+        tx.commit().await?;
         Ok(true)
     }
 
@@ -707,103 +528,57 @@ impl SessionRepository {
     pub async fn hold_queue(&self, key: &str, reason: &str) -> Result<bool> {
         reject_nul(key)?;
         check_reason(reason)?;
-        if let Some(pool) = self.pool.postgres() {
-            let mut tx = pool.begin().await?;
-            lock_queue(&mut tx, key).await?;
-            let held = sqlx::query(
-                "INSERT INTO kotoyose.session_queue_state(conversation_key,held_reason)
+
+        let mut tx = self.pool.begin().await?;
+        lock_queue(&mut tx, key).await?;
+        let held = sql(
+            "INSERT INTO kotoyose.session_queue_state(conversation_key,held_reason)
                  SELECT $1::text,$2::text
                  WHERE EXISTS (SELECT 1 FROM kotoyose.session_queued_messages
                                WHERE conversation_key=$1)
                  ON CONFLICT (conversation_key) DO NOTHING",
-            )
-            .bind(key)
-            .bind(reason)
-            .execute(&mut *tx)
-            .await?
-            .rows_affected()
-                > 0;
-            tx.commit().await?;
-            return Ok(held);
-        }
-        let mut memory = self.memory.lock().map_err(|_| StorageError::Lock)?;
-        let Some(queue) = memory.queue.get_mut(key) else {
-            return Ok(false);
-        };
-        if queue.items.is_empty() || queue.hold.is_some() {
-            return Ok(false);
-        }
-        queue.hold = Some(QueueHold {
-            reason: reason.to_owned(),
-            held_at: Utc::now(),
-        });
-        Ok(true)
+        )
+        .bind(key)
+        .bind(reason)
+        .execute(&mut tx)
+        .await?
+            > 0;
+        tx.commit().await?;
+        Ok(held)
     }
 
     /// `reason` で保留になっているときだけ解く。解いたら true。ほかの理由の保留は変えない。
     pub async fn release_queue_hold(&self, key: &str, reason: &str) -> Result<bool> {
         reject_nul(key)?;
         check_reason(reason)?;
-        if let Some(pool) = self.pool.postgres() {
-            let mut tx = pool.begin().await?;
-            lock_queue(&mut tx, key).await?;
-            let released = sqlx::query(
-                "DELETE FROM kotoyose.session_queue_state
-                 WHERE conversation_key=$1 AND held_reason=$2",
-            )
-            .bind(key)
-            .bind(reason)
-            .execute(&mut *tx)
-            .await?
-            .rows_affected()
-                > 0;
-            tx.commit().await?;
-            return Ok(released);
-        }
-        let mut memory = self.memory.lock().map_err(|_| StorageError::Lock)?;
-        let Some(queue) = memory.queue.get_mut(key) else {
-            return Ok(false);
-        };
-        if queue
-            .hold
-            .as_ref()
-            .is_some_and(|hold| hold.reason == reason)
-        {
-            queue.hold = None;
-            return Ok(true);
-        }
-        Ok(false)
+
+        let mut tx = self.pool.begin().await?;
+        lock_queue(&mut tx, key).await?;
+        let released = sql("DELETE FROM kotoyose.session_queue_state
+                 WHERE conversation_key=$1 AND held_reason=$2")
+        .bind(key)
+        .bind(reason)
+        .execute(&mut tx)
+        .await?
+            > 0;
+        tx.commit().await?;
+        Ok(released)
     }
 
     /// キューが残っていて保留でない全会話を保留にする (すでに保留なら理由を変えない)。保留にした会話の数を返す。
     /// 起動時に使う。
     pub async fn hold_all_queues(&self, reason: &str) -> Result<u64> {
         check_reason(reason)?;
-        if let Some(pool) = self.pool.postgres() {
-            let held = sqlx::query(
-                "INSERT INTO kotoyose.session_queue_state(conversation_key,held_reason)
+
+        let held = sql(
+            "INSERT INTO kotoyose.session_queue_state(conversation_key,held_reason)
                  SELECT DISTINCT conversation_key,$1::text
-                 FROM kotoyose.session_queued_messages
+                 FROM kotoyose.session_queued_messages WHERE true
                  ON CONFLICT (conversation_key) DO NOTHING",
-            )
-            .bind(reason)
-            .execute(pool)
-            .await?;
-            return Ok(held.rows_affected());
-        }
-        let mut memory = self.memory.lock().map_err(|_| StorageError::Lock)?;
-        let mut held = 0;
-        for queue in memory
-            .queue
-            .values_mut()
-            .filter(|q| !q.items.is_empty() && q.hold.is_none())
-        {
-            queue.hold = Some(QueueHold {
-                reason: reason.to_owned(),
-                held_at: Utc::now(),
-            });
-            held += 1;
-        }
+        )
+        .bind(reason)
+        .execute(self.pool.db())
+        .await?;
         Ok(held)
     }
 }

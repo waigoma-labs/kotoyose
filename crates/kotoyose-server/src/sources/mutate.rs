@@ -225,7 +225,7 @@ mod tests {
             return;
         };
         let pool = sqlx::PgPool::connect(&url).await.unwrap();
-        let store = SecretStore::new_postgres(pool, [7; 32]);
+        let store = SecretStore::new_database(pool, [7; 32]);
         store.ensure_schema().await.unwrap();
         let name = format!("source-pat-{}", uuid::Uuid::new_v4());
         store.set_async(&name, "pat-123", None).await.unwrap();

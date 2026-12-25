@@ -1,5 +1,6 @@
 //! 管理画面の集計。会話本文を読み出さず、受信時刻を UTC の時間帯に分ける。
-use super::{InteractionRecord, Result, SessionRepository, StorageError};
+use super::{Result, SessionRepository, StorageError};
+use crate::sql::sql;
 use chrono::{DateTime, Duration, Timelike, Utc};
 use serde::{Deserialize, Serialize};
 
@@ -34,38 +35,11 @@ const TOTALS: &str = "
     coalesce(sum(duration_ms), 0) AS duration_sum_ms,
     count(duration_ms) AS duration_count";
 
-impl StatsSummary {
-    fn add(&mut self, row: &InteractionRecord) {
-        self.interactions += 1;
-        self.completed += usize::from(row.status == "completed");
-        self.failed += usize::from(row.status == "failed");
-        self.tokens_in += i64::from(row.tokens_in.unwrap_or(0));
-        self.tokens_out += i64::from(row.tokens_out.unwrap_or(0));
-        if let Some(duration) = row.duration_ms {
-            self.duration_sum_ms += i64::from(duration);
-            self.duration_count += 1;
-        }
-    }
-}
-
 impl SessionRepository {
     /// 論理削除した行を除く、全キーの管理用集計。
     pub async fn compute_stats(&self) -> Result<StatsSummary> {
-        if let Some(pool) = self.pool.postgres() {
-            let query =
-                format!("SELECT {TOTALS} FROM kotoyose.interactions WHERE deleted_at IS NULL");
-            return Ok(sqlx::query_as(&query).fetch_one(pool).await?);
-        }
-        let memory = self.memory.lock().map_err(|_| StorageError::Lock)?;
-        let mut total = StatsSummary::default();
-        for row in memory
-            .interactions
-            .iter()
-            .filter(|row| row.deleted_at.is_none())
-        {
-            total.add(row);
-        }
-        Ok(total)
+        let query = format!("SELECT {TOTALS} FROM kotoyose.interactions WHERE deleted_at IS NULL");
+        return sql(&query).one(self.pool.db()).await;
     }
 
     /// 現在の時間帯まで、空の時間帯も含めて古い順に返す。
@@ -99,28 +73,24 @@ impl SessionRepository {
             })
             .collect();
         let index = |at: DateTime<Utc>| (at - start).num_hours() as usize;
-        if let Some(pool) = self.pool.postgres() {
-            let query = format!("SELECT date_trunc('hour', received_at AT TIME ZONE 'UTC') AT TIME ZONE 'UTC' AS hour,
+
+        let query = format!(
+            "SELECT {} AS hour,
                 {TOTALS}
                 FROM kotoyose.interactions
                 WHERE deleted_at IS NULL AND received_at >= $1 AND received_at < $2
-                GROUP BY 1");
-            let rows: Vec<HourlyBucket> = sqlx::query_as(&query)
-                .bind(start)
-                .bind(end)
-                .fetch_all(pool)
-                .await?;
-            for row in rows {
-                buckets[index(row.hour)].stats = row.stats;
-            }
-        } else {
-            let memory = self.memory.lock().map_err(|_| StorageError::Lock)?;
-            for row in &memory.interactions {
-                if row.deleted_at.is_none() && (start..end).contains(&row.received_at) {
-                    buckets[index(row.received_at)].stats.add(row);
-                }
-            }
+                GROUP BY 1",
+            self.pool.dialect().hour_of("received_at")
+        );
+        let rows: Vec<HourlyBucket> = sql(&query)
+            .bind(start)
+            .bind(end)
+            .all(self.pool.db())
+            .await?;
+        for row in rows {
+            buckets[index(row.hour)].stats = row.stats;
         }
+
         Ok(buckets)
     }
 }
@@ -128,6 +98,7 @@ impl SessionRepository {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::InteractionRecord;
 
     async fn check_hour_boundaries(repo: SessionRepository) {
         let hour = DateTime::from_timestamp(1_000_000_800, 0).unwrap();

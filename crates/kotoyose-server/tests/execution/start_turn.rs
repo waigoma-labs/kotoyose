@@ -883,6 +883,8 @@ async fn send(state: &Arc<AppState>, key: &str) {
         .wait_end()
         .await;
     eventually(|| async { state.turns.reserve("admin", key).is_ok() }).await;
+    // 終わった turn の後始末 (溜まった通知の確認) は、DB を読むので少し遅れて済む。次に積む通知を拾わせない。
+    tokio::time::sleep(Duration::from_millis(100)).await;
 }
 
 #[tokio::test]

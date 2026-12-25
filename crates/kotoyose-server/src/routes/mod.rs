@@ -22,6 +22,7 @@ pub(crate) mod admin_resume;
 pub(crate) mod admin_skill_limits;
 pub(crate) mod admin_sources;
 pub(crate) mod admin_sources_settings;
+pub(crate) mod admin_storage;
 pub(crate) mod admin_title_generation;
 pub(crate) mod admin_turn_limit;
 pub(crate) mod chat;

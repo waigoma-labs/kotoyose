@@ -1,6 +1,7 @@
 use super::{InteractionRecord, SessionRepository};
 use crate::error::Result;
-use crate::nul::{reject_nul, scrub_nul_owned};
+use crate::nul::{reject_nul, scrub_nul_serialized};
+use crate::sql::{scalar, sql};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use sqlx::types::Json;
@@ -133,25 +134,20 @@ impl From<&KeptTurn> for InteractionRecord {
     }
 }
 
+/// 記録の JSON の中の `created_at` と同じ書き方。
+fn created_at_text(at: DateTime<Utc>) -> Result<Option<String>> {
+    Ok(serde_json::to_value(at)?.as_str().map(str::to_owned))
+}
+
 impl SessionRepository {
     pub async fn handoff(&self, key: &str, owner: &str) -> Result<Option<HandoffRecord>> {
-        if let Some(pool) = self.pool.postgres() {
-            let record: Option<Json<HandoffRecord>> = sqlx::query_scalar(
-                "SELECT record FROM kotoyose.handoffs WHERE conversation_key=$1 AND owner=$2",
-            )
-            .bind(key)
-            .bind(owner)
-            .fetch_optional(pool)
-            .await?;
-            return Ok(record.map(|record| record.0));
-        }
-        Ok(self
-            .memory
-            .lock()
-            .unwrap()
-            .handoffs
-            .get(&(key.into(), owner.into()))
-            .cloned())
+        let record: Option<Json<HandoffRecord>> =
+            scalar("SELECT record FROM kotoyose.handoffs WHERE conversation_key=$1 AND owner=$2")
+                .bind(key)
+                .bind(owner)
+                .optional(self.pool.db())
+                .await?;
+        Ok(record.map(|record| record.0))
     }
 
     pub async fn insert_handoff(
@@ -162,25 +158,15 @@ impl SessionRepository {
     ) -> Result<bool> {
         reject_nul(key)?;
         reject_nul(owner)?;
-        let record = scrub_nul_owned(record)?;
-        if let Some(pool) = self.pool.postgres() {
-            let result = sqlx::query(
-                "INSERT INTO kotoyose.handoffs VALUES ($1,$2,$3) ON CONFLICT DO NOTHING",
-            )
+        let record = scrub_nul_serialized(&record)?;
+
+        let result = sql("INSERT INTO kotoyose.handoffs VALUES ($1,$2,$3) ON CONFLICT DO NOTHING")
             .bind(key)
             .bind(owner)
-            .bind(Json(&record))
-            .execute(pool)
+            .bind(record)
+            .execute(self.pool.db())
             .await?;
-            return Ok(result.rows_affected() == 1);
-        }
-        use std::collections::btree_map::Entry;
-        let mut memory = self.memory.lock().unwrap();
-        if let Entry::Vacant(entry) = memory.handoffs.entry((key.into(), owner.into())) {
-            entry.insert(record);
-            return Ok(true);
-        }
-        Ok(false)
+        Ok(result == 1)
     }
 }
 
@@ -194,21 +180,11 @@ impl SessionRepository {
     ) -> Result<bool> {
         reject_nul(key)?;
         reject_nul(owner)?;
-        let record = scrub_nul_owned(record)?;
-        if let Some(pool) = self.pool.postgres() {
-            let result = sqlx::query("UPDATE kotoyose.handoffs SET record=$4 WHERE conversation_key=$1 AND owner=$2 AND record->'created_at'=$3")
-                .bind(key).bind(owner).bind(Json(expected)).bind(Json(&record)).execute(pool).await?;
-            return Ok(result.rows_affected() == 1);
-        }
-        let mut memory = self.memory.lock().unwrap();
-        let Some(stored) = memory.handoffs.get_mut(&(key.into(), owner.into())) else {
-            return Ok(false);
-        };
-        if stored.created_at != expected {
-            return Ok(false);
-        }
-        *stored = record;
-        Ok(true)
+        let record = scrub_nul_serialized(&record)?;
+
+        let result = sql("UPDATE kotoyose.handoffs SET record=$4 WHERE conversation_key=$1 AND owner=$2 AND record->>'created_at'=$3")
+                .bind(key).bind(owner).bind(created_at_text(expected)?).bind(record).execute(self.pool.db()).await?;
+        Ok(result == 1)
     }
 
     pub async fn remove_handoff_generation(
@@ -217,19 +193,9 @@ impl SessionRepository {
         owner: &str,
         generation: DateTime<Utc>,
     ) -> Result<Option<HandoffRecord>> {
-        if let Some(pool) = self.pool.postgres() {
-            let record: Option<Json<HandoffRecord>> = sqlx::query_scalar(
-                "DELETE FROM kotoyose.handoffs WHERE conversation_key=$1 AND owner=$2 AND record->'created_at'=$3 RETURNING record",
-            ).bind(key).bind(owner).bind(Json(generation)).fetch_optional(pool).await?;
-            return Ok(record.map(|record| record.0));
-        }
-        use std::collections::btree_map::Entry;
-        let mut memory = self.memory.lock().unwrap();
-        if let Entry::Occupied(entry) = memory.handoffs.entry((key.into(), owner.into()))
-            && entry.get().created_at == generation
-        {
-            return Ok(Some(entry.remove()));
-        }
-        Ok(None)
+        let record: Option<Json<HandoffRecord>> = scalar(
+                "DELETE FROM kotoyose.handoffs WHERE conversation_key=$1 AND owner=$2 AND record->>'created_at'=$3 RETURNING record",
+            ).bind(key).bind(owner).bind(created_at_text(generation)?).optional(self.pool.db()).await?;
+        Ok(record.map(|record| record.0))
     }
 }

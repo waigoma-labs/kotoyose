@@ -363,7 +363,9 @@ aliases:
         let slots = Semaphore::new(CONCURRENT_WAKES);
         let permits = slots.try_acquire_many(CONCURRENT_WAKES as u32).unwrap();
         let mut recovery = std::pin::pin!(recover_with_slots(&state, &slots));
-        assert!(futures_util::poll!(&mut recovery).is_pending());
+        // 通知を積み終えて、枠の空きを待つところまで進める。
+        let waiting = std::time::Duration::from_millis(500);
+        assert!(tokio::time::timeout(waiting, &mut recovery).await.is_err());
 
         let turn = start_turn(state.clone(), start("host-e")).await.unwrap();
         turn.wait_end().await;

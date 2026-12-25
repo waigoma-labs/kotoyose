@@ -3,9 +3,10 @@
 //! 手動タイトル (`session_titles`) とは別の表に持つので、手動が常に勝ち、手動を消せば自動が見える。
 //! 書き込みは「会話が残っているときだけ」の条件付き挿入で、削除と競合しても行は復活しない。
 
-use super::{InteractionRecord, Memory, SessionRepository, meta, session_list};
+use super::{InteractionRecord, SessionRepository, meta};
 use crate::error::{Result, StorageError};
 use crate::nul::{reject_nul, scrub_nul_opt};
+use crate::sql::sql;
 use chrono::{DateTime, Utc};
 use serde::Serialize;
 
@@ -70,39 +71,6 @@ impl AutoTitleRow {
             updated_at: self.updated_at,
         })
     }
-}
-
-impl Memory {
-    /// 表示に使える (`done` の) 自動タイトル。
-    pub(super) fn done_auto_title(&self, key: &str) -> Option<String> {
-        self.auto_titles
-            .get(key)
-            .filter(|row| row.state == AutoTitleStatus::Done)
-            .and_then(|row| row.title.clone())
-    }
-
-    /// 削除されていない interaction が 1 件でもあるか。
-    pub(super) fn has_live_interaction(&self, key: &str) -> bool {
-        self.interactions
-            .iter()
-            .any(|row| row.conversation_key.as_deref() == Some(key) && row.deleted_at.is_none())
-    }
-}
-
-/// 状態を問わない対象 turn か (削除されていない・admin 所有・子でない・wake でない)。
-fn own_turn(row: &InteractionRecord, owner: &str) -> bool {
-    row.deleted_at.is_none()
-        && row.api_key_name.as_deref() == Some(owner)
-        && row.metadata["is_subagent"] != true
-        && row.metadata["agent_origin"] != "subagent"
-        && row.metadata[meta::TURN_ORIGIN].is_null()
-}
-
-/// 自動タイトルの対象 turn か (`own_turn` のうち、完了・応答が空でない)。
-fn eligible(row: &InteractionRecord, owner: &str) -> bool {
-    own_turn(row, owner)
-        && row.status == "completed"
-        && row.response.as_deref().is_some_and(session_list::non_blank)
 }
 
 fn normalize_title(title: &str) -> Result<String> {
@@ -189,10 +157,10 @@ impl SessionRepository {
         scrub_nul_opt(&mut row.error);
         scrub_nul_opt(&mut row.connection);
         scrub_nul_opt(&mut row.model);
-        if let Some(pool) = self.pool.postgres() {
-            // FOR SHARE で、会話の削除 (interactions の DELETE / UPDATE deleted_at) が
-            // この挿入の完了まで待つ。削除は続けて session_auto_titles の行も消す。
-            let inserted = sqlx::query(
+
+        // FOR SHARE で、会話の削除 (interactions の DELETE / UPDATE deleted_at) が
+        // この挿入の完了まで待つ。削除は続けて session_auto_titles の行も消す。
+        let inserted = sql(
                 "INSERT INTO kotoyose.session_auto_titles(conversation_key,title,state,error,connection,model)
                  SELECT $1::text,$2::text,$3::text,$4::text,$5::text,$6::text
                  WHERE EXISTS (SELECT 1 FROM kotoyose.interactions
@@ -205,37 +173,19 @@ impl SessionRepository {
             .bind(&row.error)
             .bind(&row.connection)
             .bind(&row.model)
-            .execute(pool)
+            .execute(self.pool.db())
             .await?;
-            return Ok(inserted.rows_affected() > 0);
-        }
-        let mut memory = self.memory.lock().map_err(|_| StorageError::Lock)?;
-        if !memory.has_live_interaction(key) || memory.auto_titles.contains_key(key) {
-            return Ok(false);
-        }
-        memory.auto_titles.insert(key.to_owned(), row);
-        Ok(true)
+        Ok(inserted > 0)
     }
 
     /// 自動タイトルの行 (`done` も `failed` も)。
     pub async fn get_auto_title(&self, key: &str) -> Result<Option<AutoTitle>> {
-        if let Some(pool) = self.pool.postgres() {
-            let row: Option<AutoTitleRow> = sqlx::query_as(
-                "SELECT title,state,error,connection,model,updated_at
-                 FROM kotoyose.session_auto_titles WHERE conversation_key=$1",
-            )
-            .bind(key)
-            .fetch_optional(pool)
-            .await?;
-            return Ok(row.and_then(AutoTitleRow::into_auto_title));
-        }
-        Ok(self
-            .memory
-            .lock()
-            .map_err(|_| StorageError::Lock)?
-            .auto_titles
-            .get(key)
-            .cloned())
+        let row: Option<AutoTitleRow> = sql("SELECT title,state,error,connection,model,updated_at
+                 FROM kotoyose.session_auto_titles WHERE conversation_key=$1")
+        .bind(key)
+        .optional(self.pool.db())
+        .await?;
+        Ok(row.and_then(AutoTitleRow::into_auto_title))
     }
 
     /// 自動タイトルの対象になる、その会話の最初の turn。
@@ -248,31 +198,21 @@ impl SessionRepository {
         key: &str,
         owner: &str,
     ) -> Result<Option<InteractionRecord>> {
-        if let Some(pool) = self.pool.postgres() {
-            let sql = format!(
-                "SELECT i.* FROM kotoyose.interactions i
+        let query = format!(
+            "SELECT i.* FROM kotoyose.interactions i
                  WHERE i.conversation_key=$1 AND i.deleted_at IS NULL AND i.api_key_name=$2
-                   AND COALESCE(i.metadata->>'is_subagent','false')<>'true'
-                   AND COALESCE(i.metadata->>'agent_origin','')<>'subagent'
+                   AND NOT i.is_subagent
                    AND i.metadata->>'{}' IS NULL
-                   AND i.status='completed' AND i.response ~ {}
+                   AND i.status='completed' AND {}
                  ORDER BY i.received_at ASC, i.id ASC LIMIT 1",
-                meta::TURN_ORIGIN,
-                session_list::NON_BLANK
-            );
-            return Ok(sqlx::query_as(&sql)
-                .bind(key)
-                .bind(owner)
-                .fetch_optional(pool)
-                .await?);
-        }
-        let memory = self.memory.lock().map_err(|_| StorageError::Lock)?;
-        Ok(memory
-            .interactions
-            .iter()
-            .filter(|row| row.conversation_key.as_deref() == Some(key) && eligible(row, owner))
-            .min_by_key(|row| (row.received_at, row.id))
-            .cloned())
+            meta::TURN_ORIGIN,
+            self.pool.dialect().non_blank("i.response")
+        );
+        return sql(&query)
+            .bind(key)
+            .bind(owner)
+            .optional(self.pool.db())
+            .await;
     }
 
     /// `before` より前にある、停止・失敗した対象 turn のうち最も古いもの。
@@ -283,36 +223,21 @@ impl SessionRepository {
         owner: &str,
         before: &InteractionRecord,
     ) -> Result<Option<InteractionRecord>> {
-        if let Some(pool) = self.pool.postgres() {
-            let sql = format!(
-                "SELECT i.* FROM kotoyose.interactions i
+        let query = format!(
+            "SELECT i.* FROM kotoyose.interactions i
                  WHERE i.conversation_key=$1 AND i.deleted_at IS NULL AND i.api_key_name=$2
-                   AND COALESCE(i.metadata->>'is_subagent','false')<>'true'
-                   AND COALESCE(i.metadata->>'agent_origin','')<>'subagent'
+                   AND NOT i.is_subagent
                    AND i.metadata->>'{}' IS NULL
                    AND i.status='failed' AND (i.received_at, i.id) < ($3, $4)
                  ORDER BY i.received_at ASC, i.id ASC LIMIT 1",
-                meta::TURN_ORIGIN
-            );
-            return Ok(sqlx::query_as(&sql)
-                .bind(key)
-                .bind(owner)
-                .bind(before.received_at)
-                .bind(before.id)
-                .fetch_optional(pool)
-                .await?);
-        }
-        let memory = self.memory.lock().map_err(|_| StorageError::Lock)?;
-        Ok(memory
-            .interactions
-            .iter()
-            .filter(|row| {
-                row.conversation_key.as_deref() == Some(key)
-                    && own_turn(row, owner)
-                    && row.status == "failed"
-                    && (row.received_at, row.id) < (before.received_at, before.id)
-            })
-            .min_by_key(|row| (row.received_at, row.id))
-            .cloned())
+            meta::TURN_ORIGIN
+        );
+        return sql(&query)
+            .bind(key)
+            .bind(owner)
+            .bind(before.received_at)
+            .bind(before.id)
+            .optional(self.pool.db())
+            .await;
     }
 }

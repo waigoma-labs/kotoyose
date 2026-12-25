@@ -798,35 +798,39 @@ async fn attached_turn_metrics_include_wait_for_first_output() {
 async fn admin_stats_weights_hourly_durations_by_turn_count() {
     let (state, _, app) = setup();
     let now = chrono::Utc::now();
-    for (hours_ago, duration) in [
-        (0, Some(100)),
-        (2, Some(200)),
-        (2, Some(600)),
-        (2, None),
-        (30, Some(700)),
-        (180, Some(1000)),
+    // 完了までの時間は受け付けた時刻からの差なので、`hours_ago` 時間になる。
+    for (hours_ago, completed) in [
+        (0, true),
+        (2, true),
+        (2, true),
+        (2, false),
+        (30, true),
+        (180, true),
     ] {
         let id = state
             .sessions
             .record_received(kotoyose_storage::InteractionRecord {
                 received_at: now - chrono::Duration::hours(hours_ago),
-                duration_ms: duration,
                 ..Default::default()
             })
             .await
             .unwrap();
-        if duration.is_some() {
+        if completed {
             state
                 .sessions
-                .record_failed(id, "fixture error")
+                .record_completed(id, "", None, None)
                 .await
                 .unwrap();
         }
     }
     let (status, stats) = send(&app, request("GET", "/admin/stats", Value::Null, None)).await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(stats["past_24h"]["avg_duration_ms"], 300);
-    assert_eq!(stats["past_7d"]["avg_duration_ms"], 400);
+    let hours = |range: &str| {
+        let average = stats[range]["avg_duration_ms"].as_f64().unwrap();
+        (average / 3_600_000.0 * 100.0).round() / 100.0
+    };
+    assert_eq!(hours("past_24h"), 1.33);
+    assert_eq!(hours("past_7d"), 8.5);
     assert_eq!(stats["past_24h"]["total_requests"], 4);
     assert_eq!(stats["past_7d"]["total_requests"], 5);
 }

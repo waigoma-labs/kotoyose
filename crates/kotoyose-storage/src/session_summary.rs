@@ -4,6 +4,7 @@ use super::{
     session_groups::{READ_ROWS, read_light_rows, read_rows, select_rows},
 };
 use crate::error::Result;
+use crate::sql::{scalar, sql};
 use kotoyose_domain::turn_summary::{SessionTotals, TotalsRow, TurnSummary, compute_totals};
 use std::collections::HashMap;
 
@@ -42,7 +43,7 @@ pub enum DetailPage {
 impl SessionRepository {
     /// 返す `turns` / `in_totals` / `totals` / `first_turn` / cursor は、1 つの時点の読み出しから作る。
     ///
-    /// PostgreSQL では、先に埋め戻しを済ませてから、`REPEATABLE READ` の 1 トランザクションで読む。
+    /// 先に埋め戻しを済ませてから、読むだけの 1 トランザクションで読む。
     /// ページが会話の全行に収まるなら全列を 1 回だけ読み、そうでなければ本文を読まない軽い行で選択と合計を
     /// 求め、全列は返すページ (と `first_turn`) の分だけを同じスナップショットで読む。
     pub async fn session_detail_page(
@@ -51,41 +52,29 @@ impl SessionRepository {
         selection: SessionSelection<'_>,
         request: DetailPageRequest,
     ) -> Result<DetailPage> {
-        let mut snapshot = None;
-        let (mut rows, rows_are_full) = if let Some(pool) = self.pool.postgres() {
-            let computed = self.backfill_conversation(key).await;
-            let mut tx = pool.begin().await?;
-            sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
-                .execute(&mut *tx)
-                .await?;
-            let in_conversation: i64 = sqlx::query_scalar(
+        let computed = self.backfill_conversation(key).await;
+        let mut tx = self.pool.begin_read().await?;
+        let in_conversation: i64 = scalar(
                 "SELECT count(*) FROM kotoyose.interactions WHERE conversation_key=$1 AND deleted_at IS NULL",
             )
             .bind(key)
-            .fetch_one(&mut *tx)
+            .one(&mut tx)
             .await?;
-            // 選択は会話の行の部分集合なので、`limit` が行数以上ならページは全行を含む。
-            let everything = request.before.is_none()
-                && request
-                    .limit
-                    .is_none_or(|limit| i64::try_from(limit).is_ok_and(|n| n >= in_conversation));
-            let mut rows = if everything {
-                select_rows(read_rows(&mut *tx, READ_ROWS, key).await?, key, &selection)
-            } else {
-                select_rows(read_light_rows(&mut *tx, key).await?, key, &selection)
-            };
-            for row in rows.iter_mut().filter(|row| needs_summary(row)) {
-                if let Some(summary) = computed.get(&row.id) {
-                    row.turn_summary = Some(summary.clone());
-                }
-            }
-            snapshot = Some(tx);
-            (rows, everything)
+        // 選択は会話の行の部分集合なので、`limit` が行数以上ならページは全行を含む。
+        let everything = request.before.is_none()
+            && request
+                .limit
+                .is_none_or(|limit| i64::try_from(limit).is_ok_and(|n| n >= in_conversation));
+        let mut rows = if everything {
+            select_rows(read_rows(&mut tx, READ_ROWS, key).await?, key, &selection)
         } else {
-            let mut rows = self.selected_rows(key, &selection).await?;
-            self.backfill_summaries(key, &mut rows).await;
-            (rows, true)
+            select_rows(read_light_rows(&mut tx, key).await?, key, &selection)
         };
+        for row in rows.iter_mut().filter(|row| needs_summary(row)) {
+            if let Some(summary) = computed.get(&row.id) {
+                row.turn_summary = Some(summary.clone());
+            }
+        }
         let end = match request.before {
             Some(before) => match rows.iter().position(|row| row.id == before) {
                 Some(position) => position,
@@ -96,7 +85,7 @@ impl SessionRepository {
         if rows.is_empty() {
             return Ok(DetailPage::Empty);
         }
-        let summary = self.selection_summary(&rows, &selection).await?;
+        let summary = self.selection_summary(&rows, &selection, &mut tx).await?;
         let totals = compute_totals(rows.iter().filter(|row| counts_in_totals(row)).map(|row| {
             match &row.turn_summary {
                 Some(summary) => TotalsRow::known(summary),
@@ -111,7 +100,7 @@ impl SessionRepository {
         let page_ids: Vec<i64> = rows[start..end].iter().map(|row| row.id).collect();
         let mut picked: Vec<InteractionRecord> = rows.drain(start..end).collect();
         let mut first_turn = first_id.map(|_| rows.swap_remove(0));
-        if let (false, Some(mut tx)) = (rows_are_full, snapshot) {
+        if !everything {
             // 軽い行の要約 (埋め戻し済み) を、全列の行へ載せ直す。
             let mut summaries: HashMap<i64, Option<TurnSummary>> = picked
                 .iter()
@@ -119,12 +108,10 @@ impl SessionRepository {
                 .map(|row| (row.id, row.turn_summary.clone()))
                 .collect();
             let ids: Vec<i64> = page_ids.iter().copied().chain(first_id).collect();
-            let mut full: Vec<InteractionRecord> = sqlx::query_as(
-                "SELECT i.* FROM kotoyose.interactions i
-                 WHERE id = ANY($1) AND deleted_at IS NULL ORDER BY received_at, id",
-            )
+            let mut full: Vec<InteractionRecord> = sql("SELECT i.* FROM kotoyose.interactions i
+                 WHERE id = ANY($1) AND deleted_at IS NULL ORDER BY received_at, id")
             .bind(&ids)
-            .fetch_all(&mut *tx)
+            .all(&mut tx)
             .await?;
             for row in &mut full {
                 row.turn_summary = summaries.remove(&row.id).flatten();

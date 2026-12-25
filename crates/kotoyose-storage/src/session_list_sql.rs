@@ -1,34 +1,45 @@
-//! 会話一覧の PostgreSQL 実装。行を Rust へ運ばず、集計・絞り込み・並べ替え・ページングを SQL で行う。
+//! 会話一覧の SQL。行を Rust へ運ばず、集計・絞り込み・並べ替え・ページングを SQL で行う。
 use super::{
     FacetCount, SessionFacets, SessionListQuery, SessionPage, delegation_from, title_from_prompt,
 };
-use crate::{error::Result, sessions::SessionSummary};
+use crate::{
+    error::Result,
+    sessions::SessionSummary,
+    sql::{Db, Dialect, TextList, sql},
+};
 use chrono::{DateTime, Utc};
-use sqlx::PgPool;
 use std::collections::HashMap;
 
 /// 検索語の判定に使う行の列。$11 は ILIKE のパターン。
-const ROW_MATCH: &str = r"(conversation_key ILIKE $11 ESCAPE '\'
+fn row_match(d: Dialect) -> String {
+    format!(
+        r"(conversation_key ILIKE $11 ESCAPE '\'
     OR model ILIKE $11 ESCAPE '\'
     OR provider ILIKE $11 ESCAPE '\'
     OR runtime_session_id ILIKE $11 ESCAPE '\'
     OR claude_session_id ILIKE $11 ESCAPE '\'
     OR prompt ILIKE $11 ESCAPE '\'
-    OR (CASE WHEN jsonb_typeof(metadata->'session_title') = 'string'
-             THEN metadata->>'session_title' END) ILIKE $11 ESCAPE '\')";
+    OR ({}) ILIKE $11 ESCAPE '\')",
+        text_field(d, "session_title")
+    )
+}
 
-/// Rust の `str::trim` が空白とみなす文字 (White_Space 属性) 以外を含むか。
-pub(in crate::sessions) const NON_BLANK: &str =
-    r"'[^\t\n\v\f\r \u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]'";
+/// metadata の `key` が文字列ならその値、そうでなければ NULL。
+fn text_field(d: Dialect, key: &str) -> String {
+    format!(
+        "CASE WHEN {} THEN metadata->>'{key}' END",
+        d.json_is_text("metadata", key)
+    )
+}
 
 /// グループ化までの CTE。$1 は owner、$2 は include_subagents。
 /// 検索ありは $11 を使い、候補の会話だけを読む。検索なしは索引に含めた列だけを読む。
-fn grouping_ctes(search: bool) -> String {
-    grouping_base(search, "") + &aggregate_ctes(search)
+fn grouping_ctes(d: Dialect, search: bool) -> String {
+    grouping_base(d, search, "") + &aggregate_ctes(d, search)
 }
 
 /// 行を読んで provider・runtime のグループ (gp, gr) を付けるところまで。extra は行の追加条件。
-fn grouping_base(search: bool, extra: &str) -> String {
+fn grouping_base(d: Dialect, search: bool, extra: &str) -> String {
     let mut sql = String::from("WITH ");
     if search {
         // 行の判定は 1 回だけ行い、候補の会話と hit の両方で使う。
@@ -37,14 +48,15 @@ fn grouping_base(search: bool, extra: &str) -> String {
   SELECT id AS hid, conversation_key AS hkey FROM kotoyose.interactions
   WHERE deleted_at IS NULL AND conversation_key IS NOT NULL
     AND ($1::text IS NULL OR api_key_name = $1) AND ($2::bool OR NOT is_subagent) AND NOT is_side
-    AND COALESCE({ROW_MATCH}, false)
+    AND COALESCE({}, false)
 ), cand AS (
   SELECT hkey AS conversation_key FROM row_hits
   UNION SELECT conversation_key FROM kotoyose.session_titles WHERE title ILIKE $11 ESCAPE '\'
   UNION SELECT conversation_key FROM kotoyose.session_auto_titles
         WHERE state = 'done' AND title ILIKE $11 ESCAPE '\'
   UNION SELECT conversation_key FROM kotoyose.session_settings WHERE project ILIKE $11 ESCAPE '\'
-), "
+), ",
+            row_match(d)
         );
     }
     sql += "base AS (
@@ -78,24 +90,62 @@ fn grouping_base(search: bool, extra: &str) -> String {
     sql
 }
 
+/// 会話の持ち主の一覧 (`owners`) を作る式と、それを調べる式。
+struct Owners {
+    collect: &'static str,
+    has_admin: &'static str,
+    is_empty: &'static str,
+    /// すべてが `$4` の一覧に入っているか。
+    all_auto: &'static str,
+    /// `agg` の行を持ち主ごとに広げる FROM の項目 `o` と、その値。
+    each: &'static str,
+    name: &'static str,
+}
+
+fn owners(d: Dialect) -> Owners {
+    match d {
+        Dialect::Postgres => Owners {
+            collect: r#"COALESCE(array_agg(DISTINCT api_key_name COLLATE "C")
+                  FILTER (WHERE api_key_name IS NOT NULL), '{}'::text[])"#,
+            has_admin: "'admin' = ANY(owners)",
+            is_empty: "cardinality(owners) = 0",
+            all_auto: "owners <@ $4::text[]",
+            each: "unnest(owners) o",
+            name: "o",
+        },
+        Dialect::Sqlite => Owners {
+            collect: "json_group_array(DISTINCT api_key_name) FILTER (WHERE api_key_name IS NOT NULL)",
+            has_admin: "'admin' IN (SELECT value FROM json_each(owners))",
+            is_empty: "json_array_length(owners) = 0",
+            all_auto: "NOT EXISTS (SELECT 1 FROM json_each(owners)
+                WHERE value NOT IN (SELECT value FROM json_each($4)))",
+            each: "json_each(owners) o",
+            name: "o.value",
+        },
+    }
+}
+
 /// グループごとの集計 (agg) までの CTE。grouping_base の続き。
-fn aggregate_ctes(search: bool) -> String {
+fn aggregate_ctes(d: Dialect, search: bool) -> String {
+    let newest = |column| d.first(column, "received_at DESC, id DESC");
+    let oldest = |column| d.first(column, "received_at, id");
     format!(
         r#", agg AS (
   SELECT conversation_key, gp, gr, count(*) AS turn_count,
          min(received_at) AS first_seen, max(received_at) AS last_seen,
          COALESCE(sum(tokens_in), 0)::bigint AS tokens_in,
          COALESCE(sum(tokens_out), 0)::bigint AS tokens_out,
-         (array_agg(model ORDER BY received_at DESC, id DESC))[1] AS model,
-         (array_agg(api_key_name ORDER BY received_at, id))[1] AS origin_owner,
-         (array_agg(source ORDER BY received_at, id))[1] AS origin_source,
-         (array_agg(import_by_tool ORDER BY received_at, id))[1] AS origin_by_tool,
-         COALESCE(array_agg(DISTINCT api_key_name COLLATE "C")
-                  FILTER (WHERE api_key_name IS NOT NULL), '{{}}'::text[]) AS owners{hit}
+         {model} AS model, {owner} AS origin_owner, {source} AS origin_source,
+         {by_tool} AS origin_by_tool, {owners} AS owners{hit}
   FROM grp GROUP BY conversation_key, gp, gr
 )"#,
+        model = newest("model"),
+        owner = oldest("api_key_name"),
+        source = oldest("source"),
+        by_tool = oldest("import_by_tool"),
+        owners = owners(d).collect,
         hit = if search {
-            ",\n         bool_or(hit) AS hit"
+            ",\n         count(*) FILTER (WHERE hit) > 0 AS hit"
         } else {
             ""
         }
@@ -103,20 +153,30 @@ fn aggregate_ctes(search: bool) -> String {
 }
 
 /// kind・source・child を会話の集計列に当てる。$3..$8 を使う。
-const FILTER: &str = r"
+fn filter_sql(d: Dialect) -> String {
+    let Owners {
+        has_admin,
+        is_empty,
+        all_auto,
+        ..
+    } = owners(d);
+    format!(
+        r"
   WHERE ($3::text = 'all'
-         OR ($3 = 'auto') = (NOT ('admin' = ANY(owners)) AND (origin_by_tool IS TRUE
-              OR (cardinality(owners) > 0 AND owners <@ $4::text[])
-              OR (cardinality(owners) = 0 AND COALESCE(model, '') = ANY($5::text[])))))
+         OR ($3 = 'auto') = (NOT ({has_admin}) AND (origin_by_tool IS TRUE
+              OR (NOT ({is_empty}) AND {all_auto})
+              OR ({is_empty} AND COALESCE(model, '') = ANY($5::text[])))))
     AND ($6::text = 'all'
          OR ($6 = 'kotoyose' AND NOT imported)
          OR ($6 = 'tool' AND imported AND gp = $7::text))
-    AND ($8::text IS NULL OR origin_source = 'child:' || $8)";
+    AND ($8::text IS NULL OR origin_source = 'child:' || $8)"
+    )
+}
 
 const ORDER: &str = r#"ORDER BY last_seen DESC, conversation_key COLLATE "C",
     gp COLLATE "C" NULLS FIRST, gr COLLATE "C" NULLS FIRST"#;
 
-pub(super) fn page_sql(search: bool) -> String {
+pub(super) fn page_sql(d: Dialect, search: bool) -> String {
     let search_filter = if search {
         r"
     AND (hit OR custom_title ILIKE $11 ESCAPE '\' OR auto_title ILIKE $11 ESCAPE '\'
@@ -129,36 +189,34 @@ pub(super) fn page_sql(search: bool) -> String {
   SELECT * FROM (
     SELECT agg.*, t.title AS custom_title, a.title AS auto_title, s.project,
            (COALESCE(agg.origin_source, '') = 'import'
-            OR left(COALESCE(agg.origin_source, ''), 6) = 'child:') AS imported
+            OR substr(COALESCE(agg.origin_source, ''), 1, 6) = 'child:') AS imported
     FROM agg
     LEFT JOIN kotoyose.session_titles t USING (conversation_key)
     LEFT JOIN kotoyose.session_settings s USING (conversation_key)
     LEFT JOIN kotoyose.session_auto_titles a
            ON a.conversation_key = agg.conversation_key AND a.state = 'done'
-  ) x{FILTER}{search_filter}
+  ) x{filter}{search_filter}
 )
 SELECT c.total, p.* FROM (SELECT count(*) AS total FROM filtered) c
 LEFT JOIN LATERAL (SELECT * FROM filtered {ORDER} LIMIT $9 OFFSET $10) p ON true",
-        ctes = grouping_ctes(search)
+        ctes = grouping_ctes(d, search),
+        filter = filter_sql(d)
     )
 }
 
 /// ページの会話キーだけについて、タイトルの元と委譲の親を 1 グループ 1 行で返す。
-pub(super) fn detail_sql() -> String {
-    let ctes = grouping_base(false, "\n    AND conversation_key = ANY($3)");
+pub(super) fn detail_sql(d: Dialect) -> String {
+    let ctes = grouping_base(d, false, "\n    AND conversation_key = ANY($3)");
     let pick = |kind: &str, a: &str, b: &str, cond: &str, order: &str| {
         format!(
-            "(SELECT DISTINCT ON (conversation_key, gp, gr) '{kind}' AS kind, conversation_key, gp, gr,
-        {a} AS a, {b} AS b FROM rr WHERE {cond}
-        ORDER BY conversation_key, gp, gr, {order})"
+            "SELECT kind, conversation_key, gp, gr, a, b FROM (
+  SELECT '{kind}' AS kind, conversation_key, gp, gr, {a} AS a, {b} AS b,
+         row_number() OVER (PARTITION BY conversation_key, gp, gr ORDER BY {order}) AS n
+  FROM rr WHERE {cond}
+) {kind}s WHERE n = 1"
         )
     };
-    let parent = |field: &str| {
-        format!(
-            "CASE WHEN jsonb_typeof(metadata->'{field}') = 'string' THEN metadata->>'{field}' END"
-        )
-    };
-    let title = "CASE WHEN jsonb_typeof(metadata->'session_title') = 'string' THEN metadata->>'session_title' END";
+    let title = text_field(d, "session_title");
     format!(
         "{ctes}, rr AS (
   SELECT g.conversation_key, g.gp, g.gr, g.received_at, g.id, i.prompt, i.metadata, i.is_subagent
@@ -173,20 +231,20 @@ UNION ALL
             "prompt",
             "prompt",
             "NULL::text",
-            &format!("prompt ~ {NON_BLANK}"),
+            &d.non_blank("prompt"),
             "received_at, id",
         ),
         native = pick(
             "title",
-            title,
+            &title,
             "NULL::text",
-            &format!("({title}) ~ {NON_BLANK}"),
+            &d.non_blank(&title),
             "received_at DESC, id DESC",
         ),
         delegation = pick(
             "delegation",
-            &parent("parent_conversation_key"),
-            &parent("parent_turn_id"),
+            &text_field(d, "parent_conversation_key"),
+            &text_field(d, "parent_turn_id"),
             "is_subagent",
             "received_at DESC, id DESC",
         ),
@@ -208,7 +266,7 @@ struct PageRow {
     origin_owner: Option<String>,
     origin_source: Option<String>,
     origin_by_tool: Option<bool>,
-    owners: Option<Vec<String>>,
+    owners: Option<TextList>,
     custom_title: Option<String>,
     auto_title: Option<String>,
     project: Option<String>,
@@ -240,7 +298,7 @@ fn like_pattern(q: &str) -> String {
     out
 }
 
-pub(super) async fn page(pool: &PgPool, query: &SessionListQuery<'_>) -> Result<SessionPage> {
+pub(super) async fn page(db: &Db, query: &SessionListQuery<'_>) -> Result<SessionPage> {
     use super::{HistoryKind, HistorySource};
     let filter = &query.filter;
     let kind = match filter.kind {
@@ -253,8 +311,7 @@ pub(super) async fn page(pool: &PgPool, query: &SessionListQuery<'_>) -> Result<
         HistorySource::Kotoyose => ("kotoyose", None),
         HistorySource::Tool(tool) => ("tool", Some(tool.as_str())),
     };
-    let sql = page_sql(query.q.is_some());
-    let mut statement = sqlx::query_as::<_, PageRow>(&sql)
+    let mut statement = sql(page_sql(db.dialect(), query.q.is_some()))
         .bind(query.owner)
         .bind(query.include_subagents)
         .bind(kind)
@@ -268,7 +325,7 @@ pub(super) async fn page(pool: &PgPool, query: &SessionListQuery<'_>) -> Result<
     if let Some(q) = query.q {
         statement = statement.bind(like_pattern(q));
     }
-    let rows = statement.fetch_all(pool).await?;
+    let rows: Vec<PageRow> = statement.all(db).await?;
     let total = rows.first().map_or(0, |row| row.total.max(0) as usize);
     let rows: Vec<_> = rows
         .into_iter()
@@ -282,11 +339,11 @@ pub(super) async fn page(pool: &PgPool, query: &SessionListQuery<'_>) -> Result<
     let mut natives: HashMap<GroupKey, String> = HashMap::new();
     let mut delegations: HashMap<GroupKey, (Option<String>, Option<String>)> = HashMap::new();
     if !keys.is_empty() {
-        let details = sqlx::query_as::<_, DetailRow>(&detail_sql())
+        let details: Vec<DetailRow> = sql(detail_sql(db.dialect()))
             .bind(query.owner)
             .bind(query.include_subagents)
             .bind(&keys)
-            .fetch_all(pool)
+            .all(db)
             .await?;
         for row in details {
             let key = (row.conversation_key, row.gp, row.gr);
@@ -337,25 +394,35 @@ pub(super) async fn page(pool: &PgPool, query: &SessionListQuery<'_>) -> Result<
                 origin_owner: row.origin_owner,
                 origin_source: row.origin_source,
                 origin_by_tool: row.origin_by_tool,
-                owners: row.owners.unwrap_or_default(),
+                owners: {
+                    let mut owners = row.owners.unwrap_or_default().0;
+                    owners.sort_unstable();
+                    owners
+                },
             })
         })
         .collect();
     Ok(SessionPage { items, total })
 }
 
-pub(super) async fn facets(pool: &PgPool, include_subagents: bool) -> Result<SessionFacets> {
-    let sql = format!(
+pub(super) async fn facets(db: &Db, include_subagents: bool) -> Result<SessionFacets> {
+    let Owners {
+        is_empty,
+        each,
+        name,
+        ..
+    } = owners(db.dialect());
+    let query = format!(
         r#"{ctes}
-SELECT 'owner' AS kind, o AS name, count(*) AS n FROM agg, unnest(owners) o WHERE o <> 'admin' GROUP BY o
+SELECT 'owner' AS kind, {name} AS name, count(*) AS n FROM agg, {each} WHERE {name} <> 'admin' GROUP BY {name}
 UNION ALL
-SELECT 'model', COALESCE(model, ''), count(*) FROM agg WHERE cardinality(owners) = 0 GROUP BY COALESCE(model, '')"#,
-        ctes = grouping_ctes(false)
+SELECT 'model', COALESCE(model, ''), count(*) FROM agg WHERE {is_empty} GROUP BY COALESCE(model, '')"#,
+        ctes = grouping_ctes(db.dialect(), false)
     );
-    let rows: Vec<(String, String, i64)> = sqlx::query_as(&sql)
+    let rows: Vec<(String, String, i64)> = sql(query)
         .bind(None::<&str>)
         .bind(include_subagents)
-        .fetch_all(pool)
+        .all(db)
         .await?;
     let mut facets = SessionFacets::default();
     for (kind, name, count) in rows {
@@ -381,22 +448,25 @@ mod tests {
     /// 検索なしの集計は索引に含めた列だけを読む (prompt と metadata に触れない)。
     #[test]
     fn page_without_search_reads_only_indexed_columns() {
-        let sql = page_sql(false);
-        assert!(!sql.contains("prompt") && !sql.contains("metadata") && !sql.contains("$11"));
-        assert!(page_sql(true).contains("$11"));
+        for d in [Dialect::Postgres, Dialect::Sqlite] {
+            let sql = page_sql(d, false);
+            assert!(!sql.contains("prompt") && !sql.contains("metadata") && !sql.contains("$11"));
+            assert!(page_sql(d, true).contains("$11"));
+        }
     }
 
     /// 自動タイトルの検索は候補 (cand) と絞り込み (search_filter) の両方に入り、`done` だけを見る。
     #[test]
     fn search_sql_reads_done_auto_titles_in_both_candidates_and_filter() {
-        let sql = page_sql(true);
+        let d = Dialect::Postgres;
+        let sql = page_sql(d, true);
         assert!(sql.contains("auto_title ILIKE $11"), "search_filter");
         assert!(
             sql.contains("FROM kotoyose.session_auto_titles\n        WHERE state = 'done' AND title ILIKE $11"),
             "cand"
         );
         assert!(sql.contains("a.state = 'done'"), "JOIN");
-        assert!(!page_sql(false).contains("ILIKE"));
+        assert!(!page_sql(d, false).contains("ILIKE"));
     }
 
     #[test]

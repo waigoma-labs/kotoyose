@@ -6,7 +6,7 @@ use chrono::{DateTime, Utc};
 use futures_util::FutureExt;
 use kotoyose_domain::ConfigV2;
 use kotoyose_server::{AdminAuthConfig, AppState, build_router};
-use kotoyose_storage::{SecretStore, SessionRepository, StoragePool};
+use kotoyose_storage::{SecretStore, SessionRepository, StorageKind, StoragePool};
 use tracing_subscriber::EnvFilter;
 
 #[cfg(target_env = "musl")]
@@ -149,20 +149,17 @@ async fn bootstrap(started_at: DateTime<Utc>) -> anyhow::Result<std::sync::Arc<A
         tracing::warn!("config.yml not found; starting with an empty config");
         (ConfigV2::default(), None)
     };
-    let pool = StoragePool::from_env().await?;
-    let storage_mode = if let Some(pg) = pool.pg_pool() {
+    let (pool, storage) = kotoyose_server::storage_choice::start().await?;
+    if pool.kind() != StorageKind::Memory {
         // DB は Host 1 台で使う前提。起動前から残っている処理中の行を回収する。
-        SessionRepository::new(pg)
+        SessionRepository::new(pool.clone())
             .fail_stale_in_progress(started_at, kotoyose_storage::RESTART_REASON)
             .await
             .context("failed to reconcile interrupted turns")?;
-        "postgres"
-    } else {
-        "memory"
-    };
+    }
     let secrets = load_secrets(&pool).await?;
     tracing::info!(
-        storage = storage_mode,
+        storage = pool.kind().as_str(),
         secrets_enabled = secrets.is_some(),
         config = ?stored_path,
         "kotoyose bootstrap complete"
@@ -174,6 +171,9 @@ async fn bootstrap(started_at: DateTime<Utc>) -> anyhow::Result<std::sync::Arc<A
         AdminAuthConfig::from_env(),
         secrets,
     );
+    std::sync::Arc::get_mut(&mut state)
+        .context("the state is not shared yet")?
+        .storage = storage;
     kotoyose_server::persist_admin_sessions(&mut state);
     Ok(state)
 }
@@ -197,20 +197,28 @@ async fn load_secrets(pool: &StoragePool) -> anyhow::Result<Option<SecretStore>>
         .ok()
         .filter(|v| !v.trim().is_empty());
     let file = key_file.unwrap_or_default();
-    let store = SecretStore::from_env_or_file(
-        path.as_deref().unwrap_or("secrets.json"),
-        "KOTOYOSE_SECRETS_KEY",
-        &file,
-    )
-    .with_context(|| "failed to load secrets master key")?;
-    if path.is_none()
-        && let Some(pg) = pool.pg_pool()
-    {
-        let store = store.with_postgres(pg);
-        store.ensure_schema().await?;
+    let open = || {
+        SecretStore::from_env_or_file(
+            path.as_deref().unwrap_or("secrets.json"),
+            "KOTOYOSE_SECRETS_KEY",
+            &file,
+        )
+        .context("failed to load secrets master key")
+    };
+    let store = open()?;
+    if path.is_some() || pool.kind() == StorageKind::Memory {
         return Ok(Some(store));
     }
-    Ok(Some(store))
+    let database = open()?.with_database(pool.clone());
+    database.ensure_schema().await?;
+    // DB が無かった頃の Host はファイルに保存した。SQLite の側に 1 件も無い間は、それを使い続ける。
+    if pool.kind() == StorageKind::Sqlite
+        && std::path::Path::new("secrets.json").exists()
+        && database.list_metadata_async().await?.is_empty()
+    {
+        return Ok(Some(store));
+    }
+    Ok(Some(database))
 }
 
 async fn shutdown_signal() {

@@ -101,6 +101,8 @@ pub struct AppState {
     pub config: Arc<RwLock<ConfigV2>>,
     pub config_path: Option<PathBuf>,
     pub sessions: Arc<SessionRepository>,
+    /// 保存先の選択。メモリだけで動かすときは None。
+    pub storage: Option<Arc<crate::storage_choice::StorageChoice>>,
     /// Host の取り込み状態 (処理済みファイルの記録と同時実行の制御)。
     pub(crate) host_imports: crate::routes::host_import::HostImports,
     /// Host 自身のセッションフォルダを探す起点。テストでは一時フォルダへ差し替える。
@@ -374,6 +376,7 @@ impl AppState {
             import_home: std::env::var_os("HOME").map(PathBuf::from),
             config: Arc::new(RwLock::new(config)),
             config_path,
+            storage: None,
             projects: Arc::new(ProjectStore::new((*sessions).clone())),
             tags: Arc::new(TagStore::new(pool.clone())),
             sessions,

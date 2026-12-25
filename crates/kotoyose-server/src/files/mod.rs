@@ -24,7 +24,7 @@ use sha2::{Digest, Sha256};
 use std::{
     collections::{HashMap, HashSet},
     io,
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{Arc, Mutex},
     time::{Duration, Instant, SystemTime},
 };
@@ -93,15 +93,9 @@ impl FileLimits {
     }
 }
 
-/// `KOTOYOSE_INBOX_DIR` を優先し、既定は状態フォルダの下の `inbox`。
+/// `KOTOYOSE_INBOX_DIR` が無いときの、状態フォルダの下の `inbox`。
 fn default_dir() -> PathBuf {
-    std::env::var_os("KOTOYOSE_INBOX_DIR")
-        .filter(|value| !value.is_empty())
-        .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            PathBuf::from(std::env::var_os("HOME").unwrap_or_default())
-                .join(".local/share/kotoyose/inbox")
-        })
+    PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".local/share/kotoyose/inbox")
 }
 
 /// 受け取りの失敗。
@@ -224,6 +218,8 @@ struct Slot {
 /// Host の受け取りフォルダと、受け取り中の一覧。
 pub struct FileInbox {
     dir: PathBuf,
+    /// `dir` が利用者の指定でなく既定の場所か。
+    follows_storage: bool,
     pub(crate) limits: FileLimits,
     /// 開くには台帳の確認が要るので非同期の錠。持ったまま `root` を呼ばないこと。
     root: tokio::sync::Mutex<Slot>,
@@ -239,11 +235,48 @@ pub(crate) struct Started {
     pub name: String,
 }
 
+/// ロックを取り、目印でこの保存先の置き場だと確かめる。確かめられないものには何もしない。
+async fn open_root(
+    dir: &Path,
+    sessions: &SessionRepository,
+) -> Result<Result<Root, RootError>, UploadError> {
+    let (locked, marker) = match Locked::acquire(dir).and_then(|locked| {
+        let marker = locked.marker()?;
+        Ok((locked, marker))
+    }) {
+        Ok(found) => found,
+        Err(error) => return Ok(Err(error)),
+    };
+    let memory = !sessions.is_persistent();
+    if let Some(marker) = marker {
+        // メモリ版の台帳は再起動で消えるので、登録ではなく目印の種類で見分ける。
+        if marker.memory != memory || (!memory && !sessions.has_file_inbox(&marker.id).await?) {
+            return Ok(Err(RootError::Foreign));
+        }
+        return Ok(Ok(locked.into_root(marker)));
+    }
+    match locked.is_empty() {
+        Ok(true) => {}
+        Ok(false) => return Ok(Err(RootError::NotEmpty)),
+        Err(error) => return Ok(Err(error)),
+    }
+    let marker = Marker {
+        id: uuid::Uuid::new_v4().to_string(),
+        memory,
+    };
+    // 登録が先。目印だけがあって登録が無い置き場は、二度と使えなくなる。
+    sessions.register_file_inbox(&marker.id).await?;
+    Ok(locked
+        .write_marker(&marker)
+        .map(|()| locked.into_root(marker)))
+}
+
 impl FileInbox {
     /// 作るだけではフォルダに触れない (最初の利用か `start` で開く)。
     pub fn new(dir: PathBuf, limits: FileLimits) -> Self {
         Self {
             dir,
+            follows_storage: false,
             limits,
             root: tokio::sync::Mutex::default(),
             uploads: Mutex::default(),
@@ -253,7 +286,13 @@ impl FileInbox {
     }
 
     pub fn from_env() -> Self {
-        Self::new(default_dir(), FileLimits::from_env())
+        let chosen = std::env::var_os("KOTOYOSE_INBOX_DIR").filter(|value| !value.is_empty());
+        let follows_storage = chosen.is_none();
+        let dir = chosen.map_or_else(default_dir, PathBuf::from);
+        Self {
+            follows_storage,
+            ..Self::new(dir, FileLimits::from_env())
+        }
     }
 
     /// 使える置き場。開いた直後は、前の実行の後片付けを先に済ませる (起動時に使えなければ、初めて開けた時)。
@@ -275,30 +314,16 @@ impl FileInbox {
         Ok(root)
     }
 
-    /// ロックを取り、目印でこの保存先の置き場だと確かめる。確かめられないものには何もしない。
+    /// 置き場を開く。既定の置き場が別の保存先のものなら、この種類の保存先のための隣の置き場を使う
+    /// (保存先を切り替えた後も添付が使えるようにする)。
     async fn open(&self, sessions: &SessionRepository) -> Result<Root, UploadError> {
-        let locked = Locked::acquire(&self.dir).map_err(|error| self.refused(error))?;
-        let memory = !sessions.is_persistent();
-        if let Some(marker) = locked.marker().map_err(|error| self.refused(error))? {
-            // メモリ版の台帳は再起動で消えるので、登録ではなく目印の種類で見分ける。
-            if marker.memory != memory || (!memory && !sessions.has_file_inbox(&marker.id).await?) {
-                return Err(self.refused(RootError::Foreign));
-            }
-            return Ok(locked.into_root(marker));
+        let mut opened = open_root(&self.dir, sessions).await?;
+        if self.follows_storage && matches!(opened, Err(RootError::Foreign)) {
+            let mut name = self.dir.as_os_str().to_owned();
+            name.push(format!("-{}", sessions.storage_kind().as_str()));
+            opened = open_root(Path::new(&name), sessions).await?;
         }
-        if !locked.is_empty().map_err(|error| self.refused(error))? {
-            return Err(self.refused(RootError::NotEmpty));
-        }
-        let marker = Marker {
-            id: uuid::Uuid::new_v4().to_string(),
-            memory,
-        };
-        // 登録が先。目印だけがあって登録が無い置き場は、二度と使えなくなる。
-        sessions.register_file_inbox(&marker.id).await?;
-        locked
-            .write_marker(&marker)
-            .map_err(|error| self.refused(error))?;
-        Ok(locked.into_root(marker))
+        opened.map_err(|error| self.refused(error))
     }
 
     fn refused(&self, error: RootError) -> UploadError {
