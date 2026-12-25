@@ -500,3 +500,19 @@ async fn a_turn_the_user_stops_is_not_unread() {
     assert_eq!(item(&body, "unread")["conversation_key"], "broken");
     assert_eq!(item(&body, "unread")["status"], "failed");
 }
+
+/// 開いたままの画面が、Host の更新と再起動に気づける。
+#[tokio::test]
+async fn the_answer_names_the_console_and_the_running_host() {
+    let state = AppState::with_drivers(
+        kotoyose_domain::ConfigV2::default(),
+        None,
+        kotoyose_storage::StoragePool::memory(),
+        kotoyose_server::AdminAuthConfig::new("admin", None),
+        None,
+        Default::default(),
+    );
+    let body = attention(&build_router(state)).await;
+    assert_eq!(body["console"].as_str().unwrap().len(), 12);
+    assert_eq!(body["instance"], kotoyose_server::instance_id());
+}

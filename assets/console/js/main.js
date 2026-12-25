@@ -9,6 +9,7 @@ import { lastChatHash, rememberChat, startupChatHash } from "./core/last-chat.js
 import { push } from "./core/push.js";
 import { createRouter } from "./core/router.js";
 import { listenForNotificationClicks, registerServiceWorker } from "./core/service-worker.js";
+import { watchEdits } from "./core/unsaved.js";
 import { refreshNavCounts, renderSidebar } from "./components/nav.js";
 import {
   beginPeekRender,
@@ -21,10 +22,12 @@ import {
   restoreTriggerFocus,
   wasPeekReused,
 } from "./components/peek.js";
+import { startConsoleUpdate } from "./components/console-update.js";
 import { startDesktopUpdates } from "./components/update-notice.js";
 import { renderAliases } from "./pages/aliases/index.js";
 import { startAttentionFeed } from "./pages/chat/attention-link.js";
 import { renderChat } from "./pages/chat/index.js";
+import { notifications } from "./pages/chat/notifications.js";
 import { clearFocusUnlessChat } from "./pages/chat/focus-mode.js";
 import { renderChildren } from "./pages/children/index.js";
 import { renderCombos } from "./pages/combos/index.js";
@@ -185,13 +188,25 @@ document.addEventListener("keydown", (event) => {
 });
 
 // Before the first page is drawn, so that everything typed from here on is noted.
+watchEdits();
 startDesktopUpdates();
+const consoleUpdate = startConsoleUpdate({
+  isHidden: () => notifications.isHidden(), onVisibilityChange: (handler) => notifications.onVisibilityChange(handler),
+});
 refreshHost();
 // The desktop app always starts at the new chat: go on where its window was closed.
 if (hasDesktopIpc() && location.hash === "#/chat") history.replaceState(history.state, "", startupChatHash());
 router.start();
 // What needs the owner: the marks in the conversation list and, inside the desktop app, its badge.
-startAttentionFeed();
+let hostInstance = null;
+startAttentionFeed({
+  onConsole({ version, instance }) {
+    consoleUpdate.seen(version);
+    // The Host was restarted: what the menu says about it is from before.
+    if (hostInstance && instance && instance !== hostInstance) void refreshHost();
+    hostInstance = instance ?? hostInstance;
+  },
+});
 registerServiceWorker();
 listenForNotificationClicks();
 void push.reconcile();

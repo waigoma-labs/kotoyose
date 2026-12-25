@@ -25,13 +25,15 @@ globalThis.sessionStorage = {
 const { api } = await import("../assets/console/js/core/api.js");
 const { el } = await import("../assets/console/js/core/dom.js");
 const { updateDetail } = await import("../assets/console/js/core/desktop-bridge.js");
-const { hasUnsavedWork } = await import("../assets/console/js/core/unsaved.js");
+const { hasUnsavedWork, watchEdits } = await import("../assets/console/js/core/unsaved.js");
 const { startDesktopUpdates, updateNotice } = await import("../assets/console/js/components/update-notice.js");
 const { renderSidebar } = await import("../assets/console/js/components/nav.js");
 const drafts = await import("../assets/console/js/pages/chat/draft-store.js");
 const { readAttachments } = await import("../assets/console/js/pages/chat/attachments.js");
 const { turnStore } = await import("../assets/console/js/pages/chat/turn-store.js");
 await import("../assets/console/js/pages/chat/side-sync.js");
+
+watchEdits();
 
 /** The app says something about the update. */
 const tell = (detail) => events.dispatchEvent(Object.assign(new Event("kotoyose:update"), { detail }));

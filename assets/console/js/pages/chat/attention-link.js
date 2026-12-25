@@ -9,10 +9,11 @@ import { conversationMarks } from "./conversation-marks.js";
 import { notifications } from "./notifications.js";
 import { turnStore } from "./turn-store.js";
 
-/** Returns the function that stops it. */
+/** `onConsole` gets, with each read, which Console the Host serves and which run of the Host answered. Returns the function that stops it. */
 export function startAttentionFeed({
   hasApp = hasDesktopIpc,
   post = postToDesktop,
+  onConsole = () => {},
   setTimer,
   clearTimer,
 } = {}) {
@@ -21,7 +22,11 @@ export function startAttentionFeed({
     // A lapsed session must not send the page to the login screen from the background.
     fetchAttention: () => api.chatAttention({ redirectOnUnauthorized: false }),
     post: inApp ? post : () => {},
-    onView: (view) => (view ? conversationMarks.update(view) : conversationMarks.clear()),
+    onView: (view) => {
+      if (!view) return conversationMarks.clear();
+      onConsole({ version: view.console, instance: view.instance });
+      return conversationMarks.update(view);
+    },
     isForeground: () => !notifications.isHidden(),
     visibleConversation: () => turnStore.visibleConversation(),
     markSeen: (key, id, options) => seenTracker.mark(key, id, options),
