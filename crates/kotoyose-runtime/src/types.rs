@@ -127,10 +127,11 @@ pub struct TurnRequest {
     /// 1 回呼び出しのときだけ Some。claude driver はセッションを保存せず (`--no-session-persistence`)、
     /// 道具と作業フォルダの文書を出さない。通常の turn は None で、引数は変わらない。
     pub oneshot: Option<OneShotControl>,
-    /// 道具なしで答える turn (サイドチャット)。`oneshot` と違いセッションは残る。claude driver は組み込みの道具・
-    /// slash command・MCP を出さず、許可の求めをすべて断る。openai driver はもともと道具を送らない。
-    /// 道具を確実に消せない driver は turn を断る。
-    pub no_tools: bool,
+    /// 使える道具をこの一覧だけにする turn (サイドチャット)。空なら道具なし、None なら制限しない。
+    /// `oneshot` と違いセッションは残る。claude driver は一覧の組み込みの道具だけを出し、slash command と MCP は
+    /// 出さない。一覧の道具は尋ねずに許し、ほかの求めは尋ねずに断る。openai driver はもともと道具を送らない。
+    /// 道具を確実に絞れない driver は turn を断る。
+    pub only_tools: Option<Vec<String>>,
     /// 実行中の途中指示の受け口。None なら steer を受けない (従来どおり)。claude / codex driver だけが開く。
     pub steer: Option<crate::steer::SteerInbox>,
 }

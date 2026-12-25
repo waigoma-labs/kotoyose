@@ -1,18 +1,20 @@
-// Closes pull requests from outside contributors that have no open issue labeled `accepted` (CONTRIBUTING.md), and
-// reopens them once the description names one. It reads only the pull request's metadata, never its code.
+// Closes large pull requests from first-time contributors that have no open issue labeled `accepted` (CONTRIBUTING.md),
+// and reopens them once the description names one. It reads only the pull request's metadata, never its code.
 
 import { pathToFileURL } from "node:url";
 
 export const ACCEPTED = "accepted";
 export const GATED = "needs-accepted-issue";
 const TRUSTED = new Set(["admin", "maintain", "write"]);
+// Up to this size a pull request needs no issue.
+export const SMALL = Object.freeze({ files: 10, lines: 300 });
 const MAX_ISSUES = 10;
 
-export const COMMENT = `\`${ACCEPTED}\` ラベルの付いた、開いている Issue が書かれていないため、いったん閉じました。
+export const COMMENT = `Pull request をありがとうございます。${SMALL.files} ファイルか ${SMALL.lines} 行を超える変更は、先に Issue で相談してもらっています。\`${ACCEPTED}\` ラベルの付いた Issue が見つからなかったので、いったん閉じました。
 
-Issue を立てる (または既存のものを探す) → ラベルが付くのを待つ → この説明欄に \`Fixes #<番号>\` を書く、の順で進めると、自動で開き直します。理由は [CONTRIBUTING.md](../blob/HEAD/CONTRIBUTING.md) にあります。
+Issue を立てる (または既存のものを探す) → ラベルが付くのを待つ → この説明欄に \`Fixes #<番号>\` を書く、の順で進めると、自動で開き直します。小さく分けた Pull request なら、Issue は要りません。詳しくは [CONTRIBUTING.md](../blob/HEAD/CONTRIBUTING.md) にあります。
 
-Thanks for the pull request. It is closed for now because it does not name an open issue labeled \`${ACCEPTED}\`. Open or find an issue, wait for the label, then put \`Fixes #<number>\` in this description, and it reopens by itself. See [CONTRIBUTING.en.md](../blob/HEAD/CONTRIBUTING.en.md).`;
+Thanks for the pull request. We ask to discuss changes over ${SMALL.files} files or ${SMALL.lines} lines in an issue first, and this one names no open issue labeled \`${ACCEPTED}\`, so it is closed for now. Open or find an issue, wait for the label, then put \`Fixes #<number>\` in this description, and it reopens by itself. Smaller pull requests need no issue. See [CONTRIBUTING.en.md](../blob/HEAD/CONTRIBUTING.en.md).`;
 
 /** The issue numbers a description says it closes. HTML comments (the template's hints) do not count. */
 export function closingIssues(body) {
@@ -21,10 +23,16 @@ export function closingIssues(body) {
   return [...new Set(found)].slice(0, MAX_ISSUES);
 }
 
+/** Whether the change is small enough to review without having agreed on it first. */
+export function isSmall({ changed_files: files, additions, deletions }) {
+  return files <= SMALL.files && additions + deletions <= SMALL.lines;
+}
+
 /** "close", "reopen" or null (leave it as it is). `issues` are the named issues as the REST API returns them. */
 export function decide({ pull, permission, issues }) {
   const labels = (item) => (item.labels ?? []).map((label) => label.name);
-  const passes = TRUSTED.has(permission) || labels(pull).includes(ACCEPTED)
+  // GitHub calls someone a contributor once a commit of theirs is in the repository.
+  const passes = TRUSTED.has(permission) || pull.author_association === "CONTRIBUTOR" || isSmall(pull) || labels(pull).includes(ACCEPTED)
     || issues.some((issue) => !issue.pull_request && issue.state === "open" && labels(issue).includes(ACCEPTED));
   if (pull.state === "open") return passes ? null : "close";
   // Only what this gate closed comes back: a maintainer's decision to close stands.

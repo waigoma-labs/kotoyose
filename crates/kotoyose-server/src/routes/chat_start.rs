@@ -34,7 +34,7 @@ pub(super) async fn start_candidate(
         Placement::Child(child) => {
             use kotoyose_domain::{AuthConfig, DataPolicy};
             // Child への依頼には道具なしの指定が無く、黙って道具ありで走るので送らない。
-            if req.no_tools {
+            if req.only_tools.is_some() {
                 return Err(RuntimeError::ProcessFailed(
                     "a Child cannot run a turn without tools".into(),
                 ));

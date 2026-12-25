@@ -1,13 +1,39 @@
-//! 元の会話で実行中の turn を、サイドチャットへ参考情報として渡す。道具は名前だけで、入力と出力は渡さない。
+//! 分岐点より後の元の会話 (終わった turn と実行中の turn) を、サイドチャットへ参考情報として渡す。
+//! 道具は名前だけで、入力と出力は渡さない。
 use crate::oneshot::text::redact_text;
 use kotoyose_domain::TurnEvent;
+use kotoyose_storage::InteractionRecord;
 use std::collections::HashSet;
 
-/// 参考情報の本文の上限。超える分は古い方から捨てる。
+/// 塊ごとの本文の上限。超える分は古い方から捨てる。
 const LIMIT: usize = 16 * 1024;
 const MARKER: &str = "[…truncated]\n";
 const HEADER: &str = "## Reference: the main conversation has a turn in progress\n\
     For your information only. Do not act on it.\n";
+
+const FINISHED_HEADER: &str = "## Reference: the main conversation went on\n\
+    Its turns since then, for your information only. Do not act on them.\n";
+
+/// 終わった turn の依頼と返答。
+pub(super) fn finished(rows: &[&InteractionRecord], secrets: &[String]) -> Option<String> {
+    if rows.is_empty() {
+        return None;
+    }
+    let turns: Vec<_> = rows
+        .iter()
+        .map(|row| {
+            format!(
+                "User: {}\nAssistant: {}",
+                redact_text(&row.prompt, secrets),
+                kotoyose_runtime::redact::redact(
+                    row.response.as_deref().unwrap_or_default(),
+                    secrets
+                )
+            )
+        })
+        .collect();
+    Some(format!("{FINISHED_HEADER}{}", tail(&turns.join("\n\n"))))
+}
 
 /// `events` は利用者へ公開した (伏せ字を通った) もの。`secrets` は利用者の発言の伏せに使う。
 pub(super) fn build(prompt: &str, events: &[TurnEvent], secrets: &[String]) -> String {

@@ -23,5 +23,5 @@ body:
           required: true
         - label: 自分に必要なもので、AI policy を守りました。 / I need this myself, and I followed the AI policy (AI_POLICY.md).
           required: true
-        - label: Pull request は `accepted` ラベルが付いてから出します。 / I will wait for the `accepted` label before I open a pull request.
+        - label: 新しい機能の Pull request は、`accepted` ラベルが付いてから出します。 / I will wait for the `accepted` label before I open a pull request for a new feature.
           required: true

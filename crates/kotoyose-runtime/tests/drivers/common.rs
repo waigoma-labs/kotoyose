@@ -39,7 +39,7 @@ pub fn request() -> TurnRequest {
         claude_config_dir: None,
         session_restarted: Default::default(),
         oneshot: None,
-        no_tools: false,
+        only_tools: None,
         steer: None,
     }
 }

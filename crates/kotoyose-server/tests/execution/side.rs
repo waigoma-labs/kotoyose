@@ -68,7 +68,7 @@ fn last_text(req: &TurnRequest) -> String {
 /// 質問の前に添えた参考情報を除いた本文。
 fn question_text(req: &TurnRequest) -> String {
     let text = last_text(req);
-    match text.split_once("</main-conversation-in-progress>\n\n") {
+    match text.split_once("</main-conversation-update>\n\n") {
         Some((_, question)) => question.to_owned(),
         None => text,
     }
@@ -423,7 +423,7 @@ async fn a_side_question_works_on_postgres() {
 async fn a_full_round(world: World) {
     world.turn("main", "work", "investigate the failure").await;
     let parent = world.driver.last();
-    assert!(!parent.no_tools);
+    assert!(parent.only_tools.is_none());
     assert!(parent.mcps.contains_key("tracker") && parent.mcps.len() == 2);
 
     let empty = world.side("work").await;
@@ -451,7 +451,7 @@ async fn a_full_round(world: World) {
     assert!(stream.contains(&side_key), "{stream}");
 
     let first = world.driver.last();
-    assert!(first.no_tools);
+    assert_eq!(first.only_tools, Some(vec![]));
     assert_eq!(first.model, "model-main");
     assert_eq!(first.reasoning_effort.as_deref(), Some("high"));
     assert!(first.mcps.is_empty(), "{:?}", first.mcps.keys());
@@ -486,7 +486,7 @@ async fn a_full_round(world: World) {
     let (again, _) = world.question("work", "and then?", "q2").await;
     assert_eq!(again, side_key);
     let second = world.driver.last();
-    assert!(second.no_tools);
+    assert_eq!(second.only_tools, Some(vec![]));
     assert_eq!(second.fork_from, None);
     assert_eq!(second.resume_session_id.as_deref(), Some("session-2"));
 
@@ -537,7 +537,7 @@ async fn a_full_round(world: World) {
     // 元の会話の次の turn は、サイドチャットを知らない。
     world.turn("main", "work", "continue").await;
     let next = world.driver.last();
-    assert!(!next.no_tools);
+    assert!(next.only_tools.is_none());
     assert_eq!(next.resume_session_id.as_deref(), Some("session-1"));
 }
 
@@ -585,8 +585,8 @@ async fn a_running_turn_is_shown_as_reference_without_tool_payloads() {
     assert_eq!(first.fork_from, None);
     assert_eq!(first.resume_session_id, None);
     let sent = last_text(&first);
-    assert!(sent.starts_with("<main-conversation-in-progress>\n"));
-    assert!(sent.ends_with("</main-conversation-in-progress>\n\nwhat are you doing?"));
+    assert!(sent.starts_with("<main-conversation-update>\n"));
+    assert!(sent.ends_with("</main-conversation-update>\n\nwhat are you doing?"));
     assert!(
         !first
             .system_prompt
@@ -1190,7 +1190,7 @@ async fn an_openai_parent_passes_its_history_as_messages() {
             .collect()
     };
     let first = world.driver.last();
-    assert!(first.no_tools);
+    assert_eq!(first.only_tools, Some(vec![]));
     assert_eq!(
         history(&first),
         [
@@ -1210,4 +1210,79 @@ async fn an_openai_parent_passes_its_history_as_messages() {
             "user: side two"
         ]
     );
+}
+
+/// 作業フォルダのある Claude の会話では読み取り系を、許したときだけ Web 検索も使える。
+#[tokio::test]
+async fn reading_and_web_search_are_the_only_tools() {
+    let folder = tempfile::tempdir().unwrap();
+    let mut config = config();
+    config.aliases.get_mut("main").unwrap().cwd = Some(folder.path().to_str().unwrap().into());
+    let world = world_with(
+        config,
+        AdminAuthConfig::new("admin", None),
+        StoragePool::memory(),
+        true,
+    );
+    world.turn("main", "work", "start").await;
+    let connections = world.side("work").await["model"]["options"][0]["connections"].clone();
+    assert_eq!(connections[0]["files"], true, "{connections}");
+    assert_eq!(connections[0]["web_search"], true, "{connections}");
+
+    world.question("work", "read it", "q1").await;
+    let reading = world.driver.last();
+    assert_eq!(
+        reading.only_tools.unwrap(),
+        ["Read", "Grep", "Glob"].map(str::to_owned)
+    );
+    assert!(reading.mcps.is_empty() && reading.approvals.is_none());
+    let system = reading.system_prompt.unwrap();
+    assert!(system.contains("Read, Grep, Glob"), "{system}");
+
+    let response = world
+        .ask(
+            "work",
+            json!({"text": "look it up", "request_id": "q2", "web_search": true}),
+        )
+        .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    text_body(response).await;
+    assert_eq!(
+        world.driver.last().only_tools.unwrap(),
+        ["Read", "Grep", "Glob", "WebSearch"].map(str::to_owned)
+    );
+}
+
+/// 続きの質問には、元の会話がその間に進んだ分だけを添える。
+#[tokio::test]
+async fn a_later_question_learns_what_the_main_conversation_did_since() {
+    let world = world();
+    world.turn("main", "work", "first task").await;
+    world.question("work", "side one", "q1").await;
+    assert_eq!(last_text(&world.driver.last()), "side one");
+
+    world.turn("main", "work", "second task").await;
+    let (key, _) = world.question("work", "side two", "q2").await;
+    let sent = last_text(&world.driver.last());
+    assert!(sent.contains("User: second task"), "{sent}");
+    assert!(sent.contains("answer to second task"), "{sent}");
+    assert!(!sent.contains("first task"), "{sent}");
+    assert_eq!(world.rows(&key).await[1].prompt, "side two");
+
+    // 伝え終わった分は繰り返さない。
+    world.question("work", "side three", "q3").await;
+    assert_eq!(last_text(&world.driver.last()), "side three");
+
+    // 実行中に聞いた turn は、終わった後にもう一度、終わった姿で伝える。
+    let held = world.hold("work", "hold third task").await;
+    world.question("work", "side four", "q4").await;
+    let sent = last_text(&world.driver.last());
+    assert!(sent.contains("has a turn in progress"), "{sent}");
+    assert!(!sent.contains("second task"), "{sent}");
+    world.driver.release();
+    text_body(held).await;
+    world.question("work", "side five", "q5").await;
+    let sent = last_text(&world.driver.last());
+    assert!(sent.contains("User: hold third task"), "{sent}");
+    assert!(!sent.contains("has a turn in progress"), "{sent}");
 }

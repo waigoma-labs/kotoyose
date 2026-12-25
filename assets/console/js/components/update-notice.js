@@ -4,7 +4,7 @@
 
 import { UPDATE_EVENT, hasDesktopIpc, restartDesktop, sendUpdateIdle, updateDetail } from "../core/desktop-bridge.js";
 import { el } from "../core/dom.js";
-import { hasUnsavedWork, watchEdits } from "../core/unsaved.js";
+import { hasUnsavedWork } from "../core/unsaved.js";
 import { confirmDialog } from "./confirm.js";
 
 let notice = null;
@@ -38,7 +38,6 @@ function buildNotice() {
 /** Starts listening to the app. Does nothing in a browser. */
 export function startDesktopUpdates() {
   if (notice || !hasDesktopIpc()) return;
-  watchEdits();
   notice = buildNotice();
 }
 

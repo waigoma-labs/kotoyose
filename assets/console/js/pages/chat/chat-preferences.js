@@ -6,6 +6,7 @@ export const HISTORY_RULES_KEY = "kotoyose.chat.historyRules";
 export const HISTORY_KIND_KEY = "kotoyose.chat.historyKind";
 export const HISTORY_SOURCE_KEY = "kotoyose.chat.historySource";
 export const SEND_KEY_KEY = "kotoyose.chat.sendKey";
+export const SIDE_WEB_KEY = "kotoyose.chat.sideWebSearch";
 
 const DEFAULT_LABEL_FIELDS = ["edition_label"];
 
@@ -166,6 +167,26 @@ export function saveCollapsedProjects(collapsed, storage) {
   const target = storage === undefined ? readGlobalStorage() : storage;
   try {
     target.setItem(COLLAPSED_PROJECTS_KEY, JSON.stringify([...collapsed]));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Whether side chat may search the web, where its model can. On until the owner turns it off. */
+export function loadSideWeb(storage) {
+  const target = storage === undefined ? readGlobalStorage() : storage;
+  try {
+    return target?.getItem(SIDE_WEB_KEY) !== "off";
+  } catch {
+    return true;
+  }
+}
+
+export function saveSideWeb(on, storage) {
+  const target = storage === undefined ? readGlobalStorage() : storage;
+  try {
+    target.setItem(SIDE_WEB_KEY, on ? "on" : "off");
     return true;
   } catch {
     return false;

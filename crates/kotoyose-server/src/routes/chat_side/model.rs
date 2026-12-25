@@ -1,6 +1,9 @@
 //! サイドチャットで選べるモデルと、選択を実行先に直す規則。要求から受け取るのはモデル・effort・接続だけで、
 //! 接続は設定がそのモデルに挙げるものに限り、指定が無ければサーバーが選ぶ。作業フォルダと場所は元の会話のまま。
-use super::{Refusal, turn::PinnedRun};
+use super::{
+    Refusal,
+    turn::{Offers, PinnedRun},
+};
 use crate::routes::handoff::source_run;
 use axum::http::StatusCode;
 use kotoyose_domain::{
@@ -56,7 +59,7 @@ impl Choice {
     }
 }
 
-/// 道具を確実に消せる接続 (Host の claude と openai)。
+/// 道具を確実に絞れる接続 (Host の claude と openai)。
 pub(super) fn runs_side_chat(connection: &Connection) -> bool {
     matches!(connection.driver, Driver::Claude | Driver::Openai)
         && !matches!(connection.on, Placement::Child(_))
@@ -298,11 +301,15 @@ pub(super) fn view(
             "connection": run.connection,
         }))
     };
-    // 名前と認証の種類だけを出す。秘密も接続先も出さない。
+    // 名前・認証の種類・使える道具だけを出す。秘密も接続先も出さない。
     let offer = |offered: &Offered| {
+        let connection = &config.connections[&offered.name];
+        let offers = Offers::of(connection, current.cwd.as_deref());
         json!({
             "name": offered.name,
-            "auth": config.connections[&offered.name].auth.kind(),
+            "auth": connection.auth.kind(),
+            "files": offers.files,
+            "web_search": offers.web,
             "disabled": (!offered.allowed).then_some(BLOCKED),
         })
     };

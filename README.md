@@ -7,7 +7,7 @@
 
 <h1 align="center">Kotoyose</h1>
 
-<p align="center"><strong>いつもの AI CLI も、skill や MCP も、ひとつの Chat に。自分のマシンで動きます。</strong></p>
+<p align="center"><strong>いつもの AI CLI も、skill や MCP も、ひとつの Web チャットに。自分のマシンで動きます。</strong></p>
 
 <p align="center">
   <a href="https://github.com/waigoma-labs/kotoyose/releases/latest"><img alt="Release" src="https://img.shields.io/github/v/release/waigoma-labs/kotoyose?style=flat-square"></a>
@@ -18,25 +18,27 @@
 <p align="center">日本語 | <a href="README.en.md">English</a></p>
 
 <p align="center">
-  <img alt="ひとつの Chat が Linux と Windows の 3 つのモデルに仕事を任せ、スマートフォンに承認の依頼が出ている画面" src="docs/images/chat.webp" width="900">
+  <img alt="ひとつのチャットが Linux と Windows の 3 つのモデルに仕事を任せ、スマートフォンに承認の依頼が出ている画面" src="docs/images/chat.webp" width="900">
+  <br>
+  <sub>左: Linux と Windows の 3 つのモデルに並行して任せる。右: 終わると自動で再開し、スマートフォンで承認を待つ。</sub>
 </p>
 
-Kotoyose は、公式の AI CLI (Claude Code、Codex、Grok Build、Antigravity、Cursor) と OpenAI 互換の接続先を、ひとつの Web チャットとひとつの API から使えるようにするセルフホストサーバーです。
-ログインは各 CLI のものをそのまま使います。Kotoyose は、選んだマシンでその CLI を動かします。
+Kotoyose は、公式の AI CLI (Claude Code、Codex、Grok Build、Antigravity、Cursor) と OpenAI 互換の接続先を、ひとつの Web チャットと API にまとめるセルフホストサーバーです。
+サブスクリプションも含めて、各 CLI のログインをそのまま使えます。端末を開いたままにする必要も、CLI ごとに skill や MCP を設定し直す必要もありません。
 
 ## できること
 
-- **どのモデルも、ひとつの Chat で。** モデル・フォルダ・マシン・承認の強さを会話ごとに選べます。ブラウザを閉じても作業は続きます。
-- **skill・prompt・MCP の登録は 1 回だけ。** toolset に束ねて、どの CLI でも使えます。
-- **エージェントが、別のエージェントに任せる。** 会話から別のモデルやマシンの会話を始め、終わると自動で続きに戻ります。
-- **ほかのマシンでも動く。** Windows や Linux の PC を *Child* として足すと、mTLS 経由でそのマシンで実行できます。
-- **スマートフォンから。** ホーム画面に置いて、通知を受け取り、承認に答えられます。
-- **OpenAI 互換 API。** 既存のクライアントを `/v1/chat/completions` に向け、作った設定を名前で呼び出せます。
+- **どのモデルも、ひとつのチャットで。** モデル・フォルダ・マシン・承認の強さを会話ごとに選べます。ブラウザを閉じても作業は続きます。
+- **skill・prompt・MCP の登録は 1 回だけ。** ツールセットにまとめて、どの CLI でも使えます。
+- **エージェントが、別のエージェントに任せる。** 別のモデルや別のマシンに作業を振り分け、終わると結果を受け取って自動で再開します。
+- **ほかのマシンでも動く。** Windows や Linux の PC を子機 (Child) として足すと、その PC の CLI とフォルダを使えます。通信は mTLS で守ります。
+- **スマートフォンから。** ホーム画面に置いて、通知を受け取り、承認に答えられます (Tailscale などで HTTPS の URL を用意します)。
+- **OpenAI 互換 API。** 既存のクライアントを `/v1/chat/completions` に向け、モデルや道具を組み合わせた設定 (Alias) を `model` の名前で呼び出せます。
 - **動かすのが簡単。** Web 画面を内蔵した Rust のバイナリです。Kotoyose 自体に Node や Python は要りません。
 
 ## クイックスタート
 
-Linux x64 と、そこに入った AI CLI (Claude Code、Codex など) が 1 つ以上必要です。
+Linux x64 のマシンと、そこに入った AI CLI (Claude Code、Codex など) が 1 つ以上必要です。Windows の PC は、後から Child としてつなげます。
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/waigoma-labs/kotoyose/main/scripts/get.sh | bash
@@ -50,19 +52,19 @@ Child の追加、Windows のデスクトップアプリ、手動での導入、
 
 ## 安全性
 
-**`place: local` のエージェントは、Kotoyose を動かすユーザーと同じ権限でマシンに触れます。**
-承認の設定はサンドボックスの代わりになりません。信頼できない入力やコードを扱うときは `place: isolated` (Linux、`bwrap` が必要) を使ってください。制限するのはファイルシステムで、ネットワークは共有のままです。
+**エージェントは、既定では Kotoyose を動かすユーザーと同じ権限でマシンに触れます。**
+承認の設定はサンドボックスの代わりになりません。信頼できない入力やコードを扱うときは隔離実行 (`isolated`。Linux だけ、`bwrap` が必要) を使ってください。ファイル・認証情報・プロセスを分けますが、ネットワークは共有のままです。
 
-Host を外から開けるようにする前に [SECURITY.md](SECURITY.md) を読んでください。脆弱性の報告方法もそこにあります。
+サーバー (Host) を外から開けるようにする前に [SECURITY.md](SECURITY.md) を読んでください。脆弱性の報告方法もそこにあります。
 
 ## 文書
 
-[利用ガイド](docs/usage-guide.md) · [provider の追加](docs/adding-a-provider.md) · [ロードマップ](docs/ROADMAP.md) · [変更履歴](CHANGELOG.md)
+[利用ガイド](docs/usage-guide.md) · [Provider の追加](docs/adding-a-provider.md) · [ロードマップ](docs/ROADMAP.md) · [変更履歴](CHANGELOG.md)
 
 ## 参加する
 
 不具合の報告と提案は、日本語でも英語でも歓迎です。
-**Pull request には、先に `accepted` ラベルの付いた Issue が必要です。** 無いものは自動で閉じます。
+不具合の修正・文書・小さな改善は、そのまま Pull request を出せます。新しい機能と大きな変更は、先に Issue で相談してください。
 AI を使うのは自由ですが、内容を自分で理解し、動かして確かめたものに限ります。[CONTRIBUTING.md](CONTRIBUTING.md) と [AI policy](AI_POLICY.md) を読んでください。
 
 ## ライセンス

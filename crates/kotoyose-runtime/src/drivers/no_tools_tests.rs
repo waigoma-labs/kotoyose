@@ -1,4 +1,4 @@
-//! 道具なしの turn (`no_tools`。サイドチャット) の起動と応答。1 回呼び出し (`oneshot`) と違い、セッションは残り、
+//! 使える道具を絞った turn (`only_tools`。サイドチャット) の起動と応答。1 回呼び出し (`oneshot`) と違い、セッションは残り、
 //! 作業フォルダの CLAUDE.md は元の会話と同じに読む。
 use super::*;
 use crate::{AgentDriver, OneShotControl};
@@ -9,7 +9,7 @@ use kotoyose_domain::{
 };
 use kotoyose_protocol::rewind::ForkFrom;
 
-fn request(no_tools: bool) -> TurnRequest {
+fn request(limited: bool) -> TurnRequest {
     TurnRequest {
         conversation_key: "side".into(),
         alias_name: "a".into(),
@@ -38,7 +38,7 @@ fn request(no_tools: bool) -> TurnRequest {
         claude_config_dir: None,
         session_restarted: Default::default(),
         oneshot: None,
-        no_tools,
+        only_tools: limited.then(Vec::new),
         steer: None,
     }
 }
@@ -90,6 +90,12 @@ fn a_turn_without_tools_launches_with_no_tools_but_keeps_its_session() {
     // 元の会話と同じ作業フォルダの CLAUDE.md を読む (oneshot は読まない)。
     assert_eq!(value_of(&launched, "--add-dir"), Some("/srv/work"));
 
+    // 一覧があれば、その道具だけを出す。
+    req.only_tools = Some(vec!["Read".into(), "WebSearch".into()]);
+    let reading = args(&req, Some(&mcp));
+    assert_eq!(value_of(&reading, "--tools"), Some("Read,WebSearch"));
+    assert!(!has(&reading, "--mcp-config") && has(&reading, "--disable-slash-commands"));
+
     let mut oneshot = request(false);
     oneshot.oneshot = Some(OneShotControl);
     let oneshot = args(&oneshot, None);
@@ -115,10 +121,17 @@ fn file_mentions_are_made_inert_but_addresses_are_kept() {
     assert_eq!(inert("me@host"), "me@host");
 }
 
-/// 万一 CLI が道具の許可や質問を求めても、その場で断る (承認の窓は出さない)。
+/// CLI が道具の許可や質問を求めたら、一覧だけで答える (承認の窓は出さない)。
 #[cfg(unix)]
 #[tokio::test]
-async fn a_tool_request_in_a_turn_without_tools_is_denied() {
+async fn a_tool_request_in_a_limited_turn_is_decided_by_the_list() {
+    assert_eq!(decisions(&[]).await, ["deny", "deny"]);
+    assert_eq!(decisions(&["Read"]).await, ["allow", "deny"]);
+}
+
+/// 許す道具が `only` のとき、`Read` と質問の求めへの答え。
+#[cfg(unix)]
+async fn decisions(only: &[&str]) -> Vec<String> {
     use futures_util::StreamExt;
     use std::os::unix::fs::PermissionsExt;
 
@@ -155,6 +168,7 @@ printf '%s\n' '{{"type":"result","subtype":"success","is_error":false,"session_i
     });
     driver.binary = script.to_string_lossy().into_owned();
     let mut req = request(true);
+    req.only_tools = Some(only.iter().map(|tool| (*tool).to_owned()).collect());
     req.cwd = None;
     req.messages = vec![kotoyose_protocol::ChatMessage {
         role: "user".into(),
@@ -169,21 +183,24 @@ printf '%s\n' '{{"type":"result","subtype":"success","is_error":false,"session_i
     assert_eq!(answers.len(), 2, "{events:?}");
     let sent = std::fs::read_to_string(&prompt).unwrap();
     assert!(sent.contains("@\u{200b}/etc/hosts"), "{sent}");
-    for answer in answers {
-        assert_eq!(
-            answer["response"]["response"]["behavior"], "deny",
-            "{answer}"
-        );
-    }
     assert!(
         !events
             .iter()
             .any(|event| matches!(event, kotoyose_domain::TurnEvent::PermissionRequest { .. })),
         "{events:?}"
     );
+    answers
+        .iter()
+        .map(|answer| {
+            answer["response"]["response"]["behavior"]
+                .as_str()
+                .unwrap()
+                .to_owned()
+        })
+        .collect()
 }
 
-/// 道具を確実に消せない driver は、黙って道具ありで走らせない。
+/// 道具を確実に絞れない driver は、黙っていつもの道具で走らせない。
 #[tokio::test]
 async fn drivers_that_cannot_remove_tools_refuse_the_turn() {
     let auth = || AuthConfig::Subscription {
@@ -192,5 +209,5 @@ async fn drivers_that_cannot_remove_tools_refuse_the_turn() {
     };
     let codex = codex::CodexDriver::new(auth());
     let error = codex.run_turn(request(true)).await.err().expect("refused");
-    assert!(error.to_string().contains("without tools"), "{error}");
+    assert!(error.to_string().contains("limit the tools"), "{error}");
 }

@@ -76,6 +76,7 @@ test("update_item_appears_only_when_available", () => {
   for (const phase of ["available", "downloading", "ready", "waiting"]) {
     assert.equal(update(mountSidebar({ ...host, phase, latest: { version: "2.5.0-rc.1" } })).textContent, "Update to v2.5.0-rc.1");
   }
+  assert.equal(update(mountSidebar({ ...host, phase: "waiting", restart_only: true })), undefined);
   for (const phase of ["up_to_date", "installing", "restarting", "installed", "failed"]) {
     assert.equal(update(mountSidebar({ ...host, phase })), undefined);
   }

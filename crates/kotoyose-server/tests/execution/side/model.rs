@@ -1,7 +1,7 @@
 //! サイドチャットのモデルの選び直し。同じ接続ではセッションを再開し、接続が変わるときは記録を渡し直す。
 use super::*;
 
-const TAG: &str = "<main-conversation-in-progress>";
+const TAG: &str = "<main-conversation-update>";
 
 /// `claude` (model-main / model-other)、別の claude 接続 `claude2` (model-second)、openai の `local`、
 /// 学習されうる `learning`、CLI の `codex` を持つ設定。
@@ -139,7 +139,7 @@ async fn another_model_on_the_same_connection_keeps_the_cli_session() {
         Some("session-1")
     );
     assert_eq!(first.resume_session_id, None);
-    assert!(first.no_tools && first.mcps.is_empty());
+    assert!(first.only_tools.is_some() && first.mcps.is_empty());
 
     // 選んだモデルは、指定の無い次の質問でも使う。
     world.question("work", "and then?", "q2").await;
@@ -537,7 +537,7 @@ async fn a_request_cannot_move_the_folder_place_or_tools() {
     let req = world.driver.last();
     assert_eq!(req.model, "model-other");
     assert_eq!(req.cwd, None);
-    assert!(req.no_tools && req.mcps.is_empty() && req.approvals.is_none());
+    assert!(req.only_tools.is_some() && req.mcps.is_empty() && req.approvals.is_none());
     let TurnApproval::Policy(policy) = req.approval else {
         panic!("a side turn uses a deny-all policy");
     };
@@ -712,7 +712,7 @@ async fn the_status_lists_a_models_connections_without_secrets_or_urls() {
     let open = option("openai/model-open");
     assert_eq!(
         open["connections"],
-        json!([{"name": "local", "auth": "other", "disabled": null}])
+        json!([{"name": "local", "auth": "other", "disabled": null, "files": false, "web_search": false}])
     );
     let text = view.to_string();
     for hidden in ["SIDE_KEY", "localhost:9"] {

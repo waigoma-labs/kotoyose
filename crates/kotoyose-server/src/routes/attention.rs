@@ -29,10 +29,12 @@ const MAX_UNREAD_ITEMS: usize = 100;
 ///     {"kind": "unread", "conversation_key": "…", "interaction_id": 34, "status": "completed",
 ///      "finished_at": "…", "unread_turns": 2}
 ///   ],
-///   "conversations": {"<conversation_key>": {"approvals": 1, "questions": 0, "unread": 1}}
+///   "conversations": {"<conversation_key>": {"approvals": 1, "questions": 0, "unread": 1}},
+///   "console": "…", "instance": "…"
 /// }
 /// ```
 ///
+/// `console` は配っている画面の版、`instance` は Host の起動ごとの値。開いたままの画面が、更新と再起動に気づくために使う。
 /// `items` は承認・質問 (始まった順)、未読 (新しい順) の並び。
 ///
 /// `counts` の単位が違う点に注意する。`approvals` と `questions` は要求の件数 (1 つの会話に 2 件あれば 2)、
@@ -48,7 +50,10 @@ pub(crate) async fn list(
 ) -> Result<Json<Value>, AppError> {
     let awaiting = state.turns.awaiting(ADMIN_OWNER);
     let unread = state.sessions.unread_conversations(ADMIN_OWNER).await?;
-    Ok(Json(view(&awaiting, &unread)))
+    let mut view = view(&awaiting, &unread);
+    view["console"] = json!(crate::console::console_version());
+    view["instance"] = json!(crate::instance_id());
+    Ok(Json(view))
 }
 
 fn view(awaiting: &[crate::turns::AwaitingRequest], unread: &[UnreadConversation]) -> Value {

@@ -633,7 +633,7 @@ function panelFixture(extra = {}) {
   const act = (name) => (...args) => { calls.push([name, ...args]); };
   const panel = mountSideChatPanel({
     onSend: act("send"), onStop: act("stop"), onRetry: act("retry"), onReconnect: act("reconnect"),
-    onReload: act("reload"), onNew: act("new"), onDraft: act("draft"), onChoose: act("choose"), onAdd: act("add"),
+    onReload: act("reload"), onNew: act("new"), onDraft: act("draft"), onChoose: act("choose"), onWeb: act("web"), onAdd: act("add"),
     confirm: async () => { calls.push(["confirm"]); return panelState.confirmed; },
   });
   const panelState = { confirmed: true };
@@ -667,7 +667,7 @@ const visible = (node) => {
 nodeTest("an empty side chat explains itself and warns about the first question only", () => {
   const f = panelFixture();
   assert.match(f.text(), /current conversation/);
-  assert.match(f.text(), /No tools/);
+  assert.match(f.text(), /cannot read or change files/);
   assert.match(f.text(), /first question/i);
   assert.equal(visible(f.textarea()), true);
   assert.equal(f.button("New side chat") && visible(f.button("New side chat")), false);
@@ -676,7 +676,42 @@ nodeTest("an empty side chat explains itself and warns about the first question 
   f.show({ turns: [turn("a")], sideKey: "side-1" });
   assert.doesNotMatch(f.text(), /re-reads/);
   assert.equal(visible(f.button("New side chat")), true);
-  assert.match(f.button("New side chat").getAttribute("title"), /as it is now/);
+  assert.match(f.button("New side chat").getAttribute("title"), /start again/);
+});
+
+const reading = (web = true) => {
+  const model = models();
+  model.options[0].connections = [{ ...connection("local"), files: true, web_search: web }];
+  return model;
+};
+
+nodeTest("web search is a switch shown only where the model has it", async () => {
+  const f = panelFixture({ model: reading(), web: true });
+  assert.match(f.text(), /can read files but not change them/);
+  const web = f.button("Web search");
+  assert.deepEqual([visible(web), web.getAttribute("aria-pressed")], [true, "true"]);
+  await web.click();
+  assert.deepEqual(f.calls.at(-1), ["web", false]);
+  f.show({ model: reading(), web: false });
+  assert.equal(web.getAttribute("aria-pressed"), "false");
+  f.show({ model: reading(false), web: true });
+  assert.equal(visible(web), false);
+});
+
+nodeTest("a question asks for web search while it is on and the model has it", async () => {
+  const sent = async (model, on) => {
+    const f = fixture();
+    f.read = async () => view({ model });
+    await f.open();
+    f.sync.setWeb(on);
+    void f.sync.send("why?");
+    await settle();
+    f.sync.cleanup();
+    return f.calls.find(([kind]) => kind === "post")[2].web_search;
+  };
+  assert.equal(await sent(reading(), true), true);
+  assert.equal(await sent(reading(), false), undefined);
+  assert.equal(await sent(reading(false), true), undefined);
 });
 
 nodeTest("a conversation that cannot use it shows why and no box; earlier answers stay", () => {

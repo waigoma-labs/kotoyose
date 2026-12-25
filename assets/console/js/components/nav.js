@@ -4,6 +4,7 @@ import { el } from "../core/dom.js";
 import { renderAccountMenu } from "./account-menu.js";
 import { brandMark } from "./brand-mark.js";
 import { childSwitch } from "./child-switch.js";
+import { consoleUpdateNotice } from "./console-update.js";
 import { updateNotice } from "./update-notice.js";
 
 
@@ -94,6 +95,7 @@ export function renderSidebar({
       toggleBtn),
     drawer,
     updateNotice(),
+    consoleUpdateNotice(),
   );
 
   const setMenuOpen = (open) => {
