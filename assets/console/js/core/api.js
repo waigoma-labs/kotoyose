@@ -1,5 +1,7 @@
 // Thin wrapper over the existing admin API. Sends same-origin session cookies and CSRF header.
 
+import { rememberListPath, takeEarly } from "./early.js";
+import { createPollReader } from "./poll-reader.js";
 import { keepsUnsaved } from "./unsaved.js";
 
 // Requests that change something and have no answer yet: closing the window now would lose what becomes of them.
@@ -73,7 +75,7 @@ async function sendFetch(method, path, { accept = "application/json", headers = 
   }
   let response;
   try {
-    response = await fetch(path, init);
+    response = await ((method === "GET" && takeEarly(path)) || fetch(path, init));
   } catch (cause) {
     if (cause && cause.name === "AbortError") throw cause;
     throw new ApiError(0, "Could not reach the server.");
@@ -138,6 +140,16 @@ async function checkAnswer(url) {
   }
   abort.abort();
 }
+
+// The chat asks for these three together every few seconds; asked for in one go they are one request.
+const poll = createPollReader({
+  one: {
+    summary: () => request("GET", "/admin/chat/agents"),
+    agents: (key) => request("GET", `/admin/chat/conversation-agents/${enc(key)}`),
+    queue: (key) => request("GET", `/admin/chat/queue/${enc(key)}`),
+  },
+  all: (key) => request("GET", `/admin/chat/poll/${enc(key)}`),
+});
 
 export const api = {
   session: () => request("GET", "/admin/session"),
@@ -316,7 +328,9 @@ export const api = {
       if (autoOwners?.length) params.set("auto_owners", autoOwners.join(","));
       if (autoAliases?.length) params.set("auto_aliases", autoAliases.join(","));
     }
-    return request("GET", `/admin/sessions?${params.toString()}`);
+    const path = `/admin/sessions?${params.toString()}`;
+    if (!Number(offset) && !params.has("q")) rememberListPath(path);
+    return request("GET", path);
   },
   sessionFacets: ({ includeSubagents = false } = {}) =>
     request("GET", `/admin/session-facets${includeSubagents ? "?include_subagents=true" : ""}`),
@@ -345,8 +359,8 @@ export const api = {
   bumpProviderDeclarationVersion: (id, payload) => request("POST", `/admin/provider-declarations/${enc(id)}/bump-version`, payload),
   deleteProviderDeclaration: (id) => request("DELETE", `/admin/provider-declarations/${enc(id)}`),
   decideChatApproval: (requestId, decision, answers) => request("POST", `/admin/chat/approvals/${enc(requestId)}`, answers ? { decision, answers } : { decision }),
-  conversationAgents: (key) => request("GET", `/admin/chat/conversation-agents/${enc(key)}`),
-  agentsSummary: () => request("GET", "/admin/chat/agents"),
+  conversationAgents: (key) => poll.read("agents", key),
+  agentsSummary: () => poll.read("summary"),
   cancelAgent: (taskId) => request("POST", `/admin/chat/agents/${enc(taskId)}/cancel`),
   // 会話のバックグラウンドのコマンド (agent が start_command で始めたもの)。一覧と取消だけ。
   chatCommands: (key) => request("GET", `/admin/chat/commands/${enc(key)}`),
@@ -373,7 +387,7 @@ export const api = {
   },
   chatTurns: () => request("GET", "/admin/chat/turns"),
   // 実行中に積んだ追加メッセージ (Host に保存)。POST は会話が空いていれば 409 `idle` (積まない)。
-  chatQueue: (key) => request("GET", `/admin/chat/queue/${enc(key)}`),
+  chatQueue: (key) => poll.read("queue", key),
   enqueueChatMessage: (key, content, settings, files) =>
     request("POST", `/admin/chat/queue/${enc(key)}`, { content, settings, ...(files?.length ? { files } : {}) }),
   editQueuedMessage: (key, id, text) => request("PATCH", `/admin/chat/queue/${enc(key)}/${Number(id)}`, { text }),

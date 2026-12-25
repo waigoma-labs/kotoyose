@@ -11,6 +11,31 @@
 <link rel="manifest" href="/admin/manifest.webmanifest">
 <link rel="apple-touch-icon" sizes="180x180" href="/admin/icons/apple-touch-icon.png">
 <title>Kotoyose Console</title>
+<script>
+// Starts the reads of the first page while the program itself is still loading (js/core/early.js hands them out).
+{
+  // A browser has six connections to a Host: what the first look needs comes first.
+  const paths = ["/admin/config", "/admin/session"];
+  const chat = /^#\/chat(?:\/([^/?]+))?$/.exec(location.hash);
+  if (chat) {
+    // The page size of history-paging.js. An imported conversation is asked for with more than its key.
+    if (chat[1] && !chat[1].startsWith("host%3A")) paths.unshift(`/admin/sessions/${chat[1]}?limit=${matchMedia("(pointer: coarse)").matches ? 15 : 40}`);
+    paths.push("/admin/components/catalog");
+    try {
+      const list = localStorage.getItem("kotoyose.listPath");
+      if (list?.startsWith("/admin/sessions?")) paths.push(list);
+    } catch { /* blocked storage */ }
+    paths.push("/admin/chat/turns", "/admin/tags");
+  }
+  paths.push("/admin/chat/attention", "/admin/host-update");
+  const reads = {};
+  for (const path of paths) {
+    reads[path] = fetch(path, { credentials: "same-origin", headers: { Accept: "application/json", "X-Kotoyose-Admin": "1" } });
+    reads[path].catch(() => {});
+  }
+  globalThis.kotoyoseEarly = { at: Date.now(), reads };
+}
+</script>
 <link rel="icon" type="image/svg+xml" href="__ASSET_BASE__/brand/kotoyose.svg">
 <script>
 // The web fonts are several MB in Japanese. A phone has good ones of its own, so only a computer loads them.

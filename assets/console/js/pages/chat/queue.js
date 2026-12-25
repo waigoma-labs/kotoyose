@@ -675,5 +675,6 @@ export function mountQueue(chat) {
 
   return {
     node, follow, sync, submit, cleanup, showWithdrawal, isSending: () => sending.has(chat.conversationKey),
+    isEmpty: () => !state.items.length && !state.steers.length,
   };
 }

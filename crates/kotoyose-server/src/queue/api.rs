@@ -102,7 +102,7 @@ fn queue_view(state: &AppState, key: &str, snapshot: &QueueSnapshot, steers: Vec
     })
 }
 
-async fn current(state: &AppState, key: &str) -> Result<Value, Rejection> {
+pub(crate) async fn current(state: &AppState, key: &str) -> Result<Value, Rejection> {
     // 途中指示を先に読む。戻す側は「キューに積んでから一覧から外す」ので、この順なら、どちらにも無い瞬間が無い。
     let steers = state.queue.steers.list(key);
     let snapshot = state.sessions.queue_snapshot(key).await.map_err(storage)?;

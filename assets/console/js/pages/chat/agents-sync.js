@@ -1,10 +1,14 @@
-// ページ表示中に 3 秒ごとへ裏の子エージェント状態と自動起動ターンを同期する。
+// ページ表示中、裏の子エージェントの状態と自動起動ターンを同期する。動いているものがある間は 3 秒ごと、無ければ間隔を延ばす。
 
 import { api } from "../../core/api.js";
 import { decisionsSignature, shouldFetchDecisions, wakeAction } from "./agents-model.js";
 import { isLiveTurnStatus, turnStore } from "./turn-store.js";
 
 const DEFAULT_INTERVAL_MS = 3000;
+// 何も動いていない確認がこの回数続いたら、間隔を延ばし始める (他の端末や、送った直後の変化を先に拾う)。
+const IDLE_AFTER = 3;
+const IDLE_STEP = 1.5;
+const IDLE_MAX_MS = 12_000;
 // 走っている子がいる間に、判断の履歴を取り直す間隔 (子の状態が変わらなくても、判断役が許した分が増える)。
 const DECISIONS_MIN_INTERVAL_MS = 9000;
 const DECISIONS_LIMIT = 100;
@@ -26,10 +30,14 @@ export function createAgentsSync({
   now = Date.now,
   onReloadConversation,
   onQueue,
+  isBusy = () => false,
   isAlive,
   intervalMs = DEFAULT_INTERVAL_MS,
 }) {
   let timer = null;
+  let idlePolls = 0;
+  let idleKey = null;
+  let polledAt = 0;
   let stopped = false;
   let inFlight = null;
   let pollRequested = false;
@@ -52,8 +60,23 @@ export function createAgentsSync({
     if (stopped || !isAlive() || isPageHidden()) return;
     timer = setTimeout(() => {
       timer = null;
-      void pollOnce();
+      // 間隔を延ばしている間も、この画面で何かを始めたらすぐ確かめる。
+      if (!isBusy() && now() - polledAt < idleInterval() - intervalMs / 2) schedule();
+      else void pollOnce();
     }, intervalMs);
+  }
+
+  function idleInterval() {
+    const steps = Math.max(0, idlePolls - IDLE_AFTER);
+    return steps ? Math.max(intervalMs, Math.min(IDLE_MAX_MS, intervalMs * IDLE_STEP ** steps)) : intervalMs;
+  }
+
+  /** 会話のどれかで何かが動いているか。確かめられなかったときは、動いているものとして扱う。 */
+  function isWorking(key, conversations, detail) {
+    if (!conversations || (key && !detail) || isBusy()) return true;
+    if (key && isLiveTurnStatus(turnStore.get(key)?.status)) return true;
+    return Object.values(conversations).some((entry) => (
+      entry?.running > 0 || entry?.commands > 0 || entry?.approvals > 0 || entry?.parent_turn_id));
   }
 
   function buildSummaryEntry(conversations, key, detail) {
@@ -172,14 +195,19 @@ export function createAgentsSync({
 
     clearTimer();
     const key = getConversationKey();
+    polledAt = now();
     inFlight = (async () => {
       try {
-        const [summaryRes, detailRes] = await Promise.allSettled([
+        // 追加メッセージのキューも同じ周期で引く (別の端末で積んだ分や、Host が流した分を拾う)。続けて頼むと、
+        // 3 つが 1 回の往復になる (core/poll-reader.js)。
+        const reads = Promise.allSettled([
           typeof api.agentsSummary === "function" ? api.agentsSummary() : Promise.resolve(null),
           key && typeof api.conversationAgents === "function"
             ? api.conversationAgents(key)
             : Promise.resolve(null),
         ]);
+        if (key) onQueue?.(key);
+        const [summaryRes, detailRes] = await reads;
         if (stopped || !isAlive()) return;
 
         const conversations = summaryRes.status === "fulfilled" && summaryRes.value
@@ -190,12 +218,12 @@ export function createAgentsSync({
         }
 
         const detail = detailRes.status === "fulfilled" ? detailRes.value : null;
+        idlePolls = idleKey === key && !isWorking(key, conversations, detail) ? idlePolls + 1 : 0;
+        idleKey = key;
         if (key && getConversationKey() === key) {
           if (detail) {
             onConversationAgents?.(key, detail);
           }
-          // 追加メッセージのキューも同じ周期で引く (別の端末で積んだ分や、Host が流した分を拾う)。
-          onQueue?.(key);
           const entry = buildSummaryEntry(conversations, key, detail);
           // The command list must not hold back the wake sync (a reload), nor the other way round.
           await Promise.all([syncWakeState(key, entry), syncCommands(key, detail), syncDecisions(key, detail)]);
@@ -238,6 +266,7 @@ export function createAgentsSync({
 
   function refreshNow() {
     if (stopped || !isAlive()) return;
+    idlePolls = 0;
     clearTimer();
     void pollOnce();
   }

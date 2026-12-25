@@ -22,7 +22,7 @@ const TITLES = { folder: "Folder", worktree: "Worktree", toolset: "Toolset", mod
 const FLAT_ALIAS_NOTE = "Changing a part starts from the model only; this alias's own prompts and tools are not carried over.";
 
 function modelPicker(chat, ui) {
-  const { selection, catalog, tags } = chat;
+  const { selection, catalog } = chat;
   const effortOf = (ref) => {
     const effort = ref === selection.model ? selection.effort : chat.modelEfforts.get(ref);
     return effortStepsFor(catalog, ref).includes(effort) ? effort : null;
@@ -56,7 +56,7 @@ function modelPicker(chat, ui) {
 
   /** The saved aliases, folded like a provider and grouped by their tags. */
   function savedGroup(matches, group) {
-    const tagged = savedGroups(catalog, tags);
+    const tagged = savedGroups(catalog, chat.tags);
     const aliasRows = (items, tag) => items.filter(({ name }) => matches(name, tag)).map(({ name }) => menuRow({
       label: name, checked: selection.mode === "alias" && selection.alias === name,
       onSelect: () => ui.apply(chooseAlias, name),

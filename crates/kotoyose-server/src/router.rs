@@ -210,6 +210,10 @@ pub fn build_router(state: Arc<AppState>) -> Router {
                 .delete(crate::routes::chat_memo::remove),
         )
         .route(
+            "/admin/chat/poll/{key}",
+            get(crate::routes::chat_agents::poll),
+        )
+        .route(
             "/admin/chat/queue/{key}",
             get(crate::queue::list)
                 .post(crate::queue::post)

@@ -29,7 +29,7 @@ import { mountComposer } from "./composer.js";
 import { mountConversation } from "./conversation.js";
 import { forgetConversation, keepConversation, keptConversation, sameTurns, shownPage } from "./conversation-cache.js";
 import { activeDraftKey, draftKey, loadDraft } from "./draft-store.js";
-import { HISTORY_PAGE_SIZE } from "./history-paging.js";
+import { historyPageSize } from "./history-paging.js";
 import { createHistoryLoader } from "./history-loader.js";
 import { createSessionEventsStore } from "./session-events.js";
 import { mountStatusBar } from "./status-bar.js";
@@ -78,7 +78,9 @@ export async function renderChat(main, { config, rest, query = null }) {
   // Only the newest turns are on the screen; the older ones are read by the "Load older turns" row, Rewind and Fork.
   chat.history = createHistoryLoader(chat, { onCursorLost: () => reloadConversation({ fresh: true }) });
 
-  const selectionData = Promise.allSettled([api.componentsCatalog(), api.tags()]);
+  const catalogRead = Promise.allSettled([api.componentsCatalog()]);
+  // Only the headings of the saved aliases in the model menu need the tags: nothing waits for them.
+  api.tags().then((tags) => { chat.tags = tags; }, () => { chat.tags = null; });
   // カタログの取得中も既存の会話とサイドバーを表示する。
   chat.catalog = {
     aliases: Object.keys(config?.aliases ?? {}).sort().map((name) => ({ name })),
@@ -414,11 +416,10 @@ export async function renderChat(main, { config, rest, query = null }) {
   sidebar.restore();
   const sessionsPromise = chat.loadSessions();
   const activeTurnsPromise = turnStore.syncActiveTurns();
-  const catalogReady = selectionData.then(([catalogResult, tagsResult]) => {
+  const catalogReady = catalogRead.then(([catalogResult]) => {
     if (!chat.isAlive()) return;
     if (catalogResult.status === "fulfilled") chat.catalog = catalogResult.value;
     else chat.errorArea.append(errorLine(`Could not load selection catalog: ${catalogResult.reason.message}`));
-    chat.tags = tagsResult.status === "fulfilled" ? tagsResult.value : null;
     if (initialRoute.conversationKey) return;
     chat.selection = chat.newChatSelection();
     chat.loadingSelection = false;
@@ -482,7 +483,7 @@ export async function renderChat(main, { config, rest, query = null }) {
     try {
       const [detail] = await Promise.all([
         api.sessionDetail(key, {
-          provider: chat.sourceProvider, runtimeSessionId: chat.sourceRuntimeSessionId, limit: HISTORY_PAGE_SIZE,
+          provider: chat.sourceProvider, runtimeSessionId: chat.sourceRuntimeSessionId, limit: historyPageSize(),
         }),
         catalogReady,
       ]);
@@ -655,6 +656,7 @@ export async function renderChat(main, { config, rest, query = null }) {
       return ok;
     },
     onQueue: () => chat.queue?.sync(),
+    isBusy: () => chat.isStreaming?.() || chat.queue?.isEmpty() === false,
     isAlive: chat.isAlive,
   });
 
