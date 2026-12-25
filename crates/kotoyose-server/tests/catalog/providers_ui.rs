@@ -353,11 +353,16 @@ async fn console_crud_settings_machine_and_tools_contracts() {
             "{provider}"
         );
     }
-    let (status, root) = request(&app, "GET", "/", json!({}), false).await;
-    assert_eq!(
-        (status, root),
-        (StatusCode::TEMPORARY_REDIRECT, Value::Null)
-    );
+    let root = tower::ServiceExt::oneshot(
+        app.clone(),
+        axum::http::Request::get("/")
+            .body(axum::body::Body::empty())
+            .unwrap(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(root.status(), StatusCode::TEMPORARY_REDIRECT);
+    assert_eq!(root.headers()["location"], "/admin/ui");
     let (status, machine) = request(&app, "GET", "/admin/machine", json!({}), false).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(machine["platform"], std::env::consts::OS);
