@@ -104,7 +104,7 @@ Executions は委譲したターンと記録済みの親会話・親ターンを
 curl -fsSL https://raw.githubusercontent.com/waigoma-labs/kotoyose/main/scripts/get.sh | bash
 ```
 
-GitHub Releases の最新版を取得し、SHA-256 を確かめてから、今のユーザーのホームの下に入れます。`sudo` は使いません。`bash` の後ろに `-s -- --port 9000` (ポート) や `-s -- --version 2.7.2` (版) を足せます。
+GitHub Releases の最新版を取得し、SHA-256 を確かめてから、今のユーザーのホームの下に入れます。`sudo` は使いません。`bash` の後ろに `-s -- --port 9000` (ポート) や `-s -- --version 2.7.3` (版) を足せます。
 
 | 場所 | 中身 |
 | --- | --- |
@@ -127,10 +127,10 @@ Linux の配布バイナリ (Host / Child) は musl で静的リンクしてお�
 Linux で隔離実行 (`place: isolated`) を使う場合は `bwrap` が必要です。
 
 公開リポジトリの GitHub Releases から `kotoyose-<版>-linux-x64.tar.gz` と対応する `.sha256` を同じディレクトリにダウンロードし、照合して展開します。
-以下の `2.7.2` は、ダウンロードした版に置き換えてください。
+以下の `2.7.3` は、ダウンロードした版に置き換えてください。
 
 ```sh
-version=2.7.2
+version=2.7.3
 archive="kotoyose-${version}-linux-x64.tar.gz"
 sha256sum -c "${archive}.sha256" && tar -xzf "$archive" && cd "kotoyose-${version}"
 bin/kotoyose-server
