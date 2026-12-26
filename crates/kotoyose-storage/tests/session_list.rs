@@ -674,6 +674,7 @@ async fn kind_source_and_child_filters() {
             auto_aliases: vec![format!("alias-{p}")],
             source,
             child: child.map(Into::into),
+            per_project: false,
         };
         let run =
             async |f: SessionListFilter| sorted(keys(&page(&repo, &p, false, None, f).await, &p));
@@ -788,6 +789,60 @@ async fn search_covers_every_row_and_ignores_timestamps() {
         assert!(hits("sure%thing").await.is_empty());
         assert!(hits("sure\\").await.is_empty());
         assert!(hits("100_").await.is_empty());
+    })
+    .await;
+}
+
+/// 新しい会話がいくつあっても、各プロジェクトの新しい会話を決めた件数だけ返す。
+#[tokio::test]
+async fn per_project_counts_the_limit_inside_each_project() {
+    each_backend(async |repo, p| {
+        let key = |name: &str| format!("{p}-{name}");
+        for (at, name) in ["a1", "a2", "b1", "a3", "n1", "n2", "n3"]
+            .into_iter()
+            .enumerate()
+        {
+            put(
+                &repo,
+                Row {
+                    key: &key(name),
+                    at: at as i64,
+                    prompt: &p,
+                    ..Default::default()
+                },
+            )
+            .await;
+            if !name.starts_with('n') {
+                let patch = SessionSettingsPatch {
+                    project: Some(Some(key(&name[..1]))),
+                    ..Default::default()
+                };
+                repo.patch_session_settings(&key(name), &patch)
+                    .await
+                    .unwrap();
+            }
+        }
+        let run = async |limit, offset, q| {
+            let filter = SessionListFilter {
+                per_project: true,
+                ..Default::default()
+            };
+            let query = SessionListQuery {
+                limit,
+                offset,
+                q,
+                include_subagents: false,
+                owner: None,
+                filter,
+            };
+            repo.list_session_page(&query).await.unwrap()
+        };
+        let found = run(2, 0, Some(p.as_str())).await;
+        assert_eq!(keys(&found, &p), strs(&["a3", "b1", "a2"]));
+        assert_eq!(found.total, 7);
+        assert_eq!(keys(&run(2, 2, Some(p.as_str())).await, &p), strs(&["a1"]));
+        // 検索しないときも同じ。
+        assert_eq!(keys(&run(2, 0, None).await, &p), strs(&["a3", "b1", "a2"]));
     })
     .await;
 }

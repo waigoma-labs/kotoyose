@@ -23,7 +23,7 @@ import { turnStore } from "./turn-store.js";
 
 import {
   applyOrder, collapseKey, groupSessions, PROJECT_SESSIONS_SHOWN, PROJECT_SESSIONS_STEP, projectSelection, reorderNames,
-  shownSessionCount,
+  shownSessionCount, withProjectRows,
 } from "./projects-model.js";
 import { createProjectDrag } from "./project-drag.js";
 import { openSessionContextMenu } from "./session-context-menu.js";
@@ -38,6 +38,8 @@ import { createSidebarDrawer } from "./sidebar-drawer.js";
 import { draftKey, setActiveDraftKey } from "./draft-store.js";
 
 const SESSION_LIMIT = 50;
+// The newest chats of each project come with the first page, so that a burst of other chats cannot empty the projects.
+const PER_PROJECT = 50;
 const SESSION_PAGE_MAX = 200;
 const SEARCH_DEBOUNCE_MS = 200;
 const KIND_LABELS = [
@@ -51,6 +53,7 @@ const SOURCE_CHOICES = [
 let sidebarQuery = "";
 let cachedSessions = [];
 let cachedSessionsTotal = 0;
+let cachedProjectRows = [];
 // Query, kind, source and rules the cached list was loaded with: the server filters, so all four decide reuse.
 let cachedSidebarKey = "";
 let cachedSidebarScrollTop = 0;
@@ -69,6 +72,7 @@ export function _resetForTest() {
   sidebarQuery = "";
   cachedSessions = [];
   cachedSessionsTotal = 0;
+  cachedProjectRows = [];
   cachedSidebarKey = "";
   cachedSidebarScrollTop = 0;
   cachedProjects = [];
@@ -272,6 +276,9 @@ export function mountSidebar(chat) {
   let listKnown = false;
   let sessionsTotal = 0;
   let sessions = [];
+  // Chats in a project that may lie beyond the loaded page; `sessions` alone decides paging and the range.
+  let projectRows = [];
+  const listedRows = () => withProjectRows(sessions, projectRows);
   let agentSummaries = cachedAgentSummaries;
   let sidebarFetchSeq = 0;
   let historyKind = loadHistoryKind();
@@ -390,7 +397,7 @@ export function mountSidebar(chat) {
     }
     const scrollTop = listWrap.scrollTop;
     // Server rows are shown as returned (so total and Show more stay true); only unsaved ones need the local filter.
-    const displaySessions = mergeProvisionalSessions(sessions, turnStore.provisionalSessions(), sidebarQuery)
+    const displaySessions = mergeProvisionalSessions(listedRows(), turnStore.provisionalSessions(), sidebarQuery)
       .filter((item) => !item.provisional || filterSessions([item], historyKind, historyRules, historySource).length);
     // Mine without saved rules hides only tool-started imports, so an empty list there still means "none yet".
     const filtered = historyKind === HISTORY_KIND.AUTO || historySource !== HISTORY_SOURCE.ALL
@@ -506,7 +513,7 @@ export function mountSidebar(chat) {
   // Header title for the focus view: the same name the list row shows for this conversation.
   chat.focusTitle = () => {
     const key = chat.conversationKey;
-    const item = sessions.find((row) => row.conversation_key === key);
+    const item = listedRows().find((row) => row.conversation_key === key);
     return displayTitle({
       ...item, conversation_key: key,
       title: chat.sessionTitle || item?.title, custom_title: chat.sessionCustomTitle || item?.custom_title,
@@ -518,16 +525,19 @@ export function mountSidebar(chat) {
   async function fetchLoaded(wanted, options, seq) {
     const items = [];
     let total = 0;
+    let inProjects = [];
     while (items.length < wanted) {
       const limit = Math.min(SESSION_PAGE_MAX, wanted - items.length);
-      const res = await api.sessions(limit, items.length, options);
+      const first = items.length === 0;
+      const res = await api.sessions(limit, items.length, first ? { ...options, perProject: PER_PROJECT } : options);
       if (seq !== sidebarFetchSeq) return null;
       const page = (res && res.items) || [];
       items.push(...page);
+      if (first) inProjects = res?.project_items ?? [];
       total = typeof res?.total === "number" ? res.total : items.length;
       if (page.length < limit) break;
     }
-    return { items, total };
+    return { items, total, project_items: inProjects };
   }
 
   chat.loadSessions = async function({ append = false } = {}) {
@@ -564,9 +574,11 @@ export function mountSidebar(chat) {
       loadFailed = false;
       sessions = append ? [...sessions, ...items] : items;
       sessionsTotal = typeof res?.total === "number" ? res.total : sessions.length;
-      turnStore.noteTitles(items);
+      if (!append) projectRows = res.project_items;
+      turnStore.noteTitles(append ? items : listedRows());
       cachedSessions = sessions;
       cachedSessionsTotal = sessionsTotal;
+      cachedProjectRows = projectRows;
       cachedSidebarKey = key;
       loadedView = JSON.stringify({ ...options, q: "" });
       if (reloadSnapshot) {
@@ -579,6 +591,7 @@ export function mountSidebar(chat) {
       // A transient error keeps the list, unless it belongs to another view than the one being asked for.
       if (viewChanged && seq === sidebarFetchSeq) {
         sessions = [];
+        projectRows = [];
         sessionsTotal = 0;
         loadFailed = true;
       }
@@ -693,6 +706,7 @@ export function mountSidebar(chat) {
     if (cachedSessions.length && cachedSidebarKey === listKey()) {
       sessions = cachedSessions;
       sessionsTotal = cachedSessionsTotal;
+      projectRows = cachedProjectRows;
       loadedView = JSON.stringify({ ...listOptions(), q: "" });
       listKnown = true;
       const scrollTop = cachedSidebarScrollTop;
@@ -815,6 +829,15 @@ export function mountSidebar(chat) {
     }
   }
 
+  // Shows a saved move at once; the reload that follows brings the server's order.
+  function noteProject(key, project) {
+    const move = (row) => row.conversation_key === key ? { ...row, project } : row;
+    sessions = sessions.map(move);
+    projectRows = projectRows.map(move);
+    cachedSessions = sessions;
+    cachedProjectRows = projectRows;
+  }
+
   // Moves any listed conversation: the active one through the composer selection, others by a settings patch.
   async function moveListed(item, project) {
     const key = item.conversation_key;
@@ -829,8 +852,7 @@ export function mountSidebar(chat) {
         await api.putSessionSettings({ conversation_key: key, project });
       }
       if (!chat.isAlive()) return;
-      sessions = sessions.map((row) => row.conversation_key === key ? { ...row, project } : row);
-      cachedSessions = sessions;
+      noteProject(key, project);
       chat.renderSessionList();
       void chat.loadSessions();
     } catch (err) {
@@ -852,8 +874,7 @@ export function mountSidebar(chat) {
         if (chat.conversationKey !== key) throw new Error("The active chat changed. Reopen Move to project.");
         if (!await chat.moveToProject(project)) throw new Error("The chat changed before the move could be saved.");
         if (chat.isAlive()) {
-          sessions = sessions.map((item) => item.conversation_key === key ? { ...item, project } : item);
-          cachedSessions = sessions;
+          noteProject(key, project);
           chat.renderSessionList();
           void chat.loadSessions();
         }

@@ -322,9 +322,12 @@ export const api = {
   interactionEvents: (id, afterSeq = -1) => request("GET", `/admin/interactions/${enc(id)}/events?after_seq=${Number(afterSeq)}`),
   sessions: (limit = 100, offset = 0, {
     includeSubagents = false, q = "", kind = "all", source = "all", autoOwners = [], autoAliases = [],
+    perProject = 0,
   } = {}) => {
     const params = new URLSearchParams({ limit: String(Number(limit)), offset: String(Number(offset)) });
     if (includeSubagents) params.set("include_subagents", "true");
+    // Also answers with `project_items`: the newest chats of each project, however far down the list they are.
+    if (perProject) params.set("per_project", String(perProject));
     if (q && q.trim()) params.set("q", q.trim());
     if (kind && kind !== "all") params.set("kind", kind);
     if (source && source !== "all") params.set("source", source);

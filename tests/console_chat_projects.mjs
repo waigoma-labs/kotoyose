@@ -47,6 +47,29 @@ test("sidebar_groups_by_project", async (t) => {
   assert.match(main.querySelector("aside").textContent, /Unpinned.*No project.*Loose/);
 });
 
+test("a_project_keeps_its_chats_when_newer_ones_fill_the_first_page", async (t) => {
+  const main = await setup(t);
+  const asked = [];
+  const page = Array.from({ length: 50 }, (_, i) => ({ conversation_key: `burst-${i}`, title: `Burst ${i}` }));
+  api.sessions = async (limit, offset, options) => {
+    asked.push([offset, options.perProject]);
+    return offset
+      ? { items: [{ conversation_key: "old", title: "Older work", project: "work" }], total: 51 }
+      : { items: page, total: 51, project_items: [{ conversation_key: "old", title: "Older work", project: "work" }] };
+  };
+  await button(main, "Show more")?.fire("click");
+  const search = main.all("input").find((node) => node.getAttribute("type") === "search") ?? main.all("input")[0];
+  search.value = "";
+  await search.fire("input");
+  await new Promise((resolve) => setTimeout(resolve, 400));
+  const pinned = () => main.all("section").find((node) => node.getAttribute("aria-label") === "Pinned");
+  assert.match(pinned().textContent, /Work.*Older work/);
+  await button(main, "Show more").fire("click");
+  await flush();
+  assert.equal(pinned().textContent.match(/Older work/g).length, 1, "the paged row replaces the extra one");
+  assert.deepEqual(asked, [[0, 50], [50, undefined]], "only the first page asks for project chats");
+});
+
 test("reopening_the_chat_page_keeps_the_project_groups_while_projects_reload", async (t) => {
   // Opening another chat redraws the page; the rows must not fall back to "ungrouped" until the projects arrive.
   const first = await setup(t);
