@@ -513,6 +513,9 @@ pub const AUTO_WAKE_DEFAULT_KEY: &str = "auto_wake_default";
 /// Host の再起動で止まった会話を起動後に再開するかの on/off (`settings` のキー)。
 pub const RESUME_AFTER_RESTART_KEY: &str = "resume_after_restart";
 
+/// 利用制限で止まった会話を、制限が戻ってから再開するかの on/off (`settings` のキー)。
+pub const RESUME_AFTER_LIMIT_KEY: &str = "resume_after_limit";
+
 /// Child の接続と place の自動作成の on/off (`settings` のキー)。
 pub const CHILD_AUTO_CONNECTIONS_KEY: &str = "child_auto_connections";
 
@@ -626,25 +629,40 @@ impl ConfigV2 {
 
     /// `settings.resume_after_restart`。省略時は true。
     pub fn resume_after_restart(&self) -> Result<bool, DomainError> {
-        self.settings
-            .get(RESUME_AFTER_RESTART_KEY)
-            .map(|value| {
-                value.as_bool().ok_or_else(|| {
-                    DomainError::Validation("resume_after_restart must be true or false".into())
-                })
-            })
-            .unwrap_or(Ok(true))
+        self.switch(RESUME_AFTER_RESTART_KEY)
     }
 
     /// `settings.resume_after_restart` を書く。`None` は設定を外して既定 (on) に戻す。
     pub fn set_resume_after_restart(&mut self, enabled: Option<bool>) {
+        self.set_switch(RESUME_AFTER_RESTART_KEY, enabled);
+    }
+
+    /// `settings.resume_after_limit`。省略時は true。
+    pub fn resume_after_limit(&self) -> Result<bool, DomainError> {
+        self.switch(RESUME_AFTER_LIMIT_KEY)
+    }
+
+    /// `settings.resume_after_limit` を書く。`None` は設定を外して既定 (on) に戻す。
+    pub fn set_resume_after_limit(&mut self, enabled: Option<bool>) {
+        self.set_switch(RESUME_AFTER_LIMIT_KEY, enabled);
+    }
+
+    /// 省略時に on になる真偽値の設定。
+    fn switch(&self, key: &str) -> Result<bool, DomainError> {
+        self.settings.get(key).map_or(Ok(true), |value| {
+            value
+                .as_bool()
+                .ok_or_else(|| DomainError::Validation(format!("{key} must be true or false")))
+        })
+    }
+
+    fn set_switch(&mut self, key: &str, enabled: Option<bool>) {
         match enabled {
             Some(enabled) => {
-                self.settings
-                    .insert(RESUME_AFTER_RESTART_KEY.into(), enabled.into());
+                self.settings.insert(key.into(), enabled.into());
             }
             None => {
-                self.settings.remove(RESUME_AFTER_RESTART_KEY);
+                self.settings.remove(key);
             }
         }
     }
@@ -744,6 +762,7 @@ impl ConfigV2 {
         config.turn_timeout_seconds()?;
         config.auto_wake_default()?;
         config.resume_after_restart()?;
+        config.resume_after_limit()?;
         config.child_auto_connections()?;
         config.title_generation()?;
         config.approval_judge()?;

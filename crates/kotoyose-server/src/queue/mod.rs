@@ -15,7 +15,9 @@ mod steer;
 #[cfg(test)]
 mod tests;
 
-pub(crate) use api::{current, delete_all, delete_item, list, patch_item, post, send_now};
+pub(crate) use api::{
+    Rejection, coded, csrf, current, delete_all, delete_item, list, patch_item, post, send_now,
+};
 pub(crate) use runtime::{Outcome, QueueRuntime, SettleGuard};
 pub(crate) use steer::{delete as delete_steer, post as steer};
 
@@ -53,6 +55,7 @@ pub(crate) mod reason {
     pub(crate) const TIMEOUT: &str = "timeout";
     pub(crate) const APPROVAL_DENIED: &str = "approval_denied";
     pub(crate) const HOST_RESTART: &str = "host_restart";
+    pub(crate) const USAGE_LIMIT: &str = "usage_limit";
     /// まとめた文を送り始められなかった (モデルの設定が無いなど)。
     pub(crate) const START_FAILED: &str = "start_failed";
     /// 渡ったか確かめられなかった途中指示を戻した。自動では流さず、利用者が流すか消すかを決める。
@@ -93,6 +96,7 @@ pub(crate) fn outcome_of(status: Status, turn: &LiveTurn) -> Outcome {
     Outcome::Held(match turn.terminal_error_code().as_deref() {
         Some("cancelled") => reason::STOPPED,
         Some("timeout") => reason::TIMEOUT,
+        Some("rate_limited") => reason::USAGE_LIMIT,
         Some("tool_refused") => reason::APPROVAL_DENIED,
         _ => reason::FAILED,
     })

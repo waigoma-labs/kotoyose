@@ -186,6 +186,8 @@ export const api = {
   autoWakeSettings: () => request("GET", "/admin/settings/auto-wake"),
   saveAutoWakeSettings: (body) => request("PUT", "/admin/settings/auto-wake", body),
   resumeSettings: () => request("GET", "/admin/settings/resume-after-restart"),
+  limitResumeSettings: () => request("GET", "/admin/settings/resume-after-limit"),
+  saveLimitResumeSettings: (body) => request("PUT", "/admin/settings/resume-after-limit", body),
   saveResumeSettings: (body) => request("PUT", "/admin/settings/resume-after-restart", body),
   storageSettings: () => request("GET", "/admin/settings/storage"),
   /** `{ kind: "sqlite"|"postgres"|null, url, copy }`; null cancels the planned switch. */
@@ -397,6 +399,8 @@ export const api = {
   deleteQueuedMessage: (key, id) => request("DELETE", `/admin/chat/queue/${enc(key)}/${Number(id)}`),
   clearChatQueue: (key) => request("DELETE", `/admin/chat/queue/${enc(key)}`),
   sendQueueNow: (key) => request("POST", `/admin/chat/queue/${enc(key)}/send-now`),
+  // action: "wait" | "now" | "cancel". What waits is `limit` in the queue's answer.
+  actOnChatLimit: (key, action) => request("POST", `/admin/chat/limit/${enc(key)}`, { action }),
   steerChatTurn: (turnId, body) => request("POST", `/admin/chat/turns/${enc(turnId)}/steer`, body),
   // まだモデルに渡っていない途中指示を取り下げる。200 は `{ withdrawn, text }`。
   withdrawSteer: (turnId, steerId) => request("DELETE", `/admin/chat/turns/${enc(turnId)}/steer/${enc(steerId)}`),

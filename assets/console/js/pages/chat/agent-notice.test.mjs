@@ -291,3 +291,10 @@ test("a turn resumed after a Host restart shows one line and no owner message", 
   );
   assert.equal(hasUserMessage({ turn_origin: "resume", prompt }), false);
 });
+
+test("a turn resumed after a usage limit shows its own line and no owner message", () => {
+  const prompt = "<limit-notification>\nA usage limit stopped your previous turn.\n</limit-notification>";
+  assert.equal(stripNotices(prompt), "");
+  assert.equal(noticeDividerModel({ turn_origin: "limit_resume", prompt }).text, "Resumed after a usage limit");
+  assert.equal(hasUserMessage({ turn_origin: "limit_resume", prompt }), false);
+});

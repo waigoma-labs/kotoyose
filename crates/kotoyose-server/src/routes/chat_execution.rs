@@ -500,6 +500,10 @@ async fn admit_locked(
             return Err(error.into());
         }
     };
+    // 利用者の返事を待たずに会話が進んだので、利用制限の後の再開を聞くのはやめる。
+    if is_wake {
+        state.delegation.cancel_resume(&conversation).await;
+    }
     if let Some(taken) = taken {
         if !is_wake {
             state.delegation.clear_hold(&owner, &conversation);
@@ -820,6 +824,8 @@ impl Candidates {
                         target: json!({
                             "driver": execution.config.connections[&alias.connection].driver,
                             "model": alias.model,
+                            // 利用制限の戻る時刻を、どの接続に聞くか。
+                            "connection": alias.connection,
                             "cwd": cwd,
                             // サイドチャットが元の会話の実行先を固定するのに使う。
                             "effort": effort,

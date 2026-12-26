@@ -117,6 +117,27 @@ async fn ended(weak: &Weak<AppState>, key: &str, interaction_id: i64) {
         .await;
 }
 
+/// 再開を待つつもりで知らせなかった失敗を、利用者に聞くことにしたときに知らせる。
+pub(crate) fn remind(state: &Arc<AppState>, key: &str, interaction_id: i64) {
+    let (weak, key) = (Arc::downgrade(state), key.to_owned());
+    tokio::spawn(async move {
+        let Some(state) = weak.upgrade() else { return };
+        // 終わってすぐなら、turn の終わりの通知がこれから確かめる。
+        let row = state.sessions.find_by_id(interaction_id).await;
+        let told = row.is_ok_and(|row| {
+            row.and_then(|row| row.completed_at).is_some_and(|at| {
+                (chrono::Utc::now() - at)
+                    .to_std()
+                    .is_ok_and(|age| age >= ENDED_DELAY)
+            })
+        });
+        drop(state);
+        if told {
+            ended(&weak, &key, interaction_id).await;
+        }
+    });
+}
+
 /// 一覧の題名の元になる、依頼の文の最初の行。
 fn prompt_line(prompt: &str) -> &str {
     prompt

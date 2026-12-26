@@ -5,6 +5,7 @@
 ### 追加
 
 - Kotoyose の会話から、Claude の `/design` と Artifact を使えるようにしました。Providers の Claude Code の接続で `Allow Claude artifacts and /design` を on にすると使えます。既定は off で、Host で動かすサブスク接続だけが対象です。
+- 利用制限で止まった会話を、制限が戻ったら自動で続けるようにしました。入力欄の上に戻る時刻を出し、`Resume now` と `Cancel` を選べます。戻るのが 3 時間より先のときは、待つかを先に聞きます。既定は on で、Settings の `Continue chats when a limit resets` で切れます。
 
 ## 2.7.2 (2026-12-26)
 

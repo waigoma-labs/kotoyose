@@ -7,6 +7,7 @@ const HOLD_REASON_TEXT = Object.freeze({
   timeout: "the last turn timed out",
   approval_denied: "a tool approval was denied",
   host_restart: "the Host restarted",
+  usage_limit: "a usage limit was reached",
   start_failed: "the messages could not be sent",
   steer_unconfirmed: "a mid-turn message may not have reached the agent",
 });
@@ -192,16 +193,50 @@ export function queueState(data) {
     held: data?.held && typeof data.held === "object" ? data.held : null,
     idle: data?.idle !== false,
     steers: steerList(data?.steers),
+    limit: data?.limit && typeof data.limit === "object" ? data.limit : null,
   };
 }
 
 export const EMPTY_QUEUE = Object.freeze({
-  items: Object.freeze([]), held: null, idle: true, steers: Object.freeze([]),
+  items: Object.freeze([]), held: null, idle: true, steers: Object.freeze([]), limit: null,
 });
 
 /** 見せるものがあるか。 */
 export function queueVisible(state) {
-  return state.items.length > 0 || Boolean(state.held) || state.steers.length > 0;
+  return state.items.length > 0 || Boolean(state.held) || state.steers.length > 0 || Boolean(state.limit);
+}
+
+/** "3:01 PM" today, "Dec 29, 3:01 AM" on another day. null when the time is missing or unreadable. */
+function clock(at, now) {
+  const date = new Date(at ?? NaN);
+  if (Number.isNaN(date.getTime())) return null;
+  const time = { hour: "numeric", minute: "2-digit" };
+  return date.toDateString() === now.toDateString()
+    ? date.toLocaleTimeString("en-US", time)
+    : date.toLocaleString("en-US", { month: "short", day: "numeric", ...time });
+}
+
+/**
+ * The line for a chat a usage limit stopped (`limit`: { state, resume_at, resets_at }) and the actions it offers.
+ * null when nothing waits.
+ */
+export function limitBand(limit, now = new Date()) {
+  if (!limit) return null;
+  const reached = "Usage limit reached.";
+  if (limit.state === "waiting") {
+    const at = clock(limit.resume_at, now);
+    const text = limit.resets_at
+      ? `${reached} This chat continues by itself at ${at}.`
+      : `${reached} The reset time is unknown. Trying again at ${at}.`;
+    return { text, actions: ["now", "cancel"] };
+  }
+  if (limit.state === "ask") {
+    const at = clock(limit.resets_at, now);
+    return at
+      ? { text: `${reached} It resets at ${at}. Continue this chat then?`, actions: ["wait", "now", "cancel"] }
+      : { text: `${reached} The reset time is unknown.`, actions: ["now", "cancel"] };
+  }
+  return { text: `${reached} Checking when it resets…`, actions: ["cancel"] };
 }
 
 /** 履歴の先頭に出す印。turn の metadata `queued: N` から。無ければ null。 */

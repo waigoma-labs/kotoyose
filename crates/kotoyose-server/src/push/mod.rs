@@ -15,7 +15,7 @@ mod watch;
 
 pub(crate) use delivery::{PushRequest, PushTransport};
 pub(crate) use device::name as device_name;
-pub(crate) use watch::install;
+pub(crate) use watch::{install, remind};
 
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;

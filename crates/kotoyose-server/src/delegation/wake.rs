@@ -2,7 +2,7 @@
 use super::Delegation;
 use crate::{
     ADMIN_OWNER, AppState,
-    routes::chat_turn::{StartFailure, TurnOrigin, TurnStart, try_start_reserved_turn},
+    routes::chat_turn::{Resumption, StartFailure, TurnOrigin, TurnStart, try_start_reserved_turn},
     turns::ConversationLease,
 };
 use kotoyose_domain::{BackgroundSettings, ConfigV2 as Config, Machine, Placement};
@@ -355,8 +355,8 @@ pub(super) fn settings_from_record(
 ) -> Result<(TurnSettings, u32), String> {
     let settings = serde_json::from_value(row.metadata[meta::TURN_SETTINGS].clone())
         .map_err(|error| format!("Invalid parent turn settings: {error}"))?;
-    let origin = &row.metadata[meta::TURN_ORIGIN];
-    let chain = if origin == "wake" || origin == "resume" {
+    let origin = row.metadata[meta::TURN_ORIGIN].as_str().unwrap_or_default();
+    let chain = if origin == "wake" || Resumption::is_origin(origin) {
         row.metadata[meta::WAKE_CHAIN].as_u64().unwrap_or(0)
     } else {
         0

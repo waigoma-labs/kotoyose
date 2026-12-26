@@ -93,6 +93,8 @@ impl Launched {
     }
 }
 
+use super::chat_turn::Resumption;
+
 pub(super) async fn launch<F: Future<Output = Result<Selected, TurnEvent>> + Send>(
     state: Arc<AppState>,
     admission: Admission,
@@ -137,10 +139,11 @@ pub(super) async fn launch<F: Future<Output = Result<Selected, TurnEvent>> + Sen
             Some("delegated")
         } else if record.metadata[kotoyose_storage::meta::TURN_ORIGIN] == "wake" {
             Some("wake")
-        } else if record.metadata[kotoyose_storage::meta::TURN_ORIGIN]
-            == super::chat_turn::Resumption::ORIGIN
+        } else if let Some(origin) = [Resumption::RESTART_ORIGIN, Resumption::LIMIT_ORIGIN]
+            .into_iter()
+            .find(|origin| record.metadata[kotoyose_storage::meta::TURN_ORIGIN] == *origin)
         {
-            Some(super::chat_turn::Resumption::ORIGIN)
+            Some(origin)
         } else if record.metadata[kotoyose_storage::meta::TURN_ORIGIN]
             == super::chat_side::TURN_ORIGIN
         {

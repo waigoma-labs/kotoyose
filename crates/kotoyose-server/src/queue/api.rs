@@ -36,7 +36,7 @@ impl From<Response> for Rejection {
 }
 
 /// 機械が読める `error.code` つきの応答。画面が理由ごとに出し分ける。
-pub(super) fn coded(status: StatusCode, code: &str, message: &str) -> Rejection {
+pub(crate) fn coded(status: StatusCode, code: &str, message: &str) -> Rejection {
     (
         status,
         Json(json!({"error": {"code": code, "message": message}})),
@@ -58,7 +58,7 @@ fn check_key(key: &str) -> Result<(), Rejection> {
     Ok(())
 }
 
-pub(super) fn csrf(parts: &Parts) -> Result<(), Rejection> {
+pub(crate) fn csrf(parts: &Parts) -> Result<(), Rejection> {
     crate::routes::chat::require_admin_csrf(parts).map_err(|error| error.into_response().into())
 }
 
@@ -97,6 +97,7 @@ fn queue_view(state: &AppState, key: &str, snapshot: &QueueSnapshot, steers: Vec
             "held_at": hold.held_at,
         })),
         "total_bytes": snapshot.items.iter().map(|item| item.size_bytes).sum::<i64>(),
+        "limit": state.delegation.limit_view(key),
         "limits": {"max_items": MAX_ITEMS, "max_bytes": MAX_BYTES},
         "idle": !state.turns.is_reserved(ADMIN_OWNER, key),
     })

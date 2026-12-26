@@ -343,7 +343,7 @@ test("I-2/I-4: a poll with the same answer redraws nothing; the open editor surv
 
   const live = [strip(chat), ...strip(chat).all("div"), ...strip(chat).all("ul"), ...strip(chat).all("li")]
     .filter((node) => node.getAttribute("aria-live"));
-  assert.deepEqual(live.map((node) => node.className), ["chat-queue-hold"], "only the hold band is a live region");
+  assert.deepEqual(live.map((node) => node.className), ["chat-queue-limit", "chat-queue-hold"], "only the two bands are live regions");
 
   server.queue = { ...EMPTY };
   await chat.queue.sync();
@@ -536,4 +536,22 @@ test("the agents poll asks for the queue of the open conversation on every cycle
   await flush();
   sync.cleanup();
   assert.deepEqual(seen, ["chat:poll", "chat:poll"]);
+});
+
+test("a chat a usage limit stopped shows when it goes on; Resume now asks the Host and the strip goes away", async (t) => {
+  const { chat, server } = await composer(t, { running: false });
+  const asked = [];
+  api.actOnChatLimit = async (key, action) => { asked.push([key, action]); server.queue = EMPTY; return { queue: EMPTY }; };
+  server.queue = {
+    items: [], held: { reason: "usage_limit", held_at: "t" }, idle: true,
+    limit: { state: "ask", resume_at: null, resets_at: "2126-01-01T00:00:00Z" },
+  };
+  await chat.queue.sync();
+  const band = (name) => strip(chat).children.find((node) => node.className === name);
+  assert.match(band("chat-queue-limit").textContent, /^Usage limit reached\. It resets at .*Continue this chat then\?Continue thenResume nowCancel$/);
+  assert.equal(band("chat-queue-hold").hidden, true, "nothing is queued, so one band says it");
+  await buttonNamed(chat, "Resume now").fire("click");
+  await flush();
+  assert.deepEqual(asked, [["chat:queue", "now"]]);
+  assert.equal(strip(chat).hidden, true);
 });

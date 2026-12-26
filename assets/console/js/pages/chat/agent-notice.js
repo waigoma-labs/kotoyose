@@ -5,9 +5,9 @@ import { wakeNotice } from "./agents-model.js";
 // The server only prepends notice blocks to a prompt, so only the contiguous leading run (after optional whitespace) counts.
 // A later block written by the owner (quoted or in a code fence) is ordinary text.
 // Kinds: a delegated agent's result, a background command's end, a child's approval request put to the parent,
-// and the line the Host sends to continue a turn its restart cut off.
+// and the line the Host sends to continue a turn that its restart or a usage limit cut off.
 // What is inside a block was written by a child agent or a command, so it is never shown as the turn's words.
-const BLOCK_TAGS = "agent-notification|command-notification|approval-request|restart-notification";
+const BLOCK_TAGS = "agent-notification|command-notification|approval-request|restart-notification|limit-notification";
 const LEADING_NOTICES_RE = new RegExp(`^\\s*(?:<(${BLOCK_TAGS})>[\\s\\S]*?<\\/\\1>\\s*)+`);
 const NOTICE_BLOCK_CAPTURE_RE = new RegExp(`<(${BLOCK_TAGS})>([\\s\\S]*?)<\\/\\1>`, "g");
 const KIND_BY_TAG = Object.freeze({
@@ -50,7 +50,7 @@ function parseNoticeBlocks(text) {
   const list = [];
   for (const match of lead.matchAll(NOTICE_BLOCK_CAPTURE_RE)) {
     // It is not a notice about anything; the turn's origin draws its line.
-    if (match[1] === "restart-notification") continue;
+    if (match[1] === "restart-notification" || match[1] === "limit-notification") continue;
     const kind = KIND_BY_TAG[match[1]];
     const block = match[2];
     if (kind === "command") {
@@ -138,8 +138,8 @@ export function noticeDividerModel(source) {
     ? rawNotices
     : parseNoticeBlocks(source.prompt);
   const wake = origin === "wake";
-  if (origin === "resume") {
-    const text = "Resumed after a Host restart";
+  if (origin === "resume" || origin === "limit_resume") {
+    const text = origin === "resume" ? "Resumed after a Host restart" : "Resumed after a usage limit";
     if (notices.length === 0) return { text, wake: false, count: 0, tone: "neutral" };
     const carried = notices.length === 1 ? describeNotice(notices[0]).text : `${notices.length} notifications`;
     return { text: `${text} (${carried})`, wake: false, count: notices.length, tone: "neutral" };
