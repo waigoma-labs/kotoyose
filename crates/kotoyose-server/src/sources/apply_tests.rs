@@ -185,7 +185,7 @@ async fn forget_detaches_items_and_preserves_skill() {
     let state = state(None);
     let record = install_names(&state, "/origin", &["alpha"]).await.unwrap();
     assert_eq!(
-        apply::forget(&state, &record.id).await.unwrap(),
+        apply::forget(&state, &record.id, false).await.unwrap(),
         record.items
     );
     assert!(load_all(&state).await.unwrap().is_empty());
@@ -200,7 +200,10 @@ async fn forget_detaches_items_and_preserves_skill() {
         1
     );
     assert_eq!(
-        apply::forget(&state, &record.id).await.unwrap_err().status,
+        apply::forget(&state, &record.id, false)
+            .await
+            .unwrap_err()
+            .status,
         StatusCode::NOT_FOUND
     );
 }

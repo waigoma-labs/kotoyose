@@ -1,4 +1,4 @@
-// Settings > Limits: MiB / bytes conversion, client-side bounds, saving, and the server's 422 shown inline.
+// Settings > Advanced: the limits (conversion, bounds, saving, the server's message) and what this computer offers.
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -13,7 +13,7 @@ const root = process.argv[2] || join(process.cwd(), "assets/console");
 const load = (module) => import(pathToFileURL(join(root, "js", module)));
 const { api } = await load("core/api.js");
 const { el } = await load("core/dom.js");
-const { renderLimits } = await load("pages/limits/index.js");
+const { renderAdvanced } = await load("pages/settings/advanced.js");
 const { mibText, mibToBytes, parseLimits } = await load("pages/limits/model.js");
 
 const MIB = 1024 * 1024;
@@ -29,25 +29,34 @@ const autoWake = { value: 30, configured: false, default: 30, bounds: { min: 0, 
 const original = { ...api };
 const flush = () => new Promise((resolve) => setImmediate(resolve));
 
+const turnLimit = { seconds: 3600, default: 3600, bounds: { min: 1, max: 86400 } };
+const TIMES = "How often an agent can continue on its own";
+const SIZE = "Largest skill you can import";
+const MINUTES = "Longest time for one reply";
+
 async function mount(overrides = {}) {
-  Object.assign(api, original, { skillLimits: async () => limits, autoWakeSettings: async () => autoWake }, overrides);
+  Object.assign(api, original, {
+    skillLimits: async () => limits, autoWakeSettings: async () => autoWake, turnTimeout: async () => turnLimit,
+    storageSettings: async () => ({ managed: true, current: { kind: "sqlite", path: "/k.db" } }),
+    machine: async () => ({ platform: "linux", arch: "x86_64", isolation: { bwrap: true, landlock: true, enabled: true },
+      drivers: { "claude.agent-sdk": { installed: true, cli_version: "2.1.0", cli_binary: "/usr/bin/claude" } } }),
+  }, overrides);
   const main = el("main");
   document.body.replaceChildren(main);
-  await renderLimits(main, { refresh: async () => {} });
+  renderAdvanced(main);
   await flush();
   return main;
 }
-const input = (main, label) => {
-  const found = main.all("input").find((node) => node.attributes["aria-label"] === label);
+const rowOf = (main, title) => main.all("section").find((node) => node.getAttribute("aria-label") === title && node.className.includes("setting-row"));
+const input = (row, label) => {
+  const found = row.all("input").find((node) => node.attributes["aria-label"] === label);
   assert.ok(found, `Missing input: ${label}`);
   return found;
 };
-const button = (main, label) => {
-  const found = main.all("button").find((node) => node.textContent === label);
-  assert.ok(found, `Missing button: ${label}`);
-  return found;
-};
-const submit = (main) => main.all("form")[0].fire("submit", { preventDefault() {} });
+const button = (row, label) => row.all("button").find((node) => node.textContent === label);
+const opener = (row) => row.all("button").find((node) => /^(Open|Close): /.test(node.getAttribute("aria-label") ?? ""));
+const side = (row) => row.all("div").find((node) => node.className === "setting-row-side").textContent;
+const submit = async (row) => { await row.all("form")[0].fire("submit", { preventDefault() {} }); await flush(); };
 
 test("MiB text converts to whole bytes and back", () => {
   assert.equal(mibText(2 * MIB), "2");
@@ -65,165 +74,104 @@ test("parseLimits checks the bounds the server reports", () => {
   assert.match(parseLimits("x", "16", bounds).error, /number of MiB/);
 });
 
-test("the page shows both limits in MiB with the default and the range", async () => {
+test("each limit shows its value, and opens its form in place", async () => {
   const main = await mount();
-  assert.match(main.textContent, /Skill file size/);
-  assert.match(main.textContent, /Skill total size/);
-  assert.equal(input(main, "Skill file size (MiB)").value, "2");
-  assert.equal(input(main, "Skill total size (MiB)").value, "16");
-  assert.match(main.textContent, /Default 2 MiB · allowed 0\.0625 MiB to 64 MiB/);
-  assert.match(main.textContent, /Default 16 MiB · up to 256 MiB/);
+  assert.deepEqual([MINUTES, TIMES, SIZE].map((title) => side(rowOf(main, title))),
+    ["60 minutes", "30 times", "2 MiB per file · 16 MiB total"]);
+  const row = rowOf(main, SIZE);
+  const panel = row.all("div").find((node) => node.className === "setting-panel");
+  assert.equal(panel.hidden, true);
+  await opener(row).click();
+  assert.equal(panel.hidden, false);
+  assert.equal(input(row, "One file (MiB)").value, "2");
+  assert.match(row.textContent, /0\.0625 MiB to 64 MiB\. Default 2 MiB\./);
+  input(row, "One file (MiB)").value = "9";
+  await opener(row).click();
+  await opener(row).click();
+  assert.equal(input(row, "One file (MiB)").value, "9", "closing keeps what was typed");
 });
 
-test("Save sends bytes, decimals allowed, and reports success", async () => {
+test("Save sends the value, closes the form and shows it", async () => {
   const sent = [];
   const main = await mount({
     saveSkillLimits: async (body) => { sent.push(body); return { ...limits, ...body }; },
+    saveAutoWakeSettings: async (body) => { sent.push(body); return { ...autoWake, value: body.value ?? 30 }; },
+    saveTurnTimeout: async (body) => { sent.push(body); return { ...turnLimit, ...body }; },
   });
-  const file = input(main, "Skill file size (MiB)");
-  file.value = "0.5";
-  await file.fire("input", { bubbles: true });
-  await submit(main);
-  await flush();
-  assert.deepEqual(sent, [{ file_bytes: MIB / 2, skill_bytes: 16 * MIB }]);
-  assert.match(main.textContent, /Saved\./);
+  const size = rowOf(main, SIZE);
+  input(size, "One file (MiB)").value = "0.5";
+  await submit(size);
+  const times = rowOf(main, TIMES);
+  input(times, "Times in a row").value = "0";
+  await submit(times);
+  const minutes = rowOf(main, MINUTES);
+  input(minutes, "Minutes").value = "90";
+  await submit(minutes);
+  assert.deepEqual(sent, [{ file_bytes: MIB / 2, skill_bytes: 16 * MIB }, { value: 0 }, { seconds: 5400 }]);
+  assert.equal(side(size), "0.5 MiB per file · 16 MiB total");
+  assert.equal(side(times), "Never");
+  assert.match(minutes.textContent, /Saved\.$/);
+  assert.equal(document.activeElement, opener(minutes));
 });
 
-test("a value outside the range is refused before the request", async () => {
-  let calls = 0;
-  const main = await mount({ saveSkillLimits: async () => { calls += 1; return limits; } });
-  input(main, "Skill file size (MiB)").value = "100";
-  await submit(main);
-  assert.equal(calls, 0);
-  assert.match(main.textContent, /file size must be between/);
-});
-
-test("the server's 422 message is shown inline and the form stays editable", async () => {
-  const main = await mount({
-    saveSkillLimits: async () => { throw new Error("settings.skill_limits.skill_bytes must be at least file_bytes"); },
-  });
-  await submit(main);
-  await flush();
-  assert.match(main.textContent, /skill_bytes must be at least file_bytes/);
-  assert.equal(button(main, "Save limits").disabled, false);
-});
-
-test("Use defaults restores the default values without saving", async () => {
-  const main = await mount({ skillLimits: async () => ({ ...limits, file_bytes: 8 * MIB, skill_bytes: 64 * MIB }) });
-  assert.equal(input(main, "Skill file size (MiB)").value, "8");
-  await button(main, "Use defaults").fire("click");
-  assert.equal(input(main, "Skill file size (MiB)").value, "2");
-  assert.equal(input(main, "Skill total size (MiB)").value, "16");
-});
-
-test("a load failure is shown with a Retry button", async () => {
-  const main = await mount({ skillLimits: async () => { throw new Error("boom"); } });
-  assert.match(main.textContent, /Could not load the limits: boom/);
-  button(main, "Retry");
-});
-
-// The Auto-wake limit card is the last form on the page.
-const submitAutoWake = (main) => main.all("form").at(-1).fire("submit", { preventDefault() {} });
-
-test("the auto-wake card shows the saved count, the Limits default and the range", async () => {
-  const main = await mount({
-    autoWakeSettings: async () => ({ value: 45, configured: true, default: 30, bounds: { min: 0, max: 200 } }),
-  });
-  await flush();
-  assert.equal(input(main, "Auto-wake limit").value, "45");
-  assert.match(main.textContent, /Default 30 · allowed 0 to 200/);
-});
-
-test("Save sends the count, 0 included, and reports success", async () => {
+test("Use default sends the default at once", async () => {
   const sent = [];
   const main = await mount({
-    saveAutoWakeSettings: async (body) => { sent.push(body); return { value: body.value, configured: true, default: 30, bounds: autoWake.bounds }; },
+    autoWakeSettings: async () => ({ ...autoWake, value: 45 }), skillLimits: async () => ({ ...limits, file_bytes: 8 * MIB }),
+    saveAutoWakeSettings: async (body) => { sent.push(body); return autoWake; },
+    saveSkillLimits: async (body) => { sent.push(body); return limits; },
   });
+  for (const title of [TIMES, SIZE]) await button(rowOf(main, title), "Use default").click();
   await flush();
-  input(main, "Auto-wake limit").value = "0";
-  await submitAutoWake(main);
-  await flush();
-  assert.deepEqual(sent, [{ value: 0 }]);
-  assert.match(main.textContent, /Saved\. The new limit applies from the next wake\./);
+  assert.deepEqual(sent, [{ value: null }, limits.defaults]);
+  assert.equal(side(rowOf(main, TIMES)), "30 times");
 });
 
-test("Use default sends null and shows the default", async () => {
-  const sent = [];
-  const main = await mount({
-    autoWakeSettings: async () => ({ value: 45, configured: true, default: 30, bounds: autoWake.bounds }),
-    saveAutoWakeSettings: async (body) => { sent.push(body); return { value: 30, configured: false, default: 30, bounds: autoWake.bounds }; },
-  });
-  await flush();
-  await button(main, "Use default").fire("click");
-  await flush();
-  assert.deepEqual(sent, [{ value: null }]);
-  assert.equal(input(main, "Auto-wake limit").value, "30");
-});
-
-test("an auto-wake count outside 0 to 200 is refused before the request", async () => {
+test("a value outside the range is refused before the request, and a refused one stays editable", async () => {
   let calls = 0;
-  const main = await mount({ saveAutoWakeSettings: async () => { calls += 1; return autoWake; } });
-  await flush();
-  input(main, "Auto-wake limit").value = "201";
-  await submitAutoWake(main);
+  const main = await mount({ saveAutoWakeSettings: async () => { calls += 1; throw new Error("value must be an integer from 0 to 200"); } });
+  const row = rowOf(main, TIMES);
+  input(row, "Times in a row").value = "201";
+  await submit(row);
   assert.equal(calls, 0);
-  assert.match(main.textContent, /Enter a whole number from 0 to 200\./);
-});
-
-test("the server's error is shown inline and the auto-wake form stays editable", async () => {
-  const main = await mount({
-    saveAutoWakeSettings: async () => { throw new Error("value must be an integer from 0 to 200"); },
-  });
-  await flush();
-  await submitAutoWake(main);
-  await flush();
-  assert.match(main.textContent, /value must be an integer from 0 to 200/);
-  assert.equal(button(main, "Save limit").disabled, false);
-});
-
-test("an auto-wake load failure is shown with a Retry button", async () => {
-  const main = await mount({ autoWakeSettings: async () => { throw new Error("boom"); } });
-  await flush();
-  assert.match(main.textContent, /Could not load the auto-wake limit: boom/);
-  button(main, "Retry");
+  assert.match(row.textContent, /Enter a whole number from 0 to 200\./);
+  input(row, "Times in a row").value = "200";
+  await submit(row);
+  assert.match(row.textContent, /value must be an integer from 0 to 200/);
+  assert.equal(button(row, "Save").disabled, false);
 });
 
 test("while a save is in flight, Save and Use default send nothing more", async () => {
   const sent = [];
-  const finishers = [];
-  const main = await mount({
-    saveAutoWakeSettings: (body) => {
-      sent.push(body);
-      return new Promise((resolve) => { finishers.push(() => resolve({ value: body.value ?? 30, configured: body.value !== null, default: 30, bounds: autoWake.bounds })); });
-    },
-  });
+  let finish;
+  const main = await mount({ saveAutoWakeSettings: (body) => { sent.push(body); return new Promise((resolve) => { finish = () => resolve(autoWake); }); } });
+  const row = rowOf(main, TIMES);
+  void row.all("form")[0].fire("submit", { preventDefault() {} });
+  void row.all("form")[0].fire("submit", { preventDefault() {} });
+  void button(row, "Use default").click();
+  assert.deepEqual(sent, [{ value: 30 }]);
+  finish();
   await flush();
-  input(main, "Auto-wake limit").value = "10";
-  await submitAutoWake(main);
-  await submitAutoWake(main);
-  await button(main, "Use default").fire("click");
-  assert.deepEqual(sent, [{ value: 10 }], "one request only while the first is pending");
-  finishers[0]();
-  await flush();
-  assert.equal(button(main, "Save limit").disabled, false);
+  assert.match(row.textContent, /Saved\./);
 });
 
-test("while Use default is in flight, Save sends nothing more", async () => {
-  const sent = [];
-  const finishers = [];
-  const main = await mount({
-    autoWakeSettings: async () => ({ value: 45, configured: true, default: 30, bounds: autoWake.bounds }),
-    saveAutoWakeSettings: (body) => {
-      sent.push(body);
-      return new Promise((resolve) => { finishers.push(() => resolve({ value: 30, configured: false, default: 30, bounds: autoWake.bounds })); });
-    },
-  });
-  await flush();
-  await button(main, "Use default").fire("click");
-  await submitAutoWake(main);
-  await button(main, "Use default").fire("click");
-  assert.deepEqual(sent, [{ value: null }], "one request only while the first is pending");
-  finishers[0]();
-  await flush();
-  assert.equal(input(main, "Auto-wake limit").value, "30");
+test("a limit that cannot be loaded leaves the others, with a Retry in its row", async () => {
+  const main = await mount({ skillLimits: async () => { throw new Error("boom"); } });
+  assert.match(rowOf(main, SIZE).textContent, /Could not load the setting: boom/);
+  assert.ok(button(rowOf(main, SIZE), "Retry"));
+  assert.ok(opener(rowOf(main, TIMES)));
+});
+
+test("this computer shows its tools and sandbox, and reloads the settings file", async () => {
+  let reloads = 0;
+  const main = await mount({ reloadConfig: async () => { reloads += 1; } });
+  const tools = rowOf(main, "Installed AI tools");
+  assert.match(tools.textContent, /^Installed AI toolsClaude Code/);
+  assert.match(tools.textContent, /Claude Code2\.1\.0\/usr\/bin\/claude/);
+  assert.match(tools.textContent, /CodexNot installed/);
+  assert.match(side(rowOf(main, "Sandbox")), /^Ready/);
+  const reload = rowOf(main, "Reload the settings file");
+  await button(reload, "Reload").click();
+  assert.equal(reloads, 1);
+  assert.match(reload.textContent, /Reloaded\.$/);
 });

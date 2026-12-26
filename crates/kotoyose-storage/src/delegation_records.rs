@@ -40,6 +40,8 @@ pub mod meta {
     pub const STOPPED: &str = "stopped";
     /// 自動の再開をどうするか。`pending` / `done` の行は失敗を知らせない (再開した turn の終わりが知らせる)。
     pub const AUTO_RESUME: &str = "auto_resume";
+    /// 利用制限で止まった turn の再開の予定 `{resume_at, resets_at}`。時刻が分からなければ null。
+    pub const LIMIT_WAIT: &str = "limit_wait";
     /// 再開先になる CLI のセッション ID。turn の途中で保存する。
     pub const RESUME_SESSION: &str = "resume_session";
     /// 実行中の turn が定期的に書く時刻。異常終了で止まった時刻の見積もりに使う。
@@ -55,11 +57,16 @@ pub mod meta {
 /// `STOPPED` の `cause`: Host の再起動。
 pub const HOST_RESTART_CAUSE: &str = "host_restart";
 
+/// `STOPPED` の `cause`: 接続の利用制限。
+pub const USAGE_LIMIT_CAUSE: &str = "usage_limit";
+
 /// `AUTO_RESUME` の値。
 pub mod auto_resume {
     pub const PENDING: &str = "pending";
     pub const DONE: &str = "done";
     pub const SKIPPED: &str = "skipped";
+    /// 自動では再開せず、利用者に聞いている。失敗として知らせる。
+    pub const ASK: &str = "ask";
 }
 
 impl SessionRepository {
@@ -99,6 +106,26 @@ impl SessionRepository {
         .bind(auto_resume::PENDING)
         .all(self.pool.db())
         .await;
+    }
+
+    /// 利用制限で止まり、再開を待っている (か、利用者に聞いている) turn。委譲の子も含む。
+    pub async fn limited_turns(
+        &self,
+        owner: &str,
+        since: DateTime<Utc>,
+    ) -> Result<Vec<InteractionRecord>> {
+        sql("SELECT i.* FROM kotoyose.interactions i
+                 WHERE api_key_name = $1 AND received_at >= $2 AND deleted_at IS NULL
+                   AND status = 'failed' AND metadata->'stopped'->>'cause' = $3
+                   AND metadata->>'auto_resume' IN ($4, $5)
+                 ORDER BY received_at, id")
+        .bind(owner)
+        .bind(since)
+        .bind(USAGE_LIMIT_CAUSE)
+        .bind(auto_resume::PENDING)
+        .bind(auto_resume::ASK)
+        .all(self.pool.db())
+        .await
     }
 
     /// 処理中のまま残った行が、最後に動いていたと分かる時刻を `STOPPED` に残す。

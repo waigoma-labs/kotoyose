@@ -1,5 +1,5 @@
 // Sources page (11a list + detail, 11b add + update flows): list rendering, update states,
-// Check all / Check now, items links/badges, MCP draft enable/discard, Forget source, focus/busy/errors,
+// Check all / Check for updates, items links/badges, MCP draft enable/discard, Forget source, focus/busy/errors,
 // add wizard (GitHub / marketplace / npm / local), preview conflicts, update mode local-edits choice.
 import assert from "node:assert/strict";
 import { join } from "node:path";
@@ -208,7 +208,7 @@ test("source_detail_shows_metadata_items_check_and_update", async () => {
 
   // An up-to-date source has nothing to update, so the button goes away.
   await mount(["src-gh"]);
-  await button("Check now").fire("click");
+  await button("Check for updates").fire("click");
   await flush();
   assert.deepEqual(checkedIds, ["src-gh"]);
   assert.match(panel().textContent, /Up to date/);
@@ -273,25 +273,52 @@ test("enable_draft_sends_name", async () => {
   assert.deepEqual(discarded, [["src-gh", "remote"]]);
 });
 
-test("forget_confirms_then_calls_api", async () => {
+for (const [choice, deleteItems] of [["Forget and keep them", false], ["Forget and delete them", true]]) {
+  test(`forget_asks_about_installed_items: ${choice}`, async () => {
+    reset();
+    api.sources = async () => sampleSourcesPayload();
+    const forgotten = [];
+    api.forgetSource = async (id, options) => {
+      forgotten.push([id, options]);
+      return { detached: [] };
+    };
+    await mount(["src-gh"]);
+    await button("Forget source…").fire("click");
+    assert.match(panel().textContent, /This source installed 2 skills and 1 MCP server\. Delete them too\?/);
+    assert.match(panel().textContent, /Your edits to review would be lost\./);
+    await button("Cancel").fire("click");
+    await button("Forget source…").fire("click");
+    assert.deepEqual(forgotten, [], "nothing is forgotten before a choice");
+    await button(choice).fire("click");
+    await flush();
+    assert.deepEqual(forgotten, [["src-gh", { deleteItems }]]);
+    assert.equal(location.hash, "#/sources");
+  });
+}
+
+test("forget_failure_keeps_the_question_open", async () => {
+  reset();
+  api.sources = async () => sampleSourcesPayload();
+  api.forgetSource = async () => { throw new Error("disk full"); };
+  await mount(["src-gh"]);
+  await button("Forget source…").fire("click");
+  await button("Forget and delete them").fire("click");
+  await flush();
+  assert.match(panel().textContent, /disk full/);
+  assert.equal(button("Forget and delete them").disabled, false);
+});
+
+test("forget_only_confirms_when_nothing_is_installed", async () => {
   reset();
   api.sources = async () => sampleSourcesPayload();
   const forgotten = [];
-  api.forgetSource = async (id) => {
-    forgotten.push(id);
-    return { detached: [] };
-  };
-
-  await mount(["src-gh"]);
-  const view = panel();
-  assert.match(view.textContent, /Keeps the skills and MCP servers; only the link to the source is removed\./);
-
+  api.forgetSource = async (id, options) => { forgotten.push([id, options]); };
+  await mount(["src-rate"]);
   await button("Forget source").fire("click");
-  assert.deepEqual(forgotten, [], "first click only arms Forget source");
+  assert.deepEqual(forgotten, []);
   await button("Confirm forget").fire("click");
   await flush();
-  assert.deepEqual(forgotten, ["src-gh"]);
-  assert.equal(location.hash, "#/sources");
+  assert.deepEqual(forgotten, [["src-rate", { deleteItems: false }]]);
 });
 
 test("sources_list_empty_error_and_nav", async () => {
@@ -355,13 +382,13 @@ test("detail_actions_update_in_place_and_manage_focus", async () => {
   assert.ok(peekBody, "peek body exists");
   peekBody.scrollTop = 120;
 
-  // Check now updates in place without resetting scrollTop and keeps focus on Check now.
-  const checkBtn = button("Check now");
+  // Check for updates updates in place without resetting scrollTop and keeps focus on Check for updates.
+  const checkBtn = button("Check for updates");
   checkBtn.focus();
   await checkBtn.fire("click");
   await flush();
   assert.equal(peekBody.scrollTop, 120, "in-place check preserves peek scrollTop");
-  assert.equal(document.activeElement?.textContent, "Check now", "focus stays on Check now");
+  assert.equal(document.activeElement?.textContent, "Check for updates", "focus stays on Check for updates");
 
   // Enabling first draft moves focus to remaining draft input without resetting scrollTop.
   await button("Enable").fire("click");
@@ -374,7 +401,7 @@ test("detail_actions_update_in_place_and_manage_focus", async () => {
   await button("Confirm discard").fire("click");
   await flush();
   assert.equal(peekBody.scrollTop, 120, "in-place draft discard preserves peek scrollTop");
-  assert.equal(document.activeElement?.textContent, "Check now", "focus moves to Check now when no drafts remain");
+  assert.equal(document.activeElement?.textContent, "Check for updates", "focus moves to Check for updates when no drafts remain");
   destroyPeek();
 });
 
@@ -392,36 +419,37 @@ test("detail_action_errors_and_busy_disable_all_controls", async () => {
   api.forgetSource = () => new Promise((_, reject) => { rejectForget = reject; });
 
   await mount(["src-gh"]);
-  const checkBtn = button("Check now");
+  const checkBtn = button("Check for updates");
   const updateBtn = button("Update…");
-  const forgetBtn = button("Forget source");
+  const forgetBtn = button("Forget source…");
 
   // Pending checkSource must disable Forget source too.
   const checkPromise = checkBtn.fire("click");
   assert.equal(checkBtn.disabled, true);
   assert.equal(updateBtn.disabled, true);
-  assert.equal(forgetBtn.disabled, true, "forgetBtn disabled while Check now runs");
+  assert.equal(forgetBtn.disabled, true, "forgetBtn disabled while Check for updates runs");
   rejectCheck(new Error("check failed upstream"));
   await checkPromise;
   await flush();
   assert.match(panel().textContent, /check failed upstream/);
-  assert.equal(checkBtn.textContent, "Check now");
+  assert.equal(checkBtn.textContent, "Check for updates");
   assert.equal(checkBtn.disabled, false);
   assert.equal(updateBtn.disabled, false);
   assert.equal(forgetBtn.disabled, false);
 
-  // Forget source rejection shows error, disarms button, and does not navigate away.
+  // Forget source rejection shows error, keeps the question, and does not navigate away.
   location.hash = "#/sources/src-gh";
   await forgetBtn.fire("click");
-  const forgetPromise = button("Confirm forget").fire("click");
-  assert.equal(checkBtn.disabled, true);
-  assert.equal(updateBtn.disabled, true);
+  const forgetPromise = button("Forget and keep them").fire("click");
+  assert.equal(button("Forget and delete them").disabled, true);
+  assert.equal(button("Cancel").disabled, true);
   rejectForget(new Error("forget refused"));
   await forgetPromise;
   await flush();
   assert.match(panel().textContent, /forget refused/);
-  assert.equal(forgetBtn.textContent, "Forget source");
   assert.equal(location.hash, "#/sources/src-gh");
+  await button("Cancel").fire("click");
+  assert.equal(button("Forget source…"), forgetBtn);
   assert.equal(checkBtn.disabled, false);
 
   // Invalid draft name fails client-side without calling API.

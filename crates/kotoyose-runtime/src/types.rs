@@ -249,7 +249,9 @@ impl RuntimeDispatcher {
         Ok(match connection.driver {
             Driver::Openai => Box::new(OpenAiDriver::new(connection.auth.clone())),
             Driver::Claude => Box::new(
-                ClaudeDriver::new(connection.auth.clone()).with_env(connection.env.clone()),
+                ClaudeDriver::new(connection.auth.clone())
+                    .with_env(connection.env.clone())
+                    .with_artifacts(connection.artifacts),
             ),
             Driver::Codex => Box::new(CodexDriver::new(connection.auth.clone())),
             Driver::Acp => {

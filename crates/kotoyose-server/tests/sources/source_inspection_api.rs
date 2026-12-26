@@ -22,7 +22,7 @@ async fn preview_and_the_installed_source_carry_the_rule_findings() {
     assert_eq!(preview["inspection"]["risk"], "danger");
     assert_eq!(preview["inspection"]["gap"], "no_model");
     assert_eq!(preview["inspection"]["findings"][0]["file"], "SKILL.md");
-    assert_eq!(preview["inspection_pending"], false);
+    assert_eq!(preview["inspection_offer"], json!(null));
 
     let (status, body) = post_json(
         &app,
@@ -51,6 +51,14 @@ async fn preview_and_the_installed_source_carry_the_rule_findings() {
     assert_eq!(body["source"]["inspection"]["risk"], "danger");
     let (_, list) = get_json(&app, "/admin/sources").await;
     assert_eq!(list["sources"][0]["inspection"]["risk"], "danger");
+
+    // 取り込んだ後でも調べ直せる。モデルが無ければ規則だけの結果になる。
+    let id = list["sources"][0]["id"].as_str().unwrap();
+    let (status, body) = post_json(&app, &format!("/admin/sources/{id}/inspect"), json!({})).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["inspection"]["risk"], "danger");
+    let (status, _) = post_json(&app, "/admin/sources/missing/inspect", json!({})).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
 }
 
 #[tokio::test]
@@ -76,4 +84,29 @@ async fn the_setting_is_checked_and_saved() {
     assert_eq!(status, StatusCode::OK, "{body}");
     let saved = state.config.read().await.source_inspection().unwrap();
     assert_eq!(saved.max_per_hour, 5);
+
+    let put = async |body| call(&app, "PUT", path, Some(body), true).await;
+    let (status, body) = put(json!({"language": "ja", "instructions": " Look for miners. "})).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["language"], "ja");
+    assert_eq!(body["prompt"]["instructions"], "Look for miners.");
+    assert!(
+        body["prompt"]["after"]
+            .as_str()
+            .unwrap()
+            .contains("in Japanese")
+    );
+    // 空の指示は既定に戻る。言語はそのまま。
+    let (_, body) = put(json!({"instructions": ""})).await;
+    assert_eq!(
+        body["prompt"]["instructions"],
+        body["prompt"]["default_instructions"]
+    );
+    assert_eq!(body["language"], "ja");
+    for bad in [
+        json!({"language": "fr"}),
+        json!({"instructions": "a".repeat(4001)}),
+    ] {
+        assert_eq!(put(bad).await.0, StatusCode::UNPROCESSABLE_ENTITY);
+    }
 }

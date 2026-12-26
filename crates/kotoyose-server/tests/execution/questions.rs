@@ -95,6 +95,7 @@ fn connection(driver: Driver, auth: AuthConfig) -> Connection {
         provider: None,
         data_policy: DataPolicy::NoTraining,
         show_quota: false,
+        artifacts: false,
         env: Default::default(),
     }
 }

@@ -25,6 +25,10 @@ export function claudeEnvBody(fields) {
     ? { env: claudeEnvFromRows(fields.claudeEnvRows, null).env ?? {} } : {};
 }
 
+/** Artifact は、この Host で動かす claude driver のサブスク接続だけが使える。 */
+export const canUseArtifacts = ({ driver, kind, on }) =>
+  driver === "claude" && kind === "subscription" && !String(on ?? "").trim().startsWith("child:");
+
 export function connectionBody(fields, savedAuth = {}) {
   const auth = fields.kind === "subscription"
     ? { kind: "subscription", config_dir: optional(fields.configDir), home: optional(fields.home) }
@@ -33,6 +37,7 @@ export function connectionBody(fields, savedAuth = {}) {
         : { kind: "local_llm", base_url: String(fields.baseUrl ?? "").trim() };
   return {
     ...claudeEnvBody(fields),
+    ...(canUseArtifacts(fields) && fields.artifacts ? { artifacts: true } : {}),
     driver: fields.driver, provider: fields.kind === "bridge" ? null : optional(fields.provider), on: String(fields.on ?? "").trim(),
     auth, data_policy: fields.dataPolicy, show_quota: fields.showQuota,
   };

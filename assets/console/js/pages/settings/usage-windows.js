@@ -1,32 +1,30 @@
-// The "Usage windows" card on Settings > Automation. A subscription's 5-hour window starts with the first message,
-// so a short one can be sent early: whenever the last window ended, or at set times. One row per subscription.
+// AI helpers, "Start your 5-hour limit early". A subscription's 5-hour window starts with the first message, so a short
+// one can be sent early: whenever the last window ended, or at set times. One block per subscription.
 
 import { api } from "../../core/api.js";
 import { el } from "../../core/dom.js";
 import { timeLabel } from "../../core/format.js";
-import { card } from "../../components/card.js";
 import { checkbox, checkRow, field, fieldGroup, selectInput, textInput } from "../../components/form.js";
-import { errorLine, errorState, loadingState } from "../../components/states.js";
-import { explainDetails, loadModelCatalog, modelChooser, modelOptions } from "./title-generation.js";
+import { factList, formRow, howItWorks, stateText } from "../../components/setting-row.js";
+import { errorLine } from "../../components/states.js";
+import { loadModelCatalog, modelChooser, modelOptions } from "./model-candidates.js";
 
-const INTRO = "A 5-hour window starts with your first message. Kotoyose can send a short one (\"Reply only: OK\") for you, so the window is already counting down when you start to work.";
 const EXPLAIN = [
-  "Nothing is sent while a window is running or the weekly limit is used up.",
-  "Each message uses a little of your weekly limit. Pick a small model.",
-  "At a set time, a window that is still running is left alone.",
-  "Antigravity counts each model family (Gemini, Claude and GPT) on its own. Only the window of the model you pick is started.",
-  "Check now looks at the window and sends the message only if none is running.",
+  "Nothing is sent while a 5-hour limit is already running or the weekly limit is used up.",
+  "At a set time, a limit that is still running is left alone.",
+  "Antigravity counts Gemini, Claude and GPT models separately. Only the limit of the model you pick is started.",
+  "Check now looks at the limit and sends the message only if none is running.",
   "The message does not appear in Chat or Usage.",
-  "Plan limits are meant for ordinary, individual use. Check your provider's terms before you turn this on.",
 ];
+const TERMS = "Plan limits are meant for ordinary, individual use. Check your provider's terms before you turn this on.";
 const MODES = [
   { value: "off", label: "Off" },
-  { value: "always", label: "Start again whenever it ends" },
-  { value: "scheduled", label: "Start at set times" },
+  { value: "always", label: "Whenever it ends" },
+  { value: "scheduled", label: "Set times" },
 ];
 const DAYS = [["mon", "Mon"], ["tue", "Tue"], ["wed", "Wed"], ["thu", "Thu"], ["fri", "Fri"], ["sat", "Sat"], ["sun", "Sun"]];
 const REASONS = {
-  child: "it runs on a child, not on this host",
+  child: "it runs on another computer",
 };
 /** Why a tool has nothing to start. */
 const NO_WINDOW = {
@@ -34,26 +32,26 @@ const NO_WINDOW = {
   cursor: "Cursor does not report its limits",
 };
 const reasonText = ({ reason, provider }) => (reason === "provider"
-  ? NO_WINDOW[provider] ?? "no 5-hour window is known for it" : REASONS[reason] ?? reason);
+  ? NO_WINDOW[provider] ?? "no 5-hour limit is known for it" : REASONS[reason] ?? reason);
 const PROBLEMS = {
   login: "Not started: sign in to this connection again.",
   auth: "Not started: sign in to this connection again.",
   exhausted: "Waiting: the weekly limit is used up.",
-  no_window: "Sent, but this plan shows no 5-hour window. The next try is in a day.",
+  no_window: "Sent, but this plan shows no 5-hour limit. The next try is in a day.",
   rate_limited: "Not started: the limit is reached.",
   unavailable: "Not started: this model cannot be used. Choose another one.",
-  isolation: "Not started: isolation is unavailable on this host.",
+  isolation: "Not started: the sandbox is not available on this computer.",
   timeout: "Not started: no answer in time.",
 };
 
 /** What the Host knows about one window, in a line. */
 export function statusText(status, mode) {
+  const problem = status.problem ? PROBLEMS[status.problem] ?? "Not started: the message could not be sent." : "";
   const parts = [];
-  if (status.problem) parts.push(PROBLEMS[status.problem] ?? "Not started: the message could not be sent.");
-  if (status.resets_at) parts.push(`Window ends ${timeLabel(status.resets_at)}.`);
-  if (status.sent_at) parts.push(`Last sent ${timeLabel(status.sent_at)}.`);
-  if (mode !== "off" && status.next_at) parts.push(`Next check ${timeLabel(status.next_at)}.`);
-  return parts.join(" ");
+  if (status.resets_at) parts.push(`Ends ${timeLabel(status.resets_at)}`);
+  if (status.sent_at) parts.push(`Sent ${timeLabel(status.sent_at)}`);
+  if (mode !== "off" && status.next_at) parts.push(`Next check ${timeLabel(status.next_at)}`);
+  return [problem, parts.join(" · ")].filter(Boolean).join(" ");
 }
 
 /** "7:00, 12:30" → ["07:00", "12:30"]; null when a part is not a time. */
@@ -92,13 +90,15 @@ function windowRow(item, catalog, hostTime) {
   });
   const days = new Map(DAYS.map(([value]) => [value, checkbox(!setting.days?.length || setting.days.includes(value))]));
   const status = el("p", { class: "small muted", role: "status" }, statusText(item.status, setting.mode));
-  const start = el("button", { class: "btn btn-sm", type: "button", hidden: setting.mode === "off", "aria-label": `Check ${item.name} now` }, "Check now");
+  const start = el("button", { class: "btn btn-sm", type: "button", "aria-label": `Check ${item.name} now` }, "Check now");
   const modelField = model.node;
   const schedule = el("div", { class: "usage-window-schedule" },
-    field("Times", times, { hint: el("span", { class: "hint" }, `Host clock, now ${hostTime}.`) }),
+    field("Times", times, { hint: el("span", { class: "hint" }, `Now ${hostTime} on this computer`) }),
     fieldGroup("Days", el("div", { class: "usage-window-days" }, DAYS.map(([value, label]) => checkRow(days.get(value), label)))));
+  const now = el("div", { class: "usage-window-now" }, status, start);
   const sync = () => {
     modelField.hidden = mode.value === "off";
+    now.hidden = setting.mode === "off";
     schedule.hidden = mode.value !== "scheduled";
   };
   mode.addEventListener("change", sync);
@@ -116,10 +116,10 @@ function windowRow(item, catalog, hostTime) {
   });
   return {
     name: item.name,
+    isOn: () => mode.value !== "off",
     node: el("div", { class: "usage-window", role: "group", "aria-label": item.name },
-      el("div", { class: "usage-window-head" }, el("span", { class: "item-name" }, item.name), start),
-      el("div", { class: "usage-window-fields" }, field("Start the window", mode), modelField),
-      schedule, status),
+      el("div", { class: "usage-window-head" }, el("span", { class: "item-name" }, item.name), mode),
+      modelField, schedule, now),
     /** The setting to save, or `{ error }`. */
     read() {
       const ticked = DAYS.map(([value]) => value).filter((value) => days.get(value).checked);
@@ -134,18 +134,16 @@ function windowRow(item, catalog, hostTime) {
   };
 }
 
-function windowsForm(data, catalog, onSaved, message) {
+function windowsForm(data, catalog, saved) {
   const usable = data.connections.filter((item) => !item.reason);
   const others = data.connections.filter((item) => item.reason);
   const rows = usable.map((item) => windowRow(item, catalog, data.host_time));
   const error = errorLine("");
-  const note = el("p", { class: "small muted", role: "status" }, message || null);
   const save = el("button", { class: "btn btn-primary", type: "submit" }, "Save");
   const submit = async (event) => {
     event.preventDefault();
     if (save.disabled) return;
     error.textContent = "";
-    note.textContent = "";
     const settings = rows.map((row) => [row.name, row.read()]);
     const wrong = settings.find(([, setting]) => setting.error);
     if (wrong) {
@@ -154,8 +152,8 @@ function windowsForm(data, catalog, onSaved, message) {
     }
     save.disabled = true;
     try {
-      // A row that was never set up is not written.
-      onSaved(await api.saveUsageWindows(Object.fromEntries(settings.filter(([name, setting]) => (
+      // A connection that was never set up is not written.
+      saved(await api.saveUsageWindows(Object.fromEntries(settings.filter(([name, setting]) => (
         setting.mode !== "off" || usable.find((item) => item.name === name).setting.model)))));
     } catch (failure) {
       // The server's 422 message is shown as is.
@@ -163,33 +161,33 @@ function windowsForm(data, catalog, onSaved, message) {
       save.disabled = false;
     }
   };
-  return el("form", { class: "card-body form", onsubmit: submit },
-    el("p", { class: "hint" }, INTRO),
-    rows.length ? rows.map((row) => row.node) : el("p", { class: "hint" }, "No Claude, Codex or Antigravity subscription is connected on this host."),
-    others.length ? el("p", { class: "small muted" },
-      `Not available: ${others.map((item) => `${item.name} (${reasonText(item)})`).join(", ")}.`) : null,
-    explainDetails(EXPLAIN),
-    error,
-    rows.length ? el("div", { class: "form-actions" }, note, el("div", { class: "form-actions-end" }, save)) : null);
+  const terms = el("p", { class: "setting-caution" }, TERMS);
+  const syncTerms = () => { terms.hidden = !rows.some((row) => row.isOn()); };
+  syncTerms();
+  return el("form", { class: "form", onsubmit: submit, onchange: syncTerms },
+    rows.length ? rows.map((row) => row.node)
+      : el("p", { class: "setting-row-description" }, "No Claude, Codex or Antigravity subscription is connected on this computer."),
+    factList([{ name: "Sends", value: "“Reply only: OK”" }, { name: "Cost", value: "A little of your weekly limit each time" }]),
+    howItWorks([...EXPLAIN,
+      ...(others.length ? [`Not available: ${others.map((item) => `${item.name} (${reasonText(item)})`).join(", ")}.`] : [])]),
+    terms, error,
+    rows.length ? el("div", { class: "form-actions" }, el("div", { class: "form-actions-end" }, save)) : null);
 }
 
-/** Card element; it loads its own value so a failure here does not hide the rest of the page. */
-export function usageWindowsCard() {
-  const body = el("div", {}, loadingState());
-  const root = card({ title: "Usage windows", ariaLabel: "Usage windows setting", flush: true, body });
-  const load = () => {
-    body.replaceChildren(loadingState());
-    Promise.all([api.usageWindows(), loadModelCatalog()]).then(([data, catalog]) => {
-      const mount = (next, message) => {
-        if (root.isConnected) body.replaceChildren(windowsForm(next, catalog, (saved) => mount(saved, "Saved."), message));
-      };
-      mount(data);
-    }, (failure) => {
-      if (!root.isConnected) return;
-      const retry = el("button", { class: "btn btn-sm", type: "button", onclick: load }, "Retry");
-      body.replaceChildren(el("div", { class: "card-body" }, errorState(`Could not load the setting: ${failure.message}`, retry)));
-    });
-  };
-  load();
-  return root;
-}
+const isOn = (data) => data.connections.some(({ reason, setting }) => !reason && setting.mode !== "off");
+
+/** It sends messages at a time of its own, so unlike the other helpers it is set up as a whole and then saved. */
+export const usageWindowsRow = () => {
+  let catalog = null;
+  return formRow({
+    title: "Start your 5-hour limit early",
+    description: "Sends one short message so the 5 hours start before you do.",
+    load: async () => {
+      const [data, models] = await Promise.all([api.usageWindows(), loadModelCatalog()]);
+      catalog = models;
+      return data;
+    },
+    value: (data) => (isOn(data) ? stateText("On", "on") : stateText("Off")),
+    form: (data, saved) => windowsForm(data, catalog, saved),
+  });
+};

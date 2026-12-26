@@ -19,7 +19,7 @@ import { shouldSubmitOnEnter, softKeyboardVisible } from "./enter-policy.js";
 import { requestFields } from "./selection/selection-model.js";
 import { turnStore } from "./turn-store.js";
 import {
-  EMPTY_QUEUE, draftWithoutSent, holdBandText, itemView, queueErrorText, queueSettings, queueState, queueVisible,
+  EMPTY_QUEUE, draftWithoutSent, holdBandText, itemView, limitBand, queueErrorText, queueSettings, queueState, queueVisible,
   STEER_HEADING, STEER_NETWORK_TEXT, removeSent, steerOutcome, withdrawErrorText,
 } from "./queue-model.js";
 
@@ -120,13 +120,24 @@ export function mountQueue(chat) {
   // 読み上げの対象は、保留の帯とエラーの行だけ。一覧の行は周期ごとに入れ替わらず、読み上げない。
   const hold = el("div", { class: "chat-queue-hold", hidden: true, "aria-live": "polite" },
     holdText, el("span", { class: "chat-queue-actions" }, sendNowButton, discardButton));
+  // A chat a usage limit stopped: when it goes on, and what the user can do about it.
+  const limitText = el("span", { class: "chat-queue-hold-text" });
+  const limitButtons = {
+    wait: button("Continue then", "btn btn-sm", () => void actOnLimit("wait")),
+    now: button("Resume now", "btn btn-sm", () => void actOnLimit("now")),
+    cancel: button("Cancel", "btn btn-sm", () => void actOnLimit("cancel")),
+  };
+  const limitActions = el("span", { class: "chat-queue-actions" });
+  let limitShown = "";
+  const limit = el("div", { class: "chat-queue-limit", hidden: true, "aria-live": "polite" },
+    limitText, limitActions);
   const lead = el("div", { class: "chat-queue-lead", hidden: true }, "Queued");
   // turn に渡して、まだモデルに届いていない文。キューの件数・保留・並びには入らない。
   const steeredLead = el("div", { class: "chat-queue-lead chat-queue-steered", hidden: true }, STEER_HEADING);
   const steeredList = el("ul", { class: "chat-queue-list", "aria-label": "Steered messages" });
   const list = el("ul", { class: "chat-queue-list", "aria-label": "Queued messages" });
   const notice = el("div", { class: "chat-queue-message" });
-  const node = el("div", { class: "chat-queue", hidden: true }, hold, steeredLead, steeredList, lead, list, notice);
+  const node = el("div", { class: "chat-queue", hidden: true }, limit, hold, steeredLead, steeredList, lead, list, notice);
 
   // ---- 行 ----
 
@@ -232,6 +243,7 @@ export function mountQueue(chat) {
     // 実行中は流せない (Host も 409 を返す)。
     sendNowButton.disabled = pending || !state.items.length || !state.idle || running;
     discardButton.disabled = pending;
+    for (const item of Object.values(limitButtons)) item.disabled = pending || running;
     for (const row of rows.values()) {
       if (row.edit) row.edit.disabled = pending;
       if (row.remove) row.remove.disabled = pending;
@@ -244,11 +256,21 @@ export function mountQueue(chat) {
   }
 
   function render() {
+    const limited = limitBand(state.limit);
+    limit.hidden = !limited;
+    // Written only when it changed, so a button keeps its focus and nothing is read out twice.
+    const shown = limited ? limited.text : "";
+    if (shown !== limitShown) {
+      limitShown = shown;
+      limitText.textContent = shown;
+      limitActions.replaceChildren(...(limited?.actions ?? []).map((action) => limitButtons[action]));
+    }
     const band = holdBandText(state.held);
     // 同じ文は書き直さない (読み上げの繰り返しを避ける)。
     if (band !== null && holdText.textContent !== band) holdText.textContent = band;
     // 途中指示だけのときは、キュー用の帯とボタンを出さない。
-    hold.hidden = band === null || (!state.items.length && state.steers.length > 0);
+    // 積んだ文が無い会話の利用制限は、上の帯だけで伝わる。
+    hold.hidden = band === null || (!state.items.length && (state.steers.length > 0 || Boolean(limited)));
     const waiting = new Set(state.steers.map((item) => item.id));
     for (const id of [...steerRows.keys()]) if (!waiting.has(id)) steerRows.delete(id);
     reconcileRows(steeredList, state.steers.map((item) => steerRow(item).node));
@@ -285,7 +307,7 @@ export function mountQueue(chat) {
     focusEdit(id);
   }
 
-  const signature = (next) => JSON.stringify([next.items, next.held, next.idle, next.steers]);
+  const signature = (next) => JSON.stringify([next.items, next.held, next.idle, next.steers, next.limit]);
 
   /** Host の状態を取り込む。`own` は自分の操作の結果。`tick` は周期の同期 (残った知らせの寿命を数える)。 */
   function apply(data, own, tick = true) {
@@ -457,6 +479,16 @@ export function mountQueue(chat) {
     }
     // 帯が消えたら、押したボタンのフォーカスは入力欄へ。
     if (hold.hidden) chat.textarea?.focus?.();
+  }
+
+  async function actOnLimit(action) {
+    const asked = key;
+    const data = await run(() => api.actOnChatLimit(asked, action));
+    if (data && action === "now" && chat.isAlive() && chat.conversationKey === asked) {
+      await turnStore.syncActiveTurns();
+      chat.syncSendButton?.();
+    }
+    if (limit.hidden) chat.textarea?.focus?.();
   }
 
   async function discardAll() {

@@ -12,8 +12,8 @@ use chrono::{DateTime, Utc};
 use kotoyose_domain::turn_summary::{TotalsRow, compute_totals};
 use kotoyose_storage::{
     DetailPage, DetailPageRequest, HistoryKind, HistorySource, HourlyBucket, InteractionRecord,
-    SessionListFilter, SessionListQuery as StorageQuery, SessionScope, SessionSelection,
-    SessionSubagents, counts_in_totals,
+    SessionListFilter, SessionListQuery as StorageQuery, SessionPage, SessionScope,
+    SessionSelection, SessionSubagents, counts_in_totals,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -44,6 +44,9 @@ pub(crate) struct AdminSessionListQuery {
     child: Option<String>,
     auto_owners: Option<String>,
     auto_aliases: Option<String>,
+    /// 指定すると、ページとは別に、各プロジェクトの新しい会話をこの件数まで `project_items` で返す。
+    /// 新しい会話が多いときに、プロジェクトの会話がページから押し出されるため。
+    per_project: Option<usize>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -85,6 +88,7 @@ impl AdminSessionListQuery {
                 .map(str::trim)
                 .filter(|child| !child.is_empty())
                 .map(str::to_owned),
+            per_project: false,
         })
     }
 }
@@ -333,27 +337,55 @@ pub async fn list_admin_sessions(
     Query(query): Query<AdminSessionListQuery>,
 ) -> Result<Json<Value>, AppError> {
     let (limit, offset) = page(query.limit, query.offset, 50, 500)?;
+    let per_project = query
+        .per_project
+        .map(|count| page(Some(count), None, 50, 200).map(|(count, _)| count))
+        .transpose()?;
     let filter = query.filter()?;
-    let listed = state
-        .sessions
-        .list_session_page(&StorageQuery {
-            limit,
-            offset,
-            q: needle(query.q.as_deref()),
-            include_subagents: query.include_subagents,
-            owner: None,
-            filter,
-        })
-        .await?;
-    let total = listed.total;
-    let mut live: HashMap<_, _> = state
+    let request = |limit, offset, filter| StorageQuery {
+        limit,
+        offset,
+        q: needle(query.q.as_deref()),
+        include_subagents: query.include_subagents,
+        owner: None,
+        filter,
+    };
+    let page_query = request(limit, offset, filter.clone());
+    let project_query = request(
+        per_project.unwrap_or_default(),
+        0,
+        SessionListFilter {
+            per_project: true,
+            ..filter
+        },
+    );
+    let (listed, in_projects) =
+        tokio::try_join!(state.sessions.list_session_page(&page_query), async {
+            match per_project {
+                Some(_) => state
+                    .sessions
+                    .list_session_page(&project_query)
+                    .await
+                    .map(Some),
+                None => Ok(None),
+            }
+        })?;
+    let live: HashMap<_, _> = state
         .turns
         .list(ADMIN_OWNER)
         .into_iter()
         .filter_map(|turn| live_status(turn.status).map(|status| (turn.conversation_key, status)))
         .collect();
-    let items: Vec<_> = listed
-        .items
+    let total = listed.total;
+    let mut body = page_value(admin_items(listed, live.clone()), total, limit, offset);
+    if let Some(in_projects) = in_projects {
+        body["project_items"] = json!(admin_items(in_projects, live));
+    }
+    Ok(Json(body))
+}
+
+fn admin_items(page: SessionPage, mut live: HashMap<String, Status>) -> Vec<AdminSessionItem> {
+    page.items
         .into_iter()
         .map(|summary| {
             // 一覧は新しい順なので、会話の最初の行だけに実行状態を付ける。
@@ -369,8 +401,7 @@ pub async fn list_admin_sessions(
                 live_status,
             }
         })
-        .collect();
-    Ok(Json(page_value(items, total, limit, offset)))
+        .collect()
 }
 
 /// 会話ごとの owner と model の件数。kind・source・検索語は見ない。

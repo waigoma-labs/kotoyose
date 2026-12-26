@@ -38,8 +38,11 @@ async function saveTags(kind, target, values) {
 
 let nextSuggestionsId = 0;
 
-/** Edit tags as chips. Save changes under the target name after saving the entity. */
-export function tagChips(kind, name, tags = [], { error = null, suggestions = [] } = {}) {
+/**
+ * Edit tags as chips. Save changes under the target name after saving the entity.
+ * `onCommit` gets the new list each time a tag was added or removed, for a place that saves at once.
+ */
+export function tagChips(kind, name, tags = [], { error = null, suggestions = [], onCommit = null } = {}) {
   let saved = [...tags];
   let values = [...saved];
   const chips = el("div", { class: "tag-chips" });
@@ -78,6 +81,7 @@ export function tagChips(kind, name, tags = [], { error = null, suggestions = []
         const remaining = render();
         (remaining[index]?.remove ?? remaining.at(-1)?.remove ?? add).focus();
         changed();
+        onCommit?.([...values]);
       },
     }, "✕");
     return { node: el("span", { class: "tag-chip", style: `--tag-bg:${bg};--tag-fg:${fg}` }, `# ${tag}`, remove), remove };
@@ -102,6 +106,7 @@ export function tagChips(kind, name, tags = [], { error = null, suggestions = []
       syncAdd();
     }
     changed();
+    if (tag) onCommit?.([...values]);
   }
   for (const type of ["input", "change"]) {
     input.addEventListener(type, (event) => {

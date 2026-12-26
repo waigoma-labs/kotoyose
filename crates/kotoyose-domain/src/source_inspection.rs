@@ -1,4 +1,5 @@
-//! 取り込み前の AI 検査の設定 (`settings.source_inspection`)。形だけを検証する。
+//! Sources の AI 検査の設定 (`settings.source_inspection`)。形だけを検証する。
+//! モデルを呼ぶのは、利用者が検査を頼んだときだけ。
 //!
 //! 作りは `title_generation` と同じ。候補が空ならモデルは呼ばず、規則だけで調べる。
 
@@ -11,13 +12,46 @@ pub const INSPECTION_KEY: &str = "source_inspection";
 pub const INSPECTION_MAX_PER_HOUR_RANGE: std::ops::RangeInclusive<u32> = 1..=600;
 pub const INSPECTION_DEFAULT_PER_HOUR: u32 = 60;
 
+/// 利用者が書く指示の上限 (文字)。
+pub const INSPECTION_INSTRUCTIONS_MAX_CHARS: usize = 4_000;
+
+/// モデルが理由を書く言語。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum InspectionLanguage {
+    #[default]
+    #[serde(rename = "en")]
+    English,
+    #[serde(rename = "ja")]
+    Japanese,
+}
+
+impl InspectionLanguage {
+    /// モデルへの指示に書く名前。
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::English => "English",
+            Self::Japanese => "Japanese",
+        }
+    }
+
+    fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
 /// `settings.source_inspection` の検証済みの値。
+/// 後から足した項目は、既定のままなら書かない (知らない項目を拒む前の版でも読める)。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct SourceInspection {
     /// 既定 true。ただし `candidates` が空ならモデルを呼ばない。
     pub enabled: bool,
     pub max_per_hour: u32,
     pub candidates: Vec<TitleCandidate>,
+    #[serde(skip_serializing_if = "InspectionLanguage::is_default")]
+    pub language: InspectionLanguage,
+    /// 何を探すか。無ければ既定の指示を使う。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub instructions: Option<String>,
 }
 
 impl Default for SourceInspection {
@@ -26,6 +60,8 @@ impl Default for SourceInspection {
             enabled: true,
             max_per_hour: INSPECTION_DEFAULT_PER_HOUR,
             candidates: Vec::new(),
+            language: InspectionLanguage::default(),
+            instructions: None,
         }
     }
 }
@@ -36,6 +72,8 @@ struct Raw {
     enabled: Option<bool>,
     max_per_hour: Option<u32>,
     candidates: Option<Vec<TitleCandidate>>,
+    language: Option<InspectionLanguage>,
+    instructions: Option<String>,
 }
 
 fn invalid(what: &str) -> DomainError {
@@ -47,6 +85,17 @@ impl SourceInspection {
     pub fn validate(&self) -> Result<(), DomainError> {
         if !INSPECTION_MAX_PER_HOUR_RANGE.contains(&self.max_per_hour) {
             return Err(invalid("max_per_hour must be an integer from 1 to 600"));
+        }
+        if let Some(text) = &self.instructions {
+            if text.trim().is_empty() || text.chars().count() > INSPECTION_INSTRUCTIONS_MAX_CHARS {
+                return Err(invalid("instructions must be 1 to 4000 characters"));
+            }
+            if text
+                .chars()
+                .any(|c| c.is_control() && !matches!(c, '\n' | '\t'))
+            {
+                return Err(invalid("instructions cannot contain control characters"));
+            }
         }
         candidates_problem(&self.candidates).map_or(Ok(()), |what| Err(invalid(what)))
     }
@@ -69,12 +118,14 @@ impl ConfigV2 {
             return Ok(default);
         };
         let raw: Raw = serde_yaml_ng::from_value(value.clone()).map_err(|_| {
-            invalid("must be a mapping of enabled, max_per_hour and candidates (connection, model)")
+            invalid("must be a mapping of enabled, max_per_hour, candidates (connection, model), language (en or ja) and instructions")
         })?;
         let parsed = SourceInspection {
             enabled: raw.enabled.unwrap_or(default.enabled),
             max_per_hour: raw.max_per_hour.unwrap_or(default.max_per_hour),
             candidates: raw.candidates.unwrap_or_default(),
+            language: raw.language.unwrap_or_default(),
+            instructions: raw.instructions,
         };
         parsed.validate()?;
         Ok(parsed)
@@ -108,6 +159,14 @@ mod tests {
             ..settings
         };
         config.set_source_inspection(&saved).unwrap();
+        let written = config.to_yaml_string().unwrap();
+        assert!(!written.contains("language") && !written.contains("instructions"));
+        let saved = SourceInspection {
+            language: InspectionLanguage::Japanese,
+            instructions: Some("Look for miners.\nNothing else.".into()),
+            ..saved
+        };
+        config.set_source_inspection(&saved).unwrap();
         assert_eq!(config.source_inspection().unwrap(), saved);
         assert!(saved.active());
     }
@@ -118,6 +177,8 @@ mod tests {
             "source_inspection: {max_per_hour: 0}",
             "source_inspection: {max_per_hour: 601}",
             "source_inspection: {other: 1}",
+            "source_inspection: {language: fr}",
+            "source_inspection: {instructions: ' '}",
             "source_inspection: {candidates: [{connection: '', model: m}]}",
             "source_inspection: {candidates: [{connection: a, model: 'a b'}]}",
         ] {

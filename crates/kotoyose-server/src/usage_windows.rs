@@ -24,7 +24,7 @@ const TICK: std::time::Duration = std::time::Duration::from_secs(30);
 /// 枠の長さ。
 const WINDOW: Duration = Duration::hours(5);
 /// 戻る時刻を過ぎてから見に行くまでの余裕 (時計のずれと、分単位の表示の分)。
-const MARGIN: Duration = Duration::seconds(90);
+pub(crate) const MARGIN: Duration = Duration::seconds(90);
 /// 決めた時刻に Host が止まっていたとき、遅れて送ってよい幅。
 const LATE: Duration = Duration::minutes(30);
 /// 枠を使っていないとき、戻る時刻を「今から 5 時間後」と返す CLI がある。その見分けの幅。
@@ -164,6 +164,44 @@ fn read(
             visible: !quota.is_empty(),
         },
     }
+}
+
+/// 使い切った枠のうち、`model` を止めているものがすべて戻る時刻。使い切った枠が見えなければ `None`。
+pub(crate) fn exhausted_until(
+    status: &Value,
+    model: &str,
+    now: DateTime<Utc>,
+) -> Option<DateTime<Utc>> {
+    let model = model.to_ascii_lowercase();
+    let stops_model = |window: &Value| {
+        if window["source"] == "agy_cli_usage" {
+            let label = window["label"].as_str().unwrap_or_default();
+            return label
+                .split_once(" · ")
+                .is_none_or(|(group, _)| group == antigravity_group(&model));
+        }
+        // `Current week (Fable)` は、そのモデルだけを止める。
+        let name = window["window"].as_str().unwrap_or_default();
+        match name.split_once('(') {
+            Some((_, only)) if !only.starts_with("all models") => {
+                model.contains(&only.trim_end_matches(')').to_ascii_lowercase())
+            }
+            _ => true,
+        }
+    };
+    status["quota"]
+        .as_array()?
+        .iter()
+        .filter(|window| {
+            window["used_percent"]
+                .as_f64()
+                .is_some_and(|used| used >= 99.0)
+        })
+        .filter(|window| stops_model(window))
+        .filter_map(|window| DateTime::parse_from_rfc3339(window["resets_at"].as_str()?).ok())
+        .map(|at| at.to_utc())
+        .filter(|at| *at > now)
+        .max()
 }
 
 /// `after` より後で、最初に来る決めた時刻。時計の切り替えで無い時刻は飛ばす。

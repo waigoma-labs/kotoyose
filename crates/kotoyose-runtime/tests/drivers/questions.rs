@@ -26,6 +26,7 @@ fn with_channel(req: &mut TurnRequest) -> Arc<ApprovalRegistry> {
 
 fn claude(binary: String) -> ClaudeDriver {
     ClaudeDriver {
+        artifacts: false,
         binary,
         env: Default::default(),
         auth: AuthConfig::Subscription {

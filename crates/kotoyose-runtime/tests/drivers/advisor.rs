@@ -88,6 +88,7 @@ emit({'type':'result','is_error':False,'session_id':'s'})\n",
     );
     let advisor = recorder(Advice::Deny("deletes the build".into()));
     let driver = ClaudeDriver {
+        artifacts: false,
         binary,
         env: Default::default(),
         auth: AuthConfig::Subscription {
@@ -124,6 +125,7 @@ emit({'type':'result','is_error':False,'session_id':'s'})\n",
     );
     let advisor = recorder(Advice::Allow("read-only listing".into()));
     let driver = ClaudeDriver {
+        artifacts: false,
         binary,
         env: Default::default(),
         auth: AuthConfig::Subscription {

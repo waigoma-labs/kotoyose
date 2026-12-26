@@ -25,6 +25,7 @@ async fn host_acp_uses_current_offered_declaration_before_bundled() {
                 on: placement,
                 data_policy: Default::default(),
                 show_quota: false,
+                artifacts: false,
                 env: Default::default(),
             },
         );

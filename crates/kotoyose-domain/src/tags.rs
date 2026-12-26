@@ -16,16 +16,18 @@ pub enum TagKind {
     Skill,
     Toolset,
     Alias,
+    Secret,
 }
 
 impl TagKind {
     /// 全種類。一覧 API が種類を欠かさず返すために使う。
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::Mcp,
         Self::Prompt,
         Self::Skill,
         Self::Toolset,
         Self::Alias,
+        Self::Secret,
     ];
 
     /// 保存と HTTP パスで使う小文字の名前。
@@ -36,6 +38,7 @@ impl TagKind {
             Self::Skill => "skill",
             Self::Toolset => "toolset",
             Self::Alias => "alias",
+            Self::Secret => "secret",
         }
     }
 
@@ -47,6 +50,7 @@ impl TagKind {
             "skill" => Some(Self::Skill),
             "toolset" => Some(Self::Toolset),
             "alias" => Some(Self::Alias),
+            "secret" => Some(Self::Secret),
             _ => None,
         }
     }

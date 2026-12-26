@@ -186,6 +186,8 @@ export const api = {
   autoWakeSettings: () => request("GET", "/admin/settings/auto-wake"),
   saveAutoWakeSettings: (body) => request("PUT", "/admin/settings/auto-wake", body),
   resumeSettings: () => request("GET", "/admin/settings/resume-after-restart"),
+  limitResumeSettings: () => request("GET", "/admin/settings/resume-after-limit"),
+  saveLimitResumeSettings: (body) => request("PUT", "/admin/settings/resume-after-limit", body),
   saveResumeSettings: (body) => request("PUT", "/admin/settings/resume-after-restart", body),
   storageSettings: () => request("GET", "/admin/settings/storage"),
   /** `{ kind: "sqlite"|"postgres"|null, url, copy }`; null cancels the planned switch. */
@@ -320,9 +322,12 @@ export const api = {
   interactionEvents: (id, afterSeq = -1) => request("GET", `/admin/interactions/${enc(id)}/events?after_seq=${Number(afterSeq)}`),
   sessions: (limit = 100, offset = 0, {
     includeSubagents = false, q = "", kind = "all", source = "all", autoOwners = [], autoAliases = [],
+    perProject = 0,
   } = {}) => {
     const params = new URLSearchParams({ limit: String(Number(limit)), offset: String(Number(offset)) });
     if (includeSubagents) params.set("include_subagents", "true");
+    // Also answers with `project_items`: the newest chats of each project, however far down the list they are.
+    if (perProject) params.set("per_project", String(perProject));
     if (q && q.trim()) params.set("q", q.trim());
     if (kind && kind !== "all") params.set("kind", kind);
     if (source && source !== "all") params.set("source", source);
@@ -397,6 +402,8 @@ export const api = {
   deleteQueuedMessage: (key, id) => request("DELETE", `/admin/chat/queue/${enc(key)}/${Number(id)}`),
   clearChatQueue: (key) => request("DELETE", `/admin/chat/queue/${enc(key)}`),
   sendQueueNow: (key) => request("POST", `/admin/chat/queue/${enc(key)}/send-now`),
+  // action: "wait" | "now" | "cancel". What waits is `limit` in the queue's answer.
+  actOnChatLimit: (key, action) => request("POST", `/admin/chat/limit/${enc(key)}`, { action }),
   steerChatTurn: (turnId, body) => request("POST", `/admin/chat/turns/${enc(turnId)}/steer`, body),
   // まだモデルに渡っていない途中指示を取り下げる。200 は `{ withdrawn, text }`。
   withdrawSteer: (turnId, steerId) => request("DELETE", `/admin/chat/turns/${enc(turnId)}/steer/${enc(steerId)}`),
@@ -427,6 +434,7 @@ export const api = {
   sourceCatalog: (location) => request("POST", "/admin/sources/catalog", { location }),
   previewSource: (origin, sourceId = null) =>
     request("POST", "/admin/sources/preview", sourceId ? { origin, source_id: sourceId } : { origin }),
+  inspectImportedSource: (id) => request("POST", `/admin/sources/${enc(id)}/inspect`),
   inspectSource: (origin, resolved) => request("POST", "/admin/sources/inspect", { origin, resolved }),
   installSource: (body) => request("POST", "/admin/sources", body),
   updateSource: (id, body) => request("POST", `/admin/sources/${enc(id)}/update`, body),
@@ -434,7 +442,8 @@ export const api = {
   checkAllSources: () => request("POST", "/admin/sources/check", {}),
   sourcesGithubToken: () => request("GET", "/admin/settings/sources-github-token"),
   saveSourcesGithubToken: (secret) => request("PUT", "/admin/settings/sources-github-token", { secret: secret || null }),
-  forgetSource: (id) => request("DELETE", `/admin/sources/${enc(id)}`),
+  forgetSource: (id, { deleteItems = false } = {}) =>
+    request("DELETE", `/admin/sources/${enc(id)}${deleteItems ? "?delete_items=true" : ""}`),
   enableMcpDraft: (id, draft, name = null) =>
     request("POST", `/admin/sources/${enc(id)}/drafts/${enc(draft)}/enable`, name ? { name } : {}),
   discardMcpDraft: (id, draft) => request("DELETE", `/admin/sources/${enc(id)}/drafts/${enc(draft)}`),

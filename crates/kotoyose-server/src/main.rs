@@ -111,6 +111,9 @@ async fn main() -> anyhow::Result<()> {
         .with_graceful_shutdown(shutdown)
         .await
     });
+    tokio::spawn(kotoyose_server::delegation::run_limit_resumes(
+        state.clone(),
+    ));
     tokio::spawn(kotoyose_server::delegation::recover(state));
     let serve = async {
         if let Some(child) = child {

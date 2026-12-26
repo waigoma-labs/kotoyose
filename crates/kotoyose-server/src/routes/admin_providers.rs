@@ -887,7 +887,7 @@ fn parse_connection(mut body: Value) -> Result<Connection, AppError> {
                 ));
             }
         };
-        body = json!({"driver":driver,"provider":p,"auth":auth,"on":body.get("on").cloned().unwrap_or(json!("local")),"data_policy":body.get("data_policy").cloned().unwrap_or(json!("no_training")),"show_quota":body.get("show_quota").cloned().unwrap_or(json!(true)),"env":body.get("claude_env").filter(|v| v.is_object()).cloned().unwrap_or(json!({}))});
+        body = json!({"driver":driver,"provider":p,"auth":auth,"on":body.get("on").cloned().unwrap_or(json!("local")),"data_policy":body.get("data_policy").cloned().unwrap_or(json!("no_training")),"show_quota":body.get("show_quota").cloned().unwrap_or(json!(true)),"artifacts":body.get("artifacts").cloned().unwrap_or(json!(false)),"env":body.get("claude_env").filter(|v| v.is_object()).cloned().unwrap_or(json!({}))});
     }
     serde_json::from_value(body)
         .map_err(|_| AppError::new(StatusCode::UNPROCESSABLE_ENTITY, "invalid connection"))

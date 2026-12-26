@@ -214,7 +214,7 @@ install_host() {
   if $running; then
     # 動いている会話を切らないよう、再起動は使う人に任せる。
     say "The previous version is still running, so that conversations are not interrupted."
-    say "Switch with \"Restart when idle\" in the Console settings, or: systemctl --user restart kotoyose.service"
+    say "Switch with \"Restart\" (or \"Restart when chats finish\") on the Updates page of the Console settings, or: systemctl --user restart kotoyose.service"
     return
   fi
   systemctl --user restart kotoyose.service

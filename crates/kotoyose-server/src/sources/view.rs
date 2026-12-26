@@ -16,7 +16,7 @@ use kotoyose_sources::{
 use serde::Serialize;
 use serde_json::Value;
 
-use super::owner;
+use super::{inspection::Offer, owner};
 
 /// 更新確認の結果。`state` の値は `UpdateState` のタグと同じ。
 #[derive(Debug, Serialize, PartialEq)]
@@ -100,6 +100,8 @@ pub(crate) struct ListView {
     storage: &'static str,
     sources: Vec<SourceView>,
     items: ItemIndex,
+    /// AI の検査に使うモデル。使えないなら無い。
+    inspection_model: Option<String>,
 }
 
 fn warning_text(warning: &DraftWarning) -> String {
@@ -249,6 +251,11 @@ pub(crate) fn list_view(
             .map(|record| source_view(record, config, modified.get(&record.id).unwrap_or(&none)))
             .collect(),
         items: item_index(records),
+        inspection_model: config
+            .source_inspection()
+            .ok()
+            .filter(|settings| settings.active())
+            .map(|settings| settings.candidates[0].model.clone()),
     }
 }
 
@@ -386,8 +393,8 @@ pub(crate) struct PreviewView {
     skipped: Vec<Note>,
     existing_source_id: Option<String>,
     inspection: Inspection,
-    /// 続けて `POST /admin/sources/inspect` でモデルに読ませるか。
-    inspection_pending: bool,
+    /// `POST /admin/sources/inspect` でモデルに読ませられるときの見込み。頼まれるまで呼ばない。
+    inspection_offer: Option<Offer>,
 }
 
 fn ignored_note(item: &Ignored) -> Note {
@@ -409,7 +416,7 @@ pub(crate) fn preview_view(
     resolved: Resolved,
     bundle: &Bundle,
     ctx: &PreviewContext<'_>,
-    (inspection, inspection_pending): (Inspection, bool),
+    (inspection, inspection_offer): (Inspection, Option<Offer>),
 ) -> PreviewView {
     let identity = origin.identity();
     let existing_source_id = ctx
@@ -459,7 +466,7 @@ pub(crate) fn preview_view(
         skipped: bundle.skipped.iter().map(skipped_note).collect(),
         existing_source_id,
         inspection,
-        inspection_pending,
+        inspection_offer,
     }
 }
 
@@ -749,7 +756,7 @@ mod tests {
             resolved.clone(),
             &bundle,
             &ctx,
-            (Inspection::from_rules(&bundle), false)
+            (Inspection::from_rules(&bundle), None)
         ));
         let selected = |list: &str| -> Vec<(String, bool)> {
             view[list]
@@ -784,7 +791,7 @@ mod tests {
             resolved,
             &bundle,
             &ctx,
-            (Inspection::from_rules(&bundle), false)
+            (Inspection::from_rules(&bundle), None)
         ));
         assert_eq!(view["skills"][1]["selected"], true);
         assert_eq!(view["mcp_drafts"][1]["selected"], true);

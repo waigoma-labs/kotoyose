@@ -8,6 +8,13 @@ export function suggestSecretName(raw) {
     .slice(0, 128) || "secret-key";
 }
 
+/** Offered before any tag exists, so the first secret can already say what it is. */
+const COMMON_TAGS = ["API key", "Token", "Password"];
+
+export function tagSuggestions(byName) {
+  return [...new Set([...COMMON_TAGS, ...Object.values(byName || {}).flat()])];
+}
+
 const HEADER_PLACEHOLDER = /\{\{header:[A-Za-z0-9-]+\}\}/;
 
 function unmanagedConnections(config) {
@@ -56,7 +63,8 @@ export function formatMasked(entry) {
   return entry.last4 ? `••••${entry.last4}` : "••••";
 }
 
-/** `YYYY-MM-DD HH:MM:SS`, or an empty string when there is no timestamp. */
-export function updatedStamp(raw) {
-  return raw ? String(raw).replace("T", " ").slice(0, 19) : "";
+/** "Used by openai, MCP weather", from the references the Host reports (`connections.openai`, `mcps.weather`). */
+export function usedByText(usedBy) {
+  if (!usedBy.length) return "Not used";
+  return `Used by ${usedBy.map((name) => name.replace(/^connections\./, "").replace(/^mcps\./, "MCP ").replace(/^settings\./, "setting ")).join(", ")}`;
 }

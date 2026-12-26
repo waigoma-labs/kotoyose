@@ -6,13 +6,14 @@ use axum::http::header::{CACHE_CONTROL, CONTENT_LENGTH};
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use bytes::Bytes;
-use kotoyose_domain::{ClientPolicy, Placement, Surface, valid_secret_name};
+use kotoyose_domain::{ClientPolicy, Placement, Surface, TagKind, valid_secret_name};
 use kotoyose_protocol::{
     Capability, PlatformPin, ProviderDeclaration, bundled_declarations, parse_declaration,
 };
 use kotoyose_storage::{ApiKeyMetadata, SecretStore, StorageError};
 use serde_json::{Map, Value, json};
 
+use super::tags::warn_tag_failure;
 use crate::auth::RequireAdmin;
 use crate::error::AppError;
 use crate::state::AppState;
@@ -391,6 +392,12 @@ pub async fn delete_secret(
             format!("Secret '{name}' not found"),
         ));
     }
+    warn_tag_failure(
+        state.tags.delete_entity(TagKind::Secret, &name).await,
+        "delete",
+        TagKind::Secret,
+        &name,
+    );
     state.provider_cache.write().await.clear();
     state.model_listing.clear();
     Ok(Json(json!({ "status": "ok", "name": name })))

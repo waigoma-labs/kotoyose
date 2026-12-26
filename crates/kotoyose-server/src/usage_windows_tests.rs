@@ -203,3 +203,33 @@ async fn a_changed_setting_moves_the_next_check_and_a_removed_one_forgets_it() {
     due(&state, now).await;
     assert!(state.usage_windows.entries.lock().await.is_empty());
 }
+
+#[test]
+fn a_limited_model_waits_for_every_used_up_window_that_stops_it() {
+    let until = |quota: Vec<Value>, model: &str| {
+        exhausted_until(&json!({"auth": "ok", "quota": quota}), model, at(NOW))
+    };
+    let session = || window("Current session", 100.0, LATER);
+    assert_eq!(until(vec![session()], "opus"), Some(at(LATER)));
+    assert_eq!(
+        until(
+            vec![session(), window("Current week (all models)", 100.0, WEEK)],
+            "opus"
+        ),
+        Some(at(WEEK))
+    );
+    let fable = || window("Current week (Fable)", 100.0, WEEK);
+    assert_eq!(until(vec![fable()], "claude-opus-5"), None);
+    assert_eq!(until(vec![fable()], "claude-fable-5"), Some(at(WEEK)));
+    // 使い切っていない枠と、もう戻った枠は待たない。
+    assert_eq!(
+        until(
+            vec![
+                window("5h", 60.0, LATER),
+                window("7d", 100.0, "2026-12-24T00:00:00Z")
+            ],
+            "m"
+        ),
+        None
+    );
+}

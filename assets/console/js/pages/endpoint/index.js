@@ -1,15 +1,12 @@
-// Endpoint: inbound OpenAI-compatible base URL, client API keys, and editable clients.
+// Settings > Connect other apps: the address of this Host's OpenAI-compatible API, and the apps that may use it.
 
 import { api } from "../../core/api.js";
 import { el } from "../../core/dom.js";
-import { card } from "../../components/card.js";
 import { pageHeader } from "../../components/page.js";
+import { settingList } from "../../components/setting-row.js";
 import { errorState, loadingState } from "../../components/states.js";
 import { openClientPeek } from "./client-peek.js";
-import { keysCard } from "./keys.js";
-import { baseUrlCard, clientsCard } from "./view.js";
-
-export { NEW_CLIENT, clientHash } from "./model.js";
+import { addressRow, appsList, strayKeys } from "./view.js";
 
 /** `child:<name>` places of enrolled children, or null when the children could not be loaded. */
 async function loadEnrolledPlaces() {
@@ -21,34 +18,29 @@ async function loadEnrolledPlaces() {
   }
 }
 
-export async function renderEndpoint(main, { config = {}, rest = [], refresh }) {
-  main.append(pageHeader({
-    title: "Endpoint",
-    subtitle: "Kotoyose inbound API base URL, client API keys, and client policies.",
-  }));
-  const body = el("div", { class: "page-stack" }, card({ title: "Inbound endpoint", flush: true, body: loadingState() }));
-  main.append(body);
+export async function renderEndpoint(main, { title = "Connect other apps", config = {}, rest = [], refresh }) {
+  const apps = el("div", { class: "page-stack" }, settingList(loadingState()));
+  main.append(
+    pageHeader({ title, subtitle: "For apps that support the OpenAI API." }),
+    settingList([addressRow()]),
+    apps);
 
-  let keysData;
-  let clientsData;
-  let enrolled;
+  let loaded;
   try {
-    [keysData, clientsData, enrolled] = await Promise.all([api.apiKeys(), api.clients(), loadEnrolledPlaces()]);
+    loaded = await Promise.all([api.apiKeys(), api.clients(), loadEnrolledPlaces()]);
   } catch (error) {
     if (!main.isConnected) return;
     const retry = el("button", { class: "btn btn-sm", type: "button", onclick: () => refresh() }, "Retry");
-    body.replaceChildren(card({
-      title: "Endpoint", flush: true, body: errorState(`Could not load API key data: ${error.message}`, retry),
-    }));
+    apps.replaceChildren(settingList(errorState(`Could not load your apps: ${error.message}`, retry)));
     return;
   }
   if (!main.isConnected) return;
 
-  const clients = clientsData?.clients || [];
+  const [{ keys = [] }, { clients = [] }, enrolled] = loaded;
   const selectedName = rest[0] === "clients" ? (rest[1] || null) : null;
-  body.replaceChildren(
-    baseUrlCard(),
-    keysCard(keysData, clients, refresh),
-    clientsCard(clients, selectedName, enrolled));
+  apps.replaceChildren(...[
+    appsList(clients, { keys, enrolled, refresh }),
+    strayKeys(keys, clients, refresh),
+  ].filter(Boolean));
   openClientPeek({ config, selectedName, clients, enrolled, refresh });
 }

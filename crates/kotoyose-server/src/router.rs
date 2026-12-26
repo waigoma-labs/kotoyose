@@ -224,6 +224,10 @@ pub fn build_router(state: Arc<AppState>) -> Router {
                 .layer(DefaultBodyLimit::max(CHAT_BODY_LIMIT)),
         )
         .route(
+            "/admin/chat/limit/{key}",
+            post(crate::routes::chat_limit::act),
+        )
+        .route(
             "/admin/chat/queue/{key}/send-now",
             post(crate::queue::send_now),
         )
@@ -369,6 +373,10 @@ pub fn build_router(state: Arc<AppState>) -> Router {
             get(admin_resume::get).put(admin_resume::put),
         )
         .route(
+            "/admin/settings/resume-after-limit",
+            get(admin_resume::get_limit).put(admin_resume::put_limit),
+        )
+        .route(
             "/admin/settings/turn-timeout",
             get(admin_turn_limit::get).put(admin_turn_limit::put),
         )
@@ -457,6 +465,10 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/admin/sources/{id}", delete(admin_sources::forget))
         .route("/admin/sources/{id}/update", post(admin_sources::update))
         .route("/admin/sources/{id}/check", post(admin_sources::check))
+        .route(
+            "/admin/sources/{id}/inspect",
+            post(admin_sources::inspect_source),
+        )
         .route(
             "/admin/sources/{id}/drafts/{draft}/enable",
             post(admin_sources::enable_draft),

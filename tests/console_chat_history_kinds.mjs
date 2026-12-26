@@ -67,7 +67,7 @@ test("the first request carries the kind, source and rules; Show more keeps them
   const { node, calls } = await setup(t);
   assert.equal(calls.length, 1);
   assert.deepEqual(calls[0], {
-    limit: 50, offset: 0, q: "", kind: "mine", source: "all", autoOwners: ["briefing-bot"], autoAliases: [],
+    limit: 50, offset: 0, perProject: 50, q: "", kind: "mine", source: "all", autoOwners: ["briefing-bot"], autoAliases: [],
   });
   assert.equal(rows(node).length, 10, "the server already returned only what is Mine");
   assert.equal(rangeOf(node).hidden, true, "everything matching is loaded, so no range");
@@ -82,7 +82,7 @@ test("switching kind or source reloads from offset 0 with the new params", async
   const { node, calls } = await setup(t);
   await chooseKind(node, "Automated");
   assert.deepEqual(calls.at(-1), {
-    limit: 50, offset: 0, q: "", kind: "auto", source: "all", autoOwners: ["briefing-bot"], autoAliases: [],
+    limit: 50, offset: 0, perProject: 50, q: "", kind: "auto", source: "all", autoOwners: ["briefing-bot"], autoAliases: [],
   });
   await chooseSource(node, "Cursor");
   assert.equal(calls.at(-1).offset, 0);
@@ -155,7 +155,7 @@ test("a new search starts from the first page and keeps the kind and rules", asy
   await wait(250);
   await flush();
   assert.deepEqual(calls.at(-1), {
-    limit: 50, offset: 0, q: "旅行", kind: "mine", source: "all", autoOwners: ["briefing-bot"], autoAliases: [],
+    limit: 50, offset: 0, perProject: 50, q: "旅行", kind: "mine", source: "all", autoOwners: ["briefing-bot"], autoAliases: [],
   });
   assert.equal(rows(node).length, 1);
 });

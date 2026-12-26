@@ -182,6 +182,7 @@ mod tests {
             provider: None,
             data_policy,
             show_quota: true,
+            artifacts: false,
             env: Default::default(),
         }
     }

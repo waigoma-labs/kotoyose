@@ -107,6 +107,7 @@ fn config() -> ConfigV2 {
             provider: None,
             data_policy: DataPolicy::NoTraining,
             show_quota: false,
+            artifacts: false,
             env: Default::default(),
         },
     );

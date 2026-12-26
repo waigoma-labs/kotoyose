@@ -53,6 +53,30 @@ pub(crate) async fn inspect(
     inspection::inspect(state, &bundle, policy).await
 }
 
+/// 取り込み済みの版をモデルに読ませ、結果を記録に残す。
+pub(crate) async fn inspect_source(state: &AppState, id: &str) -> Result<Inspection, AppError> {
+    let record = find(state, id).await?;
+    let Provenance::Imported { resolved, .. } = &record.provenance else {
+        return Err(AppError::new(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "this source was not imported, so there are no files to check",
+        ));
+    };
+    let inspection = inspect(state, &record.origin, resolved).await?;
+    save_result(state, &record, |fresh| {
+        // 失敗したやり直しで、読み終えた結果を消さない。
+        let read_before = fresh
+            .inspection
+            .as_ref()
+            .is_some_and(|known| known.model.is_some());
+        if inspection.model.is_some() || !read_before {
+            fresh.inspection = Some(inspection.clone());
+        }
+    })
+    .await?;
+    Ok(inspection)
+}
+
 pub(crate) async fn install(
     state: &AppState,
     origin: SourceSpec,
@@ -158,11 +182,22 @@ async fn check_after_apply(state: &AppState, record: SourceRecord) -> SourceReco
     }
 }
 
-/// 確認の間に記録が書き換わっていなければ、結果を記録へ保存する。
 async fn save_check(
     state: &AppState,
     checked: &SourceRecord,
     result: &CheckResult,
+) -> Result<(), AppError> {
+    save_result(state, checked, |fresh| {
+        fresh.last_check = Some(result.clone());
+    })
+    .await
+}
+
+/// 確認の間に記録が書き換わっていなければ、結果を記録へ保存する。
+async fn save_result(
+    state: &AppState,
+    checked: &SourceRecord,
+    apply: impl FnOnce(&mut SourceRecord),
 ) -> Result<(), AppError> {
     // install / update と同じレコードを書くので config ロックで直列化する。
     let _config = state.config.write().await;
@@ -173,7 +208,7 @@ async fn save_check(
             "source changed during the check",
         ));
     }
-    fresh.last_check = Some(result.clone());
+    apply(&mut fresh);
     save(state, &fresh).await
 }
 

@@ -49,6 +49,18 @@ const projectPosition = (project) => (
     : Number.MAX_SAFE_INTEGER
 );
 
+const rowId = (row) => JSON.stringify([row?.conversation_key, row?.provider ?? null, row?.runtime_session_id ?? null]);
+
+/**
+ * 読み込んだページに、ページから漏れたプロジェクトの会話 (`projectRows`) を足す。
+ * 漏れた会話はページのどの行よりも古いので、後ろに足せば新しい順のままになる。
+ */
+export function withProjectRows(sessions, projectRows = []) {
+  const listed = new Set(sessions.map(rowId));
+  const missing = projectRows.filter((row) => !listed.has(rowId(row)));
+  return missing.length ? [...sessions, ...missing] : sessions;
+}
+
 /**
  * セッション一覧をプロジェクト単位にまとめる。
  * ピン留め・その他とも position 昇順 (同値は最新セッション時刻の降順) で、末尾に "No project" を置く。

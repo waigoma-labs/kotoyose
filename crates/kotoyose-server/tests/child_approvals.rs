@@ -291,6 +291,7 @@ fn config(driver: Driver, place: Placement, data_policy: DataPolicy, preset: Pre
             provider: None,
             data_policy,
             show_quota: false,
+            artifacts: false,
             env: Default::default(),
         },
     );

@@ -1,11 +1,11 @@
-// The "Usage windows" card on Settings > Automation, exercised through the fake DOM.
+// "Start your 5-hour limit early" on Settings > AI helpers, exercised through the fake DOM.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { installFakeDom, flush } from "../../../../../tests/support/fake-dom.mjs";
 import { api } from "../../core/api.js";
 
 const { body } = installFakeDom();
-const { parseTimes, statusText, usageWindowsCard } = await import("./usage-windows.js");
+const { parseTimes, statusText, usageWindowsRow } = await import("./usage-windows.js");
 
 const row = (name, over = {}) => ({
   name, provider: "claude", reason: null, status: {}, setting: { mode: "off", model: "" }, ...over,
@@ -17,7 +17,7 @@ async function mount(connections, save = async () => { throw new Error("not expe
   api.componentsCatalog = async () => catalog;
   api.usageWindows = async () => ({ host_time: "07:00 (UTC+09:00)", connections });
   api.saveUsageWindows = save;
-  const node = usageWindowsCard();
+  const node = usageWindowsRow();
   body.replaceChildren(node);
   await flush();
   return node;
@@ -55,7 +55,7 @@ test("set times need a time, and the days that run are sent", async () => {
 
 test("connections that cannot be used are named with the reason", async () => {
   const node = await mount([row("grok", { reason: "provider", provider: "grok" }), row("x", { reason: "provider", provider: "acp" })]);
-  assert.match(node.textContent, /Not available: grok \(Grok reports only a weekly limit\), x \(no 5-hour window is known/);
+  assert.match(node.textContent, /Not available: grok \(Grok reports only a weekly limit\), x \(no 5-hour limit is known/);
   assert.equal(node.all("button").filter((item) => item.textContent === "Save").length, 0);
 });
 

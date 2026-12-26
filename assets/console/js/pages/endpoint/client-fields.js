@@ -1,4 +1,4 @@
-// Endpoint: the form controls of a client (models, places, workspace directories). Each returns `{ node, read }`.
+// Connect other apps: the form controls of an app (models, places, workspace directories). Each returns `{ node, read }`.
 
 import { el } from "../../core/dom.js";
 import { checkGroup, checkRow, checkbox } from "../../components/form.js";
@@ -6,7 +6,7 @@ import { pathListEditor } from "../../components/path-list-editor.js";
 import { PLACE_LABELS, unenrolledPlaces } from "./model.js";
 
 function enrollmentWarning(places) {
-  return places.length ? el("span", { class: "hint" }, `No enrolled child for ${places.join(", ")}.`) : null;
+  return places.length ? el("span", { class: "hint" }, `Not connected: ${places.join(", ")}.`) : null;
 }
 
 /** "All models" plus one checkbox per configured alias; the alias boxes are disabled while "All models" is on. */
@@ -19,7 +19,11 @@ export function modelsField(config, selected, onChange) {
   const all = checkbox(chosen.includes("*"), { value: "*", "aria-label": "All models" });
   const models = checkGroup({ options: choices, value: chosen.filter((name) => name !== "*"), names: true });
   for (const [alias, box] of models.boxes) box.setAttribute("aria-label", `Model ${alias}`);
-  const sync = () => models.boxes.forEach((box) => { box.disabled = all.checked; });
+  const none = el("span", { class: "hint" }, "No aliases yet.");
+  const sync = () => {
+    models.boxes.forEach((box) => { box.disabled = all.checked; });
+    none.hidden = all.checked;
+  };
   all.addEventListener("change", () => {
     sync();
     onChange();
@@ -28,8 +32,8 @@ export function modelsField(config, selected, onChange) {
 
   const node = el("div", { class: "field wide", role: "group", "aria-label": "Models" },
     el("span", { class: "field-label" }, "Models"),
-    checkRow(all, "All models", el("span", { class: "muted small" }, "every configured alias, including ones added later")),
-    choices.length === 0 ? el("span", { class: "hint" }, "No aliases configured yet.") : models.node);
+    checkRow(all, "All models", el("span", { class: "muted small" }, "including new ones")),
+    choices.length === 0 ? none : models.node);
   return { node, read: () => (all.checked ? ["*"] : models.read()) };
 }
 
@@ -42,23 +46,22 @@ export function placesField(client, enrolled) {
     .map(([value, label]) => ({ value, label }));
   const places = checkGroup({ options, value: chosen.filter((place) => options.some((option) => option.value === place)) });
   for (const { value, label } of options) places.boxes.get(value).setAttribute("aria-label", label);
-  const node = el("div", { class: "field", role: "group", "aria-label": "Places" },
-    el("span", { class: "field-label" }, "Places"),
+  const node = el("div", { class: "field", role: "group", "aria-label": "Where it can run" },
+    el("span", { class: "field-label" }, "Where it can run"),
     places.node,
     enrollmentWarning(unenrolledPlaces(client, enrolled)),
-    enrolled === null ? el("span", { class: "hint" }, "Could not load enrolled children.") : null);
+    enrolled === null ? el("span", { class: "hint" }, "Could not load your other computers.") : null);
   return { node, read: places.read };
 }
 
 /** A growable list of directory paths with a picker per row. */
 export function workspaceDirsField(initialRoots) {
   const dirs = pathListEditor({
-    value: initialRoots, itemLabel: "Workspace directory", placeholder: "/var/lib/client/workspaces",
-    addLabel: "Add directory", emptyText: "No directories.",
+    value: initialRoots, itemLabel: "Folder", placeholder: "/var/lib/client/workspaces",
+    addLabel: "Add a folder", emptyText: "No folders: chat only.",
   });
-  const node = el("div", { class: "field wide", role: "group", "aria-label": "Workspace directories" },
-    el("span", { class: "field-label" }, "Workspace directories"),
-    dirs.node,
-    el("span", { class: "hint" }, "Absolute directory paths (empty = chat only)."));
+  const node = el("div", { class: "field wide", role: "group", "aria-label": "Folders it can use" },
+    el("span", { class: "field-label" }, "Folders it can use"),
+    dirs.node);
   return { node, read: dirs.read };
 }

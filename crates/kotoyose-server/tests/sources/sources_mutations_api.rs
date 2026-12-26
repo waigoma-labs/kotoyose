@@ -550,6 +550,28 @@ async fn forget_detaches_items_and_keeps_them_installed() {
 }
 
 #[tokio::test]
+async fn forget_can_delete_what_the_source_installed() {
+    let dir = tempfile::tempdir().unwrap();
+    sample_tree(dir.path());
+    let (state, app) = app();
+    let installed = install(&app, dir.path(), &["alpha", "beta"], &[]).await;
+    let id = installed["source"]["id"].as_str().unwrap();
+    put_skill(&state, "mine", &skill_md("mine", "kept")).await;
+    // すでに消した skill が混ざっていても、残りを消せる。
+    let (status, body) = call_empty(&app, "DELETE", "/admin/skills/beta").await;
+    assert!(status.is_success(), "{status}: {body}");
+    let path = format!("/admin/sources/{id}?delete_items=true");
+    let (status, body) = call_empty(&app, "DELETE", &path).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let config = state.config.read().await;
+    assert!(!config.skills.contains_key("alpha"));
+    assert!(config.skills.contains_key("mine"));
+    drop(config);
+    let (_, list) = get_json(&app, "/admin/sources").await;
+    assert_eq!(list["sources"], json!([]));
+}
+
+#[tokio::test]
 async fn drafts_enable_under_a_new_name_and_discard() {
     let dir = tempfile::tempdir().unwrap();
     plugin_tree(dir.path());

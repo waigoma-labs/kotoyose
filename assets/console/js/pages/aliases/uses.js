@@ -6,13 +6,13 @@ import { dot } from "../../components/badge.js";
 import { mcpState, toolCount } from "../mcps/status.js";
 import { autoWakeDefault } from "../limits/auto-wake-model.js";
 
-/** The toolset's own auto-resume count, or the Limits default when the toolset does not set one. */
+/** The toolset's own auto-resume count, or the default in Settings when the toolset does not set one. */
 function autoResumeText(background, config) {
   if (background?.auto_wake === 0) return "Auto-resume off";
   if (typeof background?.auto_wake === "number") return `Auto-resume up to ${background.auto_wake} times`;
   const limit = autoWakeDefault(config);
-  if (limit === 0) return "Auto-resume off (default from Limits)";
-  return `Auto-resume up to ${limit} times (default from Limits)`;
+  if (limit === 0) return "Auto-resume off (default from Settings)";
+  return `Auto-resume up to ${limit} times (default from Settings)`;
 }
 
 export const ALIAS_REFERENCES = [

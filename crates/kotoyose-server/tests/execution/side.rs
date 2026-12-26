@@ -140,6 +140,7 @@ fn connection(driver: Driver, data_policy: DataPolicy) -> Connection {
         provider: None,
         data_policy,
         show_quota: false,
+        artifacts: false,
         env: Default::default(),
     }
 }

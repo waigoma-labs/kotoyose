@@ -9,6 +9,9 @@ mod worktrees;
 pub(crate) use guidance::COMMAND_SYSTEM_PROMPT;
 pub(crate) use target::add_parent_place;
 mod console;
+mod limit;
+pub use limit::run as run_limit_resumes;
+pub(crate) use limit::{Action as LimitAction, act as act_on_limit};
 mod locks;
 mod mirror;
 mod notices;
@@ -116,6 +119,7 @@ pub struct Delegation {
     delivery_barrier: tokio::sync::Mutex<()>,
     wakes: Mutex<HashMap<(String, String), wake::WakeState>>,
     resumes: resume::Resumes,
+    limits: limit::Limits,
     /// 判断役が決めなかった子の承認の要求で、親 agent の答えを待っているもの (3e の段 ③)。
     parent_approvals: parent_approvals::ParentApprovals,
 }
@@ -137,6 +141,7 @@ impl Delegation {
             delivery_barrier: tokio::sync::Mutex::default(),
             wakes: Mutex::default(),
             resumes: resume::Resumes::default(),
+            limits: limit::Limits::default(),
             parent_approvals: parent_approvals::ParentApprovals::default(),
         }
     }
@@ -862,13 +867,20 @@ async fn follow(
 ) {
     mirror.started();
     let followed = mirror.follow(&task, &turn).await;
-    let outcome = turn.wait_end().await;
+    let mut outcome = turn.wait_end().await;
     // 結果を受け取った呼び出しがすぐ同じフォルダで書く子を起動できるよう、排他は終了の記録より先に外す。
     let worktree = match worktree {
         Some(worktree) => Some(worktree.finish(&state).await),
         None => None,
     };
     drop(guard);
+    if limit::hit(&turn) {
+        let parent = match &task.scope {
+            Scope::Conversation { owner, key } if owner == crate::ADMIN_OWNER => Some(key.as_str()),
+            _ => None,
+        };
+        outcome.error = Some(limit::child_stopped(&state, &turn, task.mode, parent).await);
+    }
     let ended = task.end_result(outcome, worktree);
     persist_child_result(
         &state.sessions,

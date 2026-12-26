@@ -20,10 +20,16 @@ const NO_LAYOUT: &str = "no SKILL.md or .claude-plugin/plugin.json under the sel
 const DESCRIPTION_CHARS: usize = 1024;
 
 /// 呼び出し元が指定するレイアウト判定のヒント。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LayoutHint {
     Auto,
     Plugin,
+    /// カタログの項目が skill のフォルダーを挙げているプラグイン。
+    PluginListing {
+        skills: Vec<String>,
+        /// 挙げたものだけを読む。同じフォルダーを複数の項目が分け合うカタログの根元に使う。
+        only: bool,
+    },
 }
 
 /// 選択したフォルダー内のソース構成。
@@ -140,7 +146,7 @@ type LayoutRule = (Layout, fn(&FileTree, &LayoutHint) -> bool);
 
 const LAYOUT_RULES: &[LayoutRule] = &[
     (Layout::ClaudePlugin, |tree, hint| {
-        *hint == LayoutHint::Plugin || tree.get(PLUGIN_MANIFEST).is_some()
+        *hint != LayoutHint::Auto || tree.get(PLUGIN_MANIFEST).is_some()
     }),
     (Layout::SingleSkill, |tree, _| {
         tree.get(SKILL_FILE).is_some()
@@ -152,11 +158,21 @@ const LAYOUT_RULES: &[LayoutRule] = &[
     }),
 ];
 
-#[derive(Deserialize)]
+/// `skills` の書き方。パス 1 つか、その配列。
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(untagged)]
-enum SkillPaths {
+pub(crate) enum SkillPaths {
     One(String),
     Many(Vec<String>),
+}
+
+impl SkillPaths {
+    pub(crate) fn into_vec(self) -> Vec<String> {
+        match self {
+            Self::One(path) => vec![path],
+            Self::Many(paths) => paths,
+        }
+    }
 }
 
 #[derive(Default, Deserialize)]
@@ -176,15 +192,22 @@ fn direct_child(parent: &str, dir: &str) -> bool {
     relative.is_some_and(|name| !name.is_empty() && !name.contains('/'))
 }
 
+/// 読むフォルダー。カタログの項目が挙げた分は、プラグイン自身の分に足すか、置き換える。
+fn plugin_skill_paths(manifest: PluginManifest, hint: LayoutHint) -> Vec<String> {
+    let own = manifest
+        .skills
+        .map_or_else(|| vec!["skills".into()], SkillPaths::into_vec);
+    match hint {
+        LayoutHint::PluginListing { skills, only: true } => skills,
+        LayoutHint::PluginListing { skills, .. } => own.into_iter().chain(skills).collect(),
+        LayoutHint::Auto | LayoutHint::Plugin => own,
+    }
+}
+
 fn plugin_skill_dirs(
-    manifest: PluginManifest,
+    paths: Vec<String>,
     all_dirs: &[String],
 ) -> Result<BTreeSet<String>, SourceError> {
-    let paths = match manifest.skills {
-        Some(SkillPaths::One(path)) => vec![path],
-        Some(SkillPaths::Many(paths)) => paths,
-        None => vec!["skills".into()],
-    };
     let mut dirs = BTreeSet::new();
     for path in paths {
         let root = path.trim_start_matches("./").trim_end_matches('/');
@@ -349,7 +372,8 @@ pub fn interpret(
             let mut ignored = ignored_parts(&tree, &manifest);
             let (drafts, mcp_ignored) = plugin_mcp_drafts(&tree, value.as_ref());
             ignored.extend(mcp_ignored);
-            (plugin_skill_dirs(manifest, &all_dirs)?, ignored, drafts)
+            let paths = plugin_skill_paths(manifest, hint);
+            (plugin_skill_dirs(paths, &all_dirs)?, ignored, drafts)
         }
         Layout::SingleSkill => (BTreeSet::from([String::new()]), Vec::new(), Vec::new()),
         Layout::SkillCollection => (

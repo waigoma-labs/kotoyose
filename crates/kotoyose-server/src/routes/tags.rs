@@ -1,5 +1,5 @@
 //! タグの一覧と設定。規則はドメインの `normalize_tags` が持ち、ここは項目の存在を確かめて保存する。
-use super::chat::require_admin_csrf;
+use super::{admin_api::secret_guard, chat::require_admin_csrf};
 use crate::{auth::RequireAdmin, error::AppError, state::AppState};
 use axum::{
     Json,
@@ -21,15 +21,26 @@ fn parse_kind(kind: &str) -> Result<TagKind, AppError> {
     TagKind::from_name(kind).ok_or_else(|| AppError::new(StatusCode::NOT_FOUND, "unknown tag kind"))
 }
 
-/// 種類ごとに、設定に項目があるかを引く。タグは存在する項目にだけ付けられる。
-fn entity_exists(config: &ConfigV2, kind: TagKind, name: &str) -> bool {
-    match kind {
+/// 種類ごとに、項目があるかを引く。タグは存在する項目にだけ付けられる。secret だけは設定ではなく保管庫にある。
+async fn entity_exists(
+    state: &AppState,
+    config: &ConfigV2,
+    kind: TagKind,
+    name: &str,
+) -> Result<bool, AppError> {
+    Ok(match kind {
         TagKind::Mcp => config.mcps.contains_key(name),
         TagKind::Prompt => config.prompts.contains_key(name),
         TagKind::Skill => config.skills.contains_key(name),
         TagKind::Toolset => config.toolsets.contains_key(name),
         TagKind::Alias => config.aliases.contains_key(name),
-    }
+        TagKind::Secret => {
+            let guard = secret_guard(state).await?;
+            let store = guard.as_ref().expect("configured store");
+            let secrets = store.list_metadata_async().await?;
+            secrets.iter().any(|secret| secret.name == name)
+        }
+    })
 }
 
 /// 設定の保存の後に行うタグの付随処理の失敗を記録する。設定はもう保存済みなので、呼び出し元は成功を返す。
@@ -87,7 +98,7 @@ pub async fn put(
     // 項目の確認から保存までを設定の読み取りロックの中で行う。同時の削除は書き込みロックを待つので、
     // 消えた項目にタグが残ることはない。
     let config = state.config.read().await;
-    if !entity_exists(&config, kind, &name) {
+    if !entity_exists(&state, &config, kind, &name).await? {
         return Err(AppError::new(StatusCode::NOT_FOUND, "entry not found"));
     }
     let tags = normalize(body.tags)?;

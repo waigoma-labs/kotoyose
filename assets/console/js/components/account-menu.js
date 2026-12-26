@@ -22,7 +22,7 @@ export function renderAccountMenu({ host, session, onSignOut }) {
     class: "account-popup", id: "console-account-menu", role: "group", "aria-label": "Host menu", hidden: true,
   },
     heading,
-    el("a", { class: "nav-link", href: "#/settings/general", "data-menu": "settings", onclick: close },
+    el("a", { class: "nav-link", href: "#/settings", "data-menu": "settings", onclick: close },
       "Settings", el("kbd", { class: "small muted" }, "Ctrl ,")),
     update,
     session?.user && el("button", {

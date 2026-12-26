@@ -6,7 +6,6 @@
 @import url("css/pages/login.css");
 @import url("css/pages/dashboard.css");
 @import url("css/pages/providers.css");
-@import url("css/pages/endpoint.css");
 @import url("css/pages/usage.css");
 @import url("css/pages/executions.css");
 @import url("css/pages/chat.css");
@@ -19,6 +18,7 @@
 @import url("css/pages/sources.css");
 @import url("css/pages/updates.css");
 @import url("css/pages/start.css");
+@import url("css/pages/settings.css");
 @import url("css/pages/usage-windows.css");
 @import url("css/pages/children.css");
 @import url("css/pages/imports.css");

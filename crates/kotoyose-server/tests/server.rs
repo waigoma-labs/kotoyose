@@ -103,6 +103,7 @@ fn fixture() -> ConfigV2 {
             provider: None,
             data_policy: DataPolicy::NoTraining,
             show_quota: true,
+            artifacts: false,
             env: Default::default(),
         },
     );
@@ -745,6 +746,19 @@ async fn secrets_round_trip_hides_plaintext() {
     assert_eq!(payload["secrets"][0]["last4"], "alue");
     assert!(payload["unmanaged"].as_array().is_some());
 
+    // タグは保管庫にある secret にだけ付けられ、削除で一緒に消える。
+    for (name, status) in [
+        ("db-password", StatusCode::OK),
+        ("missing", StatusCode::NOT_FOUND),
+    ] {
+        let path = format!("/admin/tags/secret/{name}");
+        let body = Some(json!({"tags": ["Password"]}));
+        let tagged = send(&app, admin("PUT", &path, body, true)).await;
+        assert_eq!(tagged.status(), status, "{name}");
+    }
+    let tags = body_json(send(&app, admin("GET", "/admin/tags", None, false)).await).await;
+    assert_eq!(tags["tags"]["secret"], json!({"db-password": ["Password"]}));
+
     let deleted = send(
         &app,
         admin("DELETE", "/admin/secrets/db-password", None, true),
@@ -753,6 +767,8 @@ async fn secrets_round_trip_hides_plaintext() {
     assert_eq!(deleted.status(), StatusCode::OK);
     let after = body_json(send(&app, admin("GET", "/admin/secrets", None, false)).await).await;
     assert_eq!(after["secrets"].as_array().map(Vec::len), Some(0));
+    let tags = body_json(send(&app, admin("GET", "/admin/tags", None, false)).await).await;
+    assert_eq!(tags["tags"]["secret"], json!({}));
 }
 
 async fn provider_declaration_startup_warnings(config_dir: Option<String>) -> Value {
@@ -1243,6 +1259,7 @@ fn row_keys(body: &Value) -> Vec<&str> {
 async fn admin_session_list_filters_and_pages_on_the_server() {
     let state = app_state(fixture(), None);
     seed_history(&state).await;
+    let sessions = state.sessions.clone();
     let app = router(state);
     let get = |path: &str| {
         let app = app.clone();
@@ -1271,6 +1288,23 @@ async fn admin_session_list_filters_and_pages_on_the_server() {
         ),
         (json!(5), json!(2), json!(1))
     );
+    assert!(paged.get("project_items").is_none());
+    // ページから漏れたプロジェクトの会話も、別の一覧で返す。
+    let patch = kotoyose_storage::SessionSettingsPatch {
+        project: Some(Some("work".into())),
+        ..Default::default()
+    };
+    sessions
+        .patch_session_settings("mine", &patch)
+        .await
+        .unwrap();
+    let first = get("/admin/sessions?limit=2&per_project=5").await;
+    assert_eq!(row_keys(&first).len(), 2);
+    assert!(!row_keys(&first).contains(&"mine"));
+    assert_eq!(first["total"], 5);
+    let in_projects = first["project_items"].as_array().unwrap();
+    assert_eq!(in_projects.len(), 1);
+    assert_eq!(in_projects[0]["conversation_key"], "mine");
     let beyond = get("/admin/sessions?limit=2&offset=50").await;
     assert!(row_keys(&beyond).is_empty());
     assert_eq!(beyond["total"], 5);
@@ -1459,6 +1493,7 @@ async fn deleting_a_pinned_connection_unpins_models_in_the_same_write() {
                 provider: None,
                 data_policy: DataPolicy::NoTraining,
                 show_quota: true,
+                artifacts: false,
                 env: Default::default(),
             },
         );
@@ -1562,6 +1597,7 @@ async fn deleting_a_connection_drops_it_from_the_title_candidates_without_refusi
                 provider: None,
                 data_policy: DataPolicy::NoTraining,
                 show_quota: true,
+                artifacts: false,
                 env: Default::default(),
             },
         );
@@ -1628,6 +1664,7 @@ async fn deleting_a_connection_without_title_settings_leaves_them_unset() {
             provider: None,
             data_policy: DataPolicy::NoTraining,
             show_quota: true,
+            artifacts: false,
             env: Default::default(),
         },
     );

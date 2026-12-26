@@ -32,7 +32,6 @@ import {
   canSubmit,
   createAddState,
   createUpdateState,
-  restartInspection,
   selectPlugin,
   setCatalogField,
   setCatalogKind,
@@ -44,6 +43,7 @@ import {
   setRiskAccepted,
   setSkillName,
   startCatalogLoad,
+  startInspection,
   startPreview,
   startSubmit,
 } from "./add-flow-state.js";
@@ -163,11 +163,12 @@ function renderFlow(initialState, { onSaved }) {
     }
     syncConfigControls();
     renderPreviewArea();
-    if (state.inspecting) runInspection();
   };
 
-  // The preview is shown at once; the AI check follows and only its section changes.
+  /** Only when the user asks: the model is paid for. Only the section of the check changes. */
   const runInspection = async () => {
+    state = startInspection(state);
+    activePreviewSync?.(state);
     const { preview, previewToken: token } = state;
     const done = await api.inspectSource(preview.origin, preview.resolved).catch(() => null);
     if (!mounted) return;
@@ -219,7 +220,7 @@ function renderFlow(initialState, { onSaved }) {
       onDraftToggle: (name, include) => { state = setDraftIncluded(state, name, include); activePreviewSync?.(state); },
       onLocalChange: (choice) => { state = setLocalChanges(state, choice); activePreviewSync?.(state); },
       onRiskAccept: (accepted) => { state = setRiskAccepted(state, accepted); activePreviewSync?.(state); },
-      onInspectRetry: () => { state = restartInspection(state); activePreviewSync?.(state); runInspection(); },
+      onInspect: runInspection,
       onSubmit: runSubmit,
     });
     activePreviewSync = view.sync;

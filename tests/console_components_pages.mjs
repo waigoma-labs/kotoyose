@@ -1405,7 +1405,7 @@ test("toolset_editor_placeholder_shows_the_configured_global_default", async () 
     toolsets: { dev: {} },
   }, ["dev"]);
   assert.equal(control("Auto-wake turns").getAttribute("placeholder"), "45");
-  assert.equal(control("Auto-wake turns").getAttribute("title"), "Empty uses the Limits default (45)");
+  assert.equal(control("Auto-wake turns").getAttribute("title"), "Empty uses the default in Settings (45)");
 });
 
 test("toolset_editor_round_trip_keeps_a_legacy_toolset_without_background", async () => {
@@ -1717,19 +1717,19 @@ test("new toolset ignores tags under the reserved route name", async () => {
   assert.equal(panel().all("div").find((node) => node.getAttribute("aria-label") === "Tags").textContent, "+ Tags");
 });
 
-test("alias uses says the auto-resume count is the Limits default when the toolset sets none", () => {
+test("alias uses says the auto-resume count is the default in Settings when the toolset sets none", () => {
   const config = { settings: { auto_wake_default: 45 } };
   const inherited = aliasUses({ toolset: { name: "dev", background: { timeout_minutes: 90 } }, config });
-  assert.match(inherited.textContent, /Auto-resume up to 45 times \(default from Limits\)/);
+  assert.match(inherited.textContent, /Auto-resume up to 45 times \(default from Settings\)/);
   const own = aliasUses({ toolset: { name: "dev", background: { auto_wake: 12 } }, config });
   assert.match(own.textContent, /Auto-resume up to 12 times/);
-  assert.doesNotMatch(own.textContent, /default from Limits/);
+  assert.doesNotMatch(own.textContent, /default from Settings/);
   const off = aliasUses({ toolset: { name: "dev", background: { auto_wake: 0 } }, config });
   assert.match(off.textContent, /Auto-resume off/);
   const unset = aliasUses({ toolset: { name: "dev" }, config: {} });
-  assert.match(unset.textContent, /Auto-resume up to 30 times \(default from Limits\)/);
+  assert.match(unset.textContent, /Auto-resume up to 30 times \(default from Settings\)/);
   const globalOff = aliasUses({ toolset: { name: "dev" }, config: { settings: { auto_wake_default: 0 } } });
-  assert.match(globalOff.textContent, /Auto-resume off \(default from Limits\)/);
+  assert.match(globalOff.textContent, /Auto-resume off \(default from Settings\)/);
 });
 
 test("alias editor shows the saved notice and the description placeholder", async () => {

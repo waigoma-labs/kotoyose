@@ -36,6 +36,9 @@ pub struct SessionListFilter {
     pub source: HistorySource,
     /// origin_source が `child:<name>` の会話だけに絞る。
     pub child: Option<String>,
+    /// プロジェクトに入れた会話だけを返し、limit と offset をプロジェクトごとに数える。
+    /// total は変わらず、絞り込みに合う会話すべての数。
+    pub per_project: bool,
 }
 
 pub struct SessionListQuery<'a> {

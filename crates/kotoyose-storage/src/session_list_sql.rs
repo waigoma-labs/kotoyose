@@ -176,7 +176,17 @@ fn filter_sql(d: Dialect) -> String {
 const ORDER: &str = r#"ORDER BY last_seen DESC, conversation_key COLLATE "C",
     gp COLLATE "C" NULLS FIRST, gr COLLATE "C" NULLS FIRST"#;
 
-pub(super) fn page_sql(d: Dialect, search: bool) -> String {
+pub(super) fn page_sql(d: Dialect, search: bool, per_project: bool) -> String {
+    let rows = if per_project {
+        format!(
+            "SELECT * FROM (
+  SELECT f.*, row_number() OVER (PARTITION BY project {ORDER}) AS nth
+  FROM filtered f WHERE project IS NOT NULL
+) ranked WHERE nth > $10 AND nth <= $10 + $9"
+        )
+    } else {
+        format!("SELECT * FROM filtered {ORDER} LIMIT $9 OFFSET $10")
+    };
     let search_filter = if search {
         r"
     AND (hit OR custom_title ILIKE $11 ESCAPE '\' OR auto_title ILIKE $11 ESCAPE '\'
@@ -198,7 +208,8 @@ pub(super) fn page_sql(d: Dialect, search: bool) -> String {
   ) x{filter}{search_filter}
 )
 SELECT c.total, p.* FROM (SELECT count(*) AS total FROM filtered) c
-LEFT JOIN LATERAL (SELECT * FROM filtered {ORDER} LIMIT $9 OFFSET $10) p ON true",
+LEFT JOIN LATERAL ({rows}) p ON true
+{ORDER}",
         ctes = grouping_ctes(d, search),
         filter = filter_sql(d)
     )
@@ -311,17 +322,21 @@ pub(super) async fn page(db: &Db, query: &SessionListQuery<'_>) -> Result<Sessio
         HistorySource::Kotoyose => ("kotoyose", None),
         HistorySource::Tool(tool) => ("tool", Some(tool.as_str())),
     };
-    let mut statement = sql(page_sql(db.dialect(), query.q.is_some()))
-        .bind(query.owner)
-        .bind(query.include_subagents)
-        .bind(kind)
-        .bind(&filter.auto_owners)
-        .bind(&filter.auto_aliases)
-        .bind(source)
-        .bind(tool)
-        .bind(filter.child.as_deref())
-        .bind(i64::try_from(query.limit).unwrap_or(i64::MAX))
-        .bind(i64::try_from(query.offset).unwrap_or(i64::MAX));
+    let mut statement = sql(page_sql(
+        db.dialect(),
+        query.q.is_some(),
+        filter.per_project,
+    ))
+    .bind(query.owner)
+    .bind(query.include_subagents)
+    .bind(kind)
+    .bind(&filter.auto_owners)
+    .bind(&filter.auto_aliases)
+    .bind(source)
+    .bind(tool)
+    .bind(filter.child.as_deref())
+    .bind(i64::try_from(query.limit).unwrap_or(i64::MAX))
+    .bind(i64::try_from(query.offset).unwrap_or(i64::MAX));
     if let Some(q) = query.q {
         statement = statement.bind(like_pattern(q));
     }
@@ -449,9 +464,9 @@ mod tests {
     #[test]
     fn page_without_search_reads_only_indexed_columns() {
         for d in [Dialect::Postgres, Dialect::Sqlite] {
-            let sql = page_sql(d, false);
+            let sql = page_sql(d, false, false);
             assert!(!sql.contains("prompt") && !sql.contains("metadata") && !sql.contains("$11"));
-            assert!(page_sql(d, true).contains("$11"));
+            assert!(page_sql(d, true, false).contains("$11"));
         }
     }
 
@@ -459,14 +474,14 @@ mod tests {
     #[test]
     fn search_sql_reads_done_auto_titles_in_both_candidates_and_filter() {
         let d = Dialect::Postgres;
-        let sql = page_sql(d, true);
+        let sql = page_sql(d, true, false);
         assert!(sql.contains("auto_title ILIKE $11"), "search_filter");
         assert!(
             sql.contains("FROM kotoyose.session_auto_titles\n        WHERE state = 'done' AND title ILIKE $11"),
             "cand"
         );
         assert!(sql.contains("a.state = 'done'"), "JOIN");
-        assert!(!page_sql(d, false).contains("ILIKE"));
+        assert!(!page_sql(d, false, false).contains("ILIKE"));
     }
 
     #[test]

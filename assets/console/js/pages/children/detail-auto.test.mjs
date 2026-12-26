@@ -7,7 +7,7 @@ import { ApiError, api } from "../../core/api.js";
 
 const detail = () => import("./detail.js");
 
-const OFF_HINT = "Automatic setup is off. Turn it on in Settings › General › Child connections.";
+const OFF_HINT = "Automatic setup is off. Turn it on in Settings › General › Set up new machines automatically.";
 
 const auto = (extra = {}) => ({
   enabled: true,
@@ -80,7 +80,7 @@ test("when automatic setup is off, the hint shows and the connections and place 
     auto: auto({ enabled: false, dismissed_providers: ["grok"], place_dismissed: true }),
   }));
   const section = autoSection(peek);
-  assert.match(section.textContent, /Automatic setup is off\. Turn it on in Settings › General › Child connections\./);
+  assert.match(section.textContent, /Automatic setup is off\. Turn it on in Settings › General › Set up new machines automatically\./);
   assert.equal(section.all("p").find((node) => node.textContent === OFF_HINT).className, "hint");
   assert.match(section.textContent, /win-claude/);
   assert.doesNotMatch(section.textContent, /Removed by hand/);

@@ -77,7 +77,7 @@ function backgroundBody(form) {
   const autoWake = parseOptionalNumber(form.auto_wake);
   const timeoutMinutes = parseOptionalNumber(form.timeout_minutes);
   if (autoWake === null && timeoutMinutes === null) return null;
-  // A blank auto_wake is left out, so the toolset inherits the Limits default.
+  // A blank auto_wake is left out, so the toolset inherits the default in Settings.
   return {
     ...(autoWake !== null ? { auto_wake: autoWake } : {}),
     timeout_minutes: timeoutMinutes ?? DEFAULT_CHILD_TIMEOUT_MINUTES,

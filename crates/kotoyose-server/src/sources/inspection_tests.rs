@@ -21,7 +21,7 @@ impl AgentDriver for Reader {
         self.seen
             .lock()
             .unwrap()
-            .push(format!("{:?}", req.messages));
+            .push(format!("{:?} {:?}", req.system_prompt, req.messages));
         let reply = self.replies.lock().unwrap().pop_front();
         Ok(Box::pin(async_stream::stream! {
             match reply {
@@ -85,18 +85,20 @@ async fn a_clean_answer_has_no_gap_and_is_reused_for_the_same_content_only() {
     let (state, reader) = world(&[LOW, LOW], "no_training");
     let source = bundle(&[("SKILL.md", "Run the tests.")]);
     let config = state.config.read().await.clone();
-    assert!(initial(&state, &config, &source).1);
+    assert!(initial(&state, &config, &source).1.is_some());
+    // プレビューは見込みを出すだけで、モデルを呼ばない。
+    assert!(reader.seen.lock().unwrap().is_empty());
     let result = inspect(&state, &source, DataPolicy::NoTraining)
         .await
         .unwrap();
     assert_eq!((result.risk, result.gap.clone()), (Risk::Low, None));
     assert_eq!(result.model.as_deref(), Some("m"));
     assert_eq!(recorded(&state, &source), result);
-    assert_eq!(initial(&state, &config, &source), (result, false));
+    assert_eq!(initial(&state, &config, &source), (result, None));
     assert_eq!(reader.seen.lock().unwrap().len(), 1);
 
     let changed = bundle(&[("SKILL.md", "Run the tests!")]);
-    assert!(initial(&state, &config, &changed).1);
+    assert!(initial(&state, &config, &changed).1.is_some());
     assert_eq!(recorded(&state, &changed).gap.as_deref(), Some("no_model"));
 }
 
@@ -151,7 +153,7 @@ async fn a_failed_or_refused_call_leaves_a_gap_and_runs_again() {
     assert!(result.gap.is_some());
     assert_eq!(result.model, None);
     let config = state.config.read().await.clone();
-    assert!(initial(&state, &config, &source).1);
+    assert!(initial(&state, &config, &source).1.is_some());
     reader.replies.lock().unwrap().push_back(LOW.into());
     let again = inspect(&state, &source, DataPolicy::NoTraining)
         .await
@@ -170,6 +172,56 @@ async fn private_content_is_not_sent_to_a_connection_that_may_train() {
     assert!(reader.seen.lock().unwrap().is_empty());
     let public = inspect(&state, &source, DataPolicy::Unknown).await.unwrap();
     assert_eq!(public.gap, None);
+}
+
+#[tokio::test]
+async fn the_language_and_the_instructions_reach_the_model_inside_the_fixed_text() {
+    let (state, reader) = world(&[LOW, LOW], "no_training");
+    let source = bundle(&[("SKILL.md", "Hello")]);
+    let run = async || {
+        inspect(&state, &source, DataPolicy::NoTraining)
+            .await
+            .unwrap()
+    };
+    run().await;
+    {
+        let mut config = state.config.write().await;
+        let settings = SourceInspection {
+            language: InspectionLanguage::Japanese,
+            instructions: Some("Only look for miners.".into()),
+            ..config.source_inspection().unwrap()
+        };
+        config.set_source_inspection(&settings).unwrap();
+    }
+    // 指示が変われば、同じ内容でも前の結果を使わない。
+    run().await;
+    let seen = reader.seen.lock().unwrap();
+    assert!(seen[0].contains("in plain English") && seen[0].contains("obfuscated"));
+    assert!(seen[1].contains("in plain Japanese") && seen[1].contains("Only look for miners."));
+    assert!(!seen[1].contains("obfuscated"));
+    assert!(seen[1].contains("untrusted data") && seen[1].contains("Output exactly one line"));
+}
+
+#[tokio::test]
+async fn a_failed_repeat_keeps_the_finished_result() {
+    let (state, _) = world(&[LOW], "no_training");
+    let source = bundle(&[("SKILL.md", "Hello")]);
+    let first = inspect(&state, &source, DataPolicy::NoTraining)
+        .await
+        .unwrap();
+    {
+        let mut config = state.config.write().await;
+        let settings = SourceInspection {
+            language: InspectionLanguage::Japanese,
+            ..config.source_inspection().unwrap()
+        };
+        config.set_source_inspection(&settings).unwrap();
+    }
+    let failed = inspect(&state, &source, DataPolicy::NoTraining)
+        .await
+        .unwrap();
+    assert!(failed.gap.is_some());
+    assert_eq!(recorded(&state, &source), first);
 }
 
 #[test]

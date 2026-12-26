@@ -51,10 +51,10 @@ function countOf(item, config, counts) {
 /** The sidebar as a node. `counts.attention` is filled in by the dashboard once it has loaded. */
 export function renderSidebar({
   current, config, counts, host = null, session = null, onSignOut = null,
-  sections = [], section = "general", consoleHash = "#/dashboard", chatHash = "#/chat",
+  settingsGroups = [], section = "general", consoleHash = "#/dashboard", chatHash = "#/chat",
 }) {
   const inSettings = current === "settings";
-  const navigation = inSettings ? [{ label: "Host", items: sections }] : NAV_GROUPS;
+  const navigation = inSettings ? settingsGroups : NAV_GROUPS;
   const groups = navigation.map((group) => el("div", { class: "nav-section" },
     group.label ? el("span", { class: "nav-section-label" }, group.label) : null,
     el("ul", { class: group.label ? "nav-list is-grouped" : "nav-list" }, group.items.map((item) => {

@@ -349,6 +349,7 @@ v=read();reply(v,{'stopReason':'end_turn'})
             provider: Some("fake".into()),
             data_policy: Default::default(),
             show_quota: true,
+            artifacts: false,
             env: Default::default(),
         };
         success(
@@ -663,6 +664,7 @@ async fn host_listing_with_an_acp_override_drops_the_acp_argument_and_adds_the_l
         provider: Some("cursor".into()),
         data_policy: Default::default(),
         show_quota: true,
+        artifacts: false,
         env: Default::default(),
     };
     let models = dispatcher.list_cli_models(&connection, &[]).await.unwrap();
@@ -695,6 +697,7 @@ async fn host_listing_with_an_override_without_acp_uses_the_whole_command_as_the
         provider: Some("cursor".into()),
         data_policy: Default::default(),
         show_quota: true,
+        artifacts: false,
         env: Default::default(),
     };
     let models = dispatcher.list_cli_models(&connection, &[]).await.unwrap();
@@ -728,6 +731,7 @@ v=read();reply(v,{'stopReason':'end_turn'})
         provider: Some("fake".into()),
         data_policy: Default::default(),
         show_quota: true,
+        artifacts: false,
         env: Default::default(),
     };
     let mut req = request();

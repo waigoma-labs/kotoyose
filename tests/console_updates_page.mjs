@@ -5,6 +5,8 @@ import { renderSettings } from "../assets/console/js/pages/settings/index.js";
 import { flush, installFakeDom } from "./support/fake-dom.mjs";
 
 const release = "https://github.com/waigoma-labs/kotoyose/releases/tag/v2.4.1";
+// The (i) of a row, hidden while it has nothing to say, is not one of the page's actions.
+const buttons = (root) => root.all("button").filter((button) => !button.hidden);
 const click = (root, label) => root.all("button").find((button) => button.textContent === label).click();
 
 async function mount(t, state = {}) {
@@ -40,10 +42,9 @@ async function mount(t, state = {}) {
 
 test("shows_running_and_latest_versions", async (t) => {
   const { body } = await mount(t, { checked_at: new Date(Date.now() - 180000).toISOString(), check_error: "Check unavailable" });
-  assert.match(body.textContent, /Runningv2\.4\.0Latestv2\.4\.1Availablechecked 3 min ago/);
-  assert.match(body.textContent, /GitHub Releases · waigoma-labs\/kotoyose/);
-  assert.equal(body.all("a").find((a) => a.textContent === "Release notes").getAttribute("href"), release);
-  assert.equal(body.all("p").find((p) => p.textContent === "Check unavailable").className, "hint");
+  assert.match(body.textContent, /Version 2\.4\.1 is available2\.4\.0 · Checked 3 minutes ago · What's new/);
+  assert.equal(body.all("a").find((a) => a.textContent === "What's new").getAttribute("href"), release);
+  assert.equal(body.all("p").find((p) => p.textContent === "Check unavailable").getAttribute("role"), "status");
 });
 
 test("check_now_posts_check_and_rerenders", async (t) => {
@@ -61,51 +62,47 @@ test("check_now_posts_check_and_rerenders", async (t) => {
   await checking;
   assert.equal(check.mock.calls.length, original + 1);
   assert.equal(calls.filter(([name]) => name === "refresh").length, 1);
-  assert.match(body.textContent, /Update to v2\.4\.1/);
+  assert.match(body.textContent, /Update to 2\.4\.1/);
 });
 
 test("download_shows_progress_then_ready", async (t) => {
   const { body, calls, view, tick } = await mount(t, { progress: { bytes: 40, total: 100 } });
-  await click(body, "Update to v2.4.1");
+  await click(body, "Update to 2.4.1");
   assert.ok(calls.some(([name]) => name === "Download"));
-  assert.equal(body.all("li")[0].getAttribute("aria-current"), "step");
+  assert.match(body.textContent, /Downloading version 2\.4\.1/);
   assert.equal(body.all("progress")[0].getAttribute("value"), "40");
   assert.equal(body.all("progress")[0].getAttribute("max"), "100");
   view.phase = "ready";
   await tick();
   assert.equal(body.all("progress").length, 0);
-  const verify = body.all("li")[0];
-  assert.match(verify.textContent, /Download and verify ✓/);
-  assert.equal(verify.all("span").find((span) => span.textContent.trim() === "✓").getAttribute("aria-hidden"), "true");
-  assert.equal(verify.all("span").find((span) => span.className === "sr-only").textContent.trim(), "Completed");
-  assert.equal(body.all("li")[1].getAttribute("aria-current"), "step");
+  assert.match(body.textContent, /Version 2\.4\.1 is ready to install/);
   assert.match(body.textContent, /Restart now/);
 });
 
 test("ready_with_running_turns_offers_wait_or_interrupt", async (t) => {
   const { body, calls } = await mount(t, { phase: "ready", running_turns: 2 });
-  assert.match(body.textContent, /2 turns or commands are running\. Restart waits until they finish, or interrupt them now\./);
-  assert.match(body.textContent, /Interrupt and restart/);
-  await click(body, "Restart when idle");
+  assert.match(body.textContent, /2 chats or commands are running\. Stopped chats can continue; commands cannot\./);
+  assert.match(body.textContent, /Stop chats and restart now/);
+  await click(body, "Restart when chats finish");
   assert.deepEqual(calls.find(([name]) => name === "Apply"), ["Apply", false]);
 });
 
 test("waiting_offers_interrupt_and_cancel", async (t) => {
   const { body, calls } = await mount(t, { phase: "waiting", running_turns: 2 });
-  assert.match(body.textContent, /Waiting for 2 turns or commands to finish…/);
-  assert.ok(body.all("button").some((button) => button.textContent === "Interrupt and restart"));
+  assert.match(body.textContent, /Waiting for 2 chats or commands to finish…/);
+  assert.ok(body.all("button").some((button) => button.textContent === "Stop chats and restart now"));
   await click(body, "Cancel");
   assert.ok(calls.some(([name]) => name === "Cancel"));
-  assert.match(body.textContent, /Restart when idle/);
+  assert.match(body.textContent, /Restart when chats finish|Restart$/);
 });
 
 test("a stale interrupt action receives 409 and shows the interrupting state", async (t) => {
   const { body, view } = await mount(t, { phase: "waiting", running_turns: 2 });
   view.interrupting = true;
-  await click(body, "Interrupt and restart");
+  await click(body, "Stop chats and restart now");
   assert.match(body.textContent, /The host update is busy\./);
-  assert.match(body.textContent, /Interrupting turns…/);
-  assert.equal(body.all("button").length, 0);
+  assert.match(body.textContent, /Stopping chats…/);
+  assert.equal(buttons(body).length, 0);
 });
 
 test("installing has no buttons and a failed swap appears without a health probe", async (t) => {
@@ -114,7 +111,7 @@ test("installing has no buttons and a failed swap appears without a health probe
   view.phase = "installing";
   await tick();
   assert.match(body.textContent, /Installing the update…/);
-  assert.equal(body.all("button").length, 0);
+  assert.equal(buttons(body).length, 0);
   api.hostUpdate.mock.mockImplementationOnce(async () => { throw new ApiError(0, "Temporary network failure"); });
   await tick();
   assert.match(body.textContent, /Installing the update…/);
@@ -127,7 +124,7 @@ test("installing has no buttons and a failed swap appears without a health probe
 
 test("ready_idle_offers_restart_now", async (t) => {
   const { body, calls } = await mount(t, { phase: "ready" });
-  assert.deepEqual(body.all("button").map((b) => b.textContent), ["Restart now"]);
+  assert.deepEqual(buttons(body).map((b) => b.textContent), ["Restart now"]);
   await click(body, "Restart now");
   assert.deepEqual(calls.find(([name]) => name === "Apply"), ["Apply", false]);
 });
@@ -143,7 +140,7 @@ test("restarting_polls_health_then_reloads", async (t) => {
   });
   globalThis.location = { reload: () => { reloads += 1; } };
   const { body, tick } = await mount(t, { phase: "restarting" });
-  assert.match(body.textContent, /Restarting… the page reconnects by itself\./);
+  assert.match(body.textContent, /Restarting… this page comes back by itself\./);
   assert.equal(reloads, 0);
   await tick();
   assert.equal(reloads, 0);
@@ -193,13 +190,13 @@ test("interrupt_and_restart_posts_while_a_poll_is_pending", async (t) => {
     return new Promise((resolve) => { finishPoll = resolve; });
   });
   await tick();
-  await click(body, "Interrupt and restart");
+  await click(body, "Stop chats and restart now");
   assert.deepEqual(calls.find(([name]) => name === "Apply"), ["Apply", true]);
   assert.equal(signal.aborted, true);
   finishPoll({ ...view, running_turns: 9 });
   await flush();
-  assert.match(body.textContent, /Interrupting turns…/);
-  assert.equal(body.all("button").length, 0);
+  assert.match(body.textContent, /Stopping chats…/);
+  assert.equal(buttons(body).length, 0);
 });
 
 test("restart_deadline_reloads_even_when_health_hangs", async (t) => {
@@ -224,7 +221,7 @@ test("busy_action_shows_the_conflict_and_refreshes_the_current_phase", async (t)
     view.phase = "downloading";
     throw new ApiError(409, "The host update is busy.");
   });
-  await click(body, "Update to v2.4.1");
+  await click(body, "Update to 2.4.1");
   assert.match(body.textContent, /The host update is busy\./);
   assert.equal(body.all("progress").length, 1);
   await tick();
@@ -235,8 +232,8 @@ test("installed_unsupervised_asks_for_manual_restart", async (t) => {
   const { body, view, tick } = await mount(t, { phase: "installing", supervised: false });
   view.phase = "installed";
   await tick();
-  assert.match(body.textContent, /Update installed\. Restart Kotoyose to finish\./);
-  assert.equal(body.all("button").length, 0);
+  assert.match(body.textContent, /Version 2\.4\.1 is installed[^]*Restart Kotoyose to finish\./);
+  assert.equal(buttons(body).length, 0);
 });
 
 test("failed_shows_error_and_retry", async (t) => {
@@ -245,15 +242,15 @@ test("failed_shows_error_and_retry", async (t) => {
   assert.ok(!body.all("button").some((button) => button.textContent === "Check now"));
   await click(body, "Try again");
   assert.ok(calls.some(([name]) => name === "Check"));
-  assert.match(body.textContent, /Update to v2\.4\.1/);
+  assert.match(body.textContent, /Update to 2\.4\.1/);
 });
 
 test("unsupported_platform_shows_release_link", async (t) => {
   const { body } = await mount(t, { supported: false, latest: null });
-  assert.match(body.textContent, /Updates from the Console are available on Linux x64 hosts\./);
-  assert.equal(body.all("a")[0].getAttribute("href"), "https://github.com/waigoma-labs/kotoyose/releases");
+  assert.match(body.textContent, /Linux x64 only\./);
+  assert.equal(body.all("a").find((a) => /GitHub/.test(a.textContent)).getAttribute("href"), "https://github.com/waigoma-labs/kotoyose/releases");
   // Nothing to update from here; restarting does not depend on the platform.
-  assert.deepEqual(body.all("button").map((b) => b.textContent), ["Restart when idle", "Interrupt and restart"]);
+  assert.deepEqual(buttons(body).map((b) => b.textContent), ["Restart"]);
 });
 
 test("restart_without_an_update_waits_and_can_be_cancelled", async (t) => {
@@ -269,18 +266,18 @@ test("restart_without_an_update_waits_and_can_be_cancelled", async (t) => {
   t.mock.method(api, "hostUpdateCancel", async () => {
     Object.assign(view, { phase: "up_to_date", restart_only: false });
   });
-  assert.match(body.textContent, /1 turn or command is running\./, "said before anything is pressed");
-  await click(body, "Restart when idle");
+  assert.match(body.textContent, /1 chat or command is running\./, "said before anything is pressed");
+  await click(body, "Restart when chats finish");
   assert.deepEqual(calls.find(([name]) => name === "Restart"), ["Restart", false]);
-  assert.match(body.textContent, /Waiting for 1 turn or command to finish…/);
-  assert.doesNotMatch(body.textContent, /Download and verify/);
+  assert.match(body.textContent, /Waiting for 1 chat or command to finish…/);
+  assert.doesNotMatch(body.textContent, /ready to install/);
   await click(body, "Cancel");
   // The same process answered, so the page stays.
   assert.equal(reloads, 0);
-  assert.match(body.textContent, /Restart when idle/);
+  assert.match(body.textContent, /Restart when chats finish|Restart$/);
 });
 
-test("interrupt_and_restart_without_an_update_reloads_on_the_new_process", async (t) => {
+test("restart_with_nothing_running_reloads_on_the_new_process", async (t) => {
   let reloads = 0;
   globalThis.location = { reload: () => { reloads += 1; } };
   t.mock.method(globalThis, "fetch", async () => ({
@@ -293,9 +290,9 @@ test("interrupt_and_restart_without_an_update_reloads_on_the_new_process", async
     calls.push(["Restart", interrupt]);
     Object.assign(view, { phase: "restarting", restart_only: true });
   });
-  await click(body, "Interrupt and restart");
+  await click(body, "Restart");
   await flush();
-  assert.deepEqual(calls.find(([name]) => name === "Restart"), ["Restart", true]);
+  assert.deepEqual(calls.find(([name]) => name === "Restart"), ["Restart", false]);
   // The restart fell between two probes; the new process id is enough.
   assert.equal(reloads, 1);
 });
@@ -303,7 +300,7 @@ test("interrupt_and_restart_without_an_update_reloads_on_the_new_process", async
 test("restart_is_disabled_without_a_supervisor", async (t) => {
   const { body } = await mount(t, { phase: "up_to_date", supervised: false });
   const restart = body.all("button").filter((b) => /Restart|Interrupt/.test(b.textContent));
-  assert.equal(restart.length, 2);
+  assert.equal(restart.length, 1);
   assert.ok(restart.every((b) => b.disabled));
-  assert.match(body.textContent, /nothing supervises this Host/);
+  assert.match(body.textContent, /nothing would start Kotoyose again/);
 });

@@ -263,14 +263,15 @@ export function applyPreviewLoaded(state, preview, token) {
     previewLoading: false,
     previewError: null,
     inspection: preview?.inspection ?? null,
-    inspecting: Boolean(preview?.inspection_pending),
+    // The AI check costs money: it starts only when the user asks for it.
+    inspecting: false,
     riskAccepted: false,
     submitError: null,
   };
 }
 
-/** 失敗した検査をやり直す。 */
-export const restartInspection = (state) => ({ ...state, inspecting: true });
+/** 利用者が AI の検査を頼んだ (やり直しも同じ)。 */
+export const startInspection = (state) => ({ ...state, inspecting: true });
 
 /**
  * プレビューと同じトークンの検査結果だけを反映する。待たずに進む承諾は、危険と分かった時点で取り消す。

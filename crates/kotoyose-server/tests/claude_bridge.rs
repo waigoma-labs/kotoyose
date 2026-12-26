@@ -420,6 +420,7 @@ async fn bridge(keys: &[&str], rule: impl Fn(&str) -> Reply + Send + Sync + 'sta
             provider: Some("nvidia".into()),
             data_policy: DataPolicy::TrainingAllowed,
             show_quota: false,
+            artifacts: false,
             env: Default::default(),
         },
     );

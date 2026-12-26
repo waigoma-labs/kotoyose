@@ -1,12 +1,11 @@
-/* Settings > Automation, "Usage windows": js/pages/machine/usage-windows.js */
+/* Settings > AI helpers, "Start your 5-hour limit early": js/pages/settings/usage-windows.js */
 
 .usage-window {
   display: flex;
   flex-direction: column;
   gap: 12px;
-  padding: 12px 14px;
-  border: 1px solid var(--hairline);
-  border-radius: 8px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--hairline);
   min-width: 0;
 }
 .usage-window-head {
@@ -16,11 +15,9 @@
   gap: 8px;
   min-height: 28px;
 }
-.usage-window-fields {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr));
-  gap: 12px;
-}
+.usage-window-head > select { width: auto; max-width: 60%; }
+.usage-window-now:not([hidden]) { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+.usage-window-now > p { margin: 0; }
 .usage-window-schedule:not([hidden]) {
   display: flex;
   flex-direction: column;

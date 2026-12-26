@@ -3,7 +3,7 @@
 use crate::nul::reject_nul;
 use crate::{
     StoragePool,
-    error::{Result, StorageError},
+    error::Result,
     sql::{Tx, sql},
 };
 use kotoyose_domain::{TAG_MAX_COUNT, TagKind};
@@ -79,8 +79,10 @@ impl TagStore {
             .all(self.pool.db())
             .await?;
         for (kind, name, tag) in rows {
-            let kind =
-                TagKind::from_name(&kind).ok_or(StorageError::Invalid("unknown tag kind"))?;
+            // 新しい版が足した種類は飛ばす。版を戻したときに、ほかの種類のタグまで読めなくしない。
+            let Some(kind) = TagKind::from_name(&kind) else {
+                continue;
+            };
             map.entry(kind)
                 .or_default()
                 .entry(name)

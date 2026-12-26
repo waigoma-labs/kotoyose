@@ -1,4 +1,4 @@
-// Endpoint: constants and pure helpers for clients.
+// Connect other apps: constants and pure helpers for clients.
 
 import { encodeSegment } from "../../core/api.js";
 import { count } from "../../core/format.js";
@@ -7,34 +7,39 @@ export const NEW_CLIENT = "__new__";
 export const CLIENT_NAME_RE = /^[a-z0-9][a-z0-9-]{0,63}$/;
 
 export const PLACE_LABELS = [
-  ["local", "Host"],
-  ["isolated", "Jail"],
+  ["local", "This computer"],
+  ["isolated", "This computer, in a sandbox"],
 ];
 export const SURFACE_OPTIONS = [
-  ["read", "Read"],
-  ["write", "Write"],
-  ["full", "Full"],
+  ["read", "Read files"],
+  ["write", "Read and edit files"],
+  ["full", "Everything, with no limits"],
 ];
-const SURFACE_LABELS = Object.fromEntries(SURFACE_OPTIONS);
 
 export function clientHash(name) {
-  return `#/settings/endpoint/clients/${encodeSegment(name)}`;
+  return `#/settings/apps/clients/${encodeSegment(name)}`;
 }
 
-export function formatPlace(place) {
-  const found = PLACE_LABELS.find(([value]) => value === place);
-  return found ? found[1] : place;
+const CAN = { read: "Read", write: "Read and edit", full: "Everything" };
+
+/** What an app may use, in a line: "All models · Read · 1 folder". */
+export function clientSummary(client) {
+  const models = client.aliases || [];
+  const folders = (client.workspace_roots || []).length;
+  return [
+    models.includes("*") ? "All models" : models.length ? `${count(models.length)} model${models.length === 1 ? "" : "s"}` : "No models",
+    folders === 0 ? "Chat only"
+      : `${CAN[client.max_surface] ?? CAN.full} · ${count(folders)} folder${folders === 1 ? "" : "s"}`,
+  ].join(" · ");
 }
 
-export function clientSummaryParts(client) {
-  const models = (client.aliases || []).includes("*")
-    ? "All models"
-    : ((client.aliases || []).join(", ") || "no models");
-  const places = (client.places || []).map(formatPlace).join(", ") || "none";
-  const surface = client.max_surface ? (SURFACE_LABELS[client.max_surface] || client.max_surface) : "Unrestricted";
-  const roots = client.workspace_roots || [];
-  const workspaces = roots.length === 0 ? "chat only" : `${count(roots.length)} workspace${roots.length === 1 ? "" : "s"}`;
-  return [`Models: ${models}`, `Places: ${places}`, `Max permission: ${surface}`, workspaces];
+/** A key name that is not taken yet: the app's own, then with a number. */
+export function nextKeyName(client, keys) {
+  const taken = new Set(keys.map(({ name }) => name));
+  if (!taken.has(client) && client !== "admin") return client;
+  let number = 2;
+  while (taken.has(`${client}-${number}`)) number += 1;
+  return `${client}-${number}`;
 }
 
 /** Child places a client may use that no enrolled child provides. `enrolled` is null when children could not be loaded. */

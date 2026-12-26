@@ -127,7 +127,7 @@ function quotaCard() {
 }
 
 const NEXT_STEPS = [
-  { title: "Name chats automatically", detail: ["A small model gives each new chat a title. Other small jobs are there too."], action: { label: "Open Automation", href: "#/settings/automation" } },
+  { title: "Name chats automatically", detail: ["A small model gives each new chat a title. Other small jobs are there too."], action: { label: "Open AI helpers", href: "#/settings/helpers" } },
   { title: "Bring your skills and plugins", detail: ["Import them from Git or from a folder on this machine."], action: { label: "Open Sources", href: "#/sources" } },
   { title: "Use another computer too", detail: ["Install Kotoyose Child there, and chats can work on that machine."], action: { label: "Open Children", href: "#/children" } },
   { title: "Back up your conversations", detail: ["See where they are kept, and download a copy."], action: { label: "Open General", href: "#/settings/general" } },

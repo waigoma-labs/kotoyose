@@ -272,6 +272,33 @@ async fn child_queries_exclude_other_owners_and_deleted_rows() {
 }
 
 #[tokio::test]
+async fn limited_turns_are_the_ones_still_waiting_or_asking() {
+    each_backend(async |repo, owner| {
+        let since = Utc::now() - Duration::days(7);
+        let stopped = json!({"cause": "usage_limit", "at": Utc::now()});
+        let fail = async |metadata: Value| {
+            let id = insert(&repo, &owner, metadata, false).await;
+            repo.record_failed(id, "limit").await.unwrap();
+            id
+        };
+        let pending = fail(json!({"stopped": stopped, "auto_resume": "pending"})).await;
+        let ask = fail(json!({"stopped": stopped, "auto_resume": "ask"})).await;
+        fail(json!({"stopped": stopped, "auto_resume": "done"})).await;
+        fail(json!({"stopped": stopped})).await;
+        fail(json!({"stopped": {"cause": "host_restart"}, "auto_resume": "pending"})).await;
+        let ids: Vec<_> = repo
+            .limited_turns(&owner, since)
+            .await
+            .unwrap()
+            .iter()
+            .map(|row| row.id)
+            .collect();
+        assert_eq!(ids, [pending, ask]);
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn interrupted_turns_are_the_undecided_ones_a_host_restart_stopped() {
     each_backend(async |repo, owner| {
         let since = Utc::now() - Duration::days(7);

@@ -36,13 +36,15 @@ pub enum TurnOrigin {
     },
     /// 元の会話の脇の質問 (サイドチャット)。道具を持たず、元の会話に何も書かない。
     Side(Arc<SideTurn>),
-    /// Host の再起動で止まった親の turn の続き。通常の管理者の送信と違い、利用者の設定を書き換えない。
+    /// Host の再起動か利用制限で止まった親の turn の続き。通常の管理者の送信と違い、利用者の設定を書き換えない。
     Resume(Resumption),
 }
 
 /// `TurnOrigin::Resume` が運ぶ値。
 #[derive(Debug, Clone)]
 pub struct Resumption {
+    /// 止まった理由ごとの `turn_origin` (`RESTART_ORIGIN` / `LIMIT_ORIGIN`)。
+    pub origin: &'static str,
     /// 止まった turn の interaction ID。
     pub interrupted: i64,
     /// 続ける CLI のセッション。開けなければ新しい会話にせず、失敗にする。
@@ -53,7 +55,12 @@ pub struct Resumption {
 }
 
 impl Resumption {
-    pub(crate) const ORIGIN: &str = "resume";
+    pub(crate) const RESTART_ORIGIN: &str = "resume";
+    pub(crate) const LIMIT_ORIGIN: &str = "limit_resume";
+
+    pub(crate) fn is_origin(origin: &str) -> bool {
+        origin == Self::RESTART_ORIGIN || origin == Self::LIMIT_ORIGIN
+    }
 }
 
 /// 子 turn を委譲した親の情報。子の interactions.metadata に残る。
@@ -120,7 +127,7 @@ impl TurnOrigin {
         }
         if let Self::Resume(resumption) = self {
             let mut metadata = json!({
-                (meta::TURN_ORIGIN): Resumption::ORIGIN,
+                (meta::TURN_ORIGIN): resumption.origin,
                 (meta::RESUMED_FROM): resumption.interrupted,
                 (meta::RESUME_SESSION): resumption.session,
             });

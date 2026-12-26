@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  draftWithoutSent, enterQueues, holdBandText, holdReasonText, itemView, queueBlockedReason, queueErrorText, queueSettings, queueState,
+  draftWithoutSent, enterQueues, holdBandText, holdReasonText, itemView, limitBand, queueBlockedReason, queueErrorText, queueSettings, queueState,
   queueVisible, queuedDividerModel, removeSent, sendAction, sendButtonFace, steerOutcome, stopElapsedMs, stopShownSince,
   stopTooSoon, withdrawErrorText,
 } from "./queue-model.js";
@@ -94,7 +94,7 @@ test("itemView: one line of the text, counts of files and images", () => {
 });
 
 test("queueState tolerates a missing or odd answer; the strip shows when there is something", () => {
-  assert.deepEqual(queueState(null), { items: [], held: null, idle: true, steers: [] });
+  assert.deepEqual(queueState(null), { items: [], held: null, idle: true, steers: [], limit: null });
   assert.equal(queueVisible(queueState(null)), false);
   assert.equal(queueVisible(queueState({ items: [{ id: 1 }] })), true);
   assert.equal(queueVisible(queueState({ items: [], held: { reason: "failed" } })), true);
@@ -172,4 +172,22 @@ test("a Stop is too soon only within 1000 ms of the button becoming Stop", () =>
   assert.equal(stopElapsedMs(null, { key: "a", now: 5 }), null);
   assert.equal(stopElapsedMs(shown, { key: "b", now: 5 }), null);
   assert.equal(stopTooSoon(null), false, "an unknown origin never blocks a Stop");
+});
+
+test("a chat a usage limit stopped says when it goes on and what can be done", () => {
+  const now = new Date(2026, 11, 26, 13, 0);
+  const today = new Date(2026, 11, 26, 15, 1).toISOString();
+  const later = new Date(2026, 11, 29, 3, 0).toISOString();
+  assert.equal(limitBand(null, now), null);
+  assert.deepEqual(limitBand({ state: "checking" }, now),
+    { text: "Usage limit reached. Checking when it resets…", actions: ["cancel"] });
+  assert.deepEqual(limitBand({ state: "waiting", resume_at: today, resets_at: today }, now),
+    { text: "Usage limit reached. This chat continues by itself at 3:01 PM.", actions: ["now", "cancel"] });
+  assert.equal(limitBand({ state: "waiting", resume_at: today, resets_at: null }, now).text,
+    "Usage limit reached. The reset time is unknown. Trying again at 3:01 PM.");
+  assert.deepEqual(limitBand({ state: "ask", resets_at: later }, now),
+    { text: "Usage limit reached. It resets at Dec 29, 3:00 AM. Continue this chat then?", actions: ["wait", "now", "cancel"] });
+  assert.deepEqual(limitBand({ state: "ask", resets_at: null }, now),
+    { text: "Usage limit reached. The reset time is unknown.", actions: ["now", "cancel"] });
+  assert.equal(queueVisible(queueState({ limit: { state: "checking" } })), true);
 });

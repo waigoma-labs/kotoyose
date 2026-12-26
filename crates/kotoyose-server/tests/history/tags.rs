@@ -114,7 +114,7 @@ async fn get_tags_lists_every_kind_with_empty_maps() {
     let (_, app) = app();
     let (status, body) = send(&app, "GET", "/admin/tags", None).await;
     assert_eq!(status, StatusCode::OK);
-    for kind in ["mcp", "prompt", "skill", "toolset", "alias"] {
+    for kind in ["mcp", "prompt", "skill", "toolset", "alias", "secret"] {
         assert!(body["tags"][kind].is_object(), "missing kind {kind}");
     }
 }

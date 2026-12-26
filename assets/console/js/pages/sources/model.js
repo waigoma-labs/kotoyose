@@ -505,6 +505,11 @@ export function applyCheckResult(sources, id, check) {
   return (sources || []).map((source) => (source.id === id ? { ...source, check } : source));
 }
 
+/** AI の検査の結果を反映した新しい配列を返す。 */
+export function applyInspected(sources, id, inspection) {
+  return (sources || []).map((source) => (source.id === id ? { ...source, inspection } : source));
+}
+
 /** 一括チェックの結果 (`{ [id]: CheckView }`) を反映した新しい配列を返す。 */
 export function applyCheckAllResults(sources, checks) {
   if (!checks || typeof checks !== "object") return [...(sources || [])];

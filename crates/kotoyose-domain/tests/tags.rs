@@ -44,12 +44,14 @@ fn tag_kind_names_are_lowercase() {
     assert_eq!(TagKind::Skill.as_str(), "skill");
     assert_eq!(TagKind::Toolset.as_str(), "toolset");
     assert_eq!(TagKind::Alias.as_str(), "alias");
+    assert_eq!(TagKind::Secret.as_str(), "secret");
     for kind in [
         TagKind::Mcp,
         TagKind::Prompt,
         TagKind::Skill,
         TagKind::Toolset,
         TagKind::Alias,
+        TagKind::Secret,
     ] {
         assert_eq!(TagKind::from_name(kind.as_str()), Some(kind));
     }
@@ -61,7 +63,10 @@ fn tag_kind_names_are_lowercase() {
 fn tag_kind_all_lists_every_kind_once() {
     let mut names: Vec<&str> = TagKind::ALL.iter().map(|kind| kind.as_str()).collect();
     names.sort();
-    assert_eq!(names, ["alias", "mcp", "prompt", "skill", "toolset"]);
+    assert_eq!(
+        names,
+        ["alias", "mcp", "prompt", "secret", "skill", "toolset"]
+    );
     for kind in TagKind::ALL {
         assert_eq!(TagKind::from_name(kind.as_str()), Some(kind));
     }

@@ -1,4 +1,4 @@
-// Pure helpers behind the Secrets and Endpoint pages.
+// Pure helpers behind the Keys and Connect other apps pages.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
@@ -27,19 +27,28 @@ test("collectFallbackUnmanaged lists env: connections and literal MCP values onl
   ]);
 });
 
-test("formatMasked and updatedStamp", () => {
+test("a secret says what it ends in and what uses it", () => {
   assert.equal(secrets.formatMasked({ set: false }), "—");
   assert.equal(secrets.formatMasked({ set: true }), "••••");
   assert.equal(secrets.formatMasked({ set: true, last4: "abcd" }), "••••abcd");
-  assert.equal(secrets.updatedStamp("2026-12-01T10:20:30.123Z"), "2026-12-01 10:20:30");
-  assert.equal(secrets.updatedStamp(null), "");
+  assert.equal(secrets.usedByText([]), "Not used");
+  assert.equal(secrets.usedByText(["connections.openai", "mcps.weather"]), "Used by openai, MCP weather");
 });
 
-test("client summary and enrollment helpers", () => {
-  assert.deepEqual(endpoint.clientSummaryParts({ aliases: ["*"], places: ["local", "child:win"], max_surface: "write", workspace_roots: [] }),
-    ["Models: All models", "Places: Host, child:win", "Max permission: Write", "chat only"]);
-  const client = { places: ["isolated", "child:win", "child:gone"] };
+test("the common kinds come before the tags already in use, each once", () => {
+  assert.deepEqual(secrets.tagSuggestions(null), ["API key", "Token", "Password"]);
+  assert.deepEqual(secrets.tagSuggestions({ a: ["Work", "Token"], b: ["Work"] }), ["API key", "Token", "Password", "Work"]);
+});
+
+test("an app is summed up in a line, and gets a key name that is free", () => {
+  assert.equal(endpoint.clientSummary({ aliases: ["*"], max_surface: "write", workspace_roots: [] }), "All models · Chat only");
+  assert.equal(endpoint.clientSummary({ aliases: ["a", "b"], max_surface: "write", workspace_roots: ["/w"] }), "2 models · Read and edit · 1 folder");
+  assert.equal(endpoint.clientSummary({ aliases: ["a"], max_surface: "full", workspace_roots: ["/w", "/x"] }), "1 model · Everything · 2 folders");
+  assert.equal(endpoint.nextKeyName("notes", []), "notes");
+  assert.equal(endpoint.nextKeyName("notes", [{ name: "notes" }, { name: "notes-2" }]), "notes-3");
+  assert.equal(endpoint.nextKeyName("admin", []), "admin-2");
+  const client = { places: ["local", "child:win", "child:gone"] };
   assert.deepEqual(endpoint.unenrolledPlaces(client, new Set(["child:win"])), ["child:gone"]);
   assert.deepEqual(endpoint.unenrolledPlaces(client, null), []);
-  assert.equal(endpoint.clientHash("a b"), "#/settings/endpoint/clients/a%20b");
+  assert.equal(endpoint.clientHash("a b"), "#/settings/apps/clients/a%20b");
 });

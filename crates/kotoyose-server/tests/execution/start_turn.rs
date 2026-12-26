@@ -70,6 +70,7 @@ fn state() -> Arc<AppState> {
             provider: None,
             data_policy: DataPolicy::NoTraining,
             show_quota: false,
+            artifacts: false,
             env: Default::default(),
         },
     );
