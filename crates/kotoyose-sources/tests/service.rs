@@ -130,6 +130,53 @@ async fn marketplace_resolve_then_fetch_plugin() {
     assert_eq!((bundle.skills.len(), bundle.mcp_drafts.len()), (1, 1));
 }
 
+/// anthropics/skills の形: どの項目も根元を指し、skill の一覧で中身を分ける。
+#[tokio::test]
+async fn plugins_that_share_the_catalog_root_read_only_the_skills_they_list() {
+    let client = SourceClient::new(kotoyose_sources::policy::Endpoints::public());
+    let mut local = Local::default();
+    let entry = |name: &str, source: &str, skills: serde_json::Value| json!({"name": name, "source": source, "strict": false, "skills": skills});
+    local.0.insert(
+        CATALOG.into(),
+        serde_json::to_vec(&json!({"name": "catalog", "plugins": [
+            entry("docs", "./", json!(["./skills/pdf", "./skills/xlsx"])),
+            entry("one", "./", json!("./skills/api")),
+            entry("all", "./", json!([])),
+            entry("own", "./own", json!(["./extra"])),
+        ]}))
+        .unwrap(),
+    );
+    for path in [
+        "skills/pdf",
+        "skills/xlsx",
+        "skills/api",
+        "own/skills/base",
+        "own/extra/more",
+    ] {
+        local.0.insert(format!("{path}/SKILL.md"), b"body".to_vec());
+    }
+    for (plugin, expected) in [
+        ("docs", vec!["pdf", "xlsx"]),
+        ("one", vec!["api"]),
+        ("all", vec!["api", "pdf", "xlsx"]),
+        // 自分のフォルダーを持つプラグインでは、挙げた分が足される。
+        ("own", vec!["base", "more"]),
+    ] {
+        let origin = SourceSpec::Marketplace(MarketplaceSpec {
+            catalog: CatalogLocation::Local(self::local("/catalog")),
+            plugin: plugin.into(),
+        });
+        let resolved = client.resolve(&origin, None, &local).await.unwrap();
+        let bundle = client
+            .fetch(&origin, &resolved, None, &local)
+            .await
+            .unwrap();
+        let mut names: Vec<_> = bundle.skills.iter().map(|skill| &skill.name).collect();
+        names.sort();
+        assert_eq!(names, expected, "{plugin}");
+    }
+}
+
 #[tokio::test]
 async fn fetch_rejects_mismatched_resolved() {
     let client = SourceClient::new(kotoyose_sources::policy::Endpoints::public());

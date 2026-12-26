@@ -11,7 +11,6 @@ import { errorLine, notice } from "../../components/states.js";
 import { inspectionChip, inspectionDetails } from "./inspection.js";
 import { itemRoute, mcpServerSummary, sourceLabel, updateBadge } from "./model.js";
 
-const FORGET_HINT = "Keeps the skills and MCP servers; only the link to the source is removed.";
 const DRAFTS_DESC = "Added as drafts. Nothing runs until you enable one.";
 const ITEM_KIND_LABELS = {
   skill: "Skill",
@@ -74,6 +73,55 @@ function metadataBlock(source) {
   );
 }
 
+const counted = (count, noun) => `${count} ${noun}${count === 1 ? "" : "s"}`;
+
+/** What forgetting would leave behind: the items that are still installed, in words. Null when there are none. */
+function installedItems(source) {
+  // A declared origin only describes an MCP server that was added by hand.
+  if (source.kind === "declared") return null;
+  const items = (source.items || []).filter((item) => item.present !== false);
+  if (items.length === 0) return null;
+  const count = (kind) => items.filter((item) => item.kind === kind).length;
+  const [skills, mcps] = [count("skill"), count("mcp")];
+  return {
+    label: [skills && counted(skills, "skill"), mcps && counted(mcps, "MCP server")].filter(Boolean).join(" and "),
+    edited: items.filter((item) => item.modified).map((item) => item.name),
+  };
+}
+
+/** Asks, in place of the buttons, whether the installed items go too. */
+function forgetQuestion(installed, { onForget, onCancel }) {
+  const status = errorLine();
+  const choice = (label, className, run) => {
+    const button = el("button", { class: className, type: "button" }, label);
+    button.addEventListener("click", run);
+    return button;
+  };
+  const forget = (deleteItems) => async () => {
+    status.textContent = "";
+    for (const button of buttons) button.disabled = true;
+    try {
+      await onForget(deleteItems);
+    } catch (error) {
+      status.textContent = error?.message || String(error);
+      for (const button of buttons) button.disabled = false;
+    }
+  };
+  const buttons = [
+    choice("Forget and keep them", "btn", forget(false)),
+    choice("Forget and delete them", "btn btn-danger", forget(true)),
+    choice("Cancel", "btn btn-ghost", onCancel),
+  ];
+  const root = el("div", { class: "source-forget", role: "group", "aria-label": "Forget source" },
+    el("p", { class: "source-forget-title" }, `This source installed ${installed.label}. Delete them too?`),
+    installed.edited.length
+      ? el("p", { class: "hint" }, `Your edits to ${installed.edited.join(", ")} would be lost.`)
+      : null,
+    el("div", { class: "inline-actions" }, ...buttons),
+    status);
+  return { root, focus: () => buttons[0].focus?.() };
+}
+
 function actionsBlock(source, { onChecked, onUpdate, onForgotten }) {
   const status = errorLine();
   const checkBtn = el("button", { class: "btn", type: "button", "data-source-action": "check" }, "Check for updates");
@@ -115,22 +163,45 @@ function actionsBlock(source, { onChecked, onUpdate, onForgotten }) {
     });
   }
 
-  forgetBtn = confirmButton({
-    label: "Forget source",
-    confirmLabel: "Confirm forget",
+  const forget = async (deleteItems) => {
+    await api.forgetSource(source.id, { deleteItems });
+    await onForgotten?.(source.id);
+  };
+  const installed = installedItems(source);
+  const block = el("div", { class: "source-detail-actions" });
+  if (installed) {
+    forgetBtn = el("button", { class: "btn btn-quiet-danger", type: "button" }, "Forget source…");
+    forgetBtn.addEventListener("click", () => {
+      status.textContent = "";
+      const question = forgetQuestion(installed, {
+        onForget: async (deleteItems) => {
+          await forget(deleteItems);
+          location.hash = "#/sources";
+        },
+        onCancel: () => {
+          showActions();
+          forgetBtn.focus?.();
+        },
+      });
+      block.replaceChildren(question.root);
+      question.focus();
+    });
+  } else {
+    forgetBtn = confirmButton({
+      label: "Forget source",
+      confirmLabel: "Confirm forget",
+      status,
+      setBusy,
+      onConfirm: () => forget(false),
+      after: "#/sources",
+    });
+  }
+  const showActions = () => block.replaceChildren(
+    el("div", { class: "inline-actions" }, ...[checkBtn, updateBtn, forgetBtn].filter(Boolean)),
     status,
-    setBusy,
-    onConfirm: async () => {
-      await api.forgetSource(source.id);
-      await onForgotten?.(source.id);
-    },
-    after: "#/sources",
-  });
-
-  return el("div", { class: "source-detail-actions" },
-    el("div", { class: "inline-actions" }, checkBtn, updateBtn, forgetBtn),
-    el("p", { class: "hint" }, FORGET_HINT),
-    status);
+  );
+  showActions();
+  return block;
 }
 
 function itemsSection(source) {

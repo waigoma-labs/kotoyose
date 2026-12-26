@@ -9,6 +9,7 @@
 - Settings › Secrets の項目に、`API key`、`Token`、`Password` などのタグを付けられるようにしました。タグは自由に作れ、値を入れ直さずに変えられます。一覧は `# タグ名` ごとにまとまります。タグを付けたまま 2.7.2 以前へ戻すと、タグの一覧と `list_agents` が使えなくなるので、戻す前に secret のタグを外してください。
 - Sources の AI の検査で、理由を書く言語 (English か日本語) を選び、モデルに渡す指示を見て書き換えられるようにしました (Settings › AI helpers の `Check imports for danger`)。変えたまま 2.7.2 以前へ戻すと起動しないので、戻す前に `English` と `Use default` に戻してください。
 - 取り込み済みの Sources も、詳細から AI で調べられるようにしました。
+- Sources の `Forget source…` で、取り込んだ skill と MCP を残すか、まとめて消すかを選べるようにしました。
 
 ### 変更
 
@@ -20,6 +21,10 @@
   - スイッチとモデルの選択は、変えるとすぐ保存します。
   - Secrets は 1 件を 1 行にし、何が使っているかを出します。Connect other apps では、鍵をアプリの行にまとめ、`Create a key` だけで作れます。
   - スマートフォンでは、Settings を開くとページの一覧が出ます。
+
+### 修正
+
+- `anthropics/skills` のように 1 つのフォルダを複数の plugin で分け合う marketplace で、どの plugin を選んでも全部の skill が出る不具合を直しました。選んだ plugin の skill だけが出ます。前に全部を取り込んだ取り込み元は、次の `Update` で、plugin に含まれない skill が追跡から外れます。skill の本文は残ります。
 
 ## 2.7.2 (2026-12-26)
 

@@ -233,7 +233,7 @@ impl SourceClient {
                 if concrete_spec(&spec.catalog, pin, plugin)? != resolved.concrete {
                     return Err(SourceError::Mismatch);
                 }
-                Ok(LayoutHint::Plugin)
+                Ok(plugin.layout())
             }
             origin => {
                 if origin.identity() != resolved.concrete.identity() {

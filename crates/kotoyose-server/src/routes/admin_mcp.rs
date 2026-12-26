@@ -179,7 +179,7 @@ fn rename_mcp_refs(config: &mut ConfigV2, from: &str, to: &str) -> Vec<String> {
 
 /// MCP の削除に合わせて、alias と toolset の `mcps` から `name` を外す。
 /// 参照が残ると設定の検証で弾かれ、参照されている MCP を削除できなくなる。
-pub(super) fn detach_mcp_refs(config: &mut ConfigV2, name: &str) {
+pub(crate) fn detach_mcp_refs(config: &mut ConfigV2, name: &str) {
     for alias in config.aliases.values_mut() {
         alias.mcps.retain(|reference| reference != name);
     }

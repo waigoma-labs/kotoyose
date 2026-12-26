@@ -439,7 +439,8 @@ export const api = {
   checkAllSources: () => request("POST", "/admin/sources/check", {}),
   sourcesGithubToken: () => request("GET", "/admin/settings/sources-github-token"),
   saveSourcesGithubToken: (secret) => request("PUT", "/admin/settings/sources-github-token", { secret: secret || null }),
-  forgetSource: (id) => request("DELETE", `/admin/sources/${enc(id)}`),
+  forgetSource: (id, { deleteItems = false } = {}) =>
+    request("DELETE", `/admin/sources/${enc(id)}${deleteItems ? "?delete_items=true" : ""}`),
   enableMcpDraft: (id, draft, name = null) =>
     request("POST", `/admin/sources/${enc(id)}/drafts/${enc(draft)}/enable`, name ? { name } : {}),
   discardMcpDraft: (id, draft) => request("DELETE", `/admin/sources/${enc(id)}/drafts/${enc(draft)}`),

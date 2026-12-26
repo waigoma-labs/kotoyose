@@ -316,6 +316,7 @@ test("api Sources endpoints issue expected methods, paths, and bodies", async ()
     await api.checkSource("src/1");
     await api.checkAllSources();
     await api.forgetSource("src/1");
+    await api.forgetSource("src/1", { deleteItems: true });
     await api.enableMcpDraft("src/1", "my/draft");
     await api.enableMcpDraft("src/1", "my/draft", "renamed");
     await api.discardMcpDraft("src/1", "my/draft");
@@ -344,6 +345,7 @@ test("api Sources endpoints issue expected methods, paths, and bodies", async ()
       { path: "/admin/sources/src%2F1/check", method: "POST", body: {} },
       { path: "/admin/sources/check", method: "POST", body: {} },
       { path: "/admin/sources/src%2F1", method: "DELETE", body: null },
+      { path: "/admin/sources/src%2F1?delete_items=true", method: "DELETE", body: null },
       { path: "/admin/sources/src%2F1/drafts/my%2Fdraft/enable", method: "POST", body: {} },
       { path: "/admin/sources/src%2F1/drafts/my%2Fdraft/enable", method: "POST", body: { name: "renamed" } },
       { path: "/admin/sources/src%2F1/drafts/my%2Fdraft", method: "DELETE", body: null },

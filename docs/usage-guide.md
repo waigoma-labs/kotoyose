@@ -659,6 +659,8 @@ Console の `Sources` (`#/sources`) で、外部の skill や plugin を Library
 | npm | パッケージ名と任意の版 (または dist-tag)、サブフォルダ |
 | Local folder | Host から読めるフォルダ |
 
+marketplace の plugin が `skills` でフォルダを挙げているときは、それに従います。plugin の場所がカタログの根元 (`./`) なら挙げた skill だけを、それ以外なら plugin 自身の skill に足して取り込みます。
+
 `Add source` で種類を選び、`Preview` で内容を確認してから取り込みます。名前が既存の skill や別の取り込み元と衝突するものは、改名してから取り込みます。
 
 - **token の Secret**: 私有リポジトリは、Secrets に登録した GitHub token の名前を指定して取得します (`git` コマンドは使いません)。token は `api.github.com` にだけ送り、エラー表示やログには出しません。token が無い・誤っている場合は「repository not found or private: set a token secret」と表示します。
@@ -670,7 +672,7 @@ Console の `Sources` (`#/sources`) で、外部の skill や plugin を Library
 - **取り込み元のタグ**: 取り込み・更新・下書きの有効化のときに、項目へ取り込み元の短い名前 (GitHub はリポジトリ名、npm は scope を除いたパッケージ名、ローカルはフォルダー名、marketplace は plugin 名) のタグを足します。手で付けたタグは残り、16 件に達しているときは足しません。外したタグは次の更新で付き直します。
 - **手動登録した MCP の出所**: MCP の詳細で npm または GitHub の出所を宣言すると、同じ `Check` で更新を確認できます。宣言だけで、MCP の定義は書き換えません。
 - **取り込まないもの**: plugin の commands、agents、hooks、output styles、LSP servers、依存パッケージの導入は行いません。プレビューに対象外として表示します。
-- **忘れる**: `Forget source` は取り込み元の記録を消すだけで、取り込んだ skill や有効化した MCP は残ります (管理型の skill として使い続けられます)。
+- **忘れる**: `Forget source…` は取り込み元の記録を消します。取り込んだ skill や有効化した MCP が残っていれば、残す (`Forget and keep them`) か、まとめて消す (`Forget and delete them`) かを聞きます。残した skill は、管理型の skill として使い続けられます。消すと、参照している alias からも外れます。手で編集した skill があるときは、消える前に名前を出します。API は `DELETE /admin/sources/{id}` で、`?delete_items=true` を付けると中身も消します。
 - **保存先**: 記録は、選んだ[保存先](#保存先-sqlite-と-postgresql-v272)の `library_sources` に保存します。
 
 #### 取り込む前の検査 (v2.7.2)

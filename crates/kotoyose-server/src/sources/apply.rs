@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use axum::http::StatusCode;
 use kotoyose_domain::{
-    ConfigV2,
+    ConfigV2, TagKind,
     config::{SkillDef, valid_slug},
 };
 use kotoyose_sources::{
@@ -11,16 +11,22 @@ use kotoyose_sources::{
         Declined, ItemKind, ItemRef, McpDraft, Provenance, Resolved, SourceRecord, SourceSpec,
     },
 };
+use kotoyose_storage::library::LibraryKind;
 use serde::Deserialize;
 
 pub(crate) use super::declared::{clear_declared_origin, set_declared_origin};
 pub(crate) use super::drafts::{discard_draft, enable_draft};
 use super::{
-    find, load_all, skill_digest,
+    commit_config, find, load_all, skill_digest,
     tagging::tag_items,
     transaction::{Change, LibraryWrite, commit, library_files},
 };
-use crate::{error::AppError, state::AppState};
+use crate::{
+    error::AppError,
+    library::detach_entry_refs,
+    routes::{admin_mcp::detach_mcp_refs, tags::warn_tag_failure},
+    state::AppState,
+};
 
 #[derive(Deserialize)]
 pub(crate) struct SkillPick {
@@ -388,12 +394,71 @@ pub(crate) async fn update(
     Ok((record, detached))
 }
 
-pub(crate) async fn forget(state: &AppState, id: &str) -> Result<Vec<ItemRef>, AppError> {
+/// 取り込み元の記録を消す。`delete_items` なら、取り込んだ skill と有効化した MCP も消す。
+pub(crate) async fn forget(
+    state: &AppState,
+    id: &str,
+    delete_items: bool,
+) -> Result<Vec<ItemRef>, AppError> {
     // 他の config 書き込み (install / update) と直列化するためにロックを取る。
-    let _config = state.config.write().await;
+    let mut config = state.config.write().await;
     let record = find(state, id).await?;
+    if delete_items {
+        if record.provenance == Provenance::Declared {
+            return Err(AppError::new(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "this source was not imported, so it installed nothing",
+            ));
+        }
+        // 途中で失敗しても記録が残り、同じ操作をやり直せる順に消す。
+        remove_items(state, &mut config, &record.items).await?;
+    }
     if !state.source_store.delete(id).await? {
         return Err(AppError::new(StatusCode::NOT_FOUND, "source not found"));
     }
     Ok(record.items)
+}
+
+/// 項目を、参照している alias や toolset からも外して消す。すでに無いものは飛ばす。
+async fn remove_items(
+    state: &AppState,
+    config: &mut ConfigV2,
+    items: &[ItemRef],
+) -> Result<(), AppError> {
+    let mut next = config.clone();
+    for item in items {
+        match item.kind {
+            ItemKind::Skill => {
+                next.skills.remove(&item.name);
+                detach_entry_refs(&mut next, LibraryKind::Skills, &item.name);
+            }
+            ItemKind::Mcp => {
+                next.mcps.remove(&item.name);
+                detach_mcp_refs(&mut next, &item.name);
+            }
+        }
+    }
+    commit_config(state, config, next).await?;
+    for item in items {
+        let kind = match item.kind {
+            ItemKind::Skill => {
+                state
+                    .library
+                    .delete_all(LibraryKind::Skills, &item.name)
+                    .await?;
+                TagKind::Skill
+            }
+            ItemKind::Mcp => {
+                state.mcp_status.write().await.invalidate(&item.name);
+                TagKind::Mcp
+            }
+        };
+        warn_tag_failure(
+            state.tags.delete_entity(kind, &item.name).await,
+            "delete",
+            kind,
+            &item.name,
+        );
+    }
+    Ok(())
 }

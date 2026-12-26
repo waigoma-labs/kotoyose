@@ -6,6 +6,7 @@ use serde::Deserialize;
 use serde_json::{Map, Value};
 
 use crate::{
+    bundle::{LayoutHint, SkillPaths},
     error::SourceError,
     model::{
         CatalogLocation, GithubSpec, LocalSpec, NpmSpec, Pin, SourceSpec, valid_reference,
@@ -28,6 +29,23 @@ pub struct CatalogPlugin {
     pub version: Option<String>,
     #[serde(deserialize_with = "deserialize_source")]
     pub source: PluginSource,
+    /// この項目が挙げた skill のフォルダー。
+    skills: Option<SkillPaths>,
+}
+
+impl CatalogPlugin {
+    /// 取得したフォルダーの読み方。`source` がカタログの根元なら、挙げた skill だけをこの項目のものとする。
+    pub(crate) fn layout(&self) -> LayoutHint {
+        let skills = self
+            .skills
+            .clone()
+            .map_or_else(Vec::new, SkillPaths::into_vec);
+        if skills.is_empty() {
+            return LayoutHint::Plugin;
+        }
+        let only = matches!(&self.source, PluginSource::Relative(path) if matches!(relative_path(path), Ok(None)));
+        LayoutHint::PluginListing { skills, only }
+    }
 }
 
 /// カタログ内の取得元。未対応の種類も一覧表示のため保持する。
@@ -243,6 +261,7 @@ fn parse_entry(entry: &Value) -> CatalogPlugin {
         description: None,
         version: None,
         source: unsupported("invalid"),
+        skills: None,
     }
 }
 

@@ -759,5 +759,11 @@ async fn record_with_skills_absent_from_config_is_tolerated() {
     assert!(owner(&[updated], ItemKind::Skill, "alpha").is_some());
     // 忘れる操作も config に依存しない。
     state.config.write().await.skills.clear();
-    assert_eq!(apply::forget(&state, &record.id).await.unwrap().len(), 1);
+    assert_eq!(
+        apply::forget(&state, &record.id, false)
+            .await
+            .unwrap()
+            .len(),
+        1
+    );
 }

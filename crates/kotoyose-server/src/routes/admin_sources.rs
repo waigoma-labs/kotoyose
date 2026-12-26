@@ -15,7 +15,7 @@ use crate::{
 };
 use axum::{
     Json,
-    extract::{Path, State},
+    extract::{Path, Query, State},
     http::{StatusCode, request::Parts},
 };
 use kotoyose_sources::model::{CatalogLocation, Resolved, SourceSpec};
@@ -188,15 +188,23 @@ pub async fn check_all(
     Ok(Json(json!({"checks": checks})))
 }
 
+#[derive(Deserialize)]
+pub struct ForgetQuery {
+    /// 取り込んだ skill と有効化した MCP も消す。
+    #[serde(default)]
+    delete_items: bool,
+}
+
 /// `DELETE /admin/sources/{id}`
 pub async fn forget(
     _admin: RequireAdmin,
     State(state): State<Arc<AppState>>,
     Path(id): Path<String>,
+    Query(query): Query<ForgetQuery>,
     parts: Parts,
 ) -> Result<Json<Value>, AppError> {
     require_admin_csrf(&parts)?;
-    let detached = apply::forget(&state, &id).await?;
+    let detached = apply::forget(&state, &id, query.delete_items).await?;
     Ok(Json(json!({"detached": view::detached_view(&detached)})))
 }
 
