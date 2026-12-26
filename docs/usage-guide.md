@@ -84,13 +84,13 @@ Host 名メニューから Settings を開くと、次の 6 ページを選べ�
 | ページ | できること |
 | --- | --- |
 | General | データの保存場所とバックアップ、再起動や利用制限の後に会話を続けるか、新しいマシンの準備 |
-| AI helpers | AI に任せる小さな作業。何を送り、どれだけ使うかも出ます |
+| AI helpers | AI に任せる小さな作業。開くと、何を送り、どれだけ使うかが出ます |
 | Secrets | API キー、トークン、パスワード (暗号化して保存)。タグで種類を見分けられます |
 | Connect other apps | ほかのアプリから Kotoyose のモデルを使う |
 | Updates | 更新と再起動 |
 | Advanced | 時間や回数の上限、データベースの切り替え、このマシンの情報、設定ファイルの再読み込み |
 
-切り替えスイッチとモデルの選択は、変えるとすぐ保存されます。`Change` や `Set up` で開く欄は、`Save` を押すと保存されます。v2.7.2 までの `#/settings/automation` などのリンクは、今のページを開きます。
+切り替えスイッチとモデルの選択は、変えるとすぐ保存されます。右端の `⌄` (または項目の名前) を押すと、設定がその場で開きます。`Save` のある欄は、押すと保存されます。名前の横の `ⓘ` を押すと、補足が出ます。v2.7.2 までの `#/settings/automation` などのリンクは、今のページを開きます。
 
 Executions は委譲したターンと記録済みの親会話・親ターンを既定で表示し、Show delegated のチェックを外すと委譲行を非表示にできます。
 
@@ -683,7 +683,7 @@ skill や plugin は、AI への指示と、AI が動かしうるスクリプト
 - **表示**: `Dangerous` のときは、理由を読んだと確認するまで取り込めません。`Needs a look` は、読んでほしい点があるという意味で、止めません。`No problems found` は、AI がすべてのファイルを読んで何も見つけなかったときだけ出ます。`Not checked by AI` は、規則だけで調べた状態です。失敗したときや、大きすぎて一部しか読めなかったときは `Not fully checked` です。
 - **同じ内容**: 結果は内容に結び付いています。同じ内容を、同じモデルと指示で調べたときは、前の結果を使って呼び出しません (Host を再起動すると忘れます)。
 - **言語**: `Answer in` で、AI が理由を書く言語を English か日本語から選べます。規則の指摘は英語のままです。
-- **指示**: `What the AI is told` で、モデルに渡す指示の全文を見られます。`Your instructions` は書き換えられ (4,000 文字まで)、`Use default` で元に戻ります。前後の文は、ファイルの中の文を命令として扱わせないためと、答えの形をそろえるためのもので、変えられません。
+- **指示**: `Instructions` で、何を調べるかの指示を書き換えられます (4,000 文字まで)。`Use default` で元に戻ります。`Show full prompt` で、モデルに渡す全文を見られます。薄い字の部分は、ファイルの中の文を命令として扱わせないためと、答えの形をそろえるためのもので、変えられません。
 - **送り先**: ローカルフォルダと、token を使って取得する取り込み元の内容は、学習に使われうる接続へは送りません。
 - **使う量**: 1 回押すと、大きさに合わせて 1〜4 回呼びます (答えの形が崩れたときのやり直しで増えることがあります)。1 時間あたりの上限は設定で変えられます (既定 60 回)。
 - **前の版へ戻すとき**: 言語か指示を変えたままだと、2.7.2 以前は設定ファイルを読めずに起動しません。戻す前に、`English` と `Use default` に戻してください。
@@ -1076,8 +1076,8 @@ Claude Design は claude.ai の Artifact の一種になりました。Kotoyose 
 
 サブスクの 5 時間枠は、最初の 1 通を送ったときから数え始めます。Settings › AI helpers の `Start your 5-hour limit early` で、短い文を代わりに 1 通送り、先に数え始めておけます。Host で動く Claude・Codex・Antigravity のサブスク接続が対象で、接続ごとに選びます。既定は off です。Antigravity の枠はモデルの系列 (Gemini、Claude と GPT) ごとに分かれ、選んだモデルの系列だけを始めます。Grok は週の枠だけ、Cursor は枠を読めないため、対象にしていません。
 
-- **`Start again whenever it ends`**: 枠が切れたら、すぐ次の枠を始めます。
-- **`Start at set times`**: 決めた曜日と時刻に始めます。時刻は Host の時計です。その時刻に前の枠がまだ動いていれば、何も送りません。Host が止まっていて遅れたときは、30 分以内なら送ります。
+- **`Whenever it ends`**: 枠が切れたら、すぐ次の枠を始めます。
+- **`Set times`**: 決めた曜日と時刻に始めます。時刻は Host の時計です。その時刻に前の枠がまだ動いていれば、何も送りません。Host が止まっていて遅れたときは、30 分以内なら送ります。
 - **`Check now`**: 今の枠を見て、動いていなければ送ります。
 
 送る前に CLI から枠を読み、動いている間は次に切れる時刻まで待ちます。週の枠を使い切っている間も送りません。失敗したときは、間隔を延ばしながら試します (時刻を決めたときは、次の時刻に試します)。枠を読めない接続では、送ってから 5 時間後を次の時刻とみなします。
@@ -1138,10 +1138,10 @@ Claude Code から取り込んだ会話 (`host:claude:<session id>`) は、次�
 
 ### 会話のタイトルの自動生成 (v2.6)
 
-最初の返答が終わった会話に、安いモデルで短い題を付けます。既定では動きません。Settings › AI helpers の `Name chats automatically` でモデルを選ぶと動き始めます。選ぶまでは `Needs a model` と出ます。`More options` の `Activity` に、呼び出しと成功の数、最後の失敗が出ます。
+最初の返答が終わった会話に、安いモデルで短い題を付けます。既定では動きません。Settings › AI helpers の `Name chats automatically` でモデルを選ぶと動き始めます。選ぶまでは `Needs a model` と出ます。`Limits` に、呼び出しと成功の数、最後の失敗が出ます。
 
-- **候補の選び方**: `Model` でモデルを選びます。`Add a backup model` で控えを足し、最大 3 件まで並べられます (`Remove` で削除)。モデルは一覧から選び、動かす接続はそのモデルを使えるものに自動で決まります (複数あれば選び直せます)。一覧に無いモデルは `Other…` で名前を入れます。上から順に試し、使えない候補は飛ばします。`More options` の `Hourly limit` で 1 時間あたりの呼び出し数を 1〜600 の範囲で決めます (既定は 60 件)。
-- **使えない接続と理由**: 次の接続は選べません。`More options` の `Why … not offered` に、接続の名前と理由が出ます。モデルには他の人が書いたかもしれない文を読ませるので、道具を完全に外せる接続だけを使います。
+- **候補の選び方**: `Model` でモデルを選びます。`+ Backup` で控えを足し、最大 3 件まで並べられます (`Remove` で削除)。モデルは一覧から選び、動かす接続はそのモデルを使えるものに自動で決まります (複数あれば選び直せます)。一覧に無いモデルは `Other…` で名前を入れます。上から順に試し、使えない候補は飛ばします。`Limits` の `Calls per hour` で 1 時間あたりの呼び出し数を 1〜600 の範囲で決めます (既定は 60 件)。
+- **使えない接続と理由**: 次の接続は選べません。`How it works` の `Why … not offered` に、接続の名前と理由が出ます。モデルには他の人が書いたかもしれない文を読ませるので、道具を完全に外せる接続だけを使います。
   - `runs on another computer`: Child で動く接続
   - `bridge connection`: bridge の接続
   - `Codex and ACP tools cannot do this`: Codex と、ACP でつなぐ道具 (Cursor、Antigravity、Grok) の接続。モデルだけを呼ぶ方法が無く、CLI が自分の道具を使えてしまうためです
@@ -1168,7 +1168,7 @@ Aliases、Toolsets、MCPs では、編集欄の上部に `Save` と `⋯` メニ
 - **Combos**: 候補を「モデル (Models の一覧から選ぶ) + effort」の並びで編集し、並べ替えます。`接続 | モデル` ごとの cooldown の表も、このページで見えます。
 - **Toolsets**: `Default approval` で既定の承認プリセットを選び、`Prompts`、`Skills`、`MCP servers`、`Hands work to` の各一覧で使う項目を編集します。子からの自動再開や子の実行時間の上限は `When it hands work off` で設定します。skill の渡し方は `Advanced` の `Skills reach it as` で選びます。MCP、prompt、skill を改名すると、`toolsets` の参照も同じ書き込みで更新します。
 - **Places**: 機械 (Host または Child)、隔離の有無、既定の `cwd`、`roots`。`Browse…` は、すでにある `roots` の内側だけをたどれます。最初の `roots` はパスを入力します。
-- **タグ**: MCP、prompt、skill、toolset、alias、secret (Settings › Secrets) に自由なタグを付けられます。1 件は 1〜32 文字で、カンマと制御文字は使えません。1 項目に 16 件まで付けられ、大文字小文字を区別せず重複を除きます。タグ付きの項目がある一覧は `# タグ名` ごとにまとまります (Secrets では各行に出ます。付け外しはすぐ保存され、値を入れ直す必要はありません)。複数のタグを持つ項目は該当する各グループに出て、タグのない項目は末尾の `# untagged` に出ます。タグは `config.yml` ではなくデータベースに保存するため、`config.yml` のバックアップには含まれません。`config.yml` を手で編集して alias 名を変えると、タグは付け直しになります。secret にタグを付けたまま 2.7.2 以前へ戻すと、タグの一覧と `list_agents` が使えなくなるので、戻す前に secret のタグを外してください。
+- **タグ**: MCP、prompt、skill、toolset、alias、secret (Settings › Secrets) に自由なタグを付けられます。1 件は 1〜32 文字で、カンマと制御文字は使えません。1 項目に 16 件まで付けられ、大文字小文字を区別せず重複を除きます。タグ付きの項目がある一覧は `# タグ名` ごとにまとまります (Secrets では、項目を開いた `Tags` で付け外しします。すぐ保存され、値を入れ直す必要はありません)。複数のタグを持つ項目は該当する各グループに出て、タグのない項目は末尾の `# untagged` に出ます。タグは `config.yml` ではなくデータベースに保存するため、`config.yml` のバックアップには含まれません。`config.yml` を手で編集して alias 名を変えると、タグは付け直しになります。secret にタグを付けたまま 2.7.2 以前へ戻すと、タグの一覧と `list_agents` が使えなくなるので、戻す前に secret のタグを外してください。
 
 ### 委譲 (v2.2)
 
@@ -1403,11 +1403,11 @@ Settings › AI helpers の `Let AI answer permission requests` で設定しま�
 | 項目 | 内容 |
 | --- | --- |
 | スイッチ | 判断役を使うか (既定は on。ただしモデルを選ぶまで何も判断せず、`Needs a model` と出ます) |
-| `Hourly limit` | 1〜1200、既定 120 |
+| `Calls per hour` | 1〜1200、既定 120 |
 | `Wait for the parent agent (seconds)` | 0 か 30〜300、既定 90 |
-| `Model` と `Add a backup model` | 接続とモデルを最大 3 件、上から順に試します |
+| `Model` と `+ Backup` | 接続とモデルを最大 3 件、上から順に試します |
 
-`More options` の `Activity` に、呼び出しと成功の数、最後の失敗が出ます。`config.yml` では次のように書けます。API は `GET` / `PUT /admin/settings/approval-judge` です。
+`Limits` に、呼び出しと成功の数、最後の失敗が出ます。`config.yml` では次のように書けます。API は `GET` / `PUT /admin/settings/approval-judge` です。
 
 ```yaml
 settings:
@@ -1767,7 +1767,7 @@ KOTOYOSE_E2E_ADMIN_PASSWORD_FILE=<管理パスワードファイル> node tests/
 ```
 
 `KOTOYOSE_E2E_URL` (既定 `http://127.0.0.1:8000`) で接続先を変えられます。
-検証用のキーは終了後に Settings › Connect other apps の `Stop this key` で止めます。
+検証用のキーは終了後に Settings › Connect other apps の `Stop` で止めます。
 
 漏洩チェックのスクリプトには Python 3 が必要です。
 これは Host / Child のランタイム依存ではありません。

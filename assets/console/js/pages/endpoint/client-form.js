@@ -61,7 +61,7 @@ export function clientForm(config, existing, enrolled, refresh, tracker) {
   const status = errorLine("");
 
   const name = textInput(start.name, {
-    required: true, pattern: CLIENT_NAME_RE.source, placeholder: "notes-app", disabled: !isNew, "aria-label": "Name",
+    required: true, pattern: CLIENT_NAME_RE.source, placeholder: "notes-app", "aria-label": "Name",
   }, { mono: false });
   const controls = {
     models: modelsField(config, start.aliases, () => tracker.markDirty()),
@@ -71,6 +71,14 @@ export function clientForm(config, existing, enrolled, refresh, tracker) {
     allowFull: checkbox(start.allow_full, { "aria-label": "Allow everything" }),
     workspaces: workspaceDirsField(start.workspace_roots),
   };
+
+  const noLimits = el("div", { class: "field wide" },
+    el("span", { class: "field-label" }, "No limits"),
+    checkRow(controls.allowFull, "Allow everything", el("span", { class: "muted small" }, "Required for “Everything”")));
+  // Only the widest choice needs it; one that is on stays in sight.
+  const syncLimits = () => { noLimits.hidden = controls.surface.value !== "full" && !controls.allowFull.checked; };
+  controls.surface.addEventListener("change", syncLimits);
+  syncLimits();
 
   const save = el("button", { class: "btn btn-primary", type: "submit" }, isNew ? "Add app" : "Save");
   const remove = isNew ? null : deleteClientControl(start, { status, tracker, setBusy: (busy) => { save.disabled = busy; } });
@@ -99,18 +107,12 @@ export function clientForm(config, existing, enrolled, refresh, tracker) {
 
   const form = el("form", { class: "form", onsubmit: submit },
     el("div", { class: "form-grid" },
-      field("Name", name, {
-        wide: true,
-        hint: el("span", { class: "hint" }, isNew
-          ? "Lowercase letters, digits and hyphens."
-          : "The name cannot be changed."),
-      }),
+      // An app keeps its name, which is the title of the panel.
+      isNew ? field("Name", name, { wide: true, hint: el("span", { class: "hint" }, "Lowercase letters, digits and hyphens.") }) : null,
       controls.models.node,
       controls.places.node,
       field("What it can do", controls.surface),
-      el("div", { class: "field wide" },
-        el("span", { class: "field-label" }, "No limits"),
-        checkRow(controls.allowFull, "Allow everything", el("span", { class: "muted small" }, "also needed for “Everything, with no limits”"))),
+      noLimits,
       controls.workspaces.node),
     status,
     remove?.hint,

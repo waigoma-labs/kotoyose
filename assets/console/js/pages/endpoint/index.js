@@ -21,10 +21,7 @@ async function loadEnrolledPlaces() {
 export async function renderEndpoint(main, { title = "Connect other apps", config = {}, rest = [], refresh }) {
   const apps = el("div", { class: "page-stack" }, settingList(loadingState()));
   main.append(
-    pageHeader({
-      title,
-      subtitle: "Use your Kotoyose models from other apps that support the OpenAI API. You do not need this to chat here.",
-    }),
+    pageHeader({ title, subtitle: "For apps that support the OpenAI API." }),
     settingList([addressRow()]),
     apps);
 

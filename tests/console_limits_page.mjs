@@ -54,6 +54,7 @@ const input = (row, label) => {
   return found;
 };
 const button = (row, label) => row.all("button").find((node) => node.textContent === label);
+const opener = (row) => row.all("button").find((node) => /^(Open|Close): /.test(node.getAttribute("aria-label") ?? ""));
 const side = (row) => row.all("div").find((node) => node.className === "setting-row-side").textContent;
 const submit = async (row) => { await row.all("form")[0].fire("submit", { preventDefault() {} }); await flush(); };
 
@@ -73,21 +74,21 @@ test("parseLimits checks the bounds the server reports", () => {
   assert.match(parseLimits("x", "16", bounds).error, /number of MiB/);
 });
 
-test("each limit shows its value, and Change opens its form in place", async () => {
+test("each limit shows its value, and opens its form in place", async () => {
   const main = await mount();
   assert.deepEqual([MINUTES, TIMES, SIZE].map((title) => side(rowOf(main, title))),
-    ["60 minutesChange", "30 timesChange", "2 MiB a file, 16 MiB in totalChange"]);
+    ["60 minutes", "30 times", "2 MiB per file · 16 MiB total"]);
   const row = rowOf(main, SIZE);
   const panel = row.all("div").find((node) => node.className === "setting-panel");
   assert.equal(panel.hidden, true);
-  await button(row, "Change").click();
+  await opener(row).click();
   assert.equal(panel.hidden, false);
   assert.equal(input(row, "One file (MiB)").value, "2");
-  assert.match(row.textContent, /0\.0625 MiB to 64 MiB\. The default is 2 MiB\./);
+  assert.match(row.textContent, /0\.0625 MiB to 64 MiB\. Default 2 MiB\./);
   input(row, "One file (MiB)").value = "9";
-  await button(row, "Close").click();
-  await button(row, "Change").click();
-  assert.equal(input(row, "One file (MiB)").value, "2", "an unsaved edit is dropped on closing");
+  await opener(row).click();
+  await opener(row).click();
+  assert.equal(input(row, "One file (MiB)").value, "9", "closing keeps what was typed");
 });
 
 test("Save sends the value, closes the form and shows it", async () => {
@@ -107,10 +108,10 @@ test("Save sends the value, closes the form and shows it", async () => {
   input(minutes, "Minutes").value = "90";
   await submit(minutes);
   assert.deepEqual(sent, [{ file_bytes: MIB / 2, skill_bytes: 16 * MIB }, { value: 0 }, { seconds: 5400 }]);
-  assert.equal(side(size), "0.5 MiB a file, 16 MiB in totalChange");
-  assert.equal(side(times), "NeverChange");
+  assert.equal(side(size), "0.5 MiB per file · 16 MiB total");
+  assert.equal(side(times), "Never");
   assert.match(minutes.textContent, /Saved\.$/);
-  assert.equal(document.activeElement, button(minutes, "Change"));
+  assert.equal(document.activeElement, opener(minutes));
 });
 
 test("Use default sends the default at once", async () => {
@@ -123,7 +124,7 @@ test("Use default sends the default at once", async () => {
   for (const title of [TIMES, SIZE]) await button(rowOf(main, title), "Use default").click();
   await flush();
   assert.deepEqual(sent, [{ value: null }, limits.defaults]);
-  assert.equal(side(rowOf(main, TIMES)), "30 timesChange");
+  assert.equal(side(rowOf(main, TIMES)), "30 times");
 });
 
 test("a value outside the range is refused before the request, and a refused one stays editable", async () => {
@@ -158,14 +159,14 @@ test("a limit that cannot be loaded leaves the others, with a Retry in its row",
   const main = await mount({ skillLimits: async () => { throw new Error("boom"); } });
   assert.match(rowOf(main, SIZE).textContent, /Could not load the setting: boom/);
   assert.ok(button(rowOf(main, SIZE), "Retry"));
-  assert.ok(button(rowOf(main, TIMES), "Change"));
+  assert.ok(opener(rowOf(main, TIMES)));
 });
 
 test("this computer shows its tools and sandbox, and reloads the settings file", async () => {
   let reloads = 0;
   const main = await mount({ reloadConfig: async () => { reloads += 1; } });
   const tools = rowOf(main, "Installed AI tools");
-  assert.match(tools.textContent, /^Installed AI toolsClaude Code\./);
+  assert.match(tools.textContent, /^Installed AI toolsClaude Code/);
   assert.match(tools.textContent, /Claude Code2\.1\.0\/usr\/bin\/claude/);
   assert.match(tools.textContent, /CodexNot installed/);
   assert.match(side(rowOf(main, "Sandbox")), /^Ready/);

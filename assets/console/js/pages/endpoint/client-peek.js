@@ -37,7 +37,7 @@ export function openClientPeek({ config, selectedName, clients, enrolled, refres
   const tracker = createDirtyTracker();
   openPeek({
     title: isNew ? "Add an app" : existing.name,
-    subtitle: isNew ? "Choose what the app can use. You create its key next." : clientSummary(existing),
+    subtitle: isNew ? "You create its key next." : clientSummary(existing),
     body: [clientForm(config, existing, enrolled, refresh, tracker), existing && blockedModelsSection(existing)].filter(Boolean),
     onClose,
     isDirty: tracker.isDirty,

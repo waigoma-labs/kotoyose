@@ -27,7 +27,7 @@ function differs(before, after) {
 
 export function renderUpdates(main, { title = "Updates", refreshHost } = {}) {
   const body = el("div", {}, settingList(loadingState()));
-  main.append(pageHeader({ title, subtitle: "Get new versions of Kotoyose, or restart it." }), body);
+  main.append(pageHeader({ title }), body);
   let active = true;
   let timer;
   let actionInFlight;

@@ -29,7 +29,7 @@ async function mount(t, over = {}) {
 
 test("each switch shows the saved value, and saves its own setting at once", async (t) => {
   const saved = [];
-  const { row, control } = await mount(t, {
+  const { control } = await mount(t, {
     saveResumeSettings: async (body) => { saved.push(["restart", body]); return body; },
     saveLimitResumeSettings: async (body) => { saved.push(["limit", body]); return body; },
     saveChildAutoSettings: async (body) => { saved.push(["machines", body]); return body; },
@@ -39,7 +39,18 @@ test("each switch shows the saved value, and saves its own setting at once", asy
   await flush();
   assert.deepEqual(saved, [["restart", { value: false }], ["limit", { value: true }], ["machines", { enabled: false }]]);
   assert.deepEqual(Object.values(TITLES).map((title) => control(title).getAttribute("aria-checked")), ["false", "true", "false"]);
-  assert.match(row(TITLES.limit).textContent, /On$/);
+});
+
+test("what only some need to know is behind the (i) of its row", async (t) => {
+  const { row } = await mount(t);
+  const limit = row(TITLES.limit);
+  const text = limit.all("div").find((item) => item.className === "setting-row-info");
+  const about = limit.all("button").find((item) => item.getAttribute("aria-label")?.startsWith("About: "));
+  assert.equal(text.hidden, true);
+  await about.click();
+  assert.equal(text.hidden, false);
+  assert.equal(about.getAttribute("aria-expanded"), "true");
+  assert.match(text.textContent, /over 3 hours/);
 });
 
 test("the switch is disabled while the save is pending, and a failure leaves it where it was", async (t) => {

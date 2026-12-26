@@ -5,6 +5,8 @@ import { renderSettings } from "../assets/console/js/pages/settings/index.js";
 import { flush, installFakeDom } from "./support/fake-dom.mjs";
 
 const release = "https://github.com/waigoma-labs/kotoyose/releases/tag/v2.4.1";
+// The (i) of a row, hidden while it has nothing to say, is not one of the page's actions.
+const buttons = (root) => root.all("button").filter((button) => !button.hidden);
 const click = (root, label) => root.all("button").find((button) => button.textContent === label).click();
 
 async function mount(t, state = {}) {
@@ -40,8 +42,8 @@ async function mount(t, state = {}) {
 
 test("shows_running_and_latest_versions", async (t) => {
   const { body } = await mount(t, { checked_at: new Date(Date.now() - 180000).toISOString(), check_error: "Check unavailable" });
-  assert.match(body.textContent, /Version 2\.4\.1 is availableYou have 2\.4\.0\. See what is new[^]*Last checked 3 minutes ago\./);
-  assert.equal(body.all("a").find((a) => a.textContent === "See what is new").getAttribute("href"), release);
+  assert.match(body.textContent, /Version 2\.4\.1 is available2\.4\.0 · Checked 3 minutes ago · What's new/);
+  assert.equal(body.all("a").find((a) => a.textContent === "What's new").getAttribute("href"), release);
   assert.equal(body.all("p").find((p) => p.textContent === "Check unavailable").getAttribute("role"), "status");
 });
 
@@ -79,7 +81,7 @@ test("download_shows_progress_then_ready", async (t) => {
 
 test("ready_with_running_turns_offers_wait_or_interrupt", async (t) => {
   const { body, calls } = await mount(t, { phase: "ready", running_turns: 2 });
-  assert.match(body.textContent, /2 chats or commands are running\. Kotoyose waits for them, then restarts\./);
+  assert.match(body.textContent, /2 chats or commands are running\. Stopped chats can continue; commands cannot\./);
   assert.match(body.textContent, /Stop chats and restart now/);
   await click(body, "Restart when chats finish");
   assert.deepEqual(calls.find(([name]) => name === "Apply"), ["Apply", false]);
@@ -100,7 +102,7 @@ test("a stale interrupt action receives 409 and shows the interrupting state", a
   await click(body, "Stop chats and restart now");
   assert.match(body.textContent, /The host update is busy\./);
   assert.match(body.textContent, /Stopping chats…/);
-  assert.equal(body.all("button").length, 0);
+  assert.equal(buttons(body).length, 0);
 });
 
 test("installing has no buttons and a failed swap appears without a health probe", async (t) => {
@@ -109,7 +111,7 @@ test("installing has no buttons and a failed swap appears without a health probe
   view.phase = "installing";
   await tick();
   assert.match(body.textContent, /Installing the update…/);
-  assert.equal(body.all("button").length, 0);
+  assert.equal(buttons(body).length, 0);
   api.hostUpdate.mock.mockImplementationOnce(async () => { throw new ApiError(0, "Temporary network failure"); });
   await tick();
   assert.match(body.textContent, /Installing the update…/);
@@ -122,7 +124,7 @@ test("installing has no buttons and a failed swap appears without a health probe
 
 test("ready_idle_offers_restart_now", async (t) => {
   const { body, calls } = await mount(t, { phase: "ready" });
-  assert.deepEqual(body.all("button").map((b) => b.textContent), ["Restart now"]);
+  assert.deepEqual(buttons(body).map((b) => b.textContent), ["Restart now"]);
   await click(body, "Restart now");
   assert.deepEqual(calls.find(([name]) => name === "Apply"), ["Apply", false]);
 });
@@ -194,7 +196,7 @@ test("interrupt_and_restart_posts_while_a_poll_is_pending", async (t) => {
   finishPoll({ ...view, running_turns: 9 });
   await flush();
   assert.match(body.textContent, /Stopping chats…/);
-  assert.equal(body.all("button").length, 0);
+  assert.equal(buttons(body).length, 0);
 });
 
 test("restart_deadline_reloads_even_when_health_hangs", async (t) => {
@@ -231,7 +233,7 @@ test("installed_unsupervised_asks_for_manual_restart", async (t) => {
   view.phase = "installed";
   await tick();
   assert.match(body.textContent, /Version 2\.4\.1 is installed[^]*Restart Kotoyose to finish\./);
-  assert.equal(body.all("button").length, 0);
+  assert.equal(buttons(body).length, 0);
 });
 
 test("failed_shows_error_and_retry", async (t) => {
@@ -245,10 +247,10 @@ test("failed_shows_error_and_retry", async (t) => {
 
 test("unsupported_platform_shows_release_link", async (t) => {
   const { body } = await mount(t, { supported: false, latest: null });
-  assert.match(body.textContent, /Updating from here works on Linux x64 only\./);
+  assert.match(body.textContent, /Linux x64 only\./);
   assert.equal(body.all("a").find((a) => /GitHub/.test(a.textContent)).getAttribute("href"), "https://github.com/waigoma-labs/kotoyose/releases");
   // Nothing to update from here; restarting does not depend on the platform.
-  assert.deepEqual(body.all("button").map((b) => b.textContent), ["Restart"]);
+  assert.deepEqual(buttons(body).map((b) => b.textContent), ["Restart"]);
 });
 
 test("restart_without_an_update_waits_and_can_be_cancelled", async (t) => {

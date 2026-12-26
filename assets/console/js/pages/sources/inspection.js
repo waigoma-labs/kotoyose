@@ -16,10 +16,10 @@ const NOT_CHECKED = { tone: "", label: "Not checked" };
 const CHECKING = { tone: "", label: "Checking…" };
 
 const GAPS = {
-  no_model: "Only the basic checks have run. No AI model has read the files.",
-  truncated: "The source is too large, so the AI model read only part of it.",
+  no_model: "Not read by AI.",
+  truncated: "Too large: AI read only part of it.",
   no_candidate: "No selected model can read this source. A private or local source is not sent to a connection that may train on it.",
-  budget: "The hourly limit for these checks was reached.",
+  budget: "Hourly limit reached.",
   busy: "Other checks are running. Try again in a moment.",
   timeout: "The AI model did not answer in time.",
 };
@@ -41,7 +41,7 @@ function findingItem(finding) {
     place ? el("span", { class: "mono small muted source-finding-place" }, place) : null);
 }
 
-const callsText = (calls) => (calls ? ` in ${calls} ${calls === 1 ? "call" : "calls"}` : "");
+const callsText = (calls) => (calls ? ` · ${calls} ${calls === 1 ? "call" : "calls"}` : "");
 
 /**
  * Findings, then what the check could not cover, then the way to ask an AI model.
@@ -49,7 +49,7 @@ const callsText = (calls) => (calls ? ` in ${calls} ${calls === 1 ? "call" : "ca
  * @param {object} [options]
  * @param {boolean} [options.checking] a model is reading the files now
  * @param {string|null} [options.model] the model that would read them; without one there is a link to choose it
- * @param {number|null} [options.calls] how many calls that takes, when it is known
+ * @param {number|string|null} [options.calls] how many calls that takes
  * @param {boolean} [options.repeat] offer the check again after a complete one
  * @param {(() => void)|null} [options.onCheck] starts the check
  */
@@ -58,12 +58,13 @@ export function inspectionDetails(inspection, { checking = false, model = null, 
   const findings = inspection?.findings ?? [];
   if (findings.length) nodes.push(el("ul", { class: "source-finding-list small" }, findings.map(findingItem)));
   if (checking) {
-    nodes.push(el("p", { class: "hint" }, "An AI model is reading the files. This can take up to a minute and a half."));
+    nodes.push(el("p", { class: "hint" }, "Reading… up to 90 seconds"));
     return nodes;
   }
-  if (inspection) {
+  // The chip already says "Not checked by AI".
+  if (inspection && inspectionBadge(inspection) !== RULES_ONLY) {
     nodes.push(el("p", { class: "hint" }, inspection.gap ? gapText(inspection.gap)
-      : `Read by ${inspection.model}. The check can miss things, so import only from people you trust.`));
+      : `Read by ${inspection.model}. It can miss things: import only from people you trust.`));
   }
   const first = !inspection || inspection.gap === "no_model";
   // The same model would stop at the same place again.
@@ -72,8 +73,8 @@ export function inspectionDetails(inspection, { checking = false, model = null, 
   nodes.push(model
     ? el("div", { class: "source-ai-check" },
       el("button", { class: "btn btn-sm", type: "button", "data-source-action": "inspect", onclick: onCheck }, first ? "Check with AI" : "Check again"),
-      el("span", { class: "hint" }, `Sends the files to ${model}${callsText(calls)}. Nothing is sent until you press it.`))
-    : el("p", { class: "hint" }, el("a", { href: SETTINGS_LINK }, "Choose a model"), " to have AI read the files when you ask."));
+      el("span", { class: "hint" }, `Sends the files to ${model}${callsText(calls)}`))
+    : el("p", { class: "hint" }, el("a", { href: SETTINGS_LINK }, "Choose a model"), " to check with AI"));
   return nodes;
 }
 

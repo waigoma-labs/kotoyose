@@ -4,7 +4,7 @@
 import { api } from "../../core/api.js";
 import { el } from "../../core/dom.js";
 import { dot } from "../../components/badge.js";
-import { formRow, settingList, settingRow, stateText } from "../../components/setting-row.js";
+import { factList, formRow, settingList, settingRow, stateText } from "../../components/setting-row.js";
 
 /** The CLIs behind the drivers. The three ACP tools share one driver, which reports the first one it finds. */
 const TOOLS = [
@@ -17,38 +17,32 @@ const SANDBOX = [
   { key: "landlock", name: "Landlock", yes: "Available", no: "Not available in this kernel" },
 ];
 
-const facts = (items) => el("dl", { class: "setting-facts" }, items.map(({ name, ok, text, path }) => [
-  el("dt", {}, name),
-  el("dd", {}, el("span", { class: "row-status" }, dot(ok ? "positive" : ""), text), path ? el("div", { class: "mono small muted" }, path) : null),
-]));
+const facts = (items) => factList(items.map(({ name, ok, text, path }) => ({
+  name, value: [el("span", { class: "row-status" }, dot(ok ? "positive" : ""), text), path ? el("div", { class: "mono small muted" }, path) : null],
+})));
 
 const list = new Intl.ListFormat("en", { type: "conjunction" });
 
 function toolsRow(machine) {
-  const row = formRow({
+  const found = ({ drivers = {} }) => TOOLS.filter(({ driver }) => drivers[driver]?.installed).map(({ name }) => name);
+  return formRow({
     title: "Installed AI tools",
     sub: true,
     load: machine,
-    open: "Show details",
-    value: () => null,
+    value: (data) => (found(data).length ? stateText(list.format(found(data))) : null),
     form: ({ drivers = {} }) => facts(TOOLS.map(({ driver, name }) => {
       const tool = drivers[driver] ?? {};
       return { name, ok: tool.installed, text: tool.installed ? tool.cli_version || "Installed" : "Not installed", path: tool.cli_binary };
     })),
-    onShow: (node, { drivers = {} }) => {
-      const found = TOOLS.filter(({ driver }) => drivers[driver]?.installed).map(({ name }) => name);
-      node.setDescription(found.length ? `${list.format(found)}.` : "None found. Install Claude Code or Codex to use a subscription here.");
-    },
+    onShow: (row, data) => row.setDescription(found(data).length ? null : "None found. Install Claude Code or Codex to use a subscription here."),
   });
-  return row;
 }
 
 const sandboxRow = (machine) => formRow({
   title: "Sandbox",
-  description: "Keeps an agent away from the rest of your files.",
+  description: "Keeps agents out of your other files.",
   sub: true,
   load: machine,
-  open: "Show details",
   value: ({ isolation = {} }) => (isolation.enabled ? stateText("Ready", "on") : stateText("Not available", "warning")),
   form: ({ isolation = {}, platform, arch }) => el("div", { class: "form" },
     facts(SANDBOX.map(({ key, name, yes, no }) => ({ name, ok: isolation[key], text: isolation[key] ? yes : no }))),
@@ -56,7 +50,7 @@ const sandboxRow = (machine) => formRow({
 });
 
 function reloadRow() {
-  const row = settingRow({ title: "Reload the settings file", description: "Only needed after you edit config.yml by hand.", sub: true });
+  const row = settingRow({ title: "Reload the settings file", description: "After editing config.yml by hand.", sub: true });
   const reload = el("button", { class: "btn", type: "button", onclick: async () => {
     if (reload.disabled) return;
     reload.disabled = true;
@@ -75,7 +69,8 @@ function reloadRow() {
   return row;
 }
 
-export function computerSection() {
+/** @param {...Node} rows shown above the ones of this section */
+export function computerSection(...rows) {
   // Both rows read one answer; a retry asks again.
   let answer = null;
   const machine = () => {
@@ -85,5 +80,5 @@ export function computerSection() {
     });
     return answer;
   };
-  return settingList([toolsRow(machine), sandboxRow(machine), reloadRow()], { title: "This computer" });
+  return settingList([...rows, toolsRow(machine), sandboxRow(machine), reloadRow()], { title: "This computer" });
 }

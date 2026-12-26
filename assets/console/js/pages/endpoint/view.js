@@ -11,7 +11,7 @@ import { NEW_CLIENT, clientHash, clientSummary, nextKeyName, unenrolledPlaces } 
 
 export function addressRow() {
   const baseUrl = `${location.origin}/v1`;
-  const row = settingRow({ title: "Address for other apps", description: "Paste this where the app asks for a base URL." });
+  const row = settingRow({ title: "Address for other apps", description: ["Base URL ", el("span", { class: "mono" }, baseUrl)] });
   const copy = el("button", { class: "btn", type: "button", onclick: async () => {
     try {
       await navigator.clipboard.writeText(baseUrl);
@@ -21,7 +21,6 @@ export function addressRow() {
       row.setError("Could not copy. Select the address and copy it by hand.");
     }
   } }, "Copy");
-  row.setDetail(el("span", { class: "mono" }, baseUrl));
   row.setSide(copy);
   return row;
 }
@@ -35,7 +34,7 @@ function keyLine(key, row, refresh) {
     el("span", { class: "small muted" }, stopped ? `Stopped ${timeLabel(key.revoked_at)}`
       : key.last_used_at ? `Last used ${timeLabel(key.last_used_at)}` : "Not used yet"),
     confirmButton({
-      label: stopped ? "Delete" : "Stop this key",
+      label: stopped ? "Delete" : "Stop",
       confirmLabel: stopped ? "Confirm delete" : "Confirm stop",
       className: stopped ? "btn btn-sm btn-quiet-danger" : "btn btn-sm",
       onStatus: row.setError,
@@ -76,7 +75,6 @@ function appRow(client, { keys, enrolled, refresh }) {
 export function appsList(clients, context) {
   return settingList(clients.length ? clients.map((client) => appRow(client, context)) : emptyState("No apps yet."), {
     title: "Your apps",
-    description: "Each app has its own key, and can use only what you allow.",
     action: el("a", { class: "btn btn-primary", href: clientHash(NEW_CLIENT) }, "Add an app"),
   });
 }
@@ -86,7 +84,7 @@ export function strayKeys(keys, clients, refresh) {
   const names = new Set(clients.map(({ name }) => name));
   const stray = keys.filter((key) => !names.has(key.client));
   if (!stray.length) return null;
-  const row = settingRow({ title: "Keys without an app", description: "They do not work any more. Create a new key on the app that needs one.", sub: true });
+  const row = settingRow({ title: "Keys without an app", description: "These no longer work.", sub: true });
   row.setPanel(stray.map((key) => keyLine(key, row, refresh)));
   row.showPanel(true);
   return settingList([row]);

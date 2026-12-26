@@ -20,14 +20,14 @@ function storeOff(failure) {
 }
 
 export async function renderSecrets(main, { title = "Secrets", config, refresh }) {
-  const context = { keyId: null, tags: { byName: {}, error: null }, suggestions: [], refresh };
+  const context = { tags: { byName: {}, error: null }, suggestions: [], refresh };
   const add = el("button", {
     class: "btn btn-primary", type: "button", disabled: true,
     onclick: () => openSecretPeek({ title: "Add a secret", ...context }),
   }, "Add a secret");
   const body = el("div", { class: "page-stack" }, settingList(loadingState()));
   main.append(pageHeader({
-    title, subtitle: "API keys, tokens and passwords. They are encrypted, and never shown again after saving.", actions: add,
+    title, subtitle: "Encrypted. Values are never shown again.", actions: add,
   }), body);
 
   let data = null;
@@ -40,7 +40,6 @@ export async function renderSecrets(main, { title = "Secrets", config, refresh }
   }
   context.tags = await tags;
   if (!main.isConnected) return;
-  context.keyId = data?.key_id || null;
   context.suggestions = tagSuggestions(context.tags.byName);
   add.disabled = failure !== null;
   body.replaceChildren(...[

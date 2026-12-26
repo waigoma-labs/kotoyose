@@ -33,7 +33,8 @@ test("findings name the file and line, and a failed check can be repeated", () =
 test("before it sends anything, the AI check says where to and how many calls", () => {
   const rules = { risk: "low", gap: "no_model", findings: [] };
   const nodes = inspectionDetails(rules, { model: "haiku", calls: 2, onCheck: () => {} });
-  assert.match(textOf(nodes), /Check with AI.*Sends the files to haiku in 2 calls\. Nothing is sent until you press it/);
+  assert.match(textOf(nodes), /Check with AI.*Sends the files to haiku · 2 calls/);
+  assert.doesNotMatch(textOf(nodes), /Not read by AI/, "the chip says so already");
   const none = inspectionDetails(rules, { onCheck: () => {} });
   assert.equal(el("div", {}, none).all("button").length, 0);
   assert.match(textOf(none), /Choose a model/);

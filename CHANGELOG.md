@@ -6,7 +6,7 @@
 
 - Kotoyose の会話から、Claude の `/design` と Artifact を使えるようにしました。Providers の Claude Code の接続で `Allow Claude artifacts and /design` を on にすると使えます。既定は off で、Host で動かすサブスク接続だけが対象です。
 - 利用制限で止まった会話を、制限が戻ったら自動で続けるようにしました。入力欄の上に戻る時刻を出し、`Resume now` と `Cancel` を選べます。戻るのが 3 時間より先のときは、待つかを先に聞きます。既定は on で、Settings › General の `Continue chats when a limit resets` で切れます。
-- Settings › Secrets の項目に、`API key`、`Token`、`Password` などのタグを付けられるようにしました。タグは自由に作れ、値を入れ直さずに変えられます。タグを付けたまま 2.7.2 以前へ戻すと、タグの一覧と `list_agents` が使えなくなるので、戻す前に secret のタグを外してください。
+- Settings › Secrets の項目に、`API key`、`Token`、`Password` などのタグを付けられるようにしました。タグは自由に作れ、値を入れ直さずに変えられます。一覧は `# タグ名` ごとにまとまります。タグを付けたまま 2.7.2 以前へ戻すと、タグの一覧と `list_agents` が使えなくなるので、戻す前に secret のタグを外してください。
 - Sources の AI の検査で、理由を書く言語 (English か日本語) を選び、モデルに渡す指示を見て書き換えられるようにしました (Settings › AI helpers の `Check imports for danger`)。変えたまま 2.7.2 以前へ戻すと起動しないので、戻す前に `English` と `Use default` に戻してください。
 - 取り込み済みの Sources も、詳細から AI で調べられるようにしました。
 
@@ -15,10 +15,10 @@
 - Sources の AI の検査は、自動では動かなくなりました。`Check with AI` を押したときだけ動き、押す前に使うモデルと呼び出しの回数が出ます。
 - Settings を、はじめての人が読んで分かる形に作り直しました。設定の内容と保存先は変わりません。前のリンクも、今のページを開きます。
   - Basics (General、AI helpers)、Access (Secrets、Connect other apps)、System (Updates、Advanced) の 6 ページに分け直しました。ふだん触らないものは Advanced にまとめています。
-  - 項目を行で並べ、何が起きるかを 1 行で書きました。`Approval judge` は `Let AI answer permission requests` のように、名前もすることで付け直しています。
-  - モデルを選んでいない AI helpers は、動いていないことが分かるよう `On` ではなく `Needs a model` と出します。何を送り、どれだけ使うかも行の中に出します。
+  - 項目を行で並べ、ふだん見えるのは名前と今の状態だけにしました。設定は `⌄` で、補足は `ⓘ` で開きます。`Approval judge` は `Let AI answer permission requests` のように、名前もすることで付け直しています。
+  - モデルを選んでいない AI helpers は、動いていないことが分かるよう `Needs a model` と出します。選ぶとモデルの名前と使う量が出て、開くと何を送るかも分かります。
   - スイッチとモデルの選択は、変えるとすぐ保存します。
-  - Secrets では、1 件ごとに何が使っているかを出します。Connect other apps では、鍵をアプリの行にまとめ、`Create a key` だけで作れます。
+  - Secrets は 1 件を 1 行にし、何が使っているかを出します。Connect other apps では、鍵をアプリの行にまとめ、`Create a key` だけで作れます。
   - スマートフォンでは、Settings を開くとページの一覧が出ます。
 
 ## 2.7.2 (2026-12-26)

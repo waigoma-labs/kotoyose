@@ -19,7 +19,11 @@ export function modelsField(config, selected, onChange) {
   const all = checkbox(chosen.includes("*"), { value: "*", "aria-label": "All models" });
   const models = checkGroup({ options: choices, value: chosen.filter((name) => name !== "*"), names: true });
   for (const [alias, box] of models.boxes) box.setAttribute("aria-label", `Model ${alias}`);
-  const sync = () => models.boxes.forEach((box) => { box.disabled = all.checked; });
+  const none = el("span", { class: "hint" }, "No aliases yet.");
+  const sync = () => {
+    models.boxes.forEach((box) => { box.disabled = all.checked; });
+    none.hidden = all.checked;
+  };
   all.addEventListener("change", () => {
     sync();
     onChange();
@@ -28,8 +32,8 @@ export function modelsField(config, selected, onChange) {
 
   const node = el("div", { class: "field wide", role: "group", "aria-label": "Models" },
     el("span", { class: "field-label" }, "Models"),
-    checkRow(all, "All models", el("span", { class: "muted small" }, "also ones you add later")),
-    choices.length === 0 ? el("span", { class: "hint" }, "No aliases yet.") : models.node);
+    checkRow(all, "All models", el("span", { class: "muted small" }, "including new ones")),
+    choices.length === 0 ? none : models.node);
   return { node, read: () => (all.checked ? ["*"] : models.read()) };
 }
 
@@ -54,11 +58,10 @@ export function placesField(client, enrolled) {
 export function workspaceDirsField(initialRoots) {
   const dirs = pathListEditor({
     value: initialRoots, itemLabel: "Folder", placeholder: "/var/lib/client/workspaces",
-    addLabel: "Add a folder", emptyText: "No folders.",
+    addLabel: "Add a folder", emptyText: "No folders: chat only.",
   });
   const node = el("div", { class: "field wide", role: "group", "aria-label": "Folders it can use" },
     el("span", { class: "field-label" }, "Folders it can use"),
-    dirs.node,
-    el("span", { class: "hint" }, "Without a folder, the app can only chat."));
+    dirs.node);
   return { node, read: dirs.read };
 }

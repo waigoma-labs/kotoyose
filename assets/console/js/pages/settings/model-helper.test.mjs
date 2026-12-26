@@ -30,10 +30,11 @@ const alertOf = (node) => node.all("p").find((item) => item.getAttribute("role")
 const noteOf = (node) => node.all("p").filter((item) => item.getAttribute("role") === "status").at(-1).textContent;
 const switchOf = (node) => node.all("button").find((item) => item.getAttribute("role") === "switch");
 const panelOf = (node) => node.all("div").find((item) => item.className === "setting-panel");
-const sideOf = (node) => node.all("div").find((item) => item.className === "setting-row-side");
+const opener = (row) => row.all("button").find((node) => /^(Open|Close): /.test(node.getAttribute("aria-label") ?? ""));
+const isOn = (node) => switchOf(node).getAttribute("aria-checked") === "true";
 const rowSelects = (node) => labelled(node, "select", "Connection");
 const rowModels = (node) => labelled(node, "input", "Model");
-const hourly = (node) => labelled(node, "input", "Hourly limit")[0];
+const hourly = (node) => labelled(node, "input", "Calls per hour")[0];
 const type = async (input, value) => { input.value = value; await input.fire("change"); await flush(); };
 
 /** Mounts a helper's row; `bodies` are the saves it sent, and `state` is what the server holds. */
@@ -52,47 +53,49 @@ async function mount(t, { data = settings(), catalog = null, helper = TITLES, lo
   return { node, bodies };
 }
 
-test("a working helper is on, open, and says what it sends, what it costs and how it did", async (t) => {
+test("a working helper is closed and names its model; open, it says what it sends, what it costs and how it did", async (t) => {
   const { node } = await mount(t);
-  assert.equal(sideOf(node).textContent, "On");
-  assert.equal(switchOf(node).getAttribute("aria-checked"), "true");
+  assert.equal(isOn(node), true);
+  assert.match(node.textContent, /^Name chats automaticallyHaiku 4\.5 · 1 short call per new chat/);
+  assert.equal(panelOf(node).hidden, true);
+  await opener(node).click();
   assert.equal(panelOf(node).hidden, false);
   assert.equal(rowSelects(node)[0].value, "claude-local");
   assert.equal(rowModels(node)[0].value, "claude-haiku-4-5");
-  assert.match(node.textContent, /SendsThe first message and reply/);
-  assert.match(node.textContent, /CostOne short call for each new chat/);
-  assert.match(node.textContent, /Activity: 4 calls, 3 worked\. Last problem: timeout/);
+  assert.match(node.textContent, /SendsFirst message and reply/);
+  assert.match(node.textContent, /Cost1 short call per new chat/);
+  assert.match(node.textContent, /4 calls, 3 worked · Last problem: timeout/);
   assert.match(node.textContent, /Why 2 connections are not offered/);
 });
 
-test("on without a model does nothing, so it says Needs a model instead of On", async (t) => {
+test("on without a model does nothing, so it says Needs a model", async (t) => {
   const { node, bodies } = await mount(t, { data: settings({ candidates: [] }) });
-  assert.match(sideOf(node).textContent, /^Needs a model/);
-  assert.equal(switchOf(node), undefined);
+  assert.match(node.textContent, /^Name chats automaticallyNeeds a model · /);
   assert.equal(panelOf(node).hidden, true);
-  await buttonOf(node, "Choose a model").click();
+  await buttonOf(node, "Needs a model").click();
   assert.equal(panelOf(node).hidden, false);
-  assert.equal(buttonOf(node, "Close").getAttribute("aria-expanded"), "true");
+  assert.equal(opener(node).getAttribute("aria-expanded"), "true");
   assert.equal(document.activeElement, rowModels(node)[0]);
   await type(rowModels(node)[0], " small ");
   assert.deepEqual(bodies, [{ enabled: true, max_per_hour: 60, candidates: [{ connection: "claude-local", model: "small" }] }]);
-  assert.equal(sideOf(node).textContent, "On");
+  assert.equal(buttonOf(node, "Needs a model"), undefined);
   assert.equal(noteOf(node), "Saved.");
 });
 
 test("the switch saves at once; turned on without a model it asks for one", async (t) => {
   const { node, bodies } = await mount(t, { data: settings({ enabled: false, candidates: [] }) });
-  assert.equal(sideOf(node).textContent, "Off");
+  assert.equal(isOn(node), false);
   assert.equal(panelOf(node).hidden, true);
   await switchOf(node).click();
   await flush();
   assert.equal(bodies[0].enabled, true);
-  assert.match(sideOf(node).textContent, /^Needs a model/);
+  assert.ok(buttonOf(node, "Needs a model"));
   assert.equal(panelOf(node).hidden, false);
-  await buttonOf(node, "Turn off").click();
+  assert.equal(document.activeElement, rowModels(node)[0]);
+  await switchOf(node).click();
   await flush();
   assert.equal(bodies[1].enabled, false);
-  assert.equal(sideOf(node).textContent, "Off");
+  assert.equal(isOn(node), false);
 });
 
 test("a refused save shows the server's message, and the switch stays where it was", async (t) => {
@@ -105,7 +108,7 @@ test("a refused save shows the server's message, and the switch stays where it w
 
 test("backup models are added up to three, and an unfinished one is not saved", async (t) => {
   const { node, bodies } = await mount(t);
-  const add = buttonOf(node, "Add a backup model");
+  const add = buttonOf(node, "+ Backup");
   assert.equal(buttonOf(node, "Remove").hidden, true, "the only model is not removed: the switch turns the helper off");
   await add.click();
   assert.deepEqual(bodies, []);
@@ -133,14 +136,14 @@ test("changes made while a save is under way go in one more save", async (t) => 
   assert.deepEqual(sent.slice(1), [{ enabled: false, max_per_hour: 30, candidates: [{ connection: "claude-local", model: "b" }] }]);
   finish[1]();
   await flush();
-  assert.equal(sideOf(node).textContent, "Off");
+  assert.equal(isOn(node), false);
 });
 
 test("a number outside the bounds is refused without a request", async (t) => {
   const { node, bodies } = await mount(t, { helper: PERMISSIONS });
   for (const value of ["0", "601", "1.5", "abc"]) {
     await type(hourly(node), value);
-    assert.equal(alertOf(node), "Hourly limit: enter a whole number from 1 to 600.");
+    assert.equal(alertOf(node), "Calls per hour: enter a whole number from 1 to 600.");
   }
   await type(hourly(node), "50");
   const wait = labelled(node, "input", "Wait for the parent agent (seconds)")[0];
@@ -161,7 +164,7 @@ test("a failed load shows the error with Retry in its row", async (t) => {
   assert.equal(alertOf(node), "Could not load the setting: boom");
   await buttonOf(node, "Retry").click();
   await flush();
-  assert.equal(sideOf(node).textContent, "On");
+  assert.equal(isOn(node), true);
   assert.equal(alertOf(node), "");
 });
 
@@ -179,7 +182,7 @@ test("connections that cannot do it stay listed with the reason, also a saved on
 
 test("without a connection that can do it, the row says where to connect one", async (t) => {
   const { node } = await mount(t, { data: settings({ candidates: [], connections: [connection("codex", false, "driver")] }) });
-  await buttonOf(node, "Choose a model").click();
+  await buttonOf(node, "Needs a model").click();
   assert.equal(node.all("a").find((item) => item.getAttribute("href") === "#/providers").textContent, "Connect Claude Code or an API key");
 });
 
@@ -236,7 +239,7 @@ const pick = async (node, index, label) => {
 
 test("a picked model brings its connection, and is saved at once", async (t) => {
   const { node, bodies } = await mount(t, { catalog: CATALOG, data: settings({ candidates: [], connections: CONNECTIONS }) });
-  await buttonOf(node, "Choose a model").click();
+  await buttonOf(node, "Needs a model").click();
   assert.equal(rowSelects(node)[0].hidden, true, "no connection to choose before a model");
   await pickers(node)[0].click();
   assert.match(openList(node).textContent, /Claude/, "grouped by provider, as in Chat");
@@ -282,7 +285,9 @@ test("the AI check of sources shows all it is told, and sends only what was chan
   const prompt = { before: "FIRST", instructions: "Default text", after: "LAST", default_instructions: "Default text" };
   const { node, bodies } = await mount(t, { helper: IMPORTS, data: settings({ language: "en", prompt }) });
   const [text] = labelled(node, "textarea", "Your instructions");
-  assert.match(node.textContent, /FIRST.*LAST/);
+  assert.match(node.textContent.replaceAll("\n", " "), /FIRST +Default text +LAST/);
+  assert.match(node.textContent, /Can miss things/, "never folded away");
+  assert.equal(buttonOf(node, "Save").hidden, true, "nothing to save yet");
   assert.equal(text.value, "Default text");
   assert.equal(buttonOf(node, "Use default").hidden, true);
   text.value = "My text";
@@ -292,7 +297,7 @@ test("the AI check of sources shows all it is told, and sends only what was chan
   assert.equal(bodies.at(-1).language, "ja");
   assert.equal("instructions" in bodies.at(-1), false);
   assert.equal(text.value, "My text");
-  await buttonOf(node, "Save instructions").click();
+  await buttonOf(node, "Save").click();
   await flush();
   assert.equal(bodies.at(-1).instructions, "My text");
   assert.equal("language" in bodies.at(-1), false);

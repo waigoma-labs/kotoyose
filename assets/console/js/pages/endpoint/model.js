@@ -20,16 +20,16 @@ export function clientHash(name) {
   return `#/settings/apps/clients/${encodeSegment(name)}`;
 }
 
-const CAN = { read: "Can read files", write: "Can read and edit files", full: "Can do everything" };
+const CAN = { read: "Read", write: "Read and edit", full: "Everything" };
 
-/** What an app may use, in a line: "All models · Can read files in 1 folder". */
+/** What an app may use, in a line: "All models · Read · 1 folder". */
 export function clientSummary(client) {
   const models = client.aliases || [];
   const folders = (client.workspace_roots || []).length;
   return [
     models.includes("*") ? "All models" : models.length ? `${count(models.length)} model${models.length === 1 ? "" : "s"}` : "No models",
-    folders === 0 ? "Chat only, no folders"
-      : `${CAN[client.max_surface] ?? CAN.full} in ${count(folders)} folder${folders === 1 ? "" : "s"}`,
+    folders === 0 ? "Chat only"
+      : `${CAN[client.max_surface] ?? CAN.full} · ${count(folders)} folder${folders === 1 ? "" : "s"}`,
   ].join(" · ");
 }
 

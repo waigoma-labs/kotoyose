@@ -1,24 +1,15 @@
-// One AI helper: a small job done by a model the user picks. The row says whether it is really working ("Needs a model"
-// until one is picked), what is sent and what it costs, and saves every change at once.
+// One AI helper: a small job done by a model the user picks. The row says which model does it ("Needs a model" until one
+// is picked) and opens to what is sent, what it costs and its settings. Every change is saved at once.
 
 import { el } from "../../core/dom.js";
-import { field, fieldGroup, textInput } from "../../components/form.js";
-import { loadRow, onOff, settingRow, stateText, switchControl } from "../../components/setting-row.js";
+import { field, textInput } from "../../components/form.js";
+import { factList, fold, howItWorks, loadRow, openButton, settingRow, switchControl } from "../../components/setting-row.js";
+import { modelLabel } from "../../components/model-label.js";
 import { candidateRow, leftOutDetails, loadModelCatalog } from "./model-candidates.js";
 
-/** What a helper sends and what it costs, in a line each. */
-export const helperFacts = ({ sends, cost }) => el("dl", { class: "setting-facts" },
-  el("dt", {}, "Sends"), el("dd", {}, sends), el("dt", {}, "Cost"), el("dd", {}, cost));
-
-/** What is rarely needed, folded. */
-export const moreOptions = (...nodes) => el("details", { class: "setting-more" }, el("summary", {}, "More options"),
-  el("div", { class: "setting-more-body" }, nodes));
-
-export const explainList = (lines) => el("ul", { class: "setting-notes" }, lines.map((text) => el("li", {}, text)));
-
 export function activityText({ calls = 0, successes = 0, last_error: lastError = null } = {}) {
-  if (!calls) return "Activity: not used yet";
-  return `Activity: ${calls} ${calls === 1 ? "call" : "calls"}, ${successes} worked${lastError ? `. Last problem: ${lastError}` : ""}`;
+  if (!calls) return "Not used yet";
+  return `${calls} ${calls === 1 ? "call" : "calls"}, ${successes} worked${lastError ? ` · Last problem: ${lastError}` : ""}`;
 }
 
 /** Whole numbers only: null for anything else. */
@@ -27,21 +18,23 @@ export const wholeNumber = (raw) => (/^\d+$/.test(raw.trim()) ? Number(raw.trim(
 /** `max_per_hour`, which every helper has. */
 export const hourlyLimit = {
   key: "max_per_hour",
-  label: "Hourly limit",
-  hint: ({ min, max }) => `Calls in an hour, ${min} to ${max}.`,
+  label: "Calls per hour",
+  hint: ({ min, max }) => `${min}–${max}`,
   isValid: (value, { min, max }) => value >= min && value <= max,
-  error: ({ min, max }) => `Hourly limit: enter a whole number from ${min} to ${max}.`,
+  error: ({ min, max }) => `Calls per hour: enter a whole number from ${min} to ${max}.`,
 };
 
 /**
  * @param {object} copy
  * @param {string} copy.title
  * @param {string} copy.description what happens, in one line
+ * @param {string} [copy.summary] shown after the model once it works (default: the cost)
+ * @param {string} [copy.caution] what must be read, always shown when open
  * @param {string} copy.sends
  * @param {string} copy.cost
  * @param {string[]} copy.explain what only matters once
  * @param {Array<typeof hourlyLimit>} [copy.numbers] the number settings, with their key in the API
- * @param {(save: (patch: object) => Promise<void>) => { node: Node, sync: (data: object) => void }} [copy.extra] settings
+ * @param {(save: (patch: object) => Promise<void>) => { facts: object[], node: Node, sync: (data: object) => void }} [copy.extra] settings
  *   only this helper has; `save` sends its fields along with the rest
  * @param {() => Promise<object>} copy.load
  * @param {(body: object) => Promise<object>} copy.save
@@ -58,14 +51,13 @@ function mountHelper(row, copy, initial, catalog) {
   const canRun = connections.filter((item) => item.eligible);
   let data = initial;
   let wanted = data.enabled === true;
-  let open = false;
   let saving = false;
   let again = false;
   let patch = {};
 
   const rowsBox = el("div", { class: "model-candidates" });
   const models = [];
-  const add = el("button", { class: "btn btn-sm", type: "button", onclick: () => addModel({ connection: canRun[0]?.name ?? "", model: "" }).focus() }, "Add a backup model");
+  const add = el("button", { class: "btn btn-sm", type: "button", onclick: () => addModel({ connection: canRun[0]?.name ?? "", model: "" }).focus() }, "+ Backup");
   const activity = el("p", { class: "small muted" });
   const numbers = (copy.numbers ?? [hourlyLimit]).map((option) => {
     const input = textInput(String(data[option.key]), { "aria-label": option.label, inputmode: "numeric", autocomplete: "off" });
@@ -150,50 +142,59 @@ function mountHelper(row, copy, initial, catalog) {
 
   const turn = async (on) => {
     wanted = on;
-    open = on;
+    if (on) setOpen(true);
     await save();
-    // The switch gives its place to "Choose a model", so the focus goes on to the choice itself.
+    // It does nothing without a model, so the focus goes on to the choice.
     if (on && !data.candidates?.length) models[0]?.focus();
   };
 
   const extra = copy.extra?.(save);
 
+  const control = switchControl({ label: copy.title, onChange: turn });
+  const setOpen = (open) => {
+    arrow.setOpen(open);
+    row.showPanel(open);
+  };
+  const arrow = openButton(copy.title, setOpen);
+  const needsModel = el("button", { class: "setting-needs", type: "button", onclick: () => {
+    setOpen(true);
+    models[0].focus();
+  } }, "Needs a model");
+
+  const nameOf = (model) => {
+    const entry = catalog?.models?.find((item) => item.model === model);
+    return modelLabel(entry ?? { model });
+  };
+
   function draw() {
     extra?.sync(data);
-    const needsModel = data.enabled && !(data.candidates ?? []).length;
+    const [first] = data.candidates ?? [];
+    control.setChecked(data.enabled === true);
+    if (!data.enabled) row.setDescription(copy.description);
+    else if (first) row.setDescription(`${nameOf(first.model)} · ${copy.summary ?? copy.cost}`);
+    else row.setDescription(needsModel, " · ", copy.description);
     activity.textContent = activityText(data.counters);
-    row.showPanel(needsModel ? open : data.enabled);
-    if (!needsModel) {
-      const control = switchControl({ label: copy.title, checked: data.enabled === true, onChange: turn });
-      const hadFocus = row.querySelector("button") === document.activeElement;
-      row.setSide(onOff(data.enabled), control);
-      if (hadFocus) control.focus();
-      return;
-    }
-    const choose = el("button", {
-      class: open ? "btn" : "btn btn-primary", type: "button", "aria-expanded": String(open),
-      onclick: () => {
-        open = !open;
-        draw();
-        if (open) models[0].focus();
-      },
-    }, open ? "Close" : "Choose a model");
-    row.setSide(stateText("Needs a model", "warning"),
-      el("button", { class: "btn btn-quiet", type: "button", onclick: () => turn(false) }, "Turn off"), choose);
+    limits.setValue(`${data.max_per_hour} per hour`);
   }
 
   for (const candidate of data.candidates ?? []) addModel(candidate);
   if (!models.length) addModel({ connection: canRun[0]?.name ?? "", model: "" });
+  const limits = fold("Limits", null,
+    el("div", { class: "form-numbers" }, numbers.map(({ label, input, hint, bounds: range }) => field(label, input, {
+      hint: el("span", { class: "hint" }, hint(range)),
+    }))),
+    activity);
   row.setPanel(
-    fieldGroup("Model", rowsBox),
-    canRun.length ? add : el("p", { class: "setting-row-description" }, "No connection on this computer can do this yet. ",
-      el("a", { href: "#/providers" }, "Connect Claude Code or an API key"), "."),
-    extra?.node,
-    helperFacts(copy),
-    moreOptions(
-      el("div", { class: "form-numbers" }, numbers.map(({ label, input, hint, bounds: range }) => field(label, input, {
-        hint: el("span", { class: "hint" }, hint(range)),
-      }))),
-      activity, explainList(copy.explain), leftOutDetails(connections)));
+    factList([
+      { name: "Model", control: true, value: [rowsBox, canRun.length ? add : el("p", { class: "setting-row-description" }, "No connection on this computer can do this yet. ",
+        el("a", { href: "#/providers" }, "Connect Claude Code or an API key"), ".")] },
+      ...(extra?.facts ?? []),
+      { name: "Sends", value: copy.sends },
+      { name: "Cost", value: copy.cost },
+    ]),
+    copy.caution ? el("p", { class: "setting-caution" }, copy.caution) : null,
+    el("div", { class: "setting-folds" }, extra?.node, limits, howItWorks(copy.explain, leftOutDetails(connections))));
+  row.setSide(control, arrow);
+  row.setToggle(arrow);
   draw();
 }

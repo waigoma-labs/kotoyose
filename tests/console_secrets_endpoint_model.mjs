@@ -41,9 +41,9 @@ test("the common kinds come before the tags already in use, each once", () => {
 });
 
 test("an app is summed up in a line, and gets a key name that is free", () => {
-  assert.equal(endpoint.clientSummary({ aliases: ["*"], max_surface: "write", workspace_roots: [] }), "All models · Chat only, no folders");
-  assert.equal(endpoint.clientSummary({ aliases: ["a", "b"], max_surface: "write", workspace_roots: ["/w"] }), "2 models · Can read and edit files in 1 folder");
-  assert.equal(endpoint.clientSummary({ aliases: ["a"], max_surface: "full", workspace_roots: ["/w", "/x"] }), "1 model · Can do everything in 2 folders");
+  assert.equal(endpoint.clientSummary({ aliases: ["*"], max_surface: "write", workspace_roots: [] }), "All models · Chat only");
+  assert.equal(endpoint.clientSummary({ aliases: ["a", "b"], max_surface: "write", workspace_roots: ["/w"] }), "2 models · Read and edit · 1 folder");
+  assert.equal(endpoint.clientSummary({ aliases: ["a"], max_surface: "full", workspace_roots: ["/w", "/x"] }), "1 model · Everything · 2 folders");
   assert.equal(endpoint.nextKeyName("notes", []), "notes");
   assert.equal(endpoint.nextKeyName("notes", [{ name: "notes" }, { name: "notes-2" }]), "notes-3");
   assert.equal(endpoint.nextKeyName("admin", []), "admin-2");

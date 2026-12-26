@@ -16,6 +16,8 @@ FakeElement.prototype.select ??= () => {};
 const rowOf = (root, title) => root.all("section").find((node) => node.getAttribute("aria-label") === title);
 const button = (root, label) => root.all("button").find((node) => node.textContent === label);
 
+const opener = (row) => row.all("button").find((node) => /^(Open|Close): /.test(node.getAttribute("aria-label") ?? ""));
+
 async function mount(t, render, calls, context = {}) {
   const { body } = installFakeDom();
   for (const [name, call] of Object.entries({ tags: async () => ({ tags: {} }), ...calls })) t.mock.method(api, name, call);
@@ -33,9 +35,12 @@ test("a secret in use can be replaced but not deleted; one that is not used can"
       { name: "old", set: true, last4: "efgh", used_by: [] }] }),
     deleteSecret: async (name) => { deleted.push(name); },
   });
-  assert.match(rowOf(body, "openai").textContent, /Used by openai-api · Team/);
+  assert.match(rowOf(body, "openai").textContent, /Used by openai-api/);
+  await opener(rowOf(body, "openai")).click();
+  assert.match(rowOf(body, "openai").textContent, /NoteTeam/);
   assert.equal(button(rowOf(body, "openai"), "Delete"), undefined);
   assert.equal(rowOf(body, "Secrets to protect"), undefined, "nothing to protect, nothing shown");
+  await opener(rowOf(body, "old")).click();
   await button(rowOf(body, "old"), "Delete").click();
   await button(rowOf(body, "old"), "Confirm delete").click();
   assert.deepEqual(deleted, ["old"]);
@@ -47,7 +52,7 @@ test("secrets kept outside are listed under Secrets to protect, and a Host that 
   const { body } = await mount(t, renderSecrets, { secrets: async () => { throw new Error("secret store disabled"); } },
     { config: { connections: { a: { provider: "openai", secret: "env:OPENAI_API_KEY" } } } });
   assert.match(rowOf(body, "Secrets cannot be saved here").textContent, /secret store disabled/);
-  assert.match(rowOf(body, "Secrets to protect").textContent, /environment variable OPENAI_API_KEY · Not encrypted/);
+  assert.match(rowOf(body, "Secrets to protect").textContent, /Not encrypted.*environment variable OPENAI_API_KEY/);
   assert.equal(button(body, "Add a secret").disabled, true);
   assert.equal(button(body, "Move to Secrets").disabled, true);
 });
@@ -64,6 +69,7 @@ test("tags say what a secret is, and each change is saved at once without the va
       return { tags: args[2] };
     },
   });
+  await opener(rowOf(body, "gh")).click();
   const row = rowOf(body, "gh");
   assert.match(row.textContent, /# Token/);
   const add = async (text) => {
@@ -81,6 +87,18 @@ test("tags say what a secret is, and each change is saved at once without the va
   fail = true;
   await add("API key");
   assert.match(row.textContent, /Could not save the tags: offline/);
+  await opener(row).click();
+  assert.equal(rowOf(rowOf(body, "Tag Work"), "gh") !== undefined, true, "moved to its new group on closing");
+  assert.equal(rowOf(body, "Tag Token"), undefined);
+});
+
+test("secrets stand under each of their tags, those without one last; no tags, no headings", async (t) => {
+  const secrets = async () => ({ key_id: "k", unmanaged: [], secrets: ["a", "b", "c"].map((name) => ({ name, set: true, used_by: [] })) });
+  const layout = (body) => body.all("section").map((node) => node.getAttribute("aria-label"));
+  const { body } = await mount(t, renderSecrets, { secrets, tags: async () => ({ tags: { secret: { c: ["Token", "API key"], b: ["Token"] } } }) });
+  assert.deepEqual(layout(body), ["Tag API key", "c", "Tag Token", "b", "c", "Tag untagged", "a"]);
+  const plain = await mount(t, renderSecrets, { secrets });
+  assert.deepEqual(layout(plain.body), ["a", "b", "c"]);
 });
 
 const apps = {
@@ -98,11 +116,11 @@ test("each app shows what it can use with its own keys, and keys without an app 
   const { body } = await mount(t, renderEndpoint, apps);
   assert.match(rowOf(body, "Address for other apps").textContent, /http:\/\/home:8000\/v1/);
   const notes = rowOf(body, "notes");
-  assert.match(notes.textContent, /All models · Chat only, no folders/);
-  assert.match(notes.textContent, /kys_1…aaaaNot used yetStop this key/);
+  assert.match(notes.textContent, /All models · Chat only/);
+  assert.match(notes.textContent, /kys_1…aaaaNot used yetStop/);
   assert.match(notes.textContent, /kys_2…bbbbStopped .*Delete/);
   const editor = rowOf(body, "editor");
-  assert.match(editor.textContent, /1 model · Can read and edit files in 1 folder/);
+  assert.match(editor.textContent, /1 model · Read and edit · 1 folder/);
   assert.match(editor.textContent, /Not connected: child:win.*No key yet/);
   assert.match(rowOf(body, "Keys without an app").textContent, /kys_3…cccc/);
 });
@@ -117,7 +135,7 @@ test("a new key takes a free name, a working key is stopped, and a stopped one d
   });
   await button(rowOf(body, "notes"), "New key").click();
   assert.match(body.all("dialog")[0].textContent, /It is not shown again/);
-  await button(rowOf(body, "notes"), "Stop this key").click();
+  await button(rowOf(body, "notes"), "Stop").click();
   await button(rowOf(body, "notes"), "Confirm stop").click();
   await button(rowOf(body, "notes"), "Delete").click();
   await button(rowOf(body, "notes"), "Confirm delete").click();

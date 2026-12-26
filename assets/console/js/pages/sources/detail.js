@@ -39,11 +39,9 @@ function inspectionSection(source, { inspectionModel = null, onInspected }) {
   const details = el("div", { class: "source-inspection-details", "aria-live": "polite" });
   const status = errorLine();
   const show = (checking) => {
-    const options = { checking, model: inspectionModel, repeat: true, onCheck: run };
+    const options = { checking, model: inspectionModel, calls: "1–4", repeat: true, onCheck: run };
     chip.replaceChildren(inspectionChip(source.inspection, options));
-    details.replaceChildren(
-      ...(source.inspection || checking ? [] : [el("p", { class: "hint" }, "Imported before this check existed.")]),
-      ...inspectionDetails(source.inspection, options));
+    details.replaceChildren(...inspectionDetails(source.inspection, options));
   };
   async function run() {
     status.textContent = "";

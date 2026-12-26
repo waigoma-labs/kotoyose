@@ -5,10 +5,9 @@ import { api } from "../../core/api.js";
 import { el } from "../../core/dom.js";
 import { timeLabel } from "../../core/format.js";
 import { checkbox, checkRow, field, fieldGroup, selectInput, textInput } from "../../components/form.js";
-import { formRow, onOff } from "../../components/setting-row.js";
+import { factList, formRow, howItWorks, stateText } from "../../components/setting-row.js";
 import { errorLine } from "../../components/states.js";
 import { loadModelCatalog, modelChooser, modelOptions } from "./model-candidates.js";
-import { explainList, helperFacts, moreOptions } from "./model-helper.js";
 
 const EXPLAIN = [
   "Nothing is sent while a 5-hour limit is already running or the weekly limit is used up.",
@@ -16,12 +15,12 @@ const EXPLAIN = [
   "Antigravity counts Gemini, Claude and GPT models separately. Only the limit of the model you pick is started.",
   "Check now looks at the limit and sends the message only if none is running.",
   "The message does not appear in Chat or Usage.",
-  "Plan limits are meant for ordinary, individual use. Check your provider's terms before you turn this on.",
 ];
+const TERMS = "Plan limits are meant for ordinary, individual use. Check your provider's terms before you turn this on.";
 const MODES = [
   { value: "off", label: "Off" },
-  { value: "always", label: "Start again whenever it ends" },
-  { value: "scheduled", label: "Start at set times" },
+  { value: "always", label: "Whenever it ends" },
+  { value: "scheduled", label: "Set times" },
 ];
 const DAYS = [["mon", "Mon"], ["tue", "Tue"], ["wed", "Wed"], ["thu", "Thu"], ["fri", "Fri"], ["sat", "Sat"], ["sun", "Sun"]];
 const REASONS = {
@@ -47,12 +46,12 @@ const PROBLEMS = {
 
 /** What the Host knows about one window, in a line. */
 export function statusText(status, mode) {
+  const problem = status.problem ? PROBLEMS[status.problem] ?? "Not started: the message could not be sent." : "";
   const parts = [];
-  if (status.problem) parts.push(PROBLEMS[status.problem] ?? "Not started: the message could not be sent.");
-  if (status.resets_at) parts.push(`The 5 hours end ${timeLabel(status.resets_at)}.`);
-  if (status.sent_at) parts.push(`Last sent ${timeLabel(status.sent_at)}.`);
-  if (mode !== "off" && status.next_at) parts.push(`Next check ${timeLabel(status.next_at)}.`);
-  return parts.join(" ");
+  if (status.resets_at) parts.push(`Ends ${timeLabel(status.resets_at)}`);
+  if (status.sent_at) parts.push(`Sent ${timeLabel(status.sent_at)}`);
+  if (mode !== "off" && status.next_at) parts.push(`Next check ${timeLabel(status.next_at)}`);
+  return [problem, parts.join(" · ")].filter(Boolean).join(" ");
 }
 
 /** "7:00, 12:30" → ["07:00", "12:30"]; null when a part is not a time. */
@@ -91,13 +90,15 @@ function windowRow(item, catalog, hostTime) {
   });
   const days = new Map(DAYS.map(([value]) => [value, checkbox(!setting.days?.length || setting.days.includes(value))]));
   const status = el("p", { class: "small muted", role: "status" }, statusText(item.status, setting.mode));
-  const start = el("button", { class: "btn btn-sm", type: "button", hidden: setting.mode === "off", "aria-label": `Check ${item.name} now` }, "Check now");
+  const start = el("button", { class: "btn btn-sm", type: "button", "aria-label": `Check ${item.name} now` }, "Check now");
   const modelField = model.node;
   const schedule = el("div", { class: "usage-window-schedule" },
-    field("Times", times, { hint: el("span", { class: "hint" }, `Clock of this computer, now ${hostTime}.`) }),
+    field("Times", times, { hint: el("span", { class: "hint" }, `Now ${hostTime} on this computer`) }),
     fieldGroup("Days", el("div", { class: "usage-window-days" }, DAYS.map(([value, label]) => checkRow(days.get(value), label)))));
+  const now = el("div", { class: "usage-window-now" }, status, start);
   const sync = () => {
     modelField.hidden = mode.value === "off";
+    now.hidden = setting.mode === "off";
     schedule.hidden = mode.value !== "scheduled";
   };
   mode.addEventListener("change", sync);
@@ -115,10 +116,10 @@ function windowRow(item, catalog, hostTime) {
   });
   return {
     name: item.name,
+    isOn: () => mode.value !== "off",
     node: el("div", { class: "usage-window", role: "group", "aria-label": item.name },
-      el("div", { class: "usage-window-head" }, el("span", { class: "item-name" }, item.name), start),
-      el("div", { class: "usage-window-fields" }, field("When to start", mode), modelField),
-      schedule, status),
+      el("div", { class: "usage-window-head" }, el("span", { class: "item-name" }, item.name), mode),
+      modelField, schedule, now),
     /** The setting to save, or `{ error }`. */
     read() {
       const ticked = DAYS.map(([value]) => value).filter((value) => days.get(value).checked);
@@ -160,14 +161,16 @@ function windowsForm(data, catalog, saved) {
       save.disabled = false;
     }
   };
-  return el("form", { class: "form", onsubmit: submit },
+  const terms = el("p", { class: "setting-caution" }, TERMS);
+  const syncTerms = () => { terms.hidden = !rows.some((row) => row.isOn()); };
+  syncTerms();
+  return el("form", { class: "form", onsubmit: submit, onchange: syncTerms },
     rows.length ? rows.map((row) => row.node)
       : el("p", { class: "setting-row-description" }, "No Claude, Codex or Antigravity subscription is connected on this computer."),
-    others.length ? el("p", { class: "small muted" },
-      `Not available: ${others.map((item) => `${item.name} (${reasonText(item)})`).join(", ")}.`) : null,
-    helperFacts({ sends: "“Reply only: OK”", cost: "A little of your weekly limit each time. Pick a small model." }),
-    moreOptions(explainList(EXPLAIN)),
-    error,
+    factList([{ name: "Sends", value: "“Reply only: OK”" }, { name: "Cost", value: "A little of your weekly limit each time" }]),
+    howItWorks([...EXPLAIN,
+      ...(others.length ? [`Not available: ${others.map((item) => `${item.name} (${reasonText(item)})`).join(", ")}.`] : [])]),
+    terms, error,
     rows.length ? el("div", { class: "form-actions" }, el("div", { class: "form-actions-end" }, save)) : null);
 }
 
@@ -178,14 +181,13 @@ export const usageWindowsRow = () => {
   let catalog = null;
   return formRow({
     title: "Start your 5-hour limit early",
-    description: "Sends a short message so the 5 hours are already counting down when you start work. Uses a little of your weekly limit.",
+    description: "Sends one short message so the 5 hours start before you do.",
     load: async () => {
       const [data, models] = await Promise.all([api.usageWindows(), loadModelCatalog()]);
       catalog = models;
       return data;
     },
-    open: (data) => (isOn(data) ? "Change" : "Set up"),
-    value: (data) => onOff(isOn(data)),
+    value: (data) => (isOn(data) ? stateText("On", "on") : stateText("Off")),
     form: (data, saved) => windowsForm(data, catalog, saved),
   });
 };

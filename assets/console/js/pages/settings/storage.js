@@ -10,8 +10,8 @@ import { errorLine, notice } from "../../components/states.js";
 
 const NAMES = { sqlite: "File (SQLite)", postgres: "PostgreSQL", memory: "Memory" };
 const KEPT_IN = {
-  sqlite: "Chats and settings are kept in a file on this computer.",
-  postgres: "Chats and settings are kept in a PostgreSQL database.",
+  sqlite: "File on this computer",
+  postgres: "PostgreSQL database",
 };
 const MEMORY = "Nothing is kept: everything is lost when Kotoyose stops. Start it without KOTOYOSE_STORAGE=memory to keep your data.";
 
@@ -20,11 +20,12 @@ export function storageRow() {
   const row = settingRow({ title: "Where your data is saved" });
   loadRow(row, () => api.storageSettings(), (view) => {
     const { current, pending } = view;
-    row.setDescription(view.managed ? KEPT_IN[current.kind] : MEMORY,
-      // Only while it is a file: the way to PostgreSQL is on another page.
-      view.managed && current.kind === "sqlite" && [" ", el("a", { href: "#/settings/advanced" }, "Use PostgreSQL instead")]);
+    row.setDescription(view.managed
+      ? [KEPT_IN[current.kind], view.size_bytes != null ? bytesLabel(view.size_bytes) : null].filter(Boolean).join(" · ") : MEMORY);
     const where = current.kind === "sqlite" ? current.path : current.address;
-    row.setDetail(where && el("span", { class: "mono" }, where), where && view.size_bytes != null && ` · ${bytesLabel(view.size_bytes)}`);
+    row.setInfo(where && el("div", { class: "mono" }, where),
+      // Only while it is a file: the way to PostgreSQL is on another page.
+      view.managed && current.kind === "sqlite" && el("div", {}, el("a", { href: "#/settings/advanced" }, "Use PostgreSQL instead")));
     if (!view.managed) return row.setSide(stateText("Not saved", "warning"));
     const backup = el("button", { class: "btn", type: "button", onclick: async () => {
       backup.disabled = true;
@@ -93,10 +94,8 @@ function moveForm(view, saved) {
 /** Advanced: move from a file to PostgreSQL, or back. */
 export const databaseRow = () => formRow({
   title: "Use a different database",
-  description: "Move between a file and PostgreSQL. Your data can be copied.",
   sub: true,
   load: () => api.storageSettings(),
-  open: (view) => (view.pending ? "Show" : "Change"),
   value: (view) => (view.pending
     ? stateText(`${NAMES[view.pending.to.kind]} at the next start`, "warning") : stateText(NAMES[view.current.kind])),
   form: moveForm,
