@@ -12,7 +12,7 @@
 - 会話がまだ無い Chat に、はじめの頼み方の例を出すようにしました。選ぶと入力欄に入り、送る前に直せます。`Get started` を通ったブラウザの Dashboard には、次にできることを `What's next` に出します。`Dismiss` で消せます。
 - 会話の保存先に SQLite を足し、既定にしました。PostgreSQL の用意が要りません。Settings › General の `Storage` で PostgreSQL と切り替えられ、今のデータも写せます。SQLite のバックアップも同じ場所で取れます。
 - Chat のモデル名の近くに、その接続の利用枠を出すようにしました。Child で動かす接続でも出します。`Show quota on Dashboard` を切った接続も、選んでいる間は Chat に出ます。
-- agent が自分で worktree へ移って作業しているとき、入力欄の上の worktree のチップに、その名前を出すようにしました。次の文を始めるフォルダは変わりません。押して選ぶと、そこから始まります。
+- agent が自分で worktree へ移って作業しているとき、入力欄の上の worktree のチップに、その名前を出すようにしました。次の文を始めるフォルダは変わりません。押して選ぶと、そこから始まります。一覧では agent が作業している worktree を先頭に出し、もう無い worktree は出しません。
 - Sources から skill や plugin を取り込む前に、中身を調べて危険度と理由を出すようにしました。Settings › Automation の `Safety check for sources` でモデルを選ぶと、AI も中身を読みます。危険と出たときは、理由を確認するまで取り込めません。
 - サブスクの 5 時間枠を、短い文を 1 通送って先に始められるようにしました。Settings › Automation の `Usage windows` で、Claude・Codex・Antigravity の接続ごとに「切れるたびに始める」か「決めた時刻に始める」を選びます。既定は off です。
 - Chat の右パネルのタブに数を出すようにしました。Background tasks は動いている agent とコマンドの数、`Memo` は残っている項目の数、`Changes` は変わったファイルの数です。

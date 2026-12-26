@@ -37,12 +37,12 @@ async function open(command, cwd = root) {
   const patches = [];
   Object.assign(api, {
     children: async () => ({ children: [] }), componentsCatalog: async () => catalog, tags: async () => ({}),
-    recentFolders: async () => ({ folders: [] }), sessions: async () => ({ items: [], total: 0 }),
+    recentFolders: async () => ({ folders: [wt("gone"), wt("v270")].map((path) => ({ path })) }), sessions: async () => ({ items: [], total: 0 }),
     chatTurns: async () => ({ turns: [] }), chatQueue: async () => ({ items: [], held: null, idle: true }),
     connections: async () => ({ connections: [] }), interactionEvents: async () => ({ items: [] }),
     placeFolders: async (_place, path) => {
       if (path !== `${root}/.worktrees`) throw new Error("not found");
-      return { directories: ["v269", "v270"].map((name) => ({ name, path: `${path}/${name}` })) };
+      return { directories: ["v269", "v270", "a1"].map((name) => ({ name, path: `${path}/${name}` })) };
     },
     putSessionSettings: async (body) => { patches.push(body); return {}; },
     sessionDetail: async () => ({
@@ -67,7 +67,8 @@ test("the chip names the worktree the agent moved into, and choosing it starts t
     assert.match(chip().getAttribute("title"), /The agent is working in .*v269\. The next message still starts in \/custom\/app;/);
     await chip().fire("click");
     await flush();
-    assert.deepEqual(lines(), ["* app | Repository", "v269 | Agent is working here", "v270"]);
+    assert.deepEqual(lines(), ["* app | Repository", "v269 | Agent is working here", "v270", "a1"],
+      "the agent's first, then the used ones that still exist, then the rest");
     await radios()[1].fire("click");
     await flush();
     assert.equal(patches.at(-1).cwd, wt("v269"));

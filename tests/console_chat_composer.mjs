@@ -2510,7 +2510,7 @@ async function openWorktrees() {
 
 composerTest("the worktree chip opens a list: the repository, then recent worktrees, then the rest by name", async () => {
   recentOf({ host: [wt("v269"), "/custom/plain", `${wt("v270")}/web`, "/custom/other/.worktrees/x"] });
-  foldersOf({ [`${wtRepo}/.worktrees`]: ["zeta", "v269", "alpha"], [`${wtRepo}/.claude/worktrees`]: ["mid"] });
+  foldersOf({ [`${wtRepo}/.worktrees`]: ["zeta", "v269", "v270", "alpha"], [`${wtRepo}/.claude/worktrees`]: ["mid"] });
   const trigger = chip("worktree");
   assert.equal(trigger.parentElement.hidden, false);
   assert.equal(trigger.textContent, "v270");
