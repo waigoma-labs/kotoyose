@@ -38,6 +38,7 @@ import {
   setSkillName,
   skillConflictReasons,
   startCatalogLoad,
+  startInspection,
   startPreview,
   startSubmit,
 } from "./add-flow-state.js";
@@ -387,8 +388,14 @@ test("a dangerous source needs a confirmation, and an ordinary one does not", ()
   assert.equal(canSubmit(previewed({ inspection: inspected("caution", "no_model") })), true);
 });
 
+test("a preview does not start the AI check, and does not wait for it", () => {
+  const state = previewed({ inspection: inspected("low", "no_model"), inspection_offer: { model: "m", calls: 1 } });
+  assert.equal(state.inspecting, false);
+  assert.equal(canSubmit(state), true);
+});
+
 test("going ahead during the check is allowed, but a danger found later asks again", () => {
-  const checking = previewed({ inspection: inspected("low", "no_model"), inspection_pending: true });
+  const checking = startInspection(previewed({ inspection: inspected("low", "no_model") }));
   assert.equal(canSubmit(checking), false);
   const early = setRiskAccepted(checking, true);
   assert.equal(canSubmit(early), true);
@@ -399,7 +406,7 @@ test("going ahead during the check is allowed, but a danger found later asks aga
 });
 
 test("a request that fails keeps the rule result and is marked as failed", () => {
-  const checking = previewed({ inspection: inspected("low", "no_model"), inspection_pending: true });
+  const checking = startInspection(previewed({ inspection: inspected("low", "no_model") }));
   const failed = applyInspection(checking, null, checking.previewToken);
   assert.equal(failed.inspection.gap, "failed");
   assert.equal(failed.inspecting, false);

@@ -8,7 +8,7 @@ import { api } from "../../core/api.js";
 installFakeDom();
 const { modelHelperRow } = await import("./model-helper.js");
 const { leftOutDetails } = await import("./model-candidates.js");
-const { PERMISSIONS, TITLES } = await import("./helpers.js");
+const { IMPORTS, PERMISSIONS, TITLES } = await import("./helpers.js");
 
 const connection = (name, eligible, reason = null) => ({ name, driver: "claude", data_policy: "no_training", on: "local", eligible, reason });
 
@@ -276,4 +276,24 @@ test("connections missing from the model list are explained once per reason", ()
   assert.match(node.textContent, /codex, grok — Codex and tools that connect over ACP/);
   assert.match(node.textContent, /child-win — it runs on another computer/);
   assert.equal(leftOutDetails([connection("claude-local", true)]), null);
+});
+
+test("the AI check of sources shows all it is told, and sends only what was changed", async (t) => {
+  const prompt = { before: "FIRST", instructions: "Default text", after: "LAST", default_instructions: "Default text" };
+  const { node, bodies } = await mount(t, { helper: IMPORTS, data: settings({ language: "en", prompt }) });
+  const [text] = labelled(node, "textarea", "Your instructions");
+  assert.match(node.textContent, /FIRST.*LAST/);
+  assert.equal(text.value, "Default text");
+  assert.equal(buttonOf(node, "Use default").hidden, true);
+  text.value = "My text";
+  await text.fire("input");
+  // Choosing the language saves at once and leaves what is being typed.
+  await type(labelled(node, "select", "Answer in")[0], "ja");
+  assert.equal(bodies.at(-1).language, "ja");
+  assert.equal("instructions" in bodies.at(-1), false);
+  assert.equal(text.value, "My text");
+  await buttonOf(node, "Save instructions").click();
+  await flush();
+  assert.equal(bodies.at(-1).instructions, "My text");
+  assert.equal("language" in bodies.at(-1), false);
 });

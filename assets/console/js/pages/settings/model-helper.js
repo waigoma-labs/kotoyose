@@ -41,6 +41,8 @@ export const hourlyLimit = {
  * @param {string} copy.cost
  * @param {string[]} copy.explain what only matters once
  * @param {Array<typeof hourlyLimit>} [copy.numbers] the number settings, with their key in the API
+ * @param {(save: (patch: object) => Promise<void>) => { node: Node, sync: (data: object) => void }} [copy.extra] settings
+ *   only this helper has; `save` sends its fields along with the rest
  * @param {() => Promise<object>} copy.load
  * @param {(body: object) => Promise<object>} copy.save
  */
@@ -59,6 +61,7 @@ function mountHelper(row, copy, initial, catalog) {
   let open = false;
   let saving = false;
   let again = false;
+  let patch = {};
 
   const rowsBox = el("div", { class: "model-candidates" });
   const models = [];
@@ -66,7 +69,7 @@ function mountHelper(row, copy, initial, catalog) {
   const activity = el("p", { class: "small muted" });
   const numbers = (copy.numbers ?? [hourlyLimit]).map((option) => {
     const input = textInput(String(data[option.key]), { "aria-label": option.label, inputmode: "numeric", autocomplete: "off" });
-    input.addEventListener("change", save);
+    input.addEventListener("change", () => save());
     return { ...option, input, bounds: bounds[option.key] };
   });
 
@@ -113,7 +116,8 @@ function mountHelper(row, copy, initial, catalog) {
   }
 
   /** Changes made while a save is under way go in one more save after it. */
-  async function save() {
+  async function save(more = {}) {
+    patch = { ...patch, ...more };
     row.setError("");
     row.setNote("");
     if (saving) {
@@ -124,10 +128,12 @@ function mountHelper(row, copy, initial, catalog) {
     try {
       do {
         again = false;
+        const sent = patch;
+        patch = {};
         const values = readNumbers();
         if (!values) break;
         data = { ...data, ...await copy.save({
-          enabled: wanted, ...values,
+          enabled: wanted, ...values, ...sent,
           candidates: models.filter(isChosen).map((item) => ({ connection: item.select.value, model: item.model.value.trim() })),
         }) };
         if (!again) row.setNote("Saved.");
@@ -150,7 +156,10 @@ function mountHelper(row, copy, initial, catalog) {
     if (on && !data.candidates?.length) models[0]?.focus();
   };
 
+  const extra = copy.extra?.(save);
+
   function draw() {
+    extra?.sync(data);
     const needsModel = data.enabled && !(data.candidates ?? []).length;
     activity.textContent = activityText(data.counters);
     row.showPanel(needsModel ? open : data.enabled);
@@ -179,6 +188,7 @@ function mountHelper(row, copy, initial, catalog) {
     fieldGroup("Model", rowsBox),
     canRun.length ? add : el("p", { class: "setting-row-description" }, "No connection on this computer can do this yet. ",
       el("a", { href: "#/providers" }, "Connect Claude Code or an API key"), "."),
+    extra?.node,
     helperFacts(copy),
     moreOptions(
       el("div", { class: "form-numbers" }, numbers.map(({ label, input, hint, bounds: range }) => field(label, input, {

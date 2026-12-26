@@ -95,8 +95,8 @@ const ACCEPT_LABELS = {
   checking: "Import without waiting for the check",
 };
 
-/** The check result, and the box that must be ticked before a dangerous (or not yet checked) source is imported. */
-function inspectionSection(onAccept, onRetry, registerDisable) {
+/** The check result, and the box that must be ticked before a dangerous (or still being checked) source is imported. */
+function inspectionSection(offer, onAccept, onCheck, registerDisable) {
   const chipSlot = el("div", {});
   const details = el("div", { class: "source-inspection-details", "aria-live": "polite" });
   const box = checkbox(false, {});
@@ -115,7 +115,7 @@ function inspectionSection(onAccept, onRetry, registerDisable) {
       // Rebuilt only when the result changes: this runs on every edit of the selection.
       if (shown && shown.inspection === state.inspection && shown.inspecting === state.inspecting) return;
       shown = { inspection: state.inspection, inspecting: state.inspecting };
-      const options = { checking: state.inspecting, onRetry };
+      const options = { checking: state.inspecting, model: offer?.model, calls: offer?.calls, onCheck };
       chipSlot.replaceChildren(inspectionChip(state.inspection, options));
       details.replaceChildren(...inspectionDetails(state.inspection, options));
     },
@@ -149,7 +149,7 @@ function localChangesSection(state, onLocalChange, registerDisable) {
 /**
  * プレビュー結果 DOM と、入力変更時にフォーカスを保ったまま差分同期する `sync(state)` を返す。
  */
-export function renderPreviewView(initialState, { onSkillToggle, onSkillRename, onDraftToggle, onLocalChange, onRiskAccept, onInspectRetry, onSubmit }) {
+export function renderPreviewView(initialState, { onSkillToggle, onSkillRename, onDraftToggle, onLocalChange, onRiskAccept, onInspect, onSubmit }) {
   const preview = initialState.preview;
   const copy = MODE_COPY[initialState.mode];
   const rowRefs = new Map();
@@ -205,7 +205,7 @@ export function renderPreviewView(initialState, { onSkillToggle, onSkillRename, 
 
   const skillBulk = bulkToggle(skillBoxes, onSkillToggle, registerDisable, "skills");
   const draftsRef = draftsPreviewSection(preview.mcp_drafts || [], initialState.selection, onDraftToggle, registerDisable);
-  const inspectionRef = inspectionSection(onRiskAccept, onInspectRetry, registerDisable);
+  const inspectionRef = inspectionSection(preview.inspection_offer, onRiskAccept, onInspect, registerDisable);
   const localChangesRef = localChangesSection(initialState, onLocalChange, registerDisable);
 
   const nodes = [

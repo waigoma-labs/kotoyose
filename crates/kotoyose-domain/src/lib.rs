@@ -53,7 +53,8 @@ pub use presets::{ApiPreset, QuotaSource, api_presets, claude_env_allowlist};
 pub use pricing::{ModelPrice, PriceEntry, bundled_prices, family_and_version};
 pub use skill_content::{SKILL_LIMITS_KEY, SkillContent, SkillLimits};
 pub use source_inspection::{
-    INSPECTION_DEFAULT_PER_HOUR, INSPECTION_KEY, INSPECTION_MAX_PER_HOUR_RANGE, SourceInspection,
+    INSPECTION_DEFAULT_PER_HOUR, INSPECTION_INSTRUCTIONS_MAX_CHARS, INSPECTION_KEY,
+    INSPECTION_MAX_PER_HOUR_RANGE, InspectionLanguage, SourceInspection,
 };
 pub use sources_settings::{SOURCES_GITHUB_TOKEN_KEY, valid_secret_name};
 pub use strengths::ModelStrengths;

@@ -90,6 +90,18 @@ pub async fn inspect(
     Ok(Json(json!({"inspection": inspection})))
 }
 
+/// `POST /admin/sources/{id}/inspect` — 取り込み済みの版をモデルに読ませ、結果を記録に残す。
+pub async fn inspect_source(
+    _admin: RequireAdmin,
+    State(state): State<Arc<AppState>>,
+    Path(id): Path<String>,
+    parts: Parts,
+) -> Result<Json<Value>, AppError> {
+    require_admin_csrf(&parts)?;
+    let inspection = mutate::inspect_source(&state, &id).await?;
+    Ok(Json(json!({"inspection": inspection})))
+}
+
 #[derive(Serialize)]
 pub struct SourceEnvelope {
     source: SourceView,

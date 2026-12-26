@@ -1,5 +1,5 @@
 // Sources page (11a list + detail, 11b add + update flows): list rendering, update states,
-// Check all / Check now, items links/badges, MCP draft enable/discard, Forget source, focus/busy/errors,
+// Check all / Check for updates, items links/badges, MCP draft enable/discard, Forget source, focus/busy/errors,
 // add wizard (GitHub / marketplace / npm / local), preview conflicts, update mode local-edits choice.
 import assert from "node:assert/strict";
 import { join } from "node:path";
@@ -208,7 +208,7 @@ test("source_detail_shows_metadata_items_check_and_update", async () => {
 
   // An up-to-date source has nothing to update, so the button goes away.
   await mount(["src-gh"]);
-  await button("Check now").fire("click");
+  await button("Check for updates").fire("click");
   await flush();
   assert.deepEqual(checkedIds, ["src-gh"]);
   assert.match(panel().textContent, /Up to date/);
@@ -355,13 +355,13 @@ test("detail_actions_update_in_place_and_manage_focus", async () => {
   assert.ok(peekBody, "peek body exists");
   peekBody.scrollTop = 120;
 
-  // Check now updates in place without resetting scrollTop and keeps focus on Check now.
-  const checkBtn = button("Check now");
+  // Check for updates updates in place without resetting scrollTop and keeps focus on Check for updates.
+  const checkBtn = button("Check for updates");
   checkBtn.focus();
   await checkBtn.fire("click");
   await flush();
   assert.equal(peekBody.scrollTop, 120, "in-place check preserves peek scrollTop");
-  assert.equal(document.activeElement?.textContent, "Check now", "focus stays on Check now");
+  assert.equal(document.activeElement?.textContent, "Check for updates", "focus stays on Check for updates");
 
   // Enabling first draft moves focus to remaining draft input without resetting scrollTop.
   await button("Enable").fire("click");
@@ -374,7 +374,7 @@ test("detail_actions_update_in_place_and_manage_focus", async () => {
   await button("Confirm discard").fire("click");
   await flush();
   assert.equal(peekBody.scrollTop, 120, "in-place draft discard preserves peek scrollTop");
-  assert.equal(document.activeElement?.textContent, "Check now", "focus moves to Check now when no drafts remain");
+  assert.equal(document.activeElement?.textContent, "Check for updates", "focus moves to Check for updates when no drafts remain");
   destroyPeek();
 });
 
@@ -392,7 +392,7 @@ test("detail_action_errors_and_busy_disable_all_controls", async () => {
   api.forgetSource = () => new Promise((_, reject) => { rejectForget = reject; });
 
   await mount(["src-gh"]);
-  const checkBtn = button("Check now");
+  const checkBtn = button("Check for updates");
   const updateBtn = button("Update…");
   const forgetBtn = button("Forget source");
 
@@ -400,12 +400,12 @@ test("detail_action_errors_and_busy_disable_all_controls", async () => {
   const checkPromise = checkBtn.fire("click");
   assert.equal(checkBtn.disabled, true);
   assert.equal(updateBtn.disabled, true);
-  assert.equal(forgetBtn.disabled, true, "forgetBtn disabled while Check now runs");
+  assert.equal(forgetBtn.disabled, true, "forgetBtn disabled while Check for updates runs");
   rejectCheck(new Error("check failed upstream"));
   await checkPromise;
   await flush();
   assert.match(panel().textContent, /check failed upstream/);
-  assert.equal(checkBtn.textContent, "Check now");
+  assert.equal(checkBtn.textContent, "Check for updates");
   assert.equal(checkBtn.disabled, false);
   assert.equal(updateBtn.disabled, false);
   assert.equal(forgetBtn.disabled, false);

@@ -32,19 +32,32 @@ function itemHref(item) {
   return route && item?.name ? `#/${route}/${encodeSegment(item.name)}` : null;
 }
 
-/** What the check found when this version was imported. Sources from before the check existed have no result. */
-function inspectionSection(source) {
+/** What the check found, and the AI check for a source that is already imported. */
+function inspectionSection(source, { inspectionModel = null, onInspected }) {
   if (source.kind === "declared") return null;
-  const { inspection } = source;
-  return formSection({
-    title: "Safety check",
-    fields: [
-      el("div", {}, inspectionChip(inspection)),
-      ...(inspection
-        ? inspectionDetails(inspection)
-        : [el("p", { class: "hint" }, "Imported before this check existed. It runs on the next update.")]),
-    ],
-  });
+  const chip = el("div", {});
+  const details = el("div", { class: "source-inspection-details", "aria-live": "polite" });
+  const status = errorLine();
+  const show = (checking) => {
+    const options = { checking, model: inspectionModel, repeat: true, onCheck: run };
+    chip.replaceChildren(inspectionChip(source.inspection, options));
+    details.replaceChildren(
+      ...(source.inspection || checking ? [] : [el("p", { class: "hint" }, "Imported before this check existed.")]),
+      ...inspectionDetails(source.inspection, options));
+  };
+  async function run() {
+    status.textContent = "";
+    show(true);
+    try {
+      const { inspection } = await api.inspectImportedSource(source.id);
+      await onInspected?.(inspection);
+    } catch (error) {
+      status.textContent = error?.message || String(error);
+      show(false);
+    }
+  }
+  show(false);
+  return formSection({ title: "Safety check", fields: [chip, details, status] });
 }
 
 function metadataBlock(source) {
@@ -65,7 +78,7 @@ function metadataBlock(source) {
 
 function actionsBlock(source, { onChecked, onUpdate, onForgotten }) {
   const status = errorLine();
-  const checkBtn = el("button", { class: "btn", type: "button", "data-source-action": "check" }, "Check now");
+  const checkBtn = el("button", { class: "btn", type: "button", "data-source-action": "check" }, "Check for updates");
   // Declared origins cannot be re-imported, and an up-to-date source has nothing to update.
   const updateBtn = source.kind === "declared" || source.check?.state === "up_to_date"
     ? null
@@ -88,7 +101,7 @@ function actionsBlock(source, { onChecked, onUpdate, onForgotten }) {
       await onChecked?.(result?.check ?? null);
     } catch (error) {
       status.textContent = error?.message || String(error);
-      checkBtn.textContent = "Check now";
+      checkBtn.textContent = "Check for updates";
       setBusy(false);
     }
   });
@@ -225,7 +238,7 @@ export function sourceDetailBody(source, callbacks = {}) {
     noticeText ? notice(noticeText, { tone: "info" }) : null,
     metadataBlock(source),
     actionsBlock(source, callbacks),
-    inspectionSection(source),
+    inspectionSection(source, callbacks),
     itemsSection(source),
     draftsSection(source, callbacks));
 }

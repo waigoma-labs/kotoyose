@@ -466,6 +466,10 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/admin/sources/{id}/update", post(admin_sources::update))
         .route("/admin/sources/{id}/check", post(admin_sources::check))
         .route(
+            "/admin/sources/{id}/inspect",
+            post(admin_sources::inspect_source),
+        )
+        .route(
             "/admin/sources/{id}/drafts/{draft}/enable",
             post(admin_sources::enable_draft),
         )

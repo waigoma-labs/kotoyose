@@ -64,6 +64,7 @@
 .setting-more > summary { width: fit-content; cursor: pointer; font-weight: 500; }
 .setting-more-body { display: flex; flex-direction: column; gap: 14px; padding-top: 14px; }
 .setting-more-body > p { margin: 0; }
+.prompt-fixed { margin: 0; padding: 10px 12px; max-height: 220px; overflow: auto; border: 1px solid var(--hairline); border-radius: 8px; color: var(--text-2); font: 12px/18px var(--font-mono); white-space: pre-wrap; overflow-wrap: anywhere; }
 .setting-notes { display: grid; gap: 4px; margin: 0; padding-inline-start: 18px; color: var(--text-2); font-size: 13px; }
 
 /* A single model has no Remove button, so its fields take that room too. */

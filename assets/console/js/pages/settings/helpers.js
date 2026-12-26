@@ -4,6 +4,7 @@ import { api } from "../../core/api.js";
 import { pageHeader } from "../../components/page.js";
 import { settingList } from "../../components/setting-row.js";
 import { hourlyLimit, modelHelperRow } from "./model-helper.js";
+import { inspectionPrompt } from "./inspection-prompt.js";
 import { usageWindowsRow } from "./usage-windows.js";
 
 const COUNTS = "Calls on a subscription count against your plan's usage.";
@@ -46,17 +47,18 @@ export const PERMISSIONS = {
 
 export const IMPORTS = {
   title: "Check imports for danger",
-  description: "A model reads skills and plugins before you add them. Basic checks always run.",
-  sends: "The files you are about to import",
-  cost: "Up to 4 calls for a large import",
+  description: "Adds a Check with AI button to Sources. A model reads the files only when you press it.",
+  sends: "The files of the source you check",
+  cost: "1 to 4 calls each time you press the button. Nothing runs by itself.",
   explain: [
-    "Basic checks look for hidden text, encoded commands and similar signs, even without a model.",
+    "Basic checks always run, without a model: hidden text, encoded commands and similar signs. Their reasons are in English.",
     "If something looks dangerous, the import stops until you confirm that you have read the reasons.",
     "The model gets no tools and cannot run anything.",
     "Private and local sources are never sent to a connection that may train on them.",
     "The check can miss things. Import only from people you trust.",
     COUNTS,
   ],
+  extra: inspectionPrompt,
   load: () => api.sourceInspectionSettings(),
   save: (body) => api.saveSourceInspectionSettings(body),
 };
