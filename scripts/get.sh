@@ -146,7 +146,8 @@ write_host_env() {
 # Settings of the Kotoyose host. After a change: systemctl --user restart kotoyose.service
 PORT=$2
 
-# Password of the Console (user name: admin).
+# User name and password of the Console.
+KOTOYOSE_BASIC_USER=admin
 KOTOYOSE_TOKEN=$3
 # Listen on every network interface instead of this machine only.
 # HOST=0.0.0.0
