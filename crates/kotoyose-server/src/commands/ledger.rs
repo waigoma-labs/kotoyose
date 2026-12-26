@@ -4,7 +4,7 @@
 //! - 終わりは `Entry::finish` から `announce` を 1 度呼ぶだけ。親の会話へ `notify` し、表へ書いてから、
 //!   起こせるものは `try_wake` する (連続の上限は委譲の起床と共有)。
 //! - 再起動 (`recover`): 実行中のまま残った行を `lost` にし、残ったプロセスを止め、親へ渡っていない終わりを
-//!   (起こさずに) 通知の待ち行列へ戻す。
+//!   通知の待ち行列へ戻す。起こすのは、受け口が開いたあとの `delegation::recover`。
 use super::{Entry, Progress, Snapshot, Status, TAIL_MAX, shown};
 use crate::{
     ADMIN_OWNER,
@@ -309,7 +309,7 @@ pub async fn recover(state: &Arc<AppState>) {
 
 /// 実行中のまま残った行のうち、持ち主の Host がもういないものを `lost` にして、残りのプロセスを止める。
 /// 生きている別の Host (同じ DB と出力の親を使う) の行には触らない。そのうえで、親へ渡っていない終わりを
-/// 通知の待ち行列へ戻す (起こさない。次の送信で渡る)。
+/// 通知の待ち行列へ戻す (ここでは起こさない。起こすのは `delegation::recover`)。
 pub(super) async fn recover_with(state: &Arc<AppState>, commands: &super::Commands) {
     let now = Utc::now();
     match dead_hosts(state, commands).await {

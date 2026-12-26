@@ -338,6 +338,31 @@ async fn console_crud_settings_machine_and_tools_contracts() {
         json!(saved.settings["provider_order"]),
         order["provider_order"]
     );
+    let (status, setup) = request(&app, "GET", "/admin/setup", json!({}), false).await;
+    assert_eq!(status, StatusCode::OK);
+    for provider in ["claude", "codex", "cursor", "grok", "antigravity"] {
+        assert!(
+            setup["tools"][provider]["installed"].is_boolean(),
+            "{provider}"
+        );
+        #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+        assert!(
+            setup["tools"][provider]["install"]
+                .as_str()
+                .is_some_and(|command| command.starts_with("curl -fsSL 'https://")),
+            "{provider}"
+        );
+    }
+    let root = tower::ServiceExt::oneshot(
+        app.clone(),
+        axum::http::Request::get("/")
+            .body(axum::body::Body::empty())
+            .unwrap(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(root.status(), StatusCode::TEMPORARY_REDIRECT);
+    assert_eq!(root.headers()["location"], "/admin/ui");
     let (status, machine) = request(&app, "GET", "/admin/machine", json!({}), false).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(machine["platform"], std::env::consts::OS);

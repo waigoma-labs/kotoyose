@@ -1,5 +1,7 @@
 // Thin wrapper over the existing admin API. Sends same-origin session cookies and CSRF header.
 
+import { rememberListPath, takeEarly } from "./early.js";
+import { createPollReader } from "./poll-reader.js";
 import { keepsUnsaved } from "./unsaved.js";
 
 // Requests that change something and have no answer yet: closing the window now would lose what becomes of them.
@@ -7,7 +9,8 @@ let writing = 0;
 keepsUnsaved(() => writing > 0);
 
 // Event views may render without a page context, so keep the most recently loaded catalog.
-export let latestComponentCatalog = null;
+let latestComponentCatalog = null;
+export const loadedComponentCatalog = () => latestComponentCatalog;
 
 export class ApiError extends Error {
   constructor(status, message, data = null) {
@@ -72,7 +75,7 @@ async function sendFetch(method, path, { accept = "application/json", headers = 
   }
   let response;
   try {
-    response = await fetch(path, init);
+    response = await ((method === "GET" && takeEarly(path)) || fetch(path, init));
   } catch (cause) {
     if (cause && cause.name === "AbortError") throw cause;
     throw new ApiError(0, "Could not reach the server.");
@@ -138,6 +141,16 @@ async function checkAnswer(url) {
   abort.abort();
 }
 
+// The chat asks for these three together every few seconds; asked for in one go they are one request.
+const poll = createPollReader({
+  one: {
+    summary: () => request("GET", "/admin/chat/agents"),
+    agents: (key) => request("GET", `/admin/chat/conversation-agents/${enc(key)}`),
+    queue: (key) => request("GET", `/admin/chat/queue/${enc(key)}`),
+  },
+  all: (key) => request("GET", `/admin/chat/poll/${enc(key)}`),
+});
+
 export const api = {
   session: () => request("GET", "/admin/session"),
   logout: () => request("POST", "/admin/logout"),
@@ -145,6 +158,7 @@ export const api = {
   config: () => request("GET", "/admin/config"),
   tools: () => request("GET", "/admin/tools"),
   machine: () => request("GET", "/admin/machine"),
+  setup: () => request("GET", "/admin/setup"),
   hostUpdate: (options) => request("GET", "/admin/host-update", undefined, options),
   hostUpdateCheck: () => request("POST", "/admin/host-update/check"),
   hostUpdateDownload: () => request("POST", "/admin/host-update/download"),
@@ -173,15 +187,27 @@ export const api = {
   saveAutoWakeSettings: (body) => request("PUT", "/admin/settings/auto-wake", body),
   resumeSettings: () => request("GET", "/admin/settings/resume-after-restart"),
   saveResumeSettings: (body) => request("PUT", "/admin/settings/resume-after-restart", body),
+  storageSettings: () => request("GET", "/admin/settings/storage"),
+  /** `{ kind: "sqlite"|"postgres"|null, url, copy }`; null cancels the planned switch. */
+  planStorage: (body) => request("PUT", "/admin/settings/storage", body),
+  backUpStorage: () => request("POST", "/admin/settings/storage/backup"),
   childAutoSettings: () => request("GET", "/admin/settings/child-auto-connections"),
   saveChildAutoSettings: (body) => request("PUT", "/admin/settings/child-auto-connections", body),
+  usageWindows: () => request("GET", "/admin/settings/usage-windows"),
+  saveUsageWindows: (connections) => request("PUT", "/admin/settings/usage-windows", { connections }),
+  startUsageWindow: (name) => request("POST", `/admin/settings/usage-windows/${enc(name)}/start`, {}),
+  sourceInspectionSettings: () => request("GET", "/admin/settings/source-inspection"),
+  saveSourceInspectionSettings: (body) => request("PUT", "/admin/settings/source-inspection", body),
   titleGenerationSettings: () => request("GET", "/admin/settings/title-generation"),
   saveTitleGenerationSettings: (body) => request("PUT", "/admin/settings/title-generation", body),
   approvalJudgeSettings: () => request("GET", "/admin/settings/approval-judge"),
   saveApprovalJudgeSettings: (body) => request("PUT", "/admin/settings/approval-judge", body),
   saveProviderOrder: (providerOrder) => request("PUT", "/admin/settings/provider-order", { provider_order: providerOrder }),
-  connections: ({ cached = false } = {}) =>
-    request("GET", cached ? "/admin/connections?cached=1" : "/admin/connections"),
+  /** `quotaOf` names a connection whose quota is read even when it is kept off the Dashboard (the Chat's meter). */
+  connections: ({ cached = false, quotaOf = null } = {}) => {
+    const query = [cached && "cached=1", quotaOf && `quota_of=${enc(quotaOf)}`].filter(Boolean).join("&");
+    return request("GET", `/admin/connections${query ? `?${query}` : ""}`);
+  },
   putConnection: (name, body) => request("PUT", `/admin/connections/${enc(name)}`, body),
   deleteConnection: (name) => request("DELETE", `/admin/connections/${enc(name)}`),
   aliases: () => request("GET", "/admin/aliases"),
@@ -305,7 +331,9 @@ export const api = {
       if (autoOwners?.length) params.set("auto_owners", autoOwners.join(","));
       if (autoAliases?.length) params.set("auto_aliases", autoAliases.join(","));
     }
-    return request("GET", `/admin/sessions?${params.toString()}`);
+    const path = `/admin/sessions?${params.toString()}`;
+    if (!Number(offset) && !params.has("q")) rememberListPath(path);
+    return request("GET", path);
   },
   sessionFacets: ({ includeSubagents = false } = {}) =>
     request("GET", `/admin/session-facets${includeSubagents ? "?include_subagents=true" : ""}`),
@@ -334,8 +362,8 @@ export const api = {
   bumpProviderDeclarationVersion: (id, payload) => request("POST", `/admin/provider-declarations/${enc(id)}/bump-version`, payload),
   deleteProviderDeclaration: (id) => request("DELETE", `/admin/provider-declarations/${enc(id)}`),
   decideChatApproval: (requestId, decision, answers) => request("POST", `/admin/chat/approvals/${enc(requestId)}`, answers ? { decision, answers } : { decision }),
-  conversationAgents: (key) => request("GET", `/admin/chat/conversation-agents/${enc(key)}`),
-  agentsSummary: () => request("GET", "/admin/chat/agents"),
+  conversationAgents: (key) => poll.read("agents", key),
+  agentsSummary: () => poll.read("summary"),
   cancelAgent: (taskId) => request("POST", `/admin/chat/agents/${enc(taskId)}/cancel`),
   // 会話のバックグラウンドのコマンド (agent が start_command で始めたもの)。一覧と取消だけ。
   chatCommands: (key) => request("GET", `/admin/chat/commands/${enc(key)}`),
@@ -362,7 +390,7 @@ export const api = {
   },
   chatTurns: () => request("GET", "/admin/chat/turns"),
   // 実行中に積んだ追加メッセージ (Host に保存)。POST は会話が空いていれば 409 `idle` (積まない)。
-  chatQueue: (key) => request("GET", `/admin/chat/queue/${enc(key)}`),
+  chatQueue: (key) => poll.read("queue", key),
   enqueueChatMessage: (key, content, settings, files) =>
     request("POST", `/admin/chat/queue/${enc(key)}`, { content, settings, ...(files?.length ? { files } : {}) }),
   editQueuedMessage: (key, id, text) => request("PATCH", `/admin/chat/queue/${enc(key)}/${Number(id)}`, { text }),
@@ -399,6 +427,7 @@ export const api = {
   sourceCatalog: (location) => request("POST", "/admin/sources/catalog", { location }),
   previewSource: (origin, sourceId = null) =>
     request("POST", "/admin/sources/preview", sourceId ? { origin, source_id: sourceId } : { origin }),
+  inspectSource: (origin, resolved) => request("POST", "/admin/sources/inspect", { origin, resolved }),
   installSource: (body) => request("POST", "/admin/sources", body),
   updateSource: (id, body) => request("POST", `/admin/sources/${enc(id)}/update`, body),
   checkSource: (id) => request("POST", `/admin/sources/${enc(id)}/check`, {}),

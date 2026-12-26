@@ -4,13 +4,17 @@
 //! ソースファイル起点の `../../../` ではリポジトリの外に出るため、
 //! `../../assets/console` を埋め込む。
 
+mod bundle;
+
 use std::sync::{Arc, LazyLock};
 
 use axum::Json;
 use axum::body::Body;
 use axum::extract::{Path, Query, Request, State};
-use axum::http::header::{CACHE_CONTROL, CONTENT_TYPE, LOCATION, SET_COOKIE};
-use axum::http::{HeaderValue, StatusCode};
+use axum::http::header::{
+    ACCEPT_ENCODING, CACHE_CONTROL, CONTENT_ENCODING, CONTENT_TYPE, LOCATION, SET_COOKIE, VARY,
+};
+use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use http_body_util::BodyExt;
 use rust_embed::Embed;
@@ -48,6 +52,94 @@ static CONSOLE_VERSION: LazyLock<String> = LazyLock::new(|| {
 /// コンソール全ファイルから決まる URL 用ハッシュ。プロセス中は変わらない。
 pub fn console_version() -> &'static str {
     CONSOLE_VERSION.as_str()
+}
+
+/// まとめて圧縮した 1 ファイル。
+struct Packed {
+    kind: &'static str,
+    plain: Vec<u8>,
+    brotli: Vec<u8>,
+    gzip: Vec<u8>,
+}
+
+impl Packed {
+    fn new(kind: &'static str, text: String) -> Self {
+        use std::io::Write as _;
+        let plain = text.into_bytes();
+        let mut brotli = Vec::new();
+        let params = brotli::enc::BrotliEncoderParams {
+            quality: 9,
+            ..Default::default()
+        };
+        brotli::BrotliCompress(&mut plain.as_slice(), &mut brotli, &params)
+            .expect("compressing in memory");
+        let mut gzip = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::best());
+        gzip.write_all(&plain).expect("compressing in memory");
+        let gzip = gzip.finish().expect("compressing in memory");
+        Self {
+            kind,
+            plain,
+            brotli,
+            gzip,
+        }
+    }
+
+    fn response(&self, headers: &HeaderMap) -> Response {
+        let accepted = |coding: &str| {
+            headers
+                .get(ACCEPT_ENCODING)
+                .and_then(|value| value.to_str().ok())
+                .is_some_and(|value| {
+                    value.split(',').any(|part| {
+                        let (name, weight) = part.split_once(';').unwrap_or((part, ""));
+                        let refused = weight
+                            .trim()
+                            .strip_prefix("q=")
+                            .is_some_and(|q| q.trim().parse::<f32>().is_ok_and(|q| q == 0.0));
+                        name.trim().eq_ignore_ascii_case(coding) && !refused
+                    })
+                })
+        };
+        let (bytes, coding) = if accepted("br") {
+            (&self.brotli, Some("br"))
+        } else if accepted("gzip") {
+            (&self.gzip, Some("gzip"))
+        } else {
+            (&self.plain, None)
+        };
+        let mut response = asset_response(bytes, self.kind);
+        insert_header(&mut response, VARY, "accept-encoding");
+        if let Some(coding) = coding {
+            insert_header(&mut response, CONTENT_ENCODING, coding);
+        }
+        response
+    }
+}
+
+const APP_BUNDLE: &str = "js/bundle/app.js";
+const PAGES_BUNDLE: &str = "js/bundle/pages.js";
+const CSS_BUNDLE: &str = "bundle.css";
+
+/// 画面が読む、まとめたファイル。まとめられなければ `None` (元のファイルを配る)。
+static BUNDLES: LazyLock<Option<[(&str, Packed); 3]>> = LazyLock::new(|| {
+    let read = |path: &str| {
+        ConsoleAssets::get(path).map(|file| String::from_utf8_lossy(&file.data).into_owned())
+    };
+    let scripts = bundle::bundle("js/main.js", read)
+        .inspect_err(|error| tracing::error!(%error, "bundling the Console failed"))
+        .ok()?;
+    let css = bundle::compact_css(&bundled_console_css()?);
+    const JS: &str = "application/javascript";
+    Some([
+        (APP_BUNDLE, Packed::new(JS, scripts.app)),
+        (PAGES_BUNDLE, Packed::new(JS, scripts.pages)),
+        (CSS_BUNDLE, Packed::new("text/css", css)),
+    ])
+});
+
+/// 最初に開く人を待たせないよう、起動時に裏でまとめておく。
+pub fn warm_console() {
+    tokio::task::spawn_blocking(|| LazyLock::force(&BUNDLES).is_some());
 }
 
 fn asset_base() -> String {
@@ -283,7 +375,19 @@ pub async fn admin_ui(State(state): State<Arc<AppState>>, request: Request) -> R
     let Some(file) = ConsoleAssets::get("index.html") else {
         return json_error(StatusCode::INTERNAL_SERVER_ERROR, "console index missing");
     };
-    let html = String::from_utf8_lossy(&file.data).replace("__ASSET_BASE__", &asset_base());
+    let mut html = String::from_utf8_lossy(&file.data).into_owned();
+    if BUNDLES.is_some() {
+        html = html
+            .replace(
+                "__ASSET_BASE__/js/main.js",
+                &format!("__ASSET_BASE__/{APP_BUNDLE}"),
+            )
+            .replace(
+                "__ASSET_BASE__/console.css",
+                &format!("__ASSET_BASE__/{CSS_BUNDLE}"),
+            );
+    }
+    let html = html.replace("__ASSET_BASE__", &asset_base());
     let mut response = Response::new(Body::from(html));
     *response.status_mut() = StatusCode::OK;
     insert_header(&mut response, CONTENT_TYPE, "text/html; charset=utf-8");
@@ -294,12 +398,17 @@ pub async fn admin_ui(State(state): State<Arc<AppState>>, request: Request) -> R
 pub async fn console_asset(
     _principal: RequireAdmin,
     Path((version, path)): Path<(String, String)>,
+    headers: HeaderMap,
 ) -> Response {
     if version != console_version() {
         return json_error(StatusCode::NOT_FOUND, "asset version not found");
     }
     if !asset_path_allowed(&path) {
         return json_error(StatusCode::NOT_FOUND, "asset not found");
+    }
+    let bundled = BUNDLES.iter().flatten().find(|(name, _)| *name == path);
+    if let Some((_, packed)) = bundled {
+        return packed.response(&headers);
     }
     let Some(file) = ConsoleAssets::get(&path) else {
         return json_error(StatusCode::NOT_FOUND, "asset not found");
@@ -538,7 +647,18 @@ fn percent_decode(value: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{ConsoleAssets, bundled_console_css, content_type, css_import_target};
+    use super::{ConsoleAssets, bundle, bundled_console_css, content_type, css_import_target};
+
+    /// まとめられない書き方が入ると、画面は動くが元の遅い配り方に戻ってしまう。
+    #[test]
+    fn the_console_modules_can_be_bundled() {
+        let read = |path: &str| {
+            ConsoleAssets::get(path).map(|file| String::from_utf8_lossy(&file.data).into_owned())
+        };
+        if let Err(error) = bundle::bundle("js/main.js", read) {
+            panic!("{error}");
+        }
+    }
 
     #[test]
     fn test_files_are_not_embedded() {

@@ -14,8 +14,10 @@ import {
   canSubmit,
   layoutLabel,
   modifiedSkillNames,
+  riskGate,
   skillConflictReasons,
 } from "./add-flow-state.js";
+import { inspectionChip, inspectionDetails } from "./inspection.js";
 
 const DRAFTS_COPY = "Added as drafts. Nothing runs until you enable one.";
 
@@ -88,6 +90,38 @@ function draftsPreviewSection(drafts, selection, onDraftToggle, registerDisable)
   return { section, sync: bulk.sync };
 }
 
+const ACCEPT_LABELS = {
+  danger: "I have read the reasons above and want to import it anyway",
+  checking: "Import without waiting for the check",
+};
+
+/** The check result, and the box that must be ticked before a dangerous (or not yet checked) source is imported. */
+function inspectionSection(onAccept, onRetry, registerDisable) {
+  const chipSlot = el("div", {});
+  const details = el("div", { class: "source-inspection-details", "aria-live": "polite" });
+  const box = checkbox(false, {});
+  const label = el("span", {});
+  const acceptRow = checkRow(box, label);
+  box.addEventListener("change", () => onAccept(box.checked));
+  registerDisable(box);
+  let shown = null;
+  return {
+    section: formSection({ title: "Safety check", fields: [chipSlot, details, acceptRow] }),
+    sync(state) {
+      const gate = riskGate(state);
+      acceptRow.hidden = !gate;
+      if (gate) label.textContent = ACCEPT_LABELS[gate];
+      box.checked = state.riskAccepted;
+      // Rebuilt only when the result changes: this runs on every edit of the selection.
+      if (shown && shown.inspection === state.inspection && shown.inspecting === state.inspecting) return;
+      shown = { inspection: state.inspection, inspecting: state.inspecting };
+      const options = { checking: state.inspecting, onRetry };
+      chipSlot.replaceChildren(inspectionChip(state.inspection, options));
+      details.replaceChildren(...inspectionDetails(state.inspection, options));
+    },
+  };
+}
+
 function localChangesSection(state, onLocalChange, registerDisable) {
   if (state.mode !== FLOW_MODES.UPDATE || modifiedSkillNames(state.preview).length === 0) return null;
   const description = el("span", {});
@@ -115,7 +149,7 @@ function localChangesSection(state, onLocalChange, registerDisable) {
 /**
  * プレビュー結果 DOM と、入力変更時にフォーカスを保ったまま差分同期する `sync(state)` を返す。
  */
-export function renderPreviewView(initialState, { onSkillToggle, onSkillRename, onDraftToggle, onLocalChange, onSubmit }) {
+export function renderPreviewView(initialState, { onSkillToggle, onSkillRename, onDraftToggle, onLocalChange, onRiskAccept, onInspectRetry, onSubmit }) {
   const preview = initialState.preview;
   const copy = MODE_COPY[initialState.mode];
   const rowRefs = new Map();
@@ -171,6 +205,7 @@ export function renderPreviewView(initialState, { onSkillToggle, onSkillRename, 
 
   const skillBulk = bulkToggle(skillBoxes, onSkillToggle, registerDisable, "skills");
   const draftsRef = draftsPreviewSection(preview.mcp_drafts || [], initialState.selection, onDraftToggle, registerDisable);
+  const inspectionRef = inspectionSection(onRiskAccept, onInspectRetry, registerDisable);
   const localChangesRef = localChangesSection(initialState, onLocalChange, registerDisable);
 
   const nodes = [
@@ -190,6 +225,7 @@ export function renderPreviewView(initialState, { onSkillToggle, onSkillRename, 
     noteListSection("Not imported", preview.ignored),
     noteListSection("Skipped", preview.skipped),
     localChangesRef?.section || null,
+    inspectionRef.section,
     el("div", { class: "source-flow-actions" }, submitErrorEl, submitBtn),
   ].filter(Boolean);
 
@@ -198,6 +234,7 @@ export function renderPreviewView(initialState, { onSkillToggle, onSkillRename, 
     for (const control of busyControls) control.disabled = state.submitting;
     skillBulk.sync(state.submitting);
     draftsRef?.sync(state.submitting);
+    inspectionRef.sync(state);
     for (const skill of state.selection.skills) {
       const ref = rowRefs.get(skill.source_path);
       if (!ref) continue;

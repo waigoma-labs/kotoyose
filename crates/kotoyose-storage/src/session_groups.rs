@@ -1,7 +1,7 @@
-use super::session_metrics::{LIGHT_COLUMNS, light_from_row};
+use super::session_metrics::{LIGHT_COLUMNS, LightRow};
 use super::{HandoffRecord, InteractionRecord, SessionDetail, SessionRepository, SessionSummary};
-use crate::error::{Result, StorageError};
-use chrono::Utc;
+use crate::error::Result;
+use crate::sql::{Target, scalar, sql};
 use sqlx::types::Json;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -117,27 +117,24 @@ const LOCK_ROWS: &str = "SELECT i.* FROM kotoyose.interactions i WHERE conversat
 
 /// 会話詳細の選択と合計に要る列だけを読む。選択 (`select_rows`) は全列の行と同じ関数を通す。
 pub(super) async fn read_light_rows(
-    executor: impl sqlx::PgExecutor<'_>,
+    target: impl Into<Target<'_>>,
     key: &str,
 ) -> Result<Vec<InteractionRecord>> {
-    let query = format!(
+    let rows: Vec<LightRow> = sql(format!(
         "SELECT {LIGHT_COLUMNS} FROM kotoyose.interactions WHERE conversation_key=$1 AND deleted_at IS NULL"
-    );
-    sqlx::query(&query)
-        .bind(key)
-        .fetch_all(executor)
-        .await?
-        .iter()
-        .map(|row| light_from_row(row).map_err(Into::into))
-        .collect()
+    ))
+    .bind(key)
+    .all(target)
+    .await?;
+    Ok(rows.into_iter().map(|row| row.0).collect())
 }
 
 pub(super) async fn read_rows(
-    executor: impl sqlx::PgExecutor<'_>,
+    target: impl Into<Target<'_>>,
     query: &str,
     key: &str,
 ) -> Result<Vec<InteractionRecord>> {
-    Ok(sqlx::query_as(query).bind(key).fetch_all(executor).await?)
+    sql(query).bind(key).all(target).await
 }
 
 impl SessionRepository {
@@ -153,30 +150,16 @@ impl SessionRepository {
         if owners.is_empty() {
             return Ok(Vec::new());
         }
-        let mut rows: Vec<InteractionRecord> = if let Some(pool) = self.pool.postgres() {
+        let mut rows: Vec<InteractionRecord> = {
             let names: Vec<_> = owners.iter().flatten().copied().collect();
-            sqlx::query_as(
-                "SELECT i.* FROM kotoyose.interactions i
+            sql("SELECT i.* FROM kotoyose.interactions i
                  WHERE conversation_key=$1 AND deleted_at IS NULL
-                   AND (api_key_name=ANY($2) OR ($3 AND api_key_name IS NULL))",
-            )
+                   AND (api_key_name=ANY($2) OR ($3 AND api_key_name IS NULL))")
             .bind(key)
             .bind(names)
             .bind(owners.contains(&None))
-            .fetch_all(pool)
+            .all(self.pool.db())
             .await?
-        } else {
-            let memory = self.memory.lock().map_err(|_| StorageError::Lock)?;
-            memory
-                .interactions
-                .iter()
-                .filter(|row| {
-                    row.conversation_key.as_deref() == Some(key)
-                        && row.deleted_at.is_none()
-                        && owners.contains(&row.api_key_name.as_deref())
-                })
-                .cloned()
-                .collect()
         };
         if runtime.is_some() || provider.is_some() {
             let mut by_owner: BTreeMap<_, Vec<_>> = BTreeMap::new();
@@ -213,7 +196,9 @@ impl SessionRepository {
         if rows.is_empty() {
             return Ok(None);
         }
-        let summary = self.selection_summary(&rows, &selection).await?;
+        let summary = self
+            .selection_summary(&rows, &selection, self.pool.db())
+            .await?;
         Ok(Some(SessionDetail {
             summary,
             interactions: rows,
@@ -226,15 +211,11 @@ impl SessionRepository {
         key: &str,
         selection: &SessionSelection<'_>,
     ) -> Result<Vec<InteractionRecord>> {
-        Ok(if let Some(pool) = self.pool.postgres() {
-            select_rows(read_rows(pool, READ_ROWS, key).await?, key, selection)
-        } else {
-            let memory = self.memory.lock().map_err(|_| StorageError::Lock)?;
-            select_rows(&memory.interactions, key, selection)
-                .into_iter()
-                .cloned()
-                .collect()
-        })
+        Ok(select_rows(
+            read_rows(self.pool.db(), READ_ROWS, key).await?,
+            key,
+            selection,
+        ))
     }
 
     /// `rows` は空でないこと。指定された provider・runtime を要約へ反映する。
@@ -242,8 +223,9 @@ impl SessionRepository {
         &self,
         rows: &[InteractionRecord],
         selection: &SessionSelection<'_>,
+        target: impl Into<Target<'_>>,
     ) -> Result<SessionSummary> {
-        let mut summary = self.summarize(rows).await?;
+        let mut summary = self.summarize(rows, target).await?;
         if let Some(provider) = selection.provider {
             summary.provider = Some(provider.into());
         }
@@ -270,92 +252,52 @@ impl SessionRepository {
         key: &str,
         selection: SessionSelection<'_>,
     ) -> Result<(u64, Vec<HandoffRecord>)> {
-        if let Some(pool) = self.pool.postgres() {
-            let mut tx = pool.begin().await?;
-            // キューの追加・取り出しと同じ錠を取る。会話が空になる削除の後に、キューの行を残さないため。
-            super::session_queue::lock_queue(&mut tx, key).await?;
-            let rows = read_rows(&mut *tx, LOCK_ROWS, key).await?;
-            let ids: Vec<_> = select_rows(rows, key, &selection)
-                .into_iter()
-                .map(|row| row.id)
-                .collect();
-            let deleted =
-                sqlx::query("UPDATE kotoyose.interactions SET deleted_at=now() WHERE id=ANY($1)")
-                    .bind(&ids)
-                    .execute(&mut *tx)
-                    .await?
-                    .rows_affected();
-            let handoffs: Vec<Json<HandoffRecord>> = if deleted > 0 {
-                sqlx::query_scalar(
-                    "DELETE FROM kotoyose.handoffs h WHERE h.conversation_key=$1
-                    AND NOT EXISTS (SELECT 1 FROM kotoyose.interactions i
-                        WHERE i.conversation_key=h.conversation_key AND i.api_key_name=h.owner
-                          AND i.deleted_at IS NULL) RETURNING h.record",
-                )
-                .bind(key)
-                .fetch_all(&mut *tx)
-                .await?
-            } else {
-                Vec::new()
-            };
-            if deleted > 0 {
-                // 未削除の interaction が 1 件も無くなったら、会話は無い。積んだ分とメモも一緒に消す。
-                for table in [
-                    "session_queued_messages",
-                    "session_queue_state",
-                    "session_memo_items",
-                ] {
-                    sqlx::query(&format!(
-                        "DELETE FROM kotoyose.{table} WHERE conversation_key=$1
-                         AND NOT EXISTS (SELECT 1 FROM kotoyose.interactions
-                                         WHERE conversation_key=$1 AND deleted_at IS NULL)"
-                    ))
-                    .bind(key)
-                    .execute(&mut *tx)
-                    .await?;
-                }
-            }
-            tx.commit().await?;
-            return Ok((
-                deleted,
-                handoffs.into_iter().map(|record| record.0).collect(),
-            ));
-        }
-        let mut memory = self.memory.lock().map_err(|_| StorageError::Lock)?;
-        let ids: BTreeSet<_> = select_rows(&memory.interactions, key, &selection)
+        let mut tx = self.pool.begin().await?;
+        // キューの追加・取り出しと同じ錠を取る。会話が空になる削除の後に、キューの行を残さないため。
+        super::session_queue::lock_queue(&mut tx, key).await?;
+        let rows = read_rows(&mut tx, LOCK_ROWS, key).await?;
+        let ids: Vec<_> = select_rows(rows, key, &selection)
             .into_iter()
             .map(|row| row.id)
             .collect();
-        let now = Utc::now();
-        for row in memory
-            .interactions
-            .iter_mut()
-            .filter(|row| ids.contains(&row.id))
-        {
-            row.deleted_at = Some(now);
-        }
-        let mut handoffs = Vec::new();
-        if !ids.is_empty() {
-            if !memory.has_live_interaction(key) {
-                memory.queue.remove(key);
-                memory.memo.remove(key);
+        let deleted = sql("UPDATE kotoyose.interactions SET deleted_at=now() WHERE id=ANY($1)")
+            .bind(&ids)
+            .execute(&mut tx)
+            .await?;
+        let handoffs: Vec<Json<HandoffRecord>> = if deleted > 0 {
+            scalar(
+                "DELETE FROM kotoyose.handoffs AS h WHERE h.conversation_key=$1
+                    AND NOT EXISTS (SELECT 1 FROM kotoyose.interactions i
+                        WHERE i.conversation_key=h.conversation_key AND i.api_key_name=h.owner
+                          AND i.deleted_at IS NULL) RETURNING record",
+            )
+            .bind(key)
+            .all(&mut tx)
+            .await?
+        } else {
+            Vec::new()
+        };
+        if deleted > 0 {
+            // 未削除の interaction が 1 件も無くなったら、会話は無い。積んだ分とメモも一緒に消す。
+            for table in [
+                "session_queued_messages",
+                "session_queue_state",
+                "session_memo_items",
+            ] {
+                sql(format!(
+                    "DELETE FROM kotoyose.{table} WHERE conversation_key=$1
+                         AND NOT EXISTS (SELECT 1 FROM kotoyose.interactions
+                                         WHERE conversation_key=$1 AND deleted_at IS NULL)"
+                ))
+                .bind(key)
+                .execute(&mut tx)
+                .await?;
             }
-            let owners: BTreeSet<_> = memory
-                .interactions
-                .iter()
-                .filter(|row| {
-                    row.conversation_key.as_deref() == Some(key) && row.deleted_at.is_none()
-                })
-                .filter_map(|row| row.api_key_name.clone())
-                .collect();
-            memory.handoffs.retain(|(conversation, owner), record| {
-                if conversation == key && !owners.contains(owner) {
-                    handoffs.push(record.clone());
-                    return false;
-                }
-                true
-            });
         }
-        Ok((ids.len() as u64, handoffs))
+        tx.commit().await?;
+        Ok((
+            deleted,
+            handoffs.into_iter().map(|record| record.0).collect(),
+        ))
     }
 }

@@ -14,9 +14,16 @@ import { emptyState, errorLine, errorState, loadingState } from "../../component
 import { dataTable, rowMeta } from "../../components/list.js";
 import { count, timeLabel } from "../../core/format.js";
 import { connectionAuthBadge, connectionAttention, connectionHash, connectionProviderId } from "../../components/provider-connections.js";
+import { guideSkipped, isFresh, nextStepsWanted, setNextSteps } from "../start/model.js";
 import { quotaSignature, renderCompactQuota, renderQuotaRows } from "../../components/provider-quota.js";
 
 const ACTIVITY_LIMIT = 10;
+/** Shown until something can answer a chat; the guide itself opens only on the first visit. */
+const SETUP_ITEM = {
+  tone: "warning", title: "Nothing is set up yet", detail: ["Choose an AI tool and a folder to start your first chat."],
+  action: { label: "Get started", href: "#/start" },
+};
+
 const UPDATE_OFFERS = new Map([
   ["available", { title: "Update available", detail: "Download and install it from Updates." }],
   ["ready", { title: "Update ready", detail: "Downloaded and verified. Install it from Updates." }],
@@ -119,6 +126,27 @@ function quotaCard() {
   return { card: section, body };
 }
 
+const NEXT_STEPS = [
+  { title: "Name chats automatically", detail: ["A small model gives each new chat a title. Other small jobs are there too."], action: { label: "Open Automation", href: "#/settings/automation" } },
+  { title: "Bring your skills and plugins", detail: ["Import them from Git or from a folder on this machine."], action: { label: "Open Sources", href: "#/sources" } },
+  { title: "Use another computer too", detail: ["Install Kotoyose Child there, and chats can work on that machine."], action: { label: "Open Children", href: "#/children" } },
+  { title: "Back up your conversations", detail: ["See where they are kept, and download a copy."], action: { label: "Open General", href: "#/settings/general" } },
+];
+
+/** Shown after the first-run guide, until dismissed; `null` for everyone else. */
+function nextStepsCard(config) {
+  if (isFresh(config) || !nextStepsWanted()) return null;
+  const hasFolder = Object.values(config.places ?? {}).some((place) => place?.cwd);
+  const items = hasFolder ? NEXT_STEPS : [
+    { title: "Choose a folder to work in", detail: ["Chats start there. It is one step of Get started."], action: { label: "Get started", href: "#/start" } }, ...NEXT_STEPS];
+  const node = card({
+    title: "What's next", flush: true, ariaLabel: "What's next",
+    actions: el("button", { class: "btn btn-sm", type: "button", onclick: () => { setNextSteps("dismissed"); node.remove(); } }, "Dismiss"),
+    body: el("div", { class: "attention" }, items.map((item) => attentionRow({ ...item, tone: "" }))),
+  });
+  return node;
+}
+
 /** Providers の「Show quota on Dashboard」を外した connection は Dashboard の残量にも出さない。 */
 export function quotaConnections(connections) {
   const subs = (connections || []).filter((conn) => conn && conn.kind === "subscription");
@@ -197,6 +225,11 @@ function activityTable(items) {
 }
 
 export async function renderDashboard(main, { config, counts }) {
+  if (isFresh(config) && !guideSkipped()) {
+    location.replace("#/start");
+    return undefined;
+  }
+  const aliases = Object.keys(config.aliases || {}).length;
   const stamp = new Date().toLocaleString("en-US", { hour12: false });
   const attention = attentionCard();
   const quota = quotaCard();
@@ -204,10 +237,11 @@ export async function renderDashboard(main, { config, counts }) {
   main.append(
     pageHeader({
       title: "Dashboard",
-      subtitle: `${Object.keys(config.aliases || {}).length} aliases`,
+      subtitle: aliases ? `${aliases} ${aliases === 1 ? "alias" : "aliases"}` : null,
       actions: el("span", { class: "mono small muted" }, stamp),
     }),
     attention.card,
+    ...[nextStepsCard(config)].filter(Boolean),
     quota.card,
     activity.card,
   );
@@ -242,6 +276,7 @@ export async function renderDashboard(main, { config, counts }) {
       }
     }
     if (updateItem) items.push(updateItem);
+    if (isFresh(config)) items.unshift(SETUP_ITEM);
     if (hasPools || updateItem) {
       counts.attention = items.length;
       setNavCount("dashboard", items.length);

@@ -143,6 +143,19 @@ fn valid_repo(repo: &str) -> bool {
         .is_some_and(|(owner, name)| part(owner) && part(name))
 }
 
+/// Host と同じ版の Child を入れる 1 行の、スクリプトの場所と版。
+/// スクリプトは既定のリポジトリから取るので、別の取得元を指定した Host では出さない。
+pub(crate) fn installer() -> Option<serde_json::Value> {
+    let (_, repo) = settings(None, std::env::var("KOTOYOSE_RELEASE_REPO").ok().as_deref());
+    let version = env!("CARGO_PKG_VERSION");
+    (repo == DEFAULT_REPO).then(|| {
+        serde_json::json!({
+            "url": format!("https://raw.githubusercontent.com/{repo}/v{version}/scripts/get.sh"),
+            "version": version,
+        })
+    })
+}
+
 impl ChildUpdateFetch {
     pub(crate) fn from_env() -> Self {
         let (auto, repo) = settings(

@@ -218,7 +218,7 @@ export function launcherSummary(summaryEntry) {
   if (badge.agents > 0) parts.push({ text: `${badge.agents} ${badge.agents === 1 ? "agent" : "agents"} running`, tone: "" });
   if (badge.commands > 0) parts.push({ text: `${badge.commands} ${badge.commands === 1 ? "command" : "commands"} running`, tone: "" });
   if (badge.tone === "attention") parts.push({ text: "needs approval", tone: "warning" });
-  return parts.length ? { parts } : null;
+  return parts.length ? { parts, count: badge.count, live: badge.count > 0 } : null;
 }
 
 /** 承認待ちが 0 件から 1 件以上に増えたときだけ自動でパネルを開く。 */

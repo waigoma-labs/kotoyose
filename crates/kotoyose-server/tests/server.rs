@@ -1521,6 +1521,33 @@ async fn deleting_a_pinned_connection_unpins_models_in_the_same_write() {
 }
 
 #[tokio::test]
+async fn the_first_connection_of_this_host_also_makes_a_place() {
+    let state = app_state(ConfigV2::from_yaml_str("version: 2\n").unwrap(), None);
+    let app = router(state.clone());
+    let add = async |name: &str, on: &str| {
+        let body = json!({"driver": "claude", "auth": {"kind": "subscription"}, "on": on});
+        let path = format!("/admin/connections/{name}");
+        let response = send(&app, admin("PUT", &path, Some(body), true)).await;
+        assert_eq!(response.status(), StatusCode::OK);
+    };
+    add("away", "child:laptop").await;
+    assert!(state.config.read().await.places.is_empty());
+    add("here", "local").await;
+    let place = state.config.read().await.places["host"].clone();
+    assert_eq!(place.roots, ["~"]);
+    // 既にある place には触れない。
+    state.config.write().await.places.clear();
+    state
+        .config
+        .write()
+        .await
+        .places
+        .insert("mine".into(), place);
+    add("more", "local").await;
+    assert_eq!(state.config.read().await.places.len(), 1);
+}
+
+#[tokio::test]
 async fn deleting_a_connection_drops_it_from_the_title_candidates_without_refusing() {
     let mut config = ConfigV2::default();
     for name in ["demo", "other"] {
@@ -1620,4 +1647,57 @@ async fn deleting_a_connection_without_title_settings_leaves_them_unset() {
             .settings
             .contains_key("title_generation")
     );
+}
+
+/// 画面は、まとめて圧縮した少ない数のファイルで開く。遅い回線ではファイルごとの往復が効く。
+#[tokio::test]
+async fn the_console_opens_with_a_few_compressed_files() {
+    let app = router(app_state(ConfigV2::default(), None));
+    let base = format!("/admin/ui/console/{}", console_version());
+    let get = |path: String, coding: &str| {
+        Request::builder()
+            .uri(format!("http://localhost{path}"))
+            .header("authorization", basic(USER, PASS))
+            .header("accept-encoding", coding)
+            .body(Body::empty())
+            .expect("request")
+    };
+    let html = body_text(send(&app, get("/admin/ui".into(), "")).await).await;
+    assert!(html.contains(&format!("{base}/js/bundle/app.js")), "{html}");
+    assert!(html.contains(&format!("{base}/bundle.css")), "{html}");
+    assert!(!html.contains("js/main.js"), "{html}");
+
+    let mut opening = 0;
+    for path in ["js/bundle/app.js", "bundle.css"] {
+        let plain = send(&app, get(format!("{base}/{path}"), "br;q=0")).await;
+        assert!(!plain.headers().contains_key("content-encoding"));
+        let plain = body_bytes(plain).await.len();
+        for coding in ["br", "gzip"] {
+            let packed = send(
+                &app,
+                get(format!("{base}/{path}"), &format!("deflate, {coding}")),
+            )
+            .await;
+            assert_eq!(packed.status(), StatusCode::OK);
+            assert_eq!(packed.headers()["content-encoding"], coding);
+            assert_eq!(packed.headers()["vary"], "accept-encoding");
+            let packed = body_bytes(packed).await.len();
+            assert!(packed * 3 < plain, "{path} {coding}: {packed} of {plain}");
+            if coding == "br" {
+                opening += packed;
+            }
+        }
+    }
+    // 増えすぎたら、最初の画面に要らないものが `app.js` に入っていないかを確かめる。
+    assert!(
+        opening < 320_000,
+        "opening the Console takes {opening} bytes"
+    );
+
+    let refused = send(
+        &app,
+        get_without_credentials(&format!("{base}/js/bundle/pages.js")),
+    )
+    .await;
+    assert_eq!(refused.status(), StatusCode::UNAUTHORIZED);
 }

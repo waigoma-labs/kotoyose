@@ -591,7 +591,11 @@ mod tests {
             .unwrap();
         }
         assert!(futures_util::poll!(&mut writer).is_pending());
-        let mid_turn = state.sessions.find_by_id(id).await.unwrap().unwrap();
+        // 途中まで進めた書き込みは、メモリ版の 1 本だけの接続を持っている。止めたままでは読めない。
+        let mid_turn = tokio::select! {
+            _ = &mut writer => panic!("the turn is not finished yet"),
+            row = state.sessions.find_by_id(id) => row.unwrap().unwrap(),
+        };
         assert_eq!(mid_turn.model, "chosen");
         assert_eq!(mid_turn.metadata["rewind_target"]["driver"], "codex");
 

@@ -27,6 +27,25 @@ pub(crate) async fn summary(
     Json(json!({"conversations": state.delegation.agents_summary(&state)}))
 }
 
+/// 開いている会話の定期の確認を 1 回の往復で返す (遅い回線では、量より回数が効く)。中身は `summary`・
+/// `conversation`・`/admin/chat/queue/{key}` と同じ。
+pub(crate) async fn poll(
+    _admin: RequireAdmin,
+    State(state): State<Arc<AppState>>,
+    Path(key): Path<String>,
+) -> Result<Json<Value>, AppError> {
+    let (agents, queue) = tokio::join!(
+        state.delegation.conversation_agents(&state, &key),
+        crate::queue::current(&state, &key),
+    );
+    Ok(Json(json!({
+        "summary": {"conversations": state.delegation.agents_summary(&state)},
+        "agents": agents?,
+        // キューだけ読めないときも、ほかは返す。画面は次の周期まで今の表示を保つ。
+        "queue": queue.ok(),
+    })))
+}
+
 /// オーナーとして子を停止する。
 pub(crate) async fn cancel(
     _admin: RequireAdmin,

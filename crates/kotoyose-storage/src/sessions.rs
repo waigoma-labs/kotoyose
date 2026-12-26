@@ -13,6 +13,7 @@ mod handoff;
 use crate::nul::{
     reject_nul, scrub_nul, scrub_nul_json, scrub_nul_json_mut, scrub_nul_opt, scrub_nul_string,
 };
+use crate::sql::{Target, scalar, sql};
 use crate::{
     StoragePool,
     error::{Result, StorageError},
@@ -22,10 +23,6 @@ pub use handoff::{ForkKind, ForkMode, HandoffRecord, KeptTurn};
 use kotoyose_domain::{turn_metrics::TurnMetrics, turn_summary::TurnSummary};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::{
-    collections::{BTreeMap, BTreeSet, HashSet},
-    sync::{Arc, Mutex},
-};
 #[path = "session_completion.rs"]
 mod session_completion;
 pub use session_completion::{CANCELLED_REASON, RESTART_REASON, RuntimeCompletion};
@@ -266,91 +263,6 @@ pub struct SessionRecord {
     pub model: String,
     pub metadata: Value,
 }
-#[derive(Default)]
-struct Memory {
-    handoffs: BTreeMap<(String, String), HandoffRecord>,
-    settings: BTreeMap<String, SessionSettings>,
-    /// 会話ごとの cwd が最後に変わった時刻 (メモリ版の recent_folders 用)。PostgreSQL の cwd_used_at に相当し、設定行と同時に削除する。
-    cwd_changed_at: BTreeMap<String, DateTime<Utc>>,
-    interactions: Vec<InteractionRecord>,
-    request_ids: HashSet<String>,
-    /// 取り込みの比較対象は匿名行だけ。本文は索引に複製せず、候補行で照合する。
-    anonymous_by_time: BTreeSet<(DateTime<Utc>, i64)>,
-    titles: BTreeMap<String, String>,
-    auto_titles: BTreeMap<String, AutoTitle>,
-    /// 会話ごとの追加メッセージのキューと保留 (PostgreSQL の `session_queued_messages` / `session_queue_state`)。
-    queue: BTreeMap<String, session_queue::MemoryQueue>,
-    next_queue_id: i64,
-    /// 会話ごとのやることメモ (PostgreSQL の `session_memo_items`)。作成順。
-    memo: BTreeMap<String, Vec<MemoItem>>,
-    /// バックグラウンドのコマンド (PostgreSQL の `background_commands`)。
-    commands: BTreeMap<String, BackgroundCommand>,
-    /// 委譲の子の承認の判断の記録 (PostgreSQL の `approval_decisions`)。id の昇順 = 古い順。
-    decisions: BTreeMap<i64, ApprovalDecision>,
-    next_decision_id: i64,
-    /// 会話ごとの既読の位置 `(持ち主, 会話キー)` (PostgreSQL の `session_reads`)。
-    reads: BTreeMap<(String, String), i64>,
-    /// 持ち主ごとの未読の基準 (PostgreSQL の `session_read_baselines`)。
-    read_baselines: BTreeMap<String, i64>,
-    /// 添付ファイルと会話との結び付き (PostgreSQL の `files` / `file_links`)。
-    files: files::MemoryFiles,
-    sessions: BTreeMap<String, SessionRecord>,
-    events: BTreeMap<(i64, i32), InteractionEventRow>,
-    next_id: i64,
-    next_event: i64,
-}
-
-impl Memory {
-    fn insert_interaction(&mut self, mut record: InteractionRecord) -> Result<i64> {
-        if !self.request_ids.insert(record.request_id.clone()) {
-            return Err(StorageError::Invalid("duplicate request"));
-        }
-        self.next_id += 1;
-        record.id = self.next_id;
-        if record.api_key_name.is_none() {
-            self.anonymous_by_time
-                .insert((record.received_at, record.id));
-        }
-        self.interactions.push(record);
-        Ok(self.next_id)
-    }
-
-    /// 行、索引、付随イベントを同じロックの中で取り除く。
-    fn delete_interactions(&mut self, matches: impl Fn(&InteractionRecord) -> bool) -> u64 {
-        let mut deleted = HashSet::new();
-        self.interactions.retain(|row| {
-            if !matches(row) {
-                return true;
-            }
-            self.request_ids.remove(&row.request_id);
-            self.anonymous_by_time.remove(&(row.received_at, row.id));
-            deleted.insert(row.id);
-            false
-        });
-        if !deleted.is_empty() {
-            self.events.retain(|(id, _), _| !deleted.contains(id));
-        }
-        deleted.len() as u64
-    }
-
-    // insert_interaction は採番順に末尾へ追加し、物理削除は retain で順序を保つ。
-    fn interaction_index(&self, id: i64) -> Option<usize> {
-        self.interactions
-            .binary_search_by_key(&id, |row| row.id)
-            .ok()
-    }
-
-    fn interaction(&self, id: i64) -> Option<&InteractionRecord> {
-        self.interaction_index(id)
-            .map(|index| &self.interactions[index])
-    }
-
-    fn interaction_mut(&mut self, id: i64) -> Option<&mut InteractionRecord> {
-        let index = self.interaction_index(id)?;
-        Some(&mut self.interactions[index])
-    }
-}
-
 /// 管理用一覧の絞り込み。owners は参照可能な API キー名で、匿名行も含む。
 #[derive(Default)]
 pub struct InteractionListFilter {
@@ -363,10 +275,9 @@ pub struct InteractionListFilter {
 }
 
 #[derive(Clone, Default)]
-/// clone 間でメモリ状態を共有する。Postgres のエラー時にメモリへ暗黙退避しない。
+/// clone は同じ保存先を共有する。保存先のエラー時に、ほかの保存先へ暗黙に退避しない。
 pub struct SessionRepository {
     pool: StoragePool,
-    memory: Arc<Mutex<Memory>>,
     /// 要約の埋め戻しを会話ごとに 1 本へまとめる。clone 間で共有する。
     backfill_gates: session_backfill::Gates,
 }
@@ -383,22 +294,10 @@ impl SessionRepository {
     }
     /// 削除されていない interaction を ID で取得する。未存在・削除済みなら None。
     pub async fn find_by_id(&self, id: i64) -> Result<Option<InteractionRecord>> {
-        if let Some(pool) = self.pool.postgres() {
-            Ok(sqlx::query_as(
-                "SELECT i.* FROM kotoyose.interactions i WHERE id=$1 AND deleted_at IS NULL",
-            )
+        sql("SELECT i.* FROM kotoyose.interactions i WHERE id=$1 AND deleted_at IS NULL")
             .bind(id)
-            .fetch_optional(pool)
-            .await?)
-        } else {
-            Ok(self
-                .memory
-                .lock()
-                .map_err(|_| StorageError::Lock)?
-                .interaction(id)
-                .filter(|r| r.deleted_at.is_none())
-                .cloned())
-        }
+            .optional(self.pool.db())
+            .await
     }
     /// 削除されていない完了行を受信日時の降順でページ取得し、絞り込み後の総件数も返す。
     /// limit は最大 500 行。進行中の行は含めない。
@@ -409,65 +308,32 @@ impl SessionRepository {
         offset: usize,
     ) -> Result<(Vec<InteractionRecord>, usize)> {
         let limit = limit.min(500);
-        if let Some(pool) = self.pool.postgres() {
-            const CONDITION: &str = " FROM kotoyose.interactions i WHERE deleted_at IS NULL AND completed_at IS NOT NULL AND (api_key_name IS NULL OR api_key_name=ANY($1)) AND ($2::text IS NULL OR model=$2) AND ($3::text IS NULL OR source=$3) AND ($4::text IS NULL OR status=$4) AND ($5::text IS NULL OR conversation_key=$5) AND ($6 OR (COALESCE(metadata->>'is_subagent','false')!='true' AND COALESCE(metadata->>'agent_origin','')!='subagent'))";
-            let count_sql = format!("SELECT COUNT(*){CONDITION}");
-            let total: i64 = sqlx::query_scalar(&count_sql)
-                .bind(&filter.owners)
-                .bind(&filter.model)
-                .bind(&filter.source)
-                .bind(&filter.status)
-                .bind(&filter.conversation_key)
-                .bind(filter.include_subagents)
-                .fetch_one(pool)
-                .await?;
-            let sql = format!(
-                "SELECT i.*{CONDITION} ORDER BY received_at DESC,id DESC LIMIT $7 OFFSET $8"
-            );
-            let rows = sqlx::query_as(&sql)
-                .bind(&filter.owners)
-                .bind(&filter.model)
-                .bind(&filter.source)
-                .bind(&filter.status)
-                .bind(&filter.conversation_key)
-                .bind(filter.include_subagents)
-                .bind(limit as i64)
-                .bind(i64::try_from(offset).unwrap_or(i64::MAX))
-                .fetch_all(pool)
-                .await?;
-            return Ok((rows, total as usize));
-        }
-        let memory = self.memory.lock().map_err(|_| StorageError::Lock)?;
-        let mut rows: Vec<_> = memory
-            .interactions
-            .iter()
-            .filter(|r| {
-                r.deleted_at.is_none()
-                    && r.completed_at.is_some()
-                    && r.api_key_name
-                        .as_ref()
-                        .is_none_or(|name| filter.owners.contains(name))
-                    && filter.model.as_ref().is_none_or(|v| &r.model == v)
-                    && filter
-                        .source
-                        .as_deref()
-                        .is_none_or(|v| r.source.as_deref() == Some(v))
-                    && filter.status.as_ref().is_none_or(|v| &r.status == v)
-                    && filter
-                        .conversation_key
-                        .as_deref()
-                        .is_none_or(|v| r.conversation_key.as_deref() == Some(v))
-                    && (filter.include_subagents
-                        || (r.metadata["is_subagent"] != true
-                            && r.metadata["agent_origin"] != "subagent"))
-            })
-            .collect();
-        rows.sort_by_key(|r| std::cmp::Reverse((r.received_at, r.id)));
-        let total = rows.len();
-        Ok((
-            rows.into_iter().skip(offset).take(limit).cloned().collect(),
-            total,
-        ))
+
+        const CONDITION: &str = " FROM kotoyose.interactions i WHERE deleted_at IS NULL AND completed_at IS NOT NULL AND (api_key_name IS NULL OR api_key_name=ANY($1)) AND ($2::text IS NULL OR model=$2) AND ($3::text IS NULL OR source=$3) AND ($4::text IS NULL OR status=$4) AND ($5::text IS NULL OR conversation_key=$5) AND ($6 OR NOT is_subagent)";
+        let count_sql = format!("SELECT COUNT(*){CONDITION}");
+        let total: i64 = scalar(&count_sql)
+            .bind(&filter.owners)
+            .bind(&filter.model)
+            .bind(&filter.source)
+            .bind(&filter.status)
+            .bind(&filter.conversation_key)
+            .bind(filter.include_subagents)
+            .one(self.pool.db())
+            .await?;
+        let page_sql =
+            format!("SELECT i.*{CONDITION} ORDER BY received_at DESC,id DESC LIMIT $7 OFFSET $8");
+        let rows = sql(&page_sql)
+            .bind(&filter.owners)
+            .bind(&filter.model)
+            .bind(&filter.source)
+            .bind(&filter.status)
+            .bind(&filter.conversation_key)
+            .bind(filter.include_subagents)
+            .bind(limit as i64)
+            .bind(i64::try_from(offset).unwrap_or(i64::MAX))
+            .all(self.pool.db())
+            .await?;
+        Ok((rows, total as usize))
     }
     /// 新規リクエストを in_progress として記録する。request_id の重複はエラー。
     pub async fn record_received(&self, mut record: InteractionRecord) -> Result<i64> {
@@ -487,14 +353,9 @@ impl SessionRepository {
             .filter_map(|file| file["id"].as_str().map(str::to_owned))
             .collect();
         let conversation = record.conversation_key.clone().filter(|_| !sent.is_empty());
-        let id: i64 = if let Some(pool) = self.pool.postgres() {
-            sqlx::query_scalar("INSERT INTO kotoyose.interactions(request_id,conversation_key,claude_session_id,runtime_session_id,provider,model,source,api_key_name,received_at,prompt,prompt_chars,streamed,status,metadata,runtime_turn_ref) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,'in_progress',$13,$14) RETURNING id")
-            .bind(&record.request_id).bind(&record.conversation_key).bind(&record.claude_session_id).bind(&record.runtime_session_id).bind(&record.provider).bind(&record.model).bind(&record.source).bind(&record.api_key_name).bind(record.received_at).bind(&record.prompt).bind(record.prompt_chars).bind(record.streamed).bind(&record.metadata).bind(&record.runtime_turn_ref).fetch_one(pool).await?
-        } else {
-            self.memory
-                .lock()
-                .map_err(|_| StorageError::Lock)?
-                .insert_interaction(record)?
+        let id: i64 = {
+            scalar("INSERT INTO kotoyose.interactions(request_id,conversation_key,claude_session_id,runtime_session_id,provider,model,source,api_key_name,received_at,prompt,prompt_chars,streamed,status,metadata,runtime_turn_ref) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,'in_progress',$13,$14) RETURNING id")
+            .bind(&record.request_id).bind(&record.conversation_key).bind(&record.claude_session_id).bind(&record.runtime_session_id).bind(&record.provider).bind(&record.model).bind(&record.source).bind(&record.api_key_name).bind(record.received_at).bind(&record.prompt).bind(record.prompt_chars).bind(record.streamed).bind(&record.metadata).bind(&record.runtime_turn_ref).one(self.pool.db()).await?
         };
         // 印を付けられなくても turn は進める。後の turn にそのファイルが見えないだけで、広がる側には倒れない。
         if let Some(conversation) = conversation
@@ -520,34 +381,22 @@ impl SessionRepository {
     ) -> Result<bool> {
         let provider = &*scrub_nul(provider);
         let model = &*scrub_nul(model);
-        let target = target.map(scrub_nul_json);
-        let target = target.as_deref();
-        if let Some(pool) = self.pool.postgres() {
-            Ok(sqlx::query("UPDATE kotoyose.interactions SET provider=$2,model=$3,metadata=CASE WHEN $4::jsonb IS NULL THEN metadata ELSE jsonb_set(COALESCE(metadata,'{}'::jsonb),'{rewind_target}',$4) END WHERE id=$1 AND ((provider, model) IS DISTINCT FROM ($2, $3) OR ($4::jsonb IS NOT NULL AND metadata->'rewind_target' IS DISTINCT FROM $4))")
+        let target = target.map(|target| json!({"rewind_target": *scrub_nul_json(target)}));
+
+        Ok(sql(format!(
+            "UPDATE kotoyose.interactions
+             SET provider=$2, model=$3, metadata=CASE WHEN $4::jsonb IS NULL THEN metadata ELSE {} END
+             WHERE id=$1 AND (provider IS DISTINCT FROM $2 OR model IS DISTINCT FROM $3
+                 OR ($4::jsonb IS NOT NULL
+                     AND metadata->'rewind_target' IS DISTINCT FROM $4::jsonb->'rewind_target'))",
+            self.pool.dialect().json_merge("metadata", "$4")
+        ))
                 .bind(id)
                 .bind(provider)
                 .bind(model)
                 .bind(target)
-                .execute(pool)
-                .await?.rows_affected() > 0)
-        } else {
-            let mut memory = self.memory.lock().map_err(|_| StorageError::Lock)?;
-            let Some(record) = memory.interaction_mut(id) else {
-                return Ok(false);
-            };
-            if record.provider.as_deref() == Some(provider)
-                && record.model == model
-                && target.is_none_or(|target| record.metadata.get("rewind_target") == Some(target))
-            {
-                return Ok(false);
-            }
-            record.provider = Some(provider.into());
-            record.model = model.into();
-            if let Some(target) = target {
-                record.metadata["rewind_target"] = target.clone();
-            }
-            Ok(true)
-        }
+                .execute(self.pool.db())
+                .await? > 0)
     }
 
     pub async fn set_session_title(
@@ -561,63 +410,39 @@ impl SessionRepository {
             .map(|s| scrub_nul(&s).into_owned())
             .filter(|s| !s.is_empty())
             .map(|s| s.chars().take(160).collect::<String>());
-        if let Some(pool) = self.pool.postgres() {
-            if let Some(t) = &title {
-                sqlx::query("INSERT INTO kotoyose.session_titles(conversation_key,title) VALUES($1,$2) ON CONFLICT(conversation_key) DO UPDATE SET title=EXCLUDED.title,updated_at=now()").bind(key).bind(t).execute(pool).await?;
-            } else {
-                sqlx::query("DELETE FROM kotoyose.session_titles WHERE conversation_key=$1")
-                    .bind(key)
-                    .execute(pool)
-                    .await?;
-            }
+
+        if let Some(t) = &title {
+            sql("INSERT INTO kotoyose.session_titles(conversation_key,title) VALUES($1,$2) ON CONFLICT(conversation_key) DO UPDATE SET title=EXCLUDED.title,updated_at=now()").bind(key).bind(t).execute(self.pool.db()).await?;
         } else {
-            let mut m = self.memory.lock().map_err(|_| StorageError::Lock)?;
-            if let Some(t) = &title {
-                m.titles.insert(key.into(), t.clone());
-            } else {
-                m.titles.remove(key);
-            }
+            sql("DELETE FROM kotoyose.session_titles WHERE conversation_key=$1")
+                .bind(key)
+                .execute(self.pool.db())
+                .await?;
         }
+
         Ok(title)
     }
     pub async fn get_session_title(&self, key: &str) -> Result<Option<String>> {
-        if let Some(pool) = self.pool.postgres() {
-            Ok(sqlx::query_scalar(
-                "SELECT title FROM kotoyose.session_titles WHERE conversation_key=$1",
-            )
+        scalar("SELECT title FROM kotoyose.session_titles WHERE conversation_key=$1")
             .bind(key)
-            .fetch_optional(pool)
-            .await?)
-        } else {
-            Ok(self
-                .memory
-                .lock()
-                .map_err(|_| StorageError::Lock)?
-                .titles
-                .get(key)
-                .cloned())
-        }
+            .optional(self.pool.db())
+            .await
     }
-    async fn summarize(&self, rows: &[InteractionRecord]) -> Result<SessionSummary> {
+    async fn summarize(
+        &self,
+        rows: &[InteractionRecord],
+        target: impl Into<Target<'_>>,
+    ) -> Result<SessionSummary> {
         let key = rows[0].conversation_key.as_deref().unwrap_or_default();
-        let (custom, auto, project) = if let Some(pool) = self.pool.postgres() {
-            sqlx::query_as(
-                "SELECT
+        let (custom, auto, project) = {
+            sql("SELECT
                 (SELECT title FROM kotoyose.session_titles WHERE conversation_key=$1),
                 (SELECT title FROM kotoyose.session_auto_titles
                  WHERE conversation_key=$1 AND state='done'),
-                (SELECT project FROM kotoyose.session_settings WHERE conversation_key=$1)",
-            )
+                (SELECT project FROM kotoyose.session_settings WHERE conversation_key=$1)")
             .bind(key)
-            .fetch_one(pool)
+            .one(target)
             .await?
-        } else {
-            let memory = self.memory.lock().map_err(|_| StorageError::Lock)?;
-            (
-                memory.titles.get(key).cloned(),
-                memory.done_auto_title(key),
-                memory.settings.get(key).and_then(|s| s.project.clone()),
-            )
         };
         Ok(session_list::summarize_rows(
             &rows.iter().collect::<Vec<_>>(),
@@ -674,24 +499,26 @@ impl SessionRepository {
         scrub_nul_string(&mut session.provider);
         scrub_nul_string(&mut session.model);
         scrub_nul_json_mut(&mut session.metadata);
-        if let Some(pool) = self.pool.postgres() {
-            sqlx::query("INSERT INTO kotoyose.sessions(conversation_key,claude_session_id,runtime_session_id,provider,model,metadata) VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT(conversation_key) DO UPDATE SET claude_session_id=EXCLUDED.claude_session_id,runtime_session_id=EXCLUDED.runtime_session_id,provider=EXCLUDED.provider,model=EXCLUDED.model,metadata=COALESCE(kotoyose.sessions.metadata,'{}'::jsonb)||EXCLUDED.metadata,last_used_at=now()").bind(&session.conversation_key).bind(&session.claude_session_id).bind(&session.runtime_session_id).bind(&session.provider).bind(&session.model).bind(&session.metadata).execute(pool).await?;
-        } else {
-            let mut memory = self.memory.lock().map_err(|_| StorageError::Lock)?;
-            let mut session = session;
-            if let Some(previous) = memory.sessions.get(&session.conversation_key) {
-                let mut metadata = previous.metadata.clone();
-                if let (Some(old), Some(new)) =
-                    (metadata.as_object_mut(), session.metadata.as_object())
-                {
-                    old.extend(new.clone());
-                    session.metadata = metadata;
-                }
-            }
-            memory
-                .sessions
-                .insert(session.conversation_key.clone(), session);
-        }
+
+        sql(format!(
+            "INSERT INTO kotoyose.sessions
+               (conversation_key,claude_session_id,runtime_session_id,provider,model,metadata)
+             VALUES($1,$2,$3,$4,$5,$6)
+             ON CONFLICT(conversation_key) DO UPDATE SET
+               claude_session_id=EXCLUDED.claude_session_id,
+               runtime_session_id=EXCLUDED.runtime_session_id,
+               provider=EXCLUDED.provider, model=EXCLUDED.model, metadata={}, last_used_at=now()",
+            self.pool.dialect().json_merge("sessions.metadata", "$6")
+        ))
+        .bind(&session.conversation_key)
+        .bind(&session.claude_session_id)
+        .bind(&session.runtime_session_id)
+        .bind(&session.provider)
+        .bind(&session.model)
+        .bind(&session.metadata)
+        .execute(self.pool.db())
+        .await?;
+
         Ok(())
     }
     pub async fn lookup_session(
@@ -701,26 +528,7 @@ impl SessionRepository {
         model: Option<&str>,
         identity: Option<&str>,
     ) -> Result<Option<String>> {
-        if let Some(pool) = self.pool.postgres() {
-            Ok(sqlx::query_scalar("UPDATE kotoyose.sessions SET last_used_at=now() WHERE conversation_key=$1 AND ($2::text IS NULL OR provider=$2) AND ($3::text IS NULL OR model=$3) AND ($4::text IS NULL OR metadata->>'session_identity'=$4) RETURNING COALESCE(runtime_session_id,claude_session_id)").bind(key).bind(provider).bind(model).bind(identity).fetch_optional(pool).await?)
-        } else {
-            Ok(self
-                .memory
-                .lock()
-                .map_err(|_| StorageError::Lock)?
-                .sessions
-                .get(key)
-                .filter(|s| {
-                    provider.is_none_or(|p| s.provider == p)
-                        && model.is_none_or(|m| s.model == m)
-                        && identity.is_none_or(|i| s.metadata["session_identity"] == i)
-                })
-                .map(|s| {
-                    s.runtime_session_id
-                        .clone()
-                        .unwrap_or_else(|| s.claude_session_id.clone())
-                }))
-        }
+        scalar("UPDATE kotoyose.sessions SET last_used_at=now() WHERE conversation_key=$1 AND ($2::text IS NULL OR provider=$2) AND ($3::text IS NULL OR model=$3) AND ($4::text IS NULL OR metadata->>'session_identity'=$4) RETURNING COALESCE(runtime_session_id,claude_session_id)").bind(key).bind(provider).bind(model).bind(identity).optional(self.pool.db()).await
     }
     /// scope=None は匿名行だけを削除する。別キーの行には影響しない。
     pub async fn soft_delete_session(

@@ -209,9 +209,9 @@ test("launcherSummary names the running count and the approval state, or nothing
   const { launcherSummary } = await import("./agents-model.js");
   assert.equal(launcherSummary({ running: 0, approvals: 0 }), null);
   assert.equal(launcherSummary(null), null);
-  assert.deepEqual(launcherSummary({ running: 2, approvals: 0 }), { parts: [{ text: "2 agents running", tone: "" }] });
+  assert.deepEqual(launcherSummary({ running: 2, approvals: 0 }), { parts: [{ text: "2 agents running", tone: "" }], count: 2, live: true });
   assert.deepEqual(launcherSummary({ running: 1, approvals: 1 }),
-    { parts: [{ text: "1 agent running", tone: "" }, { text: "needs approval", tone: "warning" }] });
+    { parts: [{ text: "1 agent running", tone: "" }, { text: "needs approval", tone: "warning" }], count: 1, live: true });
 });
 
 test("summaryFromPayload counts running agents and their approvals, ignoring finished ones", () => {

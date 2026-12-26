@@ -29,7 +29,7 @@ export async function hasWorktrees(recentFolders, place, folder) {
  * The worktree popup, for a working folder that is a repository with worktrees or is inside one of them: a search, the
  * repository's own folder (when a place can use it) and its worktrees. These are the place's recent ones and the
  * folders found in the repository's worktree directories; a directory that cannot be listed adds nothing and reports
- * nothing. A row shows the branch a listing reports for its worktree, and the search matches it too.
+ * nothing. A recent worktree that its directory no longer holds is left out. A row shows the branch a listing reports for its worktree, and the search matches it too.
  * @param {object} chat the chat page state
  * @param {object} ui the popup's apply / close
  * @param {{ recentFolders?: Map<string, Promise<string[]>>, repositories?: Map<string, boolean> }} [cache] kept between
@@ -43,6 +43,13 @@ export function worktreePicker(chat, ui, { recentFolders = new Map(), repositori
   const root = worktree?.root ?? current;
   let recent = [];
   const listed = [];
+  /** The worktree directories read in full, each with the folders in it: a used folder missing there was removed. */
+  const contents = new Map();
+  const removed = (path) => {
+    const dir = comparable(worktreeOf(path)?.dir);
+    const found = contents.get(dir.slice(0, dir.lastIndexOf("/")));
+    return Boolean(found) && !found.has(dir);
+  };
   const branches = new Map();
 
   const search = searchField("Search worktrees");
@@ -63,8 +70,8 @@ export function worktreePicker(chat, ui, { recentFolders = new Map(), repositori
     const matches = (name) => name.toLowerCase().includes(query);
     const rows = [];
     // A recent folder of this place is known to work in it; otherwise a place has to hold the repository.
-    const used = recent.some((path) => sameFolder(path, root));
-    const holder = used || !worktree ? selection.place : placeHolding(places, selection.place, root);
+    const rootUsed = recent.some((path) => sameFolder(path, root));
+    const holder = rootUsed || !worktree ? selection.place : placeHolding(places, selection.place, root);
     const repository = folderChipLabel(root);
     if (holder && matches(repository)) {
       rows.push(folderRow({
@@ -77,11 +84,13 @@ export function worktreePicker(chat, ui, { recentFolders = new Map(), repositori
         },
       }));
     }
-    for (const { name, path, branch } of worktreeChoices({ root, recent, listed, current, branches })) {
+    // Where the agent works comes first: it is the likeliest choice.
+    const used = [chat.workingWorktree, ...recent].filter((path) => path && !removed(path));
+    for (const { name, path, branch } of worktreeChoices({ root, recent: used, listed, current, branches })) {
       if (!matches(name) && !(branch && matches(branch))) continue;
       const here = Boolean(worktree) && sameFolder(path, worktree.dir);
       rows.push(folderRow({
-        label: name, detail: branch, path, place: selection.place, checked: here,
+        label: name, detail: sameFolder(path, chat.workingWorktree) ? "Agent is working here" : branch, path, place: selection.place, checked: here,
         // The current worktree keeps the folder as it is, which may be a subfolder of it.
         onSelect: () => here ? ui.close() : useFolder(ui, selection.place, path),
       }));
@@ -96,7 +105,10 @@ export function worktreePicker(chat, ui, { recentFolders = new Map(), repositori
     redrawKeepingFocus(list, render);
   });
   for (const container of worktreeContainers(root)) {
-    void api.placeFolders(selection.place, container).then(({ directories = [] } = {}) => {
+    void api.placeFolders(selection.place, container).then(({ directories = [], truncated = false } = {}) => {
+      if (!truncated) {
+        contents.set(comparable(container), new Set(directories.map(({ name }) => comparable(newFolderPath(container, name)))));
+      }
       // Joined to the root as written: the server answers with resolved paths, which may spell it another way.
       for (const { name, git_branch: branch } of directories) {
         const path = newFolderPath(container, name);

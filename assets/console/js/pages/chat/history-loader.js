@@ -2,9 +2,10 @@
 // turns on request (the "Load older turns" row, Rewind, Fork), and starts over when the cursor is gone.
 // The DOM stays in conversation.js (`prependHistoricalTurns`, `syncOlderRow`); this module only moves turns and state.
 
+import { isTouchInput } from "../../core/touch.js";
 import { api } from "../../core/api.js";
 import {
-  HISTORY_PAGE_MAX, HISTORY_PAGE_SIZE, delegatedParent, emptyPaging, mergeLatestPage, prependOlderPage, withLegacyHandoff,
+  HISTORY_PAGE_MAX, delegatedParent, emptyPaging, historyPageSize, mergeLatestPage, prependOlderPage, withLegacyHandoff,
 } from "./history-paging.js";
 import { OLDER_STATUS } from "./older-row.js";
 
@@ -65,7 +66,7 @@ export function createHistoryLoader(chat, { fetchDetail = (key, options) => api.
    * Reads the page before the loaded turns and puts it in front. `withEvents`: the events of the page's turns are read
    * first, so its bubbles come in complete (steps, Thinking rows, Activity label) and nothing above the reader grows later.
    */
-  function loadOlder({ limit = HISTORY_PAGE_SIZE, withEvents = true } = {}) {
+  function loadOlder({ limit = historyPageSize(), withEvents = !isTouchInput() } = {}) {
     if (inflight) return inflight;
     if (!paging.hasOlder) return Promise.resolve(OLDER_RESULT.LOADED);
     const key = chat.conversationKey;

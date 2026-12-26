@@ -1,11 +1,12 @@
 //! 会話ごとのやることメモ (`session_memo_items`)。agent と利用者が同じ 1 枚を書き換える。
 //!
 //! 1 回の変更は、会話の今の全項目に当ててから差分を書く。上限と保護の判定を競合の下でも保ち、一部だけが
-//! 残らないように、会話ごとの advisory lock (PG) かメモリのロックの中で行う。
+//! 残らないように、会話ごとの錠の中で行う。
 
-use super::{Memory, SessionRepository};
-use crate::error::{Result, StorageError};
+use super::SessionRepository;
+use crate::error::Result;
 use crate::nul::reject_nul;
+use crate::sql::{Tx, Value, scalar, sql};
 use chrono::{DateTime, SubsecRound, Utc};
 use serde::{Deserialize, Serialize};
 
@@ -40,6 +41,23 @@ pub enum MemoStatus {
 pub enum MemoAuthor {
     User,
     Agent,
+}
+
+macro_rules! memo_value {
+    ($($name:ident { $($variant:ident => $text:literal,)* })*) => {$(
+        impl From<$name> for Value {
+            fn from(value: $name) -> Self {
+                match value {
+                    $($name::$variant => $text.into(),)*
+                }
+            }
+        }
+    )*};
+}
+memo_value! {
+    MemoKind { Todo => "todo", Decision => "decision", Note => "note", }
+    MemoStatus { Open => "open", Done => "done", }
+    MemoAuthor { User => "user", Agent => "agent", }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, sqlx::FromRow)]
@@ -229,27 +247,27 @@ fn prune_done(items: &mut Vec<MemoItem>) {
 }
 
 /// 会話の削除と同じ錠の中で確かめるので、削除の後に行は残らない。
-async fn live_conversation(conn: &mut sqlx::PgConnection, key: &str) -> Result<bool> {
-    Ok(sqlx::query_scalar(
+async fn live_conversation(conn: &mut Tx, key: &str) -> Result<bool> {
+    scalar(
         "SELECT EXISTS (SELECT 1 FROM kotoyose.interactions
                         WHERE conversation_key=$1 AND deleted_at IS NULL)",
     )
     .bind(key)
-    .fetch_one(conn)
-    .await?)
+    .one(conn)
+    .await
 }
 
-async fn read_items(conn: &mut sqlx::PgConnection, key: &str) -> Result<Vec<MemoItem>> {
-    Ok(sqlx::query_as(&format!(
+async fn read_items(conn: &mut Tx, key: &str) -> Result<Vec<MemoItem>> {
+    sql(format!(
         "SELECT {COLUMNS} FROM kotoyose.session_memo_items WHERE conversation_key=$1 ORDER BY seq"
     ))
     .bind(key)
-    .fetch_all(conn)
-    .await?)
+    .all(conn)
+    .await
 }
 
 async fn write_difference(
-    conn: &mut sqlx::PgConnection,
+    conn: &mut Tx,
     key: &str,
     before: &[MemoItem],
     after: &[MemoItem],
@@ -260,13 +278,11 @@ async fn write_difference(
         .map(|old| old.id.as_str())
         .collect();
     if !removed.is_empty() {
-        sqlx::query(
-            "DELETE FROM kotoyose.session_memo_items WHERE conversation_key=$1 AND id=ANY($2)",
-        )
-        .bind(key)
-        .bind(removed)
-        .execute(&mut *conn)
-        .await?;
+        sql("DELETE FROM kotoyose.session_memo_items WHERE conversation_key=$1 AND id=ANY($2)")
+            .bind(key)
+            .bind(removed)
+            .execute(&mut *conn)
+            .await?;
     }
     for item in after {
         let statement = match before.iter().find(|old| old.id == item.id) {
@@ -283,7 +299,7 @@ async fn write_difference(
                  VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)"
             }
         };
-        sqlx::query(statement)
+        sql(statement)
             .bind(&item.id)
             .bind(key)
             .bind(item.kind)
@@ -300,29 +316,18 @@ async fn write_difference(
     Ok(())
 }
 
-impl Memory {
-    fn memo_of(&self, key: &str) -> Vec<MemoItem> {
-        self.memo.get(key).cloned().unwrap_or_default()
-    }
-}
-
 impl SessionRepository {
     /// 会話のメモの全項目 (作成順)。会話が無ければ None。
     pub async fn memo_items(&self, key: &str) -> Result<Option<Vec<MemoItem>>> {
         reject_nul(key)?;
-        if let Some(pool) = self.pool.postgres() {
-            let mut tx = pool.begin().await?;
-            if !live_conversation(&mut tx, key).await? {
-                return Ok(None);
-            }
-            let items = read_items(&mut tx, key).await?;
-            tx.commit().await?;
-            return Ok(Some(items));
+
+        let mut tx = self.pool.begin_read().await?;
+        if !live_conversation(&mut tx, key).await? {
+            return Ok(None);
         }
-        let memory = self.memory.lock().map_err(|_| StorageError::Lock)?;
-        Ok(memory
-            .has_live_interaction(key)
-            .then(|| memory.memo_of(key)))
+        let items = read_items(&mut tx, key).await?;
+        tx.commit().await?;
+        Ok(Some(items))
     }
 
     /// メモを変更する。全部成功するか、何も書かないかのどちらか。
@@ -336,30 +341,19 @@ impl SessionRepository {
         if change.add.len() + change.update.len() + change.remove.len() > MEMO_CHANGES_MAX {
             return Ok(Err(MemoRejection::TooManyChanges));
         }
-        if let Some(pool) = self.pool.postgres() {
-            let mut tx = pool.begin().await?;
-            super::session_queue::lock_queue(&mut tx, key).await?;
-            if !live_conversation(&mut tx, key).await? {
-                return Ok(Err(MemoRejection::ConversationGone));
-            }
-            let before = read_items(&mut tx, key).await?;
-            let mut items = before.clone();
-            if let Err(rejection) = apply(&mut items, key, writer, &change) {
-                return Ok(Err(rejection));
-            }
-            write_difference(&mut tx, key, &before, &items).await?;
-            tx.commit().await?;
-            return Ok(Ok(items));
-        }
-        let mut memory = self.memory.lock().map_err(|_| StorageError::Lock)?;
-        if !memory.has_live_interaction(key) {
+
+        let mut tx = self.pool.begin().await?;
+        super::session_queue::lock_queue(&mut tx, key).await?;
+        if !live_conversation(&mut tx, key).await? {
             return Ok(Err(MemoRejection::ConversationGone));
         }
-        let mut items = memory.memo_of(key);
+        let before = read_items(&mut tx, key).await?;
+        let mut items = before.clone();
         if let Err(rejection) = apply(&mut items, key, writer, &change) {
             return Ok(Err(rejection));
         }
-        memory.memo.insert(key.to_owned(), items.clone());
+        write_difference(&mut tx, key, &before, &items).await?;
+        tx.commit().await?;
         Ok(Ok(items))
     }
 }

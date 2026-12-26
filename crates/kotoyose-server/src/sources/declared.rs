@@ -30,6 +30,7 @@ pub(crate) async fn set_declared_origin(
         Some(existing) if existing.provenance == Provenance::Declared => SourceRecord {
             origin,
             last_check: None,
+            inspection: None,
             ..existing.clone()
         },
         Some(_) => return Err(imported()),
@@ -44,6 +45,7 @@ pub(crate) async fn set_declared_origin(
             }],
             drafts: vec![],
             last_check: None,
+            inspection: None,
             declined: Default::default(),
         },
     };

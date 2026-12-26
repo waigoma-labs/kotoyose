@@ -1,4 +1,4 @@
-// The "Conversation titles" card on Settings > General, exercised through the fake DOM.
+// The "Conversation titles" card on Settings > Automation, exercised through the fake DOM.
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -87,7 +87,8 @@ test("the card shows the saved settings, the counters and the notes", async () =
     assert.equal(rowModels(node)[0].value, "claude-haiku-4-5");
     assert.match(node.textContent, /Calls: 4 · Successes: 3 · Last error: timeout/);
     const notes = node.all("p").filter((item) => item.className === "hint").map((item) => item.textContent);
-    assert.deepEqual(notes, EXPLAIN);
+    assert.deepEqual(notes.filter((text) => EXPLAIN.includes(text)), EXPLAIN);
+    assert.match(node.textContent, /Why 2 connections are not offered/);
   } finally {
     env.restore();
   }
@@ -321,10 +322,18 @@ const CATALOG = async () => ({ models: [
   { model_ref: "codex/fast", provider: "codex", model: "fast", connections: [{ name: "child-win" }], connection_options: ["child-win"] },
 ] });
 const CONNECTIONS = [connection("claude-local", true), connection("claude-spare", true), connection("nvidia-key", true), connection("child-win", false, "child")];
-const pickers = (node) => labelled(node, "button", "Choose model");
+const pickers = (node) => node.all("button").filter((item) => item.className.includes("model-select-trigger"));
+const openList = (node) => node.all("div").find((item) => item.className.includes("model-select-popup"));
+/** Every model the open list offers: a search opens its folded groups. */
+async function search(node, text) {
+  const box = openList(node).all("input")[0];
+  box.value = text;
+  await box.fire("input");
+  return openList(node);
+}
 const pick = async (node, index, label) => {
   await pickers(node)[index].click();
-  const menu = document.body.all("div").find((item) => item.className.includes("search-menu--picker"));
+  const menu = await search(node, label);
   const choice = menu.all("button").find((item) => item.textContent.includes(label));
   assert.ok(choice, `${label} is offered`);
   await choice.click();
@@ -344,8 +353,9 @@ test("a model is picked from the catalog, and the connection follows from it", a
     await submit(node);
     assert.equal(alertOf(node).textContent, "Row 1: choose a model.");
     await pickers(node)[0].click();
-    const menu = document.body.all("div").find((item) => item.className.includes("search-menu--picker"));
-    assert.doesNotMatch(menu.textContent, /fast/, "a model that only an unusable connection runs is not offered");
+    assert.match(openList(node).textContent, /Claude/, "grouped by provider, as in Chat");
+    assert.doesNotMatch(openList(node).textContent, /Default/);
+    assert.doesNotMatch((await search(node, "fast")).all("button").map((item) => item.textContent).join(), /fast/, "a model that only an unusable connection runs is not offered");
     await pickers(node)[0].click();
     await pick(node, 0, "Haiku 5.5");
     assert.equal(rowModels(node)[0].hidden, true);
@@ -391,4 +401,16 @@ test("a saved id the catalog does not list stays as typed text, and Other takes 
   } finally {
     env.restore();
   }
+});
+
+test("connections missing from the model list are explained once per reason", async () => {
+  const { leftOutDetails } = await card();
+  const node = leftOutDetails([
+    connection("claude-local", true), connection("codex", false, "driver"),
+    connection("grok", false, "driver"), connection("child-win", false, "child"),
+  ]);
+  assert.match(node.textContent, /Why 3 connections are not offered/);
+  assert.match(node.textContent, /codex, grok — Codex and tools that connect over ACP/);
+  assert.match(node.textContent, /child-win — it runs on a child/);
+  assert.equal(leftOutDetails([connection("claude-local", true)]), null);
 });

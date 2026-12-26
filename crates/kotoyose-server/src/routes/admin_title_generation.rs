@@ -28,7 +28,7 @@ pub(super) fn unprocessable(message: &str) -> AppError {
 
 /// 候補に選べない理由コード。適格さ (`oneshot_eligibility`) の後に、隔離が要るのに使えないことを見る。
 /// `bwrap` の有無は隔離が要る接続があるときだけ調べる。
-pub(super) fn ineligible_code(
+fn ineligible_code(
     connection: &kotoyose_domain::Connection,
     isolation_available: &mut Option<bool>,
 ) -> Option<&'static str> {
@@ -45,10 +45,10 @@ pub(super) fn ineligible_code(
     None
 }
 
-fn view(state: &AppState, config: &ConfigV2) -> Result<Value, AppError> {
-    let settings = config.title_generation()?;
+/// 候補に選べる接続の一覧。選べない接続も、理由コードを付けて返す。
+pub(super) fn connection_choices(config: &ConfigV2) -> Vec<Value> {
     let mut isolation_available = None;
-    let connections: Vec<Value> = config
+    config
         .connections
         .iter()
         .map(|(name, connection)| {
@@ -62,7 +62,11 @@ fn view(state: &AppState, config: &ConfigV2) -> Result<Value, AppError> {
                 "reason": reason,
             })
         })
-        .collect();
+        .collect()
+}
+
+fn view(state: &AppState, config: &ConfigV2) -> Result<Value, AppError> {
+    let settings = config.title_generation()?;
     Ok(json!({
         "enabled": settings.enabled,
         "max_per_hour": settings.max_per_hour,
@@ -77,7 +81,7 @@ fn view(state: &AppState, config: &ConfigV2) -> Result<Value, AppError> {
             },
             "model_max_chars": TITLE_MODEL_MAX_CHARS,
         },
-        "connections": connections,
+        "connections": connection_choices(config),
         "counters": state.title_counters.snapshot(),
     }))
 }

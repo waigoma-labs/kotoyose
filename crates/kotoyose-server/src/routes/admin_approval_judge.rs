@@ -3,7 +3,7 @@
 //! 設定は `title_generation` の API と同じ形で、通常の設定の書き込み経路 (`commit_config`) で保存する。
 //! GET は設定に加えて、候補に選べる接続の一覧と 1 回呼び出しのカウンタを返す。秘密の値 (key・URL・環境変数) は
 //! 返さない。エラー文に値は入れない。記録の一覧は、すでに伏せて 200 文字に切った文だけを返す。
-use super::admin_title_generation::{check_candidates, ineligible_code, unprocessable};
+use super::admin_title_generation::{check_candidates, connection_choices, unprocessable};
 use super::chat::require_admin_csrf;
 use crate::{auth::RequireAdmin, error::AppError, state::AppState};
 use axum::{
@@ -35,22 +35,6 @@ struct Body {
 
 fn view(state: &AppState, config: &ConfigV2) -> Result<Value, AppError> {
     let settings = config.approval_judge()?;
-    let mut isolation_available = None;
-    let connections: Vec<Value> = config
-        .connections
-        .iter()
-        .map(|(name, connection)| {
-            let reason = ineligible_code(connection, &mut isolation_available);
-            json!({
-                "name": name,
-                "driver": connection.driver,
-                "data_policy": connection.data_policy,
-                "on": connection.on,
-                "eligible": reason.is_none(),
-                "reason": reason,
-            })
-        })
-        .collect();
     Ok(json!({
         "enabled": settings.enabled,
         "max_per_hour": settings.max_per_hour,
@@ -76,7 +60,7 @@ fn view(state: &AppState, config: &ConfigV2) -> Result<Value, AppError> {
                 "max": JUDGE_PARENT_WINDOW_RANGE.end(),
             },
         },
-        "connections": connections,
+        "connections": connection_choices(config),
         "counters": state.judge_counters.snapshot(),
     }))
 }

@@ -1,10 +1,14 @@
 // DOM-free model of the paged conversation history: which turns are loaded, where the older ones continue, and how a
 // page from `GET /admin/sessions/{key}?limit=N&before=<id>` joins the turns already on screen.
 
+import { isTouchInput } from "../../core/touch.js";
 import { legacyHandoff } from "./handoff-divider-model.js";
 
 /** Turns read when a conversation opens, and with each "Load older turns". */
 export const HISTORY_PAGE_SIZE = 40;
+const TOUCH_PAGE_SIZE = 15;
+/** Turns read at a time: fewer on a phone, whose line may be slow (index.html asks for the first page with the same numbers). */
+export const historyPageSize = () => (isTouchInput() ? TOUCH_PAGE_SIZE : HISTORY_PAGE_SIZE);
 /** The server's largest page: reading everything older (Rewind, Fork) asks for this many at a time. */
 export const HISTORY_PAGE_MAX = 200;
 

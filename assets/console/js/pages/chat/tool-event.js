@@ -2,7 +2,7 @@
 // and header/activity summary formatting (no DOM).
 
 import { TURN_STATUS } from "./turn-status.js";
-import { latestComponentCatalog } from "../../core/api.js";
+import { loadedComponentCatalog } from "../../core/api.js";
 import { findModel, modelLabel } from "../../components/model-label.js";
 
 export const SUMMARY_MAX_CHARS = 120;
@@ -392,7 +392,7 @@ export function hasOutputDiffs(entry) {
 }
 
 /** Clean display title for a tool row (strips shell wrapper if driver used raw command as title). */
-export function formatToolTitle(entry, catalog = latestComponentCatalog) {
+export function formatToolTitle(entry, catalog = loadedComponentCatalog()) {
   if (entry?.kind === "subagent_progress" && entry.compose) {
     const { model, toolset, place, effort } = entry.compose;
     return [modelLabel(findModel(catalog, model) || { model_ref: model }), toolset || "—", place, effort].filter(Boolean).join(" · ");

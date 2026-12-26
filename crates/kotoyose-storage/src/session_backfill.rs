@@ -1,10 +1,11 @@
 //! 終了状態で `turn_summary` が無い (または古い) 行の、読み出し時の埋め戻し。
 use super::{
     InteractionRecord, SessionRepository,
-    session_metrics::{LIGHT_COLUMNS, light_from_row},
+    session_metrics::{LIGHT_COLUMNS, LightRow},
 };
-use crate::error::{Result, StorageError};
+use crate::error::Result;
 use crate::nul::scrub_nul_json_mut;
+use crate::sql::{Dialect, sql};
 use kotoyose_domain::turn_summary::{SUMMARY_EVENT_KINDS, SUMMARY_VERSION, TurnSummary, summarize};
 use serde_json::{Value, json};
 use std::{
@@ -33,13 +34,14 @@ pub(super) fn needs_summary(row: &InteractionRecord) -> bool {
             .is_none_or(|summary| summary.v < SUMMARY_VERSION)
 }
 
-/// `needs_summary` の SQL 版。PostgreSQL は `OR` の評価順を保証しないので `CASE` で分ける
+/// `needs_summary` の SQL 版。`OR` の評価順は保証されないので `CASE` で分ける
 /// (`v` が数値でない値で `::numeric` を評価させない)。
-fn needs_summary_sql(column: &str, version: &str) -> String {
+fn needs_summary_sql(dialect: Dialect, column: &str, version: &str) -> String {
     format!(
         "CASE WHEN {column} IS NULL THEN true
-              WHEN jsonb_typeof({column} -> 'v') = 'number' THEN ({column} ->> 'v')::numeric < {version}
-              ELSE true END"
+              WHEN {} THEN ({column} ->> 'v')::numeric < {version}
+              ELSE true END",
+        dialect.json_is_number(column, "v")
     )
 }
 
@@ -85,30 +87,23 @@ impl Drop for Flight {
 }
 
 impl SessionRepository {
-    /// PostgreSQL 用の事前パス。会話の中で埋め戻しが要る行だけを読み、計算して書き戻す。
+    /// 事前パス。会話の中で埋め戻しが要る行だけを読み、計算して書き戻す。
     /// 詳細を読むスナップショットの前に済ませるので、返した要約は読み出しの行へ重ねて使う
     /// (書き戻しに失敗した行も、計算できた値は使える)。
     pub(super) async fn backfill_conversation(&self, key: &str) -> HashMap<i64, TurnSummary> {
-        let Some(pool) = self.pool.postgres() else {
-            return HashMap::new();
-        };
         let query = format!(
             "SELECT {LIGHT_COLUMNS} FROM kotoyose.interactions
              WHERE conversation_key = $1 AND deleted_at IS NULL AND status <> 'in_progress'
                AND {}",
-            needs_summary_sql("turn_summary", "$2")
+            needs_summary_sql(self.pool.dialect(), "turn_summary", "$2")
         );
-        let read = sqlx::query(&query)
+        let read: Result<Vec<LightRow>> = sql(&query)
             .bind(key)
             .bind(i32::try_from(SUMMARY_VERSION).unwrap_or(i32::MAX))
-            .fetch_all(pool)
+            .all(self.pool.db())
             .await;
-        let mut rows = match read.map_err(crate::StorageError::from).and_then(|rows| {
-            rows.iter()
-                .map(|row| light_from_row(row).map_err(Into::into))
-                .collect::<Result<Vec<InteractionRecord>>>()
-        }) {
-            Ok(rows) => rows,
+        let mut rows: Vec<InteractionRecord> = match read {
+            Ok(rows) => rows.into_iter().map(|row| row.0).collect(),
             Err(error) => {
                 tracing::warn!(%error, "could not list turns that need a summary");
                 return HashMap::new();
@@ -195,28 +190,15 @@ impl SessionRepository {
     /// 今の版の要約を持つ行だけを返す。
     async fn read_current_summaries(&self, ids: &[i64]) -> Result<HashMap<i64, TurnSummary>> {
         let mut found = HashMap::new();
-        if let Some(pool) = self.pool.postgres() {
-            let rows: Vec<(i64, Option<Value>)> = sqlx::query_as(
-                "SELECT id, turn_summary FROM kotoyose.interactions WHERE id = ANY($1)",
-            )
-            .bind(ids)
-            .fetch_all(pool)
-            .await?;
-            for (id, value) in rows {
-                if let Some(summary) = value
-                    .and_then(|value| serde_json::from_value::<TurnSummary>(value).ok())
-                    .filter(|summary| summary.v >= SUMMARY_VERSION)
-                {
-                    found.insert(id, summary);
-                }
-            }
-            return Ok(found);
-        }
-        let memory = self.memory.lock().map_err(|_| StorageError::Lock)?;
-        for &id in ids {
-            if let Some(summary) = memory
-                .interaction(id)
-                .and_then(|row| row.turn_summary.clone())
+
+        let rows: Vec<(i64, Option<Value>)> =
+            sql("SELECT id, turn_summary FROM kotoyose.interactions WHERE id = ANY($1)")
+                .bind(ids)
+                .all(self.pool.db())
+                .await?;
+        for (id, value) in rows {
+            if let Some(summary) = value
+                .and_then(|value| serde_json::from_value::<TurnSummary>(value).ok())
                 .filter(|summary| summary.v >= SUMMARY_VERSION)
             {
                 found.insert(id, summary);
@@ -225,65 +207,46 @@ impl SessionRepository {
         Ok(found)
     }
 
-    /// tool_call は件数だけ要るので、PostgreSQL では payload を読まない。
+    /// tool_call は件数だけ要るので、payload を読まない。
     async fn read_summary_events(&self, ids: &[i64]) -> Result<EventsById> {
         let mut by_id = EventsById::new();
-        if let Some(pool) = self.pool.postgres() {
-            let rows: Vec<(i64, String, Option<Value>)> = sqlx::query_as(
-                "SELECT interaction_id, kind,
+
+        let rows: Vec<(i64, String, Option<Value>)> = sql("SELECT interaction_id, kind,
                         CASE WHEN kind = 'tool_call' THEN NULL ELSE payload END
                  FROM kotoyose.interaction_events
                  WHERE interaction_id = ANY($1) AND kind = ANY($2)
-                 ORDER BY interaction_id, seq",
-            )
-            .bind(ids)
-            .bind(SUMMARY_EVENT_KINDS)
-            .fetch_all(pool)
-            .await?;
-            for (id, kind, payload) in rows {
-                by_id.entry(id).or_default().push((kind, payload));
-            }
-            return Ok(by_id);
-        }
-        let memory = self.memory.lock().map_err(|_| StorageError::Lock)?;
-        for &id in ids {
-            let events: Vec<_> = memory
-                .events_for(id)
-                .filter(|event| SUMMARY_EVENT_KINDS.contains(&event.kind.as_str()))
-                .map(|event| (event.kind.clone(), event.payload.clone()))
-                .collect();
-            by_id.insert(id, events);
+                 ORDER BY interaction_id, seq")
+        .bind(ids)
+        .bind(SUMMARY_EVENT_KINDS)
+        .all(self.pool.db())
+        .await?;
+        for (id, kind, payload) in rows {
+            by_id.entry(id).or_default().push((kind, payload));
         }
         Ok(by_id)
     }
 
     /// 今の版の要約がある行は上書きしない (完了処理が先に保存した値を優先する)。
     async fn write_summaries(&self, computed: &[(i64, TurnSummary)]) -> Result<()> {
-        if let Some(pool) = self.pool.postgres() {
-            let mut items: Vec<Value> = computed
-                .iter()
-                .map(|(id, summary)| Ok(json!({"id": id, "s": serde_json::to_value(summary)?})))
-                .collect::<Result<_>>()?;
-            items.iter_mut().for_each(scrub_nul_json_mut);
-            let write = format!(
-                "UPDATE kotoyose.interactions i SET turn_summary = v.s
-                 FROM jsonb_to_recordset($1::jsonb) AS v(id bigint, s jsonb)
+        let mut items: Vec<Value> = computed
+            .iter()
+            .map(|(id, summary)| Ok(json!({"id": id, "s": serde_json::to_value(summary)?})))
+            .collect::<Result<_>>()?;
+        items.iter_mut().for_each(scrub_nul_json_mut);
+        let write = format!(
+            "UPDATE kotoyose.interactions AS i SET turn_summary = v.s
+                 FROM {}
                  WHERE i.id = v.id AND i.status <> 'in_progress' AND {}",
-                needs_summary_sql("i.turn_summary", "$2")
-            );
-            sqlx::query(&write)
-                .bind(Value::Array(items))
-                .bind(i32::try_from(SUMMARY_VERSION).unwrap_or(i32::MAX))
-                .execute(pool)
-                .await?;
-            return Ok(());
-        }
-        let mut memory = self.memory.lock().map_err(|_| StorageError::Lock)?;
-        for (id, summary) in computed {
-            if let Some(row) = memory.interaction_mut(*id).filter(|row| needs_summary(row)) {
-                row.turn_summary = Some(summary.clone());
-            }
-        }
+            self.pool
+                .dialect()
+                .json_rows("$1", "v", &[("id", "bigint"), ("s", "jsonb")]),
+            needs_summary_sql(self.pool.dialect(), "i.turn_summary", "$2")
+        );
+        sql(&write)
+            .bind(Value::Array(items))
+            .bind(i32::try_from(SUMMARY_VERSION).unwrap_or(i32::MAX))
+            .execute(self.pool.db())
+            .await?;
         Ok(())
     }
 }

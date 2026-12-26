@@ -2,15 +2,21 @@ use std::sync::Arc;
 
 use axum::Router;
 use axum::extract::DefaultBodyLimit;
+use axum::response::Redirect;
 use axum::routing::{MethodRouter, delete, get, post, put};
+use tower_http::compression::{
+    CompressionLayer,
+    predicate::{Predicate, SizeAbove},
+};
 use tower_http::trace::TraceLayer;
 
 use crate::console;
 use crate::routes::{
     admin_api, admin_approval_judge, admin_auto_wake, admin_child_auto, admin_components,
     admin_crud, admin_library, admin_login, admin_mcp, admin_providers, admin_push, admin_resume,
-    admin_skill_limits, admin_sources, admin_sources_settings, admin_title_generation,
-    admin_turn_limit, chat, children, declaration_bump, files, files_upload, folders, health,
+    admin_setup, admin_skill_limits, admin_source_inspection, admin_sources,
+    admin_sources_settings, admin_storage, admin_title_generation, admin_turn_limit,
+    admin_usage_windows, chat, children, declaration_bump, files, files_upload, folders, health,
     host_import, mcp_server, projects, session_settings, sessions, sessions_continue, tags,
 };
 use crate::state::AppState;
@@ -43,6 +49,8 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/admin/icons/{name}", get(console::app_icon))
         .route("/admin/logout", post(console::logout))
         .route("/admin/session", get(console::session_info))
+        // ポートまでのアドレスを開いた人を画面へ送る。
+        .route("/", get(|| async { Redirect::temporary("/admin/ui") }))
         .route("/admin/ui", get(console::admin_ui))
         .route(
             "/admin/ui/console/{version}/{*path}",
@@ -100,6 +108,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
             delete(admin_api::delete_declaration),
         )
         .route("/admin/machine", get(admin_api::machine))
+        .route("/admin/setup", get(admin_setup::show))
         .route("/admin/push/key", get(admin_push::public_key))
         .route(
             "/admin/push/subscriptions",
@@ -202,6 +211,10 @@ pub fn build_router(state: Arc<AppState>) -> Router {
             "/admin/chat/memo/{key}/{id}",
             axum::routing::patch(crate::routes::chat_memo::patch)
                 .delete(crate::routes::chat_memo::remove),
+        )
+        .route(
+            "/admin/chat/poll/{key}",
+            get(crate::routes::chat_agents::poll),
         )
         .route(
             "/admin/chat/queue/{key}",
@@ -340,6 +353,14 @@ pub fn build_router(state: Arc<AppState>) -> Router {
             get(admin_approval_judge::decisions),
         )
         .route(
+            "/admin/settings/storage",
+            get(admin_storage::get).put(admin_storage::put),
+        )
+        .route(
+            "/admin/settings/storage/backup",
+            post(admin_storage::backup),
+        )
+        .route(
             "/admin/settings/auto-wake",
             get(admin_auto_wake::get).put(admin_auto_wake::put),
         )
@@ -419,6 +440,19 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         )
         .route("/admin/sources/catalog", post(admin_sources::catalog))
         .route("/admin/sources/preview", post(admin_sources::preview))
+        .route(
+            "/admin/settings/source-inspection",
+            get(admin_source_inspection::get).put(admin_source_inspection::put),
+        )
+        .route(
+            "/admin/settings/usage-windows",
+            get(admin_usage_windows::get).put(admin_usage_windows::put),
+        )
+        .route(
+            "/admin/settings/usage-windows/{connection}/start",
+            post(admin_usage_windows::start),
+        )
+        .route("/admin/sources/inspect", post(admin_sources::inspect))
         .route("/admin/sources/check", post(admin_sources::check_all))
         .route("/admin/sources/{id}", delete(admin_sources::forget))
         .route("/admin/sources/{id}/update", post(admin_sources::update))
@@ -494,7 +528,23 @@ pub fn build_router(state: Arc<AppState>) -> Router {
                 .layer(library_body_limit()),
         )
         .layer(TraceLayer::new_for_http())
+        // 会話の一覧や履歴の JSON は、圧縮すると数分の 1 になる。流れてくる応答 (SSE) と、すでに圧縮した画面のファイルは触らない。
+        .layer(CompressionLayer::new().compress_when(SizeAbove::new(COMPRESS_FROM).and(is_json)))
         .with_state(state)
+}
+
+/// 小さな応答は 1 回で届くので、圧縮しても速くならない。
+const COMPRESS_FROM: u16 = 1024;
+
+fn is_json(
+    _: axum::http::StatusCode,
+    _: axum::http::Version,
+    headers: &axum::http::HeaderMap,
+    _: &axum::http::Extensions,
+) -> bool {
+    headers
+        .get(axum::http::header::CONTENT_TYPE)
+        .is_some_and(|kind| kind.as_bytes().starts_with(b"application/json"))
 }
 
 /// チャット API の本文上限。base64 の画像 (1 枚 20 MiB まで、最大 20 枚) を載せるため 64 MiB とする。

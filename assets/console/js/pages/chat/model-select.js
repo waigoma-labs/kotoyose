@@ -43,7 +43,6 @@ export function popupPlacement(anchor, viewport) {
 
 /** What the field says about the stored value; `missing` marks one the loaded catalog does not know. */
 function describe(catalog, value) {
-  if (!value) return { name: DEFAULT_LABEL };
   const model = findModel(catalog, value);
   if (model) {
     const notOffered = notOfferedNote(model);
@@ -61,12 +60,24 @@ function describe(catalog, value) {
 /**
  * A model or combo chooser for a form. An empty value is Default; a stored value the catalog does not know is kept
  * and shown as not available.
- * @param {{ catalog: object, value?: string|null, label: string }} options `label` names the field and its popup
+ * @param {object} options
+ * @param {object} options.catalog what can be chosen
+ * @param {string|null} [options.value]
+ * @param {string} options.label names the field and its popup
+ * @param {string} [options.placeholder] where a model must be chosen: shown while none is, instead of offering Default
+ * @param {{ value: string, label: string }} [options.other] a last row, always shown, for a model the list lacks
  * @returns {{ node: HTMLElement, input: HTMLSelectElement, trigger: HTMLButtonElement }} read `input.value` and listen
  *   for `change` on `input`; label and disable `trigger`
  */
-export function modelSelect({ catalog, value, label }) {
-  const input = selectInput(value ?? "", [{ value: "", label: DEFAULT_LABEL }, ...modelChoices(catalog)], { hidden: true });
+export function modelSelect({ catalog, value, label, placeholder, other }) {
+  const emptyLabel = placeholder ?? DEFAULT_LABEL;
+  const input = selectInput(value ?? "", [
+    { value: "", label: emptyLabel }, ...modelChoices(catalog), ...(other ? [other] : []),
+  ], { hidden: true });
+  const describeValue = (current) => {
+    if (!current) return { name: emptyLabel };
+    return current === other?.value ? { name: other.label } : describe(catalog, current);
+  };
   const popupId = `model-select-popup-${++popupIds}`;
   const trigger = el("button", {
     type: "button", class: "input model-select-trigger", "aria-haspopup": "dialog", "aria-expanded": "false",
@@ -77,7 +88,7 @@ export function modelSelect({ catalog, value, label }) {
   let scrim = null;
 
   function show() {
-    const { name, provider, note, hint } = describe(catalog, input.value);
+    const { name, provider, note, hint } = describeValue(input.value);
     trigger.replaceChildren(...[
       el("span", { class: "model-select-name" }, name),
       provider && el("span", { class: "model-select-provider" }, provider),
@@ -156,9 +167,9 @@ export function modelSelect({ catalog, value, label }) {
       label: text, title, checked: current === name, onSelect: () => choose(name),
     }).node;
     const leading = (matches) => {
-      const rows = [matches(DEFAULT_LABEL) && option("", DEFAULT_LABEL, DEFAULT_LABEL)];
+      const rows = [placeholder === undefined && matches(DEFAULT_LABEL) && option("", DEFAULT_LABEL, DEFAULT_LABEL)];
       // A stored model the list does not offer still shows, so the choice is never out of sight.
-      const held = current && !listed ? describe(catalog, current) : null;
+      const held = current && !listed && current !== other?.value ? describe(catalog, current) : null;
       if (held && matches(current, held.name)) {
         rows.push(menuRow({
           label: held.name, detail: held.note, title: held.hint || current, checked: true, disabled: held.missing,
@@ -169,6 +180,7 @@ export function modelSelect({ catalog, value, label }) {
     };
     const { list, reveal } = modelList({
       search: search.input, groups: () => groups, leading,
+      trailing: () => (other ? [option(other.value, other.label, other.label)] : []),
       row: ({ name, label: text }) => option(name, text, name),
       isCurrent: ({ name }) => name === current,
       memory: { get: (id) => folded.get(id) ?? null, remember: (id, state) => folded.set(id, state) },

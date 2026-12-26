@@ -1,4 +1,6 @@
+import { isFresh } from "../start/model.js";
 import { stripNotices, wakeStatusDividerModel } from "./agent-notice.js";
+import { firstChatIdeas } from "./first-chat.js";
 import { rewindButton, rewindContextView } from "./rewind.js";
 import { handoffDivider } from "./handoff-divider.js";
 import { OLDER_RESULT } from "./history-loader.js";
@@ -6,6 +8,7 @@ import { createOlderRow } from "./older-row.js";
 import { createRootedObserver } from "./rooted-observer.js";
 import { chatHref } from "../executions/routes.js";
 import { api } from "../../core/api.js";
+import { isTouchInput } from "../../core/touch.js";
 import { el } from "../../core/dom.js";
 import { openingFocus } from "../../core/touch.js";
 import { mountHeaderMenu } from "./header-menu.js";
@@ -456,7 +459,14 @@ export function mountConversation(chat) {
     chat.syncSendButton();
   };
 
-  chat.onSessionsRendered = () => chat.syncTitle();
+  chat.onSessionsRendered = () => {
+    chat.syncTitle();
+    // The list arrives after the page: the first chat ever gets something to start from.
+    const first = chat.hasNoConversations?.() === true && !isFresh(chat.config);
+    if (first === (chat.firstChat ?? false)) return;
+    chat.firstChat = first;
+    chat.refreshWelcome();
+  };
 
   chat.renderWelcome = function() {
     // A gone default is fixed in Preferences; with no default saved, the same dialog offers one.
@@ -464,9 +474,16 @@ export function mountConversation(chat) {
       : !loadDefaultAlias() && chat.catalog.aliases?.length ? "Choose a default alias" : null;
     chat.messagesEl.replaceChildren(el("div", { class: "chat-empty" },
       el("h2", { class: "chat-empty-title" }, "Start a conversation"),
+      isFresh(chat.config) && el("a", { class: "chat-empty-link", href: "#/start" }, "Set up Kotoyose first"),
       prefsLabel && el("button", {
         type: "button", class: "chat-empty-link", onclick: (event) => chat.openPreferences(event?.currentTarget),
-      }, prefsLabel)));
+      }, prefsLabel),
+      chat.firstChat && firstChatIdeas((text) => {
+        chat.textarea.value = text;
+        chat.fitTextarea?.();
+        chat.syncSendButton();
+        chat.textarea.focus();
+      })));
     chat.refreshInsights?.();
   };
 
@@ -479,7 +496,7 @@ export function mountConversation(chat) {
   const scrollRoot = () => (maxScrollTop() > 0 ? chat.messagesEl : null);
   const olderRow = createOlderRow({ onLoad: () => void chat.history?.loadOlder(), getRoot: scrollRoot });
 
-  // Older turns that came in without their events (read for Rewind or Fork): each bubble reads its own turn's events
+  // Turns that came in without their events (on a phone, or read for Rewind or Fork): each bubble reads its own turn's events
   // when it comes near the screen, and the bubble is filled in then (see hydrateHistoricalTurns).
   const bubbleTurnIds = new Map();
   const bubbleObserver = createRootedObserver({
@@ -494,6 +511,13 @@ export function mountConversation(chat) {
       }
     },
   });
+  function observeBubbles(entries) {
+    for (const { turn, assistantNode } of entries) {
+      if (turn.id == null || !assistantNode?.hydrateEvents || assistantNode.isHydrated?.()) continue;
+      bubbleTurnIds.set(assistantNode, turn.id);
+      bubbleObserver.observe(assistantNode);
+    }
+  }
   // The window changed size: the scroller (list or page) may be the other one now.
   const onWindowResize = () => {
     olderRow.reselect();
@@ -767,12 +791,7 @@ export function mountConversation(chat) {
     // anchors the scroll by itself does not add its own shift on top).
     box.scrollTop = topBefore + (box.scrollHeight - heightBefore);
     if (page) page.scrollTop = pageTopBefore + (page.scrollHeight - pageHeightBefore);
-    // Bubbles that came without their events read them when they come near the screen.
-    for (const { turn, assistantNode } of entries) {
-      if (turn.id == null || !assistantNode?.hydrateEvents || assistantNode.isHydrated?.()) continue;
-      bubbleTurnIds.set(assistantNode, turn.id);
-      bubbleObserver.observe(assistantNode);
-    }
+    observeBubbles(entries);
   };
 
   chat.renderTurns = function() {
@@ -801,6 +820,7 @@ export function mountConversation(chat) {
     chat.ensureWakeFooter();
     syncWakeLimitLine();
     scheduleScrollToBottom();
+    if (isTouchInput()) observeBubbles(entries);
     chat.refreshInsights?.();
   };
 

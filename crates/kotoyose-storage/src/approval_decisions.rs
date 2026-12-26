@@ -3,10 +3,11 @@
 //! 保存層は中身を解釈しない。`tool_title` と `reason` は呼び出し側が伏せた後の文字列で、ここでは長さの上限
 //! (200 文字) と NUL の置き換えだけを行う。保持は 30 日・10,000 行で、書き込みのたびに古い順に消す。
 
-use super::{Memory, SessionRepository};
+use super::SessionRepository;
 use crate::error::{Result, StorageError};
 use crate::nul::{reject_nul, scrub_nul_opt, scrub_nul_string};
-use chrono::{DateTime, Duration, Utc};
+use crate::sql::sql;
+use chrono::{DateTime, Duration, SubsecRound, Utc};
 use serde::Serialize;
 
 /// 保持する日数。
@@ -113,68 +114,49 @@ fn check(row: &ApprovalDecision) -> Result<()> {
     Ok(())
 }
 
-impl Memory {
-    pub(super) fn delete_decisions_of(&mut self, key: &str) {
-        self.decisions.retain(|_, row| {
-            row.conversation_key != key && row.parent_conversation_key.as_deref() != Some(key)
-        });
-    }
-}
-
 const COLUMNS: &str = "id,at,conversation_key,parent_conversation_key,task_id,tool_title,kind,class,\
     stage,decision,judge_decision,reason,connection,model,latency_ms";
 
 impl SessionRepository {
     /// 判断を 1 行書き、保持の上限 (30 日・10,000 行) を超えた古い行を消す。書いた行の id を返す。
-    /// 行数は「新しい id から 10,000 件より前 (`id <= 新しい id - 10,000`)」を消す形で、メモリも同じ。
+    /// 行数は「新しい id から 10,000 件より前 (`id <= 新しい id - 10,000`)」を消す。
     pub async fn insert_approval_decision(&self, row: &ApprovalDecision) -> Result<i64> {
         check(row)?;
         let row = row.clone().bounded();
         let cutoff = Utc::now() - Duration::days(DECISION_RETENTION_DAYS);
-        if let Some(pool) = self.pool.postgres() {
-            let mut tx = pool.begin().await?;
-            let id: i64 = sqlx::query_scalar(
-                "INSERT INTO kotoyose.approval_decisions(at,conversation_key,parent_conversation_key,task_id,
-                    tool_title,kind,class,stage,decision,judge_decision,reason,connection,model,latency_ms)
-                 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) RETURNING id",
-            )
-            .bind(row.at)
-            .bind(&row.conversation_key)
-            .bind(&row.parent_conversation_key)
-            .bind(&row.task_id)
-            .bind(&row.tool_title)
-            .bind(&row.kind)
-            .bind(&row.class)
-            .bind(&row.stage)
-            .bind(&row.decision)
-            .bind(&row.judge_decision)
-            .bind(&row.reason)
-            .bind(&row.connection)
-            .bind(&row.model)
-            .bind(row.latency_ms)
-            .fetch_one(&mut *tx)
+        let mut tx = self.pool.begin().await?;
+        let (id,): (i64,) = sql(
+            "INSERT INTO kotoyose.approval_decisions(at,conversation_key,parent_conversation_key,task_id,
+                tool_title,kind,class,stage,decision,judge_decision,reason,connection,model,latency_ms)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) RETURNING id",
+        )
+        // PostgreSQL の timestamptz の精度に揃える。
+        .bind(row.at.trunc_subsecs(6))
+        .bind(&row.conversation_key)
+        .bind(&row.parent_conversation_key)
+        .bind(&row.task_id)
+        .bind(&row.tool_title)
+        .bind(&row.kind)
+        .bind(&row.class)
+        .bind(&row.stage)
+        .bind(&row.decision)
+        .bind(&row.judge_decision)
+        .bind(&row.reason)
+        .bind(&row.connection)
+        .bind(&row.model)
+        .bind(row.latency_ms)
+        .one(&mut tx)
+        .await?;
+        sql("DELETE FROM kotoyose.approval_decisions WHERE at < $1")
+            .bind(cutoff)
+            .execute(&mut tx)
             .await?;
-            sqlx::query("DELETE FROM kotoyose.approval_decisions WHERE at < $1")
-                .bind(cutoff)
-                .execute(&mut *tx)
-                .await?;
-            // 行数の上限: 新しい id から数えて上限より前の行を消す (id は単調に増える)。
-            sqlx::query("DELETE FROM kotoyose.approval_decisions WHERE id <= $1")
-                .bind(id - i64::try_from(DECISION_MAX_ROWS).unwrap_or(i64::MAX))
-                .execute(&mut *tx)
-                .await?;
-            tx.commit().await?;
-            return Ok(id);
-        }
-        let mut memory = self.memory.lock().map_err(|_| StorageError::Lock)?;
-        memory.next_decision_id += 1;
-        let id = memory.next_decision_id;
-        memory.decisions.insert(id, ApprovalDecision { id, ..row });
-        memory.decisions.retain(|_, stored| stored.at >= cutoff);
-        let oldest_kept = id - i64::try_from(DECISION_MAX_ROWS).unwrap_or(i64::MAX);
-        memory
-            .decisions
-            .retain(|stored_id, _| *stored_id > oldest_kept);
+        // 行数の上限: 新しい id から数えて上限より前の行を消す (id は単調に増える)。
+        sql("DELETE FROM kotoyose.approval_decisions WHERE id <= $1")
+            .bind(id - i64::try_from(DECISION_MAX_ROWS).unwrap_or(i64::MAX))
+            .execute(&mut tx)
+            .await?;
+        tx.commit().await?;
         Ok(id)
     }
 
@@ -189,40 +171,17 @@ impl SessionRepository {
         };
         // 保持の期間より古い行は、まだ消えていなくても返さない。
         let cutoff = Utc::now() - Duration::days(DECISION_RETENTION_DAYS);
-        if let Some(pool) = self.pool.postgres() {
-            return Ok(sqlx::query_as(&format!(
-                "SELECT {COLUMNS} FROM kotoyose.approval_decisions
-                 WHERE ($1::text IS NULL OR conversation_key=$1 OR parent_conversation_key=$1)
-                   AND ($2::text IS NULL OR task_id=$2) AND at >= $4
-                 ORDER BY id DESC LIMIT $3"
-            ))
-            .bind(&filter.conversation)
-            .bind(&filter.task)
-            .bind(i64::try_from(limit).unwrap_or(100))
-            .bind(cutoff)
-            .fetch_all(pool)
-            .await?);
-        }
-        Ok(self
-            .memory
-            .lock()
-            .map_err(|_| StorageError::Lock)?
-            .decisions
-            .values()
-            .rev()
-            .filter(|row| {
-                row.at >= cutoff
-                    && filter.conversation.as_deref().is_none_or(|key| {
-                        row.conversation_key == key
-                            || row.parent_conversation_key.as_deref() == Some(key)
-                    })
-                    && filter
-                        .task
-                        .as_deref()
-                        .is_none_or(|task| row.task_id.as_deref() == Some(task))
-            })
-            .take(limit)
-            .cloned()
-            .collect())
+        sql(format!(
+            "SELECT {COLUMNS} FROM kotoyose.approval_decisions
+             WHERE (CAST($1 AS text) IS NULL OR conversation_key=$1 OR parent_conversation_key=$1)
+               AND (CAST($2 AS text) IS NULL OR task_id=$2) AND at >= $4
+             ORDER BY id DESC LIMIT $3"
+        ))
+        .bind(&filter.conversation)
+        .bind(&filter.task)
+        .bind(i64::try_from(limit).unwrap_or(100))
+        .bind(cutoff)
+        .all(self.pool.db())
+        .await
     }
 }

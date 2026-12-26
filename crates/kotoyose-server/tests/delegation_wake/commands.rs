@@ -360,3 +360,121 @@ async fn the_auto_wake_limit_applies_to_commands_too() {
     assert_eq!(notices.len(), 1);
     assert_eq!(notices[0].task_id, id);
 }
+
+/// 前の Host が残した行。`minutes` 分前に終わった。
+async fn left_behind(h: &Harness, key: &str, id: &str, status: &str, minutes: i64) {
+    let ended = chrono::Utc::now() - chrono::Duration::minutes(minutes);
+    let row = kotoyose_storage::BackgroundCommand {
+        id: id.into(),
+        owner: "admin".into(),
+        conversation_key: key.into(),
+        label: Some("Final checks".into()),
+        command: "make check".into(),
+        place: "local".into(),
+        cwd: "/srv/work".into(),
+        status: status.into(),
+        exit_code: None,
+        signal: None,
+        started_at: ended,
+        ended_at: Some(ended),
+        delivered_at: None,
+        output_tail: Some("3614 ok\n".into()),
+        output_bytes: 8,
+        truncated: false,
+        pgid: None,
+        proc_token: None,
+        host: None,
+        stopped_by: None,
+    };
+    h.state.sessions.insert_command(&row).await.unwrap();
+}
+
+/// 起動時と同じ順で回復する。
+async fn restart(h: &Harness) {
+    kotoyose_server::commands::recover(&h.state).await;
+    kotoyose_server::delegation::recover(h.state.clone()).await;
+}
+
+fn command_wakes(h: &Harness) -> usize {
+    h.script
+        .requests()
+        .iter()
+        .filter(|req| task_of(req).starts_with("<command-notification>"))
+        .count()
+}
+
+#[tokio::test]
+async fn a_restart_wakes_the_conversation_of_a_command_it_cut_off() {
+    let h = harness();
+    let key = "restart-lost";
+    let parent = start_parent(&h, key, json!({})).await;
+    end_parent(&h, &parent).await;
+    // 2 本あっても、起こすのは 1 度だけ。
+    left_behind(&h, key, "cmd_00000000000000e1", "lost", 1).await;
+    left_behind(&h, key, "cmd_00000000000000e2", "exited", 1).await;
+    restart(&h).await;
+    let text = task_of(&command_wake(&h).await).to_owned();
+    for expected in [
+        "<command-id>cmd_00000000000000e1</command-id>",
+        "<command-id>cmd_00000000000000e2</command-id>",
+        "<status>lost</status>",
+        "This command was cut off before it finished",
+        "<output-tail>3614 ok\n</output-tail>",
+    ] {
+        assert!(text.contains(expected), "{expected} in {text}");
+    }
+    assert!(delivered(&h, key, "cmd_00000000000000e1").await);
+    // 渡したあとの再起動では、もう起こさない。
+    restart(&h).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(command_wakes(&h), 1);
+}
+
+#[tokio::test]
+async fn a_restart_leaves_old_and_stopped_commands_to_the_next_message() {
+    let h = harness();
+    let mut keys = Vec::new();
+    for (key, status, minutes) in [("old", "lost", 90), ("stopped", "killed", 1)] {
+        let parent = start_parent(&h, key, json!({})).await;
+        end_parent(&h, &parent).await;
+        left_behind(&h, key, &format!("cmd_{key}"), status, minutes).await;
+        keys.push(key);
+    }
+    restart(&h).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(command_wakes(&h), 0);
+    for key in keys {
+        assert_eq!(
+            h.state.delegation.take_notices("admin", key).commit().len(),
+            1
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_restart_does_not_repeat_a_notice_whose_turn_the_owner_stopped() {
+    let h = harness();
+    for (key, metadata, wakes) in [
+        ("owner-stopped", json!({"stop_requested": true}), 0),
+        (
+            "cut-off",
+            json!({"stopped": {"cause": "host_restart", "at": chrono::Utc::now()}, "auto_resume": "skipped"}),
+            1,
+        ),
+    ] {
+        let parent = start_parent(&h, key, json!({})).await;
+        end_parent(&h, &parent).await;
+        let id = format!("cmd_{key}");
+        left_behind(&h, key, &id, "lost", 1).await;
+        let mut patch = metadata;
+        patch["wake_notices"] = json!([{"task_id": id}]);
+        h.state
+            .sessions
+            .merge_interaction_metadata(parent.meta.interaction_id, &patch)
+            .await
+            .unwrap();
+        restart(&h).await;
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        assert_eq!(command_wakes(&h), wakes, "{key}");
+    }
+}

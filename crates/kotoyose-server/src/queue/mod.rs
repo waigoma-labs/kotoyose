@@ -15,7 +15,7 @@ mod steer;
 #[cfg(test)]
 mod tests;
 
-pub(crate) use api::{delete_all, delete_item, list, patch_item, post, send_now};
+pub(crate) use api::{current, delete_all, delete_item, list, patch_item, post, send_now};
 pub(crate) use runtime::{Outcome, QueueRuntime, SettleGuard};
 pub(crate) use steer::{delete as delete_steer, post as steer};
 

@@ -1,10 +1,10 @@
 use super::SessionRepository;
 use super::session_metrics::CompletedTurn;
 use crate::error::{Result, StorageError};
-use crate::nul::{scrub_nul, scrub_nul_serialized, scrub_nul_typed};
+use crate::nul::{scrub_nul, scrub_nul_serialized};
+use crate::sql::{scalar, sql};
 use chrono::{DateTime, Utc};
 use kotoyose_domain::{turn_metrics::TurnMetrics, turn_summary::TurnSummary};
-use std::borrow::Cow;
 
 /// 再起動時に未終了の interaction へ記録する理由。
 pub const RESTART_REASON: &str = "server restarted during turn";
@@ -130,36 +130,37 @@ impl SessionRepository {
             .try_into()
             .map_err(|_| StorageError::Invalid("response too long"))?;
         let finished_at = Utc::now();
-        if let Some(pool) = self.pool.postgres() {
-            Ok(sqlx::query("UPDATE kotoyose.interactions SET status='completed',response=$2,response_chars=$3,tokens_in=$4,tokens_out=$5,runtime_session_id=COALESCE($6,runtime_session_id),completed_at=$7,duration_ms=LEAST(2147483647,EXTRACT(EPOCH FROM ($7-received_at))*1000)::integer,ttft_ms=$8,gen_ms=$9,gen_tokens=$10,gen_tokens_estimated=$11,runtime_turn_ref=COALESCE($12,runtime_turn_ref),turn_summary=$13,gen_source=$14 WHERE id=$1").bind(id).bind(response).bind(chars).bind(tokens_in).bind(tokens_out).bind(runtime_session_id).bind(finished_at).bind(metrics.and_then(|m| m.ttft_ms)).bind(metrics.and_then(|m| m.gen_ms)).bind(metrics.and_then(|m| m.tokens)).bind(metrics.and_then(|m| m.estimated)).bind(runtime_turn_ref).bind(summary.map(scrub_nul_serialized).transpose()?.map(sqlx::types::Json)).bind(metrics.and_then(|m| m.gen_source).map(|source| source.as_str())).execute(pool).await?.rows_affected()>0)
-        } else {
-            // PostgreSQL に書く場合と同じ内容にそろえる。
-            let summary = summary.map(scrub_nul_typed).transpose()?;
-            let mut m = self.memory.lock().map_err(|_| StorageError::Lock)?;
-            Ok(m.interaction_mut(id)
-                .map(|r| {
-                    r.status = "completed".into();
-                    r.response = Some(response.into());
-                    r.response_chars = Some(chars);
-                    r.tokens_in = tokens_in;
-                    r.tokens_out = tokens_out;
-                    if let Some(runtime_session_id) = runtime_session_id {
-                        r.runtime_session_id = Some(runtime_session_id.into());
-                    }
-                    if let Some(reference) = runtime_turn_ref {
-                        r.runtime_turn_ref = Some(reference.into());
-                    }
-                    r.metrics = metrics.cloned();
-                    r.turn_summary = summary.map(Cow::into_owned);
-                    r.completed_at = Some(finished_at);
-                    r.duration_ms = Some(
-                        (finished_at - r.received_at)
-                            .num_milliseconds()
-                            .clamp(0, i32::MAX as i64) as i32,
-                    );
-                })
-                .is_some())
-        }
+
+        let updated = sql(format!(
+            "UPDATE kotoyose.interactions
+             SET status='completed', response=$2, response_chars=$3, tokens_in=$4, tokens_out=$5,
+                 runtime_session_id=COALESCE($6,runtime_session_id), completed_at=$7,
+                 duration_ms={}, ttft_ms=$8, gen_ms=$9, gen_tokens=$10, gen_tokens_estimated=$11,
+                 runtime_turn_ref=COALESCE($12,runtime_turn_ref), turn_summary=$13, gen_source=$14
+             WHERE id=$1",
+            self.pool.dialect().elapsed_ms("received_at", "$7")
+        ))
+        .bind(id)
+        .bind(response)
+        .bind(chars)
+        .bind(tokens_in)
+        .bind(tokens_out)
+        .bind(runtime_session_id)
+        .bind(finished_at)
+        .bind(metrics.and_then(|m| m.ttft_ms))
+        .bind(metrics.and_then(|m| m.gen_ms))
+        .bind(metrics.and_then(|m| m.tokens))
+        .bind(metrics.and_then(|m| m.estimated))
+        .bind(runtime_turn_ref)
+        .bind(summary.map(scrub_nul_serialized).transpose()?)
+        .bind(
+            metrics
+                .and_then(|m| m.gen_source)
+                .map(|source| source.as_str()),
+        )
+        .execute(self.pool.db())
+        .await?;
+        Ok(updated > 0)
     }
 
     pub async fn record_failed(&self, id: i64, message: &str) -> Result<bool> {
@@ -206,53 +207,32 @@ impl SessionRepository {
         scope: FailureScope,
     ) -> Result<bool> {
         let message = &*scrub_nul(message);
-        if let Some(pool) = self.pool.postgres() {
-            let predicate = match scope {
-                FailureScope::ById => "id=$1",
-                FailureScope::InProgress => "id=$1 AND status='in_progress'",
-            };
-            let query = format!(
+
+        let predicate = match scope {
+            FailureScope::ById => "id=$1",
+            FailureScope::InProgress => "id=$1 AND status='in_progress'",
+        };
+        let query = format!(
                 "UPDATE kotoyose.interactions SET status='failed',error_message=$2,completed_at=$3,
                  ttft_ms=$4,gen_ms=$5,gen_tokens=$6,gen_tokens_estimated=$7,turn_summary=$8,gen_source=$9 WHERE {predicate}"
             );
-            return Ok(sqlx::query(&query)
-                .bind(id)
-                .bind(message)
-                .bind(finished_at)
-                .bind(metrics.and_then(|m| m.ttft_ms))
-                .bind(metrics.and_then(|m| m.gen_ms))
-                .bind(metrics.and_then(|m| m.tokens))
-                .bind(metrics.and_then(|m| m.estimated))
-                .bind(
-                    summary
-                        .map(scrub_nul_serialized)
-                        .transpose()?
-                        .map(sqlx::types::Json),
-                )
-                .bind(
-                    metrics
-                        .and_then(|m| m.gen_source)
-                        .map(|source| source.as_str()),
-                )
-                .execute(pool)
-                .await?
-                .rows_affected()
-                > 0);
-        }
-        let summary = summary.map(scrub_nul_typed).transpose()?;
-        let mut memory = self.memory.lock().map_err(|_| StorageError::Lock)?;
-        let Some(row) = memory.interaction_mut(id).filter(|row| match scope {
-            FailureScope::ById => true,
-            FailureScope::InProgress => row.status == "in_progress",
-        }) else {
-            return Ok(false);
-        };
-        row.status = "failed".into();
-        row.error_message = Some(message.into());
-        row.metrics = metrics.cloned();
-        row.turn_summary = summary.map(Cow::into_owned);
-        row.completed_at = Some(finished_at);
-        Ok(true)
+        return Ok(sql(&query)
+            .bind(id)
+            .bind(message)
+            .bind(finished_at)
+            .bind(metrics.and_then(|m| m.ttft_ms))
+            .bind(metrics.and_then(|m| m.gen_ms))
+            .bind(metrics.and_then(|m| m.tokens))
+            .bind(metrics.and_then(|m| m.estimated))
+            .bind(summary.map(scrub_nul_serialized).transpose()?)
+            .bind(
+                metrics
+                    .and_then(|m| m.gen_source)
+                    .map(|source| source.as_str()),
+            )
+            .execute(self.pool.db())
+            .await?
+            > 0);
     }
 
     /// `started_before` より前に受け付けた処理中の履歴を失敗にし、更新件数を返す。
@@ -261,22 +241,13 @@ impl SessionRepository {
         started_before: DateTime<Utc>,
         reason: &str,
     ) -> Result<u64> {
-        let ids: Vec<i64> = if let Some(pool) = self.pool.postgres() {
-            sqlx::query_scalar(
+        let ids: Vec<i64> = {
+            scalar(
                 "SELECT id FROM kotoyose.interactions WHERE status='in_progress' AND received_at < $1"
             )
             .bind(started_before)
-            .fetch_all(pool)
+            .all(self.pool.db())
             .await?
-        } else {
-            self.memory
-                .lock()
-                .map_err(|_| StorageError::Lock)?
-                .interactions
-                .iter()
-                .filter(|row| row.status == "in_progress" && row.received_at < started_before)
-                .map(|row| row.id)
-                .collect()
         };
         let now = Utc::now();
         let mut count = 0;
@@ -308,7 +279,7 @@ mod tests {
     use crate::{InteractionRecord, StoragePool};
     use serde_json::json;
 
-    /// 要約の `context_breakdown` に NUL が入っても、完了・失敗のどちらもメモリと PostgreSQL で保存できる。
+    /// 要約の `context_breakdown` に NUL が入っても、完了・失敗のどちらもどの保存先でも保存できる。
     /// (PostgreSQL 側は KOTOYOSE_TEST_DATABASE_URL に明示した使い捨て DB だけ。)
     #[tokio::test]
     async fn a_summary_with_nul_is_stored_scrubbed_on_both_backends() {

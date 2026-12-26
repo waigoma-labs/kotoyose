@@ -41,6 +41,7 @@ jobs:
           cargo check --target x86_64-pc-windows-gnu -p kotoyose-child-app -p kotoyose-desktop
           cargo clippy --target x86_64-pc-windows-gnu -p kotoyose-desktop --all-targets -- -D warnings
           node --test tests/*.mjs 'assets/console/js/**/*.test.mjs'
+          bash scripts/tests/get.test.sh
       - name: Public tree and leak check
         run: |
           scripts/public-tree.sh public

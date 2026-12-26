@@ -217,11 +217,19 @@
   align-items: center;
   gap: 8px;
 }
-.model-candidate > .picker-button { justify-content: space-between; border-color: var(--hairline); }
 .model-candidate > .btn-sm { grid-column: 3; grid-row: 1; }
 /* "Other…": the typed model id takes a line of its own under the picker. */
-.model-candidate > .picker-button ~ .input-mono { grid-column: 1 / 3; grid-row: 2; }
+.model-candidate > .model-select ~ .input-mono { grid-column: 1 / 3; grid-row: 2; }
+/* A phone: the model takes the whole line, with its connection and Remove below it. */
+@media (max-width: 640px) {
+  .model-candidate { grid-template-columns: minmax(0, 1fr) auto; }
+  .model-candidate + .model-candidate { margin-top: 12px; }
+  .model-candidate > .model-select,
+  .model-candidate > .model-select ~ .input-mono { grid-column: 1 / -1; grid-row: auto; }
+  .model-candidate > .model-select ~ .btn-sm { grid-column: 2; grid-row: auto; }
+}
 .form-actions { display: flex; gap: 8px; justify-content: space-between; align-items: center; flex-wrap: wrap; }
+.storage-location { margin: 0; overflow-wrap: anywhere; }
 .form-actions-end { display: flex; gap: 8px; align-items: center; margin-left: auto; }
 .reasons { margin: 0; padding-left: 18px; color: var(--text-2); font-size: 13px; }
 

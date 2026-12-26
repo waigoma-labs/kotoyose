@@ -6,7 +6,7 @@ use chrono::{DateTime, Utc};
 use futures_util::FutureExt;
 use kotoyose_domain::ConfigV2;
 use kotoyose_server::{AdminAuthConfig, AppState, build_router};
-use kotoyose_storage::{SecretStore, SessionRepository, StoragePool};
+use kotoyose_storage::{SecretStore, SessionRepository, StorageKind, StoragePool};
 use tracing_subscriber::EnvFilter;
 
 #[cfg(target_env = "musl")]
@@ -41,6 +41,7 @@ async fn main() -> anyhow::Result<()> {
     let state = bootstrap(started_at).await?;
     tokio::spawn(kotoyose_server::warm_provider_cache(state.clone()));
     tokio::spawn(kotoyose_server::warm_agent_models(state.clone()));
+    tokio::spawn(kotoyose_server::usage_windows::run(state.clone()));
     let host = std::env::var("HOST").unwrap_or_else(|_| "127.0.0.1".into());
     validate_bind(&host, &state.auth)?;
     let port: u16 = std::env::var("PORT")
@@ -100,6 +101,7 @@ async fn main() -> anyhow::Result<()> {
     // 前の実行の受け取り途中と、行の無い添付の実体を消す。
     kotoyose_server::start_file_inbox(&state).await;
     kotoyose_server::start_push(&state).await;
+    kotoyose_server::warm_console();
     let router = build_router(state.clone());
     let http = tokio::spawn(async move {
         axum::serve(
@@ -132,85 +134,107 @@ async fn main() -> anyhow::Result<()> {
 }
 
 async fn bootstrap(started_at: DateTime<Utc>) -> anyhow::Result<std::sync::Arc<AppState>> {
-    let explicit = std::env::var_os("KOTOYOSE_CONFIG").is_some();
-    let config_path = std::env::var("KOTOYOSE_CONFIG")
-        .ok()
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("config.yml"));
-    let (config, stored_path) = if config_path.exists() {
+    let explicit = std::env::var_os("KOTOYOSE_CONFIG").is_some_and(|path| !path.is_empty());
+    let config_path = kotoyose_server::startup::config_path(
+        std::env::var_os("KOTOYOSE_CONFIG"),
+        std::path::Path::new(""),
+        std::env::var_os("XDG_CONFIG_HOME"),
+        std::env::var_os("HOME"),
+    );
+    let config = if config_path.exists() {
         let text = tokio::fs::read_to_string(&config_path)
             .await
             .with_context(|| format!("failed to read {}", config_path.display()))?;
-        let config = ConfigV2::from_yaml_str(&text).context("invalid KOTOYOSE_CONFIG")?;
-        (config, Some(config_path))
+        ConfigV2::from_yaml_str(&text)
+            .with_context(|| format!("invalid configuration in {}", config_path.display()))?
     } else if explicit {
         anyhow::bail!("{} does not exist", config_path.display());
     } else {
-        tracing::warn!("config.yml not found; starting with an empty config");
-        (ConfigV2::default(), None)
+        // 画面で最初に保存するときに、ここへファイルを作る。
+        if let Some(folder) = config_path.parent().filter(|p| !p.as_os_str().is_empty())
+            && let Err(error) = std::fs::create_dir_all(folder)
+        {
+            tracing::warn!(%error, path = %folder.display(), "could not create the configuration folder");
+        }
+        tracing::info!(path = %config_path.display(), "starting without a configuration; the Console creates it");
+        ConfigV2::default()
     };
-    let pool = StoragePool::from_env().await?;
-    let storage_mode = if let Some(pg) = pool.pg_pool() {
+    let (pool, storage) = kotoyose_server::storage_choice::start().await?;
+    if pool.kind() != StorageKind::Memory {
         // DB は Host 1 台で使う前提。起動前から残っている処理中の行を回収する。
-        SessionRepository::new(pg)
+        SessionRepository::new(pool.clone())
             .fail_stale_in_progress(started_at, kotoyose_storage::RESTART_REASON)
             .await
             .context("failed to reconcile interrupted turns")?;
-        "postgres"
-    } else {
-        "memory"
-    };
+    }
     let secrets = load_secrets(&pool).await?;
     tracing::info!(
-        storage = storage_mode,
+        storage = pool.kind().as_str(),
         secrets_enabled = secrets.is_some(),
-        config = ?stored_path,
+        config = %config_path.display(),
         "kotoyose bootstrap complete"
     );
     let mut state = AppState::new(
         config,
-        stored_path,
+        Some(config_path),
         pool,
         AdminAuthConfig::from_env(),
         secrets,
     );
+    std::sync::Arc::get_mut(&mut state)
+        .context("the state is not shared yet")?
+        .storage = storage;
     kotoyose_server::persist_admin_sessions(&mut state);
     Ok(state)
 }
 
 async fn load_secrets(pool: &StoragePool) -> anyhow::Result<Option<SecretStore>> {
-    let key_file = std::env::var("KOTOYOSE_MASTER_KEY_FILE")
+    let named_key = std::env::var("KOTOYOSE_MASTER_KEY_FILE")
         .ok()
         .filter(|v| !v.is_empty())
-        .map(PathBuf::from)
-        .or_else(|| {
-            std::env::var_os("HOME")
-                .map(|h| PathBuf::from(h).join(".local/share/kotoyose/master.key"))
-        });
+        .map(PathBuf::from);
+    let default_key =
+        std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/share/kotoyose/master.key"));
+    let named = named_key.is_some();
+    let key_file = named_key.or(default_key);
     let has_env = std::env::var("KOTOYOSE_SECRETS_KEY")
         .ok()
         .is_some_and(|v| !v.is_empty());
-    if !has_env && !key_file.as_ref().is_some_and(|f| f.is_file()) {
-        return Ok(None);
-    }
     let path = std::env::var("KOTOYOSE_SECRETS_PATH")
         .ok()
         .filter(|v| !v.trim().is_empty());
+    if !has_env && !key_file.as_ref().is_some_and(|f| f.is_file()) {
+        // 場所を指定した鍵が無いのは設定の間違いなので、代わりを作らない。
+        return match key_file {
+            Some(key) if !named && path.is_none() => {
+                kotoyose_server::startup::create_secrets(pool, &key, "secrets.json".as_ref()).await
+            }
+            _ => Ok(None),
+        };
+    }
     let file = key_file.unwrap_or_default();
-    let store = SecretStore::from_env_or_file(
-        path.as_deref().unwrap_or("secrets.json"),
-        "KOTOYOSE_SECRETS_KEY",
-        &file,
-    )
-    .with_context(|| "failed to load secrets master key")?;
-    if path.is_none()
-        && let Some(pg) = pool.pg_pool()
-    {
-        let store = store.with_postgres(pg);
-        store.ensure_schema().await?;
+    let open = || {
+        SecretStore::from_env_or_file(
+            path.as_deref().unwrap_or("secrets.json"),
+            "KOTOYOSE_SECRETS_KEY",
+            &file,
+        )
+        .context("failed to load secrets master key")
+    };
+    let store = open()?;
+    if path.is_some() || pool.kind() == StorageKind::Memory {
         return Ok(Some(store));
     }
-    Ok(Some(store))
+    let database = open()?.with_database(pool.clone());
+    database.ensure_schema().await?;
+    // DB が無かった頃の Host はファイルに保存した。SQLite の側に 1 件も無い間は、それを使い続ける。
+    if pool.kind() == StorageKind::Sqlite
+        && std::path::Path::new("secrets.json").exists()
+        && database.list_metadata_async().await?.is_empty()
+    {
+        return Ok(Some(store));
+    }
+    Ok(Some(database))
 }
 
 async fn shutdown_signal() {

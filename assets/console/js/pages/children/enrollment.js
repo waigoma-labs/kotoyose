@@ -9,7 +9,7 @@ import { field, textInput } from "../../components/form.js";
 import { notice } from "../../components/states.js";
 import {
   FALLBACK_ADDRESS_HINT, LOOPBACK_WARNING, NOT_LISTENING_HINT,
-  enrollCommand, isLoopbackAddress, maskCode,
+  enrollCommand, installCommand, isLoopbackAddress, maskCode,
 } from "./enrollment-model.js";
 
 const NAME_PATTERN = "[A-Za-z0-9][A-Za-z0-9_.-]{0,63}";
@@ -38,6 +38,12 @@ function issuedView(issued, name) {
   copyCode.addEventListener("click", () => copyText(issued.code, copyStatus, "Code copied"));
   const copyCommand = el("button", { class: "btn btn-sm", type: "button" }, "Copy command");
   copyCommand.addEventListener("click", () => copyText(enrollCommand(issued.code, name), copyStatus, "Command copied"));
+  // Older hosts, and hosts that take releases from another repository, send no installer.
+  const installer = issued.installer?.url && issued.installer.version ? issued.installer : null;
+  const copyInstall = installer
+    ? el("button", { class: "btn btn-sm btn-primary", type: "button" }, "Copy Linux install command") : null;
+  copyInstall?.addEventListener("click", () =>
+    copyText(installCommand(installer, issued.code, name), copyStatus, "Install command copied"));
   const lines = [];
   if (issued.address) lines.push(el("p", { class: "hint" }, "Child connects to: ", el("span", { class: "mono" }, issued.address)));
   if (issued.expires_at) {
@@ -48,7 +54,11 @@ function issuedView(issued, name) {
   if (!lines.length) lines.push(el("p", { class: "hint" }, "Enrollment code issued."));
   const parts = [...lines];
   if (isLoopbackAddress(issued.address)) parts.push(notice(LOOPBACK_WARNING));
-  parts.push(code, el("div", { class: "enroll-actions" }, toggle, copyCode, copyCommand, copyStatus));
+  parts.push(code, el("div", { class: "enroll-actions" }, copyInstall, toggle, copyCode, copyCommand, copyStatus));
+  parts.push(el("p", { class: "hint" }, installer
+    ? "New Linux x64 machine: paste the install command into its terminal; it installs the child and enrolls it. "
+      + "Where the child is already installed, use Copy command."
+    : "Copy command enrolls a machine where the child is already installed."));
   return parts;
 }
 

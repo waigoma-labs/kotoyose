@@ -1,0 +1,42 @@
+/* Get started: the numbered steps of the first-run guide. */
+.start-steps { display: flex; flex-direction: column; gap: 16px; max-width: 760px; margin: 0; padding: 0; list-style: none; }
+.start-step { display: grid; grid-template-columns: 28px minmax(0, 1fr); gap: 12px; padding: 16px; }
+.start-mark {
+  display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px;
+  border: 1px solid var(--hairline); border-radius: 50%; color: var(--text-2); font-size: 13px;
+}
+.start-step.is-done > .start-mark { border-color: transparent; background: var(--accent); color: var(--accent-ink); }
+.start-step.is-current { border-color: var(--accent); }
+.start-step.is-current > .start-mark { border-color: var(--accent); color: var(--accent); }
+/* Only the step that is next has a filled button. */
+.start-step:not(.is-current) .btn-primary { border-color: var(--hairline); background: var(--raised); color: var(--text); }
+.start-step-main { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.start-step-title { margin: 0; font-size: 16px; line-height: 28px; }
+.start-step-main > .hint { margin: 0; }
+.start-step-title + .hint { margin-top: -8px; }
+.start-tools { display: flex; flex-direction: column; border: 1px solid var(--hairline-soft); border-radius: 8px; }
+.start-tool { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; }
+.start-tool + .start-tool { border-top: 1px solid var(--hairline-soft); }
+.start-tool-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 28px; }
+.start-tool .stack > :empty, .start-step .error:empty { display: none; }
+.start-tool a { overflow-wrap: anywhere; }
+.start-tools[hidden], .start-others[hidden] { display: none; }
+.start-others > .start-tools, .start-others > .hint { margin: 8px 0 0; }
+.start-tools-foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.start-tools-foot .hint { margin: 0; }
+.start-install { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 6px; }
+.start-install code { overflow-wrap: anywhere; user-select: all; }
+.start-folder { display: flex; gap: 8px; align-items: flex-start; }
+.start-folder > .path-picker { flex: 1; min-width: 0; }
+.start-chat { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.start-chat .hint { margin: 0; }
+.start-step .btn.is-waiting { opacity: .55; }
+.start-step .chat-setting-section > h3 { display: none; }
+@media (max-width: 640px) {
+  .start-step { position: relative; grid-template-columns: minmax(0, 1fr); padding: 12px; }
+  .start-step > .start-mark { position: absolute; top: 12px; left: 12px; }
+  .start-step-title { padding-left: 38px; }
+  .start-folder { flex-direction: column; align-items: stretch; }
+  .start-folder > .btn { justify-content: center; }
+  .start-step .chat-setting-row { grid-template-columns: minmax(0, 1fr); }
+}

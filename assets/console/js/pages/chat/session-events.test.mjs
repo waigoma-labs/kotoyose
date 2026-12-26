@@ -41,18 +41,19 @@ test("createSessionEventsStore caches fetches, deduplicates inflight, and respec
   assert.equal(initialMetrics.stepCount, null);
 
   const loadAll = store.ensureAllEvents();
-  // Calling loadTurnEvents for turn 1 while already inflight must deduplicate (no second fetch)
-  const dupLoad = store.loadTurnEvents(1);
+  // Calling loadTurnEvents for turn 5 while already inflight must deduplicate (no second fetch)
+  const dupLoad = store.loadTurnEvents(5);
+  assert.deepEqual(calls, [5, 4, 3], "the newest turns come first");
   assert.equal(maxInflight, EVENT_FETCH_CONCURRENCY, "Must cap concurrent fetches to EVENT_FETCH_CONCURRENCY");
 
   // Resolve in waves
-  for (const id of [1, 2, 3]) {
+  for (const id of [5, 4, 3]) {
     resolvers.get(id)([
       { seq: 0, kind: "tool_call", payload: { type: "tool_call", id: `tc-${id}`, name: "Read" } },
     ]);
   }
   await new Promise((r) => setImmediate(r));
-  for (const id of [4, 5]) {
+  for (const id of [2, 1]) {
     resolvers.get(id)([]);
   }
   await Promise.all([loadAll, dupLoad]);

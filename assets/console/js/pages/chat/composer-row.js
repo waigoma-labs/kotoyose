@@ -4,6 +4,9 @@ import { hasWorktrees, repositoryKey, worktreePicker } from "./worktree-picker.j
 import { modelConnectionMemory, modelEffortMemory, modelGroupMemory } from "./selection/model-efforts.js";
 import { menuGroup, menuRow } from "./selection-menu.js";
 import { modelMenu } from "./model-menu.js";
+import { workingWorktree } from "./worktree-activity.js";
+import { mountQuotaMeter } from "./quota-meter.js";
+import { worktreeOf } from "./selection/folder-model.js";
 import { selectionPopups } from "./selection-popup.js";
 import { api } from "../../core/api.js";
 import { catalogRefs } from "../../core/model-catalog.js";
@@ -21,7 +24,7 @@ const TITLES = { folder: "Folder", worktree: "Worktree", toolset: "Toolset", mod
 const FLAT_ALIAS_NOTE = "Changing a part starts from the model only; this alias's own prompts and tools are not carried over.";
 
 function modelPicker(chat, ui) {
-  const { selection, catalog, tags } = chat;
+  const { selection, catalog } = chat;
   const effortOf = (ref) => {
     const effort = ref === selection.model ? selection.effort : chat.modelEfforts.get(ref);
     return effortStepsFor(catalog, ref).includes(effort) ? effort : null;
@@ -55,7 +58,7 @@ function modelPicker(chat, ui) {
 
   /** The saved aliases, folded like a provider and grouped by their tags. */
   function savedGroup(matches, group) {
-    const tagged = savedGroups(catalog, tags);
+    const tagged = savedGroups(catalog, chat.tags);
     const aliasRows = (items, tag) => items.filter(({ name }) => matches(name, tag)).map(({ name }) => menuRow({
       label: name, checked: selection.mode === "alias" && selection.alias === name,
       onSelect: () => ui.apply(chooseAlias, name),
@@ -118,7 +121,7 @@ const PICKERS = {
 const CHIP_ICONS = { folder: "folder", worktree: "branch", toolset: "wrench", approval: "shield" };
 
 /**
- * The composer's selection controls. `top` (folder, alias, toolset) sits above the text and `row` (+, model, approval,
+ * The composer's selection controls. `top` (folder, alias, toolset) sits above the text and `row` (+, model, quota, approval,
  * context ring, Send) below it; both views share this layout and only spacing differs (chat.css).
  * @param {object} chat the chat page state
  * @param {(selection: object) => unknown} onChange applies a new selection
@@ -150,6 +153,10 @@ export function mountSelectionRow(chat, onChange, { attach, send, meter, onPopup
   const popups = selectionPopups({ onToggle: onPopup, bounds: () => row.closest(".chat-stage") });
   /** The `repositoryKey` of the current folder when it is outside every worktree; a late answer is for this one only. */
   let shownRepository = null;
+  let turnSummaries = [];
+  /** The worktree the agent works in while the conversation's folder is outside every worktree: `{ name, dir }` or null. */
+  const workingIn = (labels) => chat.selection.place && !labels.worktree && labels.folder !== "No folder"
+    ? worktreeOf(workingWorktree(turnSummaries, labels.folder)) : null;
 
   const apply = (choose, value) => {
     const next = choose(chat.selection, chat.catalog, value);
@@ -173,8 +180,17 @@ export function mountSelectionRow(chat, onChange, { attach, send, meter, onPopup
   }
   // The strip above the text never wraps (it scrolls sideways when full); Send closes the row below it.
   top.append(slots.folder, slots.worktree, aliasTag, slots.toolset);
-  row.append(attach, slots.model, slots.approval, meter, send);
+  const quota = mountQuotaMeter(chat, popups);
+  chat.syncQuota = quota.sync;
+  row.append(attach, slots.model, quota.node, slots.approval, meter, send);
   chat.closeSelectionPopup = popups.close;
+  /** Called on every change of the turns: only another worktree redraws the chips, and an open popup waits for its end. */
+  chat.syncWorkingWorktree = (summaries) => {
+    turnSummaries = summaries ?? [];
+    if (popups.openSlot()) return;
+    const working = workingIn(chipLabels(chat.selection, chat.catalog))?.dir ?? null;
+    if (working !== chat.workingWorktree) chat.syncSelectionRow();
+  };
   chat.syncSelectionRow = () => {
     popups.close();
     // Once the catalog is in, forget efforts and connections of models it no longer lists.
@@ -206,7 +222,9 @@ export function mountSelectionRow(chat, onChange, { attach, send, meter, onPopup
     const arrived = settled !== shownRepository;
     shownRepository = settled;
     if (settled && arrived) findWorktrees(settled, chat.selection.place, labels.folder);
-    const worktreeShown = Boolean(labels.worktree) || folderCache.repositories.get(repository) === true;
+    const working = workingIn(labels);
+    chat.workingWorktree = working?.dir ?? null;
+    const worktreeShown = Boolean(labels.worktree || working) || folderCache.repositories.get(repository) === true;
     // Hiding the focused chip would drop the focus to the page: it moves to a chip that stays.
     const focusLeaves = !worktreeShown && document.activeElement === chips.worktree;
     slots.worktree.hidden = !worktreeShown;
@@ -217,7 +235,7 @@ export function mountSelectionRow(chat, onChange, { attach, send, meter, onPopup
       chip.disabled = Boolean(chat.loadingSelection || !PICKERS[key] || locked);
       // Outside every worktree the worktree chip names the choice it offers.
       const noWorktree = key === "worktree" && !labels.worktree;
-      const label = key === "folder" ? folderText : noWorktree ? "Worktrees" : labels[key];
+      const label = key === "folder" ? folderText : noWorktree ? working?.name ?? "Worktrees" : labels[key];
       const billing = key === "model" ? labels.billing : null;
       const short = key === "approval" ? approvalShortLabel(chat.selection.approval ?? chat.catalog?.default_preset, label) : null;
       chip.replaceChildren(...[
@@ -229,17 +247,21 @@ export function mountSelectionRow(chat, onChange, { attach, send, meter, onPopup
         key === "model" && labels.modelWarning && el("span", { class: "chat-chip-note" }, "· not offered"),
         icon("chevron-down", { size: 14 }),
       ].filter(Boolean));
-      const full = noWorktree ? "none" : billing ? `${labels[key]} · ${billing}` : labels[key];
+      const full = noWorktree ? working ? `agent works in ${working.name}` : "none" : billing ? `${labels[key]} · ${billing}` : labels[key];
       chip.setAttribute("aria-label", `${TITLES[key]}: ${key === "folder" ? (noPlace ? "none" : `${labels.folder} · ${labels.place}`) : full}`);
       const warning = key === "model" ? labels.modelWarning : null;
-      const hint = noWorktree ? "Choose a git worktree of this repository"
+      const hint = noWorktree && working
+        ? `The agent is working in ${working.dir}. The next message still starts in ${labels.folder}; choose the worktree to start there.`
+        : noWorktree ? "Choose a git worktree of this repository"
         : key === "worktree" ? `Git worktree: ${labels.folder}`
         : key === "folder" && noPlace ? "Choose a folder to work in" : warning ? `${full} · ${warning}` : full;
       chip.setAttribute("title", locked ?? hint);
       chip.classList.toggle("is-not-offered", Boolean(warning));
+      if (key === "worktree") chip.classList.toggle("is-working-in", Boolean(working));
       // An alias fixes the model, toolset and approval: those chips step back while it holds.
       chip.classList.toggle("is-from-alias", mode === "alias" && !folderChoice);
     }
+    quota.sync();
     if (focusLeaves) [chips.folder, chips.model].find((chip) => !chip.disabled)?.focus();
     syncOverflow();
   };
@@ -267,5 +289,5 @@ export function mountSelectionRow(chat, onChange, { attach, send, meter, onPopup
   }
   top.addEventListener("scroll", syncOverflow);
   if (typeof ResizeObserver === "function") new ResizeObserver(syncOverflow).observe(top);
-  return { top, row };
+  return { top, row, teardown: quota.teardown };
 }

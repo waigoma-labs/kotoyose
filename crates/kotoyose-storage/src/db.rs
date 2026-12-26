@@ -1,20 +1,97 @@
-use crate::error::Result;
-#[derive(Clone, Default)]
-/// Postgres 接続を任意で保持する。未設定時は各リポジトリのメモリストアを使う。
-pub struct StoragePool(pub Option<sqlx::PgPool>);
+use crate::{
+    error::Result,
+    sql::{Clock, Db, Dialect, Tx},
+    sqlite,
+};
+use std::{fs::File, path::Path, sync::Arc};
+
+/// 保存先の種類。`Memory` は SQLite をプロセスの中だけで動かしたもので、再起動で消える。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StorageKind {
+    Memory,
+    Sqlite,
+    Postgres,
+}
+
+impl StorageKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Memory => "memory",
+            Self::Sqlite => "sqlite",
+            Self::Postgres => "postgres",
+        }
+    }
+}
+
+/// 保存先への接続。clone は同じ接続先を共有する。
+#[derive(Clone, Debug)]
+pub struct StoragePool {
+    db: Db,
+    kind: StorageKind,
+    /// SQLite のファイルを使っている間のロック。最後の clone が消えると外れる。
+    _lock: Option<Arc<File>>,
+}
+
+impl Default for StoragePool {
+    fn default() -> Self {
+        Self::memory()
+    }
+}
+
 impl StoragePool {
+    /// 呼ぶたびに別の空の DB になる。
     pub fn memory() -> Self {
-        Self(None)
+        Self {
+            db: Db::Sqlite(sqlite::in_memory(), Clock::HoldWhileRunning),
+            kind: StorageKind::Memory,
+            _lock: None,
+        }
     }
     pub fn new(pool: Option<sqlx::PgPool>) -> Self {
-        Self(pool)
+        pool.map_or_else(Self::memory, Self::from)
     }
-    /// PostgreSQL 接続プールを共有する。メモリモードでは None。
+    /// ファイルを開く。無ければ作る。Host 1 台で使う前提なので、ほかのプロセスが使っていれば断る。
+    pub async fn sqlite(path: &Path) -> Result<Self> {
+        let lock = sqlite::lock(path)?;
+        Ok(Self {
+            db: Db::Sqlite(sqlite::open(path).await?, Clock::Free),
+            kind: StorageKind::Sqlite,
+            _lock: Some(Arc::new(lock)),
+        })
+    }
+    /// 動かしたまま、SQLite の今の内容を `to` へ書き出す。`to` があれば断る。
+    pub async fn backup(&self, to: &Path) -> Result<()> {
+        match &self.db {
+            Db::Sqlite(pool, _) => sqlite::backup(pool, to).await,
+            Db::Postgres(_) => Err(crate::StorageError::Invalid(
+                "only SQLite can be backed up here; use pg_dump for PostgreSQL",
+            )),
+        }
+    }
+    pub fn kind(&self) -> StorageKind {
+        self.kind
+    }
+    pub(crate) fn db(&self) -> &Db {
+        &self.db
+    }
+    pub(crate) fn dialect(&self) -> Dialect {
+        self.db.dialect()
+    }
+    pub(crate) async fn begin(&self) -> Result<Tx> {
+        self.db.begin().await
+    }
+    pub(crate) async fn begin_read(&self) -> Result<Tx> {
+        self.db.begin_read().await
+    }
+    /// PostgreSQL 接続プールを共有する。PostgreSQL でなければ None。
     pub fn pg_pool(&self) -> Option<sqlx::PgPool> {
-        self.0.clone()
+        self.postgres().cloned()
     }
     pub fn postgres(&self) -> Option<&sqlx::PgPool> {
-        self.0.as_ref()
+        match &self.db {
+            Db::Postgres(pool) => Some(pool),
+            Db::Sqlite(..) => None,
+        }
     }
     /// URL が空または未指定ならメモリモード。接続・DDL の失敗は呼び出し元へ返す。
     pub async fn connect(url: Option<&str>) -> Result<Self> {
@@ -25,14 +102,17 @@ impl StoragePool {
                     .connect(url)
                     .await?;
                 init_schema(&pool).await?;
-                Ok(Self(Some(pool)))
+                Ok(Self::from(pool))
             }
             None => Ok(Self::memory()),
         }
     }
-    pub async fn from_env() -> Result<Self> {
-        let url = resolve_database_url_from_env()?;
-        Self::connect(url.as_deref()).await
+    /// PostgreSQL につながるかだけを確かめる。何も作らない。
+    pub async fn check_postgres(url: &str) -> Result<()> {
+        use sqlx::{ConnectOptions, Connection};
+        let options: sqlx::postgres::PgConnectOptions = url.parse()?;
+        options.connect().await?.close().await?;
+        Ok(())
     }
 }
 
@@ -95,12 +175,16 @@ fn percent_encode_component(input: &str) -> String {
 
 impl From<sqlx::PgPool> for StoragePool {
     fn from(pool: sqlx::PgPool) -> Self {
-        Self(Some(pool))
+        Self {
+            db: Db::Postgres(pool),
+            kind: StorageKind::Postgres,
+            _lock: None,
+        }
     }
 }
 impl From<Option<sqlx::PgPool>> for StoragePool {
     fn from(pool: Option<sqlx::PgPool>) -> Self {
-        Self(pool)
+        Self::new(pool)
     }
 }
 /// v1 の行を削除せず、トランザクションと advisory lock 内でスキーマを初期化する。

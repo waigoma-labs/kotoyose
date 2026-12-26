@@ -411,7 +411,7 @@ nodeTest("delete and Clear done send their requests; another conversation drops 
   f.show([item("a")], { key: "chat:b" });
   assert.equal(addInput(f).value, "");
   assert.equal(editInput(f), undefined);
-  assert.deepEqual(f.panel.summary(), { parts: [{ text: "1 open", tone: "" }] });
+  assert.deepEqual(f.panel.summary(), { parts: [{ text: "1 open", tone: "" }], count: 1 });
 });
 
 // ── page ──

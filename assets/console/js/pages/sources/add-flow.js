@@ -21,6 +21,7 @@ import {
   applyCatalogFailed,
   applyCatalogLoaded,
   applyPreviewFailed,
+  applyInspection,
   applyPreviewLoaded,
   applySubmitFailed,
   applySubmitSucceeded,
@@ -31,6 +32,7 @@ import {
   canSubmit,
   createAddState,
   createUpdateState,
+  restartInspection,
   selectPlugin,
   setCatalogField,
   setCatalogKind,
@@ -39,6 +41,7 @@ import {
   setKind,
   setLocalChanges,
   setSkillIncluded,
+  setRiskAccepted,
   setSkillName,
   startCatalogLoad,
   startPreview,
@@ -160,6 +163,18 @@ function renderFlow(initialState, { onSaved }) {
     }
     syncConfigControls();
     renderPreviewArea();
+    if (state.inspecting) runInspection();
+  };
+
+  // The preview is shown at once; the AI check follows and only its section changes.
+  const runInspection = async () => {
+    const { preview, previewToken: token } = state;
+    const done = await api.inspectSource(preview.origin, preview.resolved).catch(() => null);
+    if (!mounted) return;
+    const next = applyInspection(state, done?.inspection ?? null, token);
+    if (next === state) return;
+    state = next;
+    activePreviewSync?.(state);
   };
 
   const runSubmit = async () => {
@@ -203,6 +218,8 @@ function renderFlow(initialState, { onSaved }) {
       onSkillRename: (path, name) => { state = setSkillName(state, path, name); activePreviewSync?.(state); },
       onDraftToggle: (name, include) => { state = setDraftIncluded(state, name, include); activePreviewSync?.(state); },
       onLocalChange: (choice) => { state = setLocalChanges(state, choice); activePreviewSync?.(state); },
+      onRiskAccept: (accepted) => { state = setRiskAccepted(state, accepted); activePreviewSync?.(state); },
+      onInspectRetry: () => { state = restartInspection(state); activePreviewSync?.(state); runInspection(); },
       onSubmit: runSubmit,
     });
     activePreviewSync = view.sync;

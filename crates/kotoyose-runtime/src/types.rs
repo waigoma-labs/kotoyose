@@ -78,6 +78,7 @@ impl SessionReport {
 /// 1 回呼び出しは常に道具ゼロで、セッションを残さず、作業フォルダの文書も読ませない。
 /// claude driver は `--tools ""`・`--disable-slash-commands`・`--no-session-persistence` を渡し、
 /// `--add-dir` と `CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD` を付けない。道具ありの 1 回呼び出しは作れない。
+/// codex driver は道具を外せないので、固定の文を送るだけの用途 (`oneshot::ping`) でしか使わない。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct OneShotControl;
 

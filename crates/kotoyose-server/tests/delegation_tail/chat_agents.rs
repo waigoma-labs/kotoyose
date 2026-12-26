@@ -392,3 +392,41 @@ async fn turn_summary_and_turn_started_carry_turn_origin() {
     assert!(direct["wake_notices"].is_null());
     assert_eq!(started["wake_notices"], wake["wake_notices"]);
 }
+
+#[tokio::test]
+async fn the_poll_answers_what_the_three_reads_answer() {
+    let h = harness();
+    let parent = h.parent("team:project/thread", false);
+    h.start(&parent.caller(), named("reader", "hang"))
+        .await
+        .unwrap();
+    let key = "team%3Aproject%2Fthread";
+    let read = |path: String| {
+        let state = h.state.clone();
+        async move { request(state, "GET", &path, false).await }
+    };
+    let (status, mut poll) = read(format!("/admin/chat/poll/{key}")).await;
+    assert_eq!(status, 200);
+    let mut summary = read("/admin/chat/agents".into()).await.1;
+    let mut agents = read(format!("/admin/chat/conversation-agents/{key}"))
+        .await
+        .1;
+    let mut queue = read(format!("/admin/chat/queue/{key}")).await.1;
+    assert!(poll["summary"]["conversations"]["team:project/thread"].is_object());
+    // 経過時間のように読むたびに変わる値があるため、形だけを比べる。
+    fn shape(value: &mut Value) {
+        match value {
+            Value::Object(map) => map.values_mut().for_each(shape),
+            Value::Array(list) => list.iter_mut().for_each(shape),
+            Value::Number(_) => *value = Value::from(0),
+            _ => {}
+        }
+    }
+    shape(&mut poll);
+    shape(&mut summary);
+    shape(&mut agents);
+    shape(&mut queue);
+    assert_eq!(poll["summary"], summary);
+    assert_eq!(poll["agents"], agents);
+    assert_eq!(poll["queue"], queue);
+}

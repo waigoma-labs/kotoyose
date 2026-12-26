@@ -11,28 +11,45 @@
 <link rel="manifest" href="/admin/manifest.webmanifest">
 <link rel="apple-touch-icon" sizes="180x180" href="/admin/icons/apple-touch-icon.png">
 <title>Kotoyose Console</title>
+<script>
+// Starts the reads of the first page while the program itself is still loading (js/core/early.js hands them out).
+{
+  // A browser has six connections to a Host: what the first look needs comes first.
+  const paths = ["/admin/config", "/admin/session"];
+  const chat = /^#\/chat(?:\/([^/?]+))?$/.exec(location.hash);
+  if (chat) {
+    // The page size of history-paging.js. An imported conversation is asked for with more than its key.
+    if (chat[1] && !chat[1].startsWith("host%3A")) paths.unshift(`/admin/sessions/${chat[1]}?limit=${matchMedia("(pointer: coarse)").matches ? 15 : 40}`);
+    paths.push("/admin/components/catalog");
+    try {
+      const list = localStorage.getItem("kotoyose.listPath");
+      if (list?.startsWith("/admin/sessions?")) paths.push(list);
+    } catch { /* blocked storage */ }
+    paths.push("/admin/chat/turns", "/admin/tags");
+  }
+  paths.push("/admin/chat/attention", "/admin/host-update");
+  const reads = {};
+  for (const path of paths) {
+    reads[path] = fetch(path, { credentials: "same-origin", headers: { Accept: "application/json", "X-Kotoyose-Admin": "1" } });
+    reads[path].catch(() => {});
+  }
+  globalThis.kotoyoseEarly = { at: Date.now(), reads };
+}
+</script>
 <link rel="icon" type="image/svg+xml" href="__ASSET_BASE__/brand/kotoyose.svg">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@400;500;600&amp;family=Geist+Mono:wght@400;500&amp;display=swap">
+<script>
+// The web fonts are several MB in Japanese. A phone has good ones of its own, so only a computer loads them.
+if (matchMedia("(min-width: 641px) and (pointer: fine)").matches && !navigator.connection?.saveData) {
+  const link = Object.assign(document.createElement("link"), {
+    rel: "stylesheet",
+    href: "https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@400;500;600&family=Geist+Mono:wght@400;500&display=swap",
+  });
+  link.setAttribute("blocking", "render");
+  document.head.append(link);
+}
+</script>
 <link rel="stylesheet" href="__ASSET_BASE__/console.css">
 <script type="module" src="__ASSET_BASE__/js/main.js"></script>
-<link rel="modulepreload" href="__ASSET_BASE__/js/components/peek.js">
-<link rel="modulepreload" href="__ASSET_BASE__/js/components/markdown.js">
-<link rel="modulepreload" href="__ASSET_BASE__/js/pages/chat/index.js">
-<link rel="modulepreload" href="__ASSET_BASE__/js/pages/providers/index.js">
-<link rel="modulepreload" href="__ASSET_BASE__/js/pages/endpoint/index.js">
-<link rel="modulepreload" href="__ASSET_BASE__/js/pages/children/index.js">
-<link rel="modulepreload" href="__ASSET_BASE__/js/pages/combos/index.js">
-<link rel="modulepreload" href="__ASSET_BASE__/js/pages/aliases/index.js">
-<link rel="modulepreload" href="__ASSET_BASE__/js/pages/prompts/index.js">
-<link rel="modulepreload" href="__ASSET_BASE__/js/pages/skills/index.js">
-<link rel="modulepreload" href="__ASSET_BASE__/js/pages/mcps/index.js">
-<link rel="modulepreload" href="__ASSET_BASE__/js/pages/usage/index.js">
-<link rel="modulepreload" href="__ASSET_BASE__/js/pages/imports/index.js">
-<link rel="modulepreload" href="__ASSET_BASE__/js/pages/executions/index.js">
-<link rel="modulepreload" href="__ASSET_BASE__/js/pages/machine/index.js">
-<link rel="modulepreload" href="__ASSET_BASE__/js/pages/secrets/index.js">
 </head>
 <body>
 <div id="app" class="shell">

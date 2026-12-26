@@ -736,8 +736,8 @@ async fn crud_validates_references_csrf_and_persists_atomically() {
             StatusCode::OK
         );
     }
-    // 設定ファイルと、v2.1 から初めて部品を書いたときの退避ファイル。
-    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 2);
+    // 初めの接続と一緒に place も書くので、退避する v2.1 の設定は無い。
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
 }
 #[tokio::test]
 async fn enrollment_is_single_use_and_expires() {

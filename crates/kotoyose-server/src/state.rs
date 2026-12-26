@@ -80,6 +80,10 @@ pub struct AppState {
     pub(crate) judge_counters: crate::oneshot::Counters,
     /// 判断役が遅れ続けたときの遮断器 (Host 全体)。
     pub(crate) judge_breaker: crate::delegation::judge::Breaker,
+    /// 取り込み前の検査の枠・カウンタ・直近の結果 (メモリだけ)。
+    pub(crate) inspections: crate::sources::inspection::Inspections,
+    /// サブスクの 5 時間枠を先に始める仕組みの状況 (メモリだけ)。
+    pub(crate) usage_windows: crate::usage_windows::UsageWindows,
     /// ブラウザー接続から独立したターンを保持する。
     pub turns: Arc<crate::turns::TurnRegistry>,
     /// 委譲の grant・子 turn・作業フォルダの排他。
@@ -101,6 +105,8 @@ pub struct AppState {
     pub config: Arc<RwLock<ConfigV2>>,
     pub config_path: Option<PathBuf>,
     pub sessions: Arc<SessionRepository>,
+    /// 保存先の選択。メモリだけで動かすときは None。
+    pub storage: Option<Arc<crate::storage_choice::StorageChoice>>,
     /// Host の取り込み状態 (処理済みファイルの記録と同時実行の制御)。
     pub(crate) host_imports: crate::routes::host_import::HostImports,
     /// Host 自身のセッションフォルダを探す起点。テストでは一時フォルダへ差し替える。
@@ -362,6 +368,8 @@ impl AppState {
             ),
             judge_counters: Default::default(),
             judge_breaker: Default::default(),
+            inspections: Default::default(),
+            usage_windows: Default::default(),
             turns: Arc::new(crate::turns::TurnRegistry::with_approvals(approvals)),
             delegation: Arc::new(crate::delegation::Delegation::new(sessions.clone())),
             folder_moves: Default::default(),
@@ -374,6 +382,7 @@ impl AppState {
             import_home: std::env::var_os("HOME").map(PathBuf::from),
             config: Arc::new(RwLock::new(config)),
             config_path,
+            storage: None,
             projects: Arc::new(ProjectStore::new((*sessions).clone())),
             tags: Arc::new(TagStore::new(pool.clone())),
             sessions,

@@ -47,9 +47,12 @@ mod router;
 mod routes;
 mod session_folder;
 mod sources;
+pub mod startup;
 mod state;
+pub mod storage_choice;
 mod title;
 pub mod turns;
+pub mod usage_windows;
 pub mod work_gauge;
 
 /// 委譲など、HTTP を介さない turn の開始口。
@@ -63,7 +66,7 @@ pub use auth::AdminAuthConfig;
 pub use child_hub::ChildHub;
 pub use child_hub_folders::ChildFolderError;
 pub use child_hub_skills::ChildSkillError;
-pub use console::console_version;
+pub use console::{console_version, warm_console};
 pub use router::build_router;
 pub use routes::admin_providers::warm_provider_cache;
 pub use routes::health::instance_id;

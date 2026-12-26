@@ -591,7 +591,7 @@ async fn a_lost_link_makes_only_that_childs_running_commands_lost() {
     let (kept, _, _) = h
         .start(&mut desktop, &other_token, json!({"command": "other"}))
         .await;
-    assert_eq!(h.state.commands.running(), 2);
+    h.until_running(2).await;
 
     laptop.disconnect();
     h.until_running(1).await;

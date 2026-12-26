@@ -4,10 +4,11 @@
 //! 上限だけ守る。書き込みは何度呼んでも同じ結果になる (開始の挿入は既にあれば何もせず、終わりの更新は
 //! `running` の行にだけ効く)。開始と終わりの書き込みが前後しても、終わった行が残る。
 
-use super::{Memory, SessionRepository};
+use super::SessionRepository;
 use crate::error::{Result, StorageError};
 use crate::nul::{reject_nul, scrub_nul_opt, scrub_nul_string};
-use chrono::{DateTime, Utc};
+use crate::sql::{Statement, sql};
+use chrono::{DateTime, SubsecRound, Utc};
 use serde::Serialize;
 
 /// 保存する出力の末尾の上限 (バイト)。
@@ -70,6 +71,10 @@ impl BackgroundCommand {
     /// 長さの上限に収める (文字の途中では切らない)。
     fn bounded(mut self) -> Self {
         self.scrub_nul();
+        // PostgreSQL の timestamptz の精度に揃える。
+        self.started_at = self.started_at.trunc_subsecs(6);
+        self.ended_at = self.ended_at.map(|at| at.trunc_subsecs(6));
+        self.delivered_at = self.delivered_at.map(|at| at.trunc_subsecs(6));
         cap_chars(&mut self.command, COMMAND_MAX_CHARS);
         if let Some(label) = &mut self.label {
             cap_chars(label, LABEL_MAX_CHARS);
@@ -110,56 +115,45 @@ fn check(row: &BackgroundCommand) -> Result<()> {
     Ok(())
 }
 
-impl Memory {
-    pub(super) fn delete_commands_of(&mut self, key: &str) {
-        self.commands.retain(|_, row| row.conversation_key != key);
-    }
-}
-
 const COLUMNS: &str = "id,owner,conversation_key,label,command,place,cwd,status,exit_code,signal,\
     started_at,ended_at,delivered_at,output_tail,output_bytes,truncated,pgid,proc_token,host,stopped_by";
+
+/// 全部の列を入れる INSERT。`conflict` は、同じ id の行があるときの扱い。
+fn insert(row: &BackgroundCommand, conflict: &str) -> Statement<'static> {
+    sql(format!(
+        "INSERT INTO kotoyose.background_commands({COLUMNS})
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20)
+         ON CONFLICT (id) {conflict}"
+    ))
+    .bind(&row.id)
+    .bind(&row.owner)
+    .bind(&row.conversation_key)
+    .bind(&row.label)
+    .bind(&row.command)
+    .bind(&row.place)
+    .bind(&row.cwd)
+    .bind(&row.status)
+    .bind(row.exit_code)
+    .bind(row.signal)
+    .bind(row.started_at)
+    .bind(row.ended_at)
+    .bind(row.delivered_at)
+    .bind(&row.output_tail)
+    .bind(row.output_bytes)
+    .bind(row.truncated)
+    .bind(row.pgid)
+    .bind(&row.proc_token)
+    .bind(&row.host)
+    .bind(&row.stopped_by)
+}
 
 impl SessionRepository {
     /// 開始した行を入れる。すでにあれば (終わりの書き込みが先に着いたとき) 何もしない。
     pub async fn insert_command(&self, row: &BackgroundCommand) -> Result<()> {
         check(row)?;
-        let row = row.clone().bounded();
-        if let Some(pool) = self.pool.postgres() {
-            sqlx::query(&format!(
-                "INSERT INTO kotoyose.background_commands({COLUMNS})
-                 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20)
-                 ON CONFLICT (id) DO NOTHING"
-            ))
-            .bind(&row.id)
-            .bind(&row.owner)
-            .bind(&row.conversation_key)
-            .bind(&row.label)
-            .bind(&row.command)
-            .bind(&row.place)
-            .bind(&row.cwd)
-            .bind(&row.status)
-            .bind(row.exit_code)
-            .bind(row.signal)
-            .bind(row.started_at)
-            .bind(row.ended_at)
-            .bind(row.delivered_at)
-            .bind(&row.output_tail)
-            .bind(row.output_bytes)
-            .bind(row.truncated)
-            .bind(row.pgid)
-            .bind(&row.proc_token)
-            .bind(&row.host)
-            .bind(&row.stopped_by)
-            .execute(pool)
+        insert(&row.clone().bounded(), "DO NOTHING")
+            .execute(self.pool.db())
             .await?;
-            return Ok(());
-        }
-        self.memory
-            .lock()
-            .map_err(|_| StorageError::Lock)?
-            .commands
-            .entry(row.id.clone())
-            .or_insert(row);
         Ok(())
     }
 
@@ -171,59 +165,17 @@ impl SessionRepository {
                 "a finished command has a final status",
             ));
         }
-        let row = row.clone().bounded();
-        if let Some(pool) = self.pool.postgres() {
-            sqlx::query(&format!(
-                "INSERT INTO kotoyose.background_commands({COLUMNS})
-                 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20)
-                 ON CONFLICT (id) DO UPDATE SET
-                    status=EXCLUDED.status, exit_code=EXCLUDED.exit_code, signal=EXCLUDED.signal,
-                    ended_at=EXCLUDED.ended_at, output_tail=EXCLUDED.output_tail,
-                    output_bytes=EXCLUDED.output_bytes, truncated=EXCLUDED.truncated,
-                    stopped_by=EXCLUDED.stopped_by
-                 WHERE kotoyose.background_commands.status='running'"
-            ))
-            .bind(&row.id)
-            .bind(&row.owner)
-            .bind(&row.conversation_key)
-            .bind(&row.label)
-            .bind(&row.command)
-            .bind(&row.place)
-            .bind(&row.cwd)
-            .bind(&row.status)
-            .bind(row.exit_code)
-            .bind(row.signal)
-            .bind(row.started_at)
-            .bind(row.ended_at)
-            .bind(row.delivered_at)
-            .bind(&row.output_tail)
-            .bind(row.output_bytes)
-            .bind(row.truncated)
-            .bind(row.pgid)
-            .bind(&row.proc_token)
-            .bind(&row.host)
-            .bind(&row.stopped_by)
-            .execute(pool)
-            .await?;
-            return Ok(());
-        }
-        let mut memory = self.memory.lock().map_err(|_| StorageError::Lock)?;
-        match memory.commands.get_mut(&row.id) {
-            Some(stored) if stored.is_running() => {
-                stored.status = row.status;
-                stored.exit_code = row.exit_code;
-                stored.signal = row.signal;
-                stored.ended_at = row.ended_at;
-                stored.output_tail = row.output_tail;
-                stored.output_bytes = row.output_bytes;
-                stored.truncated = row.truncated;
-                stored.stopped_by = row.stopped_by;
-            }
-            Some(_) => {}
-            None => {
-                memory.commands.insert(row.id.clone(), row);
-            }
-        }
+        insert(
+            &row.clone().bounded(),
+            "DO UPDATE SET
+                status=EXCLUDED.status, exit_code=EXCLUDED.exit_code, signal=EXCLUDED.signal,
+                ended_at=EXCLUDED.ended_at, output_tail=EXCLUDED.output_tail,
+                output_bytes=EXCLUDED.output_bytes, truncated=EXCLUDED.truncated,
+                stopped_by=EXCLUDED.stopped_by
+             WHERE background_commands.status='running'",
+        )
+        .execute(self.pool.db())
+        .await?;
         Ok(())
     }
 
@@ -234,50 +186,27 @@ impl SessionRepository {
         key: &str,
         id: &str,
     ) -> Result<Option<BackgroundCommand>> {
-        if let Some(pool) = self.pool.postgres() {
-            return Ok(sqlx::query_as(&format!(
-                "SELECT {COLUMNS} FROM kotoyose.background_commands
-                 WHERE id=$1 AND owner=$2 AND conversation_key=$3"
-            ))
-            .bind(id)
-            .bind(owner)
-            .bind(key)
-            .fetch_optional(pool)
-            .await?);
-        }
-        Ok(self
-            .memory
-            .lock()
-            .map_err(|_| StorageError::Lock)?
-            .commands
-            .get(id)
-            .filter(|row| row.owner == owner && row.conversation_key == key)
-            .cloned())
+        sql(format!(
+            "SELECT {COLUMNS} FROM kotoyose.background_commands
+             WHERE id=$1 AND owner=$2 AND conversation_key=$3"
+        ))
+        .bind(id)
+        .bind(owner)
+        .bind(key)
+        .optional(self.pool.db())
+        .await
     }
 
     /// 会話のコマンド (始めた順)。
     pub async fn list_commands(&self, owner: &str, key: &str) -> Result<Vec<BackgroundCommand>> {
-        if let Some(pool) = self.pool.postgres() {
-            return Ok(sqlx::query_as(&format!(
-                "SELECT {COLUMNS} FROM kotoyose.background_commands
-                 WHERE owner=$1 AND conversation_key=$2 ORDER BY started_at, id"
-            ))
-            .bind(owner)
-            .bind(key)
-            .fetch_all(pool)
-            .await?);
-        }
-        let mut rows: Vec<_> = self
-            .memory
-            .lock()
-            .map_err(|_| StorageError::Lock)?
-            .commands
-            .values()
-            .filter(|row| row.owner == owner && row.conversation_key == key)
-            .cloned()
-            .collect();
-        rows.sort_by(|a, b| (a.started_at, &a.id).cmp(&(b.started_at, &b.id)));
-        Ok(rows)
+        sql(format!(
+            "SELECT {COLUMNS} FROM kotoyose.background_commands
+             WHERE owner=$1 AND conversation_key=$2 ORDER BY started_at, id"
+        ))
+        .bind(owner)
+        .bind(key)
+        .all(self.pool.db())
+        .await
     }
 
     /// 会話の「今見せるべき」コマンドの数: 実行中のものと、`since` 以降に終わったもの。`known` の ID (呼び出し側が
@@ -289,55 +218,26 @@ impl SessionRepository {
         since: DateTime<Utc>,
         known: &[String],
     ) -> Result<usize> {
-        if let Some(pool) = self.pool.postgres() {
-            let count: i64 = sqlx::query_scalar(
-                "SELECT COUNT(*) FROM kotoyose.background_commands
-                 WHERE owner=$1 AND conversation_key=$2
-                   AND (status='running' OR ended_at >= $3) AND NOT (id = ANY($4))",
-            )
-            .bind(owner)
-            .bind(key)
-            .bind(since)
-            .bind(known)
-            .fetch_one(pool)
-            .await?;
-            return Ok(usize::try_from(count).unwrap_or(0));
-        }
-        Ok(self
-            .memory
-            .lock()
-            .map_err(|_| StorageError::Lock)?
-            .commands
-            .values()
-            .filter(|row| {
-                row.owner == owner
-                    && row.conversation_key == key
-                    && (row.is_running() || row.ended_at.is_some_and(|end| end >= since))
-                    && !known.contains(&row.id)
-            })
-            .count())
+        let (count,): (i64,) = sql("SELECT COUNT(*) FROM kotoyose.background_commands
+             WHERE owner=$1 AND conversation_key=$2
+               AND (status='running' OR ended_at >= $3) AND NOT (id=ANY($4))"
+            .to_string())
+        .bind(owner)
+        .bind(key)
+        .bind(since)
+        .bind(known)
+        .one(self.pool.db())
+        .await?;
+        Ok(usize::try_from(count).unwrap_or(0))
     }
 
     /// `running` の行がある Host の名前 (重複なし)。`host` が無い行は含めない。
     pub async fn running_command_hosts(&self) -> Result<Vec<String>> {
-        if let Some(pool) = self.pool.postgres() {
-            return Ok(sqlx::query_scalar(
-                "SELECT DISTINCT host FROM kotoyose.background_commands
-                 WHERE status='running' AND host IS NOT NULL ORDER BY host",
-            )
-            .fetch_all(pool)
-            .await?);
-        }
-        let memory = self.memory.lock().map_err(|_| StorageError::Lock)?;
-        let mut hosts: Vec<_> = memory
-            .commands
-            .values()
-            .filter(|row| row.is_running())
-            .filter_map(|row| row.host.clone())
-            .collect();
-        hosts.sort();
-        hosts.dedup();
-        Ok(hosts)
+        let hosts: Vec<(String,)> = sql("SELECT DISTINCT host FROM kotoyose.background_commands
+             WHERE status='running' AND host IS NOT NULL ORDER BY host")
+        .all(self.pool.db())
+        .await?;
+        Ok(hosts.into_iter().map(|(host,)| host).collect())
     }
 
     /// 起動時に、`running` のまま残った行のうち、持ち主の Host がいないもの (`dead_hosts` にある Host の行と、Host の
@@ -348,30 +248,14 @@ impl SessionRepository {
         now: DateTime<Utc>,
         dead_hosts: &[String],
     ) -> Result<Vec<BackgroundCommand>> {
-        if let Some(pool) = self.pool.postgres() {
-            return Ok(sqlx::query_as(&format!(
-                "UPDATE kotoyose.background_commands SET status='lost', ended_at=$1
-                 WHERE status='running' AND (host IS NULL OR host = ANY($2)) RETURNING {COLUMNS}"
-            ))
-            .bind(now)
-            .bind(dead_hosts)
-            .fetch_all(pool)
-            .await?);
-        }
-        let mut memory = self.memory.lock().map_err(|_| StorageError::Lock)?;
-        let mut lost = Vec::new();
-        for row in memory.commands.values_mut().filter(|row| {
-            row.is_running()
-                && row
-                    .host
-                    .as_ref()
-                    .is_none_or(|host| dead_hosts.contains(host))
-        }) {
-            row.status = "lost".into();
-            row.ended_at = Some(now);
-            lost.push(row.clone());
-        }
-        Ok(lost)
+        sql(format!(
+            "UPDATE kotoyose.background_commands SET status='lost', ended_at=$1
+             WHERE status='running' AND (host IS NULL OR host=ANY($2)) RETURNING {COLUMNS}"
+        ))
+        .bind(now.trunc_subsecs(6))
+        .bind(dead_hosts)
+        .all(self.pool.db())
+        .await
     }
 
     /// 終わって `since` 以降で、まだ親へ届いていない (読まれていない) コマンド。
@@ -380,32 +264,15 @@ impl SessionRepository {
         owner: &str,
         since: DateTime<Utc>,
     ) -> Result<Vec<BackgroundCommand>> {
-        if let Some(pool) = self.pool.postgres() {
-            return Ok(sqlx::query_as(&format!(
-                "SELECT {COLUMNS} FROM kotoyose.background_commands
-                 WHERE owner=$1 AND ended_at IS NOT NULL AND ended_at >= $2 AND delivered_at IS NULL
-                 ORDER BY ended_at, id"
-            ))
-            .bind(owner)
-            .bind(since)
-            .fetch_all(pool)
-            .await?);
-        }
-        let mut rows: Vec<_> = self
-            .memory
-            .lock()
-            .map_err(|_| StorageError::Lock)?
-            .commands
-            .values()
-            .filter(|row| {
-                row.owner == owner
-                    && row.delivered_at.is_none()
-                    && row.ended_at.is_some_and(|end| end >= since)
-            })
-            .cloned()
-            .collect();
-        rows.sort_by(|a, b| (a.ended_at, &a.id).cmp(&(b.ended_at, &b.id)));
-        Ok(rows)
+        sql(format!(
+            "SELECT {COLUMNS} FROM kotoyose.background_commands
+             WHERE owner=$1 AND ended_at IS NOT NULL AND ended_at >= $2 AND delivered_at IS NULL
+             ORDER BY ended_at, id"
+        ))
+        .bind(owner)
+        .bind(since)
+        .all(self.pool.db())
+        .await
     }
 
     /// 親へ届いた (読まれた) 印を付ける。すでに付いていれば最初の時刻を残す。
@@ -413,23 +280,15 @@ impl SessionRepository {
         if ids.is_empty() {
             return Ok(());
         }
-        if let Some(pool) = self.pool.postgres() {
-            sqlx::query(
-                "UPDATE kotoyose.background_commands SET delivered_at=COALESCE(delivered_at,$2)
-                 WHERE id=ANY($1)",
-            )
-            .bind(ids)
-            .bind(at)
-            .execute(pool)
-            .await?;
-            return Ok(());
-        }
-        let mut memory = self.memory.lock().map_err(|_| StorageError::Lock)?;
-        for id in ids {
-            if let Some(row) = memory.commands.get_mut(id) {
-                row.delivered_at.get_or_insert(at);
-            }
-        }
+        sql(
+            "UPDATE kotoyose.background_commands SET delivered_at=COALESCE(delivered_at,$2)
+             WHERE id=ANY($1)"
+                .to_string(),
+        )
+        .bind(ids)
+        .bind(at.trunc_subsecs(6))
+        .execute(self.pool.db())
+        .await?;
         Ok(())
     }
 
@@ -438,38 +297,17 @@ impl SessionRepository {
         if ids.is_empty() {
             return Ok(0);
         }
-        if let Some(pool) = self.pool.postgres() {
-            return Ok(
-                sqlx::query("DELETE FROM kotoyose.background_commands WHERE id=ANY($1)")
-                    .bind(ids)
-                    .execute(pool)
-                    .await?
-                    .rows_affected(),
-            );
-        }
-        let mut memory = self.memory.lock().map_err(|_| StorageError::Lock)?;
-        Ok(ids
-            .iter()
-            .filter(|id| memory.commands.remove(*id).is_some())
-            .count() as u64)
+        sql("DELETE FROM kotoyose.background_commands WHERE id=ANY($1)".to_string())
+            .bind(ids)
+            .execute(self.pool.db())
+            .await
     }
 
     /// `cutoff` より前に終わった行を消す (保持の時間を過ぎたもの)。消した数を返す。
     pub async fn purge_commands_ended_before(&self, cutoff: DateTime<Utc>) -> Result<u64> {
-        if let Some(pool) = self.pool.postgres() {
-            return Ok(sqlx::query(
-                "DELETE FROM kotoyose.background_commands WHERE ended_at IS NOT NULL AND ended_at < $1",
-            )
+        sql("DELETE FROM kotoyose.background_commands WHERE ended_at IS NOT NULL AND ended_at < $1")
             .bind(cutoff)
-            .execute(pool)
-            .await?
-            .rows_affected());
-        }
-        let mut memory = self.memory.lock().map_err(|_| StorageError::Lock)?;
-        let before = memory.commands.len();
-        memory
-            .commands
-            .retain(|_, row| row.ended_at.is_none_or(|end| end >= cutoff));
-        Ok((before - memory.commands.len()) as u64)
+            .execute(self.pool.db())
+            .await
     }
 }

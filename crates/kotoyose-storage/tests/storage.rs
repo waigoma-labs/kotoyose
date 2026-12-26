@@ -869,7 +869,7 @@ async fn postgres_secrets_exact_v1_aad_roundtrip_and_mismatched_key() {
     };
     let pool = sqlx::PgPool::connect(&url).await.unwrap();
     let key = [7; 32];
-    let store = SecretStore::new_postgres(pool.clone(), key);
+    let store = SecretStore::new_database(pool.clone(), key);
     store.ensure_schema().await.unwrap();
     let name = format!("test-secret-{}", uuid::Uuid::new_v4());
     let key_id = hex::encode(Sha256::digest(key))[..8].to_owned();
@@ -893,7 +893,7 @@ async fn postgres_secrets_exact_v1_aad_roundtrip_and_mismatched_key() {
         store.get_async(&name).await.unwrap().as_deref(),
         Some(value)
     );
-    let other = SecretStore::new_postgres(pool.clone(), [8; 32]);
+    let other = SecretStore::new_database(pool.clone(), [8; 32]);
     let metadata = other
         .list_metadata_async()
         .await

@@ -1,0 +1,54 @@
+/* The subscription usage next to the model name in the composer, and its popup. */
+.chat-quota-slot[hidden] { display: none; }
+.chat-quota-meter {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  box-sizing: border-box;
+  gap: 6px;
+  height: 28px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--fx-3);
+  font-size: 12px;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.chat-quota-meter:hover,
+.chat-quota-meter[aria-expanded="true"] { background: var(--fx-hover); }
+.chat-quota-meter:focus-visible { outline: 1px solid var(--fx-ring); outline-offset: 0; }
+.chat-quota-track {
+  position: relative;
+  width: 24px;
+  height: 4px;
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--fx-3) 25%, transparent);
+  overflow: hidden;
+}
+.chat-quota-fill { position: absolute; inset: 0 auto 0 0; border-radius: 2px; background: var(--fx-2); }
+.chat-quota-meter.is-warning .chat-quota-fill { background: var(--warning, #d29922); }
+.chat-quota-meter.is-critical .chat-quota-fill { background: var(--negative); }
+.chat-quota-meter.is-critical { color: var(--negative); }
+
+.chat-quota-title { margin: 8px 12px 4px; color: var(--text-3); font-size: 12px; }
+.chat-selection-popup--quota .quota-rows { box-sizing: border-box; padding: 0 12px 8px; }
+.chat-selection-popup--quota .quota-win {
+  grid-template-columns: 12px minmax(0, 1fr) auto auto;
+  gap: 4px 8px;
+  padding: 4px 0;
+}
+.chat-selection-popup--quota .quota-win > .quota-track { grid-column: 2 / -1; grid-row: 2; }
+
+/* A phone's row has no room for one more control: the bar alone appears, and only when the limit gets close.
+   The model's name gives way to it, not the approval (one word there), and the arrows make room. */
+@media (max-width: 640px) {
+  .chat-quota-text { display: none; }
+  .chat-quota-slot:has(> .chat-quota-meter:not(.is-warning, .is-critical)) { display: none; }
+  .chat-quota-meter { min-width: 36px; height: 44px; justify-content: center; }
+  .chat-quota-slot:not([hidden]) + .chat-selection-slot { flex: none; }
+  .chat-selection-row:has(> .chat-quota-slot:not([hidden]) > .is-warning, > .chat-quota-slot:not([hidden]) > .is-critical) .chat-selection-chip > svg:last-child { display: none; }
+}

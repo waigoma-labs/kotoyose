@@ -8,7 +8,9 @@ use axum::{
     http::{StatusCode, request::Parts},
 };
 use futures_util::future::join_all;
-use kotoyose_domain::{AuthConfig, ConfigV2, Connection, Driver, Placement};
+use kotoyose_domain::{
+    AuthConfig, ConfigV2, Connection, Driver, Isolation, Machine, Place, Placement,
+};
 use kotoyose_protocol::LoginState;
 use serde::{Deserialize, Deserializer, de::Error as _};
 use serde_json::{Value, json};
@@ -544,6 +546,27 @@ async fn probe_status(state: &AppState, id: &str, conn: &Connection, on: &Placem
     status
 }
 
+/// 接続の状態を今すぐ読む。残量を画面に出さない設定でも読む。接続が無ければ `None`。
+pub(crate) async fn fresh_status(state: &AppState, id: &str) -> Option<Value> {
+    let config = state.config.read().await.clone();
+    let conn = config.connections.get(id)?;
+    let on = place(&config, id, conn);
+    if !conn.show_quota {
+        let mut conn = conn.clone();
+        conn.show_quota = true;
+        return Some(probe_status(state, id, &conn, &on).await);
+    }
+    let ticket = state.provider_cache.read().await.ticket(id);
+    let status = probe_status(state, id, conn, &on).await;
+    let key = cache_key(state, id, conn, &on);
+    state
+        .provider_cache
+        .write()
+        .await
+        .store(ticket, id, key, status.clone());
+    Some(status)
+}
+
 async fn row(
     state: &AppState,
     config: &ConfigV2,
@@ -719,21 +742,30 @@ async fn probed_rows(state: &AppState) -> Value {
     json!({"connections":rows})
 }
 
-async fn cached_rows(state: &Arc<AppState>) -> Value {
+/// `quota_of` の接続は、残量を Dashboard に出さない設定でも読む。
+async fn cached_rows(state: &Arc<AppState>, quota_of: Option<&str>) -> Value {
     let config = state.config.read().await.clone();
-    let rows = join_all(
-        config
-            .connections
-            .iter()
-            .map(|(id, conn)| cached_view(state, &config, id, conn)),
-    )
+    let rows = join_all(config.connections.iter().map(|(id, conn)| {
+        let config = &config;
+        async move {
+            if conn.show_quota || quota_of != Some(id.as_str()) {
+                return cached_view(state, config, id, conn).await;
+            }
+            let mut read = conn.clone();
+            read.show_quota = true;
+            let mut row = cached_view(state, config, id, &read).await;
+            // 変えたのは読み方だけなので、設定の値はそのまま返す。
+            row["show_quota"] = json!(false);
+            row
+        }
+    }))
     .await;
     json!({"connections":rows})
 }
 
 /// 全接続の状態確認を裏で始める。確認の完了は待たない。
 pub async fn warm_provider_cache(state: Arc<AppState>) {
-    cached_rows(&state).await;
+    cached_rows(&state, None).await;
 }
 
 fn query_flag<'de, D: Deserializer<'de>>(deserializer: D) -> Result<bool, D::Error> {
@@ -749,6 +781,9 @@ pub struct ConnectionsQuery {
     /// probe を待たず、キャッシュと確認中の状態を返す。
     #[serde(default, deserialize_with = "query_flag")]
     pub cached: bool,
+    /// `cached` のとき、`show_quota` が off でも残量を読む接続 (Chat で選んでいるもの)。
+    #[serde(default)]
+    pub quota_of: Option<String>,
 }
 
 #[derive(Deserialize, Default)]
@@ -766,7 +801,7 @@ pub async fn connections(
     Query(query): Query<ConnectionsQuery>,
 ) -> Json<Value> {
     Json(if query.cached {
-        cached_rows(&state).await
+        cached_rows(&state, query.quota_of.as_deref()).await
     } else {
         probed_rows(&state).await
     })
@@ -857,6 +892,27 @@ fn parse_connection(mut body: Value) -> Result<Connection, AppError> {
     serde_json::from_value(body)
         .map_err(|_| AppError::new(StatusCode::UNPROCESSABLE_ENTITY, "invalid connection"))
 }
+/// place が 1 つも無いと、接続を足しても Chat が始められない。この Host で動く接続なら `host` の place も作る。
+fn add_first_place(config: &mut ConfigV2, on: &Placement) {
+    let isolation = match on {
+        Placement::Local => Isolation::Local,
+        Placement::Isolated => Isolation::Isolated,
+        Placement::Child(_) => return,
+    };
+    if config.places.is_empty() {
+        config.places.insert(
+            "host".into(),
+            Place {
+                on: Machine::Host,
+                isolation,
+                cwd: None,
+                roots: vec!["~".into()],
+                description: None,
+            },
+        );
+    }
+}
+
 /// v2 と Console フォームを受理し、検証・永続化後に表示用接続を返す。
 pub async fn put_connection(
     _admin: RequireAdmin,
@@ -883,6 +939,7 @@ pub async fn put_connection(
         }
         let mut next = guard.clone();
         next.connections.insert(name.clone(), conn.clone());
+        add_first_place(&mut next, &conn.on);
         // v2 の認証型にない subscription secret は、移行ツールと同じ参照領域で保持する。
         // 実行時認証の保証には使わず、プローブはファイル・環境変数で判定する。
         let metadata_key = "migration_v1_subscription_secrets";
@@ -1000,7 +1057,7 @@ pub async fn refresh(
     crate::cli_listing::recheck(&state, None).await;
     Ok(Json(if query.async_mode {
         state.provider_cache.write().await.mark_stale();
-        cached_rows(&state).await
+        cached_rows(&state, None).await
     } else {
         state.provider_cache.write().await.clear();
         probed_rows(&state).await

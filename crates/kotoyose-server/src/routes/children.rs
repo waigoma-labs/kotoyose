@@ -149,7 +149,7 @@ pub async fn enroll(
                 AppError::new(StatusCode::INTERNAL_SERVER_ERROR, "enrollment issue failed")
             })?;
         return Ok(Json(
-            json!({"code":code,"enrollment_code":code,"expires_in":300,"expires_at":expires_at,"address":address,"fingerprint":registry.host_fingerprint}),
+            json!({"code":code,"enrollment_code":code,"expires_in":300,"expires_at":expires_at,"address":address,"fingerprint":registry.host_fingerprint,"installer":crate::child_update_fetch::installer()}),
         ));
     }
     let code = state

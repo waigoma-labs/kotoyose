@@ -24,7 +24,7 @@ import {
 
 const BACK = "#/sources";
 const SUBTITLE = "Where imported skills, plugins and MCP servers came from. Kotoyose never updates them on its own.";
-const MEMORY_WARNING = "Sources are kept in memory only and are lost when the server restarts — configure PostgreSQL to persist them.";
+const MEMORY_WARNING = "Sources are kept in memory only and are lost when the server restarts (KOTOYOSE_STORAGE=memory).";
 
 export const sourceHash = (id) => `${BACK}/${encodeSegment(id)}`;
 export const sourceUpdateHash = (id) => `${BACK}/${encodeSegment(id)}/update`;

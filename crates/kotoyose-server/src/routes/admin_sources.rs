@@ -72,6 +72,24 @@ pub async fn preview(
     ))
 }
 
+#[derive(Deserialize)]
+pub struct InspectBody {
+    origin: SourceSpec,
+    resolved: Resolved,
+}
+
+/// `POST /admin/sources/inspect` — プレビューした版をモデルに読ませ、検査の結果を返す。何も取り込まない。
+pub async fn inspect(
+    _admin: RequireAdmin,
+    State(state): State<Arc<AppState>>,
+    parts: Parts,
+    Json(body): Json<InspectBody>,
+) -> Result<Json<Value>, AppError> {
+    require_admin_csrf(&parts)?;
+    let inspection = mutate::inspect(&state, &body.origin, &body.resolved).await?;
+    Ok(Json(json!({"inspection": inspection})))
+}
+
 #[derive(Serialize)]
 pub struct SourceEnvelope {
     source: SourceView,

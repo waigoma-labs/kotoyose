@@ -25,6 +25,8 @@ zstd.workspace = true
 rusqlite.workspace = true
 regex.workspace = true
 tokio.workspace = true
+futures-util.workspace = true
 
 [dev-dependencies]
+tokio = { workspace = true, features = ["test-util"] }
 tempfile.workspace = true

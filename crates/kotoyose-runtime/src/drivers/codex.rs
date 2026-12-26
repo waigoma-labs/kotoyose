@@ -318,6 +318,10 @@ impl AgentDriver for CodexDriver {
                     "user"
                 });
                 params["config"] = thread_config(mcps);
+                if req.oneshot.is_some() {
+                    // 1 回だけの呼び出しは、CLI の会話の一覧に残さない。
+                    params["ephemeral"] = json!(true);
+                }
                 let method = if let Some(fork) = &req.fork_from {
                     params["threadId"] = json!(fork.session_id);
                     if let Some(at) = &fork.at {

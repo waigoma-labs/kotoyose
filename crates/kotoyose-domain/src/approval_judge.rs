@@ -3,13 +3,16 @@
 //! 作りは `title_generation` と同じ。候補の接続名が実在するか・適格かは、ここでは確かめない
 //! (実行時に飛ばし、PUT の入口だけが `oneshot_eligibility` で検査する)。候補が空なら判断役は付かない。
 
-use crate::{ConfigV2, DomainError, TitleCandidate};
+use crate::{
+    ConfigV2, DomainError, TITLE_MAX_CANDIDATES, TITLE_MODEL_MAX_CHARS, TitleCandidate,
+    title_generation::candidates_problem,
+};
 use serde::{Deserialize, Serialize};
 
 /// `settings` 内のキー。
 pub const JUDGE_KEY: &str = "approval_judge";
 /// 候補の最大数。
-pub const JUDGE_MAX_CANDIDATES: usize = 3;
+pub const JUDGE_MAX_CANDIDATES: usize = TITLE_MAX_CANDIDATES;
 /// 1 時間あたりの呼び出し数の範囲と既定値 (やり直しも 1 件に数える)。
 pub const JUDGE_MAX_PER_HOUR_RANGE: std::ops::RangeInclusive<u32> = 1..=1200;
 pub const JUDGE_DEFAULT_PER_HOUR: u32 = 120;
@@ -23,7 +26,7 @@ pub fn parent_window_valid(seconds: u32) -> bool {
     seconds == 0 || JUDGE_PARENT_WINDOW_RANGE.contains(&seconds)
 }
 /// モデル名の最大文字数。
-pub const JUDGE_MODEL_MAX_CHARS: usize = 200;
+pub const JUDGE_MODEL_MAX_CHARS: usize = TITLE_MODEL_MAX_CHARS;
 
 /// 判断役の接続とモデル。`title_generation` の候補と同じ形。
 pub type JudgeCandidate = TitleCandidate;
@@ -74,24 +77,7 @@ impl ApprovalJudge {
                 "parent_window_seconds must be 0 (off) or an integer from 30 to 300",
             ));
         }
-        if self.candidates.len() > JUDGE_MAX_CANDIDATES {
-            return Err(invalid("candidates must have at most 3 entries"));
-        }
-        for candidate in &self.candidates {
-            if candidate.connection.trim().is_empty() {
-                return Err(invalid("candidate connection must not be empty"));
-            }
-            let model = &candidate.model;
-            if model.is_empty()
-                || model.chars().count() > JUDGE_MODEL_MAX_CHARS
-                || model.chars().any(|c| c.is_whitespace() || c.is_control())
-            {
-                return Err(invalid(
-                    "candidate model must be 1 to 200 characters without whitespace or control characters",
-                ));
-            }
-        }
-        Ok(())
+        candidates_problem(&self.candidates).map_or(Ok(()), |what| Err(invalid(what)))
     }
 
     /// 動かしうるか。無効、または候補が空なら判断役は付かない。

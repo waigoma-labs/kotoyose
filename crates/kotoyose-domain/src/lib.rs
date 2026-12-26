@@ -16,6 +16,7 @@ pub mod pricing;
 pub mod resolve;
 pub mod rewind;
 pub mod skill_content;
+pub mod source_inspection;
 pub mod sources_settings;
 pub mod strengths;
 pub mod suggest;
@@ -24,6 +25,7 @@ pub mod title_generation;
 pub mod toolset_refs;
 pub mod turn_metrics;
 pub mod turn_summary;
+pub mod usage_windows;
 mod validation;
 pub use approval_judge::{
     ApprovalJudge, JUDGE_DEFAULT_PARENT_WINDOW, JUDGE_DEFAULT_PER_HOUR, JUDGE_KEY,
@@ -50,6 +52,9 @@ pub use policy::{
 pub use presets::{ApiPreset, QuotaSource, api_presets, claude_env_allowlist};
 pub use pricing::{ModelPrice, PriceEntry, bundled_prices, family_and_version};
 pub use skill_content::{SKILL_LIMITS_KEY, SkillContent, SkillLimits};
+pub use source_inspection::{
+    INSPECTION_DEFAULT_PER_HOUR, INSPECTION_KEY, INSPECTION_MAX_PER_HOUR_RANGE, SourceInspection,
+};
 pub use sources_settings::{SOURCES_GITHUB_TOKEN_KEY, valid_secret_name};
 pub use strengths::ModelStrengths;
 pub use suggest::{Suggestion, suggest_components};
@@ -59,3 +64,4 @@ pub use title_generation::{
     TITLE_MODEL_MAX_CHARS, TitleCandidate, TitleGeneration,
 };
 pub use toolset_refs::{ToolsetRef, remove_toolset_refs, rewrite_toolset_refs};
+pub use usage_windows::{StartMode, USAGE_WINDOW_MAX_TIMES, USAGE_WINDOWS_KEY, WindowStart};
