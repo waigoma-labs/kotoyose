@@ -229,7 +229,6 @@
   .model-candidate > .model-select ~ .btn-sm { grid-column: 2; grid-row: auto; }
 }
 .form-actions { display: flex; gap: 8px; justify-content: space-between; align-items: center; flex-wrap: wrap; }
-.storage-location { margin: 0; overflow-wrap: anywhere; }
 .form-actions-end { display: flex; gap: 8px; align-items: center; margin-left: auto; }
 .reasons { margin: 0; padding-left: 18px; color: var(--text-2); font-size: 13px; }
 

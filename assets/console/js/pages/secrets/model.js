@@ -56,7 +56,8 @@ export function formatMasked(entry) {
   return entry.last4 ? `••••${entry.last4}` : "••••";
 }
 
-/** `YYYY-MM-DD HH:MM:SS`, or an empty string when there is no timestamp. */
-export function updatedStamp(raw) {
-  return raw ? String(raw).replace("T", " ").slice(0, 19) : "";
+/** "Used by openai, MCP weather", from the references the Host reports (`connections.openai`, `mcps.weather`). */
+export function usedByText(usedBy) {
+  if (!usedBy.length) return "Not used";
+  return `Used by ${usedBy.map((name) => name.replace(/^connections\./, "").replace(/^mcps\./, "MCP ").replace(/^settings\./, "setting ")).join(", ")}`;
 }

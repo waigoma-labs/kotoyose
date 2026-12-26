@@ -1,163 +1,129 @@
+// Settings > Updates: the newest version and what to press for it, the check, and a restart without an update.
+
 import { el } from "../../core/dom.js";
-import { statusChip } from "../../components/badge.js";
-import { card } from "../../components/card.js";
-import { errorLine, notice } from "../../components/states.js";
+import { settingList, settingRow, stateText } from "../../components/setting-row.js";
+import { errorLine } from "../../components/states.js";
 
-const repository = "waigoma-labs/kotoyose";
-const releases = `https://github.com/${repository}/releases`;
-
-const phases = {
-  checking: { label: "Checking", tone: "ring-positive" },
-  available: { label: "Available", tone: "positive" },
-  up_to_date: { label: "Up to date", tone: "positive" },
-  downloading: { label: "Downloading", tone: "ring-positive" },
-  ready: { label: "Ready", tone: "positive" },
-  waiting: { label: "Waiting", tone: "warning" },
-  installing: { label: "Installing", tone: "ring-positive" },
-  restarting: { label: "Restarting", tone: "ring-positive" },
-  installed: { label: "Installed", tone: "positive" },
-  failed: { label: "Failed", tone: "negative" },
-};
+const releases = "https://github.com/waigoma-labs/kotoyose/releases";
 const checkable = new Set(["idle", "available", "up_to_date"]);
-const stepPhases = new Set(["downloading", "ready", "waiting", "installing", "restarting", "installed"]);
-// While an update is under way, or waits for its own restart, the card above owns restarting.
+// While an update is under way, or waits for its own restart, its row owns restarting.
 const updateOwnsRestart = new Set(["checking", "downloading", "ready", "waiting", "installing", "restarting", "installed"]);
+const COMES_BACK = "Restarting… this page comes back by itself.";
 
-function version(value) {
-  return value ? `v${value.replace(/^v/, "")}` : "—";
-}
+const version = (value) => (value ? value.replace(/^v/, "") : "—");
 
-function checkedTime(timestamp) {
-  if (!timestamp) return null;
+function checkedText(timestamp) {
+  if (!timestamp) return "Not checked yet.";
   const minutes = Math.max(0, Math.floor((Date.now() - Date.parse(timestamp)) / 60000));
   const hours = Math.floor(minutes / 60);
-  const days = Math.floor(hours / 24);
-  const age = minutes < 60 ? `${minutes} min` : hours < 48 ? `${hours} hr` : `${days} days`;
-  return el("time", { class: "muted small", datetime: timestamp },
-    minutes === 0 ? "checked just now" : `checked ${age} ago`);
+  const plural = (value, unit) => `${value} ${unit}${value === 1 ? "" : "s"} ago`;
+  const age = minutes < 1 ? "just now" : minutes < 60 ? plural(minutes, "minute")
+    : hours < 48 ? plural(hours, "hour") : plural(Math.floor(hours / 24), "day");
+  return ["Last checked ", el("time", { datetime: timestamp }, age), "."];
 }
 
 function releaseLink(url, label) {
-  const href = typeof url === "string" && url.startsWith(`${releases}/tag/`) ? url : releases;
-  return el("a", { href }, label);
+  return el("a", { href: typeof url === "string" && url.startsWith(`${releases}/tag/`) ? url : releases }, label);
 }
 
 /** What a restart waits for or stops: turns and background commands are counted together. */
-function workCount(count) {
-  return `${count} ${count === 1 ? "turn or command" : "turns or commands"}`;
-}
+const workCount = (count) => `${count} ${count === 1 ? "chat or command" : "chats or commands"}`;
+const running = (count) => `${workCount(count)} ${count === 1 ? "is" : "are"} running.`;
 
-function steps(view, button) {
-  const { phase, progress, running_turns: turns } = view;
-  const interrupt = () => button("Interrupt and restart", "interrupt");
-  const restart = {
-    ready: () => turns > 0
-      ? [notice(`${workCount(turns)} ${turns === 1 ? "is" : "are"} running. Restart waits until they finish, or interrupt them now.`),
-        el("div", { class: "updates-inline" }, button("Restart when idle", "apply", true), interrupt())]
-      : button("Restart now", "apply", true),
-    waiting: () => view.interrupting
-      ? el("p", { role: "status" }, "Interrupting turns…")
-      : [
-        el("p", { role: "status" }, `Waiting for ${workCount(turns)} to finish…`),
-        el("div", { class: "updates-inline" }, interrupt(), button("Cancel", "cancel")),
-      ],
-    installing: () => el("p", { role: "status" }, "Installing the update…"),
-    restarting: () => el("p", { role: "status" }, "Restarting… the page reconnects by itself."),
-    installed: () => el("p", { role: "status" }, "Update installed. Restart Kotoyose to finish."),
-  };
-  const step = (label, state, content) => el("li", {
-    "aria-current": state === "current" ? "step" : null,
-    class: state === "finished" ? "updates-step-finished" : null,
-  }, el("span", { class: "updates-step-label" }, label,
-    state === "finished" ? [
-      el("span", { "aria-hidden": "true" }, " ✓"),
-      el("span", { class: "sr-only" }, " Completed"),
-    ] : null), content);
-  return el("ol", { class: "updates-steps" },
-    step("Download and verify", phase === "downloading" ? "current" : "finished",
-      phase === "downloading" ? el("progress", {
-        "aria-label": "Download progress",
-        max: progress?.total > 0 ? progress.total : null,
-        value: progress?.total > 0 ? progress.bytes : null,
-      }) : null),
-    step("Restart", phase === "downloading" ? null : "current",
-      restart[phase]?.()));
-}
+const actions = (...buttons) => el("div", { class: "updates-inline" }, buttons);
+const said = (text) => el("p", { role: "status" }, text);
 
-function restartContent(view, button) {
-  const { supervised, restart_only: restartOnly, phase, running_turns: turns, interrupting } = view;
-  if (restartOnly && phase === "restarting") {
-    return el("p", { role: "status" }, "Restarting… the page reconnects by itself.");
-  }
-  if (restartOnly && phase === "waiting") {
-    return interrupting ? el("p", { role: "status" }, "Interrupting turns…") : [
-      el("p", { role: "status" }, `Waiting for ${workCount(turns)} to finish…`),
-      el("div", { class: "updates-inline" },
-        button("Interrupt and restart", "restartInterrupt"), button("Cancel", "cancel")),
-    ];
-  }
-  if (updateOwnsRestart.has(phase)) {
-    return el("p", { class: "hint" }, phase === "ready"
-      ? "An update is downloaded. Restart from the steps above."
-      : "Unavailable while an update is in progress.");
-  }
-  const unsupervised = supervised === false;
-  return [
-    turns > 0
-      ? notice(`${workCount(turns)} ${turns === 1 ? "is" : "are"} running. Interrupting stops them. Chats can continue after the restart, commands do not.`)
-      : null,
-    el("div", { class: "updates-inline" },
-      button("Restart when idle", "restart", false, unsupervised),
-      button("Interrupt and restart", "restartInterrupt", false, unsupervised)),
-    unsupervised
-      ? el("p", { class: "hint" }, "Unavailable: nothing supervises this Host, so it would not come back after exiting.")
-      : null,
+/** Waiting for the running work before a restart, with the way to stop waiting. */
+function waiting(view, button, interrupt) {
+  return view.interrupting ? said("Stopping chats…") : [
+    said(`Waiting for ${workCount(view.running_turns)} to finish…`),
+    actions(button("Stop chats and restart now", interrupt), button("Cancel", "cancel")),
   ];
 }
 
-function restartCard(view, button, requestError) {
-  return card({ title: "Restart without updating", body: el("div", { class: "stack" },
-    el("p", { class: "muted" }, "Starts the Host again from the executable now on disk. Nothing is installed."),
-    requestError ? errorLine(requestError) : null,
-    restartContent(view, button)) });
+/** The first row: which version this is, or how far the update is. */
+function versionRow(view, button, requestError, inFlight) {
+  const { phase, restart_only: restartOnly, latest, progress, running_turns: turns, error, check_error: checkError } = view;
+  const have = `You have ${version(view.running?.version)}. `;
+  const next = version(latest?.version);
+  const news = latest ? releaseLink(latest.url, "See what is new") : null;
+  const states = {
+    available: () => ({ title: `Version ${next} is available`, body: actions(button(`Update to ${next}`, "download", true)) }),
+    up_to_date: () => ({ title: "Kotoyose is up to date" }),
+    checking: () => ({ title: "Looking for updates…" }),
+    downloading: () => ({ title: `Downloading version ${next}`, body: el("progress", {
+      "aria-label": "Download progress",
+      max: progress?.total > 0 ? progress.total : null,
+      value: progress?.total > 0 ? progress.bytes : null,
+    }) }),
+    ready: () => ({ title: `Version ${next} is ready to install`, body: turns > 0 ? [
+      el("p", {}, `${running(turns)} Kotoyose waits for ${turns === 1 ? "it" : "them"}, then restarts. This page comes back by itself.`),
+      actions(button("Restart when chats finish", "apply", true), button("Stop chats and restart now", "interrupt")),
+    ] : actions(button("Restart now", "apply", true)) }),
+    waiting: () => ({ title: `Version ${next} is ready to install`, body: waiting(view, button, "interrupt") }),
+    installing: () => ({ title: `Installing version ${next}`, body: said("Installing the update…") }),
+    restarting: () => ({ title: `Installing version ${next}`, body: said(COMES_BACK) }),
+    installed: () => ({ title: `Version ${next} is installed`, body: said("Restart Kotoyose to finish.") }),
+    failed: () => ({ title: "The update did not finish", body: [
+      errorLine(error || "Update failed."), inFlight === "check" ? null : actions(button("Try again", "check"))] }),
+  };
+  // A restart without an update leaves this row as it is.
+  const { title, body = null } = (!restartOnly && states[phase]?.()) || { title: `Kotoyose ${version(view.running?.version)}` };
+  const row = settingRow({ title, description: [states[phase] || news ? have : null, news] });
+  row.setPanel(body);
+  row.showPanel(Boolean(body));
+  row.setError(requestError || "");
+  row.setNote(checkError || "");
+  return row;
 }
 
-export function updatesCard(view, run, actionInFlight, requestError) {
-  const {
-    supported, running, latest, checked_at: checkedAt, phase, error, check_error: checkError,
-    restart_only: restartOnly,
-  } = view;
+function checkRow(view, button, inFlight) {
+  const row = settingRow({ title: "Look for updates", description: checkedText(view.checked_at) });
+  row.setSide(button(inFlight === "check" ? "Checking…" : "Check now", "check"));
+  return row;
+}
+
+function restartRow(view, button, requestError) {
+  const { supervised, restart_only: restartOnly, phase, running_turns: turns } = view;
+  const row = settingRow({ title: "Restart without updating", description: "Starts Kotoyose again. Nothing is installed." });
+  row.setError(requestError || "");
+  const unsupervised = supervised === false;
+  let body = null;
+  if (restartOnly && phase === "restarting") body = said(COMES_BACK);
+  else if (restartOnly && phase === "waiting") body = waiting(view, button, "restartInterrupt");
+  else if (unsupervised) {
+    row.setSide(button("Restart", "restart", false, true));
+    row.setNote("Not available: nothing would start Kotoyose again after it stops. Restart it by hand.");
+  } else if (turns > 0) {
+    body = [
+      el("p", {}, `${running(turns)} Chats that are stopped can continue after the restart, commands do not.`),
+      actions(button("Restart when chats finish", "restart"), button("Stop chats and restart now", "restartInterrupt")),
+    ];
+  } else row.setSide(button("Restart", "restart"));
+  row.setPanel(body);
+  row.showPanel(Boolean(body));
+  return row;
+}
+
+export function updatesList(view, run, inFlight, requestError) {
+  const { supported, phase, restart_only: restartOnly } = view;
   const button = (label, action, primary = false, disabled = false) => el("button", {
     class: primary ? "btn btn-primary" : "btn",
-    type: "button", disabled: disabled || Boolean(actionInFlight), onclick: () => run(action),
+    type: "button", disabled: disabled || Boolean(inFlight), onclick: () => run(action),
   }, label);
-  // A request error belongs to the card whose button was pressed.
-  const restart = restartCard(view, button, restartOnly ? requestError : null);
-  const page = (update) => el("div", { class: "page-stack" }, update, restart);
+  // A request error belongs to the row whose button was pressed.
+  const restart = restartOnly || !updateOwnsRestart.has(phase) ? restartRow(view, button, restartOnly ? requestError : null) : null;
   if (!supported) {
-    return page(card({ body: el("div", { class: "stack" },
-      el("p", {}, "Updates from the Console are available on Linux x64 hosts."),
-      releaseLink(latest?.url, "GitHub Releases")) }));
+    const row = settingRow({
+      title: `Kotoyose ${version(view.running?.version)}`,
+      description: ["Updating from here works on Linux x64 only. ", releaseLink(view.latest?.url, "Get new versions on GitHub")],
+    });
+    row.setSide(stateText("Update by hand"));
+    return settingList([row, restart].filter(Boolean));
   }
-
-  const latestBadge = phase === "available" || phase === "up_to_date";
-  const notes = latest ? releaseLink(latest.url, "Release notes") : null;
-  return page(card({ body: el("div", { class: "stack" },
-    el("dl", { class: "kv" },
-      el("dt", {}, "Running"),
-      el("dd", { class: "mono" }, version(running?.version)),
-      el("dt", {}, "Latest"),
-      el("dd", { class: "updates-inline" },
-        el("span", { class: "mono" }, version(latest?.version)), latestBadge ? statusChip(phases[phase]) : null,
-        checkedTime(checkedAt), phase !== "available" ? notes : null,
-        !restartOnly && checkable.has(phase) || actionInFlight === "check"
-          ? button(actionInFlight === "check" ? "Checking…" : "Check now", "check") : null),
-      el("dt", {}, "Source"), el("dd", {}, releaseLink(null, `GitHub Releases · ${repository}`))),
-    latestBadge || restartOnly ? null : statusChip(phases[phase]),
-    checkError ? el("p", { class: "hint" }, checkError) : null,
-    requestError && !restartOnly ? errorLine(requestError) : null,
-    phase === "failed" ? [errorLine(error || "Update failed."), actionInFlight === "check" ? null : button("Try again", "check")] : null,
-    latest && phase === "available" ? el("div", { class: "updates-inline" },
-      button(`Update to ${version(latest.version)}`, "download", true), notes) : null,
-    stepPhases.has(phase) && !restartOnly ? steps(view, button) : null) }));
+  return settingList([
+    versionRow(view, button, restartOnly ? null : requestError, inFlight),
+    (!restartOnly && checkable.has(phase)) || inFlight === "check" ? checkRow(view, button, inFlight) : null,
+    restart,
+  ].filter(Boolean));
 }

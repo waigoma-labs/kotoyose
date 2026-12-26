@@ -3,7 +3,7 @@
 # scripts/update-local.sh
 #
 # この作業ツリーの Host をビルドし、この機械で動いている Host の実行ファイルと入れ替える (リリース前の試用)。
-# 再起動はしない。Settings › Updates の `Restart when idle` を押すと、動いている会話を待ってから切り替わる。
+# 再起動はしない。Settings › Updates の `Restart` (または `Restart when chats finish`) を押すと、動いている会話を待ってから切り替わる。
 #
 #   ./scripts/update-local.sh              ビルドして入れ替える
 #   ./scripts/update-local.sh --rollback   最初に入れ替える前の実行ファイルへ戻す
@@ -72,7 +72,7 @@ if [[ -z "$executable" || ! -f "$executable" ]]; then
 fi
 before=$executable.before-local
 marker=$executable.local-build
-next='Settings › Updates の `Restart when idle` を押すと切り替わります。'
+next='Settings › Updates の `Restart` (または `Restart when chats finish`) を押すと切り替わります。'
 
 if $rollback; then
     if [[ ! -f "$before" ]]; then

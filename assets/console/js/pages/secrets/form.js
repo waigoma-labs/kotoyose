@@ -1,4 +1,4 @@
-// Secrets: the add / replace / move form, shown in a side peek.
+// Keys: the add / replace / move form, shown in a side peek.
 
 import { api } from "../../core/api.js";
 import { el } from "../../core/dom.js";
@@ -19,14 +19,14 @@ import { openingFocus } from "../../core/touch.js";
 export function openSecretPeek({ title, subtitle = null, name = "", purpose = "", keyId = null, refresh }) {
   const tracker = createDirtyTracker();
   const nameInput = textInput(name, {
-    placeholder: "provider-api-key", autocomplete: "off", required: true, "aria-label": "Secret name",
+    placeholder: "provider-api-key", autocomplete: "off", required: true, "aria-label": "Name",
   }, { mono: false });
   const purposeInput = textInput(purpose, {
-    placeholder: "Optional note (e.g. OpenAI production route)", "aria-label": "Purpose",
+    placeholder: "Optional", "aria-label": "Note",
   }, { mono: false });
-  const valueInput = secretInput({ placeholder: "Paste secret value", required: true, "aria-label": "Secret value" });
+  const valueInput = secretInput({ placeholder: "Paste the key", required: true, "aria-label": "Key" });
   const status = errorLine("");
-  const save = el("button", { class: "btn btn-primary", type: "submit" }, "Save secret");
+  const save = el("button", { class: "btn btn-primary", type: "submit" }, "Save");
 
   const submit = async (event) => {
     event.preventDefault();
@@ -35,11 +35,11 @@ export function openSecretPeek({ title, subtitle = null, name = "", purpose = ""
     const secretName = nameInput.value.trim();
     const value = valueInput.value;
     if (!secretName) {
-      status.textContent = "Secret name is required.";
+      status.textContent = "Enter a name.";
       return;
     }
     if (!value) {
-      status.textContent = "Secret value is required.";
+      status.textContent = "Paste the key.";
       return;
     }
     save.disabled = true;
@@ -57,13 +57,13 @@ export function openSecretPeek({ title, subtitle = null, name = "", purpose = ""
 
   const form = el("form", { class: "form", onsubmit: submit },
     field("Name", nameInput),
-    field("Purpose", purposeInput),
-    field("Value (write-only)", valueInput, {
-      hint: el("span", { class: "hint" }, "Encrypted with AES-256-GCM before storage. It is never shown again after saving."),
+    field("Note", purposeInput),
+    field("Key", valueInput, {
+      hint: el("span", { class: "hint" }, "Encrypted before it is saved, and never shown again."),
     }),
     status,
     el("div", { class: "form-actions" },
-      el("span", { class: "hint" }, keyId ? `Master key_id: ${keyId}` : null),
+      el("span", { class: "hint" }, keyId ? `Encrypted with key ${keyId}` : null),
       el("div", { class: "form-actions-end" }, save)));
   tracker.attach(form);
 

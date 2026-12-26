@@ -123,21 +123,22 @@ const cases = {
   },
 
   async reload() {
-    const { renderMachine } = await load("pages/machine/index.js");
+    const { computerSection } = await load("pages/settings/computer.js");
     api.machine = async () => ({ platform: "linux", arch: "x86_64", isolation: { bwrap: true, landlock: false, enabled: true }, drivers: {} });
     let requests = 0;
     api.reloadConfig = async () => { requests++; };
-    await renderMachine(main, {});
-    await button("Reload config").fire("click");
+    main.append(computerSection());
+    await flush();
+    await button("Reload").fire("click");
     assert.equal(requests, 1);
-    assert.match(main.textContent, /Configuration reloaded/);
-    assert.match(main.textContent, /Bubblewrap \(bwrap\).*Available/);
-    assert.match(main.textContent, /Landlock.*Not available/);
+    assert.match(main.textContent, /Reloaded/);
+    assert.match(main.textContent, /Bubblewrap \(bwrap\)Installed/);
+    assert.match(main.textContent, /LandlockNot available/);
     assert.match(main.textContent, /x86_64/);
     api.reloadConfig = async () => { throw new Error("invalid YAML"); };
-    await button("Reload config").fire("click");
+    await button("Reload").fire("click");
     assert.match(main.textContent, /invalid YAML/);
-    assert.equal(button("Reload config").disabled, false);
+    assert.equal(button("Reload").disabled, false);
   },
 
   async picker() {

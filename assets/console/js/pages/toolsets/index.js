@@ -91,10 +91,10 @@ function teamEditor(team, catalog, tags, approvals) {
 }
 
 function backgroundEditor(background, globalAutoWake) {
-  // A blank field inherits the Limits default; the placeholder shows that value in effect.
+  // A blank field inherits the default in Settings › Advanced; the placeholder shows that value in effect.
   const autoWake = textInput(background?.auto_wake ?? "", {
     type: "number", min: 0, max: 200, step: 1, placeholder: String(globalAutoWake),
-    title: `Empty uses the Limits default (${globalAutoWake})`, "aria-label": "Auto-wake turns",
+    title: `Empty uses the default in Settings (${globalAutoWake})`, "aria-label": "Auto-wake turns",
   });
   const timeoutMinutes = textInput(background?.timeout_minutes ?? "", {
     type: "number", min: 1, max: 1440, step: 1, placeholder: "60", "aria-label": "Child timeout (minutes)",

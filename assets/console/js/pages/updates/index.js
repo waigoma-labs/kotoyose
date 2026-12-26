@@ -1,9 +1,9 @@
 import { api } from "../../core/api.js";
 import { el, preservingFocus } from "../../core/dom.js";
-import { card } from "../../components/card.js";
 import { pageHeader } from "../../components/page.js";
 import { errorState, loadingState } from "../../components/states.js";
-import { updatesCard } from "./view.js";
+import { settingList } from "../../components/setting-row.js";
+import { updatesList } from "./view.js";
 
 const pollInterval = 1000;
 const restartTimeout = 90000;
@@ -26,8 +26,8 @@ function differs(before, after) {
 }
 
 export function renderUpdates(main, { title = "Updates", refreshHost } = {}) {
-  const body = el("div", {}, card({ body: loadingState() }));
-  main.append(pageHeader({ title, subtitle: "Kotoyose on this host." }), body);
+  const body = el("div", {}, settingList(loadingState()));
+  main.append(pageHeader({ title, subtitle: "Get new versions of Kotoyose, or restart it." }), body);
   let active = true;
   let timer;
   let actionInFlight;
@@ -40,9 +40,9 @@ export function renderUpdates(main, { title = "Updates", refreshHost } = {}) {
   function draw() {
     if (!active) return;
     preservingFocus(body, () => body.replaceChildren(view
-      ? updatesCard(view, run, actionInFlight, requestError)
-      : card({ body: errorState(requestError,
-        el("button", { class: "btn", type: "button", disabled: Boolean(pollController), onclick: () => load() }, "Try again")) })));
+      ? updatesList(view, run, actionInFlight, requestError)
+      : settingList(errorState(requestError,
+        el("button", { class: "btn", type: "button", disabled: Boolean(pollController), onclick: () => load() }, "Try again")))));
   }
 
   function reload() {

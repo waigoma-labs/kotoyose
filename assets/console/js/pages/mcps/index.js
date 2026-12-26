@@ -51,7 +51,7 @@ export function directKeys(views) {
 function secretsChip(views) {
   const { sensitive, allSecret } = directKeys(views);
   if (sensitive.length) return statusChip({ tone: "warning", label: "Plain values" });
-  if (allSecret) return statusChip({ tone: "positive", label: "Secrets" });
+  if (allSecret) return statusChip({ tone: "positive", label: "Saved keys" });
   return null;
 }
 
@@ -107,11 +107,11 @@ function checkSection(runDraftCheck, result) {
 function secretsExplanation(name, secrets, movable) {
   if (secrets.error) {
     return secrets.status === 503
-      ? `Secrets are not available on this server (${secrets.error}). Configure the secret store to move values.`
-      : `Could not list Secrets: ${secrets.error}`;
+      ? `Saved keys are not available here (${secrets.error}). Turn on encrypted keys to move values.`
+      : `Could not list the saved keys: ${secrets.error}`;
   }
-  if (!movable.length) return "Every value is already a Secrets reference (or empty).";
-  return `Moves the ticked values into Secrets as mcp-${name}-<key> and keeps only secret: references in the `
+  if (!movable.length) return "Every value is already a saved key (or empty).";
+  return `Moves the ticked values to Settings › Keys as mcp-${name}-<key> and keeps only secret: references in the `
     + "configuration. Keys that look like credentials start ticked.";
 }
 
@@ -130,7 +130,7 @@ function secretsSection({ name, config, secrets, isDirty, refresh }) {
     return { section, key };
   });
   const move = confirmButton({
-    label: "Move selected to Secrets",
+    label: "Move selected to saved keys",
     confirmLabel: "Confirm move",
     className: "btn btn-sm",
     status,
@@ -140,7 +140,7 @@ function secretsSection({ name, config, secrets, isDirty, refresh }) {
       if (!keys.length) throw new Error("Tick at least one value to move.");
       const moved = (await api.moveMcpSecrets(name, keys))?.moved || [];
       flashes.set(name, moved.length
-        ? `Moved to Secrets: ${moved.map((item) => `${item.section ? `${item.section} ` : ""}${item.key} → ${item.secret}`).join(", ")}.`
+        ? `Moved to saved keys: ${moved.map((item) => `${item.section ? `${item.section} ` : ""}${item.key} → ${item.secret}`).join(", ")}.`
         : "No values were moved.");
       await refresh();
     },
@@ -155,7 +155,7 @@ function secretsSection({ name, config, secrets, isDirty, refresh }) {
   }
   syncMove();
   return formSection({
-    title: "Secrets",
+    title: "Saved keys",
     actions: movable.length ? move : null,
     fields: [
       el("p", { class: "hint" }, secretsExplanation(name, secrets, movable)),
@@ -173,7 +173,7 @@ export function isMaskedValueError(error) {
   return Boolean(error && error.status === 422 && /masked value/i.test(error.message || ""));
 }
 
-const MASKED_ADVICE = "Type the hidden values again (or pick a Secrets reference) and retry.";
+const MASKED_ADVICE = "Type the hidden values again (or pick a saved key) and retry.";
 
 /**
  * Editable controls for one server definition; `read()` returns the body for `PUT /admin/mcps/{name}` or throws.
@@ -396,7 +396,7 @@ function editor({ main, context, name, isNew, server, secrets, tags, getSourcesD
     getStatus, isChecking: busy, onCheck: runDraftCheck, onRedraw: tools.redraw,
   });
   const secretDetails = isNew ? null : el("details", { class: "sub-section" },
-    el("summary", { class: "sub-title" }, "Secrets"),
+    el("summary", { class: "sub-title" }, "Saved keys"),
     secretsSection({ name, config, secrets, isDirty: () => isDirty(), refresh }));
   const editorForm = entityForm({
     name: isNew ? null : name,
@@ -406,7 +406,7 @@ function editor({ main, context, name, isNew, server, secrets, tags, getSourcesD
     isChanged: isNew ? null : () => readBody() !== savedBody || installedFrom?.isChanged?.() || current !== name,
     header: { badge: headerStatus.node, tags: tagList, status: sourceLine },
     menuItems: isNew ? [] : [{
-      label: "Move values to Secrets…",
+      label: "Move values to saved keys…",
       onSelect() {
         secretDetails.open = true;
         secretDetails.scrollIntoView?.({ block: "nearest" });

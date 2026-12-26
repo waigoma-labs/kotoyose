@@ -29,7 +29,7 @@ import { startAttentionFeed } from "./pages/chat/attention-link.js";
 import { renderChat } from "./pages/chat/index.js";
 import { notifications } from "./pages/chat/notifications.js";
 import { clearFocusUnlessChat } from "./pages/chat/focus-mode.js";
-import { renderSettings, settingsSection, SETTINGS_SECTIONS } from "./pages/settings/index.js";
+import { renderSettings, settingsHash, settingsSection, SETTINGS_SECTIONS } from "./pages/settings/index.js";
 
 const PAGES = {
   dashboard: lazyPage(() => import("./pages/dashboard/index.js"), "renderDashboard"),
@@ -129,14 +129,12 @@ const router = createRouter({
   pages: PAGES,
   fallback: "dashboard",
   redirects: {
-    machine: "settings/system",
-    endpoint: "settings/endpoint",
-    secrets: "settings/secrets",
-    limits: "settings/limits",
+    machine: "settings/advanced",
+    endpoint: "settings/apps",
+    secrets: "settings/keys",
+    limits: "settings/advanced",
   },
-  canonicalHash({ page, rest }) {
-    if (page === "settings" && rest[0] && settingsSection(rest[0]).key !== rest[0]) return "#/settings/general";
-  },
+  canonicalHash: ({ page, rest }) => (page === "settings" ? settingsHash(location.hash, rest) : undefined),
   load,
   frame,
   reuseFrame,

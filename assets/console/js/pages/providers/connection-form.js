@@ -98,7 +98,7 @@ export function connectionForm(conn, { secrets, connections, refresh, defaultPro
   const defaultSecret = isNew ? secrets.find(({ set }) => set === true)?.name : null;
   const secret = selectInput(defaultSecret || savedReference, [
     ...secretOptions(secrets, [savedReference]), { value: "", label: "Environment variable…" },
-  ], { "aria-label": "Secret name" }, { staleLabel: staleReferenceLabel });
+  ], { "aria-label": "Saved key" }, { staleLabel: staleReferenceLabel });
   const env = textInput(auth.env || "", { placeholder: "API_KEY_ENV_NAME", "aria-label": "Environment variable" });
   // 複数キー: 1 本の Secret の接続からも切り替えられる。
   const keyMode = selectInput(savedKeys ? "multiple" : "single",
@@ -156,7 +156,7 @@ export function connectionForm(conn, { secrets, connections, refresh, defaultPro
       { label: "Authentication", control: kind },
       ...pathFields,
       { label: "Keys", control: keyMode },
-      { label: "Secret name", control: secret, hint: el("a", { href: "#/settings/secrets" }, "Manage Secrets") },
+      { label: "Saved key", control: secret, hint: el("a", { href: "#/settings/keys" }, "Manage keys") },
       { label: "Environment variable", control: env },
       { label: "Key list", control: keys.node },
       { label: "Base URL", control: baseUrl },
@@ -256,7 +256,7 @@ export function connectionForm(conn, { secrets, connections, refresh, defaultPro
     const note = item ? describePreset(item, secrets) : null;
     presetNote.replaceChildren(...(note ? [
       note.text ? el("span", {}, note.text) : null,
-      note.suggestedSecret ? el("span", {}, `Suggested secret: ${note.suggestedSecret}`) : null,
+      note.suggestedSecret ? el("span", {}, `Suggested name: ${note.suggestedSecret}`) : null,
       note.docs ? el("a", { href: note.docs, target: "_blank", rel: "noreferrer noopener" }, "Docs") : null,
     ] : []).filter(Boolean));
   };

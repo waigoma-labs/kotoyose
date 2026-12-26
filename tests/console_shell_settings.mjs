@@ -88,7 +88,7 @@ test("the open menu preserves focus when host information arrives, and closes wh
   const sidebar = mountSidebar(null);
   const button = accountButton(sidebar);
   const popup = document.getElementById("console-account-menu");
-  const settings = findLink(popup, "#/settings/general");
+  const settings = findLink(popup, "#/settings");
   button.focus();
   await button.click();
   settings.focus();
@@ -160,22 +160,21 @@ test("Console entry point and Settings navigation", async (t) => {
   await import("../assets/console/js/main.js");
   await flush();
 
-  await t.test("settings_route_shows_back_link_and_host_group", () => {
+  await t.test("settings_route_shows_back_link_and_the_settings_pages", () => {
     assert.equal(backLink().getAttribute("href"), "#/dashboard");
-    assert.ok(sidebar().all("span").some((node) => node.textContent === "Host"));
     assert.deepEqual(sidebar().all("a").filter((node) => node.getAttribute("data-nav")).map((node) => node.textContent),
-      ["General", "Automation", "Updates", "Endpoint", "Secrets", "Limits", "System"]);
+      ["General", "AI helpers", "Updates", "Keys", "Connect other apps", "Advanced"]);
     assert.equal(app.all("h1")[0].textContent, "Updates");
   });
 
   await t.test("deep_link_into_settings_renders_settings_nav", async () => {
     await navigate("#/settings/endpoint/clients/missing");
-    assert.equal(findLink(sidebar(), "#/settings/endpoint").getAttribute("aria-current"), "page");
+    assert.equal(findLink(sidebar(), "#/settings/apps").getAttribute("aria-current"), "page");
     const peek = app.all("aside").find((node) => node !== sidebar());
     assert.match((peek ?? body).textContent, /missing/i);
   });
 
-  await t.test("switching Settings sections destroys the Endpoint peek before loading", async () => {
+  await t.test("switching Settings sections destroys the peek of an app before loading", async () => {
     assert.equal(isPeekOpen(), true);
     let finishConfig;
     api.config = () => new Promise((resolve) => { finishConfig = resolve; });
@@ -193,8 +192,10 @@ test("Console entry point and Settings navigation", async (t) => {
 
   await t.test("old_hashes_redirect_to_settings_routes_keeping_sub_paths", async () => {
     for (const [legacy, canonical] of [
-      ["endpoint/clients/a%20b?probe=1", "endpoint/clients/a%20b?probe=1"],
-      ["machine", "system"], ["secrets", "secrets"], ["limits", "limits"],
+      ["endpoint/clients/a%20b?probe=1", "apps/clients/a%20b?probe=1"],
+      ["machine", "advanced"], ["secrets", "keys"], ["limits", "advanced"],
+      ["settings/endpoint/clients/a%20b?probe=1", "apps/clients/a%20b?probe=1"],
+      ["settings/automation", "helpers"], ["settings/secrets", "keys"], ["settings/limits", "advanced"], ["settings/system", "advanced"],
     ]) {
       await navigate(`#/${legacy}`);
       assert.equal(location.hash, `#/settings/${canonical}`);
@@ -206,6 +207,28 @@ test("Console entry point and Settings navigation", async (t) => {
     assert.equal(location.hash, "#/settings/general");
     assert.equal(findLink(sidebar(), "#/settings/general").getAttribute("aria-current"), "page");
     assert.equal(document.getElementById("main").all("h1")[0].textContent, "General");
+  });
+
+  await t.test("Settings opens General, and on a phone the list of its pages", async (t) => {
+    await navigate("#/settings");
+    assert.equal(location.hash, "#/settings/general");
+    globalThis.matchMedia = () => ({ matches: true });
+    t.after(() => { delete globalThis.matchMedia; });
+    const needsModel = { enabled: true, candidates: [] };
+    Object.assign(api, {
+      titleGenerationSettings: async () => needsModel, approvalJudgeSettings: async () => needsModel,
+      sourceInspectionSettings: async () => ({ enabled: false, candidates: [] }),
+    });
+    await navigate("#/settings");
+    await flush();
+    assert.equal(location.hash, "#/settings");
+    const main = document.getElementById("main");
+    assert.equal(main.all("h1")[0].textContent, "Settings");
+    assert.deepEqual(main.all("strong").map((node) => node.textContent), ["General", "AI helpers", "Updates", "Keys", "Connect other apps", "Advanced"]);
+    assert.match(main.textContent, /2 need a model/);
+    assert.match(main.textContent, /2\.4\.10 is available/);
+    await navigate("#/settings/keys");
+    assert.ok(findLink(document.getElementById("main"), "#/settings"), "a way back to the list");
   });
 
   await t.test("ctrl_comma_opens_settings", async () => {
@@ -262,7 +285,8 @@ test("Console entry point and Settings navigation", async (t) => {
   });
 
   await t.test("host_view_is_not_fetched_on_every_navigation", () => {
-    assert.equal(shellHostRequests, 1);
+    // The second is the phone's list of pages, which says when an update waits.
+    assert.equal(shellHostRequests, 2);
     assert.equal(pageHostRequests, 1);
     assert.match(accountButton(sidebar()).textContent, /home-server/);
   });

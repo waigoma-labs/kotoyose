@@ -54,7 +54,7 @@ export function renderSidebar({
   sections = [], section = "general", consoleHash = "#/dashboard", chatHash = "#/chat",
 }) {
   const inSettings = current === "settings";
-  const navigation = inSettings ? [{ label: "Host", items: sections }] : NAV_GROUPS;
+  const navigation = inSettings ? [{ items: sections }] : NAV_GROUPS;
   const groups = navigation.map((group) => el("div", { class: "nav-section" },
     group.label ? el("span", { class: "nav-section-label" }, group.label) : null,
     el("ul", { class: group.label ? "nav-list is-grouped" : "nav-list" }, group.items.map((item) => {

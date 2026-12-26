@@ -1,4 +1,4 @@
-// Endpoint: create / edit form for one client.
+// Connect other apps: create / edit form for one app (a client in the settings file).
 
 import { api } from "../../core/api.js";
 import { el } from "../../core/dom.js";
@@ -16,21 +16,21 @@ function deleteClientControl(client, { status, tracker, setBusy }) {
   if (activeKeys.length > 0) {
     const button = el("button", {
       class: "btn btn-quiet-danger", type: "button", disabled: true,
-      title: `Bound to active API keys: ${activeKeys.join(", ")}`,
-    }, "Delete client");
+      title: `Still has a key: ${activeKeys.join(", ")}`,
+    }, "Remove app");
     const hint = el("span", { class: "hint" },
-      `Delete disabled: bound to active API key${activeKeys.length === 1 ? "" : "s"} (${activeKeys.join(", ")}).`);
+      `To remove this app, stop its key${activeKeys.length === 1 ? "" : "s"} first (${activeKeys.join(", ")}).`);
     return { button, hint };
   }
   const button = confirmButton({
-    label: "Delete client",
-    confirmLabel: "Confirm delete",
+    label: "Remove app",
+    confirmLabel: "Confirm remove",
     status,
     setBusy,
     onConfirm: async () => {
       await api.deleteClient(client.name);
       tracker.markClean();
-      location.hash = "#/settings/endpoint";
+      location.hash = "#/settings/apps";
     },
   });
   return { button, hint: null };
@@ -61,18 +61,18 @@ export function clientForm(config, existing, enrolled, refresh, tracker) {
   const status = errorLine("");
 
   const name = textInput(start.name, {
-    required: true, pattern: CLIENT_NAME_RE.source, placeholder: "my-client", disabled: !isNew, "aria-label": "Client name",
+    required: true, pattern: CLIENT_NAME_RE.source, placeholder: "notes-app", disabled: !isNew, "aria-label": "Name",
   }, { mono: false });
   const controls = {
     models: modelsField(config, start.aliases, () => tracker.markDirty()),
     places: placesField(start, enrolled),
     surface: selectInput(start.max_surface || "read", SURFACE_OPTIONS.map(([value, label]) => ({ value, label })),
-      { "aria-label": "Max permission" }),
-    allowFull: checkbox(start.allow_full, { "aria-label": "Allow full" }),
+      { "aria-label": "What it can do" }),
+    allowFull: checkbox(start.allow_full, { "aria-label": "Allow everything" }),
     workspaces: workspaceDirsField(start.workspace_roots),
   };
 
-  const save = el("button", { class: "btn btn-primary", type: "submit" }, isNew ? "Create client" : "Save changes");
+  const save = el("button", { class: "btn btn-primary", type: "submit" }, isNew ? "Add app" : "Save");
   const remove = isNew ? null : deleteClientControl(start, { status, tracker, setBusy: (busy) => { save.disabled = busy; } });
 
   const submit = async (event) => {
@@ -80,7 +80,7 @@ export function clientForm(config, existing, enrolled, refresh, tracker) {
     status.textContent = "";
     const clientName = isNew ? name.value.trim() : start.name;
     if (!CLIENT_NAME_RE.test(clientName)) {
-      status.textContent = "Client name must use lowercase letters, digits, and hyphens (start with letter/digit).";
+      status.textContent = "Use lowercase letters, digits and hyphens for the name, starting with a letter or digit.";
       return;
     }
     save.disabled = true;
@@ -102,15 +102,15 @@ export function clientForm(config, existing, enrolled, refresh, tracker) {
       field("Name", name, {
         wide: true,
         hint: el("span", { class: "hint" }, isNew
-          ? "Lowercase letters, digits, and hyphens (max 64 chars)."
-          : "Client names cannot be changed after creation."),
+          ? "Lowercase letters, digits and hyphens."
+          : "The name cannot be changed."),
       }),
       controls.models.node,
       controls.places.node,
-      field("Max permission", controls.surface),
-      el("div", { class: "field" },
-        el("span", { class: "field-label" }, "Full permission"),
-        checkRow(controls.allowFull, "Allow full")),
+      field("What it can do", controls.surface),
+      el("div", { class: "field wide" },
+        el("span", { class: "field-label" }, "No limits"),
+        checkRow(controls.allowFull, "Allow everything", el("span", { class: "muted small" }, "also needed for “Everything, with no limits”"))),
       controls.workspaces.node),
     status,
     remove?.hint,

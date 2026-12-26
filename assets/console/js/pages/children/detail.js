@@ -72,7 +72,7 @@ function actions(child, { api, back }) {
     el("div", { class: "form-actions" }, note, controls), status);
 }
 
-const AUTO_OFF = "Automatic setup is off. Turn it on in Settings › General › Child connections.";
+const AUTO_OFF = "Automatic setup is off. Turn it on in Settings › General › Set up new machines automatically.";
 
 /**
  * "Auto setup": the connections and place the host created for this child, the notes worth reading, and (while

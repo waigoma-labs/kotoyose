@@ -7,7 +7,7 @@ import { errorLine } from "../../components/states.js";
 import { secretChoices } from "./add-flow-fields.js";
 import { defaultTokenState, DEFAULT_TOKEN_NONE_LABEL, secretNamesFrom } from "./model.js";
 
-const MISSING_TEXT = "Secret not found — requests run without a token";
+const MISSING_TEXT = "Saved key not found — requests run without a token";
 const HINT = "Used for GitHub sources that don't set their own token.";
 const SAVED_MS = 3000;
 

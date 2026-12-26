@@ -1,0 +1,115 @@
+/* Settings: one list per page, a row per setting (js/components/setting-row.js, js/pages/settings/). */
+
+.settings-page { display: flex; flex-direction: column; gap: 24px; width: 100%; max-width: 800px; min-width: 0; }
+.settings-page .page-title { font-weight: 600; }
+.settings-back { display: none; }
+.settings-page .page-head .btn { height: 36px; padding: 0 14px; font-size: 14px; }
+.settings-page .page-head .btn-primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+
+.setting-list {
+  border: 1px solid var(--hairline);
+  border-radius: 12px;
+  background: var(--card);
+  min-width: 0;
+}
+.setting-group { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.setting-group-head { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 16px; }
+.setting-group-title { margin: 0; font-size: 16px; line-height: 22px; font-weight: 600; }
+
+.setting-row { display: flex; flex-direction: column; gap: 12px; padding: 18px 20px; min-width: 0; }
+.setting-row + .setting-row { border-top: 1px solid var(--hairline); }
+.setting-row-head { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; }
+.setting-row-text { flex: 1 1 300px; min-width: 0; }
+.setting-row-title { margin: 0; font-size: 15px; line-height: 22px; font-weight: 600; overflow-wrap: anywhere; }
+.setting-row-description { margin: 2px 0 0; color: var(--text-2); overflow-wrap: anywhere; }
+.setting-row-detail { margin: 6px 0 0; color: var(--text-3); font-size: 12px; overflow-wrap: anywhere; }
+.setting-row-side { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.setting-row-description:empty,
+.setting-row-detail:empty,
+.setting-row-side:empty,
+.setting-row > .error:empty,
+.setting-row-note:empty { display: none; }
+.setting-row-note { margin: 0; overflow-wrap: anywhere; }
+.setting-row .btn,
+.setting-group-head .btn { flex: none; justify-content: center; }
+.setting-row .btn:not(.btn-sm),
+.setting-group-head .btn { height: 36px; }
+/* The state and the switch stay beside the text at any width. */
+.setting-row.has-switch > .setting-row-head:has(.switch) { flex-wrap: nowrap; }
+.setting-row.has-switch > .setting-row-head:has(.switch) > .setting-row-side { flex: none; flex-wrap: nowrap; }
+
+.setting-state { color: var(--text-2); font-weight: 500; }
+.setting-state.is-on { color: var(--positive); }
+.setting-state.is-warning { color: var(--warning); }
+
+.setting-panel {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 14px;
+  padding: 16px;
+  border-radius: 8px;
+  background: var(--page);
+  min-width: 0;
+}
+.setting-panel[hidden] { display: none; }
+.setting-panel > p { margin: 0; }
+.setting-panel > :is(form, .form, .field, .setting-more, .app-key, progress) { width: 100%; }
+.setting-panel > progress { height: 8px; accent-color: var(--accent); }
+
+.setting-facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 6px 16px; margin: 0; }
+.setting-facts dt { color: var(--text-3); }
+.setting-facts dd { margin: 0; overflow-wrap: anywhere; }
+.setting-more { padding-top: 10px; border-top: 1px solid var(--hairline); }
+.setting-more > summary { width: fit-content; cursor: pointer; font-weight: 500; }
+.setting-more-body { display: flex; flex-direction: column; gap: 14px; padding-top: 14px; }
+.setting-more-body > p { margin: 0; }
+.setting-notes { display: grid; gap: 4px; margin: 0; padding-inline-start: 18px; color: var(--text-2); font-size: 13px; }
+
+/* A single model has no Remove button, so its fields take that room too. */
+.model-candidate:has(> .btn-sm[hidden]) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+@media (max-width: 640px) { .model-candidate:has(> .btn-sm[hidden]) { grid-template-columns: minmax(0, 1fr); } }
+.setting-panel .model-candidates { max-width: none; }
+
+/* The switch of components.css, larger. */
+.setting-row .switch { width: 42px; height: 24px; border-radius: 12px; }
+.setting-row .switch::after { width: 18px; height: 18px; border-radius: 9px; }
+.setting-row .switch[aria-checked="true"]::after { transform: translateX(18px); }
+.setting-row .switch[aria-checked="false"] { background: #4a5162; }
+.setting-row .switch[aria-checked="false"]::after { background: var(--text); }
+
+.app-key { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; }
+.app-key-name { font-weight: 500; overflow-wrap: anywhere; }
+.app-key-value { flex: 1 1 140px; }
+
+.settings-menu-link { display: block; padding: 14px 16px; color: var(--text-2); text-decoration: none; }
+.settings-menu-link + .settings-menu-link { border-top: 1px solid var(--hairline); }
+.settings-menu-link:hover { background: var(--raised); }
+.settings-menu-link > strong { display: block; font-size: 15px; line-height: 22px; font-weight: 600; color: var(--text); }
+.settings-menu-state { display: block; margin-top: 4px; }
+.settings-menu-state:empty { display: none; }
+
+@media (max-width: 900px) {
+  .settings-page { gap: 16px; max-width: none; }
+  .settings-back { display: inline-flex; align-items: center; min-height: 44px; margin-block: -12px -24px; width: fit-content; color: var(--text-2); text-decoration: none; }
+}
+@media (max-width: 640px) {
+  .setting-row { padding: 14px 16px; }
+  /* Under the text the state stays left and the buttons right. */
+  .setting-row-head:not(:has(.switch)) > .setting-row-side { width: 100%; justify-content: flex-end; }
+  .setting-row-side > .setting-state { margin-inline-end: auto; }
+  .setting-row-side > .btn-quiet { padding-inline: 8px; }
+  .setting-panel { padding: 12px; }
+}
+@media (pointer: coarse) {
+  .setting-row .btn,
+  .setting-row .btn:not(.btn-sm),
+  .setting-group-head .btn,
+  .setting-row .input:not(.textarea) { min-height: 44px; }
+  .setting-more > summary { display: list-item; padding-block: 11px; }
+  .setting-row .switch { width: 48px; height: 28px; border-radius: 14px; }
+  .setting-row .switch::after { width: 22px; height: 22px; border-radius: 11px; }
+  .setting-row .switch[aria-checked="true"]::after { transform: translateX(20px); }
+  /* A finger's worth of room around it. */
+  .setting-row .switch::before { content: ""; position: absolute; inset: -8px -6px; }
+}

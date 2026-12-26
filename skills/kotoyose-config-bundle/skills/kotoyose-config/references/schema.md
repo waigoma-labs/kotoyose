@@ -296,7 +296,7 @@ skill の `path` はファイルか、`SKILL.md` を含むディレクトリを�
 | `provider_order` | Console の provider の並び順 (文字列の一覧) |
 | `approval_timeout_seconds` | 承認待ちの上限秒数 (正の整数。未指定は `1800`) |
 | `turn_timeout_seconds` | turn の実行時間の上限秒数 (`1`〜`86400` の整数。未指定は `3600`。2.5.5 までは `300` だった)。alias の `timeout_seconds` が優先 |
-| `auto_wake_default` | 連続の自動起床の全体の既定 (整数 `0`〜`200`。`0` で自動では起こさない。未指定は `30`)。toolset と alias の `background.auto_wake` を省略したときに使う。Console の Settings › Limits の「Auto-wake limit」と同じ値 |
+| `auto_wake_default` | 連続の自動起床の全体の既定 (整数 `0`〜`200`。`0` で自動では起こさない。未指定は `30`)。toolset と alias の `background.auto_wake` を省略したときに使う。Console の Settings › Advanced の「How often an agent can continue on its own」と同じ値 |
 | `resume_after_restart` | Host の再起動で止まった会話を自動で続けるか (真偽値。未指定は `true`) |
 | `resume_after_limit` | 利用制限で止まった会話を、制限が戻ってから自動で続けるか (真偽値。未指定は `true`) |
 | `skill_limits` | `{file_bytes, skill_bytes}` で skill のサイズ上限 (バイト)を指定する。`file_bytes` は 64 KiB〜64 MiB (既定 2 MiB)、`skill_bytes` は `file_bytes`〜256 MiB (既定 16 MiB)。片方だけでも書ける |

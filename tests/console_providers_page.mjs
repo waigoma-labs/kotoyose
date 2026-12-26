@@ -399,7 +399,7 @@ test("connection editor lays its fields out as property rows", async () => {
   for (const label of ["Driver", "Authentication"]) assert.ok(labels.some((node) => node.textContent === label));
   for (const [kind, secretHidden, pathsHidden] of [["subscription", true, false], ["api_key", false, true]]) {
     await change(control("select", "Authentication"), kind);
-    for (const [label, hidden] of [["Secret name", secretHidden], ["Config directory", pathsHidden], ["Home directory", pathsHidden]]) {
+    for (const [label, hidden] of [["Saved key", secretHidden], ["Config directory", pathsHidden], ["Home directory", pathsHidden]]) {
       const index = labels.findIndex((node) => node.textContent === label);
       assert.equal(labels[index].hidden, hidden);
       assert.equal(values[index].hidden, hidden);
@@ -422,7 +422,7 @@ test("the inline API key editor selects shared Secrets or an environment variabl
   const writes = [];
   api.putConnection = async (...args) => writes.push(args);
   await show("#/providers/claude/connection/claude-env");
-  const secret = control("select", "Secret name");
+  const secret = control("select", "Saved key");
   const env = control("input", "Environment variable");
   assert.deepEqual(secret.all("option").map((node) => node.textContent), [
     "team-key", "backup (not set)", "Environment variable…",
@@ -430,7 +430,7 @@ test("the inline API key editor selects shared Secrets or an environment variabl
   assert.equal(env.parentNode.hidden, false);
   await change(secret, "team-key");
   assert.equal(env.parentNode.hidden, true);
-  assert.equal(detail().all("a").find((node) => node.textContent === "Manage Secrets").getAttribute("href"), "#/settings/secrets");
+  assert.equal(detail().all("a").find((node) => node.textContent === "Manage keys").getAttribute("href"), "#/settings/keys");
   await submit();
   assert.deepEqual(writes.at(-1)[1].auth, { kind: "api_key", secret: "team-key", base_url: null });
 
@@ -448,8 +448,8 @@ test("a missing Secret stays selected and untouched editors leave without PUT or
   api.putConnection = async (...args) => writes.push(args);
   const hash = "#/providers/claude/connection/claude-key";
   await show(hash);
-  assert.equal(control("select", "Secret name").value, "team-key");
-  assert.equal(control("select", "Secret name").all("option")[0].textContent, "team-key (not set)");
+  assert.equal(control("select", "Saved key").value, "team-key");
+  assert.equal(control("select", "Saved key").all("option")[0].textContent, "team-key (not set)");
   assert.equal(isPeekDirty(), false);
   assert.equal(await confirmDiscardChanges(), true);
   await show(classes("detail-back", "a", detail())[0].getAttribute("href"));
@@ -462,11 +462,11 @@ test("a missing Secret stays selected and untouched editors leave without PUT or
 
   await show("#/providers/claude/connection/new");
   await change(control("select", "Authentication"), "api_key");
-  const select = control("select", "Secret name");
+  const select = control("select", "Saved key");
   assert.equal(select.value, select.all("option")[0].value);
   assert.equal(select.all("option")[0].textContent, "Environment variable…");
   assert.equal(control("input", "Environment variable").parentNode.hidden, false);
-  assert.ok(detail().all("a").some((node) => node.textContent === "Manage Secrets"));
+  assert.ok(detail().all("a").some((node) => node.textContent === "Manage keys"));
 });
 
 test("the new connection ID follows the route provider and authentication until edited", async () => {
@@ -500,7 +500,7 @@ test("an unchanged Secret keeps its env fallback and a reverted choice leaves no
   api.putConnection = async (...args) => writes.push(args);
   const hash = "#/providers/claude/connection/claude-key";
   await show(hash);
-  const secret = control("select", "Secret name");
+  const secret = control("select", "Saved key");
   await change(secret, "backup");
   assert.equal(isPeekDirty(), true);
   await change(secret, "team-key");
@@ -515,7 +515,7 @@ test("an unchanged Secret keeps its env fallback and a reverted choice leaves no
   await submit();
   assert.equal(writes.at(-1)[1].data_policy, "training_allowed");
   assert.deepEqual(writes.at(-1)[1].auth, original);
-  await change(control("select", "Secret name"), "backup");
+  await change(control("select", "Saved key"), "backup");
   await submit();
   assert.deepEqual(writes.at(-1)[1].auth, { kind: "api_key", secret: "backup", base_url: null });
 });
@@ -529,7 +529,7 @@ test("prefixed key references show their source and save the original reference"
     await show("#/providers/claude");
     assert.ok(row("claude-key").all("span").some((node) => node.textContent === label));
     await show("#/providers/claude/connection/claude-key");
-    const secret = control("select", "Secret name");
+    const secret = control("select", "Saved key");
     assert.equal(secret.all("option").find((option) => option.value === secret.value).textContent, label);
     assert.equal(secret.all("option").filter((option) => option.textContent === "team-key").length, 1);
     await change(control("select", "Data policy"), "training_allowed");
@@ -548,7 +548,7 @@ test("a new API key selects the first set Secret or the environment option", asy
     api.secrets = async () => ({ secrets });
     await show("#/providers/claude/connection/new");
     await change(control("select", "Authentication"), "api_key");
-    const secret = control("select", "Secret name");
+    const secret = control("select", "Saved key");
     assert.equal(secret.all("option").find((option) => option.value === secret.value).textContent, expected);
   }
 });
