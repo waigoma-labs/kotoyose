@@ -116,10 +116,10 @@ Linux の配布バイナリ (Host / Child) は musl で静的リンクしてお�
 Linux で隔離実行 (`place: isolated`) を使う場合は `bwrap` が必要です。
 
 公開リポジトリの GitHub Releases から `kotoyose-<版>-linux-x64.tar.gz` と対応する `.sha256` を同じディレクトリにダウンロードし、照合して展開します。
-以下の `2.7.1` は、ダウンロードした版に置き換えてください。
+以下の `2.7.2` は、ダウンロードした版に置き換えてください。
 
 ```sh
-version=2.7.1
+version=2.7.2
 archive="kotoyose-${version}-linux-x64.tar.gz"
 sha256sum -c "${archive}.sha256" && tar -xzf "$archive" && cd "kotoyose-${version}"
 bin/kotoyose-server
