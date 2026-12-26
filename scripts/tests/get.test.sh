@@ -115,6 +115,7 @@ check "ポートを env に書く" grep -qx "PORT=$PORT" "$TMP/user/.config/koto
 check "env は本人だけが読める" test "$(stat -c %a "$TMP/user/.config/kotoyose/env")" = 600
 password=$(sed -n 's/^KOTOYOSE_TOKEN=//p' "$TMP/user/.config/kotoyose/env")
 check "Console のパスワードを作って示す" eval '[[ $password =~ ^[0-9a-f]{32}$ ]] && says "Password: $password"'
+check "示したユーザー名でログインできるように設定する" eval 'says "User name: admin" && grep -qx "KOTOYOSE_BASIC_USER=admin" "$TMP/user/.config/kotoyose/env"'
 check "後から入れる AI CLI の場所も PATH に足す" grep -q "^Environment=\"PATH=.*:$TMP/user/.local/bin\"" "$unit"
 check "入れたときの PATH をサービスへ渡す" grep -qF "Environment=\"PATH=$TMP/fake:" "$unit"
 check "サービスを起動する" called "systemctl --user restart kotoyose.service"
