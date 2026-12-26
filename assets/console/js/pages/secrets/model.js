@@ -8,6 +8,13 @@ export function suggestSecretName(raw) {
     .slice(0, 128) || "secret-key";
 }
 
+/** Offered before any tag exists, so the first secret can already say what it is. */
+const COMMON_TAGS = ["API key", "Token", "Password"];
+
+export function tagSuggestions(byName) {
+  return [...new Set([...COMMON_TAGS, ...Object.values(byName || {}).flat()])];
+}
+
 const HEADER_PLACEHOLDER = /\{\{header:[A-Za-z0-9-]+\}\}/;
 
 function unmanagedConnections(config) {

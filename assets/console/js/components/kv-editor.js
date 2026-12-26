@@ -56,14 +56,14 @@ export function kvEditor({ value = {}, secretNames = [], secretKeyHint = null, k
     const keyInput = textInput(key, { "aria-label": keyLabel, placeholder: keyLabel });
     let kind = isSecret ? "secret" : "value";
     const mode = valueKinds ? null : selectInput(kind,
-      [{ value: "value", label: "Value" }, { value: "secret", label: "Saved key" }], { "aria-label": "Value source" });
+      [{ value: "value", label: "Value" }, { value: "secret", label: "Secret" }], { "aria-label": "Value source" });
     const useSecret = () => (mode?.value ?? kind) === "secret";
     const changed = () => list.dispatchEvent(new Event("input", { bubbles: true }));
     const kindControl = mode ?? segmentedControl({
       label: "Value is",
       size: "sm",
       value: kind,
-      options: [{ value: "secret", label: "Saved key" }, { value: "value", label: "Text" }],
+      options: [{ value: "secret", label: "Secret" }, { value: "value", label: "Text" }],
       onChange(next) {
         kind = next;
         syncMode();
@@ -78,7 +78,7 @@ export function kvEditor({ value = {}, secretNames = [], secretKeyHint = null, k
     const current = scheme ? scheme[2] : isSecret ? text.slice(SECRET_PREFIX.length) : "";
     const listed = secretNames || [];
     const known = [...new Set([...listed, ...(current ? [current] : [])])].sort();
-    const empty = secretNames ? "No saved keys yet" : "Saved keys unavailable";
+    const empty = secretNames ? "No secrets yet" : "Secrets unavailable";
     const secretOptions = [
       { value: "", label: known.length ? "Choose a secret" : empty },
       ...known.map((name) => ({
@@ -88,20 +88,20 @@ export function kvEditor({ value = {}, secretNames = [], secretKeyHint = null, k
     ];
     const secret = valueKinds
       ? pickerButton({
-        label: "Saved key", value: current, options: secretOptions,
+        label: "Secret", value: current, options: secretOptions,
         onChange() {
           sync();
           changed();
         },
       })
-      : selectInput(current, secretOptions, { "aria-label": "Saved key" });
+      : selectInput(current, secretOptions, { "aria-label": "Secret" });
     const prefix = prefixes
       ? selectInput(scheme ? scheme[1] : "", PREFIX_CHOICES, { "aria-label": "Prefix" })
       : null;
     // The reference controls sit together in the value column; without prefixes the select stands alone.
     const reference = prefix ? el("div", { class: "kv-reference" }, prefix, secret) : secret;
     let prefixTouched = Boolean(scheme);
-    const nudge = el("p", { class: "hint kv-hint" }, "Looks like a credential. Prefer a saved key.");
+    const nudge = el("p", { class: "hint kv-hint" }, "Looks like a credential. Prefer a Secrets reference.");
     // The server keeps a hidden value only under its own key: a renamed key needs the value typed again.
     const rekeyHint = el("p", { class: "hint kv-hint" }, "Re-enter the value for the renamed key.");
     const remove = el("button", { class: "btn btn-sm btn-quiet-danger", type: "button", "aria-label": "Remove row" }, "Remove");

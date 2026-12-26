@@ -746,6 +746,19 @@ async fn secrets_round_trip_hides_plaintext() {
     assert_eq!(payload["secrets"][0]["last4"], "alue");
     assert!(payload["unmanaged"].as_array().is_some());
 
+    // タグは保管庫にある secret にだけ付けられ、削除で一緒に消える。
+    for (name, status) in [
+        ("db-password", StatusCode::OK),
+        ("missing", StatusCode::NOT_FOUND),
+    ] {
+        let path = format!("/admin/tags/secret/{name}");
+        let body = Some(json!({"tags": ["Password"]}));
+        let tagged = send(&app, admin("PUT", &path, body, true)).await;
+        assert_eq!(tagged.status(), status, "{name}");
+    }
+    let tags = body_json(send(&app, admin("GET", "/admin/tags", None, false)).await).await;
+    assert_eq!(tags["tags"]["secret"], json!({"db-password": ["Password"]}));
+
     let deleted = send(
         &app,
         admin("DELETE", "/admin/secrets/db-password", None, true),
@@ -754,6 +767,8 @@ async fn secrets_round_trip_hides_plaintext() {
     assert_eq!(deleted.status(), StatusCode::OK);
     let after = body_json(send(&app, admin("GET", "/admin/secrets", None, false)).await).await;
     assert_eq!(after["secrets"].as_array().map(Vec::len), Some(0));
+    let tags = body_json(send(&app, admin("GET", "/admin/tags", None, false)).await).await;
+    assert_eq!(tags["tags"]["secret"], json!({}));
 }
 
 async fn provider_declaration_startup_warnings(config_dir: Option<String>) -> Value {

@@ -94,7 +94,7 @@ test("renaming the key of a hidden value asks for the value again instead of sen
 const prefixed = (row) => {
   const selects = row.all("select");
   const named = (label) => selects.find((node) => node.attributes["aria-label"] === label);
-  return { ...controls(row), mode: named("Value source"), secret: named("Saved key"), prefix: named("Prefix") };
+  return { ...controls(row), mode: named("Value source"), secret: named("Secret"), prefix: named("Prefix") };
 };
 
 test("header rows with prefixes parse and emit `<Prefix> secret:NAME`", () => {
@@ -167,7 +167,7 @@ test("kv value kinds read the same strings", () => {
   const editor = kvEditor({ value, secretNames: ["GH"], prefixes: true, valueKinds: true });
   const [row] = rowsOf(editor);
   assert.deepEqual(editor.read(), value);
-  assert.equal(kindButton(row, "Saved key").getAttribute("aria-pressed"), "true");
+  assert.equal(kindButton(row, "Secret").getAttribute("aria-pressed"), "true");
   kindButton(row, "Text").fire("click");
   const { value: input, prefix } = prefixed(row);
   assert.equal(input.hidden, false);
@@ -189,7 +189,7 @@ test("kv value kind toggling keeps the secret and dispatches input", async () =>
   editor.node.addEventListener("input", () => inputs.push(editor.read()));
   await kindButton(row, "Text").click();
   assert.deepEqual(inputs, [{ Authorization: "" }]);
-  await kindButton(row, "Saved key").click();
+  await kindButton(row, "Secret").click();
   assert.deepEqual(inputs, [{ Authorization: "" }, value]);
   assert.deepEqual(editor.read(), value);
 });
@@ -221,7 +221,7 @@ test("kv sends preview shows an empty value until a secret is picked and the pic
   });
   body.append(editor.node);
   const [row] = rowsOf(editor);
-  await kindButton(row, "Saved key").click();
+  await kindButton(row, "Secret").click();
   assert.deepEqual(editor.read(), { Authorization: "" });
   assert.equal(sends(row).textContent, "Sends: Authorization:");
 

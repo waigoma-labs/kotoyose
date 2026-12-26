@@ -131,7 +131,7 @@ const router = createRouter({
   redirects: {
     machine: "settings/advanced",
     endpoint: "settings/apps",
-    secrets: "settings/keys",
+    secrets: "settings/secrets",
     limits: "settings/advanced",
   },
   canonicalHash: ({ page, rest }) => (page === "settings" ? settingsHash(location.hash, rest) : undefined),

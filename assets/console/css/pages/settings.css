@@ -32,7 +32,7 @@
 .setting-row-note { margin: 0; overflow-wrap: anywhere; }
 .setting-row .btn,
 .setting-group-head .btn { flex: none; justify-content: center; }
-.setting-row .btn:not(.btn-sm),
+.setting-row .btn:not(.btn-sm, .btn-icon),
 .setting-group-head .btn { height: 36px; }
 /* The state and the switch stay beside the text at any width. */
 .setting-row.has-switch > .setting-row-head:has(.switch) { flex-wrap: nowrap; }

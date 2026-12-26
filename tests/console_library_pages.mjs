@@ -463,7 +463,7 @@ test("MCP list shows transport, target and whether credentials are plain or in S
   reset();
   assert.deepEqual(directKeys(mcpConfig.mcp_values.remote.headers), { direct: ["Authorization"], sensitive: ["Authorization"], allSecret: false });
   const main = await mount(renderMcps, { ...mcpConfig, mcp_values: { ...mcpConfig.mcp_values, local: { env: { API_TOKEN: { kind: "secret", secret: "api", set: true } } } } }, []);
-  assert.match(rowOf(main, "local").getAttribute("title"), /npx -y server.*stdio.*Saved keys/);
+  assert.match(rowOf(main, "local").getAttribute("title"), /npx -y server.*stdio.*Secrets/);
   assert.match(rowOf(main, "remote").getAttribute("title"), /https:\/\/mcp\.example\/mcp.*http.*Plain values/);
 });
 
@@ -479,7 +479,7 @@ test("MCP editor round-trips masked values and secret references", async () => {
   const referenceRow = panel().all("div").find((node) =>
     node.className === "kv-row kv-row--secret" && node.textContent.includes("team-token"));
   await button("Text", referenceRow).fire("click");
-  await button("Saved key", referenceRow).fire("click");
+  await button("Secret", referenceRow).fire("click");
   await type(input("URL"), "https://mcp.example/v2");
   assert.equal(save.disabled, false);
   await submit();
@@ -552,8 +552,8 @@ test("moving values to Secrets: pick keys (credentials pre-ticked), confirm, rep
   };
   await mount(renderMcps, config, ["local"], { refresh });
   await button("⋯").fire("click");
-  await button("Move values to saved keys…", document.body).fire("click");
-  assert.equal(panel().all("details").find((node) => node.all("summary")[0]?.textContent === "Saved keys").open, true);
+  await button("Move values to Secrets…", document.body).fire("click");
+  assert.equal(panel().all("details").find((node) => node.all("summary")[0]?.textContent === "Secrets").open, true);
   const box = (key) => panel().all("input").find((node) => node.attributes.type === "checkbox" && node.attributes.value === JSON.stringify(["env", key]));
   assert.equal(box("API_TOKEN").checked, true, "a credential-looking key starts ticked");
   assert.ok(!box("LOG_LEVEL").checked, "other direct values start unticked");
@@ -562,24 +562,24 @@ test("moving values to Secrets: pick keys (credentials pre-ticked), confirm, rep
   box("LOG_LEVEL").checked = true;
   await box("LOG_LEVEL").fire("change", bubbling());
   assert.equal(save.disabled, true, "ticking a value is not an edit of the definition");
-  await button("Move selected to saved keys").fire("click");
+  await button("Move selected to Secrets").fire("click");
   assert.deepEqual(moves, [], "the first click only arms the button");
   await button("Confirm move").fire("click");
   assert.deepEqual(moves, [["local", [{ section: "env", key: "API_TOKEN" }, { section: "env", key: "LOG_LEVEL" }]]]);
-  assert.match(panel().textContent, /Moved to saved keys: env API_TOKEN → mcp-local-api_token, env LOG_LEVEL → mcp-local-log_level\./);
+  assert.match(panel().textContent, /Moved to Secrets: env API_TOKEN → mcp-local-api_token, env LOG_LEVEL → mcp-local-log_level\./);
 
   await mount(renderMcps, config, ["local"], { refresh });
   box("API_TOKEN").checked = false;
   await box("API_TOKEN").fire("change", bubbling());
-  assert.equal(button("Move selected to saved keys").disabled, true, "nothing ticked, nothing to move");
+  assert.equal(button("Move selected to Secrets").disabled, true, "nothing ticked, nothing to move");
 
   const { ApiError } = await load("core/api.js");
   api.secrets = async () => { throw new ApiError(503, "secret store not configured"); };
   await mount(renderMcps, mcpConfig, ["remote"]);
-  const move = button("Move selected to saved keys");
+  const move = button("Move selected to Secrets");
   assert.equal(move.disabled, true);
-  assert.match(panel().textContent, /Saved keys are not available here \(secret store not configured\)/);
-  const secretSelect = panel().all("button").find((node) => node.attributes["aria-label"] === "Saved key" && node.value === "team-token");
+  assert.match(panel().textContent, /Secrets are not available on this server \(secret store not configured\)/);
+  const secretSelect = panel().all("button").find((node) => node.attributes["aria-label"] === "Secret" && node.value === "team-token");
   assert.ok(secretSelect, "the reference is kept");
   assert.doesNotMatch(panel().textContent, /\(missing\)/, "references are not marked missing when Secrets cannot be listed");
 });

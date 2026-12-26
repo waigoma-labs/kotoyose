@@ -27,12 +27,17 @@ test("collectFallbackUnmanaged lists env: connections and literal MCP values onl
   ]);
 });
 
-test("a saved key says what it ends in and what uses it", () => {
+test("a secret says what it ends in and what uses it", () => {
   assert.equal(secrets.formatMasked({ set: false }), "—");
   assert.equal(secrets.formatMasked({ set: true }), "••••");
   assert.equal(secrets.formatMasked({ set: true, last4: "abcd" }), "••••abcd");
   assert.equal(secrets.usedByText([]), "Not used");
   assert.equal(secrets.usedByText(["connections.openai", "mcps.weather"]), "Used by openai, MCP weather");
+});
+
+test("the common kinds come before the tags already in use, each once", () => {
+  assert.deepEqual(secrets.tagSuggestions(null), ["API key", "Token", "Password"]);
+  assert.deepEqual(secrets.tagSuggestions({ a: ["Work", "Token"], b: ["Work"] }), ["API key", "Token", "Password", "Work"]);
 });
 
 test("an app is summed up in a line, and gets a key name that is free", () => {

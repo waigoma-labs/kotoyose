@@ -7,7 +7,7 @@ export const SETTINGS_SECTIONS = [
   { key: "general", label: "General", about: "Your data, and what happens after a restart", render: lazyPage(() => import("./general.js"), "renderGeneral") },
   { key: "helpers", label: "AI helpers", about: "Small jobs an AI model does for you", render: lazyPage(() => import("./helpers.js"), "renderHelpers") },
   { key: "updates", label: "Updates", about: "New versions and restarting", render: lazyPage(() => import("../updates/index.js"), "renderUpdates") },
-  { key: "keys", label: "Keys", about: "API keys for AI services", render: lazyPage(() => import("../secrets/index.js"), "renderSecrets") },
+  { key: "secrets", label: "Secrets", about: "API keys, tokens and passwords", render: lazyPage(() => import("../secrets/index.js"), "renderSecrets") },
   { key: "apps", label: "Connect other apps", about: "Use your models from other apps", render: lazyPage(() => import("../endpoint/index.js"), "renderEndpoint") },
   { key: "advanced", label: "Advanced", about: "Limits, database and this computer", render: lazyPage(() => import("./advanced.js"), "renderAdvanced") },
 ];
@@ -15,7 +15,7 @@ export const SETTINGS_SECTIONS = [
 const MENU = { key: "menu", label: "Settings", render: lazyPage(() => import("./menu.js"), "renderSettingsMenu") };
 
 /** Page keys before 2.7.3. */
-const MOVED = { automation: "helpers", secrets: "keys", endpoint: "apps", limits: "advanced", system: "advanced" };
+const MOVED = { automation: "helpers", endpoint: "apps", limits: "advanced", system: "advanced" };
 
 const isNarrow = () => Boolean(globalThis.matchMedia?.("(max-width: 900px)")?.matches);
 

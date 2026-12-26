@@ -86,7 +86,7 @@ Host 名メニューから Settings を開くと、次の 6 ページを選べ�
 | General | データの保存場所とバックアップ、再起動や利用制限の後に会話を続けるか、新しいマシンの準備 |
 | AI helpers | AI に任せる小さな作業。何を送り、どれだけ使うかも出ます |
 | Updates | 更新と再起動 |
-| Keys | AI サービスや MCP の鍵 (暗号化して保存) |
+| Secrets | API キー、トークン、パスワード (暗号化して保存)。タグで種類を見分けられます |
 | Connect other apps | ほかのアプリから Kotoyose のモデルを使う |
 | Advanced | 時間や回数の上限、データベースの切り替え、このマシンの情報、設定ファイルの再読み込み |
 
@@ -300,7 +300,7 @@ sudo systemctl enable --now kotoyose
 
 - 会話の一覧に前の会話が出て、開いて続きを送れる。
 - `Machines › Children` の各 Child が `online` になる。Child 側の操作は要りません。Child のログに `host certificate fingerprint mismatch` と出るときは、`child/` が移っていません。
-- Settings › Keys の値が読める。`master.key` が違うと、一覧には出ても使えません。
+- Settings › Secrets の値が読める。`master.key` が違うと、一覧には出ても使えません。
 - Providers で各 CLI のログインを確かめる。切れていれば、ログインし直します。
 
 問題があれば、新しい Host を止め、名前を戻して、古いマシンで `sudo systemctl enable --now kotoyose` とすれば元に戻ります (移した後の会話は、古い Host にはありません)。確かめ終えたら、両方のマシンの `~/kotoyose-move` を消します。鍵と DB の中身が入っています。
@@ -646,7 +646,7 @@ MCP の `headers` / `env` の値には `secret:NAME` を書けます。
 実行時に Secrets から解決し、解決した値は出力から除去します。
 Console の MCPs では、ヘッダーや環境変数の `Value is` で `Secret` または `Text` を選びます。ヘッダーの `Sends:` には送信内容のプレビューが出ます。Secret の値やマスク済みの値は伏せ字で表示します。
 
-`Check again` で編集中の値を使って接続を確認できます。保存前の新規サーバーも確認できます。接続確認に成功すると、`Tools` にツール名と説明が出て、検索できます。一覧は表示専用です。名前変更、Secrets への移行 (`Move values to saved keys…`)、削除は `⋯` メニューから行います。名前変更時は参照している alias も更新します。
+`Check again` で編集中の値を使って接続を確認できます。保存前の新規サーバーも確認できます。接続確認に成功すると、`Tools` にツール名と説明が出て、検索できます。一覧は表示専用です。名前変更、Secrets への移行 (`Move values to Secrets…`)、削除は `⋯` メニューから行います。名前変更時は参照している alias も更新します。
 
 ### Sources (取り込み元)
 
@@ -1164,7 +1164,7 @@ Aliases、Toolsets、MCPs では、編集欄の上部に `Save` と `⋯` メニ
 - **Combos**: 候補を「モデル (Models の一覧から選ぶ) + effort」の並びで編集し、並べ替えます。`接続 | モデル` ごとの cooldown の表も、このページで見えます。
 - **Toolsets**: `Default approval` で既定の承認プリセットを選び、`Prompts`、`Skills`、`MCP servers`、`Hands work to` の各一覧で使う項目を編集します。子からの自動再開や子の実行時間の上限は `When it hands work off` で設定します。skill の渡し方は `Advanced` の `Skills reach it as` で選びます。MCP、prompt、skill を改名すると、`toolsets` の参照も同じ書き込みで更新します。
 - **Places**: 機械 (Host または Child)、隔離の有無、既定の `cwd`、`roots`。`Browse…` は、すでにある `roots` の内側だけをたどれます。最初の `roots` はパスを入力します。
-- **タグ**: MCP、prompt、skill、toolset、alias に自由なタグを付けられます。1 件は 1〜32 文字で、カンマと制御文字は使えません。1 項目に 16 件まで付けられ、大文字小文字を区別せず重複を除きます。タグ付きの項目がある一覧は `# タグ名` ごとにまとまります。複数のタグを持つ項目は該当する各グループに出て、タグのない項目は末尾の `# untagged` に出ます。タグは `config.yml` ではなくデータベースに保存するため、`config.yml` のバックアップには含まれません。`config.yml` を手で編集して alias 名を変えると、タグは付け直しになります。
+- **タグ**: MCP、prompt、skill、toolset、alias、secret (Settings › Secrets) に自由なタグを付けられます。1 件は 1〜32 文字で、カンマと制御文字は使えません。1 項目に 16 件まで付けられ、大文字小文字を区別せず重複を除きます。タグ付きの項目がある一覧は `# タグ名` ごとにまとまります (Secrets では各行に出ます。付け外しはすぐ保存され、値を入れ直す必要はありません)。複数のタグを持つ項目は該当する各グループに出て、タグのない項目は末尾の `# untagged` に出ます。タグは `config.yml` ではなくデータベースに保存するため、`config.yml` のバックアップには含まれません。`config.yml` を手で編集して alias 名を変えると、タグは付け直しになります。secret にタグを付けたまま 2.7.2 以前へ戻すと、タグの一覧と `list_agents` が使えなくなるので、戻す前に secret のタグを外してください。
 
 ### 委譲 (v2.2)
 

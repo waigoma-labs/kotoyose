@@ -6,15 +6,16 @@
 
 - Kotoyose の会話から、Claude の `/design` と Artifact を使えるようにしました。Providers の Claude Code の接続で `Allow Claude artifacts and /design` を on にすると使えます。既定は off で、Host で動かすサブスク接続だけが対象です。
 - 利用制限で止まった会話を、制限が戻ったら自動で続けるようにしました。入力欄の上に戻る時刻を出し、`Resume now` と `Cancel` を選べます。戻るのが 3 時間より先のときは、待つかを先に聞きます。既定は on で、Settings › General の `Continue chats when a limit resets` で切れます。
+- Settings › Secrets の項目に、`API key`、`Token`、`Password` などのタグを付けられるようにしました。タグは自由に作れ、値を入れ直さずに変えられます。タグを付けたまま 2.7.2 以前へ戻すと、タグの一覧と `list_agents` が使えなくなるので、戻す前に secret のタグを外してください。
 
 ### 変更
 
 - Settings を、はじめての人が読んで分かる形に作り直しました。設定の内容と保存先は変わりません。前のリンクも、今のページを開きます。
-  - General、AI helpers、Updates、Keys、Connect other apps、Advanced の 6 ページに分け直しました。ふだん触らないものは Advanced にまとめています。
+  - General、AI helpers、Updates、Secrets、Connect other apps、Advanced の 6 ページに分け直しました。ふだん触らないものは Advanced にまとめています。
   - 項目を行で並べ、何が起きるかを 1 行で書きました。`Approval judge` は `Let AI answer permission requests` のように、名前もすることで付け直しています。
   - モデルを選んでいない AI helpers は、動いていないことが分かるよう `On` ではなく `Needs a model` と出します。何を送り、どれだけ使うかも行の中に出します。
   - スイッチとモデルの選択は、変えるとすぐ保存します。
-  - Keys では、鍵ごとに何が使っているかを出します。Connect other apps では、鍵をアプリの行にまとめ、`Create a key` だけで作れます。
+  - Secrets では、1 件ごとに何が使っているかを出します。Connect other apps では、鍵をアプリの行にまとめ、`Create a key` だけで作れます。
   - スマートフォンでは、Settings を開くとページの一覧が出ます。
 
 ## 2.7.2 (2026-12-26)

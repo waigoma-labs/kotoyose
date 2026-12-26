@@ -1,4 +1,4 @@
-// Settings > Keys and Settings > Connect other apps: what each row says and what its buttons send.
+// Settings > Secrets and Settings > Connect other apps: what each row says and what its buttons send.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { flush, installFakeDom } from "./support/fake-dom.mjs";
@@ -18,14 +18,14 @@ const button = (root, label) => root.all("button").find((node) => node.textConte
 
 async function mount(t, render, calls, context = {}) {
   const { body } = installFakeDom();
-  for (const [name, call] of Object.entries(calls)) t.mock.method(api, name, call);
+  for (const [name, call] of Object.entries({ tags: async () => ({ tags: {} }), ...calls })) t.mock.method(api, name, call);
   let refreshed = 0;
   await render(body, { config: {}, refresh: async () => { refreshed += 1; }, ...context });
   await flush();
   return { body, refreshed: () => refreshed };
 }
 
-test("a key in use can be replaced but not deleted; one that is not used can", async (t) => {
+test("a secret in use can be replaced but not deleted; one that is not used can", async (t) => {
   const deleted = [];
   const { body, refreshed } = await mount(t, renderSecrets, {
     secrets: async () => ({ key_id: "k", unmanaged: [], secrets: [
@@ -35,21 +35,52 @@ test("a key in use can be replaced but not deleted; one that is not used can", a
   });
   assert.match(rowOf(body, "openai").textContent, /Used by openai-api · Team/);
   assert.equal(button(rowOf(body, "openai"), "Delete"), undefined);
-  assert.equal(rowOf(body, "Keys to protect"), undefined, "nothing to protect, nothing shown");
+  assert.equal(rowOf(body, "Secrets to protect"), undefined, "nothing to protect, nothing shown");
   await button(rowOf(body, "old"), "Delete").click();
   await button(rowOf(body, "old"), "Confirm delete").click();
   assert.deepEqual(deleted, ["old"]);
   assert.equal(refreshed(), 1);
-  assert.equal(button(body, "Add a key").disabled, false);
+  assert.equal(button(body, "Add a secret").disabled, false);
 });
 
-test("keys kept outside are listed under Keys to protect, and a Host that cannot encrypt says so", async (t) => {
+test("secrets kept outside are listed under Secrets to protect, and a Host that cannot encrypt says so", async (t) => {
   const { body } = await mount(t, renderSecrets, { secrets: async () => { throw new Error("secret store disabled"); } },
     { config: { connections: { a: { provider: "openai", secret: "env:OPENAI_API_KEY" } } } });
-  assert.match(rowOf(body, "Keys cannot be saved here").textContent, /secret store disabled/);
-  assert.match(rowOf(body, "Keys to protect").textContent, /environment variable OPENAI_API_KEY · Not encrypted/);
-  assert.equal(button(body, "Add a key").disabled, true);
-  assert.equal(button(body, "Move to saved keys").disabled, true);
+  assert.match(rowOf(body, "Secrets cannot be saved here").textContent, /secret store disabled/);
+  assert.match(rowOf(body, "Secrets to protect").textContent, /environment variable OPENAI_API_KEY · Not encrypted/);
+  assert.equal(button(body, "Add a secret").disabled, true);
+  assert.equal(button(body, "Move to Secrets").disabled, true);
+});
+
+test("tags say what a secret is, and each change is saved at once without the value", async (t) => {
+  const sent = [];
+  let fail = false;
+  const { body } = await mount(t, renderSecrets, {
+    secrets: async () => ({ key_id: "k", unmanaged: [], secrets: [{ name: "gh", set: true, last4: "abcd", used_by: [] }] }),
+    tags: async () => ({ tags: { secret: { gh: ["Token"], other: ["Work"] } } }),
+    putTags: async (...args) => {
+      if (fail) throw new Error("offline");
+      sent.push(args);
+      return { tags: args[2] };
+    },
+  });
+  const row = rowOf(body, "gh");
+  assert.match(row.textContent, /# Token/);
+  const add = async (text) => {
+    await row.all("button").find((node) => node.getAttribute("aria-label")?.startsWith("Add tag")).click();
+    const input = row.all("input")[0];
+    input.value = text;
+    await input.fire("blur");
+    await flush();
+  };
+  await add("Work");
+  assert.deepEqual(sent, [["secret", "gh", ["Token", "Work"]]]);
+  await row.all("button").find((node) => node.getAttribute("aria-label") === "Remove tag Token").click();
+  await flush();
+  assert.deepEqual(sent.at(-1), ["secret", "gh", ["Work"]]);
+  fail = true;
+  await add("API key");
+  assert.match(row.textContent, /Could not save the tags: offline/);
 });
 
 const apps = {

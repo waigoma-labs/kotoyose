@@ -28,7 +28,7 @@ export function settingList(rows, { title = null, description = null, action = n
  */
 export function settingRow({ title, description = null, sub = false }) {
   const about = el("p", { class: "setting-row-description" }, description);
-  const detail = el("p", { class: "setting-row-detail" });
+  const detail = el("div", { class: "setting-row-detail" });
   const side = el("div", { class: "setting-row-side" });
   const error = el("p", { class: "error", role: "alert" });
   const note = el("p", { class: "small muted setting-row-note", role: "status" });

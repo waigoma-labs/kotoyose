@@ -204,6 +204,7 @@ const cases = {
       return { ok: true, text: async () => "{}" };
     };
     api.secrets = async () => ({});
+    api.tags = async () => ({ tags: {} });
     await renderSecrets(main, { config: {}, refresh: async () => {} });
     assert.doesNotMatch(main.textContent, /Server settings/);
     assert.deepEqual(requests, []);
