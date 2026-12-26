@@ -154,6 +154,7 @@ fn connection(
         provider: Some(provider.into()),
         data_policy: DataPolicy::NoTraining,
         show_quota: false,
+        artifacts: false,
         env: Default::default(),
     }
 }

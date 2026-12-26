@@ -98,6 +98,7 @@ fn connection(policy: DataPolicy) -> Connection {
         provider: None,
         data_policy: policy,
         show_quota: false,
+        artifacts: false,
         env: Default::default(),
     }
 }

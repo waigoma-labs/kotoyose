@@ -42,6 +42,7 @@ pub(crate) fn launch_connection(bridge: &Connection, base_url: &str, model: &str
         provider: bridge.provider.clone(),
         data_policy: bridge.data_policy,
         show_quota: bridge.show_quota,
+        artifacts: false,
         env,
     }
 }
@@ -82,6 +83,7 @@ mod tests {
             provider: Some("zhipu".into()),
             data_policy: DataPolicy::NoTraining,
             show_quota: true,
+            artifacts: false,
             env: [
                 ("ANTHROPIC_DEFAULT_HAIKU_MODEL".to_owned(), "x".to_owned()),
                 ("CLAUDE_CODE_MAX_OUTPUT_TOKENS".to_owned(), "9".to_owned()),
@@ -137,6 +139,7 @@ mod tests {
             provider: None,
             data_policy: DataPolicy::NoTraining,
             show_quota: true,
+            artifacts: false,
             env: Default::default(),
         }
     }

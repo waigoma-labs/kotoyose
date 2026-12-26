@@ -17,7 +17,7 @@ import {
   savedConnection, secretOptions, seedKeyRows, staleReferenceLabel, validateKeyRows,
 } from "./keys-model.js";
 import { bridgeTargets, parseTools, toolsText } from "./bridge-model.js";
-import { claudeEnvBody as readClaudeEnv, connectionBody } from "./connection-body.js";
+import { canUseArtifacts, claudeEnvBody as readClaudeEnv, connectionBody } from "./connection-body.js";
 
 const CONNECTION_ID_SUFFIX = { subscription: "sub", api_key: "apikey", local_llm: "endpoint", bridge: "bridge" };
 const choiceFor = (kind) => ({ value: kind, label: CONNECTION_AUTH_LABELS[kind] });
@@ -115,6 +115,8 @@ export function connectionForm(conn, { secrets, connections, refresh, defaultPro
   const baseUrl = textInput(auth.base_url || "", { placeholder: "https://api.example.com/v1", "aria-label": "Base URL" });
   const dataPolicy = selectInput(start.data_policy === "trains" ? "training_allowed" : start.data_policy || "no_training", ["no_training", "training_allowed", "unknown"], { "aria-label": "Data policy" });
   const showQuota = el("input", { type: "checkbox", checked: start.show_quota !== false, "aria-label": "Show quota on Dashboard" });
+  const artifacts = el("input", { type: "checkbox", checked: start.artifacts === true, "aria-label": "Allow Claude artifacts and /design" });
+  const artifactsControl = el("label", { class: "check" }, artifacts, "Allow Claude artifacts and /design");
   const pathFields = [["Config directory", configDir], ["Home directory", home]].map(([label, input]) => {
     input.setAttribute("aria-label", label);
     return { label, input, control: el("div") };
@@ -166,6 +168,8 @@ export function connectionForm(conn, { secrets, connections, refresh, defaultPro
     { title: "Options", rows: [
       { label: "Data policy", control: dataPolicy },
       { label: "Dashboard", control: el("label", { class: "check" }, showQuota, "Show quota on Dashboard") },
+      { label: "Artifacts", control: artifactsControl,
+        hint: "Claude can read your claude.ai artifacts and publish pages and designs to your account. New ones are private until you share them." },
     ] },
   ].map(({ title, rows: items }) => {
     const grid = propertyRows(items);
@@ -202,6 +206,7 @@ export function connectionForm(conn, { secrets, connections, refresh, defaultPro
     rows.setRowHidden(keys.node, !several);
     const bridge = kind.value === "bridge";
     rows.setRowHidden(claudeEnv.node, !((apiKey || bridge) && driver.value === "claude"));
+    rows.setRowHidden(artifactsControl, !canUseArtifacts({ driver: driver.value, kind: kind.value, on: placement.value }));
     rows.setRowHidden(baseUrl, kind.value === "subscription" || bridge);
     rows.setRowHidden(bridgeConnection, !bridge);
     rows.setRowHidden(bridgeTools, !bridge);
@@ -226,6 +231,7 @@ export function connectionForm(conn, { secrets, connections, refresh, defaultPro
   // 複数 → 1 本へ畳む前の行。戻したときに 2 本目以降を復元する。
   let lastKeyRows = [];
   driver.addEventListener("change", sync);
+  placement.addEventListener("change", sync);
   keyMode.addEventListener("change", () => {
     if (keyMode.value === "multiple") {
       keys.setRows(seedKeyRows(secret.value, env.value, lastKeyRows));
@@ -306,7 +312,7 @@ export function connectionForm(conn, { secrets, connections, refresh, defaultPro
   const fields = () => ({
     driver: driver.value, provider: profile.value, on: placement.value, kind: kind.value,
     configDir: configDir.value, home: home.value, baseUrl: baseUrl.value, dataPolicy: dataPolicy.value,
-    showQuota: showQuota.checked, keyMode: keyMode.value, secret: secret.value, env: env.value,
+    showQuota: showQuota.checked, artifacts: artifacts.checked, keyMode: keyMode.value, secret: secret.value, env: env.value,
     keyRows: keys.read(), claudeEnvRows: claudeEnv.read(),
     bridgeConnection: bridgeConnection.value, bridgeTools: parseTools(bridgeTools.value),
   });

@@ -113,6 +113,7 @@ mod tests {
             provider: None,
             data_policy: DataPolicy::TrainingAllowed,
             show_quota: false,
+            artifacts: false,
             env: Default::default(),
         }
     }

@@ -399,6 +399,7 @@ mod tests {
             provider: None,
             data_policy: kotoyose_domain::DataPolicy::TrainingAllowed,
             show_quota: false,
+            artifacts: false,
             env: Default::default(),
         };
         let home = Path::new("/srv/u");

@@ -667,6 +667,7 @@ fn create_connection(draft: &mut Draft, child: &str, target: Target) {
         provider: Some(target.declaration_id.to_owned()),
         data_policy: template.map(|c| c.data_policy).unwrap_or_default(),
         show_quota: template.is_none_or(|c| c.show_quota),
+        artifacts: false,
         env: BTreeMap::new(),
     };
     pin_new_connection(&mut draft.config, &name, &connection);

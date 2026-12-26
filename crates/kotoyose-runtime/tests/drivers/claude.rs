@@ -63,6 +63,7 @@ emit({'type':'result','is_error':False,'session_id':'claude-session','usage':{'i
         let registry = approvals(&mut req);
         let events = collect(
             ClaudeDriver {
+                artifacts: false,
                 binary,
                 auth,
                 env: Default::default(),
@@ -110,6 +111,7 @@ emit({'type':'result','is_error':False,'session_id':'s'})
     let mut req = request();
     req.resolved_secret = Some("key".into());
     let driver = ClaudeDriver {
+        artifacts: false,
         binary,
         env: Default::default(),
         auth: AuthConfig::ApiKey {
@@ -144,6 +146,7 @@ emit({'type':'result','is_error':False,'session_id':'s'})
     let mut req = request();
     req.resolved_secret = Some("key".into());
     let driver = ClaudeDriver {
+        artifacts: false,
         binary,
         env: [
             (
@@ -190,6 +193,7 @@ emit({'type':'result','is_error':False,'session_id':'s'})
         registry, "owner",
     )));
     let driver = ClaudeDriver {
+        artifacts: false,
         binary,
         env: Default::default(),
         auth: AuthConfig::Subscription {
@@ -216,6 +220,7 @@ read();emit({'type':'result','is_error':True,'subtype':'error_rate_limit','error
 "#,
     );
     let driver = ClaudeDriver {
+        artifacts: false,
         binary,
         env: Default::default(),
         auth: AuthConfig::Subscription {
@@ -246,6 +251,7 @@ emit({'type':'result','is_error':False,'session_id':'s'})
     req.resolved_secret = Some("migrated-token".into());
     let events = collect(
         ClaudeDriver {
+            artifacts: false,
             binary,
             env: Default::default(),
             auth: AuthConfig::Subscription {
@@ -284,6 +290,7 @@ emit({'type':'assistant','parent_tool_use_id':'agent','message':{'usage':{'input
     ].concat();
     let binary = script(dir.path(), &body);
     let driver = ClaudeDriver {
+        artifacts: false,
         binary,
         env: Default::default(),
         auth: AuthConfig::Subscription {
@@ -390,6 +397,7 @@ emit({'type':'result','is_error':False,'session_id':'s'})
 "#,
     );
     let driver = ClaudeDriver {
+        artifacts: false,
         binary,
         env: Default::default(),
         auth: AuthConfig::Subscription {
@@ -440,6 +448,7 @@ emit({'type':'result','session_id':'s','is_error':False})
 "#,
     );
     let driver = ClaudeDriver {
+        artifacts: false,
         binary,
         env: Default::default(),
         auth: AuthConfig::Subscription {
@@ -513,6 +522,7 @@ emit({'type':'result','session_id':'forked','is_error':False})
             ),
         );
         let driver = ClaudeDriver {
+            artifacts: false,
             binary,
             env: Default::default(),
             auth: AuthConfig::Subscription {
@@ -558,6 +568,7 @@ emit({'type':'result','session_id':'s','is_error':False})
             ),
         );
         let driver = ClaudeDriver {
+            artifacts: false,
             binary,
             env: Default::default(),
             auth: AuthConfig::Subscription {
@@ -599,6 +610,7 @@ emit({'type':'result','session_id':'s','is_error':False})
             ),
         );
         let driver = ClaudeDriver {
+            artifacts: false,
             binary,
             env: Default::default(),
             auth: AuthConfig::Subscription {
@@ -636,6 +648,7 @@ emit({'type':'result','session_id':'s','is_error':False})
 "#,
         );
         let driver = ClaudeDriver {
+            artifacts: false,
             binary,
             env: Default::default(),
             auth: AuthConfig::Subscription {
@@ -669,6 +682,7 @@ emit({'type':'result','session_id':'s','is_error':False})
 "#,
     );
     let driver = ClaudeDriver {
+        artifacts: false,
         binary,
         env: Default::default(),
         auth: AuthConfig::Subscription {
@@ -690,6 +704,7 @@ fn session_request() -> kotoyose_runtime::TurnRequest {
 
 fn session_driver(binary: String) -> ClaudeDriver {
     ClaudeDriver {
+        artifacts: false,
         binary,
         env: Default::default(),
         auth: AuthConfig::ApiKey {
@@ -833,6 +848,7 @@ emit({'type':'result','is_error':False,'session_id':'s'})
         });
     }
     let driver = ClaudeDriver {
+        artifacts: false,
         binary,
         env: Default::default(),
         auth: AuthConfig::Subscription {
@@ -858,6 +874,7 @@ emit({'type':'result','is_error':False,'session_id':'s'})
 "#,
     );
     let driver = ClaudeDriver {
+        artifacts: false,
         binary,
         env: Default::default(),
         auth: AuthConfig::Subscription {
@@ -892,6 +909,7 @@ emit({'type':'result','session_id':'s','is_error':False})
 "#,
     );
     let driver = ClaudeDriver {
+        artifacts: false,
         binary,
         env: Default::default(),
         auth: AuthConfig::Subscription {
@@ -943,6 +961,7 @@ emit({'type':'result','is_error':False,'session_id':'s','usage':{'input_tokens':
 "#,
     );
     let driver = ClaudeDriver {
+        artifacts: false,
         binary,
         env: Default::default(),
         auth: AuthConfig::Subscription {
@@ -994,6 +1013,7 @@ note={{'origin':{{'kind':'task-notification'}}}}
         );
         collect(
             ClaudeDriver {
+                artifacts: false,
                 binary,
                 auth: AuthConfig::Subscription {
                     config_dir: None,

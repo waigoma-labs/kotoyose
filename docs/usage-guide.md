@@ -1026,6 +1026,21 @@ Child で動かす接続の利用枠は、Child に聞いて出します。接�
 
 これは表示だけです。次の文は、今までどおり会話のフォルダから始まります。その worktree から始めたいときは、チップを押して一覧から選びます (`Agent is working here` の行)。自分で worktree を選んだ会話では、選んだものを出し続けます。
 
+### Claude の Artifact と `/design` を使う (v2.7.3)
+
+Claude Design は claude.ai の Artifact の一種になりました。Kotoyose の会話からも、`/design` でデザインを作り、claude.ai の Artifact のリンクを渡して読ませることができます。既定は off です。
+
+1. Providers で Claude Code の接続を開き、`Allow Claude artifacts and /design` を on にして保存します。
+2. その接続のモデルを選んだ会話で、`/design a settings page` のように、`/design` から始まる文を送ります。
+
+使えるのは、Host で動かす Claude Code のサブスク接続だけです (Child と API キーの接続には出ません)。claude.ai のアカウントでのログインと、有料プランが要ります。
+
+- 公開すると、ページの中身が claude.ai のアカウントに送られます。新しいページは、共有するまで自分だけに見えます。
+- 読み取りも公開も、会話の承認プリセットの「その他の道具」と同じ扱いです。`Ask` なら毎回聞き、`Allow everything` なら聞かずに行います。`Auto` では Claude Code の自動レビューが判断します。`Read only` と `Auto edit, no commands` の会話では使えません。
+- Host のブラウザは開きません。返答に出るリンクから開いてください。
+- Kotoyose は、Claude Code の説明に載っていない環境変数 (`CLAUDE_CODE_ARTIFACT`) で有効にしています。Claude Code の更新で使えなくなることがあります。
+- on のままで 2.7.2 以前へ戻すと、設定ファイルを読めずに起動しません。戻す前に off にして保存してください。
+
 ### 5 時間枠を先に始める (v2.7.2)
 
 サブスクの 5 時間枠は、最初の 1 通を送ったときから数え始めます。Settings › Automation の `Usage windows` で、短い文を代わりに 1 通送り、先に数え始めておけます。Host で動く Claude・Codex・Antigravity のサブスク接続が対象で、接続ごとに選びます。既定は off です。Antigravity の枠はモデルの系列 (Gemini、Claude と GPT) ごとに分かれ、選んだモデルの系列だけを始めます。Grok は週の枠だけ、Cursor は枠を読めないため、対象にしていません。

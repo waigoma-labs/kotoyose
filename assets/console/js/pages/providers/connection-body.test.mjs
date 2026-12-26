@@ -61,3 +61,12 @@ test("a bridge connection sends the target and tools, no key fields, and keeps t
   assert.deepEqual(body.env, { MAX_THINKING_TOKENS: "0" });
   assert.equal(body.on, "local");
 });
+
+test("artifacts are sent only for a claude subscription on this machine", () => {
+  const on = { ...base, driver: "claude", kind: "subscription", artifacts: true };
+  assert.equal(connectionBody(on).artifacts, true);
+  assert.equal(connectionBody({ ...on, on: "isolated" }).artifacts, true);
+  for (const other of [{ artifacts: false }, { on: "child:win" }, { kind: "api_key" }, { driver: "codex" }]) {
+    assert.equal("artifacts" in connectionBody({ ...on, ...other }), false);
+  }
+});

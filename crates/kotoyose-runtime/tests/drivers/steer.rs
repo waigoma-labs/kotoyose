@@ -13,6 +13,7 @@ use std::time::Duration;
 
 fn claude(binary: String) -> ClaudeDriver {
     ClaudeDriver {
+        artifacts: false,
         binary,
         auth: AuthConfig::ApiKey {
             secret: None,

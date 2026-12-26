@@ -1,5 +1,11 @@
 # Kotoyose の変更履歴
 
+## 2.7.3 (未リリース)
+
+### 追加
+
+- Kotoyose の会話から、Claude の `/design` と Artifact を使えるようにしました。Providers の Claude Code の接続で `Allow Claude artifacts and /design` を on にすると使えます。既定は off で、Host で動かすサブスク接続だけが対象です。
+
 ## 2.7.2 (2026-12-26)
 
 はじめての人が、設定ファイルを書かずに使い始められるようにしました。

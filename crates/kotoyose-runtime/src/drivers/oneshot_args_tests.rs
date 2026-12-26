@@ -44,6 +44,7 @@ fn request(cwd: Option<&str>, oneshot: Option<OneShotControl>) -> TurnRequest {
 
 fn driver() -> ClaudeDriver {
     ClaudeDriver {
+        artifacts: false,
         binary: "/bin/true".into(),
         auth: AuthConfig::Subscription {
             config_dir: None,

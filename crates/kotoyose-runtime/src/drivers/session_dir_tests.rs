@@ -41,6 +41,7 @@ fn request(dir: Option<&std::path::Path>) -> TurnRequest {
 
 fn driver(auth: AuthConfig) -> ClaudeDriver {
     ClaudeDriver {
+        artifacts: false,
         binary: "/bin/true".into(),
         auth,
         env: Default::default(),

@@ -19,6 +19,18 @@ use std::collections::{BTreeMap, HashMap};
 const PROJECT_CLAUDE_MD_ENV: &str = "CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD";
 /// Bash と Agent の `run_in_background`、時間切れの Bash の自動の裏回しを無くす Claude Code の環境変数。
 const DISABLE_BACKGROUND_TASKS_ENV: &str = "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS";
+/// `-p` での起動では既定で off の Artifact を使えるようにする Claude Code の環境変数。
+/// 公式の説明には載っていない (2.1.358 で確認)。設定の `enableArtifact` では on にならない。
+const ARTIFACT_ENV: &str = "CLAUDE_CODE_ARTIFACT";
+/// 公開したときに Host のブラウザを開かせず、ページのコメントへ自動で返信させない。
+const ARTIFACT_QUIET_ENV: [&str; 2] = [
+    "CLAUDE_CODE_ARTIFACT_AUTO_OPEN",
+    "CLAUDE_CODE_ARTIFACT_COMMENTS_AUTOREACT",
+];
+/// Artifact の道具を必ず承認の callback に通す設定。CLI は、利用者の文から始まった公開を
+/// 確認なしで通すことがあるため、規則で尋ねさせて Kotoyose の方針で決める。
+const ARTIFACT_ASK_SETTINGS: &str =
+    r#"{"permissions":{"ask":["Artifact","ArtifactComments","ArtifactData"]}}"#;
 
 /// 本文の `@パス` を、CLI がファイルとして展開しない形にする (`@` の直後に幅のない空白を入れる)。
 /// 道具が無くても、CLI は `@パス` のファイルを承認なしで読み、中身をモデルへ送る (2.1.357 で確認)。
@@ -36,6 +48,14 @@ pub(super) fn inert_mentions(text: &str) -> String {
     out
 }
 
+/// `/design` で始まる 1 通だけの入力なら、頭の `user: ` を外した本文を返す。
+/// `user: ` が付いたままだと、CLI はスラッシュコマンドとして解釈しない。ほかのコマンドは今までどおり文として渡す。
+pub(super) fn design_command(text: &str) -> Option<&str> {
+    let command = text.strip_prefix("user: ")?.trim_start();
+    let rest = command.strip_prefix("/design")?;
+    (rest.is_empty() || rest.starts_with(char::is_whitespace)).then_some(command)
+}
+
 /// Claude stream-json CLI。テスト時は binary を差し替えられる。
 #[derive(Clone)]
 pub struct ClaudeDriver {
@@ -43,6 +63,8 @@ pub struct ClaudeDriver {
     pub auth: AuthConfig,
     /// 接続の追加 env。許可リスト外のキーは実行時にも捨てる。
     pub env: BTreeMap<String, String>,
+    /// Artifact と `/design` を使えるようにする。サブスク接続だけに効く。
+    pub artifacts: bool,
 }
 impl ClaudeDriver {
     /// 認証方式と既定の実行コマンドを設定する。秘密の解決は turn 入力を優先する。
@@ -51,7 +73,21 @@ impl ClaudeDriver {
             binary: "claude".into(),
             auth,
             env: BTreeMap::new(),
+            artifacts: false,
         }
+    }
+    /// 接続の `artifacts` を渡す。
+    pub fn with_artifacts(mut self, artifacts: bool) -> Self {
+        self.artifacts = artifacts;
+        self
+    }
+    /// この turn で Artifact を出すか。道具を渡さない turn と、`other` の道具を断る方針では出さない。
+    pub(super) fn offers_artifacts(&self, req: &TurnRequest) -> bool {
+        self.artifacts
+            && matches!(self.auth, AuthConfig::Subscription { .. })
+            && req.oneshot.is_none()
+            && req.only_tools.is_none()
+            && req.approval.may_use_other()
     }
     /// 接続の追加 env を渡す。
     pub fn with_env(mut self, env: BTreeMap<String, String>) -> Self {
@@ -94,6 +130,11 @@ impl ClaudeDriver {
         }
         if req.approval.provider_auto() && req.only_tools.is_none() {
             args.extend(["--permission-mode".into(), "auto".into()]);
+        }
+        let artifacts = self.offers_artifacts(req);
+        // provider の自動レビューに任せる方針では、公開の判断も provider に任せる。
+        if artifacts && !req.approval.provider_auto() {
+            args.extend(["--settings".into(), ARTIFACT_ASK_SETTINGS.into()]);
         }
         if let Some(effort) = &req.reasoning_effort {
             args.extend(["--effort".into(), effort.clone()]);
@@ -188,6 +229,12 @@ impl ClaudeDriver {
         if req.disable_background_tasks {
             cmd.env(DISABLE_BACKGROUND_TASKS_ENV, "1");
         }
+        if artifacts {
+            cmd.env(ARTIFACT_ENV, "1");
+            for name in ARTIFACT_QUIET_ENV {
+                cmd.env(name, "0");
+            }
+        }
         match &self.auth {
             AuthConfig::Subscription { config_dir, .. } => {
                 if let Some(dir) = config_dir {
@@ -251,6 +298,10 @@ impl AgentDriver for ClaudeDriver {
         let mut input = prompt_input(&req);
         if req.oneshot.is_some() || req.only_tools.is_some() {
             input.text = inert_mentions(&input.text);
+        } else if self.offers_artifacts(&req)
+            && let Some(command) = design_command(&input.text)
+        {
+            input.text = command.to_owned();
         }
         let input = claude_user_content(input)?;
         let mcp = if req.mcps.is_empty() || req.only_tools.is_some() {

@@ -71,6 +71,15 @@ fn validate_api_keys(connection: &Connection) -> Result<(), DomainError> {
             }
         }
     }
+    if connection.artifacts
+        && (connection.driver != Driver::Claude
+            || !matches!(connection.auth, AuthConfig::Subscription { .. })
+            || matches!(connection.on, Placement::Child(_)))
+    {
+        return Err(invalid(
+            "connection artifacts requires the claude driver with subscription auth on this machine",
+        ));
+    }
     if !connection.env.is_empty() {
         if connection.driver != Driver::Claude
             || !matches!(
@@ -706,6 +715,44 @@ aliases:
         format!(
             "connection '{name}' runs isolated with subscription auth but has no config_dir; log in with the official CLI into a Kotoyose-only config_dir (see the usage guide)"
         )
+    }
+
+    #[test]
+    fn artifacts_need_a_claude_subscription_on_this_machine() {
+        let check = |connection: &str| {
+            serde_yaml_ng::from_str::<ConfigV2>(&format!(
+                "version: 2\nconnections:\n  c: {{{connection}, artifacts: true}}\n"
+            ))
+            .unwrap()
+            .validate()
+        };
+        for on in ["local", "isolated"] {
+            check(&format!(
+                "driver: claude, on: {on}, auth: {{kind: subscription}}"
+            ))
+            .unwrap();
+        }
+        for refused in [
+            "driver: claude, on: 'child:win', auth: {kind: subscription}",
+            "driver: claude, auth: {kind: api_key, env: API_KEY}",
+            "driver: codex, auth: {kind: subscription}",
+        ] {
+            let error = check(refused).unwrap_err().to_string();
+            assert!(error.contains("connection artifacts"), "{error}");
+        }
+    }
+
+    #[test]
+    fn artifacts_are_written_only_when_on() {
+        let read = |extra: &str| -> Connection {
+            serde_yaml_ng::from_str(&format!(
+                "{{driver: claude, auth: {{kind: subscription}}{extra}}}"
+            ))
+            .unwrap()
+        };
+        let written = |c: &Connection| serde_yaml_ng::to_string(c).unwrap();
+        assert!(!written(&read("")).contains("artifacts"));
+        assert!(written(&read(", artifacts: true")).contains("artifacts: true"));
     }
 
     #[test]

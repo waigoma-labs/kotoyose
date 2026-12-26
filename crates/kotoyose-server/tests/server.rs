@@ -103,6 +103,7 @@ fn fixture() -> ConfigV2 {
             provider: None,
             data_policy: DataPolicy::NoTraining,
             show_quota: true,
+            artifacts: false,
             env: Default::default(),
         },
     );
@@ -1459,6 +1460,7 @@ async fn deleting_a_pinned_connection_unpins_models_in_the_same_write() {
                 provider: None,
                 data_policy: DataPolicy::NoTraining,
                 show_quota: true,
+                artifacts: false,
                 env: Default::default(),
             },
         );
@@ -1562,6 +1564,7 @@ async fn deleting_a_connection_drops_it_from_the_title_candidates_without_refusi
                 provider: None,
                 data_policy: DataPolicy::NoTraining,
                 show_quota: true,
+                artifacts: false,
                 env: Default::default(),
             },
         );
@@ -1628,6 +1631,7 @@ async fn deleting_a_connection_without_title_settings_leaves_them_unset() {
             provider: None,
             data_policy: DataPolicy::NoTraining,
             show_quota: true,
+            artifacts: false,
             env: Default::default(),
         },
     );

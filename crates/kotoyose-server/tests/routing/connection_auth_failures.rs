@@ -69,6 +69,7 @@ async fn turn_auth_failure_survives_status_probe_and_clears_after_success() {
                 provider: None,
                 data_policy: DataPolicy::NoTraining,
                 show_quota: false,
+                artifacts: false,
                 env: Default::default(),
             },
         );

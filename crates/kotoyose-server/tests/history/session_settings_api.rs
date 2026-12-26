@@ -38,6 +38,7 @@ fn fixture() -> ConfigV2 {
             provider: None,
             data_policy: DataPolicy::NoTraining,
             show_quota: true,
+            artifacts: false,
             env: Default::default(),
         },
     );

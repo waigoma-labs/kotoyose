@@ -172,6 +172,7 @@ fn config() -> ConfigV2 {
             provider: None,
             data_policy: DataPolicy::NoTraining,
             show_quota: false,
+            artifacts: false,
             env: Default::default(),
         },
     );
@@ -2604,6 +2605,7 @@ async fn offline_child_returns_503_and_preserves_pool_capacity_failover_policy()
                 provider: None,
                 data_policy: DataPolicy::NoTraining,
                 show_quota: false,
+                artifacts: false,
                 env: Default::default(),
             },
         );

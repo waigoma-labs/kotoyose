@@ -348,6 +348,16 @@ impl TurnApproval {
         }
     }
 
+    /// `other` の道具 (外部のサービスなど) を、承認を経ても動かせない方針ではないか。
+    pub fn may_use_other(self) -> bool {
+        match self {
+            Self::Legacy { surface, approval } => {
+                surface == Surface::Full || approval == ApprovalMode::Client
+            }
+            Self::Policy(policy) => policy.rule(ToolClass::Other) != Rule::Deny,
+        }
+    }
+
     /// `execute` の道具が、承認の確認 (callback で尋ねる経路) に進みうる方針か。`provider_auto` も含む
     /// (provider の自動モードでも callback が来ることがある)。確認なしの許可 (`Allow`・旧 alias の `Auto`) は含めない。
     /// 確認の画面に何を許すのか示せない呼び出し (コマンドが見えない `start_command`) を断るかの判定に使う。

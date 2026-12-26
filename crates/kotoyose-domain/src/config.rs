@@ -321,6 +321,11 @@ pub struct Connection {
     pub data_policy: DataPolicy,
     #[serde(default = "yes")]
     pub show_quota: bool,
+    /// Claude Code の Artifact (claude.ai のページや `/design`) を使えるようにする。
+    /// claude driver のサブスク接続を Host で動かすときだけ指定できる。
+    /// off のときは書き出さない (この項目を知らない版へ戻しても設定を読めるように)。
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub artifacts: bool,
     /// claude driver の API キー接続だけが持てる追加の環境変数 (許可リストのキーのみ)。
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub env: BTreeMap<String, String>,

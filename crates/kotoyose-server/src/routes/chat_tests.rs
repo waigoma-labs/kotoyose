@@ -242,6 +242,7 @@ printf '%s' "$CLAUDE_CONFIG_DIR" > "$CLAUDE_CONFIG_DIR/observed"
         steer: None,
     };
     let driver = ClaudeDriver {
+        artifacts: false,
         binary,
         env: Default::default(),
         auth: auth.clone(),

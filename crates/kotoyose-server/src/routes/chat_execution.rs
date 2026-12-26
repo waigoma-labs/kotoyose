@@ -1117,6 +1117,7 @@ mod ran_on_tests {
             provider: None,
             data_policy,
             show_quota: false,
+            artifacts: false,
             env: Default::default(),
         }
     }

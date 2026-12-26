@@ -685,6 +685,9 @@ mod audit_tests {
 mod advisor_tests;
 
 #[cfg(test)]
+mod artifacts_tests;
+
+#[cfg(test)]
 mod background_tasks_tests;
 
 #[cfg(test)]

@@ -254,6 +254,7 @@ mod tests {
             provider: Some("openrouter".into()),
             data_policy: Default::default(),
             show_quota: true,
+            artifacts: false,
             env: Default::default(),
         };
         let state = AppState::new(
@@ -289,6 +290,7 @@ mod tests {
             provider: None,
             data_policy: Default::default(),
             show_quota: true,
+            artifacts: false,
             env: Default::default(),
         };
         use kotoyose_domain::Driver;

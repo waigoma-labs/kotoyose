@@ -47,6 +47,7 @@ connections:
 | `provider` | 文字列 | なし | `acp` では起動するコマンドの選択に使う |
 | `data_policy` | `no_training` / `training_allowed` / `unknown` | `no_training` | `trains` は `training_allowed` の別名 |
 | `show_quota` | bool | `true` | Console の利用枠表示 |
+| `artifacts` | bool | `false` | Claude の Artifact と `/design` を使えるようにする。`driver: claude`、`auth.kind: subscription`、`on` が `child:` 以外のときだけ `true` にできる |
 
 ### auth
 
