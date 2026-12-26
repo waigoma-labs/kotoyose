@@ -21,12 +21,12 @@ async function updateState() {
 
 const STATES = { helpers: helpersState, updates: updateState };
 
-export function renderSettingsMenu(main, { title = "Settings", sections }) {
-  main.append(pageHeader({ title }), el("nav", { "aria-label": "Settings pages" }, settingList(sections.map(({ key, label, about }) => {
+export function renderSettingsMenu(main, { title = "Settings", groups }) {
+  main.append(pageHeader({ title }), el("nav", { class: "settings-menu", "aria-label": "Settings pages" }, groups.map((group) => settingList(group.items.map(({ key, label, about }) => {
     const state = el("span", { class: "settings-menu-state" });
     // The menu works without these: a failure just leaves the line out.
     STATES[key]?.().then((node) => { if (node) state.replaceChildren(node); }, () => {});
     return el("a", { class: "settings-menu-link", href: `#/settings/${key}` },
       el("strong", {}, label), el("span", {}, about), state);
-  }))));
+  }), { title: group.label }))));
 }

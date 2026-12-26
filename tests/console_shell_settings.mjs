@@ -163,7 +163,8 @@ test("Console entry point and Settings navigation", async (t) => {
   await t.test("settings_route_shows_back_link_and_the_settings_pages", () => {
     assert.equal(backLink().getAttribute("href"), "#/dashboard");
     assert.deepEqual(sidebar().all("a").filter((node) => node.getAttribute("data-nav")).map((node) => node.textContent),
-      ["General", "AI helpers", "Updates", "Secrets", "Connect other apps", "Advanced"]);
+      ["General", "AI helpers", "Secrets", "Connect other apps", "Updates", "Advanced"]);
+    assert.deepEqual(sidebar().all("span").filter((node) => node.className === "nav-section-label").map((node) => node.textContent), ["Basics", "Access", "System"]);
     assert.equal(app.all("h1")[0].textContent, "Updates");
   });
 
@@ -224,7 +225,7 @@ test("Console entry point and Settings navigation", async (t) => {
     assert.equal(location.hash, "#/settings");
     const main = document.getElementById("main");
     assert.equal(main.all("h1")[0].textContent, "Settings");
-    assert.deepEqual(main.all("strong").map((node) => node.textContent), ["General", "AI helpers", "Updates", "Secrets", "Connect other apps", "Advanced"]);
+    assert.deepEqual(main.all("strong").map((node) => node.textContent), ["General", "AI helpers", "Secrets", "Connect other apps", "Updates", "Advanced"]);
     assert.match(main.textContent, /2 need a model/);
     assert.match(main.textContent, /2\.4\.10 is available/);
     await navigate("#/settings/secrets");

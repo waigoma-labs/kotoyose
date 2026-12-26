@@ -61,7 +61,7 @@ test("a failed move is explained, and a memory-only Host warns that nothing is k
 
 test("General shows where the file is and backs it up; a PostgreSQL database has no backup button", async (t) => {
   const node = await mount(t, sqlite, { backUpStorage: async () => ({ path: "/srv/backups/k.db" }) }, "storageRow");
-  assert.match(node.textContent, /kept in a file on this computer\.\/srv\/kotoyose\.db · 2 KiB/);
+  assert.match(node.textContent, /kept in a file on this computer\. Use PostgreSQL instead\/srv\/kotoyose\.db · 2 KiB/);
   await buttonOf(node, "Back up now").click();
   assert.match(node.textContent, /Saved to \/srv\/backups\/k\.db/);
   const postgres = await mount(t, { ...sqlite, current: { kind: "postgres", address: "192.0.2.7:5432/chats" }, size_bytes: null }, {}, "storageRow");

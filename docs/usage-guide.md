@@ -79,15 +79,15 @@ Dashboard の `What's next` にも、次にできることが出ます (`Dismiss
 | Monitor | Usage、Imports、Executions |
 | 左下の Host 名メニュー | Settings、更新がある場合は `Update to v<版>`、サインイン中は Sign out |
 
-Host 名メニューから Settings を開くと、次の 6 ページを選べます。スマートフォンでは、はじめにページの一覧が出ます。
+Host 名メニューから Settings を開くと、次の 6 ページを選べます。左のメニューでは Basics、Access、System の 3 つに分かれています。スマートフォンでは、はじめにページの一覧が出ます。
 
 | ページ | できること |
 | --- | --- |
 | General | データの保存場所とバックアップ、再起動や利用制限の後に会話を続けるか、新しいマシンの準備 |
 | AI helpers | AI に任せる小さな作業。何を送り、どれだけ使うかも出ます |
-| Updates | 更新と再起動 |
 | Secrets | API キー、トークン、パスワード (暗号化して保存)。タグで種類を見分けられます |
 | Connect other apps | ほかのアプリから Kotoyose のモデルを使う |
+| Updates | 更新と再起動 |
 | Advanced | 時間や回数の上限、データベースの切り替え、このマシンの情報、設定ファイルの再読み込み |
 
 切り替えスイッチとモデルの選択は、変えるとすぐ保存されます。`Change` や `Set up` で開く欄は、`Save` を押すと保存されます。v2.7.2 までの `#/settings/automation` などのリンクは、今のページを開きます。

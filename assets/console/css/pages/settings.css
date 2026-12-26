@@ -1,6 +1,6 @@
 /* Settings: one list per page, a row per setting (js/components/setting-row.js, js/pages/settings/). */
 
-.settings-page { display: flex; flex-direction: column; gap: 24px; width: 100%; max-width: 800px; min-width: 0; }
+.settings-page { display: flex; flex-direction: column; gap: 24px; width: 100%; max-width: 800px; min-width: 0; margin-inline: auto; }
 .settings-page .page-title { font-weight: 600; }
 .settings-back { display: none; }
 .settings-page .page-head .btn { height: 36px; padding: 0 14px; font-size: 14px; }
@@ -82,6 +82,9 @@
 .app-key-name { font-weight: 500; overflow-wrap: anywhere; }
 .app-key-value { flex: 1 1 140px; }
 
+.settings-menu { display: flex; flex-direction: column; gap: 20px; }
+.settings-menu .setting-group { gap: 8px; }
+.settings-menu .setting-group-title { font-size: 13px; line-height: 18px; font-weight: 500; color: var(--text-3); }
 .settings-menu-link { display: block; padding: 14px 16px; color: var(--text-2); text-decoration: none; }
 .settings-menu-link + .settings-menu-link { border-top: 1px solid var(--hairline); }
 .settings-menu-link:hover { background: var(--raised); }

@@ -1,7 +1,6 @@
 // Settings > General: where chats are kept, and what Kotoyose does by itself.
 
 import { api } from "../../core/api.js";
-import { el } from "../../core/dom.js";
 import { pageHeader } from "../../components/page.js";
 import { settingList, toggleRow } from "../../components/setting-row.js";
 import { storageRow } from "./storage.js";
@@ -31,7 +30,5 @@ export function renderGeneral(main, { title = "General" } = {}) {
   main.append(
     pageHeader({ title, subtitle: "Your data, and what Kotoyose does by itself." }),
     settingList([storageRow(), restartRow(), limitRow(), machinesRow()]),
-    el("p", { class: "setting-row-description" }, "Want PostgreSQL instead of a file? ",
-      el("a", { href: "#/settings/advanced" }, "Use a different database"), " is in Advanced."),
   );
 }

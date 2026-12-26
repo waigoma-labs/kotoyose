@@ -11,7 +11,7 @@
 ### 変更
 
 - Settings を、はじめての人が読んで分かる形に作り直しました。設定の内容と保存先は変わりません。前のリンクも、今のページを開きます。
-  - General、AI helpers、Updates、Secrets、Connect other apps、Advanced の 6 ページに分け直しました。ふだん触らないものは Advanced にまとめています。
+  - Basics (General、AI helpers)、Access (Secrets、Connect other apps)、System (Updates、Advanced) の 6 ページに分け直しました。ふだん触らないものは Advanced にまとめています。
   - 項目を行で並べ、何が起きるかを 1 行で書きました。`Approval judge` は `Let AI answer permission requests` のように、名前もすることで付け直しています。
   - モデルを選んでいない AI helpers は、動いていないことが分かるよう `On` ではなく `Needs a model` と出します。何を送り、どれだけ使うかも行の中に出します。
   - スイッチとモデルの選択は、変えるとすぐ保存します。

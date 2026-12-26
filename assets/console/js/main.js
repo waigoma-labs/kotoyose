@@ -29,7 +29,7 @@ import { startAttentionFeed } from "./pages/chat/attention-link.js";
 import { renderChat } from "./pages/chat/index.js";
 import { notifications } from "./pages/chat/notifications.js";
 import { clearFocusUnlessChat } from "./pages/chat/focus-mode.js";
-import { renderSettings, settingsHash, settingsSection, SETTINGS_SECTIONS } from "./pages/settings/index.js";
+import { renderSettings, settingsHash, settingsSection, SETTINGS_GROUPS } from "./pages/settings/index.js";
 
 const PAGES = {
   dashboard: lazyPage(() => import("./pages/dashboard/index.js"), "renderDashboard"),
@@ -100,7 +100,7 @@ function frame({ page, rest, data: { config, configError, session } }) {
   sidebar?.closeAccountMenu();
   sidebar = renderSidebar({
     current: page, config, counts, host, session, onSignOut: handleSignOut,
-    sections: SETTINGS_SECTIONS, section: settingsSection(rest[0]).key,
+    settingsGroups: SETTINGS_GROUPS, section: settingsSection(rest[0]).key,
     // A chat gets its address after its page was drawn, so a way back to Chat asks for the newest one.
     consoleHash: consoleHash.startsWith("#/chat") ? lastChatHash() : consoleHash,
     chatHash: page === "chat" ? undefined : lastChatHash(),

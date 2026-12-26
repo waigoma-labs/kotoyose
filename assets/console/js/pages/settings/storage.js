@@ -20,7 +20,9 @@ export function storageRow() {
   const row = settingRow({ title: "Where your data is saved" });
   loadRow(row, () => api.storageSettings(), (view) => {
     const { current, pending } = view;
-    row.setDescription(view.managed ? KEPT_IN[current.kind] : MEMORY);
+    row.setDescription(view.managed ? KEPT_IN[current.kind] : MEMORY,
+      // Only while it is a file: the way to PostgreSQL is on another page.
+      view.managed && current.kind === "sqlite" && [" ", el("a", { href: "#/settings/advanced" }, "Use PostgreSQL instead")]);
     const where = current.kind === "sqlite" ? current.path : current.address;
     row.setDetail(where && el("span", { class: "mono" }, where), where && view.size_bytes != null && ` · ${bytesLabel(view.size_bytes)}`);
     if (!view.managed) return row.setSide(stateText("Not saved", "warning"));
