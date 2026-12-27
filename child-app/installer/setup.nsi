@@ -10,9 +10,14 @@ ShowUninstDetails show
 !include "Sections.nsh"
 !include "x64.nsh"
 !include "FileFunc.nsh"
+!include "nsDialogs.nsh"
 
+; One installer for both roles. $Role is "host" (kotoyose-host.exe and kotoyose-server.exe) or "child". A PC has one
+; role. It is recorded in the uninstall key, which keeps the name it had when only the Child had an installer:
+; Children installed by 2.7 and earlier update through it with /S /UPDATE, and have no recorded role.
 !define PRODUCT "Kotoyose Child"
 !define PRODUCT_ROOT "$LOCALAPPDATA\Programs\${PRODUCT}"
+!define HOST_ROOT "$LOCALAPPDATA\Programs\Kotoyose"
 !define ARP "Software\Microsoft\Windows\CurrentVersion\Uninstall\KotoyoseChild"
 !define RUN "Software\Microsoft\Windows\CurrentVersion\Run"
 ; The Desktop app lives in the version folder. The Start menu, a taskbar pin and start at sign-in point at a small
@@ -26,14 +31,15 @@ ShowUninstDetails show
 !define WEBVIEW2_CLIENT "Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"
 !define APP "$INSTDIR\$VersionDir\bin\kotoyose-child-app.exe"
 !define BACKGROUND "$INSTDIR\$VersionDir\bin\kotoyose-child-background.exe"
+!define HOST_EXE "$INSTDIR\$VersionDir\bin\kotoyose-host.exe"
 
-Name "${PRODUCT} ${PRODUCT_VERSION}"
+Name "Kotoyose ${PRODUCT_VERSION}"
 OutFile "${OUTPUT}"
 InstallDir "${PRODUCT_ROOT}"
 InstallDirRegKey HKCU "${ARP}" "InstallRoot"
 VIProductVersion "${FILE_VERSION}"
-VIAddVersionKey /LANG=1033 "ProductName" "${PRODUCT}"
-VIAddVersionKey /LANG=1033 "FileDescription" "${PRODUCT} Setup"
+VIAddVersionKey /LANG=1033 "ProductName" "Kotoyose"
+VIAddVersionKey /LANG=1033 "FileDescription" "Kotoyose Setup"
 VIAddVersionKey /LANG=1033 "FileVersion" "${PRODUCT_VERSION}"
 VIAddVersionKey /LANG=1033 "ProductVersion" "${PRODUCT_VERSION}"
 VIAddVersionKey /LANG=1033 "LegalCopyright" "Kotoyose contributors"
@@ -58,12 +64,19 @@ Var UpdateDesktopShortcut
 Var UpdateLauncher
 Var HadLauncher
 Var DesktopTarget
+Var Role
+Var PreviousRole
+; The value under Run that starts this role at sign-in.
+Var RunName
+Var LogFolder
+Var RoleHostRadio
+Var RoleChildRadio
+Var DesktopArguments
 
 !macro SetupLogReset
-    CreateDirectory "$LOCALAPPDATA\kotoyose-child"
-    CreateDirectory "$LOCALAPPDATA\kotoyose-child\logs"
+    CreateDirectory "$LogFolder"
     ClearErrors
-    FileOpen $R7 "$LOCALAPPDATA\kotoyose-child\logs\setup.log" w
+    FileOpen $R7 "$LogFolder\setup.log" w
     ${IfNot} ${Errors}
         FileWrite $R7 "setup ${PRODUCT_VERSION} (${BUILD_ID})$\r$\n"
         FileClose $R7
@@ -73,7 +86,7 @@ Var DesktopTarget
 
 !macro SetupLog LINE
     ClearErrors
-    FileOpen $R7 "$LOCALAPPDATA\kotoyose-child\logs\setup.log" a
+    FileOpen $R7 "$LogFolder\setup.log" a
     ${IfNot} ${Errors}
         FileSeek $R7 0 END
         FileWrite $R7 "${LINE}$\r$\n"
@@ -86,6 +99,7 @@ Var DesktopTarget
 !define MUI_UNICON "${PAYLOAD}/kotoyose.ico"
 !define MUI_ABORTWARNING
 !insertmacro MUI_PAGE_WELCOME
+Page custom RolePage RolePageLeave
 !define MUI_COMPONENTSPAGE_SMALLDESC
 !insertmacro MUI_PAGE_COMPONENTS
 !define MUI_PAGE_CUSTOMFUNCTION_LEAVE CheckDirectory
@@ -94,7 +108,7 @@ Var DesktopTarget
 !define MUI_FINISHPAGE_RUN
 !define MUI_FINISHPAGE_RUN_TEXT "Launch now"
 !define MUI_FINISHPAGE_TEXT "Setup has installed Kotoyose Child. Launch now opens Settings, where you can add providers."
-!define MUI_FINISHPAGE_RUN_FUNCTION LaunchChild
+!define MUI_FINISHPAGE_RUN_FUNCTION LaunchApp
 !define MUI_PAGE_CUSTOMFUNCTION_SHOW ShowFinish
 !insertmacro MUI_PAGE_FINISH
 !insertmacro MUI_UNPAGE_CONFIRM
@@ -102,7 +116,7 @@ Var DesktopTarget
 !insertmacro MUI_UNPAGE_INSTFILES
 !insertmacro MUI_LANGUAGE "English"
 
-Section "Core runtime" SEC_BASE
+Section "Kotoyose" SEC_BASE
     SectionIn RO
 SectionEnd
 
@@ -114,9 +128,9 @@ Section "Desktop app" SEC_DESKTOP
 SectionEnd
 
 !insertmacro MUI_FUNCTION_DESCRIPTION_BEGIN
-    !insertmacro MUI_DESCRIPTION_TEXT ${SEC_BASE} "Installs the Pure Rust Kotoyose Child runtime."
-    !insertmacro MUI_DESCRIPTION_TEXT ${SEC_AUTOSTART} "Opens Kotoyose Child in the system tray when you sign in to Windows."
-    !insertmacro MUI_DESCRIPTION_TEXT ${SEC_DESKTOP} "Opens the Kotoyose Chat in its own window with a taskbar button. Needs the Microsoft Edge WebView2 Runtime. Not needed on a machine without a screen."
+    !insertmacro MUI_DESCRIPTION_TEXT ${SEC_BASE} "The programs that Kotoyose needs."
+    !insertmacro MUI_DESCRIPTION_TEXT ${SEC_AUTOSTART} "Starts Kotoyose in the taskbar corner when you sign in to Windows."
+    !insertmacro MUI_DESCRIPTION_TEXT ${SEC_DESKTOP} "Opens Kotoyose in its own window instead of the browser. Needs the Microsoft Edge WebView2 Runtime."
 !insertmacro MUI_FUNCTION_DESCRIPTION_END
 
 !macro AcquireSetupMutex
@@ -286,12 +300,165 @@ close_desktop:
 FunctionEnd
 !macroend
 
+; The supervisor of the Host answers for itself: every version uses the same lock, so the installed one can close a
+; Host that runs from another version folder. It also stops the server, the CLIs and the commands it started.
+!macro StopHost PREFIX
+Function ${PREFIX}StopHost
+    ReadRegStr $R9 HKCU "${ARP}" "InstalledBuildDirectory"
+    StrCpy $R9 "$ShutdownRoot\$R9\bin\kotoyose-host.exe"
+    ${IfNot} ${FileExists} "$R9"
+        Return
+    ${EndIf}
+    nsExec::Exec /TIMEOUT=15000 '"$R9" status'
+    Pop $0
+    ${If} $0 == 0
+        Return
+    ${ElseIf} $0 == 1
+        MessageBox MB_ICONQUESTION|MB_YESNO|MB_DEFBUTTON2 "Kotoyose is running. Close it and continue? Running chats and commands stop." /SD IDYES IDYES close_host
+        SetErrorLevel 1
+        Quit
+    ${EndIf}
+    !insertmacro SetupLog "host_stop: check failed ($0)"
+    MessageBox MB_ICONSTOP|MB_OK "Setup could not check whether Kotoyose is running ($0). Exit it from its icon in the taskbar corner, then try again." /SD IDOK
+    SetErrorLevel 1
+    Quit
+
+close_host:
+    nsExec::Exec /TIMEOUT=60000 '"$R9" quit'
+    Pop $0
+    !insertmacro SetupLog "host_stop: $0"
+    ${If} $0 != 0
+        MessageBox MB_ICONSTOP|MB_OK "Setup could not close Kotoyose ($0). Exit it from its icon in the taskbar corner, then try again." /SD IDOK
+        SetErrorLevel 1
+        Quit
+    ${EndIf}
+FunctionEnd
+!macroend
+
 !insertmacro StopChild ""
 !insertmacro StopChild "un."
 !insertmacro DesktopInstalled ""
 !insertmacro DesktopInstalled "un."
 !insertmacro StopDesktop ""
 !insertmacro StopDesktop "un."
+!insertmacro StopHost ""
+!insertmacro StopHost "un."
+
+; Everything that follows from $Role.
+!macro ApplyRole
+    ${If} $Role == "host"
+        StrCpy $RunName "KotoyoseHost"
+        StrCpy $LogFolder "$LOCALAPPDATA\kotoyose\logs"
+    ${Else}
+        StrCpy $RunName "KotoyoseChild"
+        StrCpy $LogFolder "$LOCALAPPDATA\kotoyose-child\logs"
+    ${EndIf}
+!macroend
+
+; Return the recorded role in $0: "host", "child", or "" when nothing is installed.
+Function ReadRole
+    ReadRegStr $0 HKCU "${ARP}" "Role"
+    ${If} $0 != "host"
+        StrCpy $0 ""
+        ReadRegStr $1 HKCU "${ARP}" "InstallRoot"
+        ${If} $1 != ""
+            StrCpy $0 "child"
+        ${EndIf}
+    ${EndIf}
+FunctionEnd
+
+; The role before anyone chose on the page: the recorded one, then /ROLE=host|child, and for a new PC the Host.
+; A silent setup without /ROLE stays a Child, as it always was. /UPDATE never changes the role.
+Function SelectRoleDefault
+    Call ReadRole
+    StrCpy $PreviousRole $0
+    StrCpy $Role $0
+    ${If} $AppUpdate == "1"
+        ${If} $Role == ""
+            StrCpy $Role "child"
+        ${EndIf}
+        Return
+    ${EndIf}
+    ${GetParameters} $0
+    ${GetOptions} $0 "/ROLE=" $1
+    ${IfNot} ${Errors}
+        ${If} $1 != "host"
+        ${AndIf} $1 != "child"
+            MessageBox MB_ICONSTOP|MB_OK "/ROLE must be host or child." /SD IDOK
+            SetErrorLevel 1
+            Abort
+        ${EndIf}
+        StrCpy $Role $1
+        Return
+    ${EndIf}
+    ClearErrors
+    ${If} $Role == ""
+        ${If} ${Silent}
+            StrCpy $Role "child"
+        ${Else}
+            StrCpy $Role "host"
+        ${EndIf}
+    ${EndIf}
+FunctionEnd
+
+; A new installation goes to the folder of its role, unless the owner chose one.
+Function SelectRoleFolder
+    ${If} $PreviousRole == ""
+        ${If} $Role == "host"
+        ${AndIf} $INSTDIR == "${PRODUCT_ROOT}"
+            StrCpy $INSTDIR "${HOST_ROOT}"
+        ${ElseIf} $Role == "child"
+        ${AndIf} $INSTDIR == "${HOST_ROOT}"
+            StrCpy $INSTDIR "${PRODUCT_ROOT}"
+        ${EndIf}
+    ${EndIf}
+FunctionEnd
+
+Function RolePage
+    !insertmacro MUI_HEADER_TEXT "How will you use this PC?" "One machine runs Kotoyose. Others can connect to it."
+    nsDialogs::Create 1018
+    Pop $0
+    ${If} $0 == error
+        Abort
+    ${EndIf}
+    ${NSD_CreateRadioButton} 0 10u 100% 12u "&Run Kotoyose on this PC (Host)"
+    Pop $RoleHostRadio
+    ${NSD_CreateLabel} 12u 24u -12u 20u "Choose this for your first PC, or your only one."
+    Pop $0
+    ${NSD_CreateRadioButton} 0 54u 100% 12u "&Connect this PC to another machine that runs Kotoyose (Child)"
+    Pop $RoleChildRadio
+    ${NSD_CreateLabel} 12u 68u -12u 20u "The other machine can then work on this PC. You need an enrollment code from it."
+    Pop $0
+    ${If} $Role == "host"
+        ${NSD_Check} $RoleHostRadio
+        ${NSD_SetFocus} $RoleHostRadio
+    ${Else}
+        ${NSD_Check} $RoleChildRadio
+        ${NSD_SetFocus} $RoleChildRadio
+    ${EndIf}
+    nsDialogs::Show
+FunctionEnd
+
+Function RolePageLeave
+    ${NSD_GetState} $RoleHostRadio $0
+    StrCpy $1 "child"
+    ${If} $0 == ${BST_CHECKED}
+        StrCpy $1 "host"
+    ${EndIf}
+    ${If} $PreviousRole != ""
+    ${AndIf} $PreviousRole != $1
+        ${If} $1 == "host"
+            StrCpy $2 "This PC is set up as a Child now. Setup replaces it with the Host. The Child's settings are kept."
+        ${Else}
+            StrCpy $2 "This PC is set up as the Host now. Setup replaces it with a Child. Your chats and settings are kept, but you cannot open them until you install the Host again."
+        ${EndIf}
+        MessageBox MB_ICONEXCLAMATION|MB_OKCANCEL "$2" IDOK +2
+        Abort
+    ${EndIf}
+    StrCpy $Role $1
+    !insertmacro ApplyRole
+    Call SelectRoleFolder
+FunctionEnd
 
 ; Return 1 in $0 when the Microsoft Edge WebView2 Runtime is installed (per machine or per user).
 Function DetectWebView2
@@ -345,7 +512,7 @@ FunctionEnd
 Function .onInit
     SetShellVarContext current
     ${IfNot} ${RunningX64}
-        MessageBox MB_ICONSTOP|MB_OK "Kotoyose Child requires Windows 11 x64." /SD IDOK
+        MessageBox MB_ICONSTOP|MB_OK "Kotoyose requires Windows 11 x64." /SD IDOK
         SetErrorLevel 1
         Abort
     ${EndIf}
@@ -366,12 +533,54 @@ Function .onInit
         StrCpy $VersionDir "${PRODUCT_VERSION}-${BUILD_ID}"
         StrCpy $INSTDIR $ShutdownRoot
     ${EndIf}
+    Call SelectRoleDefault
+    !insertmacro ApplyRole
     ${If} $AppUpdate != "1"
         Call SelectDesktopDefault
+        Call SelectRoleFolder
     ${EndIf}
     !insertmacro SetupLogReset
-    !insertmacro SetupLog "init: app_update=$AppUpdate version_dir=$VersionDir"
+    !insertmacro SetupLog "init: app_update=$AppUpdate version_dir=$VersionDir role=$Role previous=$PreviousRole"
+    Call StopRunning
+FunctionEnd
+
+; An update of the Host runs from the Host itself. The new version goes to its own folder, and the Host moves over to
+; it after this setup has finished.
+Function StopRunning
+    ${If} $AppUpdate == "1"
+    ${AndIf} $Role == "host"
+        Return
+    ${EndIf}
     Call StopChild
+    Call StopHost
+FunctionEnd
+
+Function LaunchApp
+    ${If} $Role == "host"
+        Call LaunchHost
+    ${Else}
+        Call LaunchChild
+    ${EndIf}
+FunctionEnd
+
+Function LaunchHost
+    ${If} $AppUpdate == "1"
+        ; The running Host starts the new version.
+        StrCpy $UpdateStaged "0"
+        SetErrorLevel 0
+        Return
+    ${EndIf}
+    SetOutPath "$INSTDIR"
+    StrCpy $0 "--open"
+    ${If} ${Silent}
+        StrCpy $0 ""
+    ${EndIf}
+    ClearErrors
+    Exec '"${HOST_EXE}" $0'
+    ${If} ${Errors}
+        !insertmacro SetupLog "launch: failed"
+        SetErrorLevel 2
+    ${EndIf}
 FunctionEnd
 
 Function LaunchChild
@@ -394,7 +603,7 @@ FunctionEnd
 Function .onInstSuccess
     IfSilent 0 done
     ${If} $RuntimeFailed != "1"
-        Call LaunchChild
+        Call LaunchApp
     ${EndIf}
 done:
 FunctionEnd
@@ -567,9 +776,9 @@ Function RollbackUpdate
             Return
         ${EndIf}
         ${If} $PreviousRun == ""
-            DeleteRegValue HKCU "${RUN}" "KotoyoseChild"
+            DeleteRegValue HKCU "${RUN}" "$RunName"
         ${Else}
-            WriteRegStr HKCU "${RUN}" "KotoyoseChild" "$PreviousRun"
+            WriteRegStr HKCU "${RUN}" "$RunName" "$PreviousRun"
         ${EndIf}
         ${If} $PreviousDesktop == ""
             DeleteRegValue HKCU "${ARP}" "DesktopApp"
@@ -649,8 +858,9 @@ directory_start:
         ${If} $INSTDIR != $1
             ${If} ${FileExists} "$1\Uninstall.exe"
             ${OrIf} ${FileExists} "$1\$PreviousVersion\bin\kotoyose-child-app.exe"
+            ${OrIf} ${FileExists} "$1\$PreviousVersion\bin\kotoyose-host.exe"
                 StrCpy $OtherRoot $1
-                MessageBox MB_ICONQUESTION|MB_YESNOCANCEL "Kotoyose Child is already installed in $OtherRoot.$\r$\n$\r$\nYes uses that folder.$\r$\nNo uninstalls it, then installs in the folder you chose.$\r$\nCancel closes Setup." /SD IDCANCEL IDYES reuse IDNO remove_other
+                MessageBox MB_ICONQUESTION|MB_YESNOCANCEL "Kotoyose is already installed in $OtherRoot.$\r$\n$\r$\nYes uses that folder.$\r$\nNo uninstalls it, then installs in the folder you chose.$\r$\nCancel closes Setup." /SD IDCANCEL IDYES reuse IDNO remove_other
                 SetErrorLevel 1
                 Abort
             ${EndIf}
@@ -665,7 +875,7 @@ remove_other:
         SetErrorLevel 1
         Abort
     ${EndIf}
-    Call StopChild
+    Call StopRunning
     Call StopDesktop
     ; The uninstaller takes the same mutex. Release it, wait, then take it back.
     Call ReleaseInstallerMutex
@@ -703,6 +913,10 @@ reuse:
 FunctionEnd
 
 Function ShowFinish
+    ${If} $Role == "host"
+        ${NSD_SetText} $mui.FinishPage.Text "Kotoyose is installed. Launch now opens it. Later, open it from the Start menu, or from its icon in the taskbar corner."
+        Return
+    ${EndIf}
     Call ProviderRepairPending
     ${If} $0 == 1
         ${If} $RuntimeFailed == "1"
@@ -713,10 +927,111 @@ Function ShowFinish
     ${EndIf}
 FunctionEnd
 
+Function RepairChild
+    DetailPrint "Checking the Pure Rust runtime."
+    ${If} $PreviousVersion == ""
+        StrCpy $R0 '"${APP}" repair'
+    ${Else}
+        StrCpy $R0 '"${APP}" repair --previous "$PreviousVersion"'
+    ${EndIf}
+    Call RunChildApp
+    !insertmacro SetupLog "repair: status=$0"
+    ${If} $0 != 0
+        StrCpy $RuntimeFailed "1"
+        DetailPrint "The runtime check failed ($0)."
+        ${If} $AppUpdate == "1"
+            Call AbortInstall
+        ${EndIf}
+        MessageBox MB_ICONEXCLAMATION|MB_OK "The app was installed, but its runtime check failed (status: $0). See repair.log in the child log folder (default: $LOCALAPPDATA\kotoyose-child\logs\repair.log). Run Setup again or run kotoyose-child-app.exe repair from the installed bin folder." /SD IDOK
+        SetErrorLevel 2
+    ${EndIf}
+    Call ProviderRepairPending
+    ${If} $0 == 1
+        DetailPrint "When Kotoyose Child starts, it tries to reinstall previously installed providers allowed by your child policy. You can repair the others in Providers."
+    ${EndIf}
+FunctionEnd
+
+; Register or remove start at sign-in as chosen in $1 ("on" or "off").
+Function RegisterHost
+    ClearErrors
+    ${If} $1 == "on"
+        WriteRegStr HKCU "${RUN}" "KotoyoseHost" '"${HOST_EXE}"'
+    ${Else}
+        ReadRegStr $2 HKCU "${RUN}" "KotoyoseHost"
+        ${If} ${Errors}
+            ClearErrors
+        ${Else}
+            DeleteRegValue HKCU "${RUN}" "KotoyoseHost"
+        ${EndIf}
+    ${EndIf}
+    StrCpy $0 0
+    ${If} ${Errors}
+        StrCpy $0 "registry"
+        ClearErrors
+    ${EndIf}
+FunctionEnd
+
+; The same for the Child, which also removes the scheduled task of older versions.
+Function RegisterChild
+    StrCpy $R0 '"${APP}" autostart $1'
+    Call RunChildApp
+    ${If} $0 == "exec-error"
+    ${OrIf} $0 < 0
+        ${If} $1 == "on"
+            ${If} ${FileExists} "${BACKGROUND}"
+                ClearErrors
+                WriteRegStr HKCU "${RUN}" "KotoyoseChild" '"${BACKGROUND}"'
+                ${IfNot} ${Errors}
+                    DetailPrint "Registered start at sign-in directly."
+                    StrCpy $0 0
+                ${EndIf}
+            ${EndIf}
+        ${Else}
+            ClearErrors
+            ReadRegStr $2 HKCU "${RUN}" "KotoyoseChild"
+            ${If} ${Errors}
+                StrCpy $0 0
+            ${Else}
+                ClearErrors
+                DeleteRegValue HKCU "${RUN}" "KotoyoseChild"
+                ${IfNot} ${Errors}
+                    DetailPrint "Removed start at sign-in directly."
+                    StrCpy $0 0
+                ${EndIf}
+            ${EndIf}
+        ${EndIf}
+    ${EndIf}
+FunctionEnd
+
+; Take out what the other role had registered and installed. Its data stays.
+Function RemoveOtherRole
+    ${If} $PreviousRole == ""
+    ${OrIf} $PreviousRole == $Role
+        Return
+    ${EndIf}
+    !insertmacro SetupLog "role: $PreviousRole to $Role"
+    ${If} $Role == "host"
+        DeleteRegValue HKCU "${RUN}" "KotoyoseChild"
+        Delete "$SMPROGRAMS\${PRODUCT}.lnk"
+        StrCpy $R1 "$INSTDIR\$VersionDir\bin"
+        Delete "$R1\kotoyose-child-app.exe"
+        Delete "$R1\kotoyose-child-background.exe"
+        Delete "$R1\child-build-id"
+    ${Else}
+        DeleteRegValue HKCU "${RUN}" "KotoyoseHost"
+        DeleteRegValue HKCU "${ARP}" "HostUrl"
+        Delete "$SMPROGRAMS\Kotoyose.lnk"
+        StrCpy $R1 "$INSTDIR\$VersionDir\bin"
+        Delete "$R1\kotoyose-host.exe"
+        Delete "$R1\kotoyose-server.exe"
+    ${EndIf}
+    ClearErrors
+FunctionEnd
+
 Section -Install
     !insertmacro SetupLog "section_install: start"
     Call CheckDirectory
-    Call StopChild
+    Call StopRunning
     ; Read before anything is written, so the rollback and the removal below see the earlier choice.
     ClearErrors
     ReadRegDWORD $PreviousDesktop HKCU "${ARP}" "DesktopApp"
@@ -740,7 +1055,7 @@ Section -Install
     ${If} $AppUpdate == "1"
         ReadRegStr $PreviousBuildDirectory HKCU "${ARP}" "InstalledBuildDirectory"
         ReadRegStr $PreviousDisplayVersion HKCU "${ARP}" "DisplayVersion"
-        ReadRegStr $PreviousRun HKCU "${RUN}" "KotoyoseChild"
+        ReadRegStr $PreviousRun HKCU "${RUN}" "$RunName"
         !insertmacro SetupLog "update_meta: prev=$PreviousVersion prev_dir=$PreviousBuildDirectory"
         ${If} $VersionDir == $PreviousVersion
             !insertmacro SetupLog "update_abort: same_version_dir"
@@ -781,8 +1096,13 @@ Section -Install
         ${EndIf}
     ${EndIf}
     SetOutPath "$INSTDIR\$VersionDir\bin"
-    File "${PAYLOAD}/bin/kotoyose-child-app.exe"
-    File "${PAYLOAD}/bin/kotoyose-child-background.exe"
+    ${If} $Role == "host"
+        File "${PAYLOAD}/bin/kotoyose-host.exe"
+        File "${PAYLOAD}/bin/kotoyose-server.exe"
+    ${Else}
+        File "${PAYLOAD}/bin/kotoyose-child-app.exe"
+        File "${PAYLOAD}/bin/kotoyose-child-background.exe"
+    ${EndIf}
     ${If} $DesktopWanted == "1"
         File "${PAYLOAD}/bin/kotoyose-desktop.exe"
         File "${PAYLOAD}/bin/WebView2Loader.dll"
@@ -796,39 +1116,28 @@ Section -Install
     ${EndIf}
     !insertmacro SetupLog "extract: ok prev=$PreviousVersion"
     SetOutPath "$INSTDIR"
-    DetailPrint "Checking the Pure Rust runtime."
-    ${If} $PreviousVersion == ""
-        StrCpy $R0 '"${APP}" repair'
-    ${Else}
-        StrCpy $R0 '"${APP}" repair --previous "$PreviousVersion"'
-    ${EndIf}
-    Call RunChildApp
-    !insertmacro SetupLog "repair: status=$0"
-    ${If} $0 != 0
-        StrCpy $RuntimeFailed "1"
-        DetailPrint "The runtime check failed ($0)."
-        ${If} $AppUpdate == "1"
-            Call AbortInstall
-        ${EndIf}
-        MessageBox MB_ICONEXCLAMATION|MB_OK "The app was installed, but its runtime check failed (status: $0). See repair.log in the child log folder (default: $LOCALAPPDATA\kotoyose-child\logs\repair.log). Run Setup again or run kotoyose-child-app.exe repair from the installed bin folder." /SD IDOK
-        SetErrorLevel 2
-    ${EndIf}
-    Call ProviderRepairPending
-    ${If} $0 == 1
-        DetailPrint "When Kotoyose Child starts, it tries to reinstall previously installed providers allowed by your child policy. You can repair the others in Providers."
+    ${If} $Role == "child"
+        Call RepairChild
     ${EndIf}
 
     ClearErrors
     FileOpen $0 "$INSTDIR\$VersionDir\kotoyose-child.install" w
     FileClose $0
-    FileOpen $0 "$INSTDIR\$VersionDir\bin\child-build-id" w
-    FileWrite $0 "${BUILD_ID}"
-    FileClose $0
+    ${If} $Role == "child"
+        FileOpen $0 "$INSTDIR\$VersionDir\bin\child-build-id" w
+        FileWrite $0 "${BUILD_ID}"
+        FileClose $0
+    ${EndIf}
     ${If} ${Errors}
         Call AbortInstall
     ${EndIf}
     WriteUninstaller "$INSTDIR\Uninstall.exe"
-    WriteRegStr HKCU "${ARP}" "DisplayName" "${PRODUCT}"
+    ${If} $Role == "host"
+        WriteRegStr HKCU "${ARP}" "DisplayName" "Kotoyose"
+    ${Else}
+        WriteRegStr HKCU "${ARP}" "DisplayName" "${PRODUCT}"
+    ${EndIf}
+    WriteRegStr HKCU "${ARP}" "Role" "$Role"
     WriteRegStr HKCU "${ARP}" "InstallLocation" "$INSTDIR"
     WriteRegStr HKCU "${ARP}" "InstallRoot" "$INSTDIR"
     WriteRegStr HKCU "${ARP}" "UninstallString" '"$INSTDIR\Uninstall.exe"'
@@ -860,76 +1169,66 @@ Section -Install
     ${ElseIf} ${SectionIsSelected} ${SEC_AUTOSTART}
         StrCpy $1 "on"
     ${EndIf}
-    StrCpy $R0 '"${APP}" autostart $1'
-    Call RunChildApp
-    ${If} $0 == "exec-error"
-    ${OrIf} $0 < 0
-        ${If} $1 == "on"
-            ${If} ${FileExists} "${BACKGROUND}"
-                ClearErrors
-                WriteRegStr HKCU "${RUN}" "KotoyoseChild" '"${BACKGROUND}"'
-                ${IfNot} ${Errors}
-                    DetailPrint "Registered start at sign-in directly."
-                    StrCpy $0 0
-                ${EndIf}
-            ${EndIf}
-        ${Else}
-            ClearErrors
-            ReadRegStr $2 HKCU "${RUN}" "KotoyoseChild"
-            ${If} ${Errors}
-                StrCpy $0 0
-            ${Else}
-                ClearErrors
-                DeleteRegValue HKCU "${RUN}" "KotoyoseChild"
-                ${IfNot} ${Errors}
-                    DetailPrint "Removed start at sign-in directly."
-                    StrCpy $0 0
-                ${EndIf}
-            ${EndIf}
-        ${EndIf}
+    ${If} $Role == "host"
+        Call RegisterHost
+    ${Else}
+        Call RegisterChild
     ${EndIf}
     ${If} $0 != 0
         !insertmacro SetupLog "autostart: status=$0"
         DetailPrint "Could not change start at sign-in ($0)."
-        MessageBox MB_ICONEXCLAMATION|MB_OK "Could not change start at sign-in (status: $0). Open Settings from the system tray to check." /SD IDOK
+        MessageBox MB_ICONEXCLAMATION|MB_OK "Could not change start at sign-in (status: $0). Check it from the Kotoyose icon in the taskbar corner." /SD IDOK
         ${If} $AppUpdate != "1"
             SetErrorLevel 2
         ${EndIf}
     ${Else}
         !insertmacro SetupLog "autostart: ok ($1)"
     ${EndIf}
+    Call RemoveOtherRole
     SetOutPath "$INSTDIR\$VersionDir\bin"
     ClearErrors
     ${If} $AppUpdate == "1"
-        ${If} ${FileExists} "$SMPROGRAMS\${PRODUCT}.lnk"
-            CopyFiles /SILENT "$SMPROGRAMS\${PRODUCT}.lnk" "$PLUGINSDIR"
+        ${If} $Role == "child"
+            ${If} ${FileExists} "$SMPROGRAMS\${PRODUCT}.lnk"
+                CopyFiles /SILENT "$SMPROGRAMS\${PRODUCT}.lnk" "$PLUGINSDIR"
+            ${EndIf}
+            CreateShortCut "$SMPROGRAMS\${PRODUCT}.pending.lnk" "${BACKGROUND}"
+            ${If} ${Errors}
+                !insertmacro SetupLog "shortcut: create_failed"
+                Call AbortInstall
+            ${EndIf}
+            System::Call 'kernel32::MoveFileExW(w "$SMPROGRAMS\${PRODUCT}.pending.lnk", w "$SMPROGRAMS\${PRODUCT}.lnk", i 1) i .r0'
+            ${If} $0 == 0
+                !insertmacro SetupLog "shortcut: move_failed"
+                Call AbortInstall
+            ${EndIf}
+            StrCpy $UpdateShortcut "1"
         ${EndIf}
-        CreateShortCut "$SMPROGRAMS\${PRODUCT}.pending.lnk" "${BACKGROUND}"
-        ${If} ${Errors}
-            !insertmacro SetupLog "shortcut: create_failed"
-            Call AbortInstall
-        ${EndIf}
-        System::Call 'kernel32::MoveFileExW(w "$SMPROGRAMS\${PRODUCT}.pending.lnk", w "$SMPROGRAMS\${PRODUCT}.lnk", i 1) i .r0'
-        ${If} $0 == 0
-            !insertmacro SetupLog "shortcut: move_failed"
-            Call AbortInstall
-        ${EndIf}
-        StrCpy $UpdateShortcut "1"
+        ; Kotoyose.lnk opens the Desktop app. On a Host without it, the browser.
         ${If} $DesktopWanted == "1"
-            Call InstallLauncher
+        ${OrIf} $Role == "host"
+            StrCpy $DesktopArguments ""
+            ${If} $DesktopWanted == "1"
+                Call InstallLauncher
+            ${Else}
+                StrCpy $DesktopTarget "${HOST_EXE}"
+                StrCpy $DesktopArguments "--open"
+            ${EndIf}
             ${If} ${FileExists} "$SMPROGRAMS\Kotoyose.lnk"
                 CopyFiles /SILENT "$SMPROGRAMS\Kotoyose.lnk" "$PLUGINSDIR"
             ${EndIf}
             ; The shortcut's working folder is the install root, not a version folder.
             SetOutPath "$INSTDIR"
             ClearErrors
-            CreateShortCut "$SMPROGRAMS\Kotoyose.pending.lnk" "$DesktopTarget"
+            CreateShortCut "$SMPROGRAMS\Kotoyose.pending.lnk" "$DesktopTarget" "$DesktopArguments"
             ${If} ${Errors}
                 !insertmacro SetupLog "desktop_shortcut: create_failed"
                 Call AbortInstall
             ${EndIf}
-            StrCpy $R0 "$SMPROGRAMS\Kotoyose.pending.lnk"
-            Call TagDesktopShortcut
+            ${If} $DesktopWanted == "1"
+                StrCpy $R0 "$SMPROGRAMS\Kotoyose.pending.lnk"
+                Call TagDesktopShortcut
+            ${EndIf}
             System::Call 'kernel32::MoveFileExW(w "$SMPROGRAMS\Kotoyose.pending.lnk", w "$SMPROGRAMS\Kotoyose.lnk", i 1) i .r0'
             ${If} $0 == 0
                 !insertmacro SetupLog "desktop_shortcut: move_failed"
@@ -944,7 +1243,9 @@ Section -Install
         ${EndIf}
         !insertmacro SetupLog "install_section: done"
     ${Else}
-        CreateShortCut "$SMPROGRAMS\${PRODUCT}.lnk" "${BACKGROUND}"
+        ${If} $Role == "child"
+            CreateShortCut "$SMPROGRAMS\${PRODUCT}.lnk" "${BACKGROUND}"
+        ${EndIf}
         ${If} $DesktopWanted == "1"
             Call InstallLauncher
             CreateShortCut "$SMPROGRAMS\Kotoyose.lnk" "$DesktopTarget"
@@ -963,6 +1264,11 @@ Section -Install
                 Delete "$INSTDIR\$PreviousVersion\bin\WebView2Loader.dll"
             ${EndIf}
         ${EndIf}
+        ${If} $Role == "host"
+        ${AndIf} $DesktopWanted != "1"
+            SetOutPath "$INSTDIR"
+            CreateShortCut "$SMPROGRAMS\Kotoyose.lnk" "${HOST_EXE}" "--open"
+        ${EndIf}
         !insertmacro SetupLog "install_section: done desktop=$DesktopWanted"
     ${EndIf}
 SectionEnd
@@ -978,8 +1284,11 @@ Function un.onInit
         SetErrorLevel 1
         Abort
     !insertmacro AcquireSetupMutex
+    ReadRegStr $Role HKCU "${ARP}" "Role"
+    !insertmacro ApplyRole
     StrCpy $ShutdownRoot "$INSTDIR"
     Call un.StopChild
+    Call un.StopHost
 FunctionEnd
 
 !macro RemoveInstalledFolder NAME
@@ -991,6 +1300,7 @@ FunctionEnd
 Section "un.Program files" UN_SEC_BASE
     SectionIn RO
     Call un.StopChild
+    Call un.StopHost
     Call un.StopDesktop
     SetOutPath "$LOCALAPPDATA"
     ; Remove marked versions and older versions identified by their app executables.
@@ -1011,6 +1321,7 @@ Section "un.Program files" UN_SEC_BASE
     ReadRegStr $0 HKCU "${ARP}" "InstallRoot"
     ${If} $0 == $INSTDIR
         DeleteRegValue HKCU "${RUN}" "KotoyoseChild"
+        DeleteRegValue HKCU "${RUN}" "KotoyoseHost"
         ; Start at sign-in of the Desktop app, set in its own setup screen.
         DeleteRegValue HKCU "${RUN}" "KotoyoseDesktop"
         Delete "$SMPROGRAMS\${PRODUCT}.lnk"
@@ -1037,7 +1348,7 @@ Function un.RemoveVersion
             !insertmacro RemoveInstalledFolder "licenses"
             ${If} ${Errors}
                 FindClose $0
-                MessageBox MB_ICONSTOP|MB_OK "Could not remove the program files. Exit Kotoyose Child and try again." /SD IDOK
+                MessageBox MB_ICONSTOP|MB_OK "Could not remove the program files. Exit Kotoyose and try again." /SD IDOK
                 SetErrorLevel 1
                 Abort
             ${EndIf}
@@ -1049,7 +1360,7 @@ FunctionEnd
 
 ; The state folder also holds the Desktop app's WebView2 profile (the saved sign-in). msedgewebview2.exe
 ; can keep it open for a moment after the window closes, so retry a few times before giving up.
-Section /o "un.Settings and logs" UN_SEC_STATE
+Section /o "un.App settings and logs" UN_SEC_STATE
     StrCpy $R1 0
     ${Do}
         ClearErrors
@@ -1073,7 +1384,22 @@ Section /o "un.Settings and logs" UN_SEC_STATE
     ${EndIf}
 SectionEnd
 
+; Everything the Host keeps: the database with the chats, the key of the saved secrets, host.env and the logs.
+Section /o "un.Chats and all data of the Host" UN_SEC_HOST
+    ; The work folder can hold links to folders elsewhere. rmdir removes a link itself. RMDir /r could empty its target.
+    ${If} ${FileExists} "$LOCALAPPDATA\kotoyose\*"
+        nsExec::Exec '"$SYSDIR\cmd.exe" /D /S /C "rmdir /S /Q "$LOCALAPPDATA\kotoyose""'
+        Pop $0
+    ${EndIf}
+    ${If} ${FileExists} "$LOCALAPPDATA\kotoyose\*"
+        DetailPrint "Could not remove $LOCALAPPDATA\kotoyose."
+        MessageBox MB_ICONEXCLAMATION|MB_OK "Setup could not remove all data of the Host. Delete $LOCALAPPDATA\kotoyose yourself." /SD IDOK
+        SetErrorLevel 2
+    ${EndIf}
+SectionEnd
+
 !insertmacro MUI_UNFUNCTION_DESCRIPTION_BEGIN
     !insertmacro MUI_DESCRIPTION_TEXT ${UN_SEC_BASE} "Removes the app and its installed runtimes."
-    !insertmacro MUI_DESCRIPTION_TEXT ${UN_SEC_STATE} "Also removes enrollment, policy, settings, logs, and the Desktop app's saved sign-in (its WebView2 profile)."
+    !insertmacro MUI_DESCRIPTION_TEXT ${UN_SEC_STATE} "Also removes the Child's enrollment, policy, settings and logs, and the Desktop app's saved sign-in (its WebView2 profile)."
+    !insertmacro MUI_DESCRIPTION_TEXT ${UN_SEC_HOST} "Also deletes every chat, setting and saved secret of the Host on this PC, and the files in its work folder. This cannot be undone."
 !insertmacro MUI_UNFUNCTION_DESCRIPTION_END

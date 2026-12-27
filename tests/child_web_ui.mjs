@@ -1445,10 +1445,10 @@ test('the installer defaults to the base runtime and sign-in, with an optional f
   assert.match(installer, /^!define PRODUCT_ROOT "\$LOCALAPPDATA\\Programs\\\$\{PRODUCT\}"$/m);
   assert.match(installer, /^RequestExecutionLevel user$/m);
   assert.match(installer, /^!insertmacro MUI_PAGE_DIRECTORY$/m);
-  assert.match(installer, /^Section "Core runtime" SEC_BASE\s+SectionIn RO\s+SectionEnd$/m);
+  assert.match(installer, /^Section "Kotoyose" SEC_BASE\s+SectionIn RO\s+SectionEnd$/m);
   assert.match(installer, /^Section "Start at sign-in" SEC_AUTOSTART\s+SectionEnd$/m);
   assert.deepEqual(Array.from(installer.matchAll(/^Section "([^"]+)" SEC_/gm), ([, name]) => name),
-    ['Core runtime', 'Start at sign-in', 'Desktop app']);
+    ['Kotoyose', 'Start at sign-in', 'Desktop app']);
   assert.doesNotMatch(installer, /NOCLAUDE|UnselectSection \$\{SEC_(BASE|AUTOSTART)\}|MUI_FINISHPAGE_RUN_NOTCHECKED/);
   assert.match(installer, /^!define MUI_FINISHPAGE_RUN_TEXT "Launch now"$/m);
   assert.match(installer, /Setup cannot install in the drive root/);
@@ -1456,6 +1456,11 @@ test('the installer defaults to the base runtime and sign-in, with an optional f
   assert.match(installer, /No uninstalls it, then installs in the folder you chose/);
   assert.match(installer, /kotoyose-child-app\.exe/);
   assert.match(installer, /kotoyose-child-background\.exe/);
+  // 前の版の Child は /S /UPDATE で入れ替わり、役割の記録を持たない。
+  assert.match(installer, /\$AppUpdate == "1"\s+\$\{If\} \$Role == ""\s+StrCpy \$Role "child"/);
+  // Host のデータは、選んだときだけ消す。作業フォルダの中のリンクの先は消さない。
+  assert.match(installer, /^Section \/o "un\.Chats and all data of the Host" UN_SEC_HOST$/m);
+  assert.doesNotMatch(installer, /^\s*RMDir \/r "\$LOCALAPPDATA\\kotoyose"/m);
 });
 
 test('a reload keeps the Settings session and a refused token asks to reopen Settings', async () => {

@@ -260,7 +260,7 @@ main() {
   fi
   case $(uname -s)-$(uname -m) in
     Linux-x86_64 | Linux-amd64) ;;
-    MINGW* | MSYS* | CYGWIN*) fail "on Windows, use KotoyoseChild-Setup from https://github.com/$REPO/releases/latest" ;;
+    MINGW* | MSYS* | CYGWIN*) fail "on Windows, use Kotoyose-Setup from https://github.com/$REPO/releases/latest" ;;
     *) fail "only Linux x64 is supported (this is $(uname -s) $(uname -m))." ;;
   esac
   local tool

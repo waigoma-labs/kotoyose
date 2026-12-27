@@ -19,7 +19,7 @@ import tomllib
 root, dist, allow_dirty = Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3] == 'true'
 version = tomllib.loads((root / 'Cargo.toml').read_text())['workspace']['package']['version']
 destination = Path(os.environ.get('KOTOYOSE_CHILD_UPDATES_DIR') or Path.home() / '.local/share/kotoyose/child-updates')
-packages = [('windows-x64', f'KotoyoseChild-Setup-{version}.exe')]
+packages = [('windows-x64', f'Kotoyose-Setup-{version}.exe')]
 packages += [(platform, f'kotoyose-child-{version}-{platform}.tar.gz') for platform in ('linux-x64', 'linux-arm64')]
 validated = []
 for platform, name in packages:

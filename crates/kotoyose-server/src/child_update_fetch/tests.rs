@@ -301,7 +301,7 @@ async fn all_platforms_publish_with_their_expected_names() {
     }
     assert!(
         root.path()
-            .join("windows-x64/current/KotoyoseChild-Setup-2.5.2.exe")
+            .join("windows-x64/current/Kotoyose-Setup-2.5.2.exe")
             .is_file()
     );
 }

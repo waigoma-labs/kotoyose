@@ -28,10 +28,16 @@ pub(crate) const PLATFORMS: [&str; 3] = ["windows-x64", "linux-x64", "linux-arm6
 /// 公開 snapshot とリリース資産で共通のパッケージ名。
 pub(crate) fn package_name(platform: &str, version: &str) -> String {
     if platform == "windows-x64" {
-        format!("KotoyoseChild-Setup-{version}.exe")
+        // Host と Child で 1 つのインストーラー。
+        format!("Kotoyose-Setup-{version}.exe")
     } else {
         format!("kotoyose-child-{version}-{platform}.tar.gz")
     }
+}
+
+/// 2.7 までの Windows のパッケージ名。前の版が残した公開 snapshot を、新しいものを取り込むまで配る。
+fn legacy_package_name(platform: &str, version: &str) -> Option<String> {
+    (platform == "windows-x64").then(|| format!("KotoyoseChild-Setup-{version}.exe"))
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
@@ -121,7 +127,12 @@ impl Publication {
         ensure!(raw.len() <= 1024, "oversized offer");
         let offer: Offer = serde_json::from_slice(&raw)?;
         offer.validate()?;
-        let path = snapshot.join(package_name(platform, &offer.version));
+        let mut path = snapshot.join(package_name(platform, &offer.version));
+        if let Some(legacy) = legacy_package_name(platform, &offer.version)
+            && !tokio::fs::try_exists(&path).await?
+        {
+            path = snapshot.join(legacy);
+        }
         ensure!(
             regular(&path).await?.metadata().await?.len() == offer.size,
             "package size mismatch"
@@ -240,7 +251,7 @@ mod tests {
             let snapshot = base.join(".release-test");
             std::fs::create_dir_all(&snapshot).unwrap();
             let filename = if platform == "windows-x64" {
-                "KotoyoseChild-Setup-2.0.0.exe".into()
+                "Kotoyose-Setup-2.0.0.exe".into()
             } else {
                 format!("kotoyose-child-2.0.0-{platform}.tar.gz")
             };
@@ -272,7 +283,8 @@ mod tests {
             assert!(Publication::current(root, platform).await.is_none());
         }
         let base = root.join("windows-x64");
-        std::fs::remove_file(base.join(".release-test/KotoyoseChild-Setup-2.0.0.exe")).unwrap();
+        std::fs::remove_file(base.join(".release-test/Kotoyose-Setup-2.0.0.exe")).unwrap();
+        // 2.7 までの配置と名前。
         std::fs::write(
             base.join(".release-test/KotoyoseChild-Setup-2.0.0.exe"),
             b"package",
