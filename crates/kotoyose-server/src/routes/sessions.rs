@@ -1,6 +1,6 @@
 use std::{collections::HashMap, sync::Arc};
 
-use super::turns::busy;
+use super::{admin_api::encode_error, turns::busy};
 use crate::ADMIN_OWNER;
 use crate::turns::Status;
 
@@ -895,9 +895,4 @@ fn stats_bucket(rows: &[HourlyBucket]) -> Value {
         "by_model": {},
         "by_source": {},
     })
-}
-
-fn encode_error(err: serde_json::Error) -> AppError {
-    tracing::error!(error = %err, "json encode failed");
-    AppError::new(StatusCode::INTERNAL_SERVER_ERROR, "encode error")
 }

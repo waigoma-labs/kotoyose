@@ -6,13 +6,14 @@ use axum::{
     http::{StatusCode, request::Parts},
 };
 use futures_util::StreamExt;
+use kotoyose_sources::policy::public_address;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::sync::Arc;
 use std::{
     collections::{BTreeMap, BTreeSet},
-    net::{IpAddr, SocketAddr},
+    net::SocketAddr,
     time::Duration,
 };
 #[derive(Deserialize)]
@@ -26,32 +27,6 @@ pub struct BumpBody {
 }
 fn invalid(message: &str) -> AppError {
     AppError::new(StatusCode::UNPROCESSABLE_ENTITY, message)
-}
-fn public_address(ip: IpAddr) -> bool {
-    match ip {
-        IpAddr::V4(ip) => {
-            let [a, b, c, _] = ip.octets();
-            !(ip.is_private()
-                || ip.is_loopback()
-                || ip.is_link_local()
-                || ip.is_broadcast()
-                || ip.is_documentation()
-                || ip.is_unspecified()
-                || ip.is_multicast()
-                || a == 0
-                || a >= 240
-                || (a == 100 && (64..=127).contains(&b))
-                || (a == 198 && (b == 18 || b == 19))
-                || (a == 192 && b == 0 && c == 0))
-        }
-        IpAddr::V6(ip) => ip
-            .to_ipv4_mapped()
-            .map(|ip| public_address(IpAddr::V4(ip)))
-            .unwrap_or_else(|| {
-                let s = ip.segments();
-                s[0] & 0xe000 == 0x2000 && !(s[0] == 0x2001 && (s[1] == 0xdb8 || s[1] < 0x200))
-            }),
-    }
 }
 async fn hash_url(url: &str, hosts: &[String]) -> Result<String, AppError> {
     let mut url = reqwest::Url::parse(url).map_err(|_| invalid("invalid artifact URL"))?;

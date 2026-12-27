@@ -890,7 +890,7 @@ fn declared_length(headers: &HeaderMap) -> Result<usize, AppError> {
         .map_err(|_| AppError::new(StatusCode::LENGTH_REQUIRED, "Content-Length is required"))
 }
 
-fn encode_error(err: serde_json::Error) -> AppError {
+pub(super) fn encode_error(err: serde_json::Error) -> AppError {
     tracing::error!(error = %err, "json encode failed");
     AppError::new(StatusCode::INTERNAL_SERVER_ERROR, "encode error")
 }

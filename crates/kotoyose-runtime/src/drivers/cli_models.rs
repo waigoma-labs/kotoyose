@@ -13,7 +13,8 @@ use crate::{RuntimeError, isolation, isolation::ProcessGuard};
 use kotoyose_domain::{
     AuthConfig, Connection, Driver, Placement, Surface,
     cli_models::{
-        CliModel, parse_claude_models, parse_codex_models, parse_cursor_list, parse_tab_list,
+        CliModel, dedupe, parse_claude_models, parse_codex_models, parse_cursor_list,
+        parse_tab_list,
     },
     normalize_provider,
 };
@@ -342,14 +343,6 @@ pub async fn list_claude(
     non_empty(parse_claude_models(
         &value["response"]["response"]["models"],
     ))
-}
-
-fn dedupe(models: Vec<CliModel>) -> Vec<CliModel> {
-    let mut seen = std::collections::HashSet::new();
-    models
-        .into_iter()
-        .filter(|entry| seen.insert(entry.id.clone()))
-        .collect()
 }
 
 #[cfg(all(test, unix))]
