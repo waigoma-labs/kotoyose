@@ -157,10 +157,11 @@
   - 未確認: Child の `Share quota with host` は、今は hello に載るだけで、off でも残量を返す。off を守ると、今見えている人の表示が消えるので、扱いを決めてから直す。
 - [x] 12. agent が自分で移った worktree を、入力欄の worktree のチップに出す (2026-12-26 オーナー要望)。道具の記録から画面側で判断し、会話のフォルダは変えない。
 - [ ] 5. Windows だけで使う人のために、Host を Windows に入れられるようにする。
-  - 今の状態: 配布しているのは Child とデスクトップアプリだけ。`cargo check -p kotoyose-server --target x86_64-pc-windows-gnu` は通る (2026-12-25、警告 7 件)。起動と動作は未確認。
-  - Wine で確認 (2026-12-26): `HOME` を渡せば起動し、OpenAI 互換の会話・続き・追加メッセージ・フォルダとファイルの表示・SQLite の保存とバックアップが動いた。Windows の実機と、Claude・Codex の CLI は未確認。
-  - 直すもの: Windows には `HOME` が無いので、そのままでは起動しない (`USERPROFILE` を使う)。裏のコマンド (`start_command`) は Unix だけ。Host の更新と再起動は Linux だけ。
-  - 要るもの: インストーラーで Host を選べるようにする、常駐と自動起動、実機の確認、Unix 専用の機能の扱い (`place: isolated` は `bwrap` を使うので Linux だけ)。1 の SQLite が先にあると、PostgreSQL を入れずに済む。
+  - 決定 (2026-12-27 オーナー): インストーラーは 1 つにし、setup の中で Host として使うか Child として使うかを選ぶ。Host はサインインで自動起動し、タスクバーに常駐する。管理者権限は使わず、最初の公開範囲は `127.0.0.1` だけにする。
+  - [x] 段階 1: Host の本体を Windows で動かす。`USERPROFILE` と `%LOCALAPPDATA%`、裏のコマンド (PowerShell と Job Object)、CLI の検出とログイン (ConPTY)。sandbox が無いので、上限が `Full` 未満の裏のコマンドは毎回承認し、`isolated` は選べない。`scripts/test-host-wine.sh` で確認 (偽の CLI)。
+    - 未確認: Windows の実機、本物の Claude・Codex の CLI、ログイン。
+  - [ ] 段階 2: インストーラー、常駐と自動起動、`Get started`。今の Child の更新が使う `KotoyoseChild-Setup-<版>.exe` という名前を壊さない。
+  - [ ] 段階 3: Settings › Updates からの更新と再起動。
 - [x] 利用ガイドの入り口を、初めての人が順に進める形に書き直す (README は v2.7.0 で書き直した)。
 
 公表は v2.7.0 で行う (2026-12-25 オーナー決定)。初めての人が SQLite やインストーラーの前に触ることになるので、README のクイックスタートに、試すための構成であることと PostgreSQL が要ることを書いてある。

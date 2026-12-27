@@ -1445,7 +1445,7 @@ Console では、次の 2 か所に結果が出ます。
 | `command_status` | `command_id` の状態を返します。`status` は `running` / `exited` / `killed` / `timeout` / `lost`。あわせて `exit_code`、出力の末尾 (`output_tail`、`tail_bytes` で指定、既定 8 KiB・上限 32 KiB)、出力の合計、先頭を捨てたかどうか (`truncated`) を返します。`command_id` を省くと、その会話のコマンドの一覧です。`wait_seconds` (最大 45) で終わるまで待てます |
 | `cancel_command` | 動いているコマンドを止めます。`command_status` と `cancel_command` は、その会話で始めたコマンドだけを扱います |
 
-- 命令は `sh -c` で動きます (Windows の Child は PowerShell)。stdin は無く、端末もありません。標準出力と標準エラー出力は 1 本にまとめます。環境変数は最小限に絞り、Kotoyose の秘密の値は渡しません。出力に出た秘密の値は伏せます。
+- 命令は `sh -c` で動きます (Windows の Host と Child は PowerShell)。stdin は無く、端末もありません。標準出力と標準エラー出力は 1 本にまとめます。環境変数は最小限に絞り、Kotoyose の秘密の値は渡しません。出力に出た秘密の値は伏せます。
 - `start_command` は、承認の preset が実行を認めていて、確認を取れる driver の会話にだけ出ます。`Read only` と `Auto edit, no commands` では出ません。Child の会話は、その Child が今つながっていて、この機能に対応し、許しているときだけ出ます。`command_status` と `cancel_command` は、前に始めたコマンドを確かめて止められるよう、これらの会話にも出ます。**codex の会話には 3 つとも出しません。**
 - 会話に結び付けた道具で、API キーで直接つないだ呼び出し (`/v1/mcp`) には出しません。
 
@@ -1500,6 +1500,12 @@ Console では、次の 2 か所に結果が出ます。
 **出力の置き場所**
 
 出力は `~/.local/share/kotoyose/commands` に置きます。`KOTOYOSE_COMMANDS_DIR` で変えられます。このフォルダは権限 `0700`、自分の uid のもので、symlink は使えません。条件を満たさないと、コマンドは始まりません。Host ごとにロックを取り、別の Host と取り違えないようにします。
+
+**Windows の Host で動かす**
+
+- Windows には **sandbox がありません**。承認の上限が Full 未満の会話では、Child と同じく**毎回承認**します。承認カードに `no sandbox` と出ます。Bash の「この会話では許可」は通りません。
+- `isolated` の場所と接続は使えません。Console の選択肢にも出ません。`Data policy` が `no_training` でない接続は、CLI を隔離して動かす決まりなので、Windows の Host では動きません (OpenAI 互換の接続は動きます)。
+- 出力は `%LOCALAPPDATA%\kotoyose\commands` に置きます。Host が終わると、動いているコマンドも、そこから起動したものも止まります。
 
 **Child で動かす**
 

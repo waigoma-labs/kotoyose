@@ -1,5 +1,16 @@
 # Kotoyose の変更履歴
 
+## 2.8.0 (未リリース)
+
+### 追加
+
+- Host が Windows でも動くようにしました (インストーラーはまだありません)。データは `%LOCALAPPDATA%\kotoyose` に置きます。Windows には sandbox が無いので、`isolated` は選べません。
+
+### 修正
+
+- 1 回ずつしか許可できない承認のカードに、押しても断られる `Allow for this session` を出さないようにしました。
+- Windows で、npm で入れた Claude や Codex に長い指示を渡すと、会話が始まらないことがあるのを直しました (Child も同じです)。
+
 ## 2.7.4 (2026-12-27)
 
 会話の途中で設定を変えても話が続くようにし、Child のフォルダと Places が自動で揃うようにしました。
