@@ -40,8 +40,8 @@ pub use steer::{
     SteerReceiver, SteerRequest, SteerTicket, Steerable,
 };
 pub use types::{
-    AgentDriver, FileDirs, OneShotControl, RuntimeDispatcher, SessionReport, SessionStateCache,
-    TurnReference, TurnRequest, TurnStream,
+    AgentDriver, FORGOTTEN_HISTORY, FileDirs, OneShotControl, RuntimeDispatcher, SessionReport,
+    SessionStateCache, TurnReference, TurnRequest, TurnStream,
 };
 
 pub mod handoff_file;

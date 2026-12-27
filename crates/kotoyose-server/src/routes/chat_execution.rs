@@ -751,7 +751,7 @@ impl Candidates {
                 Err(error) => return Err(error.into()),
             };
             let mut prepared = prepared;
-            let (attempt, reference, session_restarted, cwd, effort, resumed) = loop {
+            let (attempt, reference, session_restarted, cwd, effort, resumed, forgets) = loop {
                 let reference = prepared.request.turn_reference.clone();
                 let cwd = prepared.request.cwd.clone();
                 let effort = prepared.request.reasoning_effort.clone();
@@ -776,6 +776,7 @@ impl Candidates {
                     .keeps_session
                     .then(|| prepared.request.resume_session_id.clone())
                     .flatten();
+                let forgets = prepared.forgets_history;
                 let (_, policy) = ran_on(&execution.config, &candidate.name);
                 self.strictest_sent = Some(match self.strictest_sent {
                     Some(sent) if kotoyose_domain::policy_allows(policy, sent) => sent,
@@ -785,7 +786,15 @@ impl Candidates {
                     .try_start(execution, prepared, self.selection, self.cancel.clone())
                     .await?;
                 if !matches!(attempt, Attempt::Carry) {
-                    break (attempt, reference, session_restarted, cwd, effort, resumed);
+                    break (
+                        attempt,
+                        reference,
+                        session_restarted,
+                        cwd,
+                        effort,
+                        resumed,
+                        forgets,
+                    );
                 }
                 prepared = candidate
                     .prepare(execution, &session, Strategy::Carry)
@@ -839,9 +848,13 @@ impl Candidates {
                     // 実行する候補が決まった時点で 1 回だけ知らせる。以降の購読と付け直しでも同じ位置で再生される。
                     let stream: TurnStream = if execution.policy.is_none() {
                         Box::pin(
-                            futures_util::stream::once(std::future::ready(
-                                execution.run_target(&candidate.name),
-                            ))
+                            futures_util::stream::iter(
+                                std::iter::once(execution.run_target(&candidate.name)).chain(
+                                    forgets.then(|| TurnEvent::Warning {
+                                        message: kotoyose_runtime::FORGOTTEN_HISTORY.into(),
+                                    }),
+                                ),
+                            )
                             .chain(stream),
                         )
                     } else {

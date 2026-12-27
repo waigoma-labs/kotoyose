@@ -26,6 +26,8 @@ use std::sync::Arc;
 pub(super) struct PreparedCandidate {
     /// この実行の CLI セッションを、後の turn が開き直せる。
     pub keeps_session: bool,
+    /// 前の turn があるのに、その内容を知らないセッションで始める。
+    pub forgets_history: bool,
     pub request: TurnRequest,
     pub rewind_history: RewindHistory,
     pub approval_timeout_seconds: u64,
@@ -688,6 +690,8 @@ pub(super) async fn prepare_candidate(
         } else if resume.is_some() || side.is_some() {
             // サイドチャットの再開先は、接続を確かめて決めたものだけ。
             resume
+        } else if let Some(session) = super::rewind::renamed_session(execution, name, existing) {
+            Some(session.to_owned())
         } else {
             state
                 .sessions
@@ -740,6 +744,14 @@ pub(super) async fn prepare_candidate(
             || on_child
             || req.claude_config_dir.is_some()
             || kotoyose_runtime::isolation::auth_directory(&connection.auth).is_some());
+    let forgets_history = execution.owner == crate::ADMIN_OWNER
+        && execution.policy.is_none()
+        && side.is_none()
+        && connection.driver != Driver::Openai
+        && req.resume_session_id.is_none()
+        && req.fork_from.is_none()
+        && handoff.is_none()
+        && existing.iter().any(|row| row.status == "completed");
     if resumption.is_some() {
         if !keeps_session || req.resume_session_id.is_none() {
             return Err(AppError::new(
@@ -772,6 +784,7 @@ pub(super) async fn prepare_candidate(
         child_mcp_refs: child_mcps.map(|plan| plan.refs),
         host_mcps,
         keeps_session,
+        forgets_history,
     })
 }
 

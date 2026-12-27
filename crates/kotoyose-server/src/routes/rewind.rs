@@ -2,7 +2,7 @@ use super::chat_context::ExecutionContext;
 use super::{handoff, import_fork, sessions_continue::source_rows};
 use crate::error::AppError;
 use axum::http::StatusCode;
-use kotoyose_domain::{Driver, Placement};
+use kotoyose_domain::{Alias, ConfigV2, Driver, Placement};
 use kotoyose_protocol::rewind::ForkFrom;
 use kotoyose_storage::{ForkKind, ForkMode, HandoffRecord, InteractionRecord};
 
@@ -205,6 +205,37 @@ fn continued_session(row: &InteractionRecord) -> Option<&str> {
     }
 }
 
+/// 行の turn が、この alias と同じ相手 (driver・接続・モデル・場所) で動いたか。CLI のセッションはここまで同じなら続けられる。
+/// alias の名前では比べない。Chat の一時 alias の名前は effort と toolset でも変わる。
+fn ran_on_same_target(row: &InteractionRecord, config: &ConfigV2, alias: &Alias) -> bool {
+    let target = &row.metadata["rewind_target"];
+    let driver = config.connections[&alias.connection].driver;
+    target["driver"] == serde_json::json!(driver)
+        && target["model"] == alias.model
+        && target["place"] == serde_json::json!(alias.place)
+        // 接続を書いていない古い行は、続けられるか分からないので違うとみなす。
+        && target["connection"] == alias.connection
+}
+
+/// Console の会話で、直前の turn が別の名前の同じ相手 (effort や toolset だけを変えたなど) で動いていたとき、その続き。
+/// 間に別の相手の turn があれば、そこで話した内容を知らないセッションになるので使わない。
+pub(super) fn renamed_session<'a>(
+    execution: &ExecutionContext,
+    name: &str,
+    existing: &'a [InteractionRecord],
+) -> Option<&'a str> {
+    if execution.owner != crate::ADMIN_OWNER || execution.policy.is_some() {
+        return None;
+    }
+    let (row, session) = existing
+        .iter()
+        .rev()
+        .find_map(|row| Some((row, continued_session(row)?)))?;
+    (row.model != name
+        && ran_on_same_target(row, &execution.config, &execution.config.aliases[name]))
+    .then_some(session)
+}
+
 #[derive(Default)]
 pub(super) struct Prepared {
     pub block: Option<String>,
@@ -263,10 +294,13 @@ pub(super) async fn prepare(
                     .iter()
                     .rev()
                     .filter(|row| {
-                        row.model == name
-                            && row.metadata["rewind_target"]["cwd"].as_str() == cwd
-                            && row.metadata["rewind_target"]["driver"] == serde_json::json!(driver)
-                            && row.metadata["rewind_target"]["model"] == alias.model
+                        row.metadata["rewind_target"]["cwd"].as_str() == cwd
+                            && if row.model == name {
+                                row.metadata["rewind_target"]["driver"] == serde_json::json!(driver)
+                                    && row.metadata["rewind_target"]["model"] == alias.model
+                            } else {
+                                ran_on_same_target(row, &execution.config, alias)
+                            }
                     })
                     .find_map(continued_session)
             {
