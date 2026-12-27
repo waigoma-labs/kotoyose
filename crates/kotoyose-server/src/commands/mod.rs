@@ -1,5 +1,5 @@
 //! バックグラウンドのコマンド。予約 MCP `kotoyose` の `start_command` / `command_status` /
-//! `cancel_command` の裏側で、turn から切り離して `sh -c` を動かす。
+//! `cancel_command` の裏側で、turn から切り離して `sh -c` (Windows は PowerShell) を動かす。
 //!
 //! - 承認は呼び出し側の driver が `execute` として毎回尋ねる (`drivers::permission`)。ここでは、
 //!   承認の方針が `execute` を断るとき、承認を取れない driver のとき、作業場所の外の cwd のときに断る。
@@ -14,48 +14,12 @@
 //!   終わりは `Entry::finish` の 1 か所から、親の会話へ通知 (`notify`) して起こす (`try_wake`)。再起動すると
 //!   実行中だった行は `lost` になり (`recover`)、残ったプロセスは起動時刻と印を確かめてから止める。
 //!   再起動後も、終わった行は表から引ける (`command_status`)。
+pub(crate) mod console;
 mod ledger;
 mod output;
 mod remote;
-#[cfg(unix)]
 mod run;
 mod store;
-#[cfg(not(unix))]
-mod run {
-    //! Unix 以外の Host はコマンドを動かさない (Child の実行器は別に持つ)。
-    use super::{Entry, RunPlace, Stop};
-    use crate::work_gauge::WorkGuard;
-    use std::{path::Path, sync::Arc};
-    use tokio::sync::watch;
-
-    pub(super) struct Spawned;
-
-    impl Spawned {
-        pub(super) fn pid(&self) -> Option<u32> {
-            None
-        }
-    }
-
-    pub(super) fn spawn(
-        _: &str,
-        _: &str,
-        _: &Path,
-        _: &Path,
-        _: RunPlace,
-    ) -> Result<Spawned, String> {
-        Err("background commands need a Unix host".into())
-    }
-
-    pub(super) async fn supervise(
-        _: Arc<Entry>,
-        _: WorkGuard,
-        _: watch::Receiver<bool>,
-        _: Spawned,
-        _: watch::Receiver<Option<Stop>>,
-    ) {
-    }
-}
-pub(crate) mod console;
 pub(crate) mod tool;
 
 pub(crate) use ledger::command_notice;
@@ -518,10 +482,7 @@ pub fn default_dir() -> PathBuf {
     std::env::var_os("KOTOYOSE_COMMANDS_DIR")
         .filter(|value| !value.is_empty())
         .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            PathBuf::from(std::env::var_os("HOME").unwrap_or_default())
-                .join(".local/share/kotoyose/commands")
-        })
+        .unwrap_or_else(|| kotoyose_runtime::home::state_path("commands"))
 }
 
 /// 1 本の出力の置き場 (この Host の置き場の下の `<id>`、0700)。行が消えるときに一緒に消える。
@@ -531,13 +492,7 @@ struct OutputDir(PathBuf);
 impl OutputDir {
     fn create(root: &Path, id: &str) -> std::io::Result<Self> {
         let path = root.join(id);
-        let mut builder = std::fs::DirBuilder::new();
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::DirBuilderExt;
-            builder.mode(0o700);
-        }
-        builder.create(&path)?;
+        store::private_dir().create(&path)?;
         Ok(Self(path))
     }
 }

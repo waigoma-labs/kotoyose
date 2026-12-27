@@ -1,6 +1,7 @@
 //! 手で用意したファイルが無くても使い始められるようにする、起動時の既定。
 use anyhow::Context;
 use base64::{Engine, prelude::BASE64_STANDARD};
+use kotoyose_runtime::home;
 use kotoyose_storage::{SecretStore, StorageKind, StoragePool};
 use std::{
     ffi::OsString,
@@ -9,12 +10,26 @@ use std::{
 };
 
 /// 設定ファイルの場所。`explicit` (`KOTOYOSE_CONFIG`)、作業フォルダの `config.yml`、
-/// `~/.config/kotoyose/config.yml` の順に選ぶ。最後の場所にファイルが無いときは、画面で最初に保存したときに作る。
+/// `~/.config/kotoyose/config.yml` (Windows では状態と同じフォルダの `config.yml`) の順に選ぶ。最後の場所にファイルが無いときは、画面で最初に保存したときに作る。
 pub fn config_path(
     explicit: Option<OsString>,
     working: &Path,
     config_home: Option<OsString>,
-    home: Option<OsString>,
+) -> PathBuf {
+    let default = if cfg!(windows) {
+        home::state_dir()
+    } else {
+        home::user_home().map(|home| home.join(".config/kotoyose"))
+    };
+    config_path_in(explicit, working, config_home, default)
+}
+
+/// `default` は、XDG の指定が無いときに `config.yml` を置くフォルダ。
+fn config_path_in(
+    explicit: Option<OsString>,
+    working: &Path,
+    config_home: Option<OsString>,
+    default: Option<PathBuf>,
 ) -> PathBuf {
     if let Some(path) = explicit.filter(|value| !value.is_empty()) {
         return PathBuf::from(path);
@@ -27,8 +42,9 @@ pub fn config_path(
         .map(PathBuf::from)
         // XDG の決まりで、相対パスは無かったものとして扱う。
         .filter(|path| path.is_absolute())
-        .or_else(|| home.map(|home| PathBuf::from(home).join(".config")))
-        .map_or(local, |config| config.join("kotoyose/config.yml"))
+        .map(|config| config.join("kotoyose"))
+        .or(default)
+        .map_or(local, |folder| folder.join("config.yml"))
 }
 
 /// 鍵がまだ無い Host で、鍵を作って秘密の保存を使えるようにする。
@@ -80,7 +96,14 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let working = dir.path();
         let some = |value: &str| Some(OsString::from(value));
-        let find = |explicit, xdg| config_path(explicit, working, xdg, some("/srv/user"));
+        let find = |explicit, xdg| {
+            config_path_in(
+                explicit,
+                working,
+                xdg,
+                Some("/srv/user/.config/kotoyose".into()),
+            )
+        };
 
         let default = PathBuf::from("/srv/user/.config/kotoyose/config.yml");
         assert_eq!(find(None, None), default);

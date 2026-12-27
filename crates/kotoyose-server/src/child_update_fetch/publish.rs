@@ -5,6 +5,7 @@
 use super::FetchError;
 use std::path::{Path, PathBuf};
 
+#[cfg(unix)]
 const SNAPSHOT_PREFIX: &str = ".release-";
 
 /// 空の snapshot ディレクトリを作る (0700)。

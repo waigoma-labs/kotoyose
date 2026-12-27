@@ -1,5 +1,5 @@
 use super::{artifact_root, cli_binary, declarations, probe_env};
-use crate::state::{self, InstallSource, ProviderInstallConfig, Settings};
+use crate::state::{InstallSource, ProviderInstallConfig, Settings};
 use anyhow::{Context, Result, bail, ensure};
 use kotoyose_protocol::{InstallerShell, OfficialInstaller, ProviderDeclaration};
 use std::{
@@ -66,7 +66,7 @@ impl ResolvedCommand {
     pub(super) fn from_path(path: &Path, active_source: InstallSource) -> Self {
         let display_path = path_string(path);
         #[cfg(windows)]
-        let argv = super::windows::windows_cli_command(path);
+        let argv = cli_binary::windows_command(path);
         #[cfg(not(windows))]
         let argv = vec![display_path.clone()];
         Self {
@@ -121,7 +121,7 @@ fn official_binary(
 ) -> Option<PathBuf> {
     declared_binary(official, &env).or_else(|| {
         let name = &official.binary_name;
-        if let Some(path) = state::path_executable(name) {
+        if let Some(path) = cli_binary::path_executable(name) {
             return Some(path);
         }
         #[cfg(windows)]
@@ -131,11 +131,11 @@ fn official_binary(
                 .or_else(|| name.strip_suffix(".cmd"))
                 .unwrap_or(name);
             if stem != name
-                && let Some(path) = state::path_executable(stem)
+                && let Some(path) = cli_binary::path_executable(stem)
             {
                 return Some(path);
             }
-            super::windows::cli_candidates(stem, env)
+            cli_binary::windows_candidates(stem, env)
                 .into_iter()
                 .find(|path| path.is_absolute() && path.is_file())
         }
@@ -200,7 +200,7 @@ pub(crate) fn resolve_native_cli(home: &Path, provider_id: &str, fallback_binary
             .and_then(|official| declared_binary(official, |key| std::env::var_os(key))),
         InstallSource::Pinned => None,
     };
-    binary.unwrap_or_else(|| cli_binary(fallback_binary))
+    binary.unwrap_or_else(|| cli_binary::find(fallback_binary))
 }
 
 pub(super) fn version_args(official: Option<&OfficialInstaller>) -> Vec<String> {

@@ -215,6 +215,9 @@ impl StdioRpc {
             std::env::temp_dir().join(format!("kotoyose-mcp-check-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir(&workdir)
             .map_err(|_| "cannot create a working directory".to_owned())?;
+        // Windows の `npx` などは `.cmd` なので、名前だけでは起動できない。
+        #[cfg(windows)]
+        let command = kotoyose_runtime::cli_binary::find(command);
         let mut cmd = tokio::process::Command::new(command);
         cmd.env_clear();
         for name in ["PATH", "HOME", "LANG", "LC_ALL", "TMPDIR", "TEMP", "TMP"] {
@@ -223,7 +226,14 @@ impl StdioRpc {
             }
         }
         #[cfg(windows)]
-        for name in ["SystemRoot", "ComSpec", "PATHEXT"] {
+        for name in [
+            "SystemRoot",
+            "ComSpec",
+            "PATHEXT",
+            "USERPROFILE",
+            "APPDATA",
+            "LOCALAPPDATA",
+        ] {
             if let Some(value) = std::env::var_os(name) {
                 cmd.env(name, value);
             }

@@ -1,14 +1,11 @@
-use kotoyose_runtime::login::{InteractiveLogin, LoginSpec};
+//! ログインの CLI を動かす形。Windows の Antigravity だけは、端末につながっていないと認証 URL を出さない。
+use super::{InteractiveLogin, LoginSpec};
 use std::{io, process::ExitStatus};
 
 #[cfg(windows)]
-#[path = "conpty.rs"]
-mod conpty;
-#[cfg(any(windows, test))]
-#[path = "terminal_args.rs"]
-mod terminal_args;
+use super::conpty;
 
-pub(super) enum Process {
+pub enum LoginProcess {
     Standard(Box<InteractiveLogin>),
     #[cfg(windows)]
     Terminal(conpty::Terminal),
@@ -19,8 +16,8 @@ fn needs_windows_terminal(provider: &str) -> bool {
     provider == "antigravity"
 }
 
-impl Process {
-    pub(super) fn spawn(
+impl LoginProcess {
+    pub fn spawn(
         command: &[String],
         spec: &LoginSpec,
         env: &[(String, String)],
@@ -34,7 +31,7 @@ impl Process {
             .map(Self::Standard)
     }
 
-    pub(super) async fn next_output(&mut self) -> Option<String> {
+    pub async fn next_output(&mut self) -> Option<String> {
         match self {
             Self::Standard(process) => process.next_output().await,
             #[cfg(windows)]
@@ -42,7 +39,7 @@ impl Process {
         }
     }
 
-    pub(super) async fn submit_code(&mut self, code: &str) -> io::Result<()> {
+    pub async fn submit_code(&mut self, code: &str) -> io::Result<()> {
         match self {
             Self::Standard(process) => process.submit_code(code).await,
             #[cfg(windows)]
@@ -50,7 +47,7 @@ impl Process {
         }
     }
 
-    pub(super) async fn wait(&mut self) -> io::Result<ExitStatus> {
+    pub async fn wait(&mut self) -> io::Result<ExitStatus> {
         match self {
             Self::Standard(process) => process.wait().await,
             #[cfg(windows)]
@@ -58,7 +55,7 @@ impl Process {
         }
     }
 
-    pub(super) async fn cancel(&mut self) -> io::Result<()> {
+    pub async fn cancel(&mut self) -> io::Result<()> {
         match self {
             Self::Standard(process) => process.cancel().await,
             #[cfg(windows)]

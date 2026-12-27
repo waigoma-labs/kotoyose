@@ -379,7 +379,7 @@ impl AppState {
             bound: std::sync::OnceLock::new(),
             bridge_grants: Arc::default(),
             host_imports: Default::default(),
-            import_home: std::env::var_os("HOME").map(PathBuf::from),
+            import_home: kotoyose_runtime::home::user_home(),
             config: Arc::new(RwLock::new(config)),
             config_path,
             storage: None,
@@ -491,19 +491,13 @@ fn skill_cache_dir() -> PathBuf {
     std::env::var_os("KOTOYOSE_SKILL_CACHE_DIR")
         .filter(|v| !v.is_empty())
         .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            PathBuf::from(std::env::var_os("HOME").unwrap_or_default())
-                .join(".local/share/kotoyose/skill-cache")
-        })
+        .unwrap_or_else(|| kotoyose_runtime::home::state_path("skill-cache"))
 }
 
 fn host_declarations_dir() -> PathBuf {
     std::env::var_os("KOTOYOSE_PROVIDER_DECLARATIONS_DIR")
         .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            PathBuf::from(std::env::var_os("HOME").unwrap_or_default())
-                .join(".local/share/kotoyose/provider-declarations")
-        })
+        .unwrap_or_else(|| kotoyose_runtime::home::state_path("provider-declarations"))
 }
 
 pub(crate) fn load_declarations_from(path: &std::path::Path) -> Vec<ProviderDeclaration> {

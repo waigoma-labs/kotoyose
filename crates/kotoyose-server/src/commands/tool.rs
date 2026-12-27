@@ -37,7 +37,7 @@ pub(crate) fn can_start(state: &AppState, grant: &Grant) -> bool {
         return false;
     };
     // 作業フォルダが無い会話では `start` が必ず断る。
-    if run_place(access).is_err() || access.cwd.is_none() {
+    if host_place(access).is_err() || access.cwd.is_none() {
         return false;
     }
     match &access.place {
@@ -57,7 +57,7 @@ pub(crate) async fn can_replace_background(state: &AppState, grant: &Grant) -> b
     if !can_start(state, grant) {
         return false;
     }
-    match access(grant).and_then(run_place) {
+    match access(grant).and_then(host_place) {
         Ok(place) => sandbox_ready(&place).await,
         Err(_) => false,
     }
@@ -98,22 +98,42 @@ fn access(grant: &Grant) -> Result<&CommandAccess, ToolError> {
 /// 毎回の承認 (利用者の確認) があるときだけ動かす。承認なしの許可 (`Allow`) では、上限を超えうるので断る。
 /// その承認は毎回利用者に出し (Bash のセッション許可では通さない)、セッション許可は選べない (`child_relay::plan_command`)。
 /// 上限が `Full` の Child は、ほかの場所と同じ規則 (セッション許可を使える)。
-fn run_place(access: &CommandAccess) -> Result<RunPlace, ToolError> {
+///
+/// sandbox の無い Host (Windows。`sandbox` が偽) も Child と同じ規則にする (毎回の確認は runtime の
+/// `unsandboxed_command_permission`)。`isolated` の場所は隔離できないので断る。
+fn run_place(access: &CommandAccess, sandbox: bool) -> Result<RunPlace, ToolError> {
     let ceiling = access.approval.ceiling();
-    match &access.place {
-        Place::Child(_) if ceiling < Surface::Full && !access.approval.execute_asks() => {
-            Err(ToolError(
-                "A Child cannot sandbox commands, so when this conversation's access is below full they run only after the user approves each individual command (a session-wide approval is not accepted). This conversation's approval policy does not ask for each command (it allows commands without asking, or leaves the decision to the provider's own review mode), so the command was not started"
-                    .into(),
-            ))
+    let unsandboxed = |machine: &str| {
+        if ceiling == Surface::Full || access.approval.execute_asks() {
+            return Ok(());
         }
-        Place::Child(name) => Ok(RunPlace::Child(ChildTarget {
-            name: name.clone(),
-            cwd: None,
-        })),
+        Err(ToolError(format!(
+            "{machine} cannot sandbox commands, so when this conversation's access is below full they run only after the user approves each individual command (a session-wide approval is not accepted). This conversation's approval policy does not ask for each command (it allows commands without asking, or leaves the decision to the provider's own review mode), so the command was not started"
+        )))
+    };
+    match &access.place {
+        Place::Child(name) => {
+            unsandboxed("A Child")?;
+            Ok(RunPlace::Child(ChildTarget {
+                name: name.clone(),
+                cwd: None,
+            }))
+        }
         Place::Local if ceiling == Surface::Full => Ok(RunPlace::Local),
+        Place::Local if !sandbox => {
+            unsandboxed("This Host")?;
+            Ok(RunPlace::Local)
+        }
+        Place::Isolated if !sandbox => Err(ToolError(
+            "This conversation is isolated, but this Host has no sandbox to run commands in".into(),
+        )),
         Place::Local | Place::Isolated => Ok(RunPlace::Isolated(ceiling.min(Surface::Write))),
     }
+}
+
+/// この Host での `run_place`。
+fn host_place(access: &CommandAccess) -> Result<RunPlace, ToolError> {
+    run_place(access, kotoyose_runtime::isolation::SUPPORTED)
 }
 
 pub(crate) async fn start(
@@ -126,7 +146,7 @@ pub(crate) async fn start(
 ) -> Result<Value, ToolError> {
     let grant = grant(caller)?;
     let access = access(grant)?;
-    let mut place = run_place(access)?;
+    let mut place = host_place(access)?;
     if let RunPlace::Child(target) = &mut place {
         // Child の上のパスは Host では確かめられない。ここでは明らかな逸脱だけを断り、実パスの検査は Child が行う。
         target.cwd = cwd.clone().filter(|path| !path.trim().is_empty());
@@ -150,6 +170,7 @@ pub(crate) async fn start(
         // bind するのは turn の作業フォルダの実パスだけ。サブフォルダは sandbox の中で chdir する。
         let root = Path::new(root)
             .canonicalize()
+            .map(kotoyose_runtime::paths::simplified)
             .map_err(|_| ToolError("The working folder is not available".into()))?;
         let resolved = resolve_cwd(&root, cwd.as_deref()).ok_or_else(|| {
             ToolError(
@@ -372,4 +393,42 @@ fn unknown(id: &str) -> ToolError {
     ToolError(format!(
         "Unknown command_id {id}: it is not from this conversation, or it was removed after it ended (finished commands are kept for 24 hours, less when many are kept)"
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use kotoyose_domain::approval::{ApprovalPolicy, PresetId, TurnApproval};
+
+    fn placed(place: Place, preset: PresetId, sandbox: bool) -> Option<RunPlace> {
+        let access = CommandAccess {
+            cwd: None,
+            place,
+            approval: TurnApproval::Policy(ApprovalPolicy::preset(preset)),
+            gated: true,
+            secrets: Vec::new(),
+            approvals: None,
+            folder: None,
+        };
+        run_place(&access, sandbox).ok()
+    }
+
+    #[test]
+    fn a_host_without_a_sandbox_runs_only_what_the_user_approves_each_time() {
+        use PresetId::{EditAuto, EditAutoAsk, Full};
+        // sandbox があれば、上限が Full 未満のコマンドは中で動く。
+        let write = Some(RunPlace::Isolated(Surface::Write));
+        assert_eq!(placed(Place::Local, EditAutoAsk, true), write);
+        assert_eq!(placed(Place::Isolated, Full, true), write);
+        // 無ければ、毎回の確認がある方針と、上限が Full のときだけ。
+        assert_eq!(
+            placed(Place::Local, EditAutoAsk, false),
+            Some(RunPlace::Local)
+        );
+        assert_eq!(placed(Place::Local, Full, false), Some(RunPlace::Local));
+        assert_eq!(placed(Place::Local, EditAuto, false), None);
+        // `isolated` の場所は、隔離なしでは決して動かさない。
+        assert_eq!(placed(Place::Isolated, EditAutoAsk, false), None);
+        assert_eq!(placed(Place::Isolated, Full, false), None);
+    }
 }

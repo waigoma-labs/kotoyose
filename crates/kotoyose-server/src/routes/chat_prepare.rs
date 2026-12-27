@@ -1077,10 +1077,10 @@ pub(crate) fn policy_for_place(policy: &ClientPolicy, place: &Placement) -> Clie
 pub(crate) fn expand_home(path: &mut String) {
     if let Some(rest) = path.strip_prefix('~')
         && (rest.is_empty() || rest.starts_with('/'))
-        && let Ok(home) = std::env::var("HOME")
-        && !home.is_empty()
+        && let Some(home) = kotoyose_runtime::home::user_home()
+        && let Some(home) = home.to_str()
     {
-        *path = format!("{}{rest}", home.trim_end_matches('/'));
+        *path = format!("{}{rest}", home.trim_end_matches(std::path::is_separator));
     }
 }
 

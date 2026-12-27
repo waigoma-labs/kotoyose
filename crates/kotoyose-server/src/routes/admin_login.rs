@@ -7,8 +7,9 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use kotoyose_domain::{AuthConfig, Connection, Placement};
+use kotoyose_runtime::cli_binary;
 use kotoyose_runtime::login::{
-    InteractiveLogin, LoginFlowKind, LoginSpec, extract_allowed_url, extract_claude_setup_token,
+    LoginFlowKind, LoginProcess, LoginSpec, extract_allowed_url, extract_claude_setup_token,
     extract_user_code, login_spec, sanitize_login_error, validate_login_code,
 };
 use serde::{Deserialize, Serialize};
@@ -358,13 +359,14 @@ async fn run_host(
     host: HostLogin,
     mut input: mpsc::Receiver<Input>,
 ) -> Result<(), String> {
-    let mut runner = InteractiveLogin::spawn(&host.bin, spec, &host.env).map_err(|e| {
-        format!(
-            "cannot start {}: {}",
-            host.bin.file_name().unwrap_or_default().to_string_lossy(),
-            e.kind()
-        )
-    })?;
+    let mut runner = LoginProcess::spawn(&cli_binary::command(&host.bin), spec, &host.env)
+        .map_err(|e| {
+            format!(
+                "cannot start {}: {}",
+                host.bin.file_name().unwrap_or_default().to_string_lossy(),
+                e.kind()
+            )
+        })?;
     let mut text = String::new();
     let mut eof = false;
     let mut last_output = Instant::now();
@@ -503,7 +505,7 @@ async fn verify(
         status_command: &[],
         timeout_secs: 20,
     };
-    let Ok(mut runner) = InteractiveLogin::spawn(bin, &status_spec, env) else {
+    let Ok(mut runner) = LoginProcess::spawn(&cli_binary::command(bin), &status_spec, env) else {
         return Err("verification failed: status command did not report authenticated".into());
     };
     tokio::time::timeout(Duration::from_secs(20), async {

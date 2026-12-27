@@ -725,47 +725,6 @@ pub async fn available_adapters(
     crate::components::available(home).await
 }
 
-pub fn path_executable(name: &str) -> Option<PathBuf> {
-    env::split_paths(&env::var_os("PATH")?)
-        .filter(|path| !path.as_os_str().is_empty())
-        .filter(|path| {
-            !cfg!(windows)
-                || !path.components().any(|part| {
-                    part.as_os_str()
-                        .to_str()
-                        .is_some_and(|name| name.eq_ignore_ascii_case("WindowsApps"))
-                })
-        })
-        .flat_map(|path| {
-            let binary = path.join(name);
-            #[cfg(windows)]
-            if binary.extension().is_none() {
-                return vec![
-                    binary.with_extension("exe"),
-                    binary.with_extension("cmd"),
-                    binary.with_extension("bat"),
-                    binary,
-                ];
-            }
-            vec![binary]
-        })
-        .find(|path| executable(path))
-        .and_then(|path| std::path::absolute(path).ok())
-}
-
-fn executable(path: &Path) -> bool {
-    let Ok(metadata) = path.metadata() else {
-        return false;
-    };
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        metadata.is_file() && metadata.permissions().mode() & 0o111 != 0
-    }
-    #[cfg(windows)]
-    metadata.is_file()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

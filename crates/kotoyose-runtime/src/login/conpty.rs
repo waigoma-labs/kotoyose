@@ -1,12 +1,13 @@
 use super::terminal_args::{attribute_words, quote_arg, terminal_code};
-use kotoyose_runtime::login::{LoginSpec, login_environment};
+use super::{LoginSpec, login_environment};
+use crate::windows_process::Job;
 use std::{
     ffi::OsStr,
     fs::File,
     io::{self, Read, Write},
     os::windows::{
         ffi::OsStrExt,
-        io::{AsRawHandle, FromRawHandle, OwnedHandle},
+        io::{AsHandle, AsRawHandle, FromRawHandle, OwnedHandle},
         process::ExitStatusExt,
     },
     path::{Path, PathBuf},
@@ -19,7 +20,6 @@ use windows_sys::Win32::{
     Foundation::{ERROR_INSUFFICIENT_BUFFER, WAIT_OBJECT_0},
     System::{
         Console::{COORD, ClosePseudoConsole, CreatePseudoConsole, HPCON},
-        JobObjects::*,
         Pipes::CreatePipe,
         Threading::*,
     },
@@ -28,11 +28,11 @@ use windows_sys::Win32::{
 /// 認証 URL は 600 字を超えるため、1 行に収まる幅にして折り返しで URL が切れないようにする。
 const COLUMNS: i16 = 2000;
 
-pub(in crate::native_runner::login) struct Terminal {
+pub struct Terminal {
     pub(super) output: mpsc::Receiver<String>,
     input: Option<File>,
     process: Arc<OwnedHandle>,
-    job: Arc<OwnedHandle>,
+    job: Arc<Job>,
     exit: JoinHandle<io::Result<ExitStatus>>,
 }
 
@@ -98,25 +98,6 @@ fn pipe() -> io::Result<(File, File)> {
     Ok(unsafe { (File::from_raw_handle(read), File::from_raw_handle(write)) })
 }
 
-fn kill_on_close_job() -> io::Result<OwnedHandle> {
-    let handle = unsafe { CreateJobObjectW(null(), null()) };
-    if handle.is_null() {
-        return Err(io::Error::last_os_error());
-    }
-    let job = unsafe { OwnedHandle::from_raw_handle(handle) };
-    let mut limits = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
-    limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
-    check(unsafe {
-        SetInformationJobObject(
-            job.as_raw_handle(),
-            JobObjectExtendedLimitInformation,
-            (&raw const limits).cast(),
-            size_of_val(&limits) as u32,
-        )
-    })?;
-    Ok(job)
-}
-
 fn wide(value: &OsStr) -> io::Result<Vec<u16>> {
     let mut value: Vec<_> = value.encode_wide().collect();
     if value.contains(&0) {
@@ -132,7 +113,7 @@ fn executable_and_arguments(prefix: &[String], spec: &LoginSpec) -> io::Result<(
     let binary = if path.is_absolute() || path.components().count() > 1 {
         std::path::absolute(path)?
     } else {
-        crate::state::path_executable(binary).ok_or(io::ErrorKind::NotFound)?
+        crate::cli_binary::path_executable(binary).ok_or(io::ErrorKind::NotFound)?
     };
     let args = args
         .iter()
@@ -187,7 +168,7 @@ impl Terminal {
         }
         environment.push(0);
 
-        let job = Arc::new(kill_on_close_job()?);
+        let job = Arc::new(Job::new()?);
         let (pty_input, input) = pipe()?;
         let (mut reader, pty_output) = pipe()?;
         let mut console = 0;
@@ -239,17 +220,13 @@ impl Terminal {
         let process = Arc::new(unsafe { OwnedHandle::from_raw_handle(info.hProcess) });
         let thread = unsafe { OwnedHandle::from_raw_handle(info.hThread) };
         // 子が起動直後に生成するプロセスも Job に含める。
-        if let Err(error) =
-            check(unsafe { AssignProcessToJobObject(job.as_raw_handle(), info.hProcess) }).and_then(
-                |()| {
-                    if unsafe { ResumeThread(thread.as_raw_handle()) } == u32::MAX {
-                        Err(io::Error::last_os_error())
-                    } else {
-                        Ok(())
-                    }
-                },
-            )
-        {
+        if let Err(error) = job.assign(process.as_handle()).and_then(|()| {
+            if unsafe { ResumeThread(thread.as_raw_handle()) } == u32::MAX {
+                Err(io::Error::last_os_error())
+            } else {
+                Ok(())
+            }
+        }) {
             unsafe { TerminateProcess(info.hProcess, 1) };
             drop(output);
             return Err(error);
@@ -265,7 +242,7 @@ impl Terminal {
             } else {
                 Err(io::Error::last_os_error())
             };
-            unsafe { TerminateJobObject(exit_job.as_raw_handle(), 1) };
+            exit_job.kill();
             drop(console);
             drop(directory);
             status
@@ -299,8 +276,8 @@ impl Terminal {
         self.output.close();
         unsafe {
             TerminateProcess(self.process.as_raw_handle(), 1);
-            TerminateJobObject(self.job.as_raw_handle(), 1);
         }
+        self.job.kill();
     }
 }
 

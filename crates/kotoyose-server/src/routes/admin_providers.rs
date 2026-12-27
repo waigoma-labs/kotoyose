@@ -12,6 +12,7 @@ use kotoyose_domain::{
     AuthConfig, ConfigV2, Connection, Driver, Isolation, Machine, Place, Placement,
 };
 use kotoyose_protocol::LoginState;
+use kotoyose_runtime::cli_binary;
 use serde::{Deserialize, Deserializer, de::Error as _};
 use serde_json::{Value, json};
 use std::{path::PathBuf, sync::Arc, time::Duration};
@@ -84,7 +85,7 @@ pub(crate) fn connection_view(config: &ConfigV2, id: &str, conn: &Connection) ->
 }
 
 fn home() -> PathBuf {
-    PathBuf::from(std::env::var_os("HOME").unwrap_or_default())
+    kotoyose_runtime::home::user_home().unwrap_or_default()
 }
 pub(crate) fn expand(path: &str) -> PathBuf {
     path.strip_prefix("~/")
@@ -100,7 +101,7 @@ fn env_set(name: &str) -> bool {
 }
 
 fn managed_grok() -> Vec<PathBuf> {
-    let root = home().join(".local/share/kotoyose/tools/grok");
+    let root = kotoyose_runtime::home::state_path("tools/grok");
     let mut paths: Vec<_> = std::fs::read_dir(root)
         .into_iter()
         .flatten()
@@ -112,13 +113,20 @@ fn managed_grok() -> Vec<PathBuf> {
     paths
 }
 pub(crate) fn binary(provider: &str) -> PathBuf {
-    match provider {
-        "claude" => "claude".into(),
-        "codex" => "codex".into(),
-        "cursor" => "agent".into(),
-        "antigravity" => "agy".into(),
-        "grok" => managed_grok().pop().unwrap_or_else(|| "grok".into()),
-        other => other.into(),
+    let name = match provider {
+        "cursor" => "agent",
+        "antigravity" => "agy",
+        "grok" => match managed_grok().pop() {
+            Some(path) => return path,
+            None => "grok",
+        },
+        other => other,
+    };
+    // Windows では、名前だけでは npm の `.cmd` などを起動できない。
+    if cfg!(windows) {
+        cli_binary::find(name)
+    } else {
+        name.into()
     }
 }
 async fn command(
@@ -128,8 +136,10 @@ async fn command(
     user_home: Option<&str>,
     timeout: Duration,
 ) -> Option<std::process::Output> {
-    let mut cmd = tokio::process::Command::new(bin);
-    cmd.args(args)
+    let argv = cli_binary::command(bin);
+    let mut cmd = tokio::process::Command::new(&argv[0]);
+    cmd.args(&argv[1..])
+        .args(args)
         .kill_on_drop(true)
         .stdin(std::process::Stdio::null());
     if let Some((name, dir)) = config_env {
@@ -234,25 +244,7 @@ async fn file_subscription(conn: &Connection, bin: &std::path::Path) -> Value {
 }
 /// PATH または指定パスに実行可能なファイルがあるか検査する。実行はしない。
 pub(crate) fn binary_available(bin: &std::path::Path) -> bool {
-    let executable = |path: &std::path::Path| {
-        let Ok(meta) = path.metadata() else {
-            return false;
-        };
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            meta.is_file() && meta.permissions().mode() & 0o111 != 0
-        }
-        #[cfg(not(unix))]
-        {
-            meta.is_file()
-        }
-    };
-    if bin.components().count() > 1 {
-        return executable(bin);
-    }
-    std::env::var_os("PATH")
-        .is_some_and(|paths| std::env::split_paths(&paths).any(|path| executable(&path.join(bin))))
+    cli_binary::available(bin)
 }
 
 async fn subscription(conn: &Connection, bin: &std::path::Path) -> Value {
@@ -296,10 +288,11 @@ async fn subscription(conn: &Connection, bin: &std::path::Path) -> Value {
     if let Some(root) = user.filter(|_| matches!(p, "grok" | "antigravity" | "claude")) {
         env.insert("HOME".into(), root.to_string_lossy().into_owned());
     }
+    let mut argv = cli_binary::command(bin);
     let req = QuotaProbeRequest {
         provider: p.into(),
-        binary: bin.into(),
-        prefix_args: vec![],
+        binary: argv.remove(0).into(),
+        prefix_args: argv,
         env,
         auth_file: if p == "codex" {
             Some(

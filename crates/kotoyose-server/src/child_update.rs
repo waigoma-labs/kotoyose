@@ -20,10 +20,7 @@ pub(crate) fn directory() -> PathBuf {
     std::env::var_os("KOTOYOSE_CHILD_UPDATES_DIR")
         .filter(|v| !v.is_empty())
         .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            PathBuf::from(std::env::var_os("HOME").unwrap_or_default())
-                .join(".local/share/kotoyose/child-updates")
-        })
+        .unwrap_or_else(|| kotoyose_runtime::home::state_path("child-updates"))
 }
 
 pub(crate) const PLATFORMS: [&str; 3] = ["windows-x64", "linux-x64", "linux-arm64"];

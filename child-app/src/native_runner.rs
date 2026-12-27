@@ -41,7 +41,9 @@ use futures_util::StreamExt;
 use kotoyose_domain::TurnEvent;
 use kotoyose_protocol::{LoginState, ProviderDeclaration, StatusOperation, parse_declaration};
 use kotoyose_runtime::login::{builtin_status, supports_login_status};
-use kotoyose_runtime::{ApprovalRegistry, RuntimeDispatcher, TurnApprovals, installer, isolation};
+use kotoyose_runtime::{
+    ApprovalRegistry, RuntimeDispatcher, TurnApprovals, cli_binary, installer, isolation,
+};
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, HashMap},
@@ -664,21 +666,6 @@ fn artifact_root(home: &Path) -> PathBuf {
     home.join("tools/provider-data-v2")
 }
 
-/// PATH と Windows の既定保存先を探す。未検出時は元のコマンド名を返す。
-pub(crate) fn cli_binary(name: &str) -> PathBuf {
-    if let Some(path) = state::path_executable(name) {
-        return path;
-    }
-    #[cfg(windows)]
-    if let Some(path) = windows::cli_candidates(name, |key| std::env::var_os(key))
-        .into_iter()
-        .find(|path| path.is_file())
-    {
-        return path;
-    }
-    name.into()
-}
-
 fn provider_command(
     home: &Path,
     fingerprint: &str,
@@ -731,7 +718,9 @@ fn provider_binary(
         "cursor" => "agent",
         p => p,
     };
-    Ok(vec![cli_binary(binary).to_string_lossy().into_owned()])
+    Ok(vec![
+        cli_binary::find(binary).to_string_lossy().into_owned(),
+    ])
 }
 
 fn provider_declaration_id<'a>(home: &Path, payload: &'a Value, provider: &'a str) -> &'a str {

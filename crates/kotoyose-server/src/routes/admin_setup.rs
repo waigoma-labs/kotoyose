@@ -38,6 +38,6 @@ pub async fn show(_admin: RequireAdmin) -> Json<Value> {
             )
         })
         .collect();
-    let home = std::env::var_os("HOME").map(|home| home.to_string_lossy().into_owned());
+    let home = kotoyose_runtime::home::user_home().map(|home| home.to_string_lossy().into_owned());
     Json(json!({"tools": tools, "home": home}))
 }

@@ -10,6 +10,7 @@ use kotoyose_domain::{
     ConfigV2, Machine, McpServer, ModelOverride, ModelRef, Place, TagKind, ToolsetRef,
     remove_toolset_refs,
 };
+use kotoyose_runtime::paths::simplified;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{path::PathBuf, sync::Arc};
@@ -363,8 +364,7 @@ pub async fn browse(
 ) -> Result<Json<Value>, AppError> {
     let path = match query.path {
         Some(p) if !p.as_os_str().is_empty() && p != std::path::Path::new("~") => p,
-        _ => std::env::var_os("HOME")
-            .map(PathBuf::from)
+        _ => kotoyose_runtime::home::user_home()
             .ok_or_else(|| AppError::new(StatusCode::NOT_FOUND, "home unavailable"))?,
     };
     if !path.is_absolute() {
@@ -377,15 +377,14 @@ pub async fn browse(
         .await
         .map_err(|_| AppError::new(StatusCode::NOT_FOUND, "directory not found"))?;
     let mut roots = environment_roots("KOTOYOSE_BROWSE_ROOTS");
-    if let Some(home) = std::env::var_os("HOME") {
-        roots.push(PathBuf::from(home));
-    }
+    roots.extend(kotoyose_runtime::home::user_home());
     for alias in state.config.read().await.aliases.values() {
         roots.extend(alias.cwd.iter().map(PathBuf::from));
         roots.extend(alias.cwd_allowed_roots.iter().map(PathBuf::from));
     }
     let roots = canonical_roots(roots);
     require_contained(&path, &roots, "path outside allowed roots")?;
+    let path = simplified(path);
     let parent = path
         .parent()
         .filter(|p| roots.iter().any(|root| p.starts_with(root)));

@@ -23,7 +23,7 @@ pub(super) fn quote_arg(arg: &str) -> String {
 }
 
 pub(super) fn terminal_code(code: &str) -> io::Result<Vec<u8>> {
-    let mut code = kotoyose_runtime::login::validate_login_code(code)
+    let mut code = super::validate_login_code(code)
         .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error))?
         .into_bytes();
     // ConPTY には Enter を 1 回だけ入力する。

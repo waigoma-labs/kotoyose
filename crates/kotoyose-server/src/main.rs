@@ -142,7 +142,6 @@ async fn bootstrap(started_at: DateTime<Utc>) -> anyhow::Result<std::sync::Arc<A
         std::env::var_os("KOTOYOSE_CONFIG"),
         std::path::Path::new(""),
         std::env::var_os("XDG_CONFIG_HOME"),
-        std::env::var_os("HOME"),
     );
     let config = if config_path.exists() {
         let text = tokio::fs::read_to_string(&config_path)
@@ -196,8 +195,7 @@ async fn load_secrets(pool: &StoragePool) -> anyhow::Result<Option<SecretStore>>
         .ok()
         .filter(|v| !v.is_empty())
         .map(PathBuf::from);
-    let default_key =
-        std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/share/kotoyose/master.key"));
+    let default_key = kotoyose_runtime::home::state_dir().map(|dir| dir.join("master.key"));
     let named = named_key.is_some();
     let key_file = named_key.or(default_key);
     let has_env = std::env::var("KOTOYOSE_SECRETS_KEY")

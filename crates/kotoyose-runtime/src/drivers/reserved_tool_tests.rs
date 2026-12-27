@@ -686,6 +686,67 @@ async fn a_session_grant_still_leaves_a_ticket_and_full_needs_none() {
     assert!(!policy(PresetId::Full).execute_asks());
 }
 
+/// sandbox の無い Host (Windows)。上限が Full 未満なら、セッション許可があっても毎回尋ね、答えも 1 回限りにする。
+#[tokio::test]
+async fn without_a_sandbox_every_command_below_full_is_asked_about_once() {
+    let registry = Arc::new(crate::ApprovalRegistry::default());
+    let approvals =
+        Arc::new(TurnApprovals::new(registry.clone(), "owner").without_command_sandbox());
+    approvals.grant(kotoyose_domain::approval::ToolClass::Execute);
+    let req = request(policy(PresetId::EditAutoAsk), Some(approvals.clone()));
+    let (tx, mut rx) = mpsc::channel(4);
+    let long = "x".repeat(COMMAND_TITLE_MAX_CHARS * 3);
+    for (id, command) in [("call-1", "make"), ("call-2", "make"), ("call-3", &long)] {
+        let input = serde_json::json!({"command": command, "cwd": "sub"});
+        let run = claude::claude_permission(&req, &tx, id, "mcp__kotoyose__start_command", &input);
+        let answer = async {
+            let mut event = rx.recv().await.expect("a permission request");
+            cap_tool_event(&mut event);
+            let TurnEvent::PermissionRequest {
+                request_id,
+                title,
+                once,
+                ..
+            } = event
+            else {
+                panic!("no permission request");
+            };
+            assert!(title.ends_with("  (in sub)  [no sandbox]"), "{title}");
+            // セッション許可は選べない。Console にも、そのボタンを出させない。
+            assert!(once);
+            assert!(!registry.allows_session_grant(&request_id));
+            assert!(registry.decide("owner", &request_id, ApprovalDecision::AllowOnce));
+        };
+        let (allowed, ()) = tokio::join!(run, answer);
+        assert!(allowed.unwrap());
+        assert_eq!(
+            approvals.take_command(command, Some("sub")),
+            Some(id.into())
+        );
+    }
+    // 断れば札も残らない。
+    let input = serde_json::json!({"command": "make"});
+    let run =
+        claude::claude_permission(&req, &tx, "call-4", "mcp__kotoyose__start_command", &input);
+    let (allowed, _) = tokio::join!(
+        run,
+        answer_next(&registry, &mut rx, ApprovalDecision::RejectOnce)
+    );
+    assert!(!allowed.unwrap());
+    assert_eq!(approvals.take_command("make", None), None);
+    // Full は尋ねない。Bash のセッション許可は、これまでどおり効く。
+    let full = request(policy(PresetId::Full), Some(approvals.clone()));
+    for (req, tool) in [(&full, "mcp__kotoyose__start_command"), (&req, "Bash")] {
+        assert!(
+            claude::claude_permission(req, &tx, "call-5", tool, &input)
+                .await
+                .unwrap(),
+            "{tool}"
+        );
+    }
+    assert!(rx.try_recv().is_err());
+}
+
 /// Child の turn。承認は Host が判断して札を残すので、Child は自動で許さず、命令と cwd を載せて求め、札は残さない。
 #[tokio::test]
 async fn a_child_turn_always_sends_the_raw_command_to_the_host_and_keeps_no_ticket() {

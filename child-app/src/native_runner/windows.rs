@@ -1,53 +1,8 @@
 #[cfg(windows)]
 use anyhow::{Context, Result, ensure};
-#[cfg(any(windows, test))]
-use std::path::Path;
-use std::{collections::BTreeMap, ffi::OsString, path::PathBuf};
-
-/// PATH 外の既定インストール先を優先順に返す。ファイルの存在は呼び出し側が確認する。
-pub(super) fn cli_candidates(name: &str, env: impl Fn(&str) -> Option<OsString>) -> Vec<PathBuf> {
-    let exe = format!("{name}.exe");
-    let cmd = format!("{name}.cmd");
-    let locations: [(&str, &[&str], &str); 6] = [
-        ("USERPROFILE", &[".local", "bin"], &exe),
-        ("APPDATA", &["npm"], &cmd),
-        ("APPDATA", &["npm"], &exe),
-        ("LOCALAPPDATA", &["Programs", name], &exe),
-        ("LOCALAPPDATA", &["Microsoft", "WinGet", "Links"], &exe),
-        ("USERPROFILE", &[".cargo", "bin"], &exe),
-    ];
-    let provider_locations: &[(&str, &[&str], &str)] = match name {
-        "codex" => &[
-            (
-                "LOCALAPPDATA",
-                &["Programs", "OpenAI", "Codex", "bin"],
-                &exe,
-            ),
-            (
-                "USERPROFILE",
-                &[".codex", "packages", "standalone", "current", "bin"],
-                &exe,
-            ),
-        ],
-        "grok" => &[("USERPROFILE", &[".grok", "bin"], &exe)],
-        "agent" | "cursor-agent" => &[
-            ("LOCALAPPDATA", &["cursor-agent"], &cmd),
-            ("LOCALAPPDATA", &["cursor-agent"], &exe),
-        ],
-        "agy" => &[("LOCALAPPDATA", &["Programs", "Antigravity", "bin"], &exe)],
-        _ => &[],
-    };
-    locations
-        .into_iter()
-        .chain(provider_locations.iter().copied())
-        .filter_map(|(key, directories, file)| {
-            let mut path = PathBuf::from(env(key).filter(|root| !root.is_empty())?);
-            path.extend(directories);
-            path.push(file);
-            Some(path)
-        })
-        .collect()
-}
+#[cfg(windows)]
+use std::path::{Path, PathBuf};
+use std::{collections::BTreeMap, ffi::OsString};
 
 pub(super) fn contains(root: &str, path: &str) -> bool {
     let root = root.replace('/', "\\").to_lowercase();
@@ -95,8 +50,10 @@ pub(super) fn launch(args: &[OsString]) -> Result<i32> {
     let resolved = if Path::new(binary).is_absolute() {
         PathBuf::from(binary)
     } else {
-        crate::state::path_executable(binary.to_str().context("invalid ACP command")?)
-            .context("ACP command not found")?
+        kotoyose_runtime::cli_binary::path_executable(
+            binary.to_str().context("invalid ACP command")?,
+        )
+        .context("ACP command not found")?
     };
     let mut command = std::process::Command::new(resolved);
     command.args(&args[2..]).env_clear().envs(env);
@@ -142,35 +99,4 @@ pub(super) fn wrap(command: Vec<String>) -> Result<Vec<String>> {
     ];
     wrapped.extend(command);
     Ok(wrapped)
-}
-
-#[cfg(any(windows, test))]
-pub(super) fn windows_cli_command(path: &Path) -> Vec<String> {
-    let shim = path
-        .file_name()
-        .and_then(|name| name.to_str())
-        .is_some_and(|name| {
-            ["agent.cmd", "cursor-agent.cmd"]
-                .iter()
-                .any(|shim| name.eq_ignore_ascii_case(shim))
-        });
-    if shim
-        && let Some(parent) = path.parent()
-        && let Ok(versions) = parent.join("versions").read_dir()
-        && let Some((_, node, index)) = versions
-            .filter_map(|entry| {
-                let entry = entry.ok()?;
-                let node = entry.path().join("node.exe");
-                let index = entry.path().join("index.js");
-                (entry.file_type().ok()?.is_dir() && node.is_file() && index.is_file())
-                    .then(|| (entry.file_name(), node, index))
-            })
-            .max_by(|a, b| a.0.cmp(&b.0))
-    {
-        return vec![
-            node.to_string_lossy().into_owned(),
-            index.to_string_lossy().into_owned(),
-        ];
-    }
-    vec![path.to_string_lossy().into_owned()]
 }

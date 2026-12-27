@@ -64,10 +64,10 @@ fn sqlite_path() -> anyhow::Result<PathBuf> {
     if let Some(path) = std::env::var_os("KOTOYOSE_SQLITE_PATH").filter(|v| !v.is_empty()) {
         return Ok(path.into());
     }
-    let home = std::env::var_os("HOME")
-        .filter(|v| !v.is_empty())
-        .context("HOME is not set; set KOTOYOSE_SQLITE_PATH to choose where to store data")?;
-    Ok(PathBuf::from(home).join(".local/share/kotoyose/kotoyose.db"))
+    let state = kotoyose_runtime::home::state_dir().context(
+        "the home folder is unknown; set KOTOYOSE_SQLITE_PATH to choose where to store data",
+    )?;
+    Ok(state.join("kotoyose.db"))
 }
 
 fn read(file: &Path) -> anyhow::Result<Saved> {

@@ -226,6 +226,8 @@ pub struct TurnApprovals {
     questions: bool,
     /// Child の turn。`start_command` の承認は、生の命令と cwd を載せて Host へ出し、札は Host が残す。
     relays_commands: bool,
+    /// Host に sandbox が無い。上限が `Full` 未満の `start_command` は、毎回利用者に確認する。
+    unsandboxed_commands: bool,
     /// 許可した `start_command` の札 (使い捨て)。サーバーは起動の前に照合して消費する。
     tickets: Mutex<VecDeque<CommandTicket>>,
     /// 委譲の子の turn にだけ付く助言者。`Ask` の要求を利用者へ出す前に意見を聞く。
@@ -328,6 +330,7 @@ impl TurnApprovals {
             session_grants: true,
             questions: true,
             relays_commands: false,
+            unsandboxed_commands: !crate::isolation::SUPPORTED,
             tickets: Mutex::default(),
             advisory: None,
             advised: Mutex::default(),
@@ -528,6 +531,17 @@ impl TurnApprovals {
     /// Child の turn か (`relaying_commands`)。
     pub fn relays_commands(&self) -> bool {
         self.relays_commands
+    }
+
+    /// sandbox の無い Host の turn にする (Windows の Host では既定)。試験が、ほかの OS で同じ規則を確かめるために使う。
+    pub fn without_command_sandbox(mut self) -> Self {
+        self.unsandboxed_commands = true;
+        self
+    }
+
+    /// sandbox の無い Host か (`without_command_sandbox`)。
+    pub fn unsandboxed_commands(&self) -> bool {
+        self.unsandboxed_commands
     }
 
     /// この turn では質問を出さない (回答を受け取れない turn 用)。
