@@ -303,7 +303,7 @@ a:hover { color: #6fd3c3; }
 
 .entity-split {
   display: grid;
-  grid-template-columns: 240px minmax(0, 760px);
+  grid-template-columns: 240px minmax(0, 1fr);
   gap: 32px;
   align-items: start;
 }
@@ -334,7 +334,7 @@ a:hover { color: #6fd3c3; }
   .main { max-width: 1480px; }
   /* Declared after the base rule so it wins: the wide page stays at least as wide as .main. */
   .main--wide { max-width: 1600px; }
-  .entity-split { grid-template-columns: 280px minmax(0, 1120px); }
+  .entity-split { grid-template-columns: 280px minmax(0, 1fr); }
 }
 
 @media (min-width: 960px) {

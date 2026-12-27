@@ -59,12 +59,12 @@ test("split lists truncate names and preserve the muted 12px aside", () => {
   assert.match(aside, /flex-shrink: 0;/);
 });
 
-test("split editors get wider starting at 1600px", () => {
+test("split editors fill the page, which gets wider starting at 1600px", () => {
   assert.match(rule(base, ".main"), /max-width: 1240px;/);
-  assert.match(rule(base, ".entity-split"), /grid-template-columns: 240px minmax\(0, 760px\);/);
+  assert.match(rule(base, ".entity-split"), /grid-template-columns: 240px minmax\(0, 1fr\);/);
   const wide = base.match(/@media\s*\(min-width:\s*1600px\)\s*\{([\s\S]*?)^\}/m)?.[1] ?? "";
   assert.match(rule(wide, ".main"), /max-width: 1480px;/);
-  assert.match(rule(wide, ".entity-split"), /grid-template-columns: 280px minmax\(0, 1120px\);/);
+  assert.match(rule(wide, ".entity-split"), /grid-template-columns: 280px minmax\(0, 1fr\);/);
 });
 
 test("editor inputs and property rows use the shared 32px height", () => {

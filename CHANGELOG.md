@@ -20,6 +20,7 @@ Windows には sandbox が無いので、`isolated` は選べません。詳し�
 
 - `Get started` で Claude などにログインするとき、コードの入力欄が出なかったのを直しました。
 - `Get started` が左に寄っていたのを、ほかの画面と同じく中央に揃えました。
+- 一覧と詳細が並ぶ画面 (`Providers`、`Places`、`Skills` など) で、広い窓のときに右の余白だけが広かったのを揃えました。
 - 1 回ずつしか許可できない承認のカードに、押しても断られる `Allow for this session` を出さないようにしました。
 - Windows で、npm で入れた Claude や Codex に長い指示を渡すと、会話が始まらないことがあるのを直しました (Child も同じです)。
 
