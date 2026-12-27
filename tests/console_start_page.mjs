@@ -6,7 +6,7 @@ import { flush, installFakeDom } from "./support/fake-dom.mjs";
 installFakeDom();
 const { renderStart } = await import("../assets/console/js/pages/start/index.js");
 const { renderDashboard } = await import("../assets/console/js/pages/dashboard/index.js");
-const { nextStepsWanted, setNextSteps } = await import("../assets/console/js/pages/start/model.js");
+const { guideHash, nextStepsWanted, setNextSteps, skipGuide } = await import("../assets/console/js/pages/start/model.js");
 const { firstChatIdeas } = await import("../assets/console/js/pages/chat/first-chat.js");
 const { el } = await import("../assets/console/js/core/dom.js");
 
@@ -28,9 +28,9 @@ test("the guide connects an installed tool, makes the place and saves the folder
   body.append(main);
   const teardown = await renderStart(main, { config: { connections: {}, places: {} } });
 
-  assert.match(main.textContent, /Grok Build xAINot installed/);
+  assert.match(main.textContent, /Grok Build xAINot installedInstall/);
   assert.match(main.textContent, /Choose a tool and log in first/);
-  assert.match(main.textContent, /Not installed \(1\).*How to install.*x\.example/);
+  assert.match(main.textContent, /Not installed \(1\).*Install command.*x\.example/);
   const current = () => [...main.querySelectorAll("li")].findIndex((node) => node.getAttribute("aria-current") === "step");
   assert.equal(current(), 0);
   await button(main, "Use").fire("click");
@@ -46,6 +46,58 @@ test("the guide connects an installed tool, makes the place and saves the folder
   assert.deepEqual(writes.at(-1), ["place", "host", "/srv/me/projects", ["/srv/me/projects"]]);
   assert.equal(current(), 2);
   teardown();
+});
+
+test("a missing tool is installed from the guide, and a failure says why", async (t) => {
+  const { body } = installFakeDom();
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const tool = { installed: false, install: "curl -fsSL 'https://x.example/i.sh' | bash", installing: false, install_error: null };
+  let codex = { ...tool };
+  const asked = [];
+  t.mock.method(api, "setup", async () => ({ home: "/srv/me", tools: { codex } }));
+  t.mock.method(api, "connections", async () => ({ connections: [] }));
+  t.mock.method(api, "webPushDevices", async () => ({ subscriptions: [] }));
+  t.mock.method(api, "installTool", async (provider) => { asked.push(provider); codex = { ...tool, installing: true }; });
+  const main = el("main");
+  body.append(main);
+  const teardown = await renderStart(main, { config: { connections: {}, places: {} } });
+  const poll = async () => { t.mock.timers.tick(2000); await flush(); };
+
+  await button(main, "Install").fire("click");
+  await flush();
+  assert.deepEqual(asked, ["codex"]);
+  assert.match(main.textContent, /Installing…/);
+  assert.equal(button(main, "Install"), undefined);
+
+  codex = { ...tool, install_error: "The installer failed.\nno network" };
+  await poll();
+  assert.match(main.textContent, /Codex was not installed\..*no network/s);
+  await button(main, "Install").fire("click");
+  await flush();
+  codex = { ...tool, installed: true };
+  await poll();
+  assert.doesNotMatch(main.textContent, /was not installed|Installing/);
+  assert.ok(button(main, "Use"));
+
+  const before = api.setup.mock.callCount();
+  await poll();
+  assert.equal(api.setup.mock.callCount(), before, "it stops looking once nothing is being installed");
+  teardown();
+});
+
+test("a new chat on a Host without connections opens the guide first", async (t) => {
+  installFakeDom();
+  const { renderChat } = await import("../assets/console/js/pages/chat/index.js");
+  const opened = [];
+  const kept = new Map();
+  globalThis.location = { hash: "#/chat", replace: (hash) => opened.push(hash) };
+  globalThis.localStorage = { getItem: (key) => kept.get(key) ?? null, setItem: (key, value) => kept.set(key, value) };
+  t.after(() => { delete globalThis.localStorage; });
+  await renderChat(el("main"), { config: { connections: {} }, rest: [] });
+  assert.deepEqual(opened, ["#/start"]);
+  assert.equal(guideHash({ connections: { a: {} } }), null);
+  skipGuide();
+  assert.equal(guideHash({ connections: {} }), null);
 });
 
 test("what comes next is offered to the browser that went through the guide, until dismissed", () => {

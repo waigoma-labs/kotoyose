@@ -1,4 +1,4 @@
-// Page header: the title row every page starts with.
+// What pages are laid out with: the title row every page starts with, and the column of the ones without a table or a list.
 
 import { el } from "../core/dom.js";
 
@@ -17,3 +17,6 @@ export function pageHeader({ title, subtitle = null, actions = null }) {
       subtitle ? el("p", { class: "page-sub" }, subtitle) : null),
     actionNodes.length > 1 ? el("div", { class: "page-actions" }, actionNodes) : actionNodes[0] || null);
 }
+
+/** The centred column of a page that reads from top to bottom, such as Settings. The page draws into it, header included. */
+export const narrowPage = (className = "") => el("div", { class: ["page-narrow", className].filter(Boolean).join(" ") });

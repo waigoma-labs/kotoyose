@@ -14,7 +14,7 @@ import { emptyState, errorLine, errorState, loadingState } from "../../component
 import { dataTable, rowMeta } from "../../components/list.js";
 import { count, timeLabel } from "../../core/format.js";
 import { connectionAuthBadge, connectionAttention, connectionHash, connectionProviderId } from "../../components/provider-connections.js";
-import { guideSkipped, isFresh, nextStepsWanted, setNextSteps } from "../start/model.js";
+import { guideHash, isFresh, nextStepsWanted, setNextSteps } from "../start/model.js";
 import { quotaSignature, renderCompactQuota, renderQuotaRows } from "../../components/provider-quota.js";
 
 const ACTIVITY_LIMIT = 10;
@@ -225,8 +225,9 @@ function activityTable(items) {
 }
 
 export async function renderDashboard(main, { config, counts }) {
-  if (isFresh(config) && !guideSkipped()) {
-    location.replace("#/start");
+  const guide = guideHash(config);
+  if (guide) {
+    location.replace(guide);
     return undefined;
   }
   const aliases = Object.keys(config.aliases || {}).length;

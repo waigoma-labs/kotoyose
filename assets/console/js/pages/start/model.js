@@ -13,6 +13,9 @@ const usable = (conn) => conn?.state?.auth === "ok" || conn?.state?.auth === "ex
 /** True on a Host nobody has set up yet: nothing to run a chat with. */
 export const isFresh = (config) => Boolean(config?.connections) && !Object.keys(config.connections).length;
 
+/** Where a Host with nothing to run a chat on starts instead of `page`; `null` to stay (it is set up, or the guide was skipped). */
+export const guideHash = (config, storage) => (isFresh(config) && !guideSkipped(storage) ? "#/start" : null);
+
 export function guideSkipped(storage = globalThis.localStorage) {
   try { return storage?.getItem(SKIPPED_KEY) === "1"; } catch { return false; }
 }
@@ -38,11 +41,14 @@ export const currentStep = (done) => done.findIndex((value) => !value);
 /** One row per tool: installed ones first, each with the connection on this machine that uses it. */
 export function toolRows(tools, connections) {
   const found = Object.entries(tools ?? {}).sort(([a], [b]) => ORDER.indexOf(a) - ORDER.indexOf(b));
-  return found.map(([provider, { installed, install }]) => {
+  return found.map(([provider, { installed, install, installing, install_error: installError }]) => {
     const own = (connections ?? []).filter((conn) =>
       canonicalProviderId(conn.provider) === provider && conn.on === "local" && conn.kind === "subscription");
     const connection = own.find(usable) ?? own[0] ?? null;
-    return { provider, installed: Boolean(installed), install: install ?? null, connection, ready: usable(connection) };
+    return {
+      provider, installed: Boolean(installed), install: install ?? null, installing: Boolean(installing) && !installed,
+      installError: installed ? null : installError ?? null, connection, ready: usable(connection),
+    };
   }).sort((a, b) => Number(b.installed || Boolean(b.connection)) - Number(a.installed || Boolean(a.connection)));
 }
 

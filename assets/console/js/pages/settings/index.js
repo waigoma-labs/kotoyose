@@ -2,6 +2,7 @@
 
 import { el } from "../../core/dom.js";
 import { lazyPage } from "../../core/lazy-page.js";
+import { narrowPage } from "../../components/page.js";
 
 export const SETTINGS_GROUPS = [
   { label: "Basics", items: [
@@ -40,7 +41,7 @@ export function settingsHash(hash, rest) {
 
 export function renderSettings(main, { rest, ...context }) {
   const section = settingsSection(rest[0]);
-  const page = el("div", { class: "settings-page" });
+  const page = narrowPage("settings-page");
   if (section !== MENU) main.append(el("a", { class: "settings-back", href: "#/settings" }, "← Settings"));
   main.append(page);
   return section.render(page, { ...context, title: section.label, groups: SETTINGS_GROUPS, rest: rest.slice(1) });

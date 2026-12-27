@@ -7,7 +7,7 @@ import { connectionPoller } from "../../core/connection-poll.js";
 import { el } from "../../core/dom.js";
 import { statusChip } from "../../components/badge.js";
 import { textInput } from "../../components/form.js";
-import { pageHeader } from "../../components/page.js";
+import { narrowPage, pageHeader } from "../../components/page.js";
 import { pathPicker } from "../../components/path-picker.js";
 import { connectionAuthBadge, connectionHash } from "../../components/provider-connections.js";
 import { providerName } from "../../components/provider-names.js";
@@ -17,6 +17,8 @@ import { pushSettingsSection } from "../chat/push-settings.js";
 import { NEW_CONNECTION } from "../providers/helpers.js";
 import { connectionLogin } from "../providers/login-ui.js";
 import { HOST_PLACE, connectionFor, currentStep, firstModel, placeFor, setNextSteps, skipGuide, toolRows } from "./model.js";
+
+const INSTALL_POLL_MS = 2000;
 
 /** One step; `setDone` turns its number into a check mark. Without a number it is optional. */
 function step(number, title, help, body) {
@@ -39,14 +41,14 @@ function step(number, title, help, body) {
   };
 }
 
-/** How to add a tool that is missing: the vendor's own command, to run in a terminal. */
+/** The command that Install runs, for those who would rather run it in a terminal. */
 function installHelp(product, command) {
   const status = el("span", { class: "hint", role: "status" });
   const copy = el("button", { class: "btn btn-sm", type: "button", "aria-label": `Copy the install command of ${product}`, onclick: async () => {
     status.textContent = await writeClipboard(command) ? "Copied" : "Could not copy. Select the command instead.";
   } }, "Copy");
   return el("details", { class: "raw-details" },
-    el("summary", {}, "How to install"),
+    el("summary", {}, "Install command"),
     el("div", { class: "start-install" }, el("code", { class: "mono small" }, command), copy, status));
 }
 
@@ -55,13 +57,12 @@ function toolsStep(ctx) {
   const missing = el("div", { class: "start-tools" });
   const missingLabel = el("summary", {});
   const others = el("details", { class: "raw-details start-others" }, missingLabel,
-    el("p", { class: "hint" }, "Run the command in a terminal on the machine where Kotoyose runs, then press Check again."), missing);
+    el("p", { class: "hint" }, "Install runs the vendor's official installer on the machine where Kotoyose runs."), missing);
   const again = el("button", { class: "btn btn-sm", type: "button", onclick: async () => {
     again.disabled = true;
     error.textContent = "";
     try {
-      ctx.tools = (await api.setup()).tools;
-      await ctx.reload();
+      await look();
     } catch (failure) {
       error.textContent = failure.message;
     } finally {
@@ -70,6 +71,40 @@ function toolsStep(ctx) {
   } }, "Check again");
   const error = errorLine();
   const logins = new Map();
+  let timer = null;
+  let stopped = false;
+
+  /** Look at this machine again, and keep looking while something is being installed. */
+  async function look() {
+    const { tools } = await api.setup();
+    if (stopped) return;
+    ctx.tools = tools;
+    await ctx.reload();
+    watchInstalls();
+  }
+
+  function watchInstalls() {
+    clearTimeout(timer);
+    if (stopped || !Object.values(ctx.tools).some((tool) => tool.installing)) return;
+    timer = setTimeout(() => look().catch((failure) => {
+      error.textContent = failure.message;
+      watchInstalls();
+    }), INSTALL_POLL_MS);
+    timer?.unref?.();
+  }
+
+  async function install(provider, button) {
+    button.disabled = true;
+    error.textContent = "";
+    try {
+      await api.installTool(provider);
+      await look();
+    } catch (failure) {
+      error.textContent = failure.message;
+      button.disabled = false;
+    }
+  }
+
   const view = step(1, "Choose your AI tools",
     "Kotoyose runs the AI command line tools of this machine, with the subscriptions you already have.", [
       list, others, error,
@@ -94,7 +129,7 @@ function toolsStep(ctx) {
     }
   }
 
-  function row({ provider, installed, install, connection, ready }) {
+  function row({ provider, installed, install: command, installing, installError, connection, ready }) {
     const { product, vendor } = providerName(provider);
     const checking = connection?.state?.checking === true;
     let login = null;
@@ -109,12 +144,18 @@ function toolsStep(ctx) {
     }
     const useButton = el("button", { class: "btn btn-sm btn-primary", type: "button", "aria-label": `Use ${product}` }, "Use");
     useButton.addEventListener("click", () => use(provider, useButton));
+    const installButton = el("button", { class: "btn btn-sm", type: "button", "aria-label": `Install ${product}` }, "Install");
+    installButton.addEventListener("click", () => install(provider, installButton));
     return el("div", { class: "start-tool", "data-focus-key": provider },
       el("div", { class: "start-tool-head" },
         el("span", { class: "start-tool-name" }, product, vendor ? el("span", { class: "small muted" }, ` ${vendor}`) : null),
         connection ? statusChip(ready ? { tone: "positive", label: "Ready" } : connectionAuthBadge(connection))
-          : installed ? useButton : el("span", { class: "small muted" }, "Not installed")),
-      !connection && !installed && install ? installHelp(product, install) : null,
+          : installed ? useButton
+            : installing ? statusChip({ tone: "ring-positive", label: "Installing…" })
+              : el("span", { class: "start-tool-side" }, el("span", { class: "small muted" }, "Not installed"), command ? installButton : null)),
+      installError ? [el("p", { class: "error small", role: "alert" }, `${product} was not installed.`),
+        el("pre", { class: "mono small start-output" }, installError)] : null,
+      !connection && !installed && !installing && command ? installHelp(product, command) : null,
       login?.node);
   }
 
@@ -122,8 +163,8 @@ function toolsStep(ctx) {
     ...view,
     draw() {
       const rows = toolRows(ctx.tools, ctx.connections);
-      const signature = JSON.stringify(rows.map(({ provider, installed, connection, ready }) =>
-        [provider, installed, connection?.id, connection?.state?.auth, connection?.state?.checking, ready]));
+      const signature = JSON.stringify(rows.map(({ provider, installed, installing, installError, connection, ready }) =>
+        [provider, installed, installing, installError, connection?.id, connection?.state?.auth, connection?.state?.checking, ready]));
       view.setDone(ctx.canChat());
       if (signature === shown) return;
       shown = signature;
@@ -134,9 +175,14 @@ function toolsStep(ctx) {
       missing.replaceChildren(...absent.map(row));
       others.hidden = !absent.length;
       missingLabel.textContent = found.length ? `Not installed (${absent.length})` : "No AI tool was found on this machine. Install one of these";
-      if (!found.length) others.open = true;
+      if (!found.length || absent.some((item) => item.installing || item.installError)) others.open = true;
     },
-    teardown: () => { for (const login of logins.values()) login.teardown(); },
+    watchInstalls,
+    teardown: () => {
+      stopped = true;
+      clearTimeout(timer);
+      for (const login of logins.values()) login.teardown();
+    },
   };
 }
 
@@ -171,7 +217,9 @@ function folderStep(ctx) {
 export async function renderStart(main, { config, isCurrent = () => true }) {
   const body = el("ol", { class: "start-steps" });
   const wait = loadingState();
-  main.append(
+  const page = narrowPage();
+  main.append(page);
+  page.append(
     pageHeader({
       title: "Get started",
       subtitle: "A few choices, then your first chat. Everything here can be changed later.",
@@ -247,6 +295,7 @@ export async function renderStart(main, { config, isCurrent = () => true }) {
   wait.replaceWith(body);
   body.append(...[...numbered, optional].filter(Boolean).map(({ node }) => node));
   draw();
+  tools.watchInstalls();
   poller.watch(ctx.connections);
   return () => {
     poller.teardown();

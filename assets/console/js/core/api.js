@@ -169,6 +169,7 @@ export const api = {
   tools: () => request("GET", "/admin/tools"),
   machine: () => request("GET", "/admin/machine"),
   setup: () => request("GET", "/admin/setup"),
+  installTool: (provider) => request("POST", `/admin/setup/${encodeSegment(provider)}/install`),
   hostUpdate: (options) => request("GET", "/admin/host-update", undefined, options),
   hostUpdateCheck: () => request("POST", "/admin/host-update/check"),
   hostUpdateDownload: () => request("POST", "/admin/host-update/download"),

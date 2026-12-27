@@ -1,6 +1,5 @@
 /* Settings: one list per page, a row per setting (js/components/setting-row.js, js/pages/settings/). */
 
-.settings-page { display: flex; flex-direction: column; gap: 24px; width: 100%; max-width: 800px; min-width: 0; margin-inline: auto; }
 .settings-page .page-title { font-weight: 600; }
 .settings-back { display: none; }
 .settings-page .page-head .btn { height: 36px; padding: 0 14px; font-size: 14px; }
@@ -125,7 +124,6 @@
 .settings-menu-state:empty { display: none; }
 
 @media (max-width: 900px) {
-  .settings-page { gap: 16px; max-width: none; }
   .settings-back { display: inline-flex; align-items: center; min-height: 44px; margin-block: -12px -24px; width: fit-content; color: var(--text-2); text-decoration: none; }
 }
 @media (max-width: 640px) {
