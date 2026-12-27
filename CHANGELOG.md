@@ -7,15 +7,18 @@
 - Windows の PC だけで Kotoyose を使えるようにしました。インストーラーで `Run Kotoyose on this PC (Host)` を選ぶと、サインインで自動起動し、タスクバーの右端に常駐します。管理者権限は要りません。最初に開けるのは、その PC からだけです。
 - Windows の Host も、Settings › Updates から更新と再起動ができます。
 - デスクトップアプリは、Host を入れた PC では URL を聞かずに開きます。止まっていれば Host を起動します。
+- `Get started` の `Install` で、入っていない AI ツールをその場で入れられるようにしました。提供元の公式インストーラーを Host のマシンで動かします。
 
 Windows には sandbox が無いので、`isolated` は選べません。詳しくは[利用ガイド](docs/usage-guide.md#windows-に入れる-v28)にあります。
 
 ### 変更
 
 - Windows のインストーラーを Host と Child で 1 つにまとめ、名前を `KotoyoseChild-Setup-<版>.exe` から `Kotoyose-Setup-<版>.exe` に変えました。入っている Child は、これまでどおり更新できます。画面なし (`/S`) で新しく入れると、指定が無ければ Child になります。
+- まだ何も設定していないときは、Chat を開いても `Get started` から始まるようにしました。`Skip` を押すと出なくなります。
 
 ### 修正
 
+- `Get started` が左に寄っていたのを、ほかの画面と同じく中央に揃えました。
 - 1 回ずつしか許可できない承認のカードに、押しても断られる `Allow for this session` を出さないようにしました。
 - Windows で、npm で入れた Claude や Codex に長い指示を渡すと、会話が始まらないことがあるのを直しました (Child も同じです)。
 
