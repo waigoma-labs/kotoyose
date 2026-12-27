@@ -4,6 +4,7 @@ pub mod anthropic_bridge;
 pub mod approvals;
 pub mod cli_binary;
 pub mod drivers;
+pub mod env_file;
 pub mod error;
 pub mod files;
 pub mod folders;

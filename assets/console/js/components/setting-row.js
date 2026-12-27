@@ -167,8 +167,9 @@ export function toggleRow({ title, description, info, load, save }) {
  * @param {(data: object) => string|Node|null} options.value the value shown on the right
  * @param {(data: object, saved: (data: object, note?: string) => void) => Node|null} options.form null: nothing to change
  * @param {(row: HTMLElement, data: object) => void} [options.onShow] runs each time new data is shown
+ * @param {boolean} [options.open] the form is open from the start
  */
-export function formRow({ title, description, info, sub = false, load, value, form, onShow = () => {} }) {
+export function formRow({ title, description, info, sub = false, open = false, load, value, form, onShow = () => {} }) {
   const row = settingRow({ title, description, info, sub });
   loadRow(row, load, (initial) => {
     // Closing only hides the form: what is being typed is still there when it opens again.
@@ -191,6 +192,7 @@ export function formRow({ title, description, info, sub = false, load, value, fo
       button.focus();
     };
     show(initial);
+    if (open) setOpen(true);
   });
   return row;
 }

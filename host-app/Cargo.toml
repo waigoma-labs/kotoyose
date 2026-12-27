@@ -15,10 +15,10 @@ name = "kotoyose-host"
 path = "src/main.rs"
 
 [dependencies]
-anyhow.workspace = true
+kotoyose-runtime = { path = "../crates/kotoyose-runtime" }
 
 [target.'cfg(windows)'.dependencies]
-kotoyose-runtime = { path = "../crates/kotoyose-runtime" }
+anyhow.workspace = true
 kotoyose-tray = { path = "../crates/kotoyose-tray" }
 tray-icon = { version = "0.26.1", default-features = false }
 windows-sys = { version = "0.61", features = [

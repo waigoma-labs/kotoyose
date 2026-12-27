@@ -20,7 +20,7 @@ const opener = (row) => row.all("button").find((node) => /^(Open|Close): /.test(
 
 async function mount(t, render, calls, context = {}) {
   const { body } = installFakeDom();
-  for (const [name, call] of Object.entries({ tags: async () => ({ tags: {} }), ...calls })) t.mock.method(api, name, call);
+  for (const [name, call] of Object.entries({ tags: async () => ({ tags: {} }), password: async () => ({ available: false }), ...calls })) t.mock.method(api, name, call);
   let refreshed = 0;
   await render(body, { config: {}, refresh: async () => { refreshed += 1; }, ...context });
   await flush();

@@ -182,8 +182,8 @@ Host を入れると、タスクバーの右端に Kotoyose のアイコンが�
 | `%LOCALAPPDATA%\kotoyose\logs` | 記録 (`host.log`、`setup.log`) |
 
 - **ポート**: 初回は 8000 を使います。使用中なら、空いている番号を選んで `host.env` に書きます。
-- **パスワード**: 最初は無く、開けるのはこの PC からだけです。Secrets (API キーの保存) を使うときと、ほかのマシンから開くときは、`host.env` の `KOTOYOSE_TOKEN` を設定します。同じ PC をほかの人も使うなら、最初に設定してください。
-- **ほかのマシンから開く**: `KOTOYOSE_TOKEN` を設定してから、`HOST=0.0.0.0` にします。Child をつなぐなら `KOTOYOSE_CHILD_PORT=8443` も足します。変えたら、メニューの `Restart` を押します。
+- **パスワード**: 最初は無く、開けるのはこの PC からだけです。Secrets (API キーの保存) を使うときと、ほかのマシンから開くときは、`Settings › General` の `Password` で決めます。保存すると、動いている会話が終わってから Host が再起動し、ログインを求めます (ユーザー名は `admin`)。同じ PC をほかの人も使うなら、最初に決めてください。忘れたときは、`host.env` の `KOTOYOSE_TOKEN` を書き換えて `Restart` を押します。
+- **ほかのマシンから開く**: パスワードを決めてから、`host.env` を `HOST=0.0.0.0` にします。Child をつなぐなら `KOTOYOSE_CHILD_PORT=8443` も足します。変えたら、メニューの `Restart` を押します。
 - Windows に sandbox はありません。[Windows の Host で動かす](#バックグラウンドのコマンド-v26) の違いを確認してください。
 - **画面なしで入れる**: `Kotoyose-Setup-<版>.exe /S /ROLE=host`。`/ROLE` を付けないと、新しい PC では Child になります。
 - **外す**: Windows の設定の「アプリ」から外します。会話とデータは残ります。一緒に消すときは、アンインストーラーで `Chats and all data of the Host` を選びます。戻せません。

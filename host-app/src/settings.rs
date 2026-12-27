@@ -1,6 +1,8 @@
 //! `host.env` (`KEY=VALUE`)。Linux の `~/.config/kotoyose/env` と同じ役目で、サーバーに環境変数として渡す。
 use std::{fs, io, net::TcpListener, path::Path};
 
+use kotoyose_runtime::env_file;
+
 pub const FILE_NAME: &str = "host.env";
 pub const DEFAULT_PORT: u16 = 8000;
 /// 初回に [`DEFAULT_PORT`] が使われているとき、ここまでの番号から空きを探す。
@@ -16,26 +18,16 @@ pub struct Settings {
 }
 
 impl Settings {
-    /// 値の空の行は、書いていないのと同じに扱う。
     pub fn parse(text: &str) -> Result<Self, String> {
         let mut settings = Self {
             host: LOOPBACK.into(),
             port: DEFAULT_PORT,
             extra: Vec::new(),
         };
-        // メモ帳は、先頭に BOM を付けて保存することがある。
-        for (number, line) in text.trim_start_matches('\u{feff}').lines().enumerate() {
-            let line = line.trim();
-            if line.is_empty() || line.starts_with('#') {
-                continue;
-            }
-            let (key, value) = line
-                .split_once('=')
-                .map(|(key, value)| (key.trim(), unquoted(value.trim())))
-                .filter(|(key, _)| is_name(key))
-                .ok_or_else(|| format!("Line {} of {FILE_NAME} is not KEY=VALUE.", number + 1))?;
+        let entries = env_file::entries(text)
+            .map_err(|line| format!("Line {} of {FILE_NAME} is not KEY=VALUE.", line.0))?;
+        for (key, value) in entries {
             match key {
-                _ if value.is_empty() => {}
                 "HOST" => settings.host = value.into(),
                 "PORT" => {
                     settings.port =
@@ -91,18 +83,6 @@ impl Settings {
             format!("http://{host}:{}", self.port)
         }
     }
-}
-
-fn unquoted(value: &str) -> &str {
-    ['"', '\'']
-        .into_iter()
-        .find_map(|quote| value.strip_prefix(quote)?.strip_suffix(quote))
-        .unwrap_or(value)
-}
-
-fn is_name(key: &str) -> bool {
-    key.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
-        && key.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
 }
 
 pub fn port_is_free(port: u16) -> bool {
@@ -201,7 +181,10 @@ mod tests {
         let text = template(8001).replace("\r\n# ", "\r\n");
         let examples: String = text
             .lines()
-            .filter(|line| line.split_once('=').is_some_and(|(key, _)| is_name(key)))
+            .filter(|line| {
+                line.split_once('=')
+                    .is_some_and(|(key, _)| !key.contains([' ', '#']))
+            })
             .map(|line| format!("{line}\n"))
             .collect();
         let settings = Settings::parse(&examples).unwrap();

@@ -54,9 +54,10 @@ wait_for_host() {
     echo "the Host did not answer" >&2
     return 1
 }
-post() {
-    curl -fsS -X POST -H "origin: http://127.0.0.1:$port" -H 'x-kotoyose-admin: 1' -H 'content-type: application/json' \
-        -d "$2" "http://127.0.0.1:$port$1"
+post() { send POST "$@"; }
+send() {
+    curl -fsS -X "$1" -H "origin: http://127.0.0.1:$port" -H 'x-kotoyose-admin: 1' -H 'content-type: application/json' \
+        -d "$3" "http://127.0.0.1:$port$2"
 }
 
 mkdir -p "$data"
@@ -136,6 +137,16 @@ wine "$installer" /S
 wait_for_host > /dev/null
 test "$(reg_value "$arp" Role)" = host
 ok 'switching back works, and a reinstall keeps the role'
+
+before=$(instance)
+send PUT /admin/password '{"password":"wine \"test\" #1"}' | grep -F '"waiting":true'
+post /admin/host-update/restart '{"interrupt":false}'
+wait_for_host "$before" > /dev/null
+grep -F "PORT=$port" "$data/host.env"
+url="http://127.0.0.1:$port/admin/secrets"
+test "$(curl -s -o /dev/null -w '%{http_code}' "$url")" = 401
+curl -fsS -u 'admin:wine "test" #1' "$url" > /dev/null
+ok 'a password set in the Console is asked for after the restart, and Secrets work'
 
 wine "$install_root/Uninstall.exe" /S '_?=C:\KotoyoseTest'
 rc=0; instance > /dev/null || rc=$?

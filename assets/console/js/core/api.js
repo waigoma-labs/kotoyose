@@ -200,6 +200,8 @@ export const api = {
   limitResumeSettings: () => request("GET", "/admin/settings/resume-after-limit"),
   saveLimitResumeSettings: (body) => request("PUT", "/admin/settings/resume-after-limit", body),
   saveResumeSettings: (body) => request("PUT", "/admin/settings/resume-after-restart", body),
+  password: () => request("GET", "/admin/password"),
+  savePassword: (body) => request("PUT", "/admin/password", body),
   storageSettings: () => request("GET", "/admin/settings/storage"),
   /** `{ kind: "sqlite"|"postgres"|null, url, copy }`; null cancels the planned switch. */
   planStorage: (body) => request("PUT", "/admin/settings/storage", body),

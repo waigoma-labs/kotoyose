@@ -1,8 +1,9 @@
-// Settings > General: where chats are kept, and what Kotoyose does by itself.
+// Settings > General: where chats are kept, the password, and what Kotoyose does by itself.
 
 import { api } from "../../core/api.js";
 import { pageHeader } from "../../components/page.js";
 import { settingList, toggleRow } from "../../components/setting-row.js";
+import { passwordRow } from "./password.js";
 import { storageRow } from "./storage.js";
 
 const restartRow = () => toggleRow({
@@ -29,6 +30,6 @@ const machinesRow = () => toggleRow({
 export function renderGeneral(main, { title = "General" } = {}) {
   main.append(
     pageHeader({ title }),
-    settingList([storageRow(), restartRow(), limitRow(), machinesRow()]),
+    settingList([storageRow(), passwordRow(), restartRow(), limitRow(), machinesRow()]),
   );
 }

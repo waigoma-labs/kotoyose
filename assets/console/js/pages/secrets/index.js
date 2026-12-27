@@ -6,11 +6,15 @@ import { pageHeader } from "../../components/page.js";
 import { settingList, settingRow } from "../../components/setting-row.js";
 import { loadTagsByName } from "../../components/tags-field.js";
 import { loadingState } from "../../components/states.js";
+import { passwordRow } from "../settings/password.js";
 import { openSecretPeek } from "./form.js";
 import { collectFallbackUnmanaged, tagSuggestions } from "./model.js";
 import { savedSecrets, unprotectedSecrets } from "./view.js";
 
-function storeOff(failure) {
+function storeOff(failure, password) {
+  if (password?.available && !password.set) {
+    return passwordRow({ title: "Set a password to save secrets", description: "Then only you can use them.", open: true });
+  }
   const row = settingRow({
     title: "Secrets cannot be saved here",
     description: "Set a password for the Console, and $CREDENTIALS_DIRECTORY/kotoyose-master or KOTOYOSE_MASTER_KEY_FILE (mode 0600).",
@@ -38,12 +42,13 @@ export async function renderSecrets(main, { title = "Secrets", config, refresh }
   } catch (error) {
     failure = error;
   }
+  const password = failure ? await api.password().catch(() => null) : null;
   context.tags = await tags;
   if (!main.isConnected) return;
   context.suggestions = tagSuggestions(context.tags.byName);
   add.disabled = failure !== null;
   body.replaceChildren(...[
-    failure ? settingList([storeOff(failure)]) : savedSecrets(data?.secrets || [], context),
+    failure ? settingList([storeOff(failure, password)]) : savedSecrets(data?.secrets || [], context),
     unprotectedSecrets(data?.unmanaged || collectFallbackUnmanaged(config), { disabled: failure !== null, ...context }),
   ].filter(Boolean));
 }

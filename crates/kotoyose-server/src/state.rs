@@ -109,6 +109,8 @@ pub struct AppState {
     pub sessions: Arc<SessionRepository>,
     /// 保存先の選択。メモリだけで動かすときは None。
     pub storage: Option<Arc<crate::storage_choice::StorageChoice>>,
+    /// 見張り役が読む設定ファイル。渡されたときだけ、画面からパスワードを変えられる。
+    pub settings_file: Option<PathBuf>,
     /// Host の取り込み状態 (処理済みファイルの記録と同時実行の制御)。
     pub(crate) host_imports: crate::routes::host_import::HostImports,
     /// Host 自身のセッションフォルダを探す起点。テストでは一時フォルダへ差し替える。
@@ -391,6 +393,7 @@ impl AppState {
             config: Arc::new(RwLock::new(config)),
             config_path,
             storage: None,
+            settings_file: None,
             projects: Arc::new(ProjectStore::new((*sessions).clone())),
             tags: Arc::new(TagStore::new(pool.clone())),
             sessions,

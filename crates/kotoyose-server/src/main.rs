@@ -183,9 +183,9 @@ async fn bootstrap(started_at: DateTime<Utc>) -> anyhow::Result<std::sync::Arc<A
         AdminAuthConfig::from_env(),
         secrets,
     );
-    std::sync::Arc::get_mut(&mut state)
-        .context("the state is not shared yet")?
-        .storage = storage;
+    let unshared = std::sync::Arc::get_mut(&mut state).context("the state is not shared yet")?;
+    unshared.storage = storage;
+    unshared.settings_file = std::env::var_os("KOTOYOSE_SETTINGS_FILE").map(Into::into);
     kotoyose_server::persist_admin_sessions(&mut state);
     Ok(state)
 }

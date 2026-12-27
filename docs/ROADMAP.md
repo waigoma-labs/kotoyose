@@ -163,7 +163,7 @@
   - [x] 段階 2: インストーラー、常駐と自動起動、`Get started`。1 台の PC の役割は Host か Child のどちらか 1 つ。Host は見張り役の `kotoyose-host.exe` (`host-app`) が `kotoyose-server.exe` を動かし続け、設定は `%LOCALAPPDATA%\kotoyose\host.env` に置く。配布名は `Kotoyose-Setup-<版>.exe` に変えた (Host は自分と同じ版だけを取り込むので、前の版の更新は壊れない)。
   - [x] 段階 3: Settings › Updates からの更新と再起動。Host がインストーラーを `/S /UPDATE` で動かし、見張り役が新しい版へ代わる。`scripts/test-host-installer-wine.sh` で確認。
     - 未確認: Windows の実機 (インストーラーの画面、タスクバーのアイコン、デスクトップアプリとの連携、サインインでの起動)。
-    - 決めること: 最初はパスワードが無いので、Secrets (API キーの保存) は `host.env` に `KOTOYOSE_TOKEN` を書くまで使えない。画面から設定できるようにするか。
+    - パスワードは `Settings › General` で決める (2026-12-28 オーナー決定)。見張り役が `KOTOYOSE_SETTINGS_FILE` で `host.env` の場所を渡し、サーバーが値だけを書き換えて再起動する。
 - [x] 利用ガイドの入り口を、初めての人が順に進める形に書き直す (README は v2.7.0 で書き直した)。
 
 公表は v2.7.0 で行う (2026-12-25 オーナー決定)。初めての人が SQLite やインストーラーの前に触ることになるので、README のクイックスタートに、試すための構成であることと PostgreSQL が要ることを書いてある。
@@ -198,6 +198,10 @@
 - [x] **(v2.7.4)** Sources の AI の検査で、大きな取り込み元も続きを読めるようにし、読んでいないファイルを出す (2026-12-27 オーナー要望。impeccable が 4 回の枠で読み切れなかったため)。読む順と分け方は `sources/reading.rs`。
 - [x] **(v2.7.4)** Child の place のフォルダを、Child の許可に合わせ続けられるようにする (2026-12-27 オーナー要望。Child を広げても Places が古いままで、`place cwd outside roots` になったため)。印は設定ではなく `children.json` に持つ (前の版で起動できるように)。今ある place は自動で広げない。
 - [x] **(v2.7.4)** 会話の途中で effort か toolset を変えても、同じセッションを続ける (2026-12-27 オーナー報告)。
+- [ ] ChatGPT や Gemini アプリの会話を、公式のエクスポートのファイルから取り込めるようにする (2026-12-28 オーナー提案)。今の Imports は、CLI とエディタが端末に残した記録だけを読む。
+  - ChatGPT: 設定の Data controls › Export data の ZIP。会話の JSON は 1 ファイルのものと、複数に分かれたものがある。
+  - Gemini: Google Takeout の My Activity › Gemini Apps。会話ごとにまとまっているか、JSON で出るかは資料で食い違うので、実物で確かめてから決める。
+  - 決めること: 画面からのアップロードと大きさの上限、画像の扱い、取り込んだ会話の続け方。非公式の API や画面の読み取りは使わない。
 - [ ] Console と Child の画面を日本語でも使えるようにし、言語を選べるようにする (2026-12-27 オーナー要望)。
 - [x] **(v2.7.2)** Sources で取り込む skill と plugin を、取り込む前に AI で検査する。
   - きっかけ: 2026-12-21 の [Vercel の告知](https://vercel.com/kb/bulletin/security-bulletin-malicious-agent-skills-listed-on-skills-sh)。有名な skill と同じ名前の偽物が skills.sh の一覧に載り、パスワードなどを盗むスクリプトを agent に実行させようとした。検査済みの skill でも見逃しが多かった。

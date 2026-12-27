@@ -25,10 +25,11 @@ pub struct Server {
 }
 
 impl Server {
-    /// `work` は、フォルダを選ばない会話の作業フォルダになる。`installed` は、インストーラーで更新できるか。
+    /// `file` は、`settings` を読んだ `host.env`。`work` は、フォルダを選ばない会話の作業フォルダになる。`installed` は、インストーラーで更新できるか。
     pub fn start(
         exe: &Path,
         work: &Path,
+        file: &Path,
         settings: &Settings,
         installed: bool,
         log: Arc<Log>,
@@ -41,6 +42,7 @@ impl Server {
             .envs(settings.extra.iter().map(|(key, value)| (key, value)))
             .env("HOST", &settings.host)
             .env("PORT", settings.port.to_string())
+            .env("KOTOYOSE_SETTINGS_FILE", file)
             .env("KOTOYOSE_SUPERVISED", "1")
             .env("KOTOYOSE_STOP_WITH_STDIN", "1")
             // 記録に色の制御文字を入れない。

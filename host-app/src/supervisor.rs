@@ -130,7 +130,8 @@ impl Supervisor {
     }
 
     fn start(&self) -> Result<(Settings, Server), String> {
-        let settings = Settings::load(&self.home.join(settings::FILE_NAME))?;
+        let file = self.home.join(settings::FILE_NAME);
+        let settings = Settings::load(&file)?;
         TcpListener::bind((settings.host.trim_matches(['[', ']']), settings.port)).map_err(
             |error| {
                 self.log.note(&format!("cannot listen on port {}: {error}", settings.port));
@@ -149,6 +150,7 @@ impl Supervisor {
         let server = Server::start(
             &exe,
             &work,
+            &file,
             &settings,
             self.place.is_some(),
             self.log.clone(),

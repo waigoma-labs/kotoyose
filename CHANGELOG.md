@@ -8,6 +8,7 @@
 - Windows の Host も、Settings › Updates から更新と再起動ができます。
 - デスクトップアプリは、Host を入れた PC では URL を聞かずに開きます。止まっていれば Host を起動します。
 - `Get started` の `Install` で、入っていない AI ツールをその場で入れられるようにしました。提供元の公式インストーラーを Host のマシンで動かします。
+- Windows の Host のパスワードを、画面から決められるようにしました (`Settings › General` の `Password`)。Secrets を使うときは、先に決めるように案内します。保存すると Host が再起動し、ログインを求めます。
 
 Windows には sandbox が無いので、`isolated` は選べません。詳しくは[利用ガイド](docs/usage-guide.md#windows-に入れる-v28)にあります。
 
