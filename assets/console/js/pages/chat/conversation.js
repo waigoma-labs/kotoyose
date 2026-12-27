@@ -634,6 +634,22 @@ export function mountConversation(chat) {
   // What scrolls: the list, or (when the list does not scroll, a phone) the page.
   const scroller = () => (maxScrollTop() > 0 ? chat.messagesEl : (globalThis.document?.scrollingElement ?? chat.messagesEl));
 
+  // The events of a long conversation come in one turn at a time. Filling in each at once would lay the whole
+  // conversation out again for each, so those of one frame go in together. (No frames run in a hidden tab.)
+  let pendingHydration = false;
+  chat.scheduleHydration = function() {
+    if (typeof globalThis.requestAnimationFrame !== "function" || globalThis.document?.hidden) {
+      chat.hydrateHistoricalTurns();
+      return;
+    }
+    if (pendingHydration) return;
+    pendingHydration = true;
+    globalThis.requestAnimationFrame(() => {
+      pendingHydration = false;
+      if (chat.isAlive()) chat.hydrateHistoricalTurns();
+    });
+  };
+
   chat.hydrateHistoricalTurns = function() {
     if (!chat.sessionEvents) return;
     // DOM 高さが伸びる前に末尾追従状態を確認する。
