@@ -509,6 +509,17 @@ test("place_form_child_hides_isolation: isolation is offered for the host only",
   assert.equal(control("Isolation").parent.hidden, false, "switching back to the host shows it");
 });
 
+test("places are listed under their machine, the host first", async () => {
+  const places = {
+    zeta: { on: "child:win", cwd: "D:/z" }, alpha: { on: "child:win" }, mac: { on: "child:mac" }, work: { on: "host" }, home: {},
+  };
+  const main = await mount(renderPlaces, { places }, []);
+  const groups = withClass(main, "tag-group").map((group) => [
+    group.getAttribute("aria-label"), ...withClass(group, "row-title").map((node) => node.textContent),
+  ]);
+  assert.deepEqual(groups, [["Host", "home", "work"], ["Child · mac", "mac"], ["Child · win", "alpha", "zeta"]]);
+});
+
 const winChild = (folders, following = []) => ({ name: "win", auto: { folders, following } });
 const radio = (value) => panel().all("input").find((node) => node.getAttribute("type") === "radio" && node.getAttribute("value") === value);
 const defaultFolderRow = () => control("Default folder").closest?.(".place-default-folder") ?? withClass(panel(), "place-default-folder")[0];

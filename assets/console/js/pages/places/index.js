@@ -9,7 +9,7 @@ import { usedBySection } from "../../components/used-by.js";
 import { notice } from "../../components/states.js";
 import { catalogNotice, loadCatalog } from "../library-components/sections.js";
 import {
-  ISOLATION_CHOICES, composeUsers, isChildMachine, machineChoices, placeBody,
+  ISOLATION_CHOICES, composeUsers, isChildMachine, machineChoices, machineHeading, placeBody, placesByMachine,
 } from "../library-components/component-model.js";
 import { placeFolders } from "./folders-field.js";
 
@@ -39,10 +39,12 @@ export async function renderPlaces(main, context) {
     subtitle: "Choose where a compose alias runs and which folders it can use there.",
     newLabel: "New place",
     singular: "place",
-    items: config.places || {},
+    items: placesByMachine(config.places),
+    ordered: true,
+    groupBy: machineHeading,
     emptyText: "No places yet. Create one to say where work runs and which folders it may use.",
     notices: [catalogNotice(error), childrenNotice(childrenError)],
-    row: (_name, place) => ({ sub: [place.on, place.cwd].filter(Boolean).join(" · ") || null }),
+    row: (_name, place) => ({ sub: place.cwd || null }),
     editor: ({ name, isNew, value }) => {
       const machine = selectInput(value.on ?? "host", machineChoices(children), { "aria-label": "Machine" });
       const isolation = selectInput(value.isolation ?? "local", ISOLATION_CHOICES, { "aria-label": "Isolation" });

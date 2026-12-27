@@ -394,6 +394,9 @@
   font-weight: 600;
 }
 .tag-group:first-child .group-title { border-top: 0; }
+/* In a split list the heading stays quiet and the rows are indented under it, like the main menu. */
+.entity-list-pane .tag-group .group-title { padding: 12px 10px 4px; color: var(--text-3); font-size: 12px; font-weight: 500; }
+.entity-list-pane .tag-group .group-title ~ .rows .list-row.compact { padding-inline-start: 22px; }
 .group-count {
   padding: 0 6px;
   border-radius: 8px;
