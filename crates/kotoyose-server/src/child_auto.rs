@@ -8,8 +8,8 @@
 //! 設定の形を変えずに、手で編集・削除されたかを hash と存在で判定するため。
 use kotoyose_domain::{
     AuthConfig, ConfigV2, Connection, Driver, Isolation, Machine, ModelOverride, ModelRef, Place,
-    Placement, normalize_provider, policy::normalize_path, resolve::provider_key,
-    resolve::resolve_connection, valid_slug,
+    Placement, normalize_provider, policy::normalize_path, policy::path_within,
+    resolve::provider_key, resolve::resolve_connection, valid_slug,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -35,6 +35,11 @@ pub struct AutoRecord {
     /// 続けて 2 回の hello で欠けたときだけ接続を消す。CLI の更新中などの一時的な欠落で消さないため。
     #[serde(skip_serializing_if = "BTreeSet::is_empty")]
     pub missing_providers: BTreeSet<String>,
+    /// Child の許可フォルダに合わせ続ける place (Console の `Same as <child>`)。値は Host が最後に書いた `roots`。
+    /// 今の `roots` がこの値と違えば、手で書き換えたとみなして合わせるのをやめる (狭めた place を広げないため)。
+    /// 設定に項目を足すと前の版で起動できなくなるので、設定ではなくここに持つ。
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub following: BTreeMap<String, Vec<String>>,
 }
 
 /// 自動で作った接続 1 件の記録。
@@ -54,6 +59,12 @@ pub struct AutoPlace {
 }
 
 impl AutoRecord {
+    /// この place が今も Child の許可フォルダに合わせているか。
+    pub fn follows(&self, child: &str, name: &str, place: &Place) -> bool {
+        matches!(&place.on, Machine::Child(on) if on == child)
+            && self.following.get(name) == Some(&place.roots)
+    }
+
     /// 「作り直す」用。手で消した扱い (dismissed) をすべて外す。
     /// 設定に無い接続・place の記録も、手で消されたものとして捨てる (外した直後に再び dismissed にしない)。
     fn forgiven(&self, config: &ConfigV2) -> Self {
@@ -122,6 +133,8 @@ pub enum NoteKind {
     PlaceKeptEdited,
     /// alias・toolset が参照しているので place を残した。
     PlaceKeptReferenced,
+    /// Child の許可フォルダが変わったので、合わせている place の `roots` を書き直した。
+    PlaceFolders,
     /// 設定の検証を通らなかったので、その段階の変更をやめた。
     Rejected,
 }
@@ -348,7 +361,8 @@ fn clipped(name: &str) -> String {
 /// 2. 使える adapter ごとに、同じ Child・driver・provider の接続が無く dismissed でなければ作る。
 /// 3. 記録にある接続の adapter が **続けて 2 回の hello で** 見つからなければ、手で触られておらず参照もされていないものだけ消す。
 ///    1 回目は記録 (`missing_providers`) と理由だけ。戻ってきたら記録から外す。`[]` も同じ規則。
-/// 4. その Child の place が無ければ、`workspace_roots` から作る (place は消さない)。
+/// 4. Child に合わせている place の `roots` を、今の `workspace_roots` に直す。
+/// 5. その Child の place が無ければ、`workspace_roots` から作る (place は消さない)。
 pub fn reconcile(
     config: &ConfigV2,
     child: &str,
@@ -386,6 +400,22 @@ pub fn resync(
     )
 }
 
+/// 自動作成が off のときの hello。Child に合わせている place の `roots` だけを直す。
+pub fn follow(
+    config: &ConfigV2,
+    child: &str,
+    workspace_roots: &[String],
+    record: &AutoRecord,
+) -> Plan {
+    let mut draft = Draft {
+        config: config.clone(),
+        record: record.clone(),
+        notes: Vec::new(),
+    };
+    follow_places(&mut draft, child, workspace_roots);
+    draft.finish(config, record)
+}
+
 fn reconcile_with(
     config: &ConfigV2,
     child: &str,
@@ -407,6 +437,7 @@ fn reconcile_with(
                 "Child name '{child}' can't be used as a settings name, so connections and the place are not created automatically."
             ),
         ));
+        follow_places(&mut draft, child, workspace_roots);
         return draft.finish(config, record);
     }
     detect_dismissed(&mut draft);
@@ -430,6 +461,7 @@ fn reconcile_with(
                 .retain(|provider| !found.contains_key(provider.as_str())),
         }
     }
+    follow_places(&mut draft, child, workspace_roots);
     let place_name = free_name(child, |name| draft.config.places.contains_key(name));
     draft.stage("creating the place", place_name, |draft| {
         create_place(draft, child, workspace_roots);
@@ -868,6 +900,82 @@ fn remove_connection(config: &mut ConfigV2, name: &str) {
         .retain(|key, over| !unrestricted.contains(key) || *over != ModelOverride::default());
 }
 
+/// place に使える `workspace_roots`。絶対パスでないものと重複を除く。
+/// 重複は正規化したパスで判定する (大小文字・区切り・末尾の `/` の違い)。返すのは元の文字列。
+pub fn usable_roots(workspace_roots: &[String]) -> Vec<String> {
+    let mut seen = BTreeSet::new();
+    workspace_roots
+        .iter()
+        .filter(|root| normalize_path(root).is_ok_and(|normalized| seen.insert(normalized)))
+        .cloned()
+        .collect()
+}
+
+/// Child に合わせている place の `roots` を、Child の今の許可フォルダに直す。
+/// Child が使えるフォルダを 1 つも出していないときは、前のままにする (空の `roots` は別の意味になる)。
+fn follow_places(draft: &mut Draft, child: &str, workspace_roots: &[String]) {
+    let following: Vec<String> = draft
+        .record
+        .following
+        .keys()
+        .filter(|name| {
+            draft
+                .config
+                .places
+                .get(*name)
+                .is_some_and(|place| draft.record.follows(child, name, place))
+        })
+        .cloned()
+        .collect();
+    draft
+        .record
+        .following
+        .retain(|name, _| following.contains(name));
+    let roots = usable_roots(workspace_roots);
+    if roots.is_empty() {
+        return;
+    }
+    for name in following {
+        if draft.config.places[&name].roots == roots {
+            continue;
+        }
+        draft.stage(
+            &format!("updating the folders of place '{name}'"),
+            name.clone(),
+            |draft| follow_place(draft, child, &name, &roots),
+        );
+    }
+}
+
+fn follow_place(draft: &mut Draft, child: &str, name: &str, roots: &[String]) {
+    let Some(place) = draft.config.places.get_mut(name) else {
+        return;
+    };
+    let before = place_digest(place);
+    place.roots = roots.to_vec();
+    // 既定のフォルダが許可から外れたら、許可の先頭へ移す。
+    let outside = |cwd: &String| !roots.iter().any(|root| path_within(cwd, root) == Ok(true));
+    if place.cwd.as_ref().is_some_and(outside) {
+        place.cwd = roots.first().cloned();
+    }
+    // 自動で作ったままの place は、書き直したあとも「手で触られていない」扱いにする。
+    if let Some(auto) = &mut draft.record.place
+        && auto.name == name
+        && auto.hash == before
+    {
+        auto.hash = place_digest(place);
+    }
+    draft
+        .record
+        .following
+        .insert(name.to_owned(), roots.to_vec());
+    draft.notes.push(Note::new(
+        NoteKind::PlaceFolders,
+        name.to_owned(),
+        format!("Updated the folders of place '{name}' to match {child}."),
+    ));
+}
+
 /// その Child の place が 1 つも無く、記録も手で消されていなければ、`workspace_roots` から作る。
 fn create_place(draft: &mut Draft, child: &str, workspace_roots: &[String]) {
     let on = Machine::Child(child.to_owned());
@@ -896,14 +1004,7 @@ fn create_place(draft: &mut Draft, child: &str, workspace_roots: &[String]) {
         ));
         return;
     }
-    // 重複は正規化したパスで判定する (大小文字・区切り・末尾の `/` の違い)。保存するのは元の文字列。
-    let mut roots: Vec<String> = Vec::new();
-    let mut seen = BTreeSet::new();
-    for root in workspace_roots {
-        if normalize_path(root).is_ok_and(|normalized| seen.insert(normalized)) {
-            roots.push(root.clone());
-        }
-    }
+    let roots = usable_roots(workspace_roots);
     let Some(cwd) = roots.first().cloned() else {
         draft.notes.push(Note::new(
             NoteKind::PlaceInvalidRoots,
@@ -925,6 +1026,10 @@ fn create_place(draft: &mut Draft, child: &str, workspace_roots: &[String]) {
         name: name.clone(),
         hash: place_digest(&place),
     });
+    draft
+        .record
+        .following
+        .insert(name.clone(), place.roots.clone());
     draft.config.places.insert(name.clone(), place);
     draft.notes.push(Note::new(
         NoteKind::PlaceCreated,
@@ -961,6 +1066,7 @@ fn remove_place(draft: &mut Draft) {
     }
     draft.config.places.remove(&name);
     draft.record.place = None;
+    draft.record.following.remove(&name);
     draft.notes.push(Note::new(
         NoteKind::PlaceRemoved,
         name.clone(),

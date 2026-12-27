@@ -270,8 +270,8 @@ export function applyPreviewLoaded(state, preview, token) {
   };
 }
 
-/** 利用者が AI の検査を頼んだ (やり直しも同じ)。 */
-export const startInspection = (state) => ({ ...state, inspecting: true });
+/** 利用者が AI の検査を頼んだ (やり直しも同じ)。続きを読むときは、その見込み (`step`) を持つ。 */
+export const startInspection = (state, step = null) => ({ ...state, inspecting: step ?? true });
 
 /**
  * プレビューと同じトークンの検査結果だけを反映する。待たずに進む承諾は、危険と分かった時点で取り消す。

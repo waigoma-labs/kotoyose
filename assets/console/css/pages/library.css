@@ -1,6 +1,17 @@
 /* Library pages, model/combo/alias list rows, and the Places editor. */
 
+.place-folders,
+.place-default-folder,
 .place-workspaces { align-items: stretch; }
+.place-default-folder > .btn { align-self: flex-start; }
+.place-folder-modes { display: flex; flex-direction: column; gap: 4px; }
+.place-folder-modes .check-row { min-height: 28px; align-items: center; }
+.place-folder-modes .check-label { color: var(--text); }
+.place-folder-modes .check-row input { width: 14px; height: 14px; margin: 0; }
+.place-folder-drift:empty { display: none; }
+.place-folder-paths { padding-left: 22px; overflow-wrap: anywhere; }
+.place-default-folder > .error:empty { display: none; }
+.place-default-folder [aria-invalid="true"] { border-color: var(--negative); }
 
 .library-detail .file-path { font-size: 12.5px; color: var(--text-2); }
 .linked-path {
@@ -49,7 +60,6 @@
   gap: 6px;
 }
 .mcp-sub { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-.mcp-row-error { color: var(--warning); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .kv-reference { display: grid; grid-template-columns: min(112px, 50%) minmax(0, 1fr); gap: 8px; min-width: 0; }
 .kv-reference[hidden] { display: none; }
 
@@ -88,7 +98,6 @@
 
 /* ── combos and aliases list rows ── */
 
-.combo-chain { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 2px 6px; }
 .combo-step { color: var(--text-2); }
 .combo-step-effort { color: var(--text-3); }
 .combo-arrow { color: var(--text-3); font-size: 11px; }

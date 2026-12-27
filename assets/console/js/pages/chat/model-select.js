@@ -8,7 +8,7 @@ import { selectInput } from "../../components/form.js";
 import { icon } from "../../components/icons.js";
 import { modelChoices, modelLabel } from "../../components/model-label.js";
 import { el } from "../../core/dom.js";
-import { findModel, NOT_OFFERED_NOTE, notOfferedNote } from "../../core/model-catalog.js";
+import { findModel, notOfferedNote } from "../../core/model-catalog.js";
 import { openingFocus } from "../../core/touch.js";
 
 const DEFAULT_LABEL = "Default";

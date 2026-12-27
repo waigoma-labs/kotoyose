@@ -6,7 +6,9 @@ use crate::{
     sources::{
         self,
         apply::{self, LocalChanges, Selection},
-        catalog_credential, limited_tools,
+        catalog_credential,
+        inspection::{Ask, InspectionView},
+        limited_tools,
         mutate::{self, UpdateRequest},
         source_error,
         view::{self, CatalogView, CheckView, DetachedView, ListView, PreviewView, SourceView},
@@ -76,6 +78,8 @@ pub async fn preview(
 pub struct InspectBody {
     origin: SourceSpec,
     resolved: Resolved,
+    #[serde(flatten)]
+    ask: Ask,
 }
 
 /// `POST /admin/sources/inspect` — プレビューした版をモデルに読ませ、検査の結果を返す。何も取り込まない。
@@ -86,8 +90,10 @@ pub async fn inspect(
     Json(body): Json<InspectBody>,
 ) -> Result<Json<Value>, AppError> {
     require_admin_csrf(&parts)?;
-    let inspection = mutate::inspect(&state, &body.origin, &body.resolved).await?;
-    Ok(Json(json!({"inspection": inspection})))
+    let inspection = mutate::inspect(&state, &body.origin, &body.resolved, body.ask, None).await?;
+    Ok(Json(
+        json!({"inspection": InspectionView::from(inspection)}),
+    ))
 }
 
 /// `POST /admin/sources/{id}/inspect` — 取り込み済みの版をモデルに読ませ、結果を記録に残す。
@@ -96,10 +102,14 @@ pub async fn inspect_source(
     State(state): State<Arc<AppState>>,
     Path(id): Path<String>,
     parts: Parts,
+    body: Option<Json<Ask>>,
 ) -> Result<Json<Value>, AppError> {
     require_admin_csrf(&parts)?;
-    let inspection = mutate::inspect_source(&state, &id).await?;
-    Ok(Json(json!({"inspection": inspection})))
+    let ask = body.map(|Json(ask)| ask).unwrap_or_default();
+    let inspection = mutate::inspect_source(&state, &id, ask).await?;
+    Ok(Json(
+        json!({"inspection": InspectionView::from(inspection)}),
+    ))
 }
 
 #[derive(Serialize)]

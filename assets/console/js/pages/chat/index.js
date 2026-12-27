@@ -211,7 +211,7 @@ export async function renderChat(main, { config, rest, query = null }) {
 
   const unsubscribeSessionEvents = chat.sessionEvents.subscribe(() => {
     if (!chat.isAlive()) return;
-    chat.hydrateHistoricalTurns?.();
+    chat.scheduleHydration?.();
     chat.refreshInsights();
   });
 

@@ -1,10 +1,5 @@
 export const NEW_CONNECTION = "new";
 
-export function cliConnection(catalog, provider, kind) {
-  const key = String(provider || "").trim().toLowerCase();
-  return kind === "subscription" && Object.hasOwn(catalog, key) ? catalog[key] : null;
-}
-
 function routesUsingConnection(config, connId) {
   return Object.entries(config.aliases || {})
     .filter(([, route]) => route && route.connection === connId)

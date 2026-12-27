@@ -127,10 +127,10 @@ Linux の配布バイナリ (Host / Child) は musl で静的リンクしてお�
 Linux で隔離実行 (`place: isolated`) を使う場合は `bwrap` が必要です。
 
 公開リポジトリの GitHub Releases から `kotoyose-<版>-linux-x64.tar.gz` と対応する `.sha256` を同じディレクトリにダウンロードし、照合して展開します。
-以下の `2.7.3` は、ダウンロードした版に置き換えてください。
+以下の `2.7.4` は、ダウンロードした版に置き換えてください。
 
 ```sh
-version=2.7.3
+version=2.7.4
 archive="kotoyose-${version}-linux-x64.tar.gz"
 sha256sum -c "${archive}.sha256" && tar -xzf "$archive" && cd "kotoyose-${version}"
 bin/kotoyose-server
@@ -682,12 +682,14 @@ skill や plugin は、AI への指示と、AI が動かしうるスクリプト
 - **規則**: いつも調べます。見えない文字、符号化して隠した命令、別のマシンへのシェル、鍵やログイン情報の送信、`curl … | sh`、利用者に黙っているよう求める文などです。
 - **AI**: 頼んだときだけ動きます。Settings › AI helpers の `Check imports for danger` でモデルを選ぶと、`Safety check` に `Check with AI` が出ます。横に、使うモデルと呼び出しの回数が出ます。押すまでは何も送りません。道具は渡さず、何も実行しません。
 - **取り込んだ後**: 取り込み元の詳細の `Check with AI` (検査済みなら `Check again`) で、いつでも調べられます。結果は記録に残ります。
-- **表示**: `Dangerous` のときは、理由を読んだと確認するまで取り込めません。`Needs a look` は、読んでほしい点があるという意味で、止めません。`No problems found` は、AI がすべてのファイルを読んで何も見つけなかったときだけ出ます。`Not checked by AI` は、規則だけで調べた状態です。失敗したときや、大きすぎて一部しか読めなかったときは `Not fully checked` です。
+- **表示**: `Dangerous` のときは、理由を読んだと確認するまで取り込めません。`Needs a look` は、読んでほしい点があるという意味で、止めません。`No problems found` は、AI がすべてのファイルを読んで何も見つけなかったときだけ出ます。`Not checked by AI` は、規則だけで調べた状態です。失敗したときや、まだ読んでいないファイルがあるときは `Not fully checked` です。
+- **大きな取り込み元** (v2.7.4): 指示と小さなスクリプトから読み、読んでいないファイルの名前と大きさを出します。`Check the rest` で続きを読み、前の結果に足します。1 つで 24 万文字を超えるファイルは最後に残し、`Check large files` で別に読みます。読まなくても取り込めますが、中に何が書いてあるかは調べていません。規則の検査は、大きさに関係なくすべてのファイルに行います。
+- **途中で失敗したとき**: 読めた分の結果は残ります。もう一度押すと、読めなかった所だけを読みます。
 - **同じ内容**: 結果は内容に結び付いています。同じ内容を、同じモデルと指示で調べたときは、前の結果を使って呼び出しません (Host を再起動すると忘れます)。
 - **言語**: `Answer in` で、AI が理由を書く言語を English か日本語から選べます。規則の指摘は英語のままです。
 - **指示**: `Instructions` で、何を調べるかの指示を書き換えられます (4,000 文字まで)。`Use default` で元に戻ります。`Show full prompt` で、モデルに渡す全文を見られます。薄い字の部分は、ファイルの中の文を命令として扱わせないためと、答えの形をそろえるためのもので、変えられません。
 - **送り先**: ローカルフォルダと、token を使って取得する取り込み元の内容は、学習に使われうる接続へは送りません。
-- **使う量**: 1 回押すと、大きさに合わせて 1〜4 回呼びます (答えの形が崩れたときのやり直しで増えることがあります)。1 時間あたりの上限は設定で変えられます (既定 60 回)。
+- **使う量**: 最初は 1〜4 回、続きは 1 回押すごとに 8 回までです。押す前に回数が出ます (答えの形が崩れたときのやり直しで増えることがあります)。1 時間あたりの上限は設定で変えられます (既定 60 回)。
 - **前の版へ戻すとき**: 言語か指示を変えたままだと、2.7.2 以前は設定ファイルを読めずに起動しません。戻す前に、`English` と `Use default` に戻してください。
 
 **検査は見落とすことがあります。** 「問題なし」は安全の保証ではないので、信頼できる相手のものだけを取り込んでください。
@@ -1045,7 +1047,8 @@ TTFT はターンの受信から最初のテキスト・思考の差分、また
 - **解決できない組み合わせ**: モデルの接続を外した、Child が落ちている、place の `roots` を狭めたなどで選択が成り立たないと、チップの下に理由を表示して `Send` を止めます。サーバーも同じ理由を付けた `422` を返し、黙って別の組み合わせに置き換えることはありません。
 - **一時的な組み合わせ**: alias を選ばずモデル・toolset・place で組んだターンは、サーバー内の一時 alias (`adhoc:<モデル参照>/<toolset または ->/<place>`。effort を選んだときは末尾に `@<effort>`) として実行され、`config.yml` には保存されません。保存したいときは Aliases で `compose` の alias を作ります。
 - **Fork & Send**: モデル (alias を選んでいる場合は alias)・place のどれかを変えて送ると、`Send` が `Fork & Send` に変わり、元の会話から直近のターンを最大 48 KiB まで引き継ぎ、新しい会話としてストリーミングで実行します。Chat の区切りを開くと、引き継いだ内容を確認できます。引き継ぎは各ターンのシステムプロンプトに追加されます。対応する作業フォルダでは最大 4 MiB の履歴を `.kotoyose/handoff/` に書き出し、Git の除外規則を `.git/info/exclude` に登録します。Child 側で履歴ファイルを作るには `handoff-file/1` に対応したバージョンが必要です。旧バージョンの Child では引き継ぎブロックがスキルより先に入り、履歴ファイルは作成されません。会話を削除すると履歴ファイルも削除されます (Child がオフラインの場合はファイルが残ります)。toolset、承認、effort、フォルダの変更では fork せず、同じ会話の次のターンから反映します。
-- **フォルダの範囲**: 一覧をたどれるのは place の `roots` の内側だけです。`roots` のない place では、一覧と作成が使えません。Child の place では、Child 側の `workspace_roots` との共通部分だけをたどれます。Child が古くてフォルダ参照に対応しないときは `Update the Child to browse folders` と表示し、パスの手入力を使います。
+- **effort・toolset の変更**: 会話の途中で変えても、モデル・接続・場所が同じなら、同じ会話のまま続きます (v2.7.4)。CLI の前のセッションを開けなかったときなどは、モデルが前の内容を知らないことを返答に出します。必要なことは、もう一度書いてください。
+- **フォルダの範囲**: 一覧をたどれるのは place の `roots` の内側だけです。`roots` のない place では、`cwd` のほかのフォルダを選べず、一覧と作成も使えません。Child の place では、Child 側の `workspace_roots` との共通部分だけをたどれます。Child が古くてフォルダ参照に対応しないときは `Update the Child to browse folders` と表示し、パスの手入力を使います。
 
 ### 利用枠の表示 (v2.7.2)
 
@@ -1169,7 +1172,9 @@ Aliases、Toolsets、MCPs では、編集欄の上部に `Save` と `⋯` メニ
 - **Models**: provider ごとにモデルを並べ、表示名・ID・出どころ (Bundled / API / Config)・place ごとに解決される接続を出します。行を開くと上書きを編集できます (label、description、既定の effort、使う effort の段、context window、cost、接続の順)。`Add model` で、接続のある provider にモデル ID を足します。`Refresh list` は API の一覧を取り直します。effort は接続の driver が持つ段階の中から選びます (claude は `low` `medium` `high` `xhigh` `max`、codex は `none` `minimal` `low` `medium` `high` `xhigh`、openai は `none` `minimal` `low` `medium` `high`。acp は段階を持ちません)。
 - **Combos**: 候補を「モデル (Models の一覧から選ぶ) + effort」の並びで編集し、並べ替えます。`接続 | モデル` ごとの cooldown の表も、このページで見えます。
 - **Toolsets**: `Default approval` で既定の承認プリセットを選び、`Prompts`、`Skills`、`MCP servers`、`Hands work to` の各一覧で使う項目を編集します。子からの自動再開や子の実行時間の上限は `When it hands work off` で設定します。skill の渡し方は `Advanced` の `Skills reach it as` で選びます。MCP、prompt、skill を改名すると、`toolsets` の参照も同じ書き込みで更新します。
-- **Places**: 機械 (Host または Child)、隔離の有無、既定の `cwd`、`roots`。`Browse…` は、すでにある `roots` の内側だけをたどれます。最初の `roots` はパスを入力します。
+- **Places**: 機械 (Host または Child)、隔離の有無、`Folders` (使えるフォルダ。`config.yml` の `roots`)、`Default folder` (フォルダを選ばないときの作業場所。`cwd`) を決めます。一覧は `Host` と Child ごとの見出しに分かれます。`Browse…` は、保存済みの `Folders` の内側だけをたどれます。最初のフォルダはパスを入力します。
+  - Child の place では、`Folders` を 2 つから選びます (v2.7.4)。`Same as <child>` は Child が許可しているフォルダをそのまま使い、Child 側で変えると、次の接続で place も変わります。`Default folder` が許可から外れたときは、先頭のフォルダに移します。`Only some folders` は、その一部だけに狭めます。Child が許可していないフォルダは、どちらでも使えません。
+  - v2.7.4 より前からある place は、自動では広がりません。Child の許可と違うときに案内が出るので、`Same as <child>` を押して保存します。`config.yml` の `roots` を手で書き換えた place も、Child に合わせるのをやめます。
 - **タグ**: MCP、prompt、skill、toolset、alias、secret (Settings › Secrets) に自由なタグを付けられます。1 件は 1〜32 文字で、カンマと制御文字は使えません。1 項目に 16 件まで付けられ、大文字小文字を区別せず重複を除きます。タグ付きの項目がある一覧は `# タグ名` ごとにまとまります (Secrets では、項目を開いた `Tags` で付け外しします。すぐ保存され、値を入れ直す必要はありません)。複数のタグを持つ項目は該当する各グループに出て、タグのない項目は末尾の `# untagged` に出ます。タグは `config.yml` ではなくデータベースに保存するため、`config.yml` のバックアップには含まれません。`config.yml` を手で編集して alias 名を変えると、タグは付け直しになります。secret にタグを付けたまま 2.7.2 以前へ戻すと、タグの一覧と `list_agents` が使えなくなるので、戻す前に secret のタグを外してください。
 
 ### 委譲 (v2.2)

@@ -8,14 +8,17 @@
 //!    commit が失敗したら記録は変えない (次の hello で「手で消された」と誤判定しないため)。
 use crate::{
     AppState,
-    child_auto::{Adapters, AutoRecord, Note, NoteKind, Plan, purge, reconcile, recreate, resync},
+    child_auto::{
+        Adapters, AutoRecord, Note, NoteKind, Plan, follow, purge, reconcile, recreate, resync,
+        usable_roots,
+    },
     child_registry::ChildRegistry,
     error::AppError,
 };
 use axum::http::StatusCode;
-use kotoyose_domain::ConfigV2;
+use kotoyose_domain::{ConfigV2, Place};
 use serde_json::{Value, json};
-use std::sync::Arc;
+use std::{collections::BTreeMap, sync::Arc};
 
 /// hello (または `children.json` の Child の記録) から、adapter の一覧と workspace_roots を取り出す。
 /// `adapters` が無い古い Child は `None` (「一覧が分からない」)。
@@ -161,7 +164,8 @@ pub(crate) fn spawn_hello(state: &Arc<AppState>, child: &str, generation: &str, 
     });
 }
 
-/// hello を受けたときの適用。古い世代の hello・設定が off のときは何もしない。
+/// hello を受けたときの適用。古い世代の hello では何もしない。
+/// 自動作成の設定が off でも、`Same as <child>` を選んだ place のフォルダは合わせる (place ごとに選んだものなので)。
 pub(crate) async fn on_hello(
     state: &Arc<AppState>,
     child: &str,
@@ -173,11 +177,19 @@ pub(crate) async fn on_hello(
         return Ok(());
     };
     let mut config = state.config.write().await;
-    if !state.child_hub.is_current(child, generation) || !enabled(&config) {
+    if !state.child_hub.is_current(child, generation) {
         return Ok(());
     }
     let record = load_record(&registry, child);
-    let plan = reconcile(&config, child, reported(&adapters), &roots, &record);
+    let plan = if enabled(&config) {
+        reconcile(&config, child, reported(&adapters), &roots, &record)
+    } else {
+        let plan = follow(&config, child, &roots, &record);
+        if plan.is_unchanged() {
+            return Ok(());
+        }
+        plan
+    };
     apply(state, &registry, child, &mut config, plan).await?;
     Ok(())
 }
@@ -282,6 +294,60 @@ pub(crate) fn forget(state: &AppState, child: &str) {
         .remove(child);
 }
 
+/// Child が今許可しているフォルダ (保存済みの hello から)。無い・失効した・一度も接続していない Child は空。
+pub(crate) fn child_folders(state: &AppState, child: &str) -> Vec<String> {
+    registry(state)
+        .and_then(|registry| registry.child(child))
+        .filter(|saved| saved["revoked"] != true)
+        .map(|saved| saved_folders(&saved))
+        .unwrap_or_default()
+}
+
+fn saved_folders(saved: &Value) -> Vec<String> {
+    usable_roots(&saved_inputs(saved).1)
+}
+
+/// place が今 Child の許可フォルダに合わせているか。
+pub(crate) fn follows(state: &AppState, name: &str, place: &Place) -> bool {
+    let kotoyose_domain::Machine::Child(child) = &place.on else {
+        return false;
+    };
+    registry(state)
+        .is_some_and(|registry| load_record(&registry, child).follows(child, name, place))
+}
+
+/// `Same as <child>` の印を付け替える。`target` は合わせる Child と、設定に書いた `roots`。
+/// ほかの Child に残った同じ place の印は外す。設定の書き込みロックを持ち、設定を保存したあとに呼ぶ。
+pub(crate) async fn set_following(
+    state: &AppState,
+    name: &str,
+    target: Option<(&str, Vec<String>)>,
+) -> Result<(), AppError> {
+    let Some(registry) = registry(state) else {
+        return Ok(());
+    };
+    for saved in registry.children() {
+        let Some(child) = saved["name"].as_str() else {
+            continue;
+        };
+        let before = load_record(&registry, child);
+        let mut record = before.clone();
+        match &target {
+            Some((on, roots)) if *on == child => {
+                record.following.insert(name.to_owned(), roots.clone());
+            }
+            _ => {
+                record.following.remove(name);
+            }
+        }
+        if record != before {
+            let value = (record != AutoRecord::default()).then(|| json!(record));
+            save_auto(&registry, child, value).await?;
+        }
+    }
+    Ok(())
+}
+
 /// 管理 API に出す自動作成の状態。`auto` は `children.json` の記録 (hash は出さない)。
 pub(crate) fn auto_view(auto: Option<&Value>, notes: &[Note], enabled: bool) -> Value {
     let record: AutoRecord = auto
@@ -313,7 +379,13 @@ fn view_of(state: &AppState, registry: &ChildRegistry, child: &str) -> Value {
 }
 
 /// Children の一覧の各項目に足す、自動作成の状態。
-pub(crate) fn view_for(state: &AppState, child: &Value, enabled: bool) -> Value {
+/// `folders` は place に使える許可フォルダ、`following` はそれに合わせている place。
+pub(crate) fn view_for(
+    state: &AppState,
+    child: &Value,
+    places: &BTreeMap<String, Place>,
+    enabled: bool,
+) -> Value {
     let notes = child["name"]
         .as_str()
         .and_then(|name| {
@@ -325,7 +397,21 @@ pub(crate) fn view_for(state: &AppState, child: &Value, enabled: bool) -> Value 
                 .cloned()
         })
         .unwrap_or_default();
-    auto_view(child.get("auto"), &notes, enabled)
+    let mut view = auto_view(child.get("auto"), &notes, enabled);
+    let record: AutoRecord = child
+        .get("auto")
+        .and_then(|value| serde_json::from_value(value.clone()).ok())
+        .unwrap_or_default();
+    let name = child["name"].as_str().unwrap_or_default();
+    view["folders"] = json!(saved_folders(child));
+    view["following"] = json!(
+        places
+            .iter()
+            .filter(|(place, value)| record.follows(name, place, value))
+            .map(|(place, _)| place)
+            .collect::<Vec<_>>()
+    );
+    view
 }
 
 pub(crate) fn auto_enabled(config: &ConfigV2) -> bool {

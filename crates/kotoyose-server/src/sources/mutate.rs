@@ -14,7 +14,9 @@ use kotoyose_sources::{
 
 use super::{
     apply::{self, LocalChanges, Selection},
-    fetch_credential, find, inspection, listing, load_all, save, scrub, source_error,
+    fetch_credential, find,
+    inspection::{self, Ask},
+    listing, load_all, save, scrub, source_error,
     view::{CheckView, SourceView},
 };
 use crate::{error::AppError, state::AppState};
@@ -33,11 +35,13 @@ async fn fetch_bundle(
         .map_err(|err| source_error(err, &secrets))
 }
 
-/// プレビューした版を取得し、モデルにも読ませる。
+/// プレビューした版を取得し、モデルにも読ませる。`saved` は、続きを読む元になる記録。
 pub(crate) async fn inspect(
     state: &AppState,
     origin: &SourceSpec,
     resolved: &Resolved,
+    ask: Ask,
+    saved: Option<&Inspection>,
 ) -> Result<Inspection, AppError> {
     let bundle = fetch_bundle(state, origin, resolved).await?;
     // 認証を使う取得元と手元のフォルダーは公開されていない前提で、学習されうる接続へ送らない。
@@ -50,11 +54,15 @@ pub(crate) async fn inspect(
     } else {
         DataPolicy::Unknown
     };
-    inspection::inspect(state, &bundle, policy).await
+    inspection::inspect(state, &bundle, policy, ask, saved).await
 }
 
 /// 取り込み済みの版をモデルに読ませ、結果を記録に残す。
-pub(crate) async fn inspect_source(state: &AppState, id: &str) -> Result<Inspection, AppError> {
+pub(crate) async fn inspect_source(
+    state: &AppState,
+    id: &str,
+    ask: Ask,
+) -> Result<Inspection, AppError> {
     let record = find(state, id).await?;
     let Provenance::Imported { resolved, .. } = &record.provenance else {
         return Err(AppError::new(
@@ -62,7 +70,14 @@ pub(crate) async fn inspect_source(state: &AppState, id: &str) -> Result<Inspect
             "this source was not imported, so there are no files to check",
         ));
     };
-    let inspection = inspect(state, &record.origin, resolved).await?;
+    let inspection = inspect(
+        state,
+        &record.origin,
+        resolved,
+        ask,
+        record.inspection.as_ref(),
+    )
+    .await?;
     save_result(state, &record, |fresh| {
         // 失敗したやり直しで、読み終えた結果を消さない。
         let read_before = fresh

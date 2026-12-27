@@ -8,6 +8,7 @@ pub(crate) mod inspection;
 pub(crate) mod listing;
 pub(crate) mod mutate;
 pub(crate) mod preview;
+mod reading;
 mod tagging;
 mod transaction;
 #[cfg(test)]

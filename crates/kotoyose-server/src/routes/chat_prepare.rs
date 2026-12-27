@@ -10,14 +10,14 @@ use crate::{
 };
 use axum::http::StatusCode;
 use kotoyose_domain::{
-    ClientPolicy, DataPolicy, Driver, Placement, SkillsMode, Surface,
+    ClientPolicy, ConfigV2, Connection, DataPolicy, Driver, Placement, SkillsMode, Surface,
     approval::{
         TurnApproval, alias_approval, alias_ceiling, consented_approval, restricted_approval,
     },
     files_allowed,
     policy::{path_within, validate_cwd},
 };
-use kotoyose_protocol::{ChatMessage, MessageContent};
+use kotoyose_protocol::{ChatCompletionRequest, ChatMessage, MessageContent, rewind::ForkFrom};
 use kotoyose_runtime::{TurnApprovals, TurnRequest, skills::SkillTree};
 use kotoyose_storage::InteractionRecord;
 use serde::Deserialize;
@@ -26,6 +26,8 @@ use std::sync::Arc;
 pub(super) struct PreparedCandidate {
     /// この実行の CLI セッションを、後の turn が開き直せる。
     pub keeps_session: bool,
+    /// 前の turn があるのに、その内容を知らないセッションで始める。
+    pub forgets_history: bool,
     pub request: TurnRequest,
     pub rewind_history: RewindHistory,
     pub approval_timeout_seconds: u64,
@@ -117,44 +119,7 @@ pub(super) async fn prepare_candidate(
         )?),
         _ => None,
     };
-    // 利用者が会話ごとに明示した同意 (`selection.allow_training_workspace`) があるときだけ、
-    // training_allowed の接続で workspace を使う driver に作業フォルダと、Write 上限・実行不可の承認を渡す。
-    // 毎ターン送られた値だけを見る。/v1 では selection が使えないため外部 client は同意できない。
-    // MCP・skill・隔離実行・委譲は同意があっても制限のまま。
-    let consent_asked = restricted
-        && connection.data_policy == DataPolicy::TrainingAllowed
-        && connection.driver != Driver::Openai
-        && body
-            .selection
-            .as_ref()
-            .is_some_and(|selection| selection.allow_training_workspace);
-    // 購読の接続は認証ディレクトリを隔離実行へ書込可能で束ねる。そこへ書かれた設定や読まれた
-    // トークンから実行や持ち出しにつながるため、同意は API キーの接続にだけ使える。
-    // 候補ごとに判定する (pool の候補が購読なら、その候補の準備が 422 で失敗する)。
-    if consent_asked && !connection.auth.allows_training_workspace() {
-        return Err(AppError::new(
-            StatusCode::UNPROCESSABLE_ENTITY,
-            "sharing a folder needs an API-key connection; this connection signs in with a subscription",
-        ));
-    }
-    let consented = consent_asked;
-    let gated = restricted && !consented;
-    if gated && body.cwd.is_some() {
-        // openai driver は作業フォルダを使わない。黙って捨てずに、送らないよう案内して拒否する。
-        let message = if connection.driver == Driver::Openai {
-            "this model does not use a working folder; send the request without cwd"
-        } else {
-            "cwd is not allowed by the connection data policy"
-        };
-        return Err(AppError::new(StatusCode::FORBIDDEN, message));
-    }
-    // 同意があっても、共有するフォルダを明示させる (alias や place の既定のフォルダへは落とさない)。
-    if consented && body.cwd.is_none() {
-        return Err(AppError::new(
-            StatusCode::UNPROCESSABLE_ENTITY,
-            "choose a folder to share with this model",
-        ));
-    }
+    let Limits { consented, gated } = training_limits(connection, restricted, body)?;
     // 制限時は個別承認が surface を超える操作を許可できないよう、承認なしの読み取り専用に固定する。
     // 同意した turn は、ファイルの読み取りと編集だけ (コマンド実行は個別承認でも不可)。
     // サイドチャットの道具は決まった一覧だけ。alias の承認・skill・作業環境の案内は使わない。
@@ -179,55 +144,7 @@ pub(super) async fn prepare_candidate(
         (Some(plan), Some("mcp")) if plan.is_empty() => Some("write".to_owned()),
         _ => capability,
     };
-    let verified_child_worktree = matches!(
-        (&execution.origin, &alias.place),
-        (super::chat_turn::TurnOrigin::DelegatedWorktree { child: Some(child), .. }, Placement::Child(target)) if child == target
-    );
-    let cwd = if verified_child_worktree {
-        body.cwd.clone()
-    } else if on_child {
-        child_cwd(alias, body.cwd.as_deref(), capability.as_deref())?
-    } else if gated {
-        None
-    } else {
-        let mut requested = body.cwd.clone();
-        requested.iter_mut().for_each(expand_home);
-        // alias 設定の cwd が無いのは管理側の設定不備なので、権限エラーと区別して返す。
-        // リクエスト指定の cwd は許可ルート判定の前に存在を明かさないよう、従来どおり 403 にする。
-        if requested.is_none()
-            && let Some(cwd) = alias.cwd.as_deref()
-            && std::fs::metadata(cwd)
-                .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
-        {
-            tracing::warn!(alias = %name, cwd, "alias working directory does not exist");
-            return Err(AppError::new(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "alias working directory does not exist",
-            ));
-        }
-        host_cwd(alias, requested.as_deref())?
-    };
-    // client の workspace_roots はリクエストで指定された cwd だけを制限する (v1 と同じ)。
-    // alias 設定の cwd は管理者が決めた値で、client が使える alias は aliases で絞られている。
-    if !verified_child_worktree
-        && let (Some(policy), Some(cwd), Some(_)) = (policy, &cwd, &body.cwd)
-    {
-        let mut allowed = false;
-        for root in &policy.workspace_roots {
-            allowed |= if on_child {
-                path_within(cwd, root)?
-            } else {
-                kotoyose_runtime::isolation::validate_cwd(std::path::Path::new(cwd), &[root.into()])
-                    .is_ok()
-            };
-        }
-        if !allowed {
-            return Err(AppError::new(
-                StatusCode::FORBIDDEN,
-                "cwd outside client roots",
-            ));
-        }
-    }
+    let cwd = working_folder(execution, name, gated, capability.as_deref(), policy)?;
     let approval_timeout = config
         .approval_timeout_seconds()
         .map_err(|error| AppError::new(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?
@@ -320,31 +237,13 @@ pub(super) async fn prepare_candidate(
             })
         });
     // bridge の接続は鍵を持たず、turn ごとのトークンで Host の変換口へ入る。
-    let mut bridge_lease = None;
-    if !on_child
-        && let Some((upstream, target)) =
-            kotoyose_domain::resolve::bridge_target(config, connection)
-    {
-        // 変換口が返す出力にも、変換先の 1 本の env の値を出さない。
-        if let kotoyose_domain::AuthConfig::ApiKey {
-            env: Some(env),
-            keys: None,
-            ..
-        } = &target.auth
-            && let Ok(value) = std::env::var(env)
-        {
-            output_secrets.push(value);
-        }
-        if state.bound.get().is_none() {
-            return Err(AppError::new(
-                StatusCode::SERVICE_UNAVAILABLE,
-                "bridge endpoint is not ready",
-            ));
-        }
-        let lease = state.bridge_grants.issue(upstream, &alias.model);
+    let bridge_lease = if on_child {
+        None
+    } else {
+        bridge_lease(state, config, connection, &alias.model, &mut output_secrets)?
+    };
+    if let Some(lease) = &bridge_lease {
         resolved_secret = Some(lease.token().to_owned());
-        output_secrets.push(lease.token().to_owned());
-        bridge_lease = Some(lease);
     }
     // Host で実行する MCP だけ `secret:NAME` を解決する。子機は自身の policy の MCP を使い、
     // Host からは名前 (mcp_refs) しか送らない。
@@ -357,30 +256,10 @@ pub(super) async fn prepare_candidate(
     if !on_child {
         output_secrets.extend(crate::mcp::resolve_all(state, &mut mcps).await?);
     }
-    // Host が中継する MCP の秘密 (`secret:` の解決値・ヘッダーの直接値) と turn ごとのトークンを、
-    // Child の turn でも出力の伏せ字の対象にする。
-    let mut host_mcps = None;
-    if let Some(plan) = child_mcps.as_ref().filter(|plan| !plan.relayed.is_empty()) {
-        let mut relayed: std::collections::BTreeMap<_, _> = plan
-            .relayed
-            .iter()
-            .filter_map(|n| Some((n.clone(), config.mcps.get(n)?.clone())))
-            .collect();
-        output_secrets.extend(crate::mcp::resolve_all(state, &mut relayed).await?);
-        // ヘッダーの直接値も伏せる。公開の定型文のヘッダー (accept など) は除く。
-        // 既知の制限: これは turn の準備のときの値で、turn の途中で秘密を入れ替えた新しい値は伏せられない。
-        output_secrets.extend(
-            relayed
-                .values()
-                .flat_map(crate::host_mcp_gateway::header_secrets),
-        );
-        let token = crate::host_mcp_gateway::new_token();
-        output_secrets.push(token.clone());
-        host_mcps = Some(kotoyose_protocol::delegation_relay::TurnHostMcps {
-            token,
-            names: plan.relayed.clone(),
-        });
-    }
+    let host_mcps = match child_mcps.as_ref().filter(|plan| !plan.relayed.is_empty()) {
+        Some(plan) => Some(relayed_mcps(state, config, &plan.relayed, &mut output_secrets).await?),
+        None => None,
+    };
     let mut issued = None;
     let mut disable_background_tasks = false;
     // orchestrator には、この turn 1 件に限る grant を持つ `kotoyose` MCP を渡す。
@@ -585,57 +464,16 @@ pub(super) async fn prepare_candidate(
         mcps.keys(),
     );
     // 認証ディレクトリのない隔離実行は、会話ごとの置き場へセッションを残して次の turn で再開する。
-    // 用意できなければ従来どおり (置き場なし) で動かす。
-    let mut store_full = false;
-    let claude_config_dir = if crate::claude_sessions::needed(connection, isolated, on_child) {
-        let base = state.claude_sessions_dir.clone();
-        // 分岐元は、この分岐で許可して記録した会話・owner だけ。session id だけでは探さない。
-        // 記録に owner が無い (不明な) ときは複製しない。
-        let source = match &fork_from {
-            Some(fork) => state
-                .sessions
-                .handoff(conversation, owner)
-                .await
-                .ok()
-                .flatten()
-                .and_then(|record| crate::claude_sessions::fork_source(&record, fork)),
-            None => None,
-        };
-        let (owner, conversation, fork) =
-            (owner.clone(), conversation.to_owned(), fork_from.clone());
-        let store = tokio::task::spawn_blocking(move || {
-            let fork_source =
-                fork.as_ref()
-                    .zip(source.as_ref())
-                    .map(
-                        |(fork, (conversation, owner))| crate::claude_sessions::ForkSource {
-                            fork,
-                            conversation,
-                            owner,
-                        },
-                    );
-            crate::claude_sessions::prepare(&base, &owner, &conversation, fork_source)
-        })
-        .await
-        .ok()
-        .and_then(|result| {
-            result
-                .inspect_err(|error| {
-                    tracing::warn!(%error, "could not prepare the Claude session directory");
-                })
-                .ok()
-        });
-        match store {
-            Some(crate::claude_sessions::Store::Ready(dir)) => Some(dir),
-            // 上限を超えた会話は、置き場なしの新しいセッションで始める (再開先は無い)。
-            Some(crate::claude_sessions::Store::Full) => {
-                store_full = true;
-                None
-            }
-            None => None,
-        }
+    let store = if crate::claude_sessions::needed(connection, isolated, on_child) {
+        claude_store(state, owner, conversation, fork_from.as_ref()).await
     } else {
         None
+    };
+    // 上限を超えた会話は、置き場なしの新しいセッションで始める (再開先は無い)。
+    let store_full = matches!(store, Some(crate::claude_sessions::Store::Full));
+    let claude_config_dir = match store {
+        Some(crate::claude_sessions::Store::Ready(dir)) => Some(dir),
+        _ => None,
     };
     // データポリシーで制限された turn (同意あり・なし) では、Claude Code へ Bash を出さない (方針そのものは変えない)。
     // 通常の読み取り専用 alias は読み取りのコマンドを使うので対象にしない。
@@ -688,6 +526,8 @@ pub(super) async fn prepare_candidate(
         } else if resume.is_some() || side.is_some() {
             // サイドチャットの再開先は、接続を確かめて決めたものだけ。
             resume
+        } else if let Some(session) = super::rewind::renamed_session(execution, name, existing) {
+            Some(session.to_owned())
         } else {
             state
                 .sessions
@@ -740,6 +580,14 @@ pub(super) async fn prepare_candidate(
             || on_child
             || req.claude_config_dir.is_some()
             || kotoyose_runtime::isolation::auth_directory(&connection.auth).is_some());
+    let forgets_history = execution.owner == crate::ADMIN_OWNER
+        && execution.policy.is_none()
+        && side.is_none()
+        && connection.driver != Driver::Openai
+        && req.resume_session_id.is_none()
+        && req.fork_from.is_none()
+        && handoff.is_none()
+        && existing.iter().any(|row| row.status == "completed");
     if resumption.is_some() {
         if !keeps_session || req.resume_session_id.is_none() {
             return Err(AppError::new(
@@ -772,6 +620,235 @@ pub(super) async fn prepare_candidate(
         child_mcp_refs: child_mcps.map(|plan| plan.refs),
         host_mcps,
         keeps_session,
+        forgets_history,
+    })
+}
+
+/// 学習に使われうる接続への制限。
+struct Limits {
+    /// 利用者の同意があり、選んだフォルダだけを使える。
+    consented: bool,
+    /// 作業フォルダも道具も渡さない。
+    gated: bool,
+}
+
+/// 接続の data_policy と利用者の同意から、この turn の制限を決める。
+fn training_limits(
+    connection: &Connection,
+    restricted: bool,
+    body: &ChatCompletionRequest,
+) -> Result<Limits, AppError> {
+    // 利用者が会話ごとに明示した同意 (`selection.allow_training_workspace`) があるときだけ、
+    // training_allowed の接続で workspace を使う driver に作業フォルダと、Write 上限・実行不可の承認を渡す。
+    // 毎ターン送られた値だけを見る。/v1 では selection が使えないため外部 client は同意できない。
+    // MCP・skill・隔離実行・委譲は同意があっても制限のまま。
+    let consent_asked = restricted
+        && connection.data_policy == DataPolicy::TrainingAllowed
+        && connection.driver != Driver::Openai
+        && body
+            .selection
+            .as_ref()
+            .is_some_and(|selection| selection.allow_training_workspace);
+    // 購読の接続は認証ディレクトリを隔離実行へ書込可能で束ねる。そこへ書かれた設定や読まれた
+    // トークンから実行や持ち出しにつながるため、同意は API キーの接続にだけ使える。
+    // 候補ごとに判定する (pool の候補が購読なら、その候補の準備が 422 で失敗する)。
+    if consent_asked && !connection.auth.allows_training_workspace() {
+        return Err(AppError::new(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "sharing a folder needs an API-key connection; this connection signs in with a subscription",
+        ));
+    }
+    let consented = consent_asked;
+    let gated = restricted && !consented;
+    if gated && body.cwd.is_some() {
+        // openai driver は作業フォルダを使わない。黙って捨てずに、送らないよう案内して拒否する。
+        let message = if connection.driver == Driver::Openai {
+            "this model does not use a working folder; send the request without cwd"
+        } else {
+            "cwd is not allowed by the connection data policy"
+        };
+        return Err(AppError::new(StatusCode::FORBIDDEN, message));
+    }
+    // 同意があっても、共有するフォルダを明示させる (alias や place の既定のフォルダへは落とさない)。
+    if consented && body.cwd.is_none() {
+        return Err(AppError::new(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "choose a folder to share with this model",
+        ));
+    }
+    Ok(Limits { consented, gated })
+}
+
+/// この turn の作業フォルダ。頼まれたフォルダが、alias・Child・client の許す範囲にあることも確かめる。
+fn working_folder(
+    execution: &ExecutionContext,
+    name: &str,
+    gated: bool,
+    capability: Option<&str>,
+    policy: Option<&ClientPolicy>,
+) -> Result<Option<String>, AppError> {
+    let body = &execution.body;
+    let alias = &execution.config.aliases[name];
+    let on_child = matches!(alias.place, Placement::Child(_));
+    let verified_child_worktree = matches!(
+        (&execution.origin, &alias.place),
+        (super::chat_turn::TurnOrigin::DelegatedWorktree { child: Some(child), .. }, Placement::Child(target)) if child == target
+    );
+    let cwd = if verified_child_worktree {
+        body.cwd.clone()
+    } else if on_child {
+        child_cwd(alias, body.cwd.as_deref(), capability)?
+    } else if gated {
+        None
+    } else {
+        let mut requested = body.cwd.clone();
+        requested.iter_mut().for_each(expand_home);
+        // alias 設定の cwd が無いのは管理側の設定不備なので、権限エラーと区別して返す。
+        // リクエスト指定の cwd は許可ルート判定の前に存在を明かさないよう、従来どおり 403 にする。
+        if requested.is_none()
+            && let Some(cwd) = alias.cwd.as_deref()
+            && std::fs::metadata(cwd)
+                .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
+        {
+            tracing::warn!(alias = %name, cwd, "alias working directory does not exist");
+            return Err(AppError::new(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "alias working directory does not exist",
+            ));
+        }
+        host_cwd(alias, requested.as_deref())?
+    };
+    // client の workspace_roots はリクエストで指定された cwd だけを制限する (v1 と同じ)。
+    // alias 設定の cwd は管理者が決めた値で、client が使える alias は aliases で絞られている。
+    if !verified_child_worktree
+        && let (Some(policy), Some(cwd), Some(_)) = (policy, &cwd, &body.cwd)
+    {
+        let mut allowed = false;
+        for root in &policy.workspace_roots {
+            allowed |= if on_child {
+                path_within(cwd, root)?
+            } else {
+                kotoyose_runtime::isolation::validate_cwd(std::path::Path::new(cwd), &[root.into()])
+                    .is_ok()
+            };
+        }
+        if !allowed {
+            return Err(AppError::new(
+                StatusCode::FORBIDDEN,
+                "cwd outside client roots",
+            ));
+        }
+    }
+    Ok(cwd)
+}
+
+/// bridge の接続なら、この turn だけのトークンを発行する。変換先の鍵とトークンは出力から伏せる。
+fn bridge_lease(
+    state: &AppState,
+    config: &ConfigV2,
+    connection: &Connection,
+    model: &str,
+    output_secrets: &mut Vec<String>,
+) -> Result<Option<crate::claude_bridge::BridgeLease>, AppError> {
+    let Some((upstream, target)) = kotoyose_domain::resolve::bridge_target(config, connection)
+    else {
+        return Ok(None);
+    };
+    // 変換口が返す出力にも、変換先の 1 本の env の値を出さない。
+    if let kotoyose_domain::AuthConfig::ApiKey {
+        env: Some(env),
+        keys: None,
+        ..
+    } = &target.auth
+        && let Ok(value) = std::env::var(env)
+    {
+        output_secrets.push(value);
+    }
+    if state.bound.get().is_none() {
+        return Err(AppError::new(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "bridge endpoint is not ready",
+        ));
+    }
+    let lease = state.bridge_grants.issue(upstream, model);
+    output_secrets.push(lease.token().to_owned());
+    Ok(Some(lease))
+}
+
+/// Host が中継する MCP の名前と、この turn のトークン。
+/// MCP の秘密 (`secret:` の解決値・ヘッダーの直接値) とトークンは、Child の turn でも出力の伏せ字の対象にする。
+async fn relayed_mcps(
+    state: &AppState,
+    config: &ConfigV2,
+    names: &[String],
+    output_secrets: &mut Vec<String>,
+) -> Result<kotoyose_protocol::delegation_relay::TurnHostMcps, AppError> {
+    let mut relayed: std::collections::BTreeMap<_, _> = names
+        .iter()
+        .filter_map(|n| Some((n.clone(), config.mcps.get(n)?.clone())))
+        .collect();
+    output_secrets.extend(crate::mcp::resolve_all(state, &mut relayed).await?);
+    // ヘッダーの直接値も伏せる。公開の定型文のヘッダー (accept など) は除く。
+    // 既知の制限: これは turn の準備のときの値で、turn の途中で秘密を入れ替えた新しい値は伏せられない。
+    output_secrets.extend(
+        relayed
+            .values()
+            .flat_map(crate::host_mcp_gateway::header_secrets),
+    );
+    let token = crate::host_mcp_gateway::new_token();
+    output_secrets.push(token.clone());
+    Ok(kotoyose_protocol::delegation_relay::TurnHostMcps {
+        token,
+        names: names.to_vec(),
+    })
+}
+
+/// 会話ごとの Claude のセッションの置き場。用意できなければ、置き場なしで動かす。
+async fn claude_store(
+    state: &AppState,
+    owner: &str,
+    conversation: &str,
+    fork_from: Option<&ForkFrom>,
+) -> Option<crate::claude_sessions::Store> {
+    let base = state.claude_sessions_dir.clone();
+    // 分岐元は、この分岐で許可して記録した会話・owner だけ。session id だけでは探さない。
+    // 記録に owner が無い (不明な) ときは複製しない。
+    let source = match fork_from {
+        Some(fork) => state
+            .sessions
+            .handoff(conversation, owner)
+            .await
+            .ok()
+            .flatten()
+            .and_then(|record| crate::claude_sessions::fork_source(&record, fork)),
+        None => None,
+    };
+    let (owner, conversation, fork) = (
+        owner.to_owned(),
+        conversation.to_owned(),
+        fork_from.cloned(),
+    );
+    tokio::task::spawn_blocking(move || {
+        let fork_source =
+            fork.as_ref()
+                .zip(source.as_ref())
+                .map(
+                    |(fork, (conversation, owner))| crate::claude_sessions::ForkSource {
+                        fork,
+                        conversation,
+                        owner,
+                    },
+                );
+        crate::claude_sessions::prepare(&base, &owner, &conversation, fork_source)
+    })
+    .await
+    .ok()
+    .and_then(|result| {
+        result
+            .inspect_err(|error| {
+                tracing::warn!(%error, "could not prepare the Claude session directory");
+            })
+            .ok()
     })
 }
 

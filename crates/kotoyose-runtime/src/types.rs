@@ -18,6 +18,9 @@ use std::{
 /// 完了時に取得した CLI のターン位置。配信する TurnEvent から独立して保持する。
 pub type TurnReference = Arc<std::sync::OnceLock<String>>;
 
+/// 会話の前の内容を知らないセッションで始めたことを、利用者に知らせる文。
+pub const FORGOTTEN_HISTORY: &str = "The model started without the earlier messages of this chat. Repeat anything it still needs to know.";
+
 /// driver が使っているセッションの事情を、turn の途中で呼び出し側へ返す口。clone は同じ状態を指す。
 /// 既定値は知らせ先なし。
 #[derive(Clone, Default)]

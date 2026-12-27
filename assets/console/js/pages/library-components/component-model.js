@@ -1,6 +1,8 @@
 // Models, Toolsets and Places: DOM-free data for their forms. The server owns the rules (names, reasons, what a
 // place can browse); this module only reads the catalog and shapes the PUT bodies from the values the form holds.
 
+import { sortNames } from "../../core/tag-view.js";
+
 export const TEAM_COMPONENTS = Object.freeze([
   ["models", "Team models"], ["toolsets", "Team toolsets"], ["places", "Team places"],
 ]);
@@ -36,6 +38,20 @@ export function machineChoices(children = []) {
     { value: "host", label: "Host (this machine)" },
     ...children.map((child) => ({ value: `child:${child.name}`, label: `Child · ${child.name}` })),
   ];
+}
+
+/** Heading of a machine's places in the list, in the words of the Machine choices. */
+export function machineHeading(place) {
+  return isChildMachine(place.on) ? `Child · ${place.on.slice("child:".length)}` : "Host";
+}
+
+/** The places as the list shows them: the host's first, then each Child's by its name. */
+export function placesByMachine(places = {}) {
+  const machine = (name) => (isChildMachine(places[name].on) ? places[name].on : "");
+  const names = sortNames(Object.keys(places));
+  const machines = sortNames([...new Set(names.map(machine))]);
+  return Object.fromEntries(machines.flatMap((on) => names.filter((name) => machine(name) === on))
+    .map((name) => [name, places[name]]));
 }
 
 /**
@@ -101,10 +117,14 @@ export function toolsetBody(form) {
   };
 }
 
-/** PUT body of a place. `isolation` is sent for the host only; a child place keeps the default (local). */
+/**
+ * PUT body of a place. `isolation` is sent for the host only; a child place keeps the default (local). `sameAsChild`
+ * (true or false) says whether the server keeps the folders in step with the Child; null leaves that as it is.
+ */
 export function placeBody(form) {
   const body = { on: form.on };
   if (!isChildMachine(form.on)) body.isolation = form.isolation;
+  if (typeof form.sameAsChild === "boolean") body.same_as_child = form.sameAsChild;
   return { ...body, cwd: orNull(form.cwd), roots: [...form.roots], description: orNull(form.description) };
 }
 

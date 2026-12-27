@@ -350,6 +350,11 @@ impl AgentDriver for ClaudeDriver {
                     process.close().await;
                     process = JsonProcess::spawn(driver.command(&req, false, mcp.as_ref())?)?;
                     req.session_restarted.mark_restarted();
+                    let _ = tx
+                        .send(TurnEvent::Warning {
+                            message: crate::FORGOTTEN_HISTORY.into(),
+                        })
+                        .await;
                     resume = None;
                     probe = StartupProbe::default();
                 }

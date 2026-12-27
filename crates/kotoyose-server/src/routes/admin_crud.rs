@@ -1,13 +1,14 @@
 use super::chat::require_admin_csrf;
 use super::tags::warn_tag_failure;
-use crate::{auth::RequireAdmin, error::AppError, state::AppState};
+use crate::{auth::RequireAdmin, child_auto_apply, error::AppError, state::AppState};
 use axum::{
     Json,
     extract::{Path, Query, State},
     http::{StatusCode, request::Parts},
 };
 use kotoyose_domain::{
-    ConfigV2, McpServer, ModelOverride, ModelRef, TagKind, ToolsetRef, remove_toolset_refs,
+    ConfigV2, Machine, McpServer, ModelOverride, ModelRef, Place, TagKind, ToolsetRef,
+    remove_toolset_refs,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -90,7 +91,61 @@ crud!(
     toolsets,
     Some(TagKind::Toolset)
 );
-crud!(places, put_place, delete_place, places, None);
+crud!(@list_delete places, delete_place, places, None, keep_refs);
+
+/// place の保存。本文は place の項目と、任意の `same_as_child`。
+/// - `true`: Child が今許可しているフォルダを `roots` に書き、以後も Child に合わせる。
+/// - `false`: 送られた `roots` を使い、合わせるのをやめる。
+/// - 無し (前からの呼び出し): `roots` をそのまま使う。`roots` も場所も変わらなければ、合わせている印は残す。
+pub async fn put_place(
+    _admin: RequireAdmin,
+    State(state): State<Arc<AppState>>,
+    Path(name): Path<String>,
+    parts: Parts,
+    Json(mut body): Json<Value>,
+) -> Result<Json<Value>, AppError> {
+    require_admin_csrf(&parts)?;
+    let invalid = |detail: &str| AppError::new(StatusCode::UNPROCESSABLE_ENTITY, detail);
+    let same_as_child = match body
+        .as_object_mut()
+        .and_then(|body| body.remove("same_as_child"))
+    {
+        None | Some(Value::Null) => None,
+        Some(Value::Bool(value)) => Some(value),
+        Some(_) => return Err(invalid("same_as_child must be true or false")),
+    };
+    let mut entry: Place =
+        serde_json::from_value(body).map_err(|_| invalid("invalid configuration entry"))?;
+    let mut guard = state.config.write().await;
+    let child = match (&entry.on, same_as_child) {
+        (Machine::Child(child), Some(true)) => Some(child.clone()),
+        (_, Some(true)) => return Err(invalid("same_as_child needs a child place")),
+        // 印は「Host が最後に書いた roots」と比べるので、変えていなければ同じ Child に付け直しても同じ。
+        (Machine::Child(child), None) if child_auto_apply::follows(&state, &name, &entry) => {
+            Some(child.clone())
+        }
+        _ => None,
+    };
+    if let (Some(child), Some(true)) = (&child, same_as_child) {
+        entry.roots = child_auto_apply::child_folders(&state, child);
+        if entry.roots.is_empty() {
+            return Err(AppError::new(
+                StatusCode::CONFLICT,
+                "the child has not reported any folders yet",
+            ));
+        }
+        if entry.cwd.is_none() {
+            entry.cwd = entry.roots.first().cloned();
+        }
+    }
+    let roots = entry.roots.clone();
+    let mut config = guard.clone();
+    config.places.insert(name.clone(), entry);
+    *guard = state.commit_config(config).await?;
+    let target = child.as_deref().map(|child| (child, roots));
+    child_auto_apply::set_following(&state, &name, target).await?;
+    Ok(Json(json!({"status":"ok","name":name})))
+}
 
 /// MCP の削除。alias / toolset からの参照も同じ書き込みで外す。一覧は `admin_mcp::list` (伏せ字付き)。
 pub async fn delete_mcp(

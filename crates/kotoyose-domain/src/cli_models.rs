@@ -265,7 +265,8 @@ fn model(id: &str, label: &str) -> Option<CliModel> {
     })
 }
 
-fn dedupe(models: Vec<CliModel>) -> Vec<CliModel> {
+/// 同じ id の 2 つ目以降を除く。
+pub fn dedupe(models: Vec<CliModel>) -> Vec<CliModel> {
     let mut seen = std::collections::HashSet::new();
     models
         .into_iter()

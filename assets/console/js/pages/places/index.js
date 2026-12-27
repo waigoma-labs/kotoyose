@@ -1,18 +1,17 @@
 // Places: where a compose alias runs. A host place can isolate its work on this machine; a Child place runs on that
-// Child. Workspaces determine which folders callers can browse and choose for a session.
+// Child. Its folders are the ones callers can browse and choose for a session (folders-field.js).
 
 import { api } from "../../core/api.js";
-import { el } from "../../core/dom.js";
 import { descriptionField, propertyRows } from "../../components/settings-parts.js";
 import { entityForm, entityHash, entityPage, SAVED } from "../../components/entity-page.js";
-import { selectInput, textInput } from "../../components/form.js";
+import { selectInput } from "../../components/form.js";
 import { usedBySection } from "../../components/used-by.js";
 import { notice } from "../../components/states.js";
 import { catalogNotice, loadCatalog } from "../library-components/sections.js";
 import {
-  ISOLATION_CHOICES, composeUsers, isChildMachine, machineChoices, placeBody,
+  ISOLATION_CHOICES, composeUsers, isChildMachine, machineChoices, machineHeading, placeBody, placesByMachine,
 } from "../library-components/component-model.js";
-import { rootsEditor } from "../library-components/roots-editor.js";
+import { placeFolders } from "./folders-field.js";
 
 export const placeHash = (name) => entityHash("places", name);
 
@@ -37,29 +36,32 @@ export async function renderPlaces(main, context) {
   return entityPage(main, context, {
     route: "places",
     title: "Places",
-    subtitle: "Choose where a compose alias runs and which workspace folders are available on that machine.",
+    subtitle: "Choose where a compose alias runs and which folders it can use there.",
     newLabel: "New place",
     singular: "place",
-    items: config.places || {},
+    items: placesByMachine(config.places),
+    ordered: true,
+    groupBy: machineHeading,
     emptyText: "No places yet. Create one to say where work runs and which folders it may use.",
     notices: [catalogNotice(error), childrenNotice(childrenError)],
-    row: (_name, place) => ({ sub: [place.on, place.cwd].filter(Boolean).join(" · ") || null }),
+    row: (_name, place) => ({ sub: place.cwd || null }),
     editor: ({ name, isNew, value }) => {
       const machine = selectInput(value.on ?? "host", machineChoices(children), { "aria-label": "Machine" });
       const isolation = selectInput(value.isolation ?? "local", ISOLATION_CHOICES, { "aria-label": "Isolation" });
-      const cwd = textInput(value.cwd ?? "", { "aria-label": "Starts in", placeholder: "/path/to/folder" });
       const catalogPlace = isNew ? null : catalogPlaces.get(name) || null;
-      const roots = rootsEditor({ place: isNew ? null : name, browse: catalogPlace?.browse ?? null, on: value.on, value: value.roots || [] });
+      const place = placeFolders({ name: isNew ? null : name, value, browse: catalogPlace?.browse ?? null, children });
       const description = descriptionField(value.description);
       const rows = propertyRows([
         { label: "Machine", control: machine, hint: "Host runs on this machine; a Child runs on that enrolled machine." },
         { label: "Isolation", control: isolation, hint: "Host places only. Isolated work runs in a sandbox on this machine." },
-        { label: "Starts in", control: cwd, hint: "The default folder for compose aliases that use this place." },
-        { label: "Workspaces", control: el("div", { role: "group", "aria-label": "Workspaces" }, roots.node),
-          hint: "The folders sessions here may use and browse. Empty leaves them unlimited." },
+        { label: "Folders", control: place.folders },
+        { label: "Default folder", control: place.defaultFolder, hint: "Where work starts when no folder is chosen." },
       ]);
       const syncIsolation = () => rows.setRowHidden(isolation, isChildMachine(machine.value));
-      machine.addEventListener("change", syncIsolation);
+      machine.addEventListener("change", () => {
+        syncIsolation();
+        place.setMachine(machine.value);
+      });
       syncIsolation();
       const { form, isDirty } = entityForm({
         name: isNew ? null : name,
@@ -73,13 +75,19 @@ export async function renderPlaces(main, context) {
         refresh,
         remove: () => api.deletePlace(name),
         save: async (target) => {
-          await api.putPlace(target, placeBody({
+          const body = placeBody({
             on: machine.value,
             isolation: isolation.value,
-            cwd: cwd.value,
-            roots: roots.read(),
+            ...place.read(),
             description: description.value,
-          }));
+          });
+          try {
+            await api.putPlace(target, body);
+          } catch (error) {
+            // The server's words name the config keys; say it with the labels of this form.
+            if (/cwd outside roots/.test(error.message)) throw new Error("Default folder is not in Folders.");
+            throw error;
+          }
           return isNew ? { hash: placeHash(target) } : { refresh: SAVED };
         },
       });

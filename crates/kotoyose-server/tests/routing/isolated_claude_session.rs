@@ -153,6 +153,78 @@ async fn consecutive_turns_share_one_directory_and_the_second_resumes() {
     assert!(others[2].as_ref().unwrap().is_dir());
 }
 
+/// Chat の選択で 1 回送る。
+async fn choose(app: &Router, key: &str, selection: Value) {
+    let mut selection = selection;
+    selection["model"] = json!("claude/open-model");
+    selection["place"] = json!("host");
+    let status = turn(
+        app,
+        "claude/open-model",
+        key,
+        json!({"selection": selection}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+}
+
+fn resumed(fake: &Fake) -> Vec<Option<String>> {
+    fake.0
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|req| req.resume_session_id.clone())
+        .collect()
+}
+
+#[tokio::test]
+async fn another_effort_or_toolset_continues_the_same_session() {
+    let sessions = tempfile::tempdir().unwrap();
+    let (_state, fake, app) = setup(sessions.path());
+    choose(&app, "c1", json!({"effort": "medium"})).await;
+    choose(&app, "c1", json!({"effort": "high"})).await;
+    choose(&app, "c1", json!({"effort": "high", "toolset": "coding"})).await;
+    choose(&app, "c1", json!({})).await;
+    // 同じモデル・接続・場所の alias へ替えても続ける。
+    assert_eq!(turn(&app, "open", "c1", json!({})).await, StatusCode::OK);
+    let same = Some("sess-1".to_owned());
+    assert_eq!(
+        resumed(&fake),
+        [None, same.clone(), same.clone(), same.clone(), same]
+    );
+    // ほかの会話のセッションは続けない。
+    choose(&app, "c2", json!({"effort": "low"})).await;
+    assert_eq!(resumed(&fake)[5], None);
+}
+
+#[tokio::test]
+async fn another_connection_does_not_continue_the_session() {
+    let sessions = tempfile::tempdir().unwrap();
+    let (state, fake, app) = setup(sessions.path());
+    choose(&app, "c1", json!({"effort": "medium"})).await;
+    assert_eq!(turn(&app, "home", "c1", json!({})).await, StatusCode::OK);
+    assert_eq!(resumed(&fake), [None, None]);
+    // 前の内容を知らずに始めたことを、2 つ目の turn にだけ残す。
+    let rows = state
+        .sessions
+        .get_session_detail("c1", None, None, Some("admin"))
+        .await
+        .unwrap()
+        .unwrap()
+        .interactions;
+    let mut warnings = Vec::new();
+    for row in &rows {
+        let events = state.sessions.list_events(row.id).await.unwrap();
+        warnings.push(
+            events
+                .iter()
+                .filter(|event| event.kind == "warning")
+                .count(),
+        );
+    }
+    assert_eq!(warnings, [0, 1]);
+}
+
 #[tokio::test]
 async fn connections_with_an_auth_directory_get_no_session_directory() {
     let sessions = tempfile::tempdir().unwrap();
@@ -222,8 +294,7 @@ async fn rewind_fork_copies_the_source_session_into_the_new_directory() {
     )
     .await;
     assert_eq!(status, StatusCode::OK);
-    let requests = fake.0.lock().unwrap();
-    let forked = requests.last().unwrap();
+    let forked = fake.0.lock().unwrap().last().unwrap().clone();
     assert_eq!(
         forked
             .fork_from
@@ -236,4 +307,10 @@ async fn rewind_fork_copies_the_source_session_into_the_new_directory() {
     assert!(dest.join("projects/p/sess-1.jsonl").is_file());
     // 分岐元の置き場そのものは新しい実行へ渡さない。
     assert!(!dest.starts_with(&source));
+    // 分岐した会話で effort を変えても、分岐した時点へ戻らずに続ける。
+    choose(&app, "fork", json!({"effort": "high"})).await;
+    let requests = fake.0.lock().unwrap();
+    let next = requests.last().unwrap();
+    assert!(next.fork_from.is_none());
+    assert_eq!(next.resume_session_id.as_deref(), Some("forked"));
 }

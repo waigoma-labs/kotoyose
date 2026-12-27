@@ -57,6 +57,15 @@ async fn preview_and_the_installed_source_carry_the_rule_findings() {
     let (status, body) = post_json(&app, &format!("/admin/sources/{id}/inspect"), json!({})).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["inspection"]["risk"], "danger");
+    // 本文なしの頼み方 (2.7.3) も、続きの頼み方も受ける。知らない範囲は断る。
+    let path = format!("/admin/sources/{id}/inspect");
+    let (status, _) = call(&app, "POST", &path, None, true).await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, body) = post_json(&app, &path, json!({"scope": "rest", "calls": 4})).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["inspection"]["next"], json!([]));
+    let (status, _) = post_json(&app, &path, json!({"scope": "everything"})).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
     let (status, _) = post_json(&app, "/admin/sources/missing/inspect", json!({})).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
 }

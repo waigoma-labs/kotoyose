@@ -579,6 +579,80 @@ fn place_is_skipped_without_usable_roots_and_after_a_manual_delete() {
 }
 
 #[test]
+fn a_created_place_follows_the_child_folders() {
+    let (config, record) = created("", &["claude"], &["/srv/me/work"]);
+    assert_eq!(record.following["win"], ["/srv/me/work"]);
+
+    // 広げると roots だけが変わり、中に残った cwd は動かさない。
+    let plan = run(&config, &["claude"], &["/srv/me", "/data"], &record);
+    let (config, record) = applied(&plan);
+    assert_eq!(config.places["win"].roots, ["/srv/me", "/data"]);
+    assert_eq!(config.places["win"].cwd.as_deref(), Some("/srv/me/work"));
+    assert!(kinds(&plan).contains(&NoteKind::PlaceFolders));
+    assert!(run(&config, &["claude"], &["/srv/me", "/data"], &record).is_unchanged());
+
+    // 許可から外れた cwd は先頭へ移す。自動作成が off でも同じ。
+    let plan = follow(&config, "win", &strings(&["/data", "/srv/other"]), &record);
+    let (config, record) = applied(&plan);
+    assert_eq!(config.places["win"].roots, ["/data", "/srv/other"]);
+    assert_eq!(config.places["win"].cwd.as_deref(), Some("/data"));
+
+    // Host が書き直しただけなので「手で編集された」とはみなさず、purge で片付く。
+    let plan = purge(&config, &record);
+    assert!(plan.config.places.is_empty());
+    assert!(plan.record.following.is_empty());
+}
+
+#[test]
+fn a_place_narrowed_by_hand_is_never_widened() {
+    let (mut config, record) = created("", &["claude"], &["/srv/me"]);
+    let place = config.places.get_mut("win").unwrap();
+    place.roots = strings(&["/srv/me/work"]);
+    place.cwd = Some("/srv/me/work".into());
+    let plan = run(&config, &["claude"], &["/srv/me", "/data"], &record);
+    assert_eq!(plan.config.places["win"].roots, ["/srv/me/work"]);
+    assert!(plan.record.following.is_empty());
+
+    // 印の無い place (前の版で作ったもの) も変えない。
+    let old: AutoRecord =
+        serde_json::from_value(serde_json::json!({"place": {"name": "win", "hash": "h"}})).unwrap();
+    let plan = run(&config, &["claude"], &["/srv/me", "/data"], &old);
+    assert_eq!(plan.config.places["win"].roots, ["/srv/me/work"]);
+}
+
+#[test]
+fn a_child_without_usable_folders_leaves_the_place_as_it_was() {
+    let (config, record) = created("", &["claude"], &["/srv/me"]);
+    for roots in [&[][..], &["relative"][..]] {
+        let plan = run(&config, &["claude"], roots, &record);
+        assert_eq!(plan.config.places["win"].roots, ["/srv/me"]);
+        assert_eq!(plan.record.following["win"], ["/srv/me"]);
+    }
+}
+
+#[test]
+fn a_folder_change_that_breaks_the_settings_is_reported_and_dropped() {
+    let (mut config, mut record) = created("", &["claude"], &["/srv/me"]);
+    // 別の Child に移した place は、この Child には合わせない。
+    config.places.get_mut("win").unwrap().on = Machine::Child("other".into());
+    let plan = follow(&config, "win", &strings(&["/data"]), &record);
+    assert_eq!(plan.config.places["win"].roots, ["/srv/me"]);
+    assert!(plan.record.following.is_empty());
+
+    // ほかの設定が検証を通らないときは、何も変えずに理由を残す。印は残り、次の hello でやり直す。
+    config.places.get_mut("win").unwrap().on = Machine::Child("win".into());
+    config.places.insert(
+        "broken".into(),
+        serde_yaml_ng::from_str("{on: host, cwd: relative}").unwrap(),
+    );
+    record.following.insert("win".into(), strings(&["/srv/me"]));
+    let plan = follow(&config, "win", &strings(&["/data"]), &record);
+    assert!(!plan.config_changed);
+    assert_eq!(kinds(&plan), [NoteKind::Rejected]);
+    assert_eq!(plan.record.following["win"], ["/srv/me"]);
+}
+
+#[test]
 fn the_place_stays_when_adapters_are_gone() {
     let (next, record) = created("", &["claude"], &["/srv/me/work"]);
     let plan = run_gone(&next, &[], &["/srv/me/work"], &record);
@@ -704,6 +778,10 @@ fn the_record_round_trips_as_children_json() {
     assert_eq!(json["place"]["name"], "win");
     assert_eq!(json["dismissed_providers"], serde_json::json!(["grok"]));
     assert!(json.get("place_dismissed").is_none());
+    assert_eq!(
+        json["following"],
+        serde_json::json!({"win": ["/srv/me/work"]})
+    );
     assert_eq!(serde_json::from_value::<AutoRecord>(json).unwrap(), record);
     // 空の記録でも読め、古い・足りない項目も既定になる。
     assert_eq!(

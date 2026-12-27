@@ -1,7 +1,8 @@
 /* Focus view of the Chat page: html[data-chat-focus] drops the console chrome and the cards.
    Everything here sits under that attribute, so the normal view is untouched. */
 
-[data-chat-focus] .shell { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto; }
+/* Not the 100vh of base.css: with a phone's address bar on show that is taller than the screen, and the header scrolls away. */
+[data-chat-focus] .shell { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto; min-height: 100dvh; }
 [data-chat-focus] .shell > .sidebar { display: none; }
 
 [data-chat-focus] .main--chat {

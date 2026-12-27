@@ -20,6 +20,7 @@ const NOTE_LABELS = {
   kept_referenced: "Kept (in use)",
   place_kept_referenced: "Place kept (in use)",
   kept_compose_alias: "Kept (compose alias)",
+  place_folders: "Place folders updated",
   rejected: "Not changed",
   unknown_adapter: "Unknown adapter",
   invalid_child_name: "Invalid name",

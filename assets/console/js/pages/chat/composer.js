@@ -1,3 +1,4 @@
+import { bytesLabel } from "../../core/format.js";
 import { adoptedFolder } from "./host-sync.js";
 import { mountDraft } from "./draft.js";
 import { mountSendNotice } from "./send-notice.js";
@@ -15,7 +16,7 @@ import { mountContextMeter } from "./context-meter.js";
 import { sendKeyHint, shouldSubmitOnEnter, softKeyboardVisible } from "./enter-policy.js";
 import { loadSendKey } from "./chat-preferences.js";
 import { selectionInfo, savePreferredModel } from "./helpers.js";
-import { formatBytes, readAttachments } from "./attachments.js";
+import { readAttachments } from "./attachments.js";
 import { draftsHold } from "./draft-store.js";
 import {
   addFileAttachment, attachmentOwner, currentTarget, fileConsentNotice, discardRewindUploads, fileChip, filesBlocked,
@@ -43,7 +44,7 @@ function attachmentChip(chat, item, idx) {
   return el("span", { class: "chip chat-attach-chip" },
     item.kind === "image" ? el("img", { class: "chat-attach-thumb", src: item.dataUrl, alt: "" }) : null,
     el("span", {}, item.name),
-    el("span", { class: "mono small muted" }, formatBytes(item.size)),
+    el("span", { class: "mono small muted" }, bytesLabel(item.size)),
     remove);
 }
 

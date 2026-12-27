@@ -2,6 +2,7 @@
 // changes), questions are streamed here, and a turn found running is reattached. It never registers with the turn
 // store, so a side turn moves no list row, unread mark, notification or title. Nothing is polled.
 
+import { newRequestId as makeRequestId } from "./helpers.js";
 import { api as consoleApi } from "../../core/api.js";
 import { keepsUnsaved } from "../../core/unsaved.js";
 import { loadSideWeb, saveSideWeb } from "./chat-preferences.js";
@@ -43,10 +44,6 @@ const progressOf = (record) => (record
   ? `${record.status}|${record.interactionId}|${Boolean(record.runTarget)}|${Boolean(record.text || record.thinking || record.events?.length)}`
   : "");
 
-function defaultRequestId() {
-  return globalThis.crypto?.randomUUID?.() ?? `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
-}
-
 function defaultStorage() {
   try {
     return globalThis.sessionStorage ?? null;
@@ -65,7 +62,7 @@ function defaultStorage() {
  */
 export function createSideSync({
   api = consoleApi, store = turnStore, getKey, getUnsavedKey = () => null, onState, isAlive = () => true,
-  pending = unconfirmed, storage = defaultStorage(), delays = RECONNECT_DELAYS_MS, newRequestId = defaultRequestId,
+  pending = unconfirmed, storage = defaultStorage(), delays = RECONNECT_DELAYS_MS, newRequestId = makeRequestId,
 }) {
   let key;
   let saved = false;

@@ -394,6 +394,9 @@
   font-weight: 600;
 }
 .tag-group:first-child .group-title { border-top: 0; }
+/* In a split list the heading stays quiet and the rows are indented under it, like the main menu. */
+.entity-list-pane .tag-group .group-title { padding: 12px 10px 4px; color: var(--text-3); font-size: 12px; font-weight: 500; }
+.entity-list-pane .tag-group .group-title ~ .rows .list-row.compact { padding-inline-start: 22px; }
 .group-count {
   padding: 0 6px;
   border-radius: 8px;
@@ -962,7 +965,6 @@ p.card-body.muted {
 .section-heading { display: flex; align-items: baseline; gap: 10px; }
 .table-cell-label { display: none; }
 .table-cell-content { min-width: 0; }
-.table .action-cell { text-align: right; }
 .peek-title.mono { font-size: 16px; font-weight: 500; }
 @media (max-width: 760px) {
   .responsive-table,
@@ -1414,9 +1416,6 @@ p.card-body.muted {
 }
 .check-row input { flex: none; align-self: center; }
 .check-box:empty { display: none; }
-.ordered-check { max-height: 260px; }
-.ordered-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; }
-.ordered-row > .check-row { min-width: 0; overflow-wrap: anywhere; }
 .ordered-moves { display: flex; align-items: center; gap: 4px; flex: none; }
 .ordered-moves .btn-sm { min-width: 28px; justify-content: center; padding: 0 6px; }
 

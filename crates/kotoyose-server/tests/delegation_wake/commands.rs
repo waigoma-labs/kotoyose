@@ -274,18 +274,27 @@ async fn deleting_the_conversation_stops_its_commands_and_removes_their_rows() {
     assert!(std::fs::metadata(format!("/proc/{pid}")).is_ok());
     // 親の turn を終えてから、会話を削除する (動いている会話は消せない)。
     end_parent(&h, &parent).await;
-    let request = Request::builder()
-        .method("DELETE")
-        .uri(format!("http://localhost/admin/sessions/{key}"))
-        .header("origin", "http://localhost")
-        .header("x-kotoyose-admin", "1")
-        .body(Body::empty())
-        .unwrap();
-    let response = build_router(h.state.clone())
-        .oneshot(request)
-        .await
-        .unwrap();
-    assert_eq!(response.status(), StatusCode::NO_CONTENT);
+    // 終わったコマンドを知らせる自動起床が先に始まると、その間の削除は 409 になる。終わるのを待って消し直す。
+    let mut status = StatusCode::CONFLICT;
+    for _ in 0..500 {
+        let request = Request::builder()
+            .method("DELETE")
+            .uri(format!("http://localhost/admin/sessions/{key}"))
+            .header("origin", "http://localhost")
+            .header("x-kotoyose-admin", "1")
+            .body(Body::empty())
+            .unwrap();
+        status = build_router(h.state.clone())
+            .oneshot(request)
+            .await
+            .unwrap()
+            .status();
+        if status != StatusCode::CONFLICT {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(status, StatusCode::NO_CONTENT);
     // プロセスが止まり、行も、終わった行も、通知も残らない。
     for _ in 0..500 {
         let alive = std::fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|stat| {

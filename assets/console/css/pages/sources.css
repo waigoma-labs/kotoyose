@@ -183,6 +183,23 @@
   gap: 8px;
 }
 .source-ai-check { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
+.source-unread > summary { cursor: pointer; }
+.source-unread-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.source-unread-list > li {
+  display: flex;
+  justify-content: space-between;
+  gap: 2px 16px;
+}
+.source-unread-list > li > .mono { min-width: 0; overflow-wrap: anywhere; }
+.source-unread-list > li > .muted { flex: none; }
+.source-unread > .btn { margin-top: 4px; padding-inline: 0; }
 .source-finding-list {
   display: flex;
   flex-direction: column;
@@ -207,18 +224,6 @@
 }
 
 /* Skills / MCPs 連携バッジ・Installed from・MCP 下書き行 (js/pages/sources/badges.js) */
-.source-chip-group {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  flex-wrap: wrap;
-}
-.source-chip {
-  max-width: 240px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
 .source-installed-summary {
   display: flex;
   align-items: center;

@@ -117,3 +117,20 @@ test("updateConversationAgents and hydrateHistoricalTurns reach the response bub
   chat.hydrateHistoricalTurns();
   assert.equal(hydrated.length, 1, "events reach the response bubble, not the limit line");
 });
+
+test("the events of several turns that come in during one frame are filled in together", async (t) => {
+  const chat = await conversation(t);
+  const frames = [];
+  const original = globalThis.requestAnimationFrame;
+  globalThis.requestAnimationFrame = (run) => frames.push(run);
+  t.after(() => { globalThis.requestAnimationFrame = original; });
+  let filled = 0;
+  chat.hydrateHistoricalTurns = () => { filled += 1; };
+  chat.scheduleHydration();
+  chat.scheduleHydration();
+  assert.deepEqual([filled, frames.length], [0, 1]);
+  frames.pop()();
+  assert.equal(filled, 1);
+  chat.scheduleHydration();
+  assert.equal(frames.length, 1, "later events get a frame of their own");
+});

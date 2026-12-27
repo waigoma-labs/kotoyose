@@ -1,7 +1,7 @@
 // 入力欄のファイルの札と、送信の前後の後始末。状態の決まりは file-attachment-model.js、送るのは file-uploads.js。
 
 import { el } from "../../core/dom.js";
-import { formatBytes } from "./attachments.js";
+import { bytesLabel } from "../../core/format.js";
 import { conversationDraftKey, draftsHold, loadDraft, sameSelection, saveDraft } from "./draft-store.js";
 import {
   childName, CONSENT_FILES_NOTE, EARLIER_FILES_NOTE, fileCard, fileItems, fileRefusal, filesBlockedReason, isHistoryRefusal, MAX_FILES_PER_MESSAGE, PHASE, uploadTarget,
@@ -114,7 +114,7 @@ export function fileChip(chat, item, onRemove, say) {
   // 読み上げは状態、理由、ボタンの順。見た目では理由を下の行に置く (chat.css の order)。
   const node = el("span", { class: "chip chat-attach-chip chat-attach-file" },
     el("span", { class: "chat-attach-name" }, item.name),
-    el("span", { class: "mono small muted" }, formatBytes(item.size)),
+    el("span", { class: "mono small muted" }, bytesLabel(item.size)),
     status, via, reason,
     // 2 つのボタンは一緒に折り返す (狭い画面で × だけが次の行に落ちないように)。
     el("span", { class: "chat-attach-actions" }, action, remove));
