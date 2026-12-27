@@ -1,42 +1,21 @@
 use crate::messages::windows as messages;
-use std::{
-    ffi::OsStr,
-    io,
-    os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle},
-    path::Path,
-    ptr::{null, null_mut},
-    sync::{Arc, mpsc},
-};
+use std::{ffi::OsStr, path::Path, sync::Arc};
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result};
+use kotoyose_tray::windows::{self as tray, Inbox, Mailbox};
 use tokio::sync::{mpsc as async_mpsc, watch};
 use tray_icon::{
     Icon, TrayIcon, TrayIconBuilder,
     menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem},
 };
-use windows_sys::Win32::{
-    Foundation::{ERROR_SUCCESS, WAIT_FAILED, WAIT_OBJECT_0},
-    System::{
-        Com::{COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx, CoUninitialize},
-        Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW},
-        Threading::{CreateEventW, SetEvent},
-    },
-    UI::{
-        Shell::ShellExecuteW,
-        WindowsAndMessaging::{
-            DispatchMessageW, GetSystemMetrics, IDYES, MB_DEFBUTTON2, MB_ICONERROR, MB_ICONWARNING,
-            MB_OK, MB_SETFOREGROUND, MB_YESNO, MSG, MWMO_INPUTAVAILABLE, MessageBoxW,
-            MsgWaitForMultipleObjectsEx, PM_REMOVE, PeekMessageW, QS_ALLINPUT, SM_CXSMICON,
-            SW_SHOWNORMAL, TranslateMessage, WM_QUIT,
-        },
-    },
+use windows_sys::Win32::UI::WindowsAndMessaging::{
+    IDYES, MB_DEFBUTTON2, MB_ICONERROR, MB_ICONWARNING, MB_OK, MB_YESNO,
 };
 
 use crate::{
-    autostart::wide,
     control::{Connection, Control, Status},
     desktop::{self, Action, Mode, Notice, Request},
-    instance, local_log, mark, state,
+    instance, local_log, state,
 };
 
 const TITLE: &str = "Kotoyose Child";
@@ -56,36 +35,7 @@ enum Event {
     WorkerFinished,
 }
 
-#[derive(Clone)]
-struct Mailbox {
-    signal: Arc<OwnedHandle>,
-    sender: mpsc::Sender<Event>,
-}
-
-impl Mailbox {
-    fn new() -> io::Result<(Self, mpsc::Receiver<Event>)> {
-        let event = unsafe { CreateEventW(null(), 0, 0, null()) };
-        if event.is_null() {
-            return Err(io::Error::last_os_error());
-        }
-        let (sender, receiver) = mpsc::channel();
-        Ok((
-            Self {
-                signal: Arc::new(unsafe { OwnedHandle::from_raw_handle(event) }),
-                sender,
-            },
-            receiver,
-        ))
-    }
-
-    fn post(&self, event: Event) {
-        if self.sender.send(event).is_ok() {
-            unsafe { SetEvent(self.signal.as_raw_handle()) };
-        }
-    }
-}
-
-struct WorkerWake(Mailbox);
+struct WorkerWake(Mailbox<Event>);
 
 impl Drop for WorkerWake {
     fn drop(&mut self) {
@@ -108,7 +58,7 @@ fn label(connection: Connection) -> &'static str {
     }
 }
 
-/// トレイのアイコン。Kotoyose のマークを、中央の点を接続状態の色にして描く。
+/// トレイのアイコン。中央の点を接続状態の色にする。
 fn symbol(connection: Connection) -> Result<Icon> {
     let dot = match connection {
         Connection::Connected => [77, 217, 163, 255],
@@ -116,43 +66,11 @@ fn symbol(connection: Connection) -> Result<Icon> {
         Connection::Stopped => [250, 120, 120, 255],
         Connection::Unregistered => [176, 195, 209, 255],
     };
-    // 小さいアイコンの寸法は表示倍率で変わる (100% で 16、200% で 32)。その寸法で描き、縮小のにじみを避ける。
-    let size = u32::try_from(unsafe { GetSystemMetrics(SM_CXSMICON) })
-        .unwrap_or(16)
-        .clamp(16, 64);
-    let palette = if light_taskbar() {
-        mark::ON_LIGHT
-    } else {
-        mark::ON_DARK
-    };
-    Ok(Icon::from_rgba(
-        mark::render(size, palette, dot),
-        size,
-        size,
-    )?)
-}
-
-/// タスクバーが明るい配色か。読めなければ既定の暗い配色とみなす。
-fn light_taskbar() -> bool {
-    const PERSONALIZE: &str = r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize";
-    let mut value = 0u32;
-    let mut size = std::mem::size_of::<u32>() as u32;
-    let status = unsafe {
-        RegGetValueW(
-            HKEY_CURRENT_USER,
-            wide(PERSONALIZE).as_ptr(),
-            wide("SystemUsesLightTheme").as_ptr(),
-            RRF_RT_REG_DWORD,
-            null_mut(),
-            (&mut value as *mut u32).cast(),
-            &mut size,
-        )
-    };
-    status == ERROR_SUCCESS && value != 0
+    Ok(tray::symbol(dot)?)
 }
 
 impl Tray {
-    fn new(mailbox: Mailbox) -> Result<Self> {
+    fn new(mailbox: Mailbox<Event>) -> Result<Self> {
         let menu = Menu::new();
         let status = MenuItem::new(messages::SHOW_STATUS, true, None);
         let settings = MenuItem::new(messages::OPEN_SETTINGS, true, None);
@@ -204,14 +122,7 @@ impl Tray {
 }
 
 fn dialog(text: &str, flags: u32) -> i32 {
-    unsafe {
-        MessageBoxW(
-            null_mut(),
-            wide(text).as_ptr(),
-            wide(TITLE).as_ptr(),
-            flags | MB_SETFOREGROUND,
-        )
-    }
+    tray::dialog(TITLE, text, flags)
 }
 
 pub fn error(message: &str) {
@@ -252,45 +163,8 @@ fn confirm(work: usize, restart: bool) -> Option<bool> {
     (dialog(&prompt, MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) == IDYES).then_some(true)
 }
 
-struct Apartment(bool);
-
-impl Apartment {
-    fn enter() -> Self {
-        Self(
-            unsafe {
-                CoInitializeEx(
-                    null(),
-                    (COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) as u32,
-                )
-            } >= 0,
-        )
-    }
-}
-
-impl Drop for Apartment {
-    fn drop(&mut self) {
-        if self.0 {
-            unsafe { CoUninitialize() };
-        }
-    }
-}
-
 fn shell_open(target: &OsStr) -> Result<()> {
-    let _apartment = Apartment::enter();
-    let result = unsafe {
-        ShellExecuteW(
-            null_mut(),
-            wide("open").as_ptr(),
-            wide(target).as_ptr(),
-            null(),
-            null(),
-            SW_SHOWNORMAL,
-        )
-    };
-    if result as isize <= 32 {
-        bail!(messages::shell_error(result as isize));
-    }
-    Ok(())
+    tray::shell_open(target).map_err(|code| anyhow::anyhow!(messages::shell_error(code)))
 }
 
 pub fn open_folder(folder: &Path) -> Result<()> {
@@ -311,87 +185,63 @@ fn pump(
     home: &Path,
     state: &Control,
     commands: &async_mpsc::Sender<Request>,
-    event: &OwnedHandle,
-    mailbox: mpsc::Receiver<Event>,
+    inbox: &Inbox<Event>,
 ) -> Result<()> {
-    loop {
-        let result = unsafe {
-            MsgWaitForMultipleObjectsEx(
-                1,
-                &event.as_raw_handle(),
-                u32::MAX,
-                QS_ALLINPUT,
-                MWMO_INPUTAVAILABLE,
-            )
-        };
-        if result == WAIT_FAILED {
-            return Err(io::Error::last_os_error()).context("cannot receive tray events");
-        }
-        if result == WAIT_OBJECT_0 {
-            for event in mailbox.try_iter() {
-                match event {
-                    Event::Status => {
-                        if tray.refresh(&state.status()).is_err() {
-                            tracing::warn!("tray icon update failed");
-                        }
+    inbox
+        .pump(|event| {
+            match event {
+                Event::Status => {
+                    if tray.refresh(&state.status()).is_err() {
+                        tracing::warn!("tray icon update failed");
                     }
-                    Event::Notice(Notice::Browser(url)) => {
-                        if let Err(problem) = shell_open(OsStr::new(&url)) {
-                            show_error(messages::open_error(problem));
-                        }
-                    }
-                    Event::Notice(Notice::Url(_)) => {}
-                    Event::Notice(Notice::Error(message)) => {
-                        show_error(messages::action_error(&message))
-                    }
-                    Event::Menu(Item::Show) => show_status(&state.status()),
-                    Event::Menu(Item::Settings) => send(commands, Request::Open("tray_menu")),
-                    Event::Menu(Item::Logs) => {
-                        if let Err(problem) = open_folder(&local_log::folder(home)) {
-                            show_error(format!("{problem:#}"));
-                        }
-                    }
-                    Event::Menu(item @ (Item::Restart | Item::Stop)) => {
-                        let restart = matches!(item, Item::Restart);
-                        let work = state.status().work;
-                        let commands = commands.clone();
-                        let request = move || {
-                            if let Some(interrupt) = confirm(work, restart) {
-                                send(
-                                    &commands,
-                                    Request::Action {
-                                        action: Action::Exit { restart },
-                                        interrupt,
-                                        reply: None,
-                                    },
-                                );
-                            }
-                        };
-                        if work == 0 {
-                            request();
-                        } else {
-                            spawn_dialog(request);
-                        }
-                    }
-                    Event::WorkerFinished => return Ok(()),
                 }
+                Event::Notice(Notice::Browser(url)) => {
+                    if let Err(problem) = shell_open(OsStr::new(&url)) {
+                        show_error(messages::open_error(problem));
+                    }
+                }
+                Event::Notice(Notice::Url(_)) => {}
+                Event::Notice(Notice::Error(message)) => {
+                    show_error(messages::action_error(&message))
+                }
+                Event::Menu(Item::Show) => show_status(&state.status()),
+                Event::Menu(Item::Settings) => send(commands, Request::Open("tray_menu")),
+                Event::Menu(Item::Logs) => {
+                    if let Err(problem) = open_folder(&local_log::folder(home)) {
+                        show_error(format!("{problem:#}"));
+                    }
+                }
+                Event::Menu(item @ (Item::Restart | Item::Stop)) => {
+                    let restart = matches!(item, Item::Restart);
+                    let work = state.status().work;
+                    let commands = commands.clone();
+                    let request = move || {
+                        if let Some(interrupt) = confirm(work, restart) {
+                            send(
+                                &commands,
+                                Request::Action {
+                                    action: Action::Exit { restart },
+                                    interrupt,
+                                    reply: None,
+                                },
+                            );
+                        }
+                    };
+                    if work == 0 {
+                        request();
+                    } else {
+                        spawn_dialog(request);
+                    }
+                }
+                Event::WorkerFinished => return false,
             }
-        }
-        let mut message = MSG::default();
-        while unsafe { PeekMessageW(&mut message, null_mut(), 0, 0, PM_REMOVE) } != 0 {
-            if message.message == WM_QUIT {
-                return Ok(());
-            }
-            unsafe {
-                TranslateMessage(&message);
-                DispatchMessageW(&message);
-            }
-        }
-    }
+            true
+        })
+        .context("cannot receive tray events")
 }
 
 pub fn run(background: bool) -> Result<()> {
-    let _apartment = Apartment::enter();
+    let _apartment = tray::Apartment::enter();
     let home = state::home()?;
     let open_existing = !background
         || std::env::args_os()
@@ -443,7 +293,7 @@ pub fn run(background: bool) -> Result<()> {
                 })?
             })?
     };
-    let result = pump(&tray, &home, &state, &commands, &mailbox.signal, receiver);
+    let result = pump(&tray, &home, &state, &commands, &receiver);
     let _ = stop.send(true);
     let exit = worker
         .join()
@@ -457,7 +307,7 @@ pub fn run(background: bool) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::Duration;
+    use std::{sync::mpsc, time::Duration};
 
     #[test]
     fn launching_a_modal_dialog_returns_while_it_is_still_open() {

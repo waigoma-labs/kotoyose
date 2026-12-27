@@ -2157,6 +2157,7 @@ dependencies = [
  "kotoyose-protocol",
  "kotoyose-runtime",
  "kotoyose-storage",
+ "kotoyose-tray",
  "libc",
  "mimalloc",
  "rcgen",
@@ -2381,6 +2382,14 @@ dependencies = [
  "tracing",
  "uuid",
  "zstd",
+]
+
+[[package]]
+name = "kotoyose-tray"
+version = "2.7.4"
+dependencies = [
+ "tray-icon",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

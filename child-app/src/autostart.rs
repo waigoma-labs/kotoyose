@@ -1,11 +1,8 @@
 use crate::messages::windows as messages;
 use std::{
-    ffi::{OsStr, OsString},
+    ffi::OsString,
     io,
-    os::windows::{
-        ffi::{OsStrExt, OsStringExt},
-        process::CommandExt,
-    },
+    os::windows::{ffi::OsStringExt, process::CommandExt},
     path::{Path, PathBuf},
     process::Command,
     ptr::{null, null_mut},
@@ -31,9 +28,7 @@ const LEGACY: &str = r"\KotoyoseChild";
 
 pub const BACKGROUND: &str = "kotoyose-child-background.exe";
 
-pub fn wide(value: impl AsRef<OsStr>) -> Vec<u16> {
-    value.as_ref().encode_wide().chain([0]).collect()
-}
+pub use kotoyose_tray::windows::wide;
 
 fn check(code: WIN32_ERROR) -> io::Result<()> {
     if code == ERROR_SUCCESS {

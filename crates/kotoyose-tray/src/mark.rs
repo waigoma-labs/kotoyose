@@ -4,8 +4,7 @@
 //! `assets/console/js/components/brand-mark.js` と同じで、64 単位の座標をそのまま縮めて描く。
 //! 16〜32 px には線を太く点を大きくした版 (SMALL)、それより大きい所には通常の版 (REGULAR) を使う。
 //! 点のまわりは抜き、どの背景でも点が線から離れて見える。
-//! 実行ファイルのアイコンはビルドのたびには描かず、テストが `installer/kotoyose.ico` を描いて照合する。
-#![cfg_attr(not(windows), allow(dead_code))]
+//! 実行ファイルのアイコンはビルドのたびには描かず、テストが `child-app/installer/kotoyose.ico` を描いて照合する。
 
 type Rgba = [u8; 4];
 
@@ -290,17 +289,20 @@ mod tests {
         }
     }
 
-    /// The installer and the executable use `installer/kotoyose.ico`; it must be what this module draws.
-    /// Regenerate with `KOTOYOSE_WRITE_ICON=1 cargo test -p kotoyose-child-app the_committed_icon`.
+    /// The installer and the executable use `child-app/installer/kotoyose.ico`; it must be what this module draws.
+    /// Regenerate with `KOTOYOSE_WRITE_ICON=1 cargo test -p kotoyose-tray the_committed_icon`.
     #[test]
     fn the_committed_icon_is_current() {
-        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/installer/kotoyose.ico");
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../child-app/installer/kotoyose.ico"
+        );
         if std::env::var_os("KOTOYOSE_WRITE_ICON").is_some() {
             std::fs::write(path, app_icon()).unwrap();
         }
         assert!(
             std::fs::read(path).unwrap() == app_icon(),
-            "installer/kotoyose.ico is out of date"
+            "child-app/installer/kotoyose.ico is out of date"
         );
     }
 }

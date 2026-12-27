@@ -26,7 +26,7 @@ test("the favicon draws the same strokes and dot as the module", () => {
 });
 
 test("the tray draws the same geometry as the module", () => {
-  const tray = read("child-app/src/mark.rs");
+  const tray = read("crates/kotoyose-tray/src/mark.rs");
   for (const [x, y] of [[24.5, 6], [24.5, 58], [4.5, 9], [4.5, 55]]) {
     assert.match(tray, new RegExp(`\\(${x.toFixed(1).replace(".", "\\.")}, ${y.toFixed(1).replace(".", "\\.")}\\)`));
   }

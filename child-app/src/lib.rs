@@ -6,7 +6,6 @@ mod control;
 mod declarations;
 mod desktop;
 mod local_log;
-mod mark;
 mod messages;
 mod parts;
 mod policy;

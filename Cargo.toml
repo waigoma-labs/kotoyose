@@ -8,6 +8,7 @@ members = [
     "crates/kotoyose-runtime",
     "crates/kotoyose-server",
     "crates/kotoyose-cli",
+    "crates/kotoyose-tray",
     "child-app",
     "desktop-app",
 ]
