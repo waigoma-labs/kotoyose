@@ -453,6 +453,7 @@ pub fn turn_event_to_sse(
             // Child と Host の間だけの中身。クライアントへは出さない。
             command: _,
             review,
+            once,
         } => {
             let mut frame = json!({
                 "object": "kotoyose.event",
@@ -470,6 +471,10 @@ pub fn turn_event_to_sse(
             // 利用者へ出す前に通った段 (判断役・親 agent) の結果。答えの材料で、選べる答えは変えない。
             if !review.is_empty() {
                 frame["review"] = json!(review);
+            }
+            // Console は、セッション許可を選べない要求では `Allow for this session` を出さない。
+            if *once {
+                frame["once"] = json!(true);
             }
             frame
         }

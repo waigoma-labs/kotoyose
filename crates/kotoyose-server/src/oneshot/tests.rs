@@ -492,6 +492,7 @@ async fn a_tool_call_or_an_approval_request_aborts_the_call() {
             questions: None,
             command: None,
             review: Vec::new(),
+            once: false,
         },
         TurnEvent::ToolResult {
             id: "t".into(),

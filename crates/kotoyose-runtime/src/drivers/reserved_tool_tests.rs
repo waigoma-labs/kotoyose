@@ -576,6 +576,7 @@ fn command_titles_are_single_line_and_capped_after_redaction() {
         questions: None,
         command: None,
         review: Vec::new(),
+        once: false,
     };
     cap_tool_event(&mut event);
     let TurnEvent::PermissionRequest { title, .. } = &event else {
@@ -604,6 +605,7 @@ fn command_titles_are_single_line_and_capped_after_redaction() {
             questions: None,
             command: None,
             review: Vec::new(),
+            once: false,
         };
         cap_tool_event(&mut event);
         let TurnEvent::PermissionRequest { title, .. } = &event else {
@@ -895,6 +897,7 @@ fn a_long_command_does_not_hide_the_cwd_in_the_title() {
         questions: None,
         command: None,
         review: Vec::new(),
+        once: false,
     };
     cap_tool_event(&mut event);
     let TurnEvent::PermissionRequest { title, .. } = &event else {
@@ -917,6 +920,7 @@ fn a_long_command_does_not_hide_the_cwd_in_the_title() {
         questions: None,
         command: None,
         review: Vec::new(),
+        once: false,
     };
     cap_tool_event(&mut event);
     let TurnEvent::PermissionRequest { title, .. } = &event else {
@@ -998,6 +1002,7 @@ fn a_child_command_title_says_it_runs_on_that_child_without_a_sandbox() {
         questions: None,
         command: None,
         review: Vec::new(),
+        once: false,
     };
     cap_tool_event(&mut event);
     let TurnEvent::PermissionRequest { title, .. } = &event else {

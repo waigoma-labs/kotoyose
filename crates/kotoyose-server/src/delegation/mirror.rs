@@ -58,6 +58,7 @@ impl MirroredApproval {
             tool_kind,
             questions,
             review,
+            once,
             ..
         } = &self.event
         else {
@@ -71,6 +72,9 @@ impl MirroredApproval {
             // 判断役・親 agent を通った要求の注記 (Agents パネルが描画する)。
             if !review.is_empty() {
                 row["review"] = json!(review);
+            }
+            if *once {
+                row["once"] = json!(true);
             }
             row
         })

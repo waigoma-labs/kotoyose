@@ -652,11 +652,12 @@ impl TurnApprovals {
                 .map(|reviewed| reviewed.notes.clone())
                 .unwrap_or_default()
         };
+        let session_grants = self.session_grants && !asks && !once;
         let pending = self.registry.register(
             &self.principal,
             self.clock.clone(),
             self.timeout,
-            self.session_grants && !asks && !once,
+            session_grants,
             questions.clone(),
         )?;
         Ok((
@@ -668,6 +669,7 @@ impl TurnApprovals {
                 questions,
                 command,
                 review,
+                once: !session_grants && !asks,
             },
             pending,
         ))

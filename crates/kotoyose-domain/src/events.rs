@@ -45,6 +45,9 @@ pub enum TurnEvent {
         /// 段を通らなかった要求には付かない。
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         review: Vec<ApprovalNote>,
+        /// セッション許可を選べない、1 回限りの要求。質問には付かない。
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        once: bool,
     },
     /// 実行中の turn へ途中で渡した利用者の指示。モデルへ届いたことが確かめられたときだけ出る。
     /// `interactions.prompt` (最初の依頼) は変えず、この列の位置で「いつ指示したか」を残す。

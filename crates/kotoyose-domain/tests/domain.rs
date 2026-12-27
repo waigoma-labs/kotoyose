@@ -240,6 +240,7 @@ fn event_serialization_roundtrip() {
             questions: None,
             command: None,
             review: Vec::new(),
+            once: false,
         },
         TurnEvent::SubagentProgress {
             mode: None,

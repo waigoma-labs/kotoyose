@@ -886,6 +886,9 @@ test("approval_card_allow_for_session", async () => {
   await action(card).fire("click");
   assert.deepEqual(calls, [["approval-id", "allow_for_session"], ["approval-id", "allow_for_session"]]);
   assert.equal(action(card), undefined);
+  // A request that can only be allowed once does not offer it.
+  const once = buildApprovalCard({ ...event, once: true }, async () => {});
+  assert.deepEqual(once.all("button").map((b) => b.textContent), ["Allow once", "Reject once"]);
 });
 
 composerTest("header_menu_has_rename_move_delete", async () => {

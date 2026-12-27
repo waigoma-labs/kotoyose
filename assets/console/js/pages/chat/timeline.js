@@ -32,8 +32,9 @@ export function buildApprovalCard(ev, onDecide) {
   const allowBtn = el("button", { type: "button", class: "btn btn-sm btn-primary" }, "Allow once");
   const rejectBtn = el("button", { type: "button", class: "btn btn-sm btn-quiet-danger" }, "Reject once");
   const headChip = el("span", { class: "chip chip-state" }, dot("warning"), "Approval required");
-  const sessionBtn = el("button", { type: "button", class: "btn btn-sm", onclick: () => decide("allow_for_session") }, "Allow for this session");
-  const buttons = [allowBtn, sessionBtn, rejectBtn];
+  // The server refuses a session-wide answer to a request that can only be allowed once.
+  const sessionBtn = ev.once ? null : el("button", { type: "button", class: "btn btn-sm", onclick: () => decide("allow_for_session") }, "Allow for this session");
+  const buttons = [allowBtn, sessionBtn, rejectBtn].filter(Boolean);
   const actions = el("div", { class: "chat-approval-actions" }, buttons, status);
   const card = el("div", { class: "chat-approval", role: "region", "aria-label": "Tool approval request" },
     el("div", { class: "chat-approval-head" },
