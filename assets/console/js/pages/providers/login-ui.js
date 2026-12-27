@@ -2,7 +2,7 @@ import { api } from "../../core/api.js";
 import { el } from "../../core/dom.js";
 
 const ACTIVE = new Set(["starting", "awaiting_user", "awaiting_code"]);
-const LABELS = { starting: "Starting…", awaiting_user: "Open sign-in link…", awaiting_code: "Waiting for code…", succeeded: "Signed in", failed: "Failed", cancelled: "Cancelled" };
+const LABELS = { starting: "Starting…", awaiting_user: "Open sign-in link…", awaiting_code: "Open the link and sign in, then paste the code here.", succeeded: "Signed in", failed: "Failed", cancelled: "Cancelled" };
 const POLL_MS = 1500;
 
 /**
@@ -57,9 +57,9 @@ export function connectionLogin(conn, onSuccess = () => {}) {
     if (snapshot.user_code) parts.push(el("pre", { class: "mono" }, snapshot.user_code), copyButton(snapshot.user_code, "Copy code"));
     if (snapshot.flow === "paste_code" && snapshot.status === "awaiting_code") {
       if (!codeForm) {
-        const input = codeInput = el("input", { type: "text", "aria-label": "Sign-in code", autocomplete: "off" });
-        const submit = codeSubmit = el("button", { type: "submit", class: "btn btn-sm" }, "Submit code");
-        codeForm = el("form", { class: "stack", onsubmit: async (event) => {
+        const input = codeInput = el("input", { type: "text", class: "input", "aria-label": "Sign-in code", placeholder: "Paste the code", autocomplete: "off" });
+        const submit = codeSubmit = el("button", { type: "submit", class: "btn btn-primary" }, "Submit code");
+        codeForm = el("form", { class: "login-code", onsubmit: async (event) => {
           event.preventDefault();
           if (busy || !input.value.trim()) return;
           const code = input.value.trim();

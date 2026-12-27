@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { globSync, readFileSync } from "node:fs";
 import { test } from "node:test";
 import { api } from "../assets/console/js/core/api.js";
 import { flush, installFakeDom } from "./support/fake-dom.mjs";
@@ -130,4 +131,13 @@ test("the Dashboard of a Host without connections opens the guide until it is sk
   await renderDashboard(main, { config: { connections: {} }, counts: {} });
   assert.deepEqual(opened, ["#/start"]);
   assert.equal(main.children.length, 0);
+});
+
+test("no style hides every empty element: an input is one too, like the box for a sign-in code", () => {
+  const root = new URL("../assets/console/css/", import.meta.url).pathname;
+  const files = globSync("**/*.css", { cwd: root });
+  assert.ok(files.length > 10);
+  for (const file of files) {
+    assert.doesNotMatch(readFileSync(root + file, "utf8"), /(?:^|[\s>+~,])\*?:empty/m, file);
+  }
 });

@@ -18,7 +18,8 @@
 .start-tool { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; }
 .start-tool + .start-tool { border-top: 1px solid var(--hairline-soft); }
 .start-tool-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 28px; }
-.start-tool .stack > :empty, .start-step .error:empty { display: none; }
+/* An input is `:empty` too, so the elements are named. */
+.start-tool .stack > :is(div, p):empty, .start-step .error:empty { display: none; }
 .start-tool a { overflow-wrap: anywhere; }
 .start-tools[hidden], .start-others[hidden] { display: none; }
 .start-others > .start-tools, .start-others > .hint { margin: 8px 0 0; }

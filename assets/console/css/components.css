@@ -1777,3 +1777,8 @@ p.card-body.muted {
 .account-popup .account-update { color: var(--accent); }
 .account-popup kbd { margin-left: auto; }
 .menu-note { padding: 4px 6px 6px; max-width: 320px; overflow-wrap: anywhere; }
+
+/* The code that a sign-in page shows, pasted back (pages/providers/login-ui.js). */
+.login-code { display: flex; gap: 8px; }
+.login-code > .input { flex: 1; min-width: 0; }
+.login-code > .btn { flex: none; }
