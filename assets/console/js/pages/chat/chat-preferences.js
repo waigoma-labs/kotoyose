@@ -97,15 +97,6 @@ export function saveHistorySource(source, storage) {
   }
 }
 
-export function hasStoredHistoryRules(storage) {
-  const target = storage === undefined ? readGlobalStorage() : storage;
-  try {
-    return Boolean(target?.getItem(HISTORY_RULES_KEY));
-  } catch {
-    return false;
-  }
-}
-
 export function loadSendKey(storage) {
   const target = storage === undefined ? readGlobalStorage() : storage;
   try {

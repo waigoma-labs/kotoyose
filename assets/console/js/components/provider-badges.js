@@ -45,22 +45,6 @@ export function childConnectionBadge(state) {
   }, state);
 }
 
-export async function loadChildConnectionBadges(config) {
-  if (!Object.values(config.connections || {}).some((conn) => conn.on?.startsWith("child:"))) {
-    return new Map();
-  }
-  try {
-    const { connections } = await api.connections();
-    return new Map(connections.map((conn) => [conn.id, childConnectionBadge(conn.state)]));
-  } catch (_error) {
-    return new Map();
-  }
-}
-
-export function aliasChildBadge(config, preset, childBadges) {
-  return childBadges.get(preset?.connection);
-}
-
 export const KNOWN_PROVIDERS = Object.keys(PROVIDER_NAME_TABLE);
 // One colour per company: the monogram tile is the only colour on a provider panel.
 export const PROVIDER_TONES = new Map([

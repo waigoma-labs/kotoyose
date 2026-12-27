@@ -13,7 +13,7 @@ globalThis.window = { getSelection: () => selectedText };
 const { encodeSegment, encodePath } = await import("../core/api.js");
 const { card, statCard, statGrid } = await import("./card.js");
 const { confirmButton, confirmDialog, isConfirmDialogOpen } = await import("./confirm.js");
-const { checkGroup, checkRow, checkbox, formSection, orderedCheckGroup, secretInput, segmentedControl, selectInput } = await import("./form.js");
+const { checkGroup, checkRow, checkbox, formSection, secretInput, segmentedControl, selectInput } = await import("./form.js");
 const { closePeek, createDirtyTracker, destroyPeek, isPeekDirty, isPeekOpen, openPeek } = await import("./peek.js");
 const { dataTable, listFilter } = await import("./list.js");
 const { pathListEditor } = await import("./path-list-editor.js");
@@ -188,32 +188,6 @@ test("confirmButton: onStatus receives failures and clears, after navigates or c
   await other.fire("click");
   await other.fire("click");
   assert.equal(called, 1);
-});
-
-test("orderedCheckGroup keeps the saved order, appends newly ticked values, and moves ticked ones", async () => {
-  const group = orderedCheckGroup({ options: ["a-override", "m-mid", "z-base"], value: ["z-base", "a-override"], names: true });
-  const events = [];
-  group.node.addEventListener("input", () => events.push("input"));
-  assert.deepEqual(group.read(), ["z-base", "a-override"], "untouched, the saved order is read back");
-  const labels = () => group.node.all("input").map((box) => `${box.value}:${box.checked ? "on" : "off"}`);
-  assert.deepEqual(labels(), ["z-base:on", "a-override:on", "m-mid:off"], "ticked values first, in order");
-  const box = (value) => group.node.all("input").find((node) => node.value === value);
-  const move = (label) => group.node.all("button").find((node) => node.attributes["aria-label"] === label);
-  assert.equal(move("Move z-base up").disabled, true);
-  box("m-mid").checked = true;
-  await box("m-mid").fire("change");
-  assert.deepEqual(group.read(), ["z-base", "a-override", "m-mid"], "a newly ticked value goes last");
-  await move("Move m-mid up").fire("click");
-  assert.deepEqual(group.read(), ["z-base", "m-mid", "a-override"]);
-  box("z-base").checked = false;
-  await box("z-base").fire("change");
-  assert.deepEqual(group.read(), ["m-mid", "a-override"]);
-  assert.deepEqual(labels(), ["m-mid:on", "a-override:on", "z-base:off"], "an unticked value returns to the rest");
-  assert.deepEqual(events, ["input", "input", "input"], "every change notifies the form");
-
-  const kept = orderedCheckGroup({ options: ["a"], value: ["gone", "a"], ranks: true, unusedText: "unused" });
-  assert.deepEqual(kept.read(), ["gone", "a"], "a ticked value that is no longer an option stays");
-  assert.match(kept.node.textContent, /gone.*#1.*a.*#2/);
 });
 
 test("createDirtyTracker: event flag by default, values with isChanged, release ends tracking", async () => {

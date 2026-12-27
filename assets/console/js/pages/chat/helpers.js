@@ -27,12 +27,11 @@ export function replaceChatHash(conversationKey = null) {
   rememberChat(chatHash(conversationKey));
 }
 
-export function newConversationKey() {
-  const raw = globalThis.crypto?.randomUUID
-    ? globalThis.crypto.randomUUID()
-    : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
-  return `chat:${raw}`;
-}
+/** An id nobody else has. Without HTTPS a browser has no `randomUUID`. */
+export const newRequestId = () => globalThis.crypto?.randomUUID?.()
+  ?? `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
+
+export const newConversationKey = () => `chat:${newRequestId()}`;
 
 export function handoffBlockedReason(preview) {
   return preview.policy_blocked_reason || (preview.allowed === false

@@ -5,6 +5,7 @@
 // - 会話が切り替わったあとに古い応答が混ざらないよう、要求ごとに番号を振り、会話の鍵と番号が今のものと一致する応答だけを使う。
 // - 周期の同期で画面を壊さない: 変わった行だけを差し替え、編集中の行 (日本語入力の変換中かもしれない) は作り直さない。
 
+import { newRequestId } from "./helpers.js";
 import { api } from "../../core/api.js";
 import { el } from "../../core/dom.js";
 import { errorLine } from "../../components/states.js";
@@ -35,10 +36,6 @@ const WITHDRAW_RETRY_MS = 1000;
 const NO_ANSWER = Symbol("no_answer");
 // 取り下げの応答を待っている途中指示の id。画面を開き直しても二重に送らないように、画面の外に持つ。
 const withdrawing = new Set();
-
-function newRequestId() {
-  return globalThis.crypto?.randomUUID?.() ?? `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
-}
 
 function failureText(err) {
   return queueErrorText(err?.data?.error?.code) ?? err?.message ?? "Request failed";

@@ -17,7 +17,7 @@ import { errorLine } from "../../components/states.js";
 import { resolveFilePlace } from "./file-panel-model.js";
 import { runTargetLabel, executionsHref, handoffBlockedReason, handoffConsentOffered, replaceChatHash } from "./helpers.js";
 import { nativeImportBanner, withHandoffConsent } from "./handoff-divider-model.js";
-import { formatBytes } from "./attachments.js";
+import { bytesLabel } from "../../core/format.js";
 import { placeIn, rememberPlace } from "./scroll-memory.js";
 import { TURN_EVENTS_STATE } from "./session-events.js";
 import { buildWakeStatusDivider, renderHistoricalTurn } from "./timeline.js";
@@ -179,7 +179,7 @@ export function mountConversation(chat) {
         summaryNode.textContent = native.summary;
         detail.textContent = native.detail;
       } else {
-        detail.textContent = `${preview.handoff_turns_included}/${preview.handoff_turns_total} turns · ${formatBytes(preview.preview_bytes)}${preview.handoff_truncated ? " · truncated" : ""}${preview.file_planned ? " · transcript file planned" : ""}`;
+        detail.textContent = `${preview.handoff_turns_included}/${preview.handoff_turns_total} turns · ${bytesLabel(preview.preview_bytes)}${preview.handoff_truncated ? " · truncated" : ""}${preview.file_planned ? " · transcript file planned" : ""}`;
       }
       offerConsent(preview);
       chat.syncSendButton();

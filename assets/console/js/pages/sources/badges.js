@@ -20,7 +20,6 @@ import {
   declaredOriginFields,
   itemIndex,
   sourceById,
-  sourceChipInfo,
   sourceLabel,
 } from "./model.js";
 
@@ -51,23 +50,6 @@ export async function loadSourcesData() {
   } catch {
     return null;
   }
-}
-
-/** `GET /admin/sources` から `(kind, name) => ItemView | null` を返す。失敗時は null。 */
-export async function loadSourceIndex() {
-  const data = await loadSourcesData();
-  return data ? data.lookup : null;
-}
-
-/** Skills / MCPs 一覧の行メタ用チップ (種別 + 版、更新ありなら警告チップを併記)。 */
-export function sourceChip(view) {
-  const info = sourceChipInfo(view);
-  if (!info) return null;
-  const chip = el("span", { class: "chip source-chip", title: info.title }, info.text);
-  if (!info.updateAvailable) return chip;
-  return el("span", { class: "source-chip-group" },
-    chip,
-    statusChip({ tone: "warning", label: "Update available" }));
 }
 
 function readOnlyInstalledFrom(view, source, hintText) {

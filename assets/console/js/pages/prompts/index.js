@@ -1,9 +1,7 @@
 // Prompts: instruction documents that aliases add to the system prompt. Managed by default; linked ones read a file.
 
 import { api } from "../../core/api.js";
-import { libraryHash, libraryPage } from "../library-shared/index.js";
-
-export const promptHash = (name) => libraryHash("prompts", name);
+import { libraryPage } from "../library-shared/index.js";
 
 export async function renderPrompts(main, context) {
   return libraryPage(main, context, {

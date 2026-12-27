@@ -1,37 +1,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import * as tagView from "./tag-view.js";
-import { distinctTags, filterByTags, groupByTag, sortNames } from "./tag-view.js";
+import { distinctTags, groupByTag, sortNames } from "./tag-view.js";
 
 test("tag_view_has_no_client_normalize_tags", () => {
   // B21: no client normalizeTags — server validates and normalizes tags.
   assert.equal("normalizeTags" in tagView, false);
-});
-
-test("filter_requires_all_selected", () => {
-  const names = ["mcp-a", "mcp-b", "mcp-c", "mcp-d"];
-  const tagsByName = {
-    "mcp-a": ["Prod", "db"],
-    "mcp-b": ["prod"],
-    "mcp-c": ["db", "prod", "internal"],
-    "mcp-d": [],
-  };
-
-  // Empty selection keeps all items in original order without mutating input.
-  const all = filterByTags(names, tagsByName, []);
-  assert.deepEqual(all, ["mcp-a", "mcp-b", "mcp-c", "mcp-d"]);
-  assert.notEqual(all, names);
-
-  // B22: exact tag matching as returned by the server (no client-side case folding).
-  assert.deepEqual(filterByTags(names, tagsByName, ["prod"]), ["mcp-b", "mcp-c"]);
-  assert.deepEqual(filterByTags(names, tagsByName, ["Prod"]), ["mcp-a"]);
-
-  // Multiple selected tags require ALL selected tags (AND semantics), case-sensitive.
-  assert.deepEqual(filterByTags(names, tagsByName, ["prod", "db"]), ["mcp-c"]);
-  assert.deepEqual(filterByTags(names, tagsByName, ["Prod", "db"]), ["mcp-a"]);
-  assert.deepEqual(filterByTags(names, tagsByName, new Set(["DB", "internal"])), []);
-  assert.deepEqual(filterByTags(names, tagsByName, new Set(["db", "internal"])), ["mcp-c"]);
-  assert.deepEqual(filterByTags(names, tagsByName, ["prod", "missing"]), []);
 });
 
 test("group_untagged_last", () => {

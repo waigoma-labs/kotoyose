@@ -1,10 +1,10 @@
 // チャットサイドバーのプロジェクト別グルーピングと新規チャット初期選択の DOM 非依存モデル。
 
+import { compareText } from "../../core/tag-view.js";
+
 const NO_PROJECT_TITLE = "No project";
 
 const str = (v) => (typeof v === "string" && v.trim() ? v.trim() : null);
-
-const compareText = (a, b) => a.localeCompare(b, "en", { sensitivity: "base" }) || a.localeCompare(b);
 
 function sessionTimestamp(session) {
   const raw = session?.last_seen_at ?? session?.updated_at ?? session?.created_at ?? null;

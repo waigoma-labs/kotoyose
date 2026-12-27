@@ -23,7 +23,8 @@ export function searchNames(names, query, searchText = (name) => name) {
 
 export const TAG_SORT_KEY = Object.freeze({ NAME: "name", TAG: "tag" });
 
-const compareText = (a, b) => a.localeCompare(b, "en", { sensitivity: "base" }) || a.localeCompare(b);
+/** Names in the order a person expects: case matters only between names that are otherwise the same. */
+export const compareText = (a, b) => a.localeCompare(b, "en", { sensitivity: "base" }) || a.localeCompare(b);
 
 function entityTags(tagsByName, name) {
   const raw = tagsByName && typeof tagsByName === "object" && Object.hasOwn(tagsByName, name) ? tagsByName[name] : null;
@@ -60,22 +61,6 @@ export function distinctTags(tagsByName = null) {
     for (const tag of entityTags(tagsByName, name)) seen.add(tag);
   }
   return [...seen].sort(compareText);
-}
-
-/** 選択されたすべてのタグを持つエンティティ名だけを元の順序で返す。 */
-export function filterByTags(names = [], tagsByName = null, selected = []) {
-  const list = Array.isArray(names) ? names : [];
-  const required = [];
-  if (selected && typeof selected[Symbol.iterator] === "function" && typeof selected !== "string") {
-    for (const tag of selected) {
-      if (typeof tag === "string" && tag.trim()) required.push(tag);
-    }
-  }
-  if (!required.length) return list.slice();
-  return list.filter((name) => {
-    const present = new Set(entityTags(tagsByName, name));
-    return required.every((tag) => present.has(tag));
-  });
 }
 
 /** エンティティ名をタグ単位でグループ化する。未タグは常に末尾の "Untagged" グループにまとめる。 */

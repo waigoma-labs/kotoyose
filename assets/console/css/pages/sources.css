@@ -224,18 +224,6 @@
 }
 
 /* Skills / MCPs 連携バッジ・Installed from・MCP 下書き行 (js/pages/sources/badges.js) */
-.source-chip-group {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  flex-wrap: wrap;
-}
-.source-chip {
-  max-width: 240px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
 .source-installed-summary {
   display: flex;
   align-items: center;

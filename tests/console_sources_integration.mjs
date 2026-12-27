@@ -19,7 +19,7 @@ const { destroyPeek, isPeekOpen } = await load("components/peek.js");
 const { renderSkills } = await load("pages/skills/index.js");
 const { renderMcps } = await load("pages/mcps/index.js");
 const { resetMcpStatusStore } = await load("pages/mcps/status.js");
-const { loadSourceIndex, sourceChip, installedFromSection } = await load("pages/sources/badges.js");
+const { installedFromSection } = await load("pages/sources/badges.js");
 const { draftCard } = await load("pages/sources/detail.js");
 
 const original = { ...api };
@@ -182,11 +182,6 @@ test("skills_list_shows_source_chip", async () => {
 
   await mount(renderSkills, skillsConfig, ["manual"]);
   assert.doesNotMatch(panel().textContent, /Installed from/);
-
-  // Direct badges helpers contract.
-  assert.equal(sourceChip(null), null);
-  const lookup = await loadSourceIndex();
-  assert.equal(lookup("skills", "pdf").source_id, "src-gh");
 });
 
 test("mcp_page_installed_from_saves_origin", async () => {
@@ -394,8 +389,6 @@ test("pages_render_without_sources_endpoint", async () => {
     kind, name, mode: "managed", description: "PDF skill",
     storage: "postgres", exists: true, content: "# PDF", files: [{ path: "SKILL.md", size: 5 }],
   });
-
-  assert.equal(await loadSourceIndex(), null);
 
   const skillsMain = await mount(renderSkills, skillsConfig, []);
   assert.match(skillsMain.textContent, /pdf/);
