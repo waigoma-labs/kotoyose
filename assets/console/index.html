@@ -49,12 +49,25 @@ if (matchMedia("(min-width: 641px) and (pointer: fine)").matches && !navigator.c
 }
 </script>
 <link rel="stylesheet" href="__ASSET_BASE__/console.css">
+<script>
+{
+  // The language of the page: the one chosen in Settings > General on this device, or else the browser's (js/core/i18n.js).
+  let chosen = null;
+  try { chosen = localStorage.getItem("kotoyose.language"); } catch { /* blocked storage */ }
+  if (chosen === "ja" || (chosen !== "en" && /^ja\b/i.test(navigator.language))) {
+    document.documentElement.lang = "ja";
+    // Written into the page, so that it runs before the program below.
+    document.write('<script defer src="__ASSET_BASE__/js/lang/ja.js"><\/script>');
+  }
+}
+</script>
 <script type="module" src="__ASSET_BASE__/js/main.js"></script>
 </head>
 <body>
 <div id="app" class="shell">
   <p class="loading" role="status">Loading…</p>
 </div>
+<script>if (document.documentElement.lang === "ja") document.querySelector(".loading").textContent = "読み込み中…";</script>
 <noscript>This console needs JavaScript.</noscript>
 </body>
 </html>

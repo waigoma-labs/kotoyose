@@ -1,6 +1,7 @@
 // Alias resource lists and the read-only preview of a selected toolset.
 
 import { el } from "../../core/dom.js";
+import { t } from "../../core/i18n.js";
 import { entityHash } from "../../components/entity-page.js";
 import { dot } from "../../components/badge.js";
 import { mcpState, toolCount } from "../mcps/status.js";
@@ -8,18 +9,18 @@ import { autoWakeDefault } from "../limits/auto-wake-model.js";
 
 /** The toolset's own auto-resume count, or the default in Settings when the toolset does not set one. */
 function autoResumeText(background, config) {
-  if (background?.auto_wake === 0) return "Auto-resume off";
-  if (typeof background?.auto_wake === "number") return `Auto-resume up to ${background.auto_wake} times`;
+  if (background?.auto_wake === 0) return t("Auto-resume off");
+  if (typeof background?.auto_wake === "number") return t`Auto-resume up to ${background.auto_wake} times`;
   const limit = autoWakeDefault(config);
-  if (limit === 0) return "Auto-resume off (default from Settings)";
-  return `Auto-resume up to ${limit} times (default from Settings)`;
+  if (limit === 0) return t("Auto-resume off (default from Settings)");
+  return t`Auto-resume up to ${limit} times (default from Settings)`;
 }
 
 export const ALIAS_REFERENCES = [
-  { key: "prompts", kind: "prompt", title: "Prompts", unit: "prompt", ordered: true, note: "joined in this order" },
-  { key: "skills", kind: "skill", title: "Skills", unit: "skill" },
-  { key: "mcps", kind: "mcp", title: "MCP servers", unit: "MCP server" },
-  { key: "delegates", kind: "alias", title: "Hands work to", unit: "delegate" },
+  { key: "prompts", kind: "prompt", title: t("Prompts"), unit: t("prompt"), ordered: true, note: t("joined in this order") },
+  { key: "skills", kind: "skill", title: t("Skills"), unit: "skill" },
+  { key: "mcps", kind: "mcp", title: t("MCP servers"), unit: t("MCP server") },
+  { key: "delegates", kind: "alias", title: t("Hands work to"), unit: t("delegate") },
 ];
 
 /** Return the resource records available for a list. */
@@ -37,7 +38,7 @@ function mcpPreview(entry) {
 /** Render the resources and background limits inherited from the selected toolset. */
 export function aliasUses({ toolset, config, mcpStatus }) {
   return el("section", { class: "sub-section" },
-    el("h3", { class: "sub-title" }, "What it can use"),
+    el("h3", { class: "sub-title" }, t("What it can use")),
     toolset ? [
       ...ALIAS_REFERENCES.map(({ key, title }) => {
         const entries = referenceEntries(config, key);
@@ -49,10 +50,10 @@ export function aliasUses({ toolset, config, mcpStatus }) {
                 entries[name]?.description ? el("div", { class: "settings-item-description" }, entries[name].description) : null),
               key === "mcps" && mcpStatus ? mcpPreview(mcpStatus.items?.[name]) : null))));
       }),
-      el("section", { class: "sub-section" }, el("h4", { class: "sub-title" }, "Background"),
+      el("section", { class: "sub-section" }, el("h4", { class: "sub-title" }, t("Background")),
         el("div", { class: "item-list" },
           el("div", {}, autoResumeText(toolset.background, config)),
-          el("div", {}, `Children stop after ${toolset.background?.timeout_minutes ?? 60} min`))),
-      toolset.name ? el("a", { href: entityHash("toolsets", toolset.name) }, `Edit toolset ${toolset.name} →`) : null,
-    ] : el("p", { class: "muted" }, "This alias brings no tools."));
+          el("div", {}, t`Children stop after ${toolset.background?.timeout_minutes ?? 60} min`))),
+      toolset.name ? el("a", { href: entityHash("toolsets", toolset.name) }, t`Edit toolset ${toolset.name} →`) : null,
+    ] : el("p", { class: "muted" }, t("This alias brings no tools.")));
 }

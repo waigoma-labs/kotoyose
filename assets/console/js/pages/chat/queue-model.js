@@ -1,22 +1,24 @@
 // 追加メッセージのキュー (Host 側に保存) の画面用の純粋関数。DOM にも api にも触れない。
 
+import { counted, locale, t } from "../../core/i18n.js";
+
 /** 保留の理由 (`held.reason`) を、人が読める短い英語の句にする。 */
 const HOLD_REASON_TEXT = Object.freeze({
-  failed: "the last turn failed",
-  stopped: "the last turn was stopped",
-  timeout: "the last turn timed out",
-  approval_denied: "a tool approval was denied",
-  host_restart: "the Host restarted",
-  usage_limit: "a usage limit was reached",
-  start_failed: "the messages could not be sent",
-  steer_unconfirmed: "a mid-turn message may not have reached the agent",
+  failed: t("the last turn failed"),
+  stopped: t("the last turn was stopped"),
+  timeout: t("the last turn timed out"),
+  approval_denied: t("a tool approval was denied"),
+  host_restart: t("the Host restarted"),
+  usage_limit: t("a usage limit was reached"),
+  start_failed: t("the messages could not be sent"),
+  steer_unconfirmed: t("a mid-turn message may not have reached the agent"),
 });
 
 /** 渡るのを待っている途中指示 (steer) の行の見出し。 */
-export const STEER_HEADING = "Steered — applies after the current step";
+export const STEER_HEADING = t("Steered — applies after the current step");
 
 /** 途中指示が通信の失敗 (応答が来ない) のときの文。送り直せば、同じ値で二重には渡らない。 */
-export const STEER_NETWORK_TEXT = "Delivery not confirmed; send again to retry";
+export const STEER_NETWORK_TEXT = t("Delivery not confirmed; send again to retry");
 
 const PREVIEW_LIMIT = 80;
 
@@ -28,14 +30,14 @@ export function queueBlockedReason({
   forking = false, deleting = false, loading = false, forkOnSend = false, forkBlocked = null,
   selectionReason = "", noModel = false, imageUnsupported = false, filesBlocked = "",
 }) {
-  if (forking) return "a new conversation is starting";
-  if (deleting) return "this conversation is being deleted";
-  if (loading) return "the model selection is still loading";
-  if (forkOnSend) return "the model or place was changed, so the next send starts a new conversation";
+  if (forking) return t("a new conversation is starting");
+  if (deleting) return t("this conversation is being deleted");
+  if (loading) return t("the model selection is still loading");
+  if (forkOnSend) return t("the model or place was changed, so the next send starts a new conversation");
   if (typeof forkBlocked === "string" && forkBlocked) return forkBlocked;
   if (selectionReason) return selectionReason;
-  if (noModel) return "no model is selected";
-  if (imageUnsupported) return "the selected model does not support images";
+  if (noModel) return t("no model is selected");
+  if (imageUnsupported) return t("the selected model does not support images");
   return filesBlocked;
 }
 
@@ -84,16 +86,16 @@ export function sendButtonFace({
   switch (action) {
     case "stop":
       return {
-        glyph: "■", label: "Stop", danger: true, disabled: false,
-        title: hasContent && queueBlocked ? `Stop (cannot queue: ${queueBlocked})` : "Stop",
+        glyph: "■", label: t("Stop"), danger: true, disabled: false,
+        title: hasContent && queueBlocked ? t`Stop (cannot queue: ${queueBlocked})` : t("Stop"),
       };
     case "stopping":
-      return { glyph: "■", label: "Stopping", danger: true, disabled: true, title: "Stopping" };
+      return { glyph: "■", label: t("Stopping"), danger: true, disabled: true, title: t("Stopping") };
     case "queue":
-      return { glyph: "↑", label: "Queue", danger: false, disabled: blocked, title: "Queue" };
+      return { glyph: "↑", label: t("Queue"), danger: false, disabled: blocked, title: t("Queue") };
     default: {
-      const label = forkOnSend ? "Fork & send" : "Send";
-      const title = sendBlocked ? `${label} (cannot send: ${sendBlocked})` : label;
+      const label = forkOnSend ? t("Fork & send") : t("Send");
+      const title = sendBlocked ? t`${label} (cannot send: ${sendBlocked})` : label;
       return { glyph: "↑", label, danger: false, disabled: blocked, title };
     }
   }
@@ -143,17 +145,13 @@ export function queueSettings(fields) {
 
 /** 保留の理由の句。知らない理由は、そのまま出さず汎用の句にする。 */
 export function holdReasonText(reason) {
-  return HOLD_REASON_TEXT[reason] ?? "sending paused";
+  return HOLD_REASON_TEXT[reason] ?? t("sending paused");
 }
 
 /** 保留の帯の文言 (ボタンは含まない)。保留でなければ null。 */
 export function holdBandText(held) {
   if (!held || typeof held !== "object") return null;
-  return `Queued messages are on hold (${holdReasonText(held.reason)})`;
-}
-
-function plural(count, one, many) {
-  return `${count} ${count === 1 ? one : many}`;
+  return t`Queued messages are on hold (${holdReasonText(held.reason)})`;
 }
 
 /** 一覧の 1 行の表示値。本文は先頭だけ (改行は空白にする)。 */
@@ -163,12 +161,12 @@ export function itemView(item) {
   const images = Number.isInteger(item?.images) ? item.images : 0;
   const preview = flat.length > PREVIEW_LIMIT ? `${flat.slice(0, PREVIEW_LIMIT)}…` : flat;
   const counts = [
-    attachments ? plural(attachments, "file", "files") : null,
-    images ? plural(images, "image", "images") : null,
+    attachments ? counted(attachments, "file") : null,
+    images ? counted(images, "image") : null,
   ].filter(Boolean);
   return {
     id: item?.id,
-    preview: preview || (counts.length ? "(attachments only)" : "(empty)"),
+    preview: preview || (counts.length ? t("(attachments only)") : t("(empty)")),
     full: String(item?.text ?? ""),
     counts: counts.join(" · "),
     edited: Boolean(item?.edited_at),
@@ -212,8 +210,8 @@ function clock(at, now) {
   if (Number.isNaN(date.getTime())) return null;
   const time = { hour: "numeric", minute: "2-digit" };
   return date.toDateString() === now.toDateString()
-    ? date.toLocaleTimeString("en-US", time)
-    : date.toLocaleString("en-US", { month: "short", day: "numeric", ...time });
+    ? date.toLocaleTimeString(locale, time)
+    : date.toLocaleString(locale, { month: "short", day: "numeric", ...time });
 }
 
 /**
@@ -222,21 +220,21 @@ function clock(at, now) {
  */
 export function limitBand(limit, now = new Date()) {
   if (!limit) return null;
-  const reached = "Usage limit reached.";
+  const reached = t("Usage limit reached.");
   if (limit.state === "waiting") {
     const at = clock(limit.resume_at, now);
     const text = limit.resets_at
-      ? `${reached} This chat continues by itself at ${at}.`
-      : `${reached} The reset time is unknown. Trying again at ${at}.`;
+      ? t`${reached} This chat continues by itself at ${at}.`
+      : t`${reached} The reset time is unknown. Trying again at ${at}.`;
     return { text, actions: ["now", "cancel"] };
   }
   if (limit.state === "ask") {
     const at = clock(limit.resets_at, now);
     return at
-      ? { text: `${reached} It resets at ${at}. Continue this chat then?`, actions: ["wait", "now", "cancel"] }
-      : { text: `${reached} The reset time is unknown.`, actions: ["now", "cancel"] };
+      ? { text: t`${reached} It resets at ${at}. Continue this chat then?`, actions: ["wait", "now", "cancel"] }
+      : { text: t`${reached} The reset time is unknown.`, actions: ["now", "cancel"] };
   }
-  return { text: `${reached} Checking when it resets…`, actions: ["cancel"] };
+  return { text: t`${reached} Checking when it resets…`, actions: ["cancel"] };
 }
 
 /** 履歴の先頭に出す印。turn の metadata `queued: N` から。無ければ null。 */
@@ -244,7 +242,7 @@ export function queuedDividerModel(source) {
   // 履歴の turn は metadata に、いま開いている turn の記録は `queued` に持つ。
   const count = source?.metadata?.queued ?? source?.queued;
   if (!Number.isInteger(count) || count < 1) return null;
-  return { text: plural(count, "queued message", "queued messages"), tone: "neutral" };
+  return { text: counted(count, "queued message"), tone: "neutral" };
 }
 
 /**
@@ -270,9 +268,9 @@ export function steerOutcome(data) {
 /** 積めなかった理由 (API の `error.code`) を、画面に出す文にする。知らないものは null (サーバーの文をそのまま出す)。 */
 export function queueErrorText(code) {
   switch (code) {
-    case "queue_full": return "The queue is full (20 messages).";
-    case "queue_too_large": return "The queued messages would exceed 8 MiB in total.";
-    case "too_many_images": return "The queued messages would contain more than 20 images.";
+    case "queue_full": return t("The queue is full (20 messages).");
+    case "queue_too_large": return t("The queued messages would exceed 8 MiB in total.");
+    case "too_many_images": return t("The queued messages would contain more than 20 images.");
     default: return null;
   }
 }
@@ -280,8 +278,8 @@ export function queueErrorText(code) {
 /** 途中指示の取り下げ (`DELETE .../steer/{id}`) が断られた理由を、画面に出す文にする。知らないものは null。 */
 export function withdrawErrorText(code) {
   switch (code) {
-    case "already_delivered": return "Already sent to the agent, so it can no longer be changed.";
-    case "unconfirmed": return "Could not confirm the removal. It may still reach the agent.";
+    case "already_delivered": return t("Already sent to the agent, so it can no longer be changed.");
+    case "unconfirmed": return t("Could not confirm the removal. It may still reach the agent.");
     default: return null;
   }
 }

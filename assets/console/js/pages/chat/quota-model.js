@@ -2,6 +2,7 @@
 import { effectiveConnection } from "./selection/selection-model.js";
 import { quotaDisplayLabel } from "../../components/provider-quota.js";
 import { resetLabel, tightestWindowIndex } from "../../core/format.js";
+import { t } from "../../core/i18n.js";
 
 /** The name of the connection a selection runs on, or null (a combo picks one only when it runs). */
 export function selectedConnection(sel, catalog, config) {
@@ -28,7 +29,7 @@ export function windowApplies(label, model) {
 const shortLabel = (label) => {
   const last = label.split(" · ").at(-1);
   if (/5h/.test(last)) return "5h";
-  return /week/i.test(label) ? "Week" : last;
+  return /week/i.test(label) ? t("Week") : last;
 };
 
 /** The numbers of the meter, taken from the window closest to its limit; null when nothing is known. */
@@ -40,11 +41,11 @@ export function quotaMeterModel(quota, model) {
   const percent = Math.max(0, Math.min(100, Math.round(Number(win.used_percent))));
   const label = quotaDisplayLabel(win.label || win.window);
   const reset = win.resets_at ? resetLabel(win.resets_at) : null;
-  const resets = reset ? ` · resets ${/^\d+[dhm]/.test(reset) ? "in " : ""}${reset}` : "";
+  const resets = reset ? t` · resets ${/^\d+[dhm]/.test(reset) ? "in " : ""}${reset}` : "";
   return {
     percent, short: shortLabel(label),
     // The same steps as the bars of the Dashboard (provider-quota.js).
     tone: percent >= 90 ? "is-critical" : percent >= 70 ? "is-warning" : "",
-    label: `Quota: ${label} ${percent}% used${resets}`,
+    label: t`Quota: ${label} ${percent}% used${resets}`,
   };
 }

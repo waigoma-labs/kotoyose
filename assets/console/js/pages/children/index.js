@@ -2,6 +2,7 @@
 
 import { api, encodeSegment } from "../../core/api.js";
 import { el, preservingFocus } from "../../core/dom.js";
+import { t } from "../../core/i18n.js";
 import { statusChip } from "../../components/badge.js";
 import { card } from "../../components/card.js";
 import { confirmDialog } from "../../components/confirm.js";
@@ -24,8 +25,8 @@ export const childHash = (name) => `${BACK}/${encodeSegment(name)}`;
 export function childChip(child) {
   const presence = childPresenceBadge(childState(child), child.last_heartbeat);
   if (presence) return presence;
-  if (child.revoked) return { tone: "negative", label: "Revoked" };
-  return child.connected ? { tone: "positive", label: "Online" } : { tone: "warning", label: "Disconnected" };
+  if (child.revoked) return { tone: "negative", label: t("Revoked") };
+  return child.connected ? { tone: "positive", label: t("Online") } : { tone: "warning", label: t("Disconnected") };
 }
 
 function childRow(child, selected) {
@@ -33,7 +34,7 @@ function childRow(child, selected) {
   return listRow({
     title: child.name,
     titleMono: true,
-    sub: [platform, child.version || "no hello"].filter(Boolean).join(" · "),
+    sub: [platform, child.version || t("no hello")].filter(Boolean).join(" · "),
     chips: [...(child.adapters || []), ...mcpNames(child)],
     meta: [statusChip(appUpdate(child).chip), statusChip(childChip(child))],
     href: childHash(child.name),
@@ -46,7 +47,7 @@ function childRow(child, selected) {
 function updateDetail(child, { sending, onUpdate }) {
   const { percent, action, failure, note } = appUpdate(child);
   const parts = [];
-  if (percent !== null) parts.push(el("progress", { max: "100", value: String(percent), "aria-label": `${child.name} download` }));
+  if (percent !== null) parts.push(el("progress", { max: "100", value: String(percent), "aria-label": t`${child.name} download` }));
   if (failure) parts.push(el("p", { class: "error" }, failure));
   if (action) {
     const button = el("button", { class: "btn btn-sm", type: "button", disabled: sending }, action);
@@ -59,11 +60,11 @@ function updateDetail(child, { sending, onUpdate }) {
 
 export async function renderChildren(main, { refresh = async () => {}, rest = [] } = {}) {
   const selected = rest[0] || null;
-  const list = el("div", { class: "page-stack" }, card({ title: "Children", flush: true, body: loadingState() }));
+  const list = el("div", { class: "page-stack" }, card({ title: t("Children"), flush: true, body: loadingState() }));
   main.append(
     pageHeader({
-      title: "Children",
-      subtitle: "Machines enrolled to this host. Agents can run on them as child:<name>; the policy file stays on the child.",
+      title: t("Children"),
+      subtitle: t("Machines enrolled to this host. Agents can run on them as child:<name>; the policy file stays on the child."),
     }),
     enrollmentCard(),
     list,
@@ -84,7 +85,7 @@ export async function renderChildren(main, { refresh = async () => {}, rest = []
     shown = next;
     const all = el("button", {
       class: "btn btn-sm", type: "button", disabled: !readyCount(children) || sending.size > 0,
-    }, "Update all");
+    }, t("Update all"));
     all.addEventListener("click", updateAll);
     const rows = children.flatMap((child) => [
       childRow(child, child.name === selected),
@@ -96,14 +97,14 @@ export async function renderChildren(main, { refresh = async () => {}, rest = []
         failure ? el("p", { class: "error", role: "alert" }, failure) : null)
       : null;
     preservingFocus(list, () => list.replaceChildren(card({
-      title: "Children",
+      title: t("Children"),
       count: children.length,
       actions: children.length ? all : null,
       flush: true,
-      ariaLabel: "Children list",
+      ariaLabel: t("Children list"),
       body: el("div", {}, messages, children.length
         ? el("div", { class: "rows" }, rows)
-        : emptyState("No children enrolled. Issue an enrollment code above, then enter it on the child.")),
+        : emptyState(t("No children enrolled. Issue an enrollment code above, then enter it on the child."))),
     })));
   }
 
@@ -121,7 +122,7 @@ export async function renderChildren(main, { refresh = async () => {}, rest = []
     if (read !== reads || !main.isConnected) return false;
     if (error) {
       if (!children) {
-        list.replaceChildren(card({ title: "Children", flush: true, body: errorState(error.message) }));
+        list.replaceChildren(card({ title: t("Children"), flush: true, body: errorState(error.message) }));
         return false;
       }
       failure = error.message;
@@ -152,9 +153,9 @@ export async function renderChildren(main, { refresh = async () => {}, rest = []
   async function updateAll() {
     const count = readyCount(children);
     const confirmed = await confirmDialog({
-      title: `Update ${childCount(count)}?`,
-      message: "Each one waits for its active work to finish, then restarts on the new version.",
-      confirmLabel: "Update",
+      title: t`Update ${childCount(count)}?`,
+      message: t("Each one waits for its active work to finish, then restarts on the new version."),
+      confirmLabel: t("Update"),
       tone: "primary",
     });
     if (!confirmed || !main.isConnected) return;
@@ -167,7 +168,7 @@ export async function renderChildren(main, { refresh = async () => {}, rest = []
     title: selected,
     titleMono: true,
     badge: child ? childChip(child) : null,
-    body: child ? childPeekBody(child, { api, back: BACK }) : errorState("Child not found."),
+    body: child ? childPeekBody(child, { api, back: BACK }) : errorState(t("Child not found.")),
     onClose: () => { location.hash = BACK; },
   });
 }

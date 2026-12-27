@@ -1,5 +1,7 @@
 // Limits: pure helpers for the automatic-resume limit. It is how many times in a row a parent may be woken when its children finish; 0 means never wake.
 
+import { t } from "../../core/i18n.js";
+
 /** The built-in value used when the setting is not configured (the server's DEFAULT_AUTO_WAKE). */
 export const DEFAULT_AUTO_WAKE = 30;
 
@@ -17,7 +19,7 @@ export function parseAutoWake(text, bounds) {
   const raw = String(text ?? "").trim();
   const value = Number(raw);
   if (!/^\d+$/.test(raw) || !Number.isSafeInteger(value) || value < bounds.min || value > bounds.max) {
-    return { error: `Enter a whole number from ${bounds.min} to ${bounds.max}.` };
+    return { error: t`Enter a whole number from ${bounds.min} to ${bounds.max}.` };
   }
   return { value };
 }

@@ -1,4 +1,5 @@
 import { el } from "../core/dom.js";
+import { t } from "../core/i18n.js";
 import { openingFocus } from "../core/touch.js";
 import { folderBrowser } from "./folder-browser.js";
 
@@ -8,7 +9,7 @@ import { folderBrowser } from "./folder-browser.js";
  * @returns {Promise<string|null>}
  */
 export function openFolderDialog({
-  title = "Choose a folder", where = null, newFolder = null, ...folderBrowserOptions
+  title = t("Choose a folder"), where = null, newFolder = null, ...folderBrowserOptions
 }) {
   const opener = document.activeElement;
   return new Promise((resolve) => {
@@ -32,11 +33,11 @@ export function openFolderDialog({
       el("header", { class: "folder-dialog-head" },
         el("h2", { class: "card-title" }, title),
         where ? el("span", { class: "hint" }, where) : null,
-        el("button", { class: "btn btn-sm", type: "button", "aria-label": "Close", onclick: dismiss }, "✕")),
+        el("button", { class: "btn btn-sm", type: "button", "aria-label": t("Close"), onclick: dismiss }, "✕")),
       browser.node,
       el("div", { class: "folder-dialog-foot" },
         browser.node.querySelector("aside"),
-        el("button", { class: "btn", type: "button", onclick: dismiss }, "Cancel"),
+        el("button", { class: "btn", type: "button", onclick: dismiss }, t("Cancel")),
         choice));
     dialog.addEventListener("keydown", (event) => {
       if (event.key !== "Escape") return;
@@ -71,7 +72,7 @@ function parentDirectory(path) {
  * @returns {{ node: HTMLElement, button: HTMLButtonElement }}
  */
 export function folderDialogButton(input, {
-  directories = true, title, initialPath, onChoose, accessibleLabel, buttonLabel = "Browse…", ...options
+  directories = true, title, initialPath, onChoose, accessibleLabel, buttonLabel = t("Browse…"), ...options
 }) {
   const browse = el("button", {
     class: "btn btn-sm", type: "button", "aria-haspopup": "dialog", "aria-expanded": "false",
@@ -87,7 +88,7 @@ export function folderDialogButton(input, {
     browse.setAttribute("aria-expanded", "true");
     try {
       const path = await openFolderDialog({
-        ...options, title: title ?? (directories ? "Choose a folder" : "Choose a file"), directories,
+        ...options, title: title ?? (directories ? t("Choose a folder") : t("Choose a file")), directories,
         initialPath: initialPath ?? (absolute ? typedPath : undefined), onChoose,
       });
       if (path === null || onChoose || browse.disabled || !input.isConnected) return;

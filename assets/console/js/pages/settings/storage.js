@@ -4,20 +4,21 @@
 import { api } from "../../core/api.js";
 import { el } from "../../core/dom.js";
 import { bytesLabel } from "../../core/format.js";
+import { t } from "../../core/i18n.js";
 import { checkbox, checkRow, field, secretInput } from "../../components/form.js";
 import { formRow, loadRow, settingRow, stateText } from "../../components/setting-row.js";
 import { errorLine, notice } from "../../components/states.js";
 
-const NAMES = { sqlite: "File (SQLite)", postgres: "PostgreSQL", memory: "Memory" };
+const NAMES = { sqlite: t("File (SQLite)"), postgres: "PostgreSQL", memory: t("Memory") };
 const KEPT_IN = {
-  sqlite: "File on this computer",
-  postgres: "PostgreSQL database",
+  sqlite: t("File on this computer"),
+  postgres: t("PostgreSQL database"),
 };
-const MEMORY = "Nothing is kept: everything is lost when Kotoyose stops. Start it without KOTOYOSE_STORAGE=memory to keep your data.";
+const MEMORY = t("Nothing is kept: everything is lost when Kotoyose stops. Start it without KOTOYOSE_STORAGE=memory to keep your data.");
 
 /** General: where the data is, and "Back up now" while it is a file. */
 export function storageRow() {
-  const row = settingRow({ title: "Where your data is saved" });
+  const row = settingRow({ title: t("Where your data is saved") });
   loadRow(row, () => api.storageSettings(), (view) => {
     const { current, pending } = view;
     row.setDescription(view.managed
@@ -25,22 +26,22 @@ export function storageRow() {
     const where = current.kind === "sqlite" ? current.path : current.address;
     row.setInfo(where && el("div", { class: "mono" }, where),
       // Only while it is a file: the way to PostgreSQL is on another page.
-      view.managed && current.kind === "sqlite" && el("div", {}, el("a", { href: "#/settings/advanced" }, "Use PostgreSQL instead")));
-    if (!view.managed) return row.setSide(stateText("Not saved", "warning"));
+      view.managed && current.kind === "sqlite" && el("div", {}, el("a", { href: "#/settings/advanced" }, t("Use PostgreSQL instead"))));
+    if (!view.managed) return row.setSide(stateText(t("Not saved"), "warning"));
     const backup = el("button", { class: "btn", type: "button", onclick: async () => {
       backup.disabled = true;
       row.setError("");
-      row.setNote("Backing up…");
+      row.setNote(t("Backing up…"));
       try {
-        row.setNote(`Saved to ${(await api.backUpStorage()).path}`);
+        row.setNote(t`Saved to ${(await api.backUpStorage()).path}`);
       } catch (error) {
         row.setNote("");
         row.setError(error.message);
       } finally {
         backup.disabled = false;
       }
-    } }, "Back up now");
-    row.setSide(pending && stateText("Moves at the next start", "warning"), current.kind === "sqlite" && backup);
+    } }, t("Back up now"));
+    row.setSide(pending && stateText(t("Moves at the next start"), "warning"), current.kind === "sqlite" && backup);
     return undefined;
   });
   return row;
@@ -49,9 +50,9 @@ export function storageRow() {
 function plannedMove(view, change) {
   const { to, copy } = view.pending;
   return notice(
-    [`${NAMES[to.kind]} is used from the next start, ${copy ? "with a copy of the current data" : "without the current data"}. `,
-      view.supervised ? el("a", { href: "#/settings/updates" }, "Restart on the Updates page") : "Restart Kotoyose to apply it", "."],
-    { action: el("button", { class: "btn btn-sm", type: "button", onclick: () => change({ kind: null }, "Cancelled. Nothing changes.") }, "Cancel") });
+    [t`${NAMES[to.kind]} is used from the next start, ${copy ? t("with a copy of the current data") : t("without the current data")}. `,
+      view.supervised ? el("a", { href: "#/settings/updates" }, t("Restart on the Updates page")) : t("Restart Kotoyose to apply it"), "."],
+    { action: el("button", { class: "btn btn-sm", type: "button", onclick: () => change({ kind: null }, t("Cancelled. Nothing changes.")) }, t("Cancel")) });
 }
 
 function moveForm(view, saved) {
@@ -71,36 +72,36 @@ function moveForm(view, saved) {
   if (view.pending) return el("div", { class: "form" }, plannedMove(view, change), status);
 
   const kind = view.current.kind === "sqlite" ? "postgres" : "sqlite";
-  const url = secretInput({ placeholder: view.env_postgres ? `Empty: ${view.env_postgres}` : "postgres://user:password@host:5432/database" });
+  const url = secretInput({ placeholder: view.env_postgres ? t`Empty: ${view.env_postgres}` : "postgres://user:password@host:5432/database" });
   const copy = checkbox(true);
-  const save = el("button", { class: "btn btn-primary", type: "submit" }, "Use from the next start");
+  const save = el("button", { class: "btn btn-primary", type: "submit" }, t("Use from the next start"));
   controls.push(url, copy, save);
   return el("form", { class: "form", onsubmit: (event) => {
     event.preventDefault();
-    if (!save.disabled) return change({ kind, url: url.value, copy: copy.checked }, "Planned. It moves at the next start.");
+    if (!save.disabled) return change({ kind, url: url.value, copy: copy.checked }, t("Planned. It moves at the next start."));
     return undefined;
   } },
-  kind === "postgres" ? field("PostgreSQL address", url, {
-    hint: view.env_postgres ? el("span", { class: "hint" }, "Leave it empty to use the address in the environment variables.") : null,
-  }) : el("p", { class: "setting-row-description" }, "Go back to a file on this computer."),
-  checkRow(copy, "Copy the current data"),
-  el("p", { class: "hint" }, `${kind === "postgres"
-    ? "The PostgreSQL database must be empty."
-    : "An SQLite file from before is backed up, then replaced."} The current data is left as it is.`),
+  kind === "postgres" ? field(t("PostgreSQL address"), url, {
+    hint: view.env_postgres ? el("span", { class: "hint" }, t("Leave it empty to use the address in the environment variables.")) : null,
+  }) : el("p", { class: "setting-row-description" }, t("Go back to a file on this computer.")),
+  checkRow(copy, t("Copy the current data")),
+  el("p", { class: "hint" }, t`${kind === "postgres"
+    ? t("The PostgreSQL database must be empty.")
+    : t("An SQLite file from before is backed up, then replaced.")} The current data is left as it is.`),
   status,
   el("div", { class: "form-actions" }, el("div", { class: "form-actions-end" }, save)));
 }
 
 /** Advanced: move from a file to PostgreSQL, or back. */
 export const databaseRow = () => formRow({
-  title: "Use a different database",
+  title: t("Use a different database"),
   sub: true,
   load: () => api.storageSettings(),
   value: (view) => (view.pending
-    ? stateText(`${NAMES[view.pending.to.kind]} at the next start`, "warning") : stateText(NAMES[view.current.kind])),
+    ? stateText(t`${NAMES[view.pending.to.kind]} at the next start`, "warning") : stateText(NAMES[view.current.kind])),
   form: moveForm,
   onShow: (row, view) => {
     if (!view.managed) row.setDescription(MEMORY);
-    row.setError(view.error ? `The last move did not work, so nothing changed: ${view.error}` : "");
+    row.setError(view.error ? t`The last move did not work, so nothing changed: ${view.error}` : "");
   },
 });

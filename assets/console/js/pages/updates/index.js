@@ -1,5 +1,6 @@
 import { api } from "../../core/api.js";
 import { el, preservingFocus } from "../../core/dom.js";
+import { t } from "../../core/i18n.js";
 import { waitForRestart } from "../../core/restart.js";
 import { pageHeader } from "../../components/page.js";
 import { errorState, loadingState } from "../../components/states.js";
@@ -26,7 +27,7 @@ function differs(before, after) {
   return Boolean(before && after && before !== after);
 }
 
-export function renderUpdates(main, { title = "Updates", refreshHost } = {}) {
+export function renderUpdates(main, { title = t("Updates"), refreshHost } = {}) {
   const body = el("div", {}, settingList(loadingState()));
   main.append(pageHeader({ title }), body);
   let active = true;
@@ -43,7 +44,7 @@ export function renderUpdates(main, { title = "Updates", refreshHost } = {}) {
     preservingFocus(body, () => body.replaceChildren(view
       ? updatesList(view, run, actionInFlight, requestError)
       : settingList(errorState(requestError,
-        el("button", { class: "btn", type: "button", disabled: Boolean(pollController), onclick: () => load() }, "Try again")))));
+        el("button", { class: "btn", type: "button", disabled: Boolean(pollController), onclick: () => load() }, t("Try again"))))));
   }
 
   function reload() {

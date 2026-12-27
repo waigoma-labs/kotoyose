@@ -1,10 +1,11 @@
 // The two-icon switch between the Console view and the Focus view (as Claude's top-left switch).
 import { icon } from "../../components/icons.js";
 import { el } from "../../core/dom.js";
+import { t } from "../../core/i18n.js";
 
 const VIEWS = [
-  { focus: false, icon: "console", label: "Console view" },
-  { focus: true, icon: "chat", label: "Focus view" },
+  { focus: false, icon: "console", label: t("Console view") },
+  { focus: true, icon: "chat", label: t("Focus view") },
 ];
 
 /**
@@ -24,7 +25,7 @@ export function createViewSwitch({ isFocus, choose, className = "" }) {
       choose(!isFocus());
     },
   }, icon(view.icon)));
-  const node = el("div", { class: `chat-view-switch ${className}`.trim(), role: "radiogroup", "aria-label": "View" }, radios);
+  const node = el("div", { class: `chat-view-switch ${className}`.trim(), role: "radiogroup", "aria-label": t("View") }, radios);
   function sync() {
     VIEWS.forEach((view, i) => {
       const on = view.focus === isFocus();

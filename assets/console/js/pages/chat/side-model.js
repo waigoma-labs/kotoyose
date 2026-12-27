@@ -5,18 +5,19 @@
 // "completed", "failed", "stopped", "unsent" (the send was never confirmed) or "lost" (its stream could not be followed).
 // `record` is the turn reducer's record when this tab streamed it (it holds the thinking), else null.
 
+import { t } from "../../core/i18n.js";
 import { isCancelledError } from "./turn-status.js";
 
 export const SIDE_TEXT_MAX_BYTES = 32 * 1024;
 
 const REASONS = Object.freeze({
-  side_unsupported_driver: "Side chat needs a Claude or OpenAI-compatible model; this agent can't be limited to reading.",
-  side_unsupported_child: "Side chat isn't available for conversations that run on a Child.",
-  side_consent_required: "Sharing this conversation with its model needs your consent, which side chat doesn't ask for.",
-  side_connection_missing: "The connection this conversation used is no longer configured.",
-  side_parent_not_ready: "Side chat isn't ready yet. It will be once the conversation is under way.",
-  side_parent_not_found: "There is no saved conversation to ask about.",
-  side_of_side: "A side chat can't have a side chat of its own.",
+  side_unsupported_driver: t("Side chat needs a Claude or OpenAI-compatible model; this agent can't be limited to reading."),
+  side_unsupported_child: t("Side chat isn't available for conversations that run on a Child."),
+  side_consent_required: t("Sharing this conversation with its model needs your consent, which side chat doesn't ask for."),
+  side_connection_missing: t("The connection this conversation used is no longer configured."),
+  side_parent_not_ready: t("Side chat isn't ready yet. It will be once the conversation is under way."),
+  side_parent_not_found: t("There is no saved conversation to ask about."),
+  side_of_side: t("A side chat can't have a side chat of its own."),
 });
 
 /*
@@ -84,7 +85,7 @@ export function settleSideChoice(model, choice) {
 }
 
 export function sideReasonText(reason) {
-  return REASONS[reason?.code] ?? (reason?.message || "Side chat isn't available for this conversation.");
+  return REASONS[reason?.code] ?? (reason?.message || t("Side chat isn't available for this conversation."));
 }
 
 export function isTooLong(text) {

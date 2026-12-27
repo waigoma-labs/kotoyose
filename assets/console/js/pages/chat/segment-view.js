@@ -9,13 +9,14 @@
 // starts, it collapses. History: `setHistorical(items)` renders everything collapsed, tool rows built on first open.
 
 import { el } from "../../core/dom.js";
+import { t } from "../../core/i18n.js";
 import { renderMarkdown } from "../../components/markdown.js";
 import { createReplyFiles } from "./reply-files.js";
 import { formatStepGroupSummary, formatToolGroupSummary, isEntryFailed, warningCountLabel } from "./tool-event.js";
 import { buildToolTimeline } from "./tool-timeline.js";
 import { SEGMENT_TYPE } from "./segments.js";
 
-const THINKING_LABEL = Object.freeze({ streaming: "Thinking…", idle: "Thinking" });
+const THINKING_LABEL = Object.freeze({ streaming: t("Thinking…"), idle: t("Thinking") });
 
 function createTextView(segment, { onFileLink, filePlace }) {
   const files = onFileLink && filePlace ? createReplyFiles({ place: filePlace, onFileLink }) : null;
@@ -48,7 +49,7 @@ function createApprovalSlotView(segment) {
  */
 function createSteerView(segment) {
   const node = el("div", { class: "chat-segment chat-segment--steer" },
-    el("div", { class: "chat-steer-label small muted" }, "You (mid-turn)"),
+    el("div", { class: "chat-steer-label small muted" }, t("You (mid-turn)")),
     el("div", { class: "chat-steer-bubble chat-msg-text" }, segment.text));
   return { segment, node, fixed: true };
 }
@@ -87,7 +88,7 @@ function syncThinking(view, streaming) {
 const isStepView = (view) => Boolean(view.timeline || view.summary);
 
 function createStepGroup(onToggle) {
-  const summary = el("summary", { class: "chat-steps-summary" }, "Activity");
+  const summary = el("summary", { class: "chat-steps-summary" }, t("Activity"));
   const body = el("div", { class: "chat-steps-body" });
   const node = el("details", { class: "chat-steps chat-segment chat-segment--steps" }, summary, body);
   if (typeof onToggle === "function") node.addEventListener("toggle", () => onToggle(node.open));

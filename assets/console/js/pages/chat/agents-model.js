@@ -1,10 +1,7 @@
 // 右パネル (Agents と Commands) と同期判定で使う純粋な表示モデル (DOM 非依存)。
 
-const TOOL_STATUS_LABELS = Object.freeze({
-  in_progress: "running",
-  succeeded: "completed",
-  stopped: "stopped",
-});
+import { t } from "../../core/i18n.js";
+import { formatToolStatus } from "./tool-event.js";
 
 function parseTimestamp(value) {
   if (typeof value === "number" && Number.isFinite(value)) return value;
@@ -36,7 +33,7 @@ function formatTool(tool, status) {
     ? tool.title.trim()
     : (typeof tool.name === "string" ? tool.name.trim() : "");
   const rawStatus = typeof tool.status === "string" ? tool.status.trim() : "";
-  const statusLabel = TOOL_STATUS_LABELS[rawStatus] || rawStatus;
+  const statusLabel = formatToolStatus(rawStatus);
   if (title && statusLabel) return `${title} — ${statusLabel}`;
   return title || null;
 }
@@ -48,7 +45,7 @@ function formatLabel(row) {
     const parts = [compose.model, compose.toolset].filter((v) => typeof v === "string" && v.trim());
     if (parts.length) return parts.join(" · ");
   }
-  return row?.task_id || "Agent";
+  return row?.task_id || t("Agent");
 }
 
 function normalizeState(status, approvals) {
@@ -120,9 +117,9 @@ function commandState(status, exitCode) {
 
 function commandDetail(status, exitCode) {
   if (status === "running" || status === "killed") return null;
-  if (status === "exited") return Number.isInteger(exitCode) ? `exit ${exitCode}` : "exited";
-  if (status === "timeout") return "timed out";
-  if (status === "lost") return "lost (restarted or disconnected)";
+  if (status === "exited") return Number.isInteger(exitCode) ? t`exit ${exitCode}` : t("exited");
+  if (status === "timeout") return t("timed out");
+  if (status === "lost") return t("lost (restarted or disconnected)");
   return null;
 }
 
@@ -206,18 +203,18 @@ export function summaryFromPayload(payload) {
 
 /** The Tasks button's accessible name: its count and approval state are part of it, not only a visual badge. */
 export function agentsButtonLabel(badge) {
-  if (badge.count <= 0 && badge.tone !== "attention") return "Background tasks";
-  const state = [badge.count > 0 ? `${badge.count} running` : null, badge.tone === "attention" ? "needs approval" : null];
-  return `Background tasks (${state.filter(Boolean).join(", ")})`;
+  if (badge.count <= 0 && badge.tone !== "attention") return t("Background tasks");
+  const state = [badge.count > 0 ? t`${badge.count} running` : null, badge.tone === "attention" ? t("needs approval") : null];
+  return t`Background tasks (${state.filter(Boolean).join(", ")})`;
 }
 
 /** Side pane launcher text for Background tasks: the agents and commands running and the approval state, or null when there is nothing to say. */
 export function launcherSummary(summaryEntry) {
   const badge = panelBadge(summaryEntry);
   const parts = [];
-  if (badge.agents > 0) parts.push({ text: `${badge.agents} ${badge.agents === 1 ? "agent" : "agents"} running`, tone: "" });
-  if (badge.commands > 0) parts.push({ text: `${badge.commands} ${badge.commands === 1 ? "command" : "commands"} running`, tone: "" });
-  if (badge.tone === "attention") parts.push({ text: "needs approval", tone: "warning" });
+  if (badge.agents > 0) parts.push({ text: t`${badge.agents} ${badge.agents === 1 ? "agent" : "agents"} running`, tone: "" });
+  if (badge.commands > 0) parts.push({ text: t`${badge.commands} ${badge.commands === 1 ? "command" : "commands"} running`, tone: "" });
+  if (badge.tone === "attention") parts.push({ text: t("needs approval"), tone: "warning" });
   return parts.length ? { parts, count: badge.count, live: badge.count > 0 } : null;
 }
 
@@ -246,14 +243,14 @@ export function wakeAction(summaryEntry, knownTurnIds, liveTurnIds) {
 export function wakeNotice(entry) {
   if (!entry || typeof entry !== "object") return null;
   if (typeof entry.wake_error === "string" && entry.wake_error.trim()) {
-    return `Could not resume automatically: ${entry.wake_error.trim()}`;
+    return t`Could not resume automatically: ${entry.wake_error.trim()}`;
   }
   if (entry.chain?.stopped) {
     const limit = entry.chain?.limit;
     if (typeof limit === "number" && Number.isFinite(limit) && limit > 0) {
-      return `Auto-wake paused after ${limit} consecutive turns. Reply to continue.`;
+      return t`Auto-wake paused after ${limit} consecutive turns. Reply to continue.`;
     }
-    return "Auto-wake paused. Reply to continue.";
+    return t("Auto-wake paused. Reply to continue.");
   }
   return null;
 }
@@ -261,17 +258,17 @@ export function wakeNotice(entry) {
 /** 子ごとに出す判断の履歴の件数 (新しいものから)。 */
 export const DECISIONS_PER_AGENT = 3;
 
-const DECISION_STAGES = Object.freeze({ rule: "Rule", judge: "Judge", parent: "Parent", user: "You" });
+const DECISION_STAGES = Object.freeze({ rule: t("Rule"), judge: t("Judge"), parent: t("Parent"), user: t("You") });
 
 // 結果の言葉。段が最後に決めた結果 (`decision`) と、判断役が答えた元の結果 (`judge_decision`) から作る。
 function decisionResult(row) {
-  if (row.decision === "allow") return "allowed";
-  if (row.decision === "deny") return "denied";
+  if (row.decision === "allow") return t("allowed");
+  if (row.decision === "deny") return t("denied");
   // The reason says what the judge answered; the result only says it was not taken.
-  if (row.judge_decision === "allow") return "not applied";
-  if (row.judge_decision === "deny") return "would deny, not applied";
-  if (row.judge_decision === "unsure") return "unsure";
-  return "no decision";
+  if (row.judge_decision === "allow") return t("not applied");
+  if (row.judge_decision === "deny") return t("would deny, not applied");
+  if (row.judge_decision === "unsure") return t("unsure");
+  return t("no decision");
 }
 
 /**

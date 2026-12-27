@@ -1,26 +1,27 @@
 // Provider identity (names, monogram marks, grouped panels) and child-presence badges, shared by several pages.
 
+import { counted, t } from "../core/i18n.js";
 import { canonicalProviderId, providerName, PROVIDER_NAME_TABLE } from "./provider-names.js";
 import { el } from "../core/dom.js";
 import { api } from "../core/api.js";
 import { authLabel, authTone, checkingBadge, isCheckingUnknown, withCheckingDetail } from "../core/format.js";
 
 const CHILD_PRESENCE = {
-  waiting: { tone: "", label: "Waiting for child" },
-  disconnected: { tone: "warning", label: "Disconnected" },
-  revoked: { tone: "negative", label: "Revoked" },
-  not_enabled: { tone: "warning", label: "Not enabled on child" },
-  not_enrolled: { tone: "warning", label: "Child not enrolled" },
-  online: { tone: "positive", label: "Online" },
+  waiting: { tone: "", label: t("Waiting for child") },
+  disconnected: { tone: "warning", label: t("Disconnected") },
+  revoked: { tone: "negative", label: t("Revoked") },
+  not_enabled: { tone: "warning", label: t("Not enabled on child") },
+  not_enrolled: { tone: "warning", label: t("Child not enrolled") },
+  online: { tone: "positive", label: t("Online") },
 };
 
 function lastSeen(heartbeat) {
   const seconds = Math.floor((Date.now() - Date.parse(heartbeat)) / 1000);
   if (!Number.isFinite(seconds)) return null;
-  if (seconds < 60) return "last seen just now";
-  if (seconds < 3600) return `last seen ${Math.floor(seconds / 60)}m ago`;
-  if (seconds < 86400) return `last seen ${Math.floor(seconds / 3600)}h ago`;
-  return `last seen ${Math.floor(seconds / 86400)}d ago`;
+  if (seconds < 60) return t("last seen just now");
+  if (seconds < 3600) return t`last seen ${Math.floor(seconds / 60)}m ago`;
+  if (seconds < 86400) return t`last seen ${Math.floor(seconds / 3600)}h ago`;
+  return t`last seen ${Math.floor(seconds / 86400)}d ago`;
 }
 
 export function childPresenceBadge(state, heartbeat) {
@@ -36,12 +37,12 @@ export function childConnectionBadge(state) {
   if (isCheckingUnknown(state)) return checkingBadge();
   if (state.auth === "unknown") {
     return state.last_error
-      ? { tone: "warning", label: "unknown", detail: state.last_error }
-      : { tone: "", label: "Login not checked" };
+      ? { tone: "warning", label: t("unknown"), detail: state.last_error }
+      : { tone: "", label: t("Login not checked") };
   }
   return withCheckingDetail({
     tone: authTone(state.auth),
-    label: state.auth === "logged_out" ? "Logged out" : authLabel(state),
+    label: state.auth === "logged_out" ? t("Logged out") : authLabel(state),
   }, state);
 }
 
@@ -76,7 +77,7 @@ export function providerOf(connectionOrRoute, config) {
 function panelIdentity(id) {
   const api = API_PROVIDERS.get(id);
   if (api) return { product: api[0], vendor: "", mark: api[0], tone: api[1] };
-  if (id === "other") return { product: "Other", vendor: "", mark: "Other", tone: "other" };
+  if (id === "other") return { product: t("Other"), vendor: "", mark: "Other", tone: "other" };
   const key = canonicalProviderId(id);
   if (Object.hasOwn(PROVIDER_NAME_TABLE, key)) {
     const { product, vendor } = providerName(key);
@@ -85,7 +86,7 @@ function panelIdentity(id) {
     return { product, vendor, mark: company ? vendor : product, tone: company || "other" };
   }
   const { product } = providerName(id, { displayName: id });
-  return { product, vendor: "Custom", mark: product, tone: "other" };
+  return { product, vendor: t("Custom"), mark: product, tone: "other" };
 }
 
 export function providerPanelHead(id, countLabel) {
@@ -115,7 +116,7 @@ export function groupProviderItems(items, resolveProvider, config) {
 
 export function providerPanels(items, resolveProvider, config, [singular, plural], renderRow) {
   return groupProviderItems(items, resolveProvider, config).map(([id, group]) => {
-    const { head, label } = providerPanelHead(id, `${group.length} ${group.length === 1 ? singular : plural}`);
+    const { head, label } = providerPanelHead(id, counted(group.length, singular, plural));
     return el("section", {
       class: "family-section grouped-provider", "data-provider": id, "aria-label": label,
     }, head, el("div", { class: "family-body rows" }, group.map(renderRow)));

@@ -1,6 +1,7 @@
 // Sidebar: the order and grouping are fixed by the owner's design. Counts come from /admin/config where data exists.
 
 import { el } from "../core/dom.js";
+import { t } from "../core/i18n.js";
 import { renderAccountMenu } from "./account-menu.js";
 import { brandMark } from "./brand-mark.js";
 import { childSwitch } from "./child-switch.js";
@@ -11,32 +12,32 @@ import { updateNotice } from "./update-notice.js";
 // `count` names a key of the config payload whose length is shown; "attention" is set by the dashboard.
 export const NAV_GROUPS = [
   { items: [
-    { key: "dashboard", label: "Dashboard", count: "attention" },
-    { key: "chat", label: "Chat" },
+    { key: "dashboard", label: t("Dashboard"), count: "attention" },
+    { key: "chat", label: t("Chat") },
   ] },
-  { label: "Models", items: [
-    { key: "providers", label: "Providers" },
-    { key: "models", label: "Models" },
-    { key: "combos", label: "Combos", count: "pools" },
+  { label: t("Models"), items: [
+    { key: "providers", label: t("Providers") },
+    { key: "models", label: t("Models") },
+    { key: "combos", label: t("Combos"), count: "pools" },
   ] },
-  { label: "Agents", items: [
-    { key: "aliases", label: "Aliases", count: "aliases" },
-    { key: "toolsets", label: "Toolsets", count: "toolsets" },
+  { label: t("Agents"), items: [
+    { key: "aliases", label: t("Aliases"), count: "aliases" },
+    { key: "toolsets", label: t("Toolsets"), count: "toolsets" },
   ] },
-  { label: "Library", items: [
-    { key: "prompts", label: "Prompts", count: "prompts" },
-    { key: "skills", label: "Skills", count: "skills" },
-    { key: "mcps", label: "MCPs", count: "mcps" },
-    { key: "sources", label: "Sources" },
+  { label: t("Library"), items: [
+    { key: "prompts", label: t("Prompts"), count: "prompts" },
+    { key: "skills", label: t("Skills"), count: "skills" },
+    { key: "mcps", label: t("MCPs"), count: "mcps" },
+    { key: "sources", label: t("Sources") },
   ] },
-  { label: "Machines", items: [
-    { key: "children", label: "Children" },
-    { key: "places", label: "Places", count: "places" },
+  { label: t("Machines"), items: [
+    { key: "children", label: t("Children") },
+    { key: "places", label: t("Places"), count: "places" },
   ] },
-  { label: "Monitor", items: [
-    { key: "usage", label: "Usage" },
-    { key: "imports", label: "Imports" },
-    { key: "executions", label: "Executions" },
+  { label: t("Monitor"), items: [
+    { key: "usage", label: t("Usage") },
+    { key: "imports", label: t("Imports") },
+    { key: "executions", label: t("Executions") },
   ] },
 ];
 
@@ -76,20 +77,20 @@ export function renderSidebar({
     class: "btn btn-sm nav-toggle",
     "aria-expanded": "false",
     "aria-controls": drawerId,
-  }, "Menu");
+  }, t("Menu"));
 
   const account = renderAccountMenu({ host, session, onSignOut });
   const foot = el("div", { class: "sidebar-foot" }, account.node);
 
   const drawer = el("div", { class: "sidebar-drawer", id: drawerId },
-    el("nav", { "aria-label": inSettings ? "Settings" : "Main" },
-      inSettings && el("a", { class: "nav-link", href: consoleHash }, "← Back to Console"),
-      inSettings && el("div", { class: "sidebar-settings-title" }, "Settings"),
+    el("nav", { "aria-label": inSettings ? t("Settings") : t("Main") },
+      inSettings && el("a", { class: "nav-link", href: consoleHash }, t("← Back to Console")),
+      inSettings && el("div", { class: "sidebar-settings-title" }, t("Settings")),
       groups),
     foot,
   );
 
-  const sidebar = el("aside", { class: "sidebar", "aria-label": "Console" },
+  const sidebar = el("aside", { class: "sidebar", "aria-label": t("Console") },
     el("div", { class: "sidebar-bar" },
       el("div", { class: "brand" }, childSwitch() ?? [brandMark(), "Kotoyose"]),
       toggleBtn),

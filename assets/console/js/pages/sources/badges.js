@@ -4,6 +4,7 @@
 
 import { api, encodeSegment } from "../../core/api.js";
 import { el } from "../../core/dom.js";
+import { t } from "../../core/i18n.js";
 import { statusChip } from "../../components/badge.js";
 import { card } from "../../components/card.js";
 import { field, formSection, selectInput, textInput } from "../../components/form.js";
@@ -58,13 +59,13 @@ function readOnlyInstalledFrom(view, source, hintText) {
   const sourceId = view?.source_id || source?.id || null;
   const updateAvailable = view?.update === "available" || source?.check?.state === "available";
   return formSection({
-    title: "Installed from",
-    actions: el("a", { class: "btn btn-sm", href: sourceHref(sourceId) }, "View in Sources"),
+    title: t("Installed from"),
+    actions: el("a", { class: "btn btn-sm", href: sourceHref(sourceId) }, t("View in Sources")),
     fields: [
       el("div", { class: "source-installed-summary" },
         el("span", { class: "mono small source-installed-label" }, label),
         version ? el("span", { class: "chip" }, version) : null,
-        updateAvailable ? statusChip({ tone: "warning", label: "Update available" }) : null),
+        updateAvailable ? statusChip({ tone: "warning", label: t("Update available") }) : null),
       el("p", { class: "hint" }, hintText),
     ],
   });
@@ -76,7 +77,7 @@ export function skillInstalledFromSection(view, source = null) {
   return readOnlyInstalledFrom(
     view,
     source,
-    "Imported from a source. Check for updates, update, or forget it on the Sources page.",
+    t("Imported from a source. Check for updates, update, or forget it on the Sources page."),
   );
 }
 
@@ -88,21 +89,21 @@ function declaredOriginSection({ view, source, secrets }) {
   const updateAvailable = view?.update === "available" || source?.check?.state === "available";
 
   const secretNames = normalizeSecretNames(secrets);
-  const kindSelect = selectInput(initial.kind, DECLARED_ORIGIN_KINDS, { "aria-label": "Kind" });
-  const packageInput = textInput(initial.package, { "aria-label": "Package", placeholder: "@scope/name or name" });
-  const repoInput = textInput(initial.repo, { "aria-label": "Repository", placeholder: "owner/repo or https://github.com/owner/repo" });
-  const versionInput = textInput(initial.version, { "aria-label": "Version", placeholder: "1.2.3 or v1.2.0 (optional)" });
-  const tokenSelect = selectInput(initial.token_secret, secretChoices(secretNames), { "aria-label": "Token secret" });
+  const kindSelect = selectInput(initial.kind, DECLARED_ORIGIN_KINDS, { "aria-label": t("Kind") });
+  const packageInput = textInput(initial.package, { "aria-label": t("Package"), placeholder: t("@scope/name or name") });
+  const repoInput = textInput(initial.repo, { "aria-label": t("Repository"), placeholder: t("owner/repo or https://github.com/owner/repo") });
+  const versionInput = textInput(initial.version, { "aria-label": t("Version"), placeholder: t("1.2.3 or v1.2.0 (optional)") });
+  const tokenSelect = selectInput(initial.token_secret, secretChoices(secretNames), { "aria-label": t("Token secret") });
 
-  const packageField = field("Package", packageInput);
-  const repoField = field("Repository", repoInput);
-  const versionField = field("Version", versionInput);
-  const tokenField = field("Token secret", tokenSelect, {
-    hint: el("span", { class: "hint" }, "Needed for private repositories."),
+  const packageField = field(t("Package"), packageInput);
+  const repoField = field(t("Repository"), repoInput);
+  const versionField = field(t("Version"), versionInput);
+  const tokenField = field(t("Token secret"), tokenSelect, {
+    hint: el("span", { class: "hint" }, t("Needed for private repositories.")),
   });
 
-  const clearBtn = el("button", { class: "btn btn-sm", type: "button" }, "Clear");
-  const clearHint = el("span", { class: "hint", role: "status" }, "Removed when you save.");
+  const clearBtn = el("button", { class: "btn btn-sm", type: "button" }, t("Clear"));
+  const clearHint = el("span", { class: "hint", role: "status" }, t("Removed when you save."));
   const controls = [kindSelect, packageInput, repoInput, versionInput, tokenSelect];
   const syncKind = () => {
     const isGithub = kindSelect.value === "github";
@@ -121,7 +122,7 @@ function declaredOriginSection({ view, source, secrets }) {
   let saving = false;
   const syncControls = () => {
     clearBtn.hidden = !hasOrigin;
-    clearBtn.textContent = clearing ? "Undo clear" : "Clear";
+    clearBtn.textContent = clearing ? t("Undo clear") : t("Clear");
     clearBtn.disabled = saving;
     clearHint.hidden = !clearing;
     for (const control of controls) control.disabled = clearing || saving;
@@ -168,19 +169,19 @@ function declaredOriginSection({ view, source, secrets }) {
   };
 
   const body = el("div", { class: "source-origin-form" },
-    el("p", { class: "hint" }, "Record the npm package or GitHub repository this server came from so Sources can check for updates."),
+    el("p", { class: "hint" }, t("Record the npm package or GitHub repository this server came from so Sources can check for updates.")),
     el("div", { class: "form-grid" },
-      field("Kind", kindSelect),
+      field(t("Kind"), kindSelect),
       packageField,
       repoField,
       versionField,
       tokenField),
     el("div", { class: "inline-actions" }, clearBtn, clearHint));
   const node = formSection({
-    title: "Installed from",
+    title: t("Installed from"),
     actions: sourceId || updateAvailable ? el("span", { class: "source-origin-link-slot" },
-      updateAvailable ? statusChip({ tone: "warning", label: "Update available" }) : null,
-      sourceId ? el("a", { class: "btn btn-sm", href: sourceHref(sourceId) }, "View in Sources") : null) : null,
+      updateAvailable ? statusChip({ tone: "warning", label: t("Update available") }) : null,
+      sourceId ? el("a", { class: "btn btn-sm", href: sourceHref(sourceId) }, t("View in Sources")) : null) : null,
     fields: body,
   });
   return { node, isChanged, validate, save, setSaving };
@@ -193,7 +194,7 @@ export function installedFromSection({ view = null, source = null, secrets = nul
     return { node: readOnlyInstalledFrom(
       view,
       source,
-      "Imported from a source. Check for updates or forget it on the Sources page.",
+      t("Imported from a source. Check for updates or forget it on the Sources page."),
     ) };
   }
   return declaredOriginSection({ view, source, secrets });
@@ -212,12 +213,12 @@ export function createMcpDraftsSlot({ initialSources = [], refresh = async () =>
     const openedFromMcpsList = location.hash === "#/mcps";
     const body = el("div", { class: "source-detail" },
       el("p", { class: "hint" },
-        "Added as a draft from ",
+        t("Added as a draft from "),
         el("a", { class: "mono", href: sourceHref(source.id) }, entry.sourceLabel),
-        ". Nothing runs until you enable it."),
+        t(". Nothing runs until you enable it.")),
       draftCard(source, draft, {
         onDraftEnabled: async (draftName, enabledName) => {
-          const message = `Enabled MCP server "${enabledName}".`;
+          const message = t`Enabled MCP server "${enabledName}".`;
           sources = applyDraftEnabled(sources, source.id, draftName, enabledName);
           if (!main || main.isConnected) draw();
           await refresh({ notice: message });
@@ -234,7 +235,7 @@ export function createMcpDraftsSlot({ initialSources = [], refresh = async () =>
       title: draft.name,
       titleMono: true,
       subtitle: entry.sourceLabel,
-      badge: statusChip({ tone: "warning", label: "Draft" }),
+      badge: statusChip({ tone: "warning", label: t("Draft") }),
       body,
       onClose: () => {
         if (openedFromMcpsList && location.hash !== "#/mcps") location.hash = "#/mcps";
@@ -249,23 +250,23 @@ export function createMcpDraftsSlot({ initialSources = [], refresh = async () =>
       return;
     }
     slot.replaceChildren(card({
-      title: "Draft MCP servers",
+      title: t("Draft MCP servers"),
       count: drafts.length,
-      ariaLabel: "Draft MCP servers list",
+      ariaLabel: t("Draft MCP servers list"),
       className: "mcp-drafts-card",
       flush: true,
       body: el("div", { class: "rows" }, drafts.map((entry) => {
-        const enableBtn = el("button", { class: "btn btn-sm btn-primary", type: "button" }, "Enable…");
+        const enableBtn = el("button", { class: "btn btn-sm btn-primary", type: "button" }, t("Enable…"));
         enableBtn.addEventListener("click", () => openDraftPeek(entry));
         return listRow({
           title: entry.draft.name,
           titleMono: true,
           sub: el("span", { class: "mcp-sub" },
             entry.summary ? pathText(entry.summary) : null,
-            el("span", { class: "small muted" }, `From ${entry.sourceLabel}`)),
+            el("span", { class: "small muted" }, t`From ${entry.sourceLabel}`)),
           meta: [
             el("span", { class: "chip" }, entry.transport),
-            statusChip({ tone: "warning", label: "Draft" }),
+            statusChip({ tone: "warning", label: t("Draft") }),
             enableBtn,
           ],
         });

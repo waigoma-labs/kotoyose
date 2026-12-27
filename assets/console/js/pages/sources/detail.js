@@ -3,6 +3,7 @@
 import { api, encodeSegment } from "../../core/api.js";
 import { el } from "../../core/dom.js";
 import { timeLabel } from "../../core/format.js";
+import { counted, t } from "../../core/i18n.js";
 import { statusChip } from "../../components/badge.js";
 import { confirmButton } from "../../components/confirm.js";
 import { field, formSection, textInput, validateName } from "../../components/form.js";
@@ -11,9 +12,9 @@ import { errorLine, notice } from "../../components/states.js";
 import { inspectionChip, inspectionDetails, runCheck } from "./inspection.js";
 import { itemRoute, mcpServerSummary, sourceLabel, updateBadge } from "./model.js";
 
-const DRAFTS_DESC = "Added as drafts. Nothing runs until you enable one.";
+const DRAFTS_DESC = t("Added as drafts. Nothing runs until you enable one.");
 const ITEM_KIND_LABELS = {
-  skill: "Skill",
+  skill: t("Skill"),
   mcp: "MCP",
 };
 
@@ -54,7 +55,7 @@ function inspectionSection(source, { inspectionModel = null, onInspected }) {
     }
   }
   show(false);
-  return formSection({ title: "Safety check", fields: [chip, details, status] });
+  return formSection({ title: t("Safety check"), fields: [chip, details, status] });
 }
 
 function metadataBlock(source) {
@@ -62,18 +63,17 @@ function metadataBlock(source) {
     ? el("span", { class: "small muted", title: source.check.checked_at }, timeLabel(source.check.checked_at))
     : null;
   return el("dl", { class: "kv" },
-    el("dt", {}, "Origin"),
+    el("dt", {}, t("Origin")),
     el("dd", { class: "mono" }, sourceLabel(source)),
-    el("dt", {}, "Version"),
+    el("dt", {}, t("Version")),
     el("dd", {}, source.version ? el("span", { class: "chip" }, source.version) : "—"),
-    el("dt", {}, "Installed"),
+    el("dt", {}, t("Installed")),
     el("dd", {}, source.installed_at ? timeLabel(source.installed_at) : "—"),
-    el("dt", {}, "Last check"),
+    el("dt", {}, t("Last check")),
     el("dd", {}, el("span", { class: "source-check-value" }, updateStatusChip(source.check), checkedAt)),
   );
 }
 
-const counted = (count, noun) => `${count} ${noun}${count === 1 ? "" : "s"}`;
 
 /** What forgetting would leave behind: the items that are still installed, in words. Null when there are none. */
 function installedItems(source) {
@@ -84,7 +84,7 @@ function installedItems(source) {
   const count = (kind) => items.filter((item) => item.kind === kind).length;
   const [skills, mcps] = [count("skill"), count("mcp")];
   return {
-    label: [skills && counted(skills, "skill"), mcps && counted(mcps, "MCP server")].filter(Boolean).join(" and "),
+    label: [skills && counted(skills, "skill"), mcps && counted(mcps, "MCP server")].filter(Boolean).join(t(" and ")),
     edited: items.filter((item) => item.modified).map((item) => item.name),
   };
 }
@@ -108,14 +108,14 @@ function forgetQuestion(installed, { onForget, onCancel }) {
     }
   };
   const buttons = [
-    choice("Forget and keep them", "btn", forget(false)),
-    choice("Forget and delete them", "btn btn-danger", forget(true)),
-    choice("Cancel", "btn btn-ghost", onCancel),
+    choice(t("Forget and keep them"), "btn", forget(false)),
+    choice(t("Forget and delete them"), "btn btn-danger", forget(true)),
+    choice(t("Cancel"), "btn btn-ghost", onCancel),
   ];
-  const root = el("div", { class: "source-forget", role: "group", "aria-label": "Forget source" },
-    el("p", { class: "source-forget-title" }, `This source installed ${installed.label}. Delete them too?`),
+  const root = el("div", { class: "source-forget", role: "group", "aria-label": t("Forget source") },
+    el("p", { class: "source-forget-title" }, t`This source installed ${installed.label}. Delete them too?`),
     installed.edited.length
-      ? el("p", { class: "hint" }, `Your edits to ${installed.edited.join(", ")} would be lost.`)
+      ? el("p", { class: "hint" }, t`Your edits to ${installed.edited.join(", ")} would be lost.`)
       : null,
     el("div", { class: "inline-actions" }, ...buttons),
     status);
@@ -124,11 +124,11 @@ function forgetQuestion(installed, { onForget, onCancel }) {
 
 function actionsBlock(source, { onChecked, onUpdate, onForgotten }) {
   const status = errorLine();
-  const checkBtn = el("button", { class: "btn", type: "button", "data-source-action": "check" }, "Check for updates");
+  const checkBtn = el("button", { class: "btn", type: "button", "data-source-action": "check" }, t("Check for updates"));
   // Declared origins cannot be re-imported, and an up-to-date source has nothing to update.
   const updateBtn = source.kind === "declared" || source.check?.state === "up_to_date"
     ? null
-    : el("button", { class: "btn btn-primary", type: "button" }, "Update…");
+    : el("button", { class: "btn btn-primary", type: "button" }, t("Update…"));
   let forgetBtn = null;
 
   const setBusy = (busy) => {
@@ -140,14 +140,14 @@ function actionsBlock(source, { onChecked, onUpdate, onForgotten }) {
   checkBtn.addEventListener("click", async () => {
     if (checkBtn.disabled) return;
     status.textContent = "";
-    checkBtn.textContent = "Checking…";
+    checkBtn.textContent = t("Checking…");
     setBusy(true);
     try {
       const result = await api.checkSource(source.id);
       await onChecked?.(result?.check ?? null);
     } catch (error) {
       status.textContent = error?.message || String(error);
-      checkBtn.textContent = "Check for updates";
+      checkBtn.textContent = t("Check for updates");
       setBusy(false);
     }
   });
@@ -170,7 +170,7 @@ function actionsBlock(source, { onChecked, onUpdate, onForgotten }) {
   const installed = installedItems(source);
   const block = el("div", { class: "source-detail-actions" });
   if (installed) {
-    forgetBtn = el("button", { class: "btn btn-quiet-danger", type: "button" }, "Forget source…");
+    forgetBtn = el("button", { class: "btn btn-quiet-danger", type: "button" }, t("Forget source…"));
     forgetBtn.addEventListener("click", () => {
       status.textContent = "";
       const question = forgetQuestion(installed, {
@@ -188,8 +188,8 @@ function actionsBlock(source, { onChecked, onUpdate, onForgotten }) {
     });
   } else {
     forgetBtn = confirmButton({
-      label: "Forget source",
-      confirmLabel: "Confirm forget",
+      label: t("Forget source"),
+      confirmLabel: t("Confirm forget"),
       status,
       setBusy,
       onConfirm: () => forget(false),
@@ -207,7 +207,7 @@ function actionsBlock(source, { onChecked, onUpdate, onForgotten }) {
 function itemsSection(source) {
   const items = source.items || [];
   const content = items.length === 0
-    ? el("p", { class: "hint" }, "No items tracked by this source.")
+    ? el("p", { class: "hint" }, t("No items tracked by this source."))
     : el("div", { class: "source-items-box" },
       el("div", { class: "rows" }, items.map((item) => {
         const removed = item.present === false;
@@ -217,15 +217,15 @@ function itemsSection(source) {
           titleMono: true,
           href: itemHref(item),
           meta: [
-            item.modified ? statusChip({ tone: "warning", label: "edited locally" }) : null,
-            removed ? el("span", { class: "chip source-item-removed" }, "removed") : null,
+            item.modified ? statusChip({ tone: "warning", label: t("edited locally") }) : null,
+            removed ? el("span", { class: "chip source-item-removed" }, t("removed")) : null,
             kindLabel ? el("span", { class: "chip" }, kindLabel) : null,
           ],
         });
         if (removed) row.classList.add("source-item-muted");
         return row;
       })));
-  return formSection({ title: "Items", fields: content });
+  return formSection({ title: t("Items"), fields: content });
 }
 
 /** 1 件の MCP 下書きカード (Sources 詳細・MCPs ページの有効化フロー共用)。 */
@@ -234,10 +234,10 @@ export function draftCard(source, draft, { onDraftEnabled, onDraftDiscarded }) {
   const summary = mcpServerSummary(draft.server);
   const warnings = Array.isArray(draft.warnings) ? draft.warnings : [];
   const nameInput = textInput(draft.name, {
-    "aria-label": `Enable ${draft.name} as`,
+    "aria-label": t`Enable ${draft.name} as`,
     "data-source-draft-input": draft.name,
   });
-  const enableBtn = el("button", { class: "btn btn-primary btn-sm", type: "button" }, "Enable");
+  const enableBtn = el("button", { class: "btn btn-primary btn-sm", type: "button" }, t("Enable"));
   let discardBtn = null;
 
   const setBusy = (busy) => {
@@ -265,8 +265,8 @@ export function draftCard(source, draft, { onDraftEnabled, onDraftDiscarded }) {
   });
 
   discardBtn = confirmButton({
-    label: "Discard",
-    confirmLabel: "Confirm discard",
+    label: t("Discard"),
+    confirmLabel: t("Confirm discard"),
     className: "btn btn-sm btn-quiet-danger",
     status,
     setBusy,
@@ -285,7 +285,7 @@ export function draftCard(source, draft, { onDraftEnabled, onDraftDiscarded }) {
       ? el("ul", { class: "source-draft-warnings small" }, warnings.map((text) => el("li", {}, text)))
       : null,
     el("div", { class: "source-draft-controls" },
-      field("Enable as", nameInput),
+      field(t("Enable as"), nameInput),
       el("div", { class: "source-draft-buttons" }, enableBtn, discardBtn)),
     status);
 }
@@ -294,7 +294,7 @@ function draftsSection(source, callbacks) {
   const drafts = source.drafts || [];
   if (!drafts.length) return null;
   return formSection({
-    title: "Draft MCP servers",
+    title: t("Draft MCP servers"),
     description: DRAFTS_DESC,
     fields: el("div", { class: "source-drafts" }, drafts.map((draft) => draftCard(source, draft, callbacks))),
   });

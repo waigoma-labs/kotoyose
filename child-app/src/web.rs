@@ -109,6 +109,10 @@ const CONSOLE_MODULES: &[(&str, &str)] = &[
         include_str!("../../assets/console/js/core/dom.js"),
     ),
     (
+        "/js/console/core/i18n.js",
+        include_str!("../../assets/console/js/core/i18n.js"),
+    ),
+    (
         "/js/console/core/format.js",
         include_str!("../../assets/console/js/core/format.js"),
     ),

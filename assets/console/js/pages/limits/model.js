@@ -1,5 +1,7 @@
 // Limits: pure helpers that convert between the MiB shown in the form and the bytes the server stores.
 
+import { t } from "../../core/i18n.js";
+
 export const MIB = 1024 * 1024;
 
 /** `2` for 2 MiB, `0.5` for 512 KiB; at most 4 decimals, no trailing zeros. */
@@ -29,13 +31,13 @@ export function parseLimits(fileText, skillText, bounds) {
   const file = mibToBytes(fileText);
   const skill = mibToBytes(skillText);
   const { file_bytes: fileBounds, skill_bytes: skillBounds } = bounds;
-  if (file === null) return { error: "Skill file size must be a number of MiB, e.g. 2 or 0.5." };
-  if (skill === null) return { error: "Skill total size must be a number of MiB, e.g. 16." };
+  if (file === null) return { error: t("Skill file size must be a number of MiB, e.g. 2 or 0.5.") };
+  if (skill === null) return { error: t("Skill total size must be a number of MiB, e.g. 16.") };
   if (file < fileBounds.min || file > fileBounds.max) {
-    return { error: `Skill file size must be between ${mibLabel(fileBounds.min)} and ${mibLabel(fileBounds.max)}.` };
+    return { error: t`Skill file size must be between ${mibLabel(fileBounds.min)} and ${mibLabel(fileBounds.max)}.` };
   }
   if (skill < file || skill > skillBounds.max) {
-    return { error: `Skill total size must be between the file size (${mibLabel(file)}) and ${mibLabel(skillBounds.max)}.` };
+    return { error: t`Skill total size must be between the file size (${mibLabel(file)}) and ${mibLabel(skillBounds.max)}.` };
   }
   return { file_bytes: file, skill_bytes: skill };
 }

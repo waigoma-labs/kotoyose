@@ -1,6 +1,7 @@
 // DOM-free model of the paged conversation history: which turns are loaded, where the older ones continue, and how a
 // page from `GET /admin/sessions/{key}?limit=N&before=<id>` joins the turns already on screen.
 
+import { t } from "../../core/i18n.js";
 import { isTouchInput } from "../../core/touch.js";
 import { legacyHandoff } from "./handoff-divider-model.js";
 
@@ -13,7 +14,7 @@ export const historyPageSize = () => (isTouchInput() ? TOUCH_PAGE_SIZE : HISTORY
 export const HISTORY_PAGE_MAX = 200;
 
 /** Said by the Trajectory and the Changes panel while older turns exist that were not loaded: they show the loaded ones. */
-export const OLDER_NOT_LOADED = "Older turns are not loaded.";
+export const OLDER_NOT_LOADED = t("Older turns are not loaded.");
 
 /**
  * What is known about the turns not loaded yet.

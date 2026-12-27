@@ -1,6 +1,7 @@
 // Pure, DOM-free session metric and context-breakdown calculations for Console Chat.
 // All formulas (steps, tokens, cache %, context %, remainder, tone thresholds) live here.
 
+import { t } from "../../core/i18n.js";
 import { normalizeToolEvent } from "./tool-event.js";
 import { resolveHistoricalTurnStatus } from "./turn-status.js";
 
@@ -22,9 +23,9 @@ const USAGE_NUMERIC_FIELDS = Object.freeze([
 
 /** Static rows from `turn_started.context_breakdown` (data-driven policy table). */
 export const CONTEXT_BREAKDOWN_ROWS = Object.freeze([
-  Object.freeze({ id: "system_prompt", key: "system_prompt_tokens", label: "System prompt" }),
-  Object.freeze({ id: "skills", key: "skills_tokens", label: "Skills" }),
-  Object.freeze({ id: "sandbox_note", key: "sandbox_tokens", label: "Sandbox note" }),
+  Object.freeze({ id: "system_prompt", key: "system_prompt_tokens", label: t("System prompt") }),
+  Object.freeze({ id: "skills", key: "skills_tokens", label: t("Skills") }),
+  Object.freeze({ id: "sandbox_note", key: "sandbox_tokens", label: t("Sandbox note") }),
 ]);
 
 function finiteNumber(value) {

@@ -4,15 +4,16 @@
 
 import { api } from "../../core/api.js";
 import { el } from "../../core/dom.js";
+import { counted, t } from "../../core/i18n.js";
 import { dot, statusChip } from "../../components/badge.js";
 
 const STATES = {
-  connected: { tone: "positive", label: "Connected" },
-  auth_error: { tone: "negative", label: "Auth error" },
-  unreachable: { tone: "negative", label: "Unreachable" },
-  error: { tone: "warning", label: "Error" },
+  connected: { tone: "positive", label: t("Connected") },
+  auth_error: { tone: "negative", label: t("Auth error") },
+  unreachable: { tone: "negative", label: t("Unreachable") },
+  error: { tone: "warning", label: t("Error") },
 };
-const NOT_CHECKED = { tone: "", label: "Not checked" };
+const NOT_CHECKED = { tone: "", label: t("Not checked") };
 
 /** The display state shared by the list, editor and alias preview. */
 export function mcpState(entry) {
@@ -138,9 +139,9 @@ export async function refreshStatus(names = null) {
   } catch (error) {
     if (error?.status === 404 && !names) store.supported = false; // an older backend without the endpoint
     else if (error?.status === 404) {
-      store.failure = names.length === 1 ? "This server is no longer configured; reload the page."
-        : "A server is no longer configured; reload the page.";
-    } else store.failure = error?.message || "Check failed.";
+      store.failure = names.length === 1 ? t("This server is no longer configured; reload the page.")
+        : t("A server is no longer configured; reload the page.");
+    } else store.failure = error?.message || t("Check failed.");
   } finally {
     if (names) for (const name of names) store.busy.delete(name); else store.allBusy = false;
     notify();
@@ -149,19 +150,19 @@ export async function refreshStatus(names = null) {
 
 /** Format a reported tool count, including zero, or return null if unavailable. */
 export const toolCount = (entry) => Number.isFinite(entry?.tool_count)
-  ? `${entry.tool_count} ${entry.tool_count === 1 ? "tool" : "tools"}` : null;
+  ? counted(entry.tool_count, "tool") : null;
 
 /** The chip for one server's state. `busy` shows a checking placeholder. */
 export function stateChip(entry, busy = false) {
   if (busy) {
-    const chip = statusChip({ tone: "ring-positive", label: "Checking…" });
+    const chip = statusChip({ tone: "ring-positive", label: t("Checking…") });
     chip.setAttribute("aria-busy", "true");
     return chip;
   }
   const state = mcpState(entry);
   const tools = entry?.state === "connected" ? toolCount(entry) : null;
   const chip = statusChip({ ...state, detail: tools });
-  const title = entry?.error || tools || (entry?.checked_at ? null : "Not checked yet");
+  const title = entry?.error || tools || (entry?.checked_at ? null : t("Not checked yet"));
   if (title) chip.setAttribute("title", title);
   return chip;
 }
@@ -171,10 +172,10 @@ export function relativeTime(iso, now = Date.now()) {
   const then = new Date(iso).getTime();
   if (Number.isNaN(then)) return String(iso);
   const seconds = Math.max(0, Math.round((now - then) / 1000));
-  if (seconds < 45) return "just now";
-  if (seconds < 3600) return `${Math.max(1, Math.round(seconds / 60))} min ago`;
-  if (seconds < 86400) return `${Math.round(seconds / 3600)} h ago`;
-  return `${Math.round(seconds / 86400)} d ago`;
+  if (seconds < 45) return t("just now");
+  if (seconds < 3600) return t`${Math.max(1, Math.round(seconds / 60))} min ago`;
+  if (seconds < 86400) return t`${Math.round(seconds / 3600)} h ago`;
+  return t`${Math.round(seconds / 86400)} d ago`;
 }
 
 /** The state chip of one server, kept current. */
@@ -186,7 +187,7 @@ export function chipSlot(name) {
 export function compactStatusDot(name) {
   return slot(() => {
     const entry = store.items[name];
-    const state = isBusy(name) ? { tone: "", label: "Checking…" } : mcpState(entry);
+    const state = isBusy(name) ? { tone: "", label: t("Checking…") } : mcpState(entry);
     return el("span", { title: entry?.error },
       dot(state.tone), el("span", { class: "sr-only" }, state.label));
   });
@@ -195,11 +196,11 @@ export function compactStatusDot(name) {
 /** コンパクト行に表示するツール数または短い状態テキスト。 */
 export function compactStatusAside(name) {
   return slot(() => {
-    if (isBusy(name)) return el("span", {}, "Checking…");
+    if (isBusy(name)) return el("span", {}, t("Checking…"));
     const entry = store.items[name];
     const state = mcpState(entry);
-    const label = entry?.state === "connected" ? toolCount(entry) || "connected"
-      : state.tone ? "failed" : "not checked";
+    const label = entry?.state === "connected" ? toolCount(entry) || t("connected")
+      : state.tone ? t("failed") : t("not checked");
     return el("span", {}, label);
   });
 }
@@ -212,7 +213,7 @@ export function statusOf(name) {
 /** Redraw the header on draft changes or updates to the cached status. */
 export function headerStatusSlot({ getStatus, isChecking, onCheck, onRedraw }) {
   const button = el("button", {
-    class: "btn btn-icon", type: "button", "aria-label": "Check again", title: "Check again", onclick: onCheck,
+    class: "btn btn-icon", type: "button", "aria-label": t("Check again"), title: t("Check again"), onclick: onCheck,
   }, el("span", { "aria-hidden": "true" }, "↻"));
   const state = el("span", { class: "mcp-header-state", role: "status" });
   const line = el("span", { class: "row-status" }, state, button);
@@ -220,7 +221,7 @@ export function headerStatusSlot({ getStatus, isChecking, onCheck, onRedraw }) {
     const entry = getStatus();
     const checking = isChecking();
     const { tone, label } = mcpState(entry);
-    state.replaceChildren(dot(checking ? "" : tone), checking ? "Checking…" : label);
+    state.replaceChildren(dot(checking ? "" : tone), checking ? t("Checking…") : label);
     button.disabled = checking;
     onRedraw();
     return line;
@@ -231,7 +232,7 @@ export function headerStatusSlot({ getStatus, isChecking, onCheck, onRedraw }) {
 export function checkAllSlot() {
   return slot(() => {
     const button = el("button", { class: "btn", type: "button", disabled: anyBusy() || store.names.length === 0 || null },
-      store.allBusy ? "Checking…" : "Check all");
+      store.allBusy ? t("Checking…") : t("Check all"));
     button.addEventListener("click", () => refreshStatus(null));
     return button;
   });
@@ -242,6 +243,6 @@ export function lastCheckedSlot() {
   return slot(() => {
     if (store.failure) return el("span", { class: "small error", role: "alert" }, store.failure);
     return el("span", { class: "small muted mcp-last-checked" },
-      store.checkedAt ? `Last checked ${relativeTime(store.checkedAt)}` : "Not checked yet");
+      store.checkedAt ? t`Last checked ${relativeTime(store.checkedAt)}` : t("Not checked yet"));
   });
 }

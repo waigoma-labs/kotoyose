@@ -1,5 +1,7 @@
 // Pure data, validation, and projection helpers for the Sources page (no DOM access).
 
+import { counted, t } from "../../core/i18n.js";
+
 const GITHUB_REPO_RE = /^[A-Za-z0-9-]{1,39}\/[A-Za-z0-9._-]{1,100}$/;
 const NPM_PACKAGE_RE = /^(@[a-z0-9-~][a-z0-9-._~]*\/)?[a-z0-9-~][a-z0-9-._~]*$/;
 const NPM_TAG_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
@@ -21,11 +23,11 @@ function trimText(value) {
 
 function validateRepo(repo) {
   if (!GITHUB_REPO_RE.test(repo)) {
-    return "Repository must be owner/repo.";
+    return t("Repository must be owner/repo.");
   }
   const name = repo.split("/")[1];
   if (name === "." || name === "..") {
-    return "Repository name is invalid.";
+    return t("Repository name is invalid.");
   }
   return null;
 }
@@ -34,14 +36,14 @@ function normalizeRelativePath(raw) {
   const trimmed = trimText(raw).replace(/\/+$/, "");
   if (!trimmed) return { value: null };
   if (UTF8.encode(trimmed).length > MAX_PATH_BYTES) {
-    return { error: `Folder path exceeds ${MAX_PATH_BYTES} bytes.` };
+    return { error: t`Folder path exceeds ${MAX_PATH_BYTES} bytes.` };
   }
   if (trimmed.includes("\\") || trimmed.includes(":") || CONTROL_CHARS_RE.test(trimmed)) {
-    return { error: "Folder path contains forbidden characters." };
+    return { error: t("Folder path contains forbidden characters.") };
   }
   const segments = trimmed.split("/");
   if (segments.some((seg) => !seg || seg === "." || seg === "..")) {
-    return { error: "Folder path must be relative with no empty, '.' or '..' segments." };
+    return { error: t("Folder path must be relative with no empty, '.' or '..' segments.") };
   }
   return { value: trimmed };
 }
@@ -56,7 +58,7 @@ function validateReference(raw) {
     value.includes("..") ||
     FORBIDDEN_REF_CHARS_RE.test(value)
   ) {
-    return { error: "Reference is not a valid Git branch, tag, or commit." };
+    return { error: t("Reference is not a valid Git branch, tag, or commit.") };
   }
   return { value };
 }
@@ -71,7 +73,7 @@ function validateTokenSecret(raw) {
     value.includes("..") ||
     CONTROL_CHARS_RE.test(value)
   ) {
-    return { error: "Token secret name is invalid." };
+    return { error: t("Token secret name is invalid.") };
   }
   return { value };
 }
@@ -80,7 +82,7 @@ function validateNpmVersion(raw) {
   const value = trimText(raw);
   if (!value) return { value: null };
   if (!SEMVER_RE.test(value) && !NPM_TAG_RE.test(value)) {
-    return { error: "Version must be a semver or dist-tag." };
+    return { error: t("Version must be a semver or dist-tag.") };
   }
   return { value };
 }
@@ -98,21 +100,21 @@ export function isValidSlug(name) {
 /** Parse `o/r`, `o/r.git`, `https://github.com/o/r`, or `https://github.com/o/r/tree/<ref>/<path…>`. */
 export function parseGithubInput(text) {
   const raw = trimText(text);
-  if (!raw) return { error: "Enter a GitHub repository (owner/repo or URL)." };
+  if (!raw) return { error: t("Enter a GitHub repository (owner/repo or URL).") };
 
   if (/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(raw)) {
     let url;
     try {
       url = new URL(raw);
     } catch {
-      return { error: "Invalid GitHub URL." };
+      return { error: t("Invalid GitHub URL.") };
     }
     if (url.protocol !== "https:" || url.hostname !== "github.com" || url.port || url.username || url.password) {
-      return { error: "Only https://github.com repositories are supported." };
+      return { error: t("Only https://github.com repositories are supported.") };
     }
     const rawAfterHost = raw.slice("https://github.com".length).split(/[?#]/)[0];
     if (rawAfterHost && !rawAfterHost.startsWith("/")) {
-      return { error: "Invalid GitHub URL." };
+      return { error: t("Invalid GitHub URL.") };
     }
     const stripped = rawAfterHost.replace(/^\/+|\/+$/g, "");
     const rawSegments = stripped ? stripped.split("/") : [];
@@ -120,7 +122,7 @@ export function parseGithubInput(text) {
     try {
       segments = rawSegments.map((seg) => decodeURIComponent(seg));
     } catch {
-      return { error: "Invalid URL encoding in GitHub path." };
+      return { error: t("Invalid URL encoding in GitHub path.") };
     }
     if (segments.length === 2) {
       const repo = `${segments[0]}/${segments[1].replace(/\.git$/, "")}`;
@@ -134,13 +136,13 @@ export function parseGithubInput(text) {
       if (repoError) return { error: repoError };
       const refRes = validateReference(segments[3]);
       if (refRes.error || !refRes.value) {
-        return { error: refRes.error || "Missing branch or tag after /tree/." };
+        return { error: refRes.error || t("Missing branch or tag after /tree/.") };
       }
       const pathRes = normalizeRelativePath(segments.slice(4).join("/"));
       if (pathRes.error) return { error: pathRes.error };
       return { repo, path: pathRes.value, reference: refRes.value };
     }
-    return { error: "Use https://github.com/owner/repo or .../tree/<ref>/<path>." };
+    return { error: t("Use https://github.com/owner/repo or .../tree/<ref>/<path>.") };
   }
 
   const repo = raw.replace(/\.git$/, "");
@@ -152,20 +154,20 @@ export function parseGithubInput(text) {
 /** Parse `@scope/name@1.2.3`, `@scope/name`, `name@1.2.3`, or `name`. */
 export function parseNpmInput(text) {
   const raw = trimText(text);
-  if (!raw) return { error: "Enter an npm package name." };
+  if (!raw) return { error: t("Enter an npm package name.") };
 
   let pkg;
   let rawVersion = null;
   if (raw.startsWith("@")) {
     const slash = raw.indexOf("/");
-    if (slash === -1) return { error: "Scoped npm package must be @scope/name." };
+    if (slash === -1) return { error: t("Scoped npm package must be @scope/name.") };
     const at = raw.indexOf("@", slash + 1);
     if (at === -1) {
       pkg = raw;
     } else {
       pkg = raw.slice(0, at);
       rawVersion = raw.slice(at + 1);
-      if (!rawVersion) return { error: "Missing version after '@'." };
+      if (!rawVersion) return { error: t("Missing version after '@'.") };
     }
   } else {
     const at = raw.indexOf("@");
@@ -174,12 +176,12 @@ export function parseNpmInput(text) {
     } else {
       pkg = raw.slice(0, at);
       rawVersion = raw.slice(at + 1);
-      if (!rawVersion) return { error: "Missing version after '@'." };
+      if (!rawVersion) return { error: t("Missing version after '@'.") };
     }
   }
 
   if (pkg.length > MAX_NPM_PACKAGE_LEN || !NPM_PACKAGE_RE.test(pkg)) {
-    return { error: "Invalid npm package name (must be lowercase)." };
+    return { error: t("Invalid npm package name (must be lowercase).") };
   }
   if (rawVersion !== null) {
     const verRes = validateNpmVersion(rawVersion);
@@ -235,7 +237,7 @@ function buildNpmOrigin(fields) {
 function buildLocalOrigin(fields) {
   const path = trimText(fields?.path);
   if (!path || !path.startsWith("/") || CONTROL_CHARS_RE.test(path)) {
-    return { error: "Local path must be an absolute path." };
+    return { error: t("Local path must be an absolute path.") };
   }
   return { kind: "local", path };
 }
@@ -248,18 +250,18 @@ const CATALOG_BUILDERS = {
 function buildMarketplaceOrigin(fields) {
   const catalogFields = fields?.catalog;
   if (!catalogFields || typeof catalogFields !== "object") {
-    return { error: "Marketplace catalog is required." };
+    return { error: t("Marketplace catalog is required.") };
   }
   const catalogBuilder = CATALOG_BUILDERS[catalogFields.kind];
   if (!catalogBuilder) {
-    return { error: "Marketplace catalog must be github or local." };
+    return { error: t("Marketplace catalog must be github or local.") };
   }
   const catalog = catalogBuilder(catalogFields);
   if (catalog.error) return catalog;
 
   const plugin = trimText(fields?.plugin);
   if (!PLUGIN_RE.test(plugin) || plugin === "." || plugin === "..") {
-    return { error: "Plugin name is invalid." };
+    return { error: t("Plugin name is invalid.") };
   }
   return { kind: "marketplace", catalog, plugin };
 }
@@ -274,7 +276,7 @@ const ORIGIN_BUILDERS = {
 /** Build and validate a `SourceSpec` for `github | marketplace | npm | local`. */
 export function buildOrigin(kind, fields) {
   const builder = ORIGIN_BUILDERS[kind];
-  if (!builder) return { error: `Unsupported source kind: ${String(kind)}` };
+  if (!builder) return { error: t`Unsupported source kind: ${String(kind)}` };
   return builder(fields || {});
 }
 
@@ -301,26 +303,26 @@ export function originLabel(origin) {
 }
 
 const UPDATE_FORMATTERS = {
-  up_to_date: () => ({ text: "Up to date", tone: "ok" }),
+  up_to_date: () => ({ text: t("Up to date"), tone: "ok" }),
   available: (check) => ({
-    text: check.latest ? `Update available: ${check.latest}` : "Update available",
+    text: check.latest ? t`Update available: ${check.latest}` : t("Update available"),
     tone: "warn",
   }),
   unpinned: (check) => ({
-    text: check.latest ? `Not pinned (latest ${check.latest})` : "Not pinned",
+    text: check.latest ? t`Not pinned (latest ${check.latest})` : t("Not pinned"),
     tone: "muted",
   }),
   unknown: (check) => {
     const reason = check.reason ? String(check.reason) : "";
     return reason
-      ? { text: `Check failed: ${reason}`, tone: "error", title: reason }
-      : { text: "Check failed", tone: "error" };
+      ? { text: t`Check failed: ${reason}`, tone: "error", title: reason }
+      : { text: t("Check failed"), tone: "error" };
   },
 };
 
 /** Map a `CheckView` (or null) to `{ text, tone, title? }`. */
 export function updateLabel(check) {
-  if (!check || !check.state) return { text: "Not checked", tone: "muted" };
+  if (!check || !check.state) return { text: t("Not checked"), tone: "muted" };
   const formatter = UPDATE_FORMATTERS[check.state];
   return formatter ? formatter(check) : { text: String(check.state), tone: "muted" };
 }
@@ -471,10 +473,10 @@ export function itemsSummary(source) {
   const skills = items.filter((item) => item?.kind === "skill").length;
   const mcps = items.filter((item) => item?.kind === "mcp").length;
   const parts = [];
-  if (skills > 0) parts.push(`${skills} ${skills === 1 ? "skill" : "skills"}`);
-  if (mcps > 0) parts.push(`${mcps} ${mcps === 1 ? "MCP" : "MCPs"}`);
-  if (drafts.length > 0) parts.push(`${drafts.length} ${drafts.length === 1 ? "draft" : "drafts"}`);
-  return parts.length ? parts.join(" · ") : "No items";
+  if (skills > 0) parts.push(counted(skills, "skill"));
+  if (mcps > 0) parts.push(counted(mcps, "MCP"));
+  if (drafts.length > 0) parts.push(counted(drafts.length, "draft"));
+  return parts.length ? parts.join(" · ") : t("No items");
 }
 
 /** 下書き MCP サーバーの接続先 (stdio はコマンド+引数、http/sse は URL) を 1 行で返す。 */
@@ -542,9 +544,9 @@ export function applyDraftDiscarded(sources, sourceId, draftName) {
 
 const SOURCE_KIND_LABELS = {
   github: "GitHub",
-  marketplace: "Marketplace",
+  marketplace: t("Marketplace"),
   npm: "npm",
-  local: "Local",
+  local: t("Local"),
 };
 
 /** Skills / MCPs 一覧のソースチップ表示データを `ItemView` から組み立てる。 */
@@ -555,7 +557,7 @@ export function sourceChipInfo(view) {
   const rawKind = colon > 0 ? label.slice(0, colon) : "";
   const kindText = Object.hasOwn(SOURCE_KIND_LABELS, rawKind)
     ? SOURCE_KIND_LABELS[rawKind]
-    : (rawKind || "Source");
+    : (rawKind || t("Source"));
   const version = trimText(view.version);
   return {
     text: version ? `${kindText} · ${version}` : kindText,
@@ -568,7 +570,7 @@ export function sourceChipInfo(view) {
 export function sourceTooltip(view) {
   const info = sourceChipInfo(view);
   if (!info) return null;
-  return [info.text, info.updateAvailable ? "Update available" : null].filter(Boolean).join(" · ");
+  return [info.text, info.updateAvailable ? t("Update available") : null].filter(Boolean).join(" · ");
 }
 
 /** ソース一覧から ID に一致する `SourceView` を返す。見つからなければ null。 */
@@ -650,7 +652,7 @@ const DECLARED_ORIGIN_BUILDERS = {
       token_secret: fields?.token_secret,
     });
     if (spec.error) return spec;
-    if (spec.path) return { error: "Declared MCP origins cannot include a folder path." };
+    if (spec.path) return { error: t("Declared MCP origins cannot include a folder path.") };
     return spec;
   },
 };
@@ -658,11 +660,11 @@ const DECLARED_ORIGIN_BUILDERS = {
 /** 宣言済み MCP オリジン (`PUT /admin/mcp-origins/{name}`) の `origin` を検証・組み立てる。 */
 export function buildDeclaredOrigin(kind, fields) {
   const builder = DECLARED_ORIGIN_BUILDERS[kind];
-  if (!builder) return { error: "Declared origin must be npm or GitHub." };
+  if (!builder) return { error: t("Declared origin must be npm or GitHub.") };
   return builder(fields || {});
 }
 
-export const DEFAULT_TOKEN_NONE_LABEL = "None (unauthenticated: 60 requests/hour)";
+export const DEFAULT_TOKEN_NONE_LABEL = t("None (unauthenticated: 60 requests/hour)");
 
 
 /** `GET /admin/secrets` の応答から、並べ替えた Secret 名の一覧を取り出す。 */

@@ -6,6 +6,7 @@
 
 import { api } from "../../core/api.js";
 import { el } from "../../core/dom.js";
+import { t } from "../../core/i18n.js";
 import { icon } from "../../components/icons.js";
 import { openImageLightbox } from "../../components/image-lightbox.js";
 import { languageForPath } from "../../components/syntax-highlight.js";
@@ -34,7 +35,7 @@ export function createReplyFiles({
 
   function downloadButton(ref, note) {
     const button = el("button", {
-      type: "button", class: "btn btn-icon chat-reply-download", title: "Download", "aria-label": `Download ${fileName(ref.path)}`,
+      type: "button", class: "btn btn-icon chat-reply-download", title: t("Download"), "aria-label": t`Download ${fileName(ref.path)}`,
       onclick: async () => {
         button.disabled = true;
         note.hidden = true;
@@ -43,7 +44,7 @@ export function createReplyFiles({
           if (!at) throw new Error(NO_PLACE_TEXT);
           await download(at, ref.path);
         } catch (error) {
-          note.textContent = error?.message || "Could not download the file.";
+          note.textContent = error?.message || t("Could not download the file.");
           note.hidden = false;
         }
         button.disabled = false;
@@ -81,7 +82,7 @@ export function createReplyFiles({
     const src = api.placeFileImageUrl(at, ref.path);
     const image = el("img", { class: "chat-reply-image-img", src, alt: name, loading: "lazy" });
     image.addEventListener("error", async () => {
-      let reason = "Could not show this image.";
+      let reason = t("Could not show this image.");
       try {
         await imageProblem(at, ref.path);
       } catch (error) {
@@ -91,7 +92,7 @@ export function createReplyFiles({
     });
     const note = errorNote();
     box.append(
-      el("button", { type: "button", class: "chat-reply-image-open", "aria-label": `Open ${name}`, onclick: () => openImageLightbox(src, name) }, image),
+      el("button", { type: "button", class: "chat-reply-image-open", "aria-label": t`Open ${name}`, onclick: () => openImageLightbox(src, name) }, image),
       downloadButton(ref, note), note);
     return box;
   }

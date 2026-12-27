@@ -3,15 +3,16 @@
 
 import { api } from "../../core/api.js";
 import { el } from "../../core/dom.js";
+import { t } from "../../core/i18n.js";
 import { textInput } from "../../components/form.js";
 import { modelSelect } from "../chat/model-select.js";
 
 const REASONS = {
-  child: "runs on another computer",
-  bridge: "bridge connection",
-  driver: "Codex and ACP tools cannot do this",
-  auth: "this kind of login cannot do this",
-  isolation: "no sandbox on this computer",
+  child: t("runs on another computer"),
+  bridge: t("bridge connection"),
+  driver: t("Codex and ACP tools cannot do this"),
+  auth: t("this kind of login cannot do this"),
+  isolation: t("no sandbox on this computer"),
 };
 
 /** Connection choices for one row. Ineligible ones stay listed, disabled, with the reason; a name that no longer exists is kept the same way. */
@@ -19,14 +20,14 @@ function connectionOptions(connections, current) {
   const known = connections.some((item) => item.name === current);
   const missing = !known && current ? [{ name: current, eligible: false, reason: null, missing: true }] : [];
   return [...missing, ...connections].map((item) => {
-    if (item.missing) return el("option", { value: item.name, disabled: true }, `${item.name} (not found)`);
+    if (item.missing) return el("option", { value: item.name, disabled: true }, t`${item.name} (not found)`);
     if (item.eligible) return el("option", { value: item.name }, item.name);
     const reason = REASONS[item.reason] ?? item.reason;
     return el("option", { value: item.name, disabled: true }, `${item.name} (${reason})`);
   });
 }
 
-const OTHER_MODEL = { value: "__other__", label: "Other…" };
+const OTHER_MODEL = { value: "__other__", label: t("Other…") };
 
 /** The catalog's models that an eligible connection can run: what the picker offers. `entry` is the catalog's own. */
 export function modelOptions(catalog, connections) {
@@ -43,7 +44,7 @@ export function modelOptions(catalog, connections) {
 
 /** The composer's model list, holding `options` only. */
 export const modelChooser = ({ options, ...rest }) => modelSelect({
-  catalog: { models: options.map(({ entry }) => entry) }, placeholder: "Choose a model", ...rest,
+  catalog: { models: options.map(({ entry }) => entry) }, placeholder: t("Choose a model"), ...rest,
 });
 
 /**
@@ -52,15 +53,15 @@ export const modelChooser = ({ options, ...rest }) => modelSelect({
  * and `onChange` runs after either was changed.
  */
 export function candidateRow(candidate, connections, bounds, { onRemove, onChange = () => {}, catalog = null }) {
-  const select = el("select", { class: "input", "aria-label": "Connection" });
+  const select = el("select", { class: "input", "aria-label": t("Connection") });
   const showConnections = (offered, current) => {
     select.replaceChildren(...connectionOptions(offered, current));
     select.value = current ?? "";
   };
   const model = textInput(candidate.model ?? "", {
-    "aria-label": "Model", maxlength: String(bounds.model_max_chars), autocomplete: "off",
+    "aria-label": t("Model"), maxlength: String(bounds.model_max_chars), autocomplete: "off",
   });
-  const remove = el("button", { class: "btn btn-sm", type: "button", onclick: onRemove }, "Remove");
+  const remove = el("button", { class: "btn btn-sm", type: "button", onclick: onRemove }, t("Remove"));
   const options = modelOptions(catalog, connections);
   showConnections(connections, candidate.connection);
   for (const input of [select, model]) input.addEventListener("change", onChange);
@@ -71,7 +72,7 @@ export function candidateRow(candidate, connections, bounds, { onRemove, onChang
   const runBy = (option) => connections.filter(({ name }) => option.connections.includes(name));
   const saved = options.find((option) => option.model === candidate.model && option.connections.includes(candidate.connection));
   const picker = modelChooser({
-    options, label: "Model", other: OTHER_MODEL,
+    options, label: t("Model"), other: OTHER_MODEL,
     value: saved?.value ?? (candidate.model ? OTHER_MODEL.value : ""),
   });
   picker.input.addEventListener("change", () => {
@@ -95,11 +96,11 @@ export function candidateRow(candidate, connections, bounds, { onRemove, onChang
 }
 
 const LEFT_OUT = [
-  ["driver", "Codex and tools that connect over ACP (Cursor, Antigravity, Grok): their own tools cannot be switched off, and the text they would read may come from others"],
-  ["child", "it runs on another computer"],
-  ["bridge", "bridge connection"],
-  ["auth", "this kind of login cannot do this"],
-  ["isolation", "the sandbox is not available on this computer"],
+  ["driver", t("Codex and tools that connect over ACP (Cursor, Antigravity, Grok): their own tools cannot be switched off, and the text they would read may come from others")],
+  ["child", t("it runs on another computer")],
+  ["bridge", t("bridge connection")],
+  ["auth", t("this kind of login cannot do this")],
+  ["isolation", t("the sandbox is not available on this computer")],
 ];
 
 /** Why some connections are missing from the model list; null when all of them can be used. */
@@ -109,9 +110,9 @@ export function leftOutDetails(connections = []) {
   if (!groups.length) return null;
   const total = groups.reduce((sum, [, items]) => sum + items.length, 0);
   return el("details", { class: "raw-details" },
-    el("summary", {}, `Why ${total} ${total === 1 ? "connection is" : "connections are"} not offered`),
+    el("summary", {}, t`Why ${total} ${total === 1 ? "connection is" : "connections are"} not offered`),
     groups.map(([text, items]) => el("p", { class: "hint" },
-      el("span", { class: "mono" }, items.map(({ name }) => name).join(", ")), ` — ${text}.`)));
+      el("span", { class: "mono" }, items.map(({ name }) => name).join(", ")), t` — ${text}.`)));
 }
 
 /** The model catalog for the pickers; without it the rows take a typed id. */

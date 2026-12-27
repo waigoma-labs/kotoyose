@@ -3,6 +3,7 @@
 
 import { encodeSegment } from "../../core/api.js";
 import { el } from "../../core/dom.js";
+import { counted, t } from "../../core/i18n.js";
 import { statusChip } from "../../components/badge.js";
 import { checkbox, checkRow, formSection, textInput } from "../../components/form.js";
 import { errorLine, notice } from "../../components/states.js";
@@ -19,7 +20,7 @@ import {
 } from "./add-flow-state.js";
 import { inspectionChip, inspectionDetails } from "./inspection.js";
 
-const DRAFTS_COPY = "Added as drafts. Nothing runs until you enable one.";
+const DRAFTS_COPY = t("Added as drafts. Nothing runs until you enable one.");
 
 function noteListSection(title, items) {
   if (!items || items.length === 0) return null;
@@ -44,8 +45,8 @@ function bulkToggle(boxes, toggle, registerDisable, label) {
       toggle(key, include);
     }
   };
-  const selectAll = el("button", { type: "button", class: "btn btn-sm", "aria-label": `Select all ${label}`, onclick: () => setAll(true) }, "Select all");
-  const clearAll = el("button", { type: "button", class: "btn btn-sm", "aria-label": `Clear all ${label}`, onclick: () => setAll(false) }, "Clear all");
+  const selectAll = el("button", { type: "button", class: "btn btn-sm", "aria-label": t`Select all ${label}`, onclick: () => setAll(true) }, t("Select all"));
+  const clearAll = el("button", { type: "button", class: "btn btn-sm", "aria-label": t`Clear all ${label}`, onclick: () => setAll(false) }, t("Clear all"));
   const count = el("span", { class: "small muted" });
   registerDisable(selectAll);
   registerDisable(clearAll);
@@ -53,7 +54,7 @@ function bulkToggle(boxes, toggle, registerDisable, label) {
   const sync = (submitting = false) => {
     const values = [...boxes.values()].map((box) => box.checked);
     const on = values.filter(Boolean).length;
-    count.textContent = `${on} / ${values.length} selected`;
+    count.textContent = t`${on} / ${values.length} selected`;
     selectAll.disabled = submitting || on === values.length;
     clearAll.disabled = submitting || on === 0;
   };
@@ -66,7 +67,7 @@ function draftsPreviewSection(drafts, selection, onDraftToggle, registerDisable)
   const boxes = new Map();
   const rows = drafts.map((draft) => {
     const current = selection.drafts.find((item) => item.name === draft.name);
-    const includeBox = checkbox(current.include, { "aria-label": `Include MCP draft ${draft.name}` });
+    const includeBox = checkbox(current.include, { "aria-label": t`Include MCP draft ${draft.name}` });
     includeBox.addEventListener("change", () => onDraftToggle(draft.name, includeBox.checked));
     registerDisable(includeBox);
     boxes.set(draft.name, includeBox);
@@ -81,9 +82,9 @@ function draftsPreviewSection(drafts, selection, onDraftToggle, registerDisable)
         ? el("ul", { class: "source-draft-warnings small" }, warnings.map((text) => el("li", {}, text)))
         : null);
   });
-  const bulk = bulkToggle(boxes, onDraftToggle, registerDisable, "MCP drafts");
+  const bulk = bulkToggle(boxes, onDraftToggle, registerDisable, t("MCP drafts"));
   const section = formSection({
-    title: "MCP drafts",
+    title: t("MCP drafts"),
     description: DRAFTS_COPY,
     fields: [bulk.node, el("div", { class: "source-drafts" }, rows)],
   });
@@ -91,8 +92,8 @@ function draftsPreviewSection(drafts, selection, onDraftToggle, registerDisable)
 }
 
 const ACCEPT_LABELS = {
-  danger: "I have read the reasons above and want to import it anyway",
-  checking: "Import without waiting for the check",
+  danger: t("I have read the reasons above and want to import it anyway"),
+  checking: t("Import without waiting for the check"),
 };
 
 /** The check result, and the box that must be ticked before a dangerous (or still being checked) source is imported. */
@@ -106,7 +107,7 @@ function inspectionSection(offer, onAccept, onCheck, registerDisable) {
   registerDisable(box);
   let shown = null;
   return {
-    section: formSection({ title: "Safety check", fields: [chipSlot, details, acceptRow] }),
+    section: formSection({ title: t("Safety check"), fields: [chipSlot, details, acceptRow] }),
     sync(state) {
       const gate = riskGate(state);
       acceptRow.hidden = !gate;
@@ -126,9 +127,9 @@ function localChangesSection(state, onLocalChange, registerDisable) {
   if (state.mode !== FLOW_MODES.UPDATE || modifiedSkillNames(state.preview).length === 0) return null;
   const description = el("span", {});
   const section = formSection({
-    title: "Edited locally",
+    title: t("Edited locally"),
     description,
-    fields: el("div", { class: "source-local-choices", role: "radiogroup", "aria-label": "Edited locally" },
+    fields: el("div", { class: "source-local-choices", role: "radiogroup", "aria-label": t("Edited locally") },
       LOCAL_CHANGE_CHOICES.map((choice) => {
         const radio = el("input", {
           type: "radio",
@@ -163,8 +164,8 @@ export function renderPreviewView(initialState, { onSkillToggle, onSkillRename, 
   const skillBoxes = new Map();
   const skillRows = skills.map((orig) => {
     const current = initialState.selection.skills.find((item) => item.source_path === orig.source_path);
-    const includeBox = checkbox(current.include, { "aria-label": `Include skill ${orig.source_path || orig.name}` });
-    const nameInput = textInput(current.name, { "aria-label": `Skill name for ${orig.source_path || orig.name}` });
+    const includeBox = checkbox(current.include, { "aria-label": t`Include skill ${orig.source_path || orig.name}` });
+    const nameInput = textInput(current.name, { "aria-label": t`Skill name for ${orig.source_path || orig.name}` });
     const conflictSlot = el("span", { class: "source-skill-conflict" });
 
     includeBox.addEventListener("change", () => onSkillToggle(orig.source_path, includeBox.checked));
@@ -180,26 +181,26 @@ export function renderPreviewView(initialState, { onSkillToggle, onSkillRename, 
         el("div", { class: "source-skill-meta" },
           orig.source_path ? el("span", { class: "mono small muted" }, orig.source_path) : null,
           typeof orig.files === "number"
-            ? el("span", { class: "small muted" }, `${orig.files} ${orig.files === 1 ? "file" : "files"}`)
+            ? el("span", { class: "small muted" }, counted(orig.files, "file"))
             : null,
-          orig.modified ? statusChip({ tone: "warning", label: "edited locally" }) : null),
+          orig.modified ? statusChip({ tone: "warning", label: t("edited locally") }) : null),
         orig.description ? el("div", { class: "small muted" }, orig.description) : null));
   });
 
   const skillsContent = skills.length === 0
-    ? el("p", { class: "hint" }, "No skills found in this source.")
+    ? el("p", { class: "hint" }, t("No skills found in this source."))
     : el("div", { class: "source-preview-table-wrap" },
       el("table", { class: "table source-preview-table" },
-        el("thead", {}, el("tr", {}, el("th", {}, "Use"), el("th", {}, "Skill name"), el("th", {}, "Details"))),
+        el("thead", {}, el("tr", {}, el("th", {}, t("Use")), el("th", {}, t("Skill name")), el("th", {}, t("Details")))),
         el("tbody", {}, skillRows)));
 
   const existingNotice = initialState.mode === FLOW_MODES.ADD && preview.existing_source_id
-    ? notice("This source is already imported.", {
+    ? notice(t("This source is already imported."), {
       tone: "warning",
       action: el("a", {
         class: "btn btn-sm",
         href: `#/sources/${encodeSegment(preview.existing_source_id)}/update`,
-      }, "Update existing"),
+      }, t("Update existing")),
     })
     : null;
 
@@ -210,20 +211,20 @@ export function renderPreviewView(initialState, { onSkillToggle, onSkillRename, 
 
   const nodes = [
     formSection({
-      title: "Preview",
+      title: t("Preview"),
       fields: [
         existingNotice,
         el("dl", { class: "kv" },
-          el("dt", {}, "Version"),
+          el("dt", {}, t("Version")),
           el("dd", {}, preview.version ? el("span", { class: "chip" }, preview.version) : "—"),
-          el("dt", {}, "Layout"),
+          el("dt", {}, t("Layout")),
           el("dd", {}, preview.layout ? el("span", { class: "chip" }, layoutLabel(preview.layout)) : "—")),
       ],
     }),
-    formSection({ title: "Skills", fields: [skillBulk.node, skillsContent, conflictSummary] }),
+    formSection({ title: t("Skills"), fields: [skillBulk.node, skillsContent, conflictSummary] }),
     draftsRef?.section || null,
-    noteListSection("Not imported", preview.ignored),
-    noteListSection("Skipped", preview.skipped),
+    noteListSection(t("Not imported"), preview.ignored),
+    noteListSection(t("Skipped"), preview.skipped),
     localChangesRef?.section || null,
     inspectionRef.section,
     el("div", { class: "source-flow-actions" }, submitErrorEl, submitBtn),
@@ -246,11 +247,11 @@ export function renderPreviewView(initialState, { onSkillToggle, onSkillRename, 
       const includedModified = modifiedSkillNames(preview, state.selection);
       localChangesRef.section.hidden = includedModified.length === 0;
       localChangesRef.description.textContent = includedModified.length > 0
-        ? `Modified skills: ${includedModified.join(", ")}. Choose how to handle local edits.`
+        ? t`Modified skills: ${includedModified.join(", ")}. Choose how to handle local edits.`
         : "";
     }
     conflictSummary.textContent = reasons.size > 0
-      ? "Resolve skill name conflicts (rename or uncheck) before continuing."
+      ? t("Resolve skill name conflicts (rename or uncheck) before continuing.")
       : "";
     submitErrorEl.textContent = state.submitError || "";
     submitBtn.disabled = !canSubmit(state);

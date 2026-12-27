@@ -4,6 +4,7 @@ import { api } from "../../core/api.js";
 import { card } from "../../components/card.js";
 import { errorLine } from "../../components/states.js";
 import { el } from "../../core/dom.js";
+import { t } from "../../core/i18n.js";
 import { conversationHref } from "./routes.js";
 
 function modelChoices(config) {
@@ -21,11 +22,11 @@ export function continuePanel(source, config, isAlive) {
   model.value = models[0];
   const message = el("textarea", {
     name: "message", class: "input", required: true,
-    placeholder: "Continue this conversation on the selected model…",
+    placeholder: t("Continue this conversation on the selected model…"),
   });
   const status = el("div", { class: "small muted", "aria-live": "polite" });
   const result = el("div", { "aria-live": "polite" });
-  const submit = el("button", { type: "submit", class: "btn" }, "Continue (Fork)");
+  const submit = el("button", { type: "submit", class: "btn" }, t("Continue (Fork)"));
   let running = false;
   let previewing = false;
   let blocked = false;
@@ -39,13 +40,13 @@ export function continuePanel(source, config, isAlive) {
     previewing = typeof api.handoffPreview === "function";
     sync();
     if (!previewing) return;
-    status.textContent = "Checking handoff…";
+    status.textContent = t("Checking handoff…");
     try {
       const data = await api.handoffPreview({ ...source, model: model.value });
       if (current !== revision || !isAlive()) return;
       blocked = data.policy_blocked_reason != null;
       status.replaceChildren(blocked ? errorLine(data.policy_blocked_reason)
-        : el("span", {}, `${data.handoff_turns_included} / ${data.handoff_turns_total} turns · ${data.preview_bytes} bytes${data.handoff_truncated ? " · truncated" : ""}`));
+        : el("span", {}, t`${data.handoff_turns_included} / ${data.handoff_turns_total} turns · ${data.preview_bytes} bytes${data.handoff_truncated ? t(" · truncated") : ""}`));
     } catch {
       if (current === revision && isAlive()) status.replaceChildren();
     } finally {
@@ -55,7 +56,7 @@ export function continuePanel(source, config, isAlive) {
   model.addEventListener("change", preview);
 
   const form = el("form", { class: "stack" },
-    el("label", {}, "Model", model), el("label", {}, "Message", message), status, submit, result);
+    el("label", {}, t("Model"), model), el("label", {}, t("Message"), message), status, submit, result);
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
     if (running || previewing || blocked || !message.value.trim() || !isAlive()) return;
@@ -68,7 +69,7 @@ export function continuePanel(source, config, isAlive) {
       if (!isAlive()) return;
       result.replaceChildren(el("pre", { class: "turn-text" }, data.response),
         el("a", { href: conversationHref(data.conversation_key) },
-          `Open forked session (${data.conversation_key})`));
+          t`Open forked session (${data.conversation_key})`));
     } catch (err) {
       if (isAlive()) result.replaceChildren(errorLine(err.message));
     } finally {
@@ -77,5 +78,5 @@ export function continuePanel(source, config, isAlive) {
     }
   });
   void preview();
-  return card({ title: "Continue with another model", body: form, ariaLabel: "Continue with another model" });
+  return card({ title: t("Continue with another model"), body: form, ariaLabel: t("Continue with another model") });
 }

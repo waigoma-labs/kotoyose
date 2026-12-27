@@ -7,6 +7,7 @@
 
 import { api } from "../../core/api.js";
 import { canPlaceFiles, placeFile } from "../../core/desktop-bridge.js";
+import { t } from "../../core/i18n.js";
 import { keepsUnsaved } from "../../core/unsaved.js";
 import { childName, needsReattach, uploadEvent, uploadFailure, uploadState, GONE_TEXT } from "./file-attachment-model.js";
 
@@ -176,7 +177,7 @@ function applyStatus(upload, status) {
     else {
       apply(upload, {
         type: "failed", kind: needsReattach(failure?.reason) ? "gone" : "deliver",
-        message: failure?.message ?? "The file could not be sent.",
+        message: failure?.message ?? t("The file could not be sent."),
       });
     }
   } else {
@@ -281,7 +282,7 @@ async function sendThroughHost(upload, job) {
     try {
       const { id } = upload.state;
       if (id === null) {
-        if (!upload.target.body) throw new Error("Choose a model and a place, then retry.");
+        if (!upload.target.body) throw new Error(t("Choose a model and a place, then retry."));
         const { name, size } = upload.source;
         const direct = !upload.noDirect && childName(upload.target.machine) !== null && canPlaceFiles();
         upload.direct = false;
@@ -331,7 +332,7 @@ async function sendThroughHost(upload, job) {
           void followDelivery(upload, job);
           return;
         }
-        if (done?.state && done.state !== "ready") throw new Error("The Host did not finish preparing this file.");
+        if (done?.state && done.state !== "ready") throw new Error(t("The Host did not finish preparing this file."));
         apply(upload, { type: "ready" });
         return;
       }
@@ -353,7 +354,7 @@ async function sendThroughHost(upload, job) {
       } else {
         apply(upload, {
           type: "failed", kind: failure.action === "gone" ? "gone" : "retry",
-          message: failure.message ?? err?.message ?? "Upload failed",
+          message: failure.message ?? err?.message ?? t("Upload failed"),
         });
         return;
       }

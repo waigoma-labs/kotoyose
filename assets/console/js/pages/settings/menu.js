@@ -2,6 +2,7 @@
 
 import { api } from "../../core/api.js";
 import { el } from "../../core/dom.js";
+import { t } from "../../core/i18n.js";
 import { pageHeader } from "../../components/page.js";
 import { settingList, stateText } from "../../components/setting-row.js";
 import { MODEL_HELPERS } from "./helpers.js";
@@ -10,19 +11,19 @@ import { MODEL_HELPERS } from "./helpers.js";
 async function helpersState() {
   const settings = await Promise.all(MODEL_HELPERS.map((helper) => helper.load()));
   const waiting = settings.filter((item) => item.enabled && !(item.candidates ?? []).length).length;
-  return waiting ? stateText(`${waiting} ${waiting === 1 ? "needs" : "need"} a model`, "warning") : null;
+  return waiting ? stateText(t`${waiting} ${waiting === 1 ? "needs" : "need"} a model`, "warning") : null;
 }
 
 async function updateState() {
   const { phase, restart_only: restartOnly, latest } = await api.hostUpdate({ redirectOnUnauthorized: false });
   if (restartOnly || !latest?.version || !["available", "ready"].includes(phase)) return null;
-  return stateText(`${latest.version.replace(/^v/, "")} is ${phase}`, "on");
+  return stateText(t`${latest.version.replace(/^v/, "")} is ${phase}`, "on");
 }
 
 const STATES = { helpers: helpersState, updates: updateState };
 
-export function renderSettingsMenu(main, { title = "Settings", groups }) {
-  main.append(pageHeader({ title }), el("nav", { class: "settings-menu", "aria-label": "Settings pages" }, groups.map((group) => settingList(group.items.map(({ key, label, about }) => {
+export function renderSettingsMenu(main, { title = t("Settings"), groups }) {
+  main.append(pageHeader({ title }), el("nav", { class: "settings-menu", "aria-label": t("Settings pages") }, groups.map((group) => settingList(group.items.map(({ key, label, about }) => {
     const state = el("span", { class: "settings-menu-state" });
     // The menu works without these: a failure just leaves the line out.
     STATES[key]?.().then((node) => { if (node) state.replaceChildren(node); }, () => {});

@@ -4,12 +4,13 @@
 import { icon } from "../../components/icons.js";
 import { effortLabel, modelLabel } from "../../components/model-label.js";
 import { el } from "../../core/dom.js";
+import { t } from "../../core/i18n.js";
 import { modelMenu } from "./model-menu.js";
 import { modelGroupMemory } from "./selection/model-efforts.js";
 import { selectionPopups } from "./selection-popup.js";
 import { pickSideModel, sideSelection, sideSetting } from "./side-model.js";
 
-export const SWITCH_NOTE = "Switching models re-reads the context, so it uses more.";
+export const SWITCH_NOTE = t("Switching models re-reads the context, so it uses more.");
 
 const nameOf = (option, ref) => modelLabel({ model_ref: ref, label: option?.label });
 
@@ -55,7 +56,7 @@ export function mountSideModelPicker({ onPick }) {
         if (reason) return { detail: reason, title: reason };
         // The narrow popup has room for one note: the main conversation's row says that, its effort shows on the chip.
         const effort = selected?.model === name && selected.effort;
-        return { detail: model.main?.model === name ? "Main conversation" : effort && effortLabel(effort), title: name };
+        return { detail: model.main?.model === name ? t("Main conversation") : effort && effortLabel(effort), title: name };
       },
       settings: (ref) => {
         const { efforts, default_effort: standard, connections = [] } = optionOf(ref);
@@ -75,7 +76,7 @@ export function mountSideModelPicker({ onPick }) {
     });
   }
 
-  popups.bind(chip, node, () => ({ name: "model", label: "Model", build: menu }));
+  popups.bind(chip, node, () => ({ name: "model", label: t("Model"), build: menu }));
 
   let drawn = null;
   return {
@@ -93,10 +94,10 @@ export function mountSideModelPicker({ onPick }) {
         const selected = sideSelection(model, choice);
         const option = model?.options?.find((item) => item.model === selected?.model);
         const label = selected ? [nameOf(option, selected.model), selected.effort && effortLabel(selected.effort)]
-          .filter(Boolean).join(" ") : "Model";
+          .filter(Boolean).join(" ") : t("Model");
         chip.replaceChildren(el("span", { class: "chat-chip-label" }, label), icon("chevron-down", { size: 14 }));
-        chip.setAttribute("aria-label", `Side chat model: ${label}`);
-        chip.setAttribute("title", `Side chat model: ${label}`);
+        chip.setAttribute("aria-label", t`Side chat model: ${label}`);
+        chip.setAttribute("title", t`Side chat model: ${label}`);
       }
       chip.disabled = disabled;
       if (disabled) popups.dismiss();

@@ -8,10 +8,11 @@ import { selectInput } from "../../components/form.js";
 import { icon } from "../../components/icons.js";
 import { modelChoices, modelLabel } from "../../components/model-label.js";
 import { el } from "../../core/dom.js";
+import { t } from "../../core/i18n.js";
 import { findModel, notOfferedNote } from "../../core/model-catalog.js";
 import { openingFocus } from "../../core/touch.js";
 
-const DEFAULT_LABEL = "Default";
+const DEFAULT_LABEL = t("Default");
 const MARGIN = 8;
 const GAP = 4;
 const WIDTH = 248;
@@ -48,13 +49,13 @@ function describe(catalog, value) {
     const notOffered = notOfferedNote(model);
     return {
       name: modelLabel(model), provider: providerLabel(model.provider ?? value.split("/")[0]),
-      note: notOffered && "Not offered", hint: notOffered,
+      note: notOffered && t("Not offered"), hint: notOffered,
     };
   }
-  if (catalog?.combos?.some(({ name }) => name === value)) return { name: value, provider: "Combo" };
+  if (catalog?.combos?.some(({ name }) => name === value)) return { name: value, provider: t("Combo") };
   // Before the catalog has loaded, nothing can be called missing.
   if (!catalog?.models) return { name: value };
-  return { name: value, note: "Not available", hint: "This model is no longer in the catalog", missing: true };
+  return { name: value, note: t("Not available"), hint: t("This model is no longer in the catalog"), missing: true };
 }
 
 /**
@@ -158,7 +159,7 @@ export function modelSelect({ catalog, value, label, placeholder, other }) {
 
   function open() {
     const current = input.value;
-    const search = searchField("Search models");
+    const search = searchField(t("Search models"));
     // Each opening starts from the chosen model's provider; folding is remembered while it is open.
     const folded = new Map();
     const groups = modelGroups(catalog);

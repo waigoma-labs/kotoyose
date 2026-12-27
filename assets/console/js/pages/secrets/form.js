@@ -6,6 +6,7 @@ import { errorLine } from "../../components/states.js";
 import { field, fieldGroup, secretInput, textInput } from "../../components/form.js";
 import { tagChips } from "../../components/tags-field.js";
 import { closePeek, createDirtyTracker, openPeek } from "../../components/peek.js";
+import { t } from "../../core/i18n.js";
 import { openingFocus } from "../../core/touch.js";
 
 /**
@@ -21,15 +22,15 @@ import { openingFocus } from "../../core/touch.js";
 export function openSecretPeek({ title, subtitle = null, name = "", purpose = "", tags = null, suggestions = [], refresh }) {
   const tracker = createDirtyTracker();
   const nameInput = textInput(name, {
-    placeholder: "provider-api-key", autocomplete: "off", required: true, "aria-label": "Name",
+    placeholder: "provider-api-key", autocomplete: "off", required: true, "aria-label": t("Name"),
   }, { mono: false });
   const purposeInput = textInput(purpose, {
-    placeholder: "Optional", "aria-label": "Note",
+    placeholder: t("Optional"), "aria-label": t("Note"),
   }, { mono: false });
-  const valueInput = secretInput({ placeholder: "Paste the value", required: true, "aria-label": "Value" });
+  const valueInput = secretInput({ placeholder: t("Paste the value"), required: true, "aria-label": t("Value") });
   const tagList = tags ? tagChips("secret", null, [], { error: tags.error, suggestions, onCommit: () => tracker.markDirty() }) : null;
   const status = errorLine("");
-  const save = el("button", { class: "btn btn-primary", type: "submit" }, "Save");
+  const save = el("button", { class: "btn btn-primary", type: "submit" }, t("Save"));
 
   const submit = async (event) => {
     event.preventDefault();
@@ -38,11 +39,11 @@ export function openSecretPeek({ title, subtitle = null, name = "", purpose = ""
     const secretName = nameInput.value.trim();
     const value = valueInput.value;
     if (!secretName) {
-      status.textContent = "Enter a name.";
+      status.textContent = t("Enter a name.");
       return;
     }
     if (!value) {
-      status.textContent = "Paste the value.";
+      status.textContent = t("Paste the value.");
       return;
     }
     save.disabled = true;
@@ -60,10 +61,10 @@ export function openSecretPeek({ title, subtitle = null, name = "", purpose = ""
   };
 
   const form = el("form", { class: "form", onsubmit: submit },
-    field("Name", nameInput),
-    field("Note", purposeInput),
-    tagList ? fieldGroup("Tags", tagList.node) : null,
-    field("Value", valueInput),
+    field(t("Name"), nameInput),
+    field(t("Note"), purposeInput),
+    tagList ? fieldGroup(t("Tags"), tagList.node) : null,
+    field(t("Value"), valueInput),
     status,
     el("div", { class: "form-actions" },
       el("div", { class: "form-actions-end" }, save)));

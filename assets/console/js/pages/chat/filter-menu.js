@@ -1,6 +1,7 @@
 // The history filter: an icon button that opens a small menu of Mine / Automated / All, a Source group, and a link to the rules.
 import { icon } from "../../components/icons.js";
 import { el } from "../../core/dom.js";
+import { t } from "../../core/i18n.js";
 
 /**
  * @param {{ kinds: Array<[string, string]>, getKind: () => string, setKind: (kind: string) => void,
@@ -13,10 +14,10 @@ export function createFilterMenu({
   kinds, getKind, setKind, sources, getSource, setSource, chooseRules, className = "",
 }) {
   const trigger = el("button", {
-    type: "button", class: "chat-quiet-icon chat-filter-trigger", "aria-label": "Filter", title: "Filter",
+    type: "button", class: "chat-quiet-icon chat-filter-trigger", "aria-label": t("Filter"), title: t("Filter"),
     "aria-haspopup": "menu", "aria-expanded": "false",
   }, icon("filter"));
-  const menu = el("div", { class: "chat-filter-menu-items", role: "menu", "aria-label": "Filter", hidden: true });
+  const menu = el("div", { class: "chat-filter-menu-items", role: "menu", "aria-label": t("Filter"), hidden: true });
   const node = el("div", { class: `chat-filter-menu ${className}`.trim() }, trigger, menu);
 
   function close(restoreFocus = false) {
@@ -42,7 +43,7 @@ export function createFilterMenu({
     menu.replaceChildren(
       ...choices(kinds, getKind(), setKind),
       el("div", { class: "chat-menu-separator", role: "separator" }),
-      el("div", { class: "chat-menu-heading", id: "chat-filter-source", role: "presentation" }, "Source"),
+      el("div", { class: "chat-menu-heading", id: "chat-filter-source", role: "presentation" }, t("Source")),
       el("div", { role: "group", "aria-labelledby": "chat-filter-source" },
         ...choices(sources, getSource(), setSource)),
       el("div", { class: "chat-menu-separator", role: "separator" }),
@@ -52,7 +53,7 @@ export function createFilterMenu({
           close();
           chooseRules(trigger);
         },
-      }, "Choose automated runs…"));
+      }, t("Choose automated runs…")));
     menu.hidden = false;
     trigger.setAttribute("aria-expanded", "true");
     document.addEventListener("pointerdown", outside, true);
@@ -99,7 +100,7 @@ export function createFilterMenu({
       kindFiltered && kinds.find(([kind]) => kind === getKind())?.[1],
       sourceFiltered && sources.find(([source]) => source === getSource())?.[1],
     ].filter(Boolean);
-    trigger.setAttribute("title", labels.length ? `Filter: ${labels.join(" · ")}` : "Filter");
+    trigger.setAttribute("title", labels.length ? t`Filter: ${labels.join(" · ")}` : t("Filter"));
   }
   sync();
   return { node, sync, close };

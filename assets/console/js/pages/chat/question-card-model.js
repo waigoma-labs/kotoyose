@@ -1,6 +1,8 @@
 // Pure model of the question card: what a permission request with `questions` asks, which answers are complete, the
 // request body the server takes, and the one-line summary of a decided card. No DOM here.
 
+import { t } from "../../core/i18n.js";
+
 /** The longest free-text answer the server takes (mirrors ANSWER_TEXT_MAX_CHARS). */
 export const ANSWER_TEXT_MAX = 2000;
 
@@ -88,13 +90,13 @@ export function answerBody(questions, states) {
 
 /** "Answered: <header>: <label>" for a decided card; "Skipped" when the questions were declined. */
 export function decidedSummary(questions, decision, answers) {
-  if (decision === QUESTION_DECISION.SKIP) return "Skipped";
-  if (decision !== QUESTION_DECISION.ANSWER) return "Decided";
-  if (!answers) return "Answered";
+  if (decision === QUESTION_DECISION.SKIP) return t("Skipped");
+  if (decision !== QUESTION_DECISION.ANSWER) return t("Decided");
+  if (!answers) return t("Answered");
   const parts = questions.map((question) => {
     const values = answers?.[question.id] ?? [];
     const shown = question.secret ? values.map(() => SECRET_MASK) : values;
     return `${question.header || question.question}: ${shown.join(", ")}`;
   });
-  return `Answered: ${parts.join("; ")}`;
+  return t`Answered: ${parts.join("; ")}`;
 }

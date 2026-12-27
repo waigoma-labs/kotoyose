@@ -2,6 +2,7 @@
 // It loads by itself when it scrolls into view (IntersectionObserver) and by its button.
 
 import { el } from "../../core/dom.js";
+import { t } from "../../core/i18n.js";
 import { errorState, loadingState } from "../../components/states.js";
 import { createRootedObserver } from "./rooted-observer.js";
 
@@ -30,11 +31,11 @@ export function createOlderRow({ onLoad, getRoot = () => null }) {
       const hadFocus = node.contains(globalThis.document?.activeElement);
       status = next;
       if (status === OLDER_STATUS.LOADING) {
-        node.replaceChildren(loadingState("Loading older turns…"));
+        node.replaceChildren(loadingState(t("Loading older turns…")));
       } else if (status === OLDER_STATUS.FAILED) {
-        node.replaceChildren(errorState(`Could not load older turns: ${error ?? "unknown error"}`, loadButton("Retry")));
+        node.replaceChildren(errorState(t`Could not load older turns: ${error ?? t("unknown error")}`, loadButton(t("Retry"))));
       } else {
-        node.replaceChildren(loadButton("Load older turns"));
+        node.replaceChildren(loadButton(t("Load older turns")));
       }
       node.setAttribute("data-state", status);
       if (hadFocus) (node.querySelector("button") ?? node).focus({ preventScroll: true });

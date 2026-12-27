@@ -3,6 +3,7 @@
 
 import { placeFolderLoader } from "../../components/place-folder-loader.js";
 import { el } from "../../core/dom.js";
+import { t } from "../../core/i18n.js";
 import { pathListEditor } from "../../components/path-list-editor.js";
 import { folderMenu } from "../chat/selection/folder-model.js";
 import { machineBrowsePhrase, machineFolderTitle } from "./component-model.js";
@@ -22,15 +23,15 @@ export function rootsEditor({ place = null, browse = null, on = "host", value = 
   const browsable = Boolean(place) && menu.canBrowse;
   const editor = pathListEditor({
     value,
-    itemLabel: "Folder",
+    itemLabel: t("Folder"),
     placeholder: "/path/to/folder",
-    addLabel: "+ Add folder",
-    emptyText: "No folders yet. Sessions here can use only the default folder.",
+    addLabel: t("+ Add folder"),
+    emptyText: t("No folders yet. Sessions here can use only the default folder."),
     browse: browsable,
     pickerOptions: {
       title: machineFolderTitle(on),
       browseWhere: machineBrowsePhrase(on),
-      ...(browsable ? { loader: placeFolderLoader(place), recover: { label: "Show the place's folders", path: "" } } : {}),
+      ...(browsable ? { loader: placeFolderLoader(place), recover: { label: t("Show the place's folders"), path: "" } } : {}),
     },
   });
   const note = !browsable && menu.note ? el("p", { class: "hint" }, menu.note) : null;

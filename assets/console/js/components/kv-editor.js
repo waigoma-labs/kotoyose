@@ -2,6 +2,7 @@
 // reference picked from the Secrets store, so credentials do not have to live in the configuration file.
 
 import { el } from "../core/dom.js";
+import { t } from "../core/i18n.js";
 import { field, secretInput, segmentedControl, selectInput, textInput } from "./form.js";
 import { pickerButton } from "./settings-parts.js";
 
@@ -9,7 +10,7 @@ const PREVIEW_MASK = "••••••••";
 const SECRET_PREFIX = "secret:";
 /** Header values may read `<Scheme> secret:NAME` (`Bearer secret:token`); the scheme is the "prefix". */
 const SCHEME_REFERENCE = /^([A-Za-z][A-Za-z0-9._-]*) secret:(.*)$/;
-const PREFIX_CHOICES = [{ value: "", label: "No prefix" }, "Bearer", "Basic", "Token"];
+const PREFIX_CHOICES = [{ value: "", label: t("No prefix") }, "Bearer", "Basic", "Token"];
 /** What the admin API sends in place of a stored credential; sending it back keeps the stored value. */
 export const MASKED_VALUE = "***";
 
@@ -43,7 +44,7 @@ export function looksSecret(hint, key) {
  * @returns {{ node: HTMLElement, read: () => Record<string, string> }} `read()` throws on a duplicate key, and on a
  *   hidden (masked) value whose key was renamed but whose value was not typed again
  */
-export function kvEditor({ value = {}, secretNames = [], secretKeyHint = null, keyLabel = "Key", addLabel = "Add", prefixes = false, valueKinds = false, raw = null } = {}) {
+export function kvEditor({ value = {}, secretNames = [], secretKeyHint = null, keyLabel = t("Key"), addLabel = t("Add"), prefixes = false, valueKinds = false, raw = null } = {}) {
   if (raw) return rawEditor(value, keyLabel, addLabel, raw);
   const rows = [];
   const list = el("div", { class: "kv-editor" });
@@ -56,55 +57,55 @@ export function kvEditor({ value = {}, secretNames = [], secretKeyHint = null, k
     const keyInput = textInput(key, { "aria-label": keyLabel, placeholder: keyLabel });
     let kind = isSecret ? "secret" : "value";
     const mode = valueKinds ? null : selectInput(kind,
-      [{ value: "value", label: "Value" }, { value: "secret", label: "Secret" }], { "aria-label": "Value source" });
+      [{ value: "value", label: t("Value") }, { value: "secret", label: t("Secret") }], { "aria-label": t("Value source") });
     const useSecret = () => (mode?.value ?? kind) === "secret";
     const changed = () => list.dispatchEvent(new Event("input", { bubbles: true }));
     const kindControl = mode ?? segmentedControl({
-      label: "Value is",
+      label: t("Value is"),
       size: "sm",
       value: kind,
-      options: [{ value: "secret", label: "Secret" }, { value: "value", label: "Text" }],
+      options: [{ value: "secret", label: t("Secret") }, { value: "value", label: t("Text") }],
       onChange(next) {
         kind = next;
         syncMode();
         changed();
       },
     });
-    const hiddenPlaceholder = valueKinds ? "hidden — leave to keep" : "set (hidden)";
+    const hiddenPlaceholder = valueKinds ? t("hidden — leave to keep") : t("set (hidden)");
     // A stored value the server hides is replaced, never shown: type a new one into a write-only input.
     const direct = masked
-      ? secretInput({ "aria-label": "Value", placeholder: hiddenPlaceholder })
-      : textInput(isSecret ? "" : text, { "aria-label": "Value", placeholder: "Value" });
+      ? secretInput({ "aria-label": t("Value"), placeholder: hiddenPlaceholder })
+      : textInput(isSecret ? "" : text, { "aria-label": t("Value"), placeholder: t("Value") });
     const current = scheme ? scheme[2] : isSecret ? text.slice(SECRET_PREFIX.length) : "";
     const listed = secretNames || [];
     const known = [...new Set([...listed, ...(current ? [current] : [])])].sort();
-    const empty = secretNames ? "No secrets yet" : "Secrets unavailable";
+    const empty = secretNames ? t("No secrets yet") : t("Secrets unavailable");
     const secretOptions = [
-      { value: "", label: known.length ? "Choose a secret" : empty },
+      { value: "", label: known.length ? t("Choose a secret") : empty },
       ...known.map((name) => ({
         value: name,
-        label: !secretNames || listed.includes(name) ? name : `${name} (missing)`,
+        label: !secretNames || listed.includes(name) ? name : t`${name} (missing)`,
       })),
     ];
     const secret = valueKinds
       ? pickerButton({
-        label: "Secret", value: current, options: secretOptions,
+        label: t("Secret"), value: current, options: secretOptions,
         onChange() {
           sync();
           changed();
         },
       })
-      : selectInput(current, secretOptions, { "aria-label": "Secret" });
+      : selectInput(current, secretOptions, { "aria-label": t("Secret") });
     const prefix = prefixes
-      ? selectInput(scheme ? scheme[1] : "", PREFIX_CHOICES, { "aria-label": "Prefix" })
+      ? selectInput(scheme ? scheme[1] : "", PREFIX_CHOICES, { "aria-label": t("Prefix") })
       : null;
     // The reference controls sit together in the value column; without prefixes the select stands alone.
     const reference = prefix ? el("div", { class: "kv-reference" }, prefix, secret) : secret;
     let prefixTouched = Boolean(scheme);
-    const nudge = el("p", { class: "hint kv-hint" }, "Looks like a credential. Prefer a Secrets reference.");
+    const nudge = el("p", { class: "hint kv-hint" }, t("Looks like a credential. Prefer a Secrets reference."));
     // The server keeps a hidden value only under its own key: a renamed key needs the value typed again.
-    const rekeyHint = el("p", { class: "hint kv-hint" }, "Re-enter the value for the renamed key.");
-    const remove = el("button", { class: "btn btn-sm btn-quiet-danger", type: "button", "aria-label": "Remove row" }, "Remove");
+    const rekeyHint = el("p", { class: "hint kv-hint" }, t("Re-enter the value for the renamed key."));
+    const remove = el("button", { class: "btn btn-sm btn-quiet-danger", type: "button", "aria-label": t("Remove row") }, t("Remove"));
     const sends = valueKinds && prefixes ? el("div", { class: "kv-sends" }) : null;
     const node = el("div", { class: "kv-row kv-row--secret" },
       keyInput, kindControl, direct, reference, remove, nudge, rekeyHint, sends);
@@ -116,7 +117,7 @@ export function kvEditor({ value = {}, secretNames = [], secretKeyHint = null, k
       reference.hidden = !secretMode;
       if (prefix) prefix.hidden = !secretMode;
       const keepsMasked = masked && !rekeyed();
-      direct.setAttribute("placeholder", keepsMasked ? hiddenPlaceholder : "Value");
+      direct.setAttribute("placeholder", keepsMasked ? hiddenPlaceholder : t("Value"));
       rekeyHint.hidden = secretMode || !rekeyed() || direct.value !== "";
       nudge.hidden = valueKinds || secretMode || !rekeyHint.hidden || !(direct.value || keepsMasked)
         || !looksSecret(secretKeyHint, keyInput.value.trim());
@@ -126,7 +127,7 @@ export function kvEditor({ value = {}, secretNames = [], secretKeyHint = null, k
           ? [prefix.value, PREVIEW_MASK].filter(Boolean).join(" ")
           : (masked && text) || text === MASKED_VALUE ? PREVIEW_MASK : text;
         const valuePreview = secretMode && !secret.value ? "" : preview;
-        sends.textContent = `Sends: ${keyInput.value.trim()}:${valuePreview ? ` ${valuePreview}` : ""}`;
+        sends.textContent = t`Sends: ${keyInput.value.trim()}:${valuePreview ? ` ${valuePreview}` : ""}`;
       }
     };
     const row = {
@@ -141,7 +142,7 @@ export function kvEditor({ value = {}, secretNames = [], secretKeyHint = null, k
         if (direct.value === "" && masked) {
           // An untouched masked value is sent back as the mask so the server keeps what it stored.
           if (!rekeyed()) return [name, MASKED_VALUE];
-          throw new Error(`Re-enter the value for ${name}: the hidden value stays with ${key}.`);
+          throw new Error(t`Re-enter the value for ${name}: the hidden value stays with ${key}.`);
         }
         return [name, direct.value];
       },
@@ -185,7 +186,7 @@ export function kvEditor({ value = {}, secretNames = [], secretKeyHint = null, k
         const entry = row.read();
         if (!entry) continue;
         const [key, text] = entry;
-        if (Object.hasOwn(result, key)) throw new Error(`Duplicate key: ${key}`);
+        if (Object.hasOwn(result, key)) throw new Error(t`Duplicate key: ${key}`);
         result[key] = text;
       }
       return result;

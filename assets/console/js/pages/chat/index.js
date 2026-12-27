@@ -3,6 +3,7 @@
 
 import { stripNotices } from "./agent-notice.js";
 import { api } from "../../core/api.js";
+import { t } from "../../core/i18n.js";
 import { isTouchInput } from "../../core/touch.js";
 import { icon } from "../../components/icons.js";
 import { el } from "../../core/dom.js";
@@ -202,7 +203,7 @@ export async function renderChat(main, { config, rest, query = null }) {
     if (metrics.eventsError !== lastEventsError) {
       lastEventsError = metrics.eventsError;
       if (lastEventsError) {
-        chat.errorArea.replaceChildren(errorLine(`Could not load turn events: ${lastEventsError}`));
+        chat.errorArea.replaceChildren(errorLine(t`Could not load turn events: ${lastEventsError}`));
       } else {
         chat.errorArea.replaceChildren();
       }
@@ -284,7 +285,7 @@ export async function renderChat(main, { config, rest, query = null }) {
 
   // Narrow view only (chat.css): the sidebar's "New chat" row is behind the drawer there.
   const newChatButton = el("button", {
-    type: "button", class: "chat-icon-btn chat-focus-new", "aria-label": "New chat", title: "New chat",
+    type: "button", class: "chat-icon-btn chat-focus-new", "aria-label": t("New chat"), title: t("New chat"),
     onclick: () => sidebar.startNewChat(),
   }, icon("compose"));
 
@@ -300,15 +301,15 @@ export async function renderChat(main, { config, rest, query = null }) {
     if (!phone && !(stageWidth > 0 && stageWidth < COLLAPSE_BELOW_PX)) return [];
     const items = [];
     if (!focusOn || chat.conversationKey) {
-      items.push({ label: "Executions", action: () => { location.hash = chat.execLink.getAttribute("href"); } });
+      items.push({ label: t("Executions"), action: () => { location.hash = chat.execLink.getAttribute("href"); } });
     }
     if (!focusOn) {
       const agents = agentsPanel.badge();
       const label = agents.count > 0
-        ? `Tasks (${agents.count} running${agents.tone === "attention" ? ", needs approval" : ""})` : "Tasks";
+        ? t`Tasks (${agents.count} running${agents.tone === "attention" ? t(", needs approval") : ""})` : t("Tasks");
       items.push({ label, action: () => sidePane.togglePanel("agents", chat.headerMenuControl.trigger) });
     }
-    if (phone) items.push({ label: focusOn ? "Console view" : "Focus view", action: toggleFocus });
+    if (phone) items.push({ label: focusOn ? t("Console view") : t("Focus view"), action: toggleFocus });
     return items;
   };
   // The composer's context ring opens the Context tab.
@@ -318,12 +319,12 @@ export async function renderChat(main, { config, rest, query = null }) {
   const headerRight = el("div", { class: "chat-header-right" }, chat.execLink, agentsToggle.node, memoToggle.node);
   sidePane = mountSidePane({
     panels: [
-      { id: "changes", label: "Changes", icon: "diff", node: changesPanel.node, summary: () => changesPanel.summary(), touchOnScroll: true },
-      { id: "agents", label: "Background tasks", icon: "agents", summary: () => agentsPanel.summary(),
+      { id: "changes", label: t("Changes"), icon: "diff", node: changesPanel.node, summary: () => changesPanel.summary(), touchOnScroll: true },
+      { id: "agents", label: t("Background tasks"), icon: "agents", summary: () => agentsPanel.summary(),
         node: tasksPanelNode({ agents: agentsPanel.node, commands: commandsPanel.node }) },
-      { id: "file", label: "File", icon: "file", node: filePanel.node, summary: () => filePanel.summary() },
-      { id: "memo", label: "Memo", icon: "list", node: memoPanel.node, summary: () => memoPanel.summary() },
-      { id: "side", label: "Side chat", icon: "chat", node: sidePanel.node, summary: () => sidePanel.summary() },
+      { id: "file", label: t("File"), icon: "file", node: filePanel.node, summary: () => filePanel.summary() },
+      { id: "memo", label: t("Memo"), icon: "list", node: memoPanel.node, summary: () => memoPanel.summary() },
+      { id: "side", label: t("Side chat"), icon: "chat", node: sidePanel.node, summary: () => sidePanel.summary() },
     ],
     getKey: () => chat.conversationKey,
     // One drawer at a time on a phone: the chat list makes way for the pane.
@@ -357,7 +358,7 @@ export async function renderChat(main, { config, rest, query = null }) {
     el("div", { class: "chat-header-left" }, sidebar.drawerToggle,
       headerMain, chat.headerMenu, newChatButton, chat.settingsMeta),
     headerRight);
-  const stage = el("section", { class: "card chat-stage", "aria-label": "Active conversation" },
+  const stage = el("section", { class: "card chat-stage", "aria-label": t("Active conversation") },
     header,
     chat.handoffBanner,
     chat.errorArea,
@@ -427,7 +428,7 @@ export async function renderChat(main, { config, rest, query = null }) {
   const catalogReady = catalogRead.then(([catalogResult]) => {
     if (!chat.isAlive()) return;
     if (catalogResult.status === "fulfilled") chat.catalog = catalogResult.value;
-    else chat.errorArea.append(errorLine(`Could not load selection catalog: ${catalogResult.reason.message}`));
+    else chat.errorArea.append(errorLine(t`Could not load selection catalog: ${catalogResult.reason.message}`));
     if (initialRoute.conversationKey) return;
     chat.selection = chat.newChatSelection();
     chat.loadingSelection = false;
@@ -487,7 +488,7 @@ export async function renderChat(main, { config, rest, query = null }) {
     if (!key || !chat.isAlive()) return false;
     const seq = ++reloadSeq;
     const keptShown = initial && showKept(key);
-    if (initial && !keptShown) chat.messagesEl.replaceChildren(loadingState("Loading conversation…"));
+    if (initial && !keptShown) chat.messagesEl.replaceChildren(loadingState(t("Loading conversation…")));
     try {
       const [detail] = await Promise.all([
         api.sessionDetail(key, {
@@ -590,7 +591,7 @@ export async function renderChat(main, { config, rest, query = null }) {
           chat.syncSelectionRow();
           chat.renderAttachments();
           chat.syncSendButton();
-          chat.messagesEl.replaceChildren(errorLine(`Could not load conversation: ${err.message}`));
+          chat.messagesEl.replaceChildren(errorLine(t`Could not load conversation: ${err.message}`));
           chat.bindLiveTurn(key);
           chat.refreshInsights();
         }
@@ -618,10 +619,10 @@ export async function renderChat(main, { config, rest, query = null }) {
   // menu shows the current count.
   function syncAgentsCue() {
     const attention = agentsPanel.badge().tone === "attention";
-    chat.headerMenuControl.setCue(attention ? "agents need approval" : null);
+    chat.headerMenuControl.setCue(attention ? t("agents need approval") : null);
     chat.headerMenuControl.refresh();
     agentsToggle.update(agentsPanel.badge());
-    sidePane.setCue(attention ? "agents need approval" : null);
+    sidePane.setCue(attention ? t("agents need approval") : null);
     // A pane that opened only for an approval closes again once nothing is waiting (see side-pane.js).
     if (!attention) sidePane.releaseAuto();
     sidePane.refresh();
@@ -684,7 +685,7 @@ export async function renderChat(main, { config, rest, query = null }) {
       // (`null`: the older turns could not be read; that failure is on the screen already.)
       const forked = forkRequested ? ok && await forkConversation(chat) : true;
       if (forked === false) {
-        chat.errorArea.replaceChildren(errorLine("This conversation cannot be forked right now."));
+        chat.errorArea.replaceChildren(errorLine(t("This conversation cannot be forked right now.")));
       }
     }).finally(() => {
       initialLoadInFlight = null;

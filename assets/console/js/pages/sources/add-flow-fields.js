@@ -1,16 +1,17 @@
 // 追加ウィザードの種別別入力フォームと Marketplace カタログ一覧の描画専用モジュール (API 呼び出しなし)。
 
 import { el } from "../../core/dom.js";
+import { t } from "../../core/i18n.js";
 import { statusChip } from "../../components/badge.js";
 import { field, selectInput, textInput } from "../../components/form.js";
 import { pathField } from "../../components/path-picker.js";
 import { emptyState, errorLine, loadingState } from "../../components/states.js";
 import { pluginSourceLabel } from "./add-flow-state.js";
 
-const TOKEN_HINT = "Needed for private repositories.";
+const TOKEN_HINT = t("Needed for private repositories.");
 
 /** Secrets 名一覧から Token secret セレクトの選択肢を組み立てる。 */
-export const secretChoices = (names, noneLabel = "None (public repository)") => [
+export const secretChoices = (names, noneLabel = t("None (public repository)")) => [
   { value: "", label: noneLabel },
   ...names.map((name) => ({ value: name, label: name })),
 ];
@@ -18,65 +19,65 @@ export const secretChoices = (names, noneLabel = "None (public repository)") => 
 /** GitHub リポジトリ入力グリッドを描画する (GitHub ソース / Marketplace カタログ兼用)。 */
 export function githubFieldsGrid(values, secretNames, onEdit, registerSelect) {
   const repoInput = textInput(values.repo, {
-    "aria-label": "Repository",
-    placeholder: "owner/repo or https://github.com/owner/repo",
+    "aria-label": t("Repository"),
+    placeholder: t("owner/repo or https://github.com/owner/repo"),
   });
   repoInput.addEventListener("input", () => onEdit("repo", repoInput.value));
 
-  const folderInput = textInput(values.path, { "aria-label": "Folder", placeholder: "skills/pdf (optional)" });
+  const folderInput = textInput(values.path, { "aria-label": t("Folder"), placeholder: t("skills/pdf (optional)") });
   folderInput.addEventListener("input", () => onEdit("path", folderInput.value));
 
   const refInput = textInput(values.reference, {
-    "aria-label": "Tag/branch/commit",
-    placeholder: "main, v1.2, or commit SHA (optional)",
+    "aria-label": t("Tag/branch/commit"),
+    placeholder: t("main, v1.2, or commit SHA (optional)"),
   });
   refInput.addEventListener("input", () => onEdit("reference", refInput.value));
 
-  const tokenSelect = selectInput(values.token_secret, secretChoices(secretNames), { "aria-label": "Token secret" });
+  const tokenSelect = selectInput(values.token_secret, secretChoices(secretNames), { "aria-label": t("Token secret") });
   tokenSelect.addEventListener("change", () => onEdit("token_secret", tokenSelect.value));
   registerSelect(tokenSelect);
 
   return el("div", { class: "form-grid" },
-    field("Repository", repoInput, { wide: true, hint: el("p", { class: "hint" }, "Paste a GitHub URL or owner/repo.") }),
-    field("Folder", folderInput),
-    field("Tag/branch/commit", refInput),
-    field("Token secret", tokenSelect, { hint: el("p", { class: "hint" }, TOKEN_HINT) }));
+    field(t("Repository"), repoInput, { wide: true, hint: el("p", { class: "hint" }, t("Paste a GitHub URL or owner/repo.")) }),
+    field(t("Folder"), folderInput),
+    field(t("Tag/branch/commit"), refInput),
+    field(t("Token secret"), tokenSelect, { hint: el("p", { class: "hint" }, TOKEN_HINT) }));
 }
 
 /** npm パッケージ入力グリッドを描画する。 */
 export function npmFieldsGrid(values, onEdit) {
-  const pkgInput = textInput(values.package, { "aria-label": "Package", placeholder: "@scope/name@version" });
+  const pkgInput = textInput(values.package, { "aria-label": t("Package"), placeholder: "@scope/name@version" });
   pkgInput.addEventListener("input", () => onEdit("package", pkgInput.value));
   const folderInput = textInput(values.path, {
-    "aria-label": "Folder inside the package",
-    placeholder: "skills (optional)",
+    "aria-label": t("Folder inside the package"),
+    placeholder: t("skills (optional)"),
   });
   folderInput.addEventListener("input", () => onEdit("path", folderInput.value));
   return el("div", { class: "form-grid" },
-    field("Package", pkgInput, { hint: el("p", { class: "hint" }, "npm package name with optional @version or tag.") }),
-    field("Folder inside the package", folderInput));
+    field(t("Package"), pkgInput, { hint: el("p", { class: "hint" }, t("npm package name with optional @version or tag.")) }),
+    field(t("Folder inside the package"), folderInput));
 }
 
 /** ローカルディレクトリ選択欄を描画する。 */
 export function localFolderField(value, placeholder, onEdit) {
   const pathInput = textInput(value, { placeholder });
   pathInput.addEventListener("input", () => onEdit(pathInput.value));
-  return pathField("Local folder", pathInput, { directories: true });
+  return pathField(t("Local folder"), pathInput, { directories: true });
 }
 
 /** Marketplace カタログの読み込み結果・エラー・プラグイン選択一覧を描画する。 */
 export function renderCatalogPlugins(marketplace, onSelectPlugin) {
-  if (marketplace.loading) return loadingState("Loading plugins…");
+  if (marketplace.loading) return loadingState(t("Loading plugins…"));
   if (marketplace.error) return errorLine(marketplace.error);
   if (!marketplace.catalog) return null;
 
   const { name, version, plugins = [] } = marketplace.catalog;
   const header = el("div", { class: "source-catalog-head" },
-    el("strong", {}, name || "Marketplace catalog"),
+    el("strong", {}, name || t("Marketplace catalog")),
     version ? el("span", { class: "chip" }, version) : null);
 
   if (plugins.length === 0) {
-    return el("div", { class: "source-catalog-box" }, header, emptyState("No plugins found in this catalog."));
+    return el("div", { class: "source-catalog-box" }, header, emptyState(t("No plugins found in this catalog.")));
   }
 
   const rows = plugins.map((plugin) => {

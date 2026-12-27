@@ -1,6 +1,7 @@
 // A list of server paths, one per row, each with a Browse button (path-picker.js) and Remove.
 
 import { el } from "../core/dom.js";
+import { t } from "../core/i18n.js";
 import { pathPicker } from "./path-picker.js";
 import { textInput } from "./form.js";
 
@@ -19,7 +20,7 @@ import { textInput } from "./form.js";
  *   rows; `add()` appends one without firing `input`
  */
 export function pathListEditor({
-  value = [], itemLabel = "Path", placeholder = "/path/to/directory", addLabel = "Add path", emptyText = "None.",
+  value = [], itemLabel = t("Path"), placeholder = "/path/to/directory", addLabel = t("Add path"), emptyText = t("None."),
   directories = true, browse = true, pickerOptions = {},
 } = {}) {
   const entries = [];
@@ -33,7 +34,7 @@ export function pathListEditor({
 
   const addRow = (text = "") => {
     const input = textInput(text, { placeholder, "aria-label": `${itemLabel} ${entries.length + 1}` });
-    const remove = el("button", { class: "btn btn-sm btn-quiet-danger", type: "button" }, "Remove");
+    const remove = el("button", { class: "btn btn-sm btn-quiet-danger", type: "button" }, t("Remove"));
     const row = el("div", { class: "inline-form path-picker-row" }, browse ? pathPicker(input, { directories, ...pickerOptions }) : input, remove);
     const entry = { input, row };
     remove.addEventListener("click", () => {

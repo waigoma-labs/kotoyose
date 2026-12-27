@@ -1,6 +1,7 @@
 // Form controls. Every control is a plain element (or `{ node, read }` when it is a group), wrapped by `field()`.
 
 import { el } from "../core/dom.js";
+import { t } from "../core/i18n.js";
 
 /** Route segment that opens the "create" form (`#/<page>/new`), so it cannot be used as a name. */
 export const NEW = "new";
@@ -173,8 +174,8 @@ export function segmentedControl({ label, options, value, onChange = () => {}, s
 /** Trimmed resource name, or `{ error }`. `isNew` also reserves the "new" route segment. */
 export function validateName(raw, isNew) {
   const name = String(raw || "").trim();
-  if (!name) return { error: "Name is required." };
-  if (name.includes("/")) return { error: "Name cannot contain \"/\"." };
-  if (isNew && name === NEW) return { error: "\"new\" is reserved for this form. Choose another name." };
+  if (!name) return { error: t("Name is required.") };
+  if (name.includes("/")) return { error: t("Name cannot contain \"/\".") };
+  if (isNew && name === NEW) return { error: t("\"new\" is reserved for this form. Choose another name.") };
   return { name };
 }

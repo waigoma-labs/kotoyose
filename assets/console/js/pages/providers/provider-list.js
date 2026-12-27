@@ -1,4 +1,5 @@
 import { el, preservingFocus } from "../../core/dom.js";
+import { counted, t } from "../../core/i18n.js";
 import { keepScrollPosition } from "../../core/scroll-memory.js";
 import { compactRow } from "../../components/list.js";
 import { providerHash } from "../../components/provider-connections.js";
@@ -10,12 +11,12 @@ let searchQuery = "";
 export function providerList(selected) {
   const list = el("div", { class: "entity-list" });
   const search = el("input", {
-    class: "input entity-search", type: "search", value: searchQuery, "aria-label": "Search Providers",
-    placeholder: "Search providers…",
+    class: "input entity-search", type: "search", value: searchQuery, "aria-label": t("Search Providers"),
+    placeholder: t("Search providers…"),
     oninput: () => { searchQuery = search.value; draw(); },
   });
-  const node = el("nav", { class: "entity-list-pane", "aria-label": "Providers list" }, search, list,
-    el("a", { class: "btn btn-sm provider-add", href: "#/providers/custom/new" }, "+ Custom provider"));
+  const node = el("nav", { class: "entity-list-pane", "aria-label": t("Providers list") }, search, list,
+    el("a", { class: "btn btn-sm provider-add", href: "#/providers/custom/new" }, t("+ Custom provider")));
   const restoreScroll = keepScrollPosition(node, "list:providers");
   let entries = [];
   let shown;
@@ -39,13 +40,13 @@ export function providerList(selected) {
       const links = rows.map(({ id, product, vendor, count, tone }) => compactRow({
         title: el("span", { class: "provider-title" }, product, vendor && el("span", { class: "provider-vendor" }, vendor)),
         href: providerHash(id), selected: id === selected, dot: { tone, label },
-        aside: el("span", { "aria-label": `${count} ${count === 1 ? "connection" : "connections"}` }, String(count)),
+        aside: el("span", { "aria-label": counted(count, "connection") }, String(count)),
       }));
       return el("section", { class: "tag-group", "aria-label": label },
         el("h3", { class: "sub-title group-title" }, label),
         el("div", { class: "rows" }, links));
     });
-    preservingFocus(list, () => list.replaceChildren(...(sections.length ? sections : [emptyState("No matches.")])));
+    preservingFocus(list, () => list.replaceChildren(...(sections.length ? sections : [emptyState(t("No matches."))])));
   }
   return {
     node,

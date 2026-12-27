@@ -1,5 +1,7 @@
 // Limits: pure helpers for the turn run-time limit, which the server stores in seconds and the form shows in minutes.
 
+import { t } from "../../core/i18n.js";
+
 /** Minutes to show for a stored number of seconds; a partial minute is rounded up. */
 export function secondsToMinutes(seconds) {
   const value = Number(seconds);
@@ -23,7 +25,7 @@ export function parseTurnLimit(text, bounds) {
   const maxMinutes = Math.floor(bounds.max / 60);
   const minutes = parseMinutes(text);
   if (minutes === null || minutes < minMinutes || minutes > maxMinutes) {
-    return { error: `Run time must be a whole number of minutes from ${minMinutes} to ${maxMinutes}.` };
+    return { error: t`Run time must be a whole number of minutes from ${minMinutes} to ${maxMinutes}.` };
   }
   return { seconds: minutes * 60 };
 }

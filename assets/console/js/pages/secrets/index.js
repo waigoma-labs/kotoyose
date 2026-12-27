@@ -2,6 +2,7 @@
 
 import { api } from "../../core/api.js";
 import { el } from "../../core/dom.js";
+import { t } from "../../core/i18n.js";
 import { pageHeader } from "../../components/page.js";
 import { settingList, settingRow } from "../../components/setting-row.js";
 import { loadTagsByName } from "../../components/tags-field.js";
@@ -13,25 +14,25 @@ import { savedSecrets, unprotectedSecrets } from "./view.js";
 
 function storeOff(failure, password) {
   if (password?.available && !password.set) {
-    return passwordRow({ title: "Set a password to save secrets", description: "Then only you can use them.", open: true });
+    return passwordRow({ title: t("Set a password to save secrets"), description: t("Then only you can use them."), open: true });
   }
   const row = settingRow({
-    title: "Secrets cannot be saved here",
-    description: "Set a password for the Console, and $CREDENTIALS_DIRECTORY/kotoyose-master or KOTOYOSE_MASTER_KEY_FILE (mode 0600).",
+    title: t("Secrets cannot be saved here"),
+    description: t("Set a password for the Console, and $CREDENTIALS_DIRECTORY/kotoyose-master or KOTOYOSE_MASTER_KEY_FILE (mode 0600)."),
   });
   row.setError(failure.message);
   return row;
 }
 
-export async function renderSecrets(main, { title = "Secrets", config, refresh }) {
+export async function renderSecrets(main, { title = t("Secrets"), config, refresh }) {
   const context = { tags: { byName: {}, error: null }, suggestions: [], refresh };
   const add = el("button", {
     class: "btn btn-primary", type: "button", disabled: true,
-    onclick: () => openSecretPeek({ title: "Add a secret", ...context }),
-  }, "Add a secret");
+    onclick: () => openSecretPeek({ title: t("Add a secret"), ...context }),
+  }, t("Add a secret"));
   const body = el("div", { class: "page-stack" }, settingList(loadingState()));
   main.append(pageHeader({
-    title, subtitle: "Encrypted. Values are never shown again.", actions: add,
+    title, subtitle: t("Encrypted. Values are never shown again."), actions: add,
   }), body);
 
   let data = null;

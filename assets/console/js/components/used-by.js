@@ -2,6 +2,7 @@
 
 import { encodeSegment } from "../core/api.js";
 import { el } from "../core/dom.js";
+import { t } from "../core/i18n.js";
 import { usageByRef } from "../core/references.js";
 import { formSection } from "./form.js";
 import { attachmentTags } from "./list.js";
@@ -16,12 +17,12 @@ import { attachmentTags } from "./list.js";
  */
 export function usedBySection(aliases, { singular, who = "alias", usageHint = null }) {
   return formSection({
-    title: "Used by",
+    title: t("Used by"),
     actions: el("span", { class: "mono small muted" }, String(aliases.length)),
     fields: [
       aliases.length
         ? attachmentTags(aliases, (alias) => `#/aliases/${encodeSegment(alias)}`)
-        : el("p", { class: "hint" }, `No ${who} uses this ${singular} yet.`),
+        : el("p", { class: "hint" }, t`No ${who} uses this ${singular} yet.`),
       usageHint ? el("p", { class: "hint" }, usageHint) : null,
     ],
   });

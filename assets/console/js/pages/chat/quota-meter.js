@@ -2,6 +2,7 @@
 import { api } from "../../core/api.js";
 import { connectionPoller } from "../../core/connection-poll.js";
 import { el } from "../../core/dom.js";
+import { t } from "../../core/i18n.js";
 import { renderQuotaRows } from "../../components/provider-quota.js";
 import { quotaMeterModel, selectedConnection } from "./quota-model.js";
 
@@ -33,14 +34,14 @@ export function mountQuotaMeter(chat, popups) {
   };
 
   popups.bind(button, node, () => ({
-    name: "quota", label: "Quota",
+    name: "quota", label: t("Quota"),
     build: () => {
       const connection = current();
       return {
         content: [
-          el("p", { class: "chat-quota-title" }, `Quota · ${connection?.id ?? ""}`),
+          el("p", { class: "chat-quota-title" }, t`Quota · ${connection?.id ?? ""}`),
           renderQuotaRows(connection?.state?.quota, { via: connection?.quota_from || connection?.state?.quota_via || null }),
-          el("a", { class: "chat-menu-footer", href: "#/dashboard" }, "Open Dashboard"),
+          el("a", { class: "chat-menu-footer", href: "#/dashboard" }, t("Open Dashboard")),
         ],
       };
     },

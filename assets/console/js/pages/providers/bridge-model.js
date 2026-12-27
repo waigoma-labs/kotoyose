@@ -1,7 +1,9 @@
 // 「Through Kotoyose」(auth.kind: bridge) の接続の入力と表示。DOM には触れない。
 
+import { t } from "../../core/i18n.js";
+
 /** tools を省いたときに Host が使う、Claude Code の組み込みツール。 */
-export const DEFAULT_BRIDGE_TOOLS = ["Read", "Edit", "Write", "Bash", "Glob", "Grep"];
+export const DEFAULT_BRIDGE_TOOLS = [t("Read"), t("Edit"), t("Write"), "Bash", "Glob", "Grep"];
 
 const kindOf = (conn) => conn?.auth?.kind ?? conn?.kind;
 
@@ -33,5 +35,5 @@ export function toolsText(tools) {
 export function bridgeNote(conn) {
   if (kindOf(conn) !== "bridge") return "";
   const target = conn.auth?.connection ?? conn.connection;
-  return target ? `Claude Code via ${target}` : "";
+  return target ? t`Claude Code via ${target}` : "";
 }

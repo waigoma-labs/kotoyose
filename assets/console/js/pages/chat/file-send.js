@@ -3,6 +3,7 @@
 // ファイルの無い普通の送信には触れない。
 
 import { api } from "../../core/api.js";
+import { t } from "../../core/i18n.js";
 import { keepsUnsaved } from "../../core/unsaved.js";
 import { errorLine } from "../../components/states.js";
 import { conversationDraftKey, dropFromDrafts, loadDraft, saveDraft } from "./draft-store.js";
@@ -108,7 +109,7 @@ function putBack(draftKey, chat, content, selection, note) {
 }
 
 /** 別の会話へ分かれる送信 (rewind / Fork) を元の会話へ返すときの断り書き。 */
-const branchedNotice = (reason) => `${reason} This was meant for a new conversation branched from this one. Check before sending it here.`;
+const branchedNotice = (reason) => t`${reason} This was meant for a new conversation branched from this one. Check before sending it here.`;
 
 /**
  * 届かなかった (または届いたか分からない) 送信を戻す。戻す先は 1 か所だけ。
@@ -116,7 +117,7 @@ const branchedNotice = (reason) => `${reason} This was meant for a new conversat
  */
 function giveBack(send, { error, status = null, unconfirmed = false }) {
   const { key, from, selection } = send;
-  const reason = unconfirmed ? UNCONFIRMED_TEXT : `Not sent: ${error}`;
+  const reason = unconfirmed ? UNCONFIRMED_TEXT : t`Not sent: ${error}`;
   // 送り先の機械が画面で分からないと札は変化しないので、Host の断りを札にも出す。
   const refusal = status === 422 && send.machine === null ? { message: error, selection } : undefined;
   const content = (notice) => ({

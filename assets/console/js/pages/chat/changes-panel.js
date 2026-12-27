@@ -4,11 +4,12 @@
 import { renderDiff } from "../../components/diff-view.js";
 import { el } from "../../core/dom.js";
 import { count } from "../../core/format.js";
+import { t } from "../../core/i18n.js";
 import { changesSignature, collectChanges } from "./changes-model.js";
 import { splitDisplayPath } from "./tool-event.js";
 import { OLDER_NOT_LOADED } from "./history-paging.js";
 
-const EMPTY_TEXT = "No file changes in this chat yet.";
+const EMPTY_TEXT = t("No file changes in this chat yet.");
 
 function statParts({ additions, deletions }) {
   return [{ text: `+${count(additions)}`, tone: "add" }, { text: `−${count(deletions)}`, tone: "remove" }];
@@ -87,7 +88,7 @@ export function mountChangesPanel() {
       node.replaceChildren(...(olderNotLoaded ? [olderNote] : []), emptyNote);
       return;
     }
-    totalLabel.textContent = `${count(files)} ${files === 1 ? "file" : "files"} changed`;
+    totalLabel.textContent = t`${count(files)} ${files === 1 ? "file" : "files"} changed`;
     setStats(totalStats, changes);
     for (const path of items.keys()) if (!changes.files.some((file) => file.path === path)) items.delete(path);
     const ordered = changes.files.map((file) => {

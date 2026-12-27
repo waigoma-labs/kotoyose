@@ -1,12 +1,13 @@
 // Model choices and connection controls shared by the alias form.
 
 import { el } from "../../core/dom.js";
+import { t } from "../../core/i18n.js";
 import { effortStepsFor } from "../../core/model-catalog.js";
 import { textInput } from "../../components/form.js";
 import { modelLabel, providerLabel } from "../../components/model-label.js";
 import { pickerButton } from "../../components/settings-parts.js";
 
-const OTHER_MODEL = { value: "__other__", label: "Other…" };
+const OTHER_MODEL = { value: "__other__", label: t("Other…") };
 
 function catalogChoices(catalog) {
   return (catalog?.models ?? []).map((entry) => {
@@ -24,7 +25,7 @@ function catalogChoices(catalog) {
 
 function modelPicker(value, options, onChange) {
   return pickerButton({
-    label: "Model", value, options, onChange,
+    label: t("Model"), value, options, onChange,
     render: ({ label, group, detail = group }) => [
       label, detail ? el("small", { class: "picker-button-detail" }, detail) : null,
     ],
@@ -35,7 +36,7 @@ function modelPicker(value, options, onChange) {
 export function composeModelField(initial, catalog, onChange) {
   const options = [
     ...catalogChoices(catalog),
-    ...(catalog?.combos ?? []).map(({ name }) => ({ value: name, label: name, group: "Combos", detail: "Combo" })),
+    ...(catalog?.combos ?? []).map(({ name }) => ({ value: name, label: name, group: t("Combos"), detail: t("Combo") })),
   ];
   const node = modelPicker(initial ?? options[0]?.value ?? "", options, onChange);
   return { node, read: () => node.value };
@@ -53,7 +54,7 @@ export function flatModelField(value, config, catalog, isNew, onChange) {
   const initial = useDefault ? models[0]
     : models.find(({ model, connections }) => model === value.model && connections.includes(savedConnection));
   const savedCustom = initial ? "" : value.model ?? "";
-  const custom = textInput(savedCustom, { "aria-label": "Model" });
+  const custom = textInput(savedCustom, { "aria-label": t("Model") });
   const initialInput = custom.value;
   const options = [...models, OTHER_MODEL];
   const selected = () => models.find(({ value }) => value === pick.value);
@@ -67,9 +68,9 @@ export function flatModelField(value, config, catalog, isNew, onChange) {
   });
   const connectionOptions = choicesFor(initial);
   const connection = pickerButton({
-    label: "Connection", value: (useDefault ? initial?.preferred : null) ?? savedConnection,
+    label: t("Connection"), value: (useDefault ? initial?.preferred : null) ?? savedConnection,
     options: connectionOptions, onChange,
-    render: ({ label }) => selected() ? `via ${label}` : label,
+    render: ({ label }) => selected() ? t`via ${label}` : label,
   });
   connection.classList.toggle("btn-sm", Boolean(initial));
   const node = el("div", { class: "inline-row alias-model-row" }, pick, custom, connection);

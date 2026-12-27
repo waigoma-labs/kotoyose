@@ -4,6 +4,7 @@ import { emptyLine } from "./selection-menu.js";
 import { COMBOS_GROUP, providerLabel } from "./selection/selection-model.js";
 import { icon } from "../../components/icons.js";
 import { el } from "../../core/dom.js";
+import { t } from "../../core/i18n.js";
 
 /**
  * The list under `search`, redrawn as its text changes.
@@ -20,7 +21,7 @@ import { el } from "../../core/dom.js";
  * @returns {{ list: HTMLElement, reveal: () => void }} `reveal` brings the checked row into sight
  */
 export function modelList({ search, groups, row, isCurrent, memory, leading = () => [], trailing = () => [] }) {
-  const list = el("div", { class: "chat-menu-list chat-model-list", role: "radiogroup", "aria-label": "Models" });
+  const list = el("div", { class: "chat-menu-list chat-model-list", role: "radiogroup", "aria-label": t("Models") });
   const typed = () => search.value.trim().toLowerCase();
   const refocus = (name, value) => Array.from(list.querySelectorAll("button"))
     .find((node) => node.getAttribute(name) === value)?.focus();
@@ -43,7 +44,7 @@ export function modelList({ search, groups, row, isCurrent, memory, leading = ()
         // The rows are rebuilt: keep the keyboard on the toggle that was used.
         refocus("data-older", provider);
       },
-    }, el("span", { class: "chat-menu-older-label" }, "Older"), icon("chevron-right", { size: 12 }));
+    }, el("span", { class: "chat-menu-older-label" }, t("Older")), icon("chevron-right", { size: 12 }));
   }
 
   /**
@@ -100,7 +101,7 @@ export function modelList({ search, groups, row, isCurrent, memory, leading = ()
     });
     const nodes = [...leading(matches), ...models, ...trailing(matches, (group) => foldingGroup(group, query))]
       .filter(Boolean);
-    list.replaceChildren(...(nodes.length ? nodes : [emptyLine("No matches")]));
+    list.replaceChildren(...(nodes.length ? nodes : [emptyLine(t("No matches"))]));
   }
   search.addEventListener("input", render);
   render();

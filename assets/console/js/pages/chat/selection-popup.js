@@ -1,5 +1,6 @@
 // 選択チップのポップオーバー本体: 位置合わせ (狭い画面では下からのシート)・行の横パネル・閉じ方とキー操作。
 // 何を並べて、選んだときに何をするかは知らない。composer と サイドチャットが同じ振る舞いになるように共有する。
+import { t } from "../../core/i18n.js";
 import { menuItems, moveByArrow } from "./selection-menu.js";
 import { el } from "../../core/dom.js";
 import { openingFocus } from "../../core/touch.js";
@@ -160,7 +161,7 @@ export function selectionPopups({ onToggle = () => {}, bounds = () => null } = {
           class: "chat-selection-side", id: `chat-selection-side-${++sideIds}`, role: "group", "aria-label": label, tabindex: "-1",
         },
           drill && el("div", { class: "chat-selection-back" },
-            el("button", { type: "button", onclick: () => closeSide(true) }, "‹ Back"),
+            el("button", { type: "button", onclick: () => closeSide(true) }, t("‹ Back")),
             el("span", { "aria-hidden": "true" }, owner.option.children[0]?.textContent)),
           content);
         // Opening the folder browser grows the panel: keep it inside the window.

@@ -7,6 +7,7 @@ import { listFilter, rowMeta } from "../../components/list.js";
 import { emptyState, errorState } from "../../components/states.js";
 import { el } from "../../core/dom.js";
 import { count, timeLabel } from "../../core/format.js";
+import { counted, t } from "../../core/i18n.js";
 import { isSelectedSession, sessionHref } from "./routes.js";
 
 export const SESSION_LIMIT = 100;
@@ -31,8 +32,8 @@ function shortKey(key) {
 function delegationTitle(delegation) {
   if (!delegation) return undefined;
   return [
-    delegation.parent_conversation_key ? `Parent: ${delegation.parent_conversation_key}` : null,
-    delegation.parent_turn_id ? `Parent turn: ${delegation.parent_turn_id}` : null,
+    delegation.parent_conversation_key ? t`Parent: ${delegation.parent_conversation_key}` : null,
+    delegation.parent_turn_id ? t`Parent turn: ${delegation.parent_turn_id}` : null,
   ].filter(Boolean).join("\n") || undefined;
 }
 
@@ -49,7 +50,7 @@ function sessionRow(session, selected) {
   const parentTitle = delegationTitle(delegation);
   if (delegation?.parent_conversation_key) {
     metaParts.push(el("span", { class: "mono", title: parentTitle },
-      `from ${shortKey(delegation.parent_conversation_key)}`));
+      t`from ${shortKey(delegation.parent_conversation_key)}`));
   }
   return el("a", {
     class: "row route-row",
@@ -63,22 +64,22 @@ function sessionRow(session, selected) {
     rowMeta(metaParts)),
   el("span", { class: "row-sub" },
     session.is_active ? dot("positive") : null,
-    `${count(session.turn_count)} ${session.turn_count === 1 ? "turn" : "turns"}`));
+    counted(session.turn_count, "turn", "turns", count(session.turn_count))));
 }
 
 /** Search box and subagent toggle; both reload the first page. */
 function listControls({ fetchSessions, isAlive }) {
   return listFilter({
     query: searchQuery,
-    label: "Search conversations",
-    placeholder: "Search all conversations by title, key, model, machine, session…",
+    label: t("Search conversations"),
+    placeholder: t("Search all conversations by title, key, model, machine, session…"),
     debounceMs: SEARCH_DEBOUNCE_MS,
     onSearch: (query) => {
       searchQuery = query;
       if (isAlive()) fetchSessions({ append: false });
     },
     toggle: {
-      label: "Show delegated",
+      label: t("Show delegated"),
       checked: showSubagents,
       onChange: async (checked) => {
         showSubagents = checked;
@@ -106,19 +107,19 @@ export function sessionsCard({ sessions, total: initialTotal, error, target, isA
     footerWrap.replaceChildren();
     footerWrap.hidden = true;
     if (sessionsError) {
-      rowsWrap.replaceChildren(errorState(`Conversations are unavailable: ${sessionsError.message}`));
+      rowsWrap.replaceChildren(errorState(t`Conversations are unavailable: ${sessionsError.message}`));
       return;
     }
     if (sessions.length === 0) {
       rowsWrap.replaceChildren(emptyState(needle
-        ? `No conversations match "${needle}".`
-        : "No conversations recorded yet."));
+        ? t`No conversations match "${needle}".`
+        : t("No conversations recorded yet.")));
       return;
     }
     rowsWrap.replaceChildren(...sessions.map((s) => sessionRow(s, isSelectedSession(s, target))));
     if (sessions.length < total) {
       const loadMoreBtn = el("button", { type: "button", class: "btn btn-sm", disabled: loadingMore },
-        loadingMore ? "Loading…" : `Load more (${count(total - sessions.length)} remaining)`);
+        loadingMore ? t("Loading…") : t`Load more (${count(total - sessions.length)} remaining)`);
       loadMoreBtn.addEventListener("click", () => fetchSessions({ append: true }));
       footerWrap.append(loadMoreBtn);
       footerWrap.hidden = false;
@@ -151,10 +152,10 @@ export function sessionsCard({ sessions, total: initialTotal, error, target, isA
   }
 
   const node = card({
-    title: "Conversations",
+    title: t("Conversations"),
     flush: true,
     body: [listControls({ fetchSessions, isAlive }), rowsWrap, footerWrap],
-    ariaLabel: "Conversations",
+    ariaLabel: t("Conversations"),
   });
   renderList();
   node.updateTitle = (conversationKey, title, customTitle) => {

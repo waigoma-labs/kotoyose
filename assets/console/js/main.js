@@ -5,6 +5,7 @@
 import { api } from "./core/api.js";
 import { hasDesktopIpc } from "./core/desktop-bridge.js";
 import { el } from "./core/dom.js";
+import { t } from "./core/i18n.js";
 import { lastChatHash, rememberChat, startupChatHash } from "./core/last-chat.js";
 import { lazyPage, prefetchPages } from "./core/lazy-page.js";
 import { push } from "./core/push.js";
@@ -109,7 +110,7 @@ function frame({ page, rest, data: { config, configError, session } }) {
   if (configError) {
     destroyPeek();
     main.append(el("p", { class: "error", role: "alert" },
-      `Could not load the configuration: ${configError.message}`));
+      t`Could not load the configuration: ${configError.message}`));
     return null;
   }
   return { main, context: { config, counts, refreshHost } };

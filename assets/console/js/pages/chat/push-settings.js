@@ -2,15 +2,15 @@
 
 import { api as hostApi } from "../../core/api.js";
 import { el } from "../../core/dom.js";
+import { t } from "../../core/i18n.js";
 import { push, pushSupport } from "../../core/push.js";
 import { settingRow, settingSection } from "./settings-form.js";
 
 const REASONS = {
-  insecure: "Notifications need HTTPS. Open Kotoyose through an https:// address.",
-  "ios-install": "On iPhone and iPad, first add Kotoyose to the Home Screen (Share, then Add to Home Screen) "
-    + "and open it from that icon.",
-  unsupported: "This browser does not support push notifications.",
-  denied: "Notifications are blocked for this site. Allow them in the browser or system settings, then reload.",
+  insecure: t("Notifications need HTTPS. Open Kotoyose through an https:// address."),
+  "ios-install": t("On iPhone and iPad, first add Kotoyose to the Home Screen (Share, then Add to Home Screen) and open it from that icon."),
+  unsupported: t("This browser does not support push notifications."),
+  denied: t("Notifications are blocked for this site. Allow them in the browser or system settings, then reload."),
 };
 
 const day = (value) => {
@@ -29,15 +29,15 @@ export function pushSettingsSection({ client = push, api = hostApi, env = global
   let devices = [];
   let busy = true;
 
-  const status = el("p", { class: "hint chat-push-status", role: "status" }, "Checking…");
-  const toggle = el("button", { type: "button", class: "btn", onclick: () => run(switchOnOrOff) }, "Turn on");
+  const status = el("p", { class: "hint chat-push-status", role: "status" }, t("Checking…"));
+  const toggle = el("button", { type: "button", class: "btn", onclick: () => run(switchOnOrOff) }, t("Turn on"));
   const test = el("button", {
     type: "button", class: "btn btn-ghost",
     onclick: () => run(async () => {
       await api.webPushTest(current);
-      return "Test notification sent.";
+      return t("Test notification sent.");
     }),
-  }, "Send test notification");
+  }, t("Send test notification"));
   const list = el("ul", { class: "chat-push-devices" });
 
   // `enable` asks for permission before it waits for anything, so it still counts as this press.
@@ -47,30 +47,30 @@ export function pushSettingsSection({ client = push, api = hostApi, env = global
       return null;
     }
     const result = await client.enable();
-    return result.on ? null : "Permission to notify was not given.";
+    return result.on ? null : t("Permission to notify was not given.");
   }
 
   function draw(note) {
     const reason = pushSupport(env);
-    toggle.textContent = on ? "Turn off" : "Turn on";
+    toggle.textContent = on ? t("Turn off") : t("Turn on");
     toggle.disabled = busy || (!on && Boolean(reason));
     test.disabled = busy || !on;
-    status.textContent = note ?? REASONS[reason] ?? (on ? "On for this device." : "Off for this device.");
-    list.replaceChildren(...(devices.length ? devices.map(row) : [el("li", { class: "hint" }, "No devices.")]));
+    status.textContent = note ?? REASONS[reason] ?? (on ? t("On for this device.") : t("Off for this device."));
+    list.replaceChildren(...(devices.length ? devices.map(row) : [el("li", { class: "hint" }, t("No devices."))]));
   }
 
   function row(device) {
-    const here = device.id === current ? " · This device" : "";
+    const here = device.id === current ? t(" · This device") : "";
     return el("li", {},
-      el("span", {}, `${device.device}${here}`, el("span", { class: "hint" }, `Added ${day(device.created_at)}`)),
+      el("span", {}, `${device.device}${here}`, el("span", { class: "hint" }, t`Added ${day(device.created_at)}`)),
       el("button", {
-        type: "button", class: "btn btn-ghost", disabled: busy, "aria-label": `Remove ${device.device}`,
+        type: "button", class: "btn btn-ghost", disabled: busy, "aria-label": t`Remove ${device.device}`,
         onclick: () => run(async () => {
           if (device.id === current) await client.disable();
           else await api.webPushRemove(device.id);
           return null;
         }),
-      }, "Remove"));
+      }, t("Remove")));
   }
 
   async function refresh() {
@@ -87,12 +87,12 @@ export function pushSettingsSection({ client = push, api = hostApi, env = global
     try {
       note = await action();
     } catch (error) {
-      note = error?.message || "Something went wrong.";
+      note = error?.message || t("Something went wrong.");
     }
     try {
       await refresh();
     } catch (error) {
-      note ??= error?.message || "Could not load the devices.";
+      note ??= error?.message || t("Could not load the devices.");
     }
     busy = false;
     draw(note);
@@ -100,14 +100,13 @@ export function pushSettingsSection({ client = push, api = hostApi, env = global
 
   void run(async () => null);
 
-  return settingSection("Notifications on this device", [
+  return settingSection(t("Notifications on this device"), [
     settingRow({
-      label: "Push notifications",
-      help: "Approvals, questions and finished replies, even when Kotoyose is closed. A notification shows the "
-        + "conversation's title, never its messages.",
+      label: t("Push notifications"),
+      help: t("Approvals, questions and finished replies, even when Kotoyose is closed. A notification shows the conversation's title, never its messages."),
       control: el("div", { class: "chat-push-actions" }, toggle, test),
     }),
     status,
-    settingRow({ label: "Devices", control: list }),
+    settingRow({ label: t("Devices"), control: list }),
   ]);
 }

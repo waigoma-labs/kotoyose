@@ -1,12 +1,13 @@
 import { icon } from "../../components/icons.js";
 import { el } from "../../core/dom.js";
+import { t } from "../../core/i18n.js";
 
 export function mountHeaderMenu({ onRename, onDelete, extraItems = () => [], hasConversation = () => true }) {
   const trigger = el("button", {
-    class: "chat-header-menu-trigger", type: "button", "aria-label": "Conversation actions", title: "Conversation actions",
+    class: "chat-header-menu-trigger", type: "button", "aria-label": t("Conversation actions"), title: t("Conversation actions"),
     "aria-haspopup": "menu", "aria-expanded": "false",
   }, icon("more"));
-  const menu = el("div", { class: "chat-header-menu-items", role: "menu", "aria-label": "Conversation actions", hidden: true });
+  const menu = el("div", { class: "chat-header-menu-items", role: "menu", "aria-label": t("Conversation actions"), hidden: true });
   const node = el("div", { class: "chat-header-menu", "data-bare": "" }, trigger, menu);
   let moveHandler = null;
 
@@ -36,12 +37,12 @@ export function mountHeaderMenu({ onRename, onDelete, extraItems = () => [], has
   function build() {
     const extras = extraItems().map(({ label, action }) => item(label, action));
     if (!hasConversation()) return extras;
-    const move = item("Move to project", moveHandler);
+    const move = item(t("Move to project"), moveHandler);
     if (!moveHandler) {
       move.setAttribute("aria-disabled", "true");
-      move.setAttribute("title", "Project moves are unavailable");
+      move.setAttribute("title", t("Project moves are unavailable"));
     }
-    return [...extras, item("Rename", onRename), move, item("Delete", onDelete)];
+    return [...extras, item(t("Rename"), onRename), move, item(t("Delete"), onDelete)];
   }
 
   /** Rebuilds the items of an open menu (an extra item's text can change under it), keeping the focused position. */
@@ -54,7 +55,7 @@ export function mountHeaderMenu({ onRename, onDelete, extraItems = () => [], has
 
   /** A dim dot on the closed trigger with its meaning in the accessible name; null clears it. */
   function setCue(text) {
-    const label = text ? `Conversation actions (${text})` : "Conversation actions";
+    const label = text ? t`Conversation actions (${text})` : t("Conversation actions");
     trigger.setAttribute("aria-label", label);
     trigger.setAttribute("title", label);
     if (text) trigger.setAttribute("data-attention", "");

@@ -2,6 +2,7 @@
 
 import { api } from "../../core/api.js";
 import { el } from "../../core/dom.js";
+import { t } from "../../core/i18n.js";
 import { card } from "../../components/card.js";
 import { listRow } from "../../components/list.js";
 import { pageHeader } from "../../components/page.js";
@@ -12,7 +13,7 @@ import { hostPathImportSection } from "./host-path-import.js";
 import { failure, resultSummary, turns } from "./result-view.js";
 
 function hostImportCard() {
-  return card({ title: "This host", body: el("div", { class: "import-sections" }, hostCollectSection(), hostPathImportSection()) });
+  return card({ title: t("This host"), body: el("div", { class: "import-sections" }, hostCollectSection(), hostPathImportSection()) });
 }
 
 /** The child's row and, under it, the result of its last collection. A child reads a bounded number of files per call, so Collect repeats until it reports nothing left. */
@@ -29,9 +30,9 @@ function childRows(child) {
     }
     running = true;
     stopRequested = false;
-    collect.textContent = "Stop";
+    collect.textContent = t("Stop");
     result.replaceChildren();
-    live.textContent = "Collecting…";
+    live.textContent = t("Collecting…");
     live.hidden = false;
     let imported = 0;
     let batches = 0;
@@ -54,39 +55,39 @@ function childRows(child) {
       }
       const remaining = childLeft(last);
       result.replaceChildren(resultSummary({ ...last, imported, batches }, (body) =>
-        `Imported ${turns(body.imported)}${body.batches ? ` in ${body.batches} ${body.batches === 1 ? "batch" : "batches"}` : ""}.${remaining > 0 ? ` ${remaining.toLocaleString("en-US")} left; run Collect again to continue.` : ""}`));
+        t`Imported ${turns(body.imported)}${body.batches ? t` in ${body.batches} ${body.batches === 1 ? "batch" : "batches"}` : ""}.${remaining > 0 ? t` ${remaining.toLocaleString("en-US")} left; run Collect again to continue.` : ""}`));
     } catch (error) {
       if (!result.isConnected) return;
-      const summary = imported > 0 ? `Imported ${turns(imported)} before the error. ` : "";
+      const summary = imported > 0 ? t`Imported ${turns(imported)} before the error. ` : "";
       result.replaceChildren(failure(`${summary}${error.message}`));
     } finally {
       running = false;
-      collect.textContent = "Collect";
+      collect.textContent = t("Collect");
       collect.disabled = false;
       if (result.isConnected) { live.textContent = ""; live.hidden = true; }
     }
-  } }, "Collect");
-  return [listRow({ title: child.name, titleMono: true, sub: "Collects the sessions recorded on this child.", meta: collect }), live, result];
+  } }, t("Collect"));
+  return [listRow({ title: child.name, titleMono: true, sub: t("Collects the sessions recorded on this child."), meta: collect }), live, result];
 }
 
 async function childrenCard(slot, main) {
-  slot.replaceChildren(card({ title: "Connected children", flush: true, body: loadingState() }));
+  slot.replaceChildren(card({ title: t("Connected children"), flush: true, body: loadingState() }));
   try {
     const { children = [] } = await api.children();
     if (!main.isConnected) return;
     const connected = children.filter((child) => child.connected);
     slot.replaceChildren(card({
-      title: "Connected children",
+      title: t("Connected children"),
       count: connected.length,
       flush: true,
       body: connected.length === 0
-        ? emptyState("No child is connected right now.", el("a", { class: "btn btn-sm", href: "#/children" }, "Open Children"))
+        ? emptyState(t("No child is connected right now."), el("a", { class: "btn btn-sm", href: "#/children" }, t("Open Children")))
         : el("div", { class: "rows" }, connected.flatMap(childRows)),
     }));
   } catch (error) {
     if (!main.isConnected) return;
-    const retry = el("button", { class: "btn btn-sm", type: "button", onclick: () => childrenCard(slot, main) }, "Retry");
-    slot.replaceChildren(card({ title: "Connected children", flush: true, body: errorState(error.message, retry) }));
+    const retry = el("button", { class: "btn btn-sm", type: "button", onclick: () => childrenCard(slot, main) }, t("Retry"));
+    slot.replaceChildren(card({ title: t("Connected children"), flush: true, body: errorState(error.message, retry) }));
   }
 }
 
@@ -94,8 +95,8 @@ export async function renderImports(main) {
   const childrenSlot = el("div", { class: "page-stack imports-children" });
   main.append(
     pageHeader({
-      title: "Imports",
-      subtitle: "Bring past Claude Code, Codex, Cursor and Grok sessions into the session history shown in Executions.",
+      title: t("Imports"),
+      subtitle: t("Bring past Claude Code, Codex, Cursor and Grok sessions into the session history shown in Executions."),
     }),
     hostImportCard(),
     childrenSlot,

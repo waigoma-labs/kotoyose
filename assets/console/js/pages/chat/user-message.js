@@ -3,13 +3,14 @@
 // `parts` comes from message-attachments.js `userMessageParts` (pure).
 
 import { el } from "../../core/dom.js";
+import { t } from "../../core/i18n.js";
 import { openImageLightbox } from "../../components/image-lightbox.js";
 
 function thumbnail(image) {
   return el("button", {
     type: "button",
     class: "chat-msg-thumb",
-    "aria-label": `View ${image.name}`,
+    "aria-label": t`View ${image.name}`,
     onclick: () => openImageLightbox(image.dataUrl, image.name),
   }, el("img", { class: "chat-msg-thumb-img", src: image.dataUrl, alt: image.name, loading: "lazy" }));
 }

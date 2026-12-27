@@ -5,6 +5,7 @@
 
 import { encodeSegment } from "../core/api.js";
 import { append, el } from "../core/dom.js";
+import { t } from "../core/i18n.js";
 import { forgetScrollPositions, keepScrollPosition } from "../core/scroll-memory.js";
 import { distinctTags, groupByTag, searchNames, sortNames, tagColor, UNTAGGED } from "../core/tag-view.js";
 import { NEW, textInput, validateName } from "./form.js";
@@ -27,7 +28,7 @@ export function resetTagViews() {
 const LOADING_DELAY_MS = 300;
 
 /** The notice a save passes to `refresh`; entityForm shows it next to the save button. */
-export const SAVED = "Saved.";
+export const SAVED = t("Saved.");
 
 /** A list section's heading with the number of rows under it. */
 function groupHeading(label, count) {
@@ -79,7 +80,7 @@ export function entityHash(route, name) {
  */
 export async function entityPage(main, context, options) {
   const {
-    route, title, subtitle, newLabel, singular, items = {}, listLabel = `${title} list`, emptyText,
+    route, title, subtitle, newLabel, singular, items = {}, listLabel = t`${title} list`, emptyText,
     ordered = false, row = () => ({}), notices = [], tagKind = null, tagsByName = null, extra = null, headerActions = [],
     autoSelect = true, listActions = [], groupBy = null, defaults = {}, showLoading = false, editor, newClass = "btn btn-primary",
     searchText = (name) => name, collection = (config) => config?.[route],
@@ -111,7 +112,7 @@ export async function entityPage(main, context, options) {
   const rows = (entries, section) => el("div", { class: "rows" }, entries.map((name) => rowFor(name, section)));
   const listBody = (visible) => {
     if (!names.length) return emptyState(emptyText, newLink("btn btn-sm"));
-    if (!visible.length) return emptyState("No matches.");
+    if (!visible.length) return emptyState(t("No matches."));
     if (groupBy) {
       const groups = new Map();
       for (const name of visible) {
@@ -124,7 +125,7 @@ export async function entityPage(main, context, options) {
     }
     if (!tagged) return rows(visible);
     return groupByTag(visible, tagsByName).map(({ tag, names: entries }) => {
-      const heading = el("h3", { class: "tag-heading" }, `# ${tag === UNTAGGED ? "untagged" : tag}`);
+      const heading = el("h3", { class: "tag-heading" }, `# ${tag === UNTAGGED ? t("untagged") : tag}`);
       heading.style.color = tagColor(tag).fg;
       return el("section", { class: "tag-group", "aria-label": tag }, heading, rows(entries, tag));
     });
@@ -133,8 +134,8 @@ export async function entityPage(main, context, options) {
   const matchingNames = (query) => searchNames(names, query, (name) => searchText(name, items[name]));
   const listSlot = el("div", { class: "entity-list" }, listBody(matchingNames(query)));
   const search = el("input", {
-    class: "input entity-search", type: "search", value: query, "aria-label": `Search ${title}`,
-    placeholder: `Search ${title.toLowerCase()}…`,
+    class: "input entity-search", type: "search", value: query, "aria-label": t`Search ${title}`,
+    placeholder: t`Search ${title.toLowerCase()}…`,
     oninput: () => {
       const next = search.value;
       searchQueries.set(route, next);
@@ -159,7 +160,7 @@ export async function entityPage(main, context, options) {
     content.className = entry ? "entity-split has-selection" : "entity-split";
     lead.replaceChildren(...[
       entry ? el("a", { class: "detail-back", href: back }, `← ${title}`) : null,
-      !entry && !names.length ? emptyState("Nothing here yet", newLink("btn btn-sm")) : null,
+      !entry && !names.length ? emptyState(t("Nothing here yet"), newLink("btn btn-sm")) : null,
     ].filter(Boolean));
   };
   let showing = 0;
@@ -193,7 +194,7 @@ export async function entityPage(main, context, options) {
       openPeek({ ...head, mount: detailPane, onClose, ...panel });
     };
     if (!value) {
-      open({ body: errorState(`No ${singular} named "${entry}".`) });
+      open({ body: errorState(t`No ${singular} named "${entry}".`) });
       return;
     }
     const present = (panel) => open({ hideHead: true, body: panel.body, isDirty: panel.isDirty || null });
@@ -210,7 +211,7 @@ export async function entityPage(main, context, options) {
       clearTimeout(timer);
       const retry = el("button", { class: "btn btn-sm", type: "button", onclick: () => {
         showEntry(entry, { waitBeforeLoading: false });
-      } }, "Retry");
+      } }, t("Retry"));
       open({ body: errorState(error.message, retry) });
       return;
     }
@@ -260,8 +261,8 @@ export async function entityPage(main, context, options) {
  *   status: HTMLElement, nameInput: HTMLInputElement, sync: () => void }}
  */
 export function entityForm({
-  name, title, nameLabel = "Name", validate = validateName, renamable = false, namePlaceholder = nameLabel, sections, lead = [], notice: flash = null,
-  isChanged = null, save, remove = null, removeLabel = "Delete", back, refresh = async () => {}, className = "",
+  name, title, nameLabel = t("Name"), validate = validateName, renamable = false, namePlaceholder = nameLabel, sections, lead = [], notice: flash = null,
+  isChanged = null, save, remove = null, removeLabel = t("Delete"), back, refresh = async () => {}, className = "",
   header = null, menuItems = [],
 }) {
   const isNew = name === null;
@@ -277,8 +278,8 @@ export function entityForm({
   tags?.node.addEventListener("tagchange", tracker.notify);
   const status = errorLine();
   const done = el("p", { class: "hint form-status", role: "status" }, flash === SAVED ? flash : null);
-  const button = el("button", { class: "btn btn-primary", type: "submit" }, isNew ? "Create" : "Save");
-  const unsaved = el("span", { class: "unsaved", role: "status" }, "Unsaved");
+  const button = el("button", { class: "btn btn-primary", type: "submit" }, isNew ? t("Create") : t("Save"));
+  const unsaved = el("span", { class: "unsaved", role: "status" }, t("Unsaved"));
   let busy = false;
   const sync = () => {
     const dirty = tracker.isDirty();
@@ -291,7 +292,7 @@ export function entityForm({
   const nameSlot = el("div", {}, isNew ? nameInput : el("h2", { class: title == null ? "editor-name mono" : "editor-name" }, title ?? name));
   const actions = [...menuItems];
   if (renamable && !isNew) actions.unshift({
-    label: "Rename",
+    label: t("Rename"),
     onSelect: () => {
       nameSlot.replaceChildren(nameInput);
       nameInput.focus();

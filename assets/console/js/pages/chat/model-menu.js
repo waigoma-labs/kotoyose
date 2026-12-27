@@ -4,17 +4,18 @@ import { menuGroup, menuRow, searchField } from "./selection-menu.js";
 import { modelList } from "./model-list.js";
 import { effortLabel } from "../../components/model-label.js";
 import { el } from "../../core/dom.js";
+import { t } from "../../core/i18n.js";
 
-const AUTH_LABELS = { subscription: "Subscription", api_key: "API key" };
+const AUTH_LABELS = { subscription: t("Subscription"), api_key: t("API key") };
 
 /** The groups of a row's side panel. A setting with nothing to choose is left out. */
 function settingGroups({ efforts, effort, onEffort, connections, connection, onConnection }) {
-  const efforting = efforts.map((value) => ({ value, label: value ? effortLabel(value) : "Default" }));
+  const efforting = efforts.map((value) => ({ value, label: value ? effortLabel(value) : t("Default") }));
   // Only a real choice is offered: two or more connections.
   const connecting = connections.length > 1 ? connections.map(({ name, auth, disabled }) => ({
     value: name, label: AUTH_LABELS[auth] ? `${AUTH_LABELS[auth]} · ${name}` : name, reason: disabled,
   })) : [];
-  return [["Effort", efforting, effort, onEffort], ["Connection", connecting, connection, onConnection]]
+  return [[t("Effort"), efforting, effort, onEffort], [t("Connection"), connecting, connection, onConnection]]
     .filter(([, choices]) => choices.length);
 }
 
@@ -30,10 +31,10 @@ function settingGroups({ efforts, effort, onEffort, connections, connection, onC
  * @returns what a popup's `build` returns
  */
 export function modelMenu(ui, { groups, memory, isCurrent, describe, settings, onSelect, trailing, above, below }) {
-  const search = searchField("Search models");
+  const search = searchField(t("Search models"));
 
   const settingsPanel = (name, label) => () => ({
-    label: `${label} settings`,
+    label: t`${label} settings`,
     content: el("div", { class: "chat-menu-list" }, settingGroups(settings(name)).map(([title, choices, current, choose]) =>
       menuGroup(title, choices.map(({ value, label: choice, reason }) => menuRow({
         label: choice, detail: reason, title: reason ?? choice, disabled: Boolean(reason), checked: value === current,
@@ -46,13 +47,13 @@ export function modelMenu(ui, { groups, memory, isCurrent, describe, settings, o
     const menu = menuRow({
       label, ...describe(model), disabled, checked: isCurrent(model), onSelect: () => onSelect(name),
     });
-    if (!disabled && settingGroups(settings(name)).length) ui.attachSide(menu, settingsPanel(name, label), `${label} settings`);
+    if (!disabled && settingGroups(settings(name)).length) ui.attachSide(menu, settingsPanel(name, label), t`${label} settings`);
     return menu.node;
   }
 
   const { list, reveal } = modelList({ search: search.input, groups, row, isCurrent, memory, trailing });
   return { initialFocus: search.input, reveal, content: [
     search.node, above, list, below,
-    el("a", { class: "chat-menu-footer", href: "#/models", "data-menu-item": "", onclick: () => ui.close() }, "Manage models"),
+    el("a", { class: "chat-menu-footer", href: "#/models", "data-menu-item": "", onclick: () => ui.close() }, t("Manage models")),
   ] };
 }

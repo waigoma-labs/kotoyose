@@ -4,6 +4,7 @@ import { dot, statusChip } from "../../components/badge.js";
 import { el } from "../../core/dom.js";
 import { errorLine } from "../../components/states.js";
 import { trainingRiskLabel, timeLabel } from "../../core/format.js";
+import { t } from "../../core/i18n.js";
 import { openPeek } from "../../components/peek.js";
 import { cliVersionLabel } from "../../components/provider-badges.js";
 import { connectionAuthBadge, connectionProviderId } from "../../components/provider-connections.js";
@@ -15,17 +16,17 @@ import { keysSection } from "./key-table.js";
 import { childListText } from "../models/model-support.js";
 
 function probeConnectionControl(id, refresh, statusEl) {
-  const button = el("button", { class: "btn btn-sm", type: "button" }, "Check now");
+  const button = el("button", { class: "btn btn-sm", type: "button" }, t("Check now"));
   button.addEventListener("click", async () => {
     button.disabled = true;
-    button.textContent = "Checking…";
+    button.textContent = t("Checking…");
     statusEl.textContent = "";
     try {
       await api.probeConnection(id);
       await refresh();
     } catch (failure) {
       button.disabled = false;
-      button.textContent = "Check now";
+      button.textContent = t("Check now");
       statusEl.textContent = failure.message;
     }
   });
@@ -39,36 +40,36 @@ function statusDetails(conn, setSecretNames) {
   const isChild = String(conn.on || "").startsWith("child:");
   const quotaVia = conn.quota_from || state.quota_via || null;
   const effectivePolicy = conn.effective_data_policy || conn.data_policy || "unknown";
-  const dataPolicy = trainingRiskLabel(effectivePolicy) || "Not used for training";
+  const dataPolicy = trainingRiskLabel(effectivePolicy) || t("Not used for training");
   return [
     el("dl", { class: "kv" },
-      el("dt", {}, "Auth"),
+      el("dt", {}, t("Auth")),
       el("dd", { class: "mono" },
         el("span", { class: "row-status" }, dot(badge.tone), badge.label),
         badge.detail && (state.child_state === "disconnected" || state.checking)
           ? el("span", { class: "small muted" }, ` · ${badge.detail}`) : null),
-      conn.config_dir ? [el("dt", {}, "Config directory"), el("dd", {}, conn.config_dir)] : null,
+      conn.config_dir ? [el("dt", {}, t("Config directory")), el("dd", {}, conn.config_dir)] : null,
       isChild ? workspacePolicyFields(state.workspace_policy) : null,
-      el("dt", {}, "Data policy"),
+      el("dt", {}, t("Data policy")),
       el("dd", {}, dataPolicy),
-      el("dt", {}, "Expires at"),
+      el("dt", {}, t("Expires at")),
       el("dd", { class: "mono" }, state.expires_at ? timeLabel(state.expires_at) : "—"),
-      el("dt", {}, "Plan"),
+      el("dt", {}, t("Plan")),
       el("dd", { class: "mono" }, state.plan || "—"),
-      el("dt", {}, "CLI version"),
+      el("dt", {}, t("CLI version")),
       el("dd", {}, cliVersionLabel(state.cli_version) || "—"),
-      el("dt", {}, "Quota source"),
-      el("dd", { class: "mono" }, quotaVia ? `${state.quota_source || "—"} (via ${quotaVia})` : (state.quota_source || "—")),
+      el("dt", {}, t("Quota source")),
+      el("dd", { class: "mono" }, quotaVia ? t`${state.quota_source || "—"} (via ${quotaVia})` : (state.quota_source || "—")),
       // A Child's model list is asked of the Child itself; say why it was not.
-      conn.model_list ? [el("dt", {}, "Model list"), el("dd", { class: "small" }, childListText(conn.model_list))] : null,
-      el("dt", {}, "Last checked"),
-      el("dd", { class: "mono" }, state.checked_at ? timeLabel(state.checked_at) : state.checking ? "Checking…" : "Never"),
+      conn.model_list ? [el("dt", {}, t("Model list")), el("dd", { class: "small" }, childListText(conn.model_list))] : null,
+      el("dt", {}, t("Last checked")),
+      el("dd", { class: "mono" }, state.checked_at ? timeLabel(state.checked_at) : state.checking ? t("Checking…") : t("Never")),
       state.last_error
-        ? [el("dt", {}, "Last error"), el("dd", { class: "error small" }, state.last_error)]
+        ? [el("dt", {}, t("Last error")), el("dd", { class: "error small" }, state.last_error)]
         : null),
     renderQuotaRows(state.quota, { via: quotaVia })
       || (state.child_state === "online" && state.child_quota_shared === false
-        ? el("p", { class: "small muted" }, "Quota not shared") : null),
+        ? el("p", { class: "small muted" }, t("Quota not shared")) : null),
   ].filter(Boolean);
 }
 
@@ -79,8 +80,8 @@ export function openConnectionPane(detailPane, connections, selectedConnId, { pr
     openPeek({
       titleMono: true,
       title: selectedConnId,
-      subtitle: "Not found",
-      body: errorLine(`Connection "${selectedConnId}" was not found.`),
+      subtitle: t("Not found"),
+      body: errorLine(t`Connection "${selectedConnId}" was not found.`),
       mount: detailPane,
     });
     return;
@@ -101,7 +102,7 @@ export function openConnectionPane(detailPane, connections, selectedConnId, { pr
     statusBody = el("div", { class: "peek-status" }, statusDetails(initial, setSecretNames));
     sections.push(el("div", { class: "sub-section" },
       el("div", { class: "sub-head" },
-        el("h3", { class: "sub-title" }, "Status"),
+        el("h3", { class: "sub-title" }, t("Status")),
         headControls),
       checkStatus,
       statusBody));
@@ -119,14 +120,14 @@ export function openConnectionPane(detailPane, connections, selectedConnId, { pr
     const routes = conn.routes || [];
     sections.push(el("div", { class: "sub-section" },
       el("div", { class: "sub-head" },
-        el("h3", { class: "sub-title" }, "Used by"),
+        el("h3", { class: "sub-title" }, t("Used by")),
         el("span", { class: "mono small muted" }, String(routes.length))),
       routes.length
         ? el("div", { class: "chips" }, routes.map((route) => el("a", { class: "chip", href: `#/aliases/${encodeSegment(route)}` }, route)))
-        : el("span", { class: "hint" }, "No alias references this connection.")));
+        : el("span", { class: "hint" }, t("No alias references this connection."))));
   }
   openPeek({
-    title: isNew ? "New connection" : conn.id,
+    title: isNew ? t("New connection") : conn.id,
     body: el("div", { class: "form" }, sections),
     mount: detailPane,
     hideHead: true,

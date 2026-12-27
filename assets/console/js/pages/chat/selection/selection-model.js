@@ -1,3 +1,4 @@
+import { t } from "../../../core/i18n.js";
 import { groupByTag } from "../../../core/tag-view.js";
 import { effortStepsFor, findModel, notOfferedNote } from "../../../core/model-catalog.js";
 import { effortLabel, modelLabel } from "../../../components/model-label.js";
@@ -175,7 +176,7 @@ export function choosePlace(sel, catalog, place) {
 }
 
 /** The group of the combos in `modelGroups`; every other group is a provider. */
-export const COMBOS_GROUP = "Combos";
+export const COMBOS_GROUP = t("Combos");
 
 export function modelGroups(catalog, place) {
   const groups = new Map();
@@ -197,20 +198,20 @@ export function savedGroups(catalog, tagsResponse) {
   const aliases = catalog.aliases ?? [];
   const tags = Object.fromEntries(aliases.map(({ name, tags }) => [name, tags ?? tagsResponse?.tags?.alias?.[name]]));
   return groupByTag(aliases.map(({ name }) => name), tags).map(({ tag, names }) => ({
-    tag: tag === "Untagged" ? "No tag" : tag, items: names.map((name) => ({ name })),
+    tag: tag === t("Untagged") ? t("No tag") : tag, items: names.map((name) => ({ name })),
   }));
 }
 
 export function validateSelection(sel, catalog) {
   if (sel?.mode === SELECTION_MODE.ALIAS) {
-    if (!byName(catalog?.aliases, sel.alias)) return ["Choose a model"];
-    return sel.approval === AUTO_PRESET && !autoSupported(sel, catalog) ? [`Auto approval: ${AUTO_UNSUPPORTED.toLowerCase()}`] : [];
+    if (!byName(catalog?.aliases, sel.alias)) return [t("Choose a model")];
+    return sel.approval === AUTO_PRESET && !autoSupported(sel, catalog) ? [t`Auto approval: ${AUTO_UNSUPPORTED.toLowerCase()}`] : [];
   }
-  if (!known(catalog, sel?.model)) return ["Choose a model"];
-  if (!sel.place) return ["Choose a place"];
-  if (sel.approval === AUTO_PRESET && !autoSupported(sel, catalog)) return [`Auto approval: ${AUTO_UNSUPPORTED.toLowerCase()}`];
+  if (!known(catalog, sel?.model)) return [t("Choose a model")];
+  if (!sel.place) return [t("Choose a place")];
+  if (sel.approval === AUTO_PRESET && !autoSupported(sel, catalog)) return [t`Auto approval: ${AUTO_UNSUPPORTED.toLowerCase()}`];
   const model = findModel(catalog, sel.model);
-  if (model && !usable(model, sel.place)) return [model.places?.[sel.place]?.error ?? "Choose a model"];
+  if (model && !usable(model, sel.place)) return [model.places?.[sel.place]?.error ?? t("Choose a model")];
   return [];
 }
 
@@ -298,14 +299,20 @@ export function runTargetForModel(model, catalog) {
 }
 
 export const APPROVAL_NAMES = {
-  "read-only": "Read only", "ask-all": "Ask all", "edit-auto": "Auto edit",
-  "edit-auto-ask": "Auto edit, ask", auto: "Auto", full: "Full",
+  "read-only": t("Read only"), "ask-all": t("Ask all"), "edit-auto": t("Auto edit"),
+  "edit-auto-ask": t("Auto edit, ask"), auto: t("Auto"), full: t("Full"),
+};
+
+/** What each one allows, in a line (the words of the Host's catalog). */
+export const APPROVAL_TITLES = {
+  "read-only": t("Read only"), "ask-all": t("Ask for everything but reads"), "edit-auto": t("Auto edit, no commands"),
+  "edit-auto-ask": t("Auto edit, ask for the rest"), auto: t("Auto (provider reviews risky actions)"), full: t("Allow everything"),
 };
 
 // Short chip labels for narrow screens, chosen by the approval value, not by the width.
 // Each value gets its own label (5 characters at most), taken from the words of its full label.
 export const APPROVAL_SHORT = Object.freeze({
-  "read-only": "Read", "ask-all": "Ask", ask: "Ask", "edit-auto": "Edit", "edit-auto-ask": "Auto", auto: "AI", full: "Full",
+  "read-only": t("Read"), "ask-all": t("Ask"), ask: t("Ask"), "edit-auto": t("Edit"), "edit-auto-ask": t("Auto"), auto: "AI", full: t("Full"),
 });
 
 /** The short approval label: the mapped name, else the first word of the label. */
@@ -315,7 +322,7 @@ export function approvalShortLabel(approval, label) {
 
 export function chipLabels(sel, catalog) {
   const model = findModel(catalog, sel?.model);
-  const label = model ? modelLabel(model) : sel?.model ?? "Choose model";
+  const label = model ? modelLabel(model) : sel?.model ?? t("Choose model");
   const approval = sel?.approval ?? catalog?.default_preset;
   // The server opens the place's own folder when no cwd is sent, so "No folder" shows it for a model that may use it.
   const placeFolder = byName(catalog?.places, sel?.place)?.cwd;
@@ -332,15 +339,15 @@ export function chipLabels(sel, catalog) {
     modelWarning: notOfferedNote(model),
     // A model run with an API key is billed per token: the chip says so.
     billing: effectiveConnection(sel, catalog)?.auth === "api_key" ? "API" : null,
-    toolset: sel?.toolset ?? "No toolset",
-    place: sel?.place ?? "Choose place",
-    folder: folderPath ?? "No folder",
+    toolset: sel?.toolset ?? t("No toolset"),
+    place: sel?.place ?? t("Choose place"),
+    folder: folderPath ?? t("No folder"),
     // The folder as the chip names it; null when there is none.
-    folderName: folderName ?? (sel?.noFolder ? "No folder" : null),
+    folderName: folderName ?? (sel?.noFolder ? t("No folder") : null),
     worktree: sel?.place ? worktree?.name ?? null : null,
-    approval: APPROVAL_NAMES[approval] ?? approval ?? "Default approval",
+    approval: APPROVAL_NAMES[approval] ?? approval ?? t("Default approval"),
     // The whole folder chip: "No folder" stands alone (no place name appended), otherwise "folder · place".
-    folderChip: !sel?.place ? "Choose folder" : !folderPath && (sel?.noFolder || use.kind === "withheld") ? "No folder"
+    folderChip: !sel?.place ? t("Choose folder") : !folderPath && (sel?.noFolder || use.kind === "withheld") ? t("No folder")
       : [folderName, sel.place].filter(Boolean).join(" · "),
   };
 }
@@ -361,8 +368,8 @@ export function allowedPresets(catalog) {
 }
 
 export const AUTO_PRESET = "auto";
-export const AUTO_HINT = "The provider reviews risky actions";
-export const AUTO_UNSUPPORTED = "Not supported by this connection";
+export const AUTO_HINT = t("The provider reviews risky actions");
+export const AUTO_UNSUPPORTED = t("Not supported by this connection");
 
 /**
  * Whether the run target of `sel` has the provider's own auto mode (`auto_mode: "native"` on the alias or on the

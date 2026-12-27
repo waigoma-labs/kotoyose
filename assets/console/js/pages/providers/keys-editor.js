@@ -1,9 +1,10 @@
 // 複数キーの編集欄: 行の追加・削除・並べ替え。各行は名前と Secret (または環境変数名)。
 import { el } from "../../core/dom.js";
+import { t } from "../../core/i18n.js";
 import { selectInput, textInput } from "../../components/form.js";
 import { secretOptions, staleReferenceLabel } from "./keys-model.js";
 
-const ENV_CHOICE = { value: "", label: "Environment variable…" };
+const ENV_CHOICE = { value: "", label: t("Environment variable…") };
 
 export function keysEditor({ rows = [], secrets = [] }) {
   const state = [];
@@ -12,9 +13,9 @@ export function keysEditor({ rows = [], secrets = [] }) {
   const choices = (reference) => [...secretOptions(secrets, [reference]), ENV_CHOICE];
 
   function make(row) {
-    const name = textInput(row.name, { "aria-label": "Key name", placeholder: "Key name" });
-    const secret = selectInput(row.secret || "", choices(row.secret), { "aria-label": "Key secret" }, { staleLabel: staleReferenceLabel });
-    const env = textInput(row.env, { "aria-label": "Key environment variable", placeholder: "API_KEY_ENV_NAME" });
+    const name = textInput(row.name, { "aria-label": t("Key name"), placeholder: t("Key name") });
+    const secret = selectInput(row.secret || "", choices(row.secret), { "aria-label": t("Key secret") }, { staleLabel: staleReferenceLabel });
+    const env = textInput(row.env, { "aria-label": t("Key environment variable"), placeholder: "API_KEY_ENV_NAME" });
     const syncEnv = () => { env.hidden = Boolean(secret.value); };
     secret.addEventListener("change", syncEnv);
     syncEnv();
@@ -28,16 +29,16 @@ export function keysEditor({ rows = [], secrets = [] }) {
         draw();
         changed();
       };
-      for (const [control, name] of [[row.name, "name"], [row.secret, "secret"], [row.env, "environment variable"]]) {
-        control.setAttribute("aria-label", `Key ${index + 1} ${name}`);
+      for (const [control, name] of [[row.name, "name"], [row.secret, "secret"], [row.env, t("environment variable")]]) {
+        control.setAttribute("aria-label", t`Key ${index + 1} ${name}`);
       }
       const button = (label, props) => el("button", { type: "button", class: "btn btn-sm", ...props }, label);
       return el("div", { class: "key-row" },
         row.name, row.secret, row.env,
         el("div", { class: "ordered-moves" },
-          button("↑", { disabled: index === 0, "aria-label": `Move key ${index + 1} up`, onclick: () => move(-1) }),
-          button("↓", { disabled: index === state.length - 1, "aria-label": `Move key ${index + 1} down`, onclick: () => move(1) }),
-          button("Remove", { "aria-label": `Remove key ${index + 1}`, onclick: () => { state.splice(index, 1); draw(); changed(); } })));
+          button("↑", { disabled: index === 0, "aria-label": t`Move key ${index + 1} up`, onclick: () => move(-1) }),
+          button("↓", { disabled: index === state.length - 1, "aria-label": t`Move key ${index + 1} down`, onclick: () => move(1) }),
+          button(t("Remove"), { "aria-label": t`Remove key ${index + 1}`, onclick: () => { state.splice(index, 1); draw(); changed(); } })));
     }));
   }
   const setRows = (next) => {
@@ -50,10 +51,10 @@ export function keysEditor({ rows = [], secrets = [] }) {
     draw();
     changed();
     state.at(-1).name.focus();
-  } }, "Add key");
+  } }, t("Add key"));
   return {
-    node: el("div", { class: "stack", role: "group", "aria-label": "Keys" }, list, add,
-      el("p", { class: "hint" }, "Tried top to bottom. A key that is rate limited or rejected is skipped for a while.")),
+    node: el("div", { class: "stack", role: "group", "aria-label": t("Keys") }, list, add,
+      el("p", { class: "hint" }, t("Tried top to bottom. A key that is rate limited or rejected is skipped for a while."))),
     read: () => state.map((row) => ({ name: row.name.value, secret: row.secret.value, env: row.env.value })),
     setRows,
   };

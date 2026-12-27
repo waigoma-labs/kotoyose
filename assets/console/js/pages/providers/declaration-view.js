@@ -1,5 +1,7 @@
 // Display fields for a host data declaration. The caller renders these as text.
 
+import { t } from "../../core/i18n.js";
+
 export function declarationSummary(row) {
   const source = row || {};
   return {
@@ -17,6 +19,6 @@ export function installationLabel(row, version, lowercase = false) {
   const pinned = version && version !== "official" ? `v${version}` : "";
   if (!row.official_installers?.length && !row.platforms?.some((platform) => platform.has_official)
     && version !== "official") return pinned;
-  const official = lowercase ? "official" : "Official";
-  return pinned ? `${official} · ${lowercase ? "pinned" : "Pinned"} ${pinned}` : official;
+  const official = lowercase ? "official" : t("Official");
+  return pinned ? `${official} · ${lowercase ? t("pinned") : t("Pinned")} ${pinned}` : official;
 }

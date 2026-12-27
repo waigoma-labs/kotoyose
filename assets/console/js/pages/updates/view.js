@@ -1,6 +1,7 @@
 // Settings > Updates: the newest version and what to press for it, and a restart without an update.
 
 import { el } from "../../core/dom.js";
+import { counted, t } from "../../core/i18n.js";
 import { settingList, settingRow, stateText } from "../../components/setting-row.js";
 import { errorLine } from "../../components/states.js";
 
@@ -8,18 +9,17 @@ const releases = "https://github.com/waigoma-labs/kotoyose/releases";
 const checkable = new Set(["idle", "available", "up_to_date"]);
 // While an update is under way, or waits for its own restart, its row owns restarting.
 const updateOwnsRestart = new Set(["checking", "downloading", "ready", "waiting", "installing", "restarting", "installed"]);
-const COMES_BACK = "Restarting… this page comes back by itself.";
+const COMES_BACK = t("Restarting… this page comes back by itself.");
 
 const version = (value) => (value ? value.replace(/^v/, "") : "—");
 
 function checkedText(timestamp) {
-  if (!timestamp) return "Not checked yet";
+  if (!timestamp) return t("Not checked yet");
   const minutes = Math.max(0, Math.floor((Date.now() - Date.parse(timestamp)) / 60000));
   const hours = Math.floor(minutes / 60);
-  const plural = (value, unit) => `${value} ${unit}${value === 1 ? "" : "s"} ago`;
-  const age = minutes < 1 ? "just now" : minutes < 60 ? plural(minutes, "minute")
-    : hours < 48 ? plural(hours, "hour") : plural(Math.floor(hours / 24), "day");
-  return ["Checked ", el("time", { datetime: timestamp }, age)];
+  const age = minutes < 1 ? t("just now") : minutes < 60 ? counted(minutes, "minute ago", "minutes ago")
+    : hours < 48 ? counted(hours, "hour ago", "hours ago") : counted(Math.floor(hours / 24), "day ago", "days ago");
+  return [t("Checked "), el("time", { datetime: timestamp }, age)];
 }
 
 function releaseLink(url, label) {
@@ -27,19 +27,19 @@ function releaseLink(url, label) {
 }
 
 /** What a restart waits for or stops: turns and background commands are counted together. */
-const workCount = (count) => `${count} ${count === 1 ? "chat or command" : "chats or commands"}`;
-const running = (count) => `${workCount(count)} ${count === 1 ? "is" : "are"} running.`;
+const workCount = (count) => counted(count, "chat or command", "chats or commands");
+const running = (count) => t`${workCount(count)} ${count === 1 ? "is" : "are"} running.`;
 
-const STOPPING = "Stopped chats can continue; commands cannot.";
+const STOPPING = t("Stopped chats can continue; commands cannot.");
 
 const actions = (...buttons) => el("div", { class: "updates-inline" }, buttons);
 const said = (text) => el("p", { role: "status" }, text);
 
 /** Waiting for the running work before a restart, with the way to stop waiting. */
 function waiting(view, button, interrupt) {
-  return view.interrupting ? said("Stopping chats…") : [
-    said(`Waiting for ${workCount(view.running_turns)} to finish…`),
-    actions(button("Stop chats and restart now", interrupt), button("Cancel", "cancel")),
+  return view.interrupting ? said(t("Stopping chats…")) : [
+    said(t`Waiting for ${workCount(view.running_turns)} to finish…`),
+    actions(button(t("Stop chats and restart now"), interrupt), button(t("Cancel"), "cancel")),
   ];
 }
 
@@ -47,33 +47,33 @@ function waiting(view, button, interrupt) {
 function versionRow(view, button, requestError, inFlight) {
   const { phase, restart_only: restartOnly, latest, progress, running_turns: turns, error, check_error: checkError } = view;
   const next = version(latest?.version);
-  const news = latest ? releaseLink(latest.url, "What's new") : null;
+  const news = latest ? releaseLink(latest.url, t("What's new")) : null;
   const states = {
-    available: () => ({ title: `Version ${next} is available`, body: actions(button(`Update to ${next}`, "download", true)) }),
-    up_to_date: () => ({ title: "Kotoyose is up to date" }),
-    checking: () => ({ title: "Looking for updates…" }),
-    downloading: () => ({ title: `Downloading version ${next}`, body: el("progress", {
-      "aria-label": "Download progress",
+    available: () => ({ title: t`Version ${next} is available`, body: actions(button(t`Update to ${next}`, "download", true)) }),
+    up_to_date: () => ({ title: t("Kotoyose is up to date") }),
+    checking: () => ({ title: t("Looking for updates…") }),
+    downloading: () => ({ title: t`Downloading version ${next}`, body: el("progress", {
+      "aria-label": t("Download progress"),
       max: progress?.total > 0 ? progress.total : null,
       value: progress?.total > 0 ? progress.bytes : null,
     }) }),
-    ready: () => ({ title: `Version ${next} is ready to install`, body: turns > 0 ? [
+    ready: () => ({ title: t`Version ${next} is ready to install`, body: turns > 0 ? [
       el("p", {}, `${running(turns)} ${STOPPING}`),
-      actions(button("Restart when chats finish", "apply", true), button("Stop chats and restart now", "interrupt")),
-    ] : actions(button("Restart now", "apply", true)) }),
-    waiting: () => ({ title: `Version ${next} is ready to install`, body: waiting(view, button, "interrupt") }),
-    installing: () => ({ title: `Installing version ${next}`, body: said("Installing the update…") }),
-    restarting: () => ({ title: `Installing version ${next}`, body: said(COMES_BACK) }),
-    installed: () => ({ title: `Version ${next} is installed`, body: said("Restart Kotoyose to finish.") }),
-    failed: () => ({ title: "The update did not finish", body: [
-      errorLine(error || "Update failed."), inFlight === "check" ? null : actions(button("Try again", "check"))] }),
+      actions(button(t("Restart when chats finish"), "apply", true), button(t("Stop chats and restart now"), "interrupt")),
+    ] : actions(button(t("Restart now"), "apply", true)) }),
+    waiting: () => ({ title: t`Version ${next} is ready to install`, body: waiting(view, button, "interrupt") }),
+    installing: () => ({ title: t`Installing version ${next}`, body: said(t("Installing the update…")) }),
+    restarting: () => ({ title: t`Installing version ${next}`, body: said(COMES_BACK) }),
+    installed: () => ({ title: t`Version ${next} is installed`, body: said(t("Restart Kotoyose to finish.")) }),
+    failed: () => ({ title: t("The update did not finish"), body: [
+      errorLine(error || t("Update failed.")), inFlight === "check" ? null : actions(button(t("Try again"), "check"))] }),
   };
   // A restart without an update leaves this row as it is.
   const { title, body = null } = (!restartOnly && states[phase]?.()) || { title: `Kotoyose ${version(view.running?.version)}` };
   const canCheck = !restartOnly && checkable.has(phase);
   const about = [states[phase] || news ? version(view.running?.version) : null, canCheck ? checkedText(view.checked_at) : null, news].filter(Boolean);
   const row = settingRow({ title, description: about.flatMap((part, index) => (index ? [" · ", part] : [part])) });
-  if (canCheck || inFlight === "check") row.setSide(button(inFlight === "check" ? "Checking…" : "Check now", "check"));
+  if (canCheck || inFlight === "check") row.setSide(button(inFlight === "check" ? t("Checking…") : t("Check now"), "check"));
   row.setPanel(body);
   row.showPanel(Boolean(body));
   row.setError(requestError || "");
@@ -83,21 +83,21 @@ function versionRow(view, button, requestError, inFlight) {
 
 function restartRow(view, button, requestError) {
   const { supervised, restart_only: restartOnly, phase, running_turns: turns } = view;
-  const row = settingRow({ title: "Restart without updating" });
+  const row = settingRow({ title: t("Restart without updating") });
   row.setError(requestError || "");
   const unsupervised = supervised === false;
   let body = null;
   if (restartOnly && phase === "restarting") body = said(COMES_BACK);
   else if (restartOnly && phase === "waiting") body = waiting(view, button, "restartInterrupt");
   else if (unsupervised) {
-    row.setSide(button("Restart", "restart", false, true));
-    row.setNote("Not available: nothing would start Kotoyose again after it stops. Restart it by hand.");
+    row.setSide(button(t("Restart"), "restart", false, true));
+    row.setNote(t("Not available: nothing would start Kotoyose again after it stops. Restart it by hand."));
   } else if (turns > 0) {
     body = [
       el("p", {}, `${running(turns)} ${STOPPING}`),
-      actions(button("Restart when chats finish", "restart"), button("Stop chats and restart now", "restartInterrupt")),
+      actions(button(t("Restart when chats finish"), "restart"), button(t("Stop chats and restart now"), "restartInterrupt")),
     ];
-  } else row.setSide(button("Restart", "restart"));
+  } else row.setSide(button(t("Restart"), "restart"));
   row.setPanel(body);
   row.showPanel(Boolean(body));
   return row;
@@ -114,9 +114,9 @@ export function updatesList(view, run, inFlight, requestError) {
   if (!supported) {
     const row = settingRow({
       title: `Kotoyose ${version(view.running?.version)}`,
-      description: ["This installation cannot update itself. ", releaseLink(view.latest?.url, "Get it on GitHub")],
+      description: [t("This installation cannot update itself. "), releaseLink(view.latest?.url, t("Get it on GitHub"))],
     });
-    row.setSide(stateText("Update by hand"));
+    row.setSide(stateText(t("Update by hand")));
     return settingList([row, restart].filter(Boolean));
   }
   return settingList([

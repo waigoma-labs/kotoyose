@@ -2,6 +2,7 @@
 
 import { api } from "../../core/api.js";
 import { el } from "../../core/dom.js";
+import { t } from "../../core/i18n.js";
 import { effortStepsFor } from "../../core/model-catalog.js";
 import { descriptionField, itemList, propertyRows } from "../../components/settings-parts.js";
 import { entityForm, entityHash, entityPage, SAVED } from "../../components/entity-page.js";
@@ -32,7 +33,7 @@ function readNumber(input) {
 function costChoices(costs) {
   return costs.map((cost) => {
     const tier = costTier(cost);
-    const note = tier === 1 ? " · cheapest" : tier === COST_TIERS ? " · most expensive" : "";
+    const note = tier === 1 ? t(" · cheapest") : tier === COST_TIERS ? t(" · most expensive") : "";
     return { value: String(cost), label: `${cost}${note}` };
   });
 }
@@ -41,7 +42,7 @@ function costChoices(costs) {
 function readPrice(input, output) {
   const price = { input: readNumber(input), output: readNumber(output) };
   if (price.input === null && price.output === null) return null;
-  if (price.input === null || price.output === null) throw new Error("Set both the input and the output price, or neither.");
+  if (price.input === null || price.output === null) throw new Error(t("Set both the input and the output price, or neither."));
   return price;
 }
 
@@ -61,7 +62,7 @@ export async function renderModels(main, context) {
   const items = Object.fromEntries((catalog ? listed : configured).map((model) => [model.model_ref, model]));
   // Where each CLI provider's list comes from, when it was fetched, and why the last fetch failed.
   const sources = sourceLines(catalog?.model_sources);
-  const sourceList = sources.length ? el("div", { class: "model-sources", "aria-label": "Model list sources" },
+  const sourceList = sources.length ? el("div", { class: "model-sources", "aria-label": t("Model list sources") },
     sources.map(({ provider, text, tone }) => el("p", { class: "hint" }, dot(tone), ` ${providerLabel(provider)}: ${text}`))) : null;
   const status = el("span", { class: "hint", role: "status" }, context.notice === SAVED ? null : context.notice);
   const refreshButton = el("button", { class: "btn", type: "button", onclick: async () => {
@@ -70,7 +71,7 @@ export async function renderModels(main, context) {
     status.textContent = "";
     try {
       const { providers = {}, errors = {} } = await api.refreshModels();
-      const message = ["List refreshed",
+      const message = [t("List refreshed"),
         ...Object.entries(providers).map(([provider, count]) => `${providerLabel(provider)}: ${count}`),
         ...Object.entries(errors).map(([connection, reason]) => `${connection}: ${reason}`),
       ].join(" · ");
@@ -83,17 +84,17 @@ export async function renderModels(main, context) {
     } finally {
       refreshButton.disabled = false;
     }
-  } }, "Refresh list");
+  } }, t("Refresh list"));
   return entityPage(main, context, {
     route: "models",
-    title: "Models",
-    subtitle: "What each provider offers and where it runs.",
-    newLabel: "Add model",
-    singular: "model",
+    title: t("Models"),
+    subtitle: t("What each provider offers and where it runs."),
+    newLabel: t("Add model"),
+    singular: t("model"),
     items,
-    emptyText: "No models available.",
+    emptyText: t("No models available."),
     notices: [catalogNotice(error),
-      overrides.error ? notice(`Could not load model overrides: ${overrides.error.message}`) : null, sourceList, status],
+      overrides.error ? notice(t`Could not load model overrides: ${overrides.error.message}`) : null, sourceList, status],
     headerActions: [refreshButton],
     groupBy: (model) => providerLabel(model.provider),
     searchText: (ref, model) => `${modelLabel(model)} ${ref}`,
@@ -104,8 +105,8 @@ export async function renderModels(main, context) {
       if (overrides.error) throw overrides.error;
       const value = overrides.models?.[name] || {};
       const steps = entry?.effort_options ?? effortStepsFor(catalog, name);
-      const provider = selectInput(undefined, providers, { required: true, "aria-label": "Provider" });
-      const label = textInput(value.label ?? "", { "aria-label": "Label" }, { mono: false });
+      const provider = selectInput(undefined, providers, { required: true, "aria-label": t("Provider") });
+      const label = textInput(value.label ?? "", { "aria-label": t("Label") }, { mono: false });
       const costs = catalog?.costs;
       const savedCost = costTier(value.cost);
       // The price in effect (bundled or saved) shows through empty fields.
@@ -113,22 +114,22 @@ export async function renderModels(main, context) {
       const priceInput = (key, label) => textInput(value.price?.[key] ?? "", {
         "aria-label": label, type: "number", min: 0, step: "any", placeholder: shownPrice?.[key] ?? "",
       });
-      const inputPrice = priceInput("input", "Input price");
-      const outputPrice = priceInput("output", "Output price");
+      const inputPrice = priceInput("input", t("Input price"));
+      const outputPrice = priceInput("output", t("Output price"));
       const catalogOutputPrice = value.price ? null : entry?.price?.output;
       const bundledCost = value.cost == null && value.price == null ? costTier(entry?.cost) : null;
       const autoLabel = () => automaticCostLabel(readNumber(outputPrice) ?? catalogOutputPrice, bundledCost);
       const cost = selectInput(costs && savedCost ? String(savedCost) : "",
-        [{ value: "", label: autoLabel() }, ...costChoices(costs ?? [])], { "aria-label": "Cost", disabled: !costs });
+        [{ value: "", label: autoLabel() }, ...costChoices(costs ?? [])], { "aria-label": t("Cost"), disabled: !costs });
       const autoOption = cost.children[0];
       outputPrice.addEventListener("input", () => { autoOption.textContent = autoLabel(); });
       const description = descriptionField(value.description);
       const effortFields = modelEffortFields(steps, value, isNew);
-      const contextWindow = textInput(value.context_window ?? "", { "aria-label": "Context window", type: "number", min: 0 });
+      const contextWindow = textInput(value.context_window ?? "", { "aria-label": t("Context window"), type: "number", min: 0 });
       const connectionOptions = entry?.connection_options ?? (entry?.connections ?? []).map(({ name }) => name);
       const viaNote = (name) => bridgeNote({ ...context.config?.connections?.[name], id: name });
       const connections = itemList({
-        unit: "connection", describe: (name) => viaNote(name) || undefined, items: value.connections ?? [], ordered: true, menuMode: "add",
+        unit: t("connection"), describe: (name) => viaNote(name) || undefined, items: value.connections ?? [], ordered: true, menuMode: "add",
         options: connectionOptions.map((name) => ({
           value: name, label: name, description: viaNote(name) || undefined,
         })),
@@ -144,38 +145,38 @@ export async function renderModels(main, context) {
       const { form, isDirty } = entityForm({
         name: isNew ? null : name,
         title: isNew ? undefined : modelLabel(entry),
-        nameLabel: isNew ? "Model ID" : "Model reference",
-        validate: (raw) => raw.trim() ? { name: raw.trim() } : { error: "Model ID is required." },
+        nameLabel: isNew ? t("Model ID") : t("Model reference"),
+        validate: (raw) => raw.trim() ? { name: raw.trim() } : { error: t("Model ID is required.") },
         className: "model-editor",
         isChanged: isNew ? null : () => snapshot() !== savedFields,
         header: { description, badge: isNew ? null : el("span", { class: "model-ref mono hint" }, name) },
         sections: [
           isUnsupported(entry) ? notice(unsupportedTitle(entry)) : null,
           propertyRows([
-            ...(isNew ? [{ label: "Provider", control: provider }] : []),
-            { label: "Label", control: label },
+            ...(isNew ? [{ label: t("Provider"), control: provider }] : []),
+            { label: t("Label"), control: label },
             ...effortFields.rows,
-            { label: "Context window", control: contextWindow, hint: "Tokens. Empty leaves it to the provider." },
-            { label: "Cost", control: cost, hint: "Auto follows the output price." },
-            { label: "Input price", control: inputPrice, hint: "USD per 1M tokens." },
-            { label: "Output price", control: outputPrice, hint: "Empty uses the bundled price." },
-            { label: "Strengths", control: strengths.node,
-              hint: "1 (weak) to 5 (strong). Editing a score records it as a manual measurement." },
-            { label: "Preferred connections, in order",
-              control: el("div", { role: "group", "aria-label": "Preferred connections, in order" },
-                isNew ? el("p", { class: "hint" }, "Save the model to choose connections.") : connections.node),
-              hint: "Tried top to bottom on each place. Empty uses the connections of the provider." },
+            { label: t("Context window"), control: contextWindow, hint: t("Tokens. Empty leaves it to the provider.") },
+            { label: t("Cost"), control: cost, hint: t("Auto follows the output price.") },
+            { label: t("Input price"), control: inputPrice, hint: t("USD per 1M tokens.") },
+            { label: t("Output price"), control: outputPrice, hint: t("Empty uses the bundled price.") },
+            { label: t("Strengths"), control: strengths.node,
+              hint: t("1 (weak) to 5 (strong). Editing a score records it as a manual measurement.") },
+            { label: t("Preferred connections, in order"),
+              control: el("div", { role: "group", "aria-label": t("Preferred connections, in order") },
+                isNew ? el("p", { class: "hint" }, t("Save the model to choose connections.")) : connections.node),
+              hint: t("Tried top to bottom on each place. Empty uses the connections of the provider.") },
           ]),
-          isNew ? null : usedBySection(composeUsers(catalog, "model", name), { singular: "model", who: "compose alias" }),
+          isNew ? null : usedBySection(composeUsers(catalog, "model", name), { singular: t("model"), who: t("compose alias") }),
           isNew ? null : placeMatrixSection(entry),
         ],
         notice: context.notice === SAVED ? SAVED : null,
         back: "#/models",
         refresh,
-        removeLabel: entry?.sources?.some((source) => source !== "config") ? "Reset overrides" : "Delete",
+        removeLabel: entry?.sources?.some((source) => source !== "config") ? t("Reset overrides") : t("Delete"),
         remove: overrides.models?.[name] ? () => api.deleteModel(name) : null,
         save: async (target) => {
-          if (isNew && !provider.value) throw new Error("Choose a connected provider.");
+          if (isNew && !provider.value) throw new Error(t("Choose a connected provider."));
           const ref = isNew ? `${provider.value}/${target}` : target;
           const submittedFields = snapshot();
           await api.putModel(ref, modelBody({

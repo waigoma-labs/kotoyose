@@ -2,6 +2,7 @@
 // screen, such as the new title of a conversation that is not open. confirmDialog is the yes/no counterpart.
 
 import { el } from "../core/dom.js";
+import { t } from "../core/i18n.js";
 
 /**
  * Resolves the trimmed text on Save (an empty string clears the value), or null for Cancel, Esc or a click outside.
@@ -13,12 +14,12 @@ import { el } from "../core/dom.js";
  * @param {number} [options.maxLength]
  * @returns {Promise<string|null>}
  */
-export function promptDialog({ title, label, value = "", confirmLabel = "Save", maxLength = 160 }) {
+export function promptDialog({ title, label, value = "", confirmLabel = t("Save"), maxLength = 160 }) {
   const previous = document.activeElement || null;
   return new Promise((resolve) => {
     const input = el("input", { type: "text", class: "input", maxlength: maxLength, "aria-label": label, value });
     const save = el("button", { type: "submit", class: "btn btn-primary" }, confirmLabel);
-    const cancel = el("button", { type: "button", class: "btn" }, "Cancel");
+    const cancel = el("button", { type: "button", class: "btn" }, t("Cancel"));
     const backdrop = el("div", { class: "confirm-dialog-backdrop", "aria-hidden": "true" });
     const form = el("form", {
       class: "confirm-dialog confirm-dialog--primary", role: "dialog", "aria-modal": "true",

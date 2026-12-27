@@ -1,8 +1,9 @@
 import { api } from "../../core/api.js";
 import { el } from "../../core/dom.js";
+import { t } from "../../core/i18n.js";
 
 const ACTIVE = new Set(["starting", "awaiting_user", "awaiting_code"]);
-const LABELS = { starting: "Starting…", awaiting_user: "Open sign-in link…", awaiting_code: "Open the link and sign in, then paste the code here.", succeeded: "Signed in", failed: "Failed", cancelled: "Cancelled" };
+const LABELS = { starting: t("Starting…"), awaiting_user: t("Open sign-in link…"), awaiting_code: t("Open the link and sign in, then paste the code here."), succeeded: t("Signed in"), failed: t("Failed"), cancelled: t("Cancelled") };
 const POLL_MS = 1500;
 
 /**
@@ -11,10 +12,10 @@ const POLL_MS = 1500;
  */
 export function connectionLogin(conn, onSuccess = () => {}) {
   const child = String(conn.on || "").startsWith("child:");
-  const hint = conn.on === "isolated" ? "Interactive login is unavailable for isolated connections."
-    : child && conn.state?.child_state !== "online" ? "Child is offline or disconnected. Connect the Child to log in." : "";
+  const hint = conn.on === "isolated" ? t("Interactive login is unavailable for isolated connections.")
+    : child && conn.state?.child_state !== "online" ? t("Child is offline or disconnected. Connect the Child to log in.") : "";
   const token = !child && ["claude", "anthropic"].includes(conn.provider) && !conn.config_dir && !conn.auth?.config_dir && !conn.auth?.home;
-  const startLabel = (current) => token ? "Set up token" : current.state?.auth === "ok" ? "Re-authenticate" : "Log in";
+  const startLabel = (current) => token ? t("Set up token") : current.state?.auth === "ok" ? t("Re-authenticate") : t("Log in");
   const start = el("button", { type: "button", class: "btn btn-sm", disabled: Boolean(hint), title: hint },
     startLabel(conn));
   const panel = el("div", { class: "stack" });
@@ -37,7 +38,7 @@ export function connectionLogin(conn, onSuccess = () => {}) {
   function copyButton(value, label) {
     return el("button", { type: "button", class: "btn btn-sm", onclick: async () => {
       try { await navigator.clipboard.writeText(value); }
-      catch { error.textContent = "Could not copy. Select and copy the text manually."; }
+      catch { error.textContent = t("Could not copy. Select and copy the text manually."); }
     } }, label);
   }
 
@@ -48,17 +49,17 @@ export function connectionLogin(conn, onSuccess = () => {}) {
     // A sign-in under way is finished in another window: the desktop app must not reload this one meanwhile.
     if (active) node.setAttribute("data-editing", "");
     else node.removeAttribute("data-editing");
-    const parts = [el("p", { role: "status", "aria-live": "polite" }, LABELS[snapshot.status] || "Unknown login status")];
+    const parts = [el("p", { role: "status", "aria-live": "polite" }, LABELS[snapshot.status] || t("Unknown login status"))];
     if (snapshot.message) parts.push(el("p", { class: "small" }, snapshot.message));
     if (snapshot.error) parts.push(el("p", { class: "error", role: "alert" }, snapshot.error));
     if (typeof snapshot.url === "string" && snapshot.url.startsWith("https://")) {
-      parts.push(el("a", { href: snapshot.url, target: "_blank", rel: "noopener noreferrer" }, snapshot.url), copyButton(snapshot.url, "Copy link"));
+      parts.push(el("a", { href: snapshot.url, target: "_blank", rel: "noopener noreferrer" }, snapshot.url), copyButton(snapshot.url, t("Copy link")));
     }
-    if (snapshot.user_code) parts.push(el("pre", { class: "mono" }, snapshot.user_code), copyButton(snapshot.user_code, "Copy code"));
+    if (snapshot.user_code) parts.push(el("pre", { class: "mono" }, snapshot.user_code), copyButton(snapshot.user_code, t("Copy code")));
     if (snapshot.flow === "paste_code" && snapshot.status === "awaiting_code") {
       if (!codeForm) {
-        const input = codeInput = el("input", { type: "text", class: "input", "aria-label": "Sign-in code", placeholder: "Paste the code", autocomplete: "off" });
-        const submit = codeSubmit = el("button", { type: "submit", class: "btn btn-primary" }, "Submit code");
+        const input = codeInput = el("input", { type: "text", class: "input", "aria-label": t("Sign-in code"), placeholder: t("Paste the code"), autocomplete: "off" });
+        const submit = codeSubmit = el("button", { type: "submit", class: "btn btn-primary" }, t("Submit code"));
         codeForm = el("form", { class: "login-code", onsubmit: async (event) => {
           event.preventDefault();
           if (busy || !input.value.trim()) return;
@@ -76,7 +77,7 @@ export function connectionLogin(conn, onSuccess = () => {}) {
     if (active) parts.push(el("button", { type: "button", class: "btn btn-sm", disabled: busy, onclick: () => action(async () => {
       const result = await api.cancelConnectionLogin(conn.id, snapshot.session_id);
       return { ...snapshot, ...result };
-    }) }, "Cancel"));
+    }) }, t("Cancel")));
     panel.replaceChildren(...parts);
   }
 
@@ -121,7 +122,7 @@ export function connectionLogin(conn, onSuccess = () => {}) {
         return;
       }
       if (alive() && !snapshot?.session_id) snapshot = { status: "failed" };
-      if (alive()) error.textContent = `${failure.status === 422 ? "Invalid code or login request: " : ""}${failure.message}`;
+      if (alive()) error.textContent = `${failure.status === 422 ? t("Invalid code or login request: ") : ""}${failure.message}`;
     } finally {
       busy = false;
       if (alive()) { render(); schedule(); }

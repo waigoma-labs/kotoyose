@@ -3,6 +3,7 @@
 import { modelWithEffortLabel } from "../../components/model-label.js";
 import { api } from "../../core/api.js";
 import { el } from "../../core/dom.js";
+import { t } from "../../core/i18n.js";
 import { SAVED, entityForm, entityHash, entityPage } from "../../components/entity-page.js";
 import { statusChip } from "../../components/badge.js";
 import { loadTags, tagChips } from "../../components/tags-field.js";
@@ -28,12 +29,12 @@ export async function renderAliases(main, context) {
     .filter((alias) => alias.model_warning).map((alias) => [alias.name, alias.model_warning]));
   return entityPage(main, context, {
     route: "aliases",
-    title: "Aliases",
-    subtitle: "Named agents: a model, where it runs and what it may use.",
-    newLabel: "New alias",
+    title: t("Aliases"),
+    subtitle: t("Named agents: a model, where it runs and what it may use."),
+    newLabel: t("New alias"),
     singular: "alias",
     items: config.aliases || {},
-    emptyText: "No aliases yet. Create one to give a model a name clients can call.",
+    emptyText: t("No aliases yet. Create one to give a model a name clients can call."),
     defaults: DEFAULTS,
     notices: [catalogNotice(error)],
     tagKind: "alias",
@@ -43,7 +44,7 @@ export async function renderAliases(main, context) {
       aside: el("span", {}, alias.compose
         ? modelWithEffortLabel(catalog, alias.compose.model, alias.compose.effort)
         : alias.model,
-      modelWarnings[name] ? statusChip({ tone: "warning", label: "Not supported" }) : null),
+      modelWarnings[name] ? statusChip({ tone: "warning", label: t("Not supported") }) : null),
       tooltip: modelWarnings[name] ?? undefined,
     }),
     editor: ({ name, isNew, value }) => {

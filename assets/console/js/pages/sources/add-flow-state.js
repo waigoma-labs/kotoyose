@@ -1,6 +1,7 @@
 // 追加・更新ウィザード (11b) の DOM 非依存ステートマシンとポリシー定義。
 // 描画や API 呼び出しは行わず、純粋な状態遷移とペイロード組み立てだけを担う。
 
+import { t } from "../../core/i18n.js";
 import {
   buildOrigin,
   installBody,
@@ -14,43 +15,43 @@ export const FLOW_MODES = { ADD: "add", UPDATE: "update" };
 
 export const SOURCE_KINDS = [
   { value: "github", label: "GitHub" },
-  { value: "marketplace", label: "Claude marketplace" },
+  { value: "marketplace", label: t("Claude marketplace") },
   { value: "npm", label: "npm" },
-  { value: "local", label: "Local folder" },
+  { value: "local", label: t("Local folder") },
 ];
 
 export const CATALOG_KINDS = [
   { value: "github", label: "GitHub" },
-  { value: "local", label: "Local folder" },
+  { value: "local", label: t("Local folder") },
 ];
 
 export const LAYOUT_LABELS = {
-  claude_plugin: "Claude plugin",
-  single_skill: "Single skill",
-  skill_collection: "Skill collection",
+  claude_plugin: t("Claude plugin"),
+  single_skill: t("Single skill"),
+  skill_collection: t("Skill collection"),
 };
 
 export const CONFLICT_LABELS = {
-  exists: "Name in use",
-  other_source: "Name in use (another source)",
-  invalid_name: "Invalid skill name",
-  duplicate: "Duplicate name in selection",
+  exists: t("Name in use"),
+  other_source: t("Name in use (another source)"),
+  invalid_name: t("Invalid skill name"),
+  duplicate: t("Duplicate name in selection"),
 };
 
 export const LOCAL_CHANGE_CHOICES = [
-  { value: "keep", label: "Keep my version" },
-  { value: "overwrite", label: "Overwrite" },
+  { value: "keep", label: t("Keep my version") },
+  { value: "overwrite", label: t("Overwrite") },
 ];
 
 export const PLUGIN_SOURCE_LABELS = {
-  relative: "Catalog folder",
+  relative: t("Catalog folder"),
   github: "GitHub",
   npm: "npm",
 };
 
 export const MODE_COPY = {
-  [FLOW_MODES.ADD]: { submitLabel: "Install", submittingLabel: "Installing…" },
-  [FLOW_MODES.UPDATE]: { submitLabel: "Update", submittingLabel: "Updating…" },
+  [FLOW_MODES.ADD]: { submitLabel: t("Install"), submittingLabel: t("Installing…") },
+  [FLOW_MODES.UPDATE]: { submitLabel: t("Update"), submittingLabel: t("Updating…") },
 };
 
 const VALID_KINDS = new Set(SOURCE_KINDS.map((item) => item.value));
@@ -208,7 +209,7 @@ export function applyCatalogFailed(state, message, token) {
     marketplace: {
       ...state.marketplace,
       loading: false,
-      error: String(message || "Could not load marketplace catalog."),
+      error: String(message || t("Could not load marketplace catalog.")),
     },
   };
 }
@@ -231,7 +232,7 @@ const ORIGIN_READERS = {
   npm: (state) => buildOrigin("npm", state.npm),
   local: (state) => buildOrigin("local", state.local),
   marketplace: (state) => {
-    if (!state.marketplace.selectedPlugin) return { error: "Load plugins and choose a supported plugin first." };
+    if (!state.marketplace.selectedPlugin) return { error: t("Load plugins and choose a supported plugin first.") };
     const catalogKind = state.marketplace.catalogKind;
     return buildOrigin("marketplace", {
       catalog: { kind: catalogKind, ...state.marketplace[catalogKind] },
@@ -244,7 +245,7 @@ const ORIGIN_READERS = {
 export function buildFlowOrigin(state) {
   if (state.mode === FLOW_MODES.UPDATE && state.source?.origin) return state.source.origin;
   const reader = ORIGIN_READERS[state.kind];
-  return reader ? reader(state) : { error: `Unsupported source kind: ${String(state.kind)}` };
+  return reader ? reader(state) : { error: t`Unsupported source kind: ${String(state.kind)}` };
 }
 
 export const startPreview = (state) => ({
@@ -298,7 +299,7 @@ export function applyPreviewFailed(state, message, token) {
   return {
     ...state,
     previewLoading: false,
-    previewError: String(message || "Preview failed."),
+    previewError: String(message || t("Preview failed.")),
   };
 }
 
@@ -329,7 +330,7 @@ export function setLocalChanges(state, choice) {
 }
 
 export const startSubmit = (state) => ({ ...state, submitting: true, submitError: null });
-export const applySubmitFailed = (state, message) => ({ ...state, submitting: false, submitError: String(message || "Request failed.") });
+export const applySubmitFailed = (state, message) => ({ ...state, submitting: false, submitError: String(message || t("Request failed.")) });
 export const applySubmitSucceeded = (state) => ({ ...state, submitting: false, submitError: null, dirty: false });
 
 /** プレビューの layout コードを人間向けラベルへ変換する。 */
@@ -341,7 +342,7 @@ export function layoutLabel(layout) {
 /** Marketplace プラグインのソース種別表示文字列。非対応時は種別を併記する。 */
 export function pluginSourceLabel(plugin) {
   const source = plugin?.source ? String(plugin.source) : "";
-  if (!plugin?.supported) return source && source !== "unsupported" ? `Unsupported (${source})` : "Unsupported";
+  if (!plugin?.supported) return source && source !== "unsupported" ? t`Unsupported (${source})` : t("Unsupported");
   return Object.hasOwn(PLUGIN_SOURCE_LABELS, source) ? PLUGIN_SOURCE_LABELS[source] : source;
 }
 

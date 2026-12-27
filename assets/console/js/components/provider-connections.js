@@ -2,6 +2,7 @@
 
 import { encodeSegment } from "../core/api.js";
 import { authLabel, authTone, checkingBadge, isCheckingUnknown, withCheckingDetail } from "../core/format.js";
+import { t } from "../core/i18n.js";
 import { canonicalProviderId } from "./provider-names.js";
 import { childConnectionBadge } from "./provider-badges.js";
 
@@ -32,11 +33,11 @@ export function connectionHash(id, provider) {
 }
 
 export const CONNECTION_AUTH_LABELS = {
-  subscription: "Login",
-  api_key: "API key",
-  local_llm: "Local LLM",
-  endpoint: "Local LLM",
-  bridge: "Through Kotoyose",
+  subscription: t("Login"),
+  api_key: t("API key"),
+  local_llm: t("Local LLM"),
+  endpoint: t("Local LLM"),
+  bridge: t("Through Kotoyose"),
 };
 
 function isKeyOrEndpointConnection(conn) {
@@ -55,16 +56,16 @@ function settledAuthBadge(conn, state, setSecretNames) {
   const auth = state.auth || "unknown";
   if (isKeyOrEndpointConnection(conn)) {
     if (auth === "ok") {
-      return { tone: "positive", label: "key ok" };
+      return { tone: "positive", label: t("key ok") };
     }
     if (auth === "logged_out" || auth === "expired" || auth === "login_required") {
-      return { tone: "negative", label: "key rejected" };
+      return { tone: "negative", label: t("key rejected") };
     }
     if (auth === "unknown") {
       if (state.checked_at || state.last_error) {
-        return { tone: "warning", label: "unreachable" };
+        return { tone: "warning", label: t("unreachable") };
       }
-      return { tone: "", label: "not checked" };
+      return { tone: "", label: t("not checked") };
     }
     return { tone: authTone(auth), label: authLabel(state) };
   }
@@ -74,8 +75,8 @@ function settledAuthBadge(conn, state, setSecretNames) {
     const isEnv = Boolean(conn.secret && conn.secret.startsWith("env:"));
     const configured = isEnv || Boolean(conn.secret && setSecretNames && setSecretNames.has(conn.secret));
     return configured
-      ? { tone: "", label: "token set" }
-      : { tone: "warning", label: "token missing" };
+      ? { tone: "", label: t("token set") }
+      : { tone: "warning", label: t("token missing") };
   }
   return { tone: authTone(auth), label: authLabel(state) };
 }
@@ -109,15 +110,15 @@ export function connectionAttention(conn, setSecretNames = new Set()) {
     || auth === "logged_out"
     || auth === "login_required"
     || isExpiredByTimestamp(state)
-    || badge.label === "expired"
+    || badge.label === t("expired")
   ) {
-    flag("negative", badge.label === "ok" ? "expired" : badge.label);
-  } else if (badge.label === "token missing") {
-    flag("warning", "token missing");
-  } else if (badge.label === "unreachable") {
-    flag("warning", "unreachable");
+    flag("negative", badge.label === t("ok") ? t("expired") : badge.label);
+  } else if (badge.label === t("token missing")) {
+    flag("warning", t("token missing"));
+  } else if (badge.label === t("unreachable")) {
+    flag("warning", t("unreachable"));
   } else if (auth === "expiring") {
-    flag("warning", "expiring");
+    flag("warning", t("expiring"));
   }
 
   if (state.last_error) {

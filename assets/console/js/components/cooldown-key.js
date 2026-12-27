@@ -1,6 +1,7 @@
 // pool_state の cooldown キーの読み取り。形は `{接続}|{モデル}`、キー別なら `{接続}#{キー}|{モデル}`、
 // モデルを問わない休止は `{接続}|*` / `{接続}#{キー}|*`。
 // 接続 ID には `#` `|` が入りうる (キー名には入らない) ので、既知の接続 ID があればそれで先頭を切り分ける。
+import { t } from "../core/i18n.js";
 import { splitCooldownKey } from "./model-label.js";
 
 const result = (connection, key, model) => ({ connection, key, model: model === "*" ? null : model });
@@ -28,5 +29,5 @@ export function parseCooldownKey(raw, connectionIds = []) {
 
 /** 接続名とキー名 ("conn · key name")。 */
 export function cooldownSource({ connection, key }) {
-  return [connection, key ? `key ${key}` : ""].filter(Boolean).join(" · ");
+  return [connection, key ? t`key ${key}` : ""].filter(Boolean).join(" · ");
 }

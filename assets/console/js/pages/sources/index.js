@@ -3,6 +3,7 @@
 import { api, encodeSegment } from "../../core/api.js";
 import { el } from "../../core/dom.js";
 import { timeLabel } from "../../core/format.js";
+import { t } from "../../core/i18n.js";
 import { openingFocus } from "../../core/touch.js";
 import { card } from "../../components/card.js";
 import { listRow } from "../../components/list.js";
@@ -24,8 +25,8 @@ import {
 } from "./model.js";
 
 const BACK = "#/sources";
-const SUBTITLE = "Where imported skills, plugins and MCP servers came from. Kotoyose never updates them on its own.";
-const MEMORY_WARNING = "Sources are kept in memory only and are lost when the server restarts (KOTOYOSE_STORAGE=memory).";
+const SUBTITLE = t("Where imported skills, plugins and MCP servers came from. Kotoyose never updates them on its own.");
+const MEMORY_WARNING = t("Sources are kept in memory only and are lost when the server restarts (KOTOYOSE_STORAGE=memory).");
 
 export const sourceHash = (id) => `${BACK}/${encodeSegment(id)}`;
 export const sourceUpdateHash = (id) => `${BACK}/${encodeSegment(id)}/update`;
@@ -85,17 +86,17 @@ export async function renderSources(main, { rest = [], refresh = async () => {},
     else location.hash = target;
   };
 
-  const checkAllBtn = el("button", { class: "btn", type: "button", disabled: true }, "Check all for updates");
-  const addLink = (className) => el("a", { class: className, href: `${BACK}/new` }, "Add source");
+  const checkAllBtn = el("button", { class: "btn", type: "button", disabled: true }, t("Check all for updates"));
+  const addLink = (className) => el("a", { class: className, href: `${BACK}/new` }, t("Add source"));
   const noticeSlot = el("div", { class: "sources-notice-slot" });
   const checkError = errorLine();
   checkError.classList.add("sources-check-error");
   const listSlot = el("div", { class: "sources-list-slot" },
-    card({ title: "All sources", flush: true, body: loadingState() }));
+    card({ title: t("All sources"), flush: true, body: loadingState() }));
 
   main.append(
     pageHeader({
-      title: "Sources",
+      title: t("Sources"),
       subtitle: SUBTITLE,
       actions: [checkAllBtn, addLink("btn btn-primary")],
     }),
@@ -107,20 +108,20 @@ export async function renderSources(main, { rest = [], refresh = async () => {},
 
   const syncCheckAllButton = () => {
     checkAllBtn.disabled = !loaded || checkingAll || sources.length === 0;
-    checkAllBtn.textContent = checkingAll ? "Checking…" : "Check all for updates";
+    checkAllBtn.textContent = checkingAll ? t("Checking…") : t("Check all for updates");
   };
 
   const drawList = () => {
     noticeSlot.replaceChildren(...(storage === "memory" ? [notice(MEMORY_WARNING)] : []));
     syncCheckAllButton();
     listSlot.replaceChildren(card({
-      title: "All sources",
+      title: t("All sources"),
       count: sources.length,
-      ariaLabel: "Sources list",
+      ariaLabel: t("Sources list"),
       className: "sources-list",
       flush: true,
       body: sources.length === 0
-        ? emptyState("No sources imported yet.", addLink("btn btn-sm"))
+        ? emptyState(t("No sources imported yet."), addLink("btn btn-sm"))
         : el("div", { class: "rows" }, sources.map((source) =>
           sourceRow(source, source.id === selected && subAction !== "update"))),
     }));
@@ -149,7 +150,7 @@ export async function renderSources(main, { rest = [], refresh = async () => {},
       drawList();
     },
     onDraftEnabled: async (draftName, enabledName) => {
-      const message = `Enabled MCP server "${enabledName}".`;
+      const message = t`Enabled MCP server "${enabledName}".`;
       sources = applyDraftEnabled(sources, source.id, draftName, enabledName);
       await refresh({ notice: message });
       if (main.isConnected) {
@@ -185,8 +186,8 @@ export async function renderSources(main, { rest = [], refresh = async () => {},
         },
       });
       openPeek({
-        title: "Add source",
-        subtitle: "Import skills, plugins, or MCP drafts",
+        title: t("Add source"),
+        subtitle: t("Import skills, plugins, or MCP drafts"),
         body: flow.node,
         isDirty: flow.isDirty,
         onDispose: flow.dispose,
@@ -199,7 +200,7 @@ export async function renderSources(main, { rest = [], refresh = async () => {},
       openPeek({
         title: selected,
         titleMono: true,
-        body: errorState(`Source "${selected}" not found.`),
+        body: errorState(t`Source "${selected}" not found.`),
         onClose,
       });
       return;
@@ -208,11 +209,11 @@ export async function renderSources(main, { rest = [], refresh = async () => {},
       const backToDetail = () => { location.hash = sourceHash(source.id); };
       if (source.kind === "declared") {
         openPeek({
-          title: `Update ${sourceLabel(source)}`,
+          title: t`Update ${sourceLabel(source)}`,
           titleMono: true,
-          body: notice("Declared MCP origins cannot be updated by re-importing.", {
+          body: notice(t("Declared MCP origins cannot be updated by re-importing."), {
             tone: "info",
-            action: el("a", { class: "btn btn-sm", href: sourceHash(source.id) }, "Back to details"),
+            action: el("a", { class: "btn btn-sm", href: sourceHash(source.id) }, t("Back to details")),
           }),
           onClose: backToDetail,
         });
@@ -225,9 +226,9 @@ export async function renderSources(main, { rest = [], refresh = async () => {},
         },
       });
       openPeek({
-        title: `Update ${sourceLabel(source)}`,
+        title: t`Update ${sourceLabel(source)}`,
         titleMono: true,
-        subtitle: "Preview changes before updating",
+        subtitle: t("Preview changes before updating"),
         body: flow.node,
         isDirty: flow.isDirty,
         onDispose: flow.dispose,
@@ -239,7 +240,7 @@ export async function renderSources(main, { rest = [], refresh = async () => {},
     openPeek({
       title: sourceLabel(source),
       titleMono: true,
-      subtitle: source.kind === "declared" ? "Declared origin" : "Imported source",
+      subtitle: source.kind === "declared" ? t("Declared origin") : t("Imported source"),
       badge: updateStatusChip(source.check),
       onClose,
       onDispose: () => { detailHost = null; },
@@ -272,14 +273,14 @@ export async function renderSources(main, { rest = [], refresh = async () => {},
   const load = async () => {
     loaded = false;
     syncCheckAllButton();
-    listSlot.replaceChildren(card({ title: "All sources", flush: true, body: loadingState() }));
+    listSlot.replaceChildren(card({ title: t("All sources"), flush: true, body: loadingState() }));
     let payload;
     try {
       payload = await api.sources();
     } catch (error) {
       if (!main.isConnected) return;
-      const retry = el("button", { class: "btn btn-sm", type: "button", onclick: () => { load(); } }, "Retry");
-      listSlot.replaceChildren(card({ title: "All sources", flush: true, body: errorState(error.message, retry) }));
+      const retry = el("button", { class: "btn btn-sm", type: "button", onclick: () => { load(); } }, t("Retry"));
+      listSlot.replaceChildren(card({ title: t("All sources"), flush: true, body: errorState(error.message, retry) }));
       return;
     }
     if (!main.isConnected) return;

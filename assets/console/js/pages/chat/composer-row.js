@@ -9,6 +9,7 @@ import { mountQuotaMeter } from "./quota-meter.js";
 import { worktreeOf } from "./selection/folder-model.js";
 import { selectionPopups } from "./selection-popup.js";
 import { api } from "../../core/api.js";
+import { t } from "../../core/i18n.js";
 import { catalogRefs } from "../../core/model-catalog.js";
 import { icon } from "../../components/icons.js";
 import { el } from "../../core/dom.js";
@@ -20,8 +21,8 @@ import {
 
 /** The saved aliases' key in the group memory; not a provider id, so the two never meet. */
 const SAVED_GROUP = "@saved";
-const TITLES = { folder: "Folder", worktree: "Worktree", toolset: "Toolset", model: "Model", approval: "Approval" };
-const FLAT_ALIAS_NOTE = "Changing a part starts from the model only; this alias's own prompts and tools are not carried over.";
+const TITLES = { folder: t("Folder"), worktree: t("Worktree"), toolset: t("Toolset"), model: t("Model"), approval: t("Approval") };
+const FLAT_ALIAS_NOTE = t("Changing a part starts from the model only; this alias's own prompts and tools are not carried over.");
 
 function modelPicker(chat, ui) {
   const { selection, catalog } = chat;
@@ -67,7 +68,7 @@ function modelPicker(chat, ui) {
     const saved = tagged.length === 1 ? aliasRows(tagged[0].items, tagged[0].tag)
       : tagged.map(({ tag, items }) => menuGroup(tag, aliasRows(items, tag), { sub: true }));
     return [group({
-      id: SAVED_GROUP, title: "Saved", rows: () => saved, openByDefault: true,
+      id: SAVED_GROUP, title: t("Saved"), rows: () => saved, openByDefault: true,
       count: tagged.reduce((sum, { tag, items }) => sum + items.filter(({ name }) => matches(name, tag)).length, 0),
       current: selection.mode === "alias" ? selection.alias : null,
     })];
@@ -84,7 +85,7 @@ function modelPicker(chat, ui) {
     settings,
     onSelect: (name) => pick((sel, all) => chooseModel(sel, all, name, chat.modelEfforts.get(name), chat.modelConnections.get(name))),
     trailing: savedGroup,
-    above: flatAlias && el("p", { class: "chat-menu-note", title: FLAT_ALIAS_NOTE }, "Editing drops this alias's prompts and tools."),
+    above: flatAlias && el("p", { class: "chat-menu-note", title: FLAT_ALIAS_NOTE }, t("Editing drops this alias's prompts and tools.")),
   });
 }
 
@@ -96,7 +97,7 @@ const PICKERS = {
   model: modelPicker,
   toolset({ catalog, selection }, ui) {
     return radioPicker(TITLES.toolset, [
-      menuRow({ label: "No toolset", checked: !selection.toolset, onSelect: () => ui.apply(chooseToolset, null) }),
+      menuRow({ label: t("No toolset"), checked: !selection.toolset, onSelect: () => ui.apply(chooseToolset, null) }),
       ...(catalog.toolsets ?? []).map(({ name, description }) => menuRow({
         label: name, title: description, checked: selection.toolset === name, onSelect: () => ui.apply(chooseToolset, name),
       }))]);
@@ -134,7 +135,7 @@ export function mountSelectionRow(chat, onChange, { attach, send, meter, onPopup
   const aliasTag = el("span", { class: "chip chat-alias-tag", hidden: true });
   const aliasLabel = el("span", { class: "chat-alias-name" });
   aliasTag.append(icon("person", { size: 14 }), aliasLabel, el("button", {
-    type: "button", class: "chat-attach-remove", "aria-label": "Remove alias", title: "Remove alias",
+    type: "button", class: "chat-attach-remove", "aria-label": t("Remove alias"), title: t("Remove alias"),
     onclick: () => onChange(clearAlias(chat.selection)),
   }, "×"));
   chat.modelEfforts = modelEffortMemory();
@@ -155,7 +156,7 @@ export function mountSelectionRow(chat, onChange, { attach, send, meter, onPopup
   let shownRepository = null;
   let turnSummaries = [];
   /** The worktree the agent works in while the conversation's folder is outside every worktree: `{ name, dir }` or null. */
-  const workingIn = (labels) => chat.selection.place && !labels.worktree && labels.folder !== "No folder"
+  const workingIn = (labels) => chat.selection.place && !labels.worktree && labels.folder !== t("No folder")
     ? worktreeOf(workingWorktree(turnSummaries, labels.folder)) : null;
 
   const apply = (choose, value) => {
@@ -203,7 +204,7 @@ export function mountSelectionRow(chat, onChange, { attach, send, meter, onPopup
     }
     const { alias, mode } = chat.selection;
     aliasTag.hidden = !alias;
-    aliasLabel.textContent = alias ? alias + (mode === "compose" ? " (changed)" : "") : "";
+    aliasLabel.textContent = alias ? alias + (mode === "compose" ? t(" (changed)") : "") : "";
     chips.approval.classList.toggle("chat-approval-full", chat.selection.approval === "full");
     const labels = chipLabels(chat.selection, chat.catalog);
     const use = workspaceOf(chat.selection, chat.catalog);
@@ -212,11 +213,11 @@ export function mountSelectionRow(chat, onChange, { attach, send, meter, onPopup
       consentable: use.consentable, consent: use.consent, note: use.note,
       onChange: (checked) => onChange(chooseTrainingWorkspace(chat.selection, chat.catalog, checked)),
     });
-    if (chat.defaultAliasProblem) labels.model = "Choose model";
+    if (chat.defaultAliasProblem) labels.model = t("Choose model");
     chat.syncHeaderModel?.();
     const noPlace = !chat.selection.place;
     const folderText = labels.folderChip;
-    const repository = chat.selection.place && !labels.worktree && labels.folder !== "No folder"
+    const repository = chat.selection.place && !labels.worktree && labels.folder !== t("No folder")
       ? repositoryKey(chat.selection.place, labels.folder) : null;
     const settled = chat.loadingSelection ? null : repository;
     const arrived = settled !== shownRepository;
@@ -235,7 +236,7 @@ export function mountSelectionRow(chat, onChange, { attach, send, meter, onPopup
       chip.disabled = Boolean(chat.loadingSelection || !PICKERS[key] || locked);
       // Outside every worktree the worktree chip names the choice it offers.
       const noWorktree = key === "worktree" && !labels.worktree;
-      const label = key === "folder" ? folderText : noWorktree ? working?.name ?? "Worktrees" : labels[key];
+      const label = key === "folder" ? folderText : noWorktree ? working?.name ?? t("Worktrees") : labels[key];
       const billing = key === "model" ? labels.billing : null;
       const short = key === "approval" ? approvalShortLabel(chat.selection.approval ?? chat.catalog?.default_preset, label) : null;
       chip.replaceChildren(...[
@@ -244,17 +245,17 @@ export function mountSelectionRow(chat, onChange, { attach, send, meter, onPopup
         // A phone shows this one-word form instead (chat.css); it inherits the chip's font size.
         short && el("span", { class: "chat-chip-label chat-chip-short", "aria-hidden": "true" }, short),
         billing && el("span", { class: "chat-chip-note" }, `· ${billing}`),
-        key === "model" && labels.modelWarning && el("span", { class: "chat-chip-note" }, "· not offered"),
+        key === "model" && labels.modelWarning && el("span", { class: "chat-chip-note" }, t("· not offered")),
         icon("chevron-down", { size: 14 }),
       ].filter(Boolean));
-      const full = noWorktree ? working ? `agent works in ${working.name}` : "none" : billing ? `${labels[key]} · ${billing}` : labels[key];
-      chip.setAttribute("aria-label", `${TITLES[key]}: ${key === "folder" ? (noPlace ? "none" : `${labels.folder} · ${labels.place}`) : full}`);
+      const full = noWorktree ? working ? t`agent works in ${working.name}` : t("none") : billing ? `${labels[key]} · ${billing}` : labels[key];
+      chip.setAttribute("aria-label", `${TITLES[key]}: ${key === "folder" ? (noPlace ? t("none") : `${labels.folder} · ${labels.place}`) : full}`);
       const warning = key === "model" ? labels.modelWarning : null;
       const hint = noWorktree && working
-        ? `The agent is working in ${working.dir}. The next message still starts in ${labels.folder}; choose the worktree to start there.`
-        : noWorktree ? "Choose a git worktree of this repository"
-        : key === "worktree" ? `Git worktree: ${labels.folder}`
-        : key === "folder" && noPlace ? "Choose a folder to work in" : warning ? `${full} · ${warning}` : full;
+        ? t`The agent is working in ${working.dir}. The next message still starts in ${labels.folder}; choose the worktree to start there.`
+        : noWorktree ? t("Choose a git worktree of this repository")
+        : key === "worktree" ? t`Git worktree: ${labels.folder}`
+        : key === "folder" && noPlace ? t("Choose a folder to work in") : warning ? `${full} · ${warning}` : full;
       chip.setAttribute("title", locked ?? hint);
       chip.classList.toggle("is-not-offered", Boolean(warning));
       if (key === "worktree") chip.classList.toggle("is-working-in", Boolean(working));

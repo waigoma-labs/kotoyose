@@ -1,6 +1,7 @@
 import { api } from "../../core/api.js";
 import { anyChecking, connectionPoller } from "../../core/connection-poll.js";
 import { el } from "../../core/dom.js";
+import { t } from "../../core/i18n.js";
 import { pageHeader } from "../../components/page.js";
 import { emptyState, errorLine } from "../../components/states.js";
 import { orderedProviderIds } from "../../components/provider-badges.js";
@@ -57,7 +58,7 @@ export async function renderProviders(main, { config, rest, query, refresh }) {
 
   const secrets = secretResult.value?.secrets || [];
   const setSecretNames = new Set(secrets.filter((secret) => secret.set !== false).map((secret) => secret.name));
-  let declarations = declResult.value || { error: declResult.reason?.message || "Could not load data declarations." };
+  let declarations = declResult.value || { error: declResult.reason?.message || t("Could not load data declarations.") };
   let connections = normalizeConnections(config, connResult.value);
   let machine = null;
   let machineError = null;
@@ -101,7 +102,7 @@ export async function renderProviders(main, { config, rest, query, refresh }) {
   const connectionEditor = resource === "connection" && connId;
   const back = connectionEditor ? providerBack : editProvider ? providerHash(editProvider) : PROVIDERS;
   const backLabel = connectionEditor ? (selectedEntry?.product || providerName(selected).product)
-    : entries.get(editProvider)?.product || "Providers";
+    : entries.get(editProvider)?.product || t("Providers");
   const detail = el("section", { class: "entity-detail-pane" },
     selected ? el("a", {
       class: connectionEditor ? "detail-back provider-connection-back" : "detail-back",
@@ -112,13 +113,13 @@ export async function renderProviders(main, { config, rest, query, refresh }) {
   const status = errorLine();
   status.classList.add("provider-status");
   const checkAll = el("button", { class: "btn btn-sm", type: "button", onclick: () => runCheck(ALL_CONNECTIONS,
-    () => api.refreshAllConnections({ async: true })) }, "Check all");
+    () => api.refreshAllConnections({ async: true })) }, t("Check all"));
   const actionProvider = editProvider || (!custom && selectedEntry?.id) || DEFAULT_PROVIDER;
   main.classList.add("main--split");
   main.append(pageHeader({
-    title: "Providers",
-    subtitle: "What runs turns, how it signs in, and what children may install.",
-    actions: [checkAll, el("a", { class: "btn btn-primary", href: connectionHash(NEW_CONNECTION, actionProvider) }, "New connection")],
+    title: t("Providers"),
+    subtitle: t("What runs turns, how it signs in, and what children may install."),
+    actions: [checkAll, el("a", { class: "btn btn-primary", href: connectionHash(NEW_CONNECTION, actionProvider) }, t("New connection"))],
   }), catalogNotices, status, split);
   list.restoreScroll();
 
@@ -136,7 +137,7 @@ export async function renderProviders(main, { config, rest, query, refresh }) {
       order = next;
       if (split.isConnected) draw();
     } catch (error) {
-      throw new Error(`Could not save provider order: ${error.message}`);
+      throw new Error(t`Could not save provider order: ${error.message}`);
     } finally {
       savingOrder = false;
     }
@@ -147,7 +148,7 @@ export async function renderProviders(main, { config, rest, query, refresh }) {
     updateList();
     pane?.update(entries.get(selected) || { ...selectedEntry, connections: [] }, machineError, checking);
     checkAll.disabled = Boolean(checking);
-    checkAll.textContent = checking === ALL_CONNECTIONS ? "Checking…" : "Check all";
+    checkAll.textContent = checking === ALL_CONNECTIONS ? t("Checking…") : t("Check all");
   }
   const poller = connectionPoller(split, {
     apply(response) {
@@ -158,7 +159,7 @@ export async function renderProviders(main, { config, rest, query, refresh }) {
     },
     onError(error) {
       checking = null;
-      status.textContent = `Could not update connection status: ${error.message}`;
+      status.textContent = t`Could not update connection status: ${error.message}`;
       draw();
     },
   });
@@ -202,8 +203,8 @@ export async function renderProviders(main, { config, rest, query, refresh }) {
       });
     } else {
       detail.append(declarations.error
-        ? emptyState("Declarations could not be loaded.")
-        : emptyState(`No declaration named "${resource}".`));
+        ? emptyState(t("Declarations could not be loaded."))
+        : emptyState(t`No declaration named "${resource}".`));
     }
   } else if (connectionEditor) {
     editor = openConnectionPane(detail, connections, connId, {
@@ -230,7 +231,7 @@ export async function renderProviders(main, { config, rest, query, refresh }) {
       },
     }));
   } else {
-    detail.append(selected ? emptyState(`No provider named "${selected}".`) : emptyState("Select a provider."));
+    detail.append(selected ? emptyState(t`No provider named "${selected}".`) : emptyState(t("Select a provider.")));
   }
   draw();
   machineRequest.then(([machineResult, toolsResult]) => {

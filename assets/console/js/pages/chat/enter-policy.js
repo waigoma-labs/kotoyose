@@ -1,6 +1,8 @@
 // Whether an Enter keydown sends the message. Touch screens are also used with physical keyboards, so
 // `pointer: coarse` alone never turns Enter-to-send off; only an on-screen keyboard that is actually open does.
 
+import { t } from "../../core/i18n.js";
+
 export const SEND_KEY = Object.freeze({ AUTO: "auto", ENTER: "enter", MOD_ENTER: "mod-enter" });
 
 // The on-screen keyboard shrinks the visual viewport; a physical keyboard does not.
@@ -22,5 +24,5 @@ export function softKeyboardVisible({ matchMedia, visualViewport, innerHeight } 
 
 /** The textarea's tooltip for a send-key setting. */
 export function sendKeyHint(sendKey) {
-  return sendKey === SEND_KEY.MOD_ENTER ? "Ctrl+Enter to send" : "Enter to send, Shift+Enter for a new line";
+  return sendKey === SEND_KEY.MOD_ENTER ? t("Ctrl+Enter to send") : t("Enter to send, Shift+Enter for a new line");
 }

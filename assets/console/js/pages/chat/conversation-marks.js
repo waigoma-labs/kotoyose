@@ -3,10 +3,11 @@
 // running or that ended in the last minute; the Host knows them all, so a reply that finished while no page was open
 // still shows as unread. Filled by attention-link.js. DOM-free.
 
+import { t } from "../../core/i18n.js";
 import { isLiveTurnStatus, TURN_STATUS, TURN_STATUS_META } from "./turn-status.js";
 
 const MAX_SETTLED = 200;
-const QUESTION_META = Object.freeze({ tone: "warning", label: "Question waiting", active: true, badge: true });
+const QUESTION_META = Object.freeze({ tone: "warning", label: t("Question waiting"), active: true, badge: true });
 
 /** The Host's items as `conversation key -> { waiting, turnId, unread, failed }`. */
 function marksFrom(items) {

@@ -8,6 +8,7 @@
 import { newRequestId } from "./helpers.js";
 import { api } from "../../core/api.js";
 import { el } from "../../core/dom.js";
+import { t } from "../../core/i18n.js";
 import { errorLine } from "../../components/states.js";
 import { composeOutgoingContent } from "./attachments.js";
 import { fileIds, fileItems, isHistoryRefusal, isRefusal, UNCONFIRMED_TEXT } from "./file-attachment-model.js";
@@ -24,7 +25,7 @@ import {
   STEER_HEADING, STEER_NETWORK_TEXT, removeSent, steerOutcome, withdrawErrorText,
 } from "./queue-model.js";
 
-const GONE_BEFORE_EDIT = "This message was sent or removed before your edit.";
+const GONE_BEFORE_EDIT = t("This message was sent or removed before your edit.");
 // 空のキューに残った知らせを消すまでの同期の回数 (エラーは次の同期、知らせは読む間を置く)。
 const CLEAR_AFTER = { error: 1, notice: 3 };
 // 途中指示が「委譲の子の turn」などで渡せず、キューへ回すことを表す (`submit` の内側だけで使う)。
@@ -38,7 +39,7 @@ const NO_ANSWER = Symbol("no_answer");
 const withdrawing = new Set();
 
 function failureText(err) {
-  return queueErrorText(err?.data?.error?.code) ?? err?.message ?? "Request failed";
+  return queueErrorText(err?.data?.error?.code) ?? err?.message ?? t("Request failed");
 }
 
 /** 取り下げを送る。応答が無ければ間を空けて送り直し、それでも無ければ `NO_ANSWER`。Host の断りは投げる。 */
@@ -112,27 +113,27 @@ export function mountQueue(chat) {
   const button = (label, className, onClick) => el("button", { type: "button", class: className, onclick: onClick }, label);
 
   const holdText = el("span", { class: "chat-queue-hold-text" });
-  const sendNowButton = button("Send now", "btn btn-sm", () => void sendNow());
-  const discardButton = button("Discard all", "btn btn-sm btn-quiet-danger", () => void discardAll());
+  const sendNowButton = button(t("Send now"), "btn btn-sm", () => void sendNow());
+  const discardButton = button(t("Discard all"), "btn btn-sm btn-quiet-danger", () => void discardAll());
   // 読み上げの対象は、保留の帯とエラーの行だけ。一覧の行は周期ごとに入れ替わらず、読み上げない。
   const hold = el("div", { class: "chat-queue-hold", hidden: true, "aria-live": "polite" },
     holdText, el("span", { class: "chat-queue-actions" }, sendNowButton, discardButton));
   // A chat a usage limit stopped: when it goes on, and what the user can do about it.
   const limitText = el("span", { class: "chat-queue-hold-text" });
   const limitButtons = {
-    wait: button("Continue then", "btn btn-sm", () => void actOnLimit("wait")),
-    now: button("Resume now", "btn btn-sm", () => void actOnLimit("now")),
-    cancel: button("Cancel", "btn btn-sm", () => void actOnLimit("cancel")),
+    wait: button(t("Continue then"), "btn btn-sm", () => void actOnLimit("wait")),
+    now: button(t("Resume now"), "btn btn-sm", () => void actOnLimit("now")),
+    cancel: button(t("Cancel"), "btn btn-sm", () => void actOnLimit("cancel")),
   };
   const limitActions = el("span", { class: "chat-queue-actions" });
   let limitShown = "";
   const limit = el("div", { class: "chat-queue-limit", hidden: true, "aria-live": "polite" },
     limitText, limitActions);
-  const lead = el("div", { class: "chat-queue-lead", hidden: true }, "Queued");
+  const lead = el("div", { class: "chat-queue-lead", hidden: true }, t("Queued"));
   // turn に渡して、まだモデルに届いていない文。キューの件数・保留・並びには入らない。
   const steeredLead = el("div", { class: "chat-queue-lead chat-queue-steered", hidden: true }, STEER_HEADING);
-  const steeredList = el("ul", { class: "chat-queue-list", "aria-label": "Steered messages" });
-  const list = el("ul", { class: "chat-queue-list", "aria-label": "Queued messages" });
+  const steeredList = el("ul", { class: "chat-queue-list", "aria-label": t("Steered messages") });
+  const list = el("ul", { class: "chat-queue-list", "aria-label": t("Queued messages") });
   const notice = el("div", { class: "chat-queue-message" });
   const node = el("div", { class: "chat-queue", hidden: true }, limit, hold, steeredLead, steeredList, lead, list, notice);
 
@@ -143,10 +144,10 @@ export function mountQueue(chat) {
     const sig = JSON.stringify([view.preview, view.counts, view.full]);
     const cached = rows.get(view.id);
     if (cached && cached.sig === sig && !cached.editing) return cached;
-    const edit = button("Edit", "btn btn-sm btn-quiet", () => startEditing(item));
-    edit.setAttribute("aria-label", `Edit queued message: ${view.preview}`);
-    const remove = button("Delete", "btn btn-sm btn-quiet-danger", () => void run(() => api.deleteQueuedMessage(key, view.id)));
-    remove.setAttribute("aria-label", `Delete queued message: ${view.preview}`);
+    const edit = button(t("Edit"), "btn btn-sm btn-quiet", () => startEditing(item));
+    edit.setAttribute("aria-label", t`Edit queued message: ${view.preview}`);
+    const remove = button(t("Delete"), "btn btn-sm btn-quiet-danger", () => void run(() => api.deleteQueuedMessage(key, view.id)));
+    remove.setAttribute("aria-label", t`Delete queued message: ${view.preview}`);
     const entry = {
       sig, edit, remove, editing: false,
       node: el("li", { class: "chat-queue-row" },
@@ -166,10 +167,10 @@ export function mountQueue(chat) {
     const entry = { sig, edit: null, remove: null, node: null };
     let actions = null;
     if (item.withdrawable) {
-      entry.edit = button("Edit", "btn btn-sm btn-quiet", () => void withdraw(item, { edit: true }));
-      entry.edit.setAttribute("aria-label", `Edit steered message: ${preview}`);
-      entry.remove = button("Remove", "btn btn-sm btn-quiet-danger", () => void withdraw(item, { edit: false }));
-      entry.remove.setAttribute("aria-label", `Remove steered message: ${preview}`);
+      entry.edit = button(t("Edit"), "btn btn-sm btn-quiet", () => void withdraw(item, { edit: true }));
+      entry.edit.setAttribute("aria-label", t`Edit steered message: ${preview}`);
+      entry.remove = button(t("Remove"), "btn btn-sm btn-quiet-danger", () => void withdraw(item, { edit: false }));
+      entry.remove.setAttribute("aria-label", t`Remove steered message: ${preview}`);
       actions = el("span", { class: "chat-queue-actions" }, entry.edit, entry.remove);
     }
     entry.node = el("li", { class: "chat-queue-row" },
@@ -181,7 +182,7 @@ export function mountQueue(chat) {
   function editRow(id) {
     const cached = rows.get(id);
     if (cached?.editing) return cached;
-    const field = el("textarea", { class: "input chat-queue-edit", rows: 2, "aria-label": "Edit queued message" });
+    const field = el("textarea", { class: "input chat-queue-edit", rows: 2, "aria-label": t("Edit queued message") });
     field.value = editing.text;
     field.addEventListener("input", () => { editing.text = field.value; });
     field.addEventListener("keydown", (event) => {
@@ -194,8 +195,8 @@ export function mountQueue(chat) {
         void saveEdit(id);
       }
     });
-    const save = button("Save", "btn btn-sm btn-primary", () => void saveEdit(id));
-    const cancel = button("Cancel", "btn btn-sm btn-quiet", stopEditing);
+    const save = button(t("Save"), "btn btn-sm btn-primary", () => void saveEdit(id));
+    const cancel = button(t("Cancel"), "btn btn-sm btn-quiet", stopEditing);
     const entry = {
       sig: "editing", editing: true, field, save, cancel,
       node: el("li", { class: "chat-queue-row is-editing", "data-editing": true }, field, el("span", { class: "chat-queue-actions" }, save, cancel)),
@@ -550,7 +551,7 @@ export function mountQueue(chat) {
     await turnStore.syncActiveTurns();
     if (!chat.isAlive() || chat.conversationKey !== asked) return;
     if (chat.isStreaming?.()) {
-      chat.errorArea.replaceChildren(errorLine("The turn has just finished. Send again in a moment."));
+      chat.errorArea.replaceChildren(errorLine(t("The turn has just finished. Send again in a moment.")));
     } else {
       void chat.submitMessage();
     }

@@ -5,6 +5,7 @@
 
 import { icon } from "../../components/icons.js";
 import { el } from "../../core/dom.js";
+import { t } from "../../core/i18n.js";
 import { createBackgroundBlocker } from "./background-blocker.js";
 import { createDrawerMotion } from "./drawer-motion.js";
 import {
@@ -48,7 +49,7 @@ export function mountSidePane({
   const byId = (id) => panels.find((panel) => panel.id === id) ?? null;
 
   const toggle = el("button", {
-    type: "button", class: "chat-icon-btn chat-side-toggle", title: "Side panel", "aria-label": "Side panel",
+    type: "button", class: "chat-icon-btn chat-side-toggle", title: t("Side panel"), "aria-label": t("Side panel"),
     "aria-expanded": "false", "aria-controls": PANE_ID,
     onclick: () => (open ? close({ restoreFocus: true }) : show(null, { opener: toggle })),
   }, icon("panel-right"));
@@ -61,11 +62,11 @@ export function mountSidePane({
     onTouch: () => adopt(),
   });
   const closeButton = el("button", {
-    type: "button", class: "chat-quiet-icon chat-side-close", title: "Close side panel", "aria-label": "Close side panel",
+    type: "button", class: "chat-quiet-icon chat-side-close", title: t("Close side panel"), "aria-label": t("Close side panel"),
     onclick: () => close({ restoreFocus: true }),
   }, icon("close"));
   // With no tab open the body lists the panels, as the "+" menu does.
-  const launcher = el("ul", { class: "chat-side-launcher", "aria-label": "Panels" });
+  const launcher = el("ul", { class: "chat-side-launcher", "aria-label": t("Panels") });
   const wrappers = new Map(panels.map((panel) => [panel.id,
     el("div", {
       class: "chat-side-panel", role: "tabpanel", id: tabpanelId(panel.id), "aria-labelledby": tabId(panel.id), "data-panel": panel.id, hidden: true,
@@ -76,9 +77,9 @@ export function mountSidePane({
   const body = el("div", { class: "chat-side-body" }, launcher, ...wrappers.values());
 
   const handle = el("div", {
-    class: "chat-side-handle", role: "separator", "aria-orientation": "vertical", "aria-label": "Resize side panel", tabindex: "0",
+    class: "chat-side-handle", role: "separator", "aria-orientation": "vertical", "aria-label": t("Resize side panel"), tabindex: "0",
   });
-  const node = el("aside", { id: PANE_ID, class: "card chat-side-pane", "aria-label": "Side panel", hidden: true },
+  const node = el("aside", { id: PANE_ID, class: "card chat-side-pane", "aria-label": t("Side panel"), hidden: true },
     handle,
     el("div", { class: "chat-side-inner" },
       el("header", { class: "chat-side-head" }, tabsStrip.node, closeButton),
@@ -386,7 +387,7 @@ export function mountSidePane({
     },
     /** A dim dot on the opener with its meaning in the accessible name; null clears it. */
     setCue(text) {
-      const label = text ? `Side panel (${text})` : "Side panel";
+      const label = text ? t`Side panel (${text})` : t("Side panel");
       toggle.setAttribute("aria-label", label);
       toggle.setAttribute("title", label);
       if (text) toggle.setAttribute("data-attention", "");

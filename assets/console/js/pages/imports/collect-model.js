@@ -1,11 +1,13 @@
 // Collect model: pure helpers for the host collection loop (range -> since, page totals, status and summary text).
 
+import { counted, t } from "../../core/i18n.js";
+
 export const COLLECT_SOURCES = [
-  { value: "all", label: "All sources" },
+  { value: "all", label: t("All sources") },
   { value: "claude", label: "Claude Code" },
   { value: "codex", label: "Codex" },
   { value: "cursor", label: "Cursor" },
-  { value: "cursor-editor", label: "Cursor (editor)" },
+  { value: "cursor-editor", label: t("Cursor (editor)") },
   { value: "grok", label: "Grok" },
 ];
 
@@ -15,10 +17,10 @@ export const MAX_PAGES = 200;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 export const COLLECT_RANGES = [
-  { value: "all", label: "All time", days: null },
-  { value: "7", label: "Last 7 days", days: 7 },
-  { value: "30", label: "Last 30 days", days: 30 },
-  { value: "90", label: "Last 90 days", days: 90 },
+  { value: "all", label: t("All time"), days: null },
+  { value: "7", label: t("Last 7 days"), days: 7 },
+  { value: "30", label: t("Last 30 days"), days: 30 },
+  { value: "90", label: t("Last 90 days"), days: 90 },
 ];
 
 /** The RFC 3339 `since` for a range value, or null for "All time" and anything unknown. */
@@ -61,36 +63,36 @@ export function addPage(totals, page) {
   };
 }
 
-const plural = (value, one, many) => `${value.toLocaleString("en-US")} ${value === 1 ? one : many}`;
+const plural = (value, one, many) => counted(value, one, many, value.toLocaleString("en-US"));
 
 /** The live line while a run is in progress. */
 export function progressText(totals) {
-  const done = `${totals.filesProcessed.toLocaleString("en-US")} ${totals.filesProcessed === 1 ? "file" : "files"} done`;
-  const left = totals.filesLeft === null ? "" : `, ${totals.filesLeft.toLocaleString("en-US")} left`;
-  return `Imported ${plural(totals.imported, "turn", "turns")} · ${done}${left}`;
+  const done = t`${totals.filesProcessed.toLocaleString("en-US")} ${totals.filesProcessed === 1 ? "file" : "files"} done`;
+  const left = totals.filesLeft === null ? "" : t`, ${totals.filesLeft.toLocaleString("en-US")} left`;
+  return t`Imported ${plural(totals.imported, "turn", "turns")} · ${done}${left}`;
 }
 
 /** The sentences shown when a run ends (or stops, or fails part-way). */
 export function summaryText(totals) {
-  const parts = [`Imported ${plural(totals.imported, "turn", "turns")} from ${plural(totals.filesProcessed, "file", "files")}.`];
-  if (totals.duplicates > 0) parts.push(`${totals.duplicates.toLocaleString("en-US")} ${totals.duplicates === 1 ? "was" : "were"} already imported.`);
+  const parts = [t`Imported ${plural(totals.imported, "turn", "turns")} from ${plural(totals.filesProcessed, "file", "files")}.`];
+  if (totals.duplicates > 0) parts.push(t`${totals.duplicates.toLocaleString("en-US")} ${totals.duplicates === 1 ? "was" : "were"} already imported.`);
   if (totals.byTool > 0) parts.push(byToolText(totals.byTool));
-  if (totals.skippedOwn > 0) parts.push(`${totals.skippedOwn.toLocaleString("en-US")} belonged to Kotoyose's own runs.`);
-  if (totals.errors.length > 0) parts.push(`${plural(totals.errors.length, "file", "files")} could not be read.`);
-  if (totals.scanErrors.length > 0) parts.push(`${plural(totals.scanErrors.length, "folder", "folders")} could not be scanned.`);
+  if (totals.skippedOwn > 0) parts.push(t`${totals.skippedOwn.toLocaleString("en-US")} belonged to Kotoyose's own runs.`);
+  if (totals.errors.length > 0) parts.push(t`${plural(totals.errors.length, "file", "files")} could not be read.`);
+  if (totals.scanErrors.length > 0) parts.push(t`${plural(totals.scanErrors.length, "folder", "folders")} could not be scanned.`);
   return parts.join(" ");
 }
 
 /** One line of the error list: `file — message`. */
 export function errorLine(error) {
-  return `${error?.file ?? "unknown file"} — ${error?.message ?? "could not be read"}`;
+  return `${error?.file ?? t("unknown file")} — ${error?.message ?? t("could not be read")}`;
 }
 
 /** The note for imported turns whose sessions another tool started; Chat files them under Automated. */
 export function byToolText(count) {
   const value = Math.max(0, Number(count) || 0);
   if (value === 0) return "";
-  return `${value.toLocaleString("en-US")} ${value === 1 ? "was" : "were"} started by tools and filed under Automated in Chat.`;
+  return t`${value.toLocaleString("en-US")} ${value === 1 ? "was" : "were"} started by tools and filed under Automated in Chat.`;
 }
 
 /** Units a child still has to read after one Collect (0 when the child does not report it). */
@@ -100,8 +102,8 @@ export function childLeft(data) {
 
 /** The live line while a child Collect runs: the running totals, and the units left when the child reports them. */
 export function childProgressText({ imported, pages, left } = {}) {
-  const parts = [`Imported ${plural(count(imported), "turn", "turns")}`, plural(count(pages), "page", "pages")];
-  if (count(left) > 0) parts.push(`${count(left).toLocaleString("en-US")} left`);
+  const parts = [t`Imported ${plural(count(imported), "turn", "turns")}`, plural(count(pages), "page", "pages")];
+  if (count(left) > 0) parts.push(t`${count(left).toLocaleString("en-US")} left`);
   return parts.join(" · ");
 }
 

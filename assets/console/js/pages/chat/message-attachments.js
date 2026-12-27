@@ -1,6 +1,8 @@
 // Pure helpers for what a user message carried: images and attached text files (no DOM).
 // The live path reads `record.attachments`; a stored turn is rebuilt from its prompt text and its stored messages.
 
+import { t } from "../../core/i18n.js";
+
 const IMAGE_DATA_URL = /^data:image\/(png|jpeg|gif|webp);base64,/i;
 const ATTACHED_FILE_BLOCK = /<attached_file name="([^"]*)">[\s\S]*?<\/attached_file>\n*/g;
 // Host が作る、ファイル添付のブロック (内容ではなく置き場所を持つ)。テキストの添付とは 1 行目で見分ける。
@@ -15,7 +17,7 @@ export function storedUserImages(turn) {
   const images = parts.flatMap((part, index) => {
     const dataUrl = part.image_url?.url;
     if (typeof dataUrl !== "string" || !IMAGE_DATA_URL.test(dataUrl)) return [];
-    return [{ kind: "image", name: `Image ${index + 1}`, dataUrl }];
+    return [{ kind: "image", name: t`Image ${index + 1}`, dataUrl }];
   });
   return { images, total: parts.length };
 }

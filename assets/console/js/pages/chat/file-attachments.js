@@ -2,6 +2,7 @@
 
 import { el } from "../../core/dom.js";
 import { bytesLabel } from "../../core/format.js";
+import { t } from "../../core/i18n.js";
 import { conversationDraftKey, draftsHold, loadDraft, sameSelection, saveDraft } from "./draft-store.js";
 import {
   childName, CONSENT_FILES_NOTE, EARLIER_FILES_NOTE, fileCard, fileItems, fileRefusal, filesBlockedReason, isHistoryRefusal, MAX_FILES_PER_MESSAGE, PHASE, uploadTarget,
@@ -95,7 +96,7 @@ export function filesWarnings(chat) {
   const files = fileItems(chat.attachments);
   if (!files.length) return [];
   const tooMany = files.length > MAX_FILES_PER_MESSAGE
-    ? `You can attach up to ${MAX_FILES_PER_MESSAGE} files per message. Remove some.` : null;
+    ? t`You can attach up to ${MAX_FILES_PER_MESSAGE} files per message. Remove some.` : null;
   // 送れなかった送信の断り書きは、戻した札が持つ。
   return [currentRefusal(chat), tooMany, ...new Set(files.map((item) => item.notice))].filter(Boolean);
 }
@@ -141,14 +142,14 @@ export function fileChip(chat, item, onRemove, say) {
     via.hidden = !note;
     reason.textContent = card.reason;
     reason.hidden = !card.reason;
-    action.textContent = act === "retry" ? "Retry" : "Attach again";
+    action.textContent = act === "retry" ? t("Retry") : t("Attach again");
     action.hidden = !act;
     action.setAttribute("aria-label", `${action.textContent}: ${item.name}`);
     // 押したボタンが消えるときは、同じ札の × にフォーカスを移す。
     if (focused && action.hidden) remove.focus();
     const running = upload.state.phase === PHASE.uploading || upload.state.phase === PHASE.delivering;
-    remove.setAttribute("aria-label", running ? `Cancel upload of ${item.name}` : `Remove ${item.name}`);
-    remove.setAttribute("title", running ? "Cancel upload" : "Remove");
+    remove.setAttribute("aria-label", running ? t`Cancel upload of ${item.name}` : t`Remove ${item.name}`);
+    remove.setAttribute("title", running ? t("Cancel upload") : t("Remove"));
     if (card.progress === null) node.removeAttribute("data-progress");
     else node.setAttribute("data-progress", String(card.progress));
     node.style.setProperty("--chat-attach-progress", `${card.progress ?? 0}%`);
@@ -181,7 +182,7 @@ export function addFileAttachment(chat, source, { owner, target }) {
   const stored = here ? null : loadDraft(owner.draftKey) ?? { text: "", attachments: [], selection: null };
   const attachments = here ? chat.attachments : stored.attachments;
   if (fileItems(attachments).length >= MAX_FILES_PER_MESSAGE) {
-    return `You can attach up to ${MAX_FILES_PER_MESSAGE} files per message.`;
+    return t`You can attach up to ${MAX_FILES_PER_MESSAGE} files per message.`;
   }
   attachments.push({ kind: "file", name: source.name, size: source.size, upload: createUpload(source, target) });
   if (!here) saveDraft(owner.draftKey, stored);
@@ -201,7 +202,7 @@ export function discardRewindUploads(chat) {
  * @returns {{ node: HTMLElement, say: (upload: object, name: string, card: object) => void }}
  */
 export function uploadAnnouncer() {
-  const node = el("div", { class: "sr-only chat-attach-live", role: "log", "aria-label": "Upload progress" });
+  const node = el("div", { class: "sr-only chat-attach-live", role: "log", "aria-label": t("Upload progress") });
   const said = new WeakMap(); // upload → { step, reason }
   const line = (text) => {
     node.append(el("p", {}, text));
@@ -212,11 +213,11 @@ export function uploadAnnouncer() {
     const half = (card.progress ?? 0) >= 50 ? 1 : 0;
     const step = phase === PHASE.ready ? 4 : phase === PHASE.delivering ? 2 + half : half;
     const before = said.get(upload);
-    const child = childName(machine) ?? "the other machine";
+    const child = childName(machine) ?? t("the other machine");
     if (card.reason && card.reason !== before?.reason) line(`${name}: ${card.reason}`);
     if (before && step > before.step) {
-      const done = childName(machine) ? `sent to ${child}` : "upload finished";
-      line(`${name}: ${[null, "50% uploaded", `sending to ${child}`, `50% sent to ${child}`, done][step]}`);
+      const done = childName(machine) ? t`sent to ${child}` : t("upload finished");
+      line(`${name}: ${[null, t("50% uploaded"), t`sending to ${child}`, t`50% sent to ${child}`, done][step]}`);
     }
     said.set(upload, { step, reason: card.reason });
   }

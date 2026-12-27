@@ -1,14 +1,15 @@
+import { t } from "../../core/i18n.js";
 import { stripNotices } from "./agent-notice.js";
 import { savedFileItem } from "./file-attachment-model.js";
 import { savedFiles, storedUserImages } from "./message-attachments.js";
 import { isInProgressInteraction } from "./turn-status.js";
 
-export const REWIND_CONFIRM_TITLE = "Rewind to before this message?";
-export const REWIND_CONFIRM_FORK = "The conversation forks; the original stays in the sidebar.";
-export const REWIND_CONFIRM_FILES = "Only the conversation goes back — file changes stay.";
+export const REWIND_CONFIRM_TITLE = t("Rewind to before this message?");
+export const REWIND_CONFIRM_FORK = t("The conversation forks; the original stays in the sidebar.");
+export const REWIND_CONFIRM_FILES = t("Only the conversation goes back — file changes stay.");
 export const REWIND_CONFIRM = `${REWIND_CONFIRM_TITLE} ${REWIND_CONFIRM_FORK} ${REWIND_CONFIRM_FILES}`;
 
-export const REWIND_LABEL = "Rewind to before this message";
+export const REWIND_LABEL = t("Rewind to before this message");
 
 function hasUserContentInMessages(messages) {
   if (!Array.isArray(messages)) return false;
@@ -80,7 +81,7 @@ const finished = (turn) => turn.status == null || turn.status === "completed";
 
 /** Why the conversation cannot be forked right now, or null. A turn running elsewhere shows as in progress. */
 export function forkBlocker({ turns, running }) {
-  if (running || turns.some(isInProgressInteraction)) return "Wait for the running turn to finish";
+  if (running || turns.some(isInProgressInteraction)) return t("Wait for the running turn to finish");
   return null;
 }
 

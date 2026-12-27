@@ -1,6 +1,7 @@
+import { t } from "../../core/i18n.js";
 import { moveChoices } from "./projects-model.js";
 
-export const RUNNING_REASON = "Wait for the running turn to finish";
+export const RUNNING_REASON = t("Wait for the running turn to finish");
 
 /** A conversation's link as an absolute URL, for a new tab or the clipboard. */
 export function absoluteChatUrl(href, base) {
@@ -16,12 +17,12 @@ export function absoluteChatUrl(href, base) {
 export function sessionMenuGroups({ running, projects, project, canCreateProject }) {
   const busy = running ? { disabled: true, reason: RUNNING_REASON } : {};
   const choices = moveChoices(projects, project).map((choice) => ({ id: "move", ...choice }));
-  if (canCreateProject) choices.push({ id: "new-project", label: "New project…" });
+  if (canCreateProject) choices.push({ id: "new-project", label: t("New project…") });
   return [
-    [{ id: "open-tab", label: "Open in new tab" }],
-    [{ id: "rename", label: "Rename" }, { id: "copy-link", label: "Copy link" }],
-    [{ id: "move", label: "Move to project", submenu: choices }],
-    [{ id: "fork", label: "Fork", ...busy }, { id: "copy-id", label: "Copy conversation ID" }],
-    [{ id: "delete", label: "Delete", danger: true, ...busy }],
+    [{ id: "open-tab", label: t("Open in new tab") }],
+    [{ id: "rename", label: t("Rename") }, { id: "copy-link", label: t("Copy link") }],
+    [{ id: "move", label: t("Move to project"), submenu: choices }],
+    [{ id: "fork", label: t("Fork"), ...busy }, { id: "copy-id", label: t("Copy conversation ID") }],
+    [{ id: "delete", label: t("Delete"), danger: true, ...busy }],
   ];
 }

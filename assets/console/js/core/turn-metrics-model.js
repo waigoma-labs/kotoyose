@@ -1,20 +1,22 @@
+import { t } from "./i18n.js";
+
 export function formatGenerationRate(rate, estimated) {
   if (!Number.isFinite(rate)) return null;
-  return estimated ? `≈ ${rate.toFixed(0)} tok/s` : `${rate.toFixed(1)} tok/s`;
+  return estimated ? t`≈ ${rate.toFixed(0)} tok/s` : t`${rate.toFixed(1)} tok/s`;
 }
 
 export function formatTtft(ms) {
   if (!Number.isFinite(ms)) return null;
   const tenths = Math.round(ms / 100);
   const seconds = tenths < 100 ? (tenths / 10).toFixed(1) : (ms / 1000).toFixed(0);
-  return `TTFT ${seconds}s`;
+  return t`TTFT ${seconds}s`;
 }
 
-export const ESTIMATED_RATE_TITLE = "Estimated from characters (≈4 per token)";
+export const ESTIMATED_RATE_TITLE = t("Estimated from characters (≈4 per token)");
 
 const MEASURED_RATE_TITLES = Object.freeze({
-  server: "Measured by the server",
-  measured: "Measured by Kotoyose",
+  server: t("Measured by the server"),
+  measured: t("Measured by Kotoyose"),
 });
 
 export function rateSourceTitle({ gen_source: source, estimated } = {}) {

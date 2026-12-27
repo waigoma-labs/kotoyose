@@ -2,6 +2,7 @@
 // text around them, so that nothing sent to the model is hidden.
 
 import { el } from "../../core/dom.js";
+import { t } from "../../core/i18n.js";
 import { selectInput, textArea } from "../../components/form.js";
 import { fold } from "../../components/setting-row.js";
 
@@ -10,15 +11,15 @@ const LANGUAGES = [{ value: "en", label: "English" }, { value: "ja", label: "日
 /** @param {(patch: object) => Promise<void>} save */
 export function inspectionPrompt(save) {
   let prompt = null;
-  const language = selectInput("en", LANGUAGES, { "aria-label": "Answer in" });
+  const language = selectInput("en", LANGUAGES, { "aria-label": t("Answer in") });
   language.addEventListener("change", () => save({ language: language.value }));
 
   const [before, mine, after] = ["prompt-fixed", null, "prompt-fixed"].map((name) => el("span", { class: name }));
-  const instructions = textArea("", { "aria-label": "Your instructions", rows: 8 }, { mono: false });
-  const saveButton = el("button", { class: "btn btn-primary", type: "button", onclick: () => save({ instructions: instructions.value }) }, "Save");
-  const undo = el("button", { class: "btn btn-quiet", type: "button", onclick: () => { instructions.value = prompt.instructions; syncButtons(); } }, "Undo");
+  const instructions = textArea("", { "aria-label": t("Your instructions"), rows: 8 }, { mono: false });
+  const saveButton = el("button", { class: "btn btn-primary", type: "button", onclick: () => save({ instructions: instructions.value }) }, t("Save"));
+  const undo = el("button", { class: "btn btn-quiet", type: "button", onclick: () => { instructions.value = prompt.instructions; syncButtons(); } }, t("Undo"));
   // Empty instructions mean the default ones.
-  const reset = el("button", { class: "btn", type: "button", onclick: () => save({ instructions: "" }) }, "Use default");
+  const reset = el("button", { class: "btn", type: "button", onclick: () => save({ instructions: "" }) }, t("Use default"));
   const syncButtons = () => {
     const changed = instructions.value.trim() !== prompt.instructions;
     saveButton.hidden = !changed;
@@ -28,15 +29,15 @@ export function inspectionPrompt(save) {
   };
   instructions.addEventListener("input", syncButtons);
 
-  const node = fold("Instructions", null,
+  const node = fold(t("Instructions"), null,
     instructions,
     el("div", { class: "form-actions-end" }, reset, undo, saveButton),
-    el("details", { class: "raw-details" }, el("summary", {}, "Show full prompt"),
-      el("p", { class: "hint" }, "Dimmed text is fixed."),
-      el("pre", { class: "prompt-full", tabindex: "0", "aria-label": "Full prompt" }, before, mine, after)));
+    el("details", { class: "raw-details" }, el("summary", {}, t("Show full prompt")),
+      el("p", { class: "hint" }, t("Dimmed text is fixed.")),
+      el("pre", { class: "prompt-full", tabindex: "0", "aria-label": t("Full prompt") }, before, mine, after)));
 
   return {
-    facts: [{ name: "Answer in", control: true, value: language }],
+    facts: [{ name: t("Answer in"), control: true, value: language }],
     node,
     sync(data) {
       language.value = data.language;
@@ -46,7 +47,7 @@ export function inspectionPrompt(save) {
       before.textContent = `${prompt.before.trimEnd()}\n\n`;
       mine.textContent = prompt.instructions;
       after.textContent = `\n\n${prompt.after.trimStart()}`;
-      node.setValue(prompt.instructions === prompt.default_instructions ? "Default" : "Edited");
+      node.setValue(prompt.instructions === prompt.default_instructions ? t("Default") : t("Edited"));
       if (!typing) instructions.value = prompt.instructions;
       syncButtons();
     },

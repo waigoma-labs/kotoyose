@@ -3,6 +3,7 @@
 
 import { el } from "../core/dom.js";
 import { count } from "../core/format.js";
+import { counted, t } from "../core/i18n.js";
 
 export const DIFF_LINE_LIMIT = 2000;
 export const DIFF_CONTEXT_LINES = 3;
@@ -19,7 +20,7 @@ function makeSeparator(hiddenCount) {
   return {
     type: "separator",
     count: hiddenCount,
-    text: `… ${hiddenCount} ${hiddenCount === 1 ? "unchanged line" : "unchanged lines"}`,
+    text: `… ${counted(hiddenCount, "unchanged line")}`,
   };
 }
 
@@ -228,8 +229,8 @@ const GUTTER_CHAR = Object.freeze({
 });
 
 const SR_LABEL = Object.freeze({
-  add: "Added ",
-  remove: "Removed ",
+  add: t("Added "),
+  remove: t("Removed "),
 });
 
 function renderFallbackBlocks(oldText, newText, hasOld, hasNew) {
@@ -237,20 +238,20 @@ function renderFallbackBlocks(oldText, newText, hasOld, hasNew) {
   if (hasOld) {
     blocks.push(
       el("div", { class: "diff-block" },
-        el("div", { class: "diff-block-label small muted" }, "Old"),
+        el("div", { class: "diff-block-label small muted" }, t("Old")),
         el("pre", { class: "diff-block-pre mono" }, String(oldText))),
     );
   }
   if (hasNew) {
     blocks.push(
       el("div", { class: "diff-block" },
-        el("div", { class: "diff-block-label small muted" }, "New"),
+        el("div", { class: "diff-block-label small muted" }, t("New")),
         el("pre", { class: "diff-block-pre mono" }, String(newText))),
     );
   }
   return el("div", { class: "diff-fallback" },
     el("div", { class: "diff-fallback-note small muted" },
-      `Diff exceeds ${count(DIFF_LINE_LIMIT)} lines; showing old and new blocks.`),
+      t`Diff exceeds ${count(DIFF_LINE_LIMIT)} lines; showing old and new blocks.`),
     el("div", { class: "diff-fallback-blocks" }, blocks));
 }
 

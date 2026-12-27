@@ -3,6 +3,7 @@
 
 import { api } from "../core/api.js";
 import { el } from "../core/dom.js";
+import { t } from "../core/i18n.js";
 import { tagColor } from "../core/tag-view.js";
 import { textInput } from "./form.js";
 
@@ -32,7 +33,7 @@ async function saveTags(kind, target, values) {
     const stored = await api.putTags(kind, target, values);
     return Array.isArray(stored?.tags) ? [...stored.tags] : values;
   } catch (failure) {
-    throw new Error(`Saved, but the tags were not saved: ${failure.message}`);
+    throw new Error(t`Saved, but the tags were not saved: ${failure.message}`);
   }
 }
 
@@ -46,10 +47,10 @@ export function tagChips(kind, name, tags = [], { error = null, suggestions = []
   let saved = [...tags];
   let values = [...saved];
   const chips = el("div", { class: "tag-chips" });
-  const node = el("div", { role: "group", "aria-label": "Tags" }, chips,
-    error ? el("p", { class: "hint" }, `Tags could not be loaded: ${error}`) : null);
+  const node = el("div", { role: "group", "aria-label": t("Tags") }, chips,
+    error ? el("p", { class: "hint" }, t`Tags could not be loaded: ${error}`) : null);
   const listId = suggestions.length ? `tag-suggestions-${++nextSuggestionsId}` : null;
-  const input = textInput("", { "aria-label": "New tag", list: listId }, { mono: false });
+  const input = textInput("", { "aria-label": t("New tag"), list: listId }, { mono: false });
   const datalist = listId ? el("datalist", { id: listId },
     [...new Set(suggestions)].map((tag) => el("option", { value: tag }))) : null;
   let editing = false;
@@ -66,16 +67,16 @@ export function tagChips(kind, name, tags = [], { error = null, suggestions = []
     return tag && !values.includes(tag) ? tag : null;
   };
   function syncAdd() {
-    const label = values.length ? "Add tag" : "Add tags";
+    const label = values.length ? t("Add tag") : t("Add tags");
     add.className = values.length ? "btn btn-icon tag-add" : "btn btn-sm tag-add tag-add--empty";
-    add.textContent = values.length ? "+" : "+ Tags";
+    add.textContent = values.length ? "+" : t("+ Tags");
     add.setAttribute("aria-label", label);
     add.setAttribute("title", label);
   }
   function chip(tag, index) {
     const { bg, fg } = tagColor(tag);
     const remove = error ? null : el("button", {
-      class: "btn btn-sm", type: "button", "aria-label": `Remove tag ${tag}`,
+      class: "btn btn-sm", type: "button", "aria-label": t`Remove tag ${tag}`,
       onclick: () => {
         values.splice(index, 1);
         const remaining = render();

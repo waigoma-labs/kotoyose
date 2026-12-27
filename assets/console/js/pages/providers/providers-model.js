@@ -1,3 +1,4 @@
+import { t } from "../../core/i18n.js";
 import { PROVIDER_NAME_TABLE, canonicalProviderId, providerName } from "../../components/provider-names.js";
 import { bridgeNote } from "./bridge-model.js";
 import { connectionAttention, connectionAuthBadge, connectionProviderId, CONNECTION_AUTH_LABELS, isExpiredByTimestamp } from "../../components/provider-connections.js";
@@ -16,9 +17,9 @@ const HTTP_PROVIDERS = new Set(["openai", "openai_compat"]);
 const GENERIC_DRIVERS = new Set(["cli.acp", "cli.print"]);
 
 export const PROVIDER_GROUPS = [
-  { key: "attention", label: "Needs attention" },
-  { key: "ready", label: "Ready" },
-  { key: "empty", label: "Not set up" },
+  { key: "attention", label: t("Needs attention") },
+  { key: "ready", label: t("Ready") },
+  { key: "empty", label: t("Not set up") },
 ];
 
 export function declarationProviderId(row, connectionIds) {
@@ -54,7 +55,7 @@ export function providerEntries(connections, config, declarationsByProvider, mac
     const id = connectionProviderId(conn, config);
     const kind = conn.kind || conn.auth?.kind;
     const projected = { ...conn, provider: conn.provider || id, kind };
-    const badge = isExpiredByTimestamp(conn.state) ? { tone: "negative", label: "expired" } : connectionAuthBadge(projected, setSecretNames);
+    const badge = isExpiredByTimestamp(conn.state) ? { tone: "negative", label: t("expired") } : connectionAuthBadge(projected, setSecretNames);
     const attention = connectionAttention(projected, setSecretNames);
     const secret = conn.auth?.secret || conn.secret || "";
     const env = (secret.startsWith("env:") ? secret.slice(4) : null) || conn.auth?.env || conn.env;
@@ -129,10 +130,10 @@ export function providerTone(entry) {
 }
 
 export function providerProgram(entry) {
-  if (HTTP_PROVIDERS.has(entry.id)) return "Calls the HTTP API directly.";
+  if (HTTP_PROVIDERS.has(entry.id)) return t("Calls the HTTP API directly.");
   if (CLI_PROVIDERS.has(entry.id) || entry.drivers.size || entry.tools.length
     || entry.connections.some((conn) => conn.driver === "acp")) {
-    return `Runs turns through the ${entry.product} CLI.`;
+    return t`Runs turns through the ${entry.product} CLI.`;
   }
   return null;
 }

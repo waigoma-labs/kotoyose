@@ -1,5 +1,6 @@
 import { icon } from "../../components/icons.js";
 import { el } from "../../core/dom.js";
+import { t } from "../../core/i18n.js";
 import { openingFocus } from "../../core/touch.js";
 import { createBackgroundBlocker } from "./background-blocker.js";
 import { createDrawerMotion } from "./drawer-motion.js";
@@ -18,13 +19,13 @@ export function createSidebarDrawer() {
   }
 
   const toggle = el("button", {
-    class: "chat-drawer-toggle", type: "button", title: "Chats",
-    "aria-controls": "chat-sidebar", "aria-expanded": "false", "aria-label": "Chats",
+    class: "chat-drawer-toggle", type: "button", title: t("Chats"),
+    "aria-controls": "chat-sidebar", "aria-expanded": "false", "aria-label": t("Chats"),
     onclick: () => open ? close() : setOpen(true),
   }, icon("panel-left"));
   const closeButton = el("button", {
-    class: "chat-drawer-toggle chat-drawer-close", type: "button", title: "Close chats",
-    "aria-label": "Close chats", onclick: close,
+    class: "chat-drawer-toggle chat-drawer-close", type: "button", title: t("Close chats"),
+    "aria-label": t("Close chats"), onclick: close,
   }, icon("close"));
   const backdrop = el("div", {
     class: "chat-drawer-backdrop", hidden: true, "aria-hidden": "true", onclick: close,

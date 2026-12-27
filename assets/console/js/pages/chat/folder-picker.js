@@ -2,6 +2,7 @@ import { placePathPicker } from "../../components/path-picker.js";
 import { placeFolderLoader } from "../../components/place-folder-loader.js";
 import { api } from "../../core/api.js";
 import { el } from "../../core/dom.js";
+import { t } from "../../core/i18n.js";
 import { openingFocus } from "../../core/touch.js";
 import { errorLine } from "../../components/states.js";
 import { placeBody } from "../library-components/component-model.js";
@@ -15,7 +16,7 @@ import { chooseFolder, chooseNoFolder, choosePlace, folderLock } from "./selecti
 // The machines stay in view under the recent folders, so only a few recent ones are listed before a search.
 const RECENT_LIMIT = 5;
 const fill = (slot, node) => slot.replaceChildren(...(node ? [node] : []));
-const machineWords = (machine) => machine.id === HOST ? "this machine" : machine.label;
+const machineWords = (machine) => machine.id === HOST ? t("this machine") : machine.label;
 
 /**
  * Redraw a list when a late answer arrives, with focus kept on the same button (told by `data-row`). The old rows
@@ -58,9 +59,9 @@ function onEnter(input, action) {
 }
 
 function newFolderControl(place, current, pick) {
-  const input = el("input", { type: "text", class: "input", "aria-label": "New folder name" });
+  const input = el("input", { type: "text", class: "input", "aria-label": t("New folder name") });
   const status = el("p", { class: "hint", role: "status" });
-  const create = el("button", { type: "button", class: "btn btn-sm", onclick: submit }, "Create");
+  const create = el("button", { type: "button", class: "btn btn-sm", onclick: submit }, t("Create"));
   const fields = el("div", { hidden: true }, el("div", { class: "inline-form" }, input, create), status);
   const toggle = el("button", {
     type: "button", class: "btn btn-sm", "aria-expanded": "false",
@@ -69,7 +70,7 @@ function newFolderControl(place, current, pick) {
       toggle.setAttribute("aria-expanded", String(!fields.hidden));
       if (!fields.hidden) input.focus();
     },
-  }, "New folder");
+  }, t("New folder"));
 
   // A created folder is chosen for the chat at once (the popup closes and the chip shows it); a refusal stays here.
   async function submit() {
@@ -100,14 +101,14 @@ function newFolderControl(place, current, pick) {
  */
 function typedFolderControl(machine, action, onPick) {
   const input = el("input", {
-    type: "text", class: "input", "aria-label": `Folder path on ${machineWords(machine)}`, placeholder: "Absolute path",
+    type: "text", class: "input", "aria-label": t`Folder path on ${machineWords(machine)}`, placeholder: t("Absolute path"),
     autocomplete: "off", spellcheck: "false",
   });
   const status = errorLine();
-  const button = el("button", { type: "button", class: "btn btn-sm" }, "Use");
+  const button = el("button", { type: "button", class: "btn btn-sm" }, t("Use"));
   const sync = () => {
     const typed = input.value.trim();
-    const { label, note } = looksLikePath(typed) ? action(typed) : { label: "Use", note: null };
+    const { label, note } = looksLikePath(typed) ? action(typed) : { label: t("Use"), note: null };
     button.textContent = label;
     if (note) button.setAttribute("title", note);
     else button.removeAttribute("title");
@@ -134,7 +135,7 @@ function typedFolderControl(machine, action, onPick) {
       toggle.setAttribute("aria-expanded", String(!fields.hidden));
       if (!fields.hidden) input.focus();
     },
-  }, "Open folder…");
+  }, t("Open folder…"));
   onEnter(input, use);
   return el("div", { class: "path-picker" }, toggle, fields);
 }
@@ -172,7 +173,7 @@ export function folderPicker(chat, ui, { recentFolders = new Map(), children = a
   /** What opening `path` on `machine` does: Use inside a place, Add outside every place (with the new place's name). */
   function folderAction(machine, path) {
     const place = placeForFolder(places, machine, path);
-    return place ? { label: "Use", note: `In ${place.name}` } : { label: "Add", note: `New place ${newPlaceName(path)}` };
+    return place ? { label: t("Use"), note: t`In ${place.name}` } : { label: t("Add"), note: t`New place ${newPlaceName(path)}` };
   }
 
   /**
@@ -195,8 +196,8 @@ export function folderPicker(chat, ui, { recentFolders = new Map(), children = a
     const status = errorLine();
     const lock = machine === HOST ? hostLock() : null;
     const row = menuRow({
-      label: `${label} ${path}`, detail: lock ?? (label === "Add" ? note : null), disabled: Boolean(lock),
-      title: `${path} on ${machineWords(machines.find(({ id }) => id === machine) ?? { id: HOST })}`,
+      label: `${label} ${path}`, detail: lock ?? (label === t("Add") ? note : null), disabled: Boolean(lock),
+      title: t`${path} on ${machineWords(machines.find(({ id }) => id === machine) ?? { id: HOST })}`,
       icon: "folder", action: true,
       onSelect: async () => {
         if (row.option.disabled) return;
@@ -282,8 +283,8 @@ export function folderPicker(chat, ui, { recentFolders = new Map(), children = a
     const words = machineWords(machine);
     if (machine.id === HOST) {
       return placePathPicker({
-        recover: null, buttonLabel: "Open folder…", startLabel: "Home",
-        title: `Folders on ${words}`, browseWhere: words, ...chooser(HOST), onChoose: onPick,
+        recover: null, buttonLabel: t("Open folder…"), startLabel: "Home",
+        title: t`Folders on ${words}`, browseWhere: words, ...chooser(HOST), onChoose: onPick,
         folderActions: (path) => {
           const place = placeForFolder(places, HOST, path);
           return place && folderMenu({ place }).canBrowse ? newFolderControl(place.name, path, onPick) : null;
@@ -294,8 +295,8 @@ export function folderPicker(chat, ui, { recentFolders = new Map(), children = a
     const place = browsable.find(({ name }) => name === selection.place) ?? browsable[0];
     if (!place) return typedFolderControl(machine, (path) => folderAction(machine.id, path), onPick);
     return placePathPicker({
-      recover: null, buttonLabel: "Open folder…",
-      loader: placeFolderLoader(place.name), title: `Folders on ${words}`, browseWhere: words,
+      recover: null, buttonLabel: t("Open folder…"),
+      loader: placeFolderLoader(place.name), title: t`Folders on ${words}`, browseWhere: words,
       ...chooser(machine.id), onChoose: onPick,
       folderActions: (path) => newFolderControl(place.name, path, onPick),
     });
@@ -304,13 +305,13 @@ export function folderPicker(chat, ui, { recentFolders = new Map(), children = a
   function machinePanel(machine) {
     const words = machineWords(machine);
     const pick = (path) => openFolder(machine.id, path);
-    const own = searchField(`Search ${words}`, (typed) => {
+    const own = searchField(t`Search ${words}`, (typed) => {
       if (!looksLikePath(typed)) return;
       render();
       useSlot.querySelector("button")?.click();
     });
     const useSlot = el("div");
-    const items = el("div", { class: "chat-menu-list", role: "radiogroup", "aria-label": `Folders on ${words}` });
+    const items = el("div", { class: "chat-menu-list", role: "radiogroup", "aria-label": t`Folders on ${words}` });
     const render = () => {
       const typed = own.input.value.trim();
       const matches = (...values) => values.some((value) => value?.toLowerCase().includes(typed.toLowerCase()));
@@ -326,8 +327,8 @@ export function folderPicker(chat, ui, { recentFolders = new Map(), children = a
         detailOf: (place, path) => folderDetail(machine.places.find(({ name }) => name === place), path),
       });
       fill(useSlot, useRow(machine.id, typed));
-      const groups = [useSlot.children.length ? useSlot : null, menuGroup("Places", placeRows), menuGroup("Recent", folderRows)].filter(Boolean);
-      items.replaceChildren(...(groups.length ? groups : [emptyLine(typed ? "No matches" : "No folders opened here yet")]));
+      const groups = [useSlot.children.length ? useSlot : null, menuGroup(t("Places"), placeRows), menuGroup(t("Recent"), folderRows)].filter(Boolean);
+      items.replaceChildren(...(groups.length ? groups : [emptyLine(typed ? t("No matches") : t("No folders opened here yet"))]));
     };
     own.input.addEventListener("input", render);
     render();
@@ -337,16 +338,16 @@ export function folderPicker(chat, ui, { recentFolders = new Map(), children = a
     const opener = openFolderControl(machine, pick);
     const toggle = opener.querySelector("button");
     toggle?.setAttribute("data-menu-item", "");
-    // "Open folder…" turns the panel into the folder browser; "‹ Places" (or opening it again) turns it back.
+    // "Open folder…" turns the panel into the folder browser; t("‹ Places") (or opening it again) turns it back.
     const view = el("div", { class: "chat-folder-panel" });
     const back = el("button", {
-      type: "button", class: "chat-folder-back", "data-menu-item": "", "aria-label": `Back to the places on ${words}`,
+      type: "button", class: "chat-folder-back", "data-menu-item": "", "aria-label": t`Back to the places on ${words}`,
       onclick: () => {
         if (toggle?.getAttribute("aria-expanded") === "true") toggle.click();
         else browsing(false);
         openingFocus(own.input, toggle).focus();
       },
-    }, "‹ Places");
+    }, t("‹ Places"));
     const browsing = (on) => {
       if (on) view.setAttribute("data-browsing", "");
       else view.removeAttribute("data-browsing");
@@ -356,10 +357,10 @@ export function folderPicker(chat, ui, { recentFolders = new Map(), children = a
     browsing(false);
     toggle?.addEventListener("click", () => browsing(toggle.getAttribute("aria-expanded") === "true"));
     view.append(back, own.node, items, opener);
-    return { label: `Folders on ${words}`, initialFocus: own.input, content: view };
+    return { label: t`Folders on ${words}`, initialFocus: own.input, content: view };
   }
 
-  const search = searchField("Search folders", (typed) => {
+  const search = searchField(t("Search folders"), (typed) => {
     if (!looksLikePath(typed)) return;
     render();
     useSlot.querySelector("button")?.click();
@@ -374,7 +375,7 @@ export function folderPicker(chat, ui, { recentFolders = new Map(), children = a
     const current = selection.place;
     const entries = [...recent].sort(([a], [b]) => (b === current) - (a === current))
       .flatMap(([place, paths]) => paths.map((path) => ({ place, path })));
-    fill(recentSlot, menuGroup("Recent", recentRows(entries, {
+    fill(recentSlot, menuGroup(t("Recent"), recentRows(entries, {
       list: "popup", typed: query(), limit: RECENT_LIMIT,
       detailOf: (place) => lockOf(place) ?? (places.length > 1 ? place : null),
     })));
@@ -385,8 +386,8 @@ export function folderPicker(chat, ui, { recentFolders = new Map(), children = a
     // An offline Child cannot list or open folders: its row says so and opens nothing.
     if (!machine.online) {
       return menuRow({
-        label: machine.label, detail: "offline", icon: "machine", action: true, disabled: true,
-        title: `${machine.label} is offline`,
+        label: machine.label, detail: t("offline"), icon: "machine", action: true, disabled: true,
+        title: t`${machine.label} is offline`,
       }).node;
     }
     let open = null;
@@ -394,21 +395,21 @@ export function folderPicker(chat, ui, { recentFolders = new Map(), children = a
     if (lock) {
       return menuRow({
         label: machine.label, detail: lock, icon: "machine", action: true, disabled: true,
-        title: "The machine Kotoyose runs on",
+        title: t("The machine Kotoyose runs on"),
       }).node;
     }
     const row = menuRow({
       label: machine.label, detail: here?.name, icon: "machine", action: true,
-      title: machine.id === HOST ? "The machine Kotoyose runs on" : `Child ${machine.label}`,
+      title: machine.id === HOST ? t("The machine Kotoyose runs on") : t`Child ${machine.label}`,
       onSelect: () => open?.(),
     });
     if (here) row.option.setAttribute("data-current", "");
-    open = ui.attachSide(row, () => machinePanel(machine), `Folders on ${machineWords(machine)}`);
+    open = ui.attachSide(row, () => machinePanel(machine), t`Folders on ${machineWords(machine)}`);
     return row.node;
   }
 
   function renderMachines() {
-    fill(machinesSlot, menuGroup("Workspaces", machines
+    fill(machinesSlot, menuGroup(t("Workspaces"), machines
       .filter((machine) => !query() || matches(machine.label, ...machine.places.map(({ name }) => name)))
       .map(machineRow)));
   }
@@ -418,7 +419,7 @@ export function folderPicker(chat, ui, { recentFolders = new Map(), children = a
   function renderNoFolder() {
     const shown = !query() || "no folder".includes(query().toLowerCase());
     fill(noFolderSlot, shown ? menuRow({
-      label: "No folder", detail: "Run without a folder", checked: selection.noFolder === true,
+      label: t("No folder"), detail: t("Run without a folder"), checked: selection.noFolder === true,
       onSelect: () => ui.apply((sel) => chooseNoFolder(sel)),
     }).node : null);
   }
@@ -448,7 +449,7 @@ export function folderPicker(chat, ui, { recentFolders = new Map(), children = a
   return {
     initialFocus: search.input, placement: "roomiest",
     // Only the recent folders scroll; the machines stay under them like a footer.
-    content: [search.node, el("div", { class: "chat-menu-list", role: "radiogroup", "aria-label": "Folders" }, noFolderSlot, useSlot, recentSlot), machinesSlot],
+    content: [search.node, el("div", { class: "chat-menu-list", role: "radiogroup", "aria-label": t("Folders") }, noFolderSlot, useSlot, recentSlot), machinesSlot],
   };
 }
 

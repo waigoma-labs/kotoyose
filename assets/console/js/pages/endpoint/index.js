@@ -2,6 +2,7 @@
 
 import { api } from "../../core/api.js";
 import { el } from "../../core/dom.js";
+import { t } from "../../core/i18n.js";
 import { pageHeader } from "../../components/page.js";
 import { settingList } from "../../components/setting-row.js";
 import { errorState, loadingState } from "../../components/states.js";
@@ -18,10 +19,10 @@ async function loadEnrolledPlaces() {
   }
 }
 
-export async function renderEndpoint(main, { title = "Connect other apps", config = {}, rest = [], refresh }) {
+export async function renderEndpoint(main, { title = t("Connect other apps"), config = {}, rest = [], refresh }) {
   const apps = el("div", { class: "page-stack" }, settingList(loadingState()));
   main.append(
-    pageHeader({ title, subtitle: "For apps that support the OpenAI API." }),
+    pageHeader({ title, subtitle: t("For apps that support the OpenAI API.") }),
     settingList([addressRow()]),
     apps);
 
@@ -30,8 +31,8 @@ export async function renderEndpoint(main, { title = "Connect other apps", confi
     loaded = await Promise.all([api.apiKeys(), api.clients(), loadEnrolledPlaces()]);
   } catch (error) {
     if (!main.isConnected) return;
-    const retry = el("button", { class: "btn btn-sm", type: "button", onclick: () => refresh() }, "Retry");
-    apps.replaceChildren(settingList(errorState(`Could not load your apps: ${error.message}`, retry)));
+    const retry = el("button", { class: "btn btn-sm", type: "button", onclick: () => refresh() }, t("Retry"));
+    apps.replaceChildren(settingList(errorState(t`Could not load your apps: ${error.message}`, retry)));
     return;
   }
   if (!main.isConnected) return;

@@ -1,4 +1,5 @@
 import { el } from "../../core/dom.js";
+import { t } from "../../core/i18n.js";
 
 const MARGIN = 8;
 
@@ -68,7 +69,7 @@ export function openSessionContextMenu(event, row, { groups, onAction }) {
     return button;
   }
 
-  const menu = el("div", { class: "chat-session-menu", role: "menu", "aria-label": "Conversation" },
+  const menu = el("div", { class: "chat-session-menu", role: "menu", "aria-label": t("Conversation") },
     groups.flatMap((group, index) => [
       index ? el("div", { class: "chat-session-menu-sep", role: "separator" }) : null,
       ...group.map((entry) => entryButton(entry, false)),

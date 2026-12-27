@@ -5,6 +5,7 @@ import { api } from "../../core/api.js";
 import { writeClipboard } from "../../core/clipboard.js";
 import { connectionPoller } from "../../core/connection-poll.js";
 import { el } from "../../core/dom.js";
+import { t } from "../../core/i18n.js";
 import { statusChip } from "../../components/badge.js";
 import { textInput } from "../../components/form.js";
 import { narrowPage, pageHeader } from "../../components/page.js";
@@ -36,7 +37,7 @@ function step(number, title, help, body) {
     setDone(done) {
       node.classList.toggle("is-done", done);
       mark.textContent = done ? "✓" : String(number);
-      state.textContent = done ? " (done)" : "";
+      state.textContent = done ? t(" (done)") : "";
     },
   };
 }
@@ -44,11 +45,11 @@ function step(number, title, help, body) {
 /** The command that Install runs, for those who would rather run it in a terminal. */
 function installHelp(product, command) {
   const status = el("span", { class: "hint", role: "status" });
-  const copy = el("button", { class: "btn btn-sm", type: "button", "aria-label": `Copy the install command of ${product}`, onclick: async () => {
-    status.textContent = await writeClipboard(command) ? "Copied" : "Could not copy. Select the command instead.";
-  } }, "Copy");
+  const copy = el("button", { class: "btn btn-sm", type: "button", "aria-label": t`Copy the install command of ${product}`, onclick: async () => {
+    status.textContent = await writeClipboard(command) ? t("Copied") : t("Could not copy. Select the command instead.");
+  } }, t("Copy"));
   return el("details", { class: "raw-details" },
-    el("summary", {}, "Install command"),
+    el("summary", {}, t("Install command")),
     el("div", { class: "start-install" }, el("code", { class: "mono small" }, command), copy, status));
 }
 
@@ -57,7 +58,7 @@ function toolsStep(ctx) {
   const missing = el("div", { class: "start-tools" });
   const missingLabel = el("summary", {});
   const others = el("details", { class: "raw-details start-others" }, missingLabel,
-    el("p", { class: "hint" }, "Install runs the vendor's official installer on the machine where Kotoyose runs."), missing);
+    el("p", { class: "hint" }, t("Install runs the vendor's official installer on the machine where Kotoyose runs.")), missing);
   const again = el("button", { class: "btn btn-sm", type: "button", onclick: async () => {
     again.disabled = true;
     error.textContent = "";
@@ -68,7 +69,7 @@ function toolsStep(ctx) {
     } finally {
       again.disabled = false;
     }
-  } }, "Check again");
+  } }, t("Check again"));
   const error = errorLine();
   const logins = new Map();
   let timer = null;
@@ -105,12 +106,12 @@ function toolsStep(ctx) {
     }
   }
 
-  const view = step(1, "Choose your AI tools",
-    "Kotoyose runs the AI command line tools of this machine, with the subscriptions you already have.", [
+  const view = step(1, t("Choose your AI tools"),
+    t("Kotoyose runs the AI command line tools of this machine, with the subscriptions you already have."), [
       list, others, error,
       el("div", { class: "start-tools-foot" },
-        el("p", { class: "hint" }, "No subscription? ",
-          el("a", { href: connectionHash(NEW_CONNECTION, "openai_compat") }, "Use an API key or a local model"), "."), again),
+        el("p", { class: "hint" }, t("No subscription? "),
+          el("a", { href: connectionHash(NEW_CONNECTION, "openai_compat") }, t("Use an API key or a local model")), t(".")), again),
     ]);
   let shown = "";
 
@@ -142,18 +143,18 @@ function toolsStep(ctx) {
       logins.get(connection.id)?.teardown();
       logins.delete(connection.id);
     }
-    const useButton = el("button", { class: "btn btn-sm btn-primary", type: "button", "aria-label": `Use ${product}` }, "Use");
+    const useButton = el("button", { class: "btn btn-sm btn-primary", type: "button", "aria-label": t`Use ${product}` }, t("Use"));
     useButton.addEventListener("click", () => use(provider, useButton));
-    const installButton = el("button", { class: "btn btn-sm", type: "button", "aria-label": `Install ${product}` }, "Install");
+    const installButton = el("button", { class: "btn btn-sm", type: "button", "aria-label": t`Install ${product}` }, t("Install"));
     installButton.addEventListener("click", () => install(provider, installButton));
     return el("div", { class: "start-tool", "data-focus-key": provider },
       el("div", { class: "start-tool-head" },
         el("span", { class: "start-tool-name" }, product, vendor ? el("span", { class: "small muted" }, ` ${vendor}`) : null),
-        connection ? statusChip(ready ? { tone: "positive", label: "Ready" } : connectionAuthBadge(connection))
+        connection ? statusChip(ready ? { tone: "positive", label: t("Ready") } : connectionAuthBadge(connection))
           : installed ? useButton
-            : installing ? statusChip({ tone: "ring-positive", label: "Installing…" })
-              : el("span", { class: "start-tool-side" }, el("span", { class: "small muted" }, "Not installed"), command ? installButton : null)),
-      installError ? [el("p", { class: "error small", role: "alert" }, `${product} was not installed.`),
+            : installing ? statusChip({ tone: "ring-positive", label: t("Installing…") })
+              : el("span", { class: "start-tool-side" }, el("span", { class: "small muted" }, t("Not installed")), command ? installButton : null)),
+      installError ? [el("p", { class: "error small", role: "alert" }, t`${product} was not installed.`),
         el("pre", { class: "mono small start-output" }, installError)] : null,
       !connection && !installed && !installing && command ? installHelp(product, command) : null,
       login?.node);
@@ -174,7 +175,7 @@ function toolsStep(ctx) {
       list.hidden = !found.length;
       missing.replaceChildren(...absent.map(row));
       others.hidden = !absent.length;
-      missingLabel.textContent = found.length ? `Not installed (${absent.length})` : "No AI tool was found on this machine. Install one of these";
+      missingLabel.textContent = found.length ? t`Not installed (${absent.length})` : t("No AI tool was found on this machine. Install one of these");
       if (!found.length || absent.some((item) => item.installing || item.installError)) others.open = true;
     },
     watchInstalls,
@@ -188,9 +189,9 @@ function toolsStep(ctx) {
 
 function folderStep(ctx) {
   const input = textInput(ctx.places[HOST_PLACE]?.cwd ?? "", {
-    required: true, placeholder: `${ctx.home ?? "/home/me"}${ctx.home?.includes("\\") ? "\\" : "/"}projects`, "aria-label": "Folder",
+    required: true, placeholder: `${ctx.home ?? "/home/me"}${ctx.home?.includes("\\") ? "\\" : "/"}projects`, "aria-label": t("Folder"),
   });
-  const save = el("button", { class: "btn btn-primary", type: "submit" }, "Save");
+  const save = el("button", { class: "btn btn-primary", type: "submit" }, t("Save"));
   const status = errorLine();
   const form = el("form", { class: "start-folder", onsubmit: async (event) => {
     event.preventDefault();
@@ -208,8 +209,8 @@ function folderStep(ctx) {
       save.disabled = false;
     }
   } }, pathPicker(input, { directories: true }), save);
-  const view = step(2, "Choose a folder to work in",
-    "Agents start here and may read and change what is inside. You can add more folders later under Places.", [form, status]);
+  const view = step(2, t("Choose a folder to work in"),
+    t("Agents start here and may read and change what is inside. You can add more folders later under Places."), [form, status]);
   view.setDone(Boolean(ctx.places[HOST_PLACE]?.cwd));
   return view;
 }
@@ -221,9 +222,9 @@ export async function renderStart(main, { config, isCurrent = () => true }) {
   main.append(page);
   page.append(
     pageHeader({
-      title: "Get started",
-      subtitle: "A few choices, then your first chat. Everything here can be changed later.",
-      actions: el("a", { class: "btn", href: "#/dashboard", onclick: () => skipGuide() }, "Skip"),
+      title: t("Get started"),
+      subtitle: t("A few choices, then your first chat. Everything here can be changed later."),
+      actions: el("a", { class: "btn", href: "#/dashboard", onclick: () => skipGuide() }, t("Skip")),
     }), wait);
 
   const ctx = { tools: {}, home: null, connections: [], places: { ...config.places } };
@@ -231,7 +232,7 @@ export async function renderStart(main, { config, isCurrent = () => true }) {
     const [setup, listed] = await Promise.all([api.setup(), api.connections({ cached: true })]);
     Object.assign(ctx, { tools: setup.tools, home: setup.home, connections: listed.connections ?? [] });
   } catch (error) {
-    if (isCurrent()) wait.replaceWith(errorState(`Could not look at this machine: ${error.message}`));
+    if (isCurrent()) wait.replaceWith(errorState(t`Could not look at this machine: ${error.message}`));
     return undefined;
   }
   if (!isCurrent() || !main.isConnected) return undefined;
@@ -258,22 +259,22 @@ export async function renderStart(main, { config, isCurrent = () => true }) {
     setNextSteps("show");
     await suggestModel().catch(() => {});
     location.hash = "#/chat";
-  } }, "Start a chat");
+  } }, t("Start a chat"));
   const chatHint = el("p", { class: "hint", role: "status" });
   const tools = toolsStep(ctx);
   const push = pushSettingsSection();
   const numbered = [
     tools, folderStep(ctx),
-    step(3, "Start your first chat", "Ask for something in your folder. The model can be changed under the message box.",
+    step(3, t("Start your first chat"), t("Ask for something in your folder. The model can be changed under the message box."),
       el("div", { class: "start-chat" }, chat, chatHint)),
   ];
-  const optional = push && step(null, "Get notified on this device",
-    "Optional, and can wait. Open Kotoyose on your phone and turn this on there too: approvals and replies reach you when you are away.", push);
+  const optional = push && step(null, t("Get notified on this device"),
+    t("Optional, and can wait. Open Kotoyose on your phone and turn this on there too: approvals and replies reach you when you are away."), push);
 
   const draw = () => {
     tools.draw();
     const ready = ctx.canChat();
-    chatHint.textContent = ready ? "" : "Choose a tool and log in first.";
+    chatHint.textContent = ready ? "" : t("Choose a tool and log in first.");
     chat.classList.toggle("is-waiting", !ready);
     // One step stands out at a time, so the eye goes to what is left.
     const current = currentStep(numbered.map((item) => item.isDone()));

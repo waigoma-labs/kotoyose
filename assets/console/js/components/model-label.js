@@ -1,5 +1,6 @@
 import { providerName } from "./provider-names.js";
 import { selectInput, setSelectChoices } from "./form.js";
+import { t } from "../core/i18n.js";
 import { effortStepsFor, findModel } from "../core/model-catalog.js";
 
 export { findModel };
@@ -34,13 +35,13 @@ export function modelWithEffortLabel(catalog, ref, effort) {
 export function modelChoices(catalog) {
   return [
     ...(catalog?.models || []).map((model) => ({ value: model.model_ref, label: modelLabel(model) })),
-    ...(catalog?.combos || []).map(({ name }) => ({ value: name, label: `${name} (combo)` })),
+    ...(catalog?.combos || []).map(({ name }) => ({ value: name, label: t`${name} (combo)` })),
   ];
 }
 
 export function modelEffortInput(catalog, modelInput, value) {
-  const choices = () => [{ value: "", label: "default" }, ...effortStepsFor(catalog, modelInput.value)];
-  const effort = selectInput(value ?? "", choices(), { "aria-label": "Effort" });
+  const choices = () => [{ value: "", label: t("default") }, ...effortStepsFor(catalog, modelInput.value)];
+  const effort = selectInput(value ?? "", choices(), { "aria-label": t("Effort") });
   modelInput.addEventListener("change", () => {
     effort.value = "";
     setSelectChoices(effort, choices());

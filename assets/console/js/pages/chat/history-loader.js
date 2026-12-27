@@ -2,6 +2,7 @@
 // turns on request (the "Load older turns" row, Rewind, Fork), and starts over when the cursor is gone.
 // The DOM stays in conversation.js (`prependHistoricalTurns`, `syncOlderRow`); this module only moves turns and state.
 
+import { t } from "../../core/i18n.js";
 import { isTouchInput } from "../../core/touch.js";
 import { api } from "../../core/api.js";
 import {
@@ -103,7 +104,7 @@ export function createHistoryLoader(chat, { fetchDetail = (key, options) => api.
           await onCursorLost();
           return OLDER_RESULT.RESTARTED;
         }
-        setStatus(OLDER_STATUS.FAILED, err?.message || "Request failed");
+        setStatus(OLDER_STATUS.FAILED, err?.message || t("Request failed"));
         return OLDER_RESULT.FAILED;
       } finally {
         if (inflight === run) inflight = null;
@@ -121,10 +122,10 @@ export function createHistoryLoader(chat, { fetchDetail = (key, options) => api.
     let restarts = 0;
     while (paging.hasOlder) {
       const result = await loadOlder({ limit: HISTORY_PAGE_MAX, withEvents: false });
-      if (result === OLDER_RESULT.FAILED) return { ok: false, reason: error ?? "the request failed" };
-      if (result === OLDER_RESULT.STALE) return { ok: false, reason: "the conversation changed while its older turns were loading" };
+      if (result === OLDER_RESULT.FAILED) return { ok: false, reason: error ?? t("the request failed") };
+      if (result === OLDER_RESULT.STALE) return { ok: false, reason: t("the conversation changed while its older turns were loading") };
       if (result === OLDER_RESULT.RESTARTED && (restarts += 1) > 1) {
-        return { ok: false, reason: "the history was read again from the start twice while loading" };
+        return { ok: false, reason: t("the history was read again from the start twice while loading") };
       }
     }
     return { ok: true, reason: null };

@@ -2,6 +2,7 @@ import { api } from "../../core/api.js";
 import { dot } from "../../components/badge.js";
 import { icon } from "../../components/icons.js";
 import { el, preservingFocus } from "../../core/dom.js";
+import { t } from "../../core/i18n.js";
 import { openingFocus } from "../../core/touch.js";
 import { emptyState, errorLine } from "../../components/states.js";
 import { count, timeLabel } from "../../core/format.js";
@@ -43,10 +44,10 @@ const PER_PROJECT = 50;
 const SESSION_PAGE_MAX = 200;
 const SEARCH_DEBOUNCE_MS = 200;
 const KIND_LABELS = [
-  [HISTORY_KIND.MINE, "Mine"], [HISTORY_KIND.AUTO, "Automated"], [HISTORY_KIND.ALL, "All"],
+  [HISTORY_KIND.MINE, t("Mine")], [HISTORY_KIND.AUTO, t("Automated")], [HISTORY_KIND.ALL, t("All")],
 ];
 const SOURCE_CHOICES = [
-  [HISTORY_SOURCE.ALL, "All"],
+  [HISTORY_SOURCE.ALL, t("All")],
   ...[HISTORY_SOURCE.KOTOYOSE, HISTORY_SOURCE.CLAUDE, HISTORY_SOURCE.CODEX, HISTORY_SOURCE.CURSOR, HISTORY_SOURCE.GROK]
     .map((source) => [source, SOURCE_LABELS[source]]),
 ];
@@ -101,8 +102,8 @@ function sessionMark(turn, agentSummary) {
   const tone = waiting || turn?.tone === "warning" ? "warning" : turn?.tone ?? "ring-positive";
   const parts = [
     turn?.label,
-    agents?.agents ? `${agents.agents} background ${agents.agents === 1 ? "agent" : "agents"} ${waiting ? "awaiting approval" : "running"}` : null,
-    agents?.commands ? `${agents.commands} background ${agents.commands === 1 ? "command" : "commands"} running` : null,
+    agents?.agents ? t`${agents.agents} background ${agents.agents === 1 ? "agent" : "agents"} ${waiting ? t("awaiting approval") : "running"}` : null,
+    agents?.commands ? t`${agents.commands} background ${agents.commands === 1 ? "command" : "commands"} running` : null,
   ].filter(Boolean);
   const node = el("span", {
     class: `chat-session-mark${tone === "warning" ? " is-warning" : ""}`, title: parts.join(" · "), "aria-hidden": "true",
@@ -185,7 +186,7 @@ export function mountSidebar(chat) {
     const heading = [title, subtitle].filter(Boolean).join(" · ");
     const index = project ? names.indexOf(project.name) : -1;
     const actions = project && el("details", { class: "chat-project-menu" });
-    const trigger = actions && el("summary", { "aria-label": `Actions for ${title}`, "data-project": project.name }, "⋯");
+    const trigger = actions && el("summary", { "aria-label": t`Actions for ${title}`, "data-project": project.name }, "⋯");
     if (actions) {
       const action = (label, run, disabled = false) => el("button", {
         class: "chat-selection-option", type: "button", disabled,
@@ -213,13 +214,13 @@ export function mountSidebar(chat) {
         trigger.focus();
       });
       actions.append(trigger, el("div", { class: "chat-project-menu-items" },
-        action("Edit", () => editProject(project, trigger)),
-        action(project.pinned ? "Unpin" : "Pin", () => putProject(project, {
+        action(t("Edit"), () => editProject(project, trigger)),
+        action(project.pinned ? t("Unpin") : t("Pin"), () => putProject(project, {
           pinned: !project.pinned,
           ...(!project.pinned && { position: Math.max(-1, ...pinned.map((p) => p.position ?? 0)) + 1 }),
         })),
-        action("Move up", () => saveOrder(reorderNames(names, index, index - 1)), index <= 0),
-        action("Move down", () => saveOrder(reorderNames(names, index, index + 1)), index < 0 || index >= names.length - 1)));
+        action(t("Move up"), () => saveOrder(reorderNames(names, index, index - 1)), index <= 0),
+        action(t("Move down"), () => saveOrder(reorderNames(names, index, index + 1)), index < 0 || index >= names.length - 1)));
     }
     const key = collapseKey(project);
     const listId = `chat-project-sessions-${++sectionIds}`;
@@ -236,7 +237,7 @@ export function mountSidebar(chat) {
         projectExtraShown.set(key, count - PROJECT_SESSIONS_SHOWN + PROJECT_SESSIONS_STEP);
         chat.renderSessionList();
       },
-    }, `Show more (${hiddenCount})`);
+    }, t`Show more (${hiddenCount})`);
     const sessionList = el("div", { class: "chat-project-sessions", id: listId, hidden: collapsed.has(key) },
       group.sessions.slice(0, count).map(renderSession), more);
     const groupNode = el("section", {
@@ -264,7 +265,7 @@ export function mountSidebar(chat) {
         el("h3", { class: "chat-project-title" }, toggle),
         el("div", { class: "chat-project-tools" },
           project && el("button", {
-            class: "chat-project-add", type: "button", "aria-label": `New chat in ${title}`,
+            class: "chat-project-add", type: "button", "aria-label": t`New chat in ${title}`,
             onclick: () => newProjectChat(project),
           }, "+"), actions)),
       sessionList);
@@ -318,15 +319,15 @@ export function mountSidebar(chat) {
     class: "input",
     type: "search",
     value: sidebarQuery,
-    placeholder: "Search chats…",
-    "aria-label": "Search chats",
+    placeholder: t("Search chats…"),
+    "aria-label": t("Search chats"),
   });
   const searchField = el("div", { class: "chat-search-field" },
     el("span", { class: "chat-search-icon" }, icon("search")), searchInput);
   // The kind in view stays visible in the placeholder, since the filter itself is behind an icon.
   function syncPlaceholder() {
-    searchInput.setAttribute("placeholder", historyKind === HISTORY_KIND.AUTO ? "Search automated"
-      : historyKind === HISTORY_KIND.ALL ? "Search all" : "Search");
+    searchInput.setAttribute("placeholder", historyKind === HISTORY_KIND.AUTO ? t("Search automated")
+      : historyKind === HISTORY_KIND.ALL ? t("Search all") : t("Search"));
   }
   syncPlaceholder();
   function setKind(kind) {
@@ -367,7 +368,7 @@ export function mountSidebar(chat) {
   const rulesRow = el("button", {
     type: "button", class: "chat-rules-row", hidden: true,
     onclick: (event) => openPreferences(event?.currentTarget, { section: "history" }),
-  }, "Hide automated runs");
+  }, t("Hide automated runs"));
   const rangeLine = el("p", { class: "chat-history-range", role: "status", hidden: true });
   const listWrap = el("div", { class: "chat-sidebar-list" });
 
@@ -402,17 +403,17 @@ export function mountSidebar(chat) {
     // Mine without saved rules hides only tool-started imports, so an empty list there still means "none yet".
     const filtered = historyKind === HISTORY_KIND.AUTO || historySource !== HISTORY_SOURCE.ALL
       || (historyKind === HISTORY_KIND.MINE && hasRules());
-    const emptyText = sidebarQuery.trim() ? `No matches for "${sidebarQuery.trim()}".`
-      : filtered ? "No conversations of this kind." : "No conversations yet.";
+    const emptyText = sidebarQuery.trim() ? t`No matches for "${sidebarQuery.trim()}".`
+      : filtered ? t("No conversations of this kind.") : t("No conversations yet.");
     // A reload for a changed view must not show the old view's rows, empty text, range or Show more.
     if (reloading && listKnown) {
       rangeLine.hidden = true;
       rangeLine.textContent = "";
-      listWrap.replaceChildren(el("p", { class: "hint chat-sidebar-loading", role: "status" }, "Loading…"));
+      listWrap.replaceChildren(el("p", { class: "hint chat-sidebar-loading", role: "status" }, t("Loading…")));
       chat.onSessionsRendered?.();
       return;
     }
-    const emptyNode = () => loadFailed ? errorLine("Couldn't load conversations.") : emptyState(emptyText);
+    const emptyNode = () => loadFailed ? errorLine(t("Couldn't load conversations.")) : emptyState(emptyText);
     const rangeText = historyRangeText({ loaded: sessions.length, total: sessionsTotal });
     rangeLine.hidden = !rangeText;
     // Rewriting identical text would make the status region announce it again.
@@ -475,8 +476,8 @@ export function mountSidebar(chat) {
       const pinnedScope = { id: "pinned", pinned, names: pinned.map(({ name }) => name) };
       const othersScope = { id: "others", pinned, names: unpinned.flatMap(({ project }) => project ? [project.name] : []) };
       listWrap.replaceChildren(
-        ...(pinned.length ? [el("section", { "aria-label": "Pinned" },
-          el("h3", { class: "chat-project-pinned" }, "Pinned"), pinnedGroups.map((g) => section(g, pinnedScope, renderSession)))] : []),
+        ...(pinned.length ? [el("section", { "aria-label": t("Pinned") },
+          el("h3", { class: "chat-project-pinned" }, t("Pinned")), pinnedGroups.map((g) => section(g, pinnedScope, renderSession)))] : []),
         ...unpinned.map((g) => section(g, othersScope, renderSession)),
       );
     });
@@ -503,9 +504,9 @@ export function mountSidebar(chat) {
     if (sessions.length >= sessionsTotal || reloading) return;
     const remaining = count(sessionsTotal - sessions.length);
     const btn = el("button", { type: "button", class: "btn btn-sm chat-sidebar-more", disabled: loadingMore },
-      loadingMore ? "Loading…" : "Show more");
+      loadingMore ? t("Loading…") : t("Show more"));
     // The range line is hidden in both views; its text rides on the button.
-    if (rangeLine.textContent) btn.setAttribute("title", `${rangeLine.textContent} · ${remaining} more`);
+    if (rangeLine.textContent) btn.setAttribute("title", t`${rangeLine.textContent} · ${remaining} more`);
     btn.addEventListener("click", () => chat.loadSessions({ append: true }));
     listWrap.append(el("div", { class: "chat-sidebar-more-row" }, btn));
   }
@@ -675,7 +676,7 @@ export function mountSidebar(chat) {
   // Top row, the same in both views: the view switch on the left, then the gear
   // and, in the narrow drawer, the close button. The page appends its controls to `topControls`.
   const gear = el("button", {
-    type: "button", class: "chat-quiet-icon chat-sidebar-gear", "aria-label": "Preferences", title: "Preferences",
+    type: "button", class: "chat-quiet-icon chat-sidebar-gear", "aria-label": t("Preferences"), title: t("Preferences"),
     onclick: () => {
       const opener = gear;
       drawer.close();
@@ -686,15 +687,15 @@ export function mountSidebar(chat) {
   const topRow = el("div", { class: "chat-sidebar-top" }, topControls, el("div", { class: "chat-sidebar-end" }, gear, drawer.closeButton));
   // Separate action rows (not one split control), so the tab order follows the visual order.
   const newChatRow = el("button", { type: "button", class: "chat-focus-action", onclick: () => startNewChat() },
-    icon("compose"), "New chat");
+    icon("compose"), t("New chat"));
   const newProjectRow = el("button", {
     type: "button", class: "chat-focus-action", disabled: !projectsLoaded,
     // The dialog needs the catalog; on a redraw the button is enabled a moment before it arrives.
     onclick: () => { if (chat.catalog) editProject(null, newProjectRow); },
-  }, icon("folder-plus"), "New project");
-  const sidebar = el("aside", { id: "chat-sidebar", class: "card chat-sidebar", "aria-label": "Conversations" },
+  }, icon("folder-plus"), t("New project"));
+  const sidebar = el("aside", { id: "chat-sidebar", class: "card chat-sidebar", "aria-label": t("Conversations") },
     el("div", { class: "card-head chat-sidebar-head" },
-      el("h2", { class: "sr-only" }, "Chats"),
+      el("h2", { class: "sr-only" }, t("Chats")),
       topRow,
       el("div", { class: "chat-focus-actions" }, newChatRow, newProjectRow)),
     el("div", { class: "chat-sidebar-search" },
@@ -755,7 +756,7 @@ export function mountSidebar(chat) {
   }
 
   async function copy(text, done) {
-    flash(await writeClipboard(text) ? done : "Could not copy to the clipboard.");
+    flash(await writeClipboard(text) ? done : t("Could not copy to the clipboard."));
   }
 
   // The row of the conversation that is open (same key, and the same runtime session when one was opened).
@@ -772,7 +773,7 @@ export function mountSidebar(chat) {
       return chat.renameConversation?.();
     }
     const typed = await promptDialog({
-      title: "Rename conversation", label: "Chat title", value: item.custom_title || item.title || "",
+      title: t("Rename conversation"), label: t("Chat title"), value: item.custom_title || item.title || "",
     });
     if (typed === null || !chat.isAlive()) return;
     try {
@@ -786,7 +787,7 @@ export function mountSidebar(chat) {
   async function deleteListed(item) {
     const key = item.conversation_key;
     if (isOpenRow(item)) return chat.deleteConversation?.();
-    if (!await confirmDialog({ title: "Delete this conversation?", confirmLabel: "Confirm delete" })) return;
+    if (!await confirmDialog({ title: t("Delete this conversation?"), confirmLabel: t("Confirm delete") })) return;
     try {
       await api.deleteSession(key);
       turnStore.forget(key);
@@ -807,7 +808,7 @@ export function mountSidebar(chat) {
         openingFocus(chat.textarea)?.focus();
       }
       else if (forked === null) drawer.close();
-      else if (forked === false) flash("This conversation cannot be forked right now.");
+      else if (forked === false) flash(t("This conversation cannot be forked right now."));
       return;
     }
     drawer.close();
@@ -818,8 +819,8 @@ export function mountSidebar(chat) {
     const href = chatHref(item);
     switch (entry.id) {
       case "open-tab": return void window.open(absoluteChatUrl(href, location.href), "_blank", "noopener");
-      case "copy-link": return copy(absoluteChatUrl(href, location.href), "Link copied.");
-      case "copy-id": return copy(item.conversation_key, "Conversation ID copied.");
+      case "copy-link": return copy(absoluteChatUrl(href, location.href), t("Link copied."));
+      case "copy-id": return copy(item.conversation_key, t("Conversation ID copied."));
       case "rename": return renameListed(item);
       case "move": return moveListed(item, entry.project);
       case "new-project": return void editProject(null, link, (created) => void moveListed(item, created.name));
@@ -846,8 +847,8 @@ export function mountSidebar(chat) {
     projectStatus.textContent = "";
     try {
       if (key === chat.conversationKey) {
-        if (chat.loadingSelection) throw new Error("Wait for the chat to finish loading before moving it.");
-        if (!await chat.moveToProject(project)) throw new Error("The chat changed before the move could be saved.");
+        if (chat.loadingSelection) throw new Error(t("Wait for the chat to finish loading before moving it."));
+        if (!await chat.moveToProject(project)) throw new Error(t("The chat changed before the move could be saved."));
       } else {
         await api.putSessionSettings({ conversation_key: key, project });
       }
@@ -864,15 +865,15 @@ export function mountSidebar(chat) {
 
   function moveSession(key) {
     if (!key || chat.loadingSelection) {
-      chat.errorArea.replaceChildren(errorLine("Wait for the chat to finish loading before moving it."));
+      chat.errorArea.replaceChildren(errorLine(t("Wait for the chat to finish loading before moving it.")));
       return;
     }
     closeDialog?.();
     closeDialog = openMoveProjectDialog(chat.main, {
       projects, project: chat.selection.project,
       onMove: async (project) => {
-        if (chat.conversationKey !== key) throw new Error("The active chat changed. Reopen Move to project.");
-        if (!await chat.moveToProject(project)) throw new Error("The chat changed before the move could be saved.");
+        if (chat.conversationKey !== key) throw new Error(t("The active chat changed. Reopen Move to project."));
+        if (!await chat.moveToProject(project)) throw new Error(t("The chat changed before the move could be saved."));
         if (chat.isAlive()) {
           noteProject(key, project);
           chat.renderSessionList();

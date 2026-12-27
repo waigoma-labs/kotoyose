@@ -1,16 +1,18 @@
 // Executions: loading a conversation / interaction and showing it in the side panel.
 
 import { api } from "../../core/api.js";
+import { statusLabel } from "../../components/badge.js";
 import { rowMeta } from "../../components/list.js";
 import { openPeek } from "../../components/peek.js";
 import { emptyState, errorLine } from "../../components/states.js";
 import { el } from "../../core/dom.js";
 import { count, shortId } from "../../core/format.js";
+import { counted, t } from "../../core/i18n.js";
 import { continuePanel } from "./continue.js";
 import { EXECUTIONS_HASH, chatHref, conversationHref, turnSessionId } from "./routes.js";
 import { computeResumeNotes, renderTurnCard } from "./turns.js";
 
-const turnsLabel = (n) => `${n} ${n === 1 ? "turn" : "turns"}`;
+const turnsLabel = (n) => counted(n, "turn");
 
 async function loadInteraction(interactionId) {
   const interaction = await api.interaction(interactionId);
@@ -24,8 +26,8 @@ async function loadInteraction(interactionId) {
     return {
       target,
       props: {
-        title: `Interaction #${interaction.id}`,
-        subtitle: rowMeta(interaction.model, interaction.status),
+        title: t`Interaction #${interaction.id}`,
+        subtitle: rowMeta(interaction.model, statusLabel(interaction.status)),
         turns: [interaction],
         targetId: interaction.id,
       },
@@ -42,7 +44,7 @@ async function loadInteraction(interactionId) {
     props: {
       title: sessionRes.title || interaction.conversation_key,
       subtitle: rowMeta(sessionRes.title ? interaction.conversation_key : null, turnsLabel(turns.length),
-        sid ? `session ${shortId(sid)}` : null),
+        sid ? t`session ${shortId(sid)}` : null),
       turns,
       targetId: interaction.id,
     },
@@ -75,8 +77,8 @@ async function loadSession(route) {
         custom_title: sessionRes.custom_title,
         query,
       },
-      subtitle: rowMeta(turnsLabel(turns.length), sid ? `session ${shortId(sid)}` : null,
-        `${count(totalIn)} → ${count(totalOut)} tokens`),
+      subtitle: rowMeta(turnsLabel(turns.length), sid ? t`session ${shortId(sid)}` : null,
+        t`${count(totalIn)} → ${count(totalOut)} tokens`),
       turns,
       targetId: null,
     },
@@ -92,7 +94,7 @@ export async function loadDetail(route) {
     try {
       return await loadInteraction(route.interactionId);
     } catch (err) {
-      return { target: null, props: { errorMsg: `Could not load interaction #${route.interactionId}: ${err.message}` } };
+      return { target: null, props: { errorMsg: t`Could not load interaction #${route.interactionId}: ${err.message}` } };
     }
   }
   if (route.mode === "session") {
@@ -101,7 +103,7 @@ export async function loadDetail(route) {
     } catch (err) {
       return {
         target: { conversationKey: route.conversationKey, provider: route.provider, runtimeSessionId: route.runtimeSessionId },
-        props: { errorMsg: `Could not load conversation "${route.conversationKey}": ${err.message}` },
+        props: { errorMsg: t`Could not load conversation "${route.conversationKey}": ${err.message}` },
       };
     }
   }
@@ -126,7 +128,7 @@ function lineageNote(turns) {
     }
     const parent = metadata && (metadata.parent_conversation_key || metadata.forked_from);
     if (typeof parent === "string" && parent) {
-      return el("span", { class: "small muted" }, "Forked from ",
+      return el("span", { class: "small muted" }, t("Forked from "),
         el("a", { class: "mono", href: conversationHref(parent) }, parent));
     }
   }
@@ -137,19 +139,19 @@ function lineageNote(turns) {
 function sessionActions({ session, keySubtitle, isAlive, onRename }) {
   const rawKey = session.conversation_key;
   const area = el("span", { class: "row-actions" });
-  const openChat = el("a", { class: "btn btn-sm btn-primary", href: chatHref(rawKey, session.query || {}) }, "Open in Chat");
-  const rename = el("button", { type: "button", class: "btn btn-sm" }, "Rename");
+  const openChat = el("a", { class: "btn btn-sm btn-primary", href: chatHref(rawKey, session.query || {}) }, t("Open in Chat"));
+  const rename = el("button", { type: "button", class: "btn btn-sm" }, t("Rename"));
   const showActions = () => area.replaceChildren(openChat, rename);
   showActions();
 
   rename.addEventListener("click", () => {
     const input = el("input", {
-      type: "text", class: "input", maxlength: 160, "aria-label": "Session title",
+      type: "text", class: "input", maxlength: 160, "aria-label": t("Session title"),
       value: session.custom_title || session.title || "",
     });
-    const save = el("button", { type: "submit", class: "btn btn-sm" }, "Save");
-    const reset = el("button", { type: "button", class: "btn btn-sm" }, "Reset");
-    const cancel = el("button", { type: "button", class: "btn btn-sm" }, "Cancel");
+    const save = el("button", { type: "submit", class: "btn btn-sm" }, t("Save"));
+    const reset = el("button", { type: "button", class: "btn btn-sm" }, t("Reset"));
+    const cancel = el("button", { type: "button", class: "btn btn-sm" }, t("Cancel"));
     const status = el("span", { "aria-live": "polite" });
     const form = el("form", { "data-editing": true }, input, save, reset, cancel, status);
     let saving = false;
@@ -199,9 +201,9 @@ export function openExecutionPeek({ title, subtitle, turns, targetId, errorMsg, 
   const onClose = () => { location.hash = EXECUTIONS_HASH; };
   if (errorMsg) {
     return openPeek({
-      title: "Execution unavailable",
+      title: t("Execution unavailable"),
       subtitle: null,
-      body: el("div", { class: "stack" }, errorLine(errorMsg), el("a", { href: EXECUTIONS_HASH }, "Back to executions")),
+      body: el("div", { class: "stack" }, errorLine(errorMsg), el("a", { href: EXECUTIONS_HASH }, t("Back to executions"))),
       onClose,
     });
   }
@@ -215,7 +217,7 @@ export function openExecutionPeek({ title, subtitle, turns, targetId, errorMsg, 
     subtitle: el("span", { class: "stack" }, keySubtitle, subtitle, lineageNote(turns), actions),
     body: el("div", { class: "turns-list" },
       source && turns.length ? continuePanel(source, config, isAlive) : null,
-      turns.length ? null : emptyState("No turns found for this conversation."),
+      turns.length ? null : emptyState(t("No turns found for this conversation.")),
       turns.map((turn, idx) =>
         renderTurnCard(turn, idx, resumeNotes[idx], turn.id === targetId, registerStream, isAlive))),
     onClose,

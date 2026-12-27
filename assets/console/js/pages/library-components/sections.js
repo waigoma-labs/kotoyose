@@ -3,6 +3,7 @@
 
 import { api } from "../../core/api.js";
 import { el } from "../../core/dom.js";
+import { t } from "../../core/i18n.js";
 import { formSection } from "../../components/form.js";
 import { listRow } from "../../components/list.js";
 import { notice } from "../../components/states.js";
@@ -17,7 +18,7 @@ export async function loadCatalog() {
 }
 
 export function catalogNotice(error) {
-  return error ? notice(`Could not load the component catalog: ${error}`) : null;
+  return error ? notice(t`Could not load the component catalog: ${error}`) : null;
 }
 
 /**
@@ -28,14 +29,14 @@ export function catalogNotice(error) {
 export function placeMatrixSection(entry) {
   const places = Object.entries(entry?.places || {});
   let body;
-  if (!entry) body = el("p", { class: "hint" }, "Saved models show where they can run.");
-  else if (places.length === 0) body = el("p", { class: "hint" }, "No places yet. Create one under Places.");
+  if (!entry) body = el("p", { class: "hint" }, t("Saved models show where they can run."));
+  else if (places.length === 0) body = el("p", { class: "hint" }, t("No places yet. Create one under Places."));
   else {
     body = el("div", { class: "rows" }, places.map(([place, cell]) => listRow({
       title: place,
       titleMono: true,
-      sub: cell.connection ? `via ${cell.connection}` : (cell.error ?? null),
+      sub: cell.connection ? t`via ${cell.connection}` : (cell.error ?? null),
     })));
   }
-  return formSection({ title: "Places", description: "Where this model can run, and through which connection.", fields: [body] });
+  return formSection({ title: t("Places"), description: t("Where this model can run, and through which connection."), fields: [body] });
 }

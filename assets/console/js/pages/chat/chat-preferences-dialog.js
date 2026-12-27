@@ -1,4 +1,5 @@
 import { el } from "../../core/dom.js";
+import { t } from "../../core/i18n.js";
 import { openingFocus } from "../../core/touch.js";
 import { dialog } from "./project-dialog.js";
 import { pushSettingsSection } from "./push-settings.js";
@@ -7,9 +8,9 @@ import { CONSOLE_OWNER } from "./history-model.js";
 import { SEND_KEY } from "./enter-policy.js";
 
 const SEND_KEY_CHOICES = [
-  [SEND_KEY.ENTER, "Enter (Shift+Enter for a new line)"],
-  [SEND_KEY.MOD_ENTER, "Ctrl+Enter (Enter for a new line)"],
-  [SEND_KEY.AUTO, "Enter, except on phones (Auto)"],
+  [SEND_KEY.ENTER, t("Enter (Shift+Enter for a new line)")],
+  [SEND_KEY.MOD_ENTER, t("Ctrl+Enter (Enter for a new line)")],
+  [SEND_KEY.AUTO, t("Enter, except on phones (Auto)")],
 ];
 
 function tally(values) {
@@ -73,43 +74,43 @@ export function openChatPreferencesDialog(root, {
     return { owners, models };
   };
   const initial = countsFor(facets);
-  const autoOwners = checkGroup("Sources", choices(initial.owners, rules?.autoOwners ?? []), "No other sources yet.");
-  const autoAliases = checkGroup("Models without a source", choices(initial.models, rules?.autoAliases ?? []),
-    "No models without a source yet.");
+  const autoOwners = checkGroup(t("Sources"), choices(initial.owners, rules?.autoOwners ?? []), t("No other sources yet."));
+  const autoAliases = checkGroup(t("Models without a source"), choices(initial.models, rules?.autoAliases ?? []),
+    t("No models without a source yet."));
   const labelFields = el("input", {
-    class: "input", "aria-label": "Name automated chats by", placeholder: "edition_label", value: (rules?.labelFields ?? []).join(", "),
+    class: "input", "aria-label": t("Name automated chats by"), placeholder: "edition_label", value: (rules?.labelFields ?? []).join(", "),
   });
   labelFields.value = (rules?.labelFields ?? []).join(", ");
 
   // A saved name the catalog no longer has stays selectable, so saving never drops it without the owner choosing the default.
   const aliasNames = (catalog?.aliases ?? []).map(({ name }) => name);
-  const aliasSelect = el("select", { class: "input", "aria-label": "Start new chats with" },
-    el("option", { value: "" }, "Last used model"),
+  const aliasSelect = el("select", { class: "input", "aria-label": t("Start new chats with") },
+    el("option", { value: "" }, t("Last used model")),
     aliasNames.map((name) => el("option", { value: name }, name)),
     defaultAlias && !aliasNames.includes(defaultAlias)
-      ? el("option", { value: defaultAlias }, `${defaultAlias} (not available)`) : null);
+      ? el("option", { value: defaultAlias }, t`${defaultAlias} (not available)`) : null);
   aliasSelect.value = defaultAlias ?? "";
-  const newChats = settingSection("New chats", [settingRow({
-    label: "Start new chats with", field: aliasSelect, control: aliasSelect,
-    help: "Pick an alias to always start with the same model, folder and approval.",
+  const newChats = settingSection(t("New chats"), [settingRow({
+    label: t("Start new chats with"), field: aliasSelect, control: aliasSelect,
+    help: t("Pick an alias to always start with the same model, folder and approval."),
   })]);
 
-  const sendSelect = el("select", { class: "input", "aria-label": "Send message with" },
+  const sendSelect = el("select", { class: "input", "aria-label": t("Send message with") },
     SEND_KEY_CHOICES.map(([value, label]) => el("option", { value }, label)));
   sendSelect.value = SEND_KEY_CHOICES.some(([value]) => value === sendKey) ? sendKey : SEND_KEY.AUTO;
-  const typing = settingSection("Typing", [settingRow({ label: "Send message with", field: sendSelect, control: sendSelect })]);
+  const typing = settingSection(t("Typing"), [settingRow({ label: t("Send message with"), field: sendSelect, control: sendSelect })]);
 
-  const history = settingSection("History", [
-    settingRow({ label: "Sources", control: autoOwners.node }),
-    settingRow({ label: "Models without a source", control: autoAliases.node }),
+  const history = settingSection(t("History"), [
+    settingRow({ label: t("Sources"), control: autoOwners.node }),
+    settingRow({ label: t("Models without a source"), control: autoAliases.node }),
     settingRow({
-      label: "Name automated chats by", field: labelFields, control: labelFields,
-      help: "For JSON titles, show this field instead, e.g. edition_label.",
+      label: t("Name automated chats by"), field: labelFields, control: labelFields,
+      help: t("For JSON titles, show this field instead, e.g. edition_label."),
     }),
-  ], { help: "Chats started by the sources you check go to Automated, so Mine shows only yours." });
+  ], { help: t("Chats started by the sources you check go to Automated, so Mine shows only yours.") });
 
-  const save = el("button", { class: "btn btn-primary", type: "submit" }, "Save");
-  const cancel = el("button", { class: "btn btn-ghost", type: "button", onclick: () => panel.close() }, "Cancel");
+  const save = el("button", { class: "btn btn-primary", type: "submit" }, t("Save"));
+  const cancel = el("button", { class: "btn btn-ghost", type: "button", onclick: () => panel.close() }, t("Cancel"));
   const form = el("form", {
     class: "chat-settings-form",
     onsubmit: (event) => {
@@ -127,7 +128,7 @@ export function openChatPreferencesDialog(root, {
     },
   // Its buttons act at once; Save and Cancel do not cover them. The desktop app gets none.
   }, dialogBody(newChats, typing, pushSettingsSection(), history), dialogActions({ save, cancel }));
-  const panel = dialog("Chat settings", trigger, form, { className: "chat-settings-dialog", onClose });
+  const panel = dialog(t("Chat settings"), trigger, form, { className: "chat-settings-dialog", onClose });
   panel.open(root);
   if (section === "history") {
     // showModal focused the first field; move to History's own so Tab continues from there.

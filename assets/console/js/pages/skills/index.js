@@ -4,6 +4,7 @@
 import { api } from "../../core/api.js";
 import { el } from "../../core/dom.js";
 import { bytesLabel } from "../../core/format.js";
+import { t } from "../../core/i18n.js";
 import { confirmButton } from "../../components/confirm.js";
 import { formSection, textInput } from "../../components/form.js";
 import { libraryPage } from "../library-shared/index.js";
@@ -21,19 +22,19 @@ const MAX_DEPTH = 8;
  */
 export function validateSkillPath(raw, existing = []) {
   const path = String(raw ?? "");
-  if (!path.trim()) return { error: "Enter a relative path, e.g. references/notes.md." };
-  if (path !== path.trim()) return { error: "The path cannot start or end with spaces." };
-  if (path.startsWith("/")) return { error: "Use a path relative to the skill, without a leading \"/\"." };
-  if (/[\\:]/.test(path)) return { error: "The path cannot contain \"\\\" or \":\"." };
+  if (!path.trim()) return { error: t("Enter a relative path, e.g. references/notes.md.") };
+  if (path !== path.trim()) return { error: t("The path cannot start or end with spaces.") };
+  if (path.startsWith("/")) return { error: t("Use a path relative to the skill, without a leading \"/\".") };
+  if (/[\\:]/.test(path)) return { error: t("The path cannot contain \"\\\" or \":\".") };
   // eslint-disable-next-line no-control-regex
-  if (/[\u0000-\u001f\u007f]/.test(path)) return { error: "The path cannot contain control characters." };
+  if (/[\u0000-\u001f\u007f]/.test(path)) return { error: t("The path cannot contain control characters.") };
   const segments = path.split("/");
   if (segments.some((segment) => segment === "" || segment === "." || segment === "..")) {
-    return { error: "Each part of the path must be a name (no empty parts, \".\" or \"..\")." };
+    return { error: t("Each part of the path must be a name (no empty parts, \".\" or \"..\").") };
   }
-  if (segments.length > MAX_DEPTH) return { error: `The path can be at most ${MAX_DEPTH} levels deep.` };
-  if (new TextEncoder().encode(path).length > MAX_PATH_BYTES) return { error: `The path can be at most ${MAX_PATH_BYTES} bytes.` };
-  if (path === SKILL_MAIN || existing.includes(path)) return { error: `${path} already exists.` };
+  if (segments.length > MAX_DEPTH) return { error: t`The path can be at most ${MAX_DEPTH} levels deep.` };
+  if (new TextEncoder().encode(path).length > MAX_PATH_BYTES) return { error: t`The path can be at most ${MAX_PATH_BYTES} bytes.` };
+  if (path === SKILL_MAIN || existing.includes(path)) return { error: t`${path} already exists.` };
   return { path };
 }
 
@@ -51,8 +52,8 @@ function filesSection({ entry, name, pane, reload, select, guard }) {
   const current = el("span", { class: "mono small" });
 
   const remove = confirmButton({
-    label: "Delete file",
-    confirmLabel: "Confirm delete",
+    label: t("Delete file"),
+    confirmLabel: t("Confirm delete"),
     status,
     onConfirm: async () => {
       const blocked = guard();
@@ -67,7 +68,7 @@ function filesSection({ entry, name, pane, reload, select, guard }) {
       title: file.path,
       titleMono: true,
       meta: el("span", { class: "mono small muted" },
-        file.binary ? "binary · " : "", file.size === null || file.size === undefined ? "" : bytesLabel(file.size)),
+        file.binary ? t("binary · ") : "", file.size === null || file.size === undefined ? "" : bytesLabel(file.size)),
       selected: file.path === pane.path,
       onSelect: async () => {
         if (file.path === pane.path) return;
@@ -82,12 +83,12 @@ function filesSection({ entry, name, pane, reload, select, guard }) {
     })));
     current.textContent = pane.path;
     remove.disabled = !editable || pane.path === SKILL_MAIN;
-    remove.title = pane.path === SKILL_MAIN ? "SKILL.md cannot be deleted." : "";
+    remove.title = pane.path === SKILL_MAIN ? t("SKILL.md cannot be deleted.") : "";
   };
   draw();
 
-  const newPath = textInput("", { "aria-label": "New file path", placeholder: "references/example.md", maxlength: MAX_PATH_BYTES });
-  const add = el("button", { class: "btn btn-sm", type: "button" }, "Add file");
+  const newPath = textInput("", { "aria-label": t("New file path"), placeholder: "references/example.md", maxlength: MAX_PATH_BYTES });
+  const add = el("button", { class: "btn btn-sm", type: "button" }, t("Add file"));
   const addFile = async () => {
     status.textContent = "";
     const checked = validateSkillPath(newPath.value, files.map((file) => file.path));
@@ -112,19 +113,19 @@ function filesSection({ entry, name, pane, reload, select, guard }) {
   });
 
   return formSection({
-    title: "Files",
+    title: t("Files"),
     actions: el("span", { class: "mono small muted" }, String(files.length)),
     fields: [
-      entry.files_truncated ? notice("Only the first 256 files are listed; the directory has more.", { tone: "info" }) : null,
+      entry.files_truncated ? notice(t("Only the first 256 files are listed; the directory has more."), { tone: "info" }) : null,
       el("div", { class: "file-box" }, rows,
         el("div", { class: "file-toolbar" },
-          el("span", { class: "small muted" }, "Editing ", current),
+          el("span", { class: "small muted" }, t("Editing "), current),
           editable ? remove : null)),
       editable
         ? el("div", { class: "inline-form file-add" }, newPath, add)
         : el("p", { class: "hint" }, entry.target === "missing"
-          ? "The linked path does not exist."
-          : "This skill links a single SKILL.md. Link its directory, or import it, to add files."),
+          ? t("The linked path does not exist.")
+          : t("This skill links a single SKILL.md. Link its directory, or import it, to add files.")),
       status,
     ],
   });
@@ -133,27 +134,27 @@ function filesSection({ entry, name, pane, reload, select, guard }) {
 export async function renderSkills(main, context) {
   return libraryPage(main, context, {
     kind: "skills",
-    title: "Skills",
-    subtitle: "SKILL.md and its files, offered to the agent by the aliases that use them.",
-    newLabel: "New skill",
+    title: t("Skills"),
+    subtitle: t("SKILL.md and its files, offered to the agent by the aliases that use them."),
+    newLabel: t("New skill"),
     singular: "skill",
-    emptyText: "No skills yet.",
+    emptyText: t("No skills yet."),
     put: api.putSkill,
     tagKind: "skill",
     remove: api.deleteSkill,
     mainPath: SKILL_MAIN,
-    namePlaceholder: "e.g. git-conventions",
-    contentPlaceholder: "---\nname: my-skill\ndescription: When to use this skill\n---\n\n# My skill\n",
-    managedHint: "This becomes SKILL.md. Add references and other files after creating the skill.",
-    linkLabel: "Link an existing skill instead",
+    namePlaceholder: t("e.g. git-conventions"),
+    contentPlaceholder: t("---\nname: my-skill\ndescription: When to use this skill\n---\n\n# My skill\n"),
+    managedHint: t("This becomes SKILL.md. Add references and other files after creating the skill."),
+    linkLabel: t("Link an existing skill instead"),
     linkPlaceholder: "/path/to/skill-directory",
-    linkHint: "A skill directory (with SKILL.md) or a SKILL.md file. Kotoyose reads it on every turn and leaves it where it is.",
+    linkHint: t("A skill directory (with SKILL.md) or a SKILL.md file. Kotoyose reads it on every turn and leaves it where it is."),
     linkDirectories: true,
-    linkedLabel: "Linked path",
-    linkedNoun: "path",
-    linkedHint: "Saving writes to the files at this path.",
-    importHint: "Copies SKILL.md and its files into Kotoyose and removes the link. The originals are kept.",
-    usageHint: "Aliases offer skills by index by default: the agent sees each skill's name, description and SKILL.md path, and reads the files when it needs them. An alias with skills_mode: inline adds SKILL.md to the prompt instead.",
+    linkedLabel: t("Linked path"),
+    linkedNoun: t("path"),
+    linkedHint: t("Saving writes to the files at this path."),
+    importHint: t("Copies SKILL.md and its files into Kotoyose and removes the link. The originals are kept."),
+    usageHint: t("Aliases offer skills by index by default: the agent sees each skill's name, description and SKILL.md path, and reads the files when it needs them. An alias with skills_mode: inline adds SKILL.md to the prompt instead."),
     filesSection,
   });
 }

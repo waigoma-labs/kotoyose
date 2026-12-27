@@ -1,5 +1,7 @@
 // API キー接続のフォーム状態と「Keys」表の計算。DOM には触れない。
 
+import { t } from "../../core/i18n.js";
+
 export const DEFAULT_KEY_NAME = "default";
 
 /** Secret 名と同じ規則 (domain の valid_secret_name) に、cooldown のキーの区切り `#` `|` の禁止を足したもの。 */
@@ -13,7 +15,7 @@ const bareSecret = (reference) => String(reference || "").replace(/^secret:/, ""
 /** 選択肢にない保存済みの参照 (`env:NAME` / `secret:name`) の表示名。 */
 export function staleReferenceLabel(reference) {
   const text = String(reference || "");
-  return text.startsWith("env:") ? `env: ${text.slice(4)}` : `${bareSecret(text)} (not set)`;
+  return text.startsWith("env:") ? `env: ${text.slice(4)}` : t`${bareSecret(text)} (not set)`;
 }
 
 /**
@@ -37,16 +39,16 @@ export function keyRowToWire(row) {
 
 /** 複数キーの入力を検証する。問題がなければ null、あれば英語のメッセージ。 */
 export function validateKeyRows(rows) {
-  if (!rows.length) return "Add at least one key.";
+  if (!rows.length) return t("Add at least one key.");
   const seen = new Set();
   for (const [index, row] of rows.entries()) {
     const name = String(row.name || "").trim();
-    const where = `Key ${index + 1}`;
-    if (!name) return `${where} needs a name.`;
-    if (!validKeyName(name)) return `${where}: "${name}" is not a valid key name.`;
-    if (seen.has(name)) return `Key names must be unique ("${name}" is used twice).`;
+    const where = t`Key ${index + 1}`;
+    if (!name) return t`${where} needs a name.`;
+    if (!validKeyName(name)) return t`${where}: "${name}" is not a valid key name.`;
+    if (seen.has(name)) return t`Key names must be unique ("${name}" is used twice).`;
     seen.add(name);
-    if (!row.secret && !String(row.env || "").trim()) return `${where} ("${name}") needs a secret or an environment variable.`;
+    if (!row.secret && !String(row.env || "").trim()) return t`${where} ("${name}") needs a secret or an environment variable.`;
   }
   return null;
 }
@@ -102,10 +104,10 @@ export function claudeEnvFromRows(rows, allowlist) {
   const out = {};
   for (const { key, value } of rows) {
     if (!key) continue;
-    if (allowlist?.length && !allowlist.includes(key)) return { error: `${key} is not an allowed environment variable.` };
-    if (Object.hasOwn(out, key)) return { error: `${key} is set twice.` };
-    if (String(value).includes("\0")) return { error: `${key} contains an invalid character.` };
-    if (new TextEncoder().encode(String(value)).length > 4096) return { error: `${key} is longer than 4 KiB.` };
+    if (allowlist?.length && !allowlist.includes(key)) return { error: t`${key} is not an allowed environment variable.` };
+    if (Object.hasOwn(out, key)) return { error: t`${key} is set twice.` };
+    if (String(value).includes("\0")) return { error: t`${key} contains an invalid character.` };
+    if (new TextEncoder().encode(String(value)).length > 4096) return { error: t`${key} is longer than 4 KiB.` };
     out[key] = String(value);
   }
   return { env: out };
@@ -115,13 +117,13 @@ const money = (value) => `$${Number(value).toFixed(2)}`;
 const plain = (value) => Number(value.toFixed(2)).toLocaleString("en-US");
 
 const WINDOWS = {
-  requests_day: { label: "requests today", format: plain },
-  tokens_minute: { label: "tokens / min", format: plain },
-  requests: { label: "requests", format: plain },
-  tokens: { label: "tokens", format: plain },
-  credits: { label: "credits", format: money },
-  free_requests_day: { label: "free requests", format: plain },
-  usage_daily: { label: "used today", format: money },
+  requests_day: { label: t("requests today"), format: plain },
+  tokens_minute: { label: t("tokens / min"), format: plain },
+  requests: { label: t("requests"), format: plain },
+  tokens: { label: t("tokens"), format: plain },
+  credits: { label: t("credits"), format: money },
+  free_requests_day: { label: t("free requests"), format: plain },
+  usage_daily: { label: t("used today"), format: money },
 };
 
 /** 残量の窓 1 件を 1 行の文にする。例: "requests today 812/1000"、"credits $3.20/$5.00"。 */
@@ -130,18 +132,18 @@ export function windowText(window) {
   const { remaining, limit, used } = window;
   const known = (value) => typeof value === "number" && Number.isFinite(value);
   if (known(remaining)) {
-    return `${spec.label} ${spec.format(remaining)}${known(limit) ? `/${spec.format(limit)}` : " left"}`;
+    return `${spec.label} ${spec.format(remaining)}${known(limit) ? `/${spec.format(limit)}` : t(" left")}`;
   }
-  if (known(used)) return `${spec.label} ${spec.format(used)}${known(limit) ? `/${spec.format(limit)} used` : ""}`;
-  return `${spec.label} not reported`;
+  if (known(used)) return `${spec.label} ${spec.format(used)}${known(limit) ? t`/${spec.format(limit)} used` : ""}`;
+  return t`${spec.label} not reported`;
 }
 
 /** 回復の目安 (日時は呼び出し側が整える。ここでは resets_text があればそれ)。 */
 export function windowReset(window) {
-  return window.resets_text ? `resets ${window.resets_text}` : "";
+  return window.resets_text ? t`resets ${window.resets_text}` : "";
 }
 
-const STATUS_TONES = { ok: ["positive", "OK"], rejected: ["negative", "Rejected"], unknown: ["", "Unknown"] };
+const STATUS_TONES = { ok: ["positive", "OK"], rejected: ["negative", t("Rejected")], unknown: ["", t("Unknown")] };
 
 /** 表の 1 行の表示用データ。`now` は cooldown の期限切れ判定用 (ミリ秒)。 */
 export function keyTableRow(row, now = Date.now()) {
@@ -150,7 +152,7 @@ export function keyTableRow(row, now = Date.now()) {
     .filter((item) => !(Date.parse(item.until) <= now))
     .map((item) => ({ model: item.model === "*" ? null : item.model, until: item.until, reason: item.reason || "" }));
   // キー全体の休止 (`*`) 中は、拒否されていない限り「Cooling down」を出す。
-  if (row.status !== "rejected" && cooldowns.some((item) => item.model === null)) [tone, label] = ["warning", "Cooling down"];
+  if (row.status !== "rejected" && cooldowns.some((item) => item.model === null)) [tone, label] = ["warning", t("Cooling down")];
   const windows = (row.windows || []).map((window) => ({ text: windowText(window), reset: windowReset(window), resetsAt: window.resets_at || null }));
   return {
     name: row.name, tone, status: label, cooldowns, windows,
@@ -179,6 +181,6 @@ export function secretOptions(secrets, references = []) {
   const refs = new Map(references.filter(Boolean).map((reference) => [bareSecret(reference), reference]));
   return secrets.map(({ name, set }) => ({
     value: refs.get(name) ?? name,
-    label: set === false ? `${name} (not set)` : name,
+    label: set === false ? t`${name} (not set)` : name,
   }));
 }

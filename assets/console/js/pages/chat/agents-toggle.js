@@ -3,14 +3,15 @@
 // It is a plain control; the page root owns what a click does, so this module needs neither the pane nor the panel.
 
 import { el } from "../../core/dom.js";
+import { t } from "../../core/i18n.js";
 import { agentsButtonLabel } from "./agents-model.js";
 
 export function mountAgentsToggle({ onToggle }) {
   const countBadge = el("span", { class: "chat-agents-count mono", hidden: true });
   const node = el("button", {
     type: "button", class: "btn btn-sm chat-agents-toggle", "aria-controls": "chat-side-pane", "aria-expanded": "false",
-    "aria-label": "Background tasks", onclick: () => onToggle(node),
-  }, "Tasks", countBadge);
+    "aria-label": t("Background tasks"), onclick: () => onToggle(node),
+  }, t("Tasks"), countBadge);
   return {
     node,
     /** `badge` is `panelBadge(...)`: the count shows as a badge and, with the approval state, in the accessible name. */

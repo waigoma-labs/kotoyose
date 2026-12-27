@@ -2,29 +2,30 @@
 
 import { modelChoices } from "../../components/model-label.js";
 import { api } from "../../core/api.js";
+import { counted, t } from "../../core/i18n.js";
 import { SKILLS_MODES, SKILLS_MODE_SHORT_LABELS } from "../../core/skills-modes.js";
 import { el } from "../../core/dom.js";
 import { entityForm, entityHash, entityPage, SAVED } from "../../components/entity-page.js";
 import { segmentedControl, textInput } from "../../components/form.js";
 import { descriptionField, itemList, propertyRows } from "../../components/settings-parts.js";
 import { loadTags, tagChips } from "../../components/tags-field.js";
-import { APPROVAL_NAMES } from "../chat/selection/selection-model.js";
+import { APPROVAL_NAMES, APPROVAL_TITLES } from "../chat/selection/selection-model.js";
 import { autoWakeDefault } from "../limits/auto-wake-model.js";
 import { catalogNotice, loadCatalog } from "../library-components/sections.js";
 import { TEAM_COMPONENTS, composeUsers, presetChoices, toolsetBody } from "../library-components/component-model.js";
 
 const REFERENCES = [
-  { key: "prompts", kind: "prompt", title: "Prompts", unit: "prompt", ordered: true, note: "joined in this order" },
-  { key: "skills", kind: "skill", title: "Skills", unit: "skill" },
-  { key: "mcps", kind: "mcp", title: "MCP servers", unit: "MCP server" },
-  { key: "delegates", kind: "alias", title: "Hands work to", unit: "alias", units: "aliases" },
+  { key: "prompts", kind: "prompt", title: t("Prompts"), unit: t("prompt"), ordered: true, note: t("joined in this order") },
+  { key: "skills", kind: "skill", title: t("Skills"), unit: "skill" },
+  { key: "mcps", kind: "mcp", title: t("MCP servers"), unit: t("MCP server") },
+  { key: "delegates", kind: "alias", title: t("Hands work to"), unit: "alias", units: "aliases" },
 ];
-const SKILLS_LABEL = "Skills reach it as";
+const SKILLS_LABEL = t("Skills reach it as");
 const SKILLS_CHOICES = SKILLS_MODES.map((value) => ({ value, label: SKILLS_MODE_SHORT_LABELS[value] }));
 const TEAM_LISTS = {
-  models: { title: "Models", unit: "model" },
-  toolsets: { title: "Toolsets", unit: "toolset" },
-  places: { title: "Places", unit: "place" },
+  models: { title: t("Models"), unit: t("model") },
+  toolsets: { title: t("Toolsets"), unit: "toolset" },
+  places: { title: t("Places"), unit: "place" },
 };
 
 /** Link to a named toolset editor. */
@@ -47,7 +48,7 @@ function approvalField(label, options, value) {
 }
 
 function teamEditor(team, catalog, tags, approvals) {
-  const label = "Let it set up new children";
+  const label = t("Let it set up new children");
   let enabled = Boolean(team);
   const components = TEAM_COMPONENTS.map(([key]) => {
     const { title, unit } = TEAM_LISTS[key];
@@ -65,11 +66,11 @@ function teamEditor(team, catalog, tags, approvals) {
       return order.filter((name) => picked.has(name));
     } };
   });
-  const maxApproval = approvalField("Approval up to", approvals, team?.max_approval ?? "");
+  const maxApproval = approvalField(t("Approval up to"), approvals, team?.max_approval ?? "");
   const fields = el("div", { class: "toolset-team stack", hidden: !enabled },
-    el("p", { class: "hint" }, "A child it sets up may use only these."),
+    el("p", { class: "hint" }, t("A child it sets up may use only these.")),
     components.map(({ node }) => node),
-    propertyRows([{ label: "Approval up to", control: maxApproval.node }]));
+    propertyRows([{ label: t("Approval up to"), control: maxApproval.node }]));
   const toggle = el("button", {
     type: "button", class: "switch", role: "switch", "aria-label": label, "aria-checked": String(enabled),
     onclick: () => {
@@ -94,16 +95,16 @@ function backgroundEditor(background, globalAutoWake) {
   // A blank field inherits the default in Settings › Advanced; the placeholder shows that value in effect.
   const autoWake = textInput(background?.auto_wake ?? "", {
     type: "number", min: 0, max: 200, step: 1, placeholder: String(globalAutoWake),
-    title: `Empty uses the default in Settings (${globalAutoWake})`, "aria-label": "Auto-wake turns",
+    title: t`Empty uses the default in Settings (${globalAutoWake})`, "aria-label": t("Auto-wake turns"),
   });
   const timeoutMinutes = textInput(background?.timeout_minutes ?? "", {
-    type: "number", min: 1, max: 1440, step: 1, placeholder: "60", "aria-label": "Child timeout (minutes)",
+    type: "number", min: 1, max: 1440, step: 1, placeholder: "60", "aria-label": t("Child timeout (minutes)"),
   });
   return {
     rows: [
-      { label: "Auto-resume when a child finishes", control: el("div", { class: "toolset-number" },
-        "up to", autoWake, "times in a row ", el("span", { class: "hint" }, "(0 = off)")) },
-      { label: "Children stop after", control: el("div", { class: "toolset-number" }, timeoutMinutes, "min") },
+      { label: t("Auto-resume when a child finishes"), control: el("div", { class: "toolset-number" },
+        t("up to"), autoWake, t("times in a row "), el("span", { class: "hint" }, t("(0 = off)"))) },
+      { label: t("Children stop after"), control: el("div", { class: "toolset-number" }, timeoutMinutes, t("min")) },
     ],
     read: () => ({ auto_wake: autoWake.value, timeout_minutes: timeoutMinutes.value }),
   };
@@ -111,7 +112,7 @@ function backgroundEditor(background, globalAutoWake) {
 
 function usedBy(aliases) {
   if (!aliases.length) return null;
-  return el("p", { class: "small muted" }, "Used by ",
+  return el("p", { class: "small muted" }, t("Used by "),
     aliases.flatMap((alias, index) => [index ? ", " : null, el("a", { href: entityHash("aliases", alias) }, alias)]));
 }
 
@@ -123,25 +124,25 @@ export async function renderToolsets(main, context) {
   const toolsetTags = tags?.toolset;
   const [defaultApproval, ...presets] = presetChoices(catalog);
   const approvals = [
-    { ...defaultApproval, label: "Default", title: defaultApproval.label },
-    ...presets.map((option) => ({ ...option, label: APPROVAL_NAMES[option.value] ?? option.label, title: option.label })),
+    { ...defaultApproval, label: t("Default"), title: defaultApproval.label },
+    ...presets.map((option) => ({ ...option, label: APPROVAL_NAMES[option.value] ?? option.label, title: APPROVAL_TITLES[option.value] ?? option.label })),
   ];
   return entityPage(main, context, {
     route: "toolsets",
-    title: "Toolsets",
-    newLabel: "New toolset",
+    title: t("Toolsets"),
+    newLabel: t("New toolset"),
     singular: "toolset",
     items: config.toolsets || {},
-    emptyText: "No toolsets yet.",
+    emptyText: t("No toolsets yet."),
     notices: [catalogNotice(error)],
     tagKind: "toolset",
     tagsByName: toolsetTags,
     row: (name, toolset) => {
       const count = composeUsers(catalog, "toolset", name).length;
-      const usage = `${count} ${count === 1 ? "alias" : "aliases"}`;
+      const usage = counted(count, "alias", "aliases");
       return {
         sub: toolset.description || null,
-        aside: el("span", { title: `Used by ${usage}` }, usage),
+        aside: el("span", { title: t`Used by ${usage}` }, usage),
       };
     },
     editor: ({ name, isNew, value }) => {
@@ -153,7 +154,7 @@ export async function renderToolsets(main, context) {
         }));
         return { key, ...itemList({ ...list, options, items: [...new Set(value[key] || [])] }) };
       });
-      const approval = approvalField("Default approval", approvals, value.approval ?? "");
+      const approval = approvalField(t("Default approval"), approvals, value.approval ?? "");
       const team = teamEditor(value.team, catalog, tags, approvals);
       const background = backgroundEditor(value.background, autoWakeDefault(config));
       const skillsMode = segmentedField(SKILLS_LABEL, SKILLS_CHOICES, value.skills_mode ?? "index");
@@ -164,13 +165,13 @@ export async function renderToolsets(main, context) {
         name: isNew ? null : name,
         header: { description, tags: tagList, status: isNew ? null : usedBy(composeUsers(catalog, "toolset", name)) },
         sections: [
-          propertyRows([{ label: "Default approval", control: approval.node }]),
+          propertyRows([{ label: t("Default approval"), control: approval.node }]),
           references.map(({ node }) => node),
-          el("details", { class: "sub-section" }, el("summary", { class: "sub-title" }, "Advanced"),
+          el("details", { class: "sub-section" }, el("summary", { class: "sub-title" }, t("Advanced")),
             el("div", { class: "details-body" },
               propertyRows([{ label: SKILLS_LABEL, control: skillsMode.node }]),
-              el("section", { class: "sub-section", "aria-label": "When it hands work off" },
-                el("h3", { class: "sub-title" }, "When it hands work off"),
+              el("section", { class: "sub-section", "aria-label": t("When it hands work off") },
+                el("h3", { class: "sub-title" }, t("When it hands work off")),
                 propertyRows([...background.rows, team.row]), team.fields))),
         ],
         notice: context.notice,

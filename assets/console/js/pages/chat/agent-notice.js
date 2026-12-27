@@ -1,5 +1,6 @@
 // 通知ブロック (<agent-notification> / <command-notification> / <approval-request> / <restart-notification>) の除去と、会話タイムライン用区切り行の表示モデル (DOM 非依存)。
 
+import { t } from "../../core/i18n.js";
 import { wakeNotice } from "./agents-model.js";
 
 // The server only prepends notice blocks to a prompt, so only the contiguous leading run (after optional whitespace) counts.
@@ -79,7 +80,7 @@ function parseNoticeBlocks(text) {
 function noticeLabel(notice, { cut = false } = {}) {
   const text = [notice?.agent, notice?.task_id]
     .find((value) => typeof value === "string" && value.trim());
-  if (!text) return "agent";
+  if (!text) return t("agent");
   // The long-label cut is only for the newer kinds; an agent's label is shown as it always was.
   const chars = Array.from(text.trim());
   return cut && chars.length > LABEL_MAX_CHARS ? `${chars.slice(0, LABEL_MAX_CHARS).join("")}…` : chars.join("");
@@ -100,6 +101,12 @@ function normalizeStatus(status) {
   return raw ? raw.slice(0, 20) : "updated";
 }
 
+const STATUS_WORDS = Object.freeze({
+  completed: t("completed"), failed: t("failed"), cancelled: t("cancelled"), updated: t("updated"), finished: t("finished"),
+  timeout: t("timed out"), lost: t("lost"), exited: t("exited"),
+});
+const statusWord = (status) => (Object.hasOwn(STATUS_WORDS, status) ? STATUS_WORDS[status] : status);
+
 function toneForStatus(status) {
   if (status === "failed") return "negative";
   if (status === "completed") return "positive";
@@ -110,7 +117,7 @@ function toneForStatus(status) {
 function commandOutcome(notice) {
   const status = normalizeStatus(notice?.status);
   const code = Number.isInteger(notice?.exit_code) ? notice.exit_code : null;
-  const text = status === "exited" && code !== null ? `exited ${code}` : status === "timeout" ? "timed out" : status;
+  const text = status === "exited" && code !== null ? t`exited ${code}` : statusWord(status);
   if (status === "exited") return { text, tone: code === null ? "neutral" : code === 0 ? "positive" : "negative" };
   if (status === "timeout" || status === "lost") return { text, tone: "negative" };
   return { text, tone: "neutral" };
@@ -120,13 +127,13 @@ function commandOutcome(notice) {
 function describeNotice(notice) {
   const kind = noticeKind(notice);
   const label = noticeLabel(notice, { cut: kind !== "agent" });
-  if (kind === "approval_request") return { kind, label, text: `approval request from ${label}`, tone: "neutral" };
+  if (kind === "approval_request") return { kind, label, text: t`approval request from ${label}`, tone: "neutral" };
   if (kind === "command") {
     const outcome = commandOutcome(notice);
-    return { kind, label, text: `command ${label} ${outcome.text}`, tone: outcome.tone };
+    return { kind, label, text: t`command ${label} ${outcome.text}`, tone: outcome.tone };
   }
   const status = normalizeStatus(notice?.status);
-  return { kind, label, text: `${label} ${status}`, status, tone: toneForStatus(status) };
+  return { kind, label, text: `${label} ${statusWord(status)}`, status, tone: toneForStatus(status) };
 }
 
 /** ターンまたはライブ記録から、通知・自動再開を示す区切り行の表示モデルを組み立てる。 */
@@ -139,15 +146,15 @@ export function noticeDividerModel(source) {
     : parseNoticeBlocks(source.prompt);
   const wake = origin === "wake";
   if (origin === "resume" || origin === "limit_resume") {
-    const text = origin === "resume" ? "Resumed after a Host restart" : "Resumed after a usage limit";
+    const text = origin === "resume" ? t("Resumed after a Host restart") : t("Resumed after a usage limit");
     if (notices.length === 0) return { text, wake: false, count: 0, tone: "neutral" };
-    const carried = notices.length === 1 ? describeNotice(notices[0]).text : `${notices.length} notifications`;
+    const carried = notices.length === 1 ? describeNotice(notices[0]).text : t`${notices.length} notifications`;
     return { text: `${text} (${carried})`, wake: false, count: notices.length, tone: "neutral" };
   }
   if (!wake && notices.length === 0) return null;
 
   if (wake && notices.length === 0) {
-    return { text: "Auto-resumed", wake: true, count: 0, tone: "neutral" };
+    return { text: t("Auto-resumed"), wake: true, count: 0, tone: "neutral" };
   }
 
   const described = notices.map(describeNotice);
@@ -156,15 +163,15 @@ export function noticeDividerModel(source) {
 
   if (wake) {
     if (described.length === 1) {
-      return { text: `${described[0].text} (auto-resumed)`, wake: true, count: 1, tone: described[0].tone };
+      return { text: t`${described[0].text} (auto-resumed)`, wake: true, count: 1, tone: described[0].tone };
     }
     if (!onlyAgents) {
-      return { text: `${described.length} notifications (auto-resumed)`, wake: true, count: described.length, tone: sameTone };
+      return { text: t`${described.length} notifications (auto-resumed)`, wake: true, count: described.length, tone: sameTone };
     }
     const statuses = new Set(described.map((item) => item.status));
     const groupStatus = statuses.size === 1 ? [...statuses][0] : "finished";
     return {
-      text: `${described.length} agents ${groupStatus} (auto-resumed)`,
+      text: t`${described.length} agents ${statusWord(groupStatus)} (auto-resumed)`,
       wake: true,
       count: described.length,
       tone: statuses.size === 1 ? toneForStatus(groupStatus) : "neutral",
@@ -174,14 +181,14 @@ export function noticeDividerModel(source) {
   if (described.length === 1) {
     const [only] = described;
     const text = only.kind === "approval_request"
-      ? `Sent with an ${only.text}`
+      ? t`Sent with an ${only.text}`
       : only.kind === "command"
-        ? `Sent with result of command ${only.label}`
-        : `Sent with result from ${only.label}`;
+        ? t`Sent with result of command ${only.label}`
+        : t`Sent with result from ${only.label}`;
     return { text, wake: false, count: 1, tone: "neutral" };
   }
   return {
-    text: onlyAgents ? `Sent with results from ${described.length} agents` : `Sent with ${described.length} notifications`,
+    text: onlyAgents ? t`Sent with results from ${described.length} agents` : t`Sent with ${described.length} notifications`,
     wake: false,
     count: described.length,
     tone: "neutral",
@@ -198,7 +205,7 @@ export function wakeLimitDividerModel(source) {
   const { limit, count } = reached;
   if (!Number.isInteger(limit) || !Number.isInteger(count) || count < 0) return null;
   return {
-    text: `Auto-wake paused after ${count} ${count === 1 ? "wake" : "wakes"} (limit ${limit}).`,
+    text: t`Auto-wake paused after ${count} ${count === 1 ? "wake" : "wakes"} (limit ${limit}).`,
     tone: "neutral",
   };
 }

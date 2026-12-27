@@ -3,6 +3,7 @@
 
 import { dot } from "../../components/badge.js";
 import { el } from "../../core/dom.js";
+import { t } from "../../core/i18n.js";
 import {
   finalizeToolEntryForTurnStatus,
   formatActivitySummary,
@@ -23,8 +24,8 @@ import {
 } from "./tool-row.js";
 
 const THINKING_SUMMARY_LABEL = Object.freeze({
-  streaming: "Thinking…",
-  idle: "Thinking",
+  streaming: t("Thinking…"),
+  idle: t("Thinking"),
 });
 
 export function buildToolTimeline({ computeDiff = null, renderImage = null, onActivityToggle = null, summarize = formatActivitySummary } = {}) {
@@ -44,7 +45,7 @@ export function buildToolTimeline({ computeDiff = null, renderImage = null, onAc
   const thinkingDetails = el("details", { class: "chat-thinking", hidden: true }, thinkingSummary, thinkingBody);
 
   const list = el("ul", { class: "chat-activity-list" });
-  const summary = el("summary", { class: "chat-activity-summary" }, "Activity");
+  const summary = el("summary", { class: "chat-activity-summary" }, t("Activity"));
   const activityDetails = el("details", { class: "chat-activity", hidden: true }, summary, list);
 
   const wrapper = el("div", { class: "chat-timeline", hidden: true }, thinkingDetails, activityDetails);
@@ -130,7 +131,7 @@ export function buildToolTimeline({ computeDiff = null, renderImage = null, onAc
     if (!all.length) {
       hasFailedEntry = false;
       activityDetails.className = "chat-activity";
-      renderHeading("Activity");
+      renderHeading(t("Activity"));
       return;
     }
 

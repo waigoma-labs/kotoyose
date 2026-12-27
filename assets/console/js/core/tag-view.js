@@ -1,7 +1,9 @@
 // DOM-independent entity name search, tag colours, filtering, grouping, and sorting.
 // B21/B22: タグの正規化・大文字小文字畳み込みはクライアントで行わず、サーバーから受け取った文字列のまま比較・整理する。
 
-const UNTAGGED_LABEL = "Untagged";
+import { t } from "./i18n.js";
+
+const UNTAGGED_LABEL = t("Untagged");
 export { UNTAGGED_LABEL as UNTAGGED };
 
 /** Return the stable palette pair for a tag, using grey for the untagged group. */

@@ -2,6 +2,7 @@
 
 import { api } from "../../core/api.js";
 import { el } from "../../core/dom.js";
+import { t } from "../../core/i18n.js";
 import { statusChip } from "../../components/badge.js";
 import { card } from "../../components/card.js";
 import { listRow } from "../../components/list.js";
@@ -11,7 +12,7 @@ import { childUpdateRows, fetchButtonState, summaryLine } from "./updates-model.
 const POLL_MS = 1500;
 
 function rowNode(row, hostVersion) {
-  const detail = [row.isPublished ? `${row.published} of v${hostVersion}` : row.published, row.attempt].filter(Boolean).join(" · ");
+  const detail = [row.isPublished ? t`${row.published} of v${hostVersion}` : row.published, row.attempt].filter(Boolean).join(" · ");
   return listRow({
     title: row.label,
     sub: el("span", {}, detail, row.error ? el("span", { class: "error", role: "status" }, ` ${row.error}`) : null),
@@ -22,9 +23,9 @@ function rowNode(row, hostVersion) {
 /** The "Child updates" card. It loads itself, and polls only while the host reports a fetch in progress. */
 export function childUpdatesCard() {
   const status = el("p", { class: "error", role: "alert" });
-  const button = el("button", { class: "btn", type: "button" }, "Fetch from release");
+  const button = el("button", { class: "btn", type: "button" }, t("Fetch from release"));
   const body = el("div", {}, el("div", { class: "card-body" }, loadingState()));
-  const node = card({ title: "Child updates", actions: button, body, flush: true, className: "child-updates" });
+  const node = card({ title: t("Child updates"), actions: button, body, flush: true, className: "child-updates" });
   let view = null;
   let pending = false;
   let timer = null;
@@ -36,7 +37,7 @@ export function childUpdatesCard() {
     button.setAttribute("aria-busy", String(state.disabled));
     if (!view) {
       body.replaceChildren(el("div", { class: "card-body" },
-        loadError ? el("p", { class: "hint" }, "Child updates are unavailable right now.") : loadingState()));
+        loadError ? el("p", { class: "hint" }, t("Child updates are unavailable right now.")) : loadingState()));
       return;
     }
     const rows = childUpdateRows(view);

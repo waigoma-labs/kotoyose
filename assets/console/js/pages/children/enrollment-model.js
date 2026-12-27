@@ -1,5 +1,7 @@
 // Pure helpers of the enrollment card: code masking, the command to run on the child, and the loopback check.
 
+import { t } from "../../core/i18n.js";
+
 export const FALLBACK_ADDRESS_HINT = "192.168.x.x:8443";
 
 /** `kyc1.eyJo…Xk3Q`: the first 8 and last 4 characters; short codes are not cut. */
@@ -41,8 +43,7 @@ export function isLoopbackAddress(address) {
 }
 
 export const LOOPBACK_WARNING =
-  "This address only reaches the host itself, so children on other machines cannot connect. "
-  + "Set KOTOYOSE_CHILD_ADDRESS on the host, or enter an address the child can reach.";
+  t("This address only reaches the host itself, so children on other machines cannot connect. Set KOTOYOSE_CHILD_ADDRESS on the host, or enter an address the child can reach.");
 
 export const NOT_LISTENING_HINT =
-  "The host's child port is not enabled (KOTOYOSE_CHILD_PORT is not set), so no child can connect yet.";
+  t("The host's child port is not enabled (KOTOYOSE_CHILD_PORT is not set), so no child can connect yet.");

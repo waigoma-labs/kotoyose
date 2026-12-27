@@ -1,11 +1,12 @@
 // Executions: one turn of a conversation (prompt, output, resume note) and its live event stream.
 
 import { api } from "../../core/api.js";
-import { autoChip, dot, isWakeTurn, statusTone } from "../../components/badge.js";
+import { autoChip, dot, isWakeTurn, statusLabel, statusTone } from "../../components/badge.js";
 import { rowMeta } from "../../components/list.js";
 import { errorLine } from "../../components/states.js";
 import { el } from "../../core/dom.js";
 import { clockLabel, durationLabel, shortId, timeLabel, tokenPair } from "../../core/format.js";
+import { t } from "../../core/i18n.js";
 import { generationRateDisplay } from "../../core/turn-metrics-model.js";
 import { turnSessionId } from "./routes.js";
 
@@ -39,11 +40,11 @@ function collapsibleText(text, emptyFallback = "—") {
     type: "button",
     class: "btn btn-sm",
     "aria-expanded": "false",
-  }, "Show more");
+  }, t("Show more"));
   toggle.addEventListener("click", () => {
     expanded = !expanded;
     pre.textContent = expanded ? str : collapsedStr;
-    toggle.textContent = expanded ? "Show less" : "Show more";
+    toggle.textContent = expanded ? t("Show less") : t("Show more");
     toggle.setAttribute("aria-expanded", expanded ? "true" : "false");
   });
   return el("div", { class: "turn-text-wrap" }, pre, el("div", {}, toggle));
@@ -57,9 +58,9 @@ export function computeResumeNotes(turns) {
     let note = null;
     if (sid && prevBySid.has(sid)) {
       const prev = prevBySid.get(sid);
-      note = `resumed from turn ${prev.index} (${shortId(sid)})`;
+      note = t`resumed from turn ${prev.index} (${shortId(sid)})`;
     } else if (turn.session_event === "resumed" || turn.session_event === "cache_hit") {
-      note = sid ? `resumed from ${shortId(sid)}` : `resumed (${turn.session_event})`;
+      note = sid ? t`resumed from ${shortId(sid)}` : t`resumed (${turn.session_event})`;
     }
     if (sid) {
       if (!firstBySid.has(sid)) firstBySid.set(sid, { index: index + 1, id: turn.id });
@@ -87,21 +88,21 @@ function turnDurationText(turn) {
 function turnMeta(turn) {
   const rate = generationRateDisplay(turn);
   return rowMeta(
-    `started ${timeLabel(turn.received_at)}`,
-    turn.completed_at ? `completed ${timeLabel(turn.completed_at)}` : null,
-    `duration ${turnDurationText(turn)}`,
-    `tokens ${tokenPair(turn.tokens_in, turn.tokens_out, turn.tokens_source)}`,
+    t`started ${timeLabel(turn.received_at)}`,
+    turn.completed_at ? t`completed ${timeLabel(turn.completed_at)}` : null,
+    t`duration ${turnDurationText(turn)}`,
+    t`tokens ${tokenPair(turn.tokens_in, turn.tokens_out, turn.tokens_source)}`,
     rate ? el("span", { title: rate.title }, rate.text) : null,
-    turn.source ? `source ${turn.source}` : null,
+    turn.source ? t`source ${turn.source}` : null,
   );
 }
 
 function outputBlock(turn) {
   return [
-    el("span", { class: "field-label" }, turn.error_message && !turn.response ? "Error" : "Output"),
+    el("span", { class: "field-label" }, turn.error_message && !turn.response ? t("Error") : t("Output")),
     turn.status === "in_progress" && !turn.response
-      ? el("pre", { class: "turn-text muted" }, "Waiting for output…")
-      : collapsibleText(turn.response, turn.error_message ? "" : "(no output)"),
+      ? el("pre", { class: "turn-text muted" }, t("Waiting for output…"))
+      : collapsibleText(turn.response, turn.error_message ? "" : t("(no output)")),
     turn.error_message ? errorLine(turn.error_message) : null,
   ];
 }
@@ -111,11 +112,11 @@ function outputBlock(turn) {
  * status, meta and output through `onFinished`.
  */
 function liveEvents(turn, { registerStream, isAlive, onFinished }) {
-  const liveStatus = el("span", { class: "row-status small muted" }, dot("ring-positive"), "Streaming events…");
+  const liveStatus = el("span", { class: "row-status small muted" }, dot("ring-positive"), t("Streaming events…"));
   const timeline = el("div", { class: "event-timeline" },
-    el("span", { class: "small muted" }, "Connecting to event stream…"));
+    el("span", { class: "small muted" }, t("Connecting to event stream…")));
   const block = el("div", { class: "turn-block" },
-    el("div", { class: "sub-head" }, el("span", { class: "field-label" }, "Live events"), liveStatus),
+    el("div", { class: "sub-head" }, el("span", { class: "field-label" }, t("Live events")), liveStatus),
     timeline);
 
   const seenSeq = new Set();
@@ -149,11 +150,11 @@ function liveEvents(turn, { registerStream, isAlive, onFinished }) {
       if (latest.status !== "in_progress" && latest.status !== "running") {
         finalized = true;
         onFinished(latest);
-        liveStatus.replaceChildren(dot(statusTone(latest.status)), "Complete");
+        liveStatus.replaceChildren(dot(statusTone(latest.status)), t("Complete"));
         return;
       }
     } catch (error) {
-      if (isAlive()) liveStatus.textContent = `Polling: ${error.message}`;
+      if (isAlive()) liveStatus.textContent = t`Polling: ${error.message}`;
     }
     if (!finalized && isAlive()) timer = setTimeout(poll, EVENT_POLL_MS);
   };
@@ -163,7 +164,7 @@ function liveEvents(turn, { registerStream, isAlive, onFinished }) {
       if (!isAlive()) return;
       const initial = (res && (res.events || res.items)) || [];
       if (initial.length > 0) initial.forEach(appendEvent);
-      else if (!hasEvents) timeline.replaceChildren(el("span", { class: "small muted" }, "Waiting for events…"));
+      else if (!hasEvents) timeline.replaceChildren(el("span", { class: "small muted" }, t("Waiting for events…")));
       poll();
     })
     .catch(() => {
@@ -173,7 +174,7 @@ function liveEvents(turn, { registerStream, isAlive, onFinished }) {
 }
 
 export function renderTurnCard(turn, index, resumeNote, isTarget, registerStream, isAlive) {
-  const statusNode = el("span", { class: "row-status small" }, dot(statusTone(turn.status)), turn.status || "—");
+  const statusNode = el("span", { class: "row-status small" }, dot(statusTone(turn.status)), statusLabel(turn.status) || "—");
   const metaNode = el("div", { class: "turn-meta" }, turnMeta(turn));
   const outputBody = el("div", { class: "turn-block" }, outputBlock(turn));
 
@@ -183,16 +184,16 @@ export function renderTurnCard(turn, index, resumeNote, isTarget, registerStream
   },
   el("div", { class: "turn-head" },
     el("div", { class: "turn-head-left" },
-      el("span", { class: "mono small" }, `Turn ${index + 1}`),
+      el("span", { class: "mono small" }, t`Turn ${index + 1}`),
       el("span", { class: "mono small muted" }, `#${turn.id}`),
       statusNode,
-      isWakeTurn(turn) ? autoChip("Started automatically when a background agent finished") : null,
+      isWakeTurn(turn) ? autoChip(t("Started automatically when a background agent finished")) : null,
       resumeNote ? el("span", { class: "resume-note mono" }, resumeNote) : null),
     el("span", { class: "item-name" }, turn.model || "")),
   metaNode,
   el("div", { class: "turn-block" },
-    el("span", { class: "field-label" }, "Prompt"),
-    collapsibleText(turn.prompt, "(empty prompt)")),
+    el("span", { class: "field-label" }, t("Prompt")),
+    collapsibleText(turn.prompt, t("(empty prompt)"))),
   outputBody);
 
   if (turn.status === "in_progress") {
@@ -203,8 +204,8 @@ export function renderTurnCard(turn, index, resumeNote, isTarget, registerStream
         statusNode.replaceChildren(dot(statusTone(latest.status)), latest.status || "—");
         metaNode.replaceChildren(turnMeta(latest));
         outputBody.replaceChildren(
-          el("span", { class: "field-label" }, "Output"),
-          collapsibleText(latest.response, "(no output)"),
+          el("span", { class: "field-label" }, t("Output")),
+          collapsibleText(latest.response, t("(no output)")),
           latest.error_message ? errorLine(latest.error_message) : null);
       },
     }));

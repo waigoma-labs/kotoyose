@@ -1,5 +1,6 @@
 // Pure turn state reducer (no DOM, no fetch/api, no timers, no notifications).
 
+import { t } from "../../core/i18n.js";
 import { sameTurnMetrics } from "../../core/turn-metrics-model.js";
 import { TURN_STATUS, isCancelledError } from "./turn-status.js";
 import { mergeUsage } from "./chat-metrics.js";
@@ -364,7 +365,7 @@ export function applyTurnFrame(entry, frame) {
       );
       return { control: "cancelled", effects: [] };
     }
-    record.error = parsed.error.message || "Chat stream failed";
+    record.error = parsed.error.message || t("Chat stream failed");
     record.status = TURN_STATUS.FAILED;
     recordEventLog(entry, { kind: "error", message: record.error, code: parsed.error.code || null }, frame.id);
     return {

@@ -8,6 +8,7 @@ import { dot } from "../../components/badge.js";
 import { el } from "../../core/dom.js";
 import { rowMeta } from "../../components/list.js";
 import { durationLabel, timeLabel, tokenPair } from "../../core/format.js";
+import { t } from "../../core/i18n.js";
 import { buildSegments, hasTextSegment, textOnlySegments } from "./segments.js";
 import { buildSegmentView } from "./segment-view.js";
 import { userMessageParts } from "./message-attachments.js";
@@ -21,26 +22,26 @@ import { resolveHistoricalTurnStatus } from "./turn-status.js";
 export { buildToolTimeline } from "./tool-timeline.js";
 
 const APPROVAL_DECISION_META = Object.freeze({
-  allow_once: Object.freeze({ className: "is-allowed", label: "Allowed", tone: "positive" }),
-  allow_for_session: Object.freeze({ className: "is-allowed", label: "Allowed for this session", tone: "positive" }),
-  reject_once: Object.freeze({ className: "is-rejected", label: "Rejected", tone: "negative" }),
+  allow_once: Object.freeze({ className: "is-allowed", label: t("Allowed"), tone: "positive" }),
+  allow_for_session: Object.freeze({ className: "is-allowed", label: t("Allowed for this session"), tone: "positive" }),
+  reject_once: Object.freeze({ className: "is-rejected", label: t("Rejected"), tone: "negative" }),
 });
-const DEFAULT_DECIDED_META = Object.freeze({ className: "is-decided", label: "Decided", tone: "" });
+const DEFAULT_DECIDED_META = Object.freeze({ className: "is-decided", label: t("Decided"), tone: "" });
 
 export function buildApprovalCard(ev, onDecide) {
-  const status = el("span", { class: "small muted", "aria-live": "polite" }, "Waiting for decision");
-  const allowBtn = el("button", { type: "button", class: "btn btn-sm btn-primary" }, "Allow once");
-  const rejectBtn = el("button", { type: "button", class: "btn btn-sm btn-quiet-danger" }, "Reject once");
-  const headChip = el("span", { class: "chip chip-state" }, dot("warning"), "Approval required");
+  const status = el("span", { class: "small muted", "aria-live": "polite" }, t("Waiting for decision"));
+  const allowBtn = el("button", { type: "button", class: "btn btn-sm btn-primary" }, t("Allow once"));
+  const rejectBtn = el("button", { type: "button", class: "btn btn-sm btn-quiet-danger" }, t("Reject once"));
+  const headChip = el("span", { class: "chip chip-state" }, dot("warning"), t("Approval required"));
   // The server refuses a session-wide answer to a request that can only be allowed once.
-  const sessionBtn = ev.once ? null : el("button", { type: "button", class: "btn btn-sm", onclick: () => decide("allow_for_session") }, "Allow for this session");
+  const sessionBtn = ev.once ? null : el("button", { type: "button", class: "btn btn-sm", onclick: () => decide("allow_for_session") }, t("Allow for this session"));
   const buttons = [allowBtn, sessionBtn, rejectBtn].filter(Boolean);
   const actions = el("div", { class: "chat-approval-actions" }, buttons, status);
-  const card = el("div", { class: "chat-approval", role: "region", "aria-label": "Tool approval request" },
+  const card = el("div", { class: "chat-approval", role: "region", "aria-label": t("Tool approval request") },
     el("div", { class: "chat-approval-head" },
       headChip,
       ev.tool_kind ? el("span", { class: "place-tag" }, ev.tool_kind) : null),
-    el("p", { class: "chat-approval-title mono" }, ev.title || ev.tool_call_id || "Tool call"),
+    el("p", { class: "chat-approval-title mono" }, ev.title || ev.tool_call_id || t("Tool call")),
     buildReviewNotes(ev.review),
     actions);
 
@@ -58,7 +59,7 @@ export function buildApprovalCard(ev, onDecide) {
   async function decide(decision) {
     for (const button of buttons) button.disabled = true;
     status.className = "small muted";
-    status.textContent = "Submitting…";
+    status.textContent = t("Submitting…");
     try {
       await onDecide(ev.request_id, decision);
       applyDecision(decision);
@@ -129,7 +130,7 @@ export function renderHistoricalTurn(turn, { initialEvents = null, loadEvents = 
   const head = buildHeadDividers(turn);
   if (head) nodes.push(head);
   if (hasUserMessage(turn)) {
-    nodes.push(buildUserMessage(userMessageParts(turn, stripNotices(turn.prompt || "")), { fallbackText: "Attachment" }));
+    nodes.push(buildUserMessage(userMessageParts(turn, stripNotices(turn.prompt || "")), { fallbackText: t("Attachment") }));
   }
 
   let latestAgents = Array.isArray(agents) ? agents : null;
@@ -143,13 +144,13 @@ export function renderHistoricalTurn(turn, { initialEvents = null, loadEvents = 
   function syncToggleLabel() {
     if (!eventsBtn) return;
     if (!segmentView.hasActivity()) {
-      eventsBtn.textContent = "No activity";
+      eventsBtn.textContent = t("No activity");
       eventsBtn.setAttribute("aria-expanded", "false");
       return;
     }
     const rows = segmentView.activityCount();
     // Warnings are shown under Activity but are not tool rows, so they do not add to the count.
-    eventsBtn.textContent = rows > 0 ? `Activity (${rows})` : (segmentView.hasWarnings() ? "Activity" : "Thinking");
+    eventsBtn.textContent = rows > 0 ? t`Activity (${rows})` : (segmentView.hasWarnings() ? t("Activity") : t("Thinking"));
     eventsBtn.setAttribute("aria-expanded", String(segmentView.isAnyOpen()));
   }
 
@@ -189,7 +190,7 @@ export function renderHistoricalTurn(turn, { initialEvents = null, loadEvents = 
       class: "btn btn-sm chat-events-toggle",
       "aria-expanded": "false",
       "aria-controls": segmentsId,
-    }, "Activity");
+    }, t("Activity"));
     eventsBtn.addEventListener("click", async () => {
       if (loadedEvents) {
         if (!segmentView.hasActivity()) return;
@@ -198,18 +199,18 @@ export function renderHistoricalTurn(turn, { initialEvents = null, loadEvents = 
         return;
       }
       eventsBtn.disabled = true;
-      eventsBtn.textContent = "Loading…";
+      eventsBtn.textContent = t("Loading…");
       try {
         const result = await loadEvents(turn.id);
         if (result?.status === "failed") {
-          eventsBtn.textContent = "Activity unavailable";
+          eventsBtn.textContent = t("Activity unavailable");
           eventsBtn.setAttribute("aria-expanded", "false");
           return;
         }
         const list = Array.isArray(result) ? result : (result?.items || result?.events || []);
         applyLoadedEvents(list, { expand: true });
       } catch {
-        eventsBtn.textContent = "Activity unavailable";
+        eventsBtn.textContent = t("Activity unavailable");
         eventsBtn.setAttribute("aria-expanded", "false");
       } finally {
         eventsBtn.disabled = false;

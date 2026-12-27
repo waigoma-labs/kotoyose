@@ -4,15 +4,16 @@
 // Each open takes a new `seq`, and a late answer for an older `seq` is dropped.
 
 import { bytesLabel } from "../../core/format.js";
+import { t } from "../../core/i18n.js";
 import { languageForPath } from "../../components/syntax-highlight.js";
 
 export const FILE_STATUS = Object.freeze({ EMPTY: "empty", LOADING: "loading", LOADED: "loaded", ERROR: "error" });
 
-export const EMPTY_TEXT = "Open a file link in a reply to see it here.";
-export const NO_PLACE_TEXT = "This chat has no place selected, so the file cannot be read.";
+export const EMPTY_TEXT = t("Open a file link in a reply to see it here.");
+export const NO_PLACE_TEXT = t("This chat has no place selected, so the file cannot be read.");
 /** A displayed line is cut at this many characters (display only; a minified file would freeze the layout). */
 export const MAX_LINE_CHARS = 10000;
-export const LINE_CUT_MARKER = "… (line truncated)";
+export const LINE_CUT_MARKER = t("… (line truncated)");
 
 export function initialFileState() {
   return {
@@ -37,7 +38,7 @@ export function applyLoaded(state, seq, data) {
 
 export function applyFailed(state, seq, message) {
   if (seq !== state.seq || state.status !== FILE_STATUS.LOADING) return state;
-  return { ...state, status: FILE_STATUS.ERROR, data: null, message: String(message || "Could not read the file.") };
+  return { ...state, status: FILE_STATUS.ERROR, data: null, message: String(message || t("Could not read the file.")) };
 }
 
 /** Download is offered once the file has been read (a binary or cut file too). */
@@ -52,7 +53,7 @@ export function beginDownload(state) {
 /** The download was started (`error` null) or refused; an answer for a file closed since is dropped. */
 export function endDownload(state, seq, error = null) {
   if (seq !== state.seq || !state.downloading) return state;
-  const downloadError = error === null ? null : String(error || "Could not download the file.");
+  const downloadError = error === null ? null : String(error || t("Could not download the file."));
   return { ...state, downloading: false, downloadError };
 }
 
@@ -107,7 +108,7 @@ export function targetLine(line, lineCount) {
 export function truncatedNote(data) {
   if (!data?.truncated) return null;
   const shown = new TextEncoder().encode(String(data.content ?? "")).length;
-  return `Showing the first ${bytesLabel(shown)} of ${bytesLabel(data.size)}`;
+  return t`Showing the first ${bytesLabel(shown)} of ${bytesLabel(data.size)}`;
 }
 
 /** How a text file can be shown: "code" (numbered lines), or "preview" (rendered) for a Markdown file. */

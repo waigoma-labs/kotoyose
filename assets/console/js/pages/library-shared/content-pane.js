@@ -5,6 +5,7 @@
 import { api } from "../../core/api.js";
 import { el } from "../../core/dom.js";
 import { bytesLabel } from "../../core/format.js";
+import { t } from "../../core/i18n.js";
 import { codeEditor } from "../../components/code-editor.js";
 import { notice } from "../../components/states.js";
 
@@ -20,9 +21,9 @@ import { notice } from "../../components/states.js";
  */
 export function contentPane({ kind, name, entry, mainPath }) {
   const mainProblem = () => (entry.content === null && entry.error ? entry.error : null);
-  const editor = codeEditor({ value: entry.content ?? "", language: "markdown", ariaLabel: "Content", rows: 14 });
+  const editor = codeEditor({ value: entry.content ?? "", language: "markdown", ariaLabel: t("Content"), rows: 14 });
   const fileLabel = el("span", { class: "mono small muted" }, mainPath || "");
-  const revert = el("button", { class: "btn btn-sm", type: "button", disabled: true }, "Revert");
+  const revert = el("button", { class: "btn btn-sm", type: "button", disabled: true }, t("Revert"));
   const blocked = el("div", { class: "content-blocked" });
   let path = mainPath;
   let saved = entry.content ?? "";
@@ -38,7 +39,7 @@ export function contentPane({ kind, name, entry, mainPath }) {
     blocked.replaceChildren(...(binaryNote
       ? [notice(binaryNote, { tone: "info" })]
       : problem
-        ? [notice(`Cannot edit ${isMain() ? "the content" : path} here: ${problem}`, { tone: "negative" })]
+        ? [notice(t`Cannot edit ${isMain() ? t("the content") : path} here: ${problem}`, { tone: "negative" })]
         : []));
   };
   const changed = () => {
@@ -54,7 +55,7 @@ export function contentPane({ kind, name, entry, mainPath }) {
   return {
     node: el("section", { class: "sub-section" },
       el("div", { class: "sub-head" },
-        el("div", { class: "section-heading" }, el("h3", { class: "sub-title" }, "Content"), fileLabel),
+        el("div", { class: "section-heading" }, el("h3", { class: "sub-title" }, t("Content")), fileLabel),
         revert),
       blocked,
       editor.node),
@@ -74,7 +75,7 @@ export function contentPane({ kind, name, entry, mainPath }) {
           const file = await api.skillFile(name, next);
           text = file.content ?? "";
           if (file.binary) {
-            note = `Binary file · ${bytesLabel(file.size)}`;
+            note = t`Binary file · ${bytesLabel(file.size)}`;
             failure = note;
           }
         } catch (error) {

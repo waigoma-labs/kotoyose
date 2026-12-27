@@ -1,6 +1,7 @@
 // Thin wrapper over the existing admin API. Sends same-origin session cookies and CSRF header.
 
 import { rememberListPath, takeEarly } from "./early.js";
+import { t } from "./i18n.js";
 import { createPollReader } from "./poll-reader.js";
 import { keepsUnsaved } from "./unsaved.js";
 
@@ -54,7 +55,7 @@ function describeDetail(status, data) {
   if (data && data.error && typeof data.error.message === "string") {
     return data.error.message;
   }
-  return `Request failed (${status})`;
+  return t`Request failed (${status})`;
 }
 
 function redirectToLogin() {
@@ -84,11 +85,11 @@ async function sendFetch(method, path, { accept = "application/json", headers = 
     response = await ((method === "GET" && takeEarly(path)) || fetch(path, init));
   } catch (cause) {
     if (cause && cause.name === "AbortError") throw cause;
-    throw new ApiError(0, "Could not reach the server.");
+    throw new ApiError(0, t("Could not reach the server."));
   }
   if (response.status === 401) {
     if (redirectOnUnauthorized) redirectToLogin();
-    throw new ApiError(401, "Authentication required");
+    throw new ApiError(401, t("Authentication required"));
   }
   return response;
 }

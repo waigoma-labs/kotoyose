@@ -1,6 +1,7 @@
 // Shared settings editor headers, property rows, pickers and editable item lists.
 
 import { el } from "../core/dom.js";
+import { counted, t } from "../core/i18n.js";
 import { openingFocus } from "../core/touch.js";
 import { distinctTags, groupByTag, tagColor, UNTAGGED } from "../core/tag-view.js";
 import { confirmButton } from "./confirm.js";
@@ -18,7 +19,7 @@ export function editorHeader({ name, badge, description, tags, status, actions }
 export function descriptionField(value) {
   const input = textArea(value, {
     class: "input textarea editor-description", rows: 1,
-    "aria-label": "Description", placeholder: "Add a description…",
+    "aria-label": t("Description"), placeholder: t("Add a description…"),
   }, { mono: false });
   input.addEventListener("keydown", (event) => {
     if (event.key === "Enter" && !event.isComposing) event.preventDefault();
@@ -149,9 +150,9 @@ function optionGroups(matches, tags, tagged) {
 /** Open a searchable picker. Options may use named groups or colored tags. Multi-select keeps the menu open. */
 export function searchMenu({ anchor, options, selected = [], multiple = false, onPick, onClose }) {
   const chosen = new Set(selected);
-  const input = textInput("", { placeholder: "Search…", "aria-label": "Search options" }, { mono: false });
+  const input = textInput("", { placeholder: t("Search…"), "aria-label": t("Search options") }, { mono: false });
   const results = el("div");
-  const node = el("div", { class: "search-menu search-menu--picker", role: "group", "aria-label": "Options", tabindex: "-1" },
+  const node = el("div", { class: "search-menu search-menu--picker", role: "group", "aria-label": t("Options"), tabindex: "-1" },
     input, results);
   const byValue = new Map(options.map((option) => [option.value, option]));
   const tags = Object.fromEntries(options.map(({ value, tag }) => [value, tag ? [tag] : []]));
@@ -197,10 +198,10 @@ export function searchMenu({ anchor, options, selected = [], multiple = false, o
       const heading = el("div", {
         id, class: "search-menu-group",
         style: palette ? `--tag-bg:${palette.bg};--tag-fg:${palette.fg}` : null,
-      }, tag ? `# ${tag === UNTAGGED ? "untagged" : tag}` : group);
+      }, tag ? `# ${tag === UNTAGGED ? t("untagged") : tag}` : group);
       return el("div", { role: "group", "aria-labelledby": id }, heading, entries);
     });
-    results.replaceChildren(...(buttons.length ? sections : [el("p", { class: "hint" }, "No matches.")]));
+    results.replaceChildren(...(buttons.length ? sections : [el("p", { class: "hint" }, t("No matches."))]));
     menu?.position();
   };
   input.addEventListener("input", render);
@@ -269,7 +270,7 @@ export function itemList({
   const rows = el("div", { class: "item-list" });
   const remaining = () => options.filter(({ value }) => !values.includes(value));
   let menu;
-  const add = action(`+ Add ${unit}`, {
+  const add = action(t`+ Add ${unit}`, {
     class: "item-list-add",
     "aria-expanded": "false",
     onclick: () => {
@@ -302,15 +303,15 @@ export function itemList({
     edited().at(next)[direction].focus();
   };
   function renderRows() {
-    if (count) count.textContent = `${values.length} ${values.length === 1 ? unit : units}`;
+    if (count) count.textContent = counted(values.length, unit, units);
     if (menuMode === "add") add.disabled = remaining().length === 0;
     const controls = values.map((name, index) => {
       const description = describe?.(name) ?? details.get(name);
-      const up = ordered ? action("↑", { disabled: index === 0, "aria-label": `Move ${name} up`,
+      const up = ordered ? action("↑", { disabled: index === 0, "aria-label": t`Move ${name} up`,
         onclick: () => move(index, -1, index === 1 ? "down" : "up") }) : null;
-      const down = ordered ? action("↓", { disabled: index === values.length - 1, "aria-label": `Move ${name} down`,
+      const down = ordered ? action("↓", { disabled: index === values.length - 1, "aria-label": t`Move ${name} down`,
         onclick: () => move(index, 1, index === values.length - 2 ? "up" : "down") }) : null;
-      const remove = action("✕", { "aria-label": `Remove ${name}`, onclick: () => {
+      const remove = action("✕", { "aria-label": t`Remove ${name}`, onclick: () => {
         values.splice(index, 1);
         const next = edited();
         (next[index]?.remove ?? next.at(-1)?.remove ?? add).focus();
@@ -336,7 +337,7 @@ export function itemList({
 /** Open editor actions, using the existing two-click confirmation for destructive items. */
 export function moreMenu(items) {
   let menu;
-  const trigger = action("⋯", { class: "btn btn-icon", "aria-label": "More actions", "aria-expanded": "false", onclick: () => {
+  const trigger = action("⋯", { class: "btn btn-icon", "aria-label": t("More actions"), "aria-expanded": "false", onclick: () => {
     if (menu) return menu.close();
     const status = el("p", { class: "hint", role: "status" });
     const buttons = items.map(({ label, onSelect, danger, confirmLabel, setBusy, onStatus, disabled, note }) => {
@@ -361,7 +362,7 @@ export function moreMenu(items) {
     // A `note` is read before the destructive click, so it sits right under its item.
     const rows = buttons.flatMap((button, index) => (items[index].note
       ? [button, el("p", { class: "hint menu-note" }, items[index].note)] : [button]));
-    const popup = el("div", { class: "search-menu", role: "group", "aria-label": "More actions" }, rows, status);
+    const popup = el("div", { class: "search-menu", role: "group", "aria-label": t("More actions") }, rows, status);
     menu = openMenu(trigger, popup, buttons.find((button) => !button.disabled), () => { menu = null; });
   } });
   return el("span", {}, trigger);

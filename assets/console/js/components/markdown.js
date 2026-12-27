@@ -5,6 +5,7 @@
 // An image on the web is never loaded by itself (that would tell its server the reply was read): it stays a link.
 
 import { el } from "../core/dom.js";
+import { t } from "../core/i18n.js";
 import { parseFileUrl } from "./file-link.js";
 
 function safeUrl(raw) {
@@ -180,17 +181,17 @@ function isTableSeparator(line) {
 }
 
 function codeBlock(code, lang) {
-  const copyBtn = el("button", { type: "button", class: "btn btn-sm md-copy-btn" }, "Copy");
+  const copyBtn = el("button", { type: "button", class: "btn btn-sm md-copy-btn" }, t("Copy"));
   copyBtn.addEventListener("click", async () => {
     try {
       if (globalThis.navigator?.clipboard?.writeText) {
         await globalThis.navigator.clipboard.writeText(code);
-        copyBtn.textContent = "Copied";
-        setTimeout(() => { copyBtn.textContent = "Copy"; }, 1400);
+        copyBtn.textContent = t("Copied");
+        setTimeout(() => { copyBtn.textContent = t("Copy"); }, 1400);
       }
     } catch {
-      copyBtn.textContent = "Failed";
-      setTimeout(() => { copyBtn.textContent = "Copy"; }, 1400);
+      copyBtn.textContent = t("Failed");
+      setTimeout(() => { copyBtn.textContent = t("Copy"); }, 1400);
     }
   });
   return el("div", { class: "md-code" },

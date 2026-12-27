@@ -5,6 +5,7 @@ import { segmentedControl } from "../../components/form.js";
 import { errorState, loadingState } from "../../components/states.js";
 import { el, svgEl } from "../../core/dom.js";
 import { count, hourLabel } from "../../core/format.js";
+import { t } from "../../core/i18n.js";
 
 // Remembered across visits to the page.
 let selectedMetric = "requests";
@@ -36,7 +37,7 @@ export function buildHourlySvg(items, metric) {
   const plotW = width - padLeft - padRight;
   const plotH = height - padTop - padBottom;
   const field = metric === "tokens_out" ? "tokens_out" : "requests";
-  const seriesLabel = metric === "tokens_out" ? "Output tokens per hour" : "Requests per hour";
+  const seriesLabel = metric === "tokens_out" ? t("Output tokens per hour") : t("Requests per hour");
 
   const values = items.map((item) => Number(item[field] || 0));
   const rawMax = Math.max(0, ...values);
@@ -78,7 +79,7 @@ export function buildHourlySvg(items, metric) {
     const value = Number(item[field] || 0);
     const x = padLeft + index * slotW + (slotW - barW) / 2;
     const centerX = padLeft + index * slotW + slotW / 2;
-    const tooltip = `${hourLabel(item.hour)} · ${count(item.requests)} req · ${count(item.tokens_out)} out tok`;
+    const tooltip = t`${hourLabel(item.hour)} · ${count(item.requests)} req · ${count(item.tokens_out)} out tok`;
 
     if (value > 0) {
       const barH = Math.max(2, (value / yMax) * plotH);
@@ -125,7 +126,7 @@ export function buildHourlySvg(items, metric) {
       class: "chart-svg",
       viewBox: `0 0 ${width} ${height}`,
       role: "img",
-      "aria-label": `${seriesLabel} for the last 24 hours`,
+      "aria-label": t`${seriesLabel} for the last 24 hours`,
     },
     gridNodes,
     barNodes,
@@ -141,8 +142,8 @@ export function hourlyCard() {
   const total = el("span", { class: "mono small muted" });
   const body = el("div", { class: "chart-wrap" }, loadingState());
   const series = segmentedControl({
-    label: "Chart series",
-    options: [{ value: "requests", label: "Requests" }, { value: "tokens_out", label: "Output tokens" }],
+    label: t("Chart series"),
+    options: [{ value: "requests", label: t("Requests") }, { value: "tokens_out", label: t("Output tokens") }],
     value: selectedMetric,
     onChange: (metric) => {
       selectedMetric = metric;
@@ -154,23 +155,23 @@ export function hourlyCard() {
   function draw() {
     const field = selectedMetric === "tokens_out" ? "tokens_out" : "requests";
     const sum = items.reduce((acc, item) => acc + Number(item[field] || 0), 0);
-    total.textContent = `${count(sum)} ${selectedMetric === "tokens_out" ? "output tokens" : "requests"}`;
+    total.textContent = `${count(sum)} ${selectedMetric === "tokens_out" ? t("output tokens") : t("requests")}`;
     body.replaceChildren(buildHourlySvg(items, selectedMetric));
   }
 
   const node = card({
-    title: "Hourly activity (24h)",
+    title: t("Hourly activity (24h)"),
     actions: [
       total,
       series,
     ],
     body,
     flush: true,
-    ariaLabel: "Hourly activity",
+    ariaLabel: t("Hourly activity"),
   });
   return {
     node,
     update(next) { items = next; draw(); },
-    showError(message) { body.replaceChildren(errorState(`Hourly activity is unavailable: ${message}`)); },
+    showError(message) { body.replaceChildren(errorState(t`Hourly activity is unavailable: ${message}`)); },
   };
 }

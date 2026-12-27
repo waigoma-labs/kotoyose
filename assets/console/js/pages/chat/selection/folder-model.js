@@ -1,12 +1,14 @@
 // フォルダピッカー用の DOM 非依存モデル。
 // B21: クライアント側の roots 判定は持たず、サーバーの browse 状態と最近のフォルダ一覧のみを扱う。
 
+import { t } from "../../../core/i18n.js";
+
 const BROWSE_POLICY = Object.freeze({
   host: Object.freeze({ canBrowse: true, note: null }),
   child: Object.freeze({ canBrowse: true, note: null }),
   none: Object.freeze({ canBrowse: false, note: null }),
-  child_unsupported: Object.freeze({ canBrowse: false, note: "Update the Child to browse folders" }),
-  child_offline: Object.freeze({ canBrowse: false, note: "Child is offline" }),
+  child_unsupported: Object.freeze({ canBrowse: false, note: t("Update the Child to browse folders") }),
+  child_offline: Object.freeze({ canBrowse: false, note: t("Child is offline") }),
 });
 
 // 未知の外部 place.browse 値は UI を落とさず安全側 (参照不可・理由文言は捏造しない) に倒す。
@@ -107,7 +109,7 @@ const childName = (machine) => machine.slice("child:".length);
  * @returns {{ id: string, label: string, online: boolean, places: object[] }[]}
  */
 export function folderMachines(places = [], children = []) {
-  const machines = new Map([[HOST, { id: HOST, label: "This machine", online: true, places: [] }]]);
+  const machines = new Map([[HOST, { id: HOST, label: t("This machine"), online: true, places: [] }]]);
   for (const child of children ?? []) {
     if (!child?.name || child.revoked === true || child.status === "revoked") continue;
     const online = child.connected === true || child.status === "online";
