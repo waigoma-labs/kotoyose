@@ -30,6 +30,10 @@ Kotoyose は、公式の AI CLI (Claude Code、Codex、Grok Build、Antigravity�
 
 https://github.com/user-attachments/assets/a4189e99-e0af-464f-827a-c97a5d1cea21
 
+解説動画 (6 分 51 秒):
+
+https://github.com/user-attachments/assets/b4ac6b46-d748-4781-8412-662f4cb34210
+
 ## できること
 
 - **どのモデルも、ひとつのチャットで。** モデル・フォルダ・マシン・承認の強さを会話ごとに選べます。ブラウザを閉じても作業は続きます。

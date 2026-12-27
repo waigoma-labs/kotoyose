@@ -30,6 +30,10 @@ Intro video (1:27, in Japanese):
 
 https://github.com/user-attachments/assets/a4189e99-e0af-464f-827a-c97a5d1cea21
 
+Guide video (6:51, in Japanese):
+
+https://github.com/user-attachments/assets/b4ac6b46-d748-4781-8412-662f4cb34210
+
 ## Highlights
 
 - **One chat for every model.** Pick the model, folder, machine and approval level per conversation. Close the browser and the work goes on.
