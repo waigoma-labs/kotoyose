@@ -15,7 +15,8 @@ import { textInput } from "./form.js";
  * @param {boolean} [options.directories] the picker chooses directories (default) rather than files
  * @param {boolean} [options.browse] offer Browse… on each row (default); false leaves plain text rows
  * @param {object} [options.pickerOptions] `loader` and `recover` of pathPicker, for a list that is not on this host
- * @returns {{ node: HTMLElement, read: () => string[] }} `read()` trims and drops empty rows
+ * @returns {{ node: HTMLElement, read: () => string[], add: (path: string) => void }} `read()` trims and drops empty
+ *   rows; `add()` appends one without firing `input`
  */
 export function pathListEditor({
   value = [], itemLabel = "Path", placeholder = "/path/to/directory", addLabel = "Add path", emptyText = "None.",
@@ -58,6 +59,7 @@ export function pathListEditor({
 
   return {
     node: el("div", { class: "list-editor-wrap" }, list, empty, el("div", {}, add)),
+    add: (path) => { addRow(path); },
     read: () => entries.map(({ input }) => input.value.trim()).filter(Boolean),
   };
 }

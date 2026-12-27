@@ -101,10 +101,14 @@ export function toolsetBody(form) {
   };
 }
 
-/** PUT body of a place. `isolation` is sent for the host only; a child place keeps the default (local). */
+/**
+ * PUT body of a place. `isolation` is sent for the host only; a child place keeps the default (local). `sameAsChild`
+ * (true or false) says whether the server keeps the folders in step with the Child; null leaves that as it is.
+ */
 export function placeBody(form) {
   const body = { on: form.on };
   if (!isChildMachine(form.on)) body.isolation = form.isolation;
+  if (typeof form.sameAsChild === "boolean") body.same_as_child = form.sameAsChild;
   return { ...body, cwd: orNull(form.cwd), roots: [...form.roots], description: orNull(form.description) };
 }
 

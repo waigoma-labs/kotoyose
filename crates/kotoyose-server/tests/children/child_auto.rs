@@ -353,6 +353,103 @@ async fn the_setting_turns_the_whole_thing_off() {
 }
 
 #[tokio::test]
+async fn a_place_set_to_the_same_folders_as_its_child_keeps_up_with_it() {
+    let child = identity();
+    // 自動作成が off でも、place ごとに選んだ「Child と同じ」は働く。
+    let host = host_with(
+        &child,
+        "version: 2
+settings: {child_auto_connections: false}
+places:
+  win: {on: 'child:win', cwd: /srv/me/work, roots: [/srv/me/work]}
+  home: {on: host}
+",
+    )
+    .await;
+    let put = async |name: &str, body: Value| {
+        call(&host, "PUT", &format!("/admin/places/{name}"), Some(body)).await
+    };
+    let place = async || host.state.config.read().await.places["win"].clone();
+    let same =
+        json!({"on": "child:win", "cwd": "/srv/me/work", "roots": [], "same_as_child": true});
+
+    // Host の place や、知らない Child には合わせられない。
+    let unknown = json!({"on": "child:other", "same_as_child": true});
+    assert_eq!(put("x", unknown).await.0, StatusCode::CONFLICT);
+    assert_eq!(
+        put("home", json!({"on": "host", "same_as_child": true}))
+            .await
+            .0,
+        StatusCode::UNPROCESSABLE_ENTITY
+    );
+    assert_eq!(
+        put("win", json!({"on": "child:win", "same_as_child": "yes"}))
+            .await
+            .0,
+        StatusCode::UNPROCESSABLE_ENTITY
+    );
+
+    let runs = host.state.child_auto_runs();
+    let mut ws = host.connect(Some(&child)).await;
+    hello_with(
+        &mut ws,
+        &["claude.agent-sdk"],
+        &["/srv/me", "/srv/me/"],
+        &[],
+    )
+    .await;
+    hello_handled(&host, runs).await;
+    // 今ある place は、選ぶまで変わらない。
+    assert_eq!(place().await.roots, ["/srv/me/work"]);
+    let view = win_view(&host).await;
+    assert_eq!(view["folders"], json!(["/srv/me"]));
+    assert_eq!(view["following"], json!([]));
+
+    let (status, body) = put("win", same.clone()).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(place().await.roots, ["/srv/me"]);
+    assert_eq!(place().await.cwd.as_deref(), Some("/srv/me/work"));
+    assert_eq!(win_view(&host).await["following"], json!(["win"]));
+    // 印を知らない呼び出しが roots を変えずに保存しても、合わせたまま。
+    let plain = json!({"on": "child:win", "roots": ["/srv/me"], "description": "d"});
+    assert_eq!(put("win", plain).await.0, StatusCode::OK);
+    assert_eq!(win_view(&host).await["following"], json!(["win"]));
+
+    // Child の許可が変わると、次の接続で place も変わる。
+    let runs = host.state.child_auto_runs();
+    let mut ws = host.connect(Some(&child)).await;
+    hello_with(&mut ws, &["claude.agent-sdk"], &["/data", "/srv/me"], &[]).await;
+    hello_handled(&host, runs).await;
+    assert_eq!(place().await.roots, ["/data", "/srv/me"]);
+    assert!(!has_connection(&host, "claude-child-win").await);
+
+    // `Only some folders` にすると、中身が同じでも合わせるのをやめる。
+    let own = json!({"on": "child:win", "roots": ["/data", "/srv/me"], "same_as_child": false});
+    assert_eq!(put("win", own).await.0, StatusCode::OK);
+    assert_eq!(win_view(&host).await["following"], json!([]));
+    let runs = host.state.child_auto_runs();
+    let mut ws = host.connect(Some(&child)).await;
+    hello_with(&mut ws, &["claude.agent-sdk"], &["/srv"], &[]).await;
+    hello_handled(&host, runs).await;
+    assert_eq!(place().await.roots, ["/data", "/srv/me"]);
+
+    // cwd を書かなければ、Child の先頭のフォルダにする。失効した Child には合わせられない。
+    assert_eq!(
+        put("new", json!({"on": "child:win", "same_as_child": true}))
+            .await
+            .0,
+        StatusCode::OK
+    );
+    assert_eq!(
+        host.state.config.read().await.places["new"].cwd.as_deref(),
+        Some("/srv")
+    );
+    host.registry().revoke("win").unwrap();
+    assert_eq!(put("win", same).await.0, StatusCode::CONFLICT);
+    host.finish().await;
+}
+
+#[tokio::test]
 async fn turning_the_setting_on_leaves_disconnected_children_alone() {
     let child = identity();
     let host = host_with(&child, BASE).await;

@@ -454,15 +454,15 @@ test("toolset_form_saves_its_fields", async () => {
   }]]);
 });
 
-test("place editor lays out Starts in and Workspaces with their hints", async () => {
+test("place editor lays out Folders and Default folder with their hints", async () => {
   await mount(renderPlaces, { places: { demo: { on: "host", cwd: "/work" } } }, ["demo"], { children: [{ name: "win" }] });
   assert.ok(withClass(panel(), "prop-rows").length);
   const labels = withClass(panel(), "prop-label");
-  assert.deepEqual(labels.map((node) => node.textContent), ["Machine", "Isolation", "Starts in", "Workspaces"]);
-  assert.equal(control("Starts in").value, "/work");
+  assert.deepEqual(labels.map((node) => node.textContent), ["Machine", "Isolation", "Folders", "Default folder"]);
+  assert.equal(control("Default folder").value, "/work");
   const values = withClass(panel(), "prop-value");
-  assert.match(values[2].textContent, /default folder.*compose aliases/i);
-  assert.match(values[3].textContent, /may use and browse.*Empty leaves them unlimited/i);
+  assert.match(values[2].textContent, /can use only the default folder/i);
+  assert.match(values[3].textContent, /when no folder is chosen/i);
   const isolation = control("Isolation").parent;
   for (const [machine, hidden] of [["child:win", true], ["host", false]]) {
     control("Machine").value = machine;
@@ -509,6 +509,110 @@ test("place_form_child_hides_isolation: isolation is offered for the host only",
   assert.equal(control("Isolation").parent.hidden, false, "switching back to the host shows it");
 });
 
+const winChild = (folders, following = []) => ({ name: "win", auto: { folders, following } });
+const radio = (value) => panel().all("input").find((node) => node.getAttribute("type") === "radio" && node.getAttribute("value") === value);
+const defaultFolderRow = () => control("Default folder").closest?.(".place-default-folder") ?? withClass(panel(), "place-default-folder")[0];
+
+test("place folders: a new Child place uses the same folders as its Child and starts in the first one", async () => {
+  const puts = [];
+  api.putPlace = async (...args) => puts.push(args);
+  await mount(renderPlaces, { places: {} }, ["new"], { children: [winChild(["D:\\Programming", "E:\\data"]), { name: "fresh", auto: { folders: [], following: [] } }] });
+  assert.equal(control("Default folder").value, "", "the host has nothing to suggest");
+  control("Machine").value = "child:win";
+  await control("Machine").fire("change");
+  assert.equal(radio("same").checked, true);
+  assert.match(panel().textContent, /Same as win.*D:\\Programming, E:\\data.*Only some folders/);
+  assert.equal(control("Default folder").value, "D:\\Programming");
+  assert.equal(withClass(panel(), "place-workspaces")[0].hidden, true, "the list is only for some folders");
+
+  // A Child that has not reported its folders cannot be followed; the filled-in folder of the other machine goes.
+  control("Machine").value = "child:fresh";
+  await control("Machine").fire("change");
+  assert.equal(radio("same").disabled, true);
+  assert.equal(radio("some").checked, true);
+  assert.match(panel().textContent, /fresh has not reported its folders yet\./);
+  assert.equal(control("Default folder").value, "");
+
+  control("Machine").value = "child:win";
+  await control("Machine").fire("change");
+  await type(control("Name"), "work");
+  await submit();
+  assert.deepEqual(puts, [["work", {
+    on: "child:win", same_as_child: true, cwd: "D:\\Programming", roots: ["D:\\Programming", "E:\\data"], description: null,
+  }]]);
+});
+
+test("place folders: an existing narrower place says so and changes only when asked", async () => {
+  const puts = [];
+  api.putPlace = async (...args) => puts.push(args);
+  const config = { places: { win: { on: "child:win", cwd: "D:\\Programming\\ai\\tmp", roots: ["D:\\Programming\\ai\\tmp"] } } };
+  await mount(renderPlaces, config, ["win"], { children: [winChild(["D:\\Programming"])] });
+  assert.equal(radio("some").checked, true);
+  assert.equal(button("Save").disabled, true, "opening the page changes nothing");
+  assert.match(panel().textContent, /win now allows D:\\Programming\. This place uses less\./);
+
+  await button("Same as win").click();
+  await flush();
+  assert.equal(radio("same").checked, true);
+  assert.doesNotMatch(panel().textContent, /uses less/);
+  assert.equal(control("Default folder").value, "D:\\Programming\\ai\\tmp", "a folder win allows stays");
+  await submit();
+  assert.deepEqual(puts.at(-1), ["win", {
+    on: "child:win", same_as_child: true, cwd: "D:\\Programming\\ai\\tmp", roots: ["D:\\Programming"], description: null,
+  }]);
+
+  // Letter case and separators do not make a difference on Windows.
+  await mount(renderPlaces, { places: { win: { on: "child:win", roots: ["d:/programming/"] } } }, ["win"], { children: [winChild(["D:\\Programming"])] });
+  assert.doesNotMatch(panel().textContent, /now allows|does not allow/);
+  await mount(renderPlaces, { places: { win: { on: "child:win", roots: ["C:\\old"] } } }, ["win"], { children: [winChild(["D:\\Programming"])] });
+  assert.match(panel().textContent, /win does not allow C:\\old\./);
+});
+
+test("place folders: narrowing a following place starts from the Child's folders and stops following", async () => {
+  const puts = [];
+  api.putPlace = async (...args) => puts.push(args);
+  const config = { places: { win: { on: "child:win", cwd: "/data", roots: ["/data"] } } };
+  await mount(renderPlaces, config, ["win"], { children: [winChild(["/data"], ["win"])] });
+  assert.equal(radio("same").checked, true);
+  await radio("some").fire("change");
+  await flush();
+  assert.equal(control("Folder 1").value, "/data");
+  await submit();
+  assert.deepEqual(puts.at(-1)[1], { on: "child:win", same_as_child: false, cwd: "/data", roots: ["/data"], description: null });
+
+  // Without the Child's folders the page does not know whether the place follows it, and leaves that to the server.
+  await mount(renderPlaces, config, ["win"], { children: [] });
+  await editAndRevertDescription();
+  await submit();
+  assert.equal("same_as_child" in puts.at(-1)[1], false);
+});
+
+test("place folders: a default folder outside the folders is said under the field and can be added", async () => {
+  const puts = [];
+  api.putPlace = async (...args) => puts.push(args);
+  await mount(renderPlaces, { places: { home: { on: "host", cwd: "/work", roots: ["/work"] } } }, ["home"]);
+  assert.equal(button("Add it to Folders").hidden, true);
+  await type(control("Default folder"), "/other");
+  assert.match(defaultFolderRow().textContent, /This folder is not in Folders\./);
+  assert.equal(control("Default folder").getAttribute("aria-invalid"), "true");
+  await button("Add it to Folders").click();
+  await flush();
+  assert.equal(control("Folder 2").value, "/other");
+  assert.equal(control("Default folder").getAttribute("aria-invalid"), null);
+  await submit();
+  assert.deepEqual(puts.at(-1)[1].roots, ["/work", "/other"]);
+
+  // What the Child refuses cannot be added here.
+  await mount(renderPlaces, { places: { win: { on: "child:win", cwd: "/data", roots: ["/data"] } } }, ["win"], { children: [winChild(["/data"])] });
+  await type(control("Default folder"), "/etc");
+  assert.match(defaultFolderRow().textContent, /win does not allow this folder\./);
+  assert.equal(button("Add it to Folders").hidden, true);
+
+  api.putPlace = async () => { throw new Error("validation: place cwd outside roots"); };
+  await submit();
+  assert.match(panel().textContent, /Default folder is not in Folders\./);
+});
+
 const keydown = (name) => ({ key: name, preventDefault() {}, stopPropagation() {} });
 // Save is disabled until something changes, so a test that saves an untouched form first edits and reverts a field.
 const editAndRevertDescription = async (rootNode = panel()) => {
@@ -545,7 +649,7 @@ test("place roots: Browse… narrows a root through the place's folder API", asy
   api.placeFolders = folderTree(calls);
 
   await mount(renderPlaces, placeConfig, ["home"]);
-  assert.equal(buttonsNamed("Browse…").length, 1, "the host place can browse");
+  assert.equal(buttonsNamed("Browse…").length, 2, "the host place can browse for each folder and the default one");
   buttonsNamed("Browse…")[0].click();
   await flush();
   const dialog = document.body.querySelector("dialog");
@@ -569,9 +673,9 @@ test("place roots: the folder picker keeps the shared picker's keyboard, status 
   };
   const main = await mount(renderPlaces, placeConfig, ["home"]);
   const browse = buttonsNamed("Browse…")[0];
-  assert.equal(browse.getAttribute("aria-label"), "Browse server paths for Workspace folder 1", "the host's Browse names where the folders are");
+  assert.equal(browse.getAttribute("aria-label"), "Browse server paths for Folder 1", "the host's Browse names where the folders are");
   const workspaces = withClass(panel(), "place-workspaces")[0];
-  assert.ok(workspaces.all("input").includes(control("Workspace folder 1")));
+  assert.ok(workspaces.all("input").includes(control("Folder 1")));
   const row = withClass(panel(), "path-picker-row")[0];
   assert.equal(row.children.length, 2, "a row keeps the two-column grid: picker and Remove");
   assert.equal(row.children[1].textContent, "Remove");
@@ -616,7 +720,7 @@ test("place roots: a child place with browse child offers Browse…, one that ca
   });
   const config = { places: { "win-work": { on: "child:win", cwd: "C:/work", roots: ["C:/work"] } } };
   await mount(renderPlaces, config, ["win-work"], { catalog: withBrowse("child") });
-  assert.equal(buttonsNamed("Browse…").length, 1, "a child that can list folders offers Browse…");
+  assert.equal(buttonsNamed("Browse…").length, 2, "a child that can list folders offers Browse…");
 
   await mount(renderPlaces, config, ["win-work"], { catalog: withBrowse("child_offline") });
   assert.equal(buttonsNamed("Browse…").length, 0);
@@ -929,7 +1033,7 @@ test("place workspace picker is titled after the place's machine", async () => {
   const catalog = { ...componentCatalog, places: [{ name: "win-work", on: "child:win", cwd: "C:/work", roots: ["C:/work"], browse: "child" }] };
   await mount(renderPlaces, config, ["win-work"], { catalog });
   const browse = button("Browse…");
-  assert.equal(browse.getAttribute("aria-label"), "Browse folders on win for Workspace folder 1", "a Child's Browse names its machine");
+  assert.equal(browse.getAttribute("aria-label"), "Browse folders on win for Folder 1", "a Child's Browse names its machine");
   await browse.fire("click");
   const dialog = document.body.querySelector("dialog");
   assert.equal(dialog.getAttribute("aria-label"), "Folders on win", "the dialog names the Child");

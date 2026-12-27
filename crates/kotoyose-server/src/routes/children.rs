@@ -24,7 +24,13 @@ pub struct Enrollment {
 }
 pub async fn list(_admin: RequireAdmin, State(state): State<Arc<AppState>>) -> Json<Value> {
     let online = state.child_hub.names();
-    let auto_enabled = crate::child_auto_apply::auto_enabled(&*state.config.read().await);
+    let (auto_enabled, places) = {
+        let config = state.config.read().await;
+        (
+            crate::child_auto_apply::auto_enabled(&config),
+            config.places.clone(),
+        )
+    };
     let offers = crate::child_remote_update::offers(&state).await;
     let mut children = state.registered_children();
     for name in &online {
@@ -65,7 +71,7 @@ pub async fn list(_admin: RequireAdmin, State(state): State<Arc<AppState>>) -> J
                 .view(&name, &offers, std::time::Instant::now());
         }
         // 自動作成の状態。`children.json` の記録のうち、hash は出さない。
-        child["auto"] = crate::child_auto_apply::view_for(&state, child, auto_enabled);
+        child["auto"] = crate::child_auto_apply::view_for(&state, child, &places, auto_enabled);
         child.as_object_mut().expect("child").remove("cert_pem");
     }
     Json(json!({"children":children}))

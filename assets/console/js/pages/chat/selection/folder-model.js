@@ -165,6 +165,17 @@ export function comparable(path) {
   return /^[A-Za-z]:/.test(unified) ? unified.toLowerCase() : unified;
 }
 
+const holds = (root, target) => {
+  const base = comparable(root);
+  return target === base || target.startsWith(base === "/" ? "/" : `${base}/`);
+};
+
+/** Whether `path` is one of `roots` or below one. A hint for the page: the server checks the folder itself. */
+export function folderInside(path, roots = []) {
+  const target = comparable(path);
+  return roots.some((root) => holds(root, target));
+}
+
 /**
  * The place on `machine` whose roots hold `path` (the deepest root wins), or null. This only decides whether the
  * popup offers to add a place; the server still checks the folder against the place when the session uses it.
@@ -176,11 +187,10 @@ export function placeForFolder(places = [], machine, path) {
   for (const place of places ?? []) {
     if (machineOf(place) !== machine) continue;
     for (const root of place.roots ?? []) {
-      const base = comparable(root);
-      const inside = target === base || target.startsWith(base === "/" ? "/" : `${base}/`);
-      if (inside && base.length > depth) {
+      const { length } = comparable(root);
+      if (holds(root, target) && length > depth) {
         best = place;
-        depth = base.length;
+        depth = length;
       }
     }
   }

@@ -1048,7 +1048,7 @@ TTFT はターンの受信から最初のテキスト・思考の差分、また
 - **一時的な組み合わせ**: alias を選ばずモデル・toolset・place で組んだターンは、サーバー内の一時 alias (`adhoc:<モデル参照>/<toolset または ->/<place>`。effort を選んだときは末尾に `@<effort>`) として実行され、`config.yml` には保存されません。保存したいときは Aliases で `compose` の alias を作ります。
 - **Fork & Send**: モデル (alias を選んでいる場合は alias)・place のどれかを変えて送ると、`Send` が `Fork & Send` に変わり、元の会話から直近のターンを最大 48 KiB まで引き継ぎ、新しい会話としてストリーミングで実行します。Chat の区切りを開くと、引き継いだ内容を確認できます。引き継ぎは各ターンのシステムプロンプトに追加されます。対応する作業フォルダでは最大 4 MiB の履歴を `.kotoyose/handoff/` に書き出し、Git の除外規則を `.git/info/exclude` に登録します。Child 側で履歴ファイルを作るには `handoff-file/1` に対応したバージョンが必要です。旧バージョンの Child では引き継ぎブロックがスキルより先に入り、履歴ファイルは作成されません。会話を削除すると履歴ファイルも削除されます (Child がオフラインの場合はファイルが残ります)。toolset、承認、effort、フォルダの変更では fork せず、同じ会話の次のターンから反映します。
 - **effort・toolset の変更**: 会話の途中で変えても、モデル・接続・場所が同じなら、同じ会話のまま続きます (v2.7.4)。CLI の前のセッションを開けなかったときなどは、モデルが前の内容を知らないことを返答に出します。必要なことは、もう一度書いてください。
-- **フォルダの範囲**: 一覧をたどれるのは place の `roots` の内側だけです。`roots` のない place では、一覧と作成が使えません。Child の place では、Child 側の `workspace_roots` との共通部分だけをたどれます。Child が古くてフォルダ参照に対応しないときは `Update the Child to browse folders` と表示し、パスの手入力を使います。
+- **フォルダの範囲**: 一覧をたどれるのは place の `roots` の内側だけです。`roots` のない place では、`cwd` のほかのフォルダを選べず、一覧と作成も使えません。Child の place では、Child 側の `workspace_roots` との共通部分だけをたどれます。Child が古くてフォルダ参照に対応しないときは `Update the Child to browse folders` と表示し、パスの手入力を使います。
 
 ### 利用枠の表示 (v2.7.2)
 
@@ -1172,7 +1172,9 @@ Aliases、Toolsets、MCPs では、編集欄の上部に `Save` と `⋯` メニ
 - **Models**: provider ごとにモデルを並べ、表示名・ID・出どころ (Bundled / API / Config)・place ごとに解決される接続を出します。行を開くと上書きを編集できます (label、description、既定の effort、使う effort の段、context window、cost、接続の順)。`Add model` で、接続のある provider にモデル ID を足します。`Refresh list` は API の一覧を取り直します。effort は接続の driver が持つ段階の中から選びます (claude は `low` `medium` `high` `xhigh` `max`、codex は `none` `minimal` `low` `medium` `high` `xhigh`、openai は `none` `minimal` `low` `medium` `high`。acp は段階を持ちません)。
 - **Combos**: 候補を「モデル (Models の一覧から選ぶ) + effort」の並びで編集し、並べ替えます。`接続 | モデル` ごとの cooldown の表も、このページで見えます。
 - **Toolsets**: `Default approval` で既定の承認プリセットを選び、`Prompts`、`Skills`、`MCP servers`、`Hands work to` の各一覧で使う項目を編集します。子からの自動再開や子の実行時間の上限は `When it hands work off` で設定します。skill の渡し方は `Advanced` の `Skills reach it as` で選びます。MCP、prompt、skill を改名すると、`toolsets` の参照も同じ書き込みで更新します。
-- **Places**: 機械 (Host または Child)、隔離の有無、既定の `cwd`、`roots`。`Browse…` は、すでにある `roots` の内側だけをたどれます。最初の `roots` はパスを入力します。
+- **Places**: 機械 (Host または Child)、隔離の有無、`Folders` (使えるフォルダ。`config.yml` の `roots`)、`Default folder` (フォルダを選ばないときの作業場所。`cwd`) を決めます。`Browse…` は、保存済みの `Folders` の内側だけをたどれます。最初のフォルダはパスを入力します。
+  - Child の place では、`Folders` を 2 つから選びます (v2.7.4)。`Same as <child>` は Child が許可しているフォルダをそのまま使い、Child 側で変えると、次の接続で place も変わります。`Default folder` が許可から外れたときは、先頭のフォルダに移します。`Only some folders` は、その一部だけに狭めます。Child が許可していないフォルダは、どちらでも使えません。
+  - v2.7.4 より前からある place は、自動では広がりません。Child の許可と違うときに案内が出るので、`Same as <child>` を押して保存します。`config.yml` の `roots` を手で書き換えた place も、Child に合わせるのをやめます。
 - **タグ**: MCP、prompt、skill、toolset、alias、secret (Settings › Secrets) に自由なタグを付けられます。1 件は 1〜32 文字で、カンマと制御文字は使えません。1 項目に 16 件まで付けられ、大文字小文字を区別せず重複を除きます。タグ付きの項目がある一覧は `# タグ名` ごとにまとまります (Secrets では、項目を開いた `Tags` で付け外しします。すぐ保存され、値を入れ直す必要はありません)。複数のタグを持つ項目は該当する各グループに出て、タグのない項目は末尾の `# untagged` に出ます。タグは `config.yml` ではなくデータベースに保存するため、`config.yml` のバックアップには含まれません。`config.yml` を手で編集して alias 名を変えると、タグは付け直しになります。secret にタグを付けたまま 2.7.2 以前へ戻すと、タグの一覧と `list_agents` が使えなくなるので、戻す前に secret のタグを外してください。
 
 ### 委譲 (v2.2)
