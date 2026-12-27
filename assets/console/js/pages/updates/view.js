@@ -114,7 +114,7 @@ export function updatesList(view, run, inFlight, requestError) {
   if (!supported) {
     const row = settingRow({
       title: `Kotoyose ${version(view.running?.version)}`,
-      description: ["Linux x64 only. ", releaseLink(view.latest?.url, "Get it on GitHub")],
+      description: ["This installation cannot update itself. ", releaseLink(view.latest?.url, "Get it on GitHub")],
     });
     row.setSide(stateText("Update by hand"));
     return settingList([row, restart].filter(Boolean));

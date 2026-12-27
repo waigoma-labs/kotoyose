@@ -247,7 +247,7 @@ test("failed_shows_error_and_retry", async (t) => {
 
 test("unsupported_platform_shows_release_link", async (t) => {
   const { body } = await mount(t, { supported: false, latest: null });
-  assert.match(body.textContent, /Linux x64 only\./);
+  assert.match(body.textContent, /This installation cannot update itself\./);
   assert.equal(body.all("a").find((a) => /GitHub/.test(a.textContent)).getAttribute("href"), "https://github.com/waigoma-labs/kotoyose/releases");
   // Nothing to update from here; restarting does not depend on the platform.
   assert.deepEqual(buttons(body).map((b) => b.textContent), ["Restart"]);

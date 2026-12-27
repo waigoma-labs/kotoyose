@@ -317,16 +317,21 @@ impl AppState {
         let files = Arc::new(crate::files::FileInbox::from_env());
         files.connect(child_hub.clone(), work.clone());
         Arc::new(Self {
-            host_update: Arc::new(crate::host_update::HostUpdate::new(
-                crate::host_update::executable(),
-                kotoyose_sources::http::SourceHttp::new(
-                    kotoyose_sources::policy::Endpoints::releases(),
-                    kotoyose_sources::policy::Limits::DEFAULT,
-                ),
-                crate::host_update::REPOSITORY.into(),
-                std::env::var_os("INVOCATION_ID").is_some()
-                    || std::env::var("KOTOYOSE_SUPERVISED").as_deref() == Ok("1"),
-            )),
+            host_update: Arc::new(
+                crate::host_update::HostUpdate::new(
+                    crate::host_update::executable(),
+                    kotoyose_sources::http::SourceHttp::new(
+                        kotoyose_sources::policy::Endpoints::releases(),
+                        kotoyose_sources::policy::Limits::DEFAULT,
+                    ),
+                    crate::host_update::REPOSITORY.into(),
+                    std::env::var_os("INVOCATION_ID").is_some()
+                        || std::env::var("KOTOYOSE_SUPERVISED").as_deref() == Ok("1"),
+                )
+                .with_method(crate::host_update::Method::detect(
+                    std::env::var("KOTOYOSE_SETUP_UPDATE").as_deref() == Ok("1"),
+                )),
+            ),
             commands: Arc::new(crate::commands::Commands::new(work.clone(), commands_dir)),
             work,
             login_sessions: Default::default(),

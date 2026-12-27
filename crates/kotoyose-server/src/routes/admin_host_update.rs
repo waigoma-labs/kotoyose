@@ -8,15 +8,10 @@ use axum::{
 use serde::Deserialize;
 use serde_json::Value;
 
-use crate::{
-    auth::RequireAdmin,
-    error::AppError,
-    host_update::{Busy, HostUpdate},
-    state::AppState,
-};
+use crate::{auth::RequireAdmin, error::AppError, host_update::HostUpdate, state::AppState};
 
-fn conflict(_: Busy) -> AppError {
-    let message = if HostUpdate::supported() {
+fn conflict(update: &HostUpdate) -> AppError {
+    let message = if update.supported() {
         "The host update is busy or this operation is unavailable."
     } else {
         "Automatic host updates are unavailable on this platform."
@@ -39,7 +34,11 @@ pub async fn check(
     parts: Parts,
 ) -> Result<StatusCode, AppError> {
     super::chat::require_admin_csrf(&parts)?;
-    state.host_update.try_check().await.map_err(conflict)?;
+    state
+        .host_update
+        .try_check()
+        .await
+        .map_err(|_| conflict(&state.host_update))?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -49,7 +48,10 @@ pub async fn download(
     parts: Parts,
 ) -> Result<StatusCode, AppError> {
     super::chat::require_admin_csrf(&parts)?;
-    state.host_update.start_download().map_err(conflict)?;
+    state
+        .host_update
+        .start_download()
+        .map_err(|_| conflict(&state.host_update))?;
     Ok(StatusCode::ACCEPTED)
 }
 
@@ -68,7 +70,7 @@ pub async fn apply(
     state
         .host_update
         .start_apply(state.turns.clone(), state.work.clone(), body.interrupt)
-        .map_err(conflict)?;
+        .map_err(|_| conflict(&state.host_update))?;
     Ok(StatusCode::ACCEPTED)
 }
 
@@ -106,6 +108,6 @@ pub async fn cancel(
     if state.host_update.cancel_wait(&state.work) {
         Ok(StatusCode::NO_CONTENT)
     } else {
-        Err(conflict(Busy))
+        Err(conflict(&state.host_update))
     }
 }
