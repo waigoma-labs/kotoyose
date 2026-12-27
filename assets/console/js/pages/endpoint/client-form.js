@@ -1,6 +1,6 @@
 // Connect other apps: create / edit form for one app (a client in the settings file).
 
-import { api } from "../../core/api.js";
+import { api, hostHasSandbox } from "../../core/api.js";
 import { el } from "../../core/dom.js";
 import { checkRow, checkbox, field, selectInput, textInput } from "../../components/form.js";
 import { confirmButton } from "../../components/confirm.js";
@@ -8,7 +8,7 @@ import { errorLine } from "../../components/states.js";
 import { modelsField, placesField, workspaceDirsField } from "./client-fields.js";
 import { CLIENT_NAME_RE, SURFACE_OPTIONS, clientHash } from "./model.js";
 
-const EMPTY_CLIENT = { name: "", aliases: [], places: ["isolated"], max_surface: null, workspace_roots: [], active_keys: [] };
+const emptyClient = () => ({ name: "", aliases: [], places: [hostHasSandbox() ? "isolated" : "local"], max_surface: null, workspace_roots: [], active_keys: [] });
 
 /** Delete button for an existing client; disabled (with the reason) while active API keys are bound to it. */
 function deleteClientControl(client, { status, tracker, setBusy }) {
@@ -57,7 +57,7 @@ function buildPayload(existing, controls) {
  */
 export function clientForm(config, existing, enrolled, refresh, tracker) {
   const isNew = existing === null;
-  const start = existing || EMPTY_CLIENT;
+  const start = existing || emptyClient();
   const status = errorLine("");
 
   const name = textInput(start.name, {

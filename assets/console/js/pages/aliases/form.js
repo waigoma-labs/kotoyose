@@ -1,6 +1,7 @@
 // Alias property rows, shared fields and mode-specific controls.
 
 import { el } from "../../core/dom.js";
+import { placementChoices } from "../../core/api.js";
 import { effortStepsFor } from "../../core/model-catalog.js";
 import { checkbox, segmentedControl, selectInput, textInput } from "../../components/form.js";
 import { descriptionField, itemList, pickerButton, propertyRows } from "../../components/settings-parts.js";
@@ -93,7 +94,7 @@ export function aliasForm(value, { config = {}, children = [], catalog = null, m
     () => { effort.update(effortOptions(composeSteps()), ""); showForm(current); }));
   const flatModel = register(FLAT, "model", flatModelField(value, config, catalog, isNew, updateFlatThinking));
   const namedPlace = picker(COMPOSE, "named_place", "Named place", compose.place ?? places[0]?.value ?? "", places);
-  const place = picker(FLAT, "place", "Place", value.place || "local", choices(["local", "isolated", ...children.map(({ name }) => `child:${name}`)]),
+  const place = picker(FLAT, "place", "Place", value.place || "local", choices([...placementChoices(["local", "isolated"]), ...children.map(({ name }) => `child:${name}`)]),
     (next) => {
       const updated = workingDirectoryPicker(cwd.input, next);
       folder.replaceWith(updated);

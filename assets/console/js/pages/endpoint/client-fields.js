@@ -1,5 +1,6 @@
 // Connect other apps: the form controls of an app (models, places, workspace directories). Each returns `{ node, read }`.
 
+import { placementChoices } from "../../core/api.js";
 import { el } from "../../core/dom.js";
 import { checkGroup, checkRow, checkbox } from "../../components/form.js";
 import { pathListEditor } from "../../components/path-list-editor.js";
@@ -42,7 +43,9 @@ export function placesField(client, enrolled) {
   const chosen = client.places || [];
   const children = new Set(enrolled || []);
   for (const place of chosen) if (place.startsWith("child:")) children.add(place);
-  const options = [...PLACE_LABELS, ...[...children].sort().map((place) => [place, place])]
+  // A place the client already lists stays, so saving does not drop it silently.
+  const machine = chosen.includes("isolated") ? PLACE_LABELS : placementChoices(PLACE_LABELS, ([value]) => value);
+  const options = [...machine, ...[...children].sort().map((place) => [place, place])]
     .map(([value, label]) => ({ value, label }));
   const places = checkGroup({ options, value: chosen.filter((place) => options.some((option) => option.value === place)) });
   for (const { value, label } of options) places.boxes.get(value).setAttribute("aria-label", label);

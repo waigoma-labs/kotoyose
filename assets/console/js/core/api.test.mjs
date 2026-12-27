@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { api } from "./api.js";
+import { api, hostHasSandbox, placementChoices } from "./api.js";
 
 function withMockFetch(fn) {
   const calls = [];
@@ -122,6 +122,26 @@ test("a download is checked before it is saved: the body is dropped, and a refus
     assert.equal(calls[0].signal.aborted, true);
     globalThis.fetch = async () => ({ status: 413, ok: false, text: async () => JSON.stringify({ detail: "too large" }) });
     await assert.rejects(api.checkPlaceFileDownload("dev", "/a"), { message: "too large", status: 413 });
+  } finally {
+    globalThis.fetch = previous;
+  }
+});
+
+test("a Host without a sandbox does not offer isolated places", async () => {
+  const previous = globalThis.fetch;
+  const answer = (body) => { globalThis.fetch = async () => ({ status: 200, ok: true, text: async () => JSON.stringify(body) }); };
+  const choices = ["local", "isolated", "child:laptop"];
+  try {
+    answer({ sandbox: false });
+    await api.session();
+    assert.equal(hostHasSandbox(), false);
+    assert.deepEqual(placementChoices(choices), ["local", "child:laptop"]);
+    assert.deepEqual(placementChoices([{ value: "isolated" }, { value: "local" }]), [{ value: "local" }]);
+    assert.deepEqual(placementChoices([["local", "A"], ["isolated", "B"]], ([value]) => value), [["local", "A"]]);
+    // An older Host does not say; it has one.
+    answer({ user: "admin" });
+    await api.session();
+    assert.deepEqual(placementChoices(choices), choices);
   } finally {
     globalThis.fetch = previous;
   }

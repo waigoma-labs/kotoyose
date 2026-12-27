@@ -10,6 +10,12 @@ keepsUnsaved(() => writing > 0);
 
 // Event views may render without a page context, so keep the most recently loaded catalog.
 let latestComponentCatalog = null;
+let hostSandbox = true;
+/** Whether this Host can sandbox work at all; a Windows Host cannot. Known once the session is read. */
+export const hostHasSandbox = () => hostSandbox;
+/** The choices without `isolated` when this Host has no sandbox. A saved one stays visible as a stale choice. */
+export const placementChoices = (choices, valueOf = (choice) => choice?.value ?? choice) =>
+  (hostSandbox ? choices : choices.filter((choice) => valueOf(choice) !== "isolated"));
 export const loadedComponentCatalog = () => latestComponentCatalog;
 
 export class ApiError extends Error {
@@ -152,7 +158,11 @@ const poll = createPollReader({
 });
 
 export const api = {
-  session: () => request("GET", "/admin/session"),
+  session: async () => {
+    const session = await request("GET", "/admin/session");
+    hostSandbox = session?.sandbox !== false;
+    return session;
+  },
   logout: () => request("POST", "/admin/logout"),
   reloadConfig: () => request("POST", "/admin/reload"),
   config: () => request("GET", "/admin/config"),

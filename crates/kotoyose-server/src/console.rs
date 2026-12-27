@@ -352,6 +352,8 @@ pub async fn session_info(RequireAdmin(principal): RequireAdmin) -> Response {
             "user": principal.user,
             "expires_at": principal.expires_at.map(|time| time.to_rfc3339()),
             "auth": principal.scheme,
+            // Console は、sandbox の無い Host (Windows) で `isolated` を選択肢に出さない。
+            "sandbox": kotoyose_runtime::isolation::SUPPORTED,
         }),
     );
     insert_header(&mut response, CACHE_CONTROL, "no-store");

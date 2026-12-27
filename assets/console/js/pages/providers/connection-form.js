@@ -1,4 +1,4 @@
-import { api } from "../../core/api.js";
+import { api, placementChoices } from "../../core/api.js";
 import { el } from "../../core/dom.js";
 import { childHomeFolderLoader } from "../../components/place-folder-loader.js";
 import { pathPicker } from "../../components/path-picker.js";
@@ -37,12 +37,14 @@ export function suggestConnectionId(provider, kind, connections) {
 }
 
 // Where a connection runs: this machine (shared or isolated login) or an enrolled Child.
-const HOST_MACHINES = [
+const HOST_PLACEMENTS = [
   { value: "local", label: "This machine" },
   { value: "isolated", label: "This machine · isolated login" },
 ];
+const hostMachines = () => placementChoices(HOST_PLACEMENTS);
 
-const machineLabel = (on) => (on.startsWith("child:") ? `${on.slice("child:".length)} (not enrolled)` : on);
+const machineLabel = (on) => (on.startsWith("child:") ? `${on.slice("child:".length)} (not enrolled)`
+  : HOST_PLACEMENTS.find(({ value }) => value === on)?.label ?? on);
 
 /** Adds the enrolled Children to the machine choices; revoked ones are left out, offline ones stay (marked). */
 export async function loadMachineChoices(select, loadChildren = () => api.children()) {
@@ -51,7 +53,7 @@ export async function loadMachineChoices(select, loadChildren = () => api.childr
   const childChoices = children.filter((child) => !child.revoked).map((child) => ({
     value: `child:${child.name}`, label: child.connected === false ? `${child.name} · offline` : child.name,
   }));
-  const choices = [...HOST_MACHINES, ...childChoices];
+  const choices = [...hostMachines(), ...childChoices];
   setSelectChoices(select, choices, { staleLabel: machineLabel });
   return choices;
 }
@@ -70,10 +72,11 @@ export function connectionForm(conn, { secrets, connections, refresh, defaultPro
   const id = textInput(suggestedId ?? start.id, { required: true, disabled: !isNew, "aria-label": "Connection ID" });
   const driver = selectInput(driverId, ["claude", "codex", "acp", "openai"], { "aria-label": "Driver" });
   const profile = textInput(provider, { "aria-label": "Provider declaration" });
-  const placement = selectInput(start.on || "local", HOST_MACHINES, { required: true, "aria-label": "Machine" },
+  const hostChoices = hostMachines();
+  const placement = selectInput(start.on || "local", hostChoices, { required: true, "aria-label": "Machine" },
     { staleLabel: machineLabel });
   // bridge の接続は Child に置けない (Host 側で変換するため)。
-  let machineChoices = HOST_MACHINES;
+  let machineChoices = hostChoices;
   let shownMachines = null;
   const syncMachines = () => {
     // Child に置いた接続を bridge にしたら、この Host に戻す (古い選択肢も残さない)。
@@ -81,7 +84,7 @@ export function connectionForm(conn, { secrets, connections, refresh, defaultPro
       placement.value = "local";
       shownMachines = null;
     }
-    const choices = kind.value === "bridge" ? HOST_MACHINES : machineChoices;
+    const choices = kind.value === "bridge" ? hostChoices : machineChoices;
     if (choices === shownMachines) return;
     shownMachines = choices;
     setSelectChoices(placement, choices, { staleLabel: machineLabel });

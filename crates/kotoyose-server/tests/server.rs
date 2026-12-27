@@ -260,6 +260,7 @@ async fn admin_auth_basic_cookie_and_csrf() {
     let payload = body_json(authed).await;
     assert_eq!(payload["user"], USER);
     assert!(payload["expires_at"].is_null());
+    assert_eq!(payload["sandbox"], !cfg!(windows));
 
     let csrf = send(
         &app,

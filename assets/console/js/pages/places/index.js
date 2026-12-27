@@ -1,7 +1,7 @@
 // Places: where a compose alias runs. A host place can isolate its work on this machine; a Child place runs on that
 // Child. Its folders are the ones callers can browse and choose for a session (folders-field.js).
 
-import { api } from "../../core/api.js";
+import { api, placementChoices } from "../../core/api.js";
 import { descriptionField, propertyRows } from "../../components/settings-parts.js";
 import { entityForm, entityHash, entityPage, SAVED } from "../../components/entity-page.js";
 import { selectInput } from "../../components/form.js";
@@ -47,7 +47,10 @@ export async function renderPlaces(main, context) {
     row: (_name, place) => ({ sub: place.cwd || null }),
     editor: ({ name, isNew, value }) => {
       const machine = selectInput(value.on ?? "host", machineChoices(children), { "aria-label": "Machine" });
-      const isolation = selectInput(value.isolation ?? "local", ISOLATION_CHOICES, { "aria-label": "Isolation" });
+      const isolationChoices = placementChoices(ISOLATION_CHOICES);
+      const onlyLocal = isolationChoices.length < 2 && (value.isolation ?? "local") === "local";
+      const isolation = selectInput(value.isolation ?? "local", isolationChoices, { "aria-label": "Isolation" },
+        { staleLabel: () => "isolated (not available on this host)" });
       const catalogPlace = isNew ? null : catalogPlaces.get(name) || null;
       const place = placeFolders({ name: isNew ? null : name, value, browse: catalogPlace?.browse ?? null, children });
       const description = descriptionField(value.description);
@@ -57,7 +60,7 @@ export async function renderPlaces(main, context) {
         { label: "Folders", control: place.folders },
         { label: "Default folder", control: place.defaultFolder, hint: "Where work starts when no folder is chosen." },
       ]);
-      const syncIsolation = () => rows.setRowHidden(isolation, isChildMachine(machine.value));
+      const syncIsolation = () => rows.setRowHidden(isolation, isChildMachine(machine.value) || onlyLocal);
       machine.addEventListener("change", () => {
         syncIsolation();
         place.setMachine(machine.value);

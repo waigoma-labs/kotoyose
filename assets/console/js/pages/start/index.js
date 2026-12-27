@@ -142,7 +142,7 @@ function toolsStep(ctx) {
 
 function folderStep(ctx) {
   const input = textInput(ctx.places[HOST_PLACE]?.cwd ?? "", {
-    required: true, placeholder: `${ctx.home ?? "/home/me"}/projects`, "aria-label": "Folder",
+    required: true, placeholder: `${ctx.home ?? "/home/me"}${ctx.home?.includes("\\") ? "\\" : "/"}projects`, "aria-label": "Folder",
   });
   const save = el("button", { class: "btn btn-primary", type: "submit" }, "Save");
   const status = errorLine();

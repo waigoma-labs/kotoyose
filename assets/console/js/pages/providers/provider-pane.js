@@ -1,4 +1,4 @@
-import { encodeSegment } from "../../core/api.js";
+import { encodeSegment, placementChoices } from "../../core/api.js";
 import { el, preservingFocus } from "../../core/dom.js";
 import { statusChip } from "../../components/badge.js";
 import { connectionHash } from "../../components/provider-connections.js";
@@ -28,7 +28,7 @@ function driverDetails(provider, driver, { install, version, places, routes }) {
     install ? el("p", { class: "hint" },
       install.installed ? "Installed" : "Not installed",
       install.available ? " · Available" : " · Unavailable") : null,
-    places.length ? el("p", { class: "hint" }, `Places: ${places.join(", ")}`) : null,
+    places.length ? el("p", { class: "hint" }, `Places: ${placementChoices(places).join(", ")}`) : null,
     routes.length ? el("div", { class: "stack" }, el("h4", {}, "Aliases using this driver"),
       routes.map(([name, route]) =>
         el("div", { class: "sub-card-head" },

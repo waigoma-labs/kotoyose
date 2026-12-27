@@ -1,7 +1,7 @@
 // Settings > Advanced, "This computer": which AI tools are installed, whether agents can be kept apart, and a reload
 // of the settings file.
 
-import { api } from "../../core/api.js";
+import { api, hostHasSandbox } from "../../core/api.js";
 import { el } from "../../core/dom.js";
 import { dot } from "../../components/badge.js";
 import { factList, formRow, settingList, settingRow, stateText } from "../../components/setting-row.js";
@@ -38,7 +38,9 @@ function toolsRow(machine) {
   });
 }
 
-const sandboxRow = (machine) => formRow({
+const NO_SANDBOX = "Not available on Windows. Background commands ask each time instead.";
+
+const sandboxRow = (machine) => (hostHasSandbox() ? formRow({
   title: "Sandbox",
   description: "Keeps agents out of your other files.",
   sub: true,
@@ -47,7 +49,7 @@ const sandboxRow = (machine) => formRow({
   form: ({ isolation = {}, platform, arch }) => el("div", { class: "form" },
     facts(SANDBOX.map(({ key, name, yes, no }) => ({ name, ok: isolation[key], text: isolation[key] ? yes : no }))),
     el("p", { class: "hint" }, `This computer: ${[platform, arch].filter(Boolean).join(", ") || "unknown"}.`)),
-});
+}) : settingRow({ title: "Sandbox", description: NO_SANDBOX, sub: true }));
 
 function reloadRow() {
   const row = settingRow({ title: "Reload the settings file", description: "After editing config.yml by hand.", sub: true });
