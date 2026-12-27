@@ -2227,6 +2227,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "kotoyose-host"
+version = "2.7.4"
+dependencies = [
+ "anyhow",
+ "kotoyose-runtime",
+ "kotoyose-tray",
+ "tempfile",
+ "tray-icon",
+ "windows-sys 0.61.2",
+ "winresource",
+]
+
+[[package]]
 name = "kotoyose-protocol"
 version = "2.7.4"
 dependencies = [

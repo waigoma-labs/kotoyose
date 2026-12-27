@@ -11,6 +11,7 @@ members = [
     "crates/kotoyose-tray",
     "child-app",
     "desktop-app",
+    "host-app",
 ]
 
 [workspace.package]

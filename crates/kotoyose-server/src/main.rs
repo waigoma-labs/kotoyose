@@ -257,8 +257,24 @@ async fn shutdown_signal() {
     tokio::select! {
         _ = ctrl_c => {}
         _ = terminate => {}
+        () = stdin_closed() => {}
     }
     tracing::info!("shutdown signal received");
+}
+
+/// Windows の見張り役 (`host-app`) は、窓もシグナルも使えないので、stdin を閉じて終了を頼む。
+/// 見張り役が付ける環境変数が無ければ、stdin は見ない。
+async fn stdin_closed() {
+    if std::env::var("KOTOYOSE_STOP_WITH_STDIN").as_deref() != Ok("1") {
+        return std::future::pending().await;
+    }
+    let (closed, wait) = tokio::sync::oneshot::channel::<()>();
+    // 読み取りは取り消せないので、runtime の終了を待たせない自前のスレッドで読む。
+    std::thread::spawn(move || {
+        let _ = std::io::copy(&mut std::io::stdin().lock(), &mut std::io::sink());
+        drop(closed);
+    });
+    let _ = wait.await;
 }
 
 fn validate_bind(host: &str, auth: &AdminAuthConfig) -> anyhow::Result<()> {
