@@ -8,7 +8,7 @@ import { confirmButton } from "../../components/confirm.js";
 import { field, formSection, textInput, validateName } from "../../components/form.js";
 import { listRow } from "../../components/list.js";
 import { errorLine, notice } from "../../components/states.js";
-import { inspectionChip, inspectionDetails } from "./inspection.js";
+import { inspectionChip, inspectionDetails, runCheck } from "./inspection.js";
 import { itemRoute, mcpServerSummary, sourceLabel, updateBadge } from "./model.js";
 
 const DRAFTS_DESC = "Added as drafts. Nothing runs until you enable one.";
@@ -42,11 +42,11 @@ function inspectionSection(source, { inspectionModel = null, onInspected }) {
     chip.replaceChildren(inspectionChip(source.inspection, options));
     details.replaceChildren(...inspectionDetails(source.inspection, options));
   };
-  async function run() {
+  async function run(step) {
     status.textContent = "";
-    show(true);
+    show(step ?? true);
     try {
-      const { inspection } = await api.inspectImportedSource(source.id);
+      const inspection = await runCheck((ask) => api.inspectImportedSource(source.id, ask), step);
       await onInspected?.(inspection);
     } catch (error) {
       status.textContent = error?.message || String(error);

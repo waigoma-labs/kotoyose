@@ -58,6 +58,31 @@ pub struct Inspection {
     /// モデルが全体を読めていない理由のコード。無いときだけ「問題なし」と言ってよい。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gap: Option<String>,
+    /// 途中まで読んだときの残り。全部読んだか、モデルが何も読んでいなければ無い。
+    /// 2.7.3 以前はこの項目を読み飛ばすので、読み残しは必ず `gap` にも残す。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub coverage: Option<Coverage>,
+}
+
+/// モデルがどこまで読んだか。
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Coverage {
+    /// 文字として読めるファイルの数。
+    pub files: usize,
+    /// 読んでいないファイル。途中まで読んだものも入る。読む順に並ぶ。
+    pub unread: Vec<Unread>,
+}
+
+/// 読み終えていないファイル 1 つ。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Unread {
+    /// `subjects` の中の位置。同じ `digest` なら同じファイルを指す (名前は重なることがある)。
+    pub index: usize,
+    pub path: String,
+    pub bytes: usize,
+    pub chars: usize,
+    /// まだ読んでいない範囲 (文字の位置)。
+    pub ranges: Vec<(usize, usize)>,
 }
 
 /// モデルを使っていないことを表す `gap`。
@@ -75,6 +100,7 @@ impl Inspection {
             findings: Vec::new(),
             model: None,
             gap: Some(GAP_NO_MODEL.into()),
+            coverage: None,
         };
         inspection.add(scan(bundle));
         inspection
@@ -434,6 +460,45 @@ mod tests {
             ]
         );
         assert_eq!(result.gap.as_deref(), Some(GAP_NO_MODEL));
+    }
+
+    /// 2.7.3 の型。戻したときに、新しい記録を読めて「全部は調べていない」と分かる必要がある。
+    #[derive(serde::Deserialize)]
+    struct Before {
+        risk: Risk,
+        findings: Vec<Finding>,
+        model: Option<String>,
+        gap: Option<String>,
+    }
+
+    #[test]
+    fn records_can_be_read_by_the_version_before_and_the_other_way_round() {
+        let mut result = Inspection::from_rules(&bundle(&[("SKILL.md", b"Hello")]));
+        let old = serde_json::to_value(&result).unwrap();
+        assert!(old.get("coverage").is_none());
+        assert_eq!(
+            serde_json::from_value::<Inspection>(old).unwrap().coverage,
+            None
+        );
+
+        result.model = Some("m".into());
+        result.gap = Some(GAP_TRUNCATED.into());
+        result.coverage = Some(Coverage {
+            files: 2,
+            unread: vec![Unread {
+                index: 1,
+                path: "notes.md".into(),
+                bytes: 30,
+                chars: 10,
+                ranges: vec![(4, 10)],
+            }],
+        });
+        let new = serde_json::to_value(&result).unwrap();
+        let before: Before = serde_json::from_value(new.clone()).unwrap();
+        assert_eq!(before.gap.as_deref(), Some(GAP_TRUNCATED));
+        assert_eq!(before.model.as_deref(), Some("m"));
+        assert_eq!((before.risk, before.findings.len()), (Risk::Low, 0));
+        assert_eq!(serde_json::from_value::<Inspection>(new).unwrap(), result);
     }
 
     #[test]

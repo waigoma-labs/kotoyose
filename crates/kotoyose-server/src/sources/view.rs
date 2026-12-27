@@ -16,7 +16,10 @@ use kotoyose_sources::{
 use serde::Serialize;
 use serde_json::Value;
 
-use super::{inspection::Offer, owner};
+use super::{
+    inspection::{InspectionView, Offer},
+    owner,
+};
 
 /// 更新確認の結果。`state` の値は `UpdateState` のタグと同じ。
 #[derive(Debug, Serialize, PartialEq)]
@@ -77,7 +80,7 @@ pub(crate) struct SourceView {
     items: Vec<ItemStatus>,
     drafts: Vec<DraftView>,
     check: Option<CheckView>,
-    inspection: Option<Inspection>,
+    inspection: Option<InspectionView>,
 }
 
 /// Skills / MCPs 一覧に出す、項目から見た取り込み元の要約。
@@ -187,7 +190,7 @@ pub(crate) fn source_view(
             .collect(),
         drafts: record.drafts.iter().map(draft_view).collect(),
         check: record.last_check.as_ref().map(CheckView::from),
-        inspection: record.inspection.clone(),
+        inspection: record.inspection.clone().map(InspectionView::from),
     }
 }
 
@@ -392,7 +395,7 @@ pub(crate) struct PreviewView {
     ignored: Vec<Note>,
     skipped: Vec<Note>,
     existing_source_id: Option<String>,
-    inspection: Inspection,
+    inspection: InspectionView,
     /// `POST /admin/sources/inspect` でモデルに読ませられるときの見込み。頼まれるまで呼ばない。
     inspection_offer: Option<Offer>,
 }
@@ -465,7 +468,7 @@ pub(crate) fn preview_view(
         ignored: bundle.ignored.iter().map(ignored_note).collect(),
         skipped: bundle.skipped.iter().map(skipped_note).collect(),
         existing_source_id,
-        inspection,
+        inspection: inspection.into(),
         inspection_offer,
     }
 }

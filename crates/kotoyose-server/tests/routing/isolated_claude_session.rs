@@ -294,8 +294,7 @@ async fn rewind_fork_copies_the_source_session_into_the_new_directory() {
     )
     .await;
     assert_eq!(status, StatusCode::OK);
-    let requests = fake.0.lock().unwrap();
-    let forked = requests.last().unwrap();
+    let forked = fake.0.lock().unwrap().last().unwrap().clone();
     assert_eq!(
         forked
             .fork_from
@@ -308,7 +307,6 @@ async fn rewind_fork_copies_the_source_session_into_the_new_directory() {
     assert!(dest.join("projects/p/sess-1.jsonl").is_file());
     // 分岐元の置き場そのものは新しい実行へ渡さない。
     assert!(!dest.starts_with(&source));
-    drop(requests);
     // 分岐した会話で effort を変えても、分岐した時点へ戻らずに続ける。
     choose(&app, "fork", json!({"effort": "high"})).await;
     let requests = fake.0.lock().unwrap();

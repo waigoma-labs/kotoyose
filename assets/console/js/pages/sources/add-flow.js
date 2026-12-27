@@ -13,6 +13,7 @@ import {
   renderCatalogPlugins,
   secretChoices,
 } from "./add-flow-fields.js";
+import { runCheck } from "./inspection.js";
 import { renderPreviewView } from "./preview-view.js";
 import {
   CATALOG_KINDS,
@@ -166,13 +167,14 @@ function renderFlow(initialState, { onSaved }) {
   };
 
   /** Only when the user asks: the model is paid for. Only the section of the check changes. */
-  const runInspection = async () => {
-    state = startInspection(state);
+  const runInspection = async (step) => {
+    state = startInspection(state, step);
     activePreviewSync?.(state);
     const { preview, previewToken: token } = state;
-    const done = await api.inspectSource(preview.origin, preview.resolved).catch(() => null);
+    const request = (ask) => api.inspectSource(preview.origin, preview.resolved, ask);
+    const inspection = await runCheck(request, step).catch(() => null);
     if (!mounted) return;
-    const next = applyInspection(state, done?.inspection ?? null, token);
+    const next = applyInspection(state, inspection, token);
     if (next === state) return;
     state = next;
     activePreviewSync?.(state);

@@ -434,8 +434,8 @@ export const api = {
   sourceCatalog: (location) => request("POST", "/admin/sources/catalog", { location }),
   previewSource: (origin, sourceId = null) =>
     request("POST", "/admin/sources/preview", sourceId ? { origin, source_id: sourceId } : { origin }),
-  inspectImportedSource: (id) => request("POST", `/admin/sources/${enc(id)}/inspect`),
-  inspectSource: (origin, resolved) => request("POST", "/admin/sources/inspect", { origin, resolved }),
+  inspectImportedSource: (id, ask) => request("POST", `/admin/sources/${enc(id)}/inspect`, ask),
+  inspectSource: (origin, resolved, ask) => request("POST", "/admin/sources/inspect", { origin, resolved, ...ask }),
   installSource: (body) => request("POST", "/admin/sources", body),
   updateSource: (id, body) => request("POST", `/admin/sources/${enc(id)}/update`, body),
   checkSource: (id) => request("POST", `/admin/sources/${enc(id)}/check`, {}),
