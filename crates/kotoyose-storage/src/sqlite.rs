@@ -96,9 +96,10 @@ fn private_file(path: &Path, options: &mut OpenOptions) -> Result<File> {
 pub(crate) fn lock(path: &Path) -> Result<File> {
     let mut name = path.as_os_str().to_owned();
     name.push(".lock");
+    // Windows は、追記専用で開いたファイルのロックを断る (Wine は断らない)。
     let file = private_file(
         Path::new(&name),
-        OpenOptions::new().append(true).create(true),
+        OpenOptions::new().read(true).write(true).create(true),
     )?;
     match file.try_lock() {
         Ok(()) => Ok(file),
