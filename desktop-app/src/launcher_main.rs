@@ -11,6 +11,7 @@ mod launch;
 
 #[cfg(windows)]
 #[path = "registry.rs"]
+#[allow(dead_code)]
 mod registry;
 
 #[cfg(windows)]
@@ -46,7 +47,7 @@ mod windows {
         let started = start();
         if let Err(reason) = &started {
             let text =
-                format!("Kotoyose could not start.\n\n{reason}\n\nRun Kotoyose Child Setup again.");
+                format!("Kotoyose could not start.\n\n{reason}\n\nRun Kotoyose Setup again.");
             unsafe {
                 MessageBoxW(
                     null_mut(),

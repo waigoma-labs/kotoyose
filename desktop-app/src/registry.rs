@@ -41,3 +41,13 @@ fn value(name: &str) -> Option<String> {
 pub fn installed_folder() -> Option<String> {
     value("InstalledBuildDirectory").or_else(|| value("DisplayVersion"))
 }
+
+/// この PC を Host として入れたか (`setup.nsi` が書く)。
+pub fn is_host() -> bool {
+    value("Role").is_some_and(|role| role == "host")
+}
+
+/// この PC の Host の URL (`host-app/src/registry.rs` が書く)。
+pub fn host_url() -> Option<String> {
+    value("HostUrl")
+}

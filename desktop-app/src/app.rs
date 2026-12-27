@@ -38,7 +38,7 @@ use crate::{
     foreground, inbox,
     instance::{self, Start},
     ipc::{self, Message, Mode},
-    launch, local_log, page,
+    launch, local_host, local_log, page,
     place::{self, Jobs, Outcome, Report},
     place_windows, policy, properties, registry, shell, taskbar,
     toast::{NoopNotifier, Notification, Notifier, ToastEvent},
@@ -65,6 +65,8 @@ enum UserEvent {
     Place(Report),
     /// 記録を読んだ結果 ([`update::newer`])。
     Recorded(Option<String>),
+    /// この PC の Host が接続を受けるようになった、または始まらなかった。
+    Host(Result<ConsoleUrl, String>),
 }
 
 pub fn run() -> ExitCode {
@@ -114,9 +116,27 @@ fn start(
 ) -> Result<std::convert::Infallible, Box<dyn std::error::Error>> {
     // 読めない (一時的なエラーなど) 間は保存しない。本物の設定を既定値で上書きしないため。
     let (mut config, persistence) = Config::load_or_recover(home);
+    if std::env::args_os().any(|arg| arg == local_host::FOLLOW)
+        && config.console_url.take().is_some()
+        && persistence == Persistence::Writable
+        && let Err(error) = config.save(home)
+    {
+        local_log::record(home, &format!("cannot save desktop.json: {error}"));
+    }
+    // URL を入れていない間は、この PC の Host を開く。
+    let mut waiting_host = false;
     let mode = match config.console() {
-        Some(Ok(console)) if !force_setup => Mode::Console(console),
-        _ => Mode::Setup,
+        _ if force_setup => Mode::Setup,
+        Some(Ok(console)) => Mode::Console(console),
+        Some(Err(_)) => Mode::Setup,
+        None if local_host::is_installed() => match local_host::ready() {
+            Some(console) => Mode::Console(console),
+            None => {
+                waiting_host = true;
+                Mode::Setup
+            }
+        },
+        None => Mode::Setup,
     };
     let event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
     let proxy = event_loop.create_proxy();
@@ -259,6 +279,10 @@ fn start(
             None => webview.load_url(&console.start_url())?,
         },
         Mode::Child { .. } => unreachable!("the window never starts on the Child"),
+        Mode::Setup if waiting_host => {
+            webview.load_html(page::STARTING_HTML)?;
+            wait_for_host(proxy.clone());
+        }
         Mode::Setup => webview.load_html(&page::setup_html(
             None,
             None,
@@ -284,6 +308,8 @@ fn start(
     let mut toast_broken = false;
     // Child への問い合わせの最中。返事の前にもう一度押されても、2 つ目は始めない。
     let mut asking_child = false;
+    // この PC の Host に接続できても読み込めないとき、待ち直しを繰り返さない。
+    let mut host_retried = false;
     let mut notice_id = 0u64;
     let mut memory = WindowMemory::new(saved);
     event_loop.run(move |event, _, control_flow| {
@@ -419,12 +445,39 @@ fn start(
                 };
                 if let Some(origin) = origin {
                     local_log::record(&home, &format!("load failed: {origin} status={status}"));
+                    let local = config.console_url.is_none()
+                        && local_host::is_installed()
+                        && local_host::url().is_some_and(|url| url.origin() == origin);
+                    if local && !std::mem::replace(&mut host_retried, true) {
+                        *mode.borrow_mut() = Mode::Setup;
+                        let _ = webview.load_html(page::STARTING_HTML);
+                        wait_for_host(proxy.clone());
+                        return;
+                    }
                     let message = page::load_failure_message(&origin, status);
                     let choice = sign_in_choice(launcher.as_deref());
                     show_setup(&mode, &webview, Some(&origin), Some(&message), choice);
                 }
             }
+            // 待つ間に URL を入れていたら、そちらを使う。
+            Event::UserEvent(UserEvent::Host(_)) if config.console_url.is_some() => {}
+            Event::UserEvent(UserEvent::Host(Ok(console))) => {
+                let target = restarted
+                    .page_on(&console)
+                    .map_or_else(|| console.start_url(), str::to_owned);
+                *mode.borrow_mut() = Mode::Console(console);
+                let _ = webview.load_url(&target);
+            }
+            Event::UserEvent(UserEvent::Host(Err(reason))) => {
+                local_log::record(&home, &reason);
+                let current = local_host::url().map(|url| url.origin());
+                let choice = sign_in_choice(launcher.as_deref());
+                show_setup(&mode, &webview, current.as_deref(), Some(&reason), choice);
+            }
             Event::UserEvent(UserEvent::Loaded) => {
+                if matches!(&*mode.borrow(), Mode::Console(_)) {
+                    host_retried = false;
+                }
                 if toast_broken {
                     let _ = webview.evaluate_script(&page::toast_off_script(None));
                 }
@@ -583,6 +636,12 @@ fn watch_updates(launcher: &Path, proxy: EventLoopProxy<UserEvent>) {
                 break;
             }
         }
+    });
+}
+
+fn wait_for_host(proxy: EventLoopProxy<UserEvent>) {
+    std::thread::spawn(move || {
+        let _ = proxy.send_event(UserEvent::Host(local_host::start_and_wait()));
     });
 }
 

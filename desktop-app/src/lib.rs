@@ -26,6 +26,8 @@ mod foreground;
 #[cfg(windows)]
 mod instance;
 #[cfg(windows)]
+mod local_host;
+#[cfg(windows)]
 mod place_windows;
 #[cfg(windows)]
 mod properties;
