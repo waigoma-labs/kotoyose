@@ -34,6 +34,8 @@ use crate::auth::AdminAuthConfig;
 /// `RwLock` は async ハンドラから待つため tokio のロックを使う。
 pub struct AppState {
     pub host_update: Arc<crate::host_update::HostUpdate>,
+    /// Get started から入れている CLI (メモリだけ)。
+    pub(crate) cli_installs: Arc<crate::cli_install::CliInstalls>,
     pub work: Arc<crate::work_gauge::WorkGauge>,
     pub(crate) login_sessions: crate::routes::admin_login::LoginSessions,
     pub(crate) mcp_status: RwLock<crate::routes::mcp_status::StatusCache>,
@@ -317,6 +319,7 @@ impl AppState {
         let files = Arc::new(crate::files::FileInbox::from_env());
         files.connect(child_hub.clone(), work.clone());
         Arc::new(Self {
+            cli_installs: Arc::default(),
             host_update: Arc::new(
                 crate::host_update::HostUpdate::new(
                     crate::host_update::executable(),

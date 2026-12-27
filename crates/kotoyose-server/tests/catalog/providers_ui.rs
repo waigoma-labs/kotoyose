@@ -353,6 +353,19 @@ async fn console_crud_settings_machine_and_tools_contracts() {
             "{provider}"
         );
     }
+    // 実際のインストールは始めない。知らないものと、CSRF の印が無い要求を断ることだけを見る。
+    for (path, csrf, expected) in [
+        (
+            "/admin/setup/openai_compat/install",
+            true,
+            StatusCode::NOT_FOUND,
+        ),
+        ("/admin/setup/claude/install", false, StatusCode::FORBIDDEN),
+    ] {
+        let (status, _) = request(&app, "POST", path, json!({}), csrf).await;
+        assert_eq!(status, expected, "{path}");
+    }
+    assert_eq!(setup["tools"]["claude"]["installing"], false);
     let root = tower::ServiceExt::oneshot(
         app.clone(),
         axum::http::Request::get("/")

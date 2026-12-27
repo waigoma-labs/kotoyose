@@ -1,20 +1,19 @@
 use super::{artifact_root, cli_binary, declarations, probe_env};
 use crate::state::{InstallSource, ProviderInstallConfig, Settings};
-use anyhow::{Context, Result, bail, ensure};
-use kotoyose_protocol::{InstallerShell, OfficialInstaller, ProviderDeclaration};
+use anyhow::{Context, Result, ensure};
+use kotoyose_protocol::{OfficialInstaller, ProviderDeclaration};
+use kotoyose_runtime::official_installer::{self, Capture, capture};
 use std::{
     collections::VecDeque,
     ffi::OsString,
     path::{Path, PathBuf},
-    process::Stdio,
     sync::Mutex,
     time::{Duration, SystemTime},
 };
-use tokio::{io::AsyncReadExt, process::Command, time::timeout};
+use tokio::process::Command;
 
 const PROCESS_TIMEOUT: Duration = Duration::from_secs(180);
 const VERSION_TIMEOUT: Duration = Duration::from_secs(5);
-const CAPTURE_LIMIT: usize = 64 * 1024;
 const OUTPUT_TAIL: usize = 8 * 1024;
 
 pub(crate) fn expand_declared_path(
@@ -318,154 +317,32 @@ fn probe_version(argv: &[String]) -> Option<String> {
     )
 }
 
-pub(super) fn validate_installer_url(url: &str) -> Result<()> {
-    ensure!(
-        url.strip_prefix("https://")
-            .is_some_and(|rest| !rest.is_empty())
-            && !url.contains(|ch: char| ch.is_whitespace() || ch.is_control())
-            && !url.contains([';', '|', '&', '$', '`', '<', '>', '\\', '\'', '"']),
-        "unsafe official installer URL"
-    );
-    Ok(())
-}
-
 pub(crate) struct InstallRunOutput {
     pub ok: bool,
     pub exit_code: Option<i32>,
     pub output: String,
 }
 
-fn installer_env() -> impl Iterator<Item = (OsString, OsString)> {
-    std::env::vars_os().filter(|(key, _)| installer_env_key_allowed(key))
-}
-
-pub(super) fn installer_env_key_allowed(key: &std::ffi::OsStr) -> bool {
-    let key = key.to_string_lossy().to_ascii_uppercase();
-    !["KOTOYOSE_", "HARNESS_", "POSTGRES_", "MEMORY_SERVICE_"]
-        .iter()
-        .any(|prefix| key.starts_with(prefix))
-        && !matches!(
-            key.as_str(),
-            "ANTHROPIC_API_KEY"
-                | "OPENAI_API_KEY"
-                | "CLAUDE_CODE_OAUTH_TOKEN"
-                | "XAI_API_KEY"
-                | "GEMINI_API_KEY"
-                | "GOOGLE_API_KEY"
-                | "AWS_SECRET_ACCESS_KEY"
-                | "AWS_SESSION_TOKEN"
-                | "GITHUB_TOKEN"
-                | "GH_TOKEN"
-        )
-}
-
 /// 承認済み宣言のインストーラーを Child のローカル操作から実行する。
 pub(crate) async fn run_official_installer(
     official: &OfficialInstaller,
 ) -> Result<InstallRunOutput> {
-    validate_installer_url(&official.url)?;
-    let mut command = match official.shell {
-        InstallerShell::Powershell if cfg!(windows) => {
-            let mut command = Command::new("powershell.exe");
-            command.args([
-                "-NoProfile",
-                "-NonInteractive",
-                "-ExecutionPolicy",
-                "ByPass",
-                "-Command",
-                &format!(
-                    "$ErrorActionPreference='Stop'; irm '{}' | iex",
-                    official.url
-                ),
-            ]);
-            command
-        }
-        InstallerShell::Bash if cfg!(unix) => {
-            let mut command = Command::new("bash");
-            command.args([
-                "-c",
-                "set -euo pipefail; curl -fsSL --proto =https --tlsv1.2 -- \"$1\" | bash",
-                "_",
-                &official.url,
-            ]);
-            command
-        }
-        _ => bail!("official installer shell is unsupported on this platform"),
-    };
-    command.env_clear().envs(installer_env());
-    run_install_process(command).await
+    let (status, output) = official_installer::run(official, PROCESS_TIMEOUT).await?;
+    Ok(install_output(status, &output))
 }
 
-async fn run_install_process(command: Command) -> Result<InstallRunOutput> {
-    let (status, output) = capture(command, PROCESS_TIMEOUT, Capture::Tail).await?;
+fn install_output(status: std::process::ExitStatus, output: &str) -> InstallRunOutput {
     let output = output
         .lines()
         .map(|line| crate::component_output::redact(line, None))
         .collect::<Vec<_>>()
         .join("\n");
     let start = output.ceil_char_boundary(output.len().saturating_sub(OUTPUT_TAIL));
-    Ok(InstallRunOutput {
+    InstallRunOutput {
         ok: status.success(),
         exit_code: status.code(),
         output: output[start..].to_owned(),
-    })
-}
-
-#[derive(Clone, Copy)]
-enum Capture {
-    Head,
-    Tail,
-}
-
-async fn capture(
-    mut command: Command,
-    deadline: Duration,
-    mode: Capture,
-) -> Result<(std::process::ExitStatus, String)> {
-    #[cfg(windows)]
-    command.creation_flags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW);
-    let mut child = command
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .kill_on_drop(true)
-        .spawn()
-        .context("could not start provider process")?;
-    let mut stdout = child.stdout.take().context("missing stdout pipe")?;
-    let mut stderr = child.stderr.take().context("missing stderr pipe")?;
-    timeout(deadline, async {
-        let mut output = VecDeque::new();
-        let (mut out, mut err) = ([0; 4096], [0; 4096]);
-        let (mut stdout_open, mut stderr_open) = (true, true);
-        while stdout_open || stderr_open {
-            let chunk = tokio::select! {
-                n = stdout.read(&mut out), if stdout_open => {
-                    let n = n?;
-                    stdout_open = n != 0;
-                    &out[..n]
-                }
-                n = stderr.read(&mut err), if stderr_open => {
-                    let n = n?;
-                    stderr_open = n != 0;
-                    &err[..n]
-                }
-            };
-            match mode {
-                Capture::Head => output.extend(chunk.iter().take(CAPTURE_LIMIT - output.len())),
-                Capture::Tail => {
-                    output.drain(..(output.len() + chunk.len()).saturating_sub(CAPTURE_LIMIT));
-                    output.extend(chunk);
-                }
-            }
-        }
-        let status = child.wait().await?;
-        Ok((
-            status,
-            String::from_utf8_lossy(output.make_contiguous()).into_owned(),
-        ))
-    })
-    .await
-    .context("provider process timed out")?
+    }
 }
 
 pub(crate) struct UpdateRunOutput {
@@ -534,8 +411,11 @@ pub(crate) async fn run_local_update(
                 .args(prefix)
                 .args(args)
                 .env_clear()
-                .envs(installer_env());
-            run_install_process(command).await
+                .envs(official_installer::env());
+            capture(command, PROCESS_TIMEOUT, Capture::Tail)
+                .await
+                .map(|(status, output)| install_output(status, &output))
+                .map_err(Into::into)
         } else {
             run_official_installer(official).await
         };

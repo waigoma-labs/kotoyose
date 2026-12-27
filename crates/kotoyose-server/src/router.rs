@@ -109,6 +109,10 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         )
         .route("/admin/machine", get(admin_api::machine))
         .route("/admin/setup", get(admin_setup::show))
+        .route(
+            "/admin/setup/{provider}/install",
+            post(admin_setup::install),
+        )
         .route("/admin/push/key", get(admin_push::public_key))
         .route(
             "/admin/push/subscriptions",

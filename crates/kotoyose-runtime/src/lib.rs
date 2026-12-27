@@ -14,6 +14,7 @@ pub mod isolation;
 pub mod login;
 pub mod marked;
 pub mod mcp_bridge;
+pub mod official_installer;
 pub mod paths;
 pub mod powershell;
 pub mod quota;

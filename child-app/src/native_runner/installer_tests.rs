@@ -246,26 +246,6 @@ async fn set_source_upgrades_existing_settings_and_preserves_other_values() {
     );
 }
 
-#[test]
-fn installer_url_requires_https_and_refuses_shell_syntax() {
-    assert!(official::validate_installer_url("https://cursor.com/install?win32=true").is_ok());
-    for url in [
-        "http://example.com/install",
-        "https://",
-        " HTTPS://example.com",
-        "https://example.com/日本 語",
-    ] {
-        assert!(official::validate_installer_url(url).is_err(), "{url:?}");
-    }
-    for ch in [
-        ';', '|', '&', '$', '`', '<', '>', '\n', '\r', '\t', '\0', '\\', '\'', '"',
-    ] {
-        assert!(
-            official::validate_installer_url(&format!("https://example.com/{ch}install")).is_err()
-        );
-    }
-}
-
 #[cfg(unix)]
 #[tokio::test]
 async fn approved_update_executes_custom_command_and_reports_versions() {
@@ -408,60 +388,6 @@ fn declaration_check_reprobes_only_the_requested_id() {
     let refreshed = declarations::check(home.path(), "claude-cli").unwrap();
     assert_eq!(refreshed["offers"][0]["detected_version"], "v2");
     assert_eq!(refreshed["offers"][1]["detected_version"], "v1");
-}
-
-#[test]
-fn installer_environment_strips_secrets_and_preserves_os_and_proxy_settings() {
-    use std::ffi::OsStr;
-
-    for secret in [
-        "KOTOYOSE_SECRET",
-        "harness_token",
-        "POSTGRES_PASSWORD",
-        "MEMORY_SERVICE_TOKEN",
-        "Anthropic_Api_Key",
-        "OPENAI_API_KEY",
-        "CLAUDE_CODE_OAUTH_TOKEN",
-        "XAI_API_KEY",
-        "GEMINI_API_KEY",
-        "GOOGLE_API_KEY",
-        "AWS_SECRET_ACCESS_KEY",
-        "AWS_SESSION_TOKEN",
-        "GITHUB_TOKEN",
-        "GH_TOKEN",
-    ] {
-        assert!(
-            !official::installer_env_key_allowed(OsStr::new(secret)),
-            "{secret}"
-        );
-    }
-    for setting in [
-        "HTTPS_PROXY",
-        "http_proxy",
-        "NO_PROXY",
-        "SSL_CERT_FILE",
-        "SSL_CERT_DIR",
-        "PROCESSOR_ARCHITECTURE",
-        "ProgramFiles",
-        "ProgramFiles(x86)",
-        "PSModulePath",
-        "ALLUSERSPROFILE",
-        "USERPROFILE",
-        "LOCALAPPDATA",
-        "APPDATA",
-        "SystemRoot",
-        "ComSpec",
-        "TEMP",
-        "TMP",
-        "PATH",
-        "HOME",
-        "XDG_CONFIG_HOME",
-    ] {
-        assert!(
-            official::installer_env_key_allowed(OsStr::new(setting)),
-            "{setting}"
-        );
-    }
 }
 
 #[test]
