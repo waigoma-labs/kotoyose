@@ -1686,6 +1686,20 @@ details.chat-tool-row > .chat-tool-summary:hover {
   .chat-sidebar { max-height: 240px; }
   .chat-stage { min-height: 68vh; }
 }
+/* A phone, or a tablet held upright: the page is exactly as tall as what is on show and only the messages scroll, so the
+   header and the composer stay put. A phone held sideways has no room for that (the list sits on top): its page scrolls. */
+@media (max-width: 640px), (max-width: 900px) and (min-height: 900px) {
+  .shell:has(> .main--chat) { grid-template-rows: auto minmax(0, 1fr); height: 100dvh; min-height: 0; }
+  .main--chat { min-height: 0; }
+  .chat-layout,
+  .chat-layout[data-side-open] { grid-template-rows: auto minmax(0, 1fr) auto; }
+  .chat-stage { min-height: 0; }
+}
+/* The list is a drawer here, so the chat is the only row. */
+@media (max-width: 640px) {
+  .chat-layout,
+  .chat-layout[data-side-open] { grid-template-rows: minmax(0, 1fr); }
+}
 
 .chat-header-menu,
 .chat-filter-menu { position: relative; }

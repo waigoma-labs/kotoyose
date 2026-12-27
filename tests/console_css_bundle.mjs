@@ -227,3 +227,16 @@ test("a sidebar row's mark sits in the indent, out of the flow, so titles line u
   assert.doesNotMatch(focus, /\.chat-session-head > \.dot/);
   assert.doesNotMatch(chat + focus, /chat-session-status|chat-session-agents/);
 });
+
+test("on a phone only the messages scroll, so the chat's header and composer stay on the screen", () => {
+  const chat = readFileSync(new URL("../assets/console/css/pages/chat.css", import.meta.url), "utf8");
+  const focus = readFileSync(new URL("../assets/console/css/pages/chat-focus.css", import.meta.url), "utf8");
+  const start = chat.indexOf("@media (max-width: 640px), (max-width: 900px) and (min-height: 900px) {");
+  assert.ok(start > chat.indexOf(".chat-stage { min-height: 68vh; }"), "it comes after the rule that lets the page grow");
+  const phone = chat.slice(start, chat.indexOf("\n}\n", start));
+  const shell = rule(phone, ".shell:has(> .main--chat)");
+  assert.match(shell, /height: 100dvh;/);
+  assert.match(shell, /min-height: 0;/, "the 100vh of base.css is taller than the screen while the address bar shows");
+  assert.match(rule(phone, ".chat-stage"), /min-height: 0;/);
+  assert.match(rule(focus, "[data-chat-focus] .shell"), /min-height: 100dvh;/);
+});
