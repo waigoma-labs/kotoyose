@@ -46,7 +46,9 @@ https://github.com/user-attachments/assets/b4ac6b46-d748-4781-8412-662f4cb34210
 
 ## Quickstart
 
-You need a Linux x64 machine with at least one AI CLI (Claude Code, Codex, …) installed. Windows PCs can join later as a Child.
+You need a Linux x64 or Windows 11 x64 machine with at least one AI CLI (Claude Code, Codex, …) installed. Other PCs can join later as a Child.
+
+**Linux**
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/waigoma-labs/kotoyose/main/scripts/get.sh | bash
@@ -54,7 +56,13 @@ curl -fsSL https://raw.githubusercontent.com/waigoma-labs/kotoyose/main/scripts/
 
 It ends by printing the address of the Console, a user name and a password. Open it, and the first-run guide takes you through the CLI login, a folder and notifications to your first chat. There is no config file to write.
 
-It does not use `sudo` and installs under your home folder only. Conversations are kept in an SQLite file; you can switch to PostgreSQL later in Settings.
+It does not use `sudo` and installs under your home folder only.
+
+**Windows**
+
+Download `Kotoyose-Setup-<version>.exe` from the [latest release](https://github.com/waigoma-labs/kotoyose/releases/latest), open it and choose `Run Kotoyose on this PC (Host)`. It needs no administrator rights. It ends by opening the same first-run guide. By default only this PC can open it.
+
+Conversations are kept in an SQLite file; you can switch to PostgreSQL later in Settings.
 
 In the [usage guide](docs/usage-guide.md) (Japanese): add a Child, install the Windows desktop app, install by hand, build from source.
 

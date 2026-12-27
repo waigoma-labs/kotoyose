@@ -4,7 +4,15 @@
 
 ### 追加
 
-- Host が Windows でも動くようにしました (インストーラーはまだありません)。データは `%LOCALAPPDATA%\kotoyose` に置きます。Windows には sandbox が無いので、`isolated` は選べません。
+- Windows の PC だけで Kotoyose を使えるようにしました。インストーラーで `Run Kotoyose on this PC (Host)` を選ぶと、サインインで自動起動し、タスクバーの右端に常駐します。管理者権限は要りません。最初に開けるのは、その PC からだけです。
+- Windows の Host も、Settings › Updates から更新と再起動ができます。
+- デスクトップアプリは、Host を入れた PC では URL を聞かずに開きます。止まっていれば Host を起動します。
+
+Windows には sandbox が無いので、`isolated` は選べません。詳しくは[利用ガイド](docs/usage-guide.md#windows-に入れる-v28)にあります。
+
+### 変更
+
+- Windows のインストーラーを Host と Child で 1 つにまとめ、名前を `KotoyoseChild-Setup-<版>.exe` から `Kotoyose-Setup-<版>.exe` に変えました。入っている Child は、これまでどおり更新できます。画面なし (`/S`) で新しく入れると、指定が無ければ Child になります。
 
 ### 修正
 

@@ -160,8 +160,10 @@
   - 決定 (2026-12-27 オーナー): インストーラーは 1 つにし、setup の中で Host として使うか Child として使うかを選ぶ。Host はサインインで自動起動し、タスクバーに常駐する。管理者権限は使わず、最初の公開範囲は `127.0.0.1` だけにする。
   - [x] 段階 1: Host の本体を Windows で動かす。`USERPROFILE` と `%LOCALAPPDATA%`、裏のコマンド (PowerShell と Job Object)、CLI の検出とログイン (ConPTY)。sandbox が無いので、上限が `Full` 未満の裏のコマンドは毎回承認し、`isolated` は選べない。`scripts/test-host-wine.sh` で確認 (偽の CLI)。
     - 未確認: Windows の実機、本物の Claude・Codex の CLI、ログイン。
-  - [ ] 段階 2: インストーラー、常駐と自動起動、`Get started`。今の Child の更新が使う `KotoyoseChild-Setup-<版>.exe` という名前を壊さない。
-  - [ ] 段階 3: Settings › Updates からの更新と再起動。
+  - [x] 段階 2: インストーラー、常駐と自動起動、`Get started`。1 台の PC の役割は Host か Child のどちらか 1 つ。Host は見張り役の `kotoyose-host.exe` (`host-app`) が `kotoyose-server.exe` を動かし続け、設定は `%LOCALAPPDATA%\kotoyose\host.env` に置く。配布名は `Kotoyose-Setup-<版>.exe` に変えた (Host は自分と同じ版だけを取り込むので、前の版の更新は壊れない)。
+  - [x] 段階 3: Settings › Updates からの更新と再起動。Host がインストーラーを `/S /UPDATE` で動かし、見張り役が新しい版へ代わる。`scripts/test-host-installer-wine.sh` で確認。
+    - 未確認: Windows の実機 (インストーラーの画面、タスクバーのアイコン、デスクトップアプリとの連携、サインインでの起動)。
+    - 決めること: 最初はパスワードが無いので、Secrets (API キーの保存) は `host.env` に `KOTOYOSE_TOKEN` を書くまで使えない。画面から設定できるようにするか。
 - [x] 利用ガイドの入り口を、初めての人が順に進める形に書き直す (README は v2.7.0 で書き直した)。
 
 公表は v2.7.0 で行う (2026-12-25 オーナー決定)。初めての人が SQLite やインストーラーの前に触ることになるので、README のクイックスタートに、試すための構成であることと PostgreSQL が要ることを書いてある。
