@@ -66,13 +66,13 @@ python3 child-app/installer/rust_licenses.py "$stage" kotoyose-child-app kotoyos
 
 : > "$stage/provider-repairs.nsh"
 
-cp child-app/installer/setup.nsi "$stage/setup.nsi"
+cp child-app/installer/{setup,strings}.ns[ih] "$stage/"
 cp child-app/installer/kotoyose.ico "$stage/kotoyose.ico"
 python3 child-app/installer/build_payload.py "$stage"
 
 if [[ -n "$dirty" ]]; then
     build_id=$(python3 child-app/installer/payload_fingerprint.py "$stage" "$build_id" \
-        bin licenses stop-child.exe provider-repairs.nsh setup.nsi kotoyose.ico)
+        bin licenses stop-child.exe provider-repairs.nsh setup.nsi strings.nsh kotoyose.ico)
 fi
 if $stage_only; then
     keep_stage=true
@@ -86,7 +86,8 @@ if ! command -v makensis >/dev/null; then
 fi
 
 name=Kotoyose-Setup-$version.exe
-makensis -V2 -INPUTCHARSET UTF8 "-DPAYLOAD=$stage" "-DOUTPUT=$stage/$name" \
+# -WX: a text that is missing in one language is only a warning otherwise.
+makensis -V2 -WX -INPUTCHARSET UTF8 "-DPAYLOAD=$stage" "-DOUTPUT=$stage/$name" \
     "-DPRODUCT_VERSION=$version" "-DFILE_VERSION=$file_version" "-DBUILD_ID=$build_id" "$stage/setup.nsi"
 (cd "$stage" && sha256sum "$name" > "$name.sha256")
 python3 child-app/installer/package_metadata.py "$stage" "$name" "$version" "$build_id"

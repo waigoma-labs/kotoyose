@@ -98,39 +98,56 @@ Var DesktopArguments
 !define MUI_ICON "${PAYLOAD}/kotoyose.ico"
 !define MUI_UNICON "${PAYLOAD}/kotoyose.ico"
 !define MUI_ABORTWARNING
+!define MUI_WELCOMEPAGE_TEXT "$(WELCOME_TEXT)"
 !insertmacro MUI_PAGE_WELCOME
 Page custom RolePage RolePageLeave
 !define MUI_COMPONENTSPAGE_SMALLDESC
+!define MUI_PAGE_HEADER_TEXT "$(PARTS_TITLE)"
+!define MUI_PAGE_HEADER_SUBTEXT "$(PARTS_SUBTITLE)"
+!define MUI_COMPONENTSPAGE_TEXT_TOP "$(PARTS_TEXT)"
+!define MUI_COMPONENTSPAGE_TEXT_COMPLIST "$(PARTS_LIST)"
 !insertmacro MUI_PAGE_COMPONENTS
 !define MUI_PAGE_CUSTOMFUNCTION_LEAVE CheckDirectory
+!define MUI_DIRECTORYPAGE_TEXT_TOP "$(DIR_TEXT)"
 !insertmacro MUI_PAGE_DIRECTORY
 !insertmacro MUI_PAGE_INSTFILES
 !define MUI_FINISHPAGE_RUN
-!define MUI_FINISHPAGE_RUN_TEXT "Launch now"
-!define MUI_FINISHPAGE_TEXT "Setup has installed Kotoyose Child. Launch now opens Settings, where you can add providers."
+!define MUI_FINISHPAGE_RUN_TEXT "$(FINISH_LAUNCH)"
+!define MUI_FINISHPAGE_TEXT "$(FINISH_CHILD)"
 !define MUI_FINISHPAGE_RUN_FUNCTION LaunchApp
 !define MUI_PAGE_CUSTOMFUNCTION_SHOW ShowFinish
 !insertmacro MUI_PAGE_FINISH
+!define MUI_UNCONFIRMPAGE_TEXT_TOP "$(UN_CONFIRM_TEXT)"
 !insertmacro MUI_UNPAGE_CONFIRM
+!define MUI_PAGE_HEADER_TEXT "$(UN_PARTS_TITLE)"
+!define MUI_PAGE_HEADER_SUBTEXT "$(UN_PARTS_SUBTITLE)"
+!define MUI_COMPONENTSPAGE_TEXT_TOP "$(UN_PARTS_TEXT)"
+!define MUI_COMPONENTSPAGE_TEXT_COMPLIST "$(UN_PARTS_LIST)"
 !insertmacro MUI_UNPAGE_COMPONENTS
 !insertmacro MUI_UNPAGE_INSTFILES
+; Setup and the uninstaller follow the display language of Windows, and use the first one here for any other language.
 !insertmacro MUI_LANGUAGE "English"
+!insertmacro MUI_LANGUAGE "Japanese"
+SetFont /LANG=${LANG_JAPANESE} "Yu Gothic UI" 9
+; The Japanese default is in half-width kana.
+UninstallButtonText "$(UN_BUTTON)"
+!include "${PAYLOAD}/strings.nsh"
 
 Section "Kotoyose" SEC_BASE
     SectionIn RO
 SectionEnd
 
-Section "Start at sign-in" SEC_AUTOSTART
+Section "$(SEC_AUTOSTART_NAME)" SEC_AUTOSTART
 SectionEnd
 
 ; Empty on purpose, like SEC_AUTOSTART: Section -Install reads the choice, because /UPDATE has no components page.
-Section "Desktop app" SEC_DESKTOP
+Section "$(SEC_DESKTOP_NAME)" SEC_DESKTOP
 SectionEnd
 
 !insertmacro MUI_FUNCTION_DESCRIPTION_BEGIN
-    !insertmacro MUI_DESCRIPTION_TEXT ${SEC_BASE} "The programs that Kotoyose needs."
-    !insertmacro MUI_DESCRIPTION_TEXT ${SEC_AUTOSTART} "Starts Kotoyose in the taskbar corner when you sign in to Windows."
-    !insertmacro MUI_DESCRIPTION_TEXT ${SEC_DESKTOP} "Opens Kotoyose in its own window instead of the browser. Needs the Microsoft Edge WebView2 Runtime."
+    !insertmacro MUI_DESCRIPTION_TEXT ${SEC_BASE} "$(SEC_BASE_INFO)"
+    !insertmacro MUI_DESCRIPTION_TEXT ${SEC_AUTOSTART} "$(SEC_AUTOSTART_INFO)"
+    !insertmacro MUI_DESCRIPTION_TEXT ${SEC_DESKTOP} "$(SEC_DESKTOP_INFO)"
 !insertmacro MUI_FUNCTION_DESCRIPTION_END
 
 !macro AcquireSetupMutex
@@ -143,7 +160,7 @@ SectionEnd
         ${If} $0 != 0
             System::Call 'kernel32::CloseHandle(p r0)'
         ${EndIf}
-        MessageBox MB_ICONEXCLAMATION|MB_OK "Another setup or uninstall is already running." /SD IDOK
+        MessageBox MB_ICONEXCLAMATION|MB_OK "$(SETUP_RUNNING)" /SD IDOK
         SetErrorLevel 1
         Abort
     ${EndIf}
@@ -194,11 +211,11 @@ Function ${PREFIX}StopChild
         Return
     ${EndIf}
     ${If} $0 == "unknown"
-        MessageBox MB_ICONSTOP|MB_OK "Setup could not check whether Kotoyose Child is running (Win32 error $1). Check access to the child state folder, then try again." /SD IDOK
+        MessageBox MB_ICONSTOP|MB_OK "$(CHILD_UNKNOWN)" /SD IDOK
         SetErrorLevel 1
         Quit
     ${EndIf}
-    MessageBox MB_ICONQUESTION|MB_YESNO|MB_DEFBUTTON2 "Kotoyose Child is running. Close it and continue?" /SD IDYES IDYES close_child
+    MessageBox MB_ICONQUESTION|MB_YESNO|MB_DEFBUTTON2 "$(CHILD_CLOSE)" /SD IDYES IDYES close_child
     SetErrorLevel 1
     Quit
 
@@ -209,11 +226,11 @@ close_child:
     ${If} $0 == 0
         Return
     ${ElseIf} $0 == "error"
-        MessageBox MB_ICONSTOP|MB_OK "Setup could not start the close helper (nsExec $0). Exit Kotoyose Child from the system tray or allow stop-child.exe, then try again." /SD IDOK
+        MessageBox MB_ICONSTOP|MB_OK "$(CHILD_HELPER_FAILED)" /SD IDOK
     ${ElseIf} $0 == "timeout"
-        MessageBox MB_ICONSTOP|MB_OK "The close helper timed out (nsExec $0). Exit Kotoyose Child from the system tray, then try again." /SD IDOK
+        MessageBox MB_ICONSTOP|MB_OK "$(CHILD_HELPER_TIMEOUT)" /SD IDOK
     ${Else}
-        MessageBox MB_ICONSTOP|MB_OK "Setup could not close Kotoyose Child (helper exit code $0). Exit it from the system tray, then try again." /SD IDOK
+        MessageBox MB_ICONSTOP|MB_OK "$(CHILD_CLOSE_FAILED)" /SD IDOK
     ${EndIf}
     SetErrorLevel 1
     Quit
@@ -277,10 +294,10 @@ Function ${PREFIX}StopDesktop
     ${ElseIf} $0 != 1
         ; "error", "timeout", or the helper could not look (2).
         !insertmacro SetupLog "desktop_stop: check failed ($0), continuing"
-        DetailPrint "Could not check whether the Kotoyose desktop window is open ($0). Continuing."
+        DetailPrint "$(DESKTOP_UNKNOWN)"
         Return
     ${EndIf}
-    MessageBox MB_ICONQUESTION|MB_YESNO|MB_DEFBUTTON2 "The Kotoyose desktop window is open. Close it and continue?" /SD IDYES IDYES close_desktop
+    MessageBox MB_ICONQUESTION|MB_YESNO|MB_DEFBUTTON2 "$(DESKTOP_CLOSE)" /SD IDYES IDYES close_desktop
     SetErrorLevel 1
     Quit
 
@@ -291,12 +308,12 @@ close_desktop:
         !insertmacro SetupLog "desktop_stop: closed"
         Return
     ${ElseIf} $0 == 1
-        MessageBox MB_ICONSTOP|MB_OK "Setup could not close the Kotoyose desktop window. Close it, then try again." /SD IDOK
+        MessageBox MB_ICONSTOP|MB_OK "$(DESKTOP_CLOSE_FAILED)" /SD IDOK
         SetErrorLevel 1
         Quit
     ${EndIf}
     !insertmacro SetupLog "desktop_stop: close failed ($0), continuing"
-    DetailPrint "Could not close the Kotoyose desktop window ($0). Continuing."
+    DetailPrint "$(DESKTOP_CLOSE_SKIPPED)"
 FunctionEnd
 !macroend
 
@@ -314,12 +331,12 @@ Function ${PREFIX}StopHost
     ${If} $0 == 0
         Return
     ${ElseIf} $0 == 1
-        MessageBox MB_ICONQUESTION|MB_YESNO|MB_DEFBUTTON2 "Kotoyose is running. Close it and continue? Running chats and commands stop." /SD IDYES IDYES close_host
+        MessageBox MB_ICONQUESTION|MB_YESNO|MB_DEFBUTTON2 "$(HOST_CLOSE)" /SD IDYES IDYES close_host
         SetErrorLevel 1
         Quit
     ${EndIf}
     !insertmacro SetupLog "host_stop: check failed ($0)"
-    MessageBox MB_ICONSTOP|MB_OK "Setup could not check whether Kotoyose is running ($0). Exit it from its icon in the taskbar corner, then try again." /SD IDOK
+    MessageBox MB_ICONSTOP|MB_OK "$(HOST_UNKNOWN)" /SD IDOK
     SetErrorLevel 1
     Quit
 
@@ -328,7 +345,7 @@ close_host:
     Pop $0
     !insertmacro SetupLog "host_stop: $0"
     ${If} $0 != 0
-        MessageBox MB_ICONSTOP|MB_OK "Setup could not close Kotoyose ($0). Exit it from its icon in the taskbar corner, then try again." /SD IDOK
+        MessageBox MB_ICONSTOP|MB_OK "$(HOST_CLOSE_FAILED)" /SD IDOK
         SetErrorLevel 1
         Quit
     ${EndIf}
@@ -384,7 +401,7 @@ Function SelectRoleDefault
     ${IfNot} ${Errors}
         ${If} $1 != "host"
         ${AndIf} $1 != "child"
-            MessageBox MB_ICONSTOP|MB_OK "/ROLE must be host or child." /SD IDOK
+            MessageBox MB_ICONSTOP|MB_OK "$(ROLE_INVALID)" /SD IDOK
             SetErrorLevel 1
             Abort
         ${EndIf}
@@ -415,19 +432,19 @@ Function SelectRoleFolder
 FunctionEnd
 
 Function RolePage
-    !insertmacro MUI_HEADER_TEXT "How will you use this PC?" "One machine runs Kotoyose. Others can connect to it."
+    !insertmacro MUI_HEADER_TEXT "$(ROLE_TITLE)" "$(ROLE_SUBTITLE)"
     nsDialogs::Create 1018
     Pop $0
     ${If} $0 == error
         Abort
     ${EndIf}
-    ${NSD_CreateRadioButton} 0 10u 100% 12u "&Run Kotoyose on this PC (Host)"
+    ${NSD_CreateRadioButton} 0 10u 100% 12u "$(ROLE_HOST)"
     Pop $RoleHostRadio
-    ${NSD_CreateLabel} 12u 24u -12u 20u "Choose this for your first PC, or your only one."
+    ${NSD_CreateLabel} 12u 24u -12u 20u "$(ROLE_HOST_INFO)"
     Pop $0
-    ${NSD_CreateRadioButton} 0 54u 100% 12u "&Connect this PC to another machine that runs Kotoyose (Child)"
+    ${NSD_CreateRadioButton} 0 54u 100% 12u "$(ROLE_CHILD)"
     Pop $RoleChildRadio
-    ${NSD_CreateLabel} 12u 68u -12u 20u "The other machine can then work on this PC. You need an enrollment code from it."
+    ${NSD_CreateLabel} 12u 68u -12u 20u "$(ROLE_CHILD_INFO)"
     Pop $0
     ${If} $Role == "host"
         ${NSD_Check} $RoleHostRadio
@@ -448,9 +465,9 @@ Function RolePageLeave
     ${If} $PreviousRole != ""
     ${AndIf} $PreviousRole != $1
         ${If} $1 == "host"
-            StrCpy $2 "This PC is set up as a Child now. Setup replaces it with the Host. The Child's settings are kept."
+            StrCpy $2 "$(ROLE_TO_HOST)"
         ${Else}
-            StrCpy $2 "This PC is set up as the Host now. Setup replaces it with a Child. Your chats and settings are kept, but you cannot open them until you install the Host again."
+            StrCpy $2 "$(ROLE_TO_CHILD)"
         ${EndIf}
         MessageBox MB_ICONEXCLAMATION|MB_OKCANCEL "$2" IDOK +2
         Abort
@@ -512,7 +529,7 @@ FunctionEnd
 Function .onInit
     SetShellVarContext current
     ${IfNot} ${RunningX64}
-        MessageBox MB_ICONSTOP|MB_OK "Kotoyose requires Windows 11 x64." /SD IDOK
+        MessageBox MB_ICONSTOP|MB_OK "$(NEEDS_X64)" /SD IDOK
         SetErrorLevel 1
         Abort
     ${EndIf}
@@ -671,7 +688,7 @@ Function RunChildApp
     ${OrIf} $0 == $R0
     ${OrIf} $0 < 0
         !insertmacro SetupLog "run_child_app: nsexec=$0 fallback=ExecWait"
-        DetailPrint "nsExec could not start the command ($0); falling back to ExecWait."
+        DetailPrint "$(EXEC_FALLBACK)"
         ClearErrors
         ExecWait '$R0' $0
         ${If} ${Errors}
@@ -739,10 +756,10 @@ Function InstallLauncher
     ${Else}
         StrCpy $DesktopTarget "${DESKTOP_EXE}"
         !insertmacro SetupLog "desktop_launcher: missing, the shortcut points at the version folder"
-        DetailPrint "Could not install the Desktop app launcher. The Start menu opens this version directly."
+        DetailPrint "$(LAUNCHER_MISSING)"
         ; Not during an update: nothing may wait for an answer there.
         ${If} $AppUpdate != "1"
-            MessageBox MB_ICONEXCLAMATION|MB_OK "Could not install the Desktop app launcher, so the Start menu opens this version directly. A taskbar pin would stop working after an update. Run Setup again to repair it." /SD IDOK
+            MessageBox MB_ICONEXCLAMATION|MB_OK "$(LAUNCHER_MISSING_BOX)" /SD IDOK
         ${EndIf}
     ${EndIf}
     ClearErrors
@@ -839,7 +856,7 @@ directory_start:
     ${If} $0 == ""
     ${OrIf} $INSTDIR == "$0"
     ${OrIf} $INSTDIR == "$0\"
-        MessageBox MB_ICONSTOP|MB_OK "Choose a folder inside the drive. Setup cannot install in the drive root." /SD IDOK
+        MessageBox MB_ICONSTOP|MB_OK "$(DIR_ROOT)" /SD IDOK
         SetErrorLevel 1
         Abort
     ${EndIf}
@@ -860,7 +877,7 @@ directory_start:
             ${OrIf} ${FileExists} "$1\$PreviousVersion\bin\kotoyose-child-app.exe"
             ${OrIf} ${FileExists} "$1\$PreviousVersion\bin\kotoyose-host.exe"
                 StrCpy $OtherRoot $1
-                MessageBox MB_ICONQUESTION|MB_YESNOCANCEL "Kotoyose is already installed in $OtherRoot.$\r$\n$\r$\nYes uses that folder.$\r$\nNo uninstalls it, then installs in the folder you chose.$\r$\nCancel closes Setup." /SD IDCANCEL IDYES reuse IDNO remove_other
+                MessageBox MB_ICONQUESTION|MB_YESNOCANCEL "$(DIR_OTHER)" /SD IDCANCEL IDYES reuse IDNO remove_other
                 SetErrorLevel 1
                 Abort
             ${EndIf}
@@ -871,7 +888,7 @@ directory_start:
 
 remove_other:
     ${IfNot} ${FileExists} "$OtherRoot\Uninstall.exe"
-        MessageBox MB_ICONSTOP|MB_OK "The existing installation has no uninstaller. Remove it from $OtherRoot, then run Setup again." /SD IDOK
+        MessageBox MB_ICONSTOP|MB_OK "$(DIR_NO_UNINSTALLER)" /SD IDOK
         SetErrorLevel 1
         Abort
     ${EndIf}
@@ -882,12 +899,12 @@ remove_other:
     ExecWait '"$OtherRoot\Uninstall.exe" /S _?=$OtherRoot' $2
     Call AcquireInstallerMutex
     ${If} $InstallerMutex == 0
-        MessageBox MB_ICONSTOP|MB_OK "Another setup started while the existing installation was being removed." /SD IDOK
+        MessageBox MB_ICONSTOP|MB_OK "$(DIR_RACE)" /SD IDOK
         SetErrorLevel 1
         Abort
     ${EndIf}
     ${If} $2 != 0
-        MessageBox MB_ICONSTOP|MB_OK "Could not uninstall the existing installation. Remove it from Windows Settings, then run Setup again." /SD IDOK
+        MessageBox MB_ICONSTOP|MB_OK "$(DIR_UNINSTALL_FAILED)" /SD IDOK
         SetErrorLevel 1
         Abort
     ${EndIf}
@@ -897,8 +914,8 @@ path_length:
     ${If} $CheckedDirectory != $INSTDIR
         StrLen $0 "$INSTDIR\$VersionDir"
         ${If} $0 >= 120
-            DetailPrint "The installation path may exceed Windows path limits for application files."
-            MessageBox MB_ICONEXCLAMATION|MB_YESNO "Program files may exceed Windows path limits in this folder. Long paths stay under Windows' own setting. Choose No to pick a shorter path, or Yes to continue." /SD IDYES IDYES checked
+            DetailPrint "$(DIR_LONG)"
+            MessageBox MB_ICONEXCLAMATION|MB_YESNO "$(DIR_LONG_ASK)" /SD IDYES IDYES checked
             SetErrorLevel 1
             Abort
         ${EndIf}
@@ -914,21 +931,21 @@ FunctionEnd
 
 Function ShowFinish
     ${If} $Role == "host"
-        ${NSD_SetText} $mui.FinishPage.Text "Kotoyose is installed. Launch now opens it. Later, open it from the Start menu, or from its icon in the taskbar corner."
+        ${NSD_SetText} $mui.FinishPage.Text "$(FINISH_HOST)"
         Return
     ${EndIf}
     Call ProviderRepairPending
     ${If} $0 == 1
         ${If} $RuntimeFailed == "1"
-            ${NSD_SetText} $mui.FinishPage.Text "The runtime check failed. Run Setup again. Providers marked Needs reinstall can also be repaired in Providers once the runtime is ready."
+            ${NSD_SetText} $mui.FinishPage.Text "$(FINISH_RUNTIME_FAILED)"
         ${Else}
-            ${NSD_SetText} $mui.FinishPage.Text "When Kotoyose Child starts, it tries to reinstall previously installed providers allowed by your child policy. You can repair the others in Providers."
+            ${NSD_SetText} $mui.FinishPage.Text "$(PROVIDERS_REINSTALL)"
         ${EndIf}
     ${EndIf}
 FunctionEnd
 
 Function RepairChild
-    DetailPrint "Checking the Pure Rust runtime."
+    DetailPrint "$(RUNTIME_CHECK)"
     ${If} $PreviousVersion == ""
         StrCpy $R0 '"${APP}" repair'
     ${Else}
@@ -938,16 +955,16 @@ Function RepairChild
     !insertmacro SetupLog "repair: status=$0"
     ${If} $0 != 0
         StrCpy $RuntimeFailed "1"
-        DetailPrint "The runtime check failed ($0)."
+        DetailPrint "$(RUNTIME_FAILED)"
         ${If} $AppUpdate == "1"
             Call AbortInstall
         ${EndIf}
-        MessageBox MB_ICONEXCLAMATION|MB_OK "The app was installed, but its runtime check failed (status: $0). See repair.log in the child log folder (default: $LOCALAPPDATA\kotoyose-child\logs\repair.log). Run Setup again or run kotoyose-child-app.exe repair from the installed bin folder." /SD IDOK
+        MessageBox MB_ICONEXCLAMATION|MB_OK "$(RUNTIME_FAILED_BOX)" /SD IDOK
         SetErrorLevel 2
     ${EndIf}
     Call ProviderRepairPending
     ${If} $0 == 1
-        DetailPrint "When Kotoyose Child starts, it tries to reinstall previously installed providers allowed by your child policy. You can repair the others in Providers."
+        DetailPrint "$(PROVIDERS_REINSTALL)"
     ${EndIf}
 FunctionEnd
 
@@ -982,7 +999,7 @@ Function RegisterChild
                 ClearErrors
                 WriteRegStr HKCU "${RUN}" "KotoyoseChild" '"${BACKGROUND}"'
                 ${IfNot} ${Errors}
-                    DetailPrint "Registered start at sign-in directly."
+                    DetailPrint "$(AUTOSTART_ON)"
                     StrCpy $0 0
                 ${EndIf}
             ${EndIf}
@@ -995,7 +1012,7 @@ Function RegisterChild
                 ClearErrors
                 DeleteRegValue HKCU "${RUN}" "KotoyoseChild"
                 ${IfNot} ${Errors}
-                    DetailPrint "Removed start at sign-in directly."
+                    DetailPrint "$(AUTOSTART_OFF)"
                     StrCpy $0 0
                 ${EndIf}
             ${EndIf}
@@ -1078,7 +1095,7 @@ Section -Install
         ; Earlier installers had no marker, and only used the default location.
         ${If} $INSTDIR != "${PRODUCT_ROOT}"
         ${OrIfNot} ${FileExists} "${APP}"
-            MessageBox MB_ICONSTOP|MB_OK "This location already contains a folder named ${PRODUCT_VERSION}. Choose a different installation directory." /SD IDOK
+            MessageBox MB_ICONSTOP|MB_OK "$(VERSION_FOLDER_EXISTS)" /SD IDOK
             SetErrorLevel 1
             Abort
         ${EndIf}
@@ -1176,8 +1193,8 @@ Section -Install
     ${EndIf}
     ${If} $0 != 0
         !insertmacro SetupLog "autostart: status=$0"
-        DetailPrint "Could not change start at sign-in ($0)."
-        MessageBox MB_ICONEXCLAMATION|MB_OK "Could not change start at sign-in (status: $0). Check it from the Kotoyose icon in the taskbar corner." /SD IDOK
+        DetailPrint "$(AUTOSTART_FAILED)"
+        MessageBox MB_ICONEXCLAMATION|MB_OK "$(AUTOSTART_FAILED_BOX)" /SD IDOK
         ${If} $AppUpdate != "1"
             SetErrorLevel 2
         ${EndIf}
@@ -1297,7 +1314,7 @@ FunctionEnd
     ${EndIf}
 !macroend
 
-Section "un.Program files" UN_SEC_BASE
+Section "un.$(UN_BASE_NAME)" UN_SEC_BASE
     SectionIn RO
     Call un.StopChild
     Call un.StopHost
@@ -1348,7 +1365,7 @@ Function un.RemoveVersion
             !insertmacro RemoveInstalledFolder "licenses"
             ${If} ${Errors}
                 FindClose $0
-                MessageBox MB_ICONSTOP|MB_OK "Could not remove the program files. Exit Kotoyose and try again." /SD IDOK
+                MessageBox MB_ICONSTOP|MB_OK "$(UN_FILES_FAILED)" /SD IDOK
                 SetErrorLevel 1
                 Abort
             ${EndIf}
@@ -1360,7 +1377,7 @@ FunctionEnd
 
 ; The state folder also holds the Desktop app's WebView2 profile (the saved sign-in). msedgewebview2.exe
 ; can keep it open for a moment after the window closes, so retry a few times before giving up.
-Section /o "un.App settings and logs" UN_SEC_STATE
+Section /o "un.$(UN_STATE_NAME)" UN_SEC_STATE
     StrCpy $R1 0
     ${Do}
         ClearErrors
@@ -1378,28 +1395,28 @@ Section /o "un.App settings and logs" UN_SEC_STATE
         ; Keep a trace for /S, where the message box is skipped.
         CreateDirectory "$LOCALAPPDATA\kotoyose-child\logs"
         !insertmacro SetupLog "uninstall: could not remove $LOCALAPPDATA\kotoyose-child"
-        DetailPrint "Could not remove $LOCALAPPDATA\kotoyose-child."
-        MessageBox MB_ICONEXCLAMATION|MB_OK "Setup could not remove all settings and logs, including the Desktop app's saved sign-in (its WebView2 profile). Some files are still in use. Close any Microsoft Edge WebView2 process, then delete $LOCALAPPDATA\kotoyose-child yourself." /SD IDOK
+        DetailPrint "$(UN_STATE_FAILED)"
+        MessageBox MB_ICONEXCLAMATION|MB_OK "$(UN_STATE_FAILED_BOX)" /SD IDOK
         SetErrorLevel 2
     ${EndIf}
 SectionEnd
 
 ; Everything the Host keeps: the database with the chats, the key of the saved secrets, host.env and the logs.
-Section /o "un.Chats and all data of the Host" UN_SEC_HOST
+Section /o "un.$(UN_HOST_NAME)" UN_SEC_HOST
     ; The work folder can hold links to folders elsewhere. rmdir removes a link itself. RMDir /r could empty its target.
     ${If} ${FileExists} "$LOCALAPPDATA\kotoyose\*"
         nsExec::Exec '"$SYSDIR\cmd.exe" /D /S /C "rmdir /S /Q "$LOCALAPPDATA\kotoyose""'
         Pop $0
     ${EndIf}
     ${If} ${FileExists} "$LOCALAPPDATA\kotoyose\*"
-        DetailPrint "Could not remove $LOCALAPPDATA\kotoyose."
-        MessageBox MB_ICONEXCLAMATION|MB_OK "Setup could not remove all data of the Host. Delete $LOCALAPPDATA\kotoyose yourself." /SD IDOK
+        DetailPrint "$(UN_HOST_FAILED)"
+        MessageBox MB_ICONEXCLAMATION|MB_OK "$(UN_HOST_FAILED_BOX)" /SD IDOK
         SetErrorLevel 2
     ${EndIf}
 SectionEnd
 
 !insertmacro MUI_UNFUNCTION_DESCRIPTION_BEGIN
-    !insertmacro MUI_DESCRIPTION_TEXT ${UN_SEC_BASE} "Removes the app and its installed runtimes."
-    !insertmacro MUI_DESCRIPTION_TEXT ${UN_SEC_STATE} "Also removes the Child's enrollment, policy, settings and logs, and the Desktop app's saved sign-in (its WebView2 profile)."
-    !insertmacro MUI_DESCRIPTION_TEXT ${UN_SEC_HOST} "Also deletes every chat, setting and saved secret of the Host on this PC, and the files in its work folder. This cannot be undone."
+    !insertmacro MUI_DESCRIPTION_TEXT ${UN_SEC_BASE} "$(UN_BASE_INFO)"
+    !insertmacro MUI_DESCRIPTION_TEXT ${UN_SEC_STATE} "$(UN_STATE_INFO)"
+    !insertmacro MUI_DESCRIPTION_TEXT ${UN_SEC_HOST} "$(UN_HOST_INFO)"
 !insertmacro MUI_UNFUNCTION_DESCRIPTION_END

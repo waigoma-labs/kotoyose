@@ -205,7 +205,8 @@
 - [x] **(v2.8.0)** 利用制限の後に自動で続く会話の印を一覧に付け、左のメニューに動いている会話の数を出す (2026-12-28 オーナー要望)。
 - [ ] Console と Child の画面を日本語でも使えるようにし、言語を選べるようにする (2026-12-27 オーナー要望)。
   - [x] **(v2.8.0)** Console とログイン。英語の文を見出しにした表 `assets/console/js/lang/ja.js` で訳す。訳し漏れと使わない訳は `tests/console_languages.mjs` が見つける。
-  - [ ] Child の画面、インストーラー、タスクバーのメニュー、スマートフォンの通知の見出し。Host が返すエラー文は最初は英語のまま。
+  - [x] **(v2.8.0)** インストーラーとアンインストーラー。文は `child-app/installer/strings.nsh` に英語と日本語を並べて書く。
+  - [ ] Child の画面、タスクバーのメニュー、スマートフォンの通知の見出し。Host が返すエラー文は最初は英語のまま。
 - [x] **(v2.7.2)** Sources で取り込む skill と plugin を、取り込む前に AI で検査する。
   - きっかけ: 2026-12-21 の [Vercel の告知](https://vercel.com/kb/bulletin/security-bulletin-malicious-agent-skills-listed-on-skills-sh)。有名な skill と同じ名前の偽物が skills.sh の一覧に載り、パスワードなどを盗むスクリプトを agent に実行させようとした。検査済みの skill でも見逃しが多かった。
   - 案: タイトル生成・判断役と同じ、Host から 1 回だけモデルを呼ぶ部品を使い、モデルは設定で選ぶ。`Preview` と `Update` の差分の画面に、危険度・理由・該当するファイルを出す。結果は commit と内容のハッシュに結び付けて残し、中身が変わったら検査し直す。

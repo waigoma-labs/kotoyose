@@ -158,12 +158,12 @@ unit は展開先の `.env` を `EnvironmentFile` として読み込みます。
 
 Windows 11 x64 では、[最新の Release](https://github.com/waigoma-labs/kotoyose/releases/latest) の `Kotoyose-Setup-<版>.exe` で入れます。管理者権限は使いません。署名が無いので、Windows の警告が出たときは「詳細情報」から進めます。
 
-インストーラーは Host と Child で共通です。最初に、この PC の使い方を選びます。
+インストーラーは Host と Child で共通です。日本語の Windows では日本語、ほかでは英語で表示します。最初に、この PC の使い方を選びます。
 
 | 選ぶもの | こんなとき |
 | --- | --- |
-| `Run Kotoyose on this PC (Host)` | 初めての PC、または 1 台だけで使う |
-| `Connect this PC to another machine that runs Kotoyose (Child)` | ほかのマシンの Kotoyose から、この PC も使う |
+| `この PC で Kotoyose を動かす (Host)` | 初めての PC、または 1 台だけで使う |
+| `ほかのマシンの Kotoyose に、この PC をつなぐ (Child)` | ほかのマシンの Kotoyose から、この PC も使う |
 
 1 台の PC に入れられるのは、どちらか 1 つです。もう一度インストーラーを開くと切り替えられます。前の設定と会話は残ります。
 
@@ -171,7 +171,7 @@ Host を入れると、タスクバーの右端に Kotoyose のアイコンが�
 
 - **メニュー**: `Open Kotoyose` (画面を開く)、`Start at sign-in` (サインインで自動起動。既定は on)、`Edit host.env` (設定)、`Open logs`、`Restart`、`Exit`。
 - **点の色**: 緑は動作中、黄は起動か停止の途中、赤は止まっています。理由はアイコンに重ねると出ます。
-- `Desktop app` にもチェックを入れると、ブラウザの代わりに専用の窓で開きます ([デスクトップアプリ](#デスクトップアプリ-windows-v26))。URL の入力は要りません。
+- インストーラーで `デスクトップアプリ` にもチェックを入れると、ブラウザの代わりに専用の窓で開きます ([デスクトップアプリ](#デスクトップアプリ-windows-v26))。URL の入力は要りません。
 - Host が落ちたら、自動で起動し直します。`Exit` で終わらせると、動いている会話とコマンドも止まります。
 
 | 場所 | 中身 |
@@ -188,7 +188,7 @@ Host を入れると、タスクバーの右端に Kotoyose のアイコンが�
 - **ほかのマシンから開く**: パスワードを決めてから、`host.env` を `HOST=0.0.0.0` にします。Child をつなぐなら `KOTOYOSE_CHILD_PORT=8443` も足します。変えたら、メニューの `Restart` を押します。
 - Windows に sandbox はありません。[Windows の Host で動かす](#バックグラウンドのコマンド-v26) の違いを確認してください。
 - **画面なしで入れる**: `Kotoyose-Setup-<版>.exe /S /ROLE=host`。`/ROLE` を付けないと、新しい PC では Child になります。
-- **外す**: Windows の設定の「アプリ」から外します。会話とデータは残ります。一緒に消すときは、アンインストーラーで `Chats and all data of the Host` を選びます。戻せません。
+- **外す**: Windows の設定の「アプリ」から外します。会話とデータは残ります。一緒に消すときは、アンインストーラーで `Host の会話とすべてのデータ` を選びます。戻せません。
 
 ### Host を更新する
 
@@ -1593,7 +1593,7 @@ Windows では Antigravity のログインを疑似コンソール (ConPTY) で�
 画面でログインに失敗した場合や、CLI が画面からのログインに対応しない場合は、端末で実行するコマンドを表示します。
 
 `kotoyose-child-app` は Pure Rust の子機です。
-Windows では、Host と共通の `Kotoyose-Setup-<版>.exe` で `Connect this PC to another machine that runs Kotoyose (Child)` を選びます (v2.7 までの `KotoyoseChild-Setup-<版>.exe`)。約 34 MB です。
+Windows では、Host と共通の `Kotoyose-Setup-<版>.exe` で `ほかのマシンの Kotoyose に、この PC をつなぐ (Child)` を選びます (v2.7 までの `KotoyoseChild-Setup-<版>.exe`)。約 34 MB です。
 Host に `KOTOYOSE_CHILD_PORT=8443` を設定すると、`:8443` の mTLS WebSocket リスナーが有効になります。
 必要に応じて `KOTOYOSE_CHILD_BIND` で bind 先を制限します。
 Console から登録し、Child 側で provider、workspace、実行権限を承認します。
@@ -1702,7 +1702,7 @@ Console の Chat を、ブラウザのタブではなく専用の窓で開くア
 
 ### 入れ方と外し方
 
-- インストーラーの `Desktop app` にチェックを入れます。Host と Child のどちらでも入れられます。Windows 11 x64 と Microsoft Edge WebView2 Runtime が必要です。
+- インストーラーの `デスクトップアプリ` にチェックを入れます。Host と Child のどちらでも入れられます。Windows 11 x64 と Microsoft Edge WebView2 Runtime が必要です。
 - 初回の既定は、WebView2 が見つかれば on、見つからなければ off です。一度入れた選択は、再インストールと Child の更新で引き継ぎます。
 - 更新: Child を更新すると、デスクトップアプリも一緒に新しくなります。開いている窓は、次のように新しい版へ切り替わります (v2.7)。
   - 窓が前面に無く、書きかけの文・添付・送信の途中・開いているダイアログなどが無ければ、自動で再起動します。見ていたページと窓の位置に戻り、前面には出ません。更新が入ってから 30 秒ほどかかります。

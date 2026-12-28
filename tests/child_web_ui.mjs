@@ -1438,28 +1438,53 @@ test('authorization code can be retried and login can be cancelled', async () =>
   assert.equal(ui.timeouts.length, 0);
 });
 
+/** What the installer says: name -> { en, ja }. */
+function installerTexts() {
+  const source = readFileSync(new URL('../child-app/installer/strings.nsh', import.meta.url), 'utf8');
+  return new Map(Array.from(source.matchAll(/^!insertmacro Text (\w+) "(.*)" \\\n    "(.*)"$/gm),
+    ([, name, en, ja]) => [name, { en, ja }]));
+}
+
+test('the installer has every text in English and Japanese, with the same values in both', () => {
+  const installer = readFileSync(new URL('../child-app/installer/setup.nsi', import.meta.url), 'utf8');
+  const source = readFileSync(new URL('../child-app/installer/strings.nsh', import.meta.url), 'utf8');
+  const texts = installerTexts();
+  assert.equal(texts.size, source.match(/^!insertmacro Text /gm).length, 'each entry has the expected shape');
+  const used = new Set(Array.from(installer.matchAll(/\$\(([A-Z][A-Z0-9_]*)\)/g), ([, name]) => name));
+  assert.deepEqual([...texts.keys()].sort(), [...used].sort());
+  const values = (text) => [...new Set(text.match(/\$(?:\{\w+\}|\w+)/g))].sort();
+  for (const [name, { en, ja }] of texts) {
+    assert.match(ja, /[\u3040-\u30ff\u4e00-\u9fff]/, `${name} is in Japanese`);
+    // The path is an addition where English says "the child state folder".
+    if (name !== 'CHILD_UNKNOWN') assert.deepEqual(values(ja), values(en), name);
+  }
+  // Text shown by a command is taken from the table, never written in the script.
+  assert.doesNotMatch(installer, /MessageBox \S+ "[^$]|DetailPrint "[^$]/);
+});
+
 test('the installer defaults to the base runtime and sign-in, with an optional finish-page launch', () => {
   const installer = readFileSync(new URL('../child-app/installer/setup.nsi', import.meta.url), 'utf8');
+  const texts = installerTexts();
   assert.match(installer, /^!insertmacro MUI_LANGUAGE "English"$/m);
   assert.match(installer, /^InstallDir "\$\{PRODUCT_ROOT\}"$/m);
   assert.match(installer, /^!define PRODUCT_ROOT "\$LOCALAPPDATA\\Programs\\\$\{PRODUCT\}"$/m);
   assert.match(installer, /^RequestExecutionLevel user$/m);
   assert.match(installer, /^!insertmacro MUI_PAGE_DIRECTORY$/m);
   assert.match(installer, /^Section "Kotoyose" SEC_BASE\s+SectionIn RO\s+SectionEnd$/m);
-  assert.match(installer, /^Section "Start at sign-in" SEC_AUTOSTART\s+SectionEnd$/m);
+  assert.match(installer, /^Section "\$\(SEC_AUTOSTART_NAME\)" SEC_AUTOSTART\s+SectionEnd$/m);
   assert.deepEqual(Array.from(installer.matchAll(/^Section "([^"]+)" SEC_/gm), ([, name]) => name),
-    ['Kotoyose', 'Start at sign-in', 'Desktop app']);
+    ['Kotoyose', '$(SEC_AUTOSTART_NAME)', '$(SEC_DESKTOP_NAME)']);
   assert.doesNotMatch(installer, /NOCLAUDE|UnselectSection \$\{SEC_(BASE|AUTOSTART)\}|MUI_FINISHPAGE_RUN_NOTCHECKED/);
-  assert.match(installer, /^!define MUI_FINISHPAGE_RUN_TEXT "Launch now"$/m);
-  assert.match(installer, /Setup cannot install in the drive root/);
-  assert.match(installer, /exceed Windows path limits/);
-  assert.match(installer, /No uninstalls it, then installs in the folder you chose/);
+  assert.match(installer, /^!define MUI_FINISHPAGE_RUN_TEXT "\$\(FINISH_LAUNCH\)"$/m);
+  assert.match(texts.get('DIR_ROOT').en, /Setup cannot install in the drive root/);
+  assert.match(texts.get('DIR_LONG_ASK').en, /exceed Windows path limits/);
+  assert.match(texts.get('DIR_OTHER').en, /No uninstalls it, then installs in the folder you chose/);
   assert.match(installer, /kotoyose-child-app\.exe/);
   assert.match(installer, /kotoyose-child-background\.exe/);
   // 前の版の Child は /S /UPDATE で入れ替わり、役割の記録を持たない。
   assert.match(installer, /\$AppUpdate == "1"\s+\$\{If\} \$Role == ""\s+StrCpy \$Role "child"/);
   // Host のデータは、選んだときだけ消す。作業フォルダの中のリンクの先は消さない。
-  assert.match(installer, /^Section \/o "un\.Chats and all data of the Host" UN_SEC_HOST$/m);
+  assert.match(installer, /^Section \/o "un\.\$\(UN_HOST_NAME\)" UN_SEC_HOST$/m);
   assert.doesNotMatch(installer, /^\s*RMDir \/r "\$LOCALAPPDATA\\kotoyose"/m);
 });
 
