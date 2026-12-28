@@ -281,6 +281,7 @@ pub(crate) async fn inspect(
         .map(|candidate| Candidate {
             connection: candidate.connection.clone(),
             model: candidate.model.clone(),
+            effort: candidate.effort.clone(),
         })
         .collect();
     let system = prompt_parts(&settings).join("\n");

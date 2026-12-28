@@ -239,6 +239,7 @@ impl World {
             .map(|name| Candidate {
                 connection: (*name).into(),
                 model: "m".into(),
+                effort: None,
             })
             .collect();
         let permit = self.limits.try_acquire_slot().expect("slot");

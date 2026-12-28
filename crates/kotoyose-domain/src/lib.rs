@@ -8,6 +8,7 @@ pub mod delegation;
 pub mod error;
 pub mod events;
 pub mod files;
+pub mod helper_effort;
 pub mod models;
 pub mod oneshot;
 pub mod policy;

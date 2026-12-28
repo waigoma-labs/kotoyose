@@ -282,6 +282,7 @@ impl Judge {
                 .map(|candidate| Candidate {
                     connection: candidate.connection.clone(),
                     model: candidate.model.clone(),
+                    effort: candidate.effort.clone(),
                 })
                 .collect(),
             source_policy,

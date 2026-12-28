@@ -641,6 +641,7 @@ mod tests {
             candidates: vec![kotoyose_domain::JudgeCandidate {
                 connection: "c".into(),
                 model: "m".into(),
+                effort: None,
             }],
             parent_window_seconds: window,
         };

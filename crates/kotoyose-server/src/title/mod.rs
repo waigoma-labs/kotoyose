@@ -267,6 +267,7 @@ async fn try_start(
         .map(|candidate| Candidate {
             connection: candidate.connection.clone(),
             model: candidate.model.clone(),
+            effort: candidate.effort.clone(),
         })
         .collect();
 

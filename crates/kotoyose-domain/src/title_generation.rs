@@ -22,6 +22,9 @@ pub const TITLE_MODEL_MAX_CHARS: usize = 200;
 pub struct TitleCandidate {
     pub connection: String,
     pub model: String,
+    /// 推論の深さ。無ければモデルの既定。保存先は `helper_effort`。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort: Option<String>,
 }
 
 /// 1 回呼び出しの候補の形の問題 (無ければ `None`)。候補を持つ設定が共通で使う。
@@ -32,6 +35,13 @@ pub(crate) fn candidates_problem(candidates: &[TitleCandidate]) -> Option<&'stat
     candidates.iter().find_map(|candidate| {
         if candidate.connection.trim().is_empty() {
             return Some("candidate connection must not be empty");
+        }
+        if candidate
+            .effort
+            .as_deref()
+            .is_some_and(|effort| !crate::helper_effort::effort_valid(effort))
+        {
+            return Some("candidate effort is not usable");
         }
         let model = &candidate.model;
         let malformed = model.is_empty()
@@ -108,7 +118,7 @@ impl ConfigV2 {
         let parsed = TitleGeneration {
             enabled: raw.enabled.unwrap_or(true),
             max_per_hour,
-            candidates: raw.candidates.unwrap_or_default(),
+            candidates: self.with_efforts(TITLE_GENERATION_KEY, raw.candidates.unwrap_or_default()),
         };
         parsed.validate()?;
         Ok(parsed)
@@ -124,6 +134,10 @@ impl ConfigV2 {
             return Ok(());
         };
         value.validate()?;
+        let value = TitleGeneration {
+            candidates: self.keep_efforts(TITLE_GENERATION_KEY, &value.candidates),
+            ..value.clone()
+        };
         let yaml = serde_yaml_ng::to_value(value)
             .map_err(|_| invalid("cannot serialize title generation settings"))?;
         self.settings.insert(TITLE_GENERATION_KEY.into(), yaml);
@@ -143,6 +157,7 @@ mod tests {
         TitleCandidate {
             connection: connection.into(),
             model: model.into(),
+            effort: None,
         }
     }
 

@@ -173,6 +173,7 @@ impl World {
                 .map(|name| JudgeCandidate {
                     connection: (*name).into(),
                     model: "m".into(),
+                    effort: None,
                 })
                 .collect(),
             parent_window_seconds: window,

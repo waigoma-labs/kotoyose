@@ -5,7 +5,7 @@ import { el } from "../../core/dom.js";
 import { t } from "../../core/i18n.js";
 import { field, textInput } from "../../components/form.js";
 import { factList, fold, howItWorks, loadRow, openButton, settingRow, switchControl } from "../../components/setting-row.js";
-import { modelLabel } from "../../components/model-label.js";
+import { effortLabel, modelLabel } from "../../components/model-label.js";
 import { candidateRow, leftOutDetails, loadModelCatalog } from "./model-candidates.js";
 
 export function activityText({ calls = 0, successes = 0, last_error: lastError = null } = {}) {
@@ -127,7 +127,9 @@ function mountHelper(row, copy, initial, catalog) {
         if (!values) break;
         data = { ...data, ...await copy.save({
           enabled: wanted, ...values, ...sent,
-          candidates: models.filter(isChosen).map((item) => ({ connection: item.select.value, model: item.model.value.trim() })),
+          candidates: models.filter(isChosen).map((item) => ({
+            connection: item.select.value, model: item.model.value.trim(), ...(item.effort.value ? { effort: item.effort.value } : {}),
+          })),
         }) };
         if (!again) row.setNote(t("Saved."));
       } while (again);
@@ -172,7 +174,7 @@ function mountHelper(row, copy, initial, catalog) {
     const [first] = data.candidates ?? [];
     control.setChecked(data.enabled === true);
     if (!data.enabled) row.setDescription(copy.description);
-    else if (first) row.setDescription(`${nameOf(first.model)} · ${copy.summary ?? copy.cost}`);
+    else if (first) row.setDescription(`${[nameOf(first.model), effortLabel(first.effort)].filter(Boolean).join(" ")} · ${copy.summary ?? copy.cost}`);
     else row.setDescription(needsModel, " · ", copy.description);
     activity.textContent = activityText(data.counters);
     limits.setValue(t`${data.max_per_hour} per hour`);

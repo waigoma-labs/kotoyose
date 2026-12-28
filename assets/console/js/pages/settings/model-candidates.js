@@ -4,7 +4,8 @@
 import { api } from "../../core/api.js";
 import { el } from "../../core/dom.js";
 import { t } from "../../core/i18n.js";
-import { textInput } from "../../components/form.js";
+import { selectInput, setSelectChoices, textInput } from "../../components/form.js";
+import { effortLabel, effortStepsFor } from "../../components/model-label.js";
 import { modelSelect } from "../chat/model-select.js";
 
 const REASONS = {
@@ -49,8 +50,8 @@ export const modelChooser = ({ options, ...rest }) => modelSelect({
 
 /**
  * One model and the connection it runs on. With the catalog the model is picked from a list and the connections narrow to
- * those that run it; "Other…" (and a missing catalog) takes any id. `select.value` and `model.value` are what gets saved,
- * and `onChange` runs after either was changed.
+ * those that run it; "Other…" (and a missing catalog) takes any id. `select.value`, `model.value` and `effort.value`
+ * ("" = the model's own) are what gets saved, and `onChange` runs after one was changed.
  */
 export function candidateRow(candidate, connections, bounds, { onRemove, onChange = () => {}, catalog = null }) {
   const select = el("select", { class: "input", "aria-label": t("Connection") });
@@ -64,14 +65,32 @@ export function candidateRow(candidate, connections, bounds, { onRemove, onChang
   const remove = el("button", { class: "btn btn-sm", type: "button", onclick: onRemove }, t("Remove"));
   const options = modelOptions(catalog, connections);
   showConnections(connections, candidate.connection);
-  for (const input of [select, model]) input.addEventListener("change", onChange);
+  let picker = null;
+  const effort = selectInput(candidate.effort ?? "", [""], { "aria-label": t("Effort") });
+  const run = el("div", { class: "model-candidate-run" }, select, effort);
+  /** The steps the chosen model has: the catalog's, or for a typed id those of the connection's tool. */
+  const showEfforts = ({ keep = false } = {}) => {
+    const driver = connections.find(({ name }) => name === select.value)?.driver;
+    const known = options.some((option) => option.value === picker?.input.value);
+    const steps = known ? effortStepsFor(catalog, picker.input.value) : catalog?.effort_steps?.[driver] ?? [];
+    if (!keep && !steps.includes(effort.value)) effort.value = "";
+    setSelectChoices(effort, [{ value: "", label: t("Default effort") }, ...steps.map((value) => ({ value, label: effortLabel(value) }))], { staleLabel: effortLabel });
+    effort.hidden = (!steps.length && !effort.value) || !model.value.trim();
+  };
+  const changed = () => {
+    showEfforts();
+    onChange();
+  };
+  for (const input of [select, model]) input.addEventListener("change", changed);
+  effort.addEventListener("change", onChange);
   if (!options.length) {
-    return { node: el("div", { class: "model-candidate" }, model, select, remove), select, model, remove, focus: () => model.focus() };
+    showEfforts({ keep: true });
+    return { node: el("div", { class: "model-candidate" }, model, run, remove), select, model, effort, remove, focus: () => model.focus() };
   }
 
   const runBy = (option) => connections.filter(({ name }) => option.connections.includes(name));
   const saved = options.find((option) => option.model === candidate.model && option.connections.includes(candidate.connection));
-  const picker = modelChooser({
+  picker = modelChooser({
     options, label: t("Model"), other: OTHER_MODEL,
     value: saved?.value ?? (candidate.model ? OTHER_MODEL.value : ""),
   });
@@ -86,13 +105,14 @@ export function candidateRow(candidate, connections, bounds, { onRemove, onChang
       showConnections(connections, select.value);
       model.focus?.();
     }
-    onChange();
+    changed();
   });
   if (saved) showConnections(runBy(saved), candidate.connection);
   // Nothing chosen yet: the connection follows from the model.
   select.hidden = !picker.input.value;
   model.hidden = picker.input.value !== OTHER_MODEL.value;
-  return { node: el("div", { class: "model-candidate" }, picker.node, model, select, remove), select, model, remove, focus: () => picker.trigger.focus() };
+  showEfforts({ keep: true });
+  return { node: el("div", { class: "model-candidate" }, picker.node, model, run, remove), select, model, effort, remove, focus: () => picker.trigger.focus() };
 }
 
 const LEFT_OUT = [

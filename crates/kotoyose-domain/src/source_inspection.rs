@@ -123,7 +123,7 @@ impl ConfigV2 {
         let parsed = SourceInspection {
             enabled: raw.enabled.unwrap_or(default.enabled),
             max_per_hour: raw.max_per_hour.unwrap_or(default.max_per_hour),
-            candidates: raw.candidates.unwrap_or_default(),
+            candidates: self.with_efforts(INSPECTION_KEY, raw.candidates.unwrap_or_default()),
             language: raw.language.unwrap_or_default(),
             instructions: raw.instructions,
         };
@@ -134,6 +134,10 @@ impl ConfigV2 {
     /// `settings.source_inspection` を書く。形が不正なら拒否する。
     pub fn set_source_inspection(&mut self, value: &SourceInspection) -> Result<(), DomainError> {
         value.validate()?;
+        let value = SourceInspection {
+            candidates: self.keep_efforts(INSPECTION_KEY, &value.candidates),
+            ..value.clone()
+        };
         let yaml = serde_yaml_ng::to_value(value)
             .map_err(|_| invalid("cannot serialize source inspection settings"))?;
         self.settings.insert(INSPECTION_KEY.into(), yaml);
@@ -155,6 +159,7 @@ mod tests {
             candidates: vec![TitleCandidate {
                 connection: "claude".into(),
                 model: "haiku".into(),
+                effort: None,
             }],
             ..settings
         };
