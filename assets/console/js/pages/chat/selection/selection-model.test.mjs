@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { catalogRefs } from "../../../core/model-catalog.js";
 import {
   allowedPresets, initialSelection, lastCompletedTurnModel, chooseModel, chooseModelEffort, chooseEffort,
-  chooseToolset, choosePlace, chooseFolder, chooseAlias, modelGroups, savedGroups,
+  chooseApproval, chooseToolset, choosePlace, chooseFolder, chooseAlias, modelGroups, savedGroups,
   effortStepsFor, validateSelection, requestFields, chipLabels, settingsPatch, runTargetForModel,
   chooseModelConnection, connectionsAt, effectiveConnection, runTarget, storedConnection, unavailableDefaultSelection,
   placeChangeKeepsConversation, autoSupported, settleAutoApproval,
@@ -310,6 +310,20 @@ test("a target that cannot run Auto puts the previous approval back, else the de
   assert.equal(settleAutoApproval(auto, unsupported, autoCatalog).selection.approval, "ask-all");
   assert.equal(settleAutoApproval(auto, auto, autoCatalog).fellBack, false);
   assert.equal(settleAutoApproval(auto, { ...unsupported, approval: "full" }, autoCatalog).fellBack, false);
+});
+
+test("a new chat is on Auto where the tool has it, and follows the model until an approval is chosen", () => {
+  const fresh = initialSelection({ catalog: autoCatalog, fresh: true });
+  assert.equal(fresh.approval, "auto");
+  assert.equal(initialSelection({ catalog: { ...autoCatalog, allow_full: false }, fresh: true }).approval, "ask-all", "not offered");
+  assert.equal(initialSelection({ catalog: autoCatalog }).approval, "ask-all", "a conversation that exists keeps its approval");
+  assert.equal(initialSelection({ catalog: autoCatalog, fresh: true, sessionSettings: { approval: "read-only" } }).approval, "read-only");
+
+  const away = settleAutoApproval(fresh, { ...fresh, model: other, place: "win" }, autoCatalog, { fresh: true });
+  assert.deepEqual([away.selection.approval, away.fellBack], ["ask-all", false]);
+  assert.equal(settleAutoApproval(away.selection, { ...away.selection, model: opus, place: "host" }, autoCatalog, { fresh: true }).selection.approval, "auto");
+  const chosen = chooseApproval(away.selection, autoCatalog, "ask-all");
+  assert.equal(settleAutoApproval(away.selection, { ...chosen, model: opus, place: "host" }, autoCatalog, { fresh: true }).selection.approval, "ask-all");
 });
 
 test("Auto on an unsupported target is a validation problem, never a 422 at send", () => {

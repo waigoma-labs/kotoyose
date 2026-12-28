@@ -366,7 +366,7 @@ export function mountComposer(chat) {
     const blocked = Boolean(chat.defaultAliasProblem);
     chat.defaultAliasProblem = null;
     // A target that cannot run Auto puts the approval back; the reason line says so instead of Send failing with 422.
-    const { selection, fellBack } = settleAutoApproval(chat.selection, picked, chat.catalog);
+    const { selection, fellBack } = settleAutoApproval(chat.selection, picked, chat.catalog, { fresh: !chat.conversationKey });
     chat.approvalNote = fellBack ? { key: chat.conversationKey, text: t`Auto approval is off: ${AUTO_UNSUPPORTED.toLowerCase()}` } : null;
     const saved = applySelection(selection);
     if (blocked) {

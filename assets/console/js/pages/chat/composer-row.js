@@ -2,7 +2,7 @@
 import { folderPicker } from "./folder-picker.js";
 import { hasWorktrees, repositoryKey, worktreePicker } from "./worktree-picker.js";
 import { modelConnectionMemory, modelEffortMemory, modelGroupMemory } from "./selection/model-efforts.js";
-import { menuGroup, menuRow } from "./selection-menu.js";
+import { menuFooter, menuGroup, menuRow } from "./selection-menu.js";
 import { modelMenu } from "./model-menu.js";
 import { workingWorktree } from "./worktree-activity.js";
 import { mountQuotaMeter } from "./quota-meter.js";
@@ -96,11 +96,16 @@ function radioPicker(title, rows) {
 const PICKERS = {
   model: modelPicker,
   toolset({ catalog, selection }, ui) {
-    return radioPicker(TITLES.toolset, [
+    const { content } = radioPicker(TITLES.toolset, [
       menuRow({ label: t("No toolset"), checked: !selection.toolset, onSelect: () => ui.apply(chooseToolset, null) }),
       ...(catalog.toolsets ?? []).map(({ name, description }) => menuRow({
         label: name, title: description, checked: selection.toolset === name, onSelect: () => ui.apply(chooseToolset, name),
       }))]);
+    return { content: [
+      catalog.toolsets?.length ? null : el("p", { class: "chat-menu-note" }, t("A toolset gives the agent your prompts, skills and MCP tools.")),
+      content,
+      menuFooter({ label: t("+ New toolset"), href: "#/toolsets/new", onSelect: () => ui.close() }),
+    ] };
   },
   folder: folderPicker,
   worktree: worktreePicker,

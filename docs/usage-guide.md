@@ -81,16 +81,17 @@ Dashboard の `What's next` にも、次にできることが出ます (`Dismiss
 | Monitor | Usage、Imports、Executions |
 | 左下の Host 名メニュー | Settings、更新がある場合は `Update to v<版>`、サインイン中は Sign out |
 
-Host 名メニューから Settings を開くと、次の 6 ページを選べます。左のメニューでは Basics、Access、System の 3 つに分かれています。スマートフォンでは、はじめにページの一覧が出ます。
+Host 名メニューから Settings を開くと、次の 7 ページを選べます。左のメニューでは Basics、Access、System の 3 つに分かれています。スマートフォンでは、はじめにページの一覧が出ます。
 
 | ページ | できること |
 | --- | --- |
 | General | 画面の言語、データの保存場所とバックアップ、再起動や利用制限の後に会話を続けるか、新しいマシンの準備 |
 | AI helpers | AI に任せる小さな作業。開くと、何を送り、どれだけ使うかが出ます |
+| Limits | 1 回の返信の時間、エージェントが自分で続ける回数、取り込める skill の大きさの上限 (v2.8) |
 | Secrets | API キー、トークン、パスワード (暗号化して保存)。タグで種類を見分けられます |
 | Connect other apps | ほかのアプリから Kotoyose のモデルを使う |
 | Updates | 更新と再起動 |
-| Advanced | 時間や回数の上限、データベースの切り替え、このマシンの情報、設定ファイルの再読み込み |
+| Advanced | データベースの切り替え、このマシンの情報、設定ファイルの再読み込み |
 
 切り替えスイッチとモデルの選択は、変えるとすぐ保存されます。右端の `⌄` (または項目の名前) を押すと、設定がその場で開きます。`Save` のある欄は、押すと保存されます。名前の横の `ⓘ` を押すと、補足が出ます。v2.7.2 までの `#/settings/automation` などのリンクは、今のページを開きます。
 
@@ -185,7 +186,7 @@ Host を入れると、タスクバーの右端に Kotoyose のアイコンが�
 
 - **ポート**: 初回は 8000 を使います。使用中なら、空いている番号を選んで `host.env` に書きます。
 - **パスワード**: 最初は無く、開けるのはこの PC からだけです。Secrets (API キーの保存) を使うときと、ほかのマシンから開くときは、`Settings › General` の `Password` で決めます。保存すると、動いている会話が終わってから Host が再起動し、ログインを求めます (ユーザー名は `admin`)。同じ PC をほかの人も使うなら、最初に決めてください。忘れたときは、`host.env` の `KOTOYOSE_TOKEN` を書き換えて `Restart` を押します。
-- **ほかのマシンから開く**: パスワードを決めてから、`host.env` を `HOST=0.0.0.0` にします。Child をつなぐなら `KOTOYOSE_CHILD_PORT=8443` も足します。変えたら、メニューの `Restart` を押します。
+- **ほかのマシンから開く**: パスワードを決めてから、`host.env` を `HOST=0.0.0.0` にします。Child をつなぐときのポートは、Children の画面から有効にできます。`host.env` を変えたら、メニューの `Restart` を押します。
 - Windows に sandbox はありません。[Windows の Host で動かす](#バックグラウンドのコマンド-v26) の違いを確認してください。
 - **画面なしで入れる**: `Kotoyose-Setup-<版>.exe /S /ROLE=host`。`/ROLE` を付けないと、新しい PC では Child になります。
 - **外す**: Windows の設定の「アプリ」から外します。会話とデータは残ります。一緒に消すときは、アンインストーラーで `Host の会話とすべてのデータ` を選びます。戻せません。
@@ -257,7 +258,7 @@ Settings › Updates の `Restart without updating` で、版を入れ替えず�
 - 戻る時刻が分からないときは、5 分、15 分、1 時間の間を空けて試します。それでも止まるなら、続けるかを聞きます。
 - 同じ接続の会話は、1 つずつ続けます。
 - 自分でメッセージを送るか `Stop` を押すと、予定は消えます。
-- 自動で続けた回数は、連続の自動起床の上限 (Settings › Advanced の `How often an agent can continue on its own`) に数えます。上限に達しているときや `0` のときは、続ける前に聞きます。
+- 自動で続けた回数は、連続の自動起床の上限 (Settings › Limits の `How often an agent can continue on its own`) に数えます。上限に達しているときや `0` のときは、続ける前に聞きます。
 - 予定は Host の再起動をまたいで残ります。Host が止まっていて予定を 6 時間より過ぎたときは、続けるかを聞きます。
 - 制限で保留になった送信待ちは、続けた turn が正常に終わると流れます。
 - 委譲した子は自動では続けません。止まったことと戻る時刻を親の会話に伝え、非同期の子なら、戻ったときにもう一度知らせます。
@@ -706,7 +707,7 @@ marketplace の plugin が `skills` でフォルダを挙げているときは�
 - **token の Secret**: 私有リポジトリは、Secrets に登録した GitHub token の名前を指定して取得します (`git` コマンドは使いません)。token は `api.github.com` にだけ送り、エラー表示やログには出しません。token が無い・誤っている場合は「repository not found or private: set a token secret」と表示します。
 - **既定の token**: token を指定しない GitHub の取り込み元は、認証なしだと GitHub API の上限 (1 時間 60 回) にすぐ当たります。`settings.sources_github_token` に Secret の名前を置くと、`token_secret` を持たない GitHub の取り込み元と GitHub の marketplace カタログがその token を使います。取り込み元ごとに `token_secret` を指定した場合はそちらが優先されます。既定の Secret が見つからないときは、取り込み元を失敗させずに token なしで続けます。API は `GET` / `PUT /admin/settings/sources-github-token` (`{"secret": "<名前>" | null}`) です。
 - **接続先**: `api.github.com`、`codeload.github.com`、`registry.npmjs.org` だけに HTTPS で接続します。ローカルフォルダには、Library のリンク型と同じ制限 (Kotoyose のデータ領域・`/proc`・資格情報のディレクトリは不可) がかかります。
-- **取り込めるファイル**: 1 ファイルと 1 skill 全体のサイズ上限は Settings › Advanced の `Largest skill you can import` の値 (既定は 2 MiB / 16 MiB) で、1 skill あたり 256 ファイル、skill のフォルダーから数えて深さ 8 までです。UTF-8 でないファイル (画像など) はバイナリのまま取り込みます。`SKILL.md` だけは UTF-8 テキストが必要です。リンク・特殊ファイル・上限を超えるものはプレビューの `Skipped` / `Not imported` に表示し、取り込みません。npm は tarball を取得するだけで、install script の実行も依存パッケージの導入もしません。
+- **取り込めるファイル**: 1 ファイルと 1 skill 全体のサイズ上限は Settings › Limits の `Largest skill you can import` の値 (既定は 2 MiB / 16 MiB) で、1 skill あたり 256 ファイル、skill のフォルダーから数えて深さ 8 までです。UTF-8 でないファイル (画像など) はバイナリのまま取り込みます。`SKILL.md` だけは UTF-8 テキストが必要です。リンク・特殊ファイル・上限を超えるものはプレビューの `Skipped` / `Not imported` に表示し、取り込みません。npm は tarball を取得するだけで、install script の実行も依存パッケージの導入もしません。
 - **plugin の MCP は下書き**: plugin に含まれる MCP サーバーは、MCPs に `Draft` として表示されます。どの alias にも接続されず、起動もされません。警告 (Secret に置換した `${NAME}`、置換できない `${VAR}`、`${CLAUDE_PLUGIN_ROOT}`、`npx` / `uvx` / `node` など runtime が必要なコマンド) を読んで確認し、`Enable…` で MCP として登録します。不要な下書きは破棄できます。
 - **更新の確認**: 自動では更新しません。`Check` (1 件) または `Check all for updates` を押したときと、取り込み・`Update` の直後に取得元を調べ、`Up to date` / `Update available` / `Not pinned` / `Check failed: <理由>` と確認時刻を表示します。取り込み・`Update` の直後に取得元へ届かなかったときは、`Check failed` にせず未確認のままにします。branch を追跡する場合は branch の先頭、tag の場合はリポジトリの最新の tag、commit の場合は既定の branch の先頭、npm は `latest` の版と比べます。`Update` は差分をプレビューしてから適用し、Library で編集済みの skill があるときは `Keep my version` か `Overwrite` を選びます。前回の取り込み・更新でチェックを外した skill と MCP 下書きは、外した状態で始まります。最新と確認できた取り込み元には `Update…` を表示しません。取得元から消えた skill は追跡対象から外れるだけで、Library の本文は消えません。
 - **取り込み元のタグ**: 取り込み・更新・下書きの有効化のときに、項目へ取り込み元の短い名前 (GitHub はリポジトリ名、npm は scope を除いたパッケージ名、ローカルはフォルダー名、marketplace は plugin 名) のタグを足します。手で付けたタグは残り、16 件に達しているときは足しません。外したタグは次の更新で付き直します。
@@ -745,7 +746,7 @@ settings:
     skill_bytes: 16777216   # 既定 16 MiB。範囲は file_bytes 〜 256 MiB
 ```
 
-- Console の Settings › Advanced の `Largest skill you can import` では MiB で入力します (`0.5` のような小数も使えます)。範囲外の値は保存できず、サーバーの検証メッセージが画面に出ます。API は `GET` / `PUT /admin/settings/skill-limits` で、範囲外は 422 を返します。
+- Console の Settings › Limits の `Largest skill you can import` では MiB で入力します (`0.5` のような小数も使えます)。範囲外の値は保存できず、サーバーの検証メッセージが画面に出ます。API は `GET` / `PUT /admin/settings/skill-limits` で、範囲外は 422 を返します。
 - 値を下げても保存済みの skill は消えません。上限を超えたファイルは一覧に残り、削除はできます。次に書き込むときと、実行時にエージェントへ渡すときに上限が掛かります。
 - Sources の取得量の上限 (ダウンロードと走査) は、skill 全体の上限の 2 倍と従来値の大きい方に自動で広がります。
 - 画像などのバイナリは Library に `binary` として表示します (「Binary file · サイズ」)。編集はできず、削除はできます。実行時には元のバイト列のまま書き出します。旧 `skill_folders` で渡す古い Child にはバイナリを含めません (警告をログに出します)。
@@ -936,7 +937,7 @@ Console Chat は `POST /admin/chat/completions` に `X-Kotoyose-Detach: 1` を�
 
 `config.yml` の `settings.turn_timeout_seconds` に正の整数（秒）を設定すると、1 ターンの実行時間の上限を変更できます（未指定時は `3600` 秒 = 60 分。2.5.5 までの既定値は `300` 秒でした）。優先順位は、alias の `timeout_seconds`、非同期の子の `background.timeout_minutes`、`settings.turn_timeout_seconds`、`3600` 秒の順です。承認待ちの時間は数えません。設定はターン開始時に読み取るため、設定の再読み込み後に始まるターンから反映されます。上限を超えたターンは `turn execution limit exceeded: <秒>` で失敗し、Console には上限の分数と設定名が表示されます。`1` から `86400` (24 時間) までの整数だけを受け付け、`null` や範囲外の値は設定検証で拒否されます。
 
-Console の Settings › Advanced の `Longest time for one reply` でも分単位 (1〜1440) で変更でき、既定値に戻すこともできます。保存すると、次のターンから反映されます。
+Console の Settings › Limits の `Longest time for one reply` でも分単位 (1〜1440) で変更でき、既定値に戻すこともできます。保存すると、次のターンから反映されます。
 
 ### 承認待機タイムアウト (`approval_timeout_seconds`)
 
@@ -1077,10 +1078,11 @@ TTFT はターンの受信から最初のテキスト・思考の差分、また
 | 上の行 | alias の札、ツールセット | alias の札は alias を選んだときだけ出ます (× で外す)。ツールセットは `No toolset` か `toolsets` のどれか。入りきらないときは横にスクロールし、右端が薄くなります |
 | 下の行 | `+` | 添付 |
 | 下の行 | モデル + effort (例 `Opus 5.5 High ▾`) | 上に `Effort ›`、下に `Model ›`。effort はそのモデルが対応する段と `default` で、選択中が塗られます。effort が既定のときは表示名だけを出します。モデルは provider ごとに並び、最後に `Combos` と、たためる `Saved` (保存した alias。タグごと、タグ無しは `No tag`) が続きます。モデル名の横の薄い文字は、そのモデルで最後に使った effort です |
-| 下の行 | 承認 (盾のアイコン) | 短い名前 (Read only / Ask all / Auto edit / Auto edit, ask / Full)。並びは 読むだけ → すべて確認 → 編集まで自動 → 編集は自動・ほかは確認 → 全許可。`Full` のときだけ警告色です。スマホ幅では Read / Ask / Edit / Auto / Full と表示します |
+| 下の行 | 承認 (盾のアイコン) | 短い名前 (Read only / Ask all / Auto edit / Auto edit, ask / Auto / Full)。並びは 読むだけ → すべて確認 → 編集まで自動 → 編集は自動・ほかは確認 → 提供元の自動 → 全許可。`Full` のときだけ警告色です。スマホ幅では Read / Ask / Edit / Edit? / Auto / Full と表示します |
 | 下の行 | コンテキストの円 | 使用率を扇形で示し、PC では `16%` のように数字も出します。80% で黄、95% で赤。押すと `Context` タブを開きます |
 | 下の行 | 送信 `↑` | 実行中は、入力欄に文字があれば `Queue`、空なら停止 `■` に替わります (`aria-label` と `title` は Send / Queue / Stop)。送信キーは Chat settings の `Send message with` で選べます |
 
+- **足りないものを足す** (v2.8): 各メニューの最後から、その場で足せます。フォルダは `+ Add a folder…` (新しいフォルダも作れます)、ツールセットは `+ New toolset`、モデルは `+ Add an AI tool` です。
 - **alias を選んだとき**: チップに alias の中身 (モデル・ツールセット・場所) を出し、左下に alias 名の札が付きます。部品を変えると札は `lead (changed)` になり、その場の組み合わせとして送ります。札の × で alias を外します。
 - **選択できないモデルを消す**: 選んだ place の機械にログインのない provider のモデルは一覧に出さず、`N providers need a login on <machine>` と 1 行だけ表示します。
 - **古い保存データ**: 以前の Console が保存した engine 名の選択は無視し、既定のモデルに戻ります。
@@ -1149,7 +1151,7 @@ Claude Code から取り込んだ会話 (`host:claude:<session id>`) は、次�
 
 ### 承認プリセットと「このセッション中は許可」
 
-承認は 5 つの固定プリセットから選びます。各プリセットは、道具の分類ごとに許可・確認・拒否を決めます。表と Chat の選択肢は、制限の強い順に並びます。
+承認は 6 つの固定プリセットから選びます。各プリセットは、道具の分類ごとに許可・確認・拒否を決めます。表と Chat の選択肢は、制限の強い順に並びます。
 
 | プリセット (`id`) | 表示名 | read | edit | execute | other | 上限 |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -1157,11 +1159,13 @@ Claude Code から取り込んだ会話 (`host:claude:<session id>`) は、次�
 | `ask-all` | Ask for everything but reads | 許可 | 確認 | 確認 | 確認 | write |
 | `edit-auto` | Auto edit, no commands | 許可 | 許可 | 拒否 | 拒否 | write |
 | `edit-auto-ask` (既定) | Auto edit, ask for the rest | 許可 | 許可 | 確認 | 確認 | write |
+| `auto` | Auto (provider reviews risky actions) | 許可 | 提供元が判断 | 提供元が判断 | 提供元が判断 | full |
 | `full` | Allow everything | 許可 | 許可 | 許可 | 許可 | full |
 
 - 分類は、`read` / `search` / `think` が read、`edit` / `write` / `delete` / `move` が edit、`execute` が execute、それ以外 (MCP、web など) が other です。
 - 上限は、従来の `surface` と同じ位置で provider のサンドボックスを決めます。プリセットが確認や拒否を決めても、上限を超える権限は与えません。client の `max_surface` と `allow_full` も従来どおり上限です。
 - 既定のプリセットは、選択列、toolset の `approval`、compose alias の `approval`、alias の `approval_preset` の順に、より具体的な指定が優先されます。何も指定しなければ `edit-auto-ask` です。
+- **Chat の新しい会話** (v2.8): 何も選んでいなければ `auto` で始まります。危険な操作は Claude Code や Codex 自身が確かめ、必要なときだけ聞きます。`auto` を使えないモデル (API の接続など) では `edit-auto-ask` です。はじめの送信までは、モデルを変えると合わせて変わります。toolset、プロジェクト、alias に承認の指定があれば、それを使います。前からある会話の承認は変わりません。
 - 承認カードの `Allow for this session` を押すと、その分類の「確認」が、このセッションの間は許可になります。拒否と上限は変わりません。許可はセッションに保存され、セッションのプリセットを変えると消えます。`Allow once` / `Reject once` は従来どおりです。
 - 旧形式の alias (`approval_preset` なし) は従来どおり `surface` と `approval` で判定し、`Allow for this session` は出せません。API キー経路 (`/v1/chat/approvals/{id}`) も `allow_for_session` を受け付けません。
 - Codex では、`workspace-write` の下で承認したコマンドはネットワークを使えません。ネットワークが必要な作業は `Allow everything` を選びます。
@@ -1185,7 +1189,7 @@ Claude Code から取り込んだ会話 (`host:claude:<session id>`) は、次�
 
 最初の返答が終わった会話に、安いモデルで短い題を付けます。既定では動きません。Settings › AI helpers の `Name chats automatically` でモデルを選ぶと動き始めます。選ぶまでは `Needs a model` と出ます。`Limits` に、呼び出しと成功の数、最後の失敗が出ます。
 
-- **候補の選び方**: `Model` でモデルを選びます。`+ Backup` で控えを足し、最大 3 件まで並べられます (`Remove` で削除)。モデルは一覧から選び、動かす接続はそのモデルを使えるものに自動で決まります (複数あれば選び直せます)。一覧に無いモデルは `Other…` で名前を入れます。上から順に試し、使えない候補は飛ばします。`Limits` の `Calls per hour` で 1 時間あたりの呼び出し数を 1〜600 の範囲で決めます (既定は 60 件)。
+- **候補の選び方**: `Model` でモデルを選びます。`+ Backup` で控えを足し、最大 3 件まで並べられます (`Remove` で削除)。モデルは一覧から選び、動かす接続はそのモデルを使えるものに自動で決まります (複数あれば選び直せます)。effort の段階があるモデルでは、effort も選べます (v2.8。`config.yml` では `settings.helper_efforts` に入ります)。一覧に無いモデルは `Other…` で名前を入れます。上から順に試し、使えない候補は飛ばします。`Limits` の `Calls per hour` で 1 時間あたりの呼び出し数を 1〜600 の範囲で決めます (既定は 60 件)。
 - **使えない接続と理由**: 次の接続は選べません。`How it works` の `Why … not offered` に、接続の名前と理由が出ます。モデルには他の人が書いたかもしれない文を読ませるので、道具を完全に外せる接続だけを使います。
   - `runs on another computer`: Child で動く接続
   - `bridge connection`: bridge の接続
@@ -1334,7 +1338,7 @@ alias に `delegates` か `team` があると、デタッチ実行 (Console の 
 - 親には `<agent-notification>` の形で `task-id`、`agent`、`conversation-id`、`status`、結果 (`<result>`) または理由 (`<error>`) を渡します。結果は 8,000 文字で切り、続きは `agent_status` で読めると添えます。完了した子の結果は、最後に道具を使った後の本文だけです (v2.6.1)。それより前の本文を省いたときはそのことを添え、`agent_status` に `full_text: true` を渡すと全文を読めます。失敗・取り消しの通知には、それまでの本文があれば `<partial-result>` で添えます (8,000 文字まで。`agent_status` の `partial_text` も同じ長さで、続きは読めません)。ACP の子 (agy など) が、断られた道具の後で自分から止まったときは、完了ではなく失敗 (`tool_refused`) になり、`<error>` に断った道具の名前が入ります。
 - 自動で起こすのは、管理者 (Console) の会話だけです。API キーで直接つないだ呼び出しには起きる親がいないので、結果は `agent_status` で読みます。
 - オーナーが送信したときに渡していない通知があれば、別の turn は立てず、そのメッセージの前に通知を添えて 1 回の turn にします。パネルから止めた子は起こさず、通知を次の送信に添えます。
-- オーナーの発言なしに続けて起こす回数には上限があります。上限は、選んだ toolset の `background.auto_wake`、なければ alias の `background.auto_wake`、なければ全体の既定 (Settings › Advanced の `How often an agent can continue on its own`、既定 30) の順に決まり、`0` なら自動では起こしません。上限に達すると起こさず、通知は次の送信に添えます。会話に出る区切りの行で返信を促し、その turn の末尾には `Auto-wake paused after N wakes (limit M).` の注記が 1 行出ます (N は起こした回数、M は上限)。オーナーが送信すると、回数は 0 に戻ります。
+- オーナーの発言なしに続けて起こす回数には上限があります。上限は、選んだ toolset の `background.auto_wake`、なければ alias の `background.auto_wake`、なければ全体の既定 (Settings › Limits の `How often an agent can continue on its own`、既定 30) の順に決まり、`0` なら自動では起こしません。上限に達すると起こさず、通知は次の送信に添えます。会話に出る区切りの行で返信を促し、その turn の末尾には `Auto-wake paused after N wakes (limit M).` の注記が 1 行出ます (N は起こした回数、M は上限)。オーナーが送信すると、回数は 0 に戻ります。
 - 親の turn が失敗するなどで起こせなかったときも、通知は渡さないまま残し、次の送信に添えます。理由は区切りの行に出ます。
 
 `background` で、親の toolset (または flat な alias) ごとに調整できます。`compose` の子は toolset の値を引き継ぎます。flat な alias の `background` は YAML だけで編集します。toolset の `background` は Toolsets の編集画面に出ます。
@@ -1348,7 +1352,7 @@ toolsets:
       timeout_minutes: 60  # 非同期の子の実行時間の既定 (1〜1440)。alias の timeout_seconds が優先
 ```
 
-全体の既定は、Console の Settings › Advanced の `How often an agent can continue on its own` で変えられます。0〜200 の整数を入れて `Save` を押すと、次の起床から反映されます。`Use default` で既定の 30 に戻せます。`config.yml` の `settings.auto_wake_default` に書いても同じです。
+全体の既定は、Console の Settings › Limits の `How often an agent can continue on its own` で変えられます。0〜200 の整数を入れて `Save` を押すと、次の起床から反映されます。`Use default` で既定の 30 に戻せます。`config.yml` の `settings.auto_wake_default` に書いても同じです。
 
 **既存の toolset の `auto_wake: 30`**: これまでに Console や YAML で保存した toolset には、`background.auto_wake: 30` が書かれていることがあります。書かれた値は全体の既定より優先されるので、その toolset は全体の既定を変えても 30 のまま動きます。全体の既定を継承させるには、Toolsets の編集画面で「Auto-wake turns」の欄を空にして保存するか、YAML の `auto_wake:` の行を消します。
 
@@ -1600,7 +1604,7 @@ Console から登録し、Child 側で provider、workspace、実行権限を承
 
 Console の `Enroll a child` で登録コードを発行します。住所欄を空にすると、コードには `KOTOYOSE_CHILD_ADDRESS` があればその値、なければ Console を開いている URL のホスト名に `KOTOYOSE_CHILD_PORT` (既定 8443) を付けた住所が入ります。この既定の住所は発行前に住所欄の入力例として表示され、発行後は `Child connects to:` に、コードへ入った住所が表示されます。
 Linux の機械には、`Copy Linux install command` でコピーした 1 行を貼るだけで、導入と登録がまとめて終わります (v2.7.2)。`sudo` は使いません。Child はユーザーの systemd サービスとして動きます。
-Host の Child 用ポートが無効 (`KOTOYOSE_CHILD_PORT` が未設定) のときは、その旨のヒントが出ます。
+Host の Child 用ポートが無効 (`KOTOYOSE_CHILD_PORT` が未設定) のときは、その旨のヒントが出ます。設定ファイルを持つ Host (Windows) では、`Turn on and restart` を押すと、空いているポートを選んで有効にし、再起動します (v2.8)。
 住所が `localhost`、`127.0.0.0/8`、`::1` のときは、別のマシンの Child から届かないという警告が出ます。`KOTOYOSE_CHILD_ADDRESS` を Host に設定するか、住所欄に Child から届く住所 (例: `192.168.1.10:8443`) を入力してください。
 登録コードは既定で `kyc1.eyJo…Xk3Q` のように省略表示されます。`Show code` で全文を表示し、`Copy code` でコード、`Copy command` で Child 側でそのまま実行できる `kotoyose-child-app enroll <code> --name <name>` をコピーできます。コードは単回使用で、有効期限は 5 分です。
 住所は `名前:ポート` の形です (例: `my-host.example.ts.net:8443`)。Console の URL (`https://…`) を貼ると、この形に直してコードへ入れます。ポートは `KOTOYOSE_CHILD_PORT` (既定 8443) になり、URL に 80・443・Console のポート以外の番号を書いたときは、その番号を使います。直せない住所では、コードを発行せずに理由を表示します。Child の回線は初めから TLS で暗号化し、Host と Child が互いの証明書を確かめるので、HTTPS を別に用意する必要はありません。

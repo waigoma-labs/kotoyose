@@ -420,7 +420,7 @@ export function mountConversation(chat) {
     chat.newChatBaseline = null;
     const name = settings ? null : loadDefaultAlias();
     let selection;
-    if (!name) selection = chat.initialSelection(settings);
+    if (!name) selection = chat.initialSelection(settings, undefined, { fresh: true });
     else if (chat.catalog.aliases?.some((alias) => alias.name === name)) selection = chat.initialSelection({ alias: name });
     else {
       chat.defaultAliasProblem = missingAliasMessage(name);

@@ -84,10 +84,11 @@ export function chooseAlias(sel, catalog, name) {
 /**
  * The selection a chat opens with. A conversation reopens on the connection it stored for its model (none included:
  * the connection sent is part of the CLI session's resume key); a new chat starts from `rememberedConnection(ref)`,
- * the connection last chosen for the model in this browser.
+ * the connection last chosen for the model in this browser. In a `fresh` chat an approval nobody chose is Auto where
+ * the model's tool has it; a conversation that exists keeps the server's default.
  */
 export function initialSelection({
-  catalog, sessionSettings: settings, project, lastCompletedModel, turns, preferred, rememberedConnection = () => null,
+  catalog, sessionSettings: settings, project, lastCompletedModel, turns, preferred, rememberedConnection = () => null, fresh = false,
 } = {}) {
   const projectName = settings?.project ?? project?.name ?? null;
   const preferredModel = findModel(catalog, preferred);
@@ -106,12 +107,22 @@ export function initialSelection({
   }
   const model = [settings?.model, project?.model, preferred].find((name) => known(catalog, name)) ?? fallback;
   if (!model && catalog?.aliases?.length) return chooseAlias(compose(catalog, fields), catalog, catalog.aliases[0].name);
-  return compose(catalog, {
+  const selection = compose(catalog, {
     ...fields, model,
     effort: settings?.model === model ? settings?.reasoning_effort ?? settings?.effort : project?.effort,
     connection: storedConnection(settings) !== undefined && settings.model === model
       ? storedConnection(settings) : rememberedConnection(model),
   });
+  const chosen = fields.approval ?? byName(catalog?.toolsets, selection.toolset)?.approval;
+  return fresh && !chosen ? withDefaultApproval(selection, catalog) : selection;
+}
+
+/** The approval of a new chat: Auto where the model's tool has it, else the server's default. `approvalDefault` marks
+ * it as not chosen by anyone, so it follows the model until the first message. */
+function withDefaultApproval(sel, catalog) {
+  const offered = allowedPresets(catalog ?? {}).some(({ id }) => id === AUTO_PRESET);
+  const approval = offered && autoSupported(sel, catalog) ? AUTO_PRESET : catalog?.default_preset ?? null;
+  return sel.approvalDefault && sel.approval === approval ? sel : { ...sel, approval, approvalDefault: true };
 }
 
 function edit(sel, fields) {
@@ -160,7 +171,10 @@ export const chooseFolder = (sel, _catalog, folder) => ({ ...sel, folder: folder
 export const chooseNoFolder = (sel) => ({ ...sel, folder: null, noFolder: true });
 /** The consent to give the folder to a model that may train on the data (per conversation, off by default). */
 export const chooseTrainingWorkspace = (sel, _catalog, allowed) => ({ ...sel, trainingWorkspace: allowed === true });
-export const chooseApproval = (sel, _catalog, approval) => edit(sel, { approval });
+export const chooseApproval = (sel, _catalog, approval) => {
+  const next = edit(sel, { approval });
+  return next.approvalDefault ? { ...next, approvalDefault: false } : next;
+};
 export const chooseToolset = (sel, _catalog, toolset) => edit(sel, { toolset });
 export const clearAlias = (sel) => ({ ...sel, alias: null, mode: SELECTION_MODE.COMPOSE });
 
@@ -312,7 +326,7 @@ export const APPROVAL_TITLES = {
 // Short chip labels for narrow screens, chosen by the approval value, not by the width.
 // Each value gets its own label (5 characters at most), taken from the words of its full label.
 export const APPROVAL_SHORT = Object.freeze({
-  "read-only": t("Read"), "ask-all": t("Ask"), ask: t("Ask"), "edit-auto": t("Edit"), "edit-auto-ask": t("Auto"), auto: "AI", full: t("Full"),
+  "read-only": t("Read"), "ask-all": t("Ask"), ask: t("Ask"), "edit-auto": t("Edit"), "edit-auto-ask": t("Edit?"), auto: t("Auto"), full: t("Full"),
 });
 
 /** The short approval label: the mapped name, else the first word of the label. */
@@ -384,10 +398,12 @@ export function autoSupported(sel, catalog) {
 
 /**
  * `next` after a change of run target: Auto does not survive a target that cannot run it. It falls back to the
- * approval the selection had before (when that was not Auto), else the default preset.
+ * approval the selection had before (when that was not Auto), else the default preset. In a `fresh` chat an approval
+ * nobody chose simply becomes the new target's own default.
  * @returns {{ selection: object, fellBack: boolean }}
  */
-export function settleAutoApproval(previous, next, catalog) {
+export function settleAutoApproval(previous, next, catalog, { fresh = false } = {}) {
+  if (fresh && next?.approvalDefault) return { selection: withDefaultApproval(next, catalog), fellBack: false };
   if (next?.approval !== AUTO_PRESET || autoSupported(next, catalog)) return { selection: next, fellBack: false };
   const before = previous?.approval && previous.approval !== AUTO_PRESET ? previous.approval : catalog?.default_preset ?? null;
   return { selection: { ...next, approval: before }, fellBack: true };

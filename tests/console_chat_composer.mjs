@@ -245,6 +245,20 @@ composerTest("selection_row_renders_five_chips_and_send", async () => {
   assert.equal(button("Full"), undefined);
 });
 
+composerTest("each menu offers a way to add what is missing", async () => {
+  await chip("toolset").fire("click");
+  assert.equal(main.all("a").find((link) => link.textContent === "+ New toolset").getAttribute("href"), "#/toolsets/new");
+}, undefined, null, { ...catalog, toolsets: [] });
+
+composerTest("the folder menu goes straight to the folder browser", async () => {
+  api.browse = async (path) => ({ path: path || "/host", parent: null, entries: [] });
+  await chip("folder").fire("click");
+  await button("+ Add a folder…").fire("click");
+  await flush();
+  assert.ok(side(), "the machine's panel is open");
+  assert.ok(pathField(), "on its folder browser");
+});
+
 const autoCatalog = {
   ...catalog,
   allow_full: true,
@@ -1853,7 +1867,8 @@ composerTest("with an alias selected, its name shows in the strip and the header
 test("approval short labels follow the value, not the width", async () => {
   const { approvalShortLabel } = await import("../assets/console/js/pages/chat/selection/selection-model.js");
   assert.equal(approvalShortLabel("read-only", "Read only"), "Read");
-  assert.equal(approvalShortLabel("edit-auto-ask", "Auto edit, ask"), "Auto");
+  assert.equal(approvalShortLabel("edit-auto-ask", "Auto edit, ask"), "Edit?");
+  assert.equal(approvalShortLabel("auto", "Auto"), "Auto");
   assert.equal(approvalShortLabel("ask-all", "Ask all"), "Ask");
   assert.equal(approvalShortLabel("ask", "Ask"), "Ask");
   assert.equal(approvalShortLabel("full", "Full"), "Full");
@@ -1865,7 +1880,7 @@ test("every approval value has its own short label of at most five characters", 
   const shorts = Object.keys(APPROVAL_NAMES).map((id) => APPROVAL_SHORT[id]);
   assert.equal(new Set(shorts).size, shorts.length, "no two canonical values share a label");
   assert.ok(shorts.every((label) => label && label.length <= 5));
-  assert.deepEqual(shorts, ["Read", "Ask", "Edit", "Auto", "AI", "Full"]);
+  assert.deepEqual(shorts, ["Read", "Ask", "Edit", "Edit?", "Auto", "Full"]);
 });
 
 for (const [target, forks] of [["work", false], ["win", true]]) {

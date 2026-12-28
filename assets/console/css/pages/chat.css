@@ -1402,6 +1402,8 @@ details.chat-tool-row > .chat-tool-summary:hover {
   color: var(--text-2);
   text-decoration: none;
 }
+button.chat-menu-footer { width: 100%; border-width: 1px 0 0; background: none; font: inherit; text-align: start; cursor: pointer; }
+.chat-menu-footer + .chat-menu-footer { margin-top: 0; border-top: 0; }
 .chat-menu-footer:hover,
 .chat-menu-footer:focus-visible { color: var(--text); outline: none; background: var(--raised); border-radius: 0 0 8px 8px; }
 .chat-menu-note { flex: none; margin: 0 8px 4px; color: var(--text-3); font-size: 12px; }
@@ -1750,6 +1752,7 @@ details.chat-tool-row > .chat-tool-summary:hover {
   .chat-selection-side .path-entry.path-icon { width: 44px; }
   .chat-selection-side .path-new-folder .input { height: 44px; }
   .chat-selection-option { align-items: center; }
+  .chat-menu-footer { min-height: 44px; padding-block: 12px; }
   .chat-folder-machines { --row: 44px; }
   /* Tall enough for five recent folders and five machines. */
   .chat-selection-popup--folder { max-height: min(85vh, 85dvh) !important; }

@@ -1,6 +1,6 @@
 // モデルの選択画面の中身: 検索・一覧・行の横パネル (Effort / Connection)・"Manage models"。
 // 何を選べて、選んだときに何をするかは呼び出し側が渡す。composer とサイドチャットが共有する。
-import { menuGroup, menuRow, searchField } from "./selection-menu.js";
+import { menuFooter, menuGroup, menuRow, searchField } from "./selection-menu.js";
 import { modelList } from "./model-list.js";
 import { effortLabel } from "../../components/model-label.js";
 import { el } from "../../core/dom.js";
@@ -54,6 +54,7 @@ export function modelMenu(ui, { groups, memory, isCurrent, describe, settings, o
   const { list, reveal } = modelList({ search: search.input, groups, row, isCurrent, memory, trailing });
   return { initialFocus: search.input, reveal, content: [
     search.node, above, list, below,
-    el("a", { class: "chat-menu-footer", href: "#/models", "data-menu-item": "", onclick: () => ui.close() }, t("Manage models")),
+    menuFooter({ label: t("+ Add an AI tool"), href: "#/start", onSelect: () => ui.close() }),
+    menuFooter({ label: t("Manage models"), href: "#/models", onSelect: () => ui.close() }),
   ] };
 }

@@ -484,6 +484,8 @@ globalThis.kotoyoseText = {
   "Changing a part starts from the model only; this alias's own prompts and tools are not carried over.": "一部を変えるとモデル単体の設定になり、この alias のプロンプトとツールは引き継ぎません。",
   "Saved": "保存済み",
   "Editing drops this alias's prompts and tools.": "変えると、この alias のプロンプトとツールが外れます。",
+  "A toolset gives the agent your prompts, skills and MCP tools.": "toolset は、プロンプト・skill・MCP のツールをまとめてエージェントに渡します。",
+  "+ New toolset": "+ 新しい toolset",
   "No toolset": "Toolset なし",
   "Remove alias": "alias を外す",
   "No folder": "フォルダなし",
@@ -652,6 +654,7 @@ globalThis.kotoyoseText = {
   "No folders opened here yet": "最近のフォルダなし",
   "‹ Places": "‹ Places",
   "Back to the places on {0}": "{0} の place に戻る",
+  "+ Add a folder…": "+ フォルダを追加…",
   "Search folders": "フォルダを検索",
   "offline": "オフライン",
   "{0} is offline": "{0} はオフライン",
@@ -757,6 +760,7 @@ globalThis.kotoyoseText = {
   "Subscription": "サブスク",
   "Search models": "モデルを検索",
   "{0} settings": "{0} の設定",
+  "+ Add an AI tool": "+ AI ツールを追加",
   "Manage models": "モデルを管理",
 
   // pages/chat/model-select.js
@@ -941,6 +945,7 @@ globalThis.kotoyoseText = {
   "Full": "すべて許可",
   "Read": "読み取り",
   "Ask": "確認",
+  "Edit?": "編集/確認",
   "Choose place": "place の選択",
   "Choose folder": "フォルダの選択",
   "The provider reviews risky actions": "危険な操作はプロバイダーが確認",
@@ -1194,7 +1199,7 @@ globalThis.kotoyoseText = {
   "Stopped": "停止済み",
   "{0} min": "{0} 分",
   "{0} seconds": "{0} 秒",
-  "Stopped at the run-time limit ({0}). Raise it in Settings › Advanced (or the alias's timeout_seconds) to allow longer turns.": "実行時間の上限 ({0}) で停止しました。長いターンを許可するには、設定 › 詳細 (または alias の timeout_seconds) で上限を上げてください。",
+  "Stopped at the run-time limit ({0}). Raise it in Settings › Limits (or the alias's timeout_seconds) to allow longer turns.": "実行時間の上限 ({0}) で停止しました。長いターンを許可するには、設定 › 上限 (または alias の timeout_seconds) で上限を上げてください。",
 
   // pages/chat/turn-store.js
   "Could not stop the turn": "ターンの停止に失敗",

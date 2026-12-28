@@ -10,7 +10,7 @@ import {
   HOST, comparable, folderChipLabel, folderDetail, folderMachines, folderMenu, groupWorktrees, looksLikePath,
   machineOf, placeForFolder, placeHolding, placeNameFor, sameFolder, shortenPath, worktreeOf,
 } from "./selection/folder-model.js";
-import { emptyLine, menuGroup, menuRow, searchField } from "./selection-menu.js";
+import { emptyLine, menuFooter, menuGroup, menuRow, searchField } from "./selection-menu.js";
 import { chooseFolder, chooseNoFolder, choosePlace, folderLock } from "./selection/selection-model.js";
 
 // The machines stay in view under the recent folders, so only a few recent ones are listed before a search.
@@ -120,6 +120,8 @@ export function folderPicker(chat, ui, { recentFolders = new Map(), children = a
   const recent = new Map();
   let machines = folderMachines(places);
   let refreshSide = null;
+  /** The open machine panel's folder browser, shown by "+ Add a folder…". */
+  let browseSide = null;
   const choose = (place, path) => useFolder(ui, place, path);
   const isCurrent = (place, path) => selection.place === place && selection.folder === path;
   // The Host's folders are off while the model would not get them (consent first, or never); a Child is not restricted.
@@ -317,6 +319,7 @@ export function folderPicker(chat, ui, { recentFolders = new Map(), children = a
     };
     browsing(false);
     toggle?.addEventListener("click", () => browsing(toggle.getAttribute("aria-expanded") === "true"));
+    browseSide = () => { if (toggle?.getAttribute("aria-expanded") === "false") toggle.click(); };
     view.append(back, own.node, items, opener);
     return { label: t`Folders on ${words}`, initialFocus: own.input, content: view };
   }
@@ -342,7 +345,10 @@ export function folderPicker(chat, ui, { recentFolders = new Map(), children = a
     })));
   }
 
+  /** Opens the panel of each machine that can be browsed now. */
+  const openers = new Map();
   function machineRow(machine) {
+    openers.delete(machine.id);
     const here = machine.places.find(({ name }) => name === selection.place);
     // An offline Child cannot list or open folders: its row says so and opens nothing.
     if (!machine.online) {
@@ -366,6 +372,7 @@ export function folderPicker(chat, ui, { recentFolders = new Map(), children = a
     });
     if (here) row.option.setAttribute("data-current", "");
     open = ui.attachSide(row, () => machinePanel(machine), t`Folders on ${machineWords(machine)}`);
+    openers.set(machine.id, open);
     return row.node;
   }
 
@@ -385,19 +392,32 @@ export function folderPicker(chat, ui, { recentFolders = new Map(), children = a
     }).node : null);
   }
 
+  // Straight to the folder browser of the chat's machine (this one when that cannot be browsed), a new folder included.
+  const addSlot = el("div");
+  function renderAdd() {
+    fill(addSlot, openers.size && !query() ? menuFooter({ label: t("+ Add a folder…"), onSelect: () => {
+      (openers.get(currentMachine) ?? openers.get(HOST) ?? [...openers.values()][0])();
+      browseSide?.();
+    } }) : null);
+  }
+
   function render() {
     // Typing again drops a refusal for the earlier path.
     renderNoFolder();
     fill(useSlot, useRow(currentMachine, query()));
     renderRecent();
     renderMachines();
+    renderAdd();
   }
   search.input.addEventListener("input", render);
   render();
   void children().then((list) => {
     machines = folderMachines(places, list);
     // A rebuilt row would orphan an open side panel or the focused row; the next opening shows the Children.
-    if (!machinesSlot.contains(document.activeElement) && !hasOpenRow(machinesSlot)) renderMachines();
+    if (!machinesSlot.contains(document.activeElement) && !hasOpenRow(machinesSlot)) {
+      renderMachines();
+      renderAdd();
+    }
   });
   for (const place of places) {
     recentFoldersOf(recentFolders, place.name).then((paths) => {
@@ -410,7 +430,7 @@ export function folderPicker(chat, ui, { recentFolders = new Map(), children = a
   return {
     initialFocus: search.input, placement: "roomiest",
     // Only the recent folders scroll; the machines stay under them like a footer.
-    content: [search.node, el("div", { class: "chat-menu-list", role: "radiogroup", "aria-label": t("Folders") }, noFolderSlot, useSlot, recentSlot), machinesSlot],
+    content: [search.node, el("div", { class: "chat-menu-list", role: "radiogroup", "aria-label": t("Folders") }, noFolderSlot, useSlot, recentSlot), machinesSlot, addSlot],
   };
 }
 

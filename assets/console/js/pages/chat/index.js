@@ -94,8 +94,8 @@ export async function renderChat(main, { config, rest, query = null }) {
   chat.catalog = {
     aliases: Object.keys(config?.aliases ?? {}).sort().map((name) => ({ name })),
   };
-  chat.initialSelection = (settings, turns) => initialSelection({
-    catalog: chat.catalog, sessionSettings: settings, turns, preferred: preferredModel(),
+  chat.initialSelection = (settings, turns, { fresh = false } = {}) => initialSelection({
+    catalog: chat.catalog, fresh, sessionSettings: settings, turns, preferred: preferredModel(),
     rememberedConnection: (ref) => chat.modelConnections?.get(ref) ?? null,
   });
   chat.selection = chat.initialSelection();
