@@ -245,6 +245,7 @@ const { connectionProviderId } = await load("components/provider-connections.js"
 const connection = { id: "key", driver: "openai", profile: "openai", on: "child:win", data_policy: "trains", show_quota: true, auth: { kind: "api_key", secret: null, env: "OPENAI_API_KEY", base_url: "https://endpoint.invalid/v1" } };
 const connectionWrites = [];
 api.putConnection = async (...args) => connectionWrites.push(args);
+api.checkConnection = async () => ({ auth: "ok" });
 api.machine = api.tools = api.secrets = api.providerDeclarations = async () => ({});
 const byLabel = (root, tag, label) => root.all(tag).find((node) => node.getAttribute("aria-label") === label);
 const setControl = async (node, value, type = "change") => {

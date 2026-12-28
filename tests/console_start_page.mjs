@@ -7,7 +7,7 @@ import { flush, installFakeDom } from "./support/fake-dom.mjs";
 installFakeDom();
 const { renderStart } = await import("../assets/console/js/pages/start/index.js");
 const { renderDashboard } = await import("../assets/console/js/pages/dashboard/index.js");
-const { guideHash, nextStepsWanted, setNextSteps, skipGuide } = await import("../assets/console/js/pages/start/model.js");
+const { guideHash, nextStepsWanted, setGuideGoing, setNextSteps, skipGuide } = await import("../assets/console/js/pages/start/model.js");
 const { firstChatIdeas } = await import("../assets/console/js/pages/chat/first-chat.js");
 const { el } = await import("../assets/console/js/core/dom.js");
 
@@ -20,9 +20,11 @@ test("the guide connects an installed tool, makes the place and saves the folder
   t.mock.method(api, "setup", async () => ({ home: "/srv/me", tools: { codex: { installed: true }, grok: { installed: false, install: "curl -fsSL 'https://x.example/i.sh' | bash" } } }));
   t.mock.method(api, "connections", async () => ({ connections }));
   t.mock.method(api, "webPushDevices", async () => ({ subscriptions: [] }));
-  t.mock.method(api, "putConnection", async (name, sent) => {
+  t.mock.method(api, "startConnectionLogin", async (name, sent) => {
     writes.push(["connection", name, sent.driver]);
+    if (writes.length === 1) return { session_id: "s", connection_id: name, status: "failed", error: "Login timed out" };
     connections = [{ id: name, provider: "codex", kind: "subscription", on: "local", state: { auth: "ok" } }];
+    return { session_id: "s2", connection_id: name, status: "succeeded" };
   });
   t.mock.method(api, "putPlace", async (name, sent) => { writes.push(["place", name, sent.cwd, sent.roots]); });
   const main = el("main");
@@ -36,6 +38,13 @@ test("the guide connects an installed tool, makes the place and saves the folder
   assert.equal(current(), 0);
   await button(main, "Use").fire("click");
   await flush();
+  assert.match(main.textContent, /Login timed out/, "a sign-in that failed leaves no connection behind");
+  assert.equal(current(), 0);
+  writes.length = 0;
+  writes.push("again");
+  await button(main, "Use").fire("click");
+  await flush();
+  writes.shift();
   assert.deepEqual(writes, [["connection", "codex-sub", "codex"], ["place", "host", null, []]]);
   assert.match(main.textContent, /Ready/);
   assert.equal(current(), 1);
@@ -97,8 +106,17 @@ test("a new chat on a Host without connections opens the guide first", async (t)
   await renderChat(el("main"), { config: { connections: {} }, rest: [] });
   assert.deepEqual(opened, ["#/start"]);
   assert.equal(guideHash({ connections: { a: {} } }), null);
+  // The last chat of an earlier installation is not a chat of this Host.
+  opened.length = 0;
+  await renderChat(el("main"), { config: { connections: {}, places: {} }, rest: ["conv-1"] });
+  assert.deepEqual(opened, ["#/start"]);
+  // Signed in, but not finished: the guide goes on until a folder is chosen or it is skipped.
+  setGuideGoing(true);
+  assert.equal(guideHash({ connections: { a: {} }, places: { host: { cwd: null } } }), "#/start");
+  assert.equal(guideHash({ connections: { a: {} }, places: { host: { cwd: "/srv" } } }), null);
   skipGuide();
   assert.equal(guideHash({ connections: {} }), null);
+  assert.equal(guideHash({ connections: { a: {} }, places: {} }), null);
 });
 
 test("what comes next is offered to the browser that went through the guide, until dismissed", () => {

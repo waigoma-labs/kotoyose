@@ -308,7 +308,10 @@ export const api = {
   deleteSkillFile: (name, path) => request("DELETE", `/admin/library/skills/${enc(name)}/files/${encPath(path)}`),
   putClient: (name, body) => request("PUT", `/admin/clients/${enc(name)}`, body),
   deleteClient: (name) => request("DELETE", `/admin/clients/${enc(name)}`),
-  startConnectionLogin: (id) => request("POST", `/admin/connections/${enc(id)}/login`, {}),
+  /** `connection` is one that is not saved yet: the Host saves it once the sign-in works. */
+  startConnectionLogin: (id, connection = null) => request("POST", `/admin/connections/${enc(id)}/login`, connection ? { connection } : {}),
+  /** Whether a connection that is not saved yet works (`auth`); nothing is saved. */
+  checkConnection: (name, connection) => request("POST", `/admin/connections/${enc(name)}/check`, connection),
   pollConnectionLogin: (id, sessionId) => request("GET", `/admin/connections/${enc(id)}/login/${enc(sessionId)}`),
   submitConnectionLoginCode: (id, sessionId, code) => request("POST", `/admin/connections/${enc(id)}/login/${enc(sessionId)}/code`, { code }),
   cancelConnectionLogin: (id, sessionId) => request("DELETE", `/admin/connections/${enc(id)}/login/${enc(sessionId)}`),

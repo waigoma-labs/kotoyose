@@ -132,7 +132,7 @@ export function openConnectionPane(detailPane, connections, selectedConnId, { pr
     mount: detailPane,
     hideHead: true,
     isDirty: editor.isDirty,
-    onDispose: () => auth?.teardown(),
+    onDispose: () => { auth?.teardown(); editor.teardown(); },
   });
   let shown = JSON.stringify([conn?.state, conn?.keys]);
   return {

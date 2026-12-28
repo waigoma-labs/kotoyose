@@ -17,7 +17,7 @@ import { preferredModel, savePreferredModel } from "../chat/helpers.js";
 import { pushSettingsSection } from "../chat/push-settings.js";
 import { NEW_CONNECTION } from "../providers/helpers.js";
 import { connectionLogin } from "../providers/login-ui.js";
-import { HOST_PLACE, connectionFor, currentStep, firstModel, placeFor, setNextSteps, skipGuide, toolRows } from "./model.js";
+import { HOST_PLACE, connectionFor, currentStep, firstModel, isFresh, placeFor, setGuideGoing, setNextSteps, skipGuide, toolRows } from "./model.js";
 
 const INSTALL_POLL_MS = 2000;
 
@@ -72,6 +72,8 @@ function toolsStep(ctx) {
   } }, t("Check again"));
   const error = errorLine();
   const logins = new Map();
+  /** Tools being signed in for the first time; the Host saves the connection once that works. */
+  const drafts = new Map();
   let timer = null;
   let stopped = false;
 
@@ -115,25 +117,40 @@ function toolsStep(ctx) {
     ]);
   let shown = "";
 
-  async function use(provider, button) {
-    button.disabled = true;
+  function use(provider) {
     error.textContent = "";
-    try {
-      const { name, body } = connectionFor(provider, ctx.connections.map(({ id }) => id));
-      await api.putConnection(name, body);
-      setNextSteps("show");
-      await ctx.savePlace(null);
-      await ctx.reload();
-    } catch (failure) {
-      error.textContent = failure.message;
-      button.disabled = false;
-    }
+    drafts.get(provider)?.login.teardown();
+    const { name, body } = connectionFor(provider, ctx.connections.map(({ id }) => id));
+    const draft = { active: false, attempt: (drafts.get(provider)?.attempt ?? 0) + 1 };
+    draft.login = connectionLogin({ id: name, kind: "subscription", ...body }, async () => {
+      try {
+        setNextSteps("show");
+        await ctx.savePlace(null);
+        await ctx.reload();
+      } catch (failure) {
+        error.textContent = failure.message;
+      }
+    }, {
+      draft: body,
+      onActive(active) {
+        draft.active = active;
+        ctx.redraw();
+      },
+    });
+    drafts.set(provider, draft);
+    ctx.redraw();
+    return draft.login.begin();
   }
 
   function row({ provider, installed, install: command, installing, installError, connection, ready }) {
     const { product, vendor } = providerName(provider);
     const checking = connection?.state?.checking === true;
-    let login = null;
+    const draft = connection ? null : drafts.get(provider);
+    if (connection) {
+      drafts.get(provider)?.login.teardown();
+      drafts.delete(provider);
+    }
+    let login = draft?.login ?? null;
     if (connection && !ready && !checking) {
       // The same sign-in panel stays through redraws: it may be waiting for a code.
       login = logins.get(connection.id) ?? connectionLogin(connection, ctx.reload);
@@ -143,8 +160,8 @@ function toolsStep(ctx) {
       logins.get(connection.id)?.teardown();
       logins.delete(connection.id);
     }
-    const useButton = el("button", { class: "btn btn-sm btn-primary", type: "button", "aria-label": t`Use ${product}` }, t("Use"));
-    useButton.addEventListener("click", () => use(provider, useButton));
+    const useButton = el("button", { class: "btn btn-sm btn-primary", type: "button", disabled: draft?.active, "aria-label": t`Use ${product}` }, t("Use"));
+    useButton.addEventListener("click", () => use(provider));
     const installButton = el("button", { class: "btn btn-sm", type: "button", "aria-label": t`Install ${product}` }, t("Install"));
     installButton.addEventListener("click", () => install(provider, installButton));
     return el("div", { class: "start-tool", "data-focus-key": provider },
@@ -165,7 +182,8 @@ function toolsStep(ctx) {
     draw() {
       const rows = toolRows(ctx.tools, ctx.connections);
       const signature = JSON.stringify(rows.map(({ provider, installed, installing, installError, connection, ready }) =>
-        [provider, installed, installing, installError, connection?.id, connection?.state?.auth, connection?.state?.checking, ready]));
+        [provider, installed, installing, installError, connection?.id, connection?.state?.auth, connection?.state?.checking, ready,
+          connection ? null : [drafts.get(provider)?.attempt, drafts.get(provider)?.active]]));
       view.setDone(ctx.canChat());
       if (signature === shown) return;
       shown = signature;
@@ -183,6 +201,7 @@ function toolsStep(ctx) {
       stopped = true;
       clearTimeout(timer);
       for (const login of logins.values()) login.teardown();
+      for (const { login } of drafts.values()) login.teardown();
     },
   };
 }
@@ -236,6 +255,7 @@ export async function renderStart(main, { config, isCurrent = () => true }) {
     return undefined;
   }
   if (!isCurrent() || !main.isConnected) return undefined;
+  if (isFresh(config)) setGuideGoing(true);
 
   ctx.canChat = () => toolRows(ctx.tools, ctx.connections).some((row) => row.ready)
     || ctx.connections.some((conn) => conn.kind !== "subscription");
@@ -256,6 +276,7 @@ export async function renderStart(main, { config, isCurrent = () => true }) {
   };
   const chat = el("a", { class: "btn btn-primary", href: "#/chat", onclick: async (event) => {
     event.preventDefault();
+    if (ctx.canChat()) setGuideGoing(false);
     setNextSteps("show");
     await suggestModel().catch(() => {});
     location.hash = "#/chat";

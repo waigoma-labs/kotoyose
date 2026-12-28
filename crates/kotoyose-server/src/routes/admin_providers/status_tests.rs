@@ -129,7 +129,13 @@ async fn bridge_connection_reports_the_target_state() {
 async fn saved_bridge_returns_inherited_fields() {
     let config = bridge_config();
     let state = memory_state();
-    let row = saved_view(&state, &config, "nv-claude").await;
+    let row = cached_view(
+        &state,
+        &config,
+        "nv-claude",
+        &config.connections["nv-claude"],
+    )
+    .await;
     assert_eq!(row["profile"], "nvidia");
     assert_eq!(row["data_policy"], "trains");
 }

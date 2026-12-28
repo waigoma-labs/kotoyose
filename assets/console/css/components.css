@@ -1517,9 +1517,23 @@ p.card-body.muted {
 }
 .tag-chips { gap: 4px; }
 .unsaved {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   color: var(--warning);
   font-size: 12px;
 }
+.unsaved[hidden] { display: none; }
+.unsaved::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.connection-trial { display: grid; gap: 8px; justify-items: start; }
+.connection-trial:empty { display: none; }
+.connection-trial > .stack { width: 100%; }
 .item-list,
 .mcp-tool-list {
   display: flex;
@@ -1721,8 +1735,9 @@ p.card-body.muted {
 .page-head .btn:not(.btn-sm) { height: 28px; padding: 0 12px; font-size: 13px; }
 .page-head .btn-primary { background: transparent; color: var(--accent); border-color: rgba(63, 185, 166, 0.55); font-weight: 500; }
 .page-head .btn-primary:hover { background: rgba(63, 185, 166, 0.12); color: #6fd3c3; }
-.editor-actions .btn-primary { height: 28px; padding: 0 14px; font-size: 13px; }
-.editor-actions .btn-primary:disabled { background: transparent; border-color: var(--hairline); color: var(--text-3); opacity: 1; }
+.editor-actions .btn-primary { height: 30px; min-width: 72px; padding: 0 16px; border-radius: 8px; font-size: 13px; justify-content: center; }
+.editor-actions .btn-primary:disabled { background: var(--raised); border-color: transparent; color: var(--text-3); opacity: 1; }
+.editor-actions .btn-primary.is-saving { background: rgba(63, 185, 166, 0.16); color: var(--accent); }
 .settings-item-actions .btn,
 .btn-icon {
   justify-content: center;

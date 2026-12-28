@@ -607,11 +607,6 @@ async fn row(
     result
 }
 
-/// 保存後の設定から行を作る。継承後の provider / data_policy を返すため、送られた値ではなく設定の接続を使う。
-async fn saved_view(state: &AppState, config: &ConfigV2, name: &str) -> Value {
-    view(state, config, name, &config.connections[name]).await
-}
-
 /// 新しいキャッシュがなければ probe の完了を待つ。
 async fn view(state: &AppState, config: &ConfigV2, id: &str, conn: &Connection) -> Value {
     let on = place(config, id, conn);
@@ -828,7 +823,7 @@ pub async fn probe(
     ))
 }
 
-fn parse_connection(mut body: Value) -> Result<Connection, AppError> {
+pub(super) fn parse_connection(mut body: Value) -> Result<Connection, AppError> {
     if body
         .get("claude_env")
         .is_some_and(|v| !v.is_null() && !v.is_object())
@@ -906,6 +901,62 @@ fn add_first_place(config: &mut ConfigV2, on: &Placement) {
     }
 }
 
+/// `name` の接続を入れた設定。保存はしない。
+pub(super) fn with_connection(config: &ConfigV2, name: &str, conn: &Connection) -> ConfigV2 {
+    let mut next = config.clone();
+    next.connections.insert(name.to_owned(), conn.clone());
+    add_first_place(&mut next, &conn.on);
+    next
+}
+
+/// まだ保存していない接続の状態。残量は読まない。
+pub(super) async fn draft_state(
+    state: &AppState,
+    id: &str,
+    conn: &Connection,
+    on: &Placement,
+) -> Value {
+    if let AuthConfig::LocalLlm { base_url, .. } = &conn.auth {
+        return endpoint_state(base_url).await;
+    }
+    let mut conn = conn.clone();
+    conn.show_quota = false;
+    live_state(state, id, &conn, on).await
+}
+
+/// ローカルの LLM が応答するか。返事の内容は問わない。
+async fn endpoint_state(base_url: &str) -> Value {
+    let url = format!("{}/models", base_url.trim_end_matches('/'));
+    let answered = match super::admin_provider_auth::safe_client() {
+        Ok(client) => client.get(url).send().await.is_ok(),
+        Err(_) => false,
+    };
+    if answered {
+        json!({"auth":"ok"})
+    } else {
+        json!({"auth":"unknown","last_error":"API endpoint unreachable"})
+    }
+}
+
+/// Admin + CSRF で、まだ保存していない接続が使えるかを確かめる。設定は変えない。
+pub async fn check_connection(
+    _admin: RequireAdmin,
+    State(state): State<Arc<AppState>>,
+    Path(name): Path<String>,
+    parts: Parts,
+    Json(body): Json<Value>,
+) -> Result<Json<Value>, AppError> {
+    require_admin_csrf(&parts)?;
+    let conn = parse_connection(body)?;
+    let config = state.config.read().await.clone();
+    with_connection(&config, &name, &conn).validate()?;
+    let on = place(&config, &name, &conn);
+    let result = draft_state(&state, &name, &conn, &on).await;
+    Ok(Json(
+        json!({"auth": result["auth"], "last_error": result["last_error"]}),
+    ))
+}
+
 /// v2 と Console フォームを受理し、検証・永続化後に表示用接続を返す。
 pub async fn put_connection(
     _admin: RequireAdmin,
@@ -930,9 +981,7 @@ pub async fn put_connection(
                 "connection already exists",
             ));
         }
-        let mut next = guard.clone();
-        next.connections.insert(name.clone(), conn.clone());
-        add_first_place(&mut next, &conn.on);
+        let mut next = with_connection(&guard, &name, &conn);
         // v2 の認証型にない subscription secret は、移行ツールと同じ参照領域で保持する。
         // 実行時認証の保証には使わず、プローブはファイル・環境変数で判定する。
         let metadata_key = "migration_v1_subscription_secrets";
@@ -965,9 +1014,14 @@ pub async fn put_connection(
         guard.clone()
     };
     state.auth_failures.write().await.remove(&name);
-    state.provider_cache.write().await.clear();
+    // 状態の確認は CLI を起動するので、保存の応答では待たない。ほかの接続は前の値を出したまま確かめ直す。
+    {
+        let mut cache = state.provider_cache.write().await;
+        cache.invalidate(&name);
+        cache.mark_stale();
+    }
     Ok(Json(
-        json!({"status":"ok","name":name,"connection":saved_view(&state,&config,&name).await}),
+        json!({"status":"ok","name":name,"connection":cached_view(&state,&config,&name,&config.connections[&name]).await}),
     ))
 }
 

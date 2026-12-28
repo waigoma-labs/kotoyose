@@ -333,6 +333,10 @@ pub fn build_router(state: Arc<AppState>) -> Router {
             "/admin/connections/{name}/refresh",
             post(admin_providers::probe),
         )
+        .route(
+            "/admin/connections/{name}/check",
+            post(admin_providers::check_connection),
+        )
         .route("/admin/connections/{name}/login", post(admin_login::start))
         .route(
             "/admin/connections/{name}/login/{session_id}",

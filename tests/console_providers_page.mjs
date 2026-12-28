@@ -46,6 +46,7 @@ api.tools = api.children = api.secrets = async () => ({});
 api.providerDeclarations = async () => declarationCatalog;
 let rows = fixture;
 api.connections = async () => ({ connections: rows });
+api.checkConnection = async () => ({ auth: "ok" });
 
 let teardown;
 async function show(hash, { wide = false, refresh = async () => {} } = {}) {
@@ -386,6 +387,58 @@ test("creating a connection in the OpenAI-compatible API pane stores the OpenAI 
     data_policy: "no_training", show_quota: true,
   }]]);
   assert.equal(location.hash, "#/providers/openai_compat/connection/openai-apikey");
+});
+
+test("a new connection is saved only when it works", async () => {
+  rows = moreConnections;
+  api.secrets = async () => ({ secrets: [{ name: "http-key", set: true }] });
+  const writes = [];
+  api.putConnection = async (...args) => writes.push(args);
+  const checks = [];
+  try {
+    api.checkConnection = async (name, body) => { checks.push([name, body.auth.kind]); return { auth: "logged_out" }; };
+    await show("#/providers/openai_compat/connection/new");
+    await submit("Create");
+    assert.match(detail().textContent, /key was not accepted/);
+    assert.deepEqual([checks, writes], [[["openai-apikey", "api_key"]], []]);
+    // It could not be asked: the owner decides.
+    api.checkConnection = async () => ({ auth: "unknown", last_error: "API endpoint unreachable" });
+    await submit("Create");
+    assert.match(detail().textContent, /API endpoint unreachable Nothing was saved yet/);
+    assert.equal(writes.length, 0);
+    await button("Save anyway", detail()).fire("click");
+    assert.equal(writes.length, 1);
+  } finally {
+    api.checkConnection = async () => ({ auth: "ok" });
+  }
+  // A subscription is signed in first, and the Host saves it.
+  const started = [];
+  api.startConnectionLogin = async (id, body) => { started.push([id, body.auth.kind]); return { session_id: "s", status: "succeeded" }; };
+  await show("#/providers/claude/connection/new");
+  await submit("Create");
+  assert.deepEqual(started, [["claude-sub-2", "subscription"]]);
+  assert.equal(writes.length, 1);
+  assert.equal(location.hash, "#/providers/claude/connection/claude-sub-2");
+});
+
+test("a saved connection is no longer marked as unsaved while the page loads again", async () => {
+  rows = moreConnections;
+  let answer;
+  let reload;
+  api.putConnection = () => new Promise((resolve) => { answer = resolve; });
+  await show("#/providers/claude/connection/claude-key", { refresh: () => new Promise((resolve) => { reload = resolve; }) });
+  await change(control("input", "Base URL"), "https://api.example.com");
+  const mark = classes("unsaved", "span", detail())[0];
+  assert.equal(mark.hidden, false);
+  const done = submit();
+  await Promise.resolve();
+  assert.ok(button("Saving…", detail()));
+  answer({});
+  for (let i = 0; i < 10 && !reload; i += 1) await Promise.resolve();
+  assert.equal(mark.hidden, true);
+  assert.equal(button("Save", detail()).disabled, true);
+  reload();
+  await done;
 });
 
 test("connection editor lays its fields out as property rows", async () => {

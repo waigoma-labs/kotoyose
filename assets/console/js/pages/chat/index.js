@@ -38,7 +38,7 @@ import { mountStream } from "./stream.js";
 import { mountTabs } from "./tabs.js";
 import { mountTrajectory } from "./trajectory.js";
 import { createViewSwitch } from "./view-switch.js";
-import { guideHash } from "../start/model.js";
+import { guideHash, isUntouched } from "../start/model.js";
 import { mountSwipe } from "./swipe.js";
 import { isInProgressInteraction, partitionHistoryTurns } from "./turn-status.js";
 import { initialSelection, requestFields, storedConnection } from "./selection/selection-model.js";
@@ -47,8 +47,9 @@ import { createTitlePoll } from "./title-poll.js";
 import { createHostSync } from "./host-sync.js";
 
 export async function renderChat(main, { config, rest, query = null }) {
-  // The desktop app opens at a new chat. With nothing set up it cannot answer, so the guide comes first.
-  const guide = rest.length ? null : guideHash(config);
+  // The desktop app opens at the last chat, even one of a Host that was installed anew. With nothing set up it cannot
+  // answer, so the guide comes first.
+  const guide = rest.length && !isUntouched(config) ? null : guideHash(config);
   if (guide) {
     location.replace(guide);
     return undefined;

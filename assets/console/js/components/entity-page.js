@@ -12,7 +12,7 @@ import { NEW, textInput, validateName } from "./form.js";
 import { compactRow } from "./list.js";
 import { pageHeader } from "./page.js";
 import { createDirtyTracker, openPeek } from "./peek.js";
-import { editorHeader, moreMenu } from "./settings-parts.js";
+import { editorHeader, moreMenu, saveControls } from "./settings-parts.js";
 import { emptyState, errorLine, errorState, loadingState, notice } from "./states.js";
 
 // Search and the list's scroll position survive the router rebuilding the page on selection changes.
@@ -278,14 +278,14 @@ export function entityForm({
   tags?.node.addEventListener("tagchange", tracker.notify);
   const status = errorLine();
   const done = el("p", { class: "hint form-status", role: "status" }, flash === SAVED ? flash : null);
-  const button = el("button", { class: "btn btn-primary", type: "submit" }, isNew ? t("Create") : t("Save"));
-  const unsaved = el("span", { class: "unsaved", role: "status" }, t("Unsaved"));
+  const controls = saveControls({ isNew });
+  const { button, unsaved } = controls;
   let busy = false;
+  let saving = false;
   const sync = () => {
     const dirty = tracker.isDirty();
-    button.disabled = busy || (!isNew && !dirty);
+    controls.sync({ dirty, saving, busy });
     if (dirty) done.textContent = "";
-    unsaved.hidden = !dirty;
   };
   tracker.onChange(sync);
   const setBusy = (value) => { busy = value; sync(); };
@@ -320,7 +320,7 @@ export function entityForm({
       status.textContent = target.error;
       return;
     }
-    busy = true;
+    busy = saving = true;
     tags?.commitDraft();
     sync();
     status.textContent = "";
@@ -330,17 +330,19 @@ export function entityForm({
       outcome = await save(target.name) || {};
     } catch (error) {
       status.textContent = error.message;
-      busy = false;
+      busy = saving = false;
       sync();
       return;
     }
-    busy = false;
+    busy = saving = false;
     if (outcome.hash) {
       tracker.release();
       location.hash = outcome.hash;
       return;
     }
     tracker.markClean();
+    // Saved is saved: the mark must not wait for the page to load again.
+    sync();
     if ("refresh" in outcome) {
       await refresh({ notice: outcome.refresh });
       return;

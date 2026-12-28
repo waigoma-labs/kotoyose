@@ -15,6 +15,26 @@ export function editorHeader({ name, badge, description, tags, status, actions }
     description, status);
 }
 
+/**
+ * An editor's save button with the mark for unsaved edits. While a save runs the button says so and the mark is gone:
+ * the edits are on their way. `sync` returns nothing and is called after every change of `dirty` or `busy`.
+ */
+export function saveControls({ isNew, form = null }) {
+  const idle = isNew ? t("Create") : t("Save");
+  const button = el("button", { class: "btn btn-primary", type: "submit", form }, idle);
+  const unsaved = el("span", { class: "unsaved", role: "status" }, t("Unsaved"));
+  return {
+    button,
+    unsaved,
+    sync({ dirty, saving = false, busy = saving }) {
+      button.disabled = busy || (!isNew && !dirty);
+      button.textContent = saving ? t("Saving…") : idle;
+      button.classList.toggle("is-saving", saving);
+      unsaved.hidden = !dirty || saving;
+    },
+  };
+}
+
 /** A wrapping description editor whose line breaks from paste are stored as spaces. */
 export function descriptionField(value) {
   const input = textArea(value, {

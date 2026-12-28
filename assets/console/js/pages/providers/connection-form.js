@@ -5,10 +5,11 @@ import { childHomeFolderLoader } from "../../components/place-folder-loader.js";
 import { pathPicker } from "../../components/path-picker.js";
 import { textInput, validateName, selectInput, setSelectChoices } from "../../components/form.js";
 import { createDirtyTracker } from "../../components/peek.js";
-import { editorHeader, moreMenu, propertyRows } from "../../components/settings-parts.js";
+import { editorHeader, moreMenu, propertyRows, saveControls } from "../../components/settings-parts.js";
 import { errorLine } from "../../components/states.js";
 import { CONNECTION_AUTH_LABELS, connectionHash, connectionProviderId } from "../../components/provider-connections.js";
 import { NEW_CONNECTION } from "./helpers.js";
+import { connectionLogin } from "./login-ui.js";
 import { deleteImpact, deleteNote } from "./connection-delete.js";
 import { providerName } from "../../components/provider-names.js";
 import { keysEditor } from "./keys-editor.js";
@@ -310,8 +311,11 @@ export function connectionForm(conn, { secrets, connections, refresh, defaultPro
   syncConfigDir();
   const formId = "provider-connection-form";
   const status = errorLine();
-  const save = el("button", { class: "btn btn-primary", type: "submit", form: formId }, isNew ? t("Create") : t("Save"));
-  const unsaved = el("span", { class: "unsaved", role: "status" }, t("Unsaved"));
+  const controls = saveControls({ isNew, form: formId });
+  const { button: save, unsaved } = controls;
+  // A new connection is checked, or signed in, before it is saved: what that needs is shown here.
+  const trial = el("div", { class: "connection-trial" });
+  let login = null;
   let savedAuth = auth;
   const fields = () => ({
     driver: driver.value, provider: profile.value, on: placement.value, kind: kind.value,
@@ -324,14 +328,51 @@ export function connectionForm(conn, { secrets, connections, refresh, defaultPro
   const snapshot = (body) => JSON.stringify([id.value.trim(), body]);
   let baseline = snapshot(readBody());
   let busy = false;
+  let saving = false;
   const tracker = createDirtyTracker(null, { isChanged: () => snapshot(readBody()) !== baseline });
-  const syncActions = () => {
-    const dirty = tracker.isDirty();
-    save.disabled = busy || (!isNew && !dirty);
-    unsaved.hidden = !dirty;
-  };
+  const syncActions = () => controls.sync({ dirty: tracker.isDirty(), saving, busy });
   tracker.onChange(syncActions);
   const setBusy = (value) => { busy = value; syncActions(); };
+  const setSaving = (value) => { saving = value; setBusy(value); };
+  const leaveFor = (name, body) => {
+    tracker.release();
+    location.hash = connectionHash(name, connectionProviderId(body));
+  };
+  /** Sign in first; the Host saves the connection once that works. */
+  const createSignedIn = (name, body) => {
+    login?.teardown();
+    login = connectionLogin({ id: name, kind: "subscription", ...body }, () => leaveFor(name, body), { draft: body, onActive: setBusy });
+    trial.replaceChildren(login.node);
+    return login.begin();
+  };
+  /** Save a connection that works. A refused key is not saved; one that cannot be checked is the owner's call. */
+  const createChecked = async (name, body) => {
+    const create = async () => {
+      await api.putConnection(name, body);
+      if (form.isConnected) leaveFor(name, body);
+    };
+    const { auth: result, last_error: reason } = await api.checkConnection(name, body);
+    if (result === "ok" || result === "expiring") return create();
+    if (result === "logged_out" && body.on !== "isolated") throw new Error(t("The key was not accepted. Nothing was saved."));
+    const anyway = el("button", { class: "btn btn-sm", type: "button", onclick: () => run(create) }, t("Save anyway"));
+    trial.replaceChildren(el("p", { class: "hint", role: "status" },
+      reason ? t`Could not confirm that this connection works: ${reason}` : t("Could not confirm that this connection works."),
+      " ", t("Nothing was saved yet.")), anyway);
+    return undefined;
+  };
+  const run = async (work) => {
+    if (busy) return;
+    setSaving(true);
+    status.textContent = "";
+    trial.replaceChildren();
+    try {
+      await work();
+    } catch (error) {
+      status.textContent = error.message;
+    } finally {
+      setSaving(false);
+    }
+  };
   const remove = isNew ? null : moreMenu([{
     label: t("Delete"),
     danger: true,
@@ -379,27 +420,26 @@ export function connectionForm(conn, { secrets, connections, refresh, defaultPro
       const checked = claudeEnvFromRows(claudeEnv.read(), allowlist);
       if (checked.error) { status.textContent = checked.error; return; }
     }
+    if (isNew && body.auth.kind === "subscription" && body.on !== "isolated") {
+      status.textContent = "";
+      await createSignedIn(target.name, body);
+      return;
+    }
+    if (isNew) {
+      await run(() => createChecked(target.name, body));
+      return;
+    }
     const submitted = snapshot(body);
-    setBusy(true);
-    status.textContent = "";
-    try {
+    await run(async () => {
       await api.putConnection(target.name, body);
       savedAuth = body.auth;
       baseline = submitted;
-      if (!form.isConnected) return;
-      if (isNew) {
-        tracker.release();
-        location.hash = connectionHash(target.name, connectionProviderId(body));
-      } else if (!tracker.isDirty()) {
-        await refresh();
-      }
-    } catch (error) {
-      status.textContent = error.message;
-    } finally {
-      setBusy(false);
-    }
-  } }, rows);
+      // Saved is saved: the mark must not wait for the page to load again.
+      setSaving(false);
+      if (form.isConnected && !tracker.isDirty()) await refresh();
+    });
+  } }, trial, rows);
   tracker.attach(form);
   syncActions();
-  return { form, header, isDirty: tracker.isDirty };
+  return { form, header, isDirty: tracker.isDirty, teardown: () => login?.teardown() };
 }
