@@ -4,7 +4,7 @@ import { keepScrollPosition } from "../../core/scroll-memory.js";
 import { compactRow } from "../../components/list.js";
 import { providerHash } from "../../components/provider-connections.js";
 import { emptyState } from "../../components/states.js";
-import { PROVIDER_GROUPS, providerGroup, providerTone } from "./providers-model.js";
+import { groupedProviders, providerStateLabel, providerTone } from "./providers-model.js";
 
 let searchQuery = "";
 
@@ -25,24 +25,24 @@ export function providerList(selected) {
     const query = searchQuery.trim().toLowerCase();
     const visible = entries.filter((entry) => [entry.product, entry.vendor, ...entry.connections.map((conn) => conn.id)]
       .some((text) => text.toLowerCase().includes(query)));
-    const nextGroups = PROVIDER_GROUPS.map((group) => ({
-      ...group,
-      rows: visible.filter((entry) => providerGroup(entry) === group.key).map((entry) => ({
+    const nextGroups = groupedProviders(visible).map(({ key, label, entries: members }) => ({
+      key, label,
+      rows: members.map((entry) => ({
         id: entry.id, product: entry.product, vendor: entry.vendor,
-        count: entry.connections.length, tone: providerTone(entry),
+        count: entry.connections.length, tone: providerTone(entry), state: providerStateLabel(entry),
       })),
-    })).filter((group) => group.rows.length);
+    }));
     const signature = JSON.stringify(nextGroups);
     if (shown === signature) return;
     shown = signature;
     groups = nextGroups;
-    const sections = groups.map(({ label, rows }) => {
-      const links = rows.map(({ id, product, vendor, count, tone }) => compactRow({
+    const sections = groups.map(({ key, label, rows }) => {
+      const links = rows.map(({ id, product, vendor, count, tone, state }) => compactRow({
         title: el("span", { class: "provider-title" }, product, vendor && el("span", { class: "provider-vendor" }, vendor)),
-        href: providerHash(id), selected: id === selected, dot: { tone, label },
+        href: providerHash(id), selected: id === selected, dot: { tone, label: state },
         aside: el("span", { "aria-label": counted(count, "connection") }, String(count)),
       }));
-      return el("section", { class: "tag-group", "aria-label": label },
+      return el("section", { class: `tag-group${key === "other" ? " provider-others" : ""}`, "aria-label": label },
         el("h3", { class: "sub-title group-title" }, label),
         el("div", { class: "rows" }, links));
     });

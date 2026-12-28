@@ -111,7 +111,7 @@ for (const page of ["index.html", "login.html"]) {
       const localStorage = { getItem: () => { if (chosen === undefined) throw new Error("blocked"); return chosen; } };
       vm.runInNewContext(script, { document, localStorage, navigator: { language: browser }, location: { hash: "" }, window: {} });
       assert.equal(document.written.includes("/js/lang/ja.js"), page === "index.html" && document.documentElement.lang === "ja");
-      assert.equal(title.textContent, page === "login.html" && document.documentElement.lang === "ja" ? "サインイン" : "Sign in");
+      assert.equal(title.textContent, page === "login.html" && document.documentElement.lang === "ja" ? "ログイン" : "Sign in");
       return document.documentElement.lang;
     };
     assert.deepEqual([shown(null, "ja-JP"), shown(null, "ja"), shown(null, "en-US"), shown(undefined, "ja")], ["ja", "ja", "en", "ja"]);

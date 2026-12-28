@@ -21,6 +21,8 @@ export const PROVIDER_GROUPS = [
   { key: "ready", label: t("Ready") },
   { key: "empty", label: t("Not set up") },
 ];
+/** What is not one of the tools Kotoyose supports by name: any compatible endpoint, and declarations of one's own. */
+const OTHER_GROUP = { key: "other", label: t("Other providers") };
 
 export function declarationProviderId(row, connectionIds) {
   let identity = row.identity;
@@ -117,6 +119,17 @@ export function driverProvider(id, config, entries) {
   return [...entries.values()].find((entry) =>
     entry.drivers.has(id) || entry.connections.some((conn) => (DRIVER_IDS[conn.driver] || conn.driver) === id))?.id;
 }
+
+/** The list's groups in order: the supported tools by state, then everything else. */
+export function groupedProviders(entries) {
+  const supported = entries.filter(({ id }) => CLI_PROVIDERS.has(id));
+  return [
+    ...PROVIDER_GROUPS.map((group) => ({ ...group, entries: supported.filter((entry) => providerGroup(entry) === group.key) })),
+    { ...OTHER_GROUP, entries: entries.filter(({ id }) => !CLI_PROVIDERS.has(id)) },
+  ].filter((group) => group.entries.length);
+}
+
+export const providerStateLabel = (entry) => PROVIDER_GROUPS.find(({ key }) => key === providerGroup(entry)).label;
 
 export function providerGroup(entry) {
   if (!entry.connections.length) return "empty";

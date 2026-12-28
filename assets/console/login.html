@@ -64,11 +64,11 @@ if (matchMedia("(min-width: 641px) and (pointer: fine)").matches && !navigator.c
   try { chosen = localStorage.getItem("kotoyose.language"); } catch { /* blocked storage */ }
   if (chosen === "ja" || (chosen !== "en" && /^ja\b/i.test(navigator.language))) {
     const texts = {
-      "Sign in — Kotoyose Console": "サインイン — Kotoyose Console",
-      "Sign in": "サインイン",
+      "Sign in — Kotoyose Console": "ログイン — Kotoyose Console",
+      "Sign in": "ログイン",
       "Username": "ユーザー名",
       "Password": "パスワード",
-      "Keep me signed in on this device": "この端末ではサインインしたままにする",
+      "Keep me signed in on this device": "この端末ではログインしたままにする",
       "Invalid username or password.": "ユーザー名かパスワードが違います。",
       "Authentication is disabled (KOTOYOSE_TOKEN is unset).": "認証が無効になっています (KOTOYOSE_TOKEN が未設定です)。",
     };
