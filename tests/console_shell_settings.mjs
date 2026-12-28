@@ -163,7 +163,7 @@ test("Console entry point and Settings navigation", async (t) => {
   await t.test("settings_route_shows_back_link_and_the_settings_pages", () => {
     assert.equal(backLink().getAttribute("href"), "#/dashboard");
     assert.deepEqual(sidebar().all("a").filter((node) => node.getAttribute("data-nav")).map((node) => node.textContent),
-      ["General", "AI helpers", "Secrets", "Connect other apps", "Updates", "Advanced"]);
+      ["General", "AI helpers", "Limits", "Secrets", "Connect other apps", "Updates", "Advanced"]);
     assert.deepEqual(sidebar().all("span").filter((node) => node.className === "nav-section-label").map((node) => node.textContent), ["Basics", "Access", "System"]);
     assert.equal(app.all("h1")[0].textContent, "Updates");
   });
@@ -194,9 +194,9 @@ test("Console entry point and Settings navigation", async (t) => {
   await t.test("old_hashes_redirect_to_settings_routes_keeping_sub_paths", async () => {
     for (const [legacy, canonical] of [
       ["endpoint/clients/a%20b?probe=1", "apps/clients/a%20b?probe=1"],
-      ["machine", "advanced"], ["secrets", "secrets"], ["limits", "advanced"],
+      ["machine", "advanced"], ["secrets", "secrets"], ["limits", "limits"],
       ["settings/endpoint/clients/a%20b?probe=1", "apps/clients/a%20b?probe=1"],
-      ["settings/automation", "helpers"], ["settings/limits", "advanced"], ["settings/system", "advanced"],
+      ["settings/automation", "helpers"], ["settings/system", "advanced"],
     ]) {
       await navigate(`#/${legacy}`);
       assert.equal(location.hash, `#/settings/${canonical}`);
@@ -225,7 +225,7 @@ test("Console entry point and Settings navigation", async (t) => {
     assert.equal(location.hash, "#/settings");
     const main = document.getElementById("main");
     assert.equal(main.all("h1")[0].textContent, "Settings");
-    assert.deepEqual(main.all("strong").map((node) => node.textContent), ["General", "AI helpers", "Secrets", "Connect other apps", "Updates", "Advanced"]);
+    assert.deepEqual(main.all("strong").map((node) => node.textContent), ["General", "AI helpers", "Limits", "Secrets", "Connect other apps", "Updates", "Advanced"]);
     assert.match(main.textContent, /2 need a model/);
     assert.match(main.textContent, /2\.4\.10 is available/);
     await navigate("#/settings/secrets");

@@ -9,6 +9,7 @@ export const SETTINGS_GROUPS = [
   { label: t("Basics"), items: [
     { key: "general", label: t("General"), about: t("Your data, and what happens after a restart"), render: lazyPage(() => import("./general.js"), "renderGeneral") },
     { key: "helpers", label: t("AI helpers"), about: t("Small jobs an AI model does for you"), render: lazyPage(() => import("./helpers.js"), "renderHelpers") },
+    { key: "limits", label: t("Limits"), about: t("Reply time, going on alone and skill size"), render: lazyPage(() => import("./limits.js"), "renderLimits") },
   ] },
   { label: t("Access"), items: [
     { key: "secrets", label: t("Secrets"), about: t("API keys, tokens and passwords"), render: lazyPage(() => import("../secrets/index.js"), "renderSecrets") },
@@ -16,7 +17,7 @@ export const SETTINGS_GROUPS = [
   ] },
   { label: t("System"), items: [
     { key: "updates", label: t("Updates"), about: t("New versions and restarting"), render: lazyPage(() => import("../updates/index.js"), "renderUpdates") },
-    { key: "advanced", label: t("Advanced"), about: t("Limits, database and this computer"), render: lazyPage(() => import("./advanced.js"), "renderAdvanced") },
+    { key: "advanced", label: t("Advanced"), about: t("Database and this computer"), render: lazyPage(() => import("./advanced.js"), "renderAdvanced") },
   ] },
 ];
 const SECTIONS = SETTINGS_GROUPS.flatMap((group) => group.items);
@@ -24,7 +25,7 @@ const SECTIONS = SETTINGS_GROUPS.flatMap((group) => group.items);
 const MENU = { key: "menu", label: t("Settings"), render: lazyPage(() => import("./menu.js"), "renderSettingsMenu") };
 
 /** Page keys before 2.7.3. */
-const MOVED = { automation: "helpers", endpoint: "apps", limits: "advanced", system: "advanced" };
+const MOVED = { automation: "helpers", endpoint: "apps", system: "advanced" };
 
 const isNarrow = () => Boolean(globalThis.matchMedia?.("(max-width: 900px)")?.matches);
 

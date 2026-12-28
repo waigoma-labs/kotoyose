@@ -1,4 +1,4 @@
-// Settings > Advanced: the limits (conversion, bounds, saving, the server's message) and what this computer offers.
+// Settings > Limits (conversion, bounds, saving, the server's message) and Settings > Advanced: what this computer offers.
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -14,6 +14,7 @@ const load = (module) => import(pathToFileURL(join(root, "js", module)));
 const { api } = await load("core/api.js");
 const { el } = await load("core/dom.js");
 const { renderAdvanced } = await load("pages/settings/advanced.js");
+const { renderLimits } = await load("pages/settings/limits.js");
 const { mibText, mibToBytes, parseLimits } = await load("pages/limits/model.js");
 
 const MIB = 1024 * 1024;
@@ -43,6 +44,7 @@ async function mount(overrides = {}) {
   }, overrides);
   const main = el("main");
   document.body.replaceChildren(main);
+  renderLimits(main);
   renderAdvanced(main);
   await flush();
   return main;
