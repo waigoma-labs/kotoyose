@@ -156,6 +156,13 @@ const modelConfig = {
   },
 };
 
+test("Chat shows how many chats are at work, and nothing for none", () => {
+  const countOf = (counts) => renderSidebar({ current: "usage", config: modelConfig, counts })
+    .all("span").find((n) => n.getAttribute("data-count") === "chat").textContent;
+  assert.equal(countOf({ running: 3 }), "3");
+  assert.equal(countOf({}), "");
+});
+
 test("sidebar follows the regrouped menu order", () => {
   assert.deepEqual(NAV_GROUPS.map(({ label, items }) => [label, items.map(({ label }) => label)]), [
     [undefined, ["Dashboard", "Chat"]],

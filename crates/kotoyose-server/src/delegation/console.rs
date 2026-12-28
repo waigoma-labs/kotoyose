@@ -13,7 +13,7 @@ use kotoyose_storage::{InteractionRecord, StorageError, meta};
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, HashMap, HashSet},
     sync::Arc,
 };
 
@@ -149,6 +149,21 @@ impl Delegation {
                 .map(|turn| turn.turn_id.clone());
         }
         conversations
+    }
+
+    /// 動いている会話の数。turn が動いているか、裏で子かコマンドが動いているもの (会話一覧の印と同じ範囲)。
+    pub(crate) fn running_conversations(&self, state: &AppState) -> usize {
+        let turns = state.turns.running_conversations(ADMIN_OWNER);
+        let background = self
+            .agents_summary(state)
+            .into_iter()
+            .filter(|(_, summary)| summary.running > 0 || summary.commands > 0)
+            .map(|(key, _)| key);
+        turns
+            .into_iter()
+            .chain(background)
+            .collect::<HashSet<_>>()
+            .len()
     }
 
     /// オーナーの停止理由で取り消し、通知は次の送信に残す。

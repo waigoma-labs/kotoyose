@@ -42,6 +42,7 @@
 .dot.positive { background: var(--positive); }
 .dot.warning { background: var(--warning); }
 .dot.negative { background: var(--negative); }
+.dot.scheduled { background: var(--scheduled); }
 .dot.ring-positive { background: transparent; border: 1.5px solid var(--positive); }
 .dot.ring-warning { background: transparent; border: 1.5px solid var(--warning); }
 

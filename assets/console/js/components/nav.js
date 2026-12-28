@@ -9,11 +9,13 @@ import { consoleUpdateNotice } from "./console-update.js";
 import { updateNotice } from "./update-notice.js";
 
 
-// `count` names a key of the config payload whose length is shown; "attention" is set by the dashboard.
+// `count` names a key of the config payload whose length is shown. The live ones are set as they are learned: "attention"
+// by the dashboard, "running" (chats at work) by the attention feed.
+const LIVE_COUNTS = new Set(["attention", "running"]);
 export const NAV_GROUPS = [
   { items: [
     { key: "dashboard", label: t("Dashboard"), count: "attention" },
-    { key: "chat", label: t("Chat") },
+    { key: "chat", label: t("Chat"), count: "running", countTitle: t("Running") },
   ] },
   { label: t("Models"), items: [
     { key: "providers", label: t("Providers") },
@@ -42,8 +44,8 @@ export const NAV_GROUPS = [
 ];
 
 function countOf(item, config, counts) {
-  // Empty until the dashboard has counted; the span exists so setNavCount can fill it in.
-  if (item.count === "attention") return counts.attention ?? "";
+  // Empty until it was counted; the span exists so setNavCount can fill it in.
+  if (LIVE_COUNTS.has(item.count)) return counts[item.count] ?? "";
   if (!item.count || !config) return null;
   const source = config[item.count];
   return source ? Object.keys(source).length : null;
@@ -68,7 +70,7 @@ export function renderSidebar({
           "data-nav": item.key,
         }, item.label, value === null || value === undefined
           ? null
-          : el("span", { class: "nav-count", "data-count": item.key }, String(value))));
+          : el("span", { class: "nav-count", "data-count": item.key, title: item.countTitle ?? null }, String(value))));
     })),
   ));
   const drawerId = "console-nav-drawer";
@@ -124,7 +126,7 @@ export function renderSidebar({
 /** Update the sidebar's configuration counts in place, when the shell is kept across a navigation. */
 export function refreshNavCounts(config) {
   for (const item of NAV_GROUPS.flatMap((group) => group.items)) {
-    if (item.count === "attention") continue;
+    if (LIVE_COUNTS.has(item.count)) continue;
     const value = countOf(item, config, {});
     if (value !== null) setNavCount(item.key, value);
   }

@@ -9,11 +9,15 @@ import { conversationMarks } from "./conversation-marks.js";
 import { notifications } from "./notifications.js";
 import { turnStore } from "./turn-store.js";
 
-/** `onConsole` gets, with each read, which Console the Host serves and which run of the Host answered. Returns the function that stops it. */
+/**
+ * `onConsole` gets, with each read, which Console the Host serves and which run of the Host answered; `onRunning` how
+ * many chats are at work (0 once signed out). Returns the function that stops it.
+ */
 export function startAttentionFeed({
   hasApp = hasDesktopIpc,
   post = postToDesktop,
   onConsole = () => {},
+  onRunning = () => {},
   setTimer,
   clearTimer,
 } = {}) {
@@ -23,6 +27,7 @@ export function startAttentionFeed({
     fetchAttention: () => api.chatAttention({ redirectOnUnauthorized: false }),
     post: inApp ? post : () => {},
     onView: (view) => {
+      onRunning(Number(view?.running) || 0);
       if (!view) return conversationMarks.clear();
       onConsole({ version: view.console, instance: view.instance });
       return conversationMarks.update(view);

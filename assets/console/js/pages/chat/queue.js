@@ -16,6 +16,7 @@ import { currentTarget, noteHistoryRefusal } from "./file-attachments.js";
 import { composerShowing, confirmReceipt, markSent } from "./file-send.js";
 import { verifyUpload } from "./file-uploads.js";
 import { loadSendKey } from "./chat-preferences.js";
+import { conversationMarks } from "./conversation-marks.js";
 import { conversationDraftKey, clearDraft, loadDraft, saveDraft } from "./draft-store.js";
 import { shouldSubmitOnEnter, softKeyboardVisible } from "./enter-policy.js";
 import { requestFields } from "./selection/selection-model.js";
@@ -314,6 +315,7 @@ export function mountQueue(chat) {
     const changed = sig !== stateSig;
     stateSig = sig;
     state = next;
+    if (key) conversationMarks.setLimit(key, next.limit);
     for (const item of next.steers) knownSteers.add(item.id);
     // 積んだ文が、会話のファイルへの同意が無いと断られて戻った: 帯に同意を出す。
     if (changed && isHistoryRefusal(next.held?.reason)) {

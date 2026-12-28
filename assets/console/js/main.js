@@ -12,7 +12,7 @@ import { push } from "./core/push.js";
 import { createRouter } from "./core/router.js";
 import { forgetProgram, listenForNewProgram, listenForNotificationClicks, registerServiceWorker } from "./core/service-worker.js";
 import { hasUnsavedWork, watchEdits } from "./core/unsaved.js";
-import { refreshNavCounts, renderSidebar } from "./components/nav.js";
+import { refreshNavCounts, setNavCount, renderSidebar } from "./components/nav.js";
 import {
   beginPeekRender,
   captureTriggerFocus,
@@ -93,9 +93,12 @@ async function refreshHost() {
   }
 }
 
+/** How many chats are at work, as the menu shows it: nothing for none. */
+let runningChats = "";
+
 /** Draw the sidebar and an empty #main. Without the configuration no page can render, so say why and stop. */
 function frame({ page, rest, data: { config, configError, session } }) {
-  const counts = { attention: undefined };
+  const counts = { attention: undefined, running: runningChats };
   if (page !== "settings") consoleHash = location.hash;
   const main = el("main", { class: "main", id: "main" });
   sidebar?.closeAccountMenu();
@@ -192,6 +195,10 @@ startAttentionFeed({
     // The Host was restarted: what the menu says about it is from before.
     if (hostInstance && instance && instance !== hostInstance) void refreshHost();
     hostInstance = instance ?? hostInstance;
+  },
+  onRunning(count) {
+    runningChats = count || "";
+    setNavCount("chat", runningChats);
   },
 });
 registerServiceWorker();

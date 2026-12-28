@@ -84,6 +84,17 @@ pub(super) struct Wait {
     resets_at: Option<DateTime<Utc>>,
 }
 
+impl Wait {
+    fn view(&self) -> Value {
+        let (state, resume_at) = match self.phase {
+            Phase::Checking => ("checking", None),
+            Phase::Waiting(at) => ("waiting", Some(at)),
+            Phase::Ask => ("ask", None),
+        };
+        json!({"state": state, "resume_at": resume_at, "resets_at": self.resets_at})
+    }
+}
+
 /// 制限が戻ったら親に知らせる子。
 struct Reminder {
     parent: String,
@@ -564,15 +575,16 @@ impl Delegation {
 
     /// 会話の画面に出す予定。無ければ null。
     pub(crate) fn limit_view(&self, key: &str) -> Value {
-        let Some((_, wait)) = self.limit_wait_of(key) else {
-            return Value::Null;
-        };
-        let (state, resume_at) = match wait.phase {
-            Phase::Checking => ("checking", None),
-            Phase::Waiting(at) => ("waiting", Some(at)),
-            Phase::Ask => ("ask", None),
-        };
-        json!({"state": state, "resume_at": resume_at, "resets_at": wait.resets_at})
+        self.limit_wait_of(key)
+            .map_or(Value::Null, |(_, wait)| wait.view())
+    }
+
+    /// 予定のある会話のすべて。会話一覧の印に使う。
+    pub(crate) fn limit_views(&self) -> Vec<(String, Value)> {
+        self.resumes.collect(|key, pending| match &pending.cause {
+            Cause::UsageLimit(wait) => Some((key.to_owned(), wait.view())),
+            Cause::HostRestart => None,
+        })
     }
 
     /// `lane` を待つ会話のうち、`at` より前に始める予定のもの。

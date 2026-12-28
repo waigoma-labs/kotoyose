@@ -890,6 +890,15 @@ impl TurnRegistry {
         turns
     }
 
+    /// 親のターンが実行中 (回答待ちを含む) の会話。
+    pub(crate) fn running_conversations(&self, owner: &str) -> Vec<String> {
+        self.list(owner)
+            .into_iter()
+            .filter(|turn| matches!(turn.status, Status::Running | Status::AwaitingApproval))
+            .map(|turn| turn.conversation_key)
+            .collect()
+    }
+
     /// 利用者の回答を待っている承認・質問を、始まった順に返す (親のターンだけ。委譲の子の承認は親のターンに映る)。
     /// 質問は `questions` を持つ要求で、それ以外は承認。
     pub(crate) fn awaiting(&self, owner: &str) -> Vec<AwaitingRequest> {

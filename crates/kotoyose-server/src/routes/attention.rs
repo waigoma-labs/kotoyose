@@ -30,11 +30,15 @@ const MAX_UNREAD_ITEMS: usize = 100;
 ///      "finished_at": "…", "unread_turns": 2}
 ///   ],
 ///   "conversations": {"<conversation_key>": {"approvals": 1, "questions": 0, "unread": 1}},
+///   "limits": {"<conversation_key>": {"state": "waiting", "resume_at": "…", "resets_at": "…"}},
+///   "running": 2,
 ///   "console": "…", "instance": "…"
 /// }
 /// ```
 ///
 /// `console` は配っている画面の版、`instance` は Host の起動ごとの値。開いたままの画面が、更新と再起動に気づくために使う。
+/// `limits` は利用制限で止まった会話の予定 (`/admin/chat/queue/{key}` の `limit` と同じ)、`running` は動いている会話の数。
+/// どちらも `counts` には入れない (アイコンの数字は、対応が要るものだけ)。
 /// `items` は承認・質問 (始まった順)、未読 (新しい順) の並び。
 ///
 /// `counts` の単位が違う点に注意する。`approvals` と `questions` は要求の件数 (1 つの会話に 2 件あれば 2)、
@@ -51,6 +55,8 @@ pub(crate) async fn list(
     let awaiting = state.turns.awaiting(ADMIN_OWNER);
     let unread = state.sessions.unread_conversations(ADMIN_OWNER).await?;
     let mut view = view(&awaiting, &unread);
+    view["limits"] = state.delegation.limit_views().into_iter().collect();
+    view["running"] = json!(state.delegation.running_conversations(&state));
     view["console"] = json!(crate::console::console_version());
     view["instance"] = json!(crate::instance_id());
     Ok(Json(view))

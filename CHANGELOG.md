@@ -10,6 +10,8 @@
 - `Get started` の `Install` で、入っていない AI ツールをその場で入れられるようにしました。提供元の公式インストーラーを Host のマシンで動かします。
 - Windows の Host のパスワードを、画面から決められるようにしました (`Settings › General` の `Password`)。Secrets を使うときは、先に決めるように案内します。保存すると Host が再起動し、ログインを求めます。
 - Console とログインの画面を日本語でも使えるようにしました。最初はブラウザの言語に合わせ、`Settings › General` の `Language` で English と日本語を選べます (端末ごと)。Providers や Skills などの機能の名前、Host が返すエラー、スマートフォンの通知の見出し、Child の画面、インストーラーは、英語のままです。
+- 利用制限で止まり、後で自動で続く会話に、一覧で青い点を付けるようにしました。続けるかを聞いている会話は黄の点です。
+- 左のメニューの `Chat` に、動いている会話の数を出すようにしました。
 
 Windows には sandbox が無いので、`isolated` は選べません。詳しくは[利用ガイド](docs/usage-guide.md#windows-に入れる-v28)にあります。
 
