@@ -18,7 +18,7 @@ function describe(data, source) {
 }
 
 export function hostPathImportSection() {
-  const source = selectInput("claude", Object.entries(SOURCES).map(([value, label]) => ({ value, label })), { "aria-label": t("Source") });
+  const source = selectInput("claude", Object.entries(SOURCES).map(([value, label]) => ({ value, label })), { "aria-label": t("Import from") });
   const path = textInput("", { required: true, "aria-label": t("Path"), placeholder: "~/.claude/projects/…" });
   const result = el("div", { class: "result-slot" });
   const submit = el("button", { class: "btn", type: "submit" }, t("Run import"));
@@ -37,7 +37,7 @@ export function hostPathImportSection() {
       submit.disabled = false;
     }
   } },
-  field(t("Source"), source),
+  field(t("Import from"), source),
   pathField(t("Path"), path, {
     hint: el("span", { class: "hint" },
       t("A session file, or a folder to import every session in it. Allowed: ~/.claude, ~/.codex, ~/.cursor/chats, ~/.grok/sessions, ~/.local/share/kotoyose, and folders in KOTOYOSE_IMPORT_ROOTS.")),

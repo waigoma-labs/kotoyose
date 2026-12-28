@@ -102,7 +102,7 @@ function sessionMark(turn, agentSummary) {
   const tone = waiting || turn?.tone === "warning" ? "warning" : turn?.tone ?? "ring-positive";
   const parts = [
     turn?.label,
-    agents?.agents ? t`${agents.agents} background ${agents.agents === 1 ? "agent" : "agents"} ${waiting ? t("awaiting approval") : "running"}` : null,
+    agents?.agents ? t`${agents.agents} background ${agents.agents === 1 ? "agent" : "agents"} ${waiting ? t("awaiting approval") : t("running")}` : null,
     agents?.commands ? t`${agents.commands} background ${agents.commands === 1 ? "command" : "commands"} running` : null,
   ].filter(Boolean);
   const node = el("span", {

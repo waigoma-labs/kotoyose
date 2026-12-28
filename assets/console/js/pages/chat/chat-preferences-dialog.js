@@ -74,7 +74,7 @@ export function openChatPreferencesDialog(root, {
     return { owners, models };
   };
   const initial = countsFor(facets);
-  const autoOwners = checkGroup(t("Sources"), choices(initial.owners, rules?.autoOwners ?? []), t("No other sources yet."));
+  const autoOwners = checkGroup(t("Chat sources"), choices(initial.owners, rules?.autoOwners ?? []), t("No other sources yet."));
   const autoAliases = checkGroup(t("Models without a source"), choices(initial.models, rules?.autoAliases ?? []),
     t("No models without a source yet."));
   const labelFields = el("input", {
@@ -101,7 +101,7 @@ export function openChatPreferencesDialog(root, {
   const typing = settingSection(t("Typing"), [settingRow({ label: t("Send message with"), field: sendSelect, control: sendSelect })]);
 
   const history = settingSection(t("History"), [
-    settingRow({ label: t("Sources"), control: autoOwners.node }),
+    settingRow({ label: t("Chat sources"), control: autoOwners.node }),
     settingRow({ label: t("Models without a source"), control: autoAliases.node }),
     settingRow({
       label: t("Name automated chats by"), field: labelFields, control: labelFields,

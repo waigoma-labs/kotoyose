@@ -26,10 +26,10 @@ export function windowApplies(label, model) {
   return true;
 }
 
-const shortLabel = (label) => {
-  const last = label.split(" · ").at(-1);
-  if (/5h/.test(last)) return "5h";
-  return /week/i.test(label) ? t("Week") : last;
+/** The window's length in a word, read from the provider's own name of it: the shown one is translated. */
+const shortLabel = (raw, label) => {
+  if (/5h|five_hour|session|^primary$/i.test(raw)) return "5h";
+  return /week|7d|seven_day|^secondary$/i.test(raw) ? t("Week") : label.split(" · ").at(-1);
 };
 
 /** The numbers of the meter, taken from the window closest to its limit; null when nothing is known. */
@@ -39,11 +39,12 @@ export function quotaMeterModel(quota, model) {
   const win = windows[tightestWindowIndex(windows)];
   if (!win) return null;
   const percent = Math.max(0, Math.min(100, Math.round(Number(win.used_percent))));
-  const label = quotaDisplayLabel(win.label || win.window);
+  const raw = String(win.label || win.window || "").trim();
+  const label = quotaDisplayLabel(raw);
   const reset = win.resets_at ? resetLabel(win.resets_at) : null;
   const resets = reset ? t` · resets ${/^\d+[dhm]/.test(reset) ? "in " : ""}${reset}` : "";
   return {
-    percent, short: shortLabel(label),
+    percent, short: shortLabel(raw, label),
     // The same steps as the bars of the Dashboard (provider-quota.js).
     tone: percent >= 90 ? "is-critical" : percent >= 70 ? "is-warning" : "",
     label: t`Quota: ${label} ${percent}% used${resets}`,

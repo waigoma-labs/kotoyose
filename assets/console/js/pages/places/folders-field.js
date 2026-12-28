@@ -78,7 +78,7 @@ export function placeFolders({ name, value = {}, browse = null, children = [] })
     const missing = wider.some((path) => !folderInside(path, own));
     if (!outside.length && !missing) return null;
     const text = outside.length
-      ? [t`${child} does not allow `, ...list(outside), "."]
+      ? [t`${child} does not allow `, ...list(outside), t(".")]
       : [t`${child} now allows `, ...list(wider), t(". This place uses less.")];
     const action = el("button", { class: "btn btn-sm", type: "button" }, t`Same as ${child}`);
     action.addEventListener("click", () => choose(SAME));

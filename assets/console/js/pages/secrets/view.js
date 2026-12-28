@@ -10,7 +10,7 @@ import { factList, openButton, settingList, settingRow, stateText } from "../../
 import { emptyState } from "../../components/states.js";
 import { tagChips } from "../../components/tags-field.js";
 import { openSecretPeek } from "./form.js";
-import { formatMasked, usedByText } from "./model.js";
+import { formatMasked, usedByText, userNames } from "./model.js";
 
 /** What opens under a row: its tags, each change saved at once, and what can be done with the secret. */
 function secretPanel(row, entry, { tags, suggestions, refresh, onTags }) {
@@ -40,7 +40,7 @@ function secretPanel(row, entry, { tags, suggestions, refresh, onTags }) {
     factList([
       { name: t("Tags"), value: chips.node },
       entry.purpose && { name: t("Note"), value: entry.purpose },
-      usedBy.length > 0 && { name: t("Used by"), value: usedByText(usedBy).replace(/^Used by /, "") },
+      usedBy.length > 0 && { name: t("Used by"), value: userNames(usedBy) },
       entry.updated_at && { name: t("Saved"), value: timeLabel(entry.updated_at) },
     ]),
     el("div", { class: "setting-row-side" }, replace, remove));

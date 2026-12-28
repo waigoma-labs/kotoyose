@@ -20,7 +20,7 @@ globalThis.kotoyoseText = {
   "Could not open Kotoyose Child": "Kotoyose Child を開けませんでした",
 
   // components/child-workspace.js
-  "Not reported by this child version": "この版の Child は報告しません",
+  "Not reported by this child version": "この版の Child からは報告されません",
   "Workspace folders": "作業フォルダ",
   "No workspace folders configured": "作業フォルダは設定されていません",
   "Codex sandbox limit": "Codex の sandbox の上限",
@@ -30,7 +30,7 @@ globalThis.kotoyoseText = {
   "Content": "内容",
 
   // components/confirm.js
-  "Confirm {0}": "確認: {0}",
+  "Confirm {0}": "{0} (確定)",
   "Confirm": "確認",
   "Cancel": "キャンセル",
 
@@ -87,7 +87,7 @@ globalThis.kotoyoseText = {
   // components/form.js
   "Name is required.": "名前を入力してください。",
   "Name cannot contain \"/\".": "名前に「/」は使えません。",
-  "\"new\" is reserved for this form. Choose another name.": "「new」はこの画面で使う名前です。別の名前にしてください。",
+  "\"new\" is reserved for this form. Choose another name.": "「new」はこの画面で予約されているため使えません。別の名前にしてください。",
 
   // components/image-lightbox.js
   "Image": "画像",
@@ -101,7 +101,7 @@ globalThis.kotoyoseText = {
   "Secret": "Secret",
   "Value source": "値の種類",
   "Value is": "値",
-  "Text": "文字",
+  "Text": "テキスト",
   "hidden — leave to keep": "非表示 — 変えないときはそのまま",
   "No secrets yet": "Secrets はまだありません",
   "Secrets unavailable": "Secrets を使えません",
@@ -168,7 +168,7 @@ globalThis.kotoyoseText = {
   // components/path-picker.js
   "Go to home folder": "ホームフォルダへ",
   "on this machine": "このマシン",
-  "server paths": "サーバーのパス",
+  "server paths": "サーバー",
   "Browse {0} for {1}": "{0} から {1} を選ぶ",
   "Server file browser": "サーバーのファイル一覧",
   "Browse folders on {0}": "{0} のフォルダを見る",
@@ -223,7 +223,7 @@ globalThis.kotoyoseText = {
   "Same quota as {0}": "{0} と同じ利用枠",
   "Quota via {0}": "{0} から取得した利用枠",
   " · resets {0}": " · リセット {0}",
-  "{0} · tightest {1}%{2}": "{0} · 最も少ない枠 {1}%{2}",
+  "{0} · tightest {1}%{2}": "{0} · 最大 {1}% 使用{2}",
 
   // components/setting-row.js
   "About: {0}": "説明: {0}",
@@ -260,7 +260,7 @@ globalThis.kotoyoseText = {
   "Update ready": "更新の準備ができました",
 
   // components/used-by.js
-  "Used by": "使用中",
+  "Used by": "使用先",
   "No {0} uses this {1} yet.": "この {1} を使う {0} はまだありません。",
 
   // core/api.js
@@ -294,10 +294,10 @@ globalThis.kotoyoseText = {
   "No longer offered by the provider's CLI": "プロバイダーの CLI では提供が終わりました",
 
   // core/push.js
-  "The notification service could not be installed.": "通知の機能を組み込めませんでした。",
+  "The notification service could not be installed.": "通知の機能を登録できませんでした。",
 
   // core/skills-modes.js
-  "A list to load from": "一覧を渡し、必要なときに読む",
+  "A list to load from": "一覧だけ渡す",
   "Full text up front": "最初に全文を渡す",
 
   // core/tag-view.js
@@ -370,7 +370,7 @@ globalThis.kotoyoseText = {
   "Hands work to": "委譲先",
   "delegate": "委譲先",
   "Background": "バックグラウンド",
-  "Children stop after {0} min": "子は {0} 分で停止",
+  "Children stop after {0} min": "子エージェントは {0} 分で停止",
   "Edit toolset {0} →": "Toolset {0} を編集 →",
   "This alias brings no tools.": "この alias にはツールがありません。",
 
@@ -393,13 +393,13 @@ globalThis.kotoyoseText = {
   "Auto-resumed": "自動で再開",
   "{0} (auto-resumed)": "{0} (自動で再開)",
   "{0} notifications (auto-resumed)": "通知 {0} 件 (自動で再開)",
-  "{0} agents {1} (auto-resumed)": "エージェント {0} 件 {1} (自動で再開)",
+  "{0} agents {1} (auto-resumed)": "エージェント {0} 件が {1} (自動で再開)",
   "Sent with an {0}": "{0} と一緒に送信",
   "Sent with result of command {0}": "コマンド {0} の結果と一緒に送信",
   "Sent with result from {0}": "{0} の結果と一緒に送信",
   "Sent with results from {0} agents": "エージェント {0} 件の結果と一緒に送信",
   "Sent with {0} notifications": "通知 {0} 件と一緒に送信",
-  "Auto-wake paused after {0} {1} (limit {2}).": "{0} 回起こしたので、自動の再開を止めました (上限 {2})。",
+  "Auto-wake paused after {0} {1} (limit {2}).": "{0} 回続けて再開したので、自動の再開を止めました (上限 {2})。",
 
   // pages/chat/agents-model.js
   "Agent": "エージェント",
@@ -421,7 +421,7 @@ globalThis.kotoyoseText = {
   "denied": "拒否",
   "not applied": "適用なし",
   "would deny, not applied": "拒否の判定 (適用なし)",
-  "unsure": "判断に迷いました",
+  "unsure": "判断つかず",
   "no decision": "判断なし",
 
   // pages/chat/agents-panel.js
@@ -435,7 +435,7 @@ globalThis.kotoyoseText = {
   // pages/chat/approval-review.js
   "answer not applied": "回答は適用されませんでした",
   "unavailable": "使えませんでした",
-  "not asked": "未確認",
+  "not asked": "問い合わせなし",
   "no answer": "回答なし",
   "no detail": "詳細なし",
   "An opinion from the approval judge model. It did not decide this.": "承認の判断役モデルの意見です。これで決まったわけではありません。",
@@ -456,9 +456,9 @@ globalThis.kotoyoseText = {
   "Enter (Shift+Enter for a new line)": "Enter (改行は Shift+Enter)",
   "Ctrl+Enter (Enter for a new line)": "Ctrl+Enter (改行は Enter)",
   "Enter, except on phones (Auto)": "Enter、スマートフォンでは改行 (自動)",
-  "No other sources yet.": "ほかの起点はまだありません。",
-  "Models without a source": "起点のないモデル",
-  "No models without a source yet.": "起点のないモデルはまだありません。",
+  "No other sources yet.": "ほかの呼び出し元はまだありません。",
+  "Models without a source": "呼び出し元のないモデル",
+  "No models without a source yet.": "呼び出し元のないモデルはまだありません。",
   "Name automated chats by": "自動の会話の名前",
   "Start new chats with": "新しい会話の始め方",
   "Last used model": "最後に使ったモデル",
@@ -469,7 +469,7 @@ globalThis.kotoyoseText = {
   "Typing": "入力",
   "History": "履歴",
   "For JSON titles, show this field instead, e.g. edition_label.": "タイトルが JSON のとき、代わりに表示する項目 (例: edition_label)。",
-  "Chats started by the sources you check go to Automated, so Mine shows only yours.": "チェックした起点の会話は「自動」に入り、「自分」には自分の会話だけが出ます。",
+  "Chats started by the sources you check go to Automated, so Mine shows only yours.": "チェックした呼び出し元の会話は「自動」に入り、「自分」には自分の会話だけが出ます。",
   "Chat settings": "チャットの設定",
 
   // pages/chat/commands-panel.js
@@ -479,7 +479,7 @@ globalThis.kotoyoseText = {
   // pages/chat/composer-row.js
   "Folder": "フォルダ",
   "Worktree": "Worktree",
-  "Changing a part starts from the model only; this alias's own prompts and tools are not carried over.": "一部を変えるとモデルだけから始まり、この alias のプロンプトとツールは引き継ぎません。",
+  "Changing a part starts from the model only; this alias's own prompts and tools are not carried over.": "一部を変えるとモデル単体の設定になり、この alias のプロンプトとツールは引き継ぎません。",
   "Saved": "保存済み",
   "Editing drops this alias's prompts and tools.": "変えると、この alias のプロンプトとツールが外れます。",
   "No toolset": "Toolset なし",
@@ -509,12 +509,12 @@ globalThis.kotoyoseText = {
 
   // pages/chat/context-panel.js
   "Static prompt, skill, sandbox, and MCP breakdown appears once a turn starts.": "プロンプト、skill、sandbox、MCP の内訳は、ターンが始まると表示されます。",
-  "Context breakdown is not available for this session.": "この会話のコンテキストの内訳はありません。",
+  "Context breakdown is not available for this session.": "この会話ではコンテキストの内訳を表示できません。",
   "{0} tokens": "{0} トークン",
   "{0}% of context window used": "コンテキストの {0}% を使用",
   "Context window unknown": "コンテキストの大きさは不明",
   "Current context usage unknown": "今の使用量は不明",
-  "Context occupancy unavailable for this session": "この会話のコンテキストの使用量はありません",
+  "Context occupancy unavailable for this session": "この会話ではコンテキストの使用量を表示できません",
   "size unknown": "大きさ不明",
   "None (size unknown)": "なし (大きさ不明)",
   "Conversation and CLI internals": "会話と CLI の内部",
@@ -549,7 +549,7 @@ globalThis.kotoyoseText = {
 
   // pages/chat/file-attachment-model.js
   "This upload is no longer available on the Host. Attach the file again.": "このアップロードは Host に残っていません。もう一度添付してください。",
-  "A proxy in front of the Host refused this upload (413). Raise its request body limit to at least 5 MB.": "Host の手前のプロキシがアップロードを断りました (413)。本文の上限を 5 MB 以上にしてください。",
+  "A proxy in front of the Host refused this upload (413). Raise its request body limit to at least 5 MB.": "Host の手前のプロキシがアップロードを拒否しました (413)。リクエストサイズの上限を 5 MB 以上にしてください。",
   "Upload failed": "アップロードに失敗しました",
   "This model cannot read files. Choose a model that runs tools.": "このモデルはファイルを読めません。ツールを使えるモデルを選んでください。",
   "This model may use your data for training. Allow folder sharing for this model to send files.": "このモデルは入力を学習に使う可能性があります。ファイルを送るには、フォルダの共有を許可してください。",
@@ -560,7 +560,7 @@ globalThis.kotoyoseText = {
   "With this consent the model cannot run commands, so it cannot unzip or convert the files.": "この同意ではコマンドを実行できないので、ファイルの展開や変換はできません。",
   "Sent through the Host": "Host を経由して送信",
   "Direct transfer was not available, so this file goes through the Host.": "直接送れなかったので、このファイルは Host を経由します。",
-  " Remove it and attach the file again.": " 外して、もう一度添付してください。",
+  " Remove it and attach the file again.": "外して、もう一度添付してください。",
   "Attach again": "添付し直す",
   "This file was attached for another machine.{0}": "このファイルは別のマシン用に添付されました。{0}",
   "Uploading": "アップロード中",
@@ -620,8 +620,11 @@ globalThis.kotoyoseText = {
 
   // pages/chat/filter-menu.js
   "Filter": "絞り込み",
-  "Source": "ソース",
-  "Choose automated runs…": "自動の起点を選ぶ…",
+  "Import from": "取り込み元",
+  "Chat sources": "呼び出し元",
+  "setting ": "設定 ",
+  "Source": "呼び出し元",
+  "Choose automated runs…": "自動の会話を選ぶ…",
   "Filter: {0}": "絞り込み: {0}",
 
   // pages/chat/first-chat.js
@@ -652,7 +655,7 @@ globalThis.kotoyoseText = {
   "{0} is offline": "{0} はオフラインです",
   "The machine Kotoyose runs on": "Kotoyose が動いているマシン",
   "Child {0}": "Child {0}",
-  "Workspaces": "作業フォルダ",
+  "Workspaces": "作業場所",
   "Run without a folder": "フォルダを使わずに実行",
   "Folders": "フォルダ",
 
@@ -668,7 +671,7 @@ globalThis.kotoyoseText = {
 
   // pages/chat/handoff-divider.js
   " Forked": " 分岐",
-  " Rewound from ": " 巻き戻し: ",
+  " Rewound from ": " 巻き戻し元: ",
   "Loading handoff…": "引き継ぎを読み込み中…",
   "Could not load handoff.": "引き継ぎを読み込めませんでした。",
 
@@ -856,11 +859,11 @@ globalThis.kotoyoseText = {
   "(attachments only)": "(添付のみ)",
   "(empty)": "(空)",
   "Usage limit reached.": "利用制限に達しました。",
-  "{0} This chat continues by itself at {1}.": "{0} この会話は {1} に自動で続きます。",
-  "{0} The reset time is unknown. Trying again at {1}.": "{0} リセットの時刻は不明です。{1} にもう一度試します。",
-  "{0} It resets at {1}. Continue this chat then?": "{0} {1} にリセットされます。そのときにこの会話を続けますか？",
-  "{0} The reset time is unknown.": "{0} リセットの時刻は不明です。",
-  "{0} Checking when it resets…": "{0} リセットの時刻を確認中…",
+  "{0} This chat continues by itself at {1}.": "{0}この会話は {1} に自動で続きます。",
+  "{0} The reset time is unknown. Trying again at {1}.": "{0}リセットの時刻は不明です。{1} にもう一度試します。",
+  "{0} It resets at {1}. Continue this chat then?": "{0}{1} にリセットされます。そのときにこの会話を続けますか？",
+  "{0} The reset time is unknown.": "{0}リセットの時刻は不明です。",
+  "{0} Checking when it resets…": "{0}リセットの時刻を確認中…",
   "{0} queued messages": "順番待ちのメッセージ {0} 件",
   "The queue is full (20 messages).": "順番待ちがいっぱいです (20 件)。",
   "The queued messages would exceed 8 MiB in total.": "順番待ちのメッセージが合計 8 MiB を超えます。",
@@ -869,7 +872,7 @@ globalThis.kotoyoseText = {
   "Could not confirm the removal. It may still reach the agent.": "取り消せたか確認できませんでした。エージェントに届く可能性があります。",
 
   // pages/chat/queue.js
-  "This message was sent or removed before your edit.": "編集する前に、このメッセージは送信または削除されました。",
+  "This message was sent or removed before your edit.": "編集を保存する前に、このメッセージは送信または削除されました。",
   "Send now": "今すぐ送信",
   "Discard all": "すべて破棄",
   "Continue then": "そのとき続ける",
@@ -908,14 +911,14 @@ globalThis.kotoyoseText = {
   // pages/chat/rewind.js
   "Attachments are not restored.": "添付は戻りません。",
   "Rewind": "巻き戻す",
-  "Could not load the older turns, so nothing was changed: {0}.": "古いターンを読み込めなかったので、何も変えていません: {0}。",
+  "Could not load the older turns, so nothing was changed: {0}.": "古いターンを読み込めなかったので、何も変えていません: {0}",
   "Kept conversation context": "引き継いだ会話の内容",
   "Kept context · read-only": "引き継いだ内容 · 読み取り専用",
 
   // pages/chat/segment-view.js
   "Thinking…": "考えています…",
   "You (mid-turn)": "あなた (ターンの途中)",
-  "Activity": "作業の記録",
+  "Activity": "作業",
 
   // pages/chat/selection-popup.js
   "‹ Back": "‹ 戻る",
@@ -932,7 +935,7 @@ globalThis.kotoyoseText = {
   "Read only": "読み取りのみ",
   "Ask all": "毎回確認",
   "Auto edit": "編集は自動",
-  "Auto edit, ask": "編集は自動、ほかは確認",
+  "Auto edit, ask": "編集自動、ほか確認",
   "Full": "すべて許可",
   "Read": "読み取り",
   "Ask": "確認",
@@ -975,7 +978,7 @@ globalThis.kotoyoseText = {
   // pages/chat/side-model.js
   "Side chat needs a Claude or OpenAI-compatible model; this agent can't be limited to reading.": "サイドチャットには Claude か OpenAI 互換のモデルが必要です。このエージェントは読み取りだけに制限できません。",
   "Side chat isn't available for conversations that run on a Child.": "Child で動く会話では、サイドチャットを使えません。",
-  "Sharing this conversation with its model needs your consent, which side chat doesn't ask for.": "この会話をモデルと共有するには同意が必要ですが、サイドチャットでは確認していません。",
+  "Sharing this conversation with its model needs your consent, which side chat doesn't ask for.": "この会話をモデルと共有するには同意が必要ですが、サイドチャットでは同意を受け付けられません。",
   "The connection this conversation used is no longer configured.": "この会話で使った接続は、設定から無くなっています。",
   "Side chat isn't ready yet. It will be once the conversation is under way.": "サイドチャットはまだ使えません。会話が始まると使えます。",
   "There is no saved conversation to ask about.": "質問できる会話の記録がありません。",
@@ -983,7 +986,7 @@ globalThis.kotoyoseText = {
   "Side chat isn't available for this conversation.": "この会話ではサイドチャットを使えません。",
 
   // pages/chat/side-pane-tabs.js
-  "Open panels": "パネルを開く",
+  "Open panels": "開いているパネル",
   "Open panel": "パネルを開く",
   "Close {0}": "{0} を閉じる",
 
@@ -1020,7 +1023,7 @@ globalThis.kotoyoseText = {
   "The first question re-reads this conversation, so it uses more in long conversations.": "最初の質問で会話を読み直すので、長い会話では使用量が増えます。",
   "Web search is on": "Web 検索はオンです",
   "Web search is off": "Web 検索はオフです",
-  "The next question re-reads the context with this {0}, so it uses more.": "{0} を変えたので、次の質問で内容を読み直し、使用量が増えます。",
+  "The next question re-reads the context with this {0}, so it uses more.": "モデルや接続を変えたので、次の質問で内容を読み直し、使用量が増えます。",
   "Answering…": "回答中…",
 
   // pages/chat/side-picker.js
@@ -1063,7 +1066,7 @@ globalThis.kotoyoseText = {
   "Pinned": "固定",
   "Show more": "さらに表示",
   "{0} · {1} more": "{0} · 残り {1} 件",
-  "Preferences": "設定",
+  "Preferences": "チャットの設定",
   "Conversations": "会話",
   "Could not copy to the clipboard.": "クリップボードにコピーできませんでした。",
   "Rename conversation": "会話の名前を変更",
@@ -1088,7 +1091,7 @@ globalThis.kotoyoseText = {
   "Tool step count unavailable until turn events load": "ターンの記録を読み込むまで、手順の数は表示できません",
   "Last turn generation metrics": "前のターンの生成の速さ",
   "cache {0}%": "キャッシュ {0}%",
-  "Session prompt cache hit rate": "会話のプロンプトキャッシュの当たり率",
+  "Session prompt cache hit rate": "会話のプロンプトキャッシュのヒット率",
   "Session metrics": "会話の数値",
 
   // pages/chat/tabs.js
@@ -1142,7 +1145,7 @@ globalThis.kotoyoseText = {
   "{0} tools": "ツール {0} 個",
   "used {0}": "{0}を使用",
   "Thought": "考えました",
-  "Thought, {0}{1}": "考えました、{0}{1}",
+  "Thought, {0}{1}": "思考、{0}{1}",
 
   // pages/chat/tool-row.js
   "Input": "入力",
@@ -1198,7 +1201,7 @@ globalThis.kotoyoseText = {
   "the agent": "エージェント",
   "Tool approval needed": "ツールの承認が必要です",
   "Response ready": "返信が届きました",
-  "A turn is already running for this conversation": "この会話ではターンがもう動いています",
+  "A turn is already running for this conversation": "この会話ではすでにターンが実行中です",
 
   // pages/chat/turn-tail.js
   "(empty response)": "(返信は空でした)",
@@ -1230,7 +1233,7 @@ globalThis.kotoyoseText = {
   "The package could not be saved on that machine.": "そのマシンにパッケージを保存できませんでした。",
   "Installing failed. The previous build is still installed.": "インストールに失敗しました。前の版のまま動いています。",
   "The child does not allow updates from the host.": "この Child は Host からの更新を許可していません。",
-  "This installation cannot update itself.": "このインストールは自動で更新できません。",
+  "This installation cannot update itself.": "このインストール方法では、自動で更新できません。",
   "The child did not have this package yet. Try again.": "Child にまだこのパッケージがありません。もう一度試してください。",
   "The child could not start the update. Try again.": "Child が更新を始められませんでした。もう一度試してください。",
   "The child did not understand the request.": "Child が依頼を理解できませんでした。",
@@ -1238,11 +1241,11 @@ globalThis.kotoyoseText = {
   "The child did not come back after the update.": "更新の後、Child が戻ってきませんでした。",
   "The child came back on the old build.": "Child は前の版のまま戻りました。",
   "This child app is too old to update from here. Update it once on that machine.": "この Child アプリは古く、ここから更新できません。一度、そのマシンで更新してください。",
-  "This installation is updated by hand on that machine.": "このインストールは、そのマシンで手動で更新します。",
+  "This installation is updated by hand on that machine.": "このインストール方法では、そのマシンで手動で更新します。",
   "No update package is published for this platform.": "この環境向けの更新パッケージは公開されていません。",
   "Turn on \"Let the Host update this app\" in the child's settings.": "Child の設定で \"Let the Host update this app\" をオンにしてください。",
   "not allowed": "許可なし",
-  "up to date": "最新です",
+  "up to date": "最新",
   "no package": "パッケージなし",
   "app too old": "アプリが古い",
   "updated by hand": "手動で更新",
@@ -1254,11 +1257,11 @@ globalThis.kotoyoseText = {
   "The update did not finish.": "更新は完了しませんでした。",
   "{0} children": "Child {0} 台",
   "Update requested for {0}.": "{0} に更新を依頼しました。",
-  "{0} Skipped: {1}.": "{0} 飛ばしたもの: {1}。",
+  "{0} Skipped: {1}.": "{0}飛ばしたもの: {1}。",
 
   // pages/children/auto-model.js
-  "Already exists": "作成済み",
-  "Place already exists": "place は作成済み",
+  "Already exists": "既にあります",
+  "Place already exists": "place は既にあります",
   "Not recreated": "作り直していません",
   "Place not recreated": "place は作り直していません",
   "Removal pending": "削除待ち",
@@ -1295,7 +1298,7 @@ globalThis.kotoyoseText = {
   "Notes": "メモ",
   "Auto setup": "自動の準備",
   "Version": "版",
-  "no hello": "hello なし",
+  "no hello": "未応答",
   "Build": "ビルド",
   "App update": "アプリの更新",
   "v{0} available": "v{0} があります",
@@ -1329,13 +1332,13 @@ globalThis.kotoyoseText = {
   "Expires at {0}{1}": "期限 {0}{1}",
   "Enrollment code issued.": "登録コードを発行しました。",
   "New Linux x64 machine: paste the install command into its terminal; it installs the child and enrolls it. Where the child is already installed, use Copy command.": "新しい Linux x64 のマシン: インストールコマンドを端末に貼ると、Child のインストールと登録までできます。Child が入っているマシンでは「コマンドをコピー」を使います。",
-  "Copy command enrolls a machine where the child is already installed.": "「コマンドをコピー」は、Child が入っているマシンを登録します。",
+  "Copy command enrolls a machine where the child is already installed.": "Child が入っているマシンを登録するには「コマンドをコピー」を使います。",
   "Child name": "Child の名前",
   "Address children dial": "Child の接続先アドレス",
   "Issue enrollment code": "登録コードを発行",
   "A child name slug is required.": "Child の名前を入力してください。",
   "Enroll a child": "Child を登録",
-  "Letters, digits, dot, dash and underscore; used as the place name child:<name>.": "英数字、点、ハイフン、下線が使えます。place の名前 child:<名前> になります。",
+  "Letters, digits, dot, dash and underscore; used as the place name child:<name>.": "英数字、ドット、ハイフン、下線が使えます。place の名前 child:<名前> になります。",
   "Address in the enrollment code": "登録コードのアドレス",
   "Where the child dials this host, as host:port. A pasted Console URL is turned into that form. Leave empty to use the address shown here.": "Child がこの Host へ接続する先 (host:port)。Console の URL を貼ると、この形に直します。空にすると、ここに出ているアドレスを使います。",
 
@@ -1433,7 +1436,7 @@ globalThis.kotoyoseText = {
   "Chats start there. It is one step of Get started.": "会話はフォルダの中で始まります。「はじめる」の手順の 1 つです。",
   "What's next": "次にできること",
   "Dismiss": "閉じる",
-  "{0} hidden by “Show quota on Dashboard” in Providers.": "Providers の「ダッシュボードに利用枠を表示」で {0} 件を隠しています。",
+  "{0} hidden by “Show quota on Dashboard” in Providers.": "Providers で「ダッシュボードに利用枠を表示」がオフのため、{0} 件を隠しています。",
   "Quota is hidden for every subscription connection.": "すべてのサブスク接続で利用枠を隠しています。",
   "No subscription connections configured.": "サブスクの接続はありません。",
   "Checking quota…": "利用枠を確認中…",
@@ -1477,7 +1480,7 @@ globalThis.kotoyoseText = {
   "What it can do": "できること",
   "Allow everything": "すべて許可",
   "No limits": "制限なし",
-  "Required for “Everything”": "「すべて」に必要です",
+  "Required for “Everything”": "「すべて (制限なし)」に必要です",
   "Add app": "アプリを追加",
   "Use lowercase letters, digits and hyphens for the name, starting with a letter or digit.": "名前は英小文字、数字、ハイフンで、最初は英小文字か数字にしてください。",
   "Lowercase letters, digits and hyphens.": "英小文字、数字、ハイフン。",
@@ -1592,7 +1595,7 @@ globalThis.kotoyoseText = {
   "{0} {1} done": "{0} 個のファイルが完了",
   ", {0} left": "、残り {0} 個",
   "Imported {0} · {1}{2}": "{0}を取り込み済み · {1}{2}",
-  "Imported {0} from {1}.": "{1}から{0}を取り込みました。",
+  "Imported {0} from {1}.": "{1} から {0} を取り込みました。",
   "{0} {1} already imported.": "{0} 件は取り込み済みでした。",
   "{0} belonged to Kotoyose's own runs.": "{0} 件は Kotoyose 自身の実行でした。",
   "{0} could not be read.": "{0}を読めませんでした。",
@@ -1620,7 +1623,7 @@ globalThis.kotoyoseText = {
 
   // pages/imports/host-path-import.js
   " {0} already imported.": " {0} 件は取り込み済みでした。",
-  "Imported {0} from {1}.{2}{3}": "{1} から{0}を取り込みました。{2}{3}",
+  "Imported {0} from {1}.{2}{3}": "{1} から {0} を取り込みました。{2}{3}",
   "Run import": "取り込む",
   "A session file, or a folder to import every session in it. Allowed: ~/.claude, ~/.codex, ~/.cursor/chats, ~/.grok/sessions, ~/.local/share/kotoyose, and folders in KOTOYOSE_IMPORT_ROOTS.": "会話のファイル 1 つか、フォルダ (中の会話をすべて取り込みます)。使えるのは ~/.claude、~/.codex、~/.cursor/chats、~/.grok/sessions、~/.local/share/kotoyose と、KOTOYOSE_IMPORT_ROOTS のフォルダです。",
   "Import a file or folder": "ファイルかフォルダを取り込む",
@@ -1630,7 +1633,7 @@ globalThis.kotoyoseText = {
   "Imported {0}{1}.{2}": "{0}を取り込みました{1}。{2}",
   " in {0} {1}": " ({0} 回に分けて)",
   " {0} left; run Collect again to continue.": " 残り {0} 件。続けるには、もう一度「集める」を押してください。",
-  "Imported {0} before the error. ": "エラーの前に{0}を取り込みました。 ",
+  "Imported {0} before the error. ": "エラーの前に {0} を取り込みました。 ",
   "Collects the sessions recorded on this child.": "この Child に残っている会話を集めます。",
   "Connected children": "接続中の Child",
   "No child is connected right now.": "接続中の Child はありません。",
@@ -1658,14 +1661,14 @@ globalThis.kotoyoseText = {
   "Show the place's folders": "place のフォルダを表示",
 
   // pages/library-components/sections.js
-  "Could not load the component catalog: {0}": "部品の一覧を読み込めませんでした: {0}",
+  "Could not load the component catalog: {0}": "モデルや place の一覧を読み込めませんでした: {0}",
   "Saved models show where they can run.": "保存したモデルには、動かせる場所が表示されます。",
   "No places yet. Create one under Places.": "place はまだありません。Places で作れます。",
   "Where this model can run, and through which connection.": "このモデルを動かせる場所と、使う接続。",
 
   // pages/library-shared/content-pane.js
   "Revert": "元に戻す",
-  "Cannot edit {0} here: {1}": "ここでは{0} を編集できません: {1}",
+  "Cannot edit {0} here: {1}": "ここでは {0} を編集できません: {1}",
   "the content": "内容",
   "Binary file · {0}": "バイナリファイル · {0}",
 
@@ -1705,9 +1708,9 @@ globalThis.kotoyoseText = {
   "The server did not answer.": "サーバーが応答しませんでした。",
   "Connected": "接続できました",
   "Show the first {0} tools": "先頭の {0} 個のツールを表示",
-  "Show {0}": "{0}を表示",
+  "Show {0}": "{0} を表示",
   "the tool": "ツール",
-  "all {0} tools": " {0} 個のツールすべて",
+  "all {0} tools": "{0} 個のツールすべて",
   "Check": "確認",
   "Connection check": "接続の確認",
   "Secrets are not available on this server ({0}). Configure the secret store to move values.": "このサーバーでは Secrets を使えません ({0})。値を移すには Secrets を設定してください。",
@@ -1733,14 +1736,14 @@ globalThis.kotoyoseText = {
   "Connect by": "接続方法",
   "Command is required.": "コマンドを入力してください。",
   "URL is required.": "URL を入力してください。",
-  "Renamed to {0}. Updated {1}: {2}.": "{0} に名前を変えました。更新した{1}: {2}。",
+  "Renamed to {0}. Updated {1}: {2}.": "{0} に名前を変えました。更新した alias: {2}。",
   "Renamed to {0}. No alias referred to it.": "{0} に名前を変えました。使っている alias はありませんでした。",
   "{0} Saving the other changes failed: {1}": "{0} ほかの変更は保存できませんでした: {1}",
   "Installed from source ": "取り込み元: ",
   "e.g. github": "例: github",
   "Move values to Secrets…": "値を Secrets に移す…",
   "server": "サーバー",
-  "MCP servers whose tools aliases can attach to a run.": "alias が実行に付けられる、ツールの MCP サーバー。",
+  "MCP servers whose tools aliases can attach to a run.": "alias が実行時に使うツールの MCP サーバー。",
   "New MCP server": "新しい MCP サーバー",
   "MCP servers list": "MCP サーバーの一覧",
   "No MCP servers yet.": "MCP サーバーはまだありません。",
@@ -1839,7 +1842,7 @@ globalThis.kotoyoseText = {
   " Last seen {0}.": " 最後の確認: {0}。",
   "The provider's CLI no longer lists this model, so it is left out of the pickers.{0}": "プロバイダーの CLI の一覧から無くなったので、選択肢から外しています。{0}",
   "{0} models": "モデル {0} 個",
-  "last list {0}, fetched {1}": "最後の一覧 {0}、取得 {1}",
+  "last list {0}, fetched {1}": "最後の一覧: {0}、取得: {1}",
   "{0}, fetched {1}": "{0}、取得 {1}",
   "failed: {0}": "失敗: {0}",
   "fetching": "取得中",
@@ -1859,7 +1862,7 @@ globalThis.kotoyoseText = {
   "Only some folders": "一部のフォルダだけ",
   "Add it to Folders": "フォルダに追加",
   "{0} does not allow ": "{0} が許可していないもの: ",
-  "{0} now allows ": "{0} が新しく許可したもの: ",
+  "{0} now allows ": "{0} が許可しているもの: ",
   ". This place uses less.": "。この place はその一部だけを使います。",
   "Same as {0}": "{0} と同じ",
   "{0} does not allow this folder.": "{0} はこのフォルダを許可していません。",
@@ -2038,7 +2041,7 @@ globalThis.kotoyoseText = {
   // pages/providers/declarations.js
   "Configuration warnings": "設定の警告",
   "Review skipped entries and configuration advisories listed above. After editing config.yml, use ": "上の、飛ばした項目と設定の注意を確かめてください。config.yml を直したら、",
-  "Reload config.yml in Settings › Advanced": "設定 › 詳細 の「設定ファイルを読み直す」を使います",
+  "Reload config.yml in Settings › Advanced": "設定 › 詳細の「設定ファイルを読み直す」を使ってください",
   "Invalid": "無効",
   "Offered": "配布中",
   "Invalid: {0}": "無効: {0}",
@@ -2063,7 +2066,7 @@ globalThis.kotoyoseText = {
   "Provider version updated and offered to children.": "プロバイダーの版を更新し、Children に配布しました。",
 
   // pages/providers/index.js
-  "Could not load data declarations.": "データの宣言を読み込めませんでした。",
+  "Could not load data declarations.": "プロバイダーの宣言を読み込めませんでした。",
   "What runs turns, how it signs in, and what children may install.": "ターンを動かすもの、サインインの方法、Child に入れられるもの。",
   "Could not save provider order: {0}": "プロバイダーの順番を保存できませんでした: {0}",
   "Declarations could not be loaded.": "宣言を読み込めませんでした。",
@@ -2296,7 +2299,7 @@ globalThis.kotoyoseText = {
 
   // pages/settings/menu.js
   "{0} {1} a model": "{0} 件はモデルの選択が必要",
-  "{0} is {1}": "{0} は{1}",
+  "{0} is {1}": "{0} が使えます",
   "Settings pages": "設定の画面",
 
   // pages/settings/model-candidates.js
@@ -2319,7 +2322,7 @@ globalThis.kotoyoseText = {
   "+ Backup": "+ 予備",
   "Needs a model": "モデルの選択が必要",
   "{0} per hour": "1 時間に {0} 回",
-  "No connection on this computer can do this yet. ": "このパソコンの接続では、まだできません。",
+  "No connection on this computer can do this yet. ": "このパソコンには、使える接続がまだありません。",
   "Connect Claude Code or an API key": "Claude Code か API キーをつなぐ",
 
   // words of a status, a model's strengths and an approval
@@ -2359,7 +2362,7 @@ globalThis.kotoyoseText = {
   "completed {0}": "完了 {0}",
   "duration {0}": "所要時間 {0}",
   "tokens {0}": "トークン {0}",
-  "source {0}": "ソース {0}",
+  "source {0}": "呼び出し元 {0}",
   "Image {0}": "画像 {0}",
   "ctx {0} / {1}": "コンテキスト {0} / {1}",
   "ctx {0}/{1}": "コンテキスト {0}/{1}",
@@ -2394,8 +2397,8 @@ globalThis.kotoyoseText = {
   "Used after a restart": "再起動すると使われます",
   "Set": "設定済み",
   "Not set": "未設定",
-  "Restart on the Updates page": "「更新」の画面で再起動する",
-  " to use it.": "と使われます。",
+  "Restart on the Updates page": "「更新」の画面で再起動",
+  " to use it.": "すると使われます。",
 
   // pages/settings/storage.js
   "File (SQLite)": "ファイル (SQLite)",
@@ -2522,14 +2525,14 @@ globalThis.kotoyoseText = {
   "Package": "パッケージ",
   "Folder inside the package": "パッケージの中のフォルダ",
   "skills (optional)": "skills (任意)",
-  "npm package name with optional @version or tag.": "npm のパッケージ名。@版 や @タグ を付けられます。",
+  "npm package name with optional @version or tag.": "npm のパッケージ名。後に @ で版やタグを付けられます。",
   "Local folder": "ローカルのフォルダ",
   "Loading plugins…": "プラグインを読み込み中…",
   "Marketplace catalog": "Marketplace のカタログ",
   "No plugins found in this catalog.": "このカタログにプラグインはありません。",
 
   // pages/sources/add-flow-state.js
-  "Claude marketplace": "Claude の marketplace",
+  "Claude marketplace": "Marketplace",
   "Claude plugin": "Claude のプラグイン",
   "Single skill": "Skill 1 つ",
   "Skill collection": "Skill の集まり",
@@ -2593,25 +2596,25 @@ globalThis.kotoyoseText = {
   "Last check": "最後の確認",
   "{0} skills": "skill {0} 個",
   "{0} MCP servers": "MCP サーバー {0} 個",
-  " and ": " と ",
-  "Forget and keep them": "登録を外して残す",
-  "Forget and delete them": "登録を外して削除",
-  "Forget source": "取り込み元を外す",
+  " and ": "と ",
+  "Forget and keep them": "登録を解除して残す",
+  "Forget and delete them": "登録を解除して削除",
+  "Forget source": "登録を解除",
   "This source installed {0}. Delete them too?": "この取り込み元から {0} を入れました。一緒に削除しますか？",
   "Your edits to {0} would be lost.": "{0} への編集は失われます。",
   "Check for updates": "更新を確認",
   "Update…": "更新…",
-  "Forget source…": "取り込み元を外す…",
-  "Confirm forget": "外すことを確定",
+  "Forget source…": "登録を解除…",
+  "Confirm forget": "解除を確定",
   "No items tracked by this source.": "この取り込み元で管理している項目はありません。",
   "edited locally": "ローカルで編集済み",
   "removed": "削除済み",
   "Items": "項目",
-  "Enable {0} as": "{0} を有効にする名前",
+  "Enable {0} as": "{0} を有効にするときの名前",
   "Enable": "有効にする",
   "Discard": "破棄",
   "Confirm discard": "破棄を確定",
-  "Enable as": "有効にする名前",
+  "Enable as": "有効にするときの名前",
 
   // pages/sources/index.js
   "Where imported skills, plugins and MCP servers came from. Kotoyose never updates them on its own.": "取り込んだ skill、プラグイン、MCP サーバーの元です。Kotoyose が自分で更新することはありません。",
@@ -2744,17 +2747,17 @@ globalThis.kotoyoseText = {
 
   // pages/toolsets/index.js
   "Skills reach it as": "Skills の渡し方",
-  "Let it set up new children": "新しい子を準備できるようにする",
+  "Let it set up new children": "新しい子エージェントを準備できるようにする",
   "Approval up to": "承認の上限",
-  "A child it sets up may use only these.": "準備する子が使えるのは、これらだけです。",
+  "A child it sets up may use only these.": "準備する子エージェントが使えるのは、これらだけです。",
   "Empty uses the default in Settings ({0})": "空にすると設定の既定を使います ({0})",
   "Auto-wake turns": "自動で再開する回数",
-  "Child timeout (minutes)": "子の時間の上限 (分)",
-  "Auto-resume when a child finishes": "子が終わったら自動で再開",
+  "Child timeout (minutes)": "子エージェントの時間の上限 (分)",
+  "Auto-resume when a child finishes": "子エージェントが終わったら自動で再開",
   "up to": "続けて",
   "times in a row ": "回まで ",
   "(0 = off)": "(0 でオフ)",
-  "Children stop after": "子を停止するまで",
+  "Children stop after": "子エージェントを停止するまで",
   "min": "分",
   "Used by ": "使用先: ",
   "New toolset": "新しい toolset",
@@ -2768,7 +2771,7 @@ globalThis.kotoyoseText = {
   "{0} {1} running.": "{0}が実行中です。",
   "Stopped chats can continue; commands cannot.": "止めた会話は続けられますが、コマンドは続けられません。",
   "Stopping chats…": "会話を止めています…",
-  "Waiting for {0} to finish…": "{0}の終わりを待っています…",
+  "Waiting for {0} to finish…": "{0} が終わるのを待っています…",
   "Stop chats and restart now": "会話を止めて今すぐ再起動",
   "What's new": "更新の内容",
   "Version {0} is available": "{0} が使えます",
@@ -2795,7 +2798,7 @@ globalThis.kotoyoseText = {
   "Output tokens per hour": "1 時間ごとの出力トークン",
   "Requests per hour": "1 時間ごとのリクエスト",
   "{0} · {1} req · {2} out tok": "{0} · {1} リクエスト · 出力 {2} トークン",
-  "{0} for the last 24 hours": "過去 24 時間の{0}",
+  "{0} for the last 24 hours": "過去 24 時間の {0}",
   "Chart series": "グラフの種類",
   "Requests": "リクエスト",
   "Output tokens": "出力トークン",

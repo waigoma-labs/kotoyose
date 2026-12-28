@@ -417,7 +417,7 @@ export function folderPicker(chat, ui, { recentFolders = new Map(), children = a
   // "No folder": nothing is sent as the working folder for this conversation.
   const noFolderSlot = el("div");
   function renderNoFolder() {
-    const shown = !query() || "no folder".includes(query().toLowerCase());
+    const shown = !query() || t("No folder").toLowerCase().includes(query().toLowerCase());
     fill(noFolderSlot, shown ? menuRow({
       label: t("No folder"), detail: t("Run without a folder"), checked: selection.noFolder === true,
       onSelect: () => ui.apply((sel) => chooseNoFolder(sel)),

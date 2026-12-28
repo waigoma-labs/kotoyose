@@ -51,7 +51,7 @@ function plannedMove(view, change) {
   const { to, copy } = view.pending;
   return notice(
     [t`${NAMES[to.kind]} is used from the next start, ${copy ? t("with a copy of the current data") : t("without the current data")}. `,
-      view.supervised ? el("a", { href: "#/settings/updates" }, t("Restart on the Updates page")) : t("Restart Kotoyose to apply it"), "."],
+      view.supervised ? el("a", { href: "#/settings/updates" }, t("Restart on the Updates page")) : t("Restart Kotoyose to apply it"), t(".")],
     { action: el("button", { class: "btn btn-sm", type: "button", onclick: () => change({ kind: null }, t("Cancelled. Nothing changes.")) }, t("Cancel")) });
 }
 

@@ -12,7 +12,7 @@ const LIMIT_MESSAGE = t`Stopped after ${MAX_PAGES} pages. Run Collect again to c
 const BUSY_MESSAGE = t("Another collection is already running.");
 
 export function hostCollectSection() {
-  const source = selectInput("all", COLLECT_SOURCES, { "aria-label": t("Source") });
+  const source = selectInput("all", COLLECT_SOURCES, { "aria-label": t("Import from") });
   const range = selectInput("all", COLLECT_RANGES.map(({ value, label }) => ({ value, label })), { "aria-label": t("Range") });
   const status = el("p", { class: "collect-status small", role: "status", "aria-live": "polite" });
   const detail = el("div", { class: "result-slot" });
@@ -109,7 +109,7 @@ export function hostCollectSection() {
   const root = el("section", { class: "import-section", "aria-label": t("Collect sessions") },
     el("h3", { class: "import-section-title" }, t("Collect sessions")),
     el("div", { class: "collect-controls" },
-      field(t("Source"), source),
+      field(t("Import from"), source),
       field(t("Range"), range),
       button),
     el("p", { class: "hint" },

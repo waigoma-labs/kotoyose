@@ -14,7 +14,7 @@ export function declarationCatalogNotices(catalog) {
       el("h3", {}, t("Configuration warnings")),
       el("ul", {}, warnings.map((warning) => el("li", {}, warning))),
       el("p", {}, t("Review skipped entries and configuration advisories listed above. After editing config.yml, use "),
-        el("a", { href: "#/settings/advanced" }, t("Reload config.yml in Settings › Advanced")), ".")) : null,
+        el("a", { href: "#/settings/advanced" }, t("Reload config.yml in Settings › Advanced")), t("."))) : null,
   ].filter(Boolean);
 }
 

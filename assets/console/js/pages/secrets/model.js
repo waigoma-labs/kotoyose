@@ -66,7 +66,9 @@ export function formatMasked(entry) {
 }
 
 /** "Used by openai, MCP weather", from the references the Host reports (`connections.openai`, `mcps.weather`). */
+export const userNames = (usedBy) => usedBy
+  .map((name) => name.replace(/^connections\./, "").replace(/^mcps\./, "MCP ").replace(/^settings\./, t("setting "))).join(", ");
+
 export function usedByText(usedBy) {
-  if (!usedBy.length) return t("Not used");
-  return t`Used by ${usedBy.map((name) => name.replace(/^connections\./, "").replace(/^mcps\./, "MCP ").replace(/^settings\./, "setting ")).join(", ")}`;
+  return usedBy.length ? t`Used by ${userNames(usedBy)}` : t("Not used");
 }

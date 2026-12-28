@@ -188,7 +188,7 @@ function mountHelper(row, copy, initial, catalog) {
   row.setPanel(
     factList([
       { name: t("Model"), control: true, value: [rowsBox, canRun.length ? add : el("p", { class: "setting-row-description" }, t("No connection on this computer can do this yet. "),
-        el("a", { href: "#/providers" }, t("Connect Claude Code or an API key")), ".")] },
+        el("a", { href: "#/providers" }, t("Connect Claude Code or an API key")), t("."))] },
       ...(extra?.facts ?? []),
       { name: t("Sends"), value: copy.sends },
       { name: t("Cost"), value: copy.cost },
