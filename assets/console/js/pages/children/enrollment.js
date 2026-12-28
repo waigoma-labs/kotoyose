@@ -129,7 +129,7 @@ export function enrollmentCard() {
       }
       if (defaults?.default_address) address.placeholder = defaults.default_address;
       choices.replaceChildren(...(defaults?.addresses ?? []).map((own) =>
-        el("button", { class: "btn btn-sm", type: "button", onclick: () => {
+        el("button", { class: "btn btn-sm enroll-address", type: "button", onclick: () => {
           address.value = own.address;
           renderNotes();
         } }, ADDRESS_KINDS[own.kind] ?? own.kind, " ", el("span", { class: "mono" }, own.address))));
