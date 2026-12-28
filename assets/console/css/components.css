@@ -1054,8 +1054,6 @@ p.card-body.muted {
   flex-wrap: wrap;
   margin-top: 12px;
 }
-.folder-dialog-foot > .path-picker-actions { display: block; margin-inline-end: auto; }
-.folder-dialog-foot > .path-picker-actions:empty { display: none; }
 .folder-dialog-foot .path-choose[hidden] { display: none; }
 .folder-dialog .path-picker-panel { padding: 0; border: 0; }
 .folder-dialog .path-picker-location { display: flex; align-items: center; gap: 4px; }
@@ -1102,8 +1100,17 @@ p.card-body.muted {
 .inline-row > .picker-button { flex: none; max-width: 50%; }
 .inline-row > .path-picker { flex: 1 1 0; min-width: 0; }
 .path-picker-nav,
-.path-picker-choice,
-.path-picker-actions { display: contents; }
+.path-picker-choice { display: contents; }
+/* Home, up and new folder: icons, named by their tooltips. */
+.path-entry.path-icon { justify-content: center; width: 30px; height: 30px; padding: 0; color: var(--text-2); }
+.path-entry.path-icon:hover:not(:disabled) { color: var(--text); background: var(--raised); }
+.path-entry.path-icon:disabled { opacity: 0.35; }
+.path-new-folder { padding: 2px 0 6px; }
+.path-new-folder > .inline-form { display: flex; align-items: center; gap: 6px; }
+.path-new-folder .input { flex: 1 1 0; min-width: 0; }
+.path-new-folder .path-entry { flex: none; height: 32px; }
+.path-new-folder > .hint { margin: 4px 0 0; color: var(--negative); }
+.path-new-folder > .hint:empty { display: none; }
 .path-picker-rows { display: flex; flex-direction: column; gap: 2px; }
 
 .path-picker-entries {

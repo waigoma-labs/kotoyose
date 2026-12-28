@@ -711,7 +711,7 @@ test("place roots: the folder picker keeps the shared picker's keyboard, status 
   assert.equal(document.activeElement, dialog.querySelector("input"), "focus moves into the browser");
   assert.match(dialog.textContent, /truncated/i, "a truncated listing says so");
   const section = dialog.querySelector("section");
-  button("Roots", dialog).focus();
+  dialog.all("button").find((node) => node.getAttribute("aria-label") === "New folder").focus();
   await section.fire("keydown", keydown("ArrowDown"));
   assert.equal(document.activeElement, button("api", dialog));
   await section.fire("keydown", keydown("ArrowDown"));

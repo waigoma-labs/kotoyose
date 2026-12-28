@@ -5,6 +5,7 @@ import { folderBrowser } from "./folder-browser.js";
 import { folderDialogButton } from "./folder-dialog.js";
 
 const browseServer = (path) => api.browse(path);
+const createOnServer = (path) => api.createFolder(path);
 const recoverServer = { label: t("Go to home folder"), path: "~" };
 
 /**
@@ -17,11 +18,12 @@ const recoverServer = { label: t("Go to home folder"), path: "~" };
 export function pathPicker(input, {
   directories = false, loader = browseServer, recover = recoverServer,
   title, where = title === undefined && loader === browseServer ? t("on this machine") : null,
-  browseWhere = t("server paths"), ...options
+  browseWhere = t("server paths"), startLabel = loader === browseServer ? t("Home folder") : undefined,
+  createFolder = directories && loader === browseServer ? createOnServer : null, ...options
 } = {}) {
   const label = input.getAttribute("aria-label");
   return folderDialogButton(input, {
-    ...options, directories, loader, recover, title, where,
+    ...options, directories, loader, recover, title, where, startLabel, createFolder,
     accessibleLabel: label ? t`Browse ${browseWhere} for ${label}` : null,
   }).node;
 }
@@ -33,7 +35,9 @@ export function pathPicker(input, {
  */
 export function placePathPicker({
   onChoose, buttonLabel = t("Browse…"), browseWhere = t("server paths"), title = t("Server file browser"),
-  loader = browseServer, recover = recoverServer, chooseLabel = t("Choose this folder"), ...options
+  loader = browseServer, recover = recoverServer, chooseLabel = t("Choose this folder"),
+  startLabel = loader === browseServer ? t("Home folder") : undefined,
+  createFolder = loader === browseServer ? createOnServer : null, ...options
 } = {}) {
   if (typeof onChoose !== "function") throw new TypeError("placePathPicker requires onChoose to be a function");
   const browse = el("button", {
@@ -51,7 +55,7 @@ export function placePathPicker({
       close();
       return;
     }
-    browser = folderBrowser({ ...options, loader, recover, chooseLabel, onChoose, directories: true });
+    browser = folderBrowser({ ...options, loader, recover, chooseLabel, startLabel, createFolder, onChoose, directories: true });
     browser.node.setAttribute("aria-label", title);
     browser.node.addEventListener("keydown", (event) => {
       if (event.key !== "Escape" || event.isComposing) return;

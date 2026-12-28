@@ -5,11 +5,10 @@ import { folderBrowser } from "./folder-browser.js";
 
 /**
  * Open a modal folder browser and resolve with the chosen path or null on dismissal.
- * `newFolder` follows the folder browser's folderActions contract and renders in the footer.
  * @returns {Promise<string|null>}
  */
 export function openFolderDialog({
-  title = t("Choose a folder"), where = null, newFolder = null, ...folderBrowserOptions
+  title = t("Choose a folder"), where = null, ...folderBrowserOptions
 }) {
   const opener = document.activeElement;
   return new Promise((resolve) => {
@@ -21,7 +20,6 @@ export function openFolderDialog({
     const dismiss = () => finish(null);
     const browser = folderBrowser({
       ...folderBrowserOptions,
-      folderActions: newFolder ?? folderBrowserOptions.folderActions,
       onChoose: async (path) => {
         await folderBrowserOptions.onChoose?.(path);
         if (dialog.isConnected) finish(path);
@@ -36,7 +34,6 @@ export function openFolderDialog({
         el("button", { class: "btn btn-sm", type: "button", "aria-label": t("Close"), onclick: dismiss }, "✕")),
       browser.node,
       el("div", { class: "folder-dialog-foot" },
-        browser.node.querySelector("aside"),
         el("button", { class: "btn", type: "button", onclick: dismiss }, t("Cancel")),
         choice));
     dialog.addEventListener("keydown", (event) => {

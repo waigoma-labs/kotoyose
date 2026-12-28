@@ -59,7 +59,8 @@ export function openProjectDialog(root, { catalog, project, projects = [], trigg
   const status = el("p", { class: "hint", role: "status" });
   // The shared folder dialog browses whichever Place is chosen now, so the loader looks it up on every call.
   const browse = pathPicker(folder, {
-    directories: true, loader: (path) => placeFolderLoader(place.value)(path), recover: null, title: t("Choose a folder"),
+    directories: true, loader: (path) => placeFolderLoader(place.value)(path), recover: null,
+    createFolder: (path) => api.createPlaceFolder(place.value, path), title: t("Choose a folder"),
   });
   const save = el("button", { class: "btn btn-primary", type: "submit" }, t("Save project"));
   const cancel = el("button", { class: "btn btn-ghost", type: "button", onclick: () => panel.close() }, t("Close"));

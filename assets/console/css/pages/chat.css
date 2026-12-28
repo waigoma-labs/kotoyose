@@ -1601,6 +1601,10 @@ details.chat-tool-row > .chat-tool-summary:hover {
   color: var(--text-2);
   font-size: 12px;
 }
+.chat-selection-side .path-entry.path-icon { width: 28px; height: 26px; padding: 0; justify-content: center; }
+.chat-selection-side .path-new-folder { flex: none; padding: 0 8px 6px; }
+.chat-selection-side .path-new-folder .input { height: 28px; }
+.chat-selection-side .path-new-folder .path-entry { height: 28px; padding: 0 10px; border: 1px solid var(--hairline); }
 /* The one primary action (Use / Add), then what it does in muted text. */
 .chat-selection-side .path-entry.path-choose { margin-inline-start: auto; border-color: var(--accent); background: var(--accent); color: var(--accent-ink); font-weight: 500; }
 .chat-selection-side .path-entry.path-choose:hover,
@@ -1741,7 +1745,10 @@ details.chat-tool-row > .chat-tool-summary:hover {
   .chat-folder-back,
   .chat-selection-side .folder-row { min-height: 44px; }
   .chat-selection-side .path-entry.path-nav,
-  .chat-selection-side .path-entry.path-choose { min-height: 44px; }
+  .chat-selection-side .path-entry.path-choose,
+  .chat-selection-side .path-new-folder .path-entry { min-height: 44px; }
+  .chat-selection-side .path-entry.path-icon { width: 44px; }
+  .chat-selection-side .path-new-folder .input { height: 44px; }
   .chat-selection-option { align-items: center; }
   .chat-folder-machines { --row: 44px; }
   /* Tall enough for five recent folders and five machines. */

@@ -1,9 +1,10 @@
 import { api } from "../../core/api.js";
 import { el } from "../../core/dom.js";
+import { newFolderPath } from "../../core/folder-path.js";
 import { t } from "../../core/i18n.js";
 import { recentFoldersOf, redrawKeepingFocus, useFolder } from "./folder-picker.js";
 import {
-  comparable, folderChipLabel, newFolderPath, placeHolding, sameFolder, worktreeChoices, worktreeContainers, worktreeOf,
+  comparable, folderChipLabel, placeHolding, sameFolder, worktreeChoices, worktreeContainers, worktreeOf,
 } from "./selection/folder-model.js";
 import { emptyLine, menuRow, searchField } from "./selection-menu.js";
 import { chipLabels, folderLock } from "./selection/selection-model.js";

@@ -310,7 +310,10 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         )
         .route("/admin/pools/state", get(admin_crud::pool_state))
         .route("/admin/reload", post(admin_crud::reload))
-        .route("/admin/browse", get(admin_crud::browse))
+        .route(
+            "/admin/browse",
+            get(admin_crud::browse).post(admin_crud::create_folder),
+        )
         .route("/admin/imports/run", post(host_import::run))
         .route("/admin/imports/collect", post(host_import::collect))
         .route(

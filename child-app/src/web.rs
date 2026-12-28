@@ -117,6 +117,10 @@ const CONSOLE_MODULES: &[(&str, &str)] = &[
         include_str!("../../assets/console/js/core/format.js"),
     ),
     (
+        "/js/console/core/folder-path.js",
+        include_str!("../../assets/console/js/core/folder-path.js"),
+    ),
+    (
         "/js/console/core/touch.js",
         include_str!("../../assets/console/js/core/touch.js"),
     ),
@@ -143,6 +147,10 @@ const CONSOLE_MODULES: &[(&str, &str)] = &[
     (
         "/js/console/components/form.js",
         include_str!("../../assets/console/js/components/form.js"),
+    ),
+    (
+        "/js/console/components/icons.js",
+        include_str!("../../assets/console/js/components/icons.js"),
     ),
     (
         "/js/console/components/folder-browser.js",

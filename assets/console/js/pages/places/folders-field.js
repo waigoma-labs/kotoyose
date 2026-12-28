@@ -1,6 +1,7 @@
 // The two folder rows of a place: "Folders" (what sessions may use) and "Default folder" (where work starts).
 // A Child place can use the same folders as its Child, which the server keeps in step, or only some of them.
 
+import { api } from "../../core/api.js";
 import { el } from "../../core/dom.js";
 import { t } from "../../core/i18n.js";
 import { checkRow, textInput } from "../../components/form.js";
@@ -59,7 +60,8 @@ export function placeFolders({ name, value = {}, browse = null, children = [] })
   const defaultFolder = el("div", { class: "stack place-default-folder" },
     canBrowse
       ? pathPicker(cwd, {
-        directories: true, loader: placeFolderLoader(name), recover: { label: t("Show the place's folders"), path: "" },
+        directories: true, loader: placeFolderLoader(name), createFolder: (path) => api.createPlaceFolder(name, path),
+        recover: { label: t("Show the place's folders"), path: "" },
         title: machineFolderTitle(savedOn), browseWhere: machineBrowsePhrase(savedOn),
       })
       : cwd,

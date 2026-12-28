@@ -2,6 +2,7 @@
 // folder within the place's saved folders on that machine.
 
 import { placeFolderLoader } from "../../components/place-folder-loader.js";
+import { api } from "../../core/api.js";
 import { el } from "../../core/dom.js";
 import { t } from "../../core/i18n.js";
 import { pathListEditor } from "../../components/path-list-editor.js";
@@ -31,7 +32,10 @@ export function rootsEditor({ place = null, browse = null, on = "host", value = 
     pickerOptions: {
       title: machineFolderTitle(on),
       browseWhere: machineBrowsePhrase(on),
-      ...(browsable ? { loader: placeFolderLoader(place), recover: { label: t("Show the place's folders"), path: "" } } : {}),
+      ...(browsable ? {
+        loader: placeFolderLoader(place), createFolder: (path) => api.createPlaceFolder(place, path),
+        recover: { label: t("Show the place's folders"), path: "" },
+      } : {}),
     },
   });
   const note = !browsable && menu.note ? el("p", { class: "hint" }, menu.note) : null;

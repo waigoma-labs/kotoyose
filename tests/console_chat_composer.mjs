@@ -857,7 +857,7 @@ composerTest("folder_picker_creates_folder_and_reopens_it", async () => {
   await flush();
   await main.all("button").find((b) => b.textContent.startsWith("Work")).fire("click");
   await flush();
-  await button("New folder").fire("click");
+  await main.all("button").find((b) => b.getAttribute("aria-label") === "New folder").fire("click");
   const input = main.all("input").find((n) => n.getAttribute("aria-label") === "New folder name");
   input.value = "..";
   await button("Create").fire("click");
@@ -1406,7 +1406,7 @@ test("opening a folder outside every place adds a place for it, reloads the cata
       await more("Folders on this machine").fire("click");
       await button("Open folder…").fire("click");
       await flush();
-      assert.ok(button("Home"), "the Host browser starts from home");
+      assert.ok(main.all("button").find((b) => b.getAttribute("aria-label") === "Home folder"), "the Host browser starts from home");
       assert.equal(button("Use"), undefined, "one action only");
       assert.equal(button("Add").getAttribute("title"), "New place proj");
       assert.ok(side().all("span").some((node) => node.className === "path-choose-note" && node.textContent === "New place proj"));
@@ -1546,7 +1546,8 @@ composerTest("Open folder turns the machine panel into the folder browser, and P
   assert.equal(list.hidden, true);
   assert.equal(back.hidden, false);
   const tools = view.all("div").find((node) => node.className === "path-picker-tools");
-  assert.deepEqual(tools.all("button").map((b) => b.textContent), ["Home", "Parent folder", "Add"]);
+  assert.deepEqual(tools.all("button").map((b) => b.getAttribute("aria-label") ?? b.textContent),
+    ["Home folder", "Parent folder", "New folder", "Add"]);
   const folder = button("proj");
   assert.equal(folder.className, "folder-row", "the folders follow the toolbar");
   assert.equal(folder.querySelector("span").className, "folder-row-icon");

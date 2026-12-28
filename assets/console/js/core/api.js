@@ -190,6 +190,8 @@ export const api = {
   providerDeclarations: () => request("GET", "/admin/provider-declarations"),
   refreshAllConnections: ({ async: asyncMode = false } = {}) =>
     request("POST", asyncMode ? "/admin/connections/refresh?async=1" : "/admin/connections/refresh", {}),
+  /** Makes a folder on this machine, where `browse` may look. */
+  createFolder: (path) => request("POST", "/admin/browse", { path }),
   browse: (path) => request("GET", path ? `/admin/browse?path=${enc(path)}` : "/admin/browse"),
   skillLimits: () => request("GET", "/admin/settings/skill-limits"),
   saveSkillLimits: (limits) => request("PUT", "/admin/settings/skill-limits", limits),

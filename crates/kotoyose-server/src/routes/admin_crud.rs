@@ -357,6 +357,31 @@ pub async fn reload(
 pub struct BrowseQuery {
     path: Option<PathBuf>,
 }
+/// この PC のうち、Console から見てよい範囲。
+async fn browse_roots(state: &AppState) -> Vec<PathBuf> {
+    let mut roots = environment_roots("KOTOYOSE_BROWSE_ROOTS");
+    roots.extend(kotoyose_runtime::home::user_home());
+    for alias in state.config.read().await.aliases.values() {
+        roots.extend(alias.cwd.iter().map(PathBuf::from));
+        roots.extend(alias.cwd_allowed_roots.iter().map(PathBuf::from));
+    }
+    roots
+}
+
+/// Admin + CSRF で、`browse` が見せる範囲にフォルダを作る。既にあれば、そのフォルダを返す。
+pub async fn create_folder(
+    _admin: RequireAdmin,
+    State(state): State<Arc<AppState>>,
+    parts: Parts,
+    Json(body): Json<super::folders::CreateBody>,
+) -> Result<Json<kotoyose_protocol::FolderCreateResult>, AppError> {
+    require_admin_csrf(&parts)?;
+    let roots = browse_roots(&state).await;
+    super::folders::create_on_host(body.path, roots)
+        .await
+        .map(Json)
+}
+
 pub async fn browse(
     _admin: RequireAdmin,
     State(state): State<Arc<AppState>>,
@@ -376,13 +401,7 @@ pub async fn browse(
     let path = tokio::fs::canonicalize(path)
         .await
         .map_err(|_| AppError::new(StatusCode::NOT_FOUND, "directory not found"))?;
-    let mut roots = environment_roots("KOTOYOSE_BROWSE_ROOTS");
-    roots.extend(kotoyose_runtime::home::user_home());
-    for alias in state.config.read().await.aliases.values() {
-        roots.extend(alias.cwd.iter().map(PathBuf::from));
-        roots.extend(alias.cwd_allowed_roots.iter().map(PathBuf::from));
-    }
-    let roots = canonical_roots(roots);
+    let roots = canonical_roots(browse_roots(&state).await);
     require_contained(&path, &roots, "path outside allowed roots")?;
     let path = simplified(path);
     let parent = path

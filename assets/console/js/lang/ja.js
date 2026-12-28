@@ -70,6 +70,7 @@ globalThis.kotoyoseText = {
   // components/folder-browser.js
   "Choose this folder": "このフォルダを選ぶ",
   "Roots": "ルート",
+  "Home folder": "ホームフォルダ",
   "Current folder": "今のフォルダ",
   "Type a path": "パスを入力",
   "Open this path": "このパスを開く",

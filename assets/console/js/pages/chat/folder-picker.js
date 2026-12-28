@@ -7,7 +7,7 @@ import { openingFocus } from "../../core/touch.js";
 import { errorLine } from "../../components/states.js";
 import { placeBody } from "../library-components/component-model.js";
 import {
-  HOST, comparable, createAndChooseFolder, folderChipLabel, folderDetail, folderMachines, folderMenu, groupWorktrees, looksLikePath,
+  HOST, comparable, folderChipLabel, folderDetail, folderMachines, folderMenu, groupWorktrees, looksLikePath,
   machineOf, placeForFolder, placeHolding, placeNameFor, sameFolder, shortenPath, worktreeOf,
 } from "./selection/folder-model.js";
 import { emptyLine, menuGroup, menuRow, searchField } from "./selection-menu.js";
@@ -56,43 +56,6 @@ function onEnter(input, action) {
     event.stopPropagation();
     return action();
   });
-}
-
-function newFolderControl(place, current, pick) {
-  const input = el("input", { type: "text", class: "input", "aria-label": t("New folder name") });
-  const status = el("p", { class: "hint", role: "status" });
-  const create = el("button", { type: "button", class: "btn btn-sm", onclick: submit }, t("Create"));
-  const fields = el("div", { hidden: true }, el("div", { class: "inline-form" }, input, create), status);
-  const toggle = el("button", {
-    type: "button", class: "btn btn-sm", "aria-expanded": "false",
-    onclick: () => {
-      fields.hidden = !fields.hidden;
-      toggle.setAttribute("aria-expanded", String(!fields.hidden));
-      if (!fields.hidden) input.focus();
-    },
-  }, t("New folder"));
-
-  // A created folder is chosen for the chat at once (the popup closes and the chip shows it); a refusal stays here.
-  async function submit() {
-    if (create.disabled) return;
-    create.disabled = input.disabled = true;
-    status.textContent = "";
-    try {
-      await createAndChooseFolder({
-        current, name: input.value, choose: pick, create: (path) => api.createPlaceFolder(place, path),
-      });
-      input.value = "";
-      fields.hidden = true;
-      toggle.setAttribute("aria-expanded", "false");
-    } catch (err) {
-      status.textContent = err.message;
-    } finally {
-      create.disabled = input.disabled = false;
-    }
-  }
-
-  onEnter(input, submit);
-  return el("div", { class: "stack" }, toggle, fields);
 }
 
 /**
@@ -283,12 +246,10 @@ export function folderPicker(chat, ui, { recentFolders = new Map(), children = a
     const words = machineWords(machine);
     if (machine.id === HOST) {
       return placePathPicker({
-        recover: null, buttonLabel: t("Open folder…"), startLabel: "Home",
+        recover: null, buttonLabel: t("Open folder…"),
         title: t`Folders on ${words}`, browseWhere: words, ...chooser(HOST), onChoose: onPick,
-        folderActions: (path) => {
-          const place = placeForFolder(places, HOST, path);
-          return place && folderMenu({ place }).canBrowse ? newFolderControl(place.name, path, onPick) : null;
-        },
+        // A created folder is used for the chat at once.
+        onCreated: onPick,
       });
     }
     const browsable = machine.places.filter((place) => folderMenu({ place }).canBrowse);
@@ -298,7 +259,7 @@ export function folderPicker(chat, ui, { recentFolders = new Map(), children = a
       recover: null, buttonLabel: t("Open folder…"),
       loader: placeFolderLoader(place.name), title: t`Folders on ${words}`, browseWhere: words,
       ...chooser(machine.id), onChoose: onPick,
-      folderActions: (path) => newFolderControl(place.name, path, onPick),
+      createFolder: (path) => api.createPlaceFolder(place.name, path), onCreated: onPick,
     });
   }
 
