@@ -111,6 +111,8 @@ pub struct AppState {
     pub storage: Option<Arc<crate::storage_choice::StorageChoice>>,
     /// 見張り役が読む設定ファイル。渡されたときだけ、画面からパスワードを変えられる。
     pub settings_file: Option<PathBuf>,
+    /// Child の受け口を開けなかった理由。画面から有効にした受け口だけが、Host を止めずにここへ残す。
+    pub child_listener_error: std::sync::OnceLock<String>,
     /// Host の取り込み状態 (処理済みファイルの記録と同時実行の制御)。
     pub(crate) host_imports: crate::routes::host_import::HostImports,
     /// Host 自身のセッションフォルダを探す起点。テストでは一時フォルダへ差し替える。
@@ -394,6 +396,7 @@ impl AppState {
             config_path,
             storage: None,
             settings_file: None,
+            child_listener_error: std::sync::OnceLock::new(),
             projects: Arc::new(ProjectStore::new((*sessions).clone())),
             tags: Arc::new(TagStore::new(pool.clone())),
             sessions,

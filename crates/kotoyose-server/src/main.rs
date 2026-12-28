@@ -85,7 +85,24 @@ async fn main() -> anyhow::Result<()> {
         let state = state.clone();
         let shutdown = shutdown.clone();
         Some(tokio::spawn(async move {
-            kotoyose_server::child_mtls::serve(&bind, port, child_home, state, shutdown).await
+            let served = kotoyose_server::child_mtls::serve(
+                &bind,
+                port,
+                child_home,
+                state.clone(),
+                shutdown.clone(),
+            )
+            .await;
+            // 画面から有効にした人には直す手段が画面しか無いので、ここで失敗しても Console は動かし続ける。
+            if let Err(error) = &served
+                && state.settings_file.is_some()
+            {
+                tracing::error!(%error, "the port for children could not be used");
+                let _ = state.child_listener_error.set(error.to_string());
+                shutdown.await;
+                return Ok(());
+            }
+            served
         }))
     } else {
         None

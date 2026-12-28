@@ -33,9 +33,20 @@ async fn send(
     csrf: bool,
     body: Value,
 ) -> (StatusCode, Value) {
+    send_to(state, "/admin/password", method, login, csrf, body).await
+}
+
+async fn send_to(
+    state: &Arc<AppState>,
+    path: &str,
+    method: &str,
+    login: Option<&str>,
+    csrf: bool,
+    body: Value,
+) -> (StatusCode, Value) {
     let mut request = Request::builder()
         .method(method)
-        .uri("http://localhost/admin/password")
+        .uri(format!("http://localhost{path}"))
         .header("content-type", "application/json");
     if csrf {
         request = request
@@ -147,5 +158,41 @@ async fn a_host_without_a_settings_file_says_so() {
     assert_eq!(view, json!({"available": false, "set": false}));
     let body = json!({"password": "long-enough"});
     let (status, _) = send(&state, "PUT", None, true, body).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+}
+
+#[tokio::test]
+async fn the_port_for_children_is_written_to_the_settings_file() {
+    let path = "/admin/children/enrollment";
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("host.env");
+    std::fs::write(&file, ENV).unwrap();
+    let host = state(Some(&file), None);
+    let (_, before) = send_to(&host, path, "GET", None, false, Value::Null).await;
+    assert_eq!(
+        (
+            &before["can_enable"],
+            &before["listening"],
+            &before["waiting"]
+        ),
+        (&json!(true), &json!(false), &json!(false))
+    );
+    let refused = send_to(&host, path, "POST", None, false, json!({})).await;
+    assert_eq!(refused.0, StatusCode::FORBIDDEN);
+    let (status, answer) = send_to(&host, path, "POST", None, true, json!({})).await;
+    assert_eq!(status, StatusCode::OK);
+    let written = std::fs::read_to_string(&file).unwrap();
+    assert!(
+        written.contains(&format!("KOTOYOSE_CHILD_PORT=\"{}\"", answer["port"])),
+        "{written}"
+    );
+    assert!(written.starts_with(ENV), "the rest stays as it was");
+    let (_, after) = send_to(&host, path, "GET", None, false, Value::Null).await;
+    assert_eq!(after["waiting"], true);
+
+    let without_file = state(None, None);
+    let (_, view) = send_to(&without_file, path, "GET", None, false, Value::Null).await;
+    assert_eq!(view["can_enable"], false);
+    let (status, _) = send_to(&without_file, path, "POST", None, true, json!({})).await;
     assert_eq!(status, StatusCode::CONFLICT);
 }

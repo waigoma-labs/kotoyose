@@ -1316,7 +1316,17 @@ globalThis.kotoyoseText = {
   "Local LLMs": "ローカル LLM",
 
   // pages/children/enrollment-model.js
-  "This address only reaches the host itself, so children on other machines cannot connect. Set KOTOYOSE_CHILD_ADDRESS on the host, or enter an address the child can reach.": "このアドレスは Host 自身にしか届かないので、ほかのマシンの Child は接続できません。Host で KOTOYOSE_CHILD_ADDRESS を設定するか、Child から届くアドレスを入力してください。",
+  "Other machines cannot reach this address. Enter the network or Tailscale address of this machine.": "このアドレスには、ほかのマシンから届きません。この PC のネットワークか Tailscale のアドレスを入力してください。",
+  "Tailscale": "Tailscale",
+  "Same network": "同じネットワーク",
+  "Turn on and restart": "有効にして再起動",
+  "Children can connect after Kotoyose is restarted.": "Kotoyose を再起動すると、Child が接続できるようになります。",
+  "To use another PC or server from here, first let it connect to this machine.": "ほかの PC やサーバーをここから使うには、はじめに、この PC への接続を受け付けるようにします。",
+  "The port for children could not be used: {0}": "Child 用のポートを使えませんでした: {0}",
+  "Only machines you give a code to can connect. Kotoyose restarts when running chats finish.": "接続できるのは、登録コードを渡したマシンだけです。実行中の Chat が終わってから再起動します。",
+  "If Windows asks about network access, choose Allow.": "Windows がネットワークへのアクセスを確認したら、「許可」を選んでください。",
+  "Restarting… This page opens again by itself.": "再起動中… このページは自動で開き直します。",
+  "On Windows: run the Kotoyose installer there, choose Child, and paste the code.": "Windows の場合: そのマシンで Kotoyose のインストーラーを開き、Child を選んで、コードを貼ってください。",
   "The host's child port is not enabled (KOTOYOSE_CHILD_PORT is not set), so no child can connect yet.": "Host の Child 用ポートが有効ではないので (KOTOYOSE_CHILD_PORT が未設定)、まだ Child は接続できません。",
 
   // pages/children/enrollment.js
@@ -2293,7 +2303,11 @@ globalThis.kotoyoseText = {
   "System": "システム",
   "Updates": "更新",
   "New versions and restarting": "新しい版と再起動",
-  "Limits, database and this computer": "上限、データベース、このパソコン",
+  "Database and this computer": "データベース、このパソコン",
+  "Reply time, going on alone and skill size": "返信の時間、自動の続行、skill の大きさ",
+  "Where Kotoyose stops by itself.": "Kotoyose が自動で止める目安です。",
+  "Then the reply is stopped.": "過ぎると返信を止めます。",
+  "Larger ones are refused.": "これより大きいものは取り込みません。",
   "← Settings": "← 設定",
 
   // pages/settings/inspection-prompt.js

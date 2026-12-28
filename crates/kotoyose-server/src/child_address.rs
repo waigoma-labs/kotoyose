@@ -2,11 +2,47 @@
 //!
 //! Child が受けるのは `名前:ポート` (IPv6 は `[住所]:ポート`) だけ。Console の URL を貼っても使えるように直し、
 //! 直せないものは、コードを発行する前に断る。
-use std::net::Ipv6Addr;
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, UdpSocket};
 
 pub(crate) const DEFAULT_PORT: u16 = 8443;
 
 pub(crate) const INVALID: &str = "The address must be a host name or IP address and a port, for example my-host.example.ts.net:8443.";
+
+/// ほかの PC からこの PC に届く住所の候補。外出先からも届く Tailscale を先に、同じネットワークの住所を後に置く。
+///
+/// UDP の宛先を決めるだけで、何も送らない。OS がその宛先に使う自分の住所が分かる。
+pub(crate) fn own_addresses() -> Vec<(&'static str, Ipv4Addr)> {
+    let toward = |target: &str| {
+        let socket = UdpSocket::bind("0.0.0.0:0").ok()?;
+        socket.connect(target).ok()?;
+        match socket.local_addr().ok()?.ip() {
+            IpAddr::V4(ip) if !ip.is_loopback() && !ip.is_unspecified() => Some(ip),
+            _ => None,
+        }
+    };
+    sorted_addresses(toward("100.100.100.100:53"), toward("192.0.2.1:53"))
+}
+
+/// Tailscale が動いていなければ、`tailscale` への経路は普通のネットワークになる。
+fn sorted_addresses(
+    tailscale: Option<Ipv4Addr>,
+    network: Option<Ipv4Addr>,
+) -> Vec<(&'static str, Ipv4Addr)> {
+    let mut found = Vec::new();
+    for ip in [tailscale, network].into_iter().flatten() {
+        let [a, b, ..] = ip.octets();
+        let kind = if a == 100 && (64..128).contains(&b) {
+            "tailscale"
+        } else {
+            "network"
+        };
+        if !found.iter().any(|(_, known)| *known == ip) {
+            found.push((kind, ip));
+        }
+    }
+    found.sort_by_key(|(kind, _)| *kind != "tailscale");
+    found
+}
 
 /// `KOTOYOSE_CHILD_PORT` の値。無いときと読めないときは既定。
 pub(crate) fn child_port(configured: Option<&str>) -> u16 {
@@ -70,7 +106,24 @@ pub(crate) fn normalize(input: &str, child_port: u16, console_port: Option<u16>)
 
 #[cfg(test)]
 mod tests {
-    use super::{child_port, normalize};
+    use super::{child_port, normalize, sorted_addresses};
+
+    #[test]
+    fn tailscale_comes_before_the_network_and_one_address_is_listed_once() {
+        let ip = |text: &str| Some(text.parse().unwrap());
+        assert_eq!(
+            sorted_addresses(ip("100.90.1.2"), ip("192.168.1.5")),
+            [
+                ("tailscale", "100.90.1.2".parse().unwrap()),
+                ("network", "192.168.1.5".parse().unwrap())
+            ]
+        );
+        assert_eq!(
+            sorted_addresses(ip("192.168.1.5"), ip("192.168.1.5")),
+            [("network", "192.168.1.5".parse().unwrap())]
+        );
+        assert!(sorted_addresses(None, None).is_empty());
+    }
 
     #[test]
     fn a_console_url_becomes_the_child_address() {

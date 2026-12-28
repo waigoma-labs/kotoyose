@@ -290,7 +290,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/admin/children/enroll", post(children::enroll))
         .route(
             "/admin/children/enrollment",
-            get(children::enrollment_defaults),
+            get(children::enrollment_defaults).post(children::enable_listener),
         )
         .route("/admin/children/{name}", delete(children::delete))
         .route("/admin/children/{name}/update", post(children::update_app))

@@ -5,9 +5,10 @@ import { writeClipboard } from "../../core/clipboard.js";
 import { el } from "../../core/dom.js";
 import { clockLabel } from "../../core/format.js";
 import { t } from "../../core/i18n.js";
+import { readHealth, reloadAfterRestart } from "../../core/restart.js";
 import { card } from "../../components/card.js";
 import { field, textInput } from "../../components/form.js";
-import { notice } from "../../components/states.js";
+import { errorLine, notice } from "../../components/states.js";
 import {
   FALLBACK_ADDRESS_HINT, LOOPBACK_WARNING, NOT_LISTENING_HINT,
   enrollCommand, installCommand, isLoopbackAddress, maskCode,
@@ -58,8 +59,43 @@ function issuedView(issued, name) {
   parts.push(code, el("div", { class: "enroll-actions" }, copyInstall, toggle, copyCode, copyCommand, copyStatus));
   parts.push(el("p", { class: "hint" }, installer
     ? t("New Linux x64 machine: paste the install command into its terminal; it installs the child and enrolls it. Where the child is already installed, use Copy command.")
-    : t("Copy command enrolls a machine where the child is already installed.")));
+    : t("Copy command enrolls a machine where the child is already installed.")),
+  el("p", { class: "hint" }, t("On Windows: run the Kotoyose installer there, choose Child, and paste the code.")));
   return parts;
+}
+
+const ADDRESS_KINDS = { tailscale: t("Tailscale"), network: t("Same network") };
+
+/** One button that opens the Host for children, where its settings are kept in a file the Console may change. */
+function listenerSetup(defaults) {
+  const status = errorLine();
+  const turnOn = el("button", { class: "btn btn-primary", type: "button" },
+    defaults.waiting ? t("Restart") : t("Turn on and restart"));
+  const view = el("div", { class: "form enroll-setup" },
+    el("p", {}, defaults.waiting
+      ? t("Children can connect after Kotoyose is restarted.")
+      : t("To use another PC or server from here, first let it connect to this machine.")),
+    defaults.error ? notice(t`The port for children could not be used: ${defaults.error}`) : null,
+    el("p", { class: "hint" }, t("Only machines you give a code to can connect. Kotoyose restarts when running chats finish."),
+      defaults.windows ? [" ", t("If Windows asks about network access, choose Allow.")] : null),
+    status,
+    el("div", { class: "form-actions" }, turnOn));
+  turnOn.addEventListener("click", async () => {
+    if (turnOn.disabled) return;
+    turnOn.disabled = true;
+    status.textContent = "";
+    try {
+      const before = await readHealth();
+      if (!defaults.waiting) await api.enableChildListener();
+      await api.hostRestart(false);
+      view.replaceChildren(el("p", { class: "hint", role: "status" }, t("Restarting… This page opens again by itself.")));
+      await reloadAfterRestart(view, before);
+    } catch (error) {
+      status.textContent = error.message;
+      turnOn.disabled = false;
+    }
+  });
+  return view;
 }
 
 export function enrollmentCard() {
@@ -83,17 +119,25 @@ export function enrollmentCard() {
     defaultsNote.hidden = !notes.length;
   };
   address.addEventListener("input", renderNotes);
+  const choices = el("div", { class: "chips enroll-addresses" });
   const showDefaults = async () => {
     try {
       defaults = await api.childEnrollmentDefaults();
+      if (defaults?.can_enable && defaults.listening === false) {
+        form.replaceWith(listenerSetup(defaults));
+        return;
+      }
       if (defaults?.default_address) address.placeholder = defaults.default_address;
+      choices.replaceChildren(...(defaults?.addresses ?? []).map((own) =>
+        el("button", { class: "btn btn-sm", type: "button", onclick: () => {
+          address.value = own.address;
+          renderNotes();
+        } }, ADDRESS_KINDS[own.kind] ?? own.kind, " ", el("span", { class: "mono" }, own.address))));
     } catch {
       // The placeholder keeps its generic example when the defaults cannot be read.
     }
     renderNotes();
   };
-  showDefaults();
-
   issue.addEventListener("click", async () => {
     if (issue.disabled) return;
     issue.disabled = true;
@@ -117,13 +161,13 @@ export function enrollmentCard() {
       renderNotes();
     }
   });
-  return card({
-    title: t("Enroll a child"),
-    body: el("div", { class: "form" },
-      field(t("Child name"), name, { hint: el("span", { class: "hint" }, t("Letters, digits, dot, dash and underscore; used as the place name child:<name>.")) }),
-      field(t("Address in the enrollment code"), address, { hint: el("span", { class: "hint" }, t("Where the child dials this host, as host:port. A pasted Console URL is turned into that form. Leave empty to use the address shown here.")) }),
-      defaultsNote,
-      el("div", { class: "form-actions" }, status, issue),
-      result),
-  });
+  const form = el("div", { class: "form" },
+    field(t("Child name"), name, { hint: el("span", { class: "hint" }, t("Letters, digits, dot, dash and underscore; used as the place name child:<name>.")) }),
+    field(t("Address in the enrollment code"), address, { hint: el("span", { class: "hint" }, t("Where the child dials this host, as host:port. A pasted Console URL is turned into that form. Leave empty to use the address shown here.")) }),
+    choices,
+    defaultsNote,
+    el("div", { class: "form-actions" }, status, issue),
+    result);
+  showDefaults();
+  return card({ title: t("Enroll a child"), body: form });
 }

@@ -3,7 +3,12 @@
 //! 書く先は、見張り役が読む設定ファイル (Windows の Host の `host.env`)。見張り役が場所を渡したときだけ使える。
 //! 認証は起動のときに決まるので、効くのは次の起動から。
 use super::chat::require_admin_csrf;
-use crate::{auth::RequireAdmin, error::AppError, state::AppState};
+use crate::{
+    auth::RequireAdmin,
+    error::AppError,
+    settings_file::{self, read, written},
+    state::AppState,
+};
 use axum::{
     Json,
     extract::State,
@@ -12,11 +17,7 @@ use axum::{
 use kotoyose_runtime::env_file;
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::{
-    io::Write,
-    path::Path,
-    sync::{Arc, Mutex},
-};
+use std::sync::Arc;
 
 const PASSWORD: &str = "KOTOYOSE_TOKEN";
 const USER: &str = "KOTOYOSE_BASIC_USER";
@@ -27,35 +28,6 @@ const MAX_LENGTH: usize = 128;
 
 fn unprocessable(message: impl Into<String>) -> AppError {
     AppError::new(StatusCode::UNPROCESSABLE_ENTITY, message)
-}
-
-fn read(path: &Path) -> Result<String, AppError> {
-    std::fs::read_to_string(path).map_err(|error| failed("reading", &error))
-}
-
-fn failed(action: &str, error: &std::io::Error) -> AppError {
-    tracing::error!(%error, "{action} the settings file failed");
-    AppError::new(
-        StatusCode::INTERNAL_SERVER_ERROR,
-        "The password could not be saved. See the Host log.",
-    )
-}
-
-/// 効いている値。行が壊れていると、次の起動で見張り役が断るので、先にここで断る。
-fn written(text: &str, key: &str) -> Result<Option<String>, AppError> {
-    env_file::entries(text)
-        .map(|entries| {
-            entries
-                .into_iter()
-                .rfind(|(name, _)| *name == key)
-                .map(|(_, value)| value.to_owned())
-        })
-        .map_err(|line| {
-            unprocessable(format!(
-                "Line {} of the settings file is not KEY=VALUE. Fix it first.",
-                line.0
-            ))
-        })
 }
 
 fn view(state: &AppState, text: Option<&str>) -> Result<Value, AppError> {
@@ -100,16 +72,11 @@ pub async fn put(
     parts: Parts,
     Json(change): Json<Change>,
 ) -> Result<Json<Value>, AppError> {
-    /// 読んでから書くまでに、もう 1 つの変更を挟まない。
-    static WRITING: Mutex<()> = Mutex::new(());
-
     require_admin_csrf(&parts)?;
-    let Some(path) = state.settings_file.as_deref() else {
-        return Err(AppError::new(
-            StatusCode::CONFLICT,
-            "This Host reads its password from the environment. Set KOTOYOSE_TOKEN there.",
-        ));
-    };
+    let path = settings_file::path(
+        &state,
+        "This Host reads its password from the environment. Set KOTOYOSE_TOKEN there.",
+    )?;
     if !state.auth.auth_disabled()
         && !state
             .auth
@@ -129,24 +96,14 @@ pub async fn put(
         ));
     }
 
-    let _writing = WRITING.lock().unwrap_or_else(|error| error.into_inner());
+    let _writing = settings_file::lock();
     let mut text = read(path)?;
     if state.auth.auth_disabled() && written(&text, USER)?.is_none() {
         text = env_file::with_value(&text, USER, FIRST_USER);
     }
     text = env_file::with_value(&text, PASSWORD, &change.password);
     let answer = view(&state, Some(&text))?;
-    replace(path, &text).map_err(|error| failed("writing", &error))?;
+    settings_file::replace(path, &text)?;
     tracing::info!("the Console password was changed; it is used from the next start");
     Ok(Json(answer))
-}
-
-/// 途中で止まっても、前の中身か新しい中身のどちらかが残る。
-fn replace(path: &Path, text: &str) -> std::io::Result<()> {
-    let folder = path.parent().unwrap_or(Path::new("."));
-    let mut file = tempfile::NamedTempFile::new_in(folder)?;
-    file.write_all(text.as_bytes())?;
-    file.as_file().sync_all()?;
-    file.persist(path)?;
-    Ok(())
 }

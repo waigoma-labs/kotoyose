@@ -325,6 +325,8 @@ export const api = {
   pushChildDeclarations: (name) => request("POST", `/admin/children/${enc(name)}/push-declarations`, {}),
   recreateChildAuto: (name) => request("POST", `/admin/children/${enc(name)}/auto/recreate`, {}),
   childEnrollmentDefaults: () => request("GET", "/admin/children/enrollment"),
+  /** Opens a port for children from the next start, where the Host keeps its settings in a file. */
+  enableChildListener: () => request("POST", "/admin/children/enrollment", {}),
   enrollChild: (name, address) => request("POST", "/admin/children/enroll", { name, ...(address ? { address } : {}) }),
   deleteChild: (name, { purge = false } = {}) => request("DELETE", `/admin/children/${enc(name)}${purge ? "?purge=1" : ""}`),
   collectChildSessions: (name, body) => request("POST", `/admin/children/${enc(name)}/collect`, body),

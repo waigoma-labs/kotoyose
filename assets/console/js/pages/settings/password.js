@@ -4,19 +4,10 @@
 import { api } from "../../core/api.js";
 import { el } from "../../core/dom.js";
 import { t } from "../../core/i18n.js";
-import { readHealth, waitForRestart } from "../../core/restart.js";
+import { readHealth, reloadAfterRestart } from "../../core/restart.js";
 import { field, secretInput, textInput } from "../../components/form.js";
 import { formRow, stateText } from "../../components/setting-row.js";
 import { errorLine } from "../../components/states.js";
-
-/** Load the page again once the Host is back: it then asks to sign in. Leaving the page ends the wait. */
-async function reloadAfterRestart(form, before) {
-  const stop = new AbortController();
-  const watch = setInterval(() => { if (!form.isConnected) stop.abort(); }, 500);
-  const restarted = await waitForRestart(before, stop.signal);
-  clearInterval(watch);
-  if (restarted) location.reload();
-}
 
 function passwordForm(view, saved) {
   if (!view.available) return null;

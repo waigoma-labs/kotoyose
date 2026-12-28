@@ -27,3 +27,12 @@ export async function waitForRestart(previous, signal) {
   }
   return false;
 }
+
+/** Load the page again once the Host is back. Leaving the page (`node` is gone) ends the wait. */
+export async function reloadAfterRestart(node, before) {
+  const stop = new AbortController();
+  const watch = setInterval(() => { if (!node.isConnected) stop.abort(); }, 500);
+  const restarted = await waitForRestart(before, stop.signal);
+  clearInterval(watch);
+  if (restarted) location.reload();
+}

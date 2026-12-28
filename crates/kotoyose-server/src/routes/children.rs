@@ -1,7 +1,7 @@
 use super::chat::require_admin_csrf;
 use crate::{
     auth::RequireAdmin, child_address, child_registry::PurgeOutcome, error::AppError,
-    state::AppState,
+    settings_file, state::AppState,
 };
 use axum::{
     Json,
@@ -16,7 +16,7 @@ use futures_util::{SinkExt, StreamExt};
 use kotoyose_protocol::{decode_frame, encode_frame};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::{sync::Arc, time::Duration};
+use std::{net::Ipv4Addr, sync::Arc, time::Duration};
 #[derive(Deserialize)]
 pub struct Enrollment {
     name: String,
@@ -87,6 +87,8 @@ fn console_authority(parts: &Parts) -> Option<axum::http::uri::Authority> {
         .ok()
 }
 
+const CHILD_PORT: &str = "KOTOYOSE_CHILD_PORT";
+
 fn configured_child_port() -> u16 {
     child_address::child_port(std::env::var("KOTOYOSE_CHILD_PORT").ok().as_deref())
 }
@@ -98,7 +100,16 @@ fn default_address(parts: &Parts) -> String {
         std::env::var("KOTOYOSE_CHILD_ADDRESS").ok().as_deref(),
         configured_child_port(),
         console_authority(parts).as_ref(),
+        &child_address::own_addresses(),
     )
+}
+
+fn is_loopback(host: &str) -> bool {
+    host == "localhost"
+        || host
+            .trim_matches(['[', ']'])
+            .parse::<std::net::IpAddr>()
+            .is_ok_and(|ip| ip.is_loopback())
 }
 
 /// `KOTOYOSE_CHILD_ADDRESS` が使えない形なら、そのまま返す (画面に出し、発行のときに断る)。
@@ -106,6 +117,7 @@ fn resolve_default_address(
     configured: Option<&str>,
     port: u16,
     console: Option<&axum::http::uri::Authority>,
+    own: &[(&'static str, Ipv4Addr)],
 ) -> String {
     if let Some(address) = configured.map(str::trim).filter(|value| !value.is_empty()) {
         let console_port = console.and_then(|authority| authority.port_u16());
@@ -113,17 +125,78 @@ fn resolve_default_address(
             .unwrap_or_else(|| address.to_owned());
     }
     let host = console.map_or("localhost", |authority| authority.host());
+    // この PC で開いた画面の住所 (127.0.0.1) は、ほかの PC からは届かない。
+    if is_loopback(host)
+        && let Some((_, ip)) = own.first()
+    {
+        return format!("{ip}:{port}");
+    }
     format!("{host}:{port}")
 }
 
 /// 登録コードを発行する前に、住所欄が空のときの接続先と Child 用リスナーの有無を返す。
-pub async fn enrollment_defaults(_admin: RequireAdmin, parts: Parts) -> Json<Value> {
-    let port = std::env::var("KOTOYOSE_CHILD_PORT").ok();
-    Json(json!({
+pub async fn enrollment_defaults(
+    _admin: RequireAdmin,
+    State(state): State<Arc<AppState>>,
+    parts: Parts,
+) -> Result<Json<Value>, AppError> {
+    let configured =
+        std::env::var("KOTOYOSE_CHILD_PORT").is_ok_and(|value| !value.trim().is_empty());
+    let port = configured_child_port();
+    let error = state.child_listener_error.get();
+    let waiting = match state.settings_file.as_deref() {
+        Some(path) if !configured => {
+            settings_file::written(&settings_file::read(path)?, CHILD_PORT)?.is_some()
+        }
+        _ => false,
+    };
+    let addresses: Vec<Value> = child_address::own_addresses()
+        .into_iter()
+        .map(|(kind, ip)| json!({"kind": kind, "address": format!("{ip}:{port}")}))
+        .collect();
+    Ok(Json(json!({
         "default_address": default_address(&parts),
-        "child_port": configured_child_port(),
-        "listening": port.is_some_and(|value| !value.trim().is_empty()),
-    }))
+        "child_port": port,
+        "listening": configured && error.is_none(),
+        "error": error,
+        "addresses": addresses,
+        // 画面から受け口を有効にできるか。書いたが、まだ起動し直していないときは `waiting`。
+        "can_enable": state.settings_file.is_some(),
+        "waiting": waiting,
+        "windows": cfg!(windows),
+    })))
+}
+
+/// 空いているポートを探す範囲。
+const PORT_TRIES: u16 = 10;
+
+/// Child の受け口のポートを設定ファイルに書く。効くのは次の起動から。
+pub async fn enable_listener(
+    _admin: RequireAdmin,
+    State(state): State<Arc<AppState>>,
+    parts: Parts,
+) -> Result<Json<Value>, AppError> {
+    require_admin_csrf(&parts)?;
+    let path = settings_file::path(
+        &state,
+        "This Host reads its settings from the environment. Set KOTOYOSE_CHILD_PORT there.",
+    )?;
+    let port = (child_address::DEFAULT_PORT..child_address::DEFAULT_PORT + PORT_TRIES)
+        .find(|port| std::net::TcpListener::bind(("0.0.0.0", *port)).is_ok())
+        .ok_or_else(|| {
+            AppError::new(
+                StatusCode::CONFLICT,
+                "No free port was found for children. Set KOTOYOSE_CHILD_PORT in host.env.",
+            )
+        })?;
+    let _writing = settings_file::lock();
+    let text = settings_file::read(path)?;
+    // 壊れた行があると次の起動で断られるので、書く前に確かめる。
+    settings_file::written(&text, CHILD_PORT)?;
+    let text = kotoyose_runtime::env_file::with_value(&text, CHILD_PORT, &port.to_string());
+    settings_file::replace(path, &text)?;
+    tracing::info!(port, "children can connect from the next start");
+    Ok(Json(json!({"port": port})))
 }
 pub async fn enroll(
     _admin: RequireAdmin,
@@ -734,7 +807,20 @@ mod default_address_tests {
 
     fn resolve(configured: Option<&str>, port: u16, console: Option<&str>) -> String {
         let console = console.map(|value| value.parse().unwrap());
-        resolve_default_address(configured, port, console.as_ref())
+        resolve_default_address(
+            configured,
+            port,
+            console.as_ref(),
+            &[("network", "192.168.1.5".parse().unwrap())],
+        )
+    }
+
+    #[test]
+    fn a_console_opened_on_this_machine_offers_an_address_others_can_reach() {
+        for console in ["127.0.0.1:8000", "localhost:8000", "[::1]:8000"] {
+            assert_eq!(resolve(None, 8443, Some(console)), "192.168.1.5:8443");
+        }
+        assert_eq!(resolve(None, 8443, Some("10.0.0.2:8000")), "10.0.0.2:8443");
     }
 
     #[test]
@@ -763,6 +849,10 @@ mod default_address_tests {
             resolve(Some("  "), 8443, Some("192.168.1.4")),
             "192.168.1.4:8443"
         );
-        assert_eq!(resolve(None, 8443, None), "localhost:8443");
+        assert_eq!(resolve(None, 8443, None), "192.168.1.5:8443");
+        assert_eq!(
+            resolve_default_address(None, 8443, None, &[]),
+            "localhost:8443"
+        );
     }
 }

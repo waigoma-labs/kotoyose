@@ -43,7 +43,7 @@ export function isLoopbackAddress(address) {
 }
 
 export const LOOPBACK_WARNING =
-  t("This address only reaches the host itself, so children on other machines cannot connect. Set KOTOYOSE_CHILD_ADDRESS on the host, or enter an address the child can reach.");
+  t("Other machines cannot reach this address. Enter the network or Tailscale address of this machine.");
 
 export const NOT_LISTENING_HINT =
   t("The host's child port is not enabled (KOTOYOSE_CHILD_PORT is not set), so no child can connect yet.");
