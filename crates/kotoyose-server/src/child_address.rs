@@ -20,6 +20,7 @@ pub(crate) fn own_addresses() -> Vec<(&'static str, Ipv4Addr)> {
             _ => None,
         }
     };
+    // Tailscale が端末ごとに持つ共通の番地と、文書用の番地。UDP の `connect` は経路を選ぶだけで、何も送らない。
     sorted_addresses(toward("100.100.100.100:53"), toward("192.0.2.1:53"))
 }
 
@@ -112,15 +113,15 @@ mod tests {
     fn tailscale_comes_before_the_network_and_one_address_is_listed_once() {
         let ip = |text: &str| Some(text.parse().unwrap());
         assert_eq!(
-            sorted_addresses(ip("100.90.1.2"), ip("192.168.1.5")),
+            sorted_addresses(ip("100.90.1.2"), ip("192.0.2.5")),
             [
                 ("tailscale", "100.90.1.2".parse().unwrap()),
-                ("network", "192.168.1.5".parse().unwrap())
+                ("network", "192.0.2.5".parse().unwrap())
             ]
         );
         assert_eq!(
-            sorted_addresses(ip("192.168.1.5"), ip("192.168.1.5")),
-            [("network", "192.168.1.5".parse().unwrap())]
+            sorted_addresses(ip("192.0.2.5"), ip("192.0.2.5")),
+            [("network", "192.0.2.5".parse().unwrap())]
         );
         assert!(sorted_addresses(None, None).is_empty());
     }

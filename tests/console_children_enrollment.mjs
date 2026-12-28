@@ -75,7 +75,7 @@ test("a Host that keeps its settings in a file opens for children with one butto
 test("an address of this machine is one press away", async (t) => {
   const { body } = installFakeDom();
   t.mock.method(api, "childEnrollmentDefaults", async () => ({
-    listening: true, default_address: "192.168.1.5:8443", addresses: [{ kind: "tailscale", address: "100.90.1.2:8443" }],
+    listening: true, default_address: "192.0.2.5:8443", addresses: [{ kind: "tailscale", address: "100.90.1.2:8443" }],
   }));
   const card = enrollmentCard();
   body.append(card);

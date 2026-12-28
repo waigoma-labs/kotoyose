@@ -8,3 +8,6 @@ child-app/src/link.rs 10.0.0.5
 crates/kotoyose-server/src/routes/children.rs 10.0.0.5
 crates/kotoyose-server/src/routes/children.rs 192.168.1.4
 docs/usage-guide.md 192.168.1.10
+crates/kotoyose-server/src/child_address.rs 100.100.100.100
+crates/kotoyose-server/src/child_address.rs 100.90.1.2
+tests/console_children_enrollment.mjs 100.90.1.2

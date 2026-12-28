@@ -811,16 +811,16 @@ mod default_address_tests {
             configured,
             port,
             console.as_ref(),
-            &[("network", "192.168.1.5".parse().unwrap())],
+            &[("network", "192.0.2.5".parse().unwrap())],
         )
     }
 
     #[test]
     fn a_console_opened_on_this_machine_offers_an_address_others_can_reach() {
         for console in ["127.0.0.1:8000", "localhost:8000", "[::1]:8000"] {
-            assert_eq!(resolve(None, 8443, Some(console)), "192.168.1.5:8443");
+            assert_eq!(resolve(None, 8443, Some(console)), "192.0.2.5:8443");
         }
-        assert_eq!(resolve(None, 8443, Some("10.0.0.2:8000")), "10.0.0.2:8443");
+        assert_eq!(resolve(None, 8443, Some("10.0.0.5:8000")), "10.0.0.5:8443");
     }
 
     #[test]
@@ -849,7 +849,7 @@ mod default_address_tests {
             resolve(Some("  "), 8443, Some("192.168.1.4")),
             "192.168.1.4:8443"
         );
-        assert_eq!(resolve(None, 8443, None), "192.168.1.5:8443");
+        assert_eq!(resolve(None, 8443, None), "192.0.2.5:8443");
         assert_eq!(
             resolve_default_address(None, 8443, None, &[]),
             "localhost:8443"
