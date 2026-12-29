@@ -1704,16 +1704,16 @@ globalThis.kotoyoseText = {
   "The linked {0} does not exist: {1}": "リンク先の {0} なし: {1}",
   "No content is stored for this {0} yet.": "この {0} の内容はまだ保存されていません。",
 
-  // pages/limits/auto-wake-model.js
+  // pages/settings/auto-wake-model.js
   "Enter a whole number from {0} to {1}.": "{0} から {1} までの整数を入力してください。",
 
-  // pages/limits/model.js
+  // pages/settings/limits-model.js
   "Skill file size must be a number of MiB, e.g. 2 or 0.5.": "1 ファイルの大きさは MiB の数で入力してください (例: 2、0.5)。",
   "Skill total size must be a number of MiB, e.g. 16.": "全体の大きさは MiB の数で入力してください (例: 16)。",
   "Skill file size must be between {0} and {1}.": "1 ファイルの大きさは {0} から {1} までにしてください。",
   "Skill total size must be between the file size ({0}) and {1}.": "全体の大きさは、1 ファイルの大きさ ({0}) から {1} までにしてください。",
 
-  // pages/limits/turn-limit-model.js
+  // pages/settings/turn-limit-model.js
   "Run time must be a whole number of minutes from {0} to {1}.": "時間は {0} から {1} までの整数 (分) で入力してください。",
 
   // pages/mcps/index.js

@@ -2,7 +2,7 @@
 
 const INTERVAL_MS = 1000;
 
-const differs = (before, after) => Boolean(before && after && before !== after);
+export const differs = (before, after) => Boolean(before && after && before !== after);
 
 /** The running Host (`version`, `instance`), or null while it does not answer. */
 export async function readHealth(signal) {

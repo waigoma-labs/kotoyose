@@ -5,6 +5,7 @@ import { api } from "../../core/api.js";
 import { writeClipboard } from "../../core/clipboard.js";
 import { connectionPoller } from "../../core/connection-poll.js";
 import { el } from "../../core/dom.js";
+import { newFolderPath } from "../../core/folder-path.js";
 import { t } from "../../core/i18n.js";
 import { statusChip } from "../../components/badge.js";
 import { textInput } from "../../components/form.js";
@@ -208,7 +209,7 @@ function toolsStep(ctx) {
 
 function folderStep(ctx) {
   const input = textInput(ctx.places[HOST_PLACE]?.cwd ?? "", {
-    required: true, placeholder: `${ctx.home ?? "/home/me"}${ctx.home?.includes("\\") ? "\\" : "/"}projects`, "aria-label": t("Folder"),
+    required: true, placeholder: newFolderPath(ctx.home ?? "/home/me", "projects"), "aria-label": t("Folder"),
   });
   const save = el("button", { class: "btn btn-primary", type: "submit" }, t("Save"));
   const status = errorLine();

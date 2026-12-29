@@ -51,7 +51,7 @@ function segments(label, initial, options) {
 }
 
 function workingDirectoryPicker(input, place) {
-  if (!place.startsWith("child:")) return pathPicker(input, { directories: true, where: t("on this machine") });
+  if (!place.startsWith("child:")) return pathPicker(input, { directories: true });
   const name = place.slice("child:".length);
   const where = `on ${name} (child)`;
   return pathPicker(input, {

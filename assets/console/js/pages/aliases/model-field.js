@@ -2,7 +2,7 @@
 
 import { el } from "../../core/dom.js";
 import { t } from "../../core/i18n.js";
-import { effortStepsFor } from "../../core/model-catalog.js";
+import { effortStepsFor, rawModelId } from "../../core/model-catalog.js";
 import { textInput } from "../../components/form.js";
 import { modelLabel, providerLabel } from "../../components/model-label.js";
 import { pickerButton } from "../../components/settings-parts.js";
@@ -16,7 +16,7 @@ function catalogChoices(catalog) {
       value: entry.model_ref,
       label: modelLabel(entry),
       group: providerLabel(entry.provider ?? entry.model_ref.split("/")[0]),
-      model: entry.model ?? entry.model_ref.slice(entry.model_ref.indexOf("/") + 1),
+      model: rawModelId(entry),
       connections,
       preferred: entry.connections?.[0]?.name ?? connections[0],
     };
@@ -79,11 +79,7 @@ export function flatModelField(value, config, catalog, isNew, onChange) {
     node,
     read: () => selected()?.model ?? (custom.value === initialInput ? savedCustom : custom.value.trim()),
     connection: () => connection.value,
-    steps: () => {
-      const model = selected();
-      if (model) return effortStepsFor(catalog, model.value);
-      return catalog?.effort_steps?.[config.connections?.[connection.value]?.driver] ?? [];
-    },
+    steps: () => effortStepsFor(catalog, selected()?.value, config.connections?.[connection.value]?.driver),
     show: (active) => {
       const model = selected();
       const customVisible = active && !model;

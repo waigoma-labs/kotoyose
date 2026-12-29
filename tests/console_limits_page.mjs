@@ -15,7 +15,7 @@ const { api } = await load("core/api.js");
 const { el } = await load("core/dom.js");
 const { renderAdvanced } = await load("pages/settings/advanced.js");
 const { renderLimits } = await load("pages/settings/limits.js");
-const { mibText, mibToBytes, parseLimits } = await load("pages/limits/model.js");
+const { mibText, mibToBytes, parseLimits } = await load("pages/settings/limits-model.js");
 
 const MIB = 1024 * 1024;
 const bounds = {

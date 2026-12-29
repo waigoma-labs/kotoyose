@@ -4,8 +4,9 @@
 import { api } from "../../core/api.js";
 import { el } from "../../core/dom.js";
 import { t } from "../../core/i18n.js";
+import { effortStepsFor, rawModelId } from "../../core/model-catalog.js";
 import { selectInput, setSelectChoices, textInput } from "../../components/form.js";
-import { effortLabel, effortStepsFor } from "../../components/model-label.js";
+import { effortLabel } from "../../components/model-label.js";
 import { modelSelect } from "../chat/model-select.js";
 
 const REASONS = {
@@ -36,7 +37,7 @@ export function modelOptions(catalog, connections) {
   return (catalog?.models ?? []).map((entry) => ({
     entry,
     value: entry.model_ref,
-    model: entry.model ?? entry.model_ref.slice(entry.model_ref.indexOf("/") + 1),
+    model: rawModelId(entry),
     // The server's order of preference first, then the rest that can run it.
     connections: [...new Set([...(entry.connections ?? []).map(({ name }) => name), ...(entry.connection_options ?? [])])]
       .filter((name) => eligible.has(name)),

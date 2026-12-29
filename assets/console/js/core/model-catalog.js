@@ -22,7 +22,13 @@ export function notOfferedNote(model) {
   return model?.supported === false ? NOT_OFFERED_NOTE : null;
 }
 
-export function effortStepsFor(catalog, name) {
+/** A catalog entry's id as its provider knows it, without the "<provider>/" of the ref. */
+export function rawModelId({ model, model_ref: ref = "" }) {
+  return model ?? ref.slice(ref.indexOf("/") + 1);
+}
+
+/** The effort steps of the model `name`; for one the catalog does not know, those of the tool (`driver`) that runs it. */
+export function effortStepsFor(catalog, name, driver) {
   const model = findModel(catalog, name);
-  return model?.efforts ?? catalog?.effort_steps?.[model?.driver] ?? [];
+  return model?.efforts ?? catalog?.effort_steps?.[model ? model.driver : driver] ?? [];
 }

@@ -322,7 +322,6 @@
   [data-chat-focus] .chat-project-menu summary {
     min-width: 44px; min-height: 44px; margin-block: -12px; display: inline-flex; align-items: center; justify-content: center;
   }
-  [data-chat-focus] .chat-sidebar[data-drawer-open] { background: var(--sidebar); }
   /* The dim activity text keeps a 44px tap area without growing the meta line. */
   [data-chat-focus] .chat-events-toggle { position: relative; }
   [data-chat-focus] .chat-events-toggle::after { content: ""; position: absolute; inset: -14px -8px; }

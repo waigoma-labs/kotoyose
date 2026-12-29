@@ -1,7 +1,7 @@
 import { api } from "../../core/api.js";
 import { el, preservingFocus } from "../../core/dom.js";
 import { t } from "../../core/i18n.js";
-import { waitForRestart } from "../../core/restart.js";
+import { differs, waitForRestart } from "../../core/restart.js";
 import { pageHeader } from "../../components/page.js";
 import { errorState, loadingState } from "../../components/states.js";
 import { settingList } from "../../components/setting-row.js";
@@ -22,10 +22,6 @@ const actions = {
 };
 const updateStarts = new Set(["apply", "interrupt"]);
 const restartStarts = new Set(["restart", "restartInterrupt"]);
-
-function differs(before, after) {
-  return Boolean(before && after && before !== after);
-}
 
 export function renderUpdates(main, { title = t("Updates"), refreshHost } = {}) {
   const body = el("div", {}, settingList(loadingState()));

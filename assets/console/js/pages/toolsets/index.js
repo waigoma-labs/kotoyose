@@ -10,7 +10,7 @@ import { segmentedControl, textInput } from "../../components/form.js";
 import { descriptionField, itemList, propertyRows } from "../../components/settings-parts.js";
 import { loadTags, tagChips } from "../../components/tags-field.js";
 import { APPROVAL_NAMES, APPROVAL_TITLES } from "../chat/selection/selection-model.js";
-import { autoWakeDefault } from "../limits/auto-wake-model.js";
+import { autoWakeDefault } from "../settings/auto-wake-model.js";
 import { catalogNotice, loadCatalog } from "../library-components/sections.js";
 import { TEAM_COMPONENTS, composeUsers, presetChoices, toolsetBody } from "../library-components/component-model.js";
 

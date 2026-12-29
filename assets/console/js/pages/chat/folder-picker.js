@@ -16,7 +16,15 @@ import { chooseFolder, chooseNoFolder, choosePlace, folderLock } from "./selecti
 // The machines stay in view under the recent folders, so only a few recent ones are listed before a search.
 const RECENT_LIMIT = 5;
 const fill = (slot, node) => slot.replaceChildren(...(node ? [node] : []));
+const includesText = (text, values) => values.some((value) => value?.toLowerCase().includes(text.toLowerCase()));
 const machineWords = (machine) => machine.id === HOST ? t("this machine") : machine.label;
+
+/** Enter on a typed path presses the row that uses it, drawn anew for what the field holds now. */
+function usePath(typed, render, slot) {
+  if (!looksLikePath(typed)) return;
+  render();
+  slot.querySelector("button")?.click();
+}
 
 /**
  * Redraw a list when a late answer arrives, with focus kept on the same button (told by `data-row`). The old rows
@@ -224,7 +232,7 @@ export function folderPicker(chat, ui, { recentFolders = new Map(), children = a
    * machine's panel. A search that matches a repository lists its one row; one that matches only worktrees lists those.
    */
   function recentRows(entries, { list, typed, limit, detailOf }) {
-    const hit = (...values) => values.some((value) => value?.toLowerCase().includes(typed.toLowerCase()));
+    const hit = (...values) => includesText(typed, values);
     const rows = groupWorktrees(entries).flatMap((group) => {
       if (hit(group.root, group.main, list === "popup" ? group.place : null)) return [recentRow(group, detailOf)];
       const found = new Map();
@@ -268,17 +276,12 @@ export function folderPicker(chat, ui, { recentFolders = new Map(), children = a
   function machinePanel(machine) {
     const words = machineWords(machine);
     const pick = (path) => openFolder(machine.id, path);
-    const own = searchField(t`Search ${words}`, (typed) => {
-      if (!looksLikePath(typed)) return;
-      render();
-      useSlot.querySelector("button")?.click();
-    });
+    const own = searchField(t`Search ${words}`, (typed) => usePath(typed, render, useSlot));
     const useSlot = el("div");
     const items = el("div", { class: "chat-menu-list", role: "radiogroup", "aria-label": t`Folders on ${words}` });
     const render = () => {
       const typed = own.input.value.trim();
-      const matches = (...values) => values.some((value) => value?.toLowerCase().includes(typed.toLowerCase()));
-      const placeRows = machine.places.filter((place) => matches(place.name, place.cwd, ...(place.roots ?? []))).map((place) => {
+      const placeRows = machine.places.filter((place) => includesText(typed, [place.name, place.cwd, ...(place.roots ?? [])])).map((place) => {
         const root = place.roots?.[0] ?? place.cwd ?? null;
         return menuRow({
           label: place.name, detail: root && shortenPath(root, 30), title: root, icon: "place",
@@ -324,13 +327,8 @@ export function folderPicker(chat, ui, { recentFolders = new Map(), children = a
     return { label: t`Folders on ${words}`, initialFocus: own.input, content: view };
   }
 
-  const search = searchField(t("Search folders"), (typed) => {
-    if (!looksLikePath(typed)) return;
-    render();
-    useSlot.querySelector("button")?.click();
-  });
+  const search = searchField(t("Search folders"), (typed) => usePath(typed, render, useSlot));
   const query = () => search.input.value.trim();
-  const matches = (...values) => values.some((value) => value?.toLowerCase().includes(query().toLowerCase()));
   const useSlot = el("div");
   const recentSlot = el("div");
   const machinesSlot = el("div", { class: "chat-folder-machines" });
@@ -378,7 +376,7 @@ export function folderPicker(chat, ui, { recentFolders = new Map(), children = a
 
   function renderMachines() {
     fill(machinesSlot, menuGroup(t("Workspaces"), machines
-      .filter((machine) => !query() || matches(machine.label, ...machine.places.map(({ name }) => name)))
+      .filter((machine) => !query() || includesText(query(), [machine.label, ...machine.places.map(({ name }) => name)]))
       .map(machineRow)));
   }
 

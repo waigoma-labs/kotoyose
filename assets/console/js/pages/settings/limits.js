@@ -7,9 +7,9 @@ import { field, textInput } from "../../components/form.js";
 import { pageHeader } from "../../components/page.js";
 import { formRow, howItWorks, settingList, stateText } from "../../components/setting-row.js";
 import { errorLine } from "../../components/states.js";
-import { parseAutoWake } from "../limits/auto-wake-model.js";
-import { mibLabel, mibText, parseLimits } from "../limits/model.js";
-import { parseTurnLimit, secondsToMinutes } from "../limits/turn-limit-model.js";
+import { parseAutoWake } from "./auto-wake-model.js";
+import { mibLabel, mibText, parseLimits } from "./limits-model.js";
+import { parseTurnLimit, secondsToMinutes } from "./turn-limit-model.js";
 
 /**
  * The form of one limit: its numbers, "Use default", and Save.

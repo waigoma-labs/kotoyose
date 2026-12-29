@@ -1035,9 +1035,6 @@ details.chat-tool-row > .chat-tool-summary:hover {
 .chat-send-notice-reason:first-child { margin-top: 0; }
 /* Beside other content the reason joins the strip; the box's own tab would sit on top of it. */
 .chat-send-notice:not([hidden]) ~ .chat-composer-box .chat-composer-tab { display: none; }
-@media (max-width: 480px) {
-  .chat-send-notice { margin-inline: 10px; padding: 4px 10px 10px; }
-}
 
 /* Messages added while a turn runs (queue.js): a strip above the composer box in the same outline as the notice strip. */
 .chat-queue {
@@ -1076,9 +1073,6 @@ details.chat-tool-row > .chat-tool-summary:hover {
 .chat-queue:not([hidden]) ~ .chat-composer-box .chat-composer-tab {
   position: static; max-width: none; padding: 0; border: 0; border-radius: 0; background: none;
   white-space: normal; overflow: visible; line-height: 1.4;
-}
-@media (max-width: 480px) {
-  .chat-queue { margin-inline: 10px; padding: 6px 10px 10px; }
 }
 
 .chat-attachments[hidden] { display: none; }
@@ -1692,11 +1686,6 @@ button.chat-menu-footer { width: 100%; border-width: 1px 0 0; background: none; 
   .chat-layout[data-side-open] { grid-template-rows: auto minmax(0, 1fr) auto; }
   .chat-stage { min-height: 0; }
 }
-/* The list is a drawer here, so the chat is the only row. */
-@media (max-width: 640px) {
-  .chat-layout,
-  .chat-layout[data-side-open] { grid-template-rows: minmax(0, 1fr); }
-}
 
 .chat-header-menu,
 .chat-filter-menu { position: relative; }
@@ -1766,11 +1755,6 @@ button.chat-menu-footer { width: 100%; border-width: 1px 0 0; background: none; 
     box-shadow: none;
   }
   .chat-approval-actions > button { width: 100%; }
-}
-/* Narrow screens keep the controls on one row: chips get tighter and give way with an ellipsis. */
-@media (max-width: 480px) {
-  .chat-composer { padding: 10px 8px; }
-  .chat-composer-box { padding: 8px 10px 6px; }
 }
 
 /* One line: the title with the quiet tools on its right (place and folder are in the hover title). */
@@ -1899,7 +1883,6 @@ button.chat-menu-footer { width: 100%; border-width: 1px 0 0; background: none; 
     padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom) env(safe-area-inset-left);
     max-height: none;
     z-index: 50;
-    background: var(--card);
     box-shadow: 0 8px 32px rgb(0 0 0 / 30%);
   }
   .chat-sidebar[data-drawer-open] { transform: none; }
@@ -2039,12 +2022,6 @@ button.chat-menu-footer { width: 100%; border-width: 1px 0 0; background: none; 
   .chat-selection-chip[data-selection="approval"] .chat-chip-full { display: none; }
   .chat-selection-chip[data-selection="approval"] .chat-chip-short { display: inline; }
   .chat-selection-chip[data-selection="model"] { max-width: 42vw; }
-  .chat-header .btn { min-height: 44px; }
-  .chat-quiet-icon { width: 44px; min-width: 44px; height: 44px; }
-  .chat-selection-option,
-  .chat-selection-back > button,
-  .chat-folder-back,
-  .chat-selection-side .folder-row { min-height: 44px; }
 }
 .chat-chip-short { display: none; }
 
@@ -2059,10 +2036,6 @@ button.chat-menu-footer { width: 100%; border-width: 1px 0 0; background: none; 
 .chat-header .btn:not(.chat-header-menu-trigger):hover:not(:disabled) { color: var(--fx-1); background: var(--fx-hover); border-color: transparent; }
 .chat-header .btn[aria-expanded="true"]:not(.chat-header-menu-trigger) { color: var(--fx-1); background: var(--fx-active); border-color: transparent; }
 .chat-header .btn.is-attention { color: var(--warning); }
-@media (max-width: 640px) {
-  /* After the quiet rule above (same specificity), so the phone size wins. */
-  .chat-header .btn:not(.chat-header-menu-trigger) { min-height: 44px; }
-}
 
 /* Sidebar actions: quiet icon buttons (top row) and the quiet rows below it, the same in both views. */
 .chat-quiet-icon {
@@ -2143,7 +2116,7 @@ button.chat-menu-footer { width: 100%; border-width: 1px 0 0; background: none; 
 .chat-sidebar-more:hover:not(:disabled) { background: var(--fx-hover); color: var(--fx-2); border: 0; }
 .chat-sidebar-more:disabled { opacity: 1; color: var(--fx-3); }
 @media (max-width: 640px) {
-  .chat-quiet-icon { width: 44px; height: 44px; }
+  .chat-quiet-icon { width: 44px; min-width: 44px; height: 44px; }
   .chat-rules-row,
   .chat-sidebar-more { min-height: 44px; height: 44px; }
 }
@@ -2176,7 +2149,6 @@ button.chat-menu-footer { width: 100%; border-width: 1px 0 0; background: none; 
 .chat-header-menu-trigger[aria-expanded="true"] { background: var(--fx-active); color: var(--fx-1); }
 :is(.chat-icon-btn, .chat-header-menu-trigger):focus-visible { outline: 1px solid var(--fx-ring); outline-offset: 0; }
 .chat-focus-new { display: none; }
-.chat-header-menu[data-bare] { display: none; }
 
 /* List pane top: the view switch on the left, the gear and the drawer's close on the right. */
 .chat-sidebar .chat-sidebar-head { gap: 0; padding: 0 8px 4px; border-bottom: 0; align-items: center; }
@@ -2234,24 +2206,10 @@ button.chat-menu-footer { width: 100%; border-width: 1px 0 0; background: none; 
   .chat-icon-btn, .chat-header-menu-trigger { width: 44px; min-width: 44px; height: 44px; min-height: 44px; }
   .chat-focus-action,
   .chat-sidebar .input { min-height: 44px; height: 44px; }
-  /* Header: one row, Chats | title ... | New chat. Executions is in the ... menu. */
-  .chat-header {
-    flex-wrap: nowrap; box-sizing: border-box; height: 56px; min-height: 56px; max-height: 56px;
-    padding: 0 8px 0 4px; gap: 0; justify-content: flex-start;
-  }
-  .chat-header-left, .chat-header-right { display: contents; }
-  .chat-header::after { content: ""; order: 5; flex: 1 1 0; min-width: 0; }
+  /* The header's layout is the focus view's, which a phone always has (chat-focus.css). */
   .chat-title { padding-inline: 4px; }
-  .chat-header .chat-focus-new { display: inline-flex; order: 6; }
-  .chat-header-settings, .chat-exec-link, .chat-agents-toggle, .chat-memo-toggle { order: 6; }
-  .chat-side-toggle { order: 7; }
-  .chat-header :is(.chat-header-settings, .chat-exec-link, .chat-agents-toggle) { display: none; }
-}
-
-/* Touch: the tools keep a 44px tap area without making the heading row taller. */
-@media (max-width: 640px) {
-  .chat-project-add,
-  .chat-project-menu summary { min-width: 44px; height: 44px; margin-block: -10px; }
+  .chat-header .chat-focus-new { display: inline-flex; }
+  .chat-header .chat-exec-link { display: none; }
 }
 
 /* Right-click menu on a conversation row: placed at the pointer, above the drawer. */

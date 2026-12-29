@@ -5,7 +5,7 @@ import { t } from "../../core/i18n.js";
 import { entityHash } from "../../components/entity-page.js";
 import { dot } from "../../components/badge.js";
 import { mcpState, toolCount } from "../mcps/status.js";
-import { autoWakeDefault } from "../limits/auto-wake-model.js";
+import { autoWakeDefault } from "../settings/auto-wake-model.js";
 
 /** The toolset's own auto-resume count, or the default in Settings when the toolset does not set one. */
 function autoResumeText(background, config) {

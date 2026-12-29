@@ -100,6 +100,28 @@
 .prompt-full .prompt-fixed { color: var(--text-3); }
 .setting-notes { display: grid; gap: 4px; margin: 0; padding-inline-start: 18px; color: var(--text-2); font-size: 13px; }
 
+/* The models tried in order (model-candidates.js). Every row has the same columns, so pickers, connections and Remove
+   line up. */
+.model-candidates { display: grid; gap: 8px; max-width: 760px; }
+.model-candidate {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+}
+.model-candidate-run { display: flex; gap: 8px; min-width: 0; }
+.model-candidate-run > .input { flex: 1 1 0; min-width: 0; }
+.model-candidate > .btn-sm { grid-column: 3; grid-row: 1; }
+/* "Other…": the typed model id takes a line of its own under the picker. */
+.model-candidate > .model-select ~ .input-mono { grid-column: 1 / 3; grid-row: 2; }
+/* A phone: the model takes the whole line, with its connection and Remove below it. */
+@media (max-width: 640px) {
+  .model-candidate { grid-template-columns: minmax(0, 1fr) auto; }
+  .model-candidate + .model-candidate { margin-top: 12px; }
+  .model-candidate > .model-select,
+  .model-candidate > .model-select ~ .input-mono { grid-column: 1 / -1; grid-row: auto; }
+  .model-candidate > .model-select ~ .btn-sm { grid-column: 2; grid-row: auto; }
+}
 /* A single model has no Remove button, so its fields take that room too. */
 .model-candidate:has(> .btn-sm[hidden]) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 @media (max-width: 640px) { .model-candidate:has(> .btn-sm[hidden]) { grid-template-columns: minmax(0, 1fr); } }

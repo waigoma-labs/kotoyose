@@ -1,7 +1,7 @@
 import { providerName } from "./provider-names.js";
 import { selectInput, setSelectChoices } from "./form.js";
 import { t } from "../core/i18n.js";
-import { effortStepsFor, findModel } from "../core/model-catalog.js";
+import { effortStepsFor, findModel, rawModelId } from "../core/model-catalog.js";
 
 export { effortStepsFor, findModel };
 
@@ -13,8 +13,7 @@ const DATE_TOKEN = /-\d{8}(?=-|$)/g;
  * server labels a dated id with the id itself, so that label counts as none. The id stays searchable in the pickers.
  */
 export function modelLabel(catalogModel) {
-  const ref = catalogModel.model_ref ?? "";
-  const id = catalogModel.model ?? ref.slice(ref.indexOf("/") + 1);
+  const id = rawModelId(catalogModel);
   const { label } = catalogModel;
   if (label && !(label === id && id.match(DATE_TOKEN))) return label;
   const undated = id.replace(DATE_TOKEN, "");

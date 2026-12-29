@@ -3,6 +3,7 @@
 import { el } from "../../core/dom.js";
 import { t } from "../../core/i18n.js";
 import { lazyPage } from "../../core/lazy-page.js";
+import { NARROW, matches } from "../../core/screen.js";
 import { narrowPage } from "../../components/page.js";
 
 export const SETTINGS_GROUPS = [
@@ -27,10 +28,8 @@ const MENU = { key: "menu", label: t("Settings"), render: lazyPage(() => import(
 /** Page keys before 2.7.3. */
 const MOVED = { automation: "helpers", endpoint: "apps", system: "advanced" };
 
-const isNarrow = () => Boolean(globalThis.matchMedia?.("(max-width: 900px)")?.matches);
-
 export function settingsSection(key) {
-  if (!key && isNarrow()) return MENU;
+  if (!key && matches(NARROW)) return MENU;
   return SECTIONS.find((section) => section.key === (MOVED[key] ?? key)) ?? SECTIONS[0];
 }
 
