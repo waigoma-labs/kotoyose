@@ -56,5 +56,11 @@ pub fn start_and_wait() -> Result<ConsoleUrl, String> {
         }
         std::thread::sleep(RETRY);
     }
-    Err("Kotoyose did not start. See its icon in the taskbar.".into())
+    Err(match registry::host_url() {
+        // `host.env` の `HOST` に、この PC の外から届くアドレスを書いたとき。
+        Some(url) if ConsoleUrl::parse(&url).is_err() => {
+            format!("This app cannot open {url}. Open it in a browser.")
+        }
+        _ => "Kotoyose did not start. See its icon in the taskbar.".into(),
+    })
 }

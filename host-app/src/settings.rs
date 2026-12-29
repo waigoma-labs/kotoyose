@@ -1,5 +1,9 @@
 //! `host.env` (`KEY=VALUE`)。Linux の `~/.config/kotoyose/env` と同じ役目で、サーバーに環境変数として渡す。
-use std::{fs, io, net::TcpListener, path::Path};
+use std::{
+    fs, io,
+    net::{IpAddr, TcpListener},
+    path::Path,
+};
 
 use kotoyose_runtime::env_file;
 
@@ -74,6 +78,14 @@ impl Settings {
         }
     }
 
+    /// 開くときのアドレスが、この PC の中だけのものか。
+    pub fn is_loopback(&self) -> bool {
+        self.local_host()
+            .trim_matches(['[', ']'])
+            .parse::<IpAddr>()
+            .is_ok_and(|address| address.is_loopback())
+    }
+
     /// Console の URL (`/admin/ui` の前まで)。
     pub fn url(&self) -> String {
         let host = self.local_host();
@@ -85,7 +97,7 @@ impl Settings {
     }
 }
 
-pub fn port_is_free(port: u16) -> bool {
+fn port_is_free(port: u16) -> bool {
     TcpListener::bind((LOOPBACK, port)).is_ok()
 }
 
@@ -152,13 +164,16 @@ mod tests {
 
     #[test]
     fn the_url_is_one_this_pc_can_open() {
-        for (host, url) in [
-            ("127.0.0.1", "http://127.0.0.1:8000"),
-            ("::", "http://127.0.0.1:8000"),
-            ("::1", "http://[::1]:8000"),
-            ("192.0.2.4", "http://192.0.2.4:8000"),
+        for (host, url, loopback) in [
+            ("127.0.0.1", "http://127.0.0.1:8000", true),
+            ("::", "http://127.0.0.1:8000", true),
+            ("::1", "http://[::1]:8000", true),
+            ("[::1]", "http://[::1]:8000", true),
+            ("192.0.2.4", "http://192.0.2.4:8000", false),
         ] {
-            assert_eq!(Settings::parse(&format!("HOST={host}")).unwrap().url(), url);
+            let settings = Settings::parse(&format!("HOST={host}")).unwrap();
+            assert_eq!(settings.url(), url);
+            assert_eq!(settings.is_loopback(), loopback, "{host}");
         }
     }
 

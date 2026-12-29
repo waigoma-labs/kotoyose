@@ -131,9 +131,13 @@ fn run(home: &Path, open: bool, after_update: bool) -> Result<()> {
         .map_err(|_| anyhow::anyhow!("the supervisor stopped unexpectedly"))
 }
 
-/// デスクトップアプリがあれば窓で、無ければブラウザで開く。
-pub fn open_console(place: Option<&Place>, url: &str) -> Result<(), String> {
-    if let Some(desktop) = place.and_then(Place::desktop) {
+/// デスクトップアプリがあれば窓で、無ければブラウザで開く。デスクトップアプリは、この PC の中でない `http` の
+/// アドレス (`HOST` にネットワークのアドレスを書いたとき) を開かない (`desktop-app/src/console_url.rs`)。
+pub fn open_console(place: Option<&Place>, settings: &Settings) -> Result<(), String> {
+    let url = settings.url();
+    if settings.is_loopback()
+        && let Some(desktop) = place.and_then(Place::desktop)
+    {
         match Process::new(desktop).arg(DESKTOP_HOST).spawn() {
             Ok(_) => return Ok(()),
             Err(error) => return Err(format!("Could not open the Desktop app: {error}")),
@@ -150,7 +154,7 @@ fn open_running(home: &Path, place: Option<&Place>) {
     let result = loop {
         match Settings::load(&home.join(settings::FILE_NAME)) {
             Err(reason) => break Err(reason),
-            Ok(settings) if listening(&settings) => break open_console(place, &settings.url()),
+            Ok(settings) if listening(&settings) => break open_console(place, &settings),
             Ok(_) if Instant::now() >= until => {
                 break Err(
                     "Kotoyose did not answer. Open the logs from its icon in the taskbar.".into(),

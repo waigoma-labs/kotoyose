@@ -210,7 +210,7 @@ impl Supervisor {
         }
         self.state(State::Running(url.clone()));
         if std::mem::take(&mut self.open)
-            && let Err(error) = app::open_console(self.place.as_ref(), &url)
+            && let Err(error) = app::open_console(self.place.as_ref(), settings)
         {
             (self.report)(Report::CouldNotOpen(error));
         }
@@ -240,7 +240,7 @@ impl Supervisor {
         }
     }
 
-    /// ロックを放して `next` を起動し、代わったのを確かめる。だめなら自分が続ける。
+    /// ロックを放して `next` を起動し、代わったのを確かめる。だめなら自分が続ける (`false`)。
     fn hand_over(&mut self, next: &Path) -> bool {
         self.log
             .note(&format!("handing over to {}", next.display()));
@@ -255,8 +255,7 @@ impl Supervisor {
             Err(error) => {
                 self.log
                     .note(&format!("cannot start the new version: {error}"));
-                self.instance = Instance::acquire(&self.home).ok().flatten();
-                return false;
+                return !self.take_back();
             }
         };
         let until = Instant::now() + HAND_OVER_LIMIT;
@@ -273,9 +272,17 @@ impl Supervisor {
         let _ = child.wait();
         self.log
             .note("the new version did not start; keeping this one");
-        self.instance = Instance::acquire(&self.home).ok().flatten();
-        // ロックを取れないなら、別のものが動いている。
-        self.instance.is_none()
+        !self.take_back()
+    }
+
+    /// 放したロックを取り直す。取れないなら別のものが動いているので、自分は終わる。
+    fn take_back(&mut self) -> bool {
+        self.instance = Instance::acquire(&self.home).unwrap_or_else(|error| {
+            self.log
+                .note(&format!("cannot take the lock back: {error}"));
+            None
+        });
+        self.instance.is_some()
     }
 }
 

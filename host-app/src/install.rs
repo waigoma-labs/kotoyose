@@ -39,10 +39,11 @@ impl Place {
         self.root.join(folder).join("bin")
     }
 
-    /// インストーラーの記録 `recorded` が別の版を指し、その見張り役が実在すれば、その exe。
+    /// インストーラーの記録 `recorded` が、入れ終わった別の版を指していれば、その見張り役の exe。
     pub fn successor(&self, recorded: Option<&str>) -> Option<PathBuf> {
         recorded
             .filter(|folder| is_version(folder) && !folder.eq_ignore_ascii_case(&self.folder))
+            .filter(|folder| !self.root.join(folder).join(PENDING).exists())
             .map(|folder| self.bin(folder).join(HOST_FILE))
             .filter(|exe| exe.is_file())
     }
@@ -158,6 +159,9 @@ mod tests {
         ] {
             assert_eq!(place.successor(none), None, "{none:?}");
         }
+        // 記録は先に変わる。インストーラーが終わるまでは、まだ取り消されうる。
+        fs::write(dir.path().join("2.8.1-abc").join(PENDING), []).unwrap();
+        assert_eq!(place.successor(Some("2.8.1-abc")), None);
     }
 
     #[test]
