@@ -11,6 +11,7 @@ import { descriptionField, itemList, propertyRows } from "../../components/setti
 import { loadTags, tagChips } from "../../components/tags-field.js";
 import { APPROVAL_NAMES, APPROVAL_TITLES } from "../chat/selection/selection-model.js";
 import { autoWakeDefault } from "../settings/auto-wake-model.js";
+import { turnLimitMinutes } from "../settings/turn-limit-model.js";
 import { catalogNotice, loadCatalog } from "../library-components/sections.js";
 import { TEAM_COMPONENTS, composeUsers, presetChoices, toolsetBody } from "../library-components/component-model.js";
 
@@ -91,14 +92,15 @@ function teamEditor(team, catalog, tags, approvals) {
   };
 }
 
-function backgroundEditor(background, globalAutoWake) {
-  // A blank field inherits the default in Settings › Advanced; the placeholder shows that value in effect.
+function backgroundEditor(background, globalAutoWake, globalMinutes) {
+  // A blank field inherits the default in Settings › Limits; the placeholder shows that value in effect.
   const autoWake = textInput(background?.auto_wake ?? "", {
     type: "number", min: 0, max: 200, step: 1, placeholder: String(globalAutoWake),
     title: t`Empty uses the default in Settings (${globalAutoWake})`, "aria-label": t("Auto-wake turns"),
   });
   const timeoutMinutes = textInput(background?.timeout_minutes ?? "", {
-    type: "number", min: 1, max: 1440, step: 1, placeholder: "60", "aria-label": t("Child timeout (minutes)"),
+    type: "number", min: 1, max: 1440, step: 1, placeholder: String(globalMinutes),
+    title: t`Empty uses the default in Settings (${globalMinutes})`, "aria-label": t("Child timeout (minutes)"),
   });
   return {
     rows: [
@@ -160,7 +162,7 @@ export async function renderToolsets(main, context) {
       });
       const approval = approvalField(t("Default approval"), approvals, value.approval ?? "");
       const team = teamEditor(value.team, catalog, tags, approvals);
-      const background = backgroundEditor(value.background, autoWakeDefault(config));
+      const background = backgroundEditor(value.background, autoWakeDefault(config), turnLimitMinutes(config));
       const skillsMode = segmentedField(SKILLS_LABEL, SKILLS_CHOICES, value.skills_mode ?? "index");
       const tagList = tagChips("toolset", isNew ? null : name, toolsetTags?.[isNew ? from : name] ?? [], {
         error: tagsError, suggestions: Object.values(toolsetTags || {}).flat(),

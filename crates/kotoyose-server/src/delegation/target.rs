@@ -3,7 +3,7 @@
 use super::{AgentCall, ToolError, grants::Caller};
 use crate::routes::chat_combo::{combo_compose, expand, generic_no_members, insert_combo_alias};
 use kotoyose_domain::{
-    Alias, BackgroundSettings, ConfigV2 as Config, Place, Placement, Surface, TeamFrame,
+    Alias, ConfigV2 as Config, Place, Placement, Surface, TeamFrame,
     approval::alias_ceiling,
     delegation::{
         ComposeRequest, Target, alias_effort_choices, check_compose, client_targets, delegate_names,
@@ -108,12 +108,12 @@ pub(super) fn team_of(config: &Config, caller: &Caller) -> Option<TeamFrame> {
     parent_alias(config, caller).and_then(|parent| parent.team)
 }
 
-/// 親の alias に設定された非同期実行の既定値。API キーは既定の設定を使う。
-pub(super) fn background_of(config: &Config, caller: &Caller) -> BackgroundSettings {
+/// 親の toolset か alias が決めた、非同期の子の実行時間の上限 (秒)。指定が無いときと API キーは `None`。
+pub(super) fn child_timeout_seconds(config: &Config, caller: &Caller) -> Option<u64> {
     let Caller::Grant(grant) = caller else {
-        return BackgroundSettings::default();
+        return None;
     };
-    super::wake::parent_background(
+    super::wake::child_timeout_minutes(
         config,
         &super::TurnSettings {
             model: grant.parent_alias.clone(),
@@ -126,6 +126,7 @@ pub(super) fn background_of(config: &Config, caller: &Caller) -> BackgroundSetti
             approvals: grant.approvals,
         },
     )
+    .map(|minutes| u64::from(minutes) * 60)
 }
 
 pub(super) fn resolve(

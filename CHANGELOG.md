@@ -29,6 +29,7 @@ Windows には sandbox が無いので、`isolated` は選べません。詳し�
 - Chat の新しい会話の承認を、選んでいなければ `Auto` で始めるようにしました。危険な操作は Claude Code や Codex 自身が確かめます。`Auto` を使えないモデルでは、これまでどおり `Auto edit, ask` です。前からある会話は変わりません。
 - 新しい接続は、ログインできたとき、または接続を確かめられたときだけ保存するようにしました。
 - 時間や回数の上限を、Settings の `Limits` に分けました。
+- 裏で動く子エージェントの実行時間は、toolset に `Children stop after` が無ければ、Settings › Limits の `Longest time for one reply` に従うようにしました。これまでは Settings の値によらず 60 分でした。この上限で止まった子の説明も、直す場所に合わせました。
 - Providers の一覧で、OpenAI 互換 API と自分で足したプロバイダーを最後に分けました。
 - スマートフォンの Console のメニューを、Chat と同じ左の引き出しにしました。横に払っても開閉できます。引き出しの左上の切り替えで、Console のメニューと Chat の会話一覧を行き来できます。
 - スマートフォンの Chat は、いつも集中表示で出すようにしました。

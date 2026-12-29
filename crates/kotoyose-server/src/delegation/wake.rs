@@ -5,7 +5,7 @@ use crate::{
     routes::chat_turn::{Resumption, StartFailure, TurnOrigin, TurnStart, try_start_reserved_turn},
     turns::ConversationLease,
 };
-use kotoyose_domain::{BackgroundSettings, ConfigV2 as Config, Machine, Placement};
+use kotoyose_domain::{ConfigV2 as Config, Machine, Placement};
 use kotoyose_storage::meta;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -39,17 +39,8 @@ impl TurnSettings {
 }
 
 /// 組み合わせの toolset を優先し、得られない設定は alias と既定値で補う。
-pub(crate) fn parent_background(config: &Config, settings: &TurnSettings) -> BackgroundSettings {
-    settings
-        .selected("toolset")
-        .and_then(|name| config.toolsets.get(name))
-        .and_then(|toolset| toolset.background.clone())
-        .or_else(|| {
-            settings
-                .alias(config)
-                .and_then(|alias| alias.background.clone())
-        })
-        .unwrap_or_default()
+pub(crate) fn child_timeout_minutes(config: &Config, settings: &TurnSettings) -> Option<u32> {
+    config.child_timeout_minutes(settings.toolset(config), settings.alias(config))
 }
 
 /// 連続の自動起床の上限。toolset → alias → 全体の既定 → 30 の順に、フィールド単位で引き継ぐ。
@@ -367,7 +358,7 @@ pub(super) fn settings_from_record(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use kotoyose_domain::ConfigV2;
+    use kotoyose_domain::{BackgroundSettings, ConfigV2};
 
     fn settings() -> TurnSettings {
         TurnSettings {

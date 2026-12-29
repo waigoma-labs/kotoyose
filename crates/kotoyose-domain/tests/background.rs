@@ -18,10 +18,10 @@ aliases:
 ";
 
 #[test]
-fn background_inherits_wakes_and_defaults_to_60_minutes() {
+fn background_inherits_wakes_and_the_run_limit() {
     let toolset: Toolset = serde_yaml_ng::from_str("background: {}").unwrap();
     let b = toolset.background.unwrap();
-    assert_eq!((b.auto_wake, b.timeout_minutes), (None, 60));
+    assert_eq!((b.auto_wake, b.timeout_minutes), (None, None));
 }
 
 #[test]
@@ -30,7 +30,7 @@ fn compose_alias_inherits_background_from_its_toolset() {
     let background = config.aliases["parent"].background.as_ref().unwrap();
     assert_eq!(
         (background.auto_wake, background.timeout_minutes),
-        (Some(5), 60)
+        (Some(5), None)
     );
 
     let flat = serde_yaml_ng::to_value(&config.aliases["flat"]).unwrap();
@@ -128,6 +128,25 @@ fn auto_wake_resolves_field_by_field_toolset_alias_global_then_30() {
     let none = config_with("  turn_timeout_seconds: 60", "", "");
     assert_eq!(resolve(&none, true, true), 30);
     assert_eq!(resolve(&none, false, false), 30);
+}
+
+#[test]
+fn child_timeout_resolves_field_by_field_toolset_then_alias() {
+    let resolve = |alias: &str, toolset: &str| {
+        let config = config_with("  turn_timeout_seconds: 7200", alias, toolset);
+        config.child_timeout_minutes(
+            Some(&config.toolsets["lead"]),
+            Some(&config.aliases["flat"]),
+        )
+    };
+    let alias = ", background: {timeout_minutes: 20}";
+    assert_eq!(
+        resolve(alias, "background: {timeout_minutes: 10}"),
+        Some(10)
+    );
+    // toolset が auto_wake だけを書いても alias の timeout_minutes は消えない。
+    assert_eq!(resolve(alias, "background: {auto_wake: 5}"), Some(20));
+    assert_eq!(resolve("", "background: {auto_wake: 5}"), None);
 }
 
 #[test]

@@ -269,6 +269,7 @@ function createTurnView(chat, conversationKey, record) {
           status: nextRecord.status,
           hasText: Boolean(nextRecord.text),
           errorMessage: nextRecord.error,
+          backgroundChild: Boolean(nextRecord.backgroundChild),
         }));
         segmentView.finalize(nextRecord.status);
         if (nextRecord.model) chat.sessionLastModel = nextRecord.model;

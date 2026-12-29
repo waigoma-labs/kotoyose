@@ -8,6 +8,14 @@ export function secondsToMinutes(seconds) {
   return Number.isFinite(value) && value > 0 ? Math.ceil(value / 60) : null;
 }
 
+/** The built-in limit used when the setting is not configured (the server's DEFAULT_TURN_TIMEOUT_SECONDS). */
+const DEFAULT_TURN_TIMEOUT_SECONDS = 3600;
+
+/** Minutes one reply may take, read from the configuration the Console already has (`settings.turn_timeout_seconds`). */
+export function turnLimitMinutes(config) {
+  return secondsToMinutes(config?.settings?.turn_timeout_seconds) ?? secondsToMinutes(DEFAULT_TURN_TIMEOUT_SECONDS);
+}
+
 /** Whole minutes typed as text, or null when it is not a positive integer. */
 export function parseMinutes(text) {
   const raw = String(text ?? "").trim();

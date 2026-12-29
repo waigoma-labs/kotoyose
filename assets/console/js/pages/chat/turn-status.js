@@ -163,13 +163,19 @@ export function normalizeSessionLiveStatus(status, item = null) {
 
 const EXECUTION_LIMIT_PATTERN = /^turn execution limit exceeded: (\d+)$/;
 
+/** Whether a stored turn is a child agent working in the background, whose run limit its parent's toolset can set. */
+export const isBackgroundChild = (metadata) => metadata?.delegation_mode === "async";
+
 // Turns a stored turn error into a readable line; unknown messages pass through unchanged.
-export function describeTurnError(message) {
+export function describeTurnError(message, { backgroundChild = false } = {}) {
   const match = typeof message === "string" ? EXECUTION_LIMIT_PATTERN.exec(message.trim()) : null;
   if (!match) return message;
   const seconds = Number(match[1]);
   const limit = seconds > 0 && seconds % 60 === 0
     ? t`${seconds / 60} min`
     : counted(seconds, "second");
+  if (backgroundChild) {
+    return t`Stopped at the run-time limit (${limit}). Raise it in the toolset of the chat that started this agent (Children stop after); when that is empty, in Settings › Limits.`;
+  }
   return t`Stopped at the run-time limit (${limit}). Raise it in Settings › Limits (or the alias's timeout_seconds) to allow longer turns.`;
 }

@@ -73,8 +73,6 @@ export function modelBody(form) {
   };
 }
 
-const DEFAULT_CHILD_TIMEOUT_MINUTES = 60;
-
 function parseOptionalNumber(raw) {
   if (typeof raw === "number") return Number.isFinite(raw) ? raw : null;
   const text = String(raw ?? "").trim();
@@ -94,10 +92,10 @@ function backgroundBody(form) {
   const autoWake = parseOptionalNumber(form.auto_wake);
   const timeoutMinutes = parseOptionalNumber(form.timeout_minutes);
   if (autoWake === null && timeoutMinutes === null) return null;
-  // A blank auto_wake is left out, so the toolset inherits the default in Settings.
+  // A blank field is left out, so the toolset inherits the default in Settings.
   return {
     ...(autoWake !== null ? { auto_wake: autoWake } : {}),
-    timeout_minutes: timeoutMinutes ?? DEFAULT_CHILD_TIMEOUT_MINUTES,
+    ...(timeoutMinutes !== null ? { timeout_minutes: timeoutMinutes } : {}),
   };
 }
 

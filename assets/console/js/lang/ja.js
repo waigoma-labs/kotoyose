@@ -376,6 +376,7 @@ globalThis.kotoyoseText = {
   "delegate": "委譲先",
   "Background": "バックグラウンド",
   "Children stop after {0} min": "子エージェントは {0} 分で停止",
+  "Children stop after {0} min (default from Settings)": "子エージェントは {0} 分で停止 (設定の既定)",
   "Edit toolset {0} →": "Toolset {0} を編集 →",
   "This alias brings no tools.": "この alias にはツールがありません。",
 
@@ -1199,6 +1200,7 @@ globalThis.kotoyoseText = {
   "Stopped": "停止済み",
   "{0} min": "{0} 分",
   "{0} seconds": "{0} 秒",
+  "Stopped at the run-time limit ({0}). Raise it in the toolset of the chat that started this agent (Children stop after); when that is empty, in Settings › Limits.": "実行時間の上限 ({0}) で停止しました。この子エージェントを始めた会話の toolset の「子エージェントを停止するまで」で上限を上げてください。空欄のときは、設定 › 上限の値を使います。",
   "Stopped at the run-time limit ({0}). Raise it in Settings › Limits (or the alias's timeout_seconds) to allow longer turns.": "実行時間の上限 ({0}) で停止しました。長いターンを許可するには、設定 › 上限 (または alias の timeout_seconds) で上限を上げてください。",
 
   // pages/chat/turn-store.js
@@ -2232,7 +2234,7 @@ globalThis.kotoyoseText = {
   "Minutes": "分",
   "{0}–{1}. Default {2}.": "{0}–{1}。既定 {2}。",
   "Waiting for your permission does not count.": "あなたの許可を待つ時間は数えません。",
-  "An alias's timeout_seconds is used instead where it is set.": "alias に timeout_seconds があるときは、そちらを使います。",
+  "An alias's timeout_seconds, or for child agents the toolset's Children stop after, is used instead where it is set.": "alias の timeout_seconds や、toolset の「子エージェントを停止するまで」(子エージェントのとき) があれば、そちらを使います。",
   "How often an agent can continue on its own": "自動で続ける回数",
   "Then it waits for you.": "その後は、あなたを待ちます。",
   "{0} times": "{0} 回",

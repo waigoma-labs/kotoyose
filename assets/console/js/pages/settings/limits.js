@@ -64,7 +64,7 @@ const replyTimeRow = () => formRow({
       label: t("Minutes"), text: String(secondsToMinutes(seconds) ?? ""),
       hint: t`${secondsToMinutes(bounds.min)}–${Math.floor(bounds.max / 60)}. Default ${secondsToMinutes(standard)}.`,
     }],
-    notes: [t("Waiting for your permission does not count."), t("An alias's timeout_seconds is used instead where it is set.")],
+    notes: [t("Waiting for your permission does not count."), t("An alias's timeout_seconds, or for child agents the toolset's Children stop after, is used instead where it is set.")],
     read: (text) => parseTurnLimit(text, bounds),
     save: (body) => api.saveTurnTimeout(body),
     defaults: { seconds: null },

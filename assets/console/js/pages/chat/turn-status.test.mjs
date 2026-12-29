@@ -3,6 +3,7 @@ import { test } from "node:test";
 import {
   TURN_STATUS,
   describeTurnError,
+  isBackgroundChild,
   isInProgressInteraction,
   isTurnOwnedByLiveRecord,
   partitionHistoryTurns,
@@ -68,6 +69,14 @@ test("describeTurnError explains the execution limit in minutes or seconds", () 
   assert.match(describeTurnError("turn execution limit exceeded: 60"), /\(1 min\)/);
   assert.match(describeTurnError("turn execution limit exceeded: 90"), /\(90 seconds\)/);
   assert.match(describeTurnError("turn execution limit exceeded: 1"), /\(1 second\)/);
+});
+
+test("describeTurnError points a background child at the toolset that started it", () => {
+  const child = describeTurnError("turn execution limit exceeded: 3600", { backgroundChild: true });
+  assert.match(child, /^Stopped at the run-time limit \(60 min\)\. Raise it in the toolset of the chat that started this agent/);
+  assert.equal(isBackgroundChild({ delegation_mode: "async" }), true);
+  assert.equal(isBackgroundChild({ delegation_mode: "sync" }), false);
+  assert.equal(isBackgroundChild(null), false);
 });
 
 test("describeTurnError passes other messages through", () => {

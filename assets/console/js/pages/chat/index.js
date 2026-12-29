@@ -42,7 +42,7 @@ import { provideMenu, showMenu } from "../../components/left-menus.js";
 import { guideHash, isUntouched } from "../start/model.js";
 import { mountSwipe } from "../../components/swipe.js";
 import { PHONE, matches } from "../../core/screen.js";
-import { isInProgressInteraction, partitionHistoryTurns } from "./turn-status.js";
+import { isBackgroundChild, isInProgressInteraction, partitionHistoryTurns } from "./turn-status.js";
 import { initialSelection, requestFields, storedConnection } from "./selection/selection-model.js";
 import { turnStore } from "./turn-store.js";
 import { createTitlePoll } from "./title-poll.js";
@@ -536,6 +536,7 @@ export async function renderChat(main, { config, rest, query = null }) {
         if (Number.isInteger(firstOwned?.metadata?.queued) && !liveRecord.queued) {
           liveRecord.queued = firstOwned.metadata.queued;
         }
+        if (isBackgroundChild(firstOwned?.metadata)) liveRecord.backgroundChild = true;
         // Rewind がこの turn のファイルを札に戻せるようにする。
         if (Array.isArray(firstOwned?.metadata?.attached_files) && !liveRecord.attachedFiles) {
           liveRecord.attachedFiles = firstOwned.metadata.attached_files;

@@ -1533,6 +1533,19 @@ test("toolset_editor_saves_background_settings", async () => {
   assert.equal(Object.hasOwn(puts[1][1], "background"), false);
 });
 
+test("a toolset without a child time limit shows and keeps the one in Settings", async () => {
+  const puts = [];
+  api.putToolset = async (...args) => puts.push(args);
+  await mount(renderToolsets, {
+    settings: { turn_timeout_seconds: 86400 }, toolsets: { dev: { background: { auto_wake: 15 } } },
+  }, ["dev"]);
+  assert.equal(control("Child timeout (minutes)").value, "");
+  assert.equal(control("Child timeout (minutes)").getAttribute("placeholder"), "1440");
+  await type(control("Auto-wake turns"), "5");
+  await submit();
+  assert.deepEqual(puts[0][1].background, { auto_wake: 5 }, "a blank limit must not be sent as 60");
+});
+
 test("toolset_editor_blank_auto_wake_is_left_out_so_the_limits_default_applies", async () => {
   const puts = [];
   api.putToolset = async (...args) => puts.push(args);
@@ -1870,13 +1883,22 @@ test("alias uses says the auto-resume count is the default in Settings when the 
   assert.match(inherited.textContent, /Auto-resume up to 45 times \(default from Settings\)/);
   const own = aliasUses({ toolset: { name: "dev", background: { auto_wake: 12 } }, config });
   assert.match(own.textContent, /Auto-resume up to 12 times/);
-  assert.doesNotMatch(own.textContent, /default from Settings/);
+  assert.doesNotMatch(own.textContent, /times \(default from Settings/);
   const off = aliasUses({ toolset: { name: "dev", background: { auto_wake: 0 } }, config });
   assert.match(off.textContent, /Auto-resume off/);
   const unset = aliasUses({ toolset: { name: "dev" }, config: {} });
   assert.match(unset.textContent, /Auto-resume up to 30 times \(default from Settings\)/);
   const globalOff = aliasUses({ toolset: { name: "dev" }, config: { settings: { auto_wake_default: 0 } } });
   assert.match(globalOff.textContent, /Auto-resume off \(default from Settings\)/);
+});
+
+test("alias uses names the child time limit in effect", () => {
+  const config = { settings: { turn_timeout_seconds: 7200 } };
+  const own = aliasUses({ toolset: { name: "dev", background: { timeout_minutes: 90 } }, config });
+  assert.match(own.textContent, /Children stop after 90 min(?! \(default)/);
+  const inherited = aliasUses({ toolset: { name: "dev", background: { auto_wake: 5 } }, config });
+  assert.match(inherited.textContent, /Children stop after 120 min \(default from Settings\)/);
+  assert.match(aliasUses({ toolset: { name: "dev" }, config: {} }).textContent, /Children stop after 60 min \(default/);
 });
 
 test("alias editor shows the saved notice and the description placeholder", async () => {

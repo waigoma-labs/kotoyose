@@ -937,7 +937,7 @@ Console Chat は `POST /admin/chat/completions` に `X-Kotoyose-Detach: 1` を�
 
 ### ターン実行時間の上限 (`turn_timeout_seconds`)
 
-`config.yml` の `settings.turn_timeout_seconds` に正の整数（秒）を設定すると、1 ターンの実行時間の上限を変更できます（未指定時は `3600` 秒 = 60 分。2.5.5 までの既定値は `300` 秒でした）。優先順位は、alias の `timeout_seconds`、非同期の子の `background.timeout_minutes`、`settings.turn_timeout_seconds`、`3600` 秒の順です。承認待ちの時間は数えません。設定はターン開始時に読み取るため、設定の再読み込み後に始まるターンから反映されます。上限を超えたターンは `turn execution limit exceeded: <秒>` で失敗し、Console には上限の分数と設定名が表示されます。`1` から `86400` (24 時間) までの整数だけを受け付け、`null` や範囲外の値は設定検証で拒否されます。
+`config.yml` の `settings.turn_timeout_seconds` に正の整数（秒）を設定すると、1 ターンの実行時間の上限を変更できます（未指定時は `3600` 秒 = 60 分。2.5.5 までの既定値は `300` 秒でした）。優先順位は、alias の `timeout_seconds`、非同期の子の `background.timeout_minutes` (親の toolset、なければ親の alias)、`settings.turn_timeout_seconds`、`3600` 秒の順です。承認待ちの時間は数えません。設定はターン開始時に読み取るため、設定の再読み込み後に始まるターンから反映されます。上限を超えたターンは `turn execution limit exceeded: <秒>` で失敗し、Console には上限の分数と設定名が表示されます。`1` から `86400` (24 時間) までの整数だけを受け付け、`null` や範囲外の値は設定検証で拒否されます。
 
 Console の Settings › Limits の `Longest time for one reply` でも分単位 (1〜1440) で変更でき、既定値に戻すこともできます。保存すると、次のターンから反映されます。
 
@@ -1329,7 +1329,7 @@ alias に `delegates` か `team` があると、デタッチ実行 (Console の 
 **上限と取り消し**
 
 - 会話ごとに、同時に動く子は 4 件、1 時間に始められる子は 60 件までです。API キーで直接つなぐ場合は、非同期の子が同時 4 件までで、1 時間あたりの上限はありません。
-- 非同期の子の実行時間は、子の alias の `timeout_seconds`、なければ `background.timeout_minutes` (既定 60 分) までです。承認待ちの時間は数えません。上限を過ぎた子は、理由付きで取り消されます。`ask_agent` の子と親の turn は、これまでどおり alias の `timeout_seconds` に従います。
+- 非同期の子の実行時間は、子の alias の `timeout_seconds`、なければ親の `background.timeout_minutes`、それもなければ Settings › Limits の `Longest time for one reply` (既定 60 分) までです (v2.8。それより前は、指定がなければ Settings の値によらず 60 分でした)。承認待ちの時間は数えません。上限を過ぎた子は、理由付きで取り消されます。`ask_agent` の子と親の turn は、これまでどおり alias の `timeout_seconds` に従います。
 - 終わった子の結果は、メモリ上では終了から 1 時間で捨てます。そのあとも、同じ会話の `agent_status` は記録から状態と結果を返します。
 - `agent_status` に `wait_seconds` (最大 45) を渡すと、子が終わるか時間が来るまで待って返します。45 秒を超えて指定しても 45 秒で返ります。子が走っていれば `running` が返るので、もう一度呼びます。
 - `agent_status` / `cancel_agent` で結果を受け取っても、その turn が完了で終わるまで通知は配送済みになりません。失敗・停止・時間切れで終わると通知は残り、次の送信に添えられます。
@@ -1351,7 +1351,7 @@ toolsets:
     delegates: [reviewer]
     background:
       auto_wake: 30        # 連続で起こす回数 (0〜200)。0 で自動では起こさない。省略すると全体の既定
-      timeout_minutes: 60  # 非同期の子の実行時間の既定 (1〜1440)。alias の timeout_seconds が優先
+      timeout_minutes: 60  # 非同期の子の実行時間の上限 (1〜1440)。子の alias の timeout_seconds が優先。省略すると全体の上限
 ```
 
 全体の既定は、Console の Settings › Limits の `How often an agent can continue on its own` で変えられます。0〜200 の整数を入れて `Save` を押すと、次の起床から反映されます。`Use default` で既定の 30 に戻せます。`config.yml` の `settings.auto_wake_default` に書いても同じです。

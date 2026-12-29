@@ -22,7 +22,7 @@ import { bytesLabel } from "../../core/format.js";
 import { placeIn, rememberPlace } from "./scroll-memory.js";
 import { TURN_EVENTS_STATE } from "./session-events.js";
 import { buildWakeStatusDivider, renderHistoricalTurn } from "./timeline.js";
-import { isCancelledTurn, partitionHistoryTurns } from "./turn-status.js";
+import { isBackgroundChild, isCancelledTurn, partitionHistoryTurns } from "./turn-status.js";
 import { turnStore } from "./turn-store.js";
 import { loadDefaultAlias } from "./chat-preferences.js";
 import { draftKey } from "./draft-store.js";
@@ -608,6 +608,7 @@ export function mountConversation(chat) {
     if (Number.isInteger(firstOwned?.metadata?.queued) && !record.queued) {
       record.queued = firstOwned.metadata.queued;
     }
+    if (isBackgroundChild(firstOwned?.metadata)) record.backgroundChild = true;
     chat.turns = historicalTurns;
     for (let i = historicalEntries.length - 1; i >= 0; i -= 1) {
       const entry = historicalEntries[i];

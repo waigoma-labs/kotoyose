@@ -627,6 +627,23 @@ impl ConfigV2 {
             .unwrap_or(DEFAULT_AUTO_WAKE)
     }
 
+    /// 非同期の子の実行時間の上限 (分)。toolset → alias の順にフィールド単位で決め、どちらにも無ければ `None`
+    /// (ほかの turn と同じ `settings.turn_timeout_seconds` に従う)。
+    pub fn child_timeout_minutes(
+        &self,
+        toolset: Option<&Toolset>,
+        alias: Option<&Alias>,
+    ) -> Option<u32> {
+        let minutes = |background: &Option<BackgroundSettings>| {
+            background
+                .as_ref()
+                .and_then(|background| background.timeout_minutes)
+        };
+        toolset
+            .and_then(|toolset| minutes(&toolset.background))
+            .or_else(|| alias.and_then(|alias| minutes(&alias.background)))
+    }
+
     /// `settings.resume_after_restart`。省略時は true。
     pub fn resume_after_restart(&self) -> Result<bool, DomainError> {
         self.switch(RESUME_AFTER_RESTART_KEY)

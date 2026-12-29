@@ -6,6 +6,7 @@ import { entityHash } from "../../components/entity-page.js";
 import { dot } from "../../components/badge.js";
 import { mcpState, toolCount } from "../mcps/status.js";
 import { autoWakeDefault } from "../settings/auto-wake-model.js";
+import { turnLimitMinutes } from "../settings/turn-limit-model.js";
 
 /** The toolset's own auto-resume count, or the default in Settings when the toolset does not set one. */
 function autoResumeText(background, config) {
@@ -14,6 +15,12 @@ function autoResumeText(background, config) {
   const limit = autoWakeDefault(config);
   if (limit === 0) return t("Auto-resume off (default from Settings)");
   return t`Auto-resume up to ${limit} times (default from Settings)`;
+}
+
+/** The toolset's own run limit for the children it starts, or the one in Settings when the toolset does not set one. */
+function childLimitText(background, config) {
+  if (typeof background?.timeout_minutes === "number") return t`Children stop after ${background.timeout_minutes} min`;
+  return t`Children stop after ${turnLimitMinutes(config)} min (default from Settings)`;
 }
 
 export const ALIAS_REFERENCES = [
@@ -53,7 +60,7 @@ export function aliasUses({ toolset, config, mcpStatus }) {
       el("section", { class: "sub-section" }, el("h4", { class: "sub-title" }, t("Background")),
         el("div", { class: "item-list" },
           el("div", {}, autoResumeText(toolset.background, config)),
-          el("div", {}, t`Children stop after ${toolset.background?.timeout_minutes ?? 60} min`))),
+          el("div", {}, childLimitText(toolset.background, config)))),
       toolset.name ? el("a", { href: entityHash("toolsets", toolset.name) }, t`Edit toolset ${toolset.name} →`) : null,
     ] : el("p", { class: "muted" }, t("This alias brings no tools.")));
 }

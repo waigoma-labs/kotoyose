@@ -17,7 +17,7 @@ import { buildQuestionCard } from "./question-card.js";
 import { buildReviewNotes } from "./approval-review.js";
 import { isQuestionApproval } from "./question-card-model.js";
 import { buildTurnTail } from "./turn-tail.js";
-import { resolveHistoricalTurnStatus } from "./turn-status.js";
+import { isBackgroundChild, resolveHistoricalTurnStatus } from "./turn-status.js";
 
 export { buildToolTimeline } from "./tool-timeline.js";
 
@@ -172,6 +172,7 @@ export function renderHistoricalTurn(turn, { initialEvents = null, loadEvents = 
       status,
       hasText: hasTextSegment(segments),
       errorMessage: turn.error_message,
+      backgroundChild: isBackgroundChild(turn.metadata),
     }));
   }
 
