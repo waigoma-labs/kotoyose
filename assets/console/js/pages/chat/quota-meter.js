@@ -4,8 +4,9 @@ import { api } from "../../core/api.js";
 import { connectionPoller } from "../../core/connection-poll.js";
 import { el } from "../../core/dom.js";
 import { t } from "../../core/i18n.js";
+import { providerName } from "../../components/provider-names.js";
 import { renderQuotaRows } from "../../components/provider-quota.js";
-import { quotaList, quotaMeterModel, selectedConnection } from "./quota-model.js";
+import { quotaGroups, quotaList, quotaMeterModel, selectedConnection } from "./quota-model.js";
 
 /** The server checks a subscription at most every 5 minutes, so asking it more often than this shows nothing new. */
 const REREAD_MS = 60_000;
@@ -41,9 +42,12 @@ export function mountQuotaMeter(chat, popups) {
     name: "quota", label: t("Quota"),
     build: () => ({
       content: [
-        el("div", { class: "chat-quota-list" }, quotaList(connections, selected()).map((entry) => el("section", {},
-          el("h3", { class: "chat-quota-title" }, entry.id, entry.selected ? el("span", {}, t("In use")) : null),
-          renderQuotaRows(entry.quota, { via: entry.via })))),
+        el("div", { class: "chat-quota-list" }, quotaGroups(connections, selected()).map(({ provider, entries }) => el("section", {},
+          el("h3", { class: "chat-quota-title" }, providerName(provider).product),
+          entries.map((entry) => [
+            el("div", { class: "chat-quota-connection" }, entry.id, entry.selected ? el("span", {}, t("In use")) : null),
+            renderQuotaRows(entry.quota, { via: entry.via }),
+          ])))),
         el("a", { class: "chat-menu-footer", href: "#/dashboard" }, t("Open Dashboard")),
       ],
     }),

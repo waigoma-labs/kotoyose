@@ -34,15 +34,16 @@
 .chat-quota-meter.is-critical .chat-quota-fill { background: var(--negative); }
 .chat-quota-meter.is-critical { color: var(--negative); }
 
-/* The selected connection first, then the others; the list scrolls and the link under it stays. */
+/* A section per provider, the selected one's first; the list scrolls and the link under it stays. */
 .chat-selection-popup--quota { --chat-popup-max: min(560px, 70vh); }
 .chat-quota-list { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
-.chat-quota-list > section + section { margin-top: 4px; padding-top: 4px; border-top: 1px solid var(--hairline-soft); }
-.chat-quota-title {
+.chat-quota-list > section + section { margin-top: 4px; padding-top: 6px; border-top: 1px solid var(--hairline-soft); }
+.chat-quota-title { margin: 8px 12px 0; color: var(--text); font-size: 13px; font-weight: 500; }
+.chat-quota-connection {
   display: flex; align-items: baseline; justify-content: space-between; gap: 8px;
-  margin: 8px 12px 4px; color: var(--text-2); font-size: 12px; font-weight: 500; overflow-wrap: anywhere;
+  margin: 2px 12px; color: var(--text-3); font-size: 12px; overflow-wrap: anywhere;
 }
-.chat-quota-title > span { flex: none; color: var(--text-3); font-weight: 400; }
+.chat-quota-connection > span { flex: none; color: var(--text-2); }
 .chat-selection-popup--quota .quota-rows { box-sizing: border-box; padding: 0 12px 8px; }
 .chat-selection-popup--quota .quota-win {
   grid-template-columns: 12px minmax(0, 1fr) auto auto;

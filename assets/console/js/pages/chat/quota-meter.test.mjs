@@ -65,7 +65,7 @@ test("a failed read leaves the composer without a meter", async (t) => {
 test("without numbers of its own the selection still opens the other subscriptions' usage", async (t) => {
   const { body } = installFakeDom();
   t.mock.method(api, "connections", async () => ({ connections: [
-    { ...connection("sol", 40), kind: "subscription" }, { id: "luna", state: {} },
+    { ...connection("sol", 40), kind: "subscription", provider: "codex" }, { id: "luna", state: {} },
   ] }));
   let popup;
   const chat = { catalog, config: {}, selection: { mode: "compose", model: "codex/luna", place: "host" } };
@@ -75,11 +75,12 @@ test("without numbers of its own the selection still opens the other subscriptio
   await flush();
   assert.equal(meter.node.hidden, false);
   assert.equal(meter.node.textContent, "Quota");
-  const titles = () => popup().build().content[0].all("h3").map((node) => node.textContent);
-  assert.deepEqual(titles(), ["sol"]);
+  const titles = () => popup().build().content[0].all("section")
+    .map((node) => [node.all("h3")[0], node.all("div").find((div) => div.className === "chat-quota-connection")].map((part) => part.textContent));
+  assert.deepEqual(titles(), [["Codex", "sol"]]);
   chat.selection = { ...chat.selection, model: "codex/sol" };
   meter.sync();
   assert.equal(meter.node.textContent, "5h 40%");
-  assert.deepEqual(titles(), ["solIn use"]);
+  assert.deepEqual(titles(), [["Codex", "solIn use"]]);
   meter.teardown();
 });

@@ -1,6 +1,7 @@
 // How much of the subscription is used on the connection that will run the next message (pure).
 import { effectiveConnection } from "./selection/selection-model.js";
 import { quotaConnections, quotaDisplayLabel, quotaResetInfo, quotaSources, quotaUse } from "../../components/provider-quota.js";
+import { canonicalProviderId } from "../../components/provider-names.js";
 import { tightestWindowIndex } from "../../core/format.js";
 import { t } from "../../core/i18n.js";
 
@@ -42,6 +43,17 @@ export function quotaList(connections, selected) {
     seen.add(owner);
     return true;
   }).map(({ id }) => ({ id, quota: sources.get(id).quota, via: sources.get(id).via, selected: id === selected }));
+}
+
+/** `quotaList` by provider, the selected one's first: `[{ provider, entries }]`. */
+export function quotaGroups(connections, selected) {
+  const providers = new Map(connections.map(({ id, provider }) => [id, canonicalProviderId(provider) ?? id]));
+  const groups = new Map();
+  for (const entry of quotaList(connections, selected)) {
+    const provider = providers.get(entry.id);
+    groups.set(provider, [...(groups.get(provider) ?? []), entry]);
+  }
+  return [...groups].map(([provider, entries]) => ({ provider, entries }));
 }
 
 /** The window's length in a word, read from the provider's own name of it: the shown one is translated. */
