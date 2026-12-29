@@ -1,4 +1,5 @@
 import { api } from "../../core/api.js";
+import { writeClipboard } from "../../core/clipboard.js";
 import { el } from "../../core/dom.js";
 import { t } from "../../core/i18n.js";
 
@@ -41,8 +42,7 @@ export function connectionLogin(conn, onSuccess = () => {}, { draft = null, onAc
 
   function copyButton(value, label) {
     return el("button", { type: "button", class: "btn btn-sm", onclick: async () => {
-      try { await navigator.clipboard.writeText(value); }
-      catch { error.textContent = t("Could not copy. Select and copy the text manually."); }
+      if (!await writeClipboard(value)) error.textContent = t("Could not copy. Select and copy the text manually.");
     } }, label);
   }
 

@@ -2,13 +2,13 @@ import { icon } from "../../components/icons.js";
 import { el } from "../../core/dom.js";
 import { t } from "../../core/i18n.js";
 
-export function mountHeaderMenu({ onRename, onDelete, extraItems = () => [], hasConversation = () => true }) {
+export function mountHeaderMenu({ onRename, onDelete, extraItems = () => [] }) {
   const trigger = el("button", {
     class: "chat-header-menu-trigger", type: "button", "aria-label": t("Conversation actions"), title: t("Conversation actions"),
     "aria-haspopup": "menu", "aria-expanded": "false",
   }, icon("more"));
   const menu = el("div", { class: "chat-header-menu-items", role: "menu", "aria-label": t("Conversation actions"), hidden: true });
-  const node = el("div", { class: "chat-header-menu", "data-bare": "" }, trigger, menu);
+  const node = el("div", { class: "chat-header-menu", hidden: true }, trigger, menu);
   let moveHandler = null;
 
   function close(restoreFocus = false) {
@@ -33,10 +33,8 @@ export function mountHeaderMenu({ onRename, onDelete, extraItems = () => [], has
     }, label);
   }
 
-  // Rename, Move and Delete need a conversation; without one the menu holds only the extra items.
   function build() {
     const extras = extraItems().map(({ label, action }) => item(label, action));
-    if (!hasConversation()) return extras;
     const move = item(t("Move to project"), moveHandler);
     if (!moveHandler) {
       move.setAttribute("aria-disabled", "true");

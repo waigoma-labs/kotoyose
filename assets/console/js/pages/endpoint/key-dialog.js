@@ -1,5 +1,6 @@
 // Connect other apps: the one-time dialog that shows a new API key.
 
+import { writeClipboard } from "../../core/clipboard.js";
 import { el } from "../../core/dom.js";
 import { t } from "../../core/i18n.js";
 import { openingFocus } from "../../core/touch.js";
@@ -22,13 +23,9 @@ export function showCreatedKeyDialog(result, onClose) {
       el("div", { class: "modal-actions" }, copy, close)));
 
   copy.addEventListener("click", async () => {
-    try {
-      await navigator.clipboard.writeText(secretInput.value);
-      copy.textContent = t("Copied");
-    } catch {
-      secretInput.select();
-      copy.textContent = t("Select and copy");
-    }
+    const copied = await writeClipboard(secretInput.value);
+    if (!copied) secretInput.select();
+    copy.textContent = copied ? t("Copied") : t("Select and copy");
   });
   close.addEventListener("click", () => dialog.close());
   dialog.addEventListener("close", () => {

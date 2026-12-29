@@ -270,6 +270,7 @@ export async function renderChat(main, { config, rest, query = null }) {
     sidebar.syncFocus();
     placeTabs();
     chat.syncTitle();
+    syncAgentsCue();
   }
   const stopWatchingPhone = watchPhone(() => { if (chat.isAlive()) showFocus(applyFocusMode()); });
   chat.isFocus = () => focusOn;
@@ -304,14 +305,13 @@ export async function renderChat(main, { config, rest, query = null }) {
   // `@container chatstage (max-width: 559px)`; a container query measures the content box, which is `clientWidth` here
   // (the stage has a border but no padding), so both sides cut at the same pixel.
   const COLLAPSE_BELOW_PX = 560;
+  const isHeaderTight = () => matches(PHONE) || (stage.clientWidth > 0 && stage.clientWidth < COLLAPSE_BELOW_PX);
+  // The focus view has no Tasks button to begin with: its side pane's toggle carries the cue.
+  const areTasksInMenu = () => !focusOn && isHeaderTight();
   chat.menuExtras = () => {
-    const stageWidth = stage.clientWidth;
-    if (!matches(PHONE) && !(stageWidth > 0 && stageWidth < COLLAPSE_BELOW_PX)) return [];
-    const items = [];
-    if (!focusOn || chat.conversationKey) {
-      items.push({ label: t("Executions"), action: () => { location.hash = chat.execLink.getAttribute("href"); } });
-    }
-    if (!focusOn) {
+    if (!isHeaderTight()) return [];
+    const items = [{ label: t("Executions"), action: () => { location.hash = chat.execLink.getAttribute("href"); } }];
+    if (areTasksInMenu()) {
       const agents = agentsPanel.badge();
       const label = agents.count > 0
         ? t`Tasks (${agents.count} running${agents.tone === "attention" ? t(", needs approval") : ""})` : t("Tasks");
@@ -411,14 +411,14 @@ export async function renderChat(main, { config, rest, query = null }) {
   // Where the chat list and the side pane lie over the chat (chat.css), a swipe on a touch device moves them.
   const stopSwipe = mountSwipe(layout, {
     enabled: () => isTouchInput() && matches(PHONE),
-    state: () => ({ listOpen: sidebar.drawer.isOpen(), paneOpen: sidePane.isOpen() }),
+    state: () => ({ leftOpen: sidebar.drawer.isOpen(), rightOpen: sidePane.isOpen() }),
     actions: {
-      "open-list": () => sidebar.drawer.open(),
-      "close-list": () => sidebar.drawer.close(),
-      "open-pane": () => sidePane.show(null, { opener: sidePane.toggle }),
-      "close-pane": () => sidePane.close({ restoreFocus: true }),
+      "open-left": () => sidebar.drawer.open(),
+      "close-left": () => sidebar.drawer.close(),
+      "open-right": () => sidePane.show(null, { opener: sidePane.toggle }),
+      "close-right": () => sidePane.close({ restoreFocus: true }),
     },
-    drag: (action) => (action.endsWith("-list") ? sidebar.drawer.drag() : sidePane.drag()),
+    drag: (action) => (action.endsWith("-left") ? sidebar.drawer.drag() : sidePane.drag()),
   });
   if (chat.restoreConversationDraft?.()) {
     chat.fitTextarea();
@@ -623,11 +623,10 @@ export async function renderChat(main, { config, rest, query = null }) {
     });
   });
 
-  // The phone console hides the Tasks button: its attention state shows as a dot on the ... trigger, and an open
-  // menu shows the current count.
+  // Where the ... menu holds Tasks, its trigger says that something waits there, and an open menu shows the count.
   function syncAgentsCue() {
     const attention = agentsPanel.badge().tone === "attention";
-    chat.headerMenuControl.setCue(attention ? t("agents need approval") : null);
+    chat.headerMenuControl.setCue(attention && areTasksInMenu() ? t("agents need approval") : null);
     chat.headerMenuControl.refresh();
     agentsToggle.update(agentsPanel.badge());
     sidePane.setCue(attention ? t("agents need approval") : null);

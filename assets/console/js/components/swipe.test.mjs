@@ -39,14 +39,14 @@ test("a sideways scroller keeps the direction it can still move in", () => {
 });
 
 test("a swipe closes the drawer in front, else opens the one on the other side", () => {
-  const none = { listOpen: false, paneOpen: false };
-  const list = { listOpen: true, paneOpen: false };
-  const pane = { listOpen: false, paneOpen: true };
-  assert.equal(swipeAction("left", none), "open-pane");
-  assert.equal(swipeAction("right", none), "open-list");
-  assert.equal(swipeAction("left", list), "close-list");
+  const none = { leftOpen: false, rightOpen: false };
+  const list = { leftOpen: true, rightOpen: false };
+  const pane = { leftOpen: false, rightOpen: true };
+  assert.equal(swipeAction("left", none), "open-right");
+  assert.equal(swipeAction("right", none), "open-left");
+  assert.equal(swipeAction("left", list), "close-left");
   assert.equal(swipeAction("right", list), null);
-  assert.equal(swipeAction("right", pane), "close-pane");
+  assert.equal(swipeAction("right", pane), "close-right");
   assert.equal(swipeAction("left", pane), null);
   assert.equal(swipeAction(null, none), null);
 });

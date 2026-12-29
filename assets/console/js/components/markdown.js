@@ -4,6 +4,7 @@
 // without one only its label shows. `fileImage` and `fileCard` hooks may draw a file in place (pages/chat/reply-files.js).
 // An image on the web is never loaded by itself (that would tell its server the reply was read): it stays a link.
 
+import { writeClipboard } from "../core/clipboard.js";
 import { el } from "../core/dom.js";
 import { t } from "../core/i18n.js";
 import { parseFileUrl } from "./file-link.js";
@@ -183,16 +184,8 @@ function isTableSeparator(line) {
 function codeBlock(code, lang) {
   const copyBtn = el("button", { type: "button", class: "btn btn-sm md-copy-btn" }, t("Copy"));
   copyBtn.addEventListener("click", async () => {
-    try {
-      if (globalThis.navigator?.clipboard?.writeText) {
-        await globalThis.navigator.clipboard.writeText(code);
-        copyBtn.textContent = t("Copied");
-        setTimeout(() => { copyBtn.textContent = t("Copy"); }, 1400);
-      }
-    } catch {
-      copyBtn.textContent = t("Failed");
-      setTimeout(() => { copyBtn.textContent = t("Copy"); }, 1400);
-    }
+    copyBtn.textContent = await writeClipboard(code) ? t("Copied") : t("Failed");
+    setTimeout(() => { copyBtn.textContent = t("Copy"); }, 1400);
   });
   return el("div", { class: "md-code" },
     el("div", { class: "md-code-head" },

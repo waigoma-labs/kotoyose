@@ -769,7 +769,7 @@ richTest("a desktop chat column squeezed under 560px moves Executions and Agents
 richTest("a new chat on a phone has nothing in the ... menu", () => narrow(async () => {
   const cleanup = await renderChat(main, { config, rest: [] });
   await flush();
-  assert.equal(main.all("div").find((d) => d.className === "chat-header-menu").getAttribute("data-bare"), "", "CSS hides it");
+  assert.equal(main.all("div").find((d) => d.className === "chat-header-menu").hidden, true);
   cleanup();
 }));
 

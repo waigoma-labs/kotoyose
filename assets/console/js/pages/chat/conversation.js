@@ -222,7 +222,6 @@ export function mountConversation(chat) {
   chat.deleteConversation = deleteConversation;
   const headerMenu = mountHeaderMenu({
     onRename: renameConversation, onDelete: deleteConversation, extraItems: () => chat.menuExtras?.() ?? [],
-    hasConversation: () => Boolean(chat.conversationKey),
   });
   chat.headerMenu = headerMenu.node;
   chat.headerMenuControl = headerMenu;
@@ -240,9 +239,7 @@ export function mountConversation(chat) {
 
   chat.updateHeader = function() {
     chat.syncTitle();
-    // Without a conversation the menu is only for the phone's extra items; chat.css hides it on wide screens.
-    if (chat.conversationKey) chat.headerMenu.removeAttribute("data-bare");
-    else chat.headerMenu.setAttribute("data-bare", "");
+    chat.headerMenu.hidden = !chat.conversationKey;
     headerMenu.close();
     chat.execLink.hidden = !chat.conversationKey;
     if (chat.conversationKey) {

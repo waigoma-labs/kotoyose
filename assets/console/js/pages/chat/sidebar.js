@@ -186,7 +186,7 @@ export function mountSidebar(chat) {
     const { pinned, names, id: sectionId } = scope;
     const heading = [title, subtitle].filter(Boolean).join(" · ");
     const index = project ? names.indexOf(project.name) : -1;
-    const actions = project && el("details", { class: "chat-project-menu" });
+    const actions = project && el("details", { class: "chat-project-menu", "data-popup": "" });
     const trigger = actions && el("summary", { "aria-label": t`Actions for ${title}`, "data-project": project.name }, "⋯");
     if (actions) {
       const action = (label, run, disabled = false) => el("button", {

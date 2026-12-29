@@ -20,3 +20,8 @@ export function showMenu(name, options = {}) {
   wanted = open ? null : name;
   open?.({ ...options, slide: false });
 }
+
+/** The page a menu was asked for with did not come: it must not open by itself on a later visit. */
+export function forgetMenu() {
+  wanted = null;
+}

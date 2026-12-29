@@ -86,9 +86,9 @@ export function renderSidebar({
     current: () => "console",
     choose: () => {
       const phone = matches(PHONE);
-      if (current === "chat") menu.close({ slide: !phone, restoreFocus: !phone });
-      // Elsewhere this menu stays where it is until the Chat page has its own list to show.
-      else location.hash = chatHash;
+      // On a phone's other pages this menu stays where it is until the Chat page has its own list to show.
+      if (!phone || current === "chat") menu.close({ slide: !phone, restoreFocus: !phone });
+      if (current !== "chat") location.hash = chatHash;
       if (phone) showMenu("chat");
     },
   });

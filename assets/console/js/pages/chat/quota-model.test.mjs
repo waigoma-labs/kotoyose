@@ -66,4 +66,12 @@ test("the usage list: the selected connection first, each quota once, and none t
   assert.deepEqual(shown("hidden"), [["hidden", null, true], ["claude", null, false], ["codex", null, false]], "the one in use shows its own");
   assert.deepEqual(shown(null), [["claude", null, false], ["codex", null, false]]);
   assert.deepEqual(quotaList([], null), []);
+  // Two that share one quota, whose own connection is not shown: still one entry.
+  const numbers = quota(10);
+  const shared = [
+    { id: "source", kind: "subscription", show_quota: false, state: numbers },
+    { id: "through", kind: "subscription", quota_from: "source", state: numbers },
+    { id: "same", kind: "subscription", state: numbers },
+  ];
+  assert.deepEqual(quotaList(shared, null).map(({ id }) => id), ["through"]);
 });

@@ -1,6 +1,7 @@
 // Connect other apps: the address row, and one row per app with its keys.
 
 import { api } from "../../core/api.js";
+import { writeClipboard } from "../../core/clipboard.js";
 import { el } from "../../core/dom.js";
 import { timeLabel } from "../../core/format.js";
 import { t } from "../../core/i18n.js";
@@ -14,13 +15,9 @@ export function addressRow() {
   const baseUrl = `${location.origin}/v1`;
   const row = settingRow({ title: t("Address for other apps"), description: [t("Base URL "), el("span", { class: "mono" }, baseUrl)] });
   const copy = el("button", { class: "btn", type: "button", onclick: async () => {
-    try {
-      await navigator.clipboard.writeText(baseUrl);
-      copy.textContent = t("Copied");
-      setTimeout(() => { copy.textContent = t("Copy"); }, 1500);
-    } catch {
-      row.setError(t("Could not copy. Select the address and copy it by hand."));
-    }
+    if (!await writeClipboard(baseUrl)) return row.setError(t("Could not copy. Select the address and copy it by hand."));
+    copy.textContent = t("Copied");
+    setTimeout(() => { copy.textContent = t("Copy"); }, 1500);
   } }, t("Copy"));
   row.setSide(copy);
   return row;

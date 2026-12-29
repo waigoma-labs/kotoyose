@@ -14,6 +14,7 @@ import { NARROW, matches } from "./core/screen.js";
 import { forgetProgram, listenForNewProgram, listenForNotificationClicks, registerServiceWorker } from "./core/service-worker.js";
 import { isTouchInput } from "./core/touch.js";
 import { hasUnsavedWork, watchEdits } from "./core/unsaved.js";
+import { forgetMenu } from "./components/left-menus.js";
 import { refreshNavCounts, setNavCount, renderSidebar } from "./components/nav.js";
 import {
   beginPeekRender,
@@ -116,6 +117,7 @@ function frame({ page, rest, data: { config, configError, session } }) {
   sidebar.menu.resume();
   if (configError) {
     destroyPeek();
+    forgetMenu();
     main.append(el("p", { class: "error", role: "alert" },
       t`Could not load the configuration: ${configError.message}`));
     return null;
@@ -148,9 +150,14 @@ const router = createRouter({
   reuseFrame,
   hooks: {
     // Unsaved edits in the side peek: ask before a link, Back or a typed address leaves them.
-    beforeNavigate: () => (isPeekDirty() ? confirmDiscardChanges() : true),
+    beforeNavigate() {
+      const leave = !isPeekDirty() || confirmDiscardChanges();
+      if (!leave) forgetMenu();
+      return leave;
+    },
     navigate({ page, rest }) {
       if (page === "chat") rememberChat(location.hash);
+      else forgetMenu();
       const pageKey = page === "settings" ? `settings/${settingsSection(rest[0]).key}` : page;
       captureTriggerFocus();
       clearFocusUnlessChat(page);
@@ -187,9 +194,9 @@ startDesktopUpdates();
 // The Chat page swipes its own drawers; there this one only closes the menu that its switch brought in.
 mountSwipe(document.getElementById("app"), {
   enabled: () => isTouchInput() && matches(NARROW) && Boolean(sidebar) && (currentPageKey !== "chat" || sidebar.menu.isOpen()),
-  state: () => ({ listOpen: sidebar.menu.isOpen(), paneOpen: false }),
-  actions: { "open-list": () => sidebar.menu.open(), "close-list": () => sidebar.menu.close() },
-  drag: (action) => (action.endsWith("-list") ? sidebar.menu.drag() : null),
+  state: () => ({ leftOpen: sidebar.menu.isOpen(), rightOpen: false }),
+  actions: { "open-left": () => sidebar.menu.open(), "close-left": () => sidebar.menu.close() },
+  drag: (action) => (action.endsWith("-left") ? sidebar.menu.drag() : null),
 });
 const consoleUpdate = startConsoleUpdate({
   isHidden: () => notifications.isHidden(), onVisibilityChange: (handler) => notifications.onVisibilityChange(handler),

@@ -87,11 +87,19 @@ export function quotaSources(connections) {
   return new Map(connections.map(({ id, quota_from, state }) => {
     const quota = Array.isArray(state?.quota) ? state.quota : [];
     const via = quota_from || state?.quota_via || null;
-    const signature = via ? "" : quotaSignature(quota);
-    const sameAs = owners.get(signature) ?? null;
-    if (signature && !sameAs) owners.set(signature, id);
+    const signature = quotaSignature(quota);
+    const sameAs = via ? null : owners.get(signature) ?? null;
+    if (signature && !owners.has(signature)) owners.set(signature, via ?? id);
     return [id, { quota, via, sameAs }];
   }));
+}
+
+const FILL_TONES = { positive: "ok", warning: "warning", negative: "danger" };
+
+/** How full a window is: a whole percent and the tone that goes with it, the same steps wherever it is shown. */
+export function quotaUse(win) {
+  const percent = Math.max(0, Math.min(100, Math.round(Number(win?.used_percent) || 0)));
+  return { percent, tone: percent >= 90 ? "negative" : percent >= 70 ? "warning" : "positive" };
 }
 
 export function renderQuotaRows(quota, { via = null } = {}) {
@@ -100,17 +108,15 @@ export function renderQuotaRows(quota, { via = null } = {}) {
   return el("div", { class: "quota-rows" },
     via ? el("div", { class: "quota-via hint mono" }, t`via ${via}`) : null,
     list.map((win) => {
-      const pct = Math.max(0, Math.min(100, Math.round(Number(win.used_percent) || 0)));
-      const dotTone = pct >= 90 ? "negative" : pct >= 70 ? "warning" : "positive";
-      const fillTone = pct >= 90 ? "danger" : pct >= 70 ? "warning" : "ok";
+      const { percent: pct, tone } = quotaUse(win);
       const raw = win.label || win.window || "quota";
       const label = quotaDisplayLabel(raw);
       const reset = quotaResetInfo(win);
       return el("div", { class: "quota-win" },
-        dot(dotTone),
+        dot(tone),
         el("span", { class: "quota-label", title: raw }, label),
         el("div", { class: "quota-track" },
-          el("div", { class: `quota-fill ${fillTone}`, style: `width: ${pct}%` })),
+          el("div", { class: `quota-fill ${FILL_TONES[tone]}`, style: `width: ${pct}%` })),
         el("span", { class: "quota-pct mono" }, t`${pct}% used`),
         el("span", { class: "quota-reset mono", title: reset.title }, reset.text));
     }));
@@ -132,8 +138,7 @@ export function renderCompactQuota(quota, { kind = "via", sourceId, via = null, 
   if (list.length === 0 || !sourceId) return null;
   const idx = tightestWindowIndex(list);
   const tightest = idx >= 0 ? list[idx] : list[0];
-  const pct = Math.max(0, Math.min(100, Math.round(Number(tightest && tightest.used_percent) || 0)));
-  const tone = pct >= 90 ? "negative" : pct >= 70 ? "warning" : "positive";
+  const { percent: pct, tone } = quotaUse(tightest);
   const reset = quotaResetInfo(tightest);
   const prefix = kind === "same" ? t`Same quota as ${sourceId}` : t`Quota via ${sourceId}`;
   const resetPart = reset.text ? t` · resets ${reset.text}` : "";

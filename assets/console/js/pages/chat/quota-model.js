@@ -1,6 +1,6 @@
 // How much of the subscription is used on the connection that will run the next message (pure).
 import { effectiveConnection } from "./selection/selection-model.js";
-import { quotaConnections, quotaDisplayLabel, quotaResetInfo, quotaSources } from "../../components/provider-quota.js";
+import { quotaConnections, quotaDisplayLabel, quotaResetInfo, quotaSources, quotaUse } from "../../components/provider-quota.js";
 import { tightestWindowIndex } from "../../core/format.js";
 import { t } from "../../core/i18n.js";
 
@@ -56,15 +56,14 @@ export function quotaMeterModel(quota, model) {
     .filter((win) => Number.isFinite(Number(win?.used_percent ?? NaN)) && windowApplies(win.label || win.window, model));
   const win = windows[tightestWindowIndex(windows)];
   if (!win) return null;
-  const percent = Math.max(0, Math.min(100, Math.round(Number(win.used_percent))));
+  const { percent, tone } = quotaUse(win);
   const raw = String(win.label || win.window || "").trim();
   const label = quotaDisplayLabel(raw);
   const reset = quotaResetInfo(win).text;
   const resets = reset ? t` · resets ${reset}` : "";
   return {
     percent, short: shortLabel(raw, label),
-    // The same steps as the bars of the Dashboard (provider-quota.js).
-    tone: percent >= 90 ? "is-critical" : percent >= 70 ? "is-warning" : "",
+    tone: { negative: "is-critical", warning: "is-warning" }[tone] ?? "",
     label: t`Quota: ${label} ${percent}% used${resets}`,
   };
 }

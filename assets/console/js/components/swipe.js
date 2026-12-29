@@ -10,7 +10,7 @@ export const SWIPE = Object.freeze({
 
 // Where a sideways stroke means something else: text fields and controls that are dragged.
 const OWN_GESTURE = "input, textarea, select, [contenteditable]:not([contenteditable=\"false\"]), [role=\"slider\"], [role=\"separator\"]";
-const OVERLAYS = "dialog[open], [role=\"dialog\"], [role=\"alertdialog\"], [role=\"menu\"], .search-menu, details.chat-project-menu[open]";
+const OVERLAYS = "dialog[open], [role=\"dialog\"], [role=\"alertdialog\"], [role=\"menu\"], .search-menu, details[data-popup][open]";
 
 /** Whether a stroke may start here. `x` is where the finger went down, `width` the window's. */
 export function swipeStartAllowed({ x, width, ownGesture = false, selecting = false, overlay = false, zoomed = false }) {
@@ -67,9 +67,9 @@ export function scrollTaken(boxes) {
 }
 
 /** What a stroke does: it closes the drawer in front, or with none open brings in the one on the other side. */
-export function swipeAction(direction, { listOpen, paneOpen }) {
-  if (direction === "left") return listOpen ? "close-list" : paneOpen ? null : "open-pane";
-  if (direction === "right") return paneOpen ? "close-pane" : listOpen ? null : "open-list";
+export function swipeAction(direction, { leftOpen, rightOpen }) {
+  if (direction === "left") return leftOpen ? "close-left" : rightOpen ? null : "open-right";
+  if (direction === "right") return rightOpen ? "close-right" : leftOpen ? null : "open-left";
   return null;
 }
 
@@ -83,16 +83,16 @@ function sidewaysScrollers(target) {
   return boxes;
 }
 
-/** A dialog or menu on screen. The side pane is a dialog itself while it is a drawer, and is not counted. */
+/** A dialog or menu on screen. An open drawer may be a dialog itself, and is not counted. */
 function overlayOpen() {
   return Array.from(document.querySelectorAll(OVERLAYS))
-    .some((node) => !node.classList.contains("chat-side-pane") && node.getClientRects().length > 0);
+    .some((node) => !node.hasAttribute("data-drawer-open") && node.getClientRects().length > 0);
 }
 
 const selecting = () => Boolean(globalThis.getSelection?.()?.toString());
 
 /**
- * Listens on `root`. `enabled()` says whether this screen swipes now, `state()` returns `{ listOpen, paneOpen }`,
+ * Listens on `root`. `enabled()` says whether this screen swipes now, `state()` returns `{ leftOpen, rightOpen }`,
  * `actions` has a function for each of `swipeAction`'s answers that has a drawer here, and `drag(action)` gives the drawer that action moves
  * to the finger (null: nothing follows it). Returns the function that stops listening on the window.
  */
