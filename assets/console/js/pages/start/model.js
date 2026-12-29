@@ -26,7 +26,7 @@ export const guideHash = (config, storage = globalThis.localStorage) => {
 };
 
 /** The guide was opened on a new Host and neither finished nor skipped, in this browser. */
-export function guideGoing(storage = globalThis.localStorage) {
+function guideGoing(storage = globalThis.localStorage) {
   try { return storage?.getItem(GOING_KEY) === "1"; } catch { return false; }
 }
 

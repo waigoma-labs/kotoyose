@@ -116,7 +116,7 @@ export function renderQuotaRows(quota, { via = null } = {}) {
     }));
 }
 
-export function quotaSignature(quota) {
+function quotaSignature(quota) {
   const list = Array.isArray(quota) ? quota : [];
   if (list.length === 0) return "";
   return JSON.stringify(list.map((win) => ({

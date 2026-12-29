@@ -41,7 +41,7 @@ export function setFocusMode(on, { root = defaultRoot(), storage = defaultStorag
 }
 
 /** Leave the page without forgetting the choice. */
-export function clearFocusAttribute(root = defaultRoot()) {
+function clearFocusAttribute(root = defaultRoot()) {
   root?.removeAttribute(ATTRIBUTE);
 }
 

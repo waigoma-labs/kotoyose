@@ -9,6 +9,7 @@ use std::{
 };
 
 use anyhow::{Context, Result, ensure};
+use kotoyose_tray::windows::{UNINSTALL, read_text, wide};
 use windows_sys::Win32::{
     Foundation::{ERROR_FILE_NOT_FOUND, ERROR_SUCCESS, WIN32_ERROR},
     System::{
@@ -27,8 +28,6 @@ const VALUE: &str = "KotoyoseChild";
 const LEGACY: &str = r"\KotoyoseChild";
 
 pub const BACKGROUND: &str = "kotoyose-child-background.exe";
-
-pub use kotoyose_tray::windows::wide;
 
 fn check(code: WIN32_ERROR) -> io::Result<()> {
     if code == ERROR_SUCCESS {
@@ -105,26 +104,7 @@ pub fn enabled() -> Result<bool> {
 }
 
 pub fn installed_bin() -> Option<PathBuf> {
-    const ARP: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\KotoyoseChild";
-    let field = |name: &str| {
-        let mut value = [0u16; 1024];
-        let mut size = std::mem::size_of_val(&value) as u32;
-        let status = unsafe {
-            RegGetValueW(
-                HKEY_CURRENT_USER,
-                wide(ARP).as_ptr(),
-                wide(name).as_ptr(),
-                RRF_RT_REG_SZ,
-                null_mut(),
-                value.as_mut_ptr().cast(),
-                &mut size,
-            )
-        };
-        if status != ERROR_SUCCESS || size <= 2 {
-            return None;
-        }
-        Some(OsString::from_wide(&value[..size as usize / 2 - 1]))
-    };
+    let field = |name| read_text(UNINSTALL, name);
     let root = PathBuf::from(field("InstallRoot")?);
     let folder = field("InstalledBuildDirectory").or_else(|| field("DisplayVersion"))?;
     let folder = Path::new(&folder);

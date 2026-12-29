@@ -33,7 +33,8 @@ fn encoded(script: &str) -> String {
 
 /// コマンドラインに収まる長さか。
 pub fn fits(script: &str) -> bool {
-    encoded(script).len() <= MAX_ENCODED
+    let bytes = wrapped(script).encode_utf16().count() * 2;
+    bytes.div_ceil(3) * 4 <= MAX_ENCODED
 }
 
 /// Windows の PowerShell に渡す引数。
@@ -87,6 +88,8 @@ mod tests {
         while fits(&format!("{longest}x")) {
             longest.push('x');
         }
+        assert!(encoded(&longest).len() <= MAX_ENCODED);
+        assert!(encoded(&format!("{longest}x")).len() > MAX_ENCODED);
         let line = format!("powershell.exe {}", arguments(&longest).join(" "));
         assert!(line.len() < 32_767, "{}", line.len());
         assert!(!fits(&format!("{longest}x")));

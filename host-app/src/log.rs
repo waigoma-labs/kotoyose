@@ -2,7 +2,7 @@
 use std::{
     fs::{self, File, OpenOptions},
     io::{self, Write},
-    path::{Path, PathBuf},
+    path::PathBuf,
     sync::Mutex,
 };
 
@@ -27,10 +27,6 @@ impl Log {
             limit,
             file: Mutex::new(None),
         }
-    }
-
-    pub fn folder(&self) -> &Path {
-        &self.folder
     }
 
     /// 見張り役の 1 行。

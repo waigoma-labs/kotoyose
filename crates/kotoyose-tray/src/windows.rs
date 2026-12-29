@@ -1,9 +1,9 @@
 //! Windows の、アイコン・ダイアログ・メッセージの受け取り。
 use std::{
-    ffi::OsStr,
+    ffi::{OsStr, OsString},
     io,
     os::windows::{
-        ffi::OsStrExt,
+        ffi::{OsStrExt, OsStringExt},
         io::{AsRawHandle, FromRawHandle, OwnedHandle},
     },
     ptr::{null, null_mut},
@@ -15,7 +15,7 @@ use windows_sys::Win32::{
     Foundation::{ERROR_SUCCESS, WAIT_FAILED, WAIT_OBJECT_0},
     System::{
         Com::{COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx, CoUninitialize},
-        Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW},
+        Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RRF_RT_REG_SZ, RegGetValueW},
         Threading::{CreateEventW, SetEvent},
     },
     UI::{
@@ -33,6 +33,29 @@ use crate::mark;
 /// Win32 に渡す、NUL で終わる UTF-16。
 pub fn wide(value: impl AsRef<OsStr>) -> Vec<u16> {
     value.as_ref().encode_wide().chain([0]).collect()
+}
+
+/// インストーラーの記録がある `HKCU` のキー。Host と Child で同じ (`setup.nsi` の `ARP`)。
+pub const UNINSTALL: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\KotoyoseChild";
+
+/// `HKCU` の文字列の値。無いとき、空のとき、長すぎるときは `None`。
+pub fn read_text(key: &str, name: &str) -> Option<OsString> {
+    let mut value = [0u16; 1024];
+    let mut size = size_of_val(&value) as u32;
+    // SAFETY: 文字列は NUL で終わり、`value` は `size` バイトの書き込み先。
+    let status = unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            wide(key).as_ptr(),
+            wide(name).as_ptr(),
+            RRF_RT_REG_SZ,
+            null_mut(),
+            value.as_mut_ptr().cast(),
+            &mut size,
+        )
+    };
+    (status == ERROR_SUCCESS && size > 2)
+        .then(|| OsString::from_wide(&value[..size as usize / 2 - 1]))
 }
 
 /// ほかのスレッドから、メッセージを処理しているスレッドへの受け渡し。
