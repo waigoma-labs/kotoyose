@@ -40,6 +40,20 @@ export function entityHash(route, name) {
   return `#/${route}/${encodeSegment(name)}`;
 }
 
+/** The menu item that opens the new-entry form filled from the saved entry `name`. */
+export const duplicateItem = (route, name) => ({
+  label: t("Duplicate"),
+  onSelect: () => { location.hash = `${entityHash(route, NEW)}?from=${encodeURIComponent(name)}`; },
+});
+
+/** A free name for a copy of `name`: "dev-copy", then "dev-copy-2". */
+export function copyName(name, items) {
+  const base = `${name}-copy`;
+  let free = base;
+  for (let count = 2; Object.hasOwn(items, free); count += 1) free = `${base}-${count}`;
+  return free;
+}
+
 /**
  * Render a collection page and, for `#/<route>/<name>` or `#/<route>/new`, its editor.
  * @param {HTMLElement} main
@@ -235,6 +249,7 @@ export async function entityPage(main, context, options) {
  * navigates or a delete releases it first, so leaving does not ask to discard.
  * @param {object} options
  * @param {string|null} options.name the saved name; null for a new entry
+ * @param {string} [options.initialName] the name a new entry starts with
  * @param {string} [options.title] display title for a saved entry with a separate identifier
  * @param {string} [options.nameLabel] label for the entity identifier
  * @param {typeof validateName} [options.validate] validator for the entity identifier
@@ -261,12 +276,12 @@ export async function entityPage(main, context, options) {
  *   status: HTMLElement, nameInput: HTMLInputElement, sync: () => void }}
  */
 export function entityForm({
-  name, title, nameLabel = t("Name"), validate = validateName, renamable = false, namePlaceholder = nameLabel, sections, lead = [], notice: flash = null,
+  name, initialName = "", title, nameLabel = t("Name"), validate = validateName, renamable = false, namePlaceholder = nameLabel, sections, lead = [], notice: flash = null,
   isChanged = null, save, remove = null, removeLabel = t("Delete"), back, refresh = async () => {}, className = "",
   header = null, menuItems = [],
 }) {
   const isNew = name === null;
-  const nameInput = textInput(isNew ? "" : name, {
+  const nameInput = textInput(isNew ? initialName : name, {
     required: true, disabled: !isNew && !renamable, "aria-label": nameLabel, placeholder: namePlaceholder,
   });
   const nameChanged = () => !isNew && nameInput.value.trim() !== name;

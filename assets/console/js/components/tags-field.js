@@ -140,7 +140,8 @@ export function tagChips(kind, name, tags = [], { error = null, suggestions = []
     commitDraft,
     async save(target = name) {
       commitDraft();
-      if (!isChanged()) return;
+      // A new entry can start with the tags of the one it was copied from: none of them is stored for it yet.
+      if (!isChanged() && (name !== null || !read().length)) return;
       const sent = read();
       saved = await saveTags(kind, target, sent);
       if (!editing && JSON.stringify(values) === JSON.stringify(sent)) {

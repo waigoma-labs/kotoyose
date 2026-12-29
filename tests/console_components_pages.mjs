@@ -461,6 +461,31 @@ test("toolset_form_saves_its_fields", async () => {
   }]]);
 });
 
+test("a toolset is duplicated with its settings and tags under a free name", async () => {
+  const puts = [];
+  const tagged = [];
+  api.putToolset = async (...args) => puts.push(args);
+  api.tags = async () => ({ tags: { toolset: { dev: ["work"] } } });
+  api.putTags = async (...args) => { tagged.push(args); return { tags: args[2] }; };
+  const dev = { description: "Dev tools", prompts: ["house"], mcps: [], skills: [], skills_mode: "inline", delegates: [], approval: "ask-all" };
+  const config = { prompts: { house: {} }, mcps: {}, skills: {}, aliases: {}, toolsets: { dev, "dev-copy": {} } };
+  await mount(renderToolsets, config, ["dev"]);
+  await button("More actions").fire("click");
+  await button("Duplicate", document.body).fire("click");
+  assert.equal(location.hash, "#/toolsets/new?from=dev");
+
+  await mount(renderToolsets, config, ["new"], { query: new URLSearchParams("from=dev") });
+  assert.equal(control("Name").value, "dev-copy-2");
+  assert.match(panel().textContent, /Copied from dev/);
+  await submit();
+  assert.deepEqual(puts, [["dev-copy-2", dev]]);
+  assert.deepEqual(tagged, [["toolset", "dev-copy-2", ["work"]]]);
+
+  // A link to one that is gone is an ordinary new form.
+  await mount(renderToolsets, config, ["new"], { query: new URLSearchParams("from=gone") });
+  assert.equal(control("Name").value, "");
+});
+
 test("place editor lays out Folders and Default folder with their hints", async () => {
   await mount(renderPlaces, { places: { demo: { on: "host", cwd: "/work" } } }, ["demo"], { children: [{ name: "win" }] });
   assert.ok(withClass(panel(), "prop-rows").length);

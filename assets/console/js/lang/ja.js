@@ -66,6 +66,7 @@ globalThis.kotoyoseText = {
   "Unsaved": "未保存",
   "Saving…": "保存中…",
   "Rename": "名前を変更",
+  "Duplicate": "複製",
 
   // components/folder-browser.js
   "Choose this folder": "このフォルダを選ぶ",
@@ -2789,6 +2790,7 @@ globalThis.kotoyoseText = {
   "min": "分",
   "Used by ": "使用先: ",
   "New toolset": "新しい toolset",
+  "Copied from {0}": "{0} の複製",
   "No toolsets yet.": "toolset はまだありません。",
   "When it hands work off": "作業を任せるとき",
 

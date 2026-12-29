@@ -5,7 +5,7 @@ import { api } from "../../core/api.js";
 import { counted, t } from "../../core/i18n.js";
 import { SKILLS_MODES, SKILLS_MODE_SHORT_LABELS } from "../../core/skills-modes.js";
 import { el } from "../../core/dom.js";
-import { entityForm, entityHash, entityPage, SAVED } from "../../components/entity-page.js";
+import { copyName, duplicateItem, entityForm, entityHash, entityPage, SAVED } from "../../components/entity-page.js";
 import { segmentedControl, textInput } from "../../components/form.js";
 import { descriptionField, itemList, propertyRows } from "../../components/settings-parts.js";
 import { loadTags, tagChips } from "../../components/tags-field.js";
@@ -145,7 +145,11 @@ export async function renderToolsets(main, context) {
         aside: el("span", { title: t`Used by ${usage}` }, usage),
       };
     },
-    editor: ({ name, isNew, value }) => {
+    editor: ({ name, isNew, value: saved }) => {
+      const toolsets = config.toolsets || {};
+      const asked = isNew ? context.query?.get("from") : null;
+      const from = asked && Object.hasOwn(toolsets, asked) ? asked : null;
+      const value = from ? toolsets[from] : saved;
       const description = descriptionField(value.description);
       const references = REFERENCES.map(({ key, kind, ...list }) => {
         const entries = key === "delegates" ? { ...config.pools, ...config.aliases } : config[key];
@@ -158,12 +162,14 @@ export async function renderToolsets(main, context) {
       const team = teamEditor(value.team, catalog, tags, approvals);
       const background = backgroundEditor(value.background, autoWakeDefault(config));
       const skillsMode = segmentedField(SKILLS_LABEL, SKILLS_CHOICES, value.skills_mode ?? "index");
-      const tagList = tagChips("toolset", isNew ? null : name, isNew ? [] : (toolsetTags?.[name] ?? []), {
+      const tagList = tagChips("toolset", isNew ? null : name, toolsetTags?.[isNew ? from : name] ?? [], {
         error: tagsError, suggestions: Object.values(toolsetTags || {}).flat(),
       });
       const { form, isDirty } = entityForm({
         name: isNew ? null : name,
-        header: { description, tags: tagList, status: isNew ? null : usedBy(composeUsers(catalog, "toolset", name)) },
+        initialName: from ? copyName(from, toolsets) : "",
+        header: { description, tags: tagList, status: isNew ? from && el("p", { class: "small muted" }, t`Copied from ${from}`) : usedBy(composeUsers(catalog, "toolset", name)) },
+        menuItems: isNew ? [] : [duplicateItem("toolsets", name)],
         sections: [
           propertyRows([{ label: t("Default approval"), control: approval.node }]),
           references.map(({ node }) => node),
