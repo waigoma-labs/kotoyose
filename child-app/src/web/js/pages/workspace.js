@@ -9,6 +9,7 @@ import { folderDialogButton } from '../console/components/folder-dialog.js';
 import { kvEditor } from '../console/components/kv-editor.js';
 import { listEditor } from '../console/components/list-editor.js';
 import { emptyState } from '../console/components/states.js';
+import { segmentedControl } from '../console/components/form.js';
 import { propertyRows } from '../console/components/settings-parts.js';
 
 let onPolicyChange;
@@ -259,21 +260,71 @@ function addMcp(name = '', entry = { args: [] }) {
       removeLabel: text.remove, duplicateError: text.duplicateMcpVariable,
     },
   });
+  const url = field(text.url, entry.url ?? '', { required: true, mono: true });
+  url.input.setAttribute('aria-label', text.url);
+  url.input.placeholder = 'http://localhost:8000/mcp';
+  url.input.pattern = 'https?://.+';
+  url.input.title = text.mcpUrlHint;
+  const headers = kvEditor({
+    value: entry.headers, keyLabel: text.headerName, addLabel: text.addHeader,
+    raw: {
+      valueLabel: text.value, showLabel: text.show, hideLabel: text.hide,
+      removeLabel: text.remove, duplicateError: text.duplicateMcpHeader,
+    },
+  });
+  // A URL typed as a command can never start, so the way out is offered right under it.
+  const useHttp = el('p', { class: 'hint' }, text.mcpUrlAsCommand, ' ', button(text.mcpUseHttp, () => {
+    url.input.value = command.input.value.trim();
+    command.input.value = '';
+    transport.setValue('http');
+    show('http');
+  }));
+  const checkCommand = () => { useHttp.hidden = !/^\s*https?:\/\//i.test(command.input.value); };
+  command.input.addEventListener('input', checkCommand);
+  checkCommand();
+  const groups = {
+    stdio: propertyRows([
+      { label: text.command, control: [command.input, useHttp] },
+      { label: text.arguments, control: args.node },
+      { label: text.environment, control: env.node },
+    ]),
+    http: propertyRows([
+      { label: text.url, control: url.input },
+      { label: text.headers, control: headers.node },
+    ]),
+  };
+  // Only the chosen group is in the form, so a required field of the other one cannot block Save.
+  const slot = el('div', {});
+  let kind = ['http', 'sse'].includes(entry.type) ? 'http' : 'stdio';
+  const show = (next) => {
+    kind = next;
+    slot.replaceChildren(groups[kind]);
+    policyEdits.markDirty();
+  };
+  const transport = segmentedControl({
+    label: text.mcpTransport, value: kind, size: 'sm', onChange: show,
+    options: [{ value: 'stdio', label: text.command }, { value: 'http', label: 'HTTP' }],
+  });
+  slot.append(groups[kind]);
   editor.append(heading, propertyRows([
     { label: text.name, control: nameField.input },
     { label: text.description, control: description.input },
-    { label: text.command, control: command.input },
-    { label: text.arguments, control: args.node },
-    { label: text.environment, control: env.node },
-  ]), el('div', { class: 'form-actions' }, button(text.remove, () => removeMcp(editor))));
+    { label: text.mcpTransport, control: transport },
+  ]), slot, el('div', { class: 'form-actions' }, button(text.remove, () => removeMcp(editor))));
   editor.nameInput = nameField.input;
-  editor.readEntry = () => [nameField.input.value, {
-    ...entry,
-    command: command.input.value,
-    description: description.input.value || null,
-    args: args.read(),
-    env: env.read(),
-  }];
+  editor.readEntry = () => {
+    const note = description.input.value || null;
+    if (kind === 'http') {
+      return [nameField.input.value, {
+        type: entry.type === 'sse' ? 'sse' : 'http', url: url.input.value.trim(), description: note, headers: headers.read(),
+      }];
+    }
+    const kept = ['http', 'sse'].includes(entry.type) ? {} : entry;
+    return [nameField.input.value, {
+      ...kept,
+      command: command.input.value, description: note, args: args.read(), env: env.read(),
+    }];
+  };
   byId('mcp').append(editor);
   mcpEditors.push(editor);
   return editor;

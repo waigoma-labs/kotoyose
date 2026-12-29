@@ -7,6 +7,7 @@ import { SKILLS_MODES, SKILLS_MODE_SHORT_LABELS } from "../../core/skills-modes.
 import { el } from "../../core/dom.js";
 import { copyName, duplicateItem, entityForm, entityHash, entityPage, SAVED } from "../../components/entity-page.js";
 import { segmentedControl, textInput } from "../../components/form.js";
+import { childMcpNote, mcpOptions } from "../../components/child-mcps.js";
 import { descriptionField, itemList, propertyRows } from "../../components/settings-parts.js";
 import { loadTags, tagChips } from "../../components/tags-field.js";
 import { APPROVAL_NAMES, APPROVAL_TITLES } from "../chat/selection/selection-model.js";
@@ -121,7 +122,8 @@ function usedBy(aliases) {
 /** Render the toolset list and selected editor. */
 export async function renderToolsets(main, context) {
   const { config, refresh } = context;
-  const [{ catalog, error }, { tags, error: tagsError }] = await Promise.all([loadCatalog(), loadTags()]);
+  const [{ catalog, error }, { tags, error: tagsError }, children] = await Promise.all([loadCatalog(), loadTags(),
+    api.children().then((result) => result.children ?? []).catch(() => null)]);
   if (!main.isConnected) return;
   const toolsetTags = tags?.toolset;
   const [defaultApproval, ...presets] = presetChoices(catalog);
@@ -158,7 +160,9 @@ export async function renderToolsets(main, context) {
         const options = Object.entries(entries || {}).map(([value, entry]) => ({
           value, label: value, description: entry?.description, tag: tags?.[kind]?.[value]?.[0],
         }));
-        return { key, ...itemList({ ...list, options, items: [...new Set(value[key] || [])] }) };
+        const extra = key === "mcps"
+          ? { options: mcpOptions(options, children), describe: (reference) => childMcpNote(reference, children) } : { options };
+        return { key, ...itemList({ ...list, ...extra, items: [...new Set(value[key] || [])] }) };
       });
       const approval = approvalField(t("Default approval"), approvals, value.approval ?? "");
       const team = teamEditor(value.team, catalog, tags, approvals);

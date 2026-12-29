@@ -798,7 +798,7 @@ test('MCP servers list local entries and host offers beside one editor', async (
   assert.deepEqual(mcpNames(ui), ['alpha', 'beta', 'search']);
   assert.equal(mcpEntries(ui)[0].getAttribute('aria-current'), 'true');
   assert.deepEqual(mcpEditor(ui).all('div').filter((node) => node.className === 'prop-label').map(({ textContent }) => textContent),
-    ['Name', 'Description', 'Command', 'Arguments', 'Environment']);
+    ['Name', 'Description', 'Connect by', 'Command', 'Arguments', 'Environment']);
   assert.equal(ui.visible('host-mcp-offers'), false);
   await mcpEntries(ui)[1].fire('click');
   assert.equal(mcpEditor(ui).all('input')[0].value, 'beta');
@@ -853,6 +853,42 @@ test('New MCP server adds an entry and selects it under the name typed', async (
   assert.equal(mcpEntries(ui)[0].getAttribute('aria-current'), 'true');
   command.value = 'npx';
   assert.equal(ui.elements.get('policy-unsaved').hidden, false);
+});
+
+test('an HTTP MCP is saved with its URL and headers, and a command keeps the stored shape', async () => {
+  const policy = { ...emptyPolicy, workspace_roots: ['/work'], mcp: { local: { command: 'node', args: ['a'], env: {} } } };
+  const ui = await mcpFixture({ policy });
+  ui.elements.get('add-mcp').onclick();
+  const press = (label) => mcpEditor(ui).all('button').find((node) => node.textContent === label).fire('click');
+  const labels = () => mcpEditor(ui).all('div').filter((node) => node.className === 'prop-label').map(({ textContent }) => textContent);
+  await press('HTTP');
+  assert.deepEqual(labels(), ['Name', 'Description', 'Connect by', 'URL', 'Headers']);
+  await press('Add header');
+  const inputs = mcpEditor(ui).all('input');
+  ['ue', '', ' http://localhost:8000/mcp ', 'Authorization', 'Bearer x'].forEach((value, index) => { inputs[index].value = value; });
+  assert.equal(inputs[4].getAttribute('type'), 'password');
+  await ui.elements.get('policy-form').onsubmit({ preventDefault() {} });
+  await flush();
+  assert.deepEqual(JSON.parse(ui.policyBodies[0]).policy.mcp, {
+    local: { command: 'node', args: ['a'], env: {}, description: null },
+    ue: { type: 'http', url: 'http://localhost:8000/mcp', description: null, headers: { Authorization: 'Bearer x' } },
+  });
+});
+
+test('a URL typed as a command offers Use HTTP, which moves it to the URL', async () => {
+  const policy = { ...emptyPolicy, workspace_roots: ['/work'], mcp: {
+    ue: { command: 'http://localhost:8000/mcp', args: [], env: {}, description: null },
+    saved: { type: 'http', url: 'http://localhost:9000/mcp', headers: {}, description: null, command: 'http://localhost:9000/mcp', args: [] },
+  } };
+  const ui = await mcpFixture({ policy });
+  assert.match(mcpEditor(ui).textContent, /This is a URL, not a command\./);
+  await mcpEditor(ui).all('button').find((node) => node.textContent === 'Use HTTP').fire('click');
+  assert.equal(ui.elements.get('policy-unsaved').hidden, false);
+  await ui.elements.get('policy-form').onsubmit({ preventDefault() {} });
+  await flush();
+  const { mcp } = JSON.parse(ui.policyBodies[0]).policy;
+  assert.deepEqual(mcp.ue, { type: 'http', url: 'http://localhost:8000/mcp', description: null, headers: {} });
+  assert.deepEqual(mcp.saved, { type: 'http', url: 'http://localhost:9000/mcp', description: null, headers: {} });
 });
 
 test('Remove one of three, edit another, add one, and Save keeps every remaining entry', async () => {

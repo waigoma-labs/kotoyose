@@ -70,6 +70,7 @@ fieldset:disabled > .card, fieldset:disabled > .form-actions { opacity: 0.6; }
 .input-row { align-items: end; }
 .input-row .field { flex: 1; }
 .mcp-entry { display: grid; gap: 12px; min-width: 0; margin: 0; padding: 0; border: 0; }
+.mcp-entry .input + .hint { margin-top: 6px; }
 .mcp-item { display: grid; gap: 8px; justify-items: start; }
 .mcp-layout {
   display: grid;
@@ -307,7 +308,7 @@ summary.card-head:focus-visible { outline-offset: -3px; }
 .child .settings-head:has(#policy-actions:not([hidden])) {
   position: sticky;
   top: 0;
-  z-index: 2;
+  z-index: 1;
   background: var(--page);
   margin-top: -12px;
   padding-block: 12px;

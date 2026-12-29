@@ -4,6 +4,7 @@ import { el } from "../../core/dom.js";
 import { t } from "../../core/i18n.js";
 import { entityHash } from "../../components/entity-page.js";
 import { dot } from "../../components/badge.js";
+import { childMcpNote } from "../../components/child-mcps.js";
 import { mcpState, toolCount } from "../mcps/status.js";
 import { autoWakeDefault } from "../settings/auto-wake-model.js";
 import { turnLimitMinutes } from "../settings/turn-limit-model.js";
@@ -43,7 +44,7 @@ function mcpPreview(entry) {
 }
 
 /** Render the resources and background limits inherited from the selected toolset. */
-export function aliasUses({ toolset, config, mcpStatus }) {
+export function aliasUses({ toolset, config, mcpStatus, children = null }) {
   return el("section", { class: "sub-section" },
     el("h3", { class: "sub-title" }, t("What it can use")),
     toolset ? [
@@ -51,11 +52,15 @@ export function aliasUses({ toolset, config, mcpStatus }) {
         const entries = referenceEntries(config, key);
         return el("section", { class: "sub-section" },
           el("h4", { class: "sub-title" }, title),
-          el("div", { class: "item-list" }, (toolset[key] ?? []).map((name) =>
-            el("div", { class: "settings-item-row" },
+          el("div", { class: "item-list" }, (toolset[key] ?? []).map((name) => {
+            // The Host checks only its own servers, so a Child's shows where it runs instead of a state.
+            const onChild = key === "mcps" ? childMcpNote(name, children) : null;
+            const description = onChild ?? entries[name]?.description;
+            return el("div", { class: "settings-item-row" },
               el("div", {}, el("span", { class: "mono" }, name),
-                entries[name]?.description ? el("div", { class: "settings-item-description" }, entries[name].description) : null),
-              key === "mcps" && mcpStatus ? mcpPreview(mcpStatus.items?.[name]) : null))));
+                description ? el("div", { class: "settings-item-description" }, description) : null),
+              key === "mcps" && mcpStatus && !onChild ? mcpPreview(mcpStatus.items?.[name]) : null);
+          })));
       }),
       el("section", { class: "sub-section" }, el("h4", { class: "sub-title" }, t("Background")),
         el("div", { class: "item-list" },

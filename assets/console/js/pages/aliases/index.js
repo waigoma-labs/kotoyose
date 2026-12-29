@@ -18,7 +18,7 @@ const DEFAULTS = { place: "local", surface: "read", approval: "auto", skills_mod
 export async function renderAliases(main, context) {
   const { config, refresh } = context;
   const loadChildren = async () => {
-    try { return (await api.children()).children || []; } catch { return []; /* Local aliases remain editable. */ }
+    try { return (await api.children()).children || []; } catch { return null; /* Local aliases remain editable. */ }
   };
   const [children, { catalog, error }, { tags, error: tagsError }, mcpStatus] = await Promise.all([loadChildren(), loadCatalog(), loadTags(),
     Promise.resolve().then(() => api.mcpStatus()).catch(() => null)]);

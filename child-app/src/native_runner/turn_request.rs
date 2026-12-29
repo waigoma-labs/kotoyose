@@ -2,7 +2,10 @@
 #[cfg(windows)]
 use super::windows;
 use super::{allowed, declaration, instructions, official, state, string};
-use crate::state::{Policy, Settings};
+use crate::{
+    mcp_entry,
+    state::{Policy, Settings},
+};
 use anyhow::{Context, Result, bail, ensure};
 use kotoyose_domain::{
     ApprovalMode, AuthConfig, Surface,
@@ -268,11 +271,12 @@ pub(super) fn resolve_turn_with(
             {
                 continue;
             }
-            let spec = policy
-                .mcp
-                .get(key)
-                .context("MCP is not allowed by child policy")?;
-            mcps.insert(key.to_owned(), serde_json::from_value(spec.clone())?);
+            let spec = policy.mcp.get(key).with_context(|| {
+                format!(
+                    "This Child has no MCP named '{key}'. Add it under MCP servers in the Child app."
+                )
+            })?;
+            mcps.insert(key.to_owned(), mcp_entry::server(key, spec)?);
         }
     }
     // 中継する Host MCP は、ループバックの口のトークンを登録してから足す (呼び出し側)。

@@ -1221,6 +1221,39 @@ fn quota_requires_pinned_command_and_allowed_adapter() {
 #[path = "installer_tests.rs"]
 mod installer_tests;
 
+/// 設定画面が保存する形 (`type` が無いもの、`description` が `null` のもの) のまま、turn に渡る。
+#[test]
+fn mcps_saved_by_the_settings_page_reach_the_turn() {
+    use kotoyose_domain::McpServer;
+    let home = setup();
+    let body = json!({
+        "old": {"command":"node","description":null,"args":["tool.js"],"env":{}},
+        "new": {"type":"stdio","command":"node","description":"Tool","args":[],"env":{}},
+        "ue": {"type":"http","url":"http://localhost:8000/mcp","headers":{},"description":null},
+    });
+    let mut saving = policy(home.path()).unwrap();
+    saving.mcp = serde_json::from_value(body).unwrap();
+    let (raw, _) = crate::policy::validate(home.path(), saving, vec!["fake-cli".into()]).unwrap();
+    std::fs::write(home.path().join("policy.json"), raw).unwrap();
+
+    let policy = policy(home.path()).unwrap();
+    let mut payload = turn(home.path());
+    payload["preset"]["mcp_refs"] = json!(["child:old", "new", "child:ue"]);
+    let (_, request) = resolve_turn(home.path(), "host", &policy, &payload).unwrap();
+    assert!(matches!(&request.mcps["old"], McpServer::Stdio { command, .. } if command == "node"));
+    assert!(matches!(request.mcps["new"], McpServer::Stdio { .. }));
+    assert!(
+        matches!(&request.mcps["ue"], McpServer::Http { url, .. } if url == "http://localhost:8000/mcp")
+    );
+
+    payload["preset"]["mcp_refs"] = json!(["child:gone"]);
+    let error = resolve_turn(home.path(), "host", &policy, &payload)
+        .map(|_| ())
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("no MCP named 'gone'"), "{error}");
+}
+
 #[test]
 fn resolve_turn_skips_reserved_policy_mcp_for_delegation() {
     let home = setup();

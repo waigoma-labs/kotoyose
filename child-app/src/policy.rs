@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     link::{address, fingerprint},
+    mcp_entry,
     state::{self, Policy},
 };
 
@@ -126,7 +127,7 @@ pub fn load(home: &Path, available_adapters: Vec<String>) -> Versioned {
         Err(error) => (Policy::default(), Some(error)),
     };
     Versioned {
-        warnings: root_warnings(&policy),
+        warnings: warnings(&policy),
         policy,
         revision,
         available_adapters,
@@ -183,6 +184,17 @@ fn check_root(path: &Path) -> Result<()> {
     Ok(())
 }
 
+fn warnings(policy: &Policy) -> Vec<String> {
+    let mut warnings = root_warnings(policy);
+    warnings.extend(
+        policy
+            .mcp
+            .iter()
+            .filter_map(|(name, spec)| mcp_entry::warning(name, spec)),
+    );
+    warnings
+}
+
 fn root_warnings(policy: &Policy) -> Vec<String> {
     #[cfg(windows)]
     {
@@ -228,23 +240,9 @@ pub fn validate(
         messages::ADAPTER_MISSING
     );
 
-    for spec in policy.mcp.values() {
-        let valid_name = |name: &str| !name.trim().is_empty() && !name.contains('\0');
-        let valid_value = |value: &str| !value.contains('\0');
-        ensure!(
-            spec["command"].as_str().is_some_and(valid_name)
-                && spec["args"]
-                    .as_array()
-                    .is_some_and(|args| args.iter().all(|v| v.as_str().is_some_and(valid_value)))
-                && spec["env"]
-                    .as_object()
-                    .is_none_or(|env| env.iter().all(|(key, value)| {
-                        valid_name(key)
-                            && !key.contains('=')
-                            && value.as_str().is_some_and(valid_value)
-                    })),
-            messages::MCP_INVALID
-        );
+    for (name, spec) in &mut policy.mcp {
+        mcp_entry::check(name, spec)?;
+        mcp_entry::keep_readable_by_old_versions(spec);
     }
     let mut contents = serde_json::to_vec_pretty(&policy)?;
     contents.push(b'\n');
@@ -254,7 +252,7 @@ pub fn validate(
         state::parse_policy_text(text)? == serde_json::to_value(&policy)?,
         messages::POLICY_CONTROL_CHARS
     );
-    Ok((contents, root_warnings(&policy)))
+    Ok((contents, warnings(&policy)))
 }
 
 #[cfg(test)]
@@ -443,6 +441,31 @@ mod tests {
         let mut policy = Policy::parse(std::str::from_utf8(&raw).unwrap()).unwrap();
         policy.mcp.get_mut("files").unwrap()["env"] = serde_json::json!({"A=B": "value"});
         assert!(validate(home.path(), policy, Vec::new()).is_err());
+    }
+
+    #[test]
+    fn a_url_mcp_is_saved_in_a_form_an_older_child_still_loads() {
+        let home = tempfile::tempdir().unwrap();
+        let mut policy = Policy::default();
+        policy.mcp.insert(
+            "ue".into(),
+            serde_json::json!({"type":"http","url":"http://localhost:8000/mcp","headers":{},"description":null}),
+        );
+        policy.mcp.insert(
+            "typed".into(),
+            serde_json::json!({"command":"http://localhost:8000/mcp","args":[],"env":{},"description":null}),
+        );
+        let (raw, warnings) = validate(home.path(), policy, Vec::new()).unwrap();
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
+        assert!(warnings[0].contains("'typed'"));
+        let saved: Value = serde_json::from_slice(&raw).unwrap();
+        for name in ["ue", "typed"] {
+            assert!(!saved["mcp"][name]["command"].as_str().unwrap().is_empty());
+            assert!(saved["mcp"][name]["args"].is_array());
+        }
+        fs::write(home.path().join("policy.json"), raw).unwrap();
+        let loaded = load(home.path(), Vec::new());
+        assert_eq!((loaded.error, loaded.warnings), (None, warnings));
     }
 
     #[test]

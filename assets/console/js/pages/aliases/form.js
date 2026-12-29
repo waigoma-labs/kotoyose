@@ -5,6 +5,7 @@ import { placementChoices } from "../../core/api.js";
 import { t } from "../../core/i18n.js";
 import { effortStepsFor } from "../../core/model-catalog.js";
 import { checkbox, segmentedControl, selectInput, textInput } from "../../components/form.js";
+import { childMcpNote, mcpOptions } from "../../components/child-mcps.js";
 import { descriptionField, itemList, pickerButton, propertyRows } from "../../components/settings-parts.js";
 import { pathPicker } from "../../components/path-picker.js";
 import { childHomeFolderLoader } from "../../components/place-folder-loader.js";
@@ -95,7 +96,7 @@ export function aliasForm(value, { config = {}, children = [], catalog = null, m
     () => { effort.update(effortOptions(composeSteps()), ""); showForm(current); }));
   const flatModel = register(FLAT, "model", flatModelField(value, config, catalog, isNew, updateFlatThinking));
   const namedPlace = picker(COMPOSE, "named_place", t("Named place"), compose.place ?? places[0]?.value ?? "", places);
-  const place = picker(FLAT, "place", t("Place"), value.place || "local", choices([...placementChoices(["local", "isolated"]), ...children.map(({ name }) => `child:${name}`)]),
+  const place = picker(FLAT, "place", t("Place"), value.place || "local", choices([...placementChoices(["local", "isolated"]), ...(children ?? []).map(({ name }) => `child:${name}`)]),
     (next) => {
       const updated = workingDirectoryPicker(cwd.input, next);
       folder.replaceWith(updated);
@@ -132,16 +133,17 @@ export function aliasForm(value, { config = {}, children = [], catalog = null, m
 
   const references = ALIAS_REFERENCES.map(({ key, kind, ...list }) => {
     const entries = referenceEntries(config, key);
-    return register(FLAT, key, itemList({ ...list, items: [...new Set(value[key] ?? [])],
-      options: Object.entries(entries).map(([value, entry]) => ({
-        value, label: value, description: entry?.description, tag: tags?.[kind]?.[value]?.[0],
-      })),
+    const options = Object.entries(entries).map(([value, entry]) => ({
+      value, label: value, description: entry?.description, tag: tags?.[kind]?.[value]?.[0],
     }));
+    const extra = key === "mcps"
+      ? { options: mcpOptions(options, children), describe: (reference) => childMcpNote(reference, children) } : { options };
+    return register(FLAT, key, itemList({ ...list, ...extra, items: [...new Set(value[key] ?? [])] }));
   });
   const skillsMode = register(FLAT, "skills_mode", segments(t("Skills mode"), value.skills_mode || "index",
     SKILLS_MODES.map((value) => ({ value, label: SKILLS_MODE_SHORT_LABELS[value] }))));
   const preview = el("div", {});
-  const updateUses = () => preview.replaceChildren(aliasUses({ toolset: selectedToolset(), config, mcpStatus }));
+  const updateUses = () => preview.replaceChildren(aliasUses({ toolset: selectedToolset(), config, mcpStatus, children }));
   updateUses();
   const ownLists = el("section", { class: "sub-section" }, el("h3", { class: "sub-title" }, t("What it can use")),
     references.map(({ node }) => node));

@@ -1670,7 +1670,7 @@ Host に登録した HTTP MCP は、Child に登録し直さなくても、そ�
 - 自動許可は、オンにしたときの Host にだけ効きます。別の Host に登録し直すと、表示は OFF に戻ります。
 - 承認の取り消しは、次の turn から効きます。
 - MCP の名前、接続先のスキーム・ホスト・ポート、ヘッダーの名前が変わると、承認し直しが要ります。パスやヘッダーの値だけの変更では要りません。
-- Child の機械の中で動く MCP (UE など) は、今までどおり Child に `<名前>` で登録し、Host の toolset や alias では `child:<名前>` (または `<名前>`) で指定します。同じ名前の MCP が Child にもあれば、Child のものを使い、Host のものは使いません。
+- Child の機械の中で動く MCP (UE など) は、Child に登録します。手順は次の「Child の MCP を使う」にあります。同じ名前の MCP が Child にもあれば、Child のものを使い、Host のものは使いません。
 - turn の接続の `data_policy` が `no_training` のときだけ中継します。`training_allowed` と `unknown` の接続では、その MCP は使われません。
 - 読み取り専用の ACP の turn では、Host の MCP を外します (警告が出ます)。
 - 承認していない MCP は、警告を 1 行出して外し、turn は続きます。警告は Console の Chat の `Activity` に出ます。
@@ -1679,6 +1679,25 @@ Host に登録した HTTP MCP は、Child に登録し直さなくても、そ�
 
 - MCP を承認すると、その MCP の全ツールが使えます (`All tools`)。
 - turn の間は、その Child の機械で動くプログラムが Child のループバックの中継の口に届けば、CLI の確認なしで承認した MCP を呼べます (委譲の中継と同じ前提です)。信頼できる機械だけで自動許可を使ってください。
+
+### Child の MCP を使う (v2.8、Child アプリの更新が必要)
+
+Child の機械の中で動く MCP は、画面の操作だけで使えます。例は、Unreal Engine の `http://localhost:8000/mcp` です。
+
+1. Child の `MCP servers` で `New MCP server` を押し、名前を付けます。
+2. `Connect by` を選びます。プログラムを起動する MCP は `Command`、URL で待ち受ける MCP は `HTTP` です。`HTTP` では URL を入れ、認証などが要るときだけヘッダーを足します。
+3. `Save` を押します。動いている作業が終わると、Child がつなぎ直して反映します。
+4. Console の Toolsets、または alias の `Its own list` で MCP を足します。Child の MCP は `child:<名前>` と出て、どの Child にあるかも分かります。
+5. その toolset か alias を、Child の place で使います。
+
+- `child:<名前>` は Child の place だけで使えます。Host の place で使うとエラーになります。
+- その名前の MCP が Child に無いときは、turn が `This Child has no MCP named '<名前>'` で止まります。
+- Child がオフラインでも、選んだ MCP は消えません。
+- `Command` に URL を入れた MCP は動きません。欄の下の `Use HTTP` を押すと、URL を HTTP の欄へ移します。
+- ヘッダーと環境変数の値は、画面では伏せ、Host には送りません。Child の `policy.json` には、そのままの文字で保存します。
+- Claude Code と Codex には HTTP のまま渡します。HTTP に対応しない ACP の agent には、Child アプリが stdio に変換して渡します。
+- 読み取り専用の ACP の turn では使えません。
+- Child アプリを 2.7 以前に戻すと、HTTP で登録した MCP を使う turn は失敗します。ほかの設定はそのまま読めます。
 
 ### Child の更新を配る
 

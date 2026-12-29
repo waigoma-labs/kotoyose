@@ -1533,6 +1533,30 @@ test("toolset_editor_saves_background_settings", async () => {
   assert.equal(Object.hasOwn(puts[1][1], "background"), false);
 });
 
+test("a toolset lists the MCP servers of children, and keeps a reference whose child is away", async () => {
+  const children = [
+    { name: "win", connected: true, mcp: [{ name: "ue", description: "Unreal" }, { name: "docs" }] },
+    { name: "wsl", connected: false, mcp: ["docs"] },
+    { name: "old", revoked: true, mcp: ["gone"] },
+  ];
+  const puts = [];
+  api.putToolset = async (...args) => puts.push(args);
+  const config = { mcps: { docs: { type: "http", url: "https://example.com" } }, toolsets: { dev: { mcps: ["docs", "child:gone"] } } };
+  await mount(renderToolsets, config, ["dev"], { children });
+  assert.match(panel().textContent, /child:goneNot on any child now\. Only for places on a child\./);
+  await button("+ Add MCP server").fire("click");
+  const menu = document.body.all("div").find((node) => node.className?.includes("search-menu--picker"));
+  assert.match(menu.textContent, /On this Host.*docs.*On a child.*child:docsOn win, wsl \(offline\)\. Only for places on a child\..*child:ueUnreal · On win\./);
+  assert.doesNotMatch(menu.textContent, /child:gone/);
+  await menu.all("button").find((node) => node.textContent.startsWith("child:ue")).fire("click");
+  await submit();
+  assert.deepEqual(puts[0][1].mcps, ["docs", "child:gone", "child:ue"]);
+
+  // A flat alias offers the same ones.
+  await mountAlias({ ...config, aliases: { plain: { connection: "claude", model: "m", mcps: ["child:ue"] } } }, ["plain"], { children });
+  assert.match(panel().textContent, /child:ueUnreal · On win\. Only for places on a child\./);
+});
+
 test("a toolset without a child time limit shows and keeps the one in Settings", async () => {
   const puts = [];
   api.putToolset = async (...args) => puts.push(args);

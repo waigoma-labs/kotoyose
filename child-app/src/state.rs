@@ -677,18 +677,7 @@ impl Policy {
                         .all(|byte| byte.is_ascii_alphanumeric() || b"_.-".contains(&byte)),
                 messages::MCP_NAME_INVALID
             );
-            ensure!(
-                spec["command"].as_str().is_some_and(|s| !s.is_empty())
-                    && spec["args"]
-                        .as_array()
-                        .is_some_and(|args| args.iter().all(Value::is_string))
-                    && (spec["description"].is_null() || spec["description"].is_string())
-                    && (spec["env"].is_null()
-                        || spec["env"]
-                            .as_object()
-                            .is_some_and(|env| env.values().all(Value::is_string))),
-                "invalid policy MCP entry"
-            );
+            ensure!(crate::mcp_entry::readable(spec), "invalid policy MCP entry");
         }
         let max_connections = crate::policy::MAX_LOCAL_LLM_CONNECTIONS;
         ensure!(

@@ -2,6 +2,14 @@
 // {0}, {1}… are the values in the English order; one that Japanese does not need (a plural) is left out.
 // Names of features (Providers, Skills, alias, place, toolset, Host, Child) stay in English, as in the guide.
 globalThis.kotoyoseText = {
+  // components/child-mcps.js
+  "{0} (offline)": "{0} (オフライン)",
+  "Not on any child now. Only for places on a child.": "今はどの Child にもありません。Child の place だけで使えます。",
+  "Only for places on a child.": "Child の place だけで使えます。",
+  "On {0}. Only for places on a child.": "{0} にあります。Child の place だけで使えます。",
+  "On a child": "Child",
+  "On this Host": "この Host",
+
   // components/account-menu.js
   "Host menu": "Host のメニュー",
   "Settings": "設定",
