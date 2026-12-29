@@ -61,3 +61,25 @@ test("a failed read leaves the composer without a meter", async (t) => {
   await flush();
   assert.equal(meter.node.hidden, true);
 });
+
+test("without numbers of its own the selection still opens the other subscriptions' usage", async (t) => {
+  const { body } = installFakeDom();
+  t.mock.method(api, "connections", async () => ({ connections: [
+    { ...connection("sol", 40), kind: "subscription" }, { id: "luna", state: {} },
+  ] }));
+  let popup;
+  const chat = { catalog, config: {}, selection: { mode: "compose", model: "codex/luna", place: "host" } };
+  const meter = mountQuotaMeter(chat, { bind(_button, _slot, open) { popup = open; } });
+  body.append(meter.node);
+  meter.sync();
+  await flush();
+  assert.equal(meter.node.hidden, false);
+  assert.equal(meter.node.textContent, "Quota");
+  const titles = () => popup().build().content[0].all("h3").map((node) => node.textContent);
+  assert.deepEqual(titles(), ["sol"]);
+  chat.selection = { ...chat.selection, model: "codex/sol" };
+  meter.sync();
+  assert.equal(meter.node.textContent, "5h 40%");
+  assert.deepEqual(titles(), ["solIn use"]);
+  meter.teardown();
+});

@@ -1,4 +1,4 @@
-// Swiping the Chat screen of a phone opens and closes its two drawers: the chat list (left) and the side pane (right).
+// Swiping a phone's screen opens and closes its drawers: the chat list or the menu (left) and the Chat's side pane (right).
 // The listeners are passive and never stop the browser's own scrolling; only a clearly sideways stroke counts.
 // Where drawers slide (drawer-motion.js) the drawer follows the finger; elsewhere the whole stroke is judged at its end.
 
@@ -93,7 +93,7 @@ const selecting = () => Boolean(globalThis.getSelection?.()?.toString());
 
 /**
  * Listens on `root`. `enabled()` says whether this screen swipes now, `state()` returns `{ listOpen, paneOpen }`,
- * `actions` has a function for each of `swipeAction`'s answers, and `drag(action)` gives the drawer that action moves
+ * `actions` has a function for each of `swipeAction`'s answers that has a drawer here, and `drag(action)` gives the drawer that action moves
  * to the finger (null: nothing follows it). Returns the function that stops listening on the window.
  */
 export function mountSwipe(root, { enabled, state, actions, drag = () => null }) {
@@ -187,7 +187,7 @@ export function mountSwipe(root, { enabled, state, actions, drag = () => null })
     const direction = swipeDirection(moved);
     if (!direction || taken[direction] || selecting() || overlayOpen()) return;
     const action = swipeAction(direction, state());
-    if (action) actions[action]();
+    actions[action]?.();
   }
 
   root.addEventListener("touchstart", start, { passive: true });

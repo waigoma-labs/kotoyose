@@ -10,7 +10,9 @@ import { lastChatHash, rememberChat, startupChatHash } from "./core/last-chat.js
 import { lazyPage, prefetchPages } from "./core/lazy-page.js";
 import { push } from "./core/push.js";
 import { createRouter } from "./core/router.js";
+import { NARROW, matches } from "./core/screen.js";
 import { forgetProgram, listenForNewProgram, listenForNotificationClicks, registerServiceWorker } from "./core/service-worker.js";
+import { isTouchInput } from "./core/touch.js";
 import { hasUnsavedWork, watchEdits } from "./core/unsaved.js";
 import { refreshNavCounts, setNavCount, renderSidebar } from "./components/nav.js";
 import {
@@ -25,6 +27,7 @@ import {
   wasPeekReused,
 } from "./components/peek.js";
 import { startConsoleUpdate } from "./components/console-update.js";
+import { mountSwipe } from "./components/swipe.js";
 import { startDesktopUpdates } from "./components/update-notice.js";
 import { startAttentionFeed } from "./pages/chat/attention-link.js";
 import { renderChat } from "./pages/chat/index.js";
@@ -101,7 +104,7 @@ function frame({ page, rest, data: { config, configError, session } }) {
   const counts = { attention: undefined, running: runningChats };
   if (page !== "settings") consoleHash = location.hash;
   const main = el("main", { class: "main", id: "main" });
-  sidebar?.closeAccountMenu();
+  sidebar?.dispose();
   sidebar = renderSidebar({
     current: page, config, counts, host, session, onSignOut: handleSignOut,
     settingsGroups: SETTINGS_GROUPS, section: settingsSection(rest[0]).key,
@@ -110,6 +113,7 @@ function frame({ page, rest, data: { config, configError, session } }) {
     chatHash: page === "chat" ? undefined : lastChatHash(),
   });
   document.getElementById("app").replaceChildren(sidebar, main);
+  sidebar.menu.resume();
   if (configError) {
     destroyPeek();
     main.append(el("p", { class: "error", role: "alert" },
@@ -180,6 +184,13 @@ document.addEventListener("keydown", (event) => {
 // Before the first page is drawn, so that everything typed from here on is noted.
 watchEdits();
 startDesktopUpdates();
+// The Chat page swipes its own drawers; there this one only closes the menu that its switch brought in.
+mountSwipe(document.getElementById("app"), {
+  enabled: () => isTouchInput() && matches(NARROW) && Boolean(sidebar) && (currentPageKey !== "chat" || sidebar.menu.isOpen()),
+  state: () => ({ listOpen: sidebar.menu.isOpen(), paneOpen: false }),
+  actions: { "open-list": () => sidebar.menu.open(), "close-list": () => sidebar.menu.close() },
+  drag: (action) => (action.endsWith("-list") ? sidebar.menu.drag() : null),
+});
 const consoleUpdate = startConsoleUpdate({
   isHidden: () => notifications.isHidden(), onVisibilityChange: (handler) => notifications.onVisibilityChange(handler),
 });

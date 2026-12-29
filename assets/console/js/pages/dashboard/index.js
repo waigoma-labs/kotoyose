@@ -16,7 +16,7 @@ import { count, timeLabel } from "../../core/format.js";
 import { counted, locale, t } from "../../core/i18n.js";
 import { CONNECTION_AUTH_LABELS, connectionAuthBadge, connectionAttention, connectionHash, connectionProviderId } from "../../components/provider-connections.js";
 import { guideHash, isFresh, nextStepsWanted, setNextSteps } from "../start/model.js";
-import { quotaSignature, renderCompactQuota, renderQuotaRows } from "../../components/provider-quota.js";
+import { quotaConnections, quotaSources, renderCompactQuota, renderQuotaRows } from "../../components/provider-quota.js";
 
 const ACTIVITY_LIMIT = 10;
 /** Shown until something can answer a chat; the guide itself opens only on the first visit. */
@@ -148,13 +148,6 @@ function nextStepsCard(config) {
   return node;
 }
 
-/** Providers の「Show quota on Dashboard」を外した connection は Dashboard の残量にも出さない。 */
-export function quotaConnections(connections) {
-  const subs = (connections || []).filter((conn) => conn && conn.kind === "subscription");
-  const shown = subs.filter((conn) => conn.show_quota !== false);
-  return { shown, hidden: subs.length - shown.length };
-}
-
 function renderQuotaList(connections, config, setSecretNames, openQuota) {
   const { shown: subs, hidden } = quotaConnections(connections);
   const hiddenNote = hidden > 0
@@ -173,21 +166,13 @@ function renderQuotaList(connections, config, setSecretNames, openQuota) {
     });
   }
   // 参照 (quota_from) と完全一致の残量は 1 行にまとめる。
-  const owners = new Map();
+  const sources = quotaSources(subs);
   const rows = new Map(subs.map((conn) => {
     const state = conn.state || {};
-    const quota = Array.isArray(state.quota) ? state.quota : [];
-    const quotaVia = conn.quota_from || state.quota_via || null;
-    let duplicateOf = null;
-    if (!quotaVia && quota.length > 0) {
-      const sig = quotaSignature(quota);
-      if (sig && owners.has(sig)) duplicateOf = owners.get(sig);
-      else if (sig) owners.set(sig, conn.id);
-    }
-    const compactSource = quotaVia || duplicateOf;
-    const bars = compactSource
+    const { quota, via, sameAs } = sources.get(conn.id);
+    const bars = via || sameAs
       ? renderCompactQuota(quota, {
-        kind: quotaVia ? "via" : "same", sourceId: compactSource, via: quotaVia,
+        kind: via ? "via" : "same", sourceId: via || sameAs, via,
         open: openQuota.has(conn.id),
         onToggle: (open) => { if (open) openQuota.add(conn.id); else openQuota.delete(conn.id); },
       })

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { installFakeDom } from "../../../../../tests/support/fake-dom.mjs";
+import { installFakeDom } from "../../../../tests/support/fake-dom.mjs";
 
 /** A panel and backdrop on a phone (or with `reduced` motion), and a motion on them with the clock under the test. */
 async function setup(t, { reduced = false, side = -1 } = {}) {
@@ -14,7 +14,7 @@ async function setup(t, { reduced = false, side = -1 } = {}) {
   panel.offsetWidth = 300;
   const backdrop = document.createElement("div");
   const moving = () => panel.getAttribute("data-drawer-motion");
-  return { DRAWER_MS, createDrawerMotion, panel, backdrop, moving, motion: createDrawerMotion(panel, backdrop, side) };
+  return { DRAWER_MS, createDrawerMotion, panel, backdrop, moving, motion: createDrawerMotion(panel, backdrop, { side }) };
 }
 
 test("the state changes at once; the closing drawer is inert until the timer ends the slide", async (t) => {
@@ -91,7 +91,7 @@ test("a release that changes the state leaves the drawer open, one that changes 
 test("a close cut short by a redraw is finished by the new page's drawer", async (t) => {
   const { motion, createDrawerMotion, panel, backdrop, DRAWER_MS } = await setup(t);
   const redrawn = new panel.constructor("aside");
-  const again = createDrawerMotion(redrawn, backdrop, -1);
+  const again = createDrawerMotion(redrawn, backdrop, { side: -1 });
   again.resume();
   assert.equal(redrawn.getAttribute("data-drawer-motion"), null, "nothing was closing");
 

@@ -6,8 +6,9 @@
 import { icon } from "../../components/icons.js";
 import { el } from "../../core/dom.js";
 import { t } from "../../core/i18n.js";
-import { createBackgroundBlocker } from "./background-blocker.js";
-import { createDrawerMotion } from "./drawer-motion.js";
+import { NARROW, PHONE, matches } from "../../core/screen.js";
+import { createBackgroundBlocker } from "../../components/background-blocker.js";
+import { createDrawerMotion } from "../../components/drawer-motion.js";
 import {
   SIDE_PANE_LIMITS, activateTab, clampWidth, closeTab, createSidePaneStorage, createTemporaryShowing, openTab, releaseAutomatic,
   summaryLabel, widthBounds, widthForKey,
@@ -16,9 +17,6 @@ import { mountSidePaneTabs, paintParts, tabId, tabpanelId } from "./side-pane-ta
 
 const PANE_ID = "chat-side-pane";
 const WIDTH_PROPERTY = "--side-pane-w";
-const NARROW_QUERY = "(max-width: 640px)";
-// Up to here the pane sits under the chat instead of beside it (chat.css), so it has no width to share.
-const STACKED_QUERY = "(max-width: 900px)";
 
 /**
  * `panels`: `[{ id, label, icon, node, summary, touchOnScroll }]`; `summary()` returns `{ parts: [{ text, tone }] }` or null;
@@ -43,9 +41,7 @@ export function mountSidePane({
   let resizing = null;
   let wasDrawer = false;
 
-  // `window.matchMedia` and the global one are the same in a browser; tests may set either.
-  const matches = (query) => Boolean(globalThis.matchMedia?.(query)?.matches || viewport?.matchMedia?.(query)?.matches);
-  const isNarrow = () => matches(NARROW_QUERY);
+  const isNarrow = () => matches(PHONE);
   const byId = (id) => panels.find((panel) => panel.id === id) ?? null;
 
   const toggle = el("button", {
@@ -85,16 +81,17 @@ export function mountSidePane({
       el("header", { class: "chat-side-head" }, tabsStrip.node, closeButton),
       body));
   const backdrop = el("div", {
-    class: "chat-drawer-backdrop chat-side-backdrop", hidden: true, "aria-hidden": "true",
+    class: "drawer-backdrop chat-side-backdrop", hidden: true, "aria-hidden": "true",
     onclick: () => close({ restoreFocus: true }),
   });
   const blocker = createBackgroundBlocker(node, backdrop);
-  const motion = createDrawerMotion(node, backdrop, 1);
+  const motion = createDrawerMotion(node, backdrop, { side: 1 });
 
   // ── width ──
   /** Pane plus chat column in px, from their real boxes; 0 when the pane is not beside the chat (no limit applies). */
   function available() {
-    if (isNarrow() || matches(STACKED_QUERY) || !layoutEl || !stageEl) return 0;
+    // On a narrow screen the pane sits under the chat (chat.css), or over it.
+    if (matches(NARROW) || !layoutEl || !stageEl) return 0;
     const layoutBox = layoutEl.getBoundingClientRect?.();
     const stageBox = stageEl.getBoundingClientRect?.();
     if (!layoutBox || !stageBox) return 0;

@@ -159,6 +159,7 @@ globalThis.kotoyoseText = {
   "Imports": "セッション履歴の取り込み",
   "Executions": "実行履歴",
   "Menu": "メニュー",
+  "Close menu": "メニューを閉じる",
   "Main": "メイン",
   "← Back to Console": "← Console に戻る",
   "Console": "Console",
@@ -224,7 +225,8 @@ globalThis.kotoyoseText = {
   "{0}% used": "{0}% 使用",
   "Same quota as {0}": "{0} と同じ利用枠",
   "Quota via {0}": "{0} から取得した利用枠",
-  " · resets {0}": " · リセット {0}",
+  " · resets {0}": " · リセット: {0}",
+  "in {0}": "あと {0}",
   "{0} · tightest {1}%{2}": "{0} · 最大 {1}% 使用{2}",
 
   // components/setting-row.js
@@ -894,12 +896,11 @@ globalThis.kotoyoseText = {
   "The turn has just finished. Send again in a moment.": "ちょうどターンが終わりました。少し待って、もう一度送ってください。",
 
   // pages/chat/quota-meter.js
-  "Quota · {0}": "利用枠 · {0}",
+  "In use": "使用中",
   "Open Dashboard": "ダッシュボードを開く",
 
   // pages/chat/quota-model.js
   "Week": "週",
-  " · resets {0}{1}": " · リセット {1}",
   "Quota: {0} {1}% used{2}": "利用枠: {0} {1}% 使用{2}",
 
   // pages/chat/reply-files.js
@@ -1044,11 +1045,9 @@ globalThis.kotoyoseText = {
   "That question is too long (32 KB at most).": "質問が長すぎます (最大 32 KB)。",
   "Could not start a new side chat: {0}": "新しいサイドチャットの開始に失敗: {0}",
 
-  // pages/chat/sidebar-drawer.js
+  // pages/chat/sidebar.js
   "Chats": "会話",
   "Close chats": "会話の一覧を閉じる",
-
-  // pages/chat/sidebar.js
   "Mine": "自分",
   "Automated": "自動",
   "All": "すべて",

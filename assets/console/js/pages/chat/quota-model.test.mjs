@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { quotaMeterModel, selectedConnection, windowApplies } from "./quota-model.js";
+import { quotaList, quotaMeterModel, selectedConnection, windowApplies } from "./quota-model.js";
 
 const catalog = {
   models: [{ model_ref: "claude/opus", connections: [{ name: "sub", places: ["host"] }, { name: "key", places: ["host"] }] }],
@@ -51,4 +51,19 @@ test("nothing is shown without a number", () => {
   assert.equal(quotaMeterModel([], "codex/sol"), null);
   assert.equal(quotaMeterModel(undefined, "codex/sol"), null);
   assert.equal(quotaMeterModel([{ label: "5h", used_percent: null }], "codex/sol"), null);
+});
+
+test("the usage list: the selected connection first, each quota once, and none that is hidden or empty", () => {
+  const quota = (used_percent) => ({ quota: [{ label: "5h", used_percent }] });
+  const sub = (id, state, extra = {}) => ({ id, kind: "subscription", state, ...extra });
+  const connections = [
+    sub("claude", quota(30)), sub("claude-child", quota(30), { quota_from: "claude" }), sub("claude-twin", quota(30)),
+    sub("codex", quota(80)), sub("hidden", quota(10), { show_quota: false }), sub("grok", {}), { id: "key", kind: "api_key", state: quota(5) },
+  ];
+  const shown = (selected) => quotaList(connections, selected).map(({ id, via, selected: on }) => [id, via, on]);
+  assert.deepEqual(shown("codex"), [["codex", null, true], ["claude", null, false]]);
+  assert.deepEqual(shown("claude-child"), [["claude-child", "claude", true], ["codex", null, false]]);
+  assert.deepEqual(shown("hidden"), [["hidden", null, true], ["claude", null, false], ["codex", null, false]], "the one in use shows its own");
+  assert.deepEqual(shown(null), [["claude", null, false], ["codex", null, false]]);
+  assert.deepEqual(quotaList([], null), []);
 });

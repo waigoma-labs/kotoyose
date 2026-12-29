@@ -66,7 +66,7 @@ function reset({ events = [], narrow = false, stacked = false } = {}) {
   document.documentElement.removeAttribute("data-chat-focus");
   turnStore._resetForTest();
   agents = [];
-  globalThis.window.matchMedia = (query) => ({ matches: (narrow && query.includes("640px")) || (stacked && query.includes("900px")) });
+  globalThis.matchMedia = (query) => ({ matches: (narrow && query.includes("640px")) || (stacked && query.includes("900px")) });
   api.sessions = async () => ({ items: [], total: 0 });
   api.sessionDetail = async () => ({ title: "Chat", turns: events.length ? [{ id: 5, prompt: "go", response: "done", model: "local-claude", status: "completed" }] : [] });
   api.interactionEvents = async () => ({ items: events });

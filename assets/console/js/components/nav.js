@@ -2,12 +2,15 @@
 
 import { el } from "../core/dom.js";
 import { t } from "../core/i18n.js";
+import { NARROW, PHONE, matches } from "../core/screen.js";
 import { renderAccountMenu } from "./account-menu.js";
 import { brandMark } from "./brand-mark.js";
 import { childSwitch } from "./child-switch.js";
 import { consoleUpdateNotice } from "./console-update.js";
+import { createLeftDrawer } from "./left-drawer.js";
+import { provideMenu, showMenu } from "./left-menus.js";
 import { updateNotice } from "./update-notice.js";
-
+import { createViewSwitch } from "./view-switch.js";
 
 // `count` names a key of the config payload whose length is shown. The live ones are set as they are learned: "attention"
 // by the dashboard, "running" (chats at work) by the attention feed.
@@ -51,7 +54,10 @@ function countOf(item, config, counts) {
   return source ? Object.keys(source).length : null;
 }
 
-/** The sidebar as a node. `counts.attention` is filled in by the dashboard once it has loaded. */
+/**
+ * The sidebar as a node, and on a narrow screen the bar at the top with the menu in a drawer (`menu`). Call `dispose`
+ * before another one takes its place. `counts.attention` is filled in by the dashboard once it has loaded.
+ */
 export function renderSidebar({
   current, config, counts, host = null, session = null, onSignOut = null,
   settingsGroups = [], section = "general", consoleHash = "#/dashboard", chatHash = "#/chat",
@@ -74,17 +80,24 @@ export function renderSidebar({
     })),
   ));
   const drawerId = "console-nav-drawer";
-  const toggleBtn = el("button", {
-    type: "button",
-    class: "btn btn-sm nav-toggle",
-    "aria-expanded": "false",
-    "aria-controls": drawerId,
-  }, t("Menu"));
+  const menu = createLeftDrawer({ id: drawerId, label: t("Menu"), closeLabel: t("Close menu"), media: NARROW });
+  const viewSwitch = createViewSwitch({
+    views: [{ id: "console", icon: "console", label: t("Console") }, { id: "chat", icon: "chat", label: t("Chat") }],
+    current: () => "console",
+    choose: () => {
+      const phone = matches(PHONE);
+      if (current === "chat") menu.close({ slide: !phone, restoreFocus: !phone });
+      // Elsewhere this menu stays where it is until the Chat page has its own list to show.
+      else location.hash = chatHash;
+      if (phone) showMenu("chat");
+    },
+  });
 
   const account = renderAccountMenu({ host, session, onSignOut });
   const foot = el("div", { class: "sidebar-foot" }, account.node);
 
   const drawer = el("div", { class: "sidebar-drawer", id: drawerId },
+    el("div", { class: "sidebar-drawer-top" }, viewSwitch.node, menu.closeButton),
     el("nav", { "aria-label": inSettings ? t("Settings") : t("Main") },
       inSettings && el("a", { class: "nav-link", href: consoleHash }, t("← Back to Console")),
       inSettings && el("div", { class: "sidebar-settings-title" }, t("Settings")),
@@ -94,32 +107,31 @@ export function renderSidebar({
 
   const sidebar = el("aside", { class: "sidebar", "aria-label": t("Console") },
     el("div", { class: "sidebar-bar" },
-      el("div", { class: "brand" }, childSwitch() ?? [brandMark(), "Kotoyose"]),
-      toggleBtn),
+      menu.toggle,
+      el("div", { class: "brand" }, childSwitch() ?? [brandMark(), "Kotoyose"])),
+    menu.backdrop,
     drawer,
     updateNotice(),
     consoleUpdateNotice(),
   );
 
-  const setMenuOpen = (open) => {
-    sidebar.classList.toggle("is-menu-open", open);
-    toggleBtn.setAttribute("aria-expanded", open ? "true" : "false");
-  };
-
-  toggleBtn.addEventListener("click", () => {
-    setMenuOpen(!sidebar.classList.contains("is-menu-open"));
-  });
+  menu.bind(drawer);
+  const withdrawMenu = provideMenu("console", menu.open);
 
   drawer.addEventListener("click", (event) => {
-    const target = event.target;
-    if (target && typeof target.closest === "function" && target.closest("a.nav-link")) {
-      account.close();
-      setMenuOpen(false);
-    }
+    if (!event.target.closest?.("a")) return;
+    account.close();
+    menu.close();
   });
 
   sidebar.setHost = account.setHost;
   sidebar.closeAccountMenu = account.close;
+  sidebar.menu = menu;
+  sidebar.dispose = () => {
+    account.close();
+    withdrawMenu();
+    menu.cleanup();
+  };
   return sidebar;
 }
 

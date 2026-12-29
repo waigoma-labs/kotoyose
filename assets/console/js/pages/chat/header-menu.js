@@ -53,13 +53,11 @@ export function mountHeaderMenu({ onRename, onDelete, extraItems = () => [], has
     if (index >= 0) Array.from(menu.querySelectorAll("button")).at(index)?.focus();
   }
 
-  /** A dim dot on the closed trigger with its meaning in the accessible name; null clears it. */
+  /** Adds what waits behind the closed trigger to its name; null clears it. */
   function setCue(text) {
     const label = text ? t`Conversation actions (${text})` : t("Conversation actions");
     trigger.setAttribute("aria-label", label);
     trigger.setAttribute("title", label);
-    if (text) trigger.setAttribute("data-attention", "");
-    else trigger.removeAttribute("data-attention");
   }
 
   function open(index) {

@@ -21,7 +21,7 @@ import { mountMemoPanel, mountMemoToggle } from "./memo-panel.js";
 import { createMemoSync } from "./memo-sync.js";
 import { mountSideChatPanel } from "./side-panel.js";
 import { createSideSync } from "./side-sync.js";
-import { applyStoredFocusMode, setFocusMode, trackScrollbarWidth } from "./focus-mode.js";
+import { applyFocusMode, setFocusMode, trackScrollbarWidth, watchPhone } from "./focus-mode.js";
 import { newestInteractionId, parseRoute, preferredModel } from "./helpers.js";
 import { mountSidePane } from "./side-pane.js";
 import { forkConversation } from "./rewind.js";
@@ -37,9 +37,11 @@ import { mountStatusBar } from "./status-bar.js";
 import { mountStream } from "./stream.js";
 import { mountTabs } from "./tabs.js";
 import { mountTrajectory } from "./trajectory.js";
-import { createViewSwitch } from "./view-switch.js";
+import { createViewSwitch } from "../../components/view-switch.js";
+import { provideMenu, showMenu } from "../../components/left-menus.js";
 import { guideHash, isUntouched } from "../start/model.js";
-import { mountSwipe } from "./swipe.js";
+import { mountSwipe } from "../../components/swipe.js";
+import { PHONE, matches } from "../../core/screen.js";
 import { isInProgressInteraction, partitionHistoryTurns } from "./turn-status.js";
 import { initialSelection, requestFields, storedConnection } from "./selection/selection-model.js";
 import { turnStore } from "./turn-store.js";
@@ -260,27 +262,33 @@ export async function renderChat(main, { config, rest, query = null }) {
   };
 
   // Focus view: only an attribute on <html> changes, so the composer and the running stream stay mounted.
-  let focusOn = applyStoredFocusMode();
-  function toggleFocus() {
-    focusOn = !focusOn;
-    setFocusMode(focusOn);
+  let focusOn = applyFocusMode();
+  function showFocus(on) {
+    if (on === focusOn) return;
+    focusOn = on;
     viewSwitch.sync();
     sidebar.syncFocus();
     placeTabs();
     chat.syncTitle();
   }
+  const stopWatchingPhone = watchPhone(() => { if (chat.isAlive()) showFocus(applyFocusMode()); });
   chat.isFocus = () => focusOn;
-  // One switch for both views, at the top left of the chat list pane (the drawer's top row on a phone).
+  // At the top left of the chat list pane. On a phone, where the pane is a drawer, it shows the Console's menu there.
   const viewSwitch = createViewSwitch({
-    isFocus: () => focusOn,
-    choose: (focus) => {
-      if (focus === focusOn) return;
-      sidebar.closeDrawer();
-      toggleFocus();
-      // On a phone the switch is inside the closed (or still closing) drawer: its toggle takes the focus instead.
-      const unreachable = viewSwitch.node.offsetParent === null || Boolean(viewSwitch.node.closest?.("[inert]"));
-      if (unreachable && sidebar.drawerToggle.offsetParent !== null) sidebar.drawerToggle.focus();
-      else viewSwitch.focusCurrent();
+    views: [
+      { id: "console", icon: "console", label: t("Console view") },
+      { id: "chat", icon: "chat", label: t("Focus view") },
+    ],
+    current: () => (focusOn ? "chat" : "console"),
+    choose: (view) => {
+      if (matches(PHONE)) {
+        sidebar.drawer.close({ slide: false });
+        showMenu("console", { returnTo: sidebar.drawer.toggle });
+        return;
+      }
+      setFocusMode(view === "chat");
+      showFocus(view === "chat");
+      viewSwitch.focusCurrent();
     },
   });
 
@@ -292,14 +300,13 @@ export async function renderChat(main, { config, rest, query = null }) {
 
   sidebar.topControls.append(viewSwitch.node);
   // When the header has no room for Executions and Tasks (a phone, or a chat column squeezed by the pane), the ... menu
-  // offers them, and on a phone the other view as well. chat.css hides them under the same width with
+  // offers them. chat.css hides them under the same width with
   // `@container chatstage (max-width: 559px)`; a container query measures the content box, which is `clientWidth` here
   // (the stage has a border but no padding), so both sides cut at the same pixel.
   const COLLAPSE_BELOW_PX = 560;
   chat.menuExtras = () => {
-    const phone = Boolean(globalThis.matchMedia?.("(max-width: 640px)")?.matches);
     const stageWidth = stage.clientWidth;
-    if (!phone && !(stageWidth > 0 && stageWidth < COLLAPSE_BELOW_PX)) return [];
+    if (!matches(PHONE) && !(stageWidth > 0 && stageWidth < COLLAPSE_BELOW_PX)) return [];
     const items = [];
     if (!focusOn || chat.conversationKey) {
       items.push({ label: t("Executions"), action: () => { location.hash = chat.execLink.getAttribute("href"); } });
@@ -310,7 +317,6 @@ export async function renderChat(main, { config, rest, query = null }) {
         ? t`Tasks (${agents.count} running${agents.tone === "attention" ? t(", needs approval") : ""})` : t("Tasks");
       items.push({ label, action: () => sidePane.togglePanel("agents", chat.headerMenuControl.trigger) });
     }
-    if (phone) items.push({ label: focusOn ? t("Console view") : t("Focus view"), action: toggleFocus });
     return items;
   };
   // The composer's context ring opens the Context tab.
@@ -329,7 +335,7 @@ export async function renderChat(main, { config, rest, query = null }) {
     ],
     getKey: () => chat.conversationKey,
     // One drawer at a time on a phone: the chat list makes way for the pane.
-    beforeDrawer: () => sidebar.closeDrawer(),
+    beforeDrawer: () => sidebar.drawer.close(),
     onChange: ({ open, panel }) => {
       agentsToggle.setShowing(open && panel === "agents");
       if (open && panel === "file") filePanel.shown();
@@ -356,7 +362,7 @@ export async function renderChat(main, { config, rest, query = null }) {
   agentsToggle.update(agentsPanel.badge());
   const header = el("header", { class: "card-head chat-header" },
     // The ... menu follows the title in both views, so the tab order is the visual order.
-    el("div", { class: "chat-header-left" }, sidebar.drawerToggle,
+    el("div", { class: "chat-header-left" }, sidebar.drawer.toggle,
       headerMain, chat.headerMenu, newChatButton, chat.settingsMeta),
     headerRight);
   const stage = el("section", { class: "card chat-stage", "aria-label": t("Active conversation") },
@@ -389,7 +395,7 @@ export async function renderChat(main, { config, rest, query = null }) {
   };
 
   const layout = el("div", { class: "chat-layout" },
-    sidebar.backdrop,
+    sidebar.drawer.backdrop,
     sidebar.node,
     stage,
     sidePane.backdrop,
@@ -400,18 +406,19 @@ export async function renderChat(main, { config, rest, query = null }) {
   tabs.restore(chat.conversationKey);
   placeTabs();
   sidePane.bindLayout(layout, stage);
-  sidebar.resumeDrawer();
+  sidebar.drawer.resume();
+  const withdrawMenu = provideMenu("chat", sidebar.drawer.open);
   // Where the chat list and the side pane lie over the chat (chat.css), a swipe on a touch device moves them.
   const stopSwipe = mountSwipe(layout, {
-    enabled: () => isTouchInput() && Boolean(globalThis.matchMedia?.("(max-width: 640px)")?.matches),
-    state: () => ({ listOpen: sidebar.isDrawerOpen(), paneOpen: sidePane.isOpen() }),
+    enabled: () => isTouchInput() && matches(PHONE),
+    state: () => ({ listOpen: sidebar.drawer.isOpen(), paneOpen: sidePane.isOpen() }),
     actions: {
-      "open-list": sidebar.openDrawer,
-      "close-list": sidebar.closeDrawer,
+      "open-list": () => sidebar.drawer.open(),
+      "close-list": () => sidebar.drawer.close(),
       "open-pane": () => sidePane.show(null, { opener: sidePane.toggle }),
       "close-pane": () => sidePane.close({ restoreFocus: true }),
     },
-    drag: (action) => (action.endsWith("-list") ? sidebar.dragDrawer() : sidePane.drag()),
+    drag: (action) => (action.endsWith("-list") ? sidebar.drawer.drag() : sidePane.drag()),
   });
   if (chat.restoreConversationDraft?.()) {
     chat.fitTextarea();
@@ -712,6 +719,8 @@ export async function renderChat(main, { config, rest, query = null }) {
     sidePanel.cleanup();
     sidePane.cleanup();
     stopSwipe();
+    stopWatchingPhone();
+    withdrawMenu();
     sidebar.cleanup();
     chat.saveDraft?.();
     chat.rememberScroll?.();

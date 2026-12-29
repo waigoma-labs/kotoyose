@@ -1126,15 +1126,6 @@ details.chat-tool-row > .chat-tool-summary:hover {
 
 /* Composer controls. Both views share one layout: a strip above the text (folder, alias, toolset) and a row below it
    (+, model, approval, context ring, Send). Dropdowns are dim text with a chevron: no border, no pill. */
-.main--chat, [data-chat-focus] {
-  /* Three text levels and two background steps for quiet controls. Nothing dimmer than --fx-3. */
-  --fx-1: var(--text);
-  --fx-2: rgba(238, 240, 245, .80);
-  --fx-3: rgba(238, 240, 245, .55);
-  --fx-hover: rgba(238, 240, 245, .06);
-  --fx-active: rgba(238, 240, 245, .09);
-  --fx-ring: rgba(63, 185, 166, .6);
-}
 .chat-selection-top {
   display: flex;
   flex-wrap: nowrap;
@@ -1893,26 +1884,9 @@ button.chat-menu-footer { width: 100%; border-width: 1px 0 0; background: none; 
 .chat-project-dialog h2 { margin-bottom: 12px; }
 .chat-project-dialog label { display: grid; gap: 4px; }
 .chat-project-dialog .hint:empty { display: none; }
-.chat-drawer-toggle, .chat-drawer-backdrop { display: none; }
-
-/* A sideways swipe moves the drawers here (swipe.js): the browser must not also take it as Back or Forward. */
-@media (max-width: 640px) and (pointer: coarse) {
-  html:has(.chat-layout), html:has(.chat-layout) body { overscroll-behavior-x: none; }
-}
 
 @media (max-width: 640px) {
-  .chat-drawer-toggle { display: inline-flex; }
-  .chat-drawer-backdrop:not([hidden]),
-  .chat-drawer-backdrop[data-drawer-motion] {
-    display: block;
-    position: fixed;
-    inset: 0;
-    z-index: 49; /* above the sticky site header (base.css, z-index 40) */
-    background: rgb(0 0 0 / 45%);
-  }
-  /* A closed drawer's backdrop, still fading or under a finger: it must not take the next tap. `!important` is what it
-     takes to beat `[hidden]` in base.css. */
-  .chat-drawer-backdrop[hidden][data-drawer-motion] { display: block !important; opacity: 0; pointer-events: none; }
+  .chat-layout .drawer-toggle { display: inline-flex; }
   /* A transform only while closed or moving: at rest it would become the box that `position: fixed` inside measures by. */
   .chat-sidebar { display: none; transform: translateX(-100%); }
   /* The box, open or moving (drawer-motion.js sets the second one, the closing half included). */
@@ -1929,15 +1903,9 @@ button.chat-menu-footer { width: 100%; border-width: 1px 0 0; background: none; 
     box-shadow: 0 8px 32px rgb(0 0 0 / 30%);
   }
   .chat-sidebar[data-drawer-open] { transform: none; }
-  .chat-sidebar[data-drawer-motion="drag"] { will-change: transform; }
 }
 
-/* The drawers slide and the backdrop fades; the durations are DRAWER_MS in drawer-motion.js. */
 @media (max-width: 640px) and (prefers-reduced-motion: no-preference) {
-  .chat-sidebar[data-drawer-motion="slide"] { transition: transform 200ms cubic-bezier(0.22, 1, 0.36, 1); }
-  .chat-sidebar[data-drawer-motion="slide"][data-drawer-open] { transition-duration: 250ms; }
-  .chat-drawer-backdrop[data-drawer-motion="slide"] { transition: opacity 200ms cubic-bezier(0.22, 1, 0.36, 1); }
-  .chat-drawer-backdrop[data-drawer-motion="slide"]:not([hidden]) { transition-duration: 250ms; }
   /* Every `--chat-popup-sheet` popup comes up from the bottom edge; it closes at once. */
   .chat-selection-popup { animation: chat-sheet-in 200ms cubic-bezier(0.22, 1, 0.36, 1); }
   @keyframes chat-sheet-in { from { transform: translateY(100%); } }
@@ -2080,40 +2048,6 @@ button.chat-menu-footer { width: 100%; border-width: 1px 0 0; background: none; 
 }
 .chat-chip-short { display: none; }
 
-/* The view switch: two icon radios in one quiet capsule, the current one lit. */
-.chat-view-switch {
-  display: inline-flex;
-  align-items: center;
-  flex: none;
-  gap: 2px;
-  padding: 2px;
-  border-radius: 8px;
-  background: var(--fx-hover);
-}
-.chat-view-radio {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  box-sizing: border-box;
-  width: 30px;
-  height: 28px;
-  padding: 0;
-  border: 0;
-  border-radius: 6px;
-  background: transparent;
-  color: var(--fx-3);
-  cursor: pointer;
-}
-.chat-view-radio svg { width: 16px; height: 16px; }
-.chat-view-radio:hover { color: var(--fx-2); }
-.chat-view-radio[aria-checked="true"] { background: var(--fx-active); color: var(--fx-1); }
-.chat-view-radio:focus-visible { outline: 1px solid var(--fx-ring); outline-offset: 0; }
-@media (max-width: 640px) {
-  /* 32px lit square inside a 44px hit area; the capsule is dropped so two radios do not look like a slab. */
-  .chat-view-switch { gap: 0; padding: 0; background: transparent; }
-  .chat-view-radio { width: 44px; height: 44px; border: 6px solid transparent; background-clip: padding-box; }
-}
-
 /* Console view header: quiet text buttons, no border until hovered. */
 .chat-header .btn:not(.chat-header-menu-trigger) {
   min-height: 28px;
@@ -2214,10 +2148,9 @@ button.chat-menu-footer { width: 100%; border-width: 1px 0 0; background: none; 
   .chat-sidebar-more { min-height: 44px; height: 44px; }
 }
 
-/* Quiet icon buttons: no border, no fill until hovered or pressed. The header's drawer toggle, ... menu and New chat
+/* Quiet icon buttons: no border, no fill until hovered or pressed. The drawer's buttons, the ... menu and New chat
    share the look with the sidebar's icons in both views. */
 .chat-icon-btn,
-.chat-drawer-toggle,
 .chat-header-menu-trigger {
   align-items: center;
   justify-content: center;
@@ -2238,11 +2171,10 @@ button.chat-menu-footer { width: 100%; border-width: 1px 0 0; background: none; 
 .chat-header-menu-trigger { display: inline-flex; position: relative; }
 .chat-icon-btn[hidden] { display: none; }
 .chat-icon-btn:hover:not(:disabled),
-.chat-drawer-toggle:hover,
 .chat-header-menu-trigger:hover:not(:disabled) { background: var(--fx-hover); color: var(--fx-1); }
 .chat-icon-btn[aria-expanded="true"],
 .chat-header-menu-trigger[aria-expanded="true"] { background: var(--fx-active); color: var(--fx-1); }
-:is(.chat-icon-btn, .chat-drawer-toggle, .chat-header-menu-trigger):focus-visible { outline: 1px solid var(--fx-ring); outline-offset: 0; }
+:is(.chat-icon-btn, .chat-header-menu-trigger):focus-visible { outline: 1px solid var(--fx-ring); outline-offset: 0; }
 .chat-focus-new { display: none; }
 .chat-header-menu[data-bare] { display: none; }
 
@@ -2250,7 +2182,6 @@ button.chat-menu-footer { width: 100%; border-width: 1px 0 0; background: none; 
 .chat-sidebar .chat-sidebar-head { gap: 0; padding: 0 8px 4px; border-bottom: 0; align-items: center; }
 .chat-sidebar-top { flex: 1 0 100%; display: flex; min-width: 0; height: 52px; align-items: center; justify-content: space-between; }
 .chat-sidebar-controls, .chat-sidebar-end { display: flex; align-items: center; gap: 2px; }
-.chat-drawer-close { margin-left: 0; }
 /* Primary actions are full-width rows: icon and a short word, no border, no fill. */
 .chat-focus-actions { flex: 1 0 100%; display: flex; flex-direction: column; }
 .chat-focus-action {
@@ -2300,11 +2231,10 @@ button.chat-menu-footer { width: 100%; border-width: 1px 0 0; background: none; 
 .chat-sidebar .input:focus-visible { outline: 1px solid var(--fx-ring); outline-offset: 0; }
 
 @media (max-width: 640px) {
-  .chat-drawer-toggle { display: inline-flex; }
-  .chat-icon-btn, .chat-drawer-toggle, .chat-header-menu-trigger { width: 44px; min-width: 44px; height: 44px; min-height: 44px; }
+  .chat-icon-btn, .chat-header-menu-trigger { width: 44px; min-width: 44px; height: 44px; min-height: 44px; }
   .chat-focus-action,
   .chat-sidebar .input { min-height: 44px; height: 44px; }
-  /* Header: one row, Chats | title ... | New chat, in both views. Executions and Agents are in the ... menu (console). */
+  /* Header: one row, Chats | title ... | New chat. Executions is in the ... menu. */
   .chat-header {
     flex-wrap: nowrap; box-sizing: border-box; height: 56px; min-height: 56px; max-height: 56px;
     padding: 0 8px 0 4px; gap: 0; justify-content: flex-start;
@@ -2315,11 +2245,6 @@ button.chat-menu-footer { width: 100%; border-width: 1px 0 0; background: none; 
   .chat-header .chat-focus-new { display: inline-flex; order: 6; }
   .chat-header-settings, .chat-exec-link, .chat-agents-toggle, .chat-memo-toggle { order: 6; }
   .chat-side-toggle { order: 7; }
-  /* No conversation yet: the menu still carries the phone's extras (Executions, Agents, the other view). */
-  .chat-header-menu[data-bare] { display: block; }
-  :root:not([data-chat-focus]) .chat-header-menu-trigger[data-attention]::after {
-    content: ""; position: absolute; top: 8px; right: 8px; width: 8px; height: 8px; border-radius: 4px; background: var(--warning);
-  }
   .chat-header :is(.chat-header-settings, .chat-exec-link, .chat-agents-toggle) { display: none; }
 }
 

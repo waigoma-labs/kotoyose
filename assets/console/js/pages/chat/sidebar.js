@@ -1,8 +1,10 @@
 import { api } from "../../core/api.js";
 import { dot } from "../../components/badge.js";
 import { icon } from "../../components/icons.js";
+import { createLeftDrawer } from "../../components/left-drawer.js";
 import { el, preservingFocus } from "../../core/dom.js";
 import { t } from "../../core/i18n.js";
+import { PHONE, matches } from "../../core/screen.js";
 import { openingFocus } from "../../core/touch.js";
 import { emptyState, errorLine } from "../../components/states.js";
 import { count, timeLabel } from "../../core/format.js";
@@ -35,7 +37,6 @@ import { promptDialog } from "../../components/prompt-dialog.js";
 import { writeClipboard } from "../../core/clipboard.js";
 import { openMoveProjectDialog, openProjectDialog } from "./project-dialog.js";
 
-import { createSidebarDrawer } from "./sidebar-drawer.js";
 import { draftKey, setActiveDraftKey } from "./draft-store.js";
 
 const SESSION_LIMIT = 50;
@@ -117,7 +118,7 @@ export function mountSidebar(chat) {
   let openMenu = null;
   let projectWritePending = false;
   const projectStatus = el("p", { class: "hint chat-project-status", role: "status" });
-  const drawer = createSidebarDrawer();
+  const drawer = createLeftDrawer({ id: "chat-sidebar", label: t("Chats"), closeLabel: t("Close chats") });
 
   function updateProject(project) {
     if (!chat.isAlive()) return;
@@ -640,7 +641,7 @@ export function mountSidebar(chat) {
   // drawer hands focus to the header's Chats button instead.
   function openPreferences(opener, { section = null } = {}) {
     const inClosedDrawer = Boolean(opener && sidebar.contains?.(opener) && sidebar.getAttribute("data-drawer-open") === null
-      && globalThis.matchMedia?.("(max-width: 640px)")?.matches);
+      && matches(PHONE));
     const trigger = inClosedDrawer ? drawer.toggle : opener?.isConnected === false ? null : opener;
     // The sheet opens at once on the loaded rows' counts; the whole-history counts replace them when they arrive.
     const seq = ++preferencesSeq;
@@ -892,5 +893,5 @@ export function mountSidebar(chat) {
     if (render && chat.isAlive()) chat.renderSessionList();
   }
 
-  return { node: sidebar, startNewChat, syncFocus, topControls, closeDrawer: drawer.close, openDrawer: drawer.open, isDrawerOpen: drawer.isOpen, dragDrawer: drawer.drag, resumeDrawer: drawer.resume, drawerToggle: drawer.toggle, backdrop: drawer.backdrop, loadProjects, moveSession, setAgentSummaries, restore, cleanup };
+  return { node: sidebar, startNewChat, syncFocus, topControls, drawer, loadProjects, moveSession, setAgentSummaries, restore, cleanup };
 }

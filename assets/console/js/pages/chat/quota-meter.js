@@ -1,10 +1,11 @@
-// The usage of the selected model's subscription, next to its name. The numbers are those of the Dashboard's Quota.
+// The usage of the selected model's subscription, next to its name; its popup lists the other subscriptions too. The
+// numbers are those of the Dashboard's Quota.
 import { api } from "../../core/api.js";
 import { connectionPoller } from "../../core/connection-poll.js";
 import { el } from "../../core/dom.js";
 import { t } from "../../core/i18n.js";
 import { renderQuotaRows } from "../../components/provider-quota.js";
-import { quotaMeterModel, selectedConnection } from "./quota-model.js";
+import { quotaList, quotaMeterModel, selectedConnection } from "./quota-model.js";
 
 /** The server checks a subscription at most every 5 minutes, so asking it more often than this shows nothing new. */
 const REREAD_MS = 60_000;
@@ -28,27 +29,28 @@ export function mountQuotaMeter(chat, popups) {
   const selected = () => selectedConnection(chat.selection, chat.catalog, chat.config);
   // A connection kept off the Dashboard still shows its usage here, where it is the one in use.
   const read = () => api.connections({ cached: true, quotaOf: selected() });
-  const current = () => {
+  /** The meter's numbers; without any for the selection, it is there only to open the other subscriptions' usage. */
+  const meter = () => {
     const name = selected();
-    return name ? connections.find(({ id }) => id === name) ?? null : null;
+    const quota = connections.find(({ id }) => id === name)?.state?.quota;
+    return quotaMeterModel(quota, chat.selection?.model)
+      ?? (quotaList(connections, name).length ? { percent: 0, tone: "", label: t("Quota") } : null);
   };
 
   popups.bind(button, node, () => ({
     name: "quota", label: t("Quota"),
-    build: () => {
-      const connection = current();
-      return {
-        content: [
-          el("p", { class: "chat-quota-title" }, t`Quota · ${connection?.id ?? ""}`),
-          renderQuotaRows(connection?.state?.quota, { via: connection?.quota_from || connection?.state?.quota_via || null }),
-          el("a", { class: "chat-menu-footer", href: "#/dashboard" }, t("Open Dashboard")),
-        ],
-      };
-    },
+    build: () => ({
+      content: [
+        el("div", { class: "chat-quota-list" }, quotaList(connections, selected()).map((entry) => el("section", {},
+          el("h3", { class: "chat-quota-title" }, entry.id, entry.selected ? el("span", {}, t("In use")) : null),
+          renderQuotaRows(entry.quota, { via: entry.via })))),
+        el("a", { class: "chat-menu-footer", href: "#/dashboard" }, t("Open Dashboard")),
+      ],
+    }),
   }));
 
   function draw() {
-    const model = quotaMeterModel(current()?.state?.quota, chat.selection?.model);
+    const model = meter();
     const next = JSON.stringify(model);
     if (next === shown) return;
     shown = next;
@@ -58,7 +60,7 @@ export function mountQuotaMeter(chat, popups) {
     button.setAttribute("title", model.label);
     button.setAttribute("aria-label", model.label);
     fill.setAttribute("style", `width: ${model.percent}%`);
-    text.textContent = `${model.short} ${model.percent}%`;
+    text.textContent = model.short ? `${model.short} ${model.percent}%` : model.label;
   }
 
   const poller = connectionPoller(node, {
@@ -73,7 +75,7 @@ export function mountQuotaMeter(chat, popups) {
   function sync() {
     draw();
     const name = selected();
-    if (chat.loadingSelection || !name) return;
+    if (chat.loadingSelection) return;
     const now = Date.now();
     if (readAt !== null && readOf === name && now - readAt < REREAD_MS) return;
     readAt = now;

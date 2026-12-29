@@ -3,7 +3,8 @@ import { el } from "../core/dom.js";
 import { resetLabel, tightestWindowIndex } from "../core/format.js";
 import { t } from "../core/i18n.js";
 
-function quotaResetInfo(win) {
+/** When a window resets: `text` for the screen ("in 2h 5m"), `title` with the date. */
+export function quotaResetInfo(win) {
   if (win && win.resets_at) {
     const targetMs = new Date(win.resets_at).getTime();
     const abs = Number.isFinite(targetMs)
@@ -17,7 +18,7 @@ function quotaResetInfo(win) {
         })
       : String(win.resets_at);
     const rel = resetLabel(win.resets_at);
-    const text = /^\d+[dhm]/.test(rel) ? `in ${rel}` : rel;
+    const text = /^\d+[dhm]/.test(rel) ? t`in ${rel}` : rel;
     return { text, title: abs };
   }
   if (win && win.resets_text) {
@@ -68,6 +69,29 @@ export function quotaDisplayLabel(raw) {
     return `${group} · ${win}`;
   }
   return label || t("Quota");
+}
+
+/** The subscriptions whose quota is shown: all but those with "Show quota on Dashboard" off in Providers. */
+export function quotaConnections(connections) {
+  const subs = (connections || []).filter((conn) => conn && conn.kind === "subscription");
+  const shown = subs.filter((conn) => conn.show_quota !== false);
+  return { shown, hidden: subs.length - shown.length };
+}
+
+/**
+ * Where each connection's numbers come from, by id: `{ quota, via, sameAs }`. `via` is the connection they are read
+ * from, `sameAs` an earlier one in the list with exactly the same numbers; both are null for numbers of its own.
+ */
+export function quotaSources(connections) {
+  const owners = new Map();
+  return new Map(connections.map(({ id, quota_from, state }) => {
+    const quota = Array.isArray(state?.quota) ? state.quota : [];
+    const via = quota_from || state?.quota_via || null;
+    const signature = via ? "" : quotaSignature(quota);
+    const sameAs = owners.get(signature) ?? null;
+    if (signature && !sameAs) owners.set(signature, id);
+    return [id, { quota, via, sameAs }];
+  }));
 }
 
 export function renderQuotaRows(quota, { via = null } = {}) {

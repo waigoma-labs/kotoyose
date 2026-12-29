@@ -2,6 +2,8 @@
 // once; this only keeps the drawer on screen while it moves (`data-drawer-motion`, styled in the CSS), so no state ever
 // waits for the movement to end. A timer ends it, because `transitionend` is not sent from a hidden tab.
 
+import { PHONE, matches } from "../core/screen.js";
+
 /** The CSS's transition durations. */
 export const DRAWER_MS = Object.freeze({ open: 250, close: 200 });
 const SPARE_MS = 50;
@@ -10,11 +12,10 @@ const MOTION = "data-drawer-motion";
 // A close cut short by the page being drawn again (a conversation was chosen), for the new page to finish.
 let interrupted = null;
 
-const matches = (query) => Boolean(globalThis.matchMedia?.(query)?.matches);
-const animates = () => matches("(max-width: 640px)") && matches("(prefers-reduced-motion: no-preference)");
-
-/** `side` is where the drawer leaves to: -1 left, 1 right. */
-export function createDrawerMotion(panel, backdrop, side) {
+/** `side` is where the drawer leaves to (-1 left, 1 right), and `media` is where the panel is a drawer. */
+export function createDrawerMotion(panel, backdrop, { side, media = PHONE }) {
+  const id = panel.getAttribute("id");
+  const animates = () => matches(media) && matches("(prefers-reduced-motion: no-preference)");
   // Anything that moves the drawer takes a new turn, so a finger still down on an older one is ignored: the last wins.
   let turn = 0;
   let timer = null;
@@ -106,7 +107,7 @@ export function createDrawerMotion(panel, backdrop, side) {
 
   /** The page is going away. The old drawer is left as it is, still moving, until the new page replaces it. */
   function dispose() {
-    if (closingSince !== null) interrupted = { side, since: closingSince };
+    if (closingSince !== null) interrupted = { id, since: closingSince };
     turn += 1;
     clearTimeout(timer);
   }
@@ -114,8 +115,9 @@ export function createDrawerMotion(panel, backdrop, side) {
   /** Call once the new page is in the document: finishes the close the old page's drawer was in. */
   function resume() {
     const from = interrupted;
+    if (from?.id !== id) return;
     interrupted = null;
-    if (from?.side !== side || !animates()) return;
+    if (!animates()) return;
     const elapsed = performance.now() - from.since;
     if (elapsed >= DRAWER_MS.close) return;
     rest();
