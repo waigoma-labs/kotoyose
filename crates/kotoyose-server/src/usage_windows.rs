@@ -4,6 +4,7 @@
 //! 動いていなければ短い文を 1 通送って始める。会話も使用量の記録も作らない。
 //!
 //! - 送る量を増やさない: 送る前に必ず枠を読む。週の枠を使い切っている間は送らない。
+//! - 続けて送らない: 送った枠が CLI の表示に出るまで少しかかる。出るまでは送らずに読み直す。
 //! - 失敗を繰り返さない: 失敗のたびに間を延ばす。送っても枠が見えない契約では 1 日待つ。
 //! - 状態はメモリだけに持つ。再起動の後は、枠を読み直して続ける。
 use crate::{
@@ -29,6 +30,11 @@ pub(crate) const MARGIN: Duration = Duration::seconds(90);
 const LATE: Duration = Duration::minutes(30);
 /// 枠を使っていないとき、戻る時刻を「今から 5 時間後」と返す CLI がある。その見分けの幅。
 const UNUSED: Duration = Duration::minutes(3);
+/// 送った枠が CLI の表示に出るまで待つ長さと、その間に読み直す間隔。
+const SETTLE: Duration = Duration::minutes(10);
+const RECHECK: Duration = Duration::minutes(1);
+/// 送ってからこの間は、枠が見えなくても送り直さない。CLI は始まりを前の区切りの時刻に丸めるので、5 時間より短い。
+const RESEND: Duration = Duration::minutes(4 * 60 + 30);
 
 /// 使えない理由。
 pub(crate) fn ineligible(config: &ConfigV2, id: &str, conn: &Connection) -> Option<&'static str> {
@@ -244,6 +250,38 @@ fn next_check(
     }
 }
 
+fn sent_within(status: &Status, span: Duration, now: DateTime<Utc>) -> bool {
+    status.sent_at.is_some_and(|at| now - at < span)
+}
+
+/// 読めた枠を `status` に写し、`always` で次に見る時刻を返す。
+fn conclude(status: &mut Status, reading: Reading, now: DateTime<Utc>) -> DateTime<Utc> {
+    status.problem = None;
+    status.resets_at = None;
+    let failures = std::mem::take(&mut status.failures);
+    match reading {
+        Reading::Running(resets) => {
+            status.resets_at = Some(resets);
+            resets + MARGIN
+        }
+        Reading::Exhausted(resets) => {
+            status.problem = Some("exhausted");
+            resets + MARGIN
+        }
+        Reading::Idle { .. } if sent_within(status, SETTLE, now) => now + RECHECK,
+        Reading::Idle { visible: true } => {
+            status.problem = Some("no_window");
+            now + Duration::days(1)
+        }
+        Reading::Idle { visible: false } => status.sent_at.unwrap_or(now) + WINDOW + MARGIN,
+        Reading::Failed(code) => {
+            status.problem = Some(code);
+            status.failures = failures + 1;
+            now + Duration::minutes(15 << status.failures.min(4))
+        }
+    }
+}
+
 /// 枠を読み、動いていなければ始めて、次に見る時刻を決める。
 async fn check(state: &AppState, id: &str, setting: &WindowStart, mut status: Status) -> Status {
     let _running = state.usage_windows.running.lock().await;
@@ -252,9 +290,7 @@ async fn check(state: &AppState, id: &str, setting: &WindowStart, mut status: St
         Some(live) => read(&live, &setting.model, now, status.sent_at),
         None => return Status::default(),
     };
-    status.problem = None;
-    status.resets_at = None;
-    if let Reading::Idle { .. } = reading {
+    if matches!(reading, Reading::Idle { .. }) && !sent_within(&status, RESEND, now) {
         let limits = &state.usage_windows.limits;
         match oneshot::ping(state, id, &setting.model, &limits.0, &limits.1).await {
             Ok(()) => {
@@ -271,32 +307,17 @@ async fn check(state: &AppState, id: &str, setting: &WindowStart, mut status: St
             Err(code) => reading = Reading::Failed(code),
         }
     }
-    let now = Utc::now();
-    let always = match reading {
-        Reading::Running(resets) => {
-            status.resets_at = Some(resets);
-            resets + MARGIN
-        }
-        Reading::Exhausted(resets) => {
-            status.problem = Some("exhausted");
-            resets + MARGIN
-        }
-        Reading::Idle { visible: true } => {
-            status.problem = Some("no_window");
-            now + Duration::days(1)
-        }
-        Reading::Idle { visible: false } => now + WINDOW + MARGIN,
-        Reading::Failed(code) => {
-            status.problem = Some(code);
-            status.failures += 1;
-            tracing::warn!(connection = %id, reason = code, "could not start a usage window");
-            now + Duration::minutes(15 << status.failures.min(4))
-        }
-    };
-    if !matches!(status.problem, Some(code) if code != "exhausted" && code != "no_window") {
-        status.failures = 0;
+    if let Reading::Failed(code) = reading {
+        tracing::warn!(connection = %id, reason = code, "could not start a usage window");
     }
-    status.next_at = next_check(setting, always, now);
+    let now = Utc::now();
+    let settling = matches!(reading, Reading::Idle { .. }) && sent_within(&status, SETTLE, now);
+    let always = conclude(&mut status, reading, now);
+    status.next_at = if settling && setting.mode != StartMode::Off {
+        Some(always)
+    } else {
+        next_check(setting, always, now)
+    };
     status
 }
 
@@ -320,6 +341,10 @@ async fn due(state: &AppState, now: DateTime<Utc>) -> Vec<(String, WindowStart, 
         if *known != setting {
             status.next_at = first_check(&setting, now);
             status.failures = 0;
+            // 枠はモデルの系列ごとに分かれることがある。別のモデルには、前に送った文を数えない。
+            if known.model != setting.model {
+                status.sent_at = None;
+            }
             *known = setting.clone();
         }
         if status.next_at.is_some_and(|at| at <= now) {

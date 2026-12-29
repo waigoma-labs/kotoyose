@@ -265,6 +265,10 @@ pub(crate) fn has_status_401(s: &str) -> bool {
     })
 }
 
+/// ちょうどの時刻は `3am` のように分が省かれる。
+static WHOLE_HOUR: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(^|[ ,])(\d{1,2})(AM|PM)$").unwrap());
+
 fn reset_time(raw: &str, now: DateTime<Utc>) -> Option<String> {
     if let Some(t) = timestamp(&Value::String(raw.into())) {
         return Some(t.to_rfc3339());
@@ -299,6 +303,7 @@ fn reset_time(raw: &str, now: DateTime<Utc>) -> Option<String> {
         .to_uppercase()
         .replace(" AM", "AM")
         .replace(" PM", "PM");
+    let body = WHOLE_HOUR.replace(&body, "$1$2:00$3");
     let local = now.with_timezone(&offset);
     for fmt in [
         "%b %d, %Y, %I:%M%p",
@@ -322,7 +327,7 @@ fn reset_time(raw: &str, now: DateTime<Utc>) -> Option<String> {
             }
         }
     }
-    for fmt in ["%I:%M%p", "%I%p", "%H:%M"] {
+    for fmt in ["%I:%M%p", "%H:%M"] {
         if let Ok(time) = NaiveTime::parse_from_str(&body, fmt) {
             let t = local.date_naive().and_time(time);
             let mut t = offset.from_local_datetime(&t).single()?;
