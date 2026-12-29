@@ -18,7 +18,7 @@ function hostImportCard() {
 
 /** The child's row and, under it, the result of its last collection. A child reads a bounded number of files per call, so Collect repeats until it reports nothing left. */
 function childRows(child) {
-  const live = el("p", { class: "small muted", role: "status", "aria-live": "polite", hidden: true });
+  const live = el("p", { class: "row-detail small muted", role: "status", "aria-live": "polite", hidden: true });
   const result = el("div", { class: "row-detail" });
   let running = false;
   let stopRequested = false;

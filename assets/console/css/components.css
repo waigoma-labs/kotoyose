@@ -1273,6 +1273,7 @@ p.card-body.muted {
 .error-state { padding: 10px 16px; }
 .state-line > .error-state { padding: 0; }
 .row-detail { padding: 0 16px 12px; min-width: 0; }
+p.row-detail { margin: 0; }
 .row-detail:empty { display: none; }
 .result-slot,
 .result-summary { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
