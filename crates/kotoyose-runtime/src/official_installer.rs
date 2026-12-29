@@ -19,7 +19,7 @@ pub enum Capture {
 }
 
 /// シェルの文に埋め込んでも別の意味にならない https の URL だけを通す。
-pub fn validate_url(url: &str) -> io::Result<()> {
+fn validate_url(url: &str) -> io::Result<()> {
     let safe = url
         .strip_prefix("https://")
         .is_some_and(|rest| !rest.is_empty())
@@ -36,9 +36,15 @@ pub fn env() -> impl Iterator<Item = (OsString, OsString)> {
 
 fn env_key_allowed(key: &OsStr) -> bool {
     let key = key.to_string_lossy().to_ascii_uppercase();
-    !["KOTOYOSE_", "HARNESS_", "POSTGRES_", "MEMORY_SERVICE_"]
-        .iter()
-        .any(|prefix| key.starts_with(prefix))
+    ![
+        "KOTOYOSE_",
+        "HARNESS_",
+        "DATABASE_",
+        "POSTGRES_",
+        "MEMORY_SERVICE_",
+    ]
+    .iter()
+    .any(|prefix| key.starts_with(prefix))
         && !matches!(
             key.as_str(),
             "ANTHROPIC_API_KEY"
@@ -180,6 +186,7 @@ mod tests {
         for secret in [
             "KOTOYOSE_SECRET",
             "harness_token",
+            "DATABASE_URL",
             "POSTGRES_PASSWORD",
             "MEMORY_SERVICE_TOKEN",
             "Anthropic_Api_Key",

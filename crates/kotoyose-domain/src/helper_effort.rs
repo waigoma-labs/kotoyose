@@ -6,7 +6,7 @@
 use crate::{ConfigV2, TitleCandidate};
 
 /// `settings` 内のキー。値は helper のキーごとの `{connection, model, effort}` の一覧。
-pub const HELPER_EFFORTS_KEY: &str = "helper_efforts";
+const HELPER_EFFORTS_KEY: &str = "helper_efforts";
 const MAX_CHARS: usize = 32;
 
 /// CLI の引数や API の本文にそのまま入れてよい形か。
@@ -26,20 +26,22 @@ impl ConfigV2 {
         helper: &str,
         mut candidates: Vec<TitleCandidate>,
     ) -> Vec<TitleCandidate> {
-        let saved: Vec<TitleCandidate> = self
+        let mut saved: Vec<TitleCandidate> = self
             .settings
             .get(HELPER_EFFORTS_KEY)
             .and_then(|all| all.get(helper))
             .and_then(|list| serde_yaml_ng::from_value(list.clone()).ok())
             .unwrap_or_default();
         for candidate in &mut candidates {
-            if candidate.effort.is_none() {
+            // 同じ接続とモデルの候補が 2 つあれば、並びの順に当てる。
+            if candidate.effort.is_none()
+                && let Some(at) = saved.iter().position(|known| {
+                    known.connection == candidate.connection && known.model == candidate.model
+                })
+            {
                 candidate.effort = saved
-                    .iter()
-                    .find(|known| {
-                        known.connection == candidate.connection && known.model == candidate.model
-                    })
-                    .and_then(|known| known.effort.clone())
+                    .remove(at)
+                    .effort
                     .filter(|effort| effort_valid(effort));
             }
         }
@@ -52,10 +54,6 @@ impl ConfigV2 {
         helper: &str,
         candidates: &[TitleCandidate],
     ) -> Vec<TitleCandidate> {
-        let chosen: Vec<&TitleCandidate> = candidates
-            .iter()
-            .filter(|candidate| candidate.effort.is_some())
-            .collect();
         let mut all = self
             .settings
             .remove(HELPER_EFFORTS_KEY)
@@ -65,8 +63,10 @@ impl ConfigV2 {
             })
             .unwrap_or_default();
         all.remove(helper);
-        if !chosen.is_empty()
-            && let Ok(list) = serde_yaml_ng::to_value(&chosen)
+        if candidates
+            .iter()
+            .any(|candidate| candidate.effort.is_some())
+            && let Ok(list) = serde_yaml_ng::to_value(candidates)
         {
             all.insert(helper.into(), list);
         }
@@ -103,7 +103,11 @@ mod tests {
     fn effort_is_kept_beside_the_candidates_so_an_older_version_still_reads_them() {
         let mut config = ConfigV2::default();
         let settings = TitleGeneration {
-            candidates: vec![candidate("a", Some("low")), candidate("b", None)],
+            candidates: vec![
+                candidate("a", None),
+                candidate("b", Some("high")),
+                candidate("a", Some("low")),
+            ],
             ..TitleGeneration::default()
         };
         config.set_title_generation(Some(&settings)).unwrap();

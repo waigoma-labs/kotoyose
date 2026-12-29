@@ -403,10 +403,12 @@ pub async fn browse(
         .map_err(|_| AppError::new(StatusCode::NOT_FOUND, "directory not found"))?;
     let roots = canonical_roots(browse_roots(&state).await);
     require_contained(&path, &roots, "path outside allowed roots")?;
-    let path = simplified(path);
+    // 許可した範囲とは、どちらも実パスの表記 (Windows では `\\?\`) のまま比べる。
     let parent = path
         .parent()
-        .filter(|p| roots.iter().any(|root| p.starts_with(root)));
+        .filter(|p| roots.iter().any(|root| p.starts_with(root)))
+        .map(|parent| simplified(parent.to_owned()));
+    let path = simplified(path);
     let mut reader = tokio::fs::read_dir(&path)
         .await
         .map_err(|_| AppError::new(StatusCode::FORBIDDEN, "directory unavailable"))?;

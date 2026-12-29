@@ -97,8 +97,12 @@ pub fn windows_candidates(name: &str, env: impl Fn(&str) -> Option<OsString>) ->
         "agent" | "cursor-agent" => &[
             ("LOCALAPPDATA", &["cursor-agent"], &cmd),
             ("LOCALAPPDATA", &["cursor-agent"], &exe),
+            ("LOCALAPPDATA", &["cursor-agent"], "cursor-agent.cmd"),
         ],
-        "agy" => &[("LOCALAPPDATA", &["Programs", "Antigravity", "bin"], &exe)],
+        "agy" => &[
+            ("LOCALAPPDATA", &["agy", "bin"], &exe),
+            ("LOCALAPPDATA", &["Programs", "Antigravity", "bin"], &exe),
+        ],
         _ => &[],
     };
     locations
@@ -218,6 +222,32 @@ mod tests {
         )
         .unwrap();
         path
+    }
+
+    /// 公式インストーラーが入れる場所を、すべて探す。
+    #[test]
+    fn every_declared_windows_path_is_searched() {
+        let folder =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/provider-declarations");
+        let mut checked = 0;
+        for entry in std::fs::read_dir(folder).unwrap() {
+            let text = std::fs::read_to_string(entry.unwrap().path()).unwrap();
+            let declaration: serde_json::Value = serde_json::from_str(&text).unwrap();
+            let Some(installer) = declaration.pointer("/platforms/windows-x64/official_installer")
+            else {
+                continue;
+            };
+            let name = installer["binary_name"].as_str().unwrap();
+            let candidates = windows_candidates(name.trim_end_matches(".exe"), |key| {
+                Some(format!("%{key}%").into())
+            });
+            for path in installer["binary_paths"].as_array().unwrap() {
+                let path = Path::new(path.as_str().unwrap());
+                assert!(candidates.iter().any(|known| known == path), "{path:?}");
+                checked += 1;
+            }
+        }
+        assert!(checked > 0);
     }
 
     #[test]
