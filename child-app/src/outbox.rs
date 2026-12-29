@@ -6,7 +6,7 @@ use std::{
 
 use tokio::sync::Notify;
 
-use crate::frame::{Frame, Operation};
+use crate::frame::{Frame, MAX_TURN_RECORD, Operation};
 
 const STREAM_FRAMES: usize = 4096;
 const DATA_BYTES: usize = 8 * 1024 * 1024;
@@ -18,11 +18,35 @@ struct Queues {
     lanes: HashMap<u32, VecDeque<Frame>>,
     rotation: VecDeque<u32>,
     bytes: usize,
+    /// 送信待ちの turn の合計バイト数。画像が載ると 1 件で `DATA_BYTES` を超えるので、ほかの frame とは別に数える。
+    turn_bytes: usize,
     priority: VecDeque<Frame>,
     priority_bytes: usize,
     data_enabled: bool,
     /// 送信待ちにある、コマンドの出力 frame の合計バイト数 (`push_capped` の上限の対象)。
     capped_bytes: usize,
+}
+
+fn is_turn(frame: &Frame) -> bool {
+    Operation::start(&frame.envelope.kind) == Some(Operation::Turn)
+}
+
+impl Queues {
+    /// `frame` を数える枠と、その上限。
+    fn budget(&mut self, frame: &Frame) -> (&mut usize, usize) {
+        if is_turn(frame) {
+            (&mut self.turn_bytes, MAX_TURN_RECORD)
+        } else {
+            (&mut self.bytes, DATA_BYTES)
+        }
+    }
+
+    fn taken(&mut self, frame: &Frame) {
+        *self.budget(frame).0 -= frame.body.len();
+        if is_capped(frame) {
+            self.capped_bytes -= frame.body.len();
+        }
+    }
 }
 
 fn is_capped(frame: &Frame) -> bool {
@@ -42,7 +66,8 @@ impl Outbox {
         let mut queues = self.0.0.borrow_mut();
         let size = frame.body.len();
         let id = frame.envelope.stream;
-        if queues.bytes + size > DATA_BYTES
+        let (used, limit) = queues.budget(&frame);
+        if *used + size > limit
             || queues
                 .lanes
                 .get(&id)
@@ -56,8 +81,8 @@ impl Outbox {
         if is_capped(&frame) {
             queues.capped_bytes += size;
         }
+        *queues.budget(&frame).0 += size;
         queues.lanes.entry(id).or_default().push_back(frame);
-        queues.bytes += size;
         self.0.1.notify_one();
         true
     }
@@ -106,12 +131,9 @@ impl Outbox {
         let Some(lane) = queues.lanes.remove(&id) else {
             return false;
         };
-        queues.bytes -= lane.iter().map(|frame| frame.body.len()).sum::<usize>();
-        queues.capped_bytes -= lane
-            .iter()
-            .filter(|frame| is_capped(frame))
-            .map(|frame| frame.body.len())
-            .sum::<usize>();
+        for frame in &lane {
+            queues.taken(frame);
+        }
         queues.rotation.retain(|stream| *stream != id);
         lane.front()
             .is_some_and(|frame| Operation::start(&frame.envelope.kind).is_some())
@@ -134,10 +156,7 @@ impl Outbox {
         } else {
             queues.rotation.push_back(id);
         }
-        queues.bytes -= frame.body.len();
-        if is_capped(&frame) {
-            queues.capped_bytes -= frame.body.len();
-        }
+        queues.taken(&frame);
         Some(frame)
     }
 
@@ -176,6 +195,24 @@ mod tests {
         assert_eq!(out.pop().unwrap().envelope.kind, "delta");
         assert!(out.pop().is_none());
         assert_eq!(out.0.0.borrow().bytes, 0);
+    }
+
+    #[test]
+    fn a_turn_with_many_images_fits_and_leaves_room_for_other_frames() {
+        let out = Outbox::default();
+        let turn = |id, bytes| Frame::new(id, "turn", json!({"image": "x".repeat(bytes)}));
+        assert!(out.push(turn(1, 3 * DATA_BYTES)));
+        assert!(out.push(turn(2, 3 * DATA_BYTES)));
+        assert!(!out.push(turn(3, 3 * DATA_BYTES)));
+        assert!(out.push(Frame::new(4, "permission_response", json!({}))));
+        out.enable_data(true);
+        assert_eq!(out.pop().unwrap().envelope.stream, 1);
+        out.discard(2);
+        assert!(out.push(turn(3, 3 * DATA_BYTES)));
+        out.discard(3);
+        out.discard(4);
+        let queues = out.0.0.borrow();
+        assert_eq!((queues.bytes, queues.turn_bytes), (0, 0));
     }
 
     #[test]

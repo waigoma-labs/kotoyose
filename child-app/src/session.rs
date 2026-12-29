@@ -22,8 +22,12 @@ use crate::{
     update,
 };
 
-const WORK_LIMIT: usize = 32;
-/// 1 つの Child で同時に動かすバックグラウンドのコマンドの数。turn と共有の `WORK_LIMIT` を埋めないための上限。
+/// 同時に受け付ける turn の数。
+const TURN_LIMIT: usize = 32;
+/// turn 以外 (状態の確認、フォルダの一覧、ファイル、コマンドなど) で同時に受け付ける数。turn とは別に数え、
+/// 細かい要求が溜まっても turn を断らない。
+const REQUEST_LIMIT: usize = 32;
+/// 1 つの Child で同時に動かすバックグラウンドのコマンドの数。ほかの要求と共有の `REQUEST_LIMIT` を埋めないための上限。
 const COMMAND_LIMIT: usize = 8;
 /// コマンドの出力 frame が、Host への送信待ちに占めてよい合計 (全コマンドで)。共有の送信待ち (8 MiB) の一部に留め、
 /// turn などの frame が必ず入るようにする。超える出力は捨て、終わりの `dropped_bytes` に数える。
@@ -183,12 +187,21 @@ impl<'a> Mux<'a> {
                 Some(format!(
                     "This Child already sends {MAX_DOWNLOADS} files at once"
                 ))
-            } else if self.work.len() == WORK_LIMIT || !self.pipe.push(frame) {
-                Some("child queue is full".to_owned())
+            } else if let Some(busy) = self.busy(operation) {
+                Some(busy)
             } else {
-                None
+                let bytes = frame.body.len();
+                (!self.pipe.push(frame)).then(|| {
+                    format!(
+                        "This Child has too much waiting to take {} MB more. Try again shortly.",
+                        bytes.div_ceil(1_000_000)
+                    )
+                })
             };
             if let Some(message) = refusal {
+                if operation == Operation::Turn && self.monitor {
+                    local_log::record(self.home, LogEvent::TurnRefused(&message));
+                }
                 // 受け付けなかった chunk の受け取りは続けられない。
                 if let Some(upload) = &upload {
                     self.files.abort(upload);
@@ -248,6 +261,32 @@ impl<'a> Mux<'a> {
             }
         }
         Ok(())
+    }
+
+    /// これ以上受け付けられないときの理由。何が動いているかを添え、溜まった原因を追えるようにする。
+    fn busy(&self, operation: Operation) -> Option<String> {
+        let turn = operation == Operation::Turn;
+        let mut running = std::collections::BTreeMap::<String, usize>::new();
+        for work in self.work.values() {
+            if (work.operation == Operation::Turn) == turn {
+                *running.entry(format!("{:?}", work.operation)).or_default() += 1;
+            }
+        }
+        let total: usize = running.values().sum();
+        if turn {
+            return (total >= TURN_LIMIT)
+                .then(|| format!("This Child already runs {total} agents at once"));
+        }
+        (total >= REQUEST_LIMIT).then(|| {
+            let kinds: Vec<_> = running
+                .iter()
+                .map(|(kind, count)| format!("{kind} {count}"))
+                .collect();
+            format!(
+                "This Child is busy with {total} other requests ({})",
+                kinds.join(", ")
+            )
+        })
     }
 
     /// 読んでいる途中の download の chunk の数。
@@ -982,7 +1021,7 @@ mod tests {
             mux.host_frame(Frame::new(stream, "turn", json!({})))
                 .unwrap();
         }
-        assert_eq!(mux.work.len(), WORK_LIMIT);
+        assert_eq!(mux.work.len(), TURN_LIMIT);
         assert!(!mux.work.contains_key(&33));
         mux.host_frame(Frame::new(4, "cancel", json!({}))).unwrap();
         assert!(!mux.work.contains_key(&4));
@@ -1239,10 +1278,38 @@ mod tests {
         );
         assert!(!mux.work.contains_key(&100));
         // turn は、コマンドが上限まで動いていても残りの枠を使える。
-        for id in 200..200 + (WORK_LIMIT - COMMAND_LIMIT) as u32 {
+        for id in 200..200 + TURN_LIMIT as u32 {
             mux.host_frame(Frame::new(id, "turn", json!({}))).unwrap();
         }
-        assert_eq!(mux.work.len(), WORK_LIMIT);
+        assert_eq!(mux.work.len(), COMMAND_LIMIT + TURN_LIMIT);
+    }
+
+    /// 状態の確認やフォルダの一覧が溜まっても、turn は始められる。断るときは、何が溜まっているかを言う。
+    #[tokio::test]
+    async fn piled_up_requests_do_not_keep_a_turn_out() {
+        let mut mux = Mux::new(Path::new("."), Duration::ZERO);
+        for id in 1..=20 {
+            mux.host_frame(Frame::new(id, "status", json!({}))).unwrap();
+        }
+        for id in 21..=REQUEST_LIMIT as u32 {
+            mux.host_frame(Frame::new(id, "folder_list", json!({})))
+                .unwrap();
+        }
+        mux.host_frame(Frame::new(100, "status", json!({})))
+            .unwrap();
+        let refused = mux.host.next().await.payload().unwrap()["message"].to_string();
+        assert!(refused.contains("FolderList 12, Status 20"), "{refused}");
+        mux.host_frame(Frame::new(101, "turn", json!({}))).unwrap();
+        assert!(mux.work.contains_key(&101));
+    }
+
+    #[test]
+    fn a_turn_larger_than_the_shared_queue_is_accepted() {
+        let mut mux = Mux::new(Path::new("."), Duration::ZERO);
+        let image = "x".repeat(20 * 1024 * 1024);
+        mux.host_frame(Frame::new(1, "turn", json!({"prompt": image})))
+            .unwrap();
+        assert!(mux.work.contains_key(&1));
     }
 
     /// 長いコマンドが、policy の適用・provider の更新・app の更新を止め続けない。

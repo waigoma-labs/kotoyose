@@ -21,6 +21,8 @@ pub enum Event<'a> {
         reason: &'static str,
     },
     RunnerFailure(&'a str),
+    /// 受け付けなかった turn とその理由。
+    TurnRefused(&'a str),
     PolicySaved,
     IdleSaved,
     LoginFailed {
@@ -112,6 +114,7 @@ pub fn record(home: &Path, event: Event<'_>) {
         Event::RunnerStart(pid) => format!("runner started pid={pid}"),
         Event::RunnerStop { pid, reason } => format!("runner stopped pid={pid} reason={reason}"),
         Event::RunnerFailure(reason) => format!("runner failed: {reason}"),
+        Event::TurnRefused(reason) => format!("turn refused: {reason}"),
         Event::PolicySaved => "policy saved".into(),
         Event::IdleSaved => "runner idle timeout saved".into(),
         Event::LoginFailed { provider, reason } => {
