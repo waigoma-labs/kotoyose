@@ -145,7 +145,8 @@ wait_for_host "$before" > /dev/null
 grep -F "PORT=$port" "$data/host.env"
 url="http://127.0.0.1:$port/admin/secrets"
 test "$(curl -s -o /dev/null -w '%{http_code}' "$url")" = 401
-curl -fsS -u 'admin:wine "test" #1' "$url" > /dev/null
+login='admin:wine "test" #1'
+curl -fsS -u "$login" "$url" > /dev/null
 ok 'a password set in the Console is asked for after the restart, and Secrets work'
 
 wine "$install_root/Uninstall.exe" /S '_?=C:\KotoyoseTest'
